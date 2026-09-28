@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
+use std::collections::hash_map::Entry;
 
 /// One offset per distinct name in the string table.
 #[derive(Default)]
@@ -15,6 +16,38 @@ impl InternedNames {
     pub fn reserve(&mut self, count: usize) {
         self.primary.reserve(count);
     }
+
+    /// The offset of `name`, if interned; `bytes(offset, len)` reads a
+    /// candidate string.
+    #[inline]
+    fn find<'a>(
+        &self,
+        hash: u64,
+        name: &[u8],
+        bytes: impl Fn(usize, usize) -> &'a [u8],
+    ) -> Option<u32> {
+        let &packed = self.primary.get(&hash)?;
+        let offset = (packed & u64::from(u32::MAX)) as u32;
+        if bytes(offset as usize, (packed >> 32) as usize) == name {
+            return Some(offset);
+        }
+        (self.collisions.iter())
+            .find(|collision| {
+                collision.hash == hash
+                    && bytes(collision.offset as usize, collision.len as usize) == name
+            })
+            .map(|collision| collision.offset)
+    }
+
+    #[inline]
+    fn insert(&mut self, hash: u64, offset: u32, len: u32) {
+        match self.primary.entry(hash) {
+            Entry::Vacant(slot) => {
+                slot.insert((u64::from(len) << 32) | u64::from(offset));
+            }
+            Entry::Occupied(_) => self.collisions.push(NameCollision { hash, offset, len }),
+        }
+    }
 }
 
 #[repr(C)]
@@ -24,8 +57,6 @@ struct NameCollision {
     offset: u32,
     len: u32,
 }
-
-const _: [(); 16] = [(); std::mem::size_of::<NameCollision>()];
 
 pub fn intern(strtab: &mut Vec<u8>, names: &mut InternedNames, name: &[u8]) -> Result<u32> {
     if name.is_empty() {
@@ -40,24 +71,8 @@ pub fn intern_hashed(
     name: &[u8],
     hash: u64,
 ) -> Result<u32> {
-    if let Some(&packed) = names.primary.get(&hash) {
-        let offset = u32::try_from(packed & u64::from(u32::MAX))
-            .expect("masked string-table offset fits u32");
-        let len = u32::try_from(packed >> 32).expect("packed name length fits u32");
-        let start = usize::try_from(offset).context("Mach-O string-table offset exceeds usize")?;
-        let len = usize::try_from(len).context("Mach-O symbol-name length exceeds usize")?;
-        if strtab[start..start + len] == *name {
-            return Ok(offset);
-        }
-        for collision in &names.collisions {
-            let start = usize::try_from(collision.offset)
-                .context("Mach-O string-table offset exceeds usize")?;
-            let len = usize::try_from(collision.len)
-                .context("Mach-O symbol-name length exceeds usize")?;
-            if collision.hash == hash && strtab[start..start + len] == *name {
-                return Ok(collision.offset);
-            }
-        }
+    if let Some(offset) = names.find(hash, name, |start, len| &strtab[start..start + len]) {
+        return Ok(offset);
     }
     let offset = u32::try_from(strtab.len()).context("Mach-O string table exceeds 4 GiB")?;
     let name_len = u32::try_from(name.len()).context("Mach-O symbol name exceeds 4 GiB")?;
@@ -69,19 +84,7 @@ pub fn intern_hashed(
     u32::try_from(new_size).context("Mach-O string table exceeds 4 GiB")?;
     strtab.extend_from_slice(name);
     strtab.push(0);
-    let packed = (u64::from(name_len) << 32) | u64::from(offset);
-    match names.primary.entry(hash) {
-        std::collections::hash_map::Entry::Vacant(slot) => {
-            slot.insert(packed);
-        }
-        std::collections::hash_map::Entry::Occupied(_) => {
-            names.collisions.push(NameCollision {
-                hash,
-                offset,
-                len: name_len,
-            });
-        }
-    }
+    names.insert(hash, offset, name_len);
     Ok(offset)
 }
 
@@ -125,19 +128,8 @@ pub fn intern_deferred<'s>(
     hash: u64,
     record: bool,
 ) -> Result<u32> {
-    if let Some(&packed) = names.primary.get(&hash) {
-        let offset = (packed & u64::from(u32::MAX)) as usize;
-        let len = (packed >> 32) as usize;
-        if pending.bytes(strtab, offset, len) == name {
-            return Ok(offset as u32);
-        }
-        for collision in &names.collisions {
-            if collision.hash == hash
-                && pending.bytes(strtab, collision.offset as usize, collision.len as usize) == name
-            {
-                return Ok(collision.offset);
-            }
-        }
+    if let Some(offset) = names.find(hash, name, |start, len| pending.bytes(strtab, start, len)) {
+        return Ok(offset);
     }
     let offset = u32::try_from(pending.end).context("Mach-O string table exceeds 4 GiB")?;
     let name_len = u32::try_from(name.len()).context("Mach-O symbol name exceeds 4 GiB")?;
@@ -147,21 +139,8 @@ pub fn intern_deferred<'s>(
     u32::try_from(end).context("Mach-O string table exceeds 4 GiB")?;
     pending.end = end;
     pending.strings.push((offset, name));
-    if !record {
-        return Ok(offset);
-    }
-    let packed = (u64::from(name_len) << 32) | u64::from(offset);
-    match names.primary.entry(hash) {
-        std::collections::hash_map::Entry::Vacant(slot) => {
-            slot.insert(packed);
-        }
-        std::collections::hash_map::Entry::Occupied(_) => {
-            names.collisions.push(NameCollision {
-                hash,
-                offset,
-                len: name_len,
-            });
-        }
+    if record {
+        names.insert(hash, offset, name_len);
     }
     Ok(offset)
 }

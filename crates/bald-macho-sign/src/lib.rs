@@ -49,9 +49,6 @@ pub fn signature_size(ident: &str, n_slots: usize) -> Result<usize> {
     Ok(total)
 }
 
-/// Build the embedded signature blob. `file` is the output up to `code_limit`
-/// (its bytes are hashed by page). `exec_base`/`exec_limit` describe the
-/// executable segment; `main_binary` sets CS_EXECSEG_MAIN_BINARY.
 /// SHA-256 of each code-signature page of `file`, in slot order. The pages
 /// are independent, so they are hashed in parallel.
 pub fn page_hashes(file: &[u8]) -> Vec<[u8; 32]> {
@@ -68,6 +65,9 @@ pub fn rehash_pages(file: &[u8], hashes: &mut [[u8; 32]], range: std::ops::Range
     }
 }
 
+/// Build the embedded signature blob. `file` is the output up to `code_limit`
+/// (its bytes are hashed by page). `exec_base`/`exec_limit` describe the
+/// executable segment; `main_binary` sets CS_EXECSEG_MAIN_BINARY.
 pub fn build(
     ident: &str,
     file: &[u8],

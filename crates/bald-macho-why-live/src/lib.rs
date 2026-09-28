@@ -10,14 +10,14 @@ use bald_macho_live::LiveSections;
 /// nothing defines, or whose definition is dead, reports nothing.
 pub fn report(objects: &[MachoObject], live: &LiveSections, wanted: &[String]) -> String {
     let mut text = String::new();
+    // A chain cannot be longer than there are atoms; the bound guards
+    // against a cycle in a malformed parent table.
+    let atoms: usize = objects.iter().map(|object| object.sections.len()).sum();
     for name in wanted {
         let Some(mut atom) = definition(objects, live, name.as_bytes()) else {
             continue;
         };
         let mut depth = 0;
-        // A chain cannot be longer than there are atoms; the bound guards
-        // against a cycle in a malformed parent table.
-        let atoms: usize = objects.iter().map(|object| object.sections.len()).sum();
         loop {
             let object = &objects[atom.object().index()];
             let label = atom_name(object, atom).unwrap_or(name.as_bytes());

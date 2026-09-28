@@ -1,5 +1,4 @@
-//! Mach-O output emission: __unwind_info conversion, the output
-//! symbol table, and the header/load-command writer.
+//! The Mach-O output symbol table and its string table.
 
 use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -35,16 +34,16 @@ pub struct SymtabInputs<'a> {
     pub dylib: bool,
     pub base: u64,
     pub discard_locals: bool,
-    // Emit a debug map (N_SO/N_OSO/N_FUN stabs) for objects carrying DWARF.
+    /// Emit a debug map (N_SO/N_OSO/N_FUN stabs) for objects carrying DWARF.
     pub debug_map: bool,
     pub ast_paths: &'a [String],
-    // -exported_symbols_list: the only names that stay EXTERNAL. Anything
-    // else defined here becomes a local symbol.
+    /// -exported_symbols_list: the only names that stay EXTERNAL. Anything
+    /// else defined here becomes a local symbol.
     pub exported: Option<&'a [String]>,
-    // -unexported_symbols_list: names forced local whatever `exported` says.
+    /// -unexported_symbols_list: names forced local whatever `exported` says.
     pub unexported: Option<&'a [String]>,
-    // -alias: (existing symbol, new name). Each becomes a second external
-    // entry at the same address, so both names resolve to one definition.
+    /// -alias: (existing symbol, new name). Each becomes a second external
+    /// entry at the same address, so both names resolve to one definition.
     pub aliases: &'a [(String, String)],
     /// `-oso_prefix`: removed from the front of each debug-map object path.
     pub oso_prefix: Option<&'a str>,
@@ -224,14 +223,7 @@ impl<'data> SymtabBuilder<'data> {
             return Ok(());
         };
         for path in input.ast_paths {
-            let n_strx = intern(&mut self.strtab, &mut self.interned, path.as_bytes())?;
-            self.nlists.push(Nlist64 {
-                n_strx,
-                n_type: bald_macho::N_AST,
-                n_sect: 0,
-                n_desc: 0,
-                n_value: 0,
-            });
+            self.push_symbol(path.as_bytes(), bald_macho::N_AST, 0, 0)?;
         }
         self.emit(input.names, events)
     }
@@ -305,7 +297,7 @@ impl<'data> SymtabBuilder<'data> {
                 }
                 // The name table holds each name once, so no later name can
                 // repeat this one: it is looked up, against earlier paths,
-                // but not recorded, which kept a map of every symbol name.
+                // but not recorded.
                 let offset = intern_deferred(
                     &self.strtab,
                     &mut self.interned,
@@ -481,6 +473,7 @@ fn translate_input_address(
     }
     Ok(None)
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

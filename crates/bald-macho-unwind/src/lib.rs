@@ -228,10 +228,7 @@ impl UnwindLayout {
 /// A compact-unwind entry in DWARF mode (`*_MODE_DWARF`) carries the offset of
 /// the function's FDE in the low 24 bits of its encoding, and the compiler
 /// leaves that field zero — it cannot know where the FDEs will land. The
-/// linker has to fill it in. Rust builds depend on this heavily: 916 of the
-/// 1247 compact-unwind entries in libstd are DWARF mode, so leaving the field
-/// at zero points every one of them at the start of the section (a CIE) and
-/// the unwinder fails before it can look for a handler.
+/// linker has to fill it in.
 ///
 /// `eh` is the relocated section content and `eh_addr` its virtual address.
 /// Malformed input is skipped rather than reported: this augments unwind data
@@ -247,8 +244,7 @@ pub fn fde_offsets(eh: &[u8], eh_addr: u64) -> Vec<(u64, u32)> {
         // Each input __eh_frame section may carry its own zero terminator,
         // and the output concatenates several such sections (plus alignment
         // padding). A zero therefore ends one contribution, not the synthetic
-        // output section. Advance one word and look for the next CIE. Stopping
-        // at the first terminator made every later object's FDE unfindable.
+        // output section: skip it and look for the next CIE.
         let record = match entry {
             Ok(bald_eh_frame_read::Entry::Terminator { .. }) => continue,
             Ok(bald_eh_frame_read::Entry::Record(record)) => record,
@@ -340,8 +336,7 @@ fn encoded_size(enc: u8) -> Option<usize> {
 /// Read a DWARF-encoded pointer at `at`, applying pc-relative adjustment.
 fn read_encoded(d: &[u8], at: usize, enc: u8, sec_addr: u64) -> Option<u64> {
     let raw: i64 = match enc & 0x0f {
-        0x00 | 0x04 => bald_binary_read::read_i64_le(d, at)?,
-        0x0c => bald_binary_read::read_i64_le(d, at)?,
+        0x00 | 0x04 | 0x0c => bald_binary_read::read_i64_le(d, at)?,
         0x03 => i64::from(bald_binary_read::read_u32_le(d, at)?),
         0x0b => i64::from(bald_binary_read::read_i32_le(d, at)?),
         0x02 => i64::from(bald_binary_read::read_u16_le(d, at)?),

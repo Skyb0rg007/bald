@@ -91,9 +91,8 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
     } = inputs;
     use bald_macho_unwind::{UnwindEntry, encode};
     // Personalities array: GOT-slot image offset per discovered personality,
-    // ordered by their assigned index.
-    // A personality is reached through a pointer slot either way: the import
-    // GOT when it comes from a dylib, the local GOT when it is defined here.
+    // ordered by their assigned index. The slot is the import GOT's for a
+    // dylib's personality, the local GOT's for one defined here.
     let mut personalities = vec![0u32; pers_idx.len()];
     for (name, &i) in pers_idx {
         if let Some(&slot) = imports
@@ -155,10 +154,10 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
                         continue;
                     };
                     let Some(length) = read_u32_le(cu, bebase + 8) else {
-                        anyhow::bail!("truncated __compact_unwind record");
+                        bail!("truncated __compact_unwind record");
                     };
                     let Some(mut encoding) = read_u32_le(cu, bebase + 12) else {
-                        anyhow::bail!("truncated __compact_unwind record");
+                        bail!("truncated __compact_unwind record");
                     };
                     // Clear any linker-owned bits the compiler left; we set them.
                     encoding &=
@@ -198,12 +197,9 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
                     if lsda_off.is_some() {
                         encoding |= UNWIND_HAS_LSDA;
                     }
-                    // A DWARF-mode entry defers to an FDE, and its low 24 bits hold
-                    // that FDE's offset in __eh_frame. The compiler writes zero
-                    // there — it cannot know the output layout — so the field is
-                    // the linker's to fill. Left at zero it points at the start of
-                    // the section, which is a CIE, and the unwinder gives up before
-                    // it can ask any personality about a handler.
+                    // A DWARF-mode entry defers to an FDE, and its low 24 bits,
+                    // which the compiler leaves zero, hold that FDE's offset in
+                    // __eh_frame.
                     if encoding & UNWIND_MODE_MASK == UNWIND_MODE_DWARF {
                         let function_address = func_off
                             .checked_add(base)
@@ -213,16 +209,14 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
                             .ok()
                             .map(|index| fde_at[index].1);
                         let Some(o) = found else {
-                            anyhow::bail!(
+                            bail!(
                                 "{}: no __eh_frame FDE for DWARF compact-unwind function at {:#x}",
                                 obj.name,
                                 function_address
                             );
                         };
                         if o & !UNWIND_DWARF_OFFSET_MASK != 0 {
-                            anyhow::bail!(
-                                "__eh_frame FDE offset {o:#x} does not fit compact unwind"
-                            );
+                            bail!("__eh_frame FDE offset {o:#x} does not fit compact unwind");
                         }
                         encoding = (encoding & !UNWIND_DWARF_OFFSET_MASK) | o;
                     }
@@ -248,13 +242,9 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
         .flat_map(|(entries, _)| entries)
         .collect();
     entries.sort_by_key(|e| e.func_off);
-    // Folding gives several functions one address, and each kept its own
-    // __compact_unwind record — so the same func_off can arrive more than
-    // once. The format is a table searched by address; duplicate keys make
-    // the second entry unreachable at best, and the encoder's second-level
-    // pages assume strictly increasing offsets. Equivalent code has
-    // equivalent unwind, so keeping the first is not a choice between two
-    // answers.
+    // Folded functions share an address and each kept its own record; the
+    // encoder needs strictly increasing offsets, and equivalent code has
+    // equivalent unwind, so keep the first.
     entries.dedup_by_key(|e| e.func_off);
     let blob = encode(&entries, &personalities, end_off)?;
     let section = out_secs
