@@ -1,6 +1,6 @@
 //! Named streams and injected source descriptors used by /NATVIS.
 use super::{hash_string_v1, push32, put32};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use rustc_hash::FxHashSet;
 
 pub fn virtual_name(name: &str) -> String {
@@ -86,7 +86,7 @@ fn table(entries: &[(u32, u32, Vec<u8>)]) -> Result<Vec<u8>> {
         .len()
         .checked_mul(2)
         .and_then(|n| n.max(2).checked_next_power_of_two())
-        .ok_or_else(|| anyhow::anyhow!("PDB hash table is too large"))?;
+        .context("PDB hash table is too large")?;
     let mut buckets = vec![None; capacity];
     for (index, (hash, _, _)) in entries.iter().enumerate() {
         let mut bucket = *hash as usize % capacity;

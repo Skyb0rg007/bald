@@ -4,9 +4,6 @@ use super::*;
 pub(super) fn uses(raw: &[u8]) -> bool {
     raw.get(6..8) == Some(&0x1509u16.to_le_bytes())
 }
-pub(super) fn is_end(record: &[u8]) -> bool {
-    record.get(2..4) == Some(&0x0014u16.to_le_bytes())
-}
 
 #[derive(Clone, Copy)]
 struct Provider {
@@ -44,7 +41,7 @@ impl Plan {
             let mut found = false;
             for (count, record) in record_iter(&source.types[4..]).enumerate() {
                 let record = record?;
-                if !is_end(record) {
+                if !is_precompiled_end(record) {
                     continue;
                 }
                 ensure!(!found, "{}: multiple LF_ENDPRECOMP records", source.name);

@@ -92,26 +92,10 @@ pub fn merge_sequential(
                     dependency.validate(*guid, *age)?;
                     return Ok(map.clone());
                 }
-                let bytes = std::fs::read(&path)
-                    .with_context(|| format!("reading type-server `{}`", path.display()))?;
-                let server = Server::read(&bytes)
-                    .with_context(|| format!("reading type-server `{}`", path.display()))?;
+                let server = Server::load(&path)?;
                 dependency.validate(server.guid, server.age)?;
-                let mut records = Vec::with_capacity(server.types.len() + server.ids.len());
                 let mut references = Vec::new();
-                for (bytes, expected) in server
-                    .types
-                    .iter()
-                    .map(|r| (r, Space::Type))
-                    .chain(server.ids.iter().map(|r| (r, Space::Id)))
-                {
-                    let record = parse_record(bytes, &mut references)?;
-                    ensure!(
-                        record.space == expected,
-                        "type-server record is in the wrong TPI/IPI namespace"
-                    );
-                    records.push(record);
-                }
+                let records = server.parse_records(&mut references)?;
                 let start = server.types.len();
                 let values = merge_records(&records, &references, Some(start), &mut tpi, &mut ipi)?;
                 let map = Map {
@@ -135,7 +119,7 @@ pub fn merge_sequential(
             let mut has_end = false;
             for bytes in record_iter(raw) {
                 let bytes = bytes?;
-                if precomp::is_end(bytes) {
+                if is_precompiled_end(bytes) {
                     ensure!(!has_end, "multiple LF_ENDPRECOMP records");
                     ensure!(bytes.len() == 8, "invalid LF_ENDPRECOMP record");
                     has_end = true;

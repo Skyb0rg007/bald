@@ -152,23 +152,10 @@ fn parse<'a>(source: &'a Source<'a>) -> Result<Option<Parsed<'a>>> {
             }
             (records, None)
         }
-        Input::Server(server) => {
-            let records = server
-                .types
-                .iter()
-                .map(|bytes| (bytes, Space::Type))
-                .chain(server.ids.iter().map(|bytes| (bytes, Space::Id)))
-                .map(|(bytes, expected)| {
-                    let record = parse_record(bytes, &mut references)?;
-                    ensure!(
-                        record.space == expected,
-                        "type-server record is in the wrong TPI/IPI namespace"
-                    );
-                    Ok(record)
-                })
-                .collect::<Result<Vec<_>>>()?;
-            (records, Some(server.types.len()))
-        }
+        Input::Server(server) => (
+            server.parse_records(&mut references)?,
+            Some(server.types.len()),
+        ),
     };
     let mut parsed = Parsed {
         records,
@@ -458,10 +445,7 @@ pub fn merge(
                 dependency.validate(server.guid, server.age)?;
                 index
             } else {
-                let bytes = std::fs::read(&path)
-                    .with_context(|| format!("reading type-server `{}`", path.display()))?;
-                let server = Server::read(&bytes)
-                    .with_context(|| format!("reading type-server `{}`", path.display()))?;
+                let server = Server::load(&path)?;
                 dependency.validate(server.guid, server.age)?;
                 let index = sources.len();
                 sources.push(Source {

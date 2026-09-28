@@ -43,14 +43,9 @@ pub fn build_module_stream(
         let id = *name_ids
             .get(name.as_str())
             .with_context(|| format!("source file `{name}` is absent from the PDB name table"))?;
-        let start = c13_start
+        let dst = c13_start
             .checked_add(*at)
-            .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
-        let end = start
-            .checked_add(4)
-            .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
-        let dst = bytes
-            .get_mut(start..end)
+            .and_then(|start| bytes.get_mut(start..start.checked_add(4)?))
             .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
         dst.copy_from_slice(&id.to_le_bytes());
     }

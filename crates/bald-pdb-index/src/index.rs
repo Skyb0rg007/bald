@@ -1,10 +1,10 @@
 //! Global/public name indexes and the public address map. The on-disk GSI
 //! buckets use 12-byte inflated hash-record offsets, but 8-byte wire records.
-use crate::types::{cstring_end, numeric_end, record_iter, u16_at};
+use crate::types::{cstring_end, numeric_end, record_iter, u16_at, u32_at};
 use crate::{Module, hash_string_v1, push32, put32};
 #[cfg(test)]
 use crate::{begin_symbol_record, finish_symbol_record};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use bald_parallel_write::SharedMut;
 use hashbrown::HashTable;
 use rayon::prelude::*;
@@ -23,6 +23,17 @@ pub struct Streams {
 }
 fn name(record: &[u8], at: usize) -> Result<&[u8]> {
     Ok(&record[at..cstring_end(record, at)? - 1])
+}
+/// An S_PUB32 or S_PROCREF record: 14 fixed bytes, the name, and a NUL,
+/// padded to 4.
+fn named_record_size(name: &[u8]) -> Result<usize> {
+    let size = name
+        .len()
+        .checked_add(18)
+        .context("PDB symbol record size overflow")?
+        & !3;
+    u16::try_from(size - 2).context("CodeView symbol record is too large")?;
+    Ok(size)
 }
 fn compare(a: &[u8], b: &[u8], both_ascii: bool) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| {
@@ -153,13 +164,7 @@ pub fn build(
     // The record stream has no sorting requirement. Its PSI hash and address
     // indexes below supply their own required order; retain module order here.
     for p in modules.iter().flat_map(|m| &m.symbols) {
-        let size = p
-            .name
-            .len()
-            .checked_add(18)
-            .context("PDB public record overflow")?
-            & !3;
-        u16::try_from(size - 2).context("CodeView symbol record is too large")?;
+        let size = named_record_size(p.name)?;
         let offset = u32::try_from(public_size)?;
         public_entries.push(Entry {
             name: p.name,
@@ -172,9 +177,8 @@ pub fn build(
             .context("PDB public stream overflow")?;
     }
     phase("pe-pdb-public-plan");
-    // Parse module scopes in parallel, retaining indexed module order. Global
-    // type/constant deduplication and final offsets are assigned in that order
-    // below, exactly as in the scalar writer.
+    // Parse module scopes in parallel. Global type/constant deduplication and
+    // final offsets are assigned in module order below.
     let selected: Vec<Result<_>> = streams
         .par_iter()
         .zip(sizes.par_iter())
@@ -195,14 +199,7 @@ pub fn build(
             }
             let size = if matches!(entry.kind, 0x110f | 0x1110) {
                 u16::try_from(module + 1)?;
-                let size = entry
-                    .name
-                    .len()
-                    .checked_add(18)
-                    .context("PDB procedure reference size overflow")?
-                    & !3;
-                u16::try_from(size - 2).context("CodeView symbol record is too large")?;
-                size
+                named_record_size(entry.name)?
             } else {
                 entry.record.len()
             };
@@ -218,9 +215,8 @@ pub fn build(
         }
         plans.push(plan);
     }
-    // Assign offsets and first-occurrence deduplication in module order, then
-    // populate one final allocation in parallel. Repeated Vec growth previously
-    // copied the large globals stream and faulted all its pages on one thread.
+    // Offsets are final, so populate one allocation in parallel rather than
+    // growing (and faulting in) the large globals stream on one thread.
     let mut records = vec![0; total_size];
     let shared = SharedMut::new(&mut records);
     public_plan.par_iter().for_each(|(p, at, size)| {
@@ -289,8 +285,6 @@ pub fn patch_procedures(
     module: usize,
     global: &mut [u8],
 ) -> Result<()> {
-    use crate::types::u32_at;
-    use anyhow::ensure;
     let a = global_records(old, old_size)?;
     let b = global_records(new, new_size)?;
     ensure!(a.len() == b.len(), "global record count changed");
@@ -339,7 +333,7 @@ pub fn patch_procedures(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{records, u32_at};
+    use crate::types::records;
     fn fixture_record(kind: u16, prefix: usize, name: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         let start = begin_symbol_record(&mut out, kind);

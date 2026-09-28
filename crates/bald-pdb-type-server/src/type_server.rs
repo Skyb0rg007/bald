@@ -2,7 +2,7 @@
 //! files are independent; unlike embedded .debug$T they cannot share a map.
 use crate::{
     msf, put16, put32,
-    types::{FIRST, cstring_end, records, u16_at, u32_at},
+    types::{FIRST, Record, Reference, Space, cstring_end, parse_record, records, u16_at, u32_at},
 };
 use anyhow::{Context, Result, ensure};
 use rustc_hash::FxHashMap;
@@ -113,6 +113,30 @@ fn type_records(stream: &[u8]) -> Result<Vec<Vec<u8>>> {
 }
 
 impl Server {
+    /// Read the type-server PDB at `path`.
+    pub fn load(path: &Path) -> Result<Self> {
+        let context = || format!("reading type-server `{}`", path.display());
+        Self::read(&std::fs::read(path).with_context(context)?).with_context(context)
+    }
+
+    /// Parse every TPI then IPI record, checking each is in its stream's
+    /// namespace.
+    pub fn parse_records<'a>(&'a self, references: &mut Vec<Reference>) -> Result<Vec<Record<'a>>> {
+        self.types
+            .iter()
+            .map(|bytes| (bytes, Space::Type))
+            .chain(self.ids.iter().map(|bytes| (bytes, Space::Id)))
+            .map(|(bytes, expected)| {
+                let record = parse_record(bytes, references)?;
+                ensure!(
+                    record.space == expected,
+                    "type-server record is in the wrong TPI/IPI namespace"
+                );
+                Ok(record)
+            })
+            .collect()
+    }
+
     pub fn read(bytes: &[u8]) -> Result<Self> {
         let msf = msf::Reader::new(bytes)?;
         let info = msf

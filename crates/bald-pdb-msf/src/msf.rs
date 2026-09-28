@@ -1,7 +1,11 @@
 //! MSF page allocation, including large PDBs and reserved free-page maps.
 use super::{push32, put32};
+use crate::types::u32_at;
 use anyhow::{Context, Result, bail, ensure};
 use rayon::prelude::*;
+
+const SIGNATURE: &[u8; 32] = b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0";
+const BLOCK_SIZES: [usize; 7] = [512, 1024, 2048, 4096, 8192, 16384, 32768];
 
 /// Checked MSF reader for compiler type-server PDBs. A stream is gathered only
 /// when requested; absent streams remain distinct from present empty streams.
@@ -87,9 +91,8 @@ impl<'a> Reader<'a> {
             }
             if *old_len != data.len() {
                 let offset = 4 + i * 4;
-                let map = crate::types::u32_at(self.bytes, 52)? as usize * self.block_size;
-                let page = crate::types::u32_at(self.bytes, map + (offset / self.block_size) * 4)?
-                    as usize;
+                let map = u32_at(self.bytes, 52)? as usize * self.block_size;
+                let page = u32_at(self.bytes, map + (offset / self.block_size) * 4)? as usize;
                 let at = page * self.block_size + offset % self.block_size;
                 writes.push((at, u32::try_from(data.len())?.to_le_bytes().to_vec()));
             }
@@ -98,16 +101,12 @@ impl<'a> Reader<'a> {
         Ok(Some(PagePatch { writes }))
     }
     pub fn new(bytes: &'a [u8]) -> Result<Self> {
-        use crate::types::u32_at;
         ensure!(
-            bytes.get(..32) == Some(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0"),
+            bytes.get(..32) == Some(SIGNATURE),
             "unsupported type-server MSF signature"
         );
         let block_size = u32_at(bytes, 32)? as usize;
-        ensure!(
-            matches!(block_size, 512 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768),
-            "invalid MSF block size"
-        );
+        ensure!(BLOCK_SIZES.contains(&block_size), "invalid MSF block size");
         let blocks = u32_at(bytes, 40)? as usize;
         ensure!(
             blocks.checked_mul(block_size) == Some(bytes.len()),
@@ -215,11 +214,11 @@ impl<'a> Reader<'a> {
             *mark = true;
             Some(())
         };
-        let map = crate::types::u32_at(self.bytes, 52).ok()? as usize;
+        let map = u32_at(self.bytes, 52).ok()? as usize;
         claim(map)?;
-        let size = crate::types::u32_at(self.bytes, 44).ok()? as usize;
+        let size = u32_at(self.bytes, 44).ok()? as usize;
         for i in 0..size.div_ceil(self.block_size) {
-            claim(crate::types::u32_at(self.bytes, map * self.block_size + i * 4).ok()? as usize)?;
+            claim(u32_at(self.bytes, map * self.block_size + i * 4).ok()? as usize)?;
         }
         for (_, pages) in self.streams.iter().flatten() {
             for &page in pages {
@@ -230,10 +229,7 @@ impl<'a> Reader<'a> {
     }
 
     pub fn stream(&self, index: usize) -> Result<Option<Vec<u8>>> {
-        let Some(stream) = self.streams.get(index) else {
-            return Ok(None);
-        };
-        let Some((size, pages)) = stream else {
+        let Some(Some((size, pages))) = self.streams.get(index) else {
             return Ok(None);
         };
         let mut out = Vec::with_capacity(*size);
@@ -328,7 +324,7 @@ pub fn write_msf(
         None => choose_block_size(&streams.iter().map(Vec::len).collect::<Vec<_>>())?,
     };
     ensure!(
-        matches!(block_size, 512 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768),
+        BLOCK_SIZES.contains(&block_size),
         "unsupported PDB page size: {block_size}"
     );
     let stream_count = u32::try_from(streams.len()).context("PDB stream count exceeds u32")?;
@@ -336,7 +332,7 @@ pub fn write_msf(
         .iter()
         .map(|stream| {
             let size = u32::try_from(stream.len()).context("PDB stream exceeds 4 GiB")?;
-            anyhow::ensure!(
+            ensure!(
                 size != u32::MAX,
                 "PDB stream size uses the absent-stream sentinel"
             );
@@ -381,12 +377,10 @@ pub fn write_msf(
     let output_size = block_count
         .checked_mul(block_size)
         .context("PDB output size overflows usize")?;
-    let maximum = match block_size {
-        8192 => 2,
-        16384 => 3,
-        32768 => 4,
-        _ => 1,
-    } * u32::MAX as u64;
+    let maximum = FORMATS
+        .iter()
+        .find(|&&(size, _)| size == block_size)
+        .map_or(u32::MAX as u64, |&(_, maximum)| maximum);
     ensure!(
         output_size as u64 <= maximum,
         "PDB exceeds the requested page size's maximum file size"
@@ -396,7 +390,7 @@ pub fn write_msf(
             out.len() == output_size,
             "PDB writer returned an incorrectly sized buffer"
         );
-        out[..32].copy_from_slice(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0");
+        out[..32].copy_from_slice(SIGNATURE);
         put32(
             out,
             32,
@@ -609,9 +603,9 @@ mod tests {
             assert!(reader.ranges_from_end(1, payload.len() + 1, 1).is_none());
             assert!(reader.ranges_from_end(1, 4, 5).is_none());
             // Alias two pages of the module in an otherwise valid directory.
-            let map = crate::types::u32_at(&pdb, 52).unwrap() as usize;
-            let directory = crate::types::u32_at(&pdb, map * block).unwrap() as usize * block;
-            let first = crate::types::u32_at(&pdb, directory + 12).unwrap();
+            let map = u32_at(&pdb, 52).unwrap() as usize;
+            let directory = u32_at(&pdb, map * block).unwrap() as usize * block;
+            let first = u32_at(&pdb, directory + 12).unwrap();
             put32(&mut pdb, directory + 16, first);
             assert!(Reader::new(&pdb).unwrap().unaliased().is_none());
         }

@@ -12,6 +12,22 @@ use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 
+/// `index`'s (space, ordinal) slot in the per-space record tables.
+fn position(index: &Index) -> (usize, usize) {
+    (
+        usize::from(index.space == Space::Id),
+        (index.value - FIRST) as usize,
+    )
+}
+
+fn flag(c: &mut Cursor<'_>) -> Option<bool> {
+    match c.num()? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
 fn names(module: &Module<'_>) -> Vec<u8> {
     let mut out = Vec::new();
     put(&mut out, module.sources.len());
@@ -47,10 +63,9 @@ pub fn record(
     for (mi, map) in merged.maps.iter().enumerate() {
         let before = last;
         for index in map.records.iter() {
-            let space = usize::from(index.space == Space::Id);
-            last[space] = last[space].max((index.value - FIRST) as usize + 1);
-            let slot =
-                &mut owners[usize::from(index.space == Space::Id)][(index.value - FIRST) as usize];
+            let (space, i) = position(index);
+            last[space] = last[space].max(i + 1);
+            let slot = &mut owners[space][i];
             if *slot == usize::MAX {
                 *slot = mi;
             } else if *slot != mi {
@@ -75,16 +90,10 @@ pub fn record(
             }
             put(&mut out, map.records.len());
             for index in map.records.iter() {
-                put(&mut out, usize::from(index.space == Space::Id));
+                let (space, i) = position(index);
+                put(&mut out, space);
                 put(&mut out, index.value as usize);
-                put(
-                    &mut out,
-                    usize::from(
-                        owners[usize::from(index.space == Space::Id)]
-                            [(index.value - FIRST) as usize]
-                            == mi,
-                    ),
-                );
+                put(&mut out, usize::from(owners[space][i] == mi));
             }
             put(&mut out, 1);
             blob(&mut out, &[]);
@@ -132,27 +141,19 @@ fn state(bytes: &[u8]) -> Option<State<'_>> {
     let mut indices = Vec::with_capacity(n);
     let mut owned = Vec::with_capacity(n);
     for _ in 0..n {
-        let space = match c.num()? {
-            0 => Space::Type,
-            1 => Space::Id,
-            _ => return None,
+        let space = if flag(&mut c)? {
+            Space::Id
+        } else {
+            Space::Type
         };
         let value = u32::try_from(c.num()?).ok()?;
         if value < FIRST {
             return None;
         }
         indices.push(Index { space, value });
-        owned.push(match c.num()? {
-            0 => false,
-            1 => true,
-            _ => return None,
-        });
+        owned.push(flag(&mut c)?);
     }
-    let can_change_types = match c.num()? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
+    let can_change_types = flag(&mut c)?;
     let history = c.blob()?;
     let history = if history.is_empty() {
         None
@@ -166,7 +167,7 @@ fn state(bytes: &[u8]) -> Option<State<'_>> {
                 return None;
             }
             for _ in 0..n {
-                values.push(u32::from_le_bytes(h.take(4)?.try_into().ok()?));
+                values.push(u32::from_le_bytes(h.array()?));
             }
         }
         if !h.is_done() {
@@ -236,8 +237,7 @@ fn rebuild_graph(
         "type allocation changed since snapshot"
     );
     for record in types::stable_graph_records(state.types, state.types, &state.map)? {
-        let space = usize::from(record.index.space == Space::Id);
-        let i = (record.index.value - FIRST) as usize;
+        let (space, i) = position(&record.index);
         ensure!(
             i < state.after[space] && old[space].get(i) == Some(record.old.as_slice()),
             "type predecessor changed"
@@ -249,7 +249,7 @@ fn rebuild_graph(
         .iter()
         .zip(&state.owned)
         .filter(|(_, b)| **b)
-        .map(|(i, _)| (usize::from(i.space == Space::Id), i.value - FIRST))
+        .map(|(index, _)| position(index))
         .collect();
     let mut merged = types::merge_prefix(raw, old, state.before)?;
     let after = [merged.records[0].len(), merged.records[1].len()];
@@ -259,7 +259,7 @@ fn rebuild_graph(
             "type edit would move another module's indices"
         );
         for i in state.before[space]..state.after[space] {
-            if !owned.contains(&(space, i as u32)) {
+            if !owned.contains(&(space, i)) {
                 ensure!(records.get(i) == old[space].get(i), "shared type changed");
             }
         }
@@ -277,9 +277,8 @@ fn rebuild_graph(
         .records
         .iter()
         .map(|index| {
-            let space = usize::from(index.space == Space::Id);
-            let i = (index.value - FIRST) as usize;
-            i >= state.after[space] || owned.contains(&(space, i as u32))
+            let (space, i) = position(index);
+            i >= state.after[space] || owned.contains(&(space, i))
         })
         .collect();
     state.map = merged.map;
@@ -419,17 +418,16 @@ fn prepare_checked(
         ));
         changed_spaces = [true; 2];
     } else {
-        let mut replacements: BTreeMap<(usize, u32), Vec<u8>> = BTreeMap::new();
+        let mut replacements: BTreeMap<(usize, usize), Vec<u8>> = BTreeMap::new();
         for (state, graph) in states.iter().zip(graphs) {
             let Some(records) = graph else {
                 continue;
             };
             let mut mapped = BTreeMap::new();
             for (i, types::StableRecord { index, old, new }) in records?.into_iter().enumerate() {
-                let space = usize::from(index.space == Space::Id);
-                let ordinal = index.value - FIRST;
+                let (space, ordinal) = position(&index);
                 ensure!(
-                    types[space].get(ordinal as usize) == Some(old.as_slice()),
+                    types[space].get(ordinal) == Some(old.as_slice()),
                     "type predecessor changed"
                 );
                 if let Some(previous) = mapped.insert((space, ordinal), new.clone()) {
@@ -449,7 +447,7 @@ fn prepare_checked(
             let mut seen = FxHashSet::default();
             for i in 0..current.len() {
                 let record = replacements
-                    .get(&(space, i as u32))
+                    .get(&(space, i))
                     .map(Vec::as_slice)
                     .unwrap_or(current.get(i).unwrap());
                 ensure!(seen.insert(record), "type edit changes deduplication");

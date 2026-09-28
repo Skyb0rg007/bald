@@ -77,8 +77,9 @@ pub(super) fn rebuild(
             .records
             .iter()
             .map(|i| {
-                let value = *previous[usize::from(i.space == Space::Id)]
-                    .get((i.value - FIRST) as usize)
+                let (space, ordinal) = position(i);
+                let value = *previous[space]
+                    .get(ordinal)
                     .context("baseline map out of range")?;
                 Ok(Index {
                     value,
@@ -88,10 +89,9 @@ pub(super) fn rebuild(
             .collect::<Result<Vec<_>>>()?,
     );
     for record in types::stable_graph_records(base.types, base.types, &current_map)? {
-        let space = usize::from(record.index.space == Space::Id);
+        let (space, ordinal) = position(&record.index);
         ensure!(
-            current[space].get((record.index.value - FIRST) as usize)
-                == Some(record.old.as_slice()),
+            current[space].get(ordinal) == Some(record.old.as_slice()),
             "baseline type payload changed"
         );
     }
