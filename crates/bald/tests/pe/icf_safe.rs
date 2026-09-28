@@ -1,9 +1,11 @@
 use super::*;
+use bald_test_support_base::bald_executable;
 
 fn functions(names: &[&str]) -> String {
-    names.iter().map(|name| format!(
-        ".section .text,\"xr\",discard,{name}\n.globl {name}\n{name}:\nmovl $42, %eax\nretq\n"
-    )).collect()
+    names
+        .iter()
+        .map(|name| comdat(name, "movl $42, %eax\nretq"))
+        .collect()
 }
 
 fn caller(t: &P, names: &[&str]) -> std::path::PathBuf {
@@ -22,12 +24,7 @@ fn targets(image: &Path, count: usize) -> Vec<u64> {
     bytes
         .chunks_exact(5)
         .enumerate()
-        .map(|(i, call)| {
-            assert_eq!(call[0], 0xe8);
-            (first as i64
-                + (i as i64 + 1) * 5
-                + i32::from_le_bytes(call[1..].try_into().unwrap()) as i64) as u64
-        })
+        .map(|(i, call)| call_destination(first + i as u64 * 5, call))
         .collect()
 }
 
@@ -58,16 +55,8 @@ fn safe_icf_folds_only_address_insignificant_functions_and_protects_exports() {
             if mode == "safe" {
                 assert_ne!(actual[0], actual[2]);
                 // LLD provides an independent address-equivalence oracle.
-                run(Command::new("lld-link")
-                    .args([
-                        "/entry:mainCRTStartup",
-                        "/subsystem:console",
-                        "/nodefaultlib",
-                        "/export:mainCRTStartup",
-                        gc,
-                        "/opt:safeicf",
-                    ])
-                    .arg(format!("/out:{}", t.path("reference.exe").display()))
+                run(lld_link("mainCRTStartup", &t.path("reference.exe"))
+                    .args(["/export:mainCRTStartup", gc, "/opt:safeicf"])
                     .args([&entry, &code]));
                 let reference = targets(&t.path("reference.exe"), names.len());
                 for i in 0..names.len() {
@@ -84,8 +73,8 @@ fn safe_icf_folds_only_address_insignificant_functions_and_protects_exports() {
                 );
                 assert_eq!(targets(&t.path("native-option.exe"), names.len()), actual);
             }
-            if let Some(mut run) = pe_command(&t.path("app.exe")) {
-                assert_eq!(run.status().unwrap().code(), Some(42));
+            if let Some(mut process) = pe_command(&t.path("app.exe")) {
+                assert_eq!(process.status().unwrap().code(), Some(42));
             }
         }
     }
@@ -185,17 +174,12 @@ fn safe_icf_rejects_malformed_address_significance_without_replacing_output() {
             &(functions(&["a", "b"]) + &format!(".section .llvm_addrsig,\"yn\"\n.byte {data}\n")),
         );
         std::fs::write(t.path("app.exe"), b"previous output").unwrap();
-        let output = Command::new(bald_executable())
-            .args(["--no-fork", "--icf=safe", "-e", "mainCRTStartup", "-o"])
-            .arg(t.path("app.exe"))
-            .args([&entry, &code])
-            .output()
-            .unwrap();
-        assert!(!output.status.success(), "{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains(".llvm_addrsig"),
-            "{output:?}"
+        let error = run_err(
+            bald("mainCRTStartup", &t.path("app.exe"))
+                .arg("--icf=safe")
+                .args([&entry, &code]),
         );
+        assert!(error.contains(".llvm_addrsig"), "{error}");
         assert_eq!(
             std::fs::read(t.path("app.exe")).unwrap(),
             b"previous output"
@@ -258,11 +242,8 @@ fn safe_icf_uses_clang_metadata_and_rebuilds_after_address_significance_changes(
     assert_eq!(std::fs::read(t.path("app.exe")).unwrap(), image);
     assert_eq!(std::fs::read(t.path("app.pdb")).unwrap(), pdb);
     let warm = command.output().unwrap();
-    assert!(warm.status.success(), "{warm:?}");
-    assert!(
-        String::from_utf8_lossy(&warm.stderr).contains("null-link"),
-        "{warm:?}"
-    );
+    assert_ok(&warm);
+    assert!(stderr(&warm).contains("null-link"), "{warm:?}");
     compile(true);
     run(&mut command);
     let after = targets(&t.path("app.exe"), names.len());
@@ -291,15 +272,8 @@ fn safe_icf_on_arm64_matches_lld_with_compiler_metadata() {
         &["/OPT:REF,SAFEICF"],
         &["mainCRTStartup"],
     );
-    run(Command::new("lld-link")
-        .args([
-            "/entry:mainCRTStartup",
-            "/subsystem:console",
-            "/nodefaultlib",
-            "/export:mainCRTStartup",
-            "/opt:ref,safeicf",
-        ])
-        .arg(format!("/out:{}", t.path("reference.exe").display()))
+    run(lld_link("mainCRTStartup", &t.path("reference.exe"))
+        .args(["/export:mainCRTStartup", "/opt:ref,safeicf"])
         .args([&entry, &code]));
     for name in ["app.exe", "reference.exe"] {
         let image = t.path(name);

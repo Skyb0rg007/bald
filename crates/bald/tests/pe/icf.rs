@@ -1,25 +1,18 @@
 //! ICF preserves graph semantics, physical relocation ownership, and debug aliases.
-use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::*;
-use std::{collections::BTreeMap, path::Path, process::Command};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 #[path = "icf_safe.rs"]
 mod safe;
 
-fn run(command: &mut Command) -> String {
-    let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{command:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
+/// Export name -> RVA, from `llvm-readobj --coff-exports`.
 fn exports(image: &Path) -> BTreeMap<String, u64> {
-    let dump = run(Command::new("llvm-readobj")
-        .arg("--coff-exports")
-        .arg(image));
-    dump.split("Export {")
+    readobj(&["--coff-exports"], image)
+        .split("Export {")
         .skip(1)
         .map(|block| {
             let field = |key: &str| {
@@ -27,26 +20,19 @@ fn exports(image: &Path) -> BTreeMap<String, u64> {
                     .lines()
                     .find_map(|line| line.trim().strip_prefix(key))
                     .unwrap()
-                    .trim()
             };
-            (
-                field("Name:").to_owned(),
-                u64::from_str_radix(field("RVA:").trim_start_matches("0x"), 16).unwrap(),
-            )
+            (field("Name:").trim().to_owned(), hex(field("RVA:")))
         })
         .collect()
 }
+
 fn link(t: &P, output: &str, objs: &[&Path], flags: &[&str], names: &[&str]) {
-    let mut cmd = Command::new(bald_executable());
-    cmd.args(["--no-fork", "-e", "mainCRTStartup", "-o"])
-        .arg(t.path(output))
+    run(bald("mainCRTStartup", &t.path(output))
         .args(flags)
-        .args(objs);
-    for name in names {
-        cmd.arg(format!("/EXPORT:{name}"));
-    }
-    run(&mut cmd);
+        .args(objs)
+        .args(names.iter().map(|name| format!("/EXPORT:{name}"))));
 }
+
 fn available() -> bool {
     if tools() {
         true
@@ -56,27 +42,59 @@ fn available() -> bool {
     }
 }
 
+fn entry(t: &P) -> PathBuf {
+    t.cc("entry.c", "int mainCRTStartup(void) { return 42; }")
+}
+
+/// Assembly for a global function `name` in its own COMDAT section.
+fn comdat(name: &str, body: &str) -> String {
+    format!(".section .text,\"xr\",discard,{name}\n.globl {name}\n{name}:\n{body}\n")
+}
+
+/// Destination of the rel32 `call` whose five bytes at RVA `at` are `call`.
+fn call_destination(at: u64, call: &[u8]) -> u64 {
+    assert_eq!(call[0], 0xe8);
+    (at as i64 + 5 + i32::from_le_bytes(call[1..5].try_into().unwrap()) as i64) as u64
+}
+
+fn call_target(image: &Path, at: u64) -> u64 {
+    call_destination(at, &read_at_rva(image, at, 5))
+}
+
+/// Assert that the code at `rva` starts with `movl $value, %eax`.
+fn assert_movl_eax(image: &Path, rva: u64, value: u32) {
+    let bytes = read_at_rva(image, rva, 5);
+    assert_eq!(bytes[0], 0xb8);
+    assert_eq!(read_u32(&bytes, 1), value);
+}
+
+fn assert_windows_exit_42(image: &Path) {
+    if cfg!(windows) {
+        assert_eq!(Command::new(image).status().unwrap().code(), Some(42));
+    }
+}
+
 #[test]
 fn icf_refines_recursive_relocations_offsets_and_unwind_metadata() {
     if !available() {
         return;
     }
     let t = P::new();
-    let entry = t.cc("entry.c", "int mainCRTStartup(void) { return 42; }");
     // Identical cycles fold. A difference three edges away must propagate all
     // the way to the roots; comparing only initial hashes would miscompile it.
-    let mut objs = vec![entry];
+    let mut objs = vec![entry(&t)];
     let mut names = Vec::new();
     for (prefix, value) in [("a", 21), ("b", 21), ("c", 22)] {
         let mut source = String::new();
         for i in 0..4 {
             let name = format!("{prefix}{i}");
-            names.push(name.clone());
-            source += &format!(".section .text,\"xr\",discard,{name}\n.globl {name}\n{name}:\n");
-            if i == 3 {
-                source += &format!("movl ${value}, %eax\n");
-            }
-            source += &format!("callq {prefix}{}\nretq\n", (i + 1) % 4);
+            let set = if i == 3 {
+                format!("movl ${value}, %eax\n")
+            } else {
+                String::new()
+            };
+            source += &comdat(&name, &format!("{set}callq {prefix}{}\nretq", (i + 1) % 4));
+            names.push(name);
         }
         objs.push(t.cc(&format!("{prefix}.s"), &source));
     }
@@ -91,11 +109,10 @@ fn icf_refines_recursive_relocations_offsets_and_unwind_metadata() {
         assert_ne!(folded[&format!("a{i}")], folded[&format!("c{i}")]);
         assert_ne!(separate[&format!("a{i}")], separate[&format!("b{i}")]);
         let call = folded[&format!("a{i}")] + if i == 3 { 5 } else { 0 };
-        let bytes = read_at_rva(&t.path("fold.exe"), call, 5);
-        assert_eq!(bytes[0], 0xe8);
-        let destination =
-            (call as i64 + 5 + i32::from_le_bytes(bytes[1..5].try_into().unwrap()) as i64) as u64;
-        assert_eq!(destination, folded[&format!("a{}", (i + 1) % 4)]);
+        assert_eq!(
+            call_target(&t.path("fold.exe"), call),
+            folded[&format!("a{}", (i + 1) % 4)]
+        );
     }
     assert!(
         pe_section_bytes(&t.path("fold.exe"), b".text").len()
@@ -109,18 +126,15 @@ fn icf_keeps_object_specific_weak_targets_across_repeated_relocations() {
         return;
     }
     let t = P::new();
-    let entry = t.cc("entry.c", "int mainCRTStartup(void) { return 42; }");
-    let mut objects = vec![entry];
+    let mut objects = vec![entry(&t)];
     for (prefix, value) in [("a", 7), ("b", 42)] {
         let mut source = format!(".weak external\n.set external, {value}\n");
-        // Enough identical COMDATs to span several parallel work batches. The
-        // symbol-table layout repeats in the next object, but its weak target
-        // differs. Neither the repeated references nor that boundary may fold
-        // functions with different relocation values together.
+        // Enough identical COMDATs to span several parallel work batches; the
+        // next object repeats the symbol-table layout with another weak target.
         for i in 0..300 {
-            let name = format!("{prefix}{i}");
-            source += &format!(
-                ".section .text,\"xr\",discard,{name}\n.globl {name}\n{name}:\nmovl $external, %eax\naddl $external, %eax\nretq\n"
+            source += &comdat(
+                &format!("{prefix}{i}"),
+                "movl $external, %eax\naddl $external, %eax\nretq",
             );
         }
         objects.push(t.cc(&format!("{prefix}.s"), &source));
@@ -138,10 +152,8 @@ fn icf_keeps_object_specific_weak_targets_across_repeated_relocations() {
     assert_eq!(symbols["a0"], symbols["a299"]);
     assert_eq!(symbols["b0"], symbols["b299"]);
     assert_ne!(symbols["a0"], symbols["b0"]);
-    for (name, value) in [("a0", 7u32), ("b0", 42)] {
-        let bytes = read_at_rva(&image, symbols[name], 5);
-        assert_eq!(bytes[0], 0xb8);
-        assert_eq!(u32::from_le_bytes(bytes[1..5].try_into().unwrap()), value);
+    for (name, value) in [("a0", 7), ("b0", 42)] {
+        assert_movl_eax(&image, symbols[name], value);
     }
 }
 
@@ -151,7 +163,7 @@ fn icf_external_definitions_preserve_absolute_values_and_section_offsets() {
         return;
     }
     let t = P::new();
-    let mut objects = vec![t.cc("entry.c", "int mainCRTStartup(void) { return 42; }")];
+    let mut objects = vec![entry(&t)];
     for (name, absolute, target, padding) in [
         ("a", "absolute", "interior", 1),
         ("b", "absolute", "interior", 17),
@@ -162,8 +174,9 @@ fn icf_external_definitions_preserve_absolute_values_and_section_offsets() {
         for i in 0..padding {
             source += &format!(".globl pad_{name}_{i}\n.set pad_{name}_{i}, {i}\n");
         }
-        source += &format!(
-            ".section .text,\"xr\",discard,{name}\n.globl {name}\n{name}:\nmovl ${absolute}, %eax\nretq\n.secrel32 {target}\n"
+        source += &comdat(
+            name,
+            &format!("movl ${absolute}, %eax\nretq\n.secrel32 {target}"),
         );
         objects.push(t.cc(&format!("{name}.s"), &source));
     }
@@ -181,46 +194,36 @@ fn icf_external_definitions_preserve_absolute_values_and_section_offsets() {
     objects.push(t.cc("definitions.s", &definitions));
     let objects: Vec<_> = objects.iter().map(|p| p.as_path()).collect();
     let mut images = Vec::new();
-    for (optimization, threads) in [
-        ("/OPT:NOREF,ICF", "1"),
-        ("/OPT:NOREF,ICF", "4"),
-        ("/OPT:NOREF,ICF", "default"),
-        ("/OPT:REF,ICF", "1"),
-        ("/OPT:REF,ICF", "4"),
-        ("/OPT:REF,ICF", "default"),
-    ] {
-        let thread_flag = format!("--threads={threads}");
-        let mut options = vec![optimization];
-        if threads != "default" {
-            options.push(&thread_flag);
-        }
-        link(
-            &t,
-            "external.exe",
-            &objects,
-            &options,
-            &["a", "b", "c", "d"],
-        );
-        let image = t.path("external.exe");
-        let symbols = exports(&image);
-        assert_eq!(symbols["a"], symbols["b"]);
-        assert_ne!(symbols["a"], symbols["c"]);
-        assert_ne!(symbols["a"], symbols["d"]);
-        for (name, absolute, offset) in [
-            ("a", u32::MAX, 4),
-            ("b", u32::MAX, 4),
-            ("c", u32::MAX, 0),
-            ("d", 0x7fffffff, 4),
-        ] {
-            let bytes = read_at_rva(&image, symbols[name], 10);
-            assert_eq!(bytes[0], 0xb8);
-            assert_eq!(
-                u32::from_le_bytes(bytes[1..5].try_into().unwrap()),
-                absolute
+    for optimization in ["/OPT:NOREF,ICF", "/OPT:REF,ICF"] {
+        for threads in ["1", "4", "default"] {
+            let thread_flag = format!("--threads={threads}");
+            let mut options = vec![optimization];
+            if threads != "default" {
+                options.push(&thread_flag);
+            }
+            link(
+                &t,
+                "external.exe",
+                &objects,
+                &options,
+                &["a", "b", "c", "d"],
             );
-            assert_eq!(u32::from_le_bytes(bytes[6..10].try_into().unwrap()), offset);
+            let image = t.path("external.exe");
+            let symbols = exports(&image);
+            assert_eq!(symbols["a"], symbols["b"]);
+            assert_ne!(symbols["a"], symbols["c"]);
+            assert_ne!(symbols["a"], symbols["d"]);
+            for (name, absolute, offset) in [
+                ("a", u32::MAX, 4),
+                ("b", u32::MAX, 4),
+                ("c", u32::MAX, 0),
+                ("d", 0x7fffffff, 4),
+            ] {
+                assert_movl_eax(&image, symbols[name], absolute);
+                assert_eq!(read_u32(&read_at_rva(&image, symbols[name], 10), 6), offset);
+            }
+            images.push(std::fs::read(&image).unwrap());
         }
-        images.push(std::fs::read(&image).unwrap());
     }
     for image in &images[1..] {
         assert_eq!(&images[0], image);
@@ -233,39 +236,36 @@ fn large_icf_preparation_preserves_weak_bindings_and_serial_image() {
         return;
     }
     let t = P::new();
-    let entry = t.cc("entry.c", "int mainCRTStartup(void) { return 42; }");
-    let mut objects = vec![entry];
+    let mut objects = vec![entry(&t)];
     // More than 32K retained candidates exercise parallel ICF partitioning.
     // Half have unique bytes; the others share bytes but have object-specific
     // weak targets. Singleton pruning must preserve both kinds of sections.
     for (prefix, value) in [("a", 7), ("b", 42)] {
         let mut source = format!(".weak external\n.set external, {value}\n");
         for i in 0..17000 {
-            let name = format!("{prefix}{i}");
-            source += &format!(
-                ".section .text,\"xr\",discard,{name}\n.globl {name}\n{name}:\nmovl $external, %eax\n"
+            let unique = if i % 2 != 0 {
+                format!("movl ${}, %edx\n", i * 2 + usize::from(prefix == "b"))
+            } else {
+                String::new()
+            };
+            source += &comdat(
+                &format!("{prefix}{i}"),
+                &format!("movl $external, %eax\n{unique}retq"),
             );
-            if i % 2 != 0 {
-                let unique = i * 2 + usize::from(prefix == "b");
-                source += &format!("movl ${unique}, %edx\n");
-            }
-            source += "retq\n";
         }
         objects.push(t.cc(&format!("{prefix}.s"), &source));
     }
     let objects: Vec<_> = objects.iter().map(|p| p.as_path()).collect();
     let mut images = Vec::new();
     for threads in ["1", "4"] {
-        let output = "large.exe";
-        let thread_flag = format!("--threads={threads}");
         link(
             &t,
-            output,
+            "large.exe",
             &objects,
-            &["/OPT:NOREF,ICF", &thread_flag],
+            &["/OPT:NOREF,ICF", &format!("--threads={threads}")],
             &["a0", "a16998", "a16999", "b0", "b16998", "b16999"],
         );
-        let image = t.path(output);
+        let image = t.path("large.exe");
         let symbols = exports(&image);
         assert_eq!(symbols["a0"], symbols["a16998"]);
         assert_eq!(symbols["b0"], symbols["b16998"]);
@@ -273,10 +273,8 @@ fn large_icf_preparation_preserves_weak_bindings_and_serial_image() {
         assert_ne!(symbols["a0"], symbols["a16999"]);
         assert_ne!(symbols["b0"], symbols["b16999"]);
         assert_ne!(symbols["a16999"], symbols["b16999"]);
-        for (name, value) in [("a0", 7u32), ("a16999", 7), ("b0", 42), ("b16999", 42)] {
-            let bytes = read_at_rva(&image, symbols[name], 5);
-            assert_eq!(bytes[0], 0xb8);
-            assert_eq!(u32::from_le_bytes(bytes[1..5].try_into().unwrap()), value);
+        for (name, value) in [("a0", 7), ("a16999", 7), ("b0", 42), ("b16999", 42)] {
+            assert_movl_eax(&image, symbols[name], value);
         }
         images.push(std::fs::read(&image).unwrap());
     }
@@ -289,7 +287,7 @@ fn icf_singletons_keep_identity_and_outgoing_relocations() {
         return;
     }
     let t = P::new();
-    let entry = t.cc("entry.c", "int mainCRTStartup(void) { return 42; }");
+    let entry = entry(&t);
     let mut source = String::new();
     for (name, body) in [
         ("unique_a", "movl $41, %eax\ncallq unique_b\nretq"),
@@ -298,7 +296,7 @@ fn icf_singletons_keep_identity_and_outgoing_relocations() {
         ("same_b", "callq unique_a\nretq"),
         ("different", "callq unique_b\nretq"),
     ] {
-        source += &format!(".section .text,\"xr\",discard,{name}\n.globl {name}\n{name}: {body}\n");
+        source += &comdat(name, body);
     }
     let object = t.cc("singletons.s", &source);
     for (output, names) in [
@@ -312,23 +310,15 @@ fn icf_singletons_keep_identity_and_outgoing_relocations() {
         let image = t.path(output);
         let symbols = exports(&image);
         assert_ne!(symbols["unique_a"], symbols["unique_b"]);
-        let call = symbols["unique_a"] + 5;
-        let bytes = read_at_rva(&image, call, 5);
-        assert_eq!(bytes[0], 0xe8);
-        let destination =
-            (call as i64 + 5 + i32::from_le_bytes(bytes[1..5].try_into().unwrap()) as i64) as u64;
-        assert_eq!(destination, symbols["unique_b"]);
+        assert_eq!(
+            call_target(&image, symbols["unique_a"] + 5),
+            symbols["unique_b"]
+        );
         if output == "mixed.exe" {
             assert_eq!(symbols["same_a"], symbols["same_b"]);
             assert_ne!(symbols["same_a"], symbols["different"]);
             for (wrapper, target) in [("same_a", "unique_a"), ("different", "unique_b")] {
-                let call = symbols[wrapper];
-                let bytes = read_at_rva(&image, call, 5);
-                assert_eq!(bytes[0], 0xe8);
-                let destination =
-                    (call as i64 + 5 + i32::from_le_bytes(bytes[1..5].try_into().unwrap()) as i64)
-                        as u64;
-                assert_eq!(destination, symbols[target]);
+                assert_eq!(call_target(&image, symbols[wrapper]), symbols[target]);
             }
         }
     }
@@ -350,8 +340,11 @@ fn icf_distinguishes_addends_symbol_offsets_and_associated_metadata() {
         ("d", "data0+4", 1),
         ("e", "data0", 2),
     ] {
-        source += &format!(
-            ".section .text,\"xr\",discard,{name}\n.globl {name}\n{name}: leaq {target}(%rip), %rax\nretq\n.section .xdata,\"dr\",associative,{name}\n.long {metadata}\n"
+        source += &comdat(
+            name,
+            &format!(
+                "leaq {target}(%rip), %rax\nretq\n.section .xdata,\"dr\",associative,{name}\n.long {metadata}"
+            ),
         );
     }
     let obj = t.cc("offsets.s", &source);
@@ -389,12 +382,7 @@ fn icf_distinguishes_addends_symbol_offsets_and_associated_metadata() {
 
 #[test]
 fn folded_clang_and_msvc_functions_keep_debug_aliases_and_execute() {
-    if !available()
-        || Command::new("llvm-pdbutil")
-            .arg("--version")
-            .output()
-            .is_err()
-    {
+    if !available() || !has("llvm-pdbutil") {
         return;
     }
     let t = P::new();
@@ -410,7 +398,7 @@ int mainCRTStartup(void) { return first(20)+second(20); }
         &["-O0", "-ffunction-sections", "-g", "-gcodeview"],
     );
     let mut cases = vec![("clang", clang)];
-    if cfg!(windows) && Command::new("cl").arg("/?").output().is_ok() {
+    if cfg!(windows) && has("cl") {
         let obj = t.path("msvc.obj");
         run(Command::new("cl")
             .args(["/nologo", "/c", "/Od", "/Gy", "/Z7", "/Zl", "/GS-"])
@@ -428,7 +416,8 @@ int mainCRTStartup(void) { return first(20)+second(20); }
             &["/OPT:REF,ICF", "--pdb", pdb.to_str().unwrap()],
             &["first", "second"],
         );
-        let addresses = exports(&t.path(&exe));
+        let image = t.path(&exe);
+        let addresses = exports(&image);
         assert_eq!(addresses["first"], addresses["second"]);
         let dump = run(Command::new("llvm-pdbutil")
             .args(["dump", "-publics", "-globals", "-symbols"])
@@ -436,16 +425,9 @@ int mainCRTStartup(void) { return first(20)+second(20); }
         for name in ["first", "second"] {
             assert!(dump.contains(name), "{dump}");
         }
-        let unwind = run(Command::new("llvm-readobj")
-            .arg("--unwind")
-            .arg(t.path(&exe)));
+        let unwind = readobj(&["--unwind"], &image);
         assert_eq!(unwind.matches("RuntimeFunction {").count(), 2, "{unwind}");
-        if cfg!(windows) {
-            assert_eq!(
-                Command::new(t.path(&exe)).status().unwrap().code(),
-                Some(42)
-            );
-        }
+        assert_windows_exit_42(&image);
     }
 }
 
@@ -487,7 +469,6 @@ retq
     );
     for threads in ["1", "4"] {
         let output = format!("bindings-{threads}.exe");
-        let thread_flag = format!("--threads={threads}");
         link(
             &t,
             &output,
@@ -495,46 +476,38 @@ retq
             &[
                 "/OPT:REF,NOICF",
                 "/alternatename:alias=target",
-                &thread_flag,
+                &format!("--threads={threads}"),
             ],
             &["refs", "target"],
         );
         let image = t.path(&output);
         let symbols = exports(&image);
-        let base = u64::from_str_radix(
-            header_field(&image, "ImageBase").trim_start_matches("0x"),
-            16,
-        )
-        .unwrap();
+        let target = hex(&header_field(&image, "ImageBase")) + symbols["target"];
         let bytes = read_at_rva(&image, symbols["refs"], 64 * 8 + 6);
         for pointer in bytes[..64 * 8].chunks_exact(8) {
-            assert_eq!(
-                u64::from_le_bytes(pointer.try_into().unwrap()),
-                base + symbols["target"]
-            );
+            assert_eq!(u64::from_le_bytes(pointer.try_into().unwrap()), target);
         }
         let data_rva = pe_section(&image, b".data").0;
         assert_eq!(
-            u32::from_le_bytes(bytes[512..516].try_into().unwrap()) as u64,
+            u64::from(read_u32(&bytes, 512)),
             symbols["target"] - data_rva
         );
         let pe = std::fs::read(&image).unwrap();
-        let header = u32::from_le_bytes(pe[0x3c..0x40].try_into().unwrap()) as usize;
-        let sections = u16::from_le_bytes(pe[header + 6..header + 8].try_into().unwrap()) as usize;
-        let optional =
-            u16::from_le_bytes(pe[header + 20..header + 22].try_into().unwrap()) as usize;
-        let section_base = header + 24 + optional;
-        let data_index = (0..sections)
-            .find(|&i| &pe[section_base + i * 40..section_base + i * 40 + 5] == b".data")
+        let u16_at = |at: usize| u16::from_le_bytes(pe[at..at + 2].try_into().unwrap());
+        let header = read_u32(&pe, 0x3c) as usize;
+        let section_base = header + 24 + usize::from(u16_at(header + 20));
+        let data_index = (0..u16_at(header + 6))
+            .find(|&i| {
+                let at = section_base + usize::from(i) * 40;
+                &pe[at..at + 5] == b".data"
+            })
             .unwrap()
             + 1;
         assert_eq!(
-            u16::from_le_bytes(bytes[516..518].try_into().unwrap()) as usize,
+            u16::from_le_bytes(bytes[516..518].try_into().unwrap()),
             data_index
         );
-        if cfg!(windows) {
-            assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
-        }
+        assert_windows_exit_42(&image);
     }
 }
 
@@ -587,9 +560,7 @@ fn output_scheduling_preserves_cross_object_addresses_and_serial_images() {
                     0x1_4000_0000 + symbols[*name]
                 );
             }
-            if cfg!(windows) {
-                assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
-            }
+            assert_windows_exit_42(&image);
             images.push(std::fs::read(image).unwrap());
         }
         assert_eq!(images[0], images[1]);
@@ -613,7 +584,7 @@ fn first_relocation_error_precedes_later_undefined_symbol() {
         .map(|i| 20 + i * 40)
         .find(|&i| &bytes[i..i + 5] == b".data")
         .unwrap();
-    let relocs = u32::from_le_bytes(bytes[data + 24..data + 28].try_into().unwrap()) as usize;
+    let relocs = read_u32(&bytes, data + 24) as usize;
     // The first reference resolves but has an unsupported relocation. The
     // later missing external must not overtake its diagnostic during binding.
     bytes[relocs + 8..relocs + 10].copy_from_slice(&0x7777u16.to_le_bytes());
@@ -623,24 +594,12 @@ fn first_relocation_error_precedes_later_undefined_symbol() {
         ".section .rdata,\"dr\"\n.space 9437184\n",
     );
     for large in [false, true] {
-        let mut command = Command::new(bald_executable());
+        let mut command = bald("mainCRTStartup", &t.path("binding_errors.exe"));
+        command.arg("/OPT:NOREF,NOICF");
         if large {
             command.arg(&padding);
         }
-        let output = command
-            .args([
-                "--no-fork",
-                "-e",
-                "mainCRTStartup",
-                "/OPT:NOREF,NOICF",
-                "-o",
-            ])
-            .arg(t.path("binding_errors.exe"))
-            .args([&references, &definitions])
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        let error = String::from_utf8_lossy(&output.stderr);
+        let error = run_err(command.args([&references, &definitions]));
         assert!(
             error.contains("unsupported AMD64 relocation type 0x7777"),
             "{error}"
