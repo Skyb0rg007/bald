@@ -7,57 +7,60 @@
 
 use bald_test_support_macho::image::*;
 use bald_test_support_macho::macho::*;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const MAIN: &str = "int exported_fn(void) { return 42; }
 int helper(void) { return 7; }
 int main(void) { return exported_fn() + helper(); }";
 
 /// Load commands and header, as llvm-objdump prints them.
-fn private_headers(path: &std::path::Path) -> String {
+fn private_headers(path: &Path) -> String {
     let output = llvm_tool("llvm-objdump")
         .args(["--macho", "--private-headers"])
         .arg(path)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "llvm-objdump: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_success(&output, "llvm-objdump");
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+/// The SDK when the tools are here too; None, silently, otherwise.
+fn tools_and_sdk() -> Option<Sdk> {
+    if !have_tools() {
+        return None;
+    }
+    Sdk::probe()
+}
+
+/// `-arch arm64 -syslibroot <sdk> -lSystem`.
+fn base(sdk: &Sdk) -> [&str; 5] {
+    ["-arch", "arm64", "-syslibroot", &sdk.path, "-lSystem"]
+}
+
 /// Link `MAIN` (or a library) with `flags`; None when the tools are missing.
-fn link(dylib: bool, flags: &[&str]) -> Option<(Md, std::path::PathBuf)> {
+fn link(dylib: bool, flags: &[&str]) -> Option<(Md, PathBuf)> {
     if !have_tools() {
         eprintln!("skipping: no arm64 clang or LLVM tools");
         return None;
     }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK");
-        return None;
-    };
+    let sdk = Sdk::find()?;
     let t = Md::new();
     let object = if dylib {
         t.cc("lib.c", "int lib_fn(void) { return 1; }")
     } else {
         t.cc("main.c", MAIN)
     };
-    let mut all = vec!["-arch", "arm64", "-syslibroot", &sdk, "-lSystem"];
+    let mut all = base(&sdk).to_vec();
     if dylib {
         all.extend(["-dylib", "-install_name", "/x/libq.dylib"]);
     }
     all.extend(flags);
-    let (out, output) = t.link_to(if dylib { "libq.dylib" } else { "a.out" }, &[&object], &all);
-    assert!(
-        output.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let out = t.link_to_ok(if dylib { "libq.dylib" } else { "a.out" }, &[&object], &all);
     Some((t, out))
 }
 
-fn header_flags(path: &std::path::Path) -> String {
+fn header_flags(path: &Path) -> String {
     let headers = private_headers(path);
     headers
         .lines()
@@ -65,6 +68,23 @@ fn header_flags(path: &std::path::Path) -> String {
         .nth(1)
         .unwrap_or_default()
         .to_string()
+}
+
+/// Dylibs `lib<name>.dylib` installed as `/x/lib<name>.dylib`, each defining
+/// `<name>_fn`.
+fn named_dylibs(t: &Md, sdk: &Sdk, names: &[&str]) -> Vec<PathBuf> {
+    names
+        .iter()
+        .map(|name| {
+            let object = t.cc(
+                &format!("{name}.c"),
+                &format!("int {name}_fn(void) {{ return 1; }}"),
+            );
+            let install = format!("/x/lib{name}.dylib");
+            let flags = [&base(sdk)[..], &["-dylib", "-install_name", &install]].concat();
+            t.link_to_ok(&format!("lib{name}.dylib"), &[&object], &flags)
+        })
+        .collect()
 }
 
 /// Apple `ld` marks only a dylib extension-safe, and every dylib without a
@@ -142,8 +162,7 @@ fn single_symbol_export_control() {
     let exports = exports_text(&exe);
     assert!(exports.contains("_main"), "{exports}");
     assert!(!exports.contains("_exported_fn"), "{exports}");
-    let symbols = llvm_tool("llvm-nm").arg("-m").arg(&exe).output().unwrap();
-    let symbols = String::from_utf8_lossy(&symbols.stdout);
+    let symbols = nm_with(&["-m"], &exe);
     assert!(
         symbols
             .lines()
@@ -159,30 +178,14 @@ fn oso_prefix_trims_object_paths() {
         return;
     }
     let t = Md::new();
-    let source = t.path("main.c");
-    std::fs::write(&source, MAIN).unwrap();
-    let object = t.path("main.o");
-    let status = std::process::Command::new("clang")
-        .args(["-target", "arm64-apple-macos11", "-g", "-c"])
-        .arg(&source)
-        .arg("-o")
-        .arg(&object)
-        .status()
-        .unwrap();
-    assert!(status.success());
+    let object = t.cc_with("main.c", MAIN, &["-g"]);
     // The path as clang was given it, which is how it reaches the map.
     let prefix = format!("{}/", t.dir.path().display());
-    let (exe, output) = t.link(
+    let exe = t.link_ok(
         &[&object],
         &["-arch", "arm64", "-static", "-oso_prefix", &prefix],
     );
-    assert!(
-        output.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stabs = llvm_tool("llvm-nm").arg("-pa").arg(&exe).output().unwrap();
-    let stabs = String::from_utf8_lossy(&stabs.stdout);
+    let stabs = nm_with(&["-pa"], &exe);
     let oso = stabs.lines().find(|line| line.contains(" OSO ")).unwrap();
     assert!(oso.ends_with(" main.o"), "{oso}");
 }
@@ -210,13 +213,7 @@ fn search_dylibs_first_prefers_any_dylib() {
     let dylib_dir = t.path("d");
     std::fs::create_dir_all(&archive_dir).unwrap();
     std::fs::create_dir_all(&dylib_dir).unwrap();
-    let status = std::process::Command::new("ar")
-        .arg("rcs")
-        .arg(archive_dir.join("libq.a"))
-        .arg(&lib)
-        .status()
-        .unwrap();
-    assert!(status.success());
+    t.archive("a/libq.a", &[&lib]);
     std::fs::copy(t.path("libq.dylib"), dylib_dir.join("libq.dylib")).unwrap();
     let main = t.cc(
         "use.c",
@@ -249,7 +246,7 @@ fn search_dylibs_first_prefers_any_dylib() {
 /// Accepted as Apple `ld` accepts them.
 #[test]
 fn accepted_ld64_spellings() {
-    let Some((_t, _)) = link(
+    link(
         false,
         &[
             "-objc_abi_version",
@@ -259,88 +256,32 @@ fn accepted_ld64_spellings() {
             "2",
             "-no_application_extension",
         ],
-    ) else {
-        return;
-    };
-}
-
-/// Two dylibs, one of which the program uses.
-fn used_and_unused_dylibs(t: &Md, sdk: &str) -> (std::path::PathBuf, [std::path::PathBuf; 2]) {
-    let mut dylibs = Vec::new();
-    for name in ["used", "unused"] {
-        let object = t.cc(
-            &format!("{name}.c"),
-            &format!("int {name}_fn(void) {{ return 1; }}"),
-        );
-        let file = format!("lib{name}.dylib");
-        let install = format!("/x/lib{name}.dylib");
-        let (path, output) = t.link_to(
-            &file,
-            &[&object],
-            &[
-                "-arch",
-                "arm64",
-                "-syslibroot",
-                sdk,
-                "-lSystem",
-                "-dylib",
-                "-install_name",
-                &install,
-            ],
-        );
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        dylibs.push(path);
-    }
-    let main = t.cc(
-        "main.c",
-        "int used_fn(void); int main(void) { return used_fn(); }",
     );
-    (main, [dylibs[0].clone(), dylibs[1].clone()])
 }
 
 /// `-dead_strip_dylibs` drops a dylib nothing is imported from, unless it
 /// was named with `-needed_library`; libSystem stays, as Apple `ld` keeps it.
 #[test]
 fn dead_strip_dylibs_keeps_needed_ones() {
-    if !have_tools() {
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
+    let Some(sdk) = tools_and_sdk() else {
         return;
     };
     let t = Md::new();
-    let (main, [used, unused]) = used_and_unused_dylibs(&t, &sdk);
-    let base = [
-        "-arch",
-        "arm64",
-        "-syslibroot",
-        &sdk,
-        "-lSystem",
-        "-dead_strip_dylibs",
-    ];
-    let (exe, output) = t.link(&[&main, &used, &unused], &base);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    let dylibs = named_dylibs(&t, &sdk, &["used", "unused"]);
+    let (used, unused) = (&dylibs[0], &dylibs[1]);
+    let main = t.cc(
+        "main.c",
+        "int used_fn(void); int main(void) { return used_fn(); }",
     );
+    let flags = [&base(&sdk)[..], &["-dead_strip_dylibs"]].concat();
+    let exe = t.link_ok(&[&main, used, unused], &flags);
     let headers = private_headers(&exe);
     assert!(headers.contains("/x/libused.dylib"), "{headers}");
     assert!(!headers.contains("/x/libunused.dylib"), "{headers}");
     assert!(headers.contains("libSystem"), "{headers}");
 
-    let mut flags = base.to_vec();
-    flags.extend(["-needed_library", unused.to_str().unwrap()]);
-    let (exe, output) = t.link(&[&main, &used], &flags);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let needed = [&flags[..], &["-needed_library", unused.to_str().unwrap()]].concat();
+    let exe = t.link_ok(&[&main, used], &needed);
     assert!(private_headers(&exe).contains("/x/libunused.dylib"));
 }
 
@@ -348,35 +289,26 @@ fn dead_strip_dylibs_keeps_needed_ones() {
 /// output no longer claims to have none.
 #[test]
 fn reexported_dylib_command() {
-    if !have_tools() {
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
+    let Some(sdk) = tools_and_sdk() else {
         return;
     };
     let t = Md::new();
-    let (_, [_, unused]) = used_and_unused_dylibs(&t, &sdk);
+    let unused = &named_dylibs(&t, &sdk, &["used", "unused"])[1];
     let object = t.cc("umbrella.c", "int umbrella_fn(void) { return 2; }");
-    let (dylib, output) = t.link_to(
+    let dylib = t.link_to_ok(
         "libumbrella.dylib",
         &[&object],
         &[
-            "-arch",
-            "arm64",
-            "-syslibroot",
-            &sdk,
-            "-lSystem",
-            "-dylib",
-            "-install_name",
-            "/x/libumbrella.dylib",
-            "-reexport_library",
-            unused.to_str().unwrap(),
-        ],
-    );
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+            &base(&sdk)[..],
+            &[
+                "-dylib",
+                "-install_name",
+                "/x/libumbrella.dylib",
+                "-reexport_library",
+                unused.to_str().unwrap(),
+            ],
+        ]
+        .concat(),
     );
     let headers = private_headers(&dylib);
     let reexport = headers
@@ -390,10 +322,7 @@ fn reexported_dylib_command() {
 /// `-U` lets one name stay undefined, bound by flat lookup at runtime.
 #[test]
 fn single_dynamic_lookup_name() {
-    if !have_tools() {
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
+    let Some(sdk) = tools_and_sdk() else {
         return;
     };
     let t = Md::new();
@@ -401,20 +330,12 @@ fn single_dynamic_lookup_name() {
         "main.c",
         "int missing(void); int main(void) { return missing(); }",
     );
-    let base = ["-arch", "arm64", "-syslibroot", &sdk, "-lSystem"];
-    let (_, output) = t.link(&[&main], &base);
+    let (_, output) = t.link(&[&main], &base(&sdk));
     assert!(
         !output.status.success(),
         "an undefined name must fail without -U"
     );
-    let mut flags = base.to_vec();
-    flags.extend(["-U", "_missing"]);
-    let (exe, output) = t.link(&[&main], &flags);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let exe = t.link_ok(&[&main], &[&base(&sdk)[..], &["-U", "_missing"]].concat());
     let fixups = fixups_text(&exe);
     assert!(fixups.contains("_missing"), "{fixups}");
 }
@@ -427,7 +348,7 @@ fn bundle_binds_to_its_loader() {
         eprintln!("skipping: not a macOS arm64 host");
         return;
     }
-    let Some(sdk) = sdk_path() else {
+    let Some(sdk) = Sdk::probe() else {
         return;
     };
     let t = Md::new();
@@ -446,27 +367,17 @@ int main(int argc, char **argv) {
         "plugin.c",
         "int host_value(void); int plugin_value(void) { return host_value() + 2; }",
     );
-    let base = ["-arch", "arm64", "-syslibroot", &sdk, "-lSystem"];
-    let mut host_flags = base.to_vec();
-    host_flags.push("-export_dynamic");
-    let (exe, output) = t.link(&[&host], &host_flags);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    let exe = t.link_ok(&[&host], &[&base(&sdk)[..], &["-export_dynamic"]].concat());
+    let bundle = t.link_to_ok(
+        "plugin.bundle",
+        &[&plugin],
+        &[
+            &base(&sdk)[..],
+            &["-bundle", "-bundle_loader", exe.to_str().unwrap()],
+        ]
+        .concat(),
     );
-    let mut bundle_flags = base.to_vec();
-    bundle_flags.extend(["-bundle", "-bundle_loader", exe.to_str().unwrap()]);
-    let (bundle, output) = t.link_to("plugin.bundle", &[&plugin], &bundle_flags);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let status = std::process::Command::new(&exe)
-        .arg(&bundle)
-        .status()
-        .unwrap();
+    let status = Command::new(&exe).arg(&bundle).status().unwrap();
     assert_eq!(status.code(), Some(42));
 }
 
@@ -495,10 +406,7 @@ fn unsigned_output() {
 /// from a root that kept it; for a dead one, nothing.
 #[test]
 fn why_live_reports_the_reference_chain() {
-    if !have_tools() {
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
+    let Some(sdk) = tools_and_sdk() else {
         return;
     };
     let t = Md::new();
@@ -510,17 +418,10 @@ int dead(void) { return leaf(); }
 int main(void) { return middle(); }",
     );
     let flags = [
-        "-arch",
-        "arm64",
-        "-syslibroot",
-        &sdk,
-        "-lSystem",
-        "-dead_strip",
-        "-why_live",
-        "_leaf",
-        "-why_live",
-        "_dead",
-    ];
+        &base(&sdk)[..],
+        &["-dead_strip", "-why_live", "_leaf", "-why_live", "_dead"],
+    ]
+    .concat();
     let (_, output) = t.link(&[&object], &flags);
     assert!(output.status.success());
     let report = String::from_utf8_lossy(&output.stderr);
@@ -558,16 +459,8 @@ fn pagezero_size_moves_the_text_segment() {
 
     let t = Md::new();
     let object = t.cc("main.c", MAIN);
-    let sdk = sdk_path().unwrap();
-    let flags = [
-        "-arch",
-        "arm64",
-        "-syslibroot",
-        &sdk,
-        "-lSystem",
-        "-pagezero_size",
-        "0x1000",
-    ];
+    let sdk = Sdk::probe().unwrap();
+    let flags = [&base(&sdk)[..], &["-pagezero_size", "0x1000"]].concat();
     let (exe, output) = t.link(&[&object], &flags);
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("rounded up to: 0x4000"));
@@ -577,19 +470,12 @@ fn pagezero_size_moves_the_text_segment() {
 }
 
 /// Objects `lib.c` and `main.c` (calling `lib_fn`), and `lib.c` archived.
-fn archive_and_main(t: &Md) -> (std::path::PathBuf, std::path::PathBuf) {
+fn archive_and_main(t: &Md) -> (PathBuf, PathBuf) {
     let lib = t.cc(
         "lib.c",
         "int lib_fn(void) { return 3; } int entry2(void) { return 5; }",
     );
-    let archive = t.path("libq.a");
-    let status = std::process::Command::new("ar")
-        .arg("rcs")
-        .arg(&archive)
-        .arg(&lib)
-        .status()
-        .unwrap();
-    assert!(status.success());
+    let archive = t.archive("libq.a", &[&lib]);
     let main = t.cc(
         "main.c",
         "int lib_fn(void); int main(void) { return lib_fn(); }",
@@ -605,21 +491,14 @@ fn entry_and_forced_undefined_names() {
     if !can_execute_macho() {
         return;
     }
-    let Some(sdk) = sdk_path() else {
+    let Some(sdk) = Sdk::probe() else {
         return;
     };
     let t = Md::new();
     let (archive, main) = archive_and_main(&t);
-    let base = ["-arch", "arm64", "-syslibroot", &sdk, "-lSystem"];
-    let run = |extra: &[&str], inputs: &[&std::path::Path]| {
-        let mut flags = base.to_vec();
-        flags.extend(extra);
-        let (exe, output) = t.link(inputs, &flags);
-        output
-            .status
-            .success()
-            .then(|| std::process::Command::new(&exe).status().unwrap().code())
-            .flatten()
+    let run = |extra: &[&str], inputs: &[&Path]| {
+        let (exe, output) = t.link(inputs, &[&base(&sdk)[..], extra].concat());
+        output.status.success().then(|| exit_code(&exe)).flatten()
     };
     assert_eq!(
         run(
@@ -631,27 +510,19 @@ fn entry_and_forced_undefined_names() {
     assert_eq!(run(&["-e", "_nothere"], &[&main, &archive]), None);
 
     let other = t.cc("other.c", "int main(void) { return 0; }");
-    let (exe, output) = t.link(
+    let exe = t.link_ok(
         &[&other, &archive],
-        &[&base[..], &["-u", "_lib_fn", "-dead_strip"]].concat(),
-    );
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        &[&base(&sdk)[..], &["-u", "_lib_fn", "-dead_strip"]].concat(),
     );
     assert!(nm(&exe).contains("_lib_fn"));
-    let (_, output) = t.link(&[&other], &[&base[..], &["-u", "_nothere"]].concat());
+    let (_, output) = t.link(&[&other], &[&base(&sdk)[..], &["-u", "_nothere"]].concat());
     assert!(!output.status.success());
 }
 
 /// `-order_file` places functions in its order even without dead stripping.
 #[test]
 fn order_file_without_dead_strip() {
-    if !have_tools() {
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
+    let Some(sdk) = tools_and_sdk() else {
         return;
     };
     let t = Md::new();
@@ -662,15 +533,7 @@ int main(void) { return middle(); }",
     );
     let order = t.path("order.txt");
     std::fs::write(&order, "_main\n_leaf\n_middle\n").unwrap();
-    let flags = [
-        "-arch",
-        "arm64",
-        "-syslibroot",
-        &sdk,
-        "-lSystem",
-        "-order_file",
-        order.to_str().unwrap(),
-    ];
+    let flags = [&base(&sdk)[..], &["-order_file", order.to_str().unwrap()]].concat();
     let (exe, output) = t.link(&[&object], &flags);
     assert!(output.status.success());
     let addresses: Vec<u64> = ["_main", "_leaf", "_middle"]
@@ -686,32 +549,18 @@ int main(void) { return middle(); }",
 /// `-hidden-l` links an archive whose globals the image keeps private.
 #[test]
 fn hidden_archive_symbols() {
-    if !have_tools() {
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
+    let Some(sdk) = tools_and_sdk() else {
         return;
     };
     let t = Md::new();
     let (_, main) = archive_and_main(&t);
     let dir = t.path("");
     let flags = [
-        "-arch",
-        "arm64",
-        "-syslibroot",
-        &sdk,
-        "-lSystem",
-        "-export_dynamic",
-        "-L",
-        dir.to_str().unwrap(),
-        "-hidden-lq",
-    ];
-    let (exe, output) = t.link(&[&main], &flags);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+        &base(&sdk)[..],
+        &["-export_dynamic", "-L", dir.to_str().unwrap(), "-hidden-lq"],
+    ]
+    .concat();
+    let exe = t.link_ok(&[&main], &flags);
     assert!(!exports_text(&exe).contains("_lib_fn"));
 }
 
@@ -734,10 +583,7 @@ fn source_version_and_data_in_code_commands() {
 /// less those in atoms dead stripping dropped, as ld64 carries them.
 #[test]
 fn data_in_code_entries_follow_their_code() {
-    if !have_tools() {
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
+    let Some(sdk) = tools_and_sdk() else {
         return;
     };
     let t = Md::new();
@@ -762,14 +608,9 @@ _dead:
     .subsections_via_symbols
 ",
     );
-    let base = ["-arch", "x86_64", "-syslibroot", &sdk, "-lSystem"];
+    let x86_base = ["-arch", "x86_64", "-syslibroot", &sdk.path, "-lSystem"];
     for (extra, entries) in [(&[][..], 2), (&["-dead_strip"][..], 1)] {
-        let (exe, output) = t.link(&[&object], &[&base[..], extra].concat());
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let exe = t.link_ok(&[&object], &[&x86_base[..], extra].concat());
         let headers = private_headers(&exe);
         let command = headers.split("cmd LC_DATA_IN_CODE").nth(1).expect(&headers);
         assert!(
@@ -813,12 +654,7 @@ fn executable_without_dylibs_needs_static() {
     let (_, output) = t.link(&[&object], &["-arch", "arm64"]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("-static"));
-    let (_, output) = t.link(&[&object], &["-arch", "arm64", "-static"]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    t.link_ok(&[&object], &["-arch", "arm64", "-static"]);
 }
 
 /// Chained fixups from macOS 12 on arm64 and 13 on x86_64, as Apple `ld`
@@ -826,10 +662,7 @@ fn executable_without_dylibs_needs_static() {
 /// `-no_fixup_chains` override.
 #[test]
 fn fixup_format_follows_the_deployment_target() {
-    if !have_tools() {
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
+    let Some(sdk) = tools_and_sdk() else {
         return;
     };
     let t = Md::new();
@@ -851,16 +684,11 @@ fn fixup_format_follows_the_deployment_target() {
             version,
             "14.0",
             "-syslibroot",
-            &sdk,
+            &sdk.path,
             "-lSystem",
         ];
         flags.extend(extra);
-        let (exe, output) = t.link(&[object], &flags);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let exe = t.link_ok(&[object], &flags);
         let headers = private_headers(&exe);
         assert_eq!(
             headers.contains("LC_DYLD_CHAINED_FIXUPS"),
@@ -876,65 +704,25 @@ fn fixup_format_follows_the_deployment_target() {
 /// `ld`.
 #[test]
 fn optional_and_unused_dylibs() {
-    if !have_tools() {
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
+    let Some(sdk) = tools_and_sdk() else {
         return;
     };
     let t = Md::new();
-    for name in ["opt", "unused"] {
-        let object = t.cc(
-            &format!("{name}.c"),
-            &format!("int {name}_fn(void) {{ return 1; }}"),
-        );
-        let file = format!("lib{name}.dylib");
-        let install = format!("/x/lib{name}.dylib");
-        let (_, output) = t.link_to(
-            &file,
-            &[&object],
-            &[
-                "-arch",
-                "arm64",
-                "-syslibroot",
-                &sdk,
-                "-lSystem",
-                "-dylib",
-                "-install_name",
-                &install,
-            ],
-        );
-        assert!(output.status.success());
-    }
+    named_dylibs(&t, &sdk, &["opt", "unused"]);
     let main = t.cc(
         "main.c",
         "extern int opt_fn(void) __attribute__((weak_import));
 int main(void) { return opt_fn ? opt_fn() : 0; }",
     );
     // An object naming libunused for auto-linking, and nothing from it.
-    let autolink = t.cc_for(
-        "arm64-apple-macos11",
+    let autolink = t.cc(
         "autolink.S",
         "    .linker_option \"-lunused\"\n    .text\n    .globl _unrelated\n_unrelated:\n    ret\n",
     );
     let dir = t.path("");
-    let (exe, output) = t.link(
+    let exe = t.link_ok(
         &[&main, &autolink],
-        &[
-            "-arch",
-            "arm64",
-            "-syslibroot",
-            &sdk,
-            "-lSystem",
-            "-L",
-            dir.to_str().unwrap(),
-            "-lopt",
-        ],
-    );
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        &[&base(&sdk)[..], &["-L", dir.to_str().unwrap(), "-lopt"]].concat(),
     );
     let headers = private_headers(&exe);
     let weak = headers
@@ -953,7 +741,7 @@ fn all_load_is_not_positional() {
     if !can_execute_macho() {
         return;
     }
-    let Some(sdk) = sdk_path() else {
+    let Some(sdk) = Sdk::probe() else {
         return;
     };
     let t = Md::new();
@@ -962,28 +750,11 @@ fn all_load_is_not_positional() {
         "__attribute__((constructor)) static void loaded(void) {}
 int category_marker = 7;",
     );
-    let archive = t.path("libcat.a");
-    let status = std::process::Command::new("ar")
-        .arg("rcs")
-        .arg(&archive)
-        .arg(&category)
-        .status()
-        .unwrap();
-    assert!(status.success());
+    let archive = t.archive("libcat.a", &[&category]);
     let main = t.cc("main.c", "int main(void) { return 0; }");
     for extra in [&["-all_load"][..], &["-all_load", "-dead_strip"][..]] {
         // The flag after the archive, where a positional reading ignored it.
-        let flags = [
-            &["-arch", "arm64", "-syslibroot", &sdk, "-lSystem"][..],
-            extra,
-        ]
-        .concat();
-        let (exe, output) = t.link(&[&main, &archive], &flags);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let exe = t.link_ok(&[&main, &archive], &[&base(&sdk)[..], extra].concat());
         assert!(nm(&exe).contains("_category_marker") || extra.contains(&"-dead_strip"));
         assert!(nm(&exe).contains("loaded"), "{extra:?}: {}", nm(&exe));
     }
