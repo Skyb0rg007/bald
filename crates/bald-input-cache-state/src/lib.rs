@@ -1,15 +1,30 @@
 use bald_cache_gc_codec::GcPreParts;
+use bald_env::CacheMode;
 use bald_input_cache_format::{CacheHeader, Loaded, MergeScanSec, load};
 use bald_input_cache_io::{touch_modified, write_at};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SymbolSlot};
+use bald_input_name::NameHashKeys;
+use bald_input_storage::LinkStorage;
 use bald_input_types::{
     CacheRecordId, DynamicSymbolId, GsymMeta, SectionNameLength, SymbolTableId,
 };
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 use bald_cache_metadata_types::*;
+
+/// Poison is not propagated here: a poisoned lock means another thread
+/// already panicked; take the guard and let that error surface.
+trait LockIgnoringPoison<T> {
+    fn lock_ignoring_poison(&self) -> MutexGuard<'_, T>;
+}
+
+impl<T> LockIgnoringPoison<T> for Mutex<T> {
+    fn lock_ignoring_poison(&self) -> MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
 
 /// Immutable access to the cache loaded at link startup.
 #[repr(transparent)]
@@ -68,10 +83,11 @@ impl<'link> CacheRead<'link> {
     }
 
     #[inline]
-    pub fn output_path(self) -> Option<&'link std::path::Path> {
+    pub fn output_path(self) -> Option<&'link Path> {
         self.0.map(CacheSession::output_path)
     }
-    pub fn cache_path(self) -> Option<&'link std::path::Path> {
+
+    pub fn cache_path(self) -> Option<&'link Path> {
         self.0.map(CacheSession::cache_path)
     }
 }
@@ -106,17 +122,17 @@ impl<'link> CacheCommit<'link> {
     }
 
     #[inline]
-    pub fn cache_path(self) -> Option<&'link std::path::Path> {
+    pub fn cache_path(self) -> Option<&'link Path> {
         self.0.map(CacheSession::cache_path)
     }
 
     #[inline]
-    pub fn output_path(self) -> Option<&'link std::path::Path> {
+    pub fn output_path(self) -> Option<&'link Path> {
         self.0.map(CacheSession::output_path)
     }
 
     #[inline]
-    pub fn name_hash_keys(self) -> Option<&'link bald_input_name::NameHashKeys> {
+    pub fn name_hash_keys(self) -> Option<&'link NameHashKeys> {
         self.0.map(CacheSession::name_hash_keys)
     }
 }
@@ -127,9 +143,6 @@ const _: [(); std::mem::size_of::<Option<&CacheSession<'_>>>()] =
     [(); std::mem::size_of::<CacheRecorder<'_>>()];
 const _: [(); std::mem::size_of::<Option<&CacheSession<'_>>>()] =
     [(); std::mem::size_of::<CacheCommit<'_>>()];
-
-#[inline]
-fn ignore_best_effort_io<T>(_result: std::io::Result<T>) {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ArgumentIdentity {
@@ -215,7 +228,7 @@ pub struct Record<'link> {
 struct CacheConfiguration<'link> {
     cache_path: PathBuf,
     output_path: PathBuf,
-    name_hash_keys: &'link bald_input_name::NameHashKeys,
+    name_hash_keys: &'link NameHashKeys,
     loaded: Option<Loaded<'link>>,
     arguments: ArgumentIdentity,
     incremental: bool,
@@ -251,57 +264,45 @@ struct OutputMetadata {
 }
 
 impl OutputMetadata {
+    /// Publish one output fact; `set` returns whether it was already set.
+    fn publish(
+        &self,
+        finished: &AtomicBool,
+        kind: OutputMetadataKind,
+        set: impl FnOnce(&mut OutputMetadataSnapshot) -> bool,
+    ) -> Result<(), CacheInvariantError> {
+        let mut state = self.state.lock_ignoring_poison();
+        ensure_recording(finished)?;
+        if set(&mut state) {
+            return Err(CacheInvariantError::DuplicateOutputMetadata(kind));
+        }
+        Ok(())
+    }
+
     fn record_build_id(
         &self,
         finished: &AtomicBool,
         record: BuildIdRecord,
     ) -> Result<(), CacheInvariantError> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        ensure_recording(finished)?;
-        if state.build_id.replace(record).is_some() {
-            return Err(CacheInvariantError::DuplicateOutputMetadata(
-                OutputMetadataKind::BuildId,
-            ));
-        }
-        Ok(())
+        self.publish(finished, OutputMetadataKind::BuildId, |state| {
+            state.build_id.replace(record).is_some()
+        })
     }
 
     fn record_symtab(&self, finished: &AtomicBool, offset: u64) -> Result<(), CacheInvariantError> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        ensure_recording(finished)?;
-        if state.symbol_tables.symtab_offset.replace(offset).is_some() {
-            return Err(CacheInvariantError::DuplicateOutputMetadata(
-                OutputMetadataKind::SymbolTable,
-            ));
-        }
-        Ok(())
+        self.publish(finished, OutputMetadataKind::SymbolTable, |state| {
+            state.symbol_tables.symtab_offset.replace(offset).is_some()
+        })
     }
 
     fn record_dynsym(&self, finished: &AtomicBool, offset: u64) -> Result<(), CacheInvariantError> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        ensure_recording(finished)?;
-        if state.symbol_tables.dynsym_offset.replace(offset).is_some() {
-            return Err(CacheInvariantError::DuplicateOutputMetadata(
-                OutputMetadataKind::DynamicSymbolTable,
-            ));
-        }
-        Ok(())
+        self.publish(finished, OutputMetadataKind::DynamicSymbolTable, |state| {
+            state.symbol_tables.dynsym_offset.replace(offset).is_some()
+        })
     }
 
     fn snapshot(&self) -> OutputMetadataSnapshot {
-        *self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        *self.state.lock_ignoring_poison()
     }
 }
 
@@ -347,7 +348,7 @@ impl<'link> CacheSession<'link> {
     fn new(
         cache_path: PathBuf,
         output_path: PathBuf,
-        name_hash_keys: &'link bald_input_name::NameHashKeys,
+        name_hash_keys: &'link NameHashKeys,
         loaded: Option<Loaded<'link>>,
         args_hash: u64,
         rename_args_hash: u64,
@@ -381,15 +382,15 @@ impl<'link> CacheSession<'link> {
         }
     }
 
-    fn cache_path(&self) -> &std::path::Path {
+    fn cache_path(&self) -> &Path {
         &self.configuration.cache_path
     }
 
-    fn output_path(&self) -> &std::path::Path {
+    fn output_path(&self) -> &Path {
         &self.configuration.output_path
     }
 
-    fn name_hash_keys(&self) -> &bald_input_name::NameHashKeys {
+    fn name_hash_keys(&self) -> &NameHashKeys {
         self.configuration.name_hash_keys
     }
 
@@ -397,21 +398,23 @@ impl<'link> CacheSession<'link> {
         self.configuration.loaded.as_ref()
     }
 
+    /// The pending records, or None (with the violation recorded) once
+    /// recording has finished.
+    fn pending_records(&self) -> Option<MutexGuard<'_, PendingRecords<'link>>> {
+        let pending = self.recording.pending_records.lock_ignoring_poison();
+        if let Err(error) = ensure_recording(&self.recording.finished) {
+            self.record_invariant(error);
+            return None;
+        }
+        Some(pending)
+    }
+
     fn with_record_mut<T>(
         &self,
         record: CacheRecordId,
         update: impl FnOnce(&mut Record<'link>) -> T,
     ) -> Option<T> {
-        let mut pending = self
-            .recording
-            .pending_records
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Err(error) = self.ensure_recording() {
-            self.record_invariant(error);
-            return None;
-        }
-        match pending.record_mut(record) {
+        match self.pending_records()?.record_mut(record) {
             Ok(record) => Some(update(record)),
             Err(error) => {
                 self.record_invariant(error);
@@ -420,29 +423,16 @@ impl<'link> CacheSession<'link> {
         }
     }
 
-    #[inline]
-    fn ensure_recording(&self) -> Result<(), CacheInvariantError> {
-        ensure_recording(&self.recording.finished)
-    }
-
     #[cold]
     fn record_invariant(&self, error: CacheInvariantError) {
-        let mut first = self
-            .recording
-            .invariant_error
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut first = self.recording.invariant_error.lock_ignoring_poison();
         if first.is_none() {
             *first = Some(error);
         }
     }
 
     fn invariant_error(&self) -> Option<CacheInvariantError> {
-        *self
-            .recording
-            .invariant_error
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        *self.recording.invariant_error.lock_ignoring_poison()
     }
 }
 
@@ -458,6 +448,7 @@ pub struct Note<'link> {
     /// The file's hash, when `data` is a big-endian object transcoded in place.
     pub content_hash: Option<u64>,
 }
+
 pub fn note_input<'link>(
     cache: CacheRecorder<'link>,
     path: &str,
@@ -466,30 +457,22 @@ pub fn note_input<'link>(
     content_hash: Option<u64>,
 ) {
     if let Some(session) = cache.0 {
-        // Poison is not propagated in this file: a poisoned lock means another
-        // thread ALREADY panicked; take the guard and let that error surface.
-        session
-            .recording
-            .notes
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(Note {
-                path: path.to_owned(),
-                size: data.len() as u64,
-                mtime_ns,
-                data,
-                content_hash,
-            });
+        session.recording.notes.lock_ignoring_poison().push(Note {
+            path: path.to_owned(),
+            size: data.len() as u64,
+            mtime_ns,
+            data,
+            content_hash,
+        });
     }
 }
 
-pub fn note_miss(cache: CacheRecorder<'_>, path: &std::path::Path) {
+pub fn note_miss(cache: CacheRecorder<'_>, path: &Path) {
     if let Some(session) = cache.0 {
         session
             .recording
             .misses
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .lock_ignoring_poison()
             .push(path.to_string_lossy().into_owned());
     }
 }
@@ -678,15 +661,9 @@ pub fn append_record_merge_scans<'link>(
     let Some(session) = cache.0 else {
         return false;
     };
-    let mut pending = session
-        .recording
-        .pending_records
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Err(error) = session.ensure_recording() {
-        session.record_invariant(error);
+    let Some(mut pending) = session.pending_records() else {
         return false;
-    }
+    };
     let mut any_miss = false;
     for (record, section, hit) in entries {
         let Some(record) = record else {
@@ -711,15 +688,7 @@ pub fn push_record<'link>(
     record: Record<'link>,
 ) -> Option<CacheRecordId> {
     let session = cache.0?;
-    let mut pending = session
-        .recording
-        .pending_records
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Err(error) = session.ensure_recording() {
-        session.record_invariant(error);
-        return None;
-    }
+    let mut pending = session.pending_records()?;
     let Some(id) = CacheRecordId::from_index(pending.entries.len()) else {
         session.status.null_allowed.store(false, Ordering::Relaxed);
         session.status.stale.store(true, Ordering::Relaxed);
@@ -785,27 +754,15 @@ pub fn finish_recording<'link>(
     if let Some(error) = session.invariant_error() {
         return Err(error);
     }
-    let mut pending = session
-        .recording
-        .pending_records
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let records = std::mem::take(&mut pending.entries);
-    drop(pending);
-    let notes = std::mem::take(
-        &mut *session
+    let records = std::mem::take(
+        &mut session
             .recording
-            .notes
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            .pending_records
+            .lock_ignoring_poison()
+            .entries,
     );
-    let misses = std::mem::take(
-        &mut *session
-            .recording
-            .misses
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    );
+    let notes = std::mem::take(&mut *session.recording.notes.lock_ignoring_poison());
+    let misses = std::mem::take(&mut *session.recording.misses.lock_ignoring_poison());
     let output = session.recording.output.snapshot();
     Ok(FinalizedCache {
         cache,
@@ -823,17 +780,17 @@ pub fn finish_recording<'link>(
 /// Call before input expansion. Never fails: a missing, torn, or
 /// mismatched cache file reads as absent.
 pub fn open_for_output<'link>(
-    storage: &'link bald_input_storage::LinkStorage,
-    mode: &bald_env::CacheMode,
-    output: &std::path::Path,
+    storage: &'link LinkStorage,
+    mode: &CacheMode,
+    output: &Path,
     args_hash: u64,
     rename_args_hash: u64,
     incremental: bool,
 ) -> Option<CacheSession<'link>> {
     let path = match mode {
-        bald_env::CacheMode::Disabled => return None,
-        bald_env::CacheMode::Path(path) => path.clone(),
-        bald_env::CacheMode::Default => {
+        CacheMode::Disabled => return None,
+        CacheMode::Path(path) => path.clone(),
+        CacheMode::Default => {
             let mut s = output.as_os_str().to_owned();
             s.push(".bald-cache");
             PathBuf::from(s)
@@ -844,19 +801,13 @@ pub fn open_for_output<'link>(
     // Zero is the disabled sentinel in the on-disk format. Preserve real
     // hashes that happen to land there by nudging them during the one setup
     // transition rather than relying on later setter ordering.
-    let args_hash = if args_hash == 0 { 1 } else { args_hash };
-    let rename_args_hash = if rename_args_hash == 0 {
-        1
-    } else {
-        rename_args_hash
-    };
     Some(CacheSession::new(
         path,
         output.to_path_buf(),
         name_hash_keys,
         loaded,
-        args_hash,
-        rename_args_hash,
+        args_hash.max(1),
+        rename_args_hash.max(1),
         incremental,
     ))
 }
@@ -872,7 +823,7 @@ pub fn set_recent_fast_relink_best_effort(cache: CacheCommit<'_>, value: bool) {
         return;
     };
     let patch = CacheHeader::recent_relink_patch(value);
-    ignore_best_effort_io(write_at(&file, patch.bytes(), patch.offset() as u64));
+    let _ = write_at(&file, patch.bytes(), patch.offset() as u64);
 }
 
 /// Force the output's dirty pages to disk BEFORE recording its stat.
@@ -889,8 +840,8 @@ pub fn sync_output_best_effort(cache: CacheCommit<'_>) {
     if let Some(out) = cache.0.map(CacheSession::output_path)
         && let Ok(file) = std::fs::File::open(out)
     {
-        ignore_best_effort_io(file.sync_data());
-        ignore_best_effort_io(touch_modified(out));
+        let _ = file.sync_data();
+        let _ = touch_modified(out);
     }
 }
 

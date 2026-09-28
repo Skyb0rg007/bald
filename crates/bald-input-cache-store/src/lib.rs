@@ -1,17 +1,12 @@
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use bald_cache_gc_codec::GcPreParts;
-use bald_input_cache_fingerprint::PatchBlobInputs;
-use bald_input_cache_fingerprint::PatchBlobPlan;
-use bald_input_cache_fingerprint::decode_patch_blob;
-use bald_input_cache_format::CacheEntryRecord;
-use bald_input_cache_format::CacheHeader;
-use bald_input_cache_format::CacheNoteRecord;
-use bald_input_cache_format::CacheOutputIdentity;
-use bald_input_cache_format::Key;
-use bald_input_cache_format::MergeScanSec;
-use bald_input_cache_format::cache_notes_encoded_len;
-use bald_input_cache_format::encode_cache_notes;
+use bald_cache_gc_codec::{GcPreEncodePlan, GcPreParts};
+use bald_input_cache_fingerprint::{PatchBlobInputs, PatchBlobPlan, decode_patch_blob};
+use bald_input_cache_format::{
+    CacheEntryRecord, CacheHeader, CacheNoteRecord, CacheOutputIdentity, Key, MergeScanSec,
+    cache_notes_encoded_len, encode_cache_notes,
+};
 use bald_input_cache_io::{stat_path, write_at};
 use bald_input_cache_state::{
     CacheCommit, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData, Record,
@@ -19,14 +14,8 @@ use bald_input_cache_state::{
     incremental_enabled, mark_cache_stale, null_allowed, push_record,
     set_recent_fast_relink_best_effort, set_record_gcpre, sync_output_best_effort,
 };
-use bald_input_fingerprint::Fingerprint;
-use bald_input_fingerprint::eh_records;
-use bald_input_fingerprint::fingerprint;
-use bald_input_fingerprint::probe_hash;
-use bald_input_types::{CacheRecordId, GsymMeta};
-
-#[inline]
-fn ignore_best_effort_io<T>(_result: std::io::Result<T>) {}
+use bald_input_fingerprint::{Fingerprint, eh_records, fingerprint, probe_hash};
+use bald_input_types::{CacheRecordId, GsymMeta, SectionNameLength};
 
 struct CacheLayout(usize);
 
@@ -86,7 +75,7 @@ pub fn finalize_output_best_effort(cache: CacheCommit<'_>) {
     }
     if let Ok(file) = std::fs::OpenOptions::new().write(true).open(cache_path) {
         let patch = CacheHeader::output_identity_patch(identity);
-        ignore_best_effort_io(write_at(&file, patch.bytes(), patch.offset() as u64));
+        let _ = write_at(&file, patch.bytes(), patch.offset() as u64);
     }
 }
 
@@ -94,7 +83,7 @@ pub fn finalize_output_best_effort(cache: CacheCommit<'_>) {
 pub struct CachedParseTables<'link> {
     pub globals: &'link [GsymMeta],
     pub comdat_signatures: &'link [GsymMeta],
-    pub section_name_lengths: &'link [bald_input_types::SectionNameLength],
+    pub section_name_lengths: &'link [SectionNameLength],
 }
 
 pub fn lookup<'link>(
@@ -165,16 +154,9 @@ pub fn mergescan<'link>(cache: CacheRead<'link>, path: &str) -> Option<&'link [u
 }
 
 /// Attach a whole pass's merge-section scan tables to their files' pending
-/// records, under ONE pair of lock acquisitions.
-///
-/// The per-section form this replaces took the record-index mutex and the
-/// records mutex for every section, from every worker in the scan's
-/// `par_iter` — 9391 sections x 2 contended locks on the mold self-link,
-/// measured at 2-5 ms of pure contention (merge_scan 1.0-1.8 ms with
-/// BALD_CACHE=0 against 3.0-7.1 ms with the cache on, which is the
-/// default). Recording after the parallel pass also makes each file's
-/// section order deterministic — it was whatever order the workers
-/// happened to finish in.
+/// records under one lock acquisition, rather than contending per section
+/// from every scan worker. Recording after the parallel pass also makes each
+/// file's section order deterministic.
 pub fn record_mergescan_batch<'link>(
     cache: CacheRecorder<'link>,
     entries: impl Iterator<Item = (Option<CacheRecordId>, MergeScanSec<'link>, bool)>,
@@ -197,7 +179,7 @@ pub struct ParsedFileRecord<'link> {
     pub symtab_hash: u64,
     pub meta: &'link [GsymMeta],
     pub sig: &'link [GsymMeta],
-    pub seclens: &'link [bald_input_types::SectionNameLength],
+    pub seclens: &'link [SectionNameLength],
     pub hit: bool,
 }
 
@@ -253,7 +235,23 @@ pub fn record<'link>(
 /// is an accelerator rather than linker state, so persistence failure is
 /// deliberately non-fatal and a stale commit marker forces a future miss.
 pub fn persist_best_effort(cache: FinalizedCache<'_>) {
-    ignore_best_effort_io(try_persist(cache));
+    let _ = try_persist(cache);
+}
+
+/// Where one record's variable-length tables go in the cache file.
+struct EntryPlan<'r, 'link> {
+    meta: usize,
+    sig: usize,
+    seclens: usize,
+    gc: usize,
+    gc_len: usize,
+    gc_plan: Option<GcPreEncodePlan<'link>>,
+    mergescan: usize,
+    mergescan_len: usize,
+    mergescan_plan: MergeScanEncodePlan<'r, 'link>,
+    patch: usize,
+    patch_len: usize,
+    patch_plan: Option<PatchBlobPlan<'r>>,
 }
 
 fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
@@ -337,30 +335,31 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
     // child, and it is what makes shape-preserving patches provable later.
     let fingerprints: Vec<Option<Fingerprint>> =
         records.iter().map(|r| fingerprint(r.data)).collect();
-    let mut entry_meta_offs = Vec::with_capacity(count);
+    let mut plans = Vec::with_capacity(count);
     for (r, fp) in records.iter().zip(&fingerprints) {
-        let m = layout.take(std::mem::size_of_val(r.meta))?;
-        let sg = layout.take(std::mem::size_of_val(r.sig))?;
-        let sl = layout.take(std::mem::size_of_val(r.seclens))?;
+        let meta = layout.take(std::mem::size_of_val(r.meta))?;
+        let sig = layout.take(std::mem::size_of_val(r.sig))?;
+        let seclens = layout.take(std::mem::size_of_val(r.seclens))?;
         layout.align(8)?;
-        let gc_plan = match r.gcpre {
-            Some(parts) => Some(
+        let gc_plan = r
+            .gcpre
+            .map(|parts| {
                 parts
                     .encode_plan()
-                    .ok_or_else(|| std::io::Error::other("invalid GC cache record layout"))?,
-            ),
-            None => None,
-        };
-        let gp_len = gc_plan.map_or(0, |plan| plan.encoded_len());
-        let gp = layout.take(gp_len)?;
+                    .ok_or_else(|| std::io::Error::other("invalid GC cache record layout"))
+            })
+            .transpose()?;
+        let gc_len = gc_plan.map_or(0, |plan| plan.encoded_len());
+        let gc = layout.take(gc_len)?;
         layout.align(8)?;
         let mergescan_plan = MergeScanEncodePlan::new(&r.mergescan)
             .ok_or_else(|| std::io::Error::other("invalid merge-scan cache record layout"))?;
-        let ms_len = mergescan_plan.encoded_len();
-        let ms = layout.take(ms_len)?;
+        let mergescan_len = mergescan_plan.encoded_len();
+        let mergescan = layout.take(mergescan_len)?;
         layout.align(8)?;
-        let patch_plan = match fp {
-            Some(fingerprint) => Some(
+        let patch_plan = fp
+            .as_ref()
+            .map(|fingerprint| {
                 PatchBlobPlan::new(PatchBlobInputs {
                     fingerprint,
                     jobs: &r.jobs,
@@ -373,26 +372,25 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
                     symtab_off,
                     dynsym_off,
                 })
-                .ok_or_else(|| std::io::Error::other("invalid patch cache record layout"))?,
-            ),
-            None => None,
-        };
-        let pb_len = patch_plan.map_or(0, |plan| plan.encoded_len());
-        let pb = layout.take(pb_len)?;
-        entry_meta_offs.push((
-            m,
-            sg,
-            sl,
-            gp,
-            gp_len,
-            ms,
-            ms_len,
-            pb,
-            pb_len,
+                .ok_or_else(|| std::io::Error::other("invalid patch cache record layout"))
+            })
+            .transpose()?;
+        let patch_len = patch_plan.map_or(0, |plan| plan.encoded_len());
+        let patch = layout.take(patch_len)?;
+        plans.push(EntryPlan {
+            meta,
+            sig,
+            seclens,
+            gc,
+            gc_len,
             gc_plan,
+            mergescan,
+            mergescan_len,
             mergescan_plan,
+            patch,
+            patch_len,
             patch_plan,
-        ));
+        });
         layout.align(8)?;
     }
     let notes_off = layout.position();
@@ -439,21 +437,7 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
     )
     .ok_or_else(|| std::io::Error::other("cache notes exceed their wire representation"))?;
     let mut path_cursor = paths_off;
-    for (i, (r, offsets)) in records.iter().zip(&entry_meta_offs).enumerate() {
-        let &(
-            moff,
-            soff,
-            sloff,
-            gpoff,
-            gplen,
-            msoff,
-            mslen,
-            pboff,
-            pblen,
-            gc_plan,
-            mergescan_plan,
-            patch_plan,
-        ) = offsets;
+    for (i, (r, plan)) in records.iter().zip(&plans).enumerate() {
         CacheEntryRecord {
             path_offset: path_cursor,
             path_len: r.path.len(),
@@ -462,19 +446,19 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
             symbol_count: r.nsyms,
             first_global: r.first_global,
             string_table_len: r.strtab_len,
-            metadata_offset: moff,
+            metadata_offset: plan.meta,
             symbol_table_hash: r.symtab_hash,
             metadata_count: r.meta.len(),
-            signature_offset: soff,
+            signature_offset: plan.sig,
             signature_count: r.sig.len(),
-            section_lengths_offset: sloff,
+            section_lengths_offset: plan.seclens,
             section_lengths_count: r.seclens.len(),
-            gc_precompute_offset: gpoff,
-            gc_precompute_len: gplen,
-            merge_scan_offset: msoff,
-            merge_scan_len: mslen,
-            patch_offset: pboff,
-            patch_len: pblen,
+            gc_precompute_offset: plan.gc,
+            gc_precompute_len: plan.gc_len,
+            merge_scan_offset: plan.mergescan,
+            merge_scan_len: plan.mergescan_len,
+            patch_offset: plan.patch,
+            patch_len: plan.patch_len,
         }
         .encode_at(&mut buf, i)
         .ok_or_else(|| {
@@ -484,34 +468,41 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
         path_cursor = path_cursor
             .checked_add(r.path.len())
             .ok_or_else(|| std::io::Error::other("cache path cursor overflow"))?;
-        let mb: &[u8] = bytemuck::cast_slice(r.meta);
-        cache_range_mut(&mut buf, moff, mb.len())?.copy_from_slice(mb);
-        let sb: &[u8] = bytemuck::cast_slice(r.sig);
-        cache_range_mut(&mut buf, soff, sb.len())?.copy_from_slice(sb);
-        let slb: &[u8] = bytemuck::cast_slice(r.seclens);
-        cache_range_mut(&mut buf, sloff, slb.len())?.copy_from_slice(slb);
-        if let Some(plan) = gc_plan {
-            plan.encode_into(cache_range_mut(&mut buf, gpoff, gplen)?)
+        for (offset, bytes) in [
+            (plan.meta, bytemuck::cast_slice::<_, u8>(r.meta)),
+            (plan.sig, bytemuck::cast_slice(r.sig)),
+            (plan.seclens, bytemuck::cast_slice(r.seclens)),
+        ] {
+            cache_range_mut(&mut buf, offset, bytes.len())?.copy_from_slice(bytes);
+        }
+        if let Some(gc_plan) = plan.gc_plan {
+            gc_plan
+                .encode_into(cache_range_mut(&mut buf, plan.gc, plan.gc_len)?)
                 .ok_or_else(|| std::io::Error::other("GC cache write diverged from its plan"))?;
         }
-        mergescan_plan
-            .encode_into(cache_range_mut(&mut buf, msoff, mslen)?)
+        plan.mergescan_plan
+            .encode_into(cache_range_mut(
+                &mut buf,
+                plan.mergescan,
+                plan.mergescan_len,
+            )?)
             .ok_or_else(|| {
                 std::io::Error::other("merge-scan cache write diverged from its plan")
             })?;
-        if let Some(plan) = patch_plan {
-            plan.encode_into(cache_range_mut(&mut buf, pboff, pblen)?)
+        if let Some(patch_plan) = plan.patch_plan {
+            patch_plan
+                .encode_into(cache_range_mut(&mut buf, plan.patch, plan.patch_len)?)
                 .ok_or_else(|| std::io::Error::other("patch cache write diverged from its plan"))?;
         }
     }
     replace_cache_atomically(path, &buf)
 }
 
-fn cache_temporary_path(path: &std::path::Path) -> std::path::PathBuf {
+fn cache_temporary_path(path: &Path) -> PathBuf {
     path.with_extension(format!("bald-cache.tmp.{}", std::process::id()))
 }
 
-fn replace_cache_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+fn replace_cache_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let temporary = cache_temporary_path(path);
     let result = std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, path));
     let Err(error) = result else {
@@ -530,19 +521,6 @@ fn replace_cache_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Re
         )),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Patch-support fingerprinting (incremental stage 2).
-//
-// A changed object whose SHAPE is unchanged — identical section table,
-// symbol table, string tables, relocation sections, merge/eh-frame/note
-// content — and whose byte drift stays outside every relocation window
-// can be patched into the existing output: copy the new section bytes
-// into their recorded slots and restore the previously-applied bytes over
-// each relocation window. With all link-visible state identical, the
-// result is byte-identical to a full relink BY CONSTRUCTION: relaxation
-// decisions read only window bytes (identical), applied values depend
-// only on unchanged state, and non-window bytes are the raw input copy.
 
 /// Merge-scan blob: `u32 nsecs, u32 offsets_bytes`, then per section `u32 shndx,
 /// u32 nfrags, offsets bytes, pad-to-8, frags bytes` — frag tables carry
@@ -625,10 +603,8 @@ impl<'records, 'link> MergeScanEncodePlan<'records, 'link> {
 }
 
 /// Fuzzing entry (hidden): the on-disk decoders behind the warm-relink
-/// cache. The cache is bald's own state, but it lives on disk where torn
-/// writes and corruption are facts of life — round 72 pinned "corrupted
-/// cache never changes output"; this pins "corrupted cache never panics"
-/// at the decoder level, under coverage guidance.
+/// cache, which lives on disk where torn writes and corruption are facts of
+/// life. A corrupted cache must never panic.
 #[doc(hidden)]
 pub fn fuzz_decoders(data: &[u8]) {
     let _ = decode_patch_blob(data);

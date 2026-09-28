@@ -4,8 +4,11 @@ use bald_input_name::file_identity;
 #[cfg(unix)]
 use bald_input_name::metadata_identity;
 use bald_input_name::{MetadataIdentity, NH_KEY_WORDS, NameHashKeys};
+use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, SectionId, SectionNameLength};
+use rustc_hash::FxHashMap;
 use std::mem::{align_of, size_of};
+use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 
@@ -30,24 +33,14 @@ const HEADER_NOTES_LEN: usize = 80;
 const HEADER_BUILD_ID_OFF: usize = 88;
 const HEADER_BUILD_ID_LEN: usize = 96;
 const HEADER_BUILD_ID_KIND: usize = 100; // 0 = none, 1 = content hash, 2 = explicit
-/// Identity of the bald binary that WROTE this cache.
+/// Identity of the bald binary that wrote this cache.
 ///
 /// The per-file tables here are derived by linker code — fragment shard
-/// layouts, `GsymMeta` contents, merge-scan blob geometry. A cache written by
-/// a different build can be internally consistent and still be misparsed by
-/// this one: bumping `NSH` from 8 to 16 changed the merge-scan blob's stride
-/// and made an old cache panic the reader (`range start index 31 out of range
-/// for slice of length 0`). Every other validator here checks the INPUTS —
-/// size, mtime, content probes — and none of them notice that the *linker*
-/// changed.
-///
-/// The documented guarantee ("corruption at worst forces a full relink") held
-/// for damaged bytes, which the tests cover, and not for a structurally
-/// different but self-consistent file. This closes that: a cache is only
-/// served to the binary that wrote it. Bumping MAGIC by hand would fix one
-/// instance; this fixes the class, at the cost of one full relink after every
-/// linker rebuild — which is the correct behaviour, since the tables are
-/// derived from linker code.
+/// layouts, `GsymMeta` contents, merge-scan blob geometry — so a cache written
+/// by a different build can be internally consistent and still be misparsed by
+/// this one. Every other validator checks the inputs, not the linker. A cache
+/// is therefore only served to the binary that wrote it, at the cost of one
+/// full relink after every linker rebuild.
 const HEADER_EXE_ID: usize = 104;
 const HEADER_RENAME_ARGS: usize = 112;
 const HEADER_INCREMENTAL: usize = 101; // layout had --incremental slack
@@ -398,35 +391,48 @@ where
     MP: AsRef<str>,
     DP: AsRef<str>,
 {
-    let mut len = NOTES_HEADER_LEN;
-    for path in notes {
-        len = len
-            .checked_add(NOTE_RECORD_HEADER_LEN)?
-            .checked_add(path.as_ref().len())?;
-        len = align8(len)?;
+    fn records_len(
+        mut len: usize,
+        header: usize,
+        paths: impl Iterator<Item = impl AsRef<str>>,
+    ) -> Option<usize> {
+        for path in paths {
+            len = align8(len.checked_add(header)?.checked_add(path.as_ref().len())?)?;
+        }
+        Some(len)
     }
-    for path in misses {
-        len = len
-            .checked_add(PATH_RECORD_HEADER_LEN)?
-            .checked_add(path.as_ref().len())?;
-        len = align8(len)?;
+    let len = records_len(NOTES_HEADER_LEN, NOTE_RECORD_HEADER_LEN, notes)?;
+    let len = records_len(len, PATH_RECORD_HEADER_LEN, misses)?;
+    records_len(len, PATH_RECORD_HEADER_LEN, direct_inputs)
+}
+
+/// Write path-only records from `offset`; returns the offset after them.
+fn encode_path_records(
+    data: &mut [u8],
+    mut offset: usize,
+    paths: impl Iterator<Item = impl AsRef<str>>,
+) -> Option<usize> {
+    for path in paths {
+        let path = path.as_ref();
+        let path_len = u32::try_from(path.len()).ok()?;
+        let record_end = offset.checked_add(PATH_RECORD_HEADER_LEN)?;
+        data.get(offset..record_end)?;
+        put_u32(data, offset, path_len);
+        let path_end = record_end.checked_add(path.len())?;
+        data.get_mut(record_end..path_end)?
+            .copy_from_slice(path.as_bytes());
+        offset = align8(path_end)?;
     }
-    for path in direct_inputs {
-        len = len
-            .checked_add(PATH_RECORD_HEADER_LEN)?
-            .checked_add(path.as_ref().len())?;
-        len = align8(len)?;
-    }
-    Some(len)
+    Some(offset)
 }
 
 /// Encode the variable-width notes manifest. Callers size `data` with
 /// `cache_notes_encoded_len`; all hashing stays in the teardown caller so the
 /// wire-format crate never reads input files or adds work to the link path.
 pub fn encode_cache_notes<'a, N, M, D, MP, DP>(
-    mut notes: N,
-    mut misses: M,
-    mut direct_inputs: D,
+    notes: N,
+    misses: M,
+    direct_inputs: D,
     data: &mut [u8],
 ) -> Option<()>
 where
@@ -444,7 +450,7 @@ where
     put_u32(data, 4, miss_count);
     put_u32(data, 8, direct_count);
     let mut offset = NOTES_HEADER_LEN;
-    for note in &mut notes {
+    for note in notes {
         let path_len = u32::try_from(note.path.len()).ok()?;
         let record_end = offset.checked_add(NOTE_RECORD_HEADER_LEN)?;
         data.get(offset..record_end)?;
@@ -457,28 +463,8 @@ where
             .copy_from_slice(note.path.as_bytes());
         offset = align8(path_end)?;
     }
-    for path in &mut misses {
-        let path = path.as_ref();
-        let path_len = u32::try_from(path.len()).ok()?;
-        let record_end = offset.checked_add(PATH_RECORD_HEADER_LEN)?;
-        data.get(offset..record_end)?;
-        put_u32(data, offset, path_len);
-        let path_end = record_end.checked_add(path.len())?;
-        data.get_mut(record_end..path_end)?
-            .copy_from_slice(path.as_bytes());
-        offset = align8(path_end)?;
-    }
-    for path in &mut direct_inputs {
-        let path = path.as_ref();
-        let path_len = u32::try_from(path.len()).ok()?;
-        let record_end = offset.checked_add(PATH_RECORD_HEADER_LEN)?;
-        data.get(offset..record_end)?;
-        put_u32(data, offset, path_len);
-        let path_end = record_end.checked_add(path.len())?;
-        data.get_mut(record_end..path_end)?
-            .copy_from_slice(path.as_bytes());
-        offset = align8(path_end)?;
-    }
+    let offset = encode_path_records(data, offset, misses)?;
+    let offset = encode_path_records(data, offset, direct_inputs)?;
     (offset == data.len()).then_some(())
 }
 
@@ -643,7 +629,7 @@ pub struct EntryView<'link> {
 }
 
 pub struct Loaded<'link> {
-    pub index: rustc_hash::FxHashMap<&'link [u8], EntryView<'link>>,
+    pub index: FxHashMap<&'link [u8], EntryView<'link>>,
     /// Null-link header state from the previous link (see module docs).
     pub args_hash: u64,
     pub rename_args_hash: u64,
@@ -662,6 +648,7 @@ pub struct Loaded<'link> {
     pub incremental: bool,
     pub recent_relink: bool,
 }
+
 /// One merge section's scan result, recorded for the cache rewrite. The
 /// byte slices are Pod casts of the arena (or cache-mmap) tables.
 #[derive(Clone, Copy)]
@@ -678,12 +665,7 @@ pub struct MergeScanSec<'link> {
 pub fn exe_identity() -> u64 {
     static ID: OnceLock<u64> = OnceLock::new();
     *ID.get_or_init(|| {
-        // `current_exe`, not /proc/self/exe: there is no /proc on macOS, so
-        // the metadata call failed there and this returned 0 for every build.
-        // A stored 0 then matched the running 0 and the guard passed, which
-        // made the whole check inert on exactly the platform where it was
-        // needed — a rebuilt linker kept being handed the previous binary's
-        // cache, so source changes appeared to have no effect.
+        // `current_exe`, not /proc/self/exe, which macOS lacks.
         let Ok(exe) = std::env::current_exe() else {
             return 0;
         };
@@ -712,10 +694,7 @@ pub fn exe_identity() -> u64 {
     })
 }
 
-pub fn load<'link>(
-    storage: &'link bald_input_storage::LinkStorage,
-    path: &std::path::Path,
-) -> Option<Loaded<'link>> {
+pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'link>> {
     let file = std::fs::File::open(path).ok()?;
     // SAFETY: standard mmap caveat; a concurrently rewritten cache is
     // replaced by rename, so an open mapping stays consistent.
@@ -742,54 +721,37 @@ pub fn load<'link>(
     } else {
         &[]
     };
-    let mut index = rustc_hash::FxHashMap::default();
-    index.reserve(count);
-    for i in 0..count {
-        let decoded = CacheEntryRecord::decode_at(data, i)?;
-        let entry_off = decoded.wire_offset;
-        let entry = decoded.record;
-        let path_off = entry.path_offset;
-        let path_len = entry.path_len;
-        let meta_off = entry.metadata_offset;
-        let meta_count = entry.metadata_count;
-        let meta_len = meta_count.checked_mul(size_of::<GsymMeta>())?;
-        let sig_off = entry.signature_offset;
-        let sig_count = entry.signature_count;
-        let sig_len = sig_count.checked_mul(size_of::<GsymMeta>())?;
-        let sl_off = entry.section_lengths_offset;
-        let sl_count = entry.section_lengths_count;
-        let sl_len = sl_count.checked_mul(size_of::<u32>())?;
-        let gp_off = entry.gc_precompute_offset;
-        let gp_len = entry.gc_precompute_len;
-        let ms_off = entry.merge_scan_offset;
-        let ms_len = entry.merge_scan_len;
-        let pb_off = entry.patch_offset;
-        let pb_len = entry.patch_len;
-        if path_off.checked_add(path_len)? > data.len()
-            || !meta_off.is_multiple_of(align_of::<GsymMeta>())
-            || meta_off.checked_add(meta_len)? > data.len()
-            || !sig_off.is_multiple_of(align_of::<GsymMeta>())
-            || sig_off.checked_add(sig_len)? > data.len()
-            || !sl_off.is_multiple_of(align_of::<SectionNameLength>())
-            || sl_off.checked_add(sl_len)? > data.len()
-            || !gp_off.is_multiple_of(8)
-            || gp_off.checked_add(gp_len)? > data.len()
-            || !ms_off.is_multiple_of(8)
-            || ms_off.checked_add(ms_len)? > data.len()
-            || !pb_off.is_multiple_of(8)
-            || pb_off.checked_add(pb_len)? > data.len()
-        {
+    // An aligned, in-bounds region of the cache, or None to reject it.
+    let span = |offset: usize, len: usize, align: usize| -> Option<&'link [u8]> {
+        if !offset.is_multiple_of(align) {
             return None;
         }
-        let meta: &'link [GsymMeta] = bytemuck::cast_slice(&data[meta_off..meta_off + meta_len]);
-        let sig: &'link [GsymMeta] = bytemuck::cast_slice(&data[sig_off..sig_off + sig_len]);
-        let seclens: &'link [SectionNameLength] =
-            bytemuck::cast_slice(&data[sl_off..sl_off + sl_len]);
-        let gcpre: &'link [u8] = &data[gp_off..gp_off + gp_len];
-        let mergescan: &'link [u8] = &data[ms_off..ms_off + ms_len];
-        let patch: &'link [u8] = &data[pb_off..pb_off + pb_len];
+        data.get(offset..offset.checked_add(len)?)
+    };
+    let mut index = FxHashMap::default();
+    index.reserve(count);
+    for i in 0..count {
+        let DecodedCacheEntry {
+            wire_offset: entry_off,
+            record: entry,
+        } = CacheEntryRecord::decode_at(data, i)?;
+        let (path_off, path_len) = (entry.path_offset, entry.path_len);
+        let path = span(path_off, path_len, 1)?;
+        let meta_len = entry.metadata_count.checked_mul(size_of::<GsymMeta>())?;
+        let meta = span(entry.metadata_offset, meta_len, align_of::<GsymMeta>())?;
+        let sig_len = entry.signature_count.checked_mul(size_of::<GsymMeta>())?;
+        let sig = span(entry.signature_offset, sig_len, align_of::<GsymMeta>())?;
+        let seclens_len = entry.section_lengths_count.checked_mul(size_of::<u32>())?;
+        let seclens = span(
+            entry.section_lengths_offset,
+            seclens_len,
+            align_of::<SectionNameLength>(),
+        )?;
+        let gcpre = span(entry.gc_precompute_offset, entry.gc_precompute_len, 8)?;
+        let mergescan = span(entry.merge_scan_offset, entry.merge_scan_len, 8)?;
+        let patch = span(entry.patch_offset, entry.patch_len, 8)?;
         index.insert(
-            &data[path_off..path_off + path_len],
+            path,
             EntryView {
                 size: entry.size,
                 mtime_ns: entry.mtime_ns,
@@ -797,9 +759,9 @@ pub fn load<'link>(
                 first_global: entry.first_global,
                 strtab_len: entry.string_table_len,
                 symtab_hash: entry.symbol_table_hash,
-                meta,
-                sig,
-                seclens,
+                meta: bytemuck::cast_slice(meta),
+                sig: bytemuck::cast_slice(sig),
+                seclens: bytemuck::cast_slice(seclens),
                 gcpre,
                 mergescan,
                 patch,
@@ -833,6 +795,7 @@ pub fn load<'link>(
 mod wire_format_tests {
     use super::*;
     use bald_cache_gc_codec::GcPreParts;
+    use bald_input_name::NameHashContext;
 
     #[test]
     fn gc_precompute_layout_requires_representable_structure() {
@@ -866,7 +829,6 @@ mod wire_format_tests {
         valid.encode_into(&mut exact).unwrap();
         assert!(GcPreParts::decode(&exact, 0, 0).is_some());
     }
-    use bald_input_name::NameHashContext;
 
     #[test]
     fn header_and_entry_codec_preserve_the_existing_wire_layout() {

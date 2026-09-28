@@ -1,16 +1,24 @@
+//! Patch changed objects into an existing output.
+//!
+//! A changed object whose shape is unchanged — identical section table,
+//! symbol table, string tables, relocation sections, merge/eh-frame/note
+//! content — and whose byte drift stays outside every relocation window can
+//! be patched into the existing output: copy the new section bytes into
+//! their recorded slots and restore the previously-applied bytes over each
+//! relocation window. With all link-visible state identical, the result is
+//! byte-identical to a full relink by construction: relaxation decisions
+//! read only window bytes (identical), applied values depend only on
+//! unchanged state, and non-window bytes are the raw input copy.
+
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_elf::{
     Arch, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE, R_AARCH64_PREL16,
     R_AARCH64_PREL32, R_AARCH64_PREL64, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_NONE,
     R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };
-use bald_input_cache_fingerprint::PatchBlobView;
-use bald_input_cache_fingerprint::decode_patch_blob;
-use bald_input_fingerprint::Fingerprint;
-use bald_input_fingerprint::fingerprint;
-use bald_input_fingerprint::sorted_rela_offsets;
-use bald_input_fingerprint::win_range;
-use bald_input_types::{SectionId, SymbolId};
+use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
+use bald_input_fingerprint::{Fingerprint, fingerprint, sorted_rela_offsets, win_range};
+use bald_input_types::{SectionId, SymbolId, incremental_slot_of};
 
 /// How one drifted section is patched.
 pub enum PatchMode {
@@ -110,6 +118,30 @@ pub struct PatchSec {
     /// Stored-winhash refresh (resized sections move their windows).
     pub winhash_field_off: usize,
     pub new_winhash: u64,
+}
+
+impl PatchSec {
+    /// Refresh a section's stored hashes without writing to the output.
+    fn refresh_only(
+        sechash_field_off: usize,
+        new_sechash: u64,
+        winhash_field_off: usize,
+        new_winhash: u64,
+    ) -> Self {
+        Self {
+            out_off: None,
+            size: 0,
+            src_off: 0,
+            mode: PatchMode::Window {
+                windows: Vec::new(),
+                zero_to: 0,
+            },
+            sechash_field_off,
+            new_sechash,
+            winhash_field_off,
+            new_winhash,
+        }
+    }
 }
 
 pub struct PatchFile {
@@ -218,21 +250,17 @@ pub fn build_patch_file(
     }
     let pb = decode_patch_blob(cached.patch)?;
     let fp = fingerprint(&data)?;
-    if fp.arch != pb.arch {
-        return None;
-    }
-    if fp.secs.len() != pb.sechash.len() {
-        return None;
-    }
-    if fp.shdr_hash != pb.shdr_hash {
-        return None;
-    }
-    if fp.strtab_hash != pb.strtab_hash {
+    if fp.arch != pb.arch
+        || fp.secs.len() != pb.sechash.len()
+        || fp.shdr_hash != pb.shdr_hash
+        || fp.strtab_hash != pb.strtab_hash
+    {
         return None;
     }
     let patch_blob_file_off = cached.patch_file_off;
     let nsec = fp.secs.len();
     let mut secs = Vec::new();
+    // Stored per-symbol sizes to refresh, when the symtab drifted.
     let mut symsize_commits = Vec::new();
     let mut resized: Vec<bool> = vec![false; nsec];
     // Sections whose body drift was approved via ANY patch mode this round
@@ -280,19 +308,12 @@ pub fn build_patch_file(
             // Not in the output (gc'd or stripped): the drift is
             // irrelevant, but refresh the stored hash on commit. Size
             // drift of an unplaced section never moves the layout.
-            secs.push(PatchSec {
-                out_off: None,
-                size: 0,
-                src_off: 0,
-                mode: PatchMode::Window {
-                    windows: Vec::new(),
-                    zero_to: 0,
-                },
+            secs.push(PatchSec::refresh_only(
                 sechash_field_off,
-                new_sechash: sec.sechash,
+                sec.sechash,
                 winhash_field_off,
-                new_winhash: sec.winhash,
-            });
+                sec.winhash,
+            ));
             continue;
         };
         if !size_drift && sec.winhash == pb.winhash[i] {
@@ -313,7 +334,7 @@ pub fn build_patch_file(
             // resize patch; the copy only covers the layout size, so the
             // slot tail must be re-zeroed to match a scratch link.
             let zero_to = if pb.incremental && cached.incremental && pb.flags[i] & 2 != 0 {
-                bald_input_types::incremental_slot_of(job_size)
+                incremental_slot_of(job_size)
             } else {
                 0
             };
@@ -332,10 +353,9 @@ pub fn build_patch_file(
         }
         // Size drift, or window drift after an earlier drift patch (the
         // output's relocation positions are the PREVIOUS content's, which
-        // the snapshot tracks): the transplant path. Note a same-size edit
-        // whose windows moved lands here too — new_size == old layout size
-        // is fine, the slot check is then trivially equal.
-        // Size drift: sound only under --incremental slack, within the
+        // the snapshot tracks): the transplant path. A same-size edit whose
+        // windows moved lands here too; the slot check is then trivially equal.
+        // Sound only under --incremental slack, within the
         // SAME quantized slot (the layout after the section is a function
         // of the slot), with a stored rela snapshot to transplant from,
         // pairwise-identical (info, addend) relocation records, and only
@@ -351,10 +371,11 @@ pub fn build_patch_file(
             return None;
         }
         let old_size = pb.sizes[i] as u64;
-        if job_size != old_size
-            || bald_input_types::incremental_slot_of(sec.body.len as u64)
-                != bald_input_types::incremental_slot_of(old_size)
-        {
+        // old relocation offsets are positions in the PREVIOUS content
+        // (which may itself have drifted within the slot via an earlier
+        // patch); the slot is the readable bound, not the layout-time size.
+        let slot = incremental_slot_of(old_size);
+        if job_size != old_size || incremental_slot_of(sec.body.len as u64) != slot {
             return None;
         }
         let snapshot = pb.relocation_snapshot(section)?;
@@ -393,10 +414,6 @@ pub fn build_patch_file(
             let old_off = rd_u64(o, 0)?;
             let new_off = rd_u64(n, 0)?;
             let width = kind.width();
-            // old_off is a position in the PREVIOUS content (which may
-            // itself have drifted within the slot via an earlier patch);
-            // the slot is the readable bound, not the layout-time size.
-            let slot = bald_input_types::incremental_slot_of(old_size);
             if old_off + width > slot || new_off + width > sec.body.len as u64 {
                 return None;
             }
@@ -414,7 +431,7 @@ pub fn build_patch_file(
             src_off: sec.body.offset,
             mode: PatchMode::Resize {
                 new_size: sec.body.len as u64,
-                slot: bald_input_types::incremental_slot_of(old_size),
+                slot,
                 transplants,
                 snapshot_file_off: patch_blob_file_off + snapshot.offset,
                 new_rela: new_rela.to_vec(),
@@ -435,19 +452,12 @@ pub fn build_patch_file(
             return None;
         }
         let hash_fields = pb.hash_field_offsets(section)?;
-        secs.push(PatchSec {
-            out_off: None,
-            size: 0,
-            src_off: 0,
-            mode: PatchMode::Window {
-                windows: Vec::new(),
-                zero_to: 0,
-            },
-            sechash_field_off: patch_blob_file_off + hash_fields.section,
-            new_sechash: fp.secs[i].sechash,
-            winhash_field_off: patch_blob_file_off + hash_fields.relocation_window,
-            new_winhash: fp.secs[i].winhash,
-        });
+        secs.push(PatchSec::refresh_only(
+            patch_blob_file_off + hash_fields.section,
+            fp.secs[i].sechash,
+            patch_blob_file_off + hash_fields.relocation_window,
+            fp.secs[i].winhash,
+        ));
     }
     if defer_symtab {
         let symtab_section = pb.symtab_idx?;
@@ -506,10 +516,7 @@ pub fn build_patch_file(
                 });
             }
         }
-        // Commit the whole new sym-size array (cheap, and keeps every
-        // unchanged entry in sync too) via the section-hash mechanism:
-        // store per-entry pwrites for the CHANGED ones.
-        let mut size_field_writes = secs_symsize_commits(patch_blob_file_off, &pb, &fp)?;
+        symsize_commits = secs_symsize_commits(patch_blob_file_off, &pb, &fp)?;
         let hash_fields = pb.hash_field_offsets(symtab_section)?;
         secs.push(PatchSec {
             out_off: None,
@@ -521,7 +528,6 @@ pub fn build_patch_file(
             winhash_field_off: patch_blob_file_off + hash_fields.relocation_window,
             new_winhash: fp.secs[i].winhash,
         });
-        symsize_commits.append(&mut size_field_writes);
     }
     if defer_eh {
         // Instruction deletion also rewrites constant FDE ranges. Such bodies
@@ -621,19 +627,12 @@ pub fn build_patch_file(
             });
         }
         // All FDEs skipped (nothing emitted): still refresh the hashes.
-        secs.push(PatchSec {
-            out_off: None,
-            size: 0,
-            src_off: 0,
-            mode: PatchMode::Window {
-                windows: Vec::new(),
-                zero_to: 0,
-            },
-            sechash_field_off: patch_blob_file_off + hash_fields.section,
-            new_sechash: sec.sechash,
-            winhash_field_off: patch_blob_file_off + hash_fields.relocation_window,
-            new_winhash: sec.winhash,
-        });
+        secs.push(PatchSec::refresh_only(
+            patch_blob_file_off + hash_fields.section,
+            sec.sechash,
+            patch_blob_file_off + hash_fields.relocation_window,
+            sec.winhash,
+        ));
     }
     Some(PatchFile {
         path: c.path.to_owned(),
