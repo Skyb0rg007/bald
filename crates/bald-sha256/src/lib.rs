@@ -84,21 +84,30 @@ fn sha256_scalar(msg: &[u8]) -> [u8; 32] {
         compress(&mut h, &mut w, block.try_into().unwrap());
     }
 
-    // The tail (leftover bytes) plus padding — 0x80, zeros, then the 64-bit
-    // big-endian bit length — spills into one block, or two when the leftover
-    // leaves no room for the length. Built in a small stack buffer, no alloc.
-    let rem = &msg[full..];
-    let mut tail = [0u8; 128];
-    tail[..rem.len()].copy_from_slice(rem);
-    tail[rem.len()] = 0x80;
-    let blocks = if rem.len() >= 56 { 2 } else { 1 };
-    let total = blocks * 64;
-    let bitlen = (msg.len() as u64).wrapping_mul(8);
-    tail[total - 8..total].copy_from_slice(&bitlen.to_be_bytes());
+    let (tail, total) = padded_tail(msg);
     for block in tail[..total].chunks_exact(64) {
         compress(&mut h, &mut w, block.try_into().unwrap());
     }
+    digest_bytes(&h)
+}
 
+/// The tail (leftover bytes after the last full block) plus padding — 0x80,
+/// zeros, then the 64-bit big-endian bit length — and its length: one block,
+/// or two when the leftover leaves no room for the length.
+#[inline]
+fn padded_tail(msg: &[u8]) -> ([u8; 128], usize) {
+    let rem = &msg[msg.len() & !63..];
+    let mut tail = [0u8; 128];
+    tail[..rem.len()].copy_from_slice(rem);
+    tail[rem.len()] = 0x80;
+    let total = if rem.len() >= 56 { 128 } else { 64 };
+    let bitlen = (msg.len() as u64).wrapping_mul(8);
+    tail[total - 8..total].copy_from_slice(&bitlen.to_be_bytes());
+    (tail, total)
+}
+
+#[inline]
+fn digest_bytes(h: &[u32; 8]) -> [u8; 32] {
     let mut out = [0u8; 32];
     for (i, v) in h.iter().enumerate() {
         out[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes());
@@ -228,15 +237,7 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
         block(&mut state0, &mut state1, unsafe { msg.as_ptr().add(off) });
         off += 64;
     }
-    // Tail + padding in a stack buffer (see the scalar path).
-    let rem = &msg[full..];
-    let mut tail = [0u8; 128];
-    tail[..rem.len()].copy_from_slice(rem);
-    tail[rem.len()] = 0x80;
-    let blocks = if rem.len() >= 56 { 2 } else { 1 };
-    let total = blocks * 64;
-    let bitlen = (msg.len() as u64).wrapping_mul(8);
-    tail[total - 8..total].copy_from_slice(&bitlen.to_be_bytes());
+    let (tail, total) = padded_tail(msg);
     let mut t = 0;
     while t < total {
         // SAFETY: `total` is one or two complete blocks in `tail`.
@@ -255,11 +256,7 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
         _mm_storeu_si128(h.as_mut_ptr() as *mut __m128i, abcd);
         _mm_storeu_si128(h.as_mut_ptr().add(4) as *mut __m128i, efgh);
     }
-    let mut out = [0u8; 32];
-    for (i, v) in h.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes());
-    }
-    out
+    digest_bytes(&h)
 }
 
 /// SHA-256 via the ARMv8 crypto extensions. `sha256h`/`sha256h2` advance the
@@ -332,15 +329,7 @@ unsafe fn sha256_arm(msg: &[u8]) -> [u8; 32] {
         block(&mut state0, &mut state1, unsafe { msg.as_ptr().add(off) });
         off += 64;
     }
-    // Tail + padding in a stack buffer (see the scalar path).
-    let rem = &msg[full..];
-    let mut tail = [0u8; 128];
-    tail[..rem.len()].copy_from_slice(rem);
-    tail[rem.len()] = 0x80;
-    let blocks = if rem.len() >= 56 { 2 } else { 1 };
-    let total = blocks * 64;
-    let bitlen = (msg.len() as u64).wrapping_mul(8);
-    tail[total - 8..total].copy_from_slice(&bitlen.to_be_bytes());
+    let (tail, total) = padded_tail(msg);
     let mut t = 0;
     while t < total {
         // SAFETY: `total` is one or two complete blocks in `tail`.
@@ -354,11 +343,7 @@ unsafe fn sha256_arm(msg: &[u8]) -> [u8; 32] {
         vst1q_u32(h.as_mut_ptr(), state0);
         vst1q_u32(h.as_mut_ptr().add(4), state1);
     }
-    let mut out = [0u8; 32];
-    for (i, v) in h.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes());
-    }
-    out
+    digest_bytes(&h)
 }
 
 #[cfg(test)]

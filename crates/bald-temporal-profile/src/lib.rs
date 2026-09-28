@@ -6,8 +6,10 @@ use anyhow::{Context, Result, bail, ensure};
 use bald_binary_read::{read_u16_le, read_u64_le};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+const INDEXED_MAGIC: u64 = 0x8169666f72706cff;
+
 pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
-    if bytes.starts_with(&0x8169666f72706cffu64.to_le_bytes()) {
+    if bytes.starts_with(&INDEXED_MAGIC.to_le_bytes()) {
         indexed(bytes)
     } else if raw::has_format(bytes) {
         raw::read(bytes)
@@ -188,7 +190,7 @@ mod tests {
         for input in [
             b":temporal_prof_traces\n".as_slice(),
             b":ir\n",
-            &0x8169666f72706cffu64.to_le_bytes(),
+            &INDEXED_MAGIC.to_le_bytes(),
         ] {
             assert!(read(input).is_err());
         }

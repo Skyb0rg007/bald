@@ -1,6 +1,8 @@
 //! Link-phase timing, resource accounting, and Chrome trace output.
 
 use anyhow::{Context, Result};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// One measured link phase.
@@ -29,13 +31,28 @@ pub struct Timer {
     last_usage: ResourceUsage,
     last_arena: usize,
     samples: Vec<PhaseSample>,
-    arena_total: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    arena_total: Option<Arc<AtomicUsize>>,
 }
 
 #[derive(Clone, Copy, Default)]
 pub struct Usage {
     cpu_secs: f64,
     minor_faults: i64,
+}
+
+impl Usage {
+    /// Growth since `earlier`, clamped at zero.
+    fn since(self, earlier: Usage) -> Usage {
+        Usage {
+            cpu_secs: (self.cpu_secs - earlier.cpu_secs).max(0.0),
+            minor_faults: (self.minor_faults - earlier.minor_faults).max(0),
+        }
+    }
+
+    fn add(&mut self, other: Usage) {
+        self.cpu_secs += other.cpu_secs;
+        self.minor_faults += other.minor_faults;
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -133,7 +150,7 @@ impl Timer {
         trace: bool,
         start: Instant,
         pre_fork_usage: Option<Usage>,
-        arena_total: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+        arena_total: Option<Arc<AtomicUsize>>,
     ) -> Self {
         // Kernel resource counters start at exec (and therefore include the
         // loader/pre-main work that `start`'s wall clock cannot observe). In a
@@ -170,22 +187,25 @@ impl Timer {
         &self.samples
     }
 
+    fn enabled(&self) -> bool {
+        self.print || self.capture || self.trace
+    }
+
     pub fn phase(&mut self, name: &str) {
-        if self.print || self.capture || self.trace {
+        if self.enabled() {
             let now = Instant::now();
             let usage = resource_usage();
             let wall = now.duration_since(self.last).as_secs_f64();
-            let own_cpu = (usage.own.cpu_secs - self.last_usage.own.cpu_secs).max(0.0);
-            let child_cpu = (usage.children.cpu_secs - self.last_usage.children.cpu_secs).max(0.0);
-            let cpu = own_cpu + child_cpu;
+            let own = usage.own.since(self.last_usage.own);
+            let child = usage.children.since(self.last_usage.children);
+            let child_cpu = child.cpu_secs;
+            let cpu = own.cpu_secs + child_cpu;
             let util = if wall > 0.0 { cpu / wall } else { 0.0 };
             // Minor-fault delta per phase: kernel page-fault work is real
             // CPU the user/util split doesn't attribute; the counter names
             // which phase's touch pattern causes it.
-            let own_faults = (usage.own.minor_faults - self.last_usage.own.minor_faults).max(0);
-            let child_faults =
-                (usage.children.minor_faults - self.last_usage.children.minor_faults).max(0);
-            let faults = own_faults + child_faults;
+            let child_faults = child.minor_faults;
+            let faults = own.minor_faults + child_faults;
             let arena = self.arena_total();
             let total = now.duration_since(self.start);
             if self.print {
@@ -228,7 +248,7 @@ impl Timer {
     /// phase or cumulative link time. Strategy labels must compare the linker,
     /// not a serial feature scan that will eventually be fused into parsing.
     pub fn exclude<T>(&mut self, observe: impl FnOnce() -> T) -> T {
-        if !self.print && !self.capture && !self.trace {
+        if !self.enabled() {
             return observe();
         }
         let before_wall = Instant::now();
@@ -240,14 +260,12 @@ impl Timer {
         let elapsed = before_wall.elapsed();
         self.start += elapsed;
         self.last += elapsed;
-        self.last_usage.own.cpu_secs +=
-            (after_usage.own.cpu_secs - before_usage.own.cpu_secs).max(0.0);
-        self.last_usage.children.cpu_secs +=
-            (after_usage.children.cpu_secs - before_usage.children.cpu_secs).max(0.0);
-        self.last_usage.own.minor_faults +=
-            (after_usage.own.minor_faults - before_usage.own.minor_faults).max(0);
-        self.last_usage.children.minor_faults +=
-            (after_usage.children.minor_faults - before_usage.children.minor_faults).max(0);
+        self.last_usage
+            .own
+            .add(after_usage.own.since(before_usage.own));
+        self.last_usage
+            .children
+            .add(after_usage.children.since(before_usage.children));
         self.last_arena = self
             .last_arena
             .saturating_add(arena_after.saturating_sub(before_arena));
@@ -256,9 +274,9 @@ impl Timer {
 
     #[inline]
     fn arena_total(&self) -> usize {
-        self.arena_total.as_ref().map_or(0, |counter| {
-            counter.load(std::sync::atomic::Ordering::Relaxed)
-        })
+        self.arena_total
+            .as_ref()
+            .map_or(0, |counter| counter.load(Ordering::Relaxed))
     }
 }
 

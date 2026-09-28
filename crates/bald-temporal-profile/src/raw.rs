@@ -2,12 +2,9 @@
 use super::{name_hash, take};
 use anyhow::{Context, Result, ensure};
 use bald_binary_read::leb128::read_uleb128;
-use bald_binary_read::read_u16_be;
-use bald_binary_read::read_u16_le;
-use bald_binary_read::read_u32_be;
-use bald_binary_read::read_u32_le;
-use bald_binary_read::read_u64_be;
-use bald_binary_read::read_u64_le;
+use bald_binary_read::{
+    read_u16_be, read_u16_le, read_u32_be, read_u32_le, read_u64_be, read_u64_le,
+};
 use rustc_hash::FxHashMap;
 
 const CORRELATION_REQUIRED: &str = "raw temporal profile requires external correlation data; \
@@ -156,12 +153,9 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
             counter_count == 0 || (records != 0 && name_size != 0),
             "{CORRELATION_REQUIRED}"
         );
-        let record_size = padded(
-            16 + (if bitmap { 4 } else { 3 }) * f.pointer
-                + 4
-                + value_kinds * 2
-                + if bitmap { 4 } else { 0 },
-        )?;
+        let num_counters_offset = 16 + (if bitmap { 4 } else { 3 }) * f.pointer;
+        let record_size =
+            padded(num_counters_offset + 4 + value_kinds * 2 + if bitmap { 4 } else { 0 })?;
         let mut at = header_words * 8;
         let binary_ids = size(header(2)?)?;
         ensure!(
@@ -186,7 +180,6 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
             take(rest, &mut at, padded(size(header(14)?)?)?)?;
         }
         let delta = header(if bitmap { 10 } else { 8 })?;
-        let num_counters_offset = 16 + (if bitmap { 4 } else { 3 }) * f.pointer;
         for (i, record) in data.chunks_exact(record_size).enumerate() {
             let pointer = if f.pointer == 8 {
                 f.u64(record, 16)?
