@@ -1,4 +1,4 @@
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::{available, readelf};
 use std::{path::Path, process::Command};
 
 fn success(command: &mut Command) -> String {
@@ -13,12 +13,7 @@ fn success(command: &mut Command) -> String {
 
 #[test]
 fn indirect_search_paths_and_dynamic_tags() {
-    if !["clang", "ld.lld", readelf()].iter().all(|tool| {
-        Command::new(tool)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
-    }) {
+    if !["clang", "ld.lld", readelf()].into_iter().all(available) {
         eprintln!("skipping: ELF LLVM tools unavailable");
         return;
     }

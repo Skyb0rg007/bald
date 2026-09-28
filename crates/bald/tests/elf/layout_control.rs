@@ -10,10 +10,10 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::{readelf, sym_addr};
+use bald_test_support_base::elf_tools::{readelf_stdout, sym_addr};
 use bald_test_support_elf::elf_harness::*;
-use std::path::Path;
-use std::process::{Command, Output};
+use std::path::{Path, PathBuf};
+use std::process::Output;
 
 const PAGE: u64 = 0x1000;
 
@@ -40,17 +40,8 @@ fn hex(text: &str) -> u64 {
     u64::from_str_radix(text.trim_start_matches("0x"), 16).unwrap()
 }
 
-fn readelf_out(exe: &Path, flag: &str) -> String {
-    let out = Command::new(readelf())
-        .args([flag, "-W"])
-        .arg(exe)
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
 fn loads(exe: &Path) -> Vec<Load> {
-    readelf_out(exe, "-l")
+    readelf_stdout(&["-l", "-W"], exe)
         .lines()
         .map(str::split_whitespace)
         .filter_map(|mut f| {
@@ -70,7 +61,7 @@ fn loads(exe: &Path) -> Vec<Load> {
 }
 
 fn sections(exe: &Path) -> Vec<Section> {
-    readelf_out(exe, "-S")
+    readelf_stdout(&["-S", "-W"], exe)
         .lines()
         .filter_map(|line| {
             let rest = line.trim_start().strip_prefix('[')?;
@@ -98,17 +89,10 @@ fn section(exe: &Path, name: &str) -> Section {
 
 /// Link a C program through the gcc driver with bald as `ld`, returning the
 /// driver's result rather than insisting on success.
-fn gcc_link(
-    t: &TestDir,
-    src_name: &str,
-    source: &str,
-    flags: &[&str],
-) -> (std::path::PathBuf, Output) {
-    let src = t.path(src_name);
-    std::fs::write(&src, source).unwrap();
+fn gcc_link(t: &TestDir, src_name: &str, source: &str, flags: &[&str]) -> (PathBuf, Output) {
+    let src = write_file(t, src_name, source);
     let exe = t.path("out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bald_as_ld(t).display()))
+    let out = driver(t, "gcc")
         .args(flags)
         .arg("-o")
         .arg(&exe)
@@ -135,16 +119,7 @@ const BARE: &str = "const int table[4] = {1, 2, 3, 4};\n\
      }\n";
 
 fn bare(t: &mut TestDir) {
-    t.compile(
-        "bare.c",
-        BARE,
-        &[
-            "-O1",
-            "-fno-pic",
-            "-ffreestanding",
-            "-fno-asynchronous-unwind-tables",
-        ],
-    );
+    t.compile("bare.c", BARE, &plain_with(&["-O1"]));
 }
 
 const HELLO: &str = "#include <stdio.h>\n\
@@ -185,7 +160,7 @@ fn section_order_lays_out_groups_addresses_and_symbols() {
         ],
         "{l:?}"
     );
-    assert!(!readelf_out(&exe, "-l").contains("PHDR"));
+    assert!(!readelf_stdout(&["-l", "-W"], &exe).contains("PHDR"));
     // `!marker` is the address after the last read-only section.
     let rodata_end = sections(&exe)
         .iter()
@@ -247,7 +222,7 @@ fn section_order_maps_headers_and_moves_the_address() {
     );
     assert_eq!((l[1].vaddr, l[1].flags.as_str()), (0x31_0000, "RE"));
     assert_eq!((l[2].vaddr, l[2].flags.as_str()), (0x50_0000, "R"));
-    let phdrs = readelf_out(&exe, "-l");
+    let phdrs = readelf_stdout(&["-l", "-W"], &exe);
     let phdr = phdrs.lines().find(|l| l.contains("PHDR")).unwrap();
     assert!(phdr.contains("0x0000000000300040"), "{phdr}");
 }
@@ -352,7 +327,7 @@ fn physical_image_base_numbers_the_load_image() {
            __asm__ volatile(\"syscall\" : : \"a\"(60), \"D\"(!ok) : \"rcx\", \"r11\", \"memory\");\n\
            __builtin_unreachable();\n\
          }\n",
-        &["-O1", "-fno-pic", "-ffreestanding", "-fno-asynchronous-unwind-tables"],
+        &plain_with(&["-O1"]),
     );
     let exe = t.link_ok(&[
         "--physical-image-base=0x8000000",
