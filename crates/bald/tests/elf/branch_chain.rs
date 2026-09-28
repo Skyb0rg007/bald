@@ -1,19 +1,36 @@
 #![cfg(not(windows))]
 use bald_test_support_base::elf_core::*;
+use bald_test_support_elf::elf_harness::*;
+use std::path::Path;
 use std::process::Command;
 
-fn dump(path: &std::path::Path) -> String {
-    let out = Command::new("llvm-objdump")
-        .args(["-d", "--no-show-raw-insn"])
-        .arg(path)
-        .output()
-        .expect("llvm-objdump");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+fn dump(path: &Path) -> String {
+    let out = output_ok(
+        Command::new("llvm-objdump")
+            .args(["-d", "--no-show-raw-insn"])
+            .arg(path),
+        "llvm-objdump",
     );
     String::from_utf8(out.stdout).unwrap()
+}
+
+/// The instruction after the `_start` label.
+fn first_start_instruction(disassembly: &str) -> &str {
+    disassembly
+        .split("<_start>:")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .nth(1)
+        .unwrap()
+}
+
+/// Run a Python check script over `image`.
+fn python_check(script: &str, image: &Path) {
+    output_ok(
+        Command::new("python3").arg("-c").arg(script).arg(image),
+        "python check",
+    );
 }
 
 #[test]
@@ -22,6 +39,19 @@ fn branch_chains_preserve_addresses_and_collapse_without_a_depth_limit() {
         return;
     }
     for aarch64 in [false, true] {
+        let (jump, answer, start) = if aarch64 {
+            (
+                "b",
+                "mov w0, #42\nret\n",
+                "bl chain_0\nmov x8, #93\nsvc #0\n",
+            )
+        } else {
+            (
+                "jmp",
+                "mov $42, %eax\nret\n",
+                "call chain_0\nmov %eax, %edi\nmov $60, %eax\nsyscall\n",
+            )
+        };
         let mut t = TestDir::new();
         let mut source = String::new();
         for i in 0..64 {
@@ -31,52 +61,30 @@ fn branch_chains_preserve_addresses_and_collapse_without_a_depth_limit() {
                 format!("chain_{}", i + 1)
             };
             source += &format!(
-                ".section .text.chain_{i},\"ax\"\n.globl chain_{i}\n.hidden chain_{i}\nchain_{i}: {} {next}\n",
-                if aarch64 { "b" } else { "jmp" }
+                ".section .text.chain_{i},\"ax\"\n.globl chain_{i}\n.hidden chain_{i}\nchain_{i}: {jump} {next}\n"
             );
         }
         source += ".section .text.answer,\"ax\"\n.globl answer\n.hidden answer\nanswer:\n";
-        source += if aarch64 {
-            "mov w0, #42\nret\n"
-        } else {
-            "mov $42, %eax\nret\n"
-        };
+        source += answer;
         source += ".section .text._start,\"ax\"\n.globl _start\n_start:\n";
-        source += if aarch64 {
-            "bl chain_0\nmov x8, #93\nsvc #0\n"
-        } else {
-            "call chain_0\nmov %eax, %edi\nmov $60, %eax\nsyscall\n"
-        };
+        source += start;
         // A cyclic component must terminate in the optimizer, and an ordinary
         // function pointer must retain the original function's address.
-        source += ".section .text.cycle_a,\"ax\"\n.globl cycle_a\ncycle_a:\n";
-        source += if aarch64 {
-            "b cycle_b\n"
-        } else {
-            "jmp cycle_b\n"
-        };
-        source += ".section .text.cycle_b,\"ax\"\n.globl cycle_b\ncycle_b:\n";
-        source += if aarch64 {
-            "b cycle_a\n"
-        } else {
-            "jmp cycle_a\n"
-        };
+        source +=
+            &format!(".section .text.cycle_a,\"ax\"\n.globl cycle_a\ncycle_a:\n{jump} cycle_b\n");
+        source +=
+            &format!(".section .text.cycle_b,\"ax\"\n.globl cycle_b\ncycle_b:\n{jump} cycle_a\n");
         source += ".data\n.globl pointer\npointer: .quad chain_0\n";
         if aarch64 {
-            let src = t.path("chain.s");
+            let src = write_file(&t, "chain.s", &source);
             let obj = t.path("chain.o");
-            std::fs::write(&src, &source).unwrap();
-            let out = Command::new("clang")
-                .args(["--target=aarch64-linux-gnu", "-c"])
-                .arg(&src)
-                .arg("-o")
-                .arg(&obj)
-                .output()
-                .unwrap();
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
+            output_ok(
+                Command::new("clang")
+                    .args(["--target=aarch64-linux-gnu", "-c"])
+                    .arg(&src)
+                    .arg("-o")
+                    .arg(&obj),
+                "clang",
             );
             t.objects.push(obj);
         } else {
@@ -87,22 +95,16 @@ fn branch_chains_preserve_addresses_and_collapse_without_a_depth_limit() {
         let optimized = t.link_ok(&[]);
         let plain_dump = dump(&plain);
         let optimized_dump = dump(&optimized);
-        let entry = |s: &str| {
-            s.split("<_start>:")
-                .nth(1)
-                .unwrap()
-                .lines()
-                .nth(1)
-                .unwrap()
-                .to_owned()
-        };
-        assert!(entry(&plain_dump).contains("<chain_0>"), "{plain_dump}");
         assert!(
-            entry(&optimized_dump).contains("<answer>"),
+            first_start_instruction(&plain_dump).contains("<chain_0>"),
+            "{plain_dump}"
+        );
+        assert!(
+            first_start_instruction(&optimized_dump).contains("<answer>"),
             "{optimized_dump}"
         );
         for section in [".data", ".symtab"] {
-            let read = |p: &std::path::Path| {
+            let read = |p: &Path| {
                 Command::new("llvm-readelf")
                     .arg(format!("--hex-dump={section}"))
                     .arg(p)
@@ -117,10 +119,8 @@ fn branch_chains_preserve_addresses_and_collapse_without_a_depth_limit() {
             );
         }
         let retained = t.link_ok(&["--emit-relocs"]);
-        let check = Command::new("python3")
-            .arg("-c")
-            .arg(
-                r#"
+        python_check(
+            r#"
 import struct, sys
 b = open(sys.argv[1], 'rb').read()
 u64 = lambda p: struct.unpack_from('<Q', b, p)[0]
@@ -144,14 +144,7 @@ for relsec in sections:
         checked += 1
 assert checked >= 65, checked
 "#,
-            )
-            .arg(&retained)
-            .output()
-            .unwrap();
-        assert!(
-            check.status.success(),
-            "{}",
-            String::from_utf8_lossy(&check.stderr)
+            &retained,
         );
         if aarch64 {
             assert_eq!(
@@ -242,10 +235,7 @@ ret
         .unwrap();
     bytes[opcode] = 0xc3;
     std::fs::write(&obj, bytes).unwrap();
-    std::fs::File::open(&obj)
-        .unwrap()
-        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(2))
-        .unwrap();
+    touch_future(&obj);
     let exe = t.link_ok(&["--no-fork"]);
     assert_eq!(run(&exe).status.code(), Some(7));
 }
@@ -331,10 +321,8 @@ syscall
         .next()
         .unwrap();
     assert!(body.contains("je\t") && !body.contains("jmp"), "{body}");
-    let check = Command::new("python3")
-        .arg("-c")
-        .arg(
-            r#"
+    python_check(
+        r#"
 import struct, sys
 b = open(sys.argv[1], 'rb').read()
 u64 = lambda p: struct.unpack_from('<Q', b, p)[0]
@@ -378,24 +366,11 @@ for r in s:
         actual = u32(target[4]+place-target[3])
         assert actual == expected & 0xffffffff, (hex(place),hex(actual),hex(expected))
 "#,
-        )
-        .arg(&optimized)
-        .output()
-        .unwrap();
-    assert!(
-        check.status.success(),
-        "{}",
-        String::from_utf8_lossy(&check.stderr)
+        &optimized,
     );
-    let frames = Command::new("llvm-readelf")
-        .args(["--unwind"])
-        .arg(&optimized)
-        .output()
-        .unwrap();
-    assert!(
-        frames.status.success(),
-        "{}",
-        String::from_utf8_lossy(&frames.stderr)
+    output_ok(
+        Command::new("llvm-readelf").arg("--unwind").arg(&optimized),
+        "llvm-readelf --unwind",
     );
 }
 
@@ -405,9 +380,9 @@ fn compiler_basic_blocks_preserve_exception_unwinding() {
         return;
     }
     let t = TestDir::new();
-    let source = t.path("exceptions.cpp");
-    std::fs::write(
-        &source,
+    let source = write_file(
+        &t,
+        "exceptions.cpp",
         r#"
 volatile int input;
 __attribute__((noinline)) int choose(int x) {
@@ -423,22 +398,17 @@ int main() {
     }
 }
 "#,
-    )
-    .unwrap();
+    );
     let exe = t.path("exceptions");
-    let out = Command::new("clang++")
-        .args(["-O2", "-g", "-fbasic-block-sections=all"])
-        .arg(format!("--ld-path={}", env!("CARGO_BIN_EXE_bald")))
-        .arg("-Wl,--optimize-bb-jumps,--no-fork")
-        .arg(&source)
-        .arg("-o")
-        .arg(&exe)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("clang++")
+            .args(["-O2", "-g", "-fbasic-block-sections=all"])
+            .arg(format!("--ld-path={}", env!("CARGO_BIN_EXE_bald")))
+            .arg("-Wl,--optimize-bb-jumps,--no-fork")
+            .arg(&source)
+            .arg("-o")
+            .arg(&exe),
+        "clang++",
     );
     assert_eq!(run(&exe).status.code(), Some(0));
 }
@@ -509,12 +479,11 @@ syscall
 "#,
         &[],
     );
-    let script = t.path("gap.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "gap.ld",
         "SECTIONS { . = 0x400000; .text : { *(.text.start) BYTE(0xcc) *(.text.done) } }",
-    )
-    .unwrap();
+    );
     let out = t.link_ok(&["--optimize-bb-jumps", "-T", script.to_str().unwrap()]);
     assert_eq!(run(&out).status.code(), Some(42));
 }
@@ -567,12 +536,8 @@ syscall
     assert_eq!(std::fs::read(&parallel).unwrap(), serial_bytes);
     assert_eq!(run(&parallel).status.code(), Some(42));
     let disassembly = dump(&parallel);
-    let first_instruction = disassembly
-        .split("<_start>:")
-        .nth(1)
-        .unwrap()
-        .lines()
-        .nth(1)
-        .unwrap();
-    assert!(first_instruction.contains("<answer>"), "{disassembly}");
+    assert!(
+        first_start_instruction(&disassembly).contains("<answer>"),
+        "{disassembly}"
+    );
 }

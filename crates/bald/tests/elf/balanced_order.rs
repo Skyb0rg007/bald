@@ -1,6 +1,30 @@
 #![cfg(not(windows))]
 use bald_test_support_base::elf_core::*;
+use bald_test_support_elf::elf_cache::assert_verdict;
+use bald_test_support_elf::elf_harness::*;
+use std::path::Path;
 use std::process::Command;
+
+/// `llvm-profdata merge input -o output`.
+fn profdata_merge(input: &Path, output: &Path) {
+    output_ok(
+        Command::new("llvm-profdata")
+            .arg("merge")
+            .arg(input)
+            .arg("-o")
+            .arg(output),
+        "llvm-profdata merge",
+    );
+}
+
+/// Run a Python check script over `args`, returning what it printed.
+fn python_check(script: &str, args: &[&Path], what: &str) -> String {
+    let out = output_ok(
+        Command::new("python3").arg("-c").arg(script).args(args),
+        what,
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
 
 #[test]
 fn llvm_temporal_profiles_order_startup_and_invalidate_cached_order() {
@@ -44,22 +68,8 @@ syscall
             ),
         )
         .unwrap();
-        let merge = Command::new("llvm-profdata")
-            .arg("merge")
-            .arg(&profile)
-            .arg("-o")
-            .arg(&indexed)
-            .output()
-            .unwrap();
-        assert!(
-            merge.status.success(),
-            "{}",
-            String::from_utf8_lossy(&merge.stderr)
-        );
-        std::fs::File::open(&indexed)
-            .unwrap()
-            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(2))
-            .unwrap();
+        profdata_merge(&profile, &indexed);
+        touch_future(&indexed);
         for input in [&profile, &indexed] {
             let exe = t.link_ok(&[
                 "--no-fork",
@@ -132,7 +142,8 @@ fn compression_order_groups_similar_data_and_is_deterministic() {
         std::fs::read(&parallel).unwrap()
     );
     assert_eq!(run(&sorted).status.code(), Some(0));
-    let check = Command::new("python3").arg("-c").arg(r#"
+    let check = python_check(
+        r#"
 import gzip, struct, sys
 def rodata(path):
     b = open(path, 'rb').read()
@@ -148,19 +159,15 @@ assert sorted(a[i:i+4096] for i in range(0,len(a),4096)) == sorted(b[i:i+4096] f
 x,y = len(gzip.compress(a)),len(gzip.compress(b))
 print('compressed rodata:', x, '->', y)
 assert y < x/2, (x,y)
-"#).arg(&plain).arg(&sorted).output().unwrap();
-    assert!(
-        check.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&check.stdout),
-        String::from_utf8_lossy(&check.stderr)
+"#,
+        &[&plain, &sorted],
+        "rodata compression check",
     );
-    eprintln!("{}", String::from_utf8_lossy(&check.stdout));
+    eprintln!("{check}");
 }
 
 #[test]
 fn changed_compression_inputs_are_reordered_on_warm_relink() {
-    use bald_test_support_elf::elf_cache::relink_verdict;
     if !elf_x86_64_host() {
         return;
     }
@@ -175,27 +182,16 @@ fn changed_compression_inputs_are_reordered_on_warm_relink() {
     t.compile("parts.s", &source, &[]);
     let options = ["--no-fork", "--stats", "--bp-compression-sort=data"];
     let (exe, first) = t.link(&options);
-    assert!(first.status.success());
+    assert_success(&first);
     let before = std::fs::read(&exe).unwrap();
-    let (_, unchanged) = t.link(&options);
-    assert!(unchanged.status.success());
-    assert_eq!(relink_verdict(&unchanged), "null");
+    assert_verdict(&t.link(&options).1, "null");
     let object = t.path("parts.o");
     let mut bytes = std::fs::read(&object).unwrap();
     let offset = bytes.windows(256).position(|s| s == [17; 256]).unwrap();
     bytes[offset..offset + 256].fill(34);
     std::fs::write(&object, bytes).unwrap();
-    std::fs::File::open(&object)
-        .unwrap()
-        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(2))
-        .unwrap();
-    let (_, changed) = t.link(&options);
-    assert!(
-        changed.status.success(),
-        "{}",
-        String::from_utf8_lossy(&changed.stderr)
-    );
-    assert_eq!(relink_verdict(&changed), "full");
+    touch_future(&object);
+    assert_verdict(&t.link(&options).1, "full");
     let after = std::fs::read(&exe).unwrap();
     assert_ne!(before, after);
     assert_eq!(run(&exe).status.code(), Some(0));
@@ -305,7 +301,8 @@ sort_a: ret
                 .collect::<Vec<_>>(),
             ["a_hot", "a_cold", "b_hot", "b_cold", "sort_a", "sort_b"]
         );
-        let check = Command::new("python3").arg("-c").arg(r#"
+        python_check(
+            r#"
 import struct, subprocess, sys
 p = sys.argv[1]
 s = {line.split()[2]:int(line.split()[0],16) for line in subprocess.check_output(['nm','-n',p],text=True).splitlines() if len(line.split())==3}
@@ -325,11 +322,9 @@ assert data(s['marker']+1,s['boundary']-s['marker']-1) == b'\xab'*(s['boundary']
 assert struct.unpack('<Q',data(s['after_b'],8))[0] == s['a_hot']
 assert list(struct.unpack('<4Q',data(s['table_begin'],32))) == [s[x] for x in ['a_hot','a_cold','b_hot','b_cold']]
 assert s['table_end']-s['table_begin'] == 32
-"#).arg(&exe).output().unwrap();
-        assert!(
-            check.status.success(),
-            "insert={insert}: {}",
-            String::from_utf8_lossy(&check.stderr)
+"#,
+            &[&exe],
+            &format!("layout check, insert={insert}"),
         );
     }
 }
@@ -359,9 +354,9 @@ syscall
 "#,
         &[],
     );
-    let src = t.path("collect.c");
-    std::fs::write(
-        &src,
+    let src = write_file(
+        &t,
+        "collect.c",
         r#"
 __attribute__((noinline)) void hot_a(void) { __asm__ volatile("" ::: "memory"); }
 __attribute__((noinline)) void hot_b(void) { __asm__ volatile("" ::: "memory"); }
@@ -372,8 +367,7 @@ int main(int argc, char **argv) {
     return 0;
 }
 "#,
-    )
-    .unwrap();
+    );
     let collector = t.path("collector");
     let raw = t.path("input.profraw");
     let merged = t.path("input.profdata");
@@ -388,37 +382,21 @@ int main(int argc, char **argv) {
         if !compressed {
             cc.args(["-mllvm", "-enable-name-compression=false"]);
         }
-        let out = cc.arg(&src).arg("-o").arg(&collector).output().unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        output_ok(cc.arg(&src).arg("-o").arg(&collector), "clang");
         for reverse in [false, true] {
-            let mut run = Command::new(&collector);
-            run.env("LLVM_PROFILE_FILE", &raw);
+            let mut collect = Command::new(&collector);
+            collect.env("LLVM_PROFILE_FILE", &raw);
             if reverse {
-                run.arg("reverse");
+                collect.arg("reverse");
             }
-            assert!(run.status().unwrap().success());
+            assert!(collect.status().unwrap().success());
             for concatenated in [false, true] {
                 if concatenated {
                     let mut bytes = std::fs::read(&raw).unwrap();
                     bytes.extend_from_within(..);
                     std::fs::write(&raw, bytes).unwrap();
                 }
-                let merge = Command::new("llvm-profdata")
-                    .arg("merge")
-                    .arg(&raw)
-                    .arg("-o")
-                    .arg(&merged)
-                    .output()
-                    .unwrap();
-                assert!(
-                    merge.status.success(),
-                    "{}",
-                    String::from_utf8_lossy(&merge.stderr)
-                );
+                profdata_merge(&raw, &merged);
                 let mut orders = Vec::new();
                 for profile in [&raw, &merged] {
                     let exe = t.link_ok(&[
@@ -429,10 +407,7 @@ int main(int argc, char **argv) {
                         "--print-symbol-order",
                         order.to_str().unwrap(),
                     ]);
-                    assert_eq!(
-                        bald_test_support_base::elf_core::run(&exe).status.code(),
-                        Some(0)
-                    );
+                    assert_eq!(run(&exe).status.code(), Some(0));
                     orders.push(std::fs::read_to_string(&order).unwrap());
                 }
                 assert_eq!(
