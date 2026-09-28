@@ -1,8 +1,10 @@
-//! Native LTO worker regressions. Supply a worker built against llvm-config.
+//! Native LTO worker tests. Supply a worker built against llvm-config.
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Output},
 };
+
+use bald_test_support_base::lto::{HELPER_FILE_NAME, llvm_toolchain, native_helper};
 
 fn success(command: &mut Command) -> Output {
     let output = command.output().unwrap();
@@ -12,23 +14,8 @@ fn success(command: &mut Command) -> Output {
 
 #[test]
 fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
-    let worker = bald_test_support_base::lto::native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
-    let config = |arg: &str| {
-        String::from_utf8(success(Command::new("llvm-config").arg(arg)).stdout)
-            .unwrap()
-            .trim()
-            .to_owned()
-    };
-    let bin = PathBuf::from(config("--bindir"));
-    let library = if cfg!(windows) {
-        bin.join("LTO.dll")
-    } else {
-        PathBuf::from(config("--libdir")).join(if cfg!(target_os = "macos") {
-            "libLTO.dylib"
-        } else {
-            "libLTO.so"
-        })
-    };
+    let worker = native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
+    let (bin, library) = llvm_toolchain();
     let sdk = cfg!(target_os = "macos").then(|| {
         String::from_utf8(success(Command::new("xcrun").arg("--show-sdk-path")).stdout)
             .unwrap()
@@ -42,15 +29,7 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
     ] {
         let t = tempfile::tempdir().unwrap();
         let path = |name: &str| t.path().join(name);
-        let worker_name = if cfg!(windows) {
-            "bald-lto.dll"
-        } else {
-            if cfg!(target_os = "macos") {
-                "libbald-lto.dylib"
-            } else {
-                "libbald-lto.so"
-            }
-        };
+        let worker_name = HELPER_FILE_NAME;
         let executable_name = if cfg!(windows) { "bald.exe" } else { "bald" };
         let bare_bin = path("bare-bin");
         let modern_bin = path("modern-bin");
@@ -261,7 +240,7 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
             link(&[&first, &second, &caller], &out, true);
             execute(&out, 42);
         }
-        // The shared weak definition used to isolate these full-LTO modules.
+        // Full-LTO modules sharing a weak definition.
         let helper = compile("helper", "int helper(int n){return n+1;}", "-flto");
         let caller = compile(
             "caller",

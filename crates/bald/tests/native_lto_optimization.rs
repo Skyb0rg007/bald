@@ -1,4 +1,5 @@
 //! Check optimization and symbol retention together, using actual machine code.
+use bald_test_support_base::lto::{llvm_toolchain, native_helper};
 use bald_test_support_pe::pe::read_at_rva;
 use std::{
     path::{Path, PathBuf},
@@ -32,20 +33,8 @@ fn exported(path: &Path, name: &str, bin: &Path) -> u64 {
 }
 #[test]
 fn selected_definitions_optimize_without_losing_native_roots() {
-    let helper = bald_test_support_base::lto::native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
-    let bin = PathBuf::from(run(Command::new("llvm-config").arg("--bindir")).trim());
-    let lib = PathBuf::from(run(Command::new("llvm-config").arg("--libdir")).trim()).join(
-        if cfg!(target_os = "macos") {
-            "libLTO.dylib"
-        } else {
-            "libLTO.so"
-        },
-    );
-    let lib = if cfg!(windows) {
-        bin.join("LTO.dll")
-    } else {
-        lib
-    };
+    let helper = native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
+    let (bin, lib) = llvm_toolchain();
     let tmp = tempfile::tempdir().unwrap();
     let path = |s: &str| tmp.path().join(s);
     let compile = |name: &str, source: &str, mode: &str| {
@@ -151,15 +140,8 @@ fn selected_definitions_optimize_without_losing_native_roots() {
 
 #[test]
 fn macho_lto_preserves_only_selected_archive_members_and_recompiles_late_roots() {
-    let helper = bald_test_support_base::lto::native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
-    let bin = PathBuf::from(run(Command::new("llvm-config").arg("--bindir")).trim());
-    let lib = PathBuf::from(run(Command::new("llvm-config").arg("--libdir")).trim()).join(
-        if cfg!(target_os = "macos") {
-            "libLTO.dylib"
-        } else {
-            "libLTO.so"
-        },
-    );
+    let helper = native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
+    let (bin, lib) = llvm_toolchain();
     let tmp = tempfile::tempdir().unwrap();
     let path = |s: &str| tmp.path().join(s);
     let compile = |name: &str, source: &str, mode: &str| {

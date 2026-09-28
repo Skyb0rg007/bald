@@ -2,6 +2,7 @@
 use bald_llvm_lto::Session;
 use bald_llvm_lto::native::NativeInput;
 use bald_llvm_lto_types::CompileOptions;
+use bald_test_support_base::lto::{HELPER_FILE_NAME, llvm_toolchain, native_helper};
 use bald_test_support_pe::pe::read_at_rva;
 use std::{
     path::{Path, PathBuf},
@@ -58,24 +59,8 @@ fn link(binary: &Path, objects: &[PathBuf], output: &Path, bald: bool) -> Comman
 
 #[test]
 fn native_lto_comdat_rules_match_emitted_coff() {
-    let helper = bald_test_support_base::lto::native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
-    let config = |arg| {
-        String::from_utf8(success(Command::new("llvm-config").arg(arg)).stdout)
-            .unwrap()
-            .trim()
-            .to_owned()
-    };
-    let bin = PathBuf::from(config("--bindir"));
-    let lib = PathBuf::from(config("--libdir")).join(if cfg!(target_os = "macos") {
-        "libLTO.dylib"
-    } else {
-        "libLTO.so"
-    });
-    let lib = if cfg!(windows) {
-        bin.join("LTO.dll")
-    } else {
-        lib
-    };
+    let helper = native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
+    let (bin, lib) = llvm_toolchain();
     let clang = bin.join("clang");
     let readobj = bin.join("llvm-readobj");
     // Homebrew installs LLD in its own prefix, beside no llvm-config.
@@ -87,14 +72,26 @@ fn native_lto_comdat_rules_match_emitted_coff() {
     let session = Session::open(&lib).unwrap();
     let installed = root.path().join(bald.file_name().unwrap());
     std::fs::copy(bald, &installed).unwrap();
-    let helper_name = if cfg!(windows) {
-        "bald-lto.dll"
-    } else if cfg!(target_os = "macos") {
-        "libbald-lto.dylib"
-    } else {
-        "libbald-lto.so"
+    std::fs::copy(&helper, root.path().join(HELPER_FILE_NAME)).unwrap();
+    // A bald link of `objects` with the libLTO and helper under test.
+    let lto_link = |objects: &[PathBuf], output: &Path| {
+        let mut command = link(bald, objects, output, true);
+        command
+            .arg(format!("--lto-library={}", lib.display()))
+            .arg(format!("--lto-adapter={}", helper.display()));
+        command
     };
-    std::fs::copy(&helper, root.path().join(helper_name)).unwrap();
+    // clang for the MSVC target, compiling `source` to `object`.
+    let compile = |source: &Path, object: &Path, flags: &[&str]| {
+        success(
+            Command::new(&clang)
+                .args(["--target=x86_64-pc-windows-msvc", "-c"])
+                .args(flags)
+                .arg(source)
+                .arg("-o")
+                .arg(object),
+        );
+    };
     // (left kind/size/value, right kind/size/value, expected winner).
     let cases = [
         ("any", 1, 7, "any", 2, 11, Some(0)),
@@ -129,23 +126,14 @@ fn native_lto_comdat_rules_match_emitted_coff() {
                 let source_file = root.path().join(format!("{case}-{i}.ll"));
                 std::fs::write(&source_file, source(kind, n, value, tag)).unwrap();
                 let object = source_file.with_extension("bc");
-                success(
-                    Command::new(&clang)
-                        .args(["--target=x86_64-pc-windows-msvc", "-c", "-O2"])
-                        .arg(format!("-flto={}", modes[i]))
-                        .arg(&source_file)
-                        .arg("-o")
-                        .arg(&object),
+                compile(
+                    &source_file,
+                    &object,
+                    &["-O2", &format!("-flto={}", modes[i])],
                 );
                 bitcode.push(object);
                 let object = source_file.with_extension("obj");
-                success(
-                    Command::new(&clang)
-                        .args(["--target=x86_64-pc-windows-msvc", "-c", "-O2"])
-                        .arg(&source_file)
-                        .arg("-o")
-                        .arg(&object),
-                );
+                compile(&source_file, &object, &["-O2"]);
                 native.push(object);
             }
             let data: Vec<_> = bitcode.iter().map(|p| std::fs::read(p).unwrap()).collect();
@@ -203,11 +191,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
                 }
                 let output = root.path().join(format!("{label}.dll"));
                 std::fs::write(&output, b"previous output").unwrap();
-                let result = link(bald, objects, &output, true)
-                    .arg(format!("--lto-library={}", lib.display()))
-                    .arg(format!("--lto-adapter={}", helper.display()))
-                    .output()
-                    .unwrap();
+                let result = lto_link(objects, &output).output().unwrap();
                 assert_eq!(
                     result.status.success(),
                     winner.is_some(),
@@ -257,20 +241,16 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             let file = root.path().join(format!("extra-{i}.ll"));
             let object = file.with_extension(if i == 0 { "obj" } else { "bc" });
             std::fs::write(&file, ir).unwrap();
-            let mut cmd = Command::new(&clang);
-            cmd.args(["--target=x86_64-pc-windows-msvc", "-c", "-O2"]);
-            if i != 0 {
-                cmd.arg(if i == 1 { "-flto=full" } else { "-flto=thin" });
-            }
-            success(cmd.arg(&file).arg("-o").arg(&object));
+            let lto: &[&str] = match i {
+                0 => &[],
+                1 => &["-flto=full"],
+                _ => &["-flto=thin"],
+            };
+            compile(&file, &object, &[&["-O2"], lto].concat());
             inputs.push(object);
         }
         let output = root.path().join("mixed-native.dll");
-        success(
-            link(bald, &inputs, &output, true)
-                .arg(format!("--lto-library={}", lib.display()))
-                .arg(format!("--lto-adapter={}", helper.display())),
-        );
+        success(&mut lto_link(&inputs, &output));
         assert_eq!(exported_word(&output, "tag", &readobj), 3);
         if !function {
             assert_eq!(exported_word(&output, "group", &readobj), 3);
@@ -287,17 +267,11 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             let file = root.path().join(format!("inline-{i}.ll"));
             std::fs::write(&file, format!("{}{extra}\n", source("largest", i + 1, i as u32, i as u32))).unwrap();
             let object = file.with_extension("bc");
-            success(Command::new(&clang).args(["--target=x86_64-pc-windows-msvc", "-O2", "-c"])
-                .arg(format!("-flto={mode}")).arg(&file).arg("-o").arg(&object));
+            compile(&file, &object, &["-O2", &format!("-flto={mode}")]);
             inputs.push(object);
         }
         let output = root.path().join("inline.dll");
-        success(
-            link(bald, &inputs, &output, true)
-                .arg("/export:answer")
-                .arg(format!("--lto-library={}", lib.display()))
-                .arg(format!("--lto-adapter={}", helper.display())),
-        );
+        success(lto_link(&inputs, &output).arg("/export:answer"));
         assert_eq!(
             exported_bytes(&output, "answer", &readobj, 6),
             [0xb8, 42, 0, 0, 0, 0xc3],
@@ -316,20 +290,15 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             let file = root.path().join(format!("shrink-{i}.ll"));
             std::fs::write(&file, source).unwrap();
             let object = file.with_extension(if i == 0 { "obj" } else { "bc" });
-            let mut cmd = Command::new(&clang);
-            cmd.args(["--target=x86_64-pc-windows-msvc", "-O2", "-c"]);
-            if i != 0 {
-                cmd.arg(format!("-flto={mode}"));
-            }
-            success(cmd.arg(&file).arg("-o").arg(&object));
+            let lto = format!("-flto={mode}");
+            let flags: &[&str] = if i == 0 { &["-O2"] } else { &["-O2", &lto] };
+            compile(&file, &object, flags);
             inputs.push(object);
         }
         for _ in 0..2 {
             success(
-                link(bald, &inputs, &output, true)
+                lto_link(&inputs, &output)
                     .arg("/export:answer")
-                    .arg(format!("--lto-library={}", lib.display()))
-                    .arg(format!("--lto-adapter={}", helper.display()))
                     .arg(format!(
                         "--lto-cache-dir={}",
                         root.path().join(format!("cache-{mode}")).display()
@@ -357,19 +326,8 @@ fn native_lto_comdat_rules_match_emitted_coff() {
                 .join("; "),
         );
         std::fs::write(&native, text).unwrap();
-        success(
-            Command::new(&clang)
-                .args(["--target=x86_64-pc-windows-msvc", "-O2", "-c"])
-                .arg(&native)
-                .arg("-o")
-                .arg(&inputs[0]),
-        );
-        success(
-            link(bald, &inputs, &output, true)
-                .arg("/export:answer")
-                .arg(format!("--lto-library={}", lib.display()))
-                .arg(format!("--lto-adapter={}", helper.display())),
-        );
+        compile(&native, &inputs[0], &["-O2"]);
+        success(lto_link(&inputs, &output).arg("/export:answer"));
         assert_eq!(exported_word(&output, "tag", &readobj), 13);
         assert_eq!(
             exported_bytes(&output, "answer", &readobj, 1),
@@ -382,12 +340,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             inputs[1].clone(),
             inputs[2].clone(),
         ];
-        success(
-            link(bald, &duplicate, &output, true)
-                .arg("/export:answer")
-                .arg(format!("--lto-library={}", lib.display()))
-                .arg(format!("--lto-adapter={}", helper.display())),
-        );
+        success(lto_link(&duplicate, &output).arg("/export:answer"));
         assert_eq!(
             exported_word(&output, "tag", &readobj),
             13,
@@ -402,13 +355,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             format!("{native_text}\ndefine ptr @memcpy(ptr %d, ptr %s, i64 %n) {{ ret ptr %d }}\n"),
         )
         .unwrap();
-        success(
-            Command::new(&clang)
-                .args(["--target=x86_64-pc-windows-msvc", "-O2", "-c"])
-                .arg(&native)
-                .arg("-o")
-                .arg(&inputs[0]),
-        );
+        compile(&native, &inputs[0], &["-O2"]);
         let archive = root.path().join("late.lib");
         success(
             Command::new(bin.join("llvm-ar"))
@@ -419,21 +366,9 @@ fn native_lto_comdat_rules_match_emitted_coff() {
         let third = root.path().join("shrink-2.ll");
         let third_source = sources[2].replace("declare i32 @group()", "$group = comdat largest\n@tag = global i32 1, comdat($group)\ndefine i32 @group() comdat { ret i32 1 }");
         std::fs::write(&third, format!("{third_source}\ndeclare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)\ndefine void @trigger(ptr %d, ptr %s, i64 %n) {{ call void @llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 %n, i1 false)\nret void }}\n")).unwrap();
-        success(
-            Command::new(&clang)
-                .args(["--target=x86_64-pc-windows-msvc", "-O0", "-c"])
-                .arg(format!("-flto={mode}"))
-                .arg(&third)
-                .arg("-o")
-                .arg(&inputs[2]),
-        );
+        compile(&third, &inputs[2], &["-O0", &format!("-flto={mode}")]);
         let late = vec![inputs[1].clone(), inputs[2].clone(), archive];
-        success(
-            link(bald, &late, &output, true)
-                .args(["/export:answer", "/export:trigger"])
-                .arg(format!("--lto-library={}", lib.display()))
-                .arg(format!("--lto-adapter={}", helper.display())),
-        );
+        success(lto_link(&late, &output).args(["/export:answer", "/export:trigger"]));
         assert_eq!(
             exported_word(&output, "tag", &readobj),
             13,
@@ -450,14 +385,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
         let ir = root.path().join("single.ll");
         std::fs::write(&ir, source("largest", 1, 7, 7)).unwrap();
         let ir_object = ir.with_extension("bc");
-        success(
-            Command::new(&clang)
-                .args(["--target=x86_64-pc-windows-msvc", "-O2", "-c"])
-                .arg(format!("-flto={mode}"))
-                .arg(&ir)
-                .arg("-o")
-                .arg(&ir_object),
-        );
+        compile(&ir, &ir_object, &["-O2", &format!("-flto={mode}")]);
         let single = vec![inputs[0].clone(), ir_object];
         success(
             link(&installed, &single, &output, true)
@@ -486,20 +414,11 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             )
             .unwrap();
             let object = file.with_extension("bc");
-            success(
-                Command::new(&clang)
-                    .args(["--target=x86_64-pc-windows-msvc", "-O2", "-c"])
-                    .arg(format!("-flto={mode}"))
-                    .arg(&file)
-                    .arg("-o")
-                    .arg(&object),
-            );
+            compile(&file, &object, &["-O2", &format!("-flto={mode}")]);
             inputs.push(object);
         }
-        let failure = link(bald, &inputs, &output, true)
+        let failure = lto_link(&inputs, &output)
             .args(["/export:answer", "/export:lostalias"])
-            .arg(format!("--lto-library={}", lib.display()))
-            .arg(format!("--lto-adapter={}", helper.display()))
             .output()
             .unwrap();
         assert!(
