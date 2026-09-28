@@ -6,12 +6,12 @@ use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
 use bald_test_support_base::elf_tools::readelf;
 use bald_test_support_elf::elf_fixtures::*;
+use bald_test_support_elf::elf_harness::*;
 use std::{path::Path, process::Command};
 
 #[test]
 fn build_id_note() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     if !glibc_static_available() {
@@ -52,8 +52,7 @@ fn build_id_note() {
 
 #[test]
 fn build_id_styles_control_length_and_value() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // The --build-id style selects the descriptor: sha1 => 20 bytes, md5/uuid
@@ -99,8 +98,7 @@ fn build_id_styles_control_length_and_value() {
 
 #[test]
 fn relro_segment_and_bind_now() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     if !glibc_static_available() {
@@ -152,8 +150,7 @@ fn relro_segment_and_bind_now() {
 
 #[test]
 fn gnu_hash_present_and_lookups_work() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // .gnu.hash must be emitted for dynamic output and be usable: glibc
@@ -212,8 +209,7 @@ int main(void) {
 
 #[test]
 fn hash_style_controls_sections_tags_and_loader_lookup() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let source = "int main(void) { return 27; }\n";
@@ -248,8 +244,7 @@ fn hash_style_controls_sections_tags_and_loader_lookup() {
 
 #[test]
 fn shared_library_built_by_bald() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // bald builds a .so (exported dynsym, local base-relative data, a PLT
@@ -356,8 +351,7 @@ int main(void) {
 
 #[test]
 fn shared_library_cxx_exceptions_built_by_bald() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A C++ shared library built by bald: virtual dispatch and exceptions
@@ -446,8 +440,7 @@ int main() {
 
 #[test]
 fn shared_library_dlopened() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A bald-built .so loaded at runtime via dlopen and its symbols resolved
@@ -521,8 +514,7 @@ int main(void) {
 
 #[test]
 fn output_is_valid_per_readelf() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -546,8 +538,7 @@ fn output_is_valid_per_readelf() {
 
 #[test]
 fn start_stop_encapsulation_symbols() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -573,8 +564,7 @@ void _start(void) {
 
 #[test]
 fn start_stop_sections_survive_gc() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -609,8 +599,7 @@ void _start(void) {
 
 #[test]
 fn start_stop_undefined_when_no_such_section() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -630,8 +619,7 @@ void _start(void) { __start_nosuchsec[0] = 1; }
 
 #[test]
 fn slim_lto_object_links_via_autodetected_plugin() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Default gcc -flto emits a slim object (IR only). bald auto-detects the
@@ -674,8 +662,7 @@ void _start(void) { exit(f()); }
 
 #[test]
 fn lazy_lto_archive_members_follow_symbol_reachability() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let t = TestDir::new();
@@ -860,8 +847,7 @@ void _start(void) { exit(optional_lto ? optional_lto() : 42); }
 
 #[test]
 fn lto_input_without_plugin_errors_clearly() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // With no plugin available (an unreadable -plugin path), an IR input
@@ -883,8 +869,7 @@ fn lto_input_without_plugin_errors_clearly() {
 
 #[test]
 fn fat_lto_objects_link_via_their_machine_code() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -921,8 +906,7 @@ void _start(void) { exit(f()); }
 
 #[test]
 fn gnu_property_notes_merge_with_and_semantics() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Objects compiled with -fcf-protection carry a GNU_PROPERTY_X86_FEATURE_1_AND
@@ -984,8 +968,7 @@ void _start(void) { exit(f()); }
 
 #[test]
 fn gnu_property_dropped_when_an_input_lacks_it() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // One object without CET protection means the whole image cannot claim
@@ -1030,8 +1013,7 @@ void _start(void) { exit(7); }
 
 #[test]
 fn debug_sections_reach_the_output_and_addr2line_works() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -1082,8 +1064,7 @@ void _start(void) { exit(answer()); }
 
 #[test]
 fn strip_debug_keeps_symtab_drops_dwarf() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -1114,8 +1095,7 @@ void _start(void) { exit(5); }
 
 #[test]
 fn debug_info_in_pie_binaries() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Debug relocations (R_X86_64_32 between .debug_* sections) must not
@@ -1148,8 +1128,7 @@ int main(void) { printf("%d\n", answer() + 2); return 0; }
 
 #[test]
 fn unsupported_debug_relocation_is_rejected_during_output() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Dynamic-shape discovery deliberately skips non-allocated relocations:
@@ -1187,8 +1166,7 @@ _start:
 
 #[test]
 fn compressed_debug_sections_are_decompressed() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // -gz=zlib inputs carry SHF_COMPRESSED debug sections whose relocation
@@ -1260,8 +1238,7 @@ void _start(void) { exit(compressed_fn() * 2); }
 
 #[test]
 fn tlsdesc_relaxed_to_local_exec() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // -mtls-dialect=gnu2: lea x@tlsdesc(%rip),%rax; call *(%rax). With every
@@ -1300,8 +1277,7 @@ void bump_tls(int d) { desc_var += d; }
 
 #[test]
 fn tlsdesc_import_relaxed_to_initial_exec() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // TLSDESC against a __thread variable from a shared library must relax

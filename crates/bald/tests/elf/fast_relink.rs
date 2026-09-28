@@ -6,6 +6,7 @@ use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
 use bald_test_support_dynamic::elf_dynamic::*;
 use bald_test_support_elf::elf_cache::*;
+use bald_test_support_elf::elf_harness::*;
 use std::process::Command;
 
 #[test]
@@ -52,8 +53,7 @@ fn full_relink_overwrites_poisoned_tail_padding() {
 
 #[test]
 fn fast_relink_null_and_touch() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -121,8 +121,7 @@ fn fast_relink_null_and_touch() {
 
 #[test]
 fn fast_relink_patch_matches_scratch_link() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -166,8 +165,7 @@ fn fast_relink_patch_matches_scratch_link() {
 
 #[test]
 fn fast_relink_follows_positional_input_renames() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -254,8 +252,7 @@ fn fast_relink_follows_positional_input_renames() {
 
 #[test]
 fn fast_relink_patches_more_than_eight_files() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -405,8 +402,7 @@ fn fast_relink_patches_more_than_eight_files() {
 
 #[test]
 fn fast_relink_shape_drift_falls_back_to_full() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -454,8 +450,7 @@ fn fast_relink_shape_drift_falls_back_to_full() {
 
 #[test]
 fn incremental_mode_layout_is_deterministic_and_runs() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -514,8 +509,7 @@ fn incremental_mode_layout_is_deterministic_and_runs() {
 
 #[test]
 fn incremental_size_drift_patches_in_place() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Per-function sections, like -ffunction-sections: the edited function
@@ -609,8 +603,7 @@ msg: .byte 1
 
 #[test]
 fn incremental_c_function_edit_patches() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // The dominant real-world edit: a compiled C function's body changes,
@@ -680,8 +673,7 @@ void _start(void) {
 
 #[test]
 fn incremental_c_eh_frame_edit_patches() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Same body-edit scenario with unwind tables ON (the compiler default):
@@ -750,8 +742,7 @@ void _start(void) {
 
 #[test]
 fn incremental_shared_lib_exported_edit_patches() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // An EXPORTED symbol's body edit in a shared library: st_size lives in
@@ -825,8 +816,7 @@ fn incremental_shared_lib_exported_edit_patches() {
 
 #[test]
 fn output_identical_across_thread_counts() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // The sharded design PROMISES bit-identical output regardless of worker
@@ -885,8 +875,7 @@ fn output_identical_across_thread_counts() {
 
 #[test]
 fn corrupted_cache_never_changes_output() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // The warm-relink cache is an UNTRUSTED accelerator: any corruption —
@@ -972,8 +961,7 @@ fn corrupted_cache_never_changes_output() {
 
 #[test]
 fn more_than_64k_sections_links_and_runs() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // 65280+ sections push the section count into section 0's sh_size and
@@ -1017,8 +1005,7 @@ fn more_than_64k_sections_links_and_runs() {
 
 #[test]
 fn executable_auto_exports_definitions_a_dso_touches() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A definition in the EXECUTABLE that a linked shared library
@@ -1095,8 +1082,7 @@ fn executable_auto_exports_definitions_a_dso_touches() {
 
 #[test]
 fn tampered_output_recovers_byte_identical() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // The output file itself is part of the null-link proof (size, mtime,
@@ -1133,8 +1119,7 @@ fn tampered_output_recovers_byte_identical() {
 
 #[test]
 fn concurrent_identical_links_stay_correct() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Buggy build systems race identical link commands on one output.
@@ -1180,8 +1165,7 @@ fn concurrent_identical_links_stay_correct() {
 
 #[test]
 fn lto_relink_never_takes_the_null_path() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // An LTO link's output depends on the plugin's compilation, which a
@@ -1253,8 +1237,7 @@ fn lto_relink_never_takes_the_null_path() {
 
 #[test]
 fn aarch64_incremental_drift_patches_and_matches_scratch() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A leaf-function size drift exercises the whole conservative AArch64
@@ -1361,8 +1344,7 @@ fn aarch64_incremental_drift_patches_and_matches_scratch() {
 
 #[test]
 fn aarch64_incremental_same_size_relocation_window_patches() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     if Command::new("clang")
@@ -1442,8 +1424,7 @@ fn aarch64_incremental_same_size_relocation_window_patches() {
 
 #[test]
 fn aarch64_incremental_moved_instruction_relocation_falls_back() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     if Command::new("clang")

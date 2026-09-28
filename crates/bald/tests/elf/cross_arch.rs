@@ -6,12 +6,12 @@ use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
 use bald_test_support_base::elf_tools::readelf;
 use bald_test_support_dynamic::elf_cross_dynamic::*;
+use bald_test_support_elf::elf_harness::*;
 use std::process::Command;
 
 #[test]
 fn cxx_exceptions_unwind_and_catch_native() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Native (x86-64) C++ exception handling through a full g++ -> bald link.
@@ -51,8 +51,7 @@ fn cxx_exceptions_unwind_and_catch_native() {
 
 #[test]
 fn cxx_exceptions_unwind_and_catch_aarch64() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     cross_cxx_exceptions(
@@ -64,8 +63,7 @@ fn cxx_exceptions_unwind_and_catch_aarch64() {
 
 #[test]
 fn cross_dso_polymorphism_native() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     cross_dso_polymorphism("", "", "");
@@ -73,8 +71,7 @@ fn cross_dso_polymorphism_native() {
 
 #[test]
 fn cross_dso_polymorphism_aarch64() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     cross_dso_polymorphism(
@@ -86,8 +83,7 @@ fn cross_dso_polymorphism_aarch64() {
 
 #[test]
 fn cross_dso_polymorphism_riscv64() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     cross_dso_polymorphism(
@@ -99,8 +95,7 @@ fn cross_dso_polymorphism_riscv64() {
 
 #[test]
 fn interpose_intra_dso_call_native() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     interpose_intra_dso_call("", "", "");
@@ -108,8 +103,7 @@ fn interpose_intra_dso_call_native() {
 
 #[test]
 fn interpose_intra_dso_call_aarch64() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     interpose_intra_dso_call(
@@ -121,8 +115,7 @@ fn interpose_intra_dso_call_aarch64() {
 
 #[test]
 fn interpose_intra_dso_call_riscv64() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     interpose_intra_dso_call(
@@ -140,8 +133,7 @@ fn interpose_intra_dso_call_riscv64() {
 /// so we force one here and assert the layout invariant directly.
 #[test]
 fn preinit_array_does_not_drag_got_plt_into_relro() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     if Command::new("cc")
@@ -224,8 +216,7 @@ fn preinit_array_does_not_drag_got_plt_into_relro() {
 
 #[test]
 fn nopie_dynamic_lazy_binding_native() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     nopie_dynamic_lazy_binding("", "", "");
@@ -233,8 +224,7 @@ fn nopie_dynamic_lazy_binding_native() {
 
 #[test]
 fn nopie_dynamic_lazy_binding_aarch64() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     nopie_dynamic_lazy_binding(
@@ -246,8 +236,7 @@ fn nopie_dynamic_lazy_binding_aarch64() {
 
 #[test]
 fn nopie_dynamic_lazy_binding_riscv64() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     nopie_dynamic_lazy_binding(
@@ -259,8 +248,7 @@ fn nopie_dynamic_lazy_binding_riscv64() {
 
 #[test]
 fn cxx_exceptions_unwind_and_catch_riscv64() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     cross_cxx_exceptions(

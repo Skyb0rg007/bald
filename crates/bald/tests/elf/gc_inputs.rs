@@ -6,12 +6,12 @@ use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
 use bald_test_support_base::elf_tools::readelf;
 use bald_test_support_elf::elf_fixtures::*;
+use bald_test_support_elf::elf_harness::*;
 use std::{path::Path, process::Command};
 
 #[test]
 fn gc_sections_drops_unused_code() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let flags: Vec<&str> = PLAIN
@@ -52,8 +52,7 @@ void _start(void) {{ exit(used(41)); }}"
 
 #[test]
 fn gc_sections_collects_individual_merge_fragments() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     const SOURCE: &str = r#"
@@ -129,8 +128,7 @@ _start:
 
 #[test]
 fn gc_sections_collects_fixed_size_merge_constants() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -167,8 +165,7 @@ _start:
 
 #[test]
 fn gc_sections_glibc_static_still_runs() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     if !glibc_static_available() {
@@ -203,8 +200,7 @@ fn gc_sections_glibc_static_still_runs() {
 
 #[test]
 fn rodata_gets_its_own_readonly_segment_after_text() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // .rodata must land in a dedicated read-only PT_LOAD placed *after* the
@@ -300,8 +296,7 @@ fn rodata_gets_its_own_readonly_segment_after_text() {
 
 #[test]
 fn dynamic_link_against_libc_so() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // gcc -no-pie with bald as ld: PT_INTERP, DT_NEEDED, lazy PLT into the
@@ -360,8 +355,7 @@ int main(void) {
 
 #[test]
 fn dynamic_nopie_cxx_exceptions() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Regression: a -no-pie C++ link against the shared libstdc++. Here the
@@ -419,8 +413,7 @@ int main() {
 
 #[test]
 fn export_dynamic_dlopen_callback() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // -E / --export-dynamic: a plugin loaded with dlopen resolves an undefined
@@ -537,8 +530,7 @@ fn cyclic_response_files_are_rejected_without_crashing() {
 
 #[test]
 fn nested_response_files_honor_mid_token_escapes() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -573,8 +565,7 @@ fn nested_response_files_honor_mid_token_escapes() {
 
 #[test]
 fn response_files_honor_mid_token_quotes_and_gnu_whitespace() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -638,8 +629,7 @@ fn response_files_honor_mid_token_quotes_and_gnu_whitespace() {
 
 #[test]
 fn malformed_objects_are_rejected_without_crashing() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A linker must reject corrupt input with a clean error, never a panic
@@ -730,8 +720,7 @@ fn malformed_objects_are_rejected_without_crashing() {
 
 #[test]
 fn huge_section_size_is_rejected_without_crashing() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Regression: a fuzzer found an object with a PROGBITS section whose
@@ -766,8 +755,7 @@ fn huge_section_size_is_rejected_without_crashing() {
 
 #[test]
 fn malformed_shared_object_is_rejected_without_crashing() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A corrupt shared object on the link line must be rejected cleanly, not
@@ -859,8 +847,7 @@ fn malformed_shared_object_is_rejected_without_crashing() {
 
 #[test]
 fn elf_table_contract_violations_are_rejected() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
 
@@ -1140,8 +1127,7 @@ fn elf_table_contract_violations_are_rejected() {
 
 #[test]
 fn elf_version_graph_contract_violations_are_rejected() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
 

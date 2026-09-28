@@ -5,12 +5,12 @@
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_tools::{read_at_va, readelf, sym_addr};
 use bald_test_support_elf::elf_fixtures::*;
+use bald_test_support_elf::elf_harness::*;
 use std::process::Command;
 
 #[test]
 fn minimal_exit_code() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -32,8 +32,7 @@ _start:
 
 #[test]
 fn discard_all_omits_local_symbols_but_keeps_the_symbol_table() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -89,8 +88,7 @@ fn discard_all_omits_local_symbols_but_keeps_the_symbol_table() {
 
 #[test]
 fn c_code_with_data_rodata_and_bss() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -126,8 +124,7 @@ void _start(void) {
 
 #[test]
 fn multiple_files_cross_references() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -154,8 +151,7 @@ void _start(void) { exit(add(base_value, 7)); }
 
 #[test]
 fn pic_objects_with_got_relaxation() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Default modern codegen: extern data via REX_GOTPCRELX (relaxed to lea),
@@ -186,8 +182,7 @@ void _start(void) {
 
 #[test]
 fn legacy_gotpcrel_local_relaxation() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Rust uses plain (non-X) GOTPCREL for -fno-plt calls and address loads.
@@ -254,8 +249,7 @@ local_data:
 
 #[test]
 fn legacy_gotpcrel_weak_undefined_keeps_slot() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A weak undefined symbol's GOT slot must remain zero. Rewriting this mov
@@ -287,8 +281,7 @@ _start:
 
 #[test]
 fn legacy_gotpcrel_data_bytes_keep_slot() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Plain GOTPCREL is also valid data. Even bytes that happen to look like
@@ -403,8 +396,7 @@ fn gotpcrel_to_an_absolute_symbol_relaxes_only_at_a_fixed_address() {
 
 #[test]
 fn real_got_slot_non_relaxable() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // `add foo@GOTPCREL(%rip), %rax` cannot be relaxed to lea by our current
@@ -436,8 +428,7 @@ target:
 
 #[test]
 fn weak_symbol_overridden_by_strong() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -457,8 +448,7 @@ void _start(void) { exit(value()); }
 
 #[test]
 fn weak_undefined_resolves_to_zero() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -477,8 +467,7 @@ void _start(void) { exit(&missing == 0 ? 21 : 99); }
 
 #[test]
 fn common_symbols_merge() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -504,8 +493,7 @@ void _start(void) { set(); exit(shared[2]); }
 
 #[test]
 fn custom_entry_point() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -527,8 +515,7 @@ begin_here:
 
 #[test]
 fn linker_defined_symbols() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -554,8 +541,7 @@ void _start(void) {
 
 #[test]
 fn undefined_symbol_is_an_error() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -575,8 +561,7 @@ fn undefined_symbol_is_an_error() {
 
 #[test]
 fn duplicate_symbol_is_an_error() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -597,8 +582,7 @@ fn duplicate_symbol_is_an_error() {
 
 #[test]
 fn many_objects_stress() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // 60 objects with cross-file calls and data references; catches layout
@@ -637,8 +621,7 @@ void _start(void) { exit(step0(0)); }
 
 #[test]
 fn archive_basic_extraction() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -660,8 +643,7 @@ fn archive_basic_extraction() {
 
 #[test]
 fn archive_members_are_lazy() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // The unused member defines `_start` too — a duplicate-symbol error if it
@@ -685,8 +667,7 @@ fn archive_members_are_lazy() {
 
 #[test]
 fn huge_archive_keeps_raw_members_lazy() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // The driver deliberately keeps archives this large in compact RawInput
@@ -718,8 +699,7 @@ fn huge_archive_keeps_raw_members_lazy() {
 
 #[test]
 fn archive_circular_deps_without_groups() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // memberA needs memberB and vice versa, split across two archives listed
@@ -748,8 +728,7 @@ fn archive_circular_deps_without_groups() {
 
 #[test]
 fn library_search_with_dash_l() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -776,8 +755,7 @@ fn library_search_with_dash_l() {
 
 #[test]
 fn sysroot_expands_marked_library_search_paths() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -806,8 +784,7 @@ fn sysroot_expands_marked_library_search_paths() {
 
 #[test]
 fn missing_library_is_an_error() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -825,8 +802,7 @@ fn missing_library_is_an_error() {
 
 #[test]
 fn thin_archive() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -845,8 +821,7 @@ fn thin_archive() {
 
 #[test]
 fn weak_definition_prevents_extraction() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A weak definition in an eager object satisfies references; the archive
@@ -874,8 +849,7 @@ void _start(void) {{ exit(value()); }}"
 
 #[test]
 fn common_symbol_upgraded_by_archive_definition() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A tentative (common) definition in an eager file; the archive holds the
@@ -895,8 +869,7 @@ fn common_symbol_upgraded_by_archive_definition() {
 
 #[test]
 fn sysroot_applies_to_absolute_inputs_in_nested_library_scripts() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();

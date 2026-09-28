@@ -6,6 +6,7 @@ use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
 use bald_test_support_base::elf_tools::readelf;
 use bald_test_support_elf::elf_fixtures::*;
+use bald_test_support_elf::elf_harness::*;
 use bald_test_support_elf::elf_metadata::*;
 use bald_test_support_elf::elf_script::*;
 use std::{
@@ -17,8 +18,7 @@ use std::{
 /// byte for byte as ld writes it, and refuses a payload that is not JSON.
 #[test]
 fn package_metadata_note_matches_gnu_ld() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     if system_ld().is_none() {
@@ -92,8 +92,7 @@ fn package_metadata_note_matches_gnu_ld() {
 /// ld's symbol table exactly.
 #[test]
 fn retain_symbols_file_trims_the_symbol_table_like_gnu_ld() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     if system_ld().is_none() {
@@ -150,8 +149,7 @@ fn retain_symbols_file_trims_the_symbol_table_like_gnu_ld() {
 /// the program still runs, which is the only thing left to check it with.
 #[test]
 fn no_section_header_still_produces_a_running_program() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let t = TestDir::new();
@@ -203,8 +201,7 @@ fn no_section_header_still_produces_a_running_program() {
 /// reported-but-written under `--noinhibit-exec`.
 #[test]
 fn unresolved_reference_reporting_follows_the_flags() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -257,8 +254,7 @@ fn unresolved_reference_reporting_follows_the_flags() {
 /// dependency through DT_NEEDED and a runpath does not.
 #[test]
 fn shared_library_undefined_references_are_checked() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let t = TestDir::new();
@@ -381,8 +377,7 @@ fn shared_library_undefined_references_are_checked() {
 /// defines for itself.
 #[test]
 fn just_symbols_borrows_another_programs_addresses() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let t = TestDir::new();
@@ -448,8 +443,7 @@ fn just_symbols_borrows_another_programs_addresses() {
 /// names it — the same sections, in the same words.
 #[test]
 fn print_gc_sections_reports_what_was_removed() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     if system_ld().is_none() {
@@ -523,8 +517,7 @@ fn print_gc_sections_reports_what_was_removed() {
 /// stack size, both as ld emits them.
 #[test]
 fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let t = TestDir::new();
@@ -610,8 +603,7 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
 /// a kernel-style build runs so its script accounts for the whole image.
 #[test]
 fn orphan_handling_reports_sections_the_script_did_not_name() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -672,8 +664,7 @@ fn orphan_handling_reports_sections_the_script_did_not_name() {
 /// ones only the linker knows, which is the point — in a rule make accepts.
 #[test]
 fn dependency_file_lists_every_input_the_link_opened() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -719,8 +710,7 @@ fn dependency_file_lists_every_input_the_link_opened() {
 /// trying to shrink an image actually asks.
 #[test]
 fn why_live_traces_the_chain_back_to_a_root() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -777,8 +767,7 @@ void _start(void) {
 /// calls into the library it asked for and nothing else names.
 #[test]
 fn dependent_libraries_are_added_to_the_link() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let t = TestDir::new();
@@ -929,8 +918,7 @@ fn no_documented_option_of_another_linker_is_an_unknown_flag() {
 /// does bald).
 #[test]
 fn no_gnu_unique_writes_plain_globals() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -995,8 +983,7 @@ fn no_gnu_unique_writes_plain_globals() {
 /// matching symbol joins the link, and nothing else does.
 #[test]
 fn undefined_glob_extracts_every_matching_member() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -1036,8 +1023,7 @@ void _start(void) {
 /// four thousand, and one that does can ask for them.
 #[test]
 fn error_limit_trims_the_list_and_says_so() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -1075,8 +1061,7 @@ fn error_limit_trims_the_list_and_says_so() {
 /// Android's loader learned before the generic ABI adopted the feature.
 #[test]
 fn android_relr_tags_are_androids_numbers() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();

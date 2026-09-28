@@ -11,6 +11,7 @@
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
 use bald_test_support_base::elf_tools::{readelf, sym_addr};
+use bald_test_support_elf::elf_harness::*;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -161,8 +162,7 @@ fn runs_hello(exe: &Path) {
 
 #[test]
 fn section_order_lays_out_groups_addresses_and_symbols() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -215,8 +215,7 @@ fn section_order_lays_out_groups_addresses_and_symbols() {
 
 #[test]
 fn section_order_maps_headers_and_moves_the_address() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let t = TestDir::new();
@@ -255,8 +254,7 @@ fn section_order_maps_headers_and_moves_the_address() {
 
 #[test]
 fn section_order_refuses_what_it_cannot_lay_out() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -315,8 +313,7 @@ fn section_order_refuses_what_it_cannot_lay_out() {
 
 #[test]
 fn section_align_sets_output_section_alignment() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -337,8 +334,7 @@ fn section_align_sets_output_section_alignment() {
 
 #[test]
 fn physical_image_base_numbers_the_load_image() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -384,8 +380,7 @@ fn physical_image_base_numbers_the_load_image() {
 
 #[test]
 fn filler_fills_the_gaps_between_sections() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -417,8 +412,7 @@ fn filler_fills_the_gaps_between_sections() {
 
 #[test]
 fn keep_text_section_prefix_keeps_hot_and_cold_code_apart() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let t = TestDir::new();
@@ -457,8 +451,7 @@ fn keep_text_section_prefix_keeps_hot_and_cold_code_apart() {
 
 #[test]
 fn separate_code_options_decide_the_padding_between_segments() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let t = TestDir::new();
@@ -502,8 +495,7 @@ fn separate_code_options_decide_the_padding_between_segments() {
 
 #[test]
 fn rodata_and_ldata_segments_go_where_asked() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let t = TestDir::new();

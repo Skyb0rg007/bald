@@ -14,6 +14,14 @@ pub fn relink_verdict(out: &Output) -> &'static str {
     }
 }
 
+/// Assert that a relink succeeded with the `want` verdict.
+#[track_caller]
+pub fn assert_verdict(out: &Output, want: &str) {
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    assert_eq!(relink_verdict(out), want, "{err}");
+}
+
 pub const FAST_A_ASM: &str = r#"
 .globl value
 value:

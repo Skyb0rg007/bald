@@ -7,12 +7,12 @@ use bald_test_support_base::elf_libc::*;
 use bald_test_support_base::elf_tools::readelf;
 use bald_test_support_elf::elf_cache::*;
 use bald_test_support_elf::elf_fixtures::*;
+use bald_test_support_elf::elf_harness::*;
 use std::process::Command;
 
 #[test]
 fn gc_sections_with_absolute_defsym_uses_final_resolution() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A --defsym can override a section definition after resolve phase 2,
@@ -49,8 +49,7 @@ void _start(void) {{ exit((long)&marker == 0x4242 ? used(41) : 9); }}"
 
 #[test]
 fn gc_sections_follows_defsym_aliases_from_final_resolution() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // The phase-2 view sees `alias` as undefined. resolve_finish redirects it
@@ -78,8 +77,7 @@ fn gc_sections_follows_defsym_aliases_from_final_resolution() {
 
 #[test]
 fn gc_precompute_cache_warm_link_is_identical() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // The gc precompute tables are cached beside the output; on a relink
@@ -141,8 +139,7 @@ fn gc_precompute_cache_warm_link_is_identical() {
 
 #[test]
 fn gc_eh_frame_fde_bound_to_global_symbol() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Compilers bind FDE pc_begin relocations to section symbols; nothing
@@ -212,8 +209,7 @@ gfn:
 
 #[test]
 fn gc_retain_and_pinned_sections_survive() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // SHF_GNU_RETAIN sections and the classic pinned names (.ctors,
@@ -266,8 +262,7 @@ void _start(void) {{ exit(used(41)); }}"
 
 #[test]
 fn shared_lib_keeps_local_dynamic_tls() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A shared library cannot relax the local-dynamic TLS sequence: TLSLD
@@ -343,8 +338,7 @@ int main(void) {{
 
 #[test]
 fn tlsdesc_against_dso_symbol_relaxes_to_ie() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // An executable referencing a DSO-defined TLS variable through a TLSDESC
@@ -419,8 +413,7 @@ fn tlsdesc_against_dso_symbol_relaxes_to_ie() {
 
 #[test]
 fn version_script_and_versioned_imports_share_the_index_space() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // The versym index space is shared between .gnu.version_d and
@@ -536,8 +529,7 @@ int main(void) {{
 
 #[test]
 fn shared_cache_serves_sibling_outputs() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // BALD_CACHE=<path> pointed at ONE file by several different outputs
@@ -591,8 +583,7 @@ fn shared_cache_serves_sibling_outputs() {
 
 #[test]
 fn icf_folds_identical_and_keeps_distinct() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // clone_a/clone_b: identical bytes, identical (empty) reference sets —
@@ -647,8 +638,7 @@ void _start(void) {{ exit(caller_a(1) + caller_b(2) + differ_a(3) + differ_b(4))
 
 #[test]
 fn icf_refinement_keeps_structural_seeds_in_recursive_classes() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // The two recursive partitions have the same topology but different
@@ -716,8 +706,7 @@ _start:
 
 #[test]
 fn icf_off_is_byte_identical_to_before() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // The feature must be invisible when off: same inputs with and without
@@ -743,8 +732,7 @@ fn icf_off_is_byte_identical_to_before() {
 
 #[test]
 fn icf_safe_honors_address_significance() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // clang emits SHT_LLVM_ADDRSIG; a function whose address is taken is
@@ -813,8 +801,7 @@ void _start(void){ exit(pa(1) + pb(2) + plain_a(0) + plain_b(1)); }
 
 #[test]
 fn icf_folds_exception_code_and_unwinding_survives() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Folded functions keep exactly one FDE (the representative's); a
@@ -866,8 +853,7 @@ int main() {
 
 #[test]
 fn icf_never_folds_across_different_catch_types() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Byte-identical functions catching DIFFERENT types differ only in
@@ -929,8 +915,7 @@ int main() {
 
 #[test]
 fn icf_all_folds_identical_rodata() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Identical const tables (different names, different TUs) fold under
@@ -967,8 +952,7 @@ void _start(void) {{ exit(table_a[2] + table_b[3] + table_x[7] + 27); }}"
 
 #[test]
 fn icf_never_folds_across_different_cfi() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Two functions with IDENTICAL machine code but DIFFERENT unwind rules
@@ -1064,8 +1048,7 @@ int main() { try { cfi_good(); } catch (const E &e) { return e.v; } return 0; }
 
 #[test]
 fn icf_folds_functions_carrying_unwind_tables() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // The FDE-identity machinery must not become so strict it blocks
@@ -1090,8 +1073,7 @@ fn icf_folds_functions_carrying_unwind_tables() {
 
 #[test]
 fn icf_folds_functions_referencing_equal_string_literals() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Two byte-identical functions that reference DISTINCT string literals

@@ -5,14 +5,14 @@
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
 use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_elf::elf_harness::*;
 use bald_test_support_elf::elf_metadata::*;
 use bald_test_support_elf::elf_script::*;
 use std::{path::Path, process::Command};
 
 #[test]
 fn linker_script_sections_place_order_and_define_the_image() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -73,8 +73,7 @@ fn linker_script_sections_place_order_and_define_the_image() {
 
 #[test]
 fn linker_script_layout_matches_gnu_ld() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let Some(ld) = system_ld() else {
@@ -144,8 +143,7 @@ fn linker_script_layout_matches_gnu_ld() {
 
 #[test]
 fn linker_script_input_specs_order_across_files() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Two objects, each with both flavors of section. The script asks for
@@ -183,8 +181,7 @@ fn linker_script_input_specs_order_across_files() {
 
 #[test]
 fn linker_script_keep_survives_gc_sections() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -230,8 +227,7 @@ fn linker_script_keep_survives_gc_sections() {
 
 #[test]
 fn linker_script_entry_and_orphan_sections() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // ENTRY() picks the entry point, and a section the script never mentions
@@ -301,8 +297,7 @@ fn linker_script_entry_and_orphan_sections() {
 
 #[test]
 fn linker_script_memory_regions_and_load_addresses() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // The pattern every firmware script is: .data runs from RAM but is
@@ -468,8 +463,7 @@ fn linker_script_empty_orphan_keeps_its_file_offset_in_bounds() {
 
 #[test]
 fn linker_script_data_commands_and_fill_write_bytes() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A script contributes bytes of its own — vector tables are nothing but
@@ -530,8 +524,7 @@ fn linker_script_data_commands_and_fill_write_bytes() {
 
 #[test]
 fn linker_script_phdrs_declares_the_program_headers() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let Some(ld) = system_ld() else {
@@ -594,8 +587,7 @@ fn linker_script_phdrs_declares_the_program_headers() {
 
 #[test]
 fn linker_script_handles_gnu_lds_own_default_script() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let Some(ld) = system_ld() else {
@@ -719,8 +711,7 @@ fn linker_script_errors_name_what_they_cannot_do() {
 
 #[test]
 fn linker_script_layout_errors_name_the_script_construct() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // Refusals that only a real layout can discover: a region or a program
@@ -836,8 +827,7 @@ fn memory_attributes_place_unassigned_output_sections() {
 
 #[test]
 fn linker_script_include_and_sorting() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let Some(ld) = system_ld() else {
@@ -919,8 +909,7 @@ fn linker_script_include_and_sorting() {
 
 #[test]
 fn linker_script_overlays_share_an_address() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let Some(ld) = system_ld() else {
@@ -1007,8 +996,7 @@ fn linker_script_overlays_share_an_address() {
 
 #[test]
 fn linker_script_top_level_commands_are_applied() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A script can supply the inputs, the output name and the entry
@@ -1065,8 +1053,7 @@ fn linker_script_top_level_commands_are_applied() {
 
 #[test]
 fn linker_script_version_and_nocrossrefs() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A `VERSION { ... }` command is the same grammar --version-script
@@ -1137,8 +1124,7 @@ fn linker_script_version_and_nocrossrefs() {
 
 #[test]
 fn linker_script_automatic_binning_paths_agree() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
 
@@ -1199,8 +1185,7 @@ fn linker_script_automatic_binning_paths_agree() {
 
 #[test]
 fn oformat_binary_writes_the_image_itself() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let Some(ld) = system_ld() else {
@@ -1239,8 +1224,7 @@ fn oformat_binary_writes_the_image_itself() {
 
 #[test]
 fn print_memory_usage_reports_each_region() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -1285,8 +1269,7 @@ fn print_memory_usage_reports_each_region() {
 
 #[test]
 fn overlapping_sections_are_named_not_asserted() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A script can place two sections on the same bytes. GNU ld checks for
@@ -1318,8 +1301,7 @@ fn overlapping_sections_are_named_not_asserted() {
 
 #[test]
 fn trace_symbol_and_cref_report_who_uses_a_name() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -1419,8 +1401,7 @@ fn compatibility_flags_are_classified_by_effect() {
 
 #[test]
 fn emit_relocs_describes_what_the_linker_wrote() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
@@ -1474,8 +1455,7 @@ fn emit_relocs_describes_what_the_linker_wrote() {
 
 #[test]
 fn emit_relocs_names_imports_and_merged_strings() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     if !glibc_static_available() {
@@ -1541,8 +1521,7 @@ fn emit_relocs_names_imports_and_merged_strings() {
 
 #[test]
 fn linker_script_region_overflow_is_an_error() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // A region too small for what the script puts in it is a link error, not
@@ -1582,8 +1561,7 @@ fn a_positional_script_with_sections_says_to_pass_it_with_dash_t() {
 
 #[test]
 fn linker_script_insert_adds_to_the_built_in_layout() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     // `INSERT AFTER` is the other half of SECTIONS: the script does not
@@ -1647,8 +1625,7 @@ fn linker_script_insert_adds_to_the_built_in_layout() {
 /// unreachable.
 #[test]
 fn program_headers_cover_every_allocated_note() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+    if !x86_64_host() {
         return;
     }
     let t = TestDir::new();
