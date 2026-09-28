@@ -520,7 +520,8 @@ fn c_str(strtab: &[u8], off: u64) -> Option<&[u8]> {
     Some(bald_input_name::c_str(rest, 0))
 }
 
-fn validate_elf_string_table(name: &str, table: &[u8], what: &str) -> Result<()> {
+/// Reject an ELF string table that does not begin and end with a NUL byte.
+pub fn validate_elf_string_table(name: &str, table: &[u8], what: &str) -> Result<()> {
     if table.first() != Some(&0) || table.last() != Some(&0) {
         bail!("{name}: {what} must begin and end with a NUL byte");
     }

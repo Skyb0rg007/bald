@@ -2,6 +2,7 @@ use std::mem::size_of;
 
 use anyhow::{Context, Result, bail};
 
+use bald_dynamic::validate_elf_string_table;
 use bald_elf::{
     Arch, EI_OSABI, EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ELFCLASS32, ELFDATA2MSB, ELFOSABI_GNU,
     ET_REL, GRP_COMDAT, SHF_COMPRESSED, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_CREL, SHT_GROUP,
@@ -17,7 +18,7 @@ use bald_input_decompress::{decompress_section, section_data};
 use bald_input_elf32 as elf32;
 use bald_input_fingerprint::probe_hash;
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
-use bald_input_scan::{is_bitcode, validate_elf_string_table};
+use bald_input_scan::is_bitcode;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
     COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId,

@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, anyhow, bail};
 
+use bald_dynamic::validate_elf_string_table;
 use bald_elf::{SHN_COMMON, SHN_UNDEF, SHT_STRTAB, SHT_SYMTAB, STB_WEAK};
 use bald_elf_abi::Sym;
 use bald_elf64_view::{Elf64View, SymbolTable};
@@ -8,13 +9,6 @@ use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_parallel_write::assume_init_prefix;
-
-pub fn validate_elf_string_table(name: &str, table: &[u8], what: &str) -> Result<()> {
-    if table.first() != Some(&0) || table.last() != Some(&0) {
-        bail!("{name}: {what} must begin and end with a NUL byte");
-    }
-    Ok(())
-}
 
 pub fn is_bitcode(data: &[u8]) -> bool {
     data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
