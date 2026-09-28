@@ -14,7 +14,6 @@ pub struct LoadedInputs<'ctx, 'a> {
 pub struct Loaded<'ctx, 'a> {
     pub archive_pool: Option<ArchivePool>,
     pub environment: bald_env::WorkerConfig,
-    pub extraction_rows: Vec<(String, String, String)>,
     pub input_names: Vec<Cow<'ctx, str>>,
     pub lazy: Vec<bald_wasm_archive::archive::Lazy<'a>>,
     pub libraries: Vec<bald_wasm_dso::dso::Library>,
@@ -34,7 +33,6 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
     let mut eager = EagerInputs::default();
     let mut lazy = Vec::new();
     let mut pending_lazy = LazyInputs::default();
-    let extraction_rows = Vec::new();
     let mut lto = crate::lto::Lto::new();
     let mut libraries = Vec::<crate::dso::Library>::new();
     let mut library_paths = Vec::new();
@@ -247,7 +245,6 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
     Ok(Loaded {
         archive_pool,
         environment,
-        extraction_rows,
         input_names,
         lazy,
         libraries,

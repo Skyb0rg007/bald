@@ -80,7 +80,6 @@ fn link_impl<'a>(
     let bald_wasm_load::load::Loaded {
         archive_pool,
         environment,
-        extraction_rows,
         input_names,
         lazy,
         libraries,
@@ -110,7 +109,6 @@ fn link_impl<'a>(
             archive_pool,
             diagnostics,
             environment,
-            extraction_rows,
             input_names,
             lazy,
             lto,

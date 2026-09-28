@@ -16,7 +16,6 @@ pub struct ResolvedInputs<'ctx, 'a> {
     pub archive_pool: Option<ArchivePool>,
     pub diagnostics: &'ctx bald_args_diagnostics::Diagnostics,
     pub environment: bald_env::WorkerConfig,
-    pub extraction_rows: Vec<(String, String, String)>,
     pub input_names: Vec<std::borrow::Cow<'ctx, str>>,
     pub lazy: Vec<Lazy<'a>>,
     pub lto: bald_wasm_lto::lto::Lto<'a>,
@@ -46,7 +45,6 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         archive_pool,
         diagnostics,
         environment,
-        mut extraction_rows,
         input_names,
         mut lazy,
         mut lto,
@@ -57,6 +55,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         mut stubs,
         timer,
     } = input;
+    let mut extraction_rows = Vec::new();
     let mut active = vec![true; objects.len()];
     let bald_wasm_archive_index::Providers {
         mut names,
