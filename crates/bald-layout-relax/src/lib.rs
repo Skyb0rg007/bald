@@ -38,10 +38,10 @@
 use rayon::prelude::*;
 
 use bald_elf::{
-    R_RISCV_ALIGN, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20, R_RISCV_HI20, R_RISCV_LO12_I,
-    R_RISCV_LO12_S, R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_RELAX,
-    R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20, R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20,
-    R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, SHF_ALLOC, SHF_EXECINSTR,
+    R_RISCV_ALIGN, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_HI20, R_RISCV_LO12_I, R_RISCV_LO12_S,
+    R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_RELAX,
+    R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, SHF_ALLOC,
+    SHF_EXECINSTR,
 };
 use bald_elf_abi::{Rela, Sym};
 use bald_input_types::{FileRef, InputSectionId, SymbolId, SymbolValue};
@@ -51,6 +51,7 @@ use bald_layout_relax_drift::{Drift, reaches};
 use bald_layout_types::Layout;
 use bald_ragged_table::dense::DenseRange;
 use bald_resolve_types::{Definition, Resolution};
+use bald_riscv_encoding::is_pcrel_hi20;
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 
@@ -60,13 +61,6 @@ fn relaxable(relas: &[Rela], i: usize) -> bool {
     relas
         .get(i + 1)
         .is_some_and(|n| n.rtype() == R_RISCV_RELAX && n.r_offset == relas[i].r_offset)
-}
-
-fn pcrel_high(kind: u32) -> bool {
-    matches!(
-        kind,
-        R_RISCV_PCREL_HI20 | R_RISCV_GOT_HI20 | R_RISCV_TLS_GOT_HI20 | R_RISCV_TLS_GD_HI20
-    )
 }
 
 fn pcrel_low_label(rela: &Rela, symbols: &[Sym], shndx: usize) -> Option<u64> {
@@ -214,7 +208,7 @@ impl PcRelPairs {
         // those labels directly from the existing low index. This preserves
         // the wrapping offset rule without a second index or a scan of holes.
         for rela in relas {
-            if pcrel_high(rela.rtype()) {
+            if is_pcrel_hi20(rela.rtype()) {
                 let label = rela.r_offset.wrapping_sub(4);
                 index.lows.remove(label);
                 index.extras.remove(&label);
@@ -246,7 +240,7 @@ fn collect_pcrel_rebases(
     if relas.len() <= 8 {
         if !relas
             .iter()
-            .any(|rela| rela.r_offset == offset + 4 && pcrel_high(rela.rtype()))
+            .any(|rela| rela.r_offset == offset + 4 && is_pcrel_hi20(rela.rtype()))
         {
             rebase.extend(
                 relas
@@ -742,6 +736,7 @@ impl Section<'_, '_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_elf::{R_RISCV_GOT_HI20, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20};
 
     #[test]
     fn pcrel_index_preserves_aliases_multiple_lows_and_section_boundaries() {
@@ -832,7 +827,7 @@ mod tests {
                 for query in labels.into_iter().flat_map(|label| [label, label ^ 1]) {
                     let collision = relas
                         .iter()
-                        .any(|r| r.r_offset == query.wrapping_add(4) && pcrel_high(r.rtype()));
+                        .any(|r| r.r_offset == query.wrapping_add(4) && is_pcrel_hi20(r.rtype()));
                     let mut expected: Vec<_> = relas
                         .iter()
                         .filter(|r| !collision && pcrel_low_label(r, &symbols, 3) == Some(query))

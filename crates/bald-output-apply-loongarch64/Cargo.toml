@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
+bald-binary-write = { path = "../bald-binary-write" }
 bald-error = { path = "../bald-error" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-loongarch = { path = "../bald-elf-loongarch" }

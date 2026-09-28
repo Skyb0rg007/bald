@@ -16,6 +16,7 @@ bald-layout-relax-drift = { path = "../bald-layout-relax-drift" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-ragged-table = { path = "../bald-ragged-table" }
+bald-riscv-encoding = { path = "../bald-riscv-encoding" }
 
 [lints]
 workspace = true

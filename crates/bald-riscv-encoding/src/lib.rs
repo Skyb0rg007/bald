@@ -1,7 +1,10 @@
-//! RISC-V instruction fields shared by relocation and PLT writers.
+//! RISC-V instruction fields shared by relocation and PLT writers, and the
+//! relocation pairing relaxation and application agree on.
 //! Callers own displacement arithmetic and range validation.
 #![no_std]
 #![forbid(unsafe_code)]
+
+use bald_elf::{R_RISCV_GOT_HI20, R_RISCV_PCREL_HI20, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20};
 
 /// Set a U-type immediate, including the carry for a signed low 12-bit part.
 #[inline(always)]
@@ -14,6 +17,16 @@ pub const fn patch_hi20(instruction: u32, value: i64) -> u32 {
 #[inline(always)]
 pub const fn patch_lo12_i(instruction: u32, value: i64) -> u32 {
     (instruction & 0x000f_ffff) | ((value as u32 & 0xfff) << 20)
+}
+
+/// Whether `rtype` is the high part of a PC-relative pair: an `auipc`
+/// whose label a `PCREL_LO12` relocation names to find it.
+#[inline]
+pub const fn is_pcrel_hi20(rtype: u32) -> bool {
+    matches!(
+        rtype,
+        R_RISCV_PCREL_HI20 | R_RISCV_GOT_HI20 | R_RISCV_TLS_GOT_HI20 | R_RISCV_TLS_GD_HI20
+    )
 }
 
 #[cfg(test)]

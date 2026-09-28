@@ -2462,6 +2462,7 @@ dependencies = [
  "bald-layout-types",
  "bald-ragged-table",
  "bald-resolve-types",
+ "bald-riscv-encoding",
  "rayon",
  "rustc-hash",
 ]
@@ -3750,6 +3751,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-binary-write",
  "bald-elf",
  "bald-elf-loongarch",
  "bald-error",
@@ -3824,6 +3826,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-binary-write",
  "bald-elf",
  "bald-elf-byteorder",
  "bald-error",
@@ -5680,6 +5683,9 @@ dependencies = [
 [[package]]
 name = "bald-riscv-encoding"
 version = "0.1.0"
+dependencies = [
+ "bald-elf",
+]
 
 [[package]]
 name = "bald-route"

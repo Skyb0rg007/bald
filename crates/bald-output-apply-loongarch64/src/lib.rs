@@ -43,19 +43,6 @@ fn read_uleb128(b: &[u8], o: usize) -> Result<(u64, usize)> {
     Ok((value, end - o))
 }
 
-/// Re-encode `v` as ULEB128 across exactly the `len` bytes the assembler
-/// reserved, as binutils does.
-fn write_uleb128_fixed(b: &mut [u8], o: usize, mut v: u64, len: usize) {
-    for i in 0..len {
-        let mut byte = (v & 0x7f) as u8;
-        v >>= 7;
-        if i + 1 < len {
-            byte |= 0x80;
-        }
-        b[o + i] = byte;
-    }
-}
-
 /// Apply every relocation of one input section. `merged` answers `S + A` for
 /// a relocation against a section symbol of an SHF_MERGE section, whose
 /// value depends on the addend.
@@ -375,7 +362,8 @@ pub fn apply_section<'link>(
                 } else {
                     cur.wrapping_sub(sa)
                 };
-                write_uleb128_fixed(dst, off, v, len);
+                // Rewritten in the bytes the assembler reserved, as binutils does.
+                bald_binary_write::write_uleb128_fixed(&mut dst[off..off + len], v);
             }
             R_LARCH_32_PCREL => {
                 let d = sa.wrapping_sub(p) as i64;

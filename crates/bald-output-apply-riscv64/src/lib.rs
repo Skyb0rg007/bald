@@ -19,7 +19,7 @@
 use anyhow::{Result, bail};
 use bald_elf_byteorder::{get16, get32, get64, put16, put32, put64};
 use bald_ragged_table::dense::DenseRange;
-use bald_riscv_encoding::{patch_hi20 as set_hi20, patch_lo12_i as set_lo12_i};
+use bald_riscv_encoding::{is_pcrel_hi20, patch_hi20 as set_hi20, patch_lo12_i as set_lo12_i};
 use rustc_hash::FxHashMap;
 
 use bald_elf::{
@@ -113,13 +113,6 @@ enum TlsDescForm {
 
 const NOP: u32 = 0x0000_0013;
 
-fn pcrel_high(kind: u32) -> bool {
-    matches!(
-        kind,
-        R_RISCV_PCREL_HI20 | R_RISCV_GOT_HI20 | R_RISCV_TLS_GOT_HI20 | R_RISCV_TLS_GD_HI20
-    )
-}
-
 fn read16(b: &[u8], o: usize) -> u32 {
     u16::from_le_bytes([b[o], b[o + 1]]) as u32
 }
@@ -148,19 +141,6 @@ fn read_uleb128(b: &[u8], o: usize) -> Result<(u64, usize)> {
         anyhow::anyhow!("RISC-V ULEB128 relocation at {o:#x}: {reason}")
     })?;
     Ok((value, end - o))
-}
-
-/// Re-encode `v` as ULEB128 across exactly the `len` bytes the assembler
-/// reserved, padding with continuation bytes, as binutils does.
-fn write_uleb128_fixed(b: &mut [u8], o: usize, mut v: u64, len: usize) {
-    for i in 0..len {
-        let mut byte = (v & 0x7f) as u8;
-        v >>= 7;
-        if i + 1 < len {
-            byte |= 0x80;
-        }
-        b[o + i] = byte;
-    }
 }
 
 /// Put the 12-bit low part of `v` into an S-type instruction (store).
@@ -319,7 +299,7 @@ pub fn apply_section<'link, const BE: bool>(
     for rela in relas {
         // Only high parts need an index entry. In particular, RELAX markers
         // must not advance a stateful remapper just to discard the result.
-        if !pcrel_high(rela.rtype()) {
+        if !is_pcrel_hi20(rela.rtype()) {
             continue;
         }
         let (mapped, deleted) = remapper.as_mut().map_or((rela.r_offset, false), |cursor| {
@@ -343,7 +323,7 @@ pub fn apply_section<'link, const BE: bool>(
             // or odd addresses keep the existing hash representation.
             let mut cursor = sec_dels.map(|section| section.remapper());
             let (mut first, mut last, mut count, mut aligned) = (u64::MAX, 0, 0usize, true);
-            for high in relas.iter().filter(|rela| pcrel_high(rela.rtype())) {
+            for high in relas.iter().filter(|rela| is_pcrel_hi20(rela.rtype())) {
                 let mapped = cursor
                     .as_mut()
                     .map_or(high.r_offset, |cursor| cursor.remap(high.r_offset));
@@ -588,7 +568,8 @@ pub fn apply_section<'link, const BE: bool>(
                 } else {
                     cur.wrapping_sub(v)
                 };
-                write_uleb128_fixed(dst, off, out, len);
+                // Rewritten in the bytes the assembler reserved, as binutils does.
+                bald_binary_write::write_uleb128_fixed(&mut dst[off..off + len], out);
             }
             // TLS local-exec: TP-relative offset split like an absolute
             // address — unless relaxation removed the `lui`/`add` pair that
@@ -673,14 +654,15 @@ pub fn apply_section<'link, const BE: bool>(
 
 #[cfg(test)]
 mod uleb_tests {
-    use super::{read_uleb128, write_uleb128_fixed};
+    use super::read_uleb128;
+    use bald_binary_write::write_uleb128_fixed;
 
     #[test]
     fn fixed_width_relocation_preserves_padding_and_surrounding_bytes() {
         let mut bytes = [0xaa, 0x80, 0x80, 0x80, 0, 0xbb];
         let (value, len) = read_uleb128(&bytes, 1).unwrap();
         assert_eq!((value, len), (0, 4));
-        write_uleb128_fixed(&mut bytes, 1, 129, len);
+        write_uleb128_fixed(&mut bytes[1..1 + len], 129);
         assert_eq!(bytes, [0xaa, 0x81, 0x81, 0x80, 0, 0xbb]);
         assert_eq!(read_uleb128(&bytes, 1).unwrap(), (129, 4));
     }
