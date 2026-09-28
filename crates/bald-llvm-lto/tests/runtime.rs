@@ -3,13 +3,28 @@ use bald_llvm_lto::native::NativeInput;
 use bald_llvm_lto::Session;
 use bald_llvm_lto_bridge::Compiler;
 use bald_llvm_lto_types::{CompileOptions, NativeSymbols};
-use std::{path::PathBuf, process::Command};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn env_path(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os(name).expect(name))
+}
+
+fn clang(clang: &Path, args: &[&str], source: &Path, output: &Path) {
+    assert!(Command::new(clang)
+        .args(args)
+        .arg(source)
+        .arg("-o")
+        .arg(output)
+        .status()
+        .unwrap()
+        .success());
+}
 
 #[test]
 #[ignore = "requires matching LLVM library, adapter and clang"]
 fn shared_runtime_sessions_are_stable_and_mismatches_fail() {
-    let library =
-        PathBuf::from(std::env::var_os("BALD_TEST_LTO_LIBRARY").expect("BALD_TEST_LTO_LIBRARY"));
+    let library = env_path("BALD_TEST_LTO_LIBRARY");
     if std::env::var_os("BALD_TEST_CONFIGURED_RUNTIME_CHILD").is_some() {
         let options = ["-inline-threshold=7".to_owned()];
         let first = Session::open_with_options(&library, &options).unwrap();
@@ -30,21 +45,18 @@ fn shared_runtime_sessions_are_stable_and_mismatches_fail() {
         .status()
         .unwrap()
         .success());
-    let adapter =
-        PathBuf::from(std::env::var_os("BALD_TEST_LTO_ADAPTER").expect("BALD_TEST_LTO_ADAPTER"));
-    let clang = PathBuf::from(std::env::var_os("BALD_TEST_CLANG").expect("BALD_TEST_CLANG"));
+    let adapter = env_path("BALD_TEST_LTO_ADAPTER");
+    let clang_path = env_path("BALD_TEST_CLANG");
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("answer.c");
     let bitcode = temp.path().join("answer.bc");
     std::fs::write(&source, "int answer(void) { return 42; }").unwrap();
-    assert!(Command::new(&clang)
-        .args(["--target=x86_64-pc-windows-msvc", "-flto=thin", "-c"])
-        .arg(source)
-        .arg("-o")
-        .arg(&bitcode)
-        .status()
-        .unwrap()
-        .success());
+    clang(
+        &clang_path,
+        &["--target=x86_64-pc-windows-msvc", "-flto=thin", "-c"],
+        &source,
+        &bitcode,
+    );
     {
         let session = Session::open(&library).unwrap();
         Compiler::open(&adapter, session.runtime()).unwrap();
@@ -69,14 +81,7 @@ fn shared_runtime_sessions_are_stable_and_mismatches_fail() {
                 ),
             )
             .unwrap();
-            assert!(Command::new(&clang)
-                .args(["-shared", "-fPIC"])
-                .arg(fake)
-                .arg("-o")
-                .arg(&shared)
-                .status()
-                .unwrap()
-                .success());
+            clang(&clang_path, &["-shared", "-fPIC"], &fake, &shared);
             let handle = bald_dynamic_library::library::DynamicLibrary::open(&shared).unwrap();
             let error = session.runtime().check_helper(&handle).unwrap_err();
             assert!(
