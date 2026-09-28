@@ -173,6 +173,20 @@ pub fn apply_relocs_arm64(
         } else {
             None
         };
+        // A call to a weak definition dyld may coalesce goes through its stub,
+        // so it reaches whichever image's copy wins.
+        let weak_stub_target = if !imports.weak_stub.is_empty()
+            && rtype == ARM64_RELOC_BRANCH26
+            && import_target.is_none()
+            && let Some(symbol_id) = external_symbol_id
+        {
+            imports
+                .weak_stub
+                .get(&context.symbol_name(oi, symbol_id))
+                .copied()
+        } else {
+            None
+        };
         // A GOT-kind relocation against a symbol DEFINED in this image gets a
         // local GOT slot holding that symbol's address (see Imports::local_got).
         let local_got_target = if import_target.is_none()
@@ -205,6 +219,7 @@ pub fn apply_relocs_arm64(
 
         let target = match import_target
             .or(objc_stub_target)
+            .or(weak_stub_target)
             .or(local_got_target)
             .or(tlv_target)
         {
@@ -400,6 +415,18 @@ pub fn apply_relocs_x86_64(
             }
             _ => None,
         };
+        // A call to a weak definition dyld may coalesce goes through its stub
+        // (see the arm64 twin in apply_relocs_arm64).
+        if import_target.is_none()
+            && !imports.weak_stub.is_empty()
+            && rtype == X86_64_RELOC_BRANCH
+            && let Some(symbol_id) = external_symbol_id
+        {
+            import_target = imports
+                .weak_stub
+                .get(&context.symbol_name(oi, symbol_id))
+                .copied();
+        }
         // A GOT relocation against a symbol DEFINED in this image resolves to
         // its local GOT slot (see Imports::local_got and the arm64 twin of
         // this in apply_relocs_arm64) — the C++ LSDA type table case.

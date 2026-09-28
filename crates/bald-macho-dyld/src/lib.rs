@@ -116,6 +116,49 @@ pub fn encode_bind(binds: &[Bind]) -> Vec<u8> {
     out
 }
 
+/// One location holding a pointer to a weak definition that dyld must
+/// re-resolve to the definition every loaded image agrees on (coalescing).
+pub struct WeakBind {
+    pub seg: OutputSegmentId,
+    pub seg_off: u64,
+    pub name: Vec<u8>,
+    pub addend: i64,
+}
+
+/// Encode the weak-bind opcode stream. dyld merges the streams of all images
+/// by symbol name, so each stream must be sorted by name.
+pub fn encode_weak_bind(mut binds: Vec<WeakBind>) -> Vec<u8> {
+    let mut out = Vec::new();
+    if binds.is_empty() {
+        return out;
+    }
+    binds.sort_by(|a, b| (&a.name, a.seg, a.seg_off).cmp(&(&b.name, b.seg, b.seg_off)));
+    out.push(BIND_OPCODE_SET_TYPE_IMM | BIND_TYPE_POINTER);
+    let mut current: Option<&[u8]> = None;
+    let mut addend = 0i64;
+    for bind in &binds {
+        if current != Some(bind.name.as_slice()) {
+            out.push(BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM);
+            out.extend_from_slice(&bind.name);
+            out.push(0);
+            current = Some(bind.name.as_slice());
+        }
+        if bind.addend != addend {
+            out.push(BIND_OPCODE_SET_ADDEND_SLEB);
+            sleb(&mut out, bind.addend);
+            addend = bind.addend;
+        }
+        out.push(BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | bind.seg.raw());
+        uleb(&mut out, bind.seg_off);
+        out.push(BIND_OPCODE_DO_BIND);
+    }
+    out.push(BIND_OPCODE_DONE);
+    while out.len() % 8 != 0 {
+        out.push(0);
+    }
+    out
+}
+
 /// A symbol to export: name and its address relative to the image base.
 pub struct Export<'a> {
     pub name: &'a [u8],

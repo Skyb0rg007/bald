@@ -365,6 +365,8 @@ fn emit_parts(
     let DyldBlobs {
         rebase,
         bind,
+        weak_bind,
+        binds_to_weak,
         chained: chained_fixups,
         function_starts,
         import_symbols,
@@ -387,6 +389,7 @@ fn emit_parts(
     let before_symtab = LinkeditPayload {
         rebase: &rebase,
         bind: &bind,
+        weak_bind: &weak_bind,
         chained: &chained_fixups,
         export: &export,
         function_starts: &function_starts,
@@ -482,6 +485,7 @@ fn emit_parts(
         let payload = LinkeditPayload {
             rebase: &rebase,
             bind: &bind,
+            weak_bind: &weak_bind,
             chained: &chained_fixups,
             export: &export,
             function_starts: &function_starts,
@@ -508,6 +512,8 @@ fn emit_parts(
         let rebase_size =
             u32::try_from(rebase.len()).context("Mach-O rebase info exceeds 4 GiB")?;
         let bind_size = u32::try_from(bind.len()).context("Mach-O bind info exceeds 4 GiB")?;
+        let weak_bind_size =
+            u32::try_from(weak_bind.len()).context("Mach-O weak-bind info exceeds 4 GiB")?;
         let export_size = u32::try_from(export.len()).context("Mach-O exports exceed 4 GiB")?;
         let chained_size =
             u32::try_from(chained_fixups.len()).context("Mach-O chained fixups exceed 4 GiB")?;
@@ -554,6 +560,7 @@ fn emit_parts(
                 install_name: &install_name,
                 dylib_uses,
                 weak_defines,
+                binds_to_weak,
                 dylib_names: dylibs
                     .iter()
                     .map(|dylib| dylib.install_name.clone())
@@ -586,6 +593,8 @@ fn emit_parts(
                 rebase_size,
                 bind_off: layout.bind,
                 bind_size,
+                weak_bind_off: layout.weak_bind,
+                weak_bind_size,
                 export_off: layout.export,
                 export_size,
                 chained_off: layout.chained,
@@ -678,13 +687,14 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
     } = input;
     let mut indirect = Vec::new();
     if stubs_section.is_some() {
+        let local_slots: FxHashSet<NameId> = local_got_names.iter().copied().collect();
         for name in stub_names {
-            indirect.push(
-                import_index
-                    .get(name)
-                    .context("Mach-O stub has no symbol-table import index")?
-                    .raw(),
-            );
+            // A stub for a weak definition of this image has no import.
+            indirect.push(match import_index.get(name) {
+                Some(symbol) => symbol.raw(),
+                None if local_slots.contains(name) => INDIRECT_SYMBOL_LOCAL,
+                None => anyhow::bail!("Mach-O stub has no symbol-table import index"),
+            });
         }
     }
     if got_section.is_some() {

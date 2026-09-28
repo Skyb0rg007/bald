@@ -2,7 +2,7 @@
 //! instruction helpers the relocation and link crates share.
 
 use anyhow::{Context, Result};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho::{
     LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR, LOH_ARM64_ADRP_ADRP,
@@ -345,6 +345,7 @@ fn relax_adrp_add_memory(
 fn got_target(
     out: &[u8],
     out_secs: &[OutSec],
+    weak_slots: &FxHashSet<u64>,
     adrp: u32,
     adrp_pc: u64,
     load: u32,
@@ -360,6 +361,11 @@ fn got_target(
     }
     let got_address =
         adrp_page(adrp, adrp_pc)?.checked_add((((load >> 10) & 0xfff) as u64) << 3)?;
+    // dyld re-points a weak-bound slot at the winning definition, so the
+    // address linked into it may not be the load's result.
+    if weak_slots.contains(&got_address) {
+        return None;
+    }
     let (got_field, section) = output_location(out.len(), out_secs, got_address, 8)?;
     if section.sectname != "__got" {
         return None;
@@ -371,6 +377,7 @@ fn got_target(
 fn relax_adrp_ldr_got(
     out: &mut [u8],
     out_secs: &[OutSec],
+    weak_slots: &FxHashSet<u64>,
     adrp_field: usize,
     adrp_pc: u64,
     got_load_field: usize,
@@ -378,7 +385,9 @@ fn relax_adrp_ldr_got(
 ) -> bool {
     let adrp = read32(out, adrp_field);
     let got_load = read32(out, got_load_field);
-    let Some((target_register, target)) = got_target(out, out_secs, adrp, adrp_pc, got_load) else {
+    let Some((target_register, target)) =
+        got_target(out, out_secs, weak_slots, adrp, adrp_pc, got_load)
+    else {
         return false;
     };
 
@@ -423,16 +432,18 @@ struct GotTail {
 /// ordinary relocations. `parallel` requires that no folded atom be
 /// code: then each object's hints write only its own atoms' instructions
 /// (reading the finished GOT), so objects need no ordering between them.
+/// GOT loads through `weak_slots` (weak-bound by dyld) are left alone.
 pub fn apply_optimization_hints_arm64(
     out: &mut [u8],
     out_secs: &[OutSec],
     placements: &MachoPlacements,
     objects: &[MachoObject],
+    weak_slots: &FxHashSet<u64>,
     parallel: bool,
 ) -> usize {
     if !parallel {
         return (objects.iter().enumerate())
-            .map(|(oi, object)| apply_object(out, out_secs, placements, oi, object))
+            .map(|(oi, object)| apply_object(out, out_secs, placements, weak_slots, oi, object))
             .sum();
     }
     use rayon::prelude::*;
@@ -445,7 +456,7 @@ pub fn apply_optimization_hints_arm64(
             // SAFETY: each object's hints write only instructions inside its
             // own placed code atoms, which no other object's atoms overlap.
             let out = unsafe { view.as_mut_slice() };
-            apply_object(out, out_secs, placements, oi, object)
+            apply_object(out, out_secs, placements, weak_slots, oi, object)
         })
         .sum()
 }
@@ -454,6 +465,7 @@ fn apply_object(
     out: &mut [u8],
     out_secs: &[OutSec],
     placements: &MachoPlacements,
+    weak_slots: &FxHashSet<u64>,
     oi: usize,
     object: &MachoObject,
 ) -> usize {
@@ -502,7 +514,15 @@ fn apply_object(
                 )
             }
             LOH_ARM64_ADRP_LDR_GOT => {
-                relax_adrp_ldr_got(out, out_secs, first.field, first.pc, second.field, None)
+                relax_adrp_ldr_got(
+                    out,
+                    out_secs,
+                    weak_slots,
+                    first.field,
+                    first.pc,
+                    second.field,
+                    None,
+                )
             }
             LOH_ARM64_ADRP_LDR_GOT_LDR | LOH_ARM64_ADRP_LDR_GOT_STR => {
                 let Some(third) = third() else {
@@ -511,6 +531,7 @@ fn apply_object(
                 relax_adrp_ldr_got(
                     out,
                     out_secs,
+                    weak_slots,
                     first.field,
                     first.pc,
                     second.field,

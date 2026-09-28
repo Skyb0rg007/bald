@@ -3269,6 +3269,7 @@ dependencies = [
  "bald-macho-discover",
  "bald-macho-dylib",
  "bald-macho-dylib-plan",
+ "bald-macho-exports",
  "bald-macho-finish",
  "bald-macho-finish-emit",
  "bald-macho-ids",

@@ -7,7 +7,7 @@ use bald_macho::{
 };
 use bald_macho_chain_encoding::Auth;
 use bald_macho_core::{MachoPlacements, OutSec, SegOut};
-use bald_macho_dyld::{Bind, Rebase};
+use bald_macho_dyld::{Bind, Rebase, WeakBind};
 use bald_macho_ids::{AtomId, DylibOrdinal, InputSymbolId, ObjectId, OutputSegmentId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_loh::import_ord;
@@ -114,9 +114,18 @@ pub struct RebaseInputs<'a> {
     pub data_segments: &'a [SegOut],
     pub image_base: u64,
     pub text_vmsize: u64,
+    /// Weak definitions of this image that dyld coalesces: a pointer to one
+    /// is weak-bound rather than rebased.
+    pub weak_defs: &'a FxHashSet<NameId>,
 }
 
-pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
+/// The in-image pointers dyld fixes up at load time.
+pub struct DataPointers {
+    pub rebases: Vec<Rebase>,
+    pub weak_binds: Vec<WeakBind>,
+}
+
+pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
     let &RebaseInputs {
         out_sections,
         placements,
@@ -127,15 +136,17 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
         data_segments,
         image_base,
         text_vmsize,
+        weak_defs,
     } = input;
     let data_vmaddr = image_base + text_vmsize;
     // Each object's entries depend on it alone; keep object order.
-    let per_object: Vec<Vec<_>> =
+    let per_object: Vec<DataPointers> =
         (objects
             .par_iter()
             .enumerate()
-            .map(|(oi, obj)| -> Result<Vec<_>> {
+            .map(|(oi, obj)| -> Result<DataPointers> {
                 let mut rebases = Vec::new();
+                let mut weak_binds = Vec::new();
                 let object_id = ObjectId::from_usize_unchecked(oi);
                 for (si, sec) in obj.sections.iter().enumerate() {
                     // A thread-local descriptor holds { thunk, key, offset }: the thunk
@@ -154,11 +165,15 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                             continue;
                         }
                         let auth = auth_and_addend(obj, sec, r)?.map(|(auth, _)| auth);
+                        let mut weak_name = None;
                         if r.is_extern() {
                             let symbol_id = SymbolId::from_raw(r.symbolnum());
                             let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
                             if import_ord(obj, *r, name, imports).is_some() {
                                 continue; // bound, not rebased
+                            }
+                            if auth.is_none() && weak_defs.contains(&name) {
+                                weak_name = Some(obj.sym_name(&obj.symbols[symbol_id.index()]));
                             }
                         }
                         let field_addr = out_addr + r.r_address as u64;
@@ -171,6 +186,19 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                         else {
                             continue;
                         };
+                        if let Some(name) = weak_name {
+                            // The field holds the addend; dyld overwrites it
+                            // with the coalesced definition plus that addend.
+                            let off = r.r_address as usize;
+                            weak_binds.push(WeakBind {
+                                seg,
+                                seg_off: field_addr - seg_base,
+                                name: name.to_vec(),
+                                addend: relocation_field(obj.section_bytes(sec), off)?
+                                    .i64_le::<0>(),
+                            });
+                            continue;
+                        }
                         rebases.push(Rebase {
                             seg,
                             seg_off: field_addr - seg_base,
@@ -178,10 +206,21 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                         });
                     }
                 }
-                Ok(rebases)
+                Ok(DataPointers {
+                    rebases,
+                    weak_binds,
+                })
             }))
         .collect::<Result<_>>()?;
-    Ok(per_object.into_iter().flatten().collect())
+    let mut pointers = DataPointers {
+        rebases: Vec::new(),
+        weak_binds: Vec::new(),
+    };
+    for object in per_object {
+        pointers.rebases.extend(object.rebases);
+        pointers.weak_binds.extend(object.weak_binds);
+    }
+    Ok(pointers)
 }
 
 pub struct DirectBindInputs<'a> {

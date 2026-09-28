@@ -509,6 +509,55 @@ int main(int argc, char** argv){
     );
 }
 
+/// dyld coalesces weak definitions across images: a dylib's own references
+/// to its weak function and data (calls, GOT loads and data pointers) must
+/// reach the executable's definition, weak or strong. That needs weak-bind
+/// information for those locations, in both classic and chained fixups, and
+/// GOT loads of them must not be relaxed into direct references.
+#[test]
+fn weak_definitions_coalesce_between_a_dylib_and_its_executable() {
+    let Some(sdk) = native_sdk() else {
+        return;
+    };
+    let t = Md::new();
+    let libo = t.cc_with(
+        "weaklib.c",
+        "__attribute__((weak)) int w = 1;\n\
+         __attribute__((weak)) int wf(void){ return 2; }\n\
+         int *pw = &w;\n\
+         int use(void){ return w + wf() + *pw; }\n",
+        &["-O2"],
+    );
+    let dylib = t.link_to_ok(
+        "libweak.dylib",
+        &[&libo],
+        &sdk.with(&["-dylib", "-install_name", "@rpath/libweak.dylib"]),
+    );
+    let dir = dylib.parent().unwrap().to_str().unwrap().to_owned();
+    // Strong and weak executable definitions both win over the dylib's; the
+    // default (1 + 2 + 1 = 4) means nothing was coalesced.
+    for (attr, chained) in [("", true), ("", false), ("__attribute__((weak)) ", true)] {
+        let exeo = t.cc(
+            "weakmain.c",
+            &format!(
+                "extern int use(void);\n{attr}int w = 5;\n{attr}int wf(void){{ return 7; }}\n\
+                 int main(void){{ return use(); }}\n"
+            ),
+        );
+        let mut flags = sdk.with(&["-rpath", &dir]);
+        if !chained {
+            flags.push("-no_fixup_chains");
+        }
+        let exe = t.link_ok(&[&exeo, &dylib], &flags);
+        assert_eq!(
+            exit_code(&exe),
+            Some(17),
+            "weak definitions were not coalesced (attr {attr:?}, chained {chained}):\n{}",
+            fixups_text(&dylib)
+        );
+    }
+}
+
 /// Vtables and catch-by-base need local GOT slots via `GOT_LOAD_PAGE21/
 /// PAGEOFF12` as well as `POINTER_TO_GOT`; matching a derived class against
 /// a base walks the hierarchy through the typeinfo's vtable.

@@ -38,6 +38,9 @@ pub const MH_NOUNDEFS: u32 = 0x1;
 pub const MH_DYLDLINK: u32 = 0x4;
 pub const MH_TWOLEVEL: u32 = 0x80;
 pub const MH_WEAK_DEFINES: u32 = 0x0000_8000;
+/// The image has weak-bind information: dyld must resolve those locations
+/// against the coalesced definition of the symbol.
+pub const MH_BINDS_TO_WEAK: u32 = 0x0001_0000;
 pub const MH_PIE: u32 = 0x0020_0000;
 /// A dylib with no LC_REEXPORT_DYLIB, so dyld need not look for one.
 pub const MH_NO_REEXPORTED_DYLIBS: u32 = 0x0010_0000;
@@ -237,6 +240,9 @@ pub const REBASE_OPCODE_DO_REBASE_IMM_TIMES: u8 = 0x50;
 
 pub const BIND_TYPE_POINTER: u8 = 1;
 pub const BIND_SPECIAL_DYLIB_FLAT_LOOKUP: i8 = -2;
+/// Chained-fixups import ordinal for a location that dyld resolves against
+/// the coalesced weak definition of the symbol.
+pub const BIND_SPECIAL_DYLIB_WEAK_LOOKUP: i8 = -3;
 /// Bind to the executable that loads this image (`-bundle_loader`).
 pub const BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE: i8 = -1;
 pub const BIND_OPCODE_DONE: u8 = 0x00;

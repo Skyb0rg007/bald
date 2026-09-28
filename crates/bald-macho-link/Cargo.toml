@@ -16,6 +16,7 @@ bald-macho-commands = { path = "../bald-macho-commands" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-discover = { path = "../bald-macho-discover" }
+bald-macho-exports = { path = "../bald-macho-exports" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-finish = { path = "../bald-macho-finish" }
 bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }

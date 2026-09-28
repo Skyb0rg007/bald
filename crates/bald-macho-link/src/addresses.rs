@@ -97,9 +97,12 @@ pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> 
     let got = section_addr(out_secs, synthetic.got);
     let mut imports = Imports::default();
     for (index, name) in stub_names.iter().enumerate() {
-        imports
-            .stub
-            .insert(*name, stubs + (index * stub_size) as u64);
+        let address = stubs + (index * stub_size) as u64;
+        imports.stub.insert(*name, address);
+        // Every stub of a name the image itself defines is a weak call.
+        if !import_all.contains(name) {
+            imports.weak_stub.insert(*name, address);
+        }
     }
     for (index, name) in objc_stub_names.iter().enumerate() {
         imports

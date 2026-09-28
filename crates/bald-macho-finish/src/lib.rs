@@ -52,6 +52,9 @@ pub struct FinishDynamic<'a> {
     pub pers_idx: &'a FxHashMap<NameId, PersonalityId>,
     pub stub_names: &'a [NameId],
     pub got_names: &'a [NameId],
+    /// Exported weak definitions dyld may coalesce; see
+    /// `bald_macho_exports::weak_definitions`.
+    pub weak_defs: &'a FxHashSet<NameId>,
 }
 
 pub struct FinishPolicies<'a> {
@@ -149,6 +152,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                 arch: config.arch,
                 optimize_hints: context.policies.optimize_hints,
                 demangle: context.policies.demangle,
+                weak_defs: context.dynamic.weak_defs,
             })?;
             (context.phase)("macho-relocate");
 
@@ -173,6 +177,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                     object_names: context.link.object_names,
                     import_ordinals: context.dynamic.import_ordinal,
                     weak_imports: context.dynamic.weak_imports,
+                    weak_defs: context.dynamic.weak_defs,
                 },
                 image: DyldImage {
                     output: &mut image.out,

@@ -6,12 +6,13 @@ mod image;
 
 use anyhow::Result;
 use bald_process_lifetime::ProcessLifetime;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
 
 use bald_macho_commands::out_sec_number;
 use bald_macho_discover::{Discovery, DiscoveryInputs, discover};
 use bald_macho_dylib::MachoDylib;
+use bald_macho_exports::{WeakDefinitionInputs, weak_definitions};
 use bald_macho_finish::{
     FinishConfig, FinishContext, FinishDynamic, FinishFixups, FinishImage, FinishInput, FinishLink,
     FinishPolicies, finish,
@@ -98,6 +99,20 @@ pub fn link(
     )?;
     let dylib = mode.is_dylib_like();
     let base = opts.header.base(mode);
+    let dylib_weak_exports: FxHashSet<&[u8]> = (dylibs.iter())
+        .flat_map(|dylib| dylib.weak_exports.iter().map(Vec::as_slice))
+        .collect();
+    let weak_defs = weak_definitions(&WeakDefinitionInputs {
+        objects: &objects,
+        globals: &globals,
+        hidden_weak: &hidden_weak,
+        object_names: &object_names,
+        names: &names,
+        exported: opts.exported_symbols,
+        unexported: opts.unexported_symbols,
+        dylib_weak_exports: &dylib_weak_exports,
+        mode,
+    });
     let Discovery {
         stub_names,
         objc_stub_names,
@@ -123,6 +138,7 @@ pub fn link(
         commons: &commons,
         import_ordinal: &import_ordinal,
         flat_ok,
+        weak_defs: &weak_defs,
     });
     let unused = bald_macho_dylib_plan::unused(dylibs.len(), &import_all, &import_ordinal);
     let unused_dylibs = (unused.iter())
@@ -287,6 +303,7 @@ pub fn link(
                 pers_idx: &pers_idx,
                 stub_names: &stub_names,
                 got_names: &got_names,
+                weak_defs: &weak_defs,
             },
             policies: FinishPolicies {
                 optimize_hints: opts.optimize_hints,

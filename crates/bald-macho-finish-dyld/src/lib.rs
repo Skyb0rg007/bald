@@ -3,13 +3,15 @@
 use std::collections::hash_map::Entry;
 
 use anyhow::{Context, Result};
-use bald_macho::{BIND_SPECIAL_DYLIB_FLAT_LOOKUP, S_ATTR_PURE_INSTRUCTIONS};
+use bald_macho::{
+    BIND_SPECIAL_DYLIB_FLAT_LOOKUP, BIND_SPECIAL_DYLIB_WEAK_LOOKUP, S_ATTR_PURE_INSTRUCTIONS,
+};
 use bald_macho_core::{Imports, MachoPlacements, OutSec, OutputMode, SegOut};
-use bald_macho_dyld::{self as macho_dyld, Bind, Rebase};
+use bald_macho_dyld::{self as macho_dyld, Bind, Rebase, WeakBind};
 use bald_macho_ids::{AtomId, DylibOrdinal, OutputSegmentId, TlvpSlotId};
 use bald_macho_input::MachoObject;
 use bald_macho_link_util::{
-    DirectBindInputs, NamedBind, RebaseInputs, collect_direct_binds, collect_rebases,
+    DataPointers, DirectBindInputs, NamedBind, RebaseInputs, collect_direct_binds, collect_rebases,
 };
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -21,6 +23,9 @@ pub struct DyldContext<'a> {
     pub object_names: &'a ObjectNames,
     pub import_ordinals: &'a FxHashMap<NameId, DylibOrdinal>,
     pub weak_imports: &'a FxHashSet<NameId>,
+    /// Exported weak definitions of this image that dyld may coalesce with
+    /// another image's copy: references to them are weak-bound, not rebased.
+    pub weak_defs: &'a FxHashSet<NameId>,
 }
 
 pub struct DyldImage<'a> {
@@ -61,6 +66,11 @@ pub struct DyldInput<'a, 'image> {
 pub struct DyldBlobs {
     pub rebase: Vec<u8>,
     pub bind: Vec<u8>,
+    /// Classic weak-bind opcodes (empty for chained fixups, which carry
+    /// weak-lookup imports instead).
+    pub weak_bind: Vec<u8>,
+    /// MH_BINDS_TO_WEAK: some location is weak-bound, in either format.
+    pub binds_to_weak: bool,
     pub chained: Vec<u8>,
     pub function_starts: Vec<u8>,
     pub import_symbols: Vec<NameId>,
@@ -77,6 +87,7 @@ pub fn build(input: DyldInput<'_, '_>) -> Result<DyldBlobs> {
                 object_names,
                 import_ordinals,
                 weak_imports,
+                weak_defs,
             },
         image:
             DyldImage {
@@ -140,13 +151,18 @@ pub fn build(input: DyldInput<'_, '_>) -> Result<DyldBlobs> {
     let function_starts = build_function_starts(objects, placements, sections, base);
     let mut rebase_blob = Vec::new();
     let mut bind_blob = Vec::new();
+    let mut weak_bind_blob = Vec::new();
+    let mut binds_to_weak = false;
     let mut all_rebases: Vec<Rebase> = Vec::new();
     let mut all_binds: Vec<Bind> = Vec::new();
     let mut import_symbols: Vec<NameId> = Vec::new();
     let mut seen_imports: FxHashSet<NameId> = FxHashSet::default();
 
     if output_mode.has_dyld() {
-        let mut rebases = collect_rebases(&RebaseInputs {
+        let DataPointers {
+            mut rebases,
+            mut weak_binds,
+        } = collect_rebases(&RebaseInputs {
             out_sections: sections,
             placements,
             objects,
@@ -156,9 +172,30 @@ pub fn build(input: DyldInput<'_, '_>) -> Result<DyldBlobs> {
             data_segments,
             image_base: base,
             text_vmsize,
+            weak_defs,
         })?;
-        let slot_rebases = (tlvp_rebases.iter().map(|&(_, address)| address))
-            .chain(local_got_rebases.iter().copied());
+        // A GOT slot for a coalescible weak definition is weak-bound; dyld
+        // then points it at whichever image's copy wins.
+        let mut weak_slots: FxHashMap<u64, NameId> = FxHashMap::default();
+        if !weak_defs.is_empty() {
+            for (name, address) in &imports.local_got {
+                if weak_defs.contains(name) {
+                    weak_slots.insert(*address, *name);
+                }
+            }
+        }
+        for (&address, &name) in &weak_slots {
+            let (segment, segment_base) = segment_of(address);
+            weak_binds.push(WeakBind {
+                seg: segment,
+                seg_off: address - segment_base,
+                name: names[name].to_vec(),
+                addend: 0,
+            });
+        }
+        let slot_rebases = (tlvp_rebases.iter().map(|&(_, address)| address)).chain(
+            (local_got_rebases.iter().copied()).filter(|address| !weak_slots.contains_key(address)),
+        );
         for slot_address in slot_rebases {
             let (segment, segment_base) = segment_of(slot_address);
             rebases.push(Rebase {
@@ -206,10 +243,23 @@ pub fn build(input: DyldInput<'_, '_>) -> Result<DyldBlobs> {
             push_import(name, &mut import_symbols, &mut seen_imports);
             binds.push(bind);
         }
+        binds_to_weak = !weak_binds.is_empty();
         if chained {
+            // A chained import with the weak-lookup ordinal is the analogue
+            // of a weak-bind opcode.
+            binds.extend(weak_binds.into_iter().map(|weak| Bind {
+                seg: weak.seg,
+                seg_off: weak.seg_off,
+                dylib_ordinal: DylibOrdinal::from_raw(i64::from(BIND_SPECIAL_DYLIB_WEAK_LOOKUP)),
+                name: weak.name,
+                addend: weak.addend,
+                weak: false,
+                auth: None,
+            }));
             all_binds = binds;
         } else {
             bind_blob = macho_dyld::encode_bind(&binds);
+            weak_bind_blob = macho_dyld::encode_weak_bind(weak_binds);
         }
     }
 
@@ -236,6 +286,8 @@ pub fn build(input: DyldInput<'_, '_>) -> Result<DyldBlobs> {
     Ok(DyldBlobs {
         rebase: rebase_blob,
         bind: bind_blob,
+        weak_bind: weak_bind_blob,
+        binds_to_weak,
         chained: chained_blob,
         function_starts,
         import_symbols,

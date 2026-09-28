@@ -7,6 +7,7 @@ use std::path::Path;
 pub struct LinkeditLayout {
     pub rebase: u32,
     pub bind: u32,
+    pub weak_bind: u32,
     pub chained: u32,
     pub export: u32,
     pub function_starts: u32,
@@ -24,6 +25,7 @@ pub struct LinkeditLayout {
 pub struct LinkeditPayload<'a> {
     pub rebase: &'a [u8],
     pub bind: &'a [u8],
+    pub weak_bind: &'a [u8],
     pub chained: &'a [u8],
     pub export: &'a [u8],
     pub function_starts: &'a [u8],
@@ -45,6 +47,7 @@ impl LinkeditLayout {
         let LinkeditPayload {
             rebase,
             bind,
+            weak_bind,
             chained,
             export,
             function_starts,
@@ -64,7 +67,8 @@ impl LinkeditLayout {
         let rebase_offset =
             u32::try_from(fileoff).context("Mach-O __LINKEDIT offset exceeds u32")?;
         let bind_offset = add_payload(rebase_offset, rebase, "rebase")?;
-        let chained_offset = add_payload(bind_offset, bind, "bind")?;
+        let weak_bind_offset = add_payload(bind_offset, bind, "bind")?;
+        let chained_offset = add_payload(weak_bind_offset, weak_bind, "weak-bind")?;
         let export_offset = add_payload(chained_offset, chained, "chained-fixup")?;
         let function_starts_offset = add_payload(export_offset, export, "export")?;
         let data_in_code_offset =
@@ -98,6 +102,7 @@ impl LinkeditLayout {
         Ok(Self {
             rebase: rebase_offset,
             bind: bind_offset,
+            weak_bind: weak_bind_offset,
             chained: chained_offset,
             export: export_offset,
             function_starts: function_starts_offset,
@@ -116,10 +121,11 @@ impl LinkeditLayout {
     }
 
     /// Each piece of `payload` at its file offset, in file order.
-    pub fn pieces<'a>(&self, payload: &LinkeditPayload<'a>) -> [(usize, &'a [u8]); 9] {
+    pub fn pieces<'a>(&self, payload: &LinkeditPayload<'a>) -> [(usize, &'a [u8]); 10] {
         [
             (self.rebase as usize, payload.rebase),
             (self.bind as usize, payload.bind),
+            (self.weak_bind as usize, payload.weak_bind),
             (self.chained as usize, payload.chained),
             (self.export as usize, payload.export),
             (self.function_starts as usize, payload.function_starts),
@@ -354,6 +360,7 @@ mod tests {
         LinkeditPayload {
             rebase: bytes,
             bind: &[],
+            weak_bind: &[],
             chained: &[],
             export: &[],
             function_starts: &[],

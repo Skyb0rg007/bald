@@ -23,6 +23,9 @@ pub struct DiscoveryInputs<'a> {
     pub commons: &'a FxHashMap<NameId, (u64, u32)>,
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
     pub flat_ok: bool,
+    /// Exported weak definitions dyld may coalesce with another image's
+    /// copy. A call to one goes through a stub and a weak-bound slot.
+    pub weak_defs: &'a FxHashSet<NameId>,
 }
 
 pub struct Discovery {
@@ -54,6 +57,8 @@ enum ImportEvent {
 enum SlotEvent {
     Tlvp(NameId, Option<Def>),
     LocalGot(NameId, Option<Def>),
+    /// A call to a coalescible weak definition.
+    WeakCall(NameId),
 }
 
 /// The in-image definition of symbol `symbol_id`, when this object defines it.
@@ -78,6 +83,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
         commons,
         import_ordinal,
         flat_ok,
+        weak_defs,
     } = inputs;
     let import_ord_of = |name: NameId| -> Option<DylibOrdinal> {
         import_ordinal.get(&name).copied().or(if flat_ok {
@@ -276,6 +282,16 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                         events.push(SlotEvent::Tlvp(name, def));
                         continue;
                     }
+                    if !weak_defs.is_empty()
+                        && matches!(import_ref_kind(arch, r.r_type()), Some(ImportRef::Call))
+                    {
+                        let symbol_id = SymbolId::from_raw(r.symbolnum());
+                        let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
+                        if weak_defs.contains(&name) {
+                            events.push(SlotEvent::WeakCall(name));
+                        }
+                        continue;
+                    }
                     // Every GOT-KIND relocation, and only those. Both spellings
                     // need a slot against a local definition:
                     //
@@ -332,6 +348,19 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     tlvp_local.push(def);
                 }
             },
+            SlotEvent::WeakCall(name) => {
+                // The stub indirects through a local slot that dyld
+                // re-points at the winning definition.
+                if seen_stubs.insert(name) {
+                    stub_names.push(name);
+                }
+                if let std::collections::hash_map::Entry::Vacant(slot) = local_got_idx.entry(name)
+                {
+                    slot.insert(LocalGotSlotId::from_usize_unchecked(local_got_names.len()));
+                    local_got_names.push(name);
+                    local_got_def.push(None);
+                }
+            }
             SlotEvent::LocalGot(name, def) => match local_got_idx.get(&name) {
                 // Seen only as undefined so far; take the definition.
                 Some(&slot) if local_got_def[slot.index()].is_none() => {
@@ -571,6 +600,7 @@ mod tests {
                 commons: &FxHashMap::default(),
                 import_ordinal: &FxHashMap::default(),
                 flat_ok: true,
+                weak_defs: &FxHashSet::default(),
             });
             assert_eq!(found.local_got_names, [name]);
             assert!(matches!(found.local_got_def.as_slice(),
@@ -661,6 +691,7 @@ mod tests {
                 commons: &commons,
                 import_ordinal: &import_ordinal,
                 flat_ok,
+                weak_defs: &FxHashSet::default(),
             });
             assert_eq!(found.stub_names, [foreign]);
             assert_eq!(found.objc_stub_names, [objc]);
@@ -753,6 +784,7 @@ mod tests {
                     commons: &FxHashMap::default(),
                     import_ordinal: &FxHashMap::default(),
                     flat_ok: false,
+                    weak_defs: &FxHashSet::default(),
                 });
                 assert_eq!(discovery.cu_entry_count, expected);
                 assert_eq!(discovery.cu_lsda_count, expected);

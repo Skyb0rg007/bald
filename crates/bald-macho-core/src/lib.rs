@@ -438,6 +438,10 @@ pub fn seg_rank(seg: &str) -> u32 {
 #[derive(Default)]
 pub struct Imports {
     pub stub: FxHashMap<NameId, u64>,
+    /// A stub for a call to a weak definition of this image that dyld may
+    /// coalesce with another image's copy. Its slot is a weak-bound
+    /// `local_got` entry, and it exists only for such names.
+    pub weak_stub: FxHashMap<NameId, u64>,
     /// arm64 Objective-C selector stub name → synthetic stub address.
     pub objc_stub: FxHashMap<NameId, u64>,
     pub got: FxHashMap<NameId, u64>,

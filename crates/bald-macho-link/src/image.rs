@@ -274,7 +274,14 @@ fn write_stubs(
     let base_offset = out_secs[section.index()].offset as u64;
     for (index, name) in names.iter().enumerate() {
         let stub_address = stubs_address + (index * stub_size) as u64;
-        let slot = imports.got[name];
+        // A call to a weak definition of this image indirects through its
+        // local slot, which dyld re-points at the winning copy.
+        let slot = imports
+            .got
+            .get(name)
+            .or_else(|| imports.local_got.get(name))
+            .copied()
+            .expect("every Mach-O stub has a GOT slot");
         let field = (base_offset + (index * stub_size) as u64) as usize;
         write_stub(output, arch, field, stub_address, slot);
     }

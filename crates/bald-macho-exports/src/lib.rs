@@ -173,3 +173,69 @@ fn filter_exports(
         exports.retain(|export| !matches_symbol_pattern(export.name, patterns));
     }
 }
+
+pub struct WeakDefinitionInputs<'a> {
+    pub objects: &'a [MachoObject<'a>],
+    pub globals: &'a FxHashMap<NameId, Def>,
+    pub hidden_weak: &'a FxHashSet<NameId>,
+    pub object_names: &'a ObjectNames,
+    pub names: &'a NameTable,
+    pub exported: Option<&'a [String]>,
+    pub unexported: Option<&'a [String]>,
+    /// Names linked dylibs export as weak definitions.
+    pub dylib_weak_exports: &'a FxHashSet<&'a [u8]>,
+    pub mode: OutputMode,
+}
+
+/// The exported weak definitions dyld may coalesce with another image's copy,
+/// so that references to them must be weak-bound. A dylib is loaded into
+/// programs that may define the same names, so all of its exported weak
+/// definitions count; an executable only competes with the weak exports of
+/// the dylibs it links.
+pub fn weak_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
+    if !input.mode.has_dyld() || (!input.mode.is_dylib_like() && input.dylib_weak_exports.is_empty())
+    {
+        return FxHashSet::default();
+    }
+    use rayon::prelude::*;
+    let mut weak: FxHashSet<NameId> = input
+        .objects
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(object_index, object)| {
+            (object.symbols.iter().enumerate()).filter_map(move |(symbol_index, symbol)| {
+                if symbol.is_stab()
+                    || !symbol.is_ext()
+                    || !symbol.is_defined_sect()
+                    || !symbol.is_weak_def()
+                {
+                    return None;
+                }
+                let name = input
+                    .object_names
+                    .get(InputSymbolId::from_indices_unchecked(object_index, symbol_index));
+                // Only the copy resolution chose is the definition.
+                let chosen = matches!(
+                    input.globals.get(&name),
+                    Some(&Def::Section { obj, sect, value })
+                        if obj.index() == object_index
+                            && sect == object.sym_sect[symbol_index]
+                            && value == symbol.n_value
+                );
+                (chosen && !input.hidden_weak.contains(&name)).then_some(name)
+            })
+        })
+        .collect();
+    let export_kept = |name: &NameId| {
+        let bytes = &input.names[*name];
+        input
+            .exported
+            .is_none_or(|patterns| matches_symbol_pattern(bytes, patterns))
+            && input
+                .unexported
+                .is_none_or(|patterns| !matches_symbol_pattern(bytes, patterns))
+            && (input.mode.is_dylib_like() || input.dylib_weak_exports.contains(bytes.as_ref()))
+    };
+    weak.retain(export_kept);
+    weak
+}

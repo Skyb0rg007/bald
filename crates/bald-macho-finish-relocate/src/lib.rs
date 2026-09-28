@@ -10,7 +10,7 @@ use bald_macho_input::MachoObject;
 use bald_macho_loh::apply_optimization_hints_arm64;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc::{RelocContext, apply_relocs_arm64, apply_relocs_x86_64};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct RelocateInput<'a> {
     pub output: &'a mut [u8],
@@ -24,6 +24,9 @@ pub struct RelocateInput<'a> {
     pub arch: Arch,
     pub optimize_hints: bool,
     pub demangle: bool,
+    /// Exported weak definitions dyld may coalesce; their local GOT slots
+    /// are weak-bound.
+    pub weak_defs: &'a FxHashSet<NameId>,
 }
 
 pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
@@ -39,6 +42,7 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
         arch,
         optimize_hints,
         demangle,
+        weak_defs,
     } = input;
 
     // Each job copies and patches only its own input section's output range,
@@ -117,7 +121,18 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
         let parallel = folds
             .keys()
             .all(|atom| !objects[atom.object().index()].sections[atom.section().index()].is_code());
-        apply_optimization_hints_arm64(output, sections, placements, objects, parallel);
+        let weak_slots: FxHashSet<u64> = (imports.local_got.iter())
+            .filter(|(name, _)| weak_defs.contains(name))
+            .map(|(_, &address)| address)
+            .collect();
+        apply_optimization_hints_arm64(
+            output,
+            sections,
+            placements,
+            objects,
+            &weak_slots,
+            parallel,
+        );
     }
     rewrite_tls_descriptor_offsets(output, sections)
 }

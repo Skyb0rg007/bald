@@ -9,7 +9,7 @@ use bald_macho::{
     LC_SUB_FRAMEWORK, LC_SYMTAB, LC_UNIXTHREAD, LC_UUID, LinkeditDataCommand,
     MH_APP_EXTENSION_SAFE, MH_BUNDLE, MH_DEAD_STRIPPABLE_DYLIB, MH_DYLDLINK, MH_DYLIB, MH_EXECUTE,
     MH_HAS_TLV_DESCRIPTORS, MH_MAGIC_64, MH_NO_REEXPORTED_DYLIBS, MH_NOUNDEFS, MH_PIE, MH_TWOLEVEL,
-    MH_WEAK_DEFINES, MachHeader64, S_THREAD_LOCAL_VARIABLES, SECTION_TYPE, Section64,
+    MH_BINDS_TO_WEAK, MH_WEAK_DEFINES, MachHeader64, S_THREAD_LOCAL_VARIABLES, SECTION_TYPE, Section64,
     SegmentCommand64, SymtabCommand, UUID_CMD_SIZE, VM_PROT_EXECUTE, VM_PROT_READ, to_name16,
 };
 use bald_macho_core::{
@@ -51,6 +51,8 @@ pub struct CommandHeader<'a> {
     pub dylib_uses: Vec<bald_macho_core::DylibUse>,
     /// MH_WEAK_DEFINES; see `DyldBlobs::weak_defines`.
     pub weak_defines: bool,
+    /// MH_BINDS_TO_WEAK; see `DyldBlobs::binds_to_weak`.
+    pub binds_to_weak: bool,
     pub dylib_names: Vec<String>,
     /// Parallel to `dylib_names`: each dependency's (compatibility, current)
     /// version, taken from its own LC_ID_DYLIB or text stub.
@@ -87,6 +89,8 @@ pub struct CommandLinkedit {
     pub rebase_size: u32,
     pub bind_off: u32,
     pub bind_size: u32,
+    pub weak_bind_off: u32,
+    pub weak_bind_size: u32,
     pub export_off: u32,
     pub export_size: u32,
     pub chained_off: u32,
@@ -211,6 +215,11 @@ fn build_mach_header(
     let tlv_flag = if has_tlv { MH_HAS_TLV_DESCRIPTORS } else { 0 }
         | if header.weak_defines {
             MH_WEAK_DEFINES
+        } else {
+            0
+        }
+        | if header.binds_to_weak {
+            MH_BINDS_TO_WEAK
         } else {
             0
         }
@@ -430,8 +439,8 @@ fn write_dyld_commands(
         rebase_size: linkedit.rebase_size,
         bind_off: present(linkedit.bind_off, linkedit.bind_size),
         bind_size: linkedit.bind_size,
-        weak_bind_off: 0,
-        weak_bind_size: 0,
+        weak_bind_off: present(linkedit.weak_bind_off, linkedit.weak_bind_size),
+        weak_bind_size: linkedit.weak_bind_size,
         lazy_bind_off: 0,
         lazy_bind_size: 0,
         export_off: present(linkedit.export_off, linkedit.export_size),
@@ -734,6 +743,7 @@ mod tests {
                 platform_version: (1, 0, 0),
                 dylib_uses: Vec::new(),
                 weak_defines: false,
+                binds_to_weak: false,
                 dylib_names: Vec::new(),
                 dylib_versions: Vec::new(),
                 rpaths: Vec::new(),
@@ -761,6 +771,8 @@ mod tests {
                 rebase_size: 0,
                 bind_off: 0,
                 bind_size: 0,
+                weak_bind_off: 0,
+                weak_bind_size: 0,
                 export_off: 0,
                 export_size: 0,
                 chained_off: 0,

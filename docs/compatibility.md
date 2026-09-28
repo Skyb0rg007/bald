@@ -446,6 +446,16 @@ bytes at its address.
   `--icf=safe` folds nothing: Mach-O inputs lack address-significance
   metadata. Tests run arm64 and x86-64 outputs with and without folding,
   including exceptions through folded functions.
+- Weak definitions coalesce at load time as with ld64. A dylib's references to
+  its own exported weak definitions (calls through a stub, GOT loads and data
+  pointers) are weak-bound, so dyld points them at the copy every image
+  agrees on, such as an executable's override. Classic dyld info gets a
+  weak-bind stream and chained fixups get weak-lookup imports, both with
+  `MH_BINDS_TO_WEAK`. An executable does this only for weak definitions a
+  linked dylib also exports weak. Not done: an executable's references to a
+  symbol that dylibs export weak are bound to the named dylib, not
+  weak-bound, so two dylibs defining the same weak name may disagree with
+  ld64 about which copy that executable reaches.
 - LTO: see [LLVM LTO (Mach-O and PE)](#llvm-lto-mach-o-and-pe).
 
 ## PE/COFF
