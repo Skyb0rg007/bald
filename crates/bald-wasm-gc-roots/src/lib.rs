@@ -5,15 +5,11 @@ use bald_wasm_object::object::*;
 use hashbrown::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub type Ref = (usize, usize);
-// Input bytes and generated spellings are retained for the entire link.
-// The selection table and symbol records share those immutable names.
-
+use bald_wasm_binary::Ref;
 use bald_wasm_gc_types::{LiveInputs, Prepared};
 use bald_wasm_resolution::link::resolve;
-use bald_wasm_select::select::add_export;
-use bald_wasm_select::select::function_signature_is;
-use bald_wasm_select::select::recover_signature_mismatches;
+use bald_wasm_select::select::{add_export, function_signature_is, recover_signature_mismatches};
+
 pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, 'a>> {
     let LiveInputs {
         mut active,
@@ -239,19 +235,25 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     let mut runtime_exports = BTreeSet::new();
     let mut exports: BTreeMap<String, Ref> = BTreeMap::new();
     let mut want_ctors = opts.pic();
+    // Undefined runtime entry points are synthesized instead of exported.
+    let mut synthesized = |name: &str| {
+        if defs.contains_key(name) {
+            false
+        } else if name == "__wasm_call_ctors" {
+            want_ctors = true;
+            true
+        } else if opts.shared_memory && runtime_names.contains(&name) {
+            runtime_exports.insert(name.to_owned());
+            true
+        } else {
+            false
+        }
+    };
     for name in roots {
         if opts.pic() && name == "__wasm_apply_data_relocs" && !defs.contains_key(name.as_str()) {
             continue;
         }
-        if opts.shared_memory
-            && runtime_names.contains(&name.as_str())
-            && !defs.contains_key(name.as_str())
-        {
-            runtime_exports.insert(name);
-            continue;
-        }
-        if name == "__wasm_call_ctors" && !defs.contains_key(name.as_str()) {
-            want_ctors = true;
+        if synthesized(&name) {
             continue;
         }
         exports.insert(
@@ -261,23 +263,12 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
                 .with_context(|| format!("exported symbol not defined: {name}"))?,
         );
     }
-    if opts.shared_memory && opts.export_all {
-        runtime_exports.extend(runtime_names.map(str::to_owned));
-    }
     for name in opts
         .export_if_defined
         .iter()
         .filter(|name| !suppressed_exports.contains(*name))
     {
-        if name == "__wasm_call_ctors" && !defs.contains_key(name.as_str()) {
-            want_ctors = true;
-            continue;
-        }
-        if opts.shared_memory
-            && runtime_names.contains(&name.as_str())
-            && !defs.contains_key(name.as_str())
-        {
-            runtime_exports.insert(name.clone());
+        if synthesized(name) {
             continue;
         }
         if let Some(&r) = defs.get(name.as_str()) {
@@ -287,6 +278,9 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
                 r,
             )?;
         }
+    }
+    if opts.shared_memory && opts.export_all {
+        runtime_exports.extend(runtime_names.map(str::to_owned));
     }
     let mut queue: Vec<Ref> = exports
         .values()

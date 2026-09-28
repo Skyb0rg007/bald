@@ -6,9 +6,7 @@ use bald_wasm_definitions::definitions::Definitions;
 use hashbrown::{HashMap, HashSet};
 use std::collections::BTreeMap;
 
-pub type Ref = (usize, usize);
-// Input bytes and generated spellings are retained for the entire link.
-// The selection table and symbol records share those immutable names.
+use bald_wasm_binary::Ref;
 
 pub fn select_comdats<'a>(
     objects: &mut [Object<'a>],

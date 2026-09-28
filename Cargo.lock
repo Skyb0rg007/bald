@@ -6153,7 +6153,6 @@ dependencies = [
  "bald-wasm-options",
  "bald-wasm-output",
  "bald-wasm-reports",
- "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-tables",
  "bald-wasm-types",
@@ -6222,6 +6221,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-wasm-gc-types",
+ "bald-wasm-object",
  "bald-wasm-reachability",
  "bald-wasm-resolution",
  "bald-wasm-select",
@@ -6246,7 +6246,6 @@ dependencies = [
  "bald-wasm-image-sections",
  "bald-wasm-object",
  "bald-wasm-output",
- "bald-wasm-resolution",
  "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-shared",

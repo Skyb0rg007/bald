@@ -3,13 +3,22 @@ use anyhow::{Context, Result, bail, ensure};
 use bald_wasm_values::reachable::Reachable;
 use std::collections::BTreeSet;
 
-pub type Ref = (usize, usize);
-// Input bytes and generated spellings are retained for the entire link.
-// The selection table and symbol records share those immutable names.
-
 use bald_wasm_gc_types::{Live, Prepared};
-use bald_wasm_select::select::add_export;
-use bald_wasm_select::select::function_signature_is;
+use bald_wasm_object::object::{Chunk, Object};
+use bald_wasm_reachability::reachability;
+use bald_wasm_select::select::{add_export, function_signature_is};
+
+/// Queue the symbols a live chunk references; type-index relocations are not edges.
+fn push_relocs(queue: &mut Vec<(usize, usize)>, object: &Object<'_>, oi: usize, chunk: &Chunk<'_>) {
+    queue.extend(
+        object
+            .relocs(chunk)
+            .iter()
+            .filter(|r| r.kind != 6)
+            .map(|r| (oi, r.index())),
+    );
+}
+
 pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
     let Prepared {
         linker_names,
@@ -73,7 +82,6 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                     || opts.export_all
                     || (opts.export_dynamic && s.flags & 4 == 0));
             // Deliberately honor local NO_STRIP as well as global retention.
-            // See the minimized compatibility test and PARITY.md policy note.
             let keep = s.flags & 0x80 != 0 || (!opts.gc && s.kind == 5);
             if !export && !keep {
                 continue;
@@ -135,18 +143,13 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             constructors.push((priority, r));
             queue.push(r);
         }
-        for (ci, c) in o.code.iter().enumerate() {
-            if !opts.gc && !c.discarded {
-                live_code.insert((i, ci));
-                queue.extend(
-                    o.relocs(c)
-                        .iter()
-                        .filter(|r| r.kind != 6)
-                        .map(|r| (i, r.index())),
-                );
-            }
-        }
         if !opts.gc {
+            for (ci, c) in o.code.iter().enumerate() {
+                if !c.discarded {
+                    live_code.insert((i, ci));
+                    push_relocs(&mut queue, o, i, c);
+                }
+            }
             for (ti, discarded) in o.discarded_tags.iter().enumerate() {
                 if !discarded {
                     live_tags.insert((i, ti));
@@ -162,23 +165,13 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                         queue.push((i, o.initializer_symbol(reference)?));
                     }
                 }
-                queue.extend(
-                    o.relocs(global)
-                        .iter()
-                        .filter(|r| r.kind != 6)
-                        .map(|r| (i, r.index())),
-                );
+                push_relocs(&mut queue, o, i, global);
             }
         }
         for (di, d) in o.data.iter().enumerate() {
             if (!opts.gc || d.retain) && !d.discarded {
                 live_data.insert((i, di));
-                queue.extend(
-                    o.relocs(d)
-                        .iter()
-                        .filter(|r| r.kind != 6)
-                        .map(|r| (i, r.index())),
-                );
+                push_relocs(&mut queue, o, i, d);
             }
         }
     }
@@ -213,8 +206,8 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             queue.clear();
         }
     }
-    // Failed proofs leave the original roots and memberships intact, so the
-    // ordered walk still selects the established first diagnostic.
+    // Failed proofs leave the roots and memberships intact, so the ordered
+    // walk still reports the first diagnostic deterministically.
     let resolve = |r| {
         resolution_cache.resolve(r, || {
             bald_wasm_resolution::link::resolve(&objects, &defs, r)
@@ -242,13 +235,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                 for (di, name) in object.data_names.iter().enumerate() {
                     let chunk = &object.data[di];
                     if name == section && !chunk.discarded && live_data.insert((oi, di)) {
-                        queue.extend(
-                            object
-                                .relocs(chunk)
-                                .iter()
-                                .filter(|rel| rel.kind != 6)
-                                .map(|rel| (oi, rel.index())),
-                        );
+                        push_relocs(&mut queue, object, oi, chunk);
                     }
                 }
             }
@@ -290,12 +277,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             5 => continue,
             _ => bail!("unsupported live symbol {}", s.name),
         };
-        queue.extend(
-            o.relocs(chunk)
-                .iter()
-                .filter(|r| r.kind != 6)
-                .map(|rel| (r.0, rel.index())),
-        );
+        push_relocs(&mut queue, o, r.0, chunk);
     }
     if opts.shared {
         // Live public weak definitions must remain available to the loader,
@@ -376,5 +358,3 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
         want_ctors,
     })
 }
-
-use bald_wasm_reachability::reachability;

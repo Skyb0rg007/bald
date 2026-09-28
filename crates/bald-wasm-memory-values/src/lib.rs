@@ -1,11 +1,8 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result};
-
-pub type Ref = (usize, usize);
-// Input bytes and generated spellings are retained for the entire link.
-// The selection table and symbol records share those immutable names.
-
 use bald_wasm_memory_types::{LaidOut, Memory};
+use bald_wasm_values::values::IndexedValues;
+
 pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>> {
     let LaidOut {
         active,
@@ -56,6 +53,16 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
     }
     let tls_id = weak_start + weak_functions.len() as u32;
     let ctors_id = tls_id + u32::from(opts.shared_memory);
+    let linker_value = |name: &str| match name {
+        "__heap_base" => Some(heap_base),
+        "__heap_end" => Some(initial.wrapping_mul(opts.page_size) & address_limit),
+        "__data_end" => Some(data_end),
+        "__global_base" | "__dso_handle" => Some(data_start),
+        "__stack_low" => Some(stack_bottom),
+        "__stack_high" => Some(stack_top),
+        "__wasm_first_page_end" => Some(opts.page_size),
+        _ => None,
+    };
     for r in &symbols {
         let o = &objects[r.0];
         let s = &o.symbols[r.1];
@@ -70,11 +77,8 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
                             let base = pool.base.unwrap();
                             return (base, base + pool.bytes.len() as u64);
                         }
-                        (
-                            data_addrs[oi][di].expect("missing data address"),
-                            data_addrs[oi][di].expect("missing data address")
-                                + objects[oi].data[di].bytes.len() as u64,
-                        )
+                        let start = data_addrs[oi][di].expect("missing data address");
+                        (start, start + objects[oi].data[di].bytes.len() as u64)
                     });
                 if s.name.starts_with("__start_") {
                     bounds.map(|(start, _)| start).min().unwrap_or(data_start)
@@ -82,16 +86,7 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
                     bounds.map(|(_, end)| end).max().unwrap_or(data_start)
                 }
             } else {
-                match s.name {
-                    "__heap_base" => heap_base,
-                    "__heap_end" => initial.wrapping_mul(opts.page_size) & address_limit,
-                    "__data_end" => data_end,
-                    "__global_base" | "__dso_handle" => data_start,
-                    "__stack_low" => stack_bottom,
-                    "__stack_high" => stack_top,
-                    "__wasm_first_page_end" => opts.page_size,
-                    _ => unreachable!(),
-                }
+                linker_value(s.name).expect("unknown linker-defined symbol")
             })
         } else if s.common() {
             Some(commons[r].0)
@@ -103,13 +98,7 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
                 (0, "__wasm_apply_data_relocs") if opts.pic() => Some(u64::from(ctors_id + 1)),
                 (0, "__wasm_init_tls") if opts.shared_memory => Some(u64::from(tls_id)),
                 (1, _) if opts.pic() => None,
-                (1, "__heap_base") => Some(heap_base),
-                (1, "__data_end") => Some(data_end),
-                (1, "__global_base" | "__dso_handle") => Some(data_start),
-                (1, "__wasm_first_page_end") => Some(opts.page_size),
-                (1, "__heap_end") => Some(initial.wrapping_mul(opts.page_size) & address_limit),
-                (1, "__stack_low") => Some(stack_bottom),
-                (1, "__stack_high") => Some(stack_top),
+                (1, name) => linker_value(name),
                 _ => None,
             }
         } else {
@@ -136,7 +125,7 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
             values.insert(*r, v);
         }
     }
-    let global_ids = bald_wasm_values::values::IndexedValues::from_entries(
+    let global_ids = IndexedValues::from_entries(
         objects.iter().map(|o| o.defined_globals.len()),
         live_globals.iter().enumerate().map(|(index, &r)| {
             (
@@ -156,7 +145,7 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
             }
         }
     }
-    let tag_ids = bald_wasm_values::values::IndexedValues::from_entries(
+    let tag_ids = IndexedValues::from_entries(
         objects.iter().map(|o| o.tags.len()),
         live_tags
             .iter()
@@ -174,7 +163,6 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
             }
         }
     }
-
     Ok(Memory {
         active,
         address_limit,

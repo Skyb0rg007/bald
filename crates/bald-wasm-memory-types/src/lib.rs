@@ -1,15 +1,11 @@
 #![forbid(unsafe_code)]
 use bald_ragged_table::RaggedTable;
+use bald_wasm_definitions::definitions::Definitions;
+use bald_wasm_inputs::inputs::ArchivePool;
 use bald_wasm_object::object::*;
 use bald_wasm_options::Options;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub type Ref = (usize, usize);
-// Input bytes and generated spellings are retained for the entire link.
-// The selection table and symbol records share those immutable names.
-use bald_wasm_definitions::definitions::Definitions;
-
-use bald_wasm_inputs::inputs::ArchivePool;
 pub struct MemoryInputs<'ctx, 'a> {
     pub active: Vec<bool>,
     pub address_limit: u64,

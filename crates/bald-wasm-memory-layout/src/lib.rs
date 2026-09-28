@@ -1,15 +1,12 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, ensure};
 use bald_ragged_table::RaggedTable;
+use bald_wasm_dwarf::dwarf;
+use bald_wasm_memory_types::{LaidOut, MemoryInputs};
+use bald_wasm_select::select::align;
 use hashbrown::HashMap;
 use std::collections::BTreeMap;
 
-pub type Ref = (usize, usize);
-// Input bytes and generated spellings are retained for the entire link.
-// The selection table and symbol records share those immutable names.
-
-use bald_wasm_memory_types::{LaidOut, MemoryInputs};
-use bald_wasm_select::select::align;
 pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, 'a>> {
     let MemoryInputs {
         active,
@@ -44,14 +41,13 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     }
     let mut data: Vec<_> = live_data.into_positions();
     data.retain(|&(oi, di)| !objects[oi].runtime_data(di));
-    let retained_dwarf = bald_wasm_dwarf::dwarf::protected_objects(
+    let retained_dwarf = dwarf::protected_objects(
         opts,
         objects,
         (0..objects.len()).filter(|&i| active[i]),
         resolve,
     );
-    let segment_limits =
-        bald_wasm_dwarf::dwarf::SegmentLimits::new(objects, &functions, &retained_dwarf)?;
+    let segment_limits = dwarf::SegmentLimits::new(objects, &functions, &retained_dwarf)?;
     let mut passive_data: Vec<_> = objects
         .iter()
         .enumerate()
@@ -62,7 +58,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
                 .map(move |di| (oi, di))
         })
         .collect();
-    bald_wasm_dwarf::dwarf::order_segments(&mut passive_data, |key| segment_limits.data(key));
+    dwarf::order_segments(&mut passive_data, |key| segment_limits.data(key));
     let passive_ids: HashMap<_, _> = passive_data
         .iter()
         .enumerate()
@@ -74,7 +70,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
         .filter(|(oi, _)| active[*oi])
         .flat_map(|(oi, o)| o.runtime_elements().map(move |(ei, e)| (oi, ei, e)))
         .collect();
-    bald_wasm_dwarf::dwarf::order_segments(&mut passive_elements, |&(oi, ei, _)| {
+    dwarf::order_segments(&mut passive_elements, |&(oi, ei, _)| {
         segment_limits.element(&(oi, ei))
     });
     let element_ids: HashMap<_, _> = passive_elements
@@ -82,7 +78,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
         .enumerate()
         .map(|(index, &(oi, ei, _))| ((oi, ei), index as u32))
         .collect();
-    let data_class = |&(oi, di): &Ref| {
+    let data_class = |&(oi, di): &(usize, usize)| {
         (
             !objects[oi].data[di].tls,
             objects[oi].data_names[di].starts_with(".bss"),

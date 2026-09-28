@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-wasm-gc-types = { path = "../bald-wasm-gc-types" }
+bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-reachability = { path = "../bald-wasm-reachability" }
 bald-wasm-resolution = { path = "../bald-wasm-resolution" }
 bald-wasm-select = { path = "../bald-wasm-select" }
