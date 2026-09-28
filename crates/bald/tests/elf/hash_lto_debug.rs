@@ -4,10 +4,27 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_elf::elf_fixtures::*;
 use bald_test_support_elf::elf_harness::*;
 use std::{path::Path, process::Command};
+
+/// Where addr2line places the `T` symbol `name`.
+fn addr2line(exe: &Path, name: &str) -> String {
+    let nm = Command::new("nm").arg(exe).output().expect("nm");
+    let addr = String::from_utf8_lossy(&nm.stdout)
+        .lines()
+        .find(|l| l.ends_with(&format!(" T {name}")))
+        .map(|l| l.split_whitespace().next().unwrap().to_string())
+        .unwrap_or_else(|| panic!("{name} in symtab"));
+    let a2l = Command::new("addr2line")
+        .arg("-e")
+        .arg(exe)
+        .arg(&addr)
+        .output()
+        .expect("addr2line");
+    String::from_utf8_lossy(&a2l.stdout).into_owned()
+}
 
 #[test]
 fn build_id_note() {
@@ -55,9 +72,7 @@ fn build_id_styles_control_length_and_value() {
     if !x86_64_host() {
         return;
     }
-    // The --build-id style selects the descriptor: sha1 => 20 bytes, md5/uuid
-    // => 16 bytes, and 0x<hex> => that exact value. bald used to ignore the
-    // style and always emit 20 bytes of content hash.
+    // sha1 => 20 bytes, md5/uuid => 16 bytes, 0x<hex> => that exact value.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -106,17 +121,9 @@ fn relro_segment_and_bind_now() {
         return;
     }
     let src = "#include <stdio.h>\nint g=5;\nint main(void){printf(\"%d\\n\",g);return g;}";
-    let has_relro = |exe: &Path| -> bool {
-        let out = Command::new(readelf())
-            .args(["-l", "-W"])
-            .arg(exe)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout).contains("GNU_RELRO")
-    };
-    let has_bind_now = |exe: &Path| -> bool {
-        let out = Command::new(readelf()).arg("-d").arg(exe).output().unwrap();
-        let t = String::from_utf8_lossy(&out.stdout);
+    let has_relro = |exe: &Path| readelf_stdout(&["-l", "-W"], exe).contains("GNU_RELRO");
+    let has_bind_now = |exe: &Path| {
+        let t = readelf_stdout(&["-d"], exe);
         t.contains("BIND_NOW") || t.contains("NOW")
     };
 
@@ -153,18 +160,16 @@ fn gnu_hash_present_and_lookups_work() {
     if !x86_64_host() {
         return;
     }
-    // .gnu.hash must be emitted for dynamic output and be usable: glibc
-    // prefers it over .hash, and a shared library resolving a symbol the
-    // executable exports (a copy-relocated data symbol and its alias) goes
-    // through it. environ/__environ is exactly that case.
+    // libc resolves environ/__environ (copy-relocated, aliased) in the
+    // executable through .gnu.hash.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    let src = t.path("gh.c");
-    std::fs::write(
-        &src,
+    let src = write_file(
+        &t,
+        "gh.c",
         r#"
 #include <stdio.h>
 extern char **environ;
@@ -174,29 +179,11 @@ int main(void) {
     return 0;
 }
 "#,
-    )
-    .unwrap();
-    let exe = t.path("gh.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .arg("-o")
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
     );
+    let exe = t.path("gh.out");
+    output_ok(driver(&t, "gcc").arg("-o").arg(&exe).arg(&src), "gcc/bald");
 
-    let s = Command::new(readelf())
-        .args(["-d", "-S"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&s.stdout);
+    let text = readelf_stdout(&["-d", "-S"], &exe);
     assert!(
         text.contains("GNU_HASH"),
         "no .gnu.hash / DT_GNU_HASH:\n{text}"
@@ -221,13 +208,7 @@ fn hash_style_controls_sections_tags_and_loader_lookup() {
         let t = TestDir::new();
         let flag = format!("-Wl,--hash-style={style}");
         let exe = link_via_gcc(&t, "hash-style.c", source, &[&flag]);
-        let out = Command::new(readelf())
-            .args(["-S", "-d"])
-            .arg(&exe)
-            .output()
-            .unwrap();
-        assert!(out.status.success());
-        let text = String::from_utf8_lossy(&out.stdout);
+        let text = readelf_ok(&["-S", "-d"], &exe);
         assert_eq!(
             text.contains("(HASH)"),
             want_sysv,
@@ -247,18 +228,16 @@ fn shared_library_built_by_bald() {
     if !x86_64_host() {
         return;
     }
-    // bald builds a .so (exported dynsym, local base-relative data, a PLT
-    // call into libc, and an address-taken libc import that must go through a
-    // symbolic R_X86_64_64 for process-wide pointer equality). A separate
-    // executable links against it with the system linker and runs it.
+    // Exports, base-relative data, a PLT call into libc and an address-taken
+    // import (a symbolic R_X86_64_64), used by a system-linked executable.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    let libsrc = t.path("mathlib.c");
-    std::fs::write(
-        &libsrc,
+    let libsrc = write_file(
+        &t,
+        "mathlib.c",
         r#"
 #include <stdlib.h>
 static int base = 100;             /* base-relative data */
@@ -269,41 +248,28 @@ void *(*mallocp)(size_t) = malloc; /* address-taken import: symbolic R64 */
 void *get_malloc(void) { return (void *)mallocp; }
 char *dup3(const char *s) { return strdup(s); } /* PLT call into libc */
 "#,
-    )
-    .unwrap();
+    );
     let so = t.path("libmath.so");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-shared", "-fpic", "-o"])
-        .arg(&so)
-        .arg(&libsrc)
-        .args(["-Wl,--soname=libmath.so"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald -shared failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-shared", "-fpic", "-o"])
+            .arg(&so)
+            .arg(&libsrc)
+            .args(["-Wl,--soname=libmath.so"]),
+        "bald -shared",
     );
 
-    // readelf sanity: it is an ET_DYN with a SONAME and no interpreter.
-    let re = Command::new(readelf())
-        .args(["-dh", "-W"])
-        .arg(&so)
-        .output()
-        .unwrap();
-    let ret = String::from_utf8_lossy(&re.stdout);
+    let ret = readelf_stdout(&["-dh", "-W"], &so);
     assert!(ret.contains("DYN"), "not ET_DYN:\n{ret}");
     assert!(ret.contains("libmath.so"), "SONAME missing:\n{ret}");
     assert!(
-        !re.stdout.is_empty() && !ret.contains("Error"),
+        !ret.is_empty() && !ret.contains("Error"),
         "readelf errors:\n{ret}"
     );
 
-    let mainsrc = t.path("usemath.c");
-    std::fs::write(
-        &mainsrc,
+    let mainsrc = write_file(
+        &t,
+        "usemath.c",
         r#"
 #include <stdio.h>
 #include <string.h>
@@ -325,21 +291,17 @@ int main(void) {
     return 0;
 }
 "#,
-    )
-    .unwrap();
+    );
     let exe = t.path("usemath.out");
     let dir = t.dir.path().to_str().unwrap().to_string();
-    let out = Command::new("gcc")
-        .arg("-o")
-        .arg(&exe)
-        .arg(&mainsrc)
-        .args(["-L", &dir, "-lmath", &format!("-Wl,-rpath,{dir}")])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "link against bald .so failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc").arg("-o").arg(&exe).arg(&mainsrc).args([
+            "-L",
+            &dir,
+            "-lmath",
+            &format!("-Wl,-rpath,{dir}"),
+        ]),
+        "link against bald .so",
     );
     let res = Command::new(&exe)
         .env("LD_LIBRARY_PATH", &dir)
@@ -354,17 +316,16 @@ fn shared_library_cxx_exceptions_built_by_bald() {
     if !x86_64_host() {
         return;
     }
-    // A C++ shared library built by bald: virtual dispatch and exceptions
-    // thrown/caught across the .so boundary (exercises .eh_frame, vtables,
-    // RTTI and the libstdc++/libgcc_s DT_NEEDED chain).
+    // Virtual dispatch and exceptions across the boundary of a bald-built
+    // C++ library.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    let libsrc = t.path("shape.cpp");
-    std::fs::write(
-        &libsrc,
+    let libsrc = write_file(
+        &t,
+        "shape.cpp",
         r#"
 #include <stdexcept>
 struct Shape { virtual ~Shape() {} virtual double area() const = 0; };
@@ -379,26 +340,19 @@ extern "C" int throws_on_negative(double r) {
     try { Circle c(r); return 0; } catch (std::exception &) { return 1; }
 }
 "#,
-    )
-    .unwrap();
+    );
     let so = t.path("libshape.so");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("g++")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-shared", "-fpic", "-o"])
-        .arg(&so)
-        .arg(&libsrc)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald C++ -shared failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "g++")
+            .args(["-shared", "-fpic", "-o"])
+            .arg(&so)
+            .arg(&libsrc),
+        "bald C++ -shared",
     );
 
-    let mainsrc = t.path("useshape.cpp");
-    std::fs::write(
-        &mainsrc,
+    let mainsrc = write_file(
+        &t,
+        "useshape.cpp",
         r#"
 #include <cstdio>
 #include <cmath>
@@ -414,21 +368,17 @@ int main() {
     return 0;
 }
 "#,
-    )
-    .unwrap();
+    );
     let exe = t.path("useshape.out");
     let dir = t.dir.path().to_str().unwrap().to_string();
-    let out = Command::new("g++")
-        .arg("-o")
-        .arg(&exe)
-        .arg(&mainsrc)
-        .args(["-L", &dir, "-lshape", &format!("-Wl,-rpath,{dir}")])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "link against C++ .so failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("g++").arg("-o").arg(&exe).arg(&mainsrc).args([
+            "-L",
+            &dir,
+            "-lshape",
+            &format!("-Wl,-rpath,{dir}"),
+        ]),
+        "link against C++ .so",
     );
     let res = Command::new(&exe)
         .env("LD_LIBRARY_PATH", &dir)
@@ -443,37 +393,29 @@ fn shared_library_dlopened() {
     if !x86_64_host() {
         return;
     }
-    // A bald-built .so loaded at runtime via dlopen and its symbols resolved
-    // with dlsym — the loader path that does not go through the static linker.
+    // A bald-built .so loaded with dlopen and resolved with dlsym.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    let libsrc = t.path("plug.c");
-    std::fs::write(
-        &libsrc,
+    let libsrc = write_file(
+        &t,
+        "plug.c",
         "int plugin_answer(void) { return 42; }\nint plugin_double(int x) { return x * 2; }\n",
-    )
-    .unwrap();
+    );
     let so = t.path("libplug.so");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-shared", "-fpic", "-o"])
-        .arg(&so)
-        .arg(&libsrc)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-shared", "-fpic", "-o"])
+            .arg(&so)
+            .arg(&libsrc),
+        "gcc/bald",
     );
 
-    let mainsrc = t.path("host.c");
-    std::fs::write(
-        &mainsrc,
+    let mainsrc = write_file(
+        &t,
+        "host.c",
         r#"
 #include <dlfcn.h>
 #include <stdio.h>
@@ -489,20 +431,15 @@ int main(void) {
     return 0;
 }
 "#,
-    )
-    .unwrap();
+    );
     let exe = t.path("host.out");
-    let out = Command::new("gcc")
-        .arg("-o")
-        .arg(&exe)
-        .arg(&mainsrc)
-        .arg("-ldl")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .arg("-o")
+            .arg(&exe)
+            .arg(&mainsrc)
+            .arg("-ldl"),
+        "gcc",
     );
     let res = Command::new(&exe)
         .current_dir(t.dir.path())
@@ -524,13 +461,7 @@ fn output_is_valid_per_readelf() {
     assert_eq!(run(&exe).status.code(), Some(3));
 
     // readelf must parse headers without complaint.
-    let out = Command::new(readelf())
-        .arg("-lS")
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    assert!(out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = readelf_ok(&["-lS"], &exe);
     assert!(text.contains("LOAD"), "no LOAD segments:\n{text}");
     assert!(text.contains("GNU_STACK"), "no GNU_STACK segment:\n{text}");
     assert!(!text.contains("Error"), "readelf errors:\n{text}");
@@ -585,13 +516,7 @@ void _start(void) {
     exit(sum);
 }
 "#,
-        &[
-            "-ffreestanding",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-            "-ffunction-sections",
-            "-fdata-sections",
-        ],
+        &plain_with(&["-ffunction-sections", "-fdata-sections"]),
     );
     let exe = t.link_ok(&["--gc-sections"]);
     assert_eq!(run(&exe).status.code(), Some(42));
@@ -622,9 +547,7 @@ fn slim_lto_object_links_via_autodetected_plugin() {
     if !x86_64_host() {
         return;
     }
-    // Default gcc -flto emits a slim object (IR only). bald auto-detects the
-    // system LTO plugin, drives it to recompile the IR, and links a real
-    // executable — no -plugin flag needed for a direct invocation.
+    // gcc -flto emits IR only; bald finds the system plugin by itself.
     let mut t = TestDir::new();
     t.compile(
         "f.c",
@@ -667,9 +590,8 @@ fn lazy_lto_archive_members_follow_symbol_reachability() {
     }
     let t = TestDir::new();
     let compile = |name: &str, source: &str, lto: bool| {
-        let src = t.path(name);
+        let src = write_file(&t, name, source);
         let obj = src.with_extension("o");
-        std::fs::write(&src, source).unwrap();
         let mut command = Command::new("gcc");
         command.args([
             "-c",
@@ -681,50 +603,32 @@ fn lazy_lto_archive_members_follow_symbol_reachability() {
         if lto {
             command.arg("-flto");
         }
-        let out = command.arg("-o").arg(&obj).arg(&src).output().unwrap();
-        assert!(
-            out.status.success(),
-            "compile failed for {name}:\n{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            command.arg("-o").arg(&obj).arg(&src),
+            &format!("compile {name}"),
         );
         obj
     };
     let archive = |name: &str, members: &[&Path]| {
         let path = t.path(name);
-        let out = Command::new("ar")
-            .arg("crs")
-            .arg(&path)
-            .args(members)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "archive failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        output_ok(Command::new("ar").arg("crs").arg(&path).args(members), "ar");
         path
     };
     let link = |name: &str, inputs: &[&Path], extra: &[&str]| {
         let exe = t.path(name);
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["-no-pie", "-o"])
-            .arg(&exe)
-            .args(extra)
-            .args(inputs)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "link failed for {name}:\n{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args(["-no-pie", "-o"])
+                .arg(&exe)
+                .args(extra)
+                .args(inputs),
+            &format!("link {name}"),
         );
         exe
     };
 
-    // An archive containing only unreachable IR must not require or load an
-    // LTO plugin at all. Before lazy IR selection Bald offered every archive
-    // member to the plugin, so the deliberately invalid plugin path failed
-    // this otherwise completely ordinary link.
+    // An archive holding only unreachable IR must not load a plugin at all
+    // (the -plugin path is deliberately invalid).
     let plain_main = compile(
         "plain-main.c",
         r#"
@@ -746,9 +650,7 @@ void _start(void) { exit(42); }
     );
     assert_eq!(run(&exe).status.code(), Some(42));
 
-    // Reachability can pass through an ordinary member before it reaches an
-    // LTO member. The pre-plugin fixpoint must therefore include both kinds
-    // of archive summary even though it discards only unreachable IR.
+    // Reachability through an ordinary member to an LTO member.
     let chain_main = compile(
         "chain-main.c",
         r#"
@@ -770,9 +672,7 @@ void _start(void) { exit(bridge()); }
     let exe = link("transitive-lto.out", &[&chain_main, &chain_archive], &[]);
     assert_eq!(run(&exe).status.code(), Some(42));
 
-    // The inverse edge matters too: an extracted IR member can make a
-    // regular archive member live. That regular definition must be visible
-    // to plugin resolution and must remain available to final extraction.
+    // And from an extracted IR member to a regular one.
     let lto_bridge = compile(
         "lto-bridge.c",
         "extern int regular_answer(void); int lto_bridge(void) { return regular_answer(); }\n",
@@ -800,10 +700,8 @@ void _start(void) { exit(lto_bridge()); }
     );
     assert_eq!(run(&exe).status.code(), Some(42));
 
-    // An unselected regular member must not preempt the earlier, selected IR
-    // definition merely because both happen to share an archive. The member
-    // remains lazy through final resolution, where the generated IR object
-    // satisfies the reference first.
+    // An unselected regular member must not preempt the selected IR
+    // definition sharing its archive.
     let shadow = compile("shadow.c", "int chosen(void) { return 7; }\n", false);
     let chosen = compile("chosen.c", "int chosen(void) { return 42; }\n", true);
     let choice_main = compile(
@@ -823,9 +721,7 @@ void _start(void) { exit(chosen()); }
     );
     assert_eq!(run(&exe).status.code(), Some(42));
 
-    // A weak undefined reference does not extract an archive member. Keep an
-    // invalid plugin path here as a stronger assertion that the unreachable
-    // IR member was discarded before plugin discovery or loading.
+    // A weak undefined reference extracts nothing, so no plugin is loaded.
     let weak_main = compile(
         "weak-main.c",
         r#"
@@ -886,8 +782,7 @@ void _start(void) { exit(f()); }
         "-fno-asynchronous-unwind-tables",
     ];
     // Not every compiler supports -ffat-lto-objects (older clang); skip if so.
-    let probe = t.path("probe.c");
-    std::fs::write(&probe, "int x;").unwrap();
+    let probe = write_file(&t, "probe.c", "int x;");
     let ok = Command::new("cc")
         .args(["-c", "-o", t.path("probe.o").to_str().unwrap()])
         .args(flags)
@@ -920,32 +815,17 @@ void exit(int code) { __asm__ volatile("syscall" :: "a"(60), "D"(code)); __built
 int f(void) { return 42; }
 void _start(void) { exit(f()); }
 "#,
-        &[
-            "-ffreestanding",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-            "-fcf-protection=full",
-        ],
+        &plain_with(&["-fcf-protection=full"]),
     );
     t.compile(
         "g.c",
         "int g(void) { return 1; }",
-        &[
-            "-ffreestanding",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-            "-fcf-protection=full",
-        ],
+        &plain_with(&["-fcf-protection=full"]),
     );
     let exe = t.link_ok(&[]);
     assert_eq!(run(&exe).status.code(), Some(42));
 
-    let notes = Command::new(readelf())
-        .arg("-n")
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    let text = String::from_utf8_lossy(&notes.stdout);
+    let text = readelf_stdout(&["-n"], &exe);
     assert!(
         text.contains("IBT"),
         "merged note should carry IBT:\n{text}"
@@ -954,12 +834,7 @@ void _start(void) { exit(f()); }
         text.contains("SHSTK"),
         "merged note should carry SHSTK:\n{text}"
     );
-    let phdrs = Command::new(readelf())
-        .arg("-lW")
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    let text = String::from_utf8_lossy(&phdrs.stdout);
+    let text = readelf_stdout(&["-lW"], &exe);
     assert!(
         text.contains("GNU_PROPERTY"),
         "missing PT_GNU_PROPERTY:\n{text}"
@@ -980,31 +855,16 @@ fn gnu_property_dropped_when_an_input_lacks_it() {
 void exit(int code) { __asm__ volatile("syscall" :: "a"(60), "D"(code)); __builtin_unreachable(); }
 void _start(void) { exit(7); }
 "#,
-        &[
-            "-ffreestanding",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-            "-fcf-protection=full",
-        ],
+        &plain_with(&["-fcf-protection=full"]),
     );
     t.compile(
         "g.c",
         "int g(void) { return 1; }",
-        &[
-            "-ffreestanding",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-            "-fcf-protection=none",
-        ],
+        &plain_with(&["-fcf-protection=none"]),
     );
     let exe = t.link_ok(&[]);
     assert_eq!(run(&exe).status.code(), Some(7));
-    let notes = Command::new(readelf())
-        .arg("-n")
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    let text = String::from_utf8_lossy(&notes.stdout);
+    let text = readelf_stdout(&["-n"], &exe);
     assert!(
         !text.contains("IBT"),
         "IBT must not survive an unprotected input:\n{text}"
@@ -1024,41 +884,18 @@ void exit(int code) { __asm__ volatile("syscall" :: "a"(60), "D"(code)); __built
 int answer(void) { return 42; }
 void _start(void) { exit(answer()); }
 "#,
-        &[
-            "-ffreestanding",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-            "-g",
-        ],
+        &plain_with(&["-g"]),
     );
     let exe = t.link_ok(&[]);
     assert_eq!(run(&exe).status.code(), Some(42));
 
-    let secs = Command::new(readelf())
-        .arg("-SW")
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    let text = String::from_utf8_lossy(&secs.stdout);
+    let text = readelf_stdout(&["-SW"], &exe);
     for want in [".debug_info", ".debug_line", ".debug_str", ".debug_abbrev"] {
         assert!(text.contains(want), "missing {want}:\n{text}");
     }
 
-    // The DWARF must actually resolve: addr2line on `answer` should name the
-    // source file and a plausible line.
-    let nm = Command::new("nm").arg(&exe).output().expect("nm");
-    let addr = String::from_utf8_lossy(&nm.stdout)
-        .lines()
-        .find(|l| l.ends_with(" T answer"))
-        .map(|l| l.split_whitespace().next().unwrap().to_string())
-        .expect("answer in symtab");
-    let a2l = Command::new("addr2line")
-        .arg("-e")
-        .arg(&exe)
-        .arg(&addr)
-        .output()
-        .expect("addr2line");
-    let loc = String::from_utf8_lossy(&a2l.stdout);
+    // The DWARF must actually resolve.
+    let loc = addr2line(&exe, "answer");
     assert!(loc.contains("dbg.c:3"), "addr2line resolved to: {loc}");
 }
 
@@ -1074,21 +911,11 @@ fn strip_debug_keeps_symtab_drops_dwarf() {
 void exit(int code) { __asm__ volatile("syscall" :: "a"(60), "D"(code)); __builtin_unreachable(); }
 void _start(void) { exit(5); }
 "#,
-        &[
-            "-ffreestanding",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-            "-g",
-        ],
+        &plain_with(&["-g"]),
     );
     let exe = t.link_ok(&["-S"]);
     assert_eq!(run(&exe).status.code(), Some(5));
-    let secs = Command::new(readelf())
-        .arg("-SW")
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    let text = String::from_utf8_lossy(&secs.stdout);
+    let text = readelf_stdout(&["-SW"], &exe);
     assert!(!text.contains(".debug_info"), "-S must drop DWARF:\n{text}");
     assert!(text.contains(".symtab"), "-S must keep the symtab:\n{text}");
 }
@@ -1118,12 +945,7 @@ int main(void) { printf("%d\n", answer() + 2); return 0; }
     );
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "42\n");
-    let secs = Command::new(readelf())
-        .arg("-SW")
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    assert!(String::from_utf8_lossy(&secs.stdout).contains(".debug_info"));
+    assert!(readelf_stdout(&["-SW"], &exe).contains(".debug_info"));
 }
 
 #[test]
@@ -1131,11 +953,8 @@ fn unsupported_debug_relocation_is_rejected_during_output() {
     if !x86_64_host() {
         return;
     }
-    // Dynamic-shape discovery deliberately skips non-allocated relocations:
-    // they cannot request GOT/import/dynamic state. The output applier is the
-    // authoritative relocation validator, so an unsupported debug relocation
-    // must still fail both the normal path and the optional pre-compression
-    // assembly path rather than being silently copied as zero.
+    // Non-allocated relocations are validated only when applied, with or
+    // without debug-section compression, never copied as zero.
     let mut t = TestDir::new();
     t.compile(
         "bad-debug.s",
@@ -1179,13 +998,7 @@ fn compressed_debug_sections_are_decompressed() {
 void exit(int code) { __asm__ volatile("syscall" :: "a"(60), "D"(code)); __builtin_unreachable(); }
 int compressed_fn(void) { return 21; }
 "#,
-        &[
-            "-ffreestanding",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-            "-g",
-            "-gz=zlib",
-        ],
+        &plain_with(&["-g", "-gz=zlib"]),
     );
     t.compile(
         "plain.c",
@@ -1194,23 +1007,13 @@ extern void exit(int);
 extern int compressed_fn(void);
 void _start(void) { exit(compressed_fn() * 2); }
 "#,
-        &[
-            "-ffreestanding",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-            "-g",
-        ],
+        &plain_with(&["-g"]),
     );
     let exe = t.link_ok(&[]);
     assert_eq!(run(&exe).status.code(), Some(42));
 
     // Output DWARF must be plain (no SHF_COMPRESSED 'C' flag) and resolvable.
-    let secs = Command::new(readelf())
-        .arg("-SW")
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    let text = String::from_utf8_lossy(&secs.stdout);
+    let text = readelf_stdout(&["-SW"], &exe);
     let info_line = text
         .lines()
         .find(|l| l.contains(".debug_info"))
@@ -1220,19 +1023,7 @@ void _start(void) { exit(compressed_fn() * 2); }
         "output debug info still compressed: {info_line}"
     );
 
-    let nm = Command::new("nm").arg(&exe).output().expect("nm");
-    let addr = String::from_utf8_lossy(&nm.stdout)
-        .lines()
-        .find(|l| l.ends_with(" T compressed_fn"))
-        .map(|l| l.split_whitespace().next().unwrap().to_string())
-        .expect("compressed_fn in symtab");
-    let a2l = Command::new("addr2line")
-        .arg("-e")
-        .arg(&exe)
-        .arg(&addr)
-        .output()
-        .expect("addr2line");
-    let loc = String::from_utf8_lossy(&a2l.stdout);
+    let loc = addr2line(&exe, "compressed_fn");
     assert!(loc.contains("cz.c:3"), "addr2line resolved to: {loc}");
 }
 
@@ -1287,24 +1078,19 @@ fn tlsdesc_import_relaxed_to_initial_exec() {
         return;
     }
     let t = TestDir::new();
-    let libsrc = t.path("tlslib.c");
-    std::fs::write(&libsrc, "__thread int lib_tls = 40;\n").unwrap();
+    let libsrc = write_file(&t, "tlslib.c", "__thread int lib_tls = 40;\n");
     let so = t.path("libtls.so");
-    let out = Command::new("gcc")
-        .args(["-shared", "-fpic", "-o"])
-        .arg(&so)
-        .arg(&libsrc)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fpic", "-o"])
+            .arg(&so)
+            .arg(&libsrc),
+        "gcc",
     );
 
-    let mainsrc = t.path("main.c");
-    std::fs::write(
-        &mainsrc,
+    let mainsrc = write_file(
+        &t,
+        "main.c",
         r#"
 extern __thread int lib_tls;
 int main(void) {
@@ -1312,23 +1098,16 @@ int main(void) {
     return lib_tls;   /* 42 */
 }
 "#,
-    )
-    .unwrap();
+    );
     let dir = t.dir.path().to_str().unwrap().to_string();
-    let bdir = bald_as_ld(&t);
     let exe = t.path("m.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-mtls-dialect=gnu2", "-o"])
-        .arg(&exe)
-        .arg(&mainsrc)
-        .args(["-L", &dir, "-ltls"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-mtls-dialect=gnu2", "-o"])
+            .arg(&exe)
+            .arg(&mainsrc)
+            .args(["-L", &dir, "-ltls"]),
+        "gcc/bald",
     );
     let res = Command::new(&exe)
         .env("LD_LIBRARY_PATH", &dir)
