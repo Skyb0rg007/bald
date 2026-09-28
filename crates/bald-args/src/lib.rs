@@ -105,11 +105,10 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             explicit_os_version |= key.eq_ignore_ascii_case("osversion");
             continue;
         }
-        if arg.len() >= 5
-            && (arg.as_bytes()[..5].eq_ignore_ascii_case(b"/opt:")
-                || arg.as_bytes()[..5].eq_ignore_ascii_case(b"-opt:"))
+        if let Some(options) = strip_prefix_ignore_case(arg, "/opt:")
+            .or_else(|| strip_prefix_ignore_case(arg, "-opt:"))
         {
-            for option in arg[5..].split(',') {
+            for option in options.split(',') {
                 if option.eq_ignore_ascii_case("ref") {
                     state.elf_layout.gc_sections = true;
                     explicit_ref = true;
@@ -143,19 +142,14 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
         }
         // Keep slash-form recognition narrow so ordinary absolute Unix paths
         // such as `/tmp/input.obj` remain input filenames.
-        let bytes = arg.as_bytes();
-        if bytes.len() >= b"/export:".len()
-            && bytes[..b"/export:".len()].eq_ignore_ascii_case(b"/export:")
-        {
-            let value = &arg[b"/export:".len()..];
+        if let Some(value) = strip_prefix_ignore_case(arg, "/export:") {
             if value.is_empty() {
                 bail!("/EXPORT: requires an export specification");
             }
             state.pe.exports.push(value.to_string());
             continue;
         }
-        if bytes.len() >= b"/def:".len() && bytes[..b"/def:".len()].eq_ignore_ascii_case(b"/def:") {
-            let value = &arg[b"/def:".len()..];
+        if let Some(value) = strip_prefix_ignore_case(arg, "/def:") {
             if value.is_empty() {
                 bail!("/DEF: requires a module-definition path");
             }
@@ -172,11 +166,7 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             });
             continue;
         }
-        // Fast path: anything not starting with '-' is an input file. The
-        // option match below is a long chain of literal and prefix tests all
-        // beginning with '-'; on a many-object command line, running a few
-        // dozen of them per object file was ~4% of the whole link's
-        // instructions.
+        // Any other slash form is an absolute path.
         if !arg.starts_with('-') {
             state.input.push_file(arg);
             continue;
@@ -268,6 +258,13 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     Ok(ControlFlow::Continue(state))
 }
 
+/// `arg` without `prefix`, compared ASCII-case-insensitively.
+fn strip_prefix_ignore_case<'a>(arg: &'a str, prefix: &str) -> Option<&'a str> {
+    arg.get(..prefix.len())
+        .filter(|head| head.eq_ignore_ascii_case(prefix))
+        .map(|_| &arg[prefix.len()..])
+}
+
 fn print_text(request: PrintRequest) -> String {
     let text = match request {
         PrintRequest::Help => HELP.to_string(),
@@ -295,6 +292,7 @@ struct FinalizedPaths {
 /// Apply cross-option and linker-script semantics after positional parsing,
 /// while the related state is still grouped by concern.
 fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Result<FinalizedPaths> {
+    // STARTUP(file) in a script is an input, and the first one of all.
     if let Some(file) = state.script.startup_file.take() {
         state.input.inputs.insert(
             0,
@@ -798,7 +796,6 @@ fn finish_parse<'arg>(
         separate_debug_file,
         time_trace,
     } = finalize_state(diagnostics, &mut state)?;
-    // STARTUP(file) in a script is an input, and the first one of all.
     let ParseState {
         input,
         common,
@@ -808,7 +805,7 @@ fn finish_parse<'arg>(
         diagnostics,
         macho,
         script,
-        pe,
+        mut pe,
         optimization,
         input_stack: _,
     } = state;
@@ -836,7 +833,6 @@ fn finish_parse<'arg>(
         no_section_headers,
         allow_multiple_def,
     );
-    let mut pe = pe;
     pe.excluded_libraries = elf_dynamic.exclude_libs.clone();
     pe.call_graph_profile_sort = optimization.call_graph_profile_sort;
     pe.call_graph_order = optimization.call_graph_order.clone();

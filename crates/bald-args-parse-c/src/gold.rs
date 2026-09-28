@@ -163,8 +163,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // optimization bald does not perform.
         // `--mmap-output-file`: bald always writes through a mapping.
         // `--fat-lto-objects`: a fat object's IR is what bald's plugin
-        // claims. `--no-dependent-libraries`: bald does not add
-        // libraries an object asks for (see the warning below).
+        // claims.
         "--fortran-common"
         | "--ignore-function-address-equality"
         | "--mmap-output-file"

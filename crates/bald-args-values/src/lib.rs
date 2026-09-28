@@ -50,7 +50,6 @@ pub fn parse_compress_rule(
     Ok((glob.to_string(), scheme))
 }
 
-/// Parse the argument of `--build-id=<style>`.
 /// `-b <format>`: `binary` embeds the following files; the ELF names this
 /// linker already reads are accepted; anything else is refused.
 pub fn check_input_format(name: &str) -> Result<bool> {
@@ -91,7 +90,7 @@ pub fn check_package_metadata(text: &str) -> Result<()> {
 }
 
 /// One JSON value at `at`, advancing past it. `None` on anything malformed.
-pub fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
+fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
     // A deeply nested payload is a mistake either way, and the recursion is
     // the parser's own stack.
     if depth > 64 {
@@ -182,6 +181,7 @@ pub fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
     }
 }
 
+/// Parse the argument of `--build-id=<style>`.
 pub fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
     Ok(match style {
         "none" => None,
@@ -203,15 +203,9 @@ pub fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
 }
 
 /// GNU and lld both accept a long option with one dash or two; bald's arms
-/// each spell it one way, according to which linker's tradition the option
-/// comes from. This maps the other spelling onto the arm's, value and all,
-/// so a command line written for either linker works here.
-///
-/// The two tables are what they are because the arms are: an option whose
-/// arm is single-dash needs the double-dash spelling folded down, and one
-/// whose arm is double-dash needs the reverse. Getting a name into the wrong
-/// list turns a working option into "unknown flag", so the test that walks
-/// lld's whole `--help` guards this.
+/// each spell it one way. This maps the other spelling onto the arm's, value
+/// and all. A name in the wrong table turns a working option into "unknown
+/// flag".
 pub fn canonical_option(arg: &str) -> Option<String> {
     /// Arms spelled with ONE dash: fold `--x` down to `-x`.
     const TO_SINGLE: &[&str] = &[
@@ -652,9 +646,6 @@ pub fn parse_pe_subsystem(text: &str) -> Result<(String, Option<(u16, u16)>)> {
     ))
 }
 
-/// Parse `--defsym name=value`. We support an absolute integer value (the
-/// common form, e.g. `sym=0x1000` or `sym=42`); symbol-alias forms are not
-/// supported and reported rather than silently mishandled.
 /// The right-hand side of a `--defsym name=<rhs>`: either an absolute integer
 /// or the name of another symbol to alias.
 pub enum DefsymRhs {
@@ -678,9 +669,7 @@ pub fn parse_defsym(s: &str) -> Result<(String, DefsymRhs)> {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$'));
             if !ident {
-                anyhow::bail!(
-                    "--defsym {name}={val}: only an integer or a symbol name is supported"
-                );
+                bail!("--defsym {name}={val}: only an integer or a symbol name is supported");
             }
             DefsymRhs::Alias(val.to_string())
         }

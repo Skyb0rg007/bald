@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 /// A positional input: an object/archive path, or a library reference.
 /// Order is preserved because it determines symbol-resolution precedence.
 pub enum InputKind<'arg> {
@@ -67,4 +69,3 @@ pub struct CommonArgs<'arg> {
     pub image_base: Option<u64>,
     pub relocatable: bool,
 }
-use std::path::PathBuf;

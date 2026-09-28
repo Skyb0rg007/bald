@@ -22,9 +22,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         // --unique=PATTERN: every input section matching the pattern
-        // gets an output section of its own. (The bare form is about
-        // orphan sections, which mean something else without a default
-        // script — refused above rather than guessed at.)
+        // gets an output section of its own.
         s if s.starts_with("--unique=") => {
             state.elf_layout.unique = Some(s["--unique=".len()..].to_string())
         }
@@ -52,18 +50,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // named. It is not the same as `--unique=*`, which would give
         // every `.text.foo` an output section of its own.
         "--unique" => state.optimization.unique_orphans = true,
-        // ---- lld spellings that carry their value in the next
-        // argument. bald had the `=` forms; a build line written for lld
-        // may use either.
-        // lld's separated-value spellings of options bald had only with
-        // `=`, and its own name for the image base.
+        // lld's separated-value spellings, and its name for the image base.
         "--image-base" => {
             state.common.image_base = Some(parse_address(next(arg)?)?);
         }
         s if s.starts_with("--image-base=") => {
             state.common.image_base = Some(parse_address(&s["--image-base=".len()..])?);
         }
-        // The separated spellings of options bald had only with `=`.
         "--lto" => bail!(
             "--lto is not implemented: silently discarding an LTO code-generation policy can change the program"
         ),
@@ -126,9 +119,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--no-gnu-unique" => state.elf_link.gnu_unique = false,
         "--use-android-relr-tags" => state.optimization.android_relr_tags = true,
         "--no-use-android-relr-tags" => state.optimization.android_relr_tags = false,
-        // LLD 23 makes emission of its legacy Android note explicit. Bald's
-        // existing --android-memtag-mode path already emits exactly that note;
-        // without a mode LLD warns and treats this switch as a no-op too.
+        // --android-memtag-mode already emits LLD's legacy note; without a
+        // mode LLD treats this switch as a no-op too.
         "--android-memtag-note" => {}
         "--android-memtag-heap" => state.optimization.memtag_heap = true,
         "--no-android-memtag-heap" => state.optimization.memtag_heap = false,

@@ -50,9 +50,10 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
             })
         }
         "subsystem" => {
-            let (name, version) = required()?
+            let value = required()?;
+            let (name, version) = value
                 .split_once(',')
-                .map_or((required()?, None), |(a, b)| (a, Some(b)));
+                .map_or((value, None), |(a, b)| (a, Some(b)));
             if !name.eq_ignore_ascii_case("console") && !name.eq_ignore_ascii_case("windows") {
                 bail!("unsupported PE subsystem: {name}");
             }
@@ -65,9 +66,10 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
         "version" => state.pe.image_version = version_pair(required()?)?,
         "base" => state.common.image_base = Some(number(required()?)?),
         "stack" | "heap" => {
-            let (reserve, commit) = required()?
+            let value = required()?;
+            let (reserve, commit) = value
                 .split_once(',')
-                .map_or((required()?, None), |(a, b)| (a, Some(b)));
+                .map_or((value, None), |(a, b)| (a, Some(b)));
             let reserve = number(reserve)?;
             let commit = commit.map(number).transpose()?;
             if key.eq_ignore_ascii_case("stack") {
@@ -84,7 +86,6 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
         }
         "timestamp" => state.pe.timestamp = u32::try_from(number(required()?)?)?,
         "include" | "alternatename" | "defaultlib" | "section" | "merge" => {
-            required()?;
             state
                 .pe
                 .directives
@@ -203,6 +204,7 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
     }
     Ok(true)
 }
+
 fn boolean(value: Option<&str>) -> Result<bool> {
     match value.unwrap_or("yes").to_ascii_lowercase().as_str() {
         "yes" => Ok(true),
@@ -210,6 +212,7 @@ fn boolean(value: Option<&str>) -> Result<bool> {
         value => bail!("expected YES or NO, got {value}"),
     }
 }
+
 fn number(value: &str) -> Result<u64> {
     Ok(
         if let Some(hex) = value
@@ -222,6 +225,7 @@ fn number(value: &str) -> Result<u64> {
         },
     )
 }
+
 fn version_pair(value: &str) -> Result<(u16, u16)> {
     let (major, minor) = value.split_once('.').unwrap_or((value, "0"));
     Ok((major.parse()?, minor.parse()?))

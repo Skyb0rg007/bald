@@ -14,10 +14,10 @@ pub enum SectionOrder {
     #[default]
     Input,
     Reverse,
-    /// Shuffled deterministically from this seed, so a link that misbehaves
-    /// under one shuffle can be run again exactly.
+    /// Shuffled deterministically from this seed.
     Shuffle(u64),
 }
+
 /// `-N`/`-n`: the old a.out "magic" layouts, still how a boot image or a
 /// standalone binary asks for one compact segment instead of page-separated
 /// text and data.
@@ -100,6 +100,7 @@ impl BuildId {
         self.len() == 0
     }
 }
+
 /// --unresolved-symbols=<mode>: which undefined references are errors.
 ///
 /// Measured against GNU ld on a reference from a regular object: ignore-all
@@ -246,8 +247,7 @@ pub struct LayoutArgs {
     /// `-N`/`-n`: one compact LOAD segment instead of page-separated ones.
     pub magic: Magic,
     /// `--package-metadata=JSON`: emit a `.note.package` note carrying the
-    /// distribution's description of what built this binary. A crash handler
-    /// reads it out of the core dump to name the package to report against.
+    /// distribution's description of what built this binary.
     pub package_metadata: Option<String>,
     /// Emit a .note.gnu.build-id note. `None` disables it; the style selects
     /// the descriptor (a content hash of N bytes, or an explicit value).
@@ -371,14 +371,13 @@ pub struct LinkingArgs {
     /// once-only semantics.
     pub gnu_unique: bool,
     /// `--no-define-common` / `INHIBIT_COMMON_ALLOCATION`: do not give common
-    /// symbols addresses. Only meaningful for a shared library, where they
-    /// become imports the loader binds to whoever does define them — which is
-    /// why ld rejects the option for anything else, and so does this.
+    /// symbols addresses, leaving them to the loader. Shared libraries only,
+    /// as in ld.
     pub no_define_common: bool,
     /// `NOCROSSREFS` groups from a script: (to_only, output section names).
     pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>)>,
     /// -plugin <path>: the LTO plugin shared object (GCC's liblto_plugin.so
-    /// or LLVM's LLVMgold.so). collect2 passes this on every link.
+    /// or LLVM's LLVMgold.so).
     pub plugin: Option<String>,
     /// Plugin options in command-line order, including `-mllvm` and `--lto-O` aliases.
     pub plugin_opts: Vec<String>,
@@ -521,10 +520,10 @@ pub struct OptimizationArgs {
     pub memtag_stack: bool,
     /// `--execute-only`: the text segment is executable and not readable.
     pub execute_only: bool,
+    pub balanced_order: bald_balanced_order_types::BalancedOrder,
     /// `--call-graph-profile-sort`: order text sections by the call graph
     /// the objects carry in `.llvm.call-graph-profile`. On by default, as in
-    /// lld — a link whose inputs have no such section pays nothing.
-    pub balanced_order: bald_balanced_order_types::BalancedOrder,
+    /// lld.
     pub call_graph_profile_sort: bool,
     /// `--call-graph-ordering-file=FILE`: the same graph, given as
     /// `<caller> <callee> <count>` lines instead of measured sections.
@@ -558,21 +557,17 @@ pub struct OptimizationArgs {
     /// The byte order the `-m` emulation names (`aarch64linuxb` is
     /// big-endian aarch64): the inputs must have it too.
     pub emulation_big_endian: Option<bool>,
-    /// `--oformat binary`: write the loadable image itself — no ELF headers,
-    /// sections laid out by load address — which is what a flash programmer
-    /// takes and what `objcopy -O binary` produces from an ELF.
+    /// `--oformat binary`: write the loadable image itself, laid out by load
+    /// address, as `objcopy -O binary` would.
     pub oformat_binary: bool,
     /// `--print-memory-usage`: report how much of each MEMORY region the
     /// link spent.
     pub print_memory_usage: bool,
     /// `--emit-relocs`/`-q`: keep the relocations in the output, rewritten
-    /// against the output's sections and symbols. What the Linux kernel's
-    /// build reads to relocate itself, and what any tool that wants to know
-    /// where the linker patched needs.
+    /// against the output's sections and symbols.
     pub emit_relocs: bool,
     /// `--check-sections`: refuse an image whose allocated sections overlap.
-    /// On by default, as in GNU ld — a script places sections by hand, and
-    /// two of them landing on the same bytes is a mistake worth a name.
+    /// On by default, as in GNU ld.
     pub check_sections: bool,
 }
 
@@ -600,6 +595,7 @@ impl MemtagMode {
         }
     }
 }
+
 /// `--sort-common`: the alignment order common symbols are allocated in.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum SortCommon {
@@ -658,10 +654,8 @@ pub struct SymbolPolicy {
     pub start_stop_all: bool,
 }
 
-/// One -z keyword (spaced or glued form).
 /// The `-z` requests that are not simple booleans: bits for the loader and
-/// the stack size, gathered so `handle_z` keeps one parameter instead of
-/// three more.
+/// the stack size.
 #[derive(Default)]
 pub struct ZFlags {
     /// Reject links that require a COPY relocation.
