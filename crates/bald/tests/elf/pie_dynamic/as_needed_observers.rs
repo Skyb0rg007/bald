@@ -2,22 +2,23 @@
 
 //! ELF `--as-needed` DSO-observer and COMMON-symbol tests.
 
+use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_dynamic::pie_as_needed::*;
-use std::{path::PathBuf, process::Command};
+use std::{ffi::OsStr, path::PathBuf, process::Command};
 
 fn build_assembly_dso(fixture: &AsNeeded, name: &str, source: &str) -> PathBuf {
     let assembly = fixture.t.path(&format!("{name}.s"));
     let output = fixture.t.path(&format!("lib{name}.so"));
     std::fs::write(&assembly, source).unwrap();
-    let result = Command::new("gcc")
-        .args(["-shared", "-nostdlib"])
-        .arg(format!("-Wl,-soname,lib{name}.so"))
-        .arg("-o")
-        .arg(&output)
-        .arg(&assembly)
-        .output()
-        .unwrap();
-    assert!(result.status.success());
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-nostdlib"])
+            .arg(format!("-Wl,-soname,lib{name}.so"))
+            .arg("-o")
+            .arg(&output)
+            .arg(&assembly),
+        &format!("building lib{name}.so"),
+    );
     output
 }
 
@@ -62,7 +63,7 @@ fn retained_dso_references_publish_naked_dynamic_imports() {
     let dynamic = fixture.dynamic(&observed);
     assert!(!dynamic.contains("libprovider.so"));
     assert!(dynamic.contains("libweak-observer.so"));
-    assert!(dynamic.lines().any(|line| line.ends_with(" leaf")));
+    assert!(dynamic_row(&dynamic, "leaf").is_some());
 
     let unprovided = fixture.link(
         "naked-unprovided-observed-by-dso",
@@ -73,10 +74,7 @@ fn retained_dso_references_publish_naked_dynamic_imports() {
         ],
     );
     let dynamic = fixture.dynamic(&unprovided);
-    let leaf = dynamic
-        .lines()
-        .find(|line| line.ends_with(" leaf"))
-        .expect("DSO reference did not publish naked import");
+    let leaf = dynamic_row(&dynamic, "leaf").expect("DSO reference did not publish naked import");
     assert!(leaf.contains(" GLOBAL "));
     assert!(leaf.contains(" UND "));
     assert!(leaf.contains(" FUNC "));
@@ -134,37 +132,22 @@ fn indirect_dso_references_follow_dso_unresolved_symbol_policy() {
     assert!(!dynamic.contains("libprovider.so"));
     assert!(!dynamic.contains("libweak-observer.so"));
     assert!(dynamic.contains("libobserver-carrier.so"));
-    assert!(dynamic.lines().any(|line| line.ends_with(" leaf")));
+    assert!(dynamic_row(&dynamic, "leaf").is_some());
 
     let main = fixture.t.path("naked-indirect.c");
     std::fs::write(&main, "int main(void){ return 0; }\n").unwrap();
-    let succeeds = |name: &str, mode: Option<&str>| {
-        let mut command = Command::new("gcc");
-        command
-            .arg(format!("-B{}", fixture.bdir.display()))
-            .arg("-o")
-            .arg(fixture.t.path(&format!("naked-indirect-{name}.out")))
-            .arg(&main);
-        if let Some(mode) = mode {
-            command.arg(format!("-Wl,--unresolved-symbols={mode}"));
-        }
-        command
-            .arg("-Wl,--as-needed")
-            .arg(&provider)
-            .arg(&naked)
-            .arg("-Wl,--no-as-needed")
-            .arg(&carrier)
-            .arg("-Wl,-rpath,$ORIGIN")
-            .output()
-            .unwrap()
-            .status
-            .success()
-    };
-    assert!(!succeeds("default", None));
-    assert!(succeeds("ignore-all", Some("ignore-all")));
-    assert!(!succeeds("ignore-object", Some("ignore-in-object-files")));
-    assert!(succeeds("ignore-dso", Some("ignore-in-shared-libs")));
-    assert!(!succeeds("report-all", Some("report-all")));
+    fixture.assert_dso_unresolved_policy(
+        "naked-indirect",
+        &main,
+        &[
+            OsStr::new("-Wl,--as-needed"),
+            provider.as_os_str(),
+            naked.as_os_str(),
+            OsStr::new("-Wl,--no-as-needed"),
+            carrier.as_os_str(),
+            OsStr::new("-Wl,-rpath,$ORIGIN"),
+        ],
+    );
 }
 
 #[test]
@@ -234,30 +217,15 @@ fn common_indirect_providers_follow_dso_unresolved_symbol_policy() {
     );
     let main = fixture.t.path("common-indirect-main.c");
     std::fs::write(&main, "int main(void){ return 0; }\n").unwrap();
-    let succeeds = |name: &str, mode: Option<&str>| {
-        let mut command = Command::new("gcc");
-        command
-            .arg(format!("-B{}", fixture.bdir.display()))
-            .arg("-o")
-            .arg(fixture.t.path(&format!("common-indirect-{name}.out")))
-            .arg(&main);
-        if let Some(mode) = mode {
-            command.arg(format!("-Wl,--unresolved-symbols={mode}"));
-        }
-        command
-            .arg("-Wl,--as-needed")
-            .arg(&provider)
-            .arg("-Wl,--no-as-needed")
-            .arg(&carrier)
-            .arg(&common)
-            .output()
-            .unwrap()
-            .status
-            .success()
-    };
-    assert!(!succeeds("default", None));
-    assert!(succeeds("ignore-all", Some("ignore-all")));
-    assert!(!succeeds("ignore-object", Some("ignore-in-object-files")));
-    assert!(succeeds("ignore-dso", Some("ignore-in-shared-libs")));
-    assert!(!succeeds("report-all", Some("report-all")));
+    fixture.assert_dso_unresolved_policy(
+        "common-indirect",
+        &main,
+        &[
+            OsStr::new("-Wl,--as-needed"),
+            provider.as_os_str(),
+            OsStr::new("-Wl,--no-as-needed"),
+            carrier.as_os_str(),
+            common.as_os_str(),
+        ],
+    );
 }

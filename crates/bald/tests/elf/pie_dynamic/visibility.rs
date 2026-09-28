@@ -4,7 +4,7 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
+use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_dynamic::driver::*;
 use std::{path::PathBuf, process::Command};
 
@@ -14,18 +14,12 @@ fn symbol_versioning_binds_correct_versions() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // Linking against versioned glibc must produce .gnu.version +
-    // .gnu.version_r so imports bind to their exact version
-    // (memcpy@GLIBC_2.14 etc.), not just whatever the loader defaults to.
-    // Verified structurally (readelf -V parses cleanly and lists a verneed
-    // for libc.so.6) and behaviorally (the binary runs).
+    // Imports from versioned glibc get .gnu.version/.gnu.version_r entries.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    // gettimeofday and several stdio funcs carry distinct glibc versions,
-    // so the verneed should list more than one.
     let exe = link_via_gcc(
         &t,
         "v.c",
@@ -48,15 +42,7 @@ int main(void) {
     assert_eq!(String::from_utf8_lossy(&res.stdout), "versioned\n");
     assert_eq!(res.status.code(), Some(9));
 
-    // readelf -V must parse the version tables without error and show a
-    // verneed against libc.so.6.
-    let out = Command::new(readelf())
-        .arg("-V")
-        .arg(&exe)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = readelf_ok(&["-V"], &exe);
     assert!(
         !text.to_lowercase().contains("error"),
         "readelf -V errors:\n{text}"
@@ -78,8 +64,6 @@ fn ttext_segment_sets_custom_load_address() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // -Ttext-segment=<addr> places the first loadable segment at a custom
-    // address for a non-PIE image. bald rejected the flag outright.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -94,12 +78,7 @@ fn ttext_segment_sets_custom_load_address() {
             "-fno-asynchronous-unwind-tables",
         ],
     );
-    let (exe, out) = t.link(&["-no-pie", "-Ttext-segment=0x800000"]);
-    assert!(
-        out.status.success(),
-        "-Ttext-segment link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let exe = t.link_ok(&["-no-pie", "-Ttext-segment=0x800000"]);
     assert_eq!(run(&exe).status.code(), Some(0));
     let txt = readelf_stdout(&["-lW"], &exe);
     let first_load = txt.lines().find(|l| l.contains("LOAD")).unwrap_or("");
@@ -115,17 +94,13 @@ fn unreferenced_undefined_global_is_not_an_error() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // An object can carry a global UND symbol that no relocation references
-    // (profiling CRTs do: gcrt1.o has __GI_memset/__GI_memmove). GNU ld drops
-    // such symbols silently; bald used to fail the link "undefined symbol".
-    // A genuinely *referenced* undefined symbol must still error.
+    // Like GNU ld, ignore a global UND symbol no relocation references (as
+    // in gcrt1.o).
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    // Assembly: declare a global that is never defined and never referenced,
-    // alongside a real, used function.
     let s = t.path("u.s");
     std::fs::write(
         &s,
@@ -133,16 +108,9 @@ fn unreferenced_undefined_global_is_not_an_error() {
     )
     .unwrap();
     let o = t.path("u.o");
-    assert!(
-        Command::new("gcc")
-            .args(["-c"])
-            .arg(&s)
-            .arg("-o")
-            .arg(&o)
-            .output()
-            .unwrap()
-            .status
-            .success()
+    output_ok(
+        Command::new("gcc").arg("-c").arg(&s).arg("-o").arg(&o),
+        "gcc",
     );
     let m = t.path("um.c");
     std::fs::write(
@@ -151,17 +119,13 @@ fn unreferenced_undefined_global_is_not_an_error() {
     )
     .unwrap();
     let exe = t.path("u.out");
-    let out = with_bald("gcc", &t)
-        .args(["-O2", "-o"])
-        .arg(&exe)
-        .arg(&m)
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "unreferenced UND global wrongly failed the link:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-o"])
+            .arg(&exe)
+            .arg(&m)
+            .arg(&o),
+        "link with an unreferenced UND global",
     );
     assert_eq!(run(&exe).status.code(), Some(0));
 }
@@ -172,9 +136,7 @@ fn profiling_build_links_and_runs() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // -pg pulls in gcrt1.o, which references `etext` (a linker-defined symbol
-    // bald must provide) and carries spurious unreferenced UND globals. A -pg
-    // program must link, run, and drop gmon.out.
+    // gcrt1.o needs the linker-defined `etext`; the program writes gmon.out.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -182,7 +144,6 @@ fn profiling_build_links_and_runs() {
     let t = TestDir::new();
     let src = t.path("pg.c");
     std::fs::write(&src, "#include <stdio.h>\nint work(int n){int s=0;for(int i=0;i<n;i++)s+=i;return s;}\nint main(void){printf(\"%d\\n\", work(100));return work(100)-4950;}\n").unwrap();
-    // Skip if the toolchain can't do a -pg compile at all.
     let probe = Command::new("gcc")
         .args(["-pg", "-c"])
         .arg(&src)
@@ -195,16 +156,12 @@ fn profiling_build_links_and_runs() {
         return;
     }
     let exe = t.path("pg.out");
-    let out = with_bald("gcc", &t)
-        .args(["-O2", "-pg", "-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "profiling link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-pg", "-no-pie", "-o"])
+            .arg(&exe)
+            .arg(&src),
+        "profiling link",
     );
     // Run in the temp dir so gmon.out lands there.
     let res = Command::new(&exe)
@@ -224,12 +181,7 @@ fn large_code_model_relocations_resolve() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // -mcmodel=large uses the 64-bit GOT-relative relocation family instead of
-    // the ±2 GiB PC-relative forms: R_X86_64_GOTPC64 (GOT base), GOTOFF64
-    // (symbol offset from GOT), PLTOFF64 (PLT entry offset), and GOT64. bald
-    // rejected these outright; now it resolves them so huge-model programs link
-    // and run (calling printf@plt through PLTOFF64, addressing data via
-    // GOTOFF64).
+    // -mcmodel=large uses GOTPC64, GOTOFF64, PLTOFF64 and GOT64.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -251,8 +203,6 @@ int main(void){
 "#,
     )
     .unwrap();
-    // Confirm the compiler actually emits the large-model relocs; skip if the
-    // toolchain doesn't support the model.
     let obj = t.path("lg.o");
     let cc = Command::new("gcc")
         .args(["-O2", "-mcmodel=large", "-no-pie", "-c"])
@@ -266,16 +216,12 @@ int main(void){
         return;
     }
     let exe = t.path("lg.out");
-    let out = with_bald("gcc", &t)
-        .args(["-mcmodel=large", "-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "large-model link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-mcmodel=large", "-no-pie", "-o"])
+            .arg(&exe)
+            .arg(&src),
+        "large-model link",
     );
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "s=100 fp=42\n");
@@ -288,11 +234,7 @@ fn protected_visibility_symbols_are_exported() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // STV_PROTECTED symbols are exported from a shared library (visible to other
-    // modules) but cannot be interposed. bald exported only STV_DEFAULT, so a
-    // client linking against a protected symbol failed "undefined symbol". The
-    // export must appear in .dynsym, keep PROTECTED visibility in the output,
-    // and the client must bind and run.
+    // STV_PROTECTED symbols are exported, keep their visibility, and bind.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -308,16 +250,12 @@ __attribute__((visibility("hidden")))    int hidden_fn(void){ return 7; }
     )
     .unwrap();
     let so = t.path("libp.so");
-    assert!(
+    output_ok(
         with_bald("gcc", &t)
             .args(["-O2", "-fpic", "-shared", "-o"])
             .arg(&so)
-            .arg(t.path("p.c"))
-            .output()
-            .unwrap()
-            .status
-            .success(),
-        "shared lib link"
+            .arg(t.path("p.c")),
+        "shared lib link",
     );
     let ds = readelf_stdout(&["--dyn-syms", "-W"], &so);
     assert!(
@@ -328,7 +266,6 @@ __attribute__((visibility("hidden")))    int hidden_fn(void){ return 7; }
         ds.contains("prot_var"),
         "protected prot_var not exported:\n{ds}"
     );
-    // Hidden symbols must NOT leak into the dynamic table.
     assert!(
         !ds.contains("hidden_fn"),
         "hidden symbol leaked into dynsym:\n{ds}"
@@ -341,18 +278,14 @@ __attribute__((visibility("hidden")))    int hidden_fn(void){ return 7; }
     .unwrap();
     let exe = t.path("p.out");
     let ld = t.path("").display().to_string();
-    let out = with_bald("gcc", &t)
-        .args(["-O2", "-o"])
-        .arg(&exe)
-        .arg(t.path("pm.c"))
-        .args(["-L", &ld, "-lp"])
-        .arg(format!("-Wl,-rpath,{ld}"))
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "client link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-o"])
+            .arg(&exe)
+            .arg(t.path("pm.c"))
+            .args(["-L", &ld, "-lp"])
+            .arg(format!("-Wl,-rpath,{ld}")),
+        "client link",
     );
     assert_eq!(run(&exe).status.code(), Some(0));
 }
@@ -369,23 +302,18 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
         let src = t.path(&format!("{name}.s"));
         let obj = t.path(&format!("{name}.o"));
         std::fs::write(&src, source).unwrap();
-        let out = Command::new("cc")
-            .args(["-c", "-fpic", "-o"])
-            .arg(&obj)
-            .arg(&src)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "assembling {name} failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            Command::new("cc")
+                .args(["-c", "-fpic", "-o"])
+                .arg(&obj)
+                .arg(&src),
+            &format!("assembling {name}"),
         );
         obj
     };
 
-    // Strong non-default undefined declarations cannot bind through a DSO
-    // and remain errors even when ordinary unresolved diagnostics are
-    // disabled. A naked declaration is enough: no relocation is required.
+    // A strong non-default-visibility UND is an error even with unresolved
+    // symbols ignored, and even with no relocation against it.
     for visibility in ["hidden", "protected", "internal"] {
         let object = assemble(
             &format!("missing-{visibility}"),
@@ -410,18 +338,17 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
             !out.status.success(),
             "{visibility} UND unexpectedly linked"
         );
+        let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            String::from_utf8_lossy(&out.stderr).contains(&format!(
+            stderr.contains(&format!(
                 "{visibility} symbol `missing_{visibility}` isn't defined"
             )),
-            "wrong {visibility} diagnostic:\n{}",
-            String::from_utf8_lossy(&out.stderr)
+            "wrong {visibility} diagnostic:\n{stderr}"
         );
     }
 
-    // Weak hidden/protected undefineds instead bind locally to zero. Even a
-    // loaded DSO definition must not create a dynsym import or dynamic
-    // relocation, and both references must observe zero at runtime.
+    // Weak hidden/protected UNDs resolve to zero even when a loaded DSO
+    // defines them: no dynsym import, no dynamic relocation.
     let weak = assemble(
         "weak-nondefault",
         ".text\n.globl weak_nondefault_is_zero\n.type weak_nondefault_is_zero,@function\n\
@@ -442,16 +369,12 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
          .section .note.GNU-stack,\"\",@progbits\n",
     );
     let weak_stage = t.path("weak-nondefault-stage.o");
-    let out = Command::new(bald)
-        .args(["--no-fork", "-r", "-o"])
-        .arg(&weak_stage)
-        .arg(&weak)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "staging weak visibility object failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new(bald)
+            .args(["--no-fork", "-r", "-o"])
+            .arg(&weak_stage)
+            .arg(&weak),
+        "staging weak visibility object",
     );
     let staged_symbols = readelf_stdout(&["--syms", "-W"], &weak_stage);
     assert!(
@@ -471,21 +394,17 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
         "int hidden_weak = 7; int protected_weak = 9;\n",
     )
     .unwrap();
-    let out = Command::new("cc")
-        .args([
-            "-shared",
-            "-fpic",
-            "-Wl,-soname,libvisibility-provider.so",
-            "-o",
-        ])
-        .arg(&provider)
-        .arg(&provider_src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "building visibility provider failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("cc")
+            .args([
+                "-shared",
+                "-fpic",
+                "-Wl,-soname,libvisibility-provider.so",
+                "-o",
+            ])
+            .arg(&provider)
+            .arg(&provider_src),
+        "building visibility provider",
     );
     let main_src = t.path("visibility-main.c");
     let executable = t.path("visibility-main.out");
@@ -495,29 +414,24 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
          int main(void){ return weak_nondefault_is_zero(); }\n",
     )
     .unwrap();
-    let out = with_bald("cc", &t)
-        .arg("-o")
-        .arg(&executable)
-        .arg(&main_src)
-        .arg(&weak_stage)
-        .arg("-Wl,--no-as-needed")
-        .arg(&provider)
-        .arg("-Wl,-rpath,$ORIGIN")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "linking weak visibility executable failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("cc", &t)
+            .arg("-o")
+            .arg(&executable)
+            .arg(&main_src)
+            .arg(&weak_stage)
+            .arg("-Wl,--no-as-needed")
+            .arg(&provider)
+            .arg("-Wl,-rpath,$ORIGIN"),
+        "linking weak visibility executable",
     );
     assert_eq!(run(&executable).status.code(), Some(0));
     let dynamic = readelf_stdout(&["-rW", "--dyn-syms"], &executable);
     assert!(!dynamic.contains("hidden_weak"));
     assert!(!dynamic.contains("protected_weak"));
 
-    // Visibility from a strong undefined declaration propagates to a later
-    // regular definition. Visibility is independent of binding strength, so
-    // even a weak declaration constrains a later strong definition.
+    // An undefined declaration's visibility, weak or not, applies to the
+    // definition.
     let declarations = assemble(
         "visibility-declarations",
         ".globl hidden_defined\n.hidden hidden_defined\n.type hidden_defined,@object\n\
@@ -542,28 +456,20 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
          .section .note.GNU-stack,\"\",@progbits\n",
     );
     let merged = t.path("visibility-merged.o");
-    let out = Command::new(bald)
-        .args(["--no-fork", "-r", "-o"])
-        .arg(&merged)
-        .args([&declarations, &definitions])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "staging merged visibility failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new(bald)
+            .args(["--no-fork", "-r", "-o"])
+            .arg(&merged)
+            .args([&declarations, &definitions]),
+        "staging merged visibility",
     );
     let library = t.path("libvisibility-merged.so");
-    let out = Command::new(bald)
-        .args(["--no-fork", "-shared", "-o"])
-        .arg(&library)
-        .arg(&merged)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "linking merged-visibility library failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new(bald)
+            .args(["--no-fork", "-shared", "-o"])
+            .arg(&library)
+            .arg(&merged),
+        "linking merged-visibility library",
     );
     let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &library);
     assert!(!dynsym.lines().any(|line| line.ends_with(" hidden_defined")));

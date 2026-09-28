@@ -2,8 +2,21 @@
 
 //! ELF `--as-needed` dynamic-symbol metadata tests.
 
+use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_dynamic::pie_as_needed::*;
-use std::process::Command;
+use std::path::Path;
+
+/// `gcc -shared -nostdlib -o <output> <inputs>` linked with bald.
+fn shared_nostdlib(fixture: &AsNeeded, output: &Path, inputs: &[&Path]) {
+    output_ok(
+        fixture
+            .gcc()
+            .args(["-shared", "-nostdlib", "-o"])
+            .arg(output)
+            .args(inputs),
+        "gcc -shared",
+    );
+}
 
 #[test]
 fn naked_undefined_symbols_are_dynamic_imports_with_stable_types() {
@@ -12,19 +25,9 @@ fn naked_undefined_symbols_are_dynamic_imports_with_stable_types() {
     };
     let naked = fixture.naked_reference();
     let shared = fixture.t.path("libnaked-undefined.so");
-    let result = Command::new("gcc")
-        .arg(format!("-B{}", fixture.bdir.display()))
-        .args(["-shared", "-nostdlib", "-o"])
-        .arg(&shared)
-        .arg(&naked)
-        .output()
-        .unwrap();
-    assert!(result.status.success());
+    shared_nostdlib(&fixture, &shared, &[&naked]);
     let dynamic = fixture.dynamic(&shared);
-    let leaf = dynamic
-        .lines()
-        .find(|line| line.ends_with(" leaf"))
-        .expect("naked shared-library import missing");
+    let leaf = dynamic_row(&dynamic, "leaf").expect("naked shared-library import missing");
     assert!(leaf.contains(" GLOBAL "));
     assert!(leaf.contains(" UND "));
     assert!(leaf.contains(" OBJECT "));
@@ -48,26 +51,15 @@ fn naked_undefined_symbols_are_dynamic_imports_with_stable_types() {
         &[],
     );
     let type_order = fixture.t.path("libtype-order.so");
-    let result = Command::new("gcc")
-        .arg(format!("-B{}", fixture.bdir.display()))
-        .args(["-shared", "-nostdlib", "-o"])
-        .arg(&type_order)
-        .args([&notype, &typed, &later])
-        .output()
-        .unwrap();
-    assert!(result.status.success());
+    shared_nostdlib(&fixture, &type_order, &[&notype, &typed, &later]);
     let dynamic = fixture.dynamic(&type_order);
     assert!(
-        dynamic
-            .lines()
-            .find(|line| line.ends_with(" typed_order"))
+        dynamic_row(&dynamic, "typed_order")
             .unwrap()
             .contains(" OBJECT ")
     );
     assert!(
-        dynamic
-            .lines()
-            .find(|line| line.ends_with(" first_typed"))
+        dynamic_row(&dynamic, "first_typed")
             .unwrap()
             .contains(" FUNC ")
     );
@@ -90,13 +82,7 @@ fn naked_undefined_symbols_retain_the_provider_that_survives() {
     );
     let dynamic = fixture.dynamic(&retained);
     assert!(dynamic.contains("libprovider.so"));
-    assert!(
-        dynamic
-            .lines()
-            .find(|line| line.ends_with(" leaf"))
-            .unwrap()
-            .contains(" FUNC ")
-    );
+    assert!(dynamic_row(&dynamic, "leaf").unwrap().contains(" FUNC "));
 
     let alternate = fixture.build_dso("alternate-provider", "int leaf(void){ return 40; }\n", &[]);
     let retained = fixture.link(
@@ -111,7 +97,7 @@ fn naked_undefined_symbols_retain_the_provider_that_survives() {
     let dynamic = fixture.dynamic(&retained);
     assert!(!dynamic.contains("libprovider.so"));
     assert!(dynamic.contains("libalternate-provider.so"));
-    assert!(dynamic.lines().any(|line| line.ends_with(" leaf")));
+    assert!(dynamic_row(&dynamic, "leaf").is_some());
 }
 
 #[test]
@@ -138,10 +124,7 @@ fn relocation_classification_uses_the_retained_provider() {
     let dynamic = fixture.dynamic(&output);
     assert!(!dynamic.contains("libobject-provider.so"));
     assert!(dynamic.contains("libprovider.so"));
-    let leaf = dynamic
-        .lines()
-        .find(|line| line.ends_with(" leaf"))
-        .expect("retained provider import missing");
+    let leaf = dynamic_row(&dynamic, "leaf").expect("retained provider import missing");
     assert!(leaf.contains(" FUNC "));
     assert!(leaf.contains(" UND "));
     fixture.assert_runs(&output);

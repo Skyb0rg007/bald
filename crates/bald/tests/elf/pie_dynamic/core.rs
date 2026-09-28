@@ -51,10 +51,7 @@ fn pie_default_gcc_link_and_aslr() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // Plain `gcc hello.c` — no flags — produces a PIE by default on modern
-    // distros. bald must emit ET_DYN with R_X86_64_RELATIVE relocations so
-    // the loader slides the image, and the address must actually vary run to
-    // run (ASLR proves the relocations applied at a non-zero base).
+    // A default gcc link is an ET_DYN PIE whose addresses vary under ASLR.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -169,9 +166,7 @@ fn constructors_run_in_dynamic_executable() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // DT_INIT_ARRAY: the dynamic loader must run constructors. Regression
-    // guard — this was silently broken (ctor never fired) before DT_INIT/
-    // DT_INIT_ARRAY were emitted.
+    // The dynamic loader runs constructors from DT_INIT_ARRAY.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -190,9 +185,7 @@ fn constructors_run_in_pie() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // Same, but PIE — the .init_array pointers additionally require
-    // R_X86_64_RELATIVE relocations, and the GOTPCREL-relaxation guard for
-    // undefined-weak __gmon_start__ in crt's _init must hold.
+    // In a PIE the .init_array pointers also need R_X86_64_RELATIVE.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;

@@ -2,6 +2,7 @@
 
 //! ELF positional `--as-needed` tests.
 
+use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_dynamic::pie_as_needed::*;
 use std::process::Command;
 
@@ -22,8 +23,8 @@ fn regular_references_and_archive_members_affect_as_needed_at_their_position() {
         "extern int late_reference(void); int main(void){ return late_reference()==43 ? 0 : 1; }\n",
     )
     .unwrap();
-    let missing = Command::new("gcc")
-        .arg(format!("-B{}", fixture.bdir.display()))
+    let missing = fixture
+        .gcc()
         .arg("-o")
         .arg(fixture.t.path("missing-late.out"))
         .arg(&main)
@@ -35,8 +36,8 @@ fn regular_references_and_archive_members_affect_as_needed_at_their_position() {
         .unwrap();
     assert!(!missing.status.success());
 
-    let ignored = Command::new("gcc")
-        .arg(format!("-B{}", fixture.bdir.display()))
+    let ignored = fixture
+        .gcc()
         .arg("-o")
         .arg(fixture.t.path("ignored-late.out"))
         .arg(&main)
@@ -63,13 +64,10 @@ fn regular_references_and_archive_members_affect_as_needed_at_their_position() {
     fixture.assert_runs(&late);
 
     let archive = fixture.t.path("liblate-reference.a");
-    let archived = Command::new("ar")
-        .arg("rcs")
-        .arg(&archive)
-        .arg(&reference)
-        .output()
-        .unwrap();
-    assert!(archived.status.success());
+    output_ok(
+        Command::new("ar").arg("rcs").arg(&archive).arg(&reference),
+        "ar",
+    );
     let late_archive = fixture.link(
         "late-archive",
         "extern int late_reference(void); int main(void){ return late_reference()==43 ? 0 : 1; }\n",

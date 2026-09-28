@@ -36,12 +36,7 @@ fn as_needed_distinguishes_immediate_and_deep_dependencies() {
     assert!(fixture.dynamic(&promoted).contains("libprovider.so"));
     fixture.assert_runs(&promoted);
 
-    let bridge = fixture.build_dso("bridge", "int bridge(void){ return 3; }\n", &[&provider]);
-    let deep_carrier = fixture.build_dso(
-        "deep-carrier",
-        "int deep_carry(void){ return 2; }\n",
-        &[&bridge],
-    );
+    let (_, deep_carrier) = fixture.deep_carrier(&provider);
     let deep = fixture.link(
         "deep",
         "extern int request(void); extern int deep_carry(void);\n\
@@ -62,12 +57,7 @@ fn retained_indirect_dependencies_activate_later_decisions() {
         return;
     };
     let (provider, requester, _) = fixture.base_dsos();
-    let bridge = fixture.build_dso("bridge", "int bridge(void){ return 3; }\n", &[&provider]);
-    let deep_carrier = fixture.build_dso(
-        "deep-carrier",
-        "int deep_carry(void){ return 2; }\n",
-        &[&bridge],
-    );
+    let (bridge, deep_carrier) = fixture.deep_carrier(&provider);
     let source = "extern int request(void); extern int deep_carry(void);\n\
                   int main(void){ return request()==41 && deep_carry()==2 ? 0 : 1; }\n";
     let activated = fixture.link(

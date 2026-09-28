@@ -15,18 +15,14 @@ fn init_array_ordered_by_priority_across_objects() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // Constructors with __attribute__((constructor(N))) land in input sections
-    // named .init_array.<N>; the linker must order them by N ascending
-    // (SORT_BY_INIT_PRIORITY), with the unprioritized .init_array last —
-    // regardless of which object each came from. bald used to concatenate them
-    // in input order, so a high-priority ctor in a later object ran too late.
+    // `.init_array.<N>` sections sort by priority across objects, with the
+    // unprioritized `.init_array` last.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    // Object A holds priorities 101 and 200; object B holds 150 and default.
-    // Input order (A then B) differs from priority order, exposing the bug.
+    // Input order (a.c then b.c) differs from priority order.
     std::fs::write(
         t.path("a.c"),
         r#"
@@ -48,16 +44,13 @@ int main(void){ puts("main"); return 0; }
     .unwrap();
     let obj = |n: &str| -> PathBuf {
         let o = t.path(n).with_extension("o");
-        assert!(
+        output_ok(
             Command::new("gcc")
                 .args(["-O2", "-c"])
                 .arg(t.path(n))
                 .arg("-o")
-                .arg(&o)
-                .output()
-                .unwrap()
-                .status
-                .success()
+                .arg(&o),
+            "gcc",
         );
         o
     };
@@ -85,13 +78,8 @@ fn symver_defines_and_binds_multiple_versions() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // A library that exports two versions of one symbol via `.symver`
-    // (foo@LIBX_1.0 non-default, foo@@LIBX_2.0 default). bald must export both
-    // under the base name "foo" with the right .gnu.version indices (the
-    // non-default one HIDDEN), a client with no explicit version must bind to
-    // the default (v2), and a client requesting foo@LIBX_1.0 must reach v1.
-    // Regression: bald used to silently drop every .symver symbol, producing a
-    // library whose "foo" was simply absent.
+    // A library exports foo@LIBX_1.0 and foo@@LIBX_2.0 from `.symver`; an
+    // unversioned client binds v2 and an explicit foo@LIBX_1.0 binds v1.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -114,26 +102,20 @@ int bar(void){ return 42; }
     )
     .unwrap();
     let so = t.path("libx.so.1");
-    let out = with_bald("gcc", &t)
-        .args(["-O2", "-fpic", "-shared", "-o"])
-        .arg(&so)
-        .arg(t.path("lib.c"))
-        .arg(format!(
-            "-Wl,--version-script,{}",
-            t.path("lib.map").display()
-        ))
-        .args(["-Wl,-soname,libx.so.1"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "versioned .so link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-fpic", "-shared", "-o"])
+            .arg(&so)
+            .arg(t.path("lib.c"))
+            .arg(format!(
+                "-Wl,--version-script,{}",
+                t.path("lib.map").display()
+            ))
+            .args(["-Wl,-soname,libx.so.1"]),
+        "versioned .so link",
     );
     make_file_link(&so, t.path("libx.so")).unwrap();
 
-    // Both versioned entries must be exported, plus bar. readelf renders them
-    // as foo@LIBX_1.0 (non-default) and foo@@LIBX_2.0 (default).
     let ds = readelf_stdout(&["--dyn-syms", "-W"], &so);
     assert!(
         ds.contains("foo@LIBX_1.0"),
@@ -144,30 +126,24 @@ int bar(void){ return 42; }
         "missing default foo@@LIBX_2.0:\n{ds}"
     );
     assert!(ds.contains("bar@@LIBX_1.0"), "missing bar@@LIBX_1.0:\n{ds}");
-    // readelf -V must parse cleanly (well-formed verdef + versym).
     let vv = readelf_stdout(&["-V"], &so);
     assert!(
         !vv.to_lowercase().contains("error"),
-        "readelf -V errors:\n{}",
-        vv
+        "readelf -V errors:\n{vv}"
     );
 
     let ld = t.path("").display().to_string();
     let link_run = |cname: &str, csrc: &str, expect: i32| {
         std::fs::write(t.path(cname), csrc).unwrap();
         let exe = t.path(&format!("{cname}.out"));
-        let o = with_bald("gcc", &t)
-            .args(["-O2", "-o"])
-            .arg(&exe)
-            .arg(t.path(cname))
-            .args(["-L", &ld, "-lx"])
-            .arg(format!("-Wl,-rpath,{ld}"))
-            .output()
-            .unwrap();
-        assert!(
-            o.status.success(),
-            "{cname} link failed:\n{}",
-            String::from_utf8_lossy(&o.stderr)
+        output_ok(
+            with_bald("gcc", &t)
+                .args(["-O2", "-o"])
+                .arg(&exe)
+                .arg(t.path(cname))
+                .args(["-L", &ld, "-lx"])
+                .arg(format!("-Wl,-rpath,{ld}")),
+            &format!("{cname} link"),
         );
         assert_eq!(run(&exe).status.code(), Some(expect), "{cname} wrong exit");
     };
@@ -191,10 +167,8 @@ fn imported_tls_from_shared_library() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // A __thread variable defined in a shared library, accessed from the
-    // executable: initial-exec via a GOT slot filled by a TPOFF64 dynamic
-    // relocation. Cross-module writes must be visible and the address must
-    // agree on both sides. Previously rejected outright.
+    // The executable reaches a library's __thread variable through a
+    // TPOFF64-filled GOT slot, sharing its writes and its address.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -238,20 +212,19 @@ int main(void) {
 "#,
     )
     .unwrap();
-    let dir = t.dir.path().to_str().unwrap().to_string();
-    let bdir = bald_as_ld(&t);
+    let dir = t.dir.path().to_str().unwrap();
     for extra in [&["-no-pie"][..], &[][..]] {
         let exe = t.path("m.out");
-        let mut cmd = Command::new("gcc");
-        cmd.arg(format!("-B{}", bdir.display()));
-        cmd.args(extra).arg("-o").arg(&exe).arg(&mainsrc);
-        cmd.args(["-L", &dir, "-ltls"]);
-        let out = cmd.output().unwrap();
-        assert_success(&out);
-        let res = Command::new(&exe)
-            .env("LD_LIBRARY_PATH", &dir)
-            .output()
-            .unwrap();
+        output_ok(
+            with_bald("gcc", &t)
+                .args(extra)
+                .arg("-o")
+                .arg(&exe)
+                .arg(&mainsrc)
+                .args(["-L", dir, "-ltls"]),
+            "gcc",
+        );
+        let res = run_with_library_path(&exe, dir);
         assert_eq!(String::from_utf8_lossy(&res.stdout), "imported TLS = 8\n");
         assert_eq!(res.status.code(), Some(8), "extra={extra:?}");
     }

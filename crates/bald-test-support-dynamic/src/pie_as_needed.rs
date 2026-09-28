@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -23,6 +24,13 @@ impl AsNeeded {
         let t = TestDir::new();
         let bdir = bald_as_ld(&t);
         Some(Self { t, bdir })
+    }
+
+    /// `gcc` linking with bald.
+    pub fn gcc(&self) -> Command {
+        let mut command = Command::new("gcc");
+        command.arg(format!("-B{}", self.bdir.display()));
+        command
     }
 
     pub fn build_dso(&self, name: &str, source: &str, dependencies: &[&Path]) -> PathBuf {
@@ -60,16 +68,24 @@ impl AsNeeded {
         (provider, requester, carrier)
     }
 
+    /// `libbridge.so` (needing `provider`) and `libdeep-carrier.so` (needing
+    /// the bridge): a dependency two levels below the executable.
+    pub fn deep_carrier(&self, provider: &Path) -> (PathBuf, PathBuf) {
+        let bridge = self.build_dso("bridge", "int bridge(void){ return 3; }\n", &[provider]);
+        let deep_carrier = self.build_dso(
+            "deep-carrier",
+            "int deep_carry(void){ return 2; }\n",
+            &[&bridge],
+        );
+        (bridge, deep_carrier)
+    }
+
     pub fn link(&self, name: &str, source: &str, inputs: &[(&str, &Path)]) -> PathBuf {
         let main = self.t.path(&format!("{name}.c"));
         let output = self.t.path(&format!("{name}.out"));
         std::fs::write(&main, source).unwrap();
-        let mut command = Command::new("gcc");
-        command
-            .arg(format!("-B{}", self.bdir.display()))
-            .arg("-o")
-            .arg(&output)
-            .arg(&main);
+        let mut command = self.gcc();
+        command.arg("-o").arg(&output).arg(&main);
         for &(flag, input) in inputs {
             command.arg(format!("-Wl,{flag}")).arg(input);
         }
@@ -111,4 +127,34 @@ impl AsNeeded {
     pub fn assert_runs(&self, image: &Path) {
         assert_eq!(run(image).status.code(), Some(0));
     }
+
+    /// Link `main` then `tail` under each `--unresolved-symbols` mode: an
+    /// undefined reference from a DSO links only when DSO references are
+    /// ignored.
+    pub fn assert_dso_unresolved_policy(&self, name: &str, main: &Path, tail: &[&OsStr]) {
+        for (suffix, mode, links) in [
+            ("default", None, false),
+            ("ignore-all", Some("ignore-all"), true),
+            ("ignore-object", Some("ignore-in-object-files"), false),
+            ("ignore-dso", Some("ignore-in-shared-libs"), true),
+            ("report-all", Some("report-all"), false),
+        ] {
+            let mut command = self.gcc();
+            command
+                .arg("-o")
+                .arg(self.t.path(&format!("{name}-{suffix}.out")))
+                .arg(main);
+            if let Some(mode) = mode {
+                command.arg(format!("-Wl,--unresolved-symbols={mode}"));
+            }
+            let linked = command.args(tail).output().unwrap().status.success();
+            assert_eq!(linked, links, "{name}: {suffix}");
+        }
+    }
+}
+
+/// The `readelf` row ending in ` name`.
+pub fn dynamic_row<'a>(dynamic: &'a str, name: &str) -> Option<&'a str> {
+    let suffix = format!(" {name}");
+    dynamic.lines().find(|line| line.ends_with(&suffix))
 }

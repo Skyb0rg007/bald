@@ -27,7 +27,6 @@ fn stack_non_executable_by_default() {
     );
     assert_eq!(run(&exe).status.code(), Some(0));
 
-    // -z execstack forces an executable stack.
     let t2 = TestDir::new();
     let exe2 = link_via_gcc(
         &t2,
@@ -37,6 +36,7 @@ fn stack_non_executable_by_default() {
     );
     assert_eq!(gnu_stack_flags(&exe2), "RWE", "-z execstack should be exec");
 }
+
 #[test]
 fn as_needed_drops_unused_dso() {
     if !elf_x86_64_host() {
@@ -48,19 +48,15 @@ fn as_needed_drops_unused_dso() {
         return;
     }
     let t = TestDir::new();
-    // Build a shared library the program will not reference.
     let libsrc = t.path("u.c");
     std::fs::write(&libsrc, "int unused_export(void){return 7;}\n").unwrap();
     let so = t.path("libunused.so");
-    assert!(
+    output_ok(
         Command::new("gcc")
             .args(["-shared", "-fpic", "-o"])
             .arg(&so)
-            .arg(&libsrc)
-            .output()
-            .unwrap()
-            .status
-            .success()
+            .arg(&libsrc),
+        "gcc",
     );
     let dir = t.dir.path().to_str().unwrap().to_string();
     let src = t.path("m.c");
@@ -77,8 +73,7 @@ fn as_needed_drops_unused_dso() {
                 .args(["-L", &dir, "-lunused"]),
             "gcc",
         );
-        let d = readelf_stdout(&["-d"], &exe);
-        d.contains("libunused")
+        readelf_stdout(&["-d"], &exe).contains("libunused")
     };
     assert!(
         !needed("--as-needed"),
@@ -89,10 +84,8 @@ fn as_needed_drops_unused_dso() {
         "DSO should be kept under --no-as-needed"
     );
 
-    // AS_NEEDED inside an implicit input script is positional too. The outer
-    // command deliberately says --no-as-needed, so only the script's scoped
-    // directive can drop this DSO. Quote the path to cover the input-script
-    // lexer at the same time.
+    // An input script's AS_NEEDED (with a quoted path) overrides the
+    // surrounding --no-as-needed.
     let script = t.path("unused.ld");
     std::fs::write(&script, "GROUP(AS_NEEDED(\"libunused.so\"))\n").unwrap();
     let scripted = t.path("scripted.out");
@@ -127,25 +120,20 @@ fn as_needed_tracks_strong_dso_dependencies_but_not_weak_references() {
         let src = t.path(&format!("{name}.c"));
         let so = t.path(&format!("lib{name}.so"));
         std::fs::write(&src, source).unwrap();
-        let out = Command::new("gcc")
-            .args(["-shared", "-fpic", "-Wl,-soname"])
-            .arg(format!("lib{name}.so"))
-            .args(["-o"])
-            .arg(&so)
-            .arg(&src)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "building lib{name}.so failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            Command::new("gcc")
+                .args(["-shared", "-fpic", "-Wl,-soname"])
+                .arg(format!("lib{name}.so"))
+                .arg("-o")
+                .arg(&so)
+                .arg(&src),
+            &format!("building lib{name}.so"),
         );
         so
     };
 
-    // libconsumer is retained unconditionally. Its strong undefined import
-    // must then retain the later librequired under --as-needed. The program's
-    // weak reference to libweak's export must not retain that library.
+    // A retained DSO's strong import keeps its --as-needed provider; the
+    // executable's weak reference does not.
     let consumer = build_dso(
         "consumer",
         "extern int required(void); int need(void){ return required(); }\n",
