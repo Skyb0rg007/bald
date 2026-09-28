@@ -3,8 +3,35 @@
 mod auto_import;
 mod lto;
 
+use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_pe::pe::*;
-use std::{path::Path, process::Command};
+use std::{fs, path::Path, process::Command};
+
+/// Run a link that must succeed and return its stderr (the `--stats` log).
+fn link_log(command: &mut Command) -> String {
+    stderr(&output_ok(command, "bald"))
+}
+
+/// `llvm-pdbutil <args> <pdb>`, which must succeed.
+fn pdbutil(args: &[&str], pdb: &Path) -> String {
+    run(Command::new("llvm-pdbutil").args(args).arg(pdb))
+}
+
+fn read_u16(bytes: &[u8], at: usize) -> usize {
+    u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize
+}
+
+/// The length-prefixed CodeView records in `bytes[at..end]`.
+fn codeview_records(bytes: &[u8], mut at: usize, end: usize) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        (at < end).then(|| {
+            let size = read_u16(bytes, at) + 2;
+            let record = &bytes[at..at + size];
+            at += size;
+            record
+        })
+    })
+}
 
 /// Handwritten MSVC PCH records exercise the actual format on every host:
 /// clang-cl's /Yc does not emit LF_PRECOMP/LF_ENDPRECOMP.
@@ -15,9 +42,7 @@ fn precompiled_codeview_types_match_lld() {
         return;
     }
     let t = P::new();
-    let provider = t.cc(
-        "pch.s",
-        r#"
+    let provider_source = r#"
         .text
         .globl pch_anchor
     pch_anchor:
@@ -32,8 +57,8 @@ fn precompiled_codeview_types_match_lld() {
         .long 42
         .short 10, 0x1002
         .long 0x1000, 0x1000c
-    "#,
-    );
+    "#;
+    let provider = t.cc("pch.s", provider_source);
     let consumer_source = r#"
         .text
         .globl entry
@@ -65,13 +90,15 @@ fn precompiled_codeview_types_match_lld() {
     "#;
     let consumer = t.cc("consumer.s", consumer_source);
     let mut dumps = Vec::new();
-    for linker in [env!("CARGO_BIN_EXE_bald"), "lld-link"] {
-        let stem = if linker == "lld-link" { "lld" } else { "bald" };
+    for stem in ["bald", "lld"] {
         let pdb = t.path(&format!("{stem}.pdb"));
-        let mut command = Command::new(linker);
-        if stem == "bald" {
-            command.args(["--no-fork", "/incremental", "--stats"]);
-        }
+        let mut command = if stem == "bald" {
+            let mut bald = Command::new(env!("CARGO_BIN_EXE_bald"));
+            bald.args(["--no-fork", "/incremental", "--stats"]);
+            bald
+        } else {
+            Command::new("lld-link")
+        };
         command
             .args([
                 "/entry:entry",
@@ -83,15 +110,8 @@ fn precompiled_codeview_types_match_lld() {
             .arg(format!("/pdb:{}", pdb.display()))
             .arg(&consumer)
             .arg(&provider);
-        let output = command.output().unwrap();
-        assert!(output.status.success(), "{stem}: {output:?}");
-        let dump = Command::new("llvm-pdbutil")
-            .args(["dump", "-types", "-ids", "-symbols", "-globals"])
-            .arg(&pdb)
-            .output()
-            .unwrap();
-        assert!(dump.status.success(), "{dump:?}");
-        let text = String::from_utf8(dump.stdout).unwrap();
+        run(&mut command);
+        let text = pdbutil(&["dump", "-types", "-ids", "-symbols", "-globals"], &pdb);
         for expected in ["LF_MODIFIER", "LF_POINTER", "PchPointer", "0x1001"] {
             assert!(text.contains(expected), "missing {expected}: {text}");
         }
@@ -101,40 +121,24 @@ fn precompiled_codeview_types_match_lld() {
         );
         dumps.push(text);
         if stem == "bald" {
-            let warm = command.output().unwrap();
-            assert!(warm.status.success(), "{warm:?}");
-            assert!(
-                String::from_utf8_lossy(&warm.stderr).contains("null-link"),
-                "{warm:?}"
-            );
+            let warm = link_log(&mut command);
+            assert!(warm.contains("null-link"), "{warm}");
             // Editing the shared prefix must invalidate every consumer map.
-            let source = std::fs::read_to_string(t.path("pch.s")).unwrap();
-            t.cc("pch.s", &source.replace(".long 0x74", ".long 0x75"));
-            let changed = command.output().unwrap();
-            assert!(changed.status.success(), "{changed:?}");
-            assert!(!String::from_utf8_lossy(&changed.stderr).contains("null-link"));
-            let changed_types = Command::new("llvm-pdbutil")
-                .args(["dump", "-types"])
-                .arg(&pdb)
-                .output()
-                .unwrap();
-            assert!(changed_types.status.success(), "{changed_types:?}");
-            assert!(
-                String::from_utf8_lossy(&changed_types.stdout).contains("0x0075"),
-                "{changed_types:?}"
+            t.cc(
+                "pch.s",
+                &provider_source.replace(".long 0x74", ".long 0x75"),
             );
+            assert!(!link_log(&mut command).contains("null-link"));
+            let changed_types = pdbutil(&["dump", "-types"], &pdb);
+            assert!(changed_types.contains("0x0075"), "{changed_types}");
             t.cc(
                 "consumer.s",
                 &consumer_source.replace("0x1000, 1, 42", "0x1000, 2, 42"),
             );
-            let mismatch = command.output().unwrap();
-            assert!(!mismatch.status.success(), "{mismatch:?}");
-            assert!(
-                String::from_utf8_lossy(&mismatch.stderr).contains("PCH type count mismatch"),
-                "{mismatch:?}"
-            );
+            let mismatch = run_err(&mut command);
+            assert!(mismatch.contains("PCH type count mismatch"), "{mismatch}");
             t.cc("consumer.s", consumer_source);
-            t.cc("pch.s", &source);
+            t.cc("pch.s", provider_source);
         }
     }
     for kind in ["LF_MODIFIER", "LF_POINTER"] {
@@ -159,15 +163,15 @@ fn precompiled_codeview_types_match_lld() {
 #[test]
 fn msvc_precompiled_types_survive_archive_relocation() {
     let t = P::new();
-    std::fs::write(t.path("pch.h"), "struct PchValue { int number; };\n").unwrap();
-    std::fs::write(
+    fs::write(t.path("pch.h"), "struct PchValue { int number; };\n").unwrap();
+    fs::write(
         t.path("pch.cpp"),
         "#include \"pch.h\"\nextern \"C\" int helper(PchValue* p){return p->number+1;}\n",
     )
     .unwrap();
-    std::fs::write(t.path("consumer.cpp"), "#include \"pch.h\"\nextern \"C\" int helper(PchValue*);\nextern \"C\" int entry(){PchValue local={41};return helper(&local);}\n").unwrap();
+    fs::write(t.path("consumer.cpp"), "#include \"pch.h\"\nextern \"C\" int helper(PchValue*);\nextern \"C\" int entry(){PchValue local={41};return helper(&local);}\n").unwrap();
     for (stem, mode) in [("pch", "/Ycpch.h"), ("consumer", "/Yupch.h")] {
-        let output = Command::new("cl.exe")
+        run(Command::new("cl.exe")
             .current_dir(t.dir.path())
             .args([
                 "/nologo",
@@ -180,49 +184,23 @@ fn msvc_precompiled_types_survive_archive_relocation() {
                 mode,
             ])
             .arg(format!("/Fo{stem}.obj"))
-            .arg(format!("{stem}.cpp"))
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
+            .arg(format!("{stem}.cpp")));
     }
-    let records = Command::new("llvm-readobj")
-        .arg("--codeview")
-        .arg(t.path("consumer.obj"))
-        .output()
-        .unwrap();
-    assert!(records.status.success(), "{records:?}");
-    assert!(
-        String::from_utf8_lossy(&records.stdout).contains("LF_PRECOMP"),
-        "{records:?}"
-    );
-    let archive = t.path("relocated.lib");
-    let output = Command::new("llvm-lib")
-        .arg(format!("/out:{}", archive.display()))
-        .arg(t.path("pch.obj"))
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    std::fs::remove_file(t.path("pch.obj")).unwrap();
-    std::fs::remove_file(t.path("pch.pch")).unwrap();
+    let records = readobj(&["--codeview"], &t.path("consumer.obj"));
+    assert!(records.contains("LF_PRECOMP"), "{records}");
+    let archive = t.llvm_lib("relocated.lib", &[&t.path("pch.obj")]);
+    fs::remove_file(t.path("pch.obj")).unwrap();
+    fs::remove_file(t.path("pch.pch")).unwrap();
     let image = t.path("pch.exe");
     let pdb = t.path("pch.pdb");
-    let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+    run(Command::new(env!("CARGO_BIN_EXE_bald"))
         .args(["--no-fork", "/entry:entry", "/nodefaultlib", "/debug:full"])
         .arg(format!("/out:{}", image.display()))
         .arg(format!("/pdb:{}", pdb.display()))
         .arg(t.path("consumer.obj"))
-        .arg(archive)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
+        .arg(archive));
     assert_eq!(Command::new(image).status().unwrap().code(), Some(42));
-    let dump = Command::new("llvm-pdbutil")
-        .args(["dump", "-types", "-symbols"])
-        .arg(pdb)
-        .output()
-        .unwrap();
-    assert!(dump.status.success(), "{dump:?}");
-    let text = String::from_utf8_lossy(&dump.stdout);
+    let text = pdbutil(&["dump", "-types", "-symbols"], &pdb);
     for name in ["PchValue", "helper", "local"] {
         assert!(text.contains(name), "missing {name}: {text}");
     }
@@ -235,12 +213,12 @@ fn msvc_precompiled_types_survive_archive_relocation() {
 #[cfg(windows)]
 #[test]
 fn msvc_type_server_pdb_survives_archive_relocation() {
-    if Command::new("cl.exe").output().is_err() {
+    if !has("cl.exe") {
         eprintln!("skipping: MSVC compiler unavailable");
         return;
     }
     let t = P::new();
-    std::fs::write(
+    fs::write(
         t.path("shared.h"),
         "struct ServerValue { int number; };\nextern int helper(ServerValue*);\n",
     )
@@ -252,33 +230,28 @@ fn msvc_type_server_pdb_survives_archive_relocation() {
     for (name, source) in [("first", first), ("second", second)] {
         let cpp = t.path(&format!("{name}.cpp"));
         let obj = t.path(&format!("{name}.obj"));
-        std::fs::write(&cpp, source).unwrap();
-        let compiled = Command::new("cl.exe")
+        fs::write(&cpp, source).unwrap();
+        run(Command::new("cl.exe")
             .args(["/nologo", "/c", "/Zi", "/Od", "/GS-", "/GR-"])
             .arg(format!("/Fd{}", compiler_pdb.display()))
             .arg(format!("/Fo{}", obj.display()))
-            .arg(cpp)
-            .output()
-            .unwrap();
-        assert!(compiled.status.success(), "{compiled:?}");
+            .arg(cpp));
         objects.push(obj);
     }
     let relocated = t.path("relocated");
-    std::fs::create_dir(&relocated).unwrap();
-    std::fs::rename(&compiler_pdb, relocated.join("compiler.pdb")).unwrap();
+    fs::create_dir(&relocated).unwrap();
+    fs::rename(&compiler_pdb, relocated.join("compiler.pdb")).unwrap();
     let archive = relocated.join("input.lib");
-    let archived = Command::new("llvm-lib")
+    run(Command::new("llvm-lib")
         .arg(format!("/out:{}", archive.display()))
-        .args(&objects)
-        .output()
-        .unwrap();
-    assert!(archived.status.success(), "{archived:?}");
+        .args(&objects));
     let image = t.path("typeserver.exe");
     let pdb = t.path("typeserver.pdb");
     let mut linker = Command::new(env!("CARGO_BIN_EXE_bald"));
-    let linked = linker
-        .args(["/incremental", "--stats"])
+    linker
         .args([
+            "/incremental",
+            "--stats",
             "--no-fork",
             "/machine:x64",
             "/entry:entry",
@@ -287,18 +260,10 @@ fn msvc_type_server_pdb_survives_archive_relocation() {
         ])
         .arg(format!("/out:{}", image.display()))
         .arg(format!("/pdb:{}", pdb.display()))
-        .arg(&archive)
-        .output()
-        .unwrap();
-    assert!(linked.status.success(), "{linked:?}");
+        .arg(&archive);
+    run(&mut linker);
     assert_eq!(Command::new(image).status().unwrap().code(), Some(42));
-    let dump = Command::new("llvm-pdbutil")
-        .args(["dump", "-types", "-ids", "-symbols", "-l"])
-        .arg(pdb)
-        .output()
-        .unwrap();
-    assert!(dump.status.success(), "{dump:?}");
-    let text = String::from_utf8_lossy(&dump.stdout);
+    let text = pdbutil(&["dump", "-types", "-ids", "-symbols", "-l"], &pdb);
     for expected in [
         "ServerValue",
         "helper",
@@ -309,24 +274,18 @@ fn msvc_type_server_pdb_survives_archive_relocation() {
         assert!(text.contains(expected), "missing {expected}: {text}");
     }
     assert!(!text.contains("<unknown UDT>"), "{text}");
-    let warm = linker.output().unwrap();
-    assert!(warm.status.success(), "{warm:?}");
-    assert!(
-        String::from_utf8_lossy(&warm.stderr).contains("null-link"),
-        "{warm:?}"
-    );
-    // A compiler PDB is a real dependency, even though its object/archive
-    // has not changed. Corruption must be diagnosed by a fresh full link.
+    let warm = link_log(&mut linker);
+    assert!(warm.contains("null-link"), "{warm}");
+    // The compiler PDB is a link dependency: corrupting it forces a full link
+    // that must diagnose it.
     use std::io::Write;
-    std::fs::OpenOptions::new()
+    fs::OpenOptions::new()
         .append(true)
         .open(relocated.join("compiler.pdb"))
         .unwrap()
         .write_all(&[1])
         .unwrap();
-    let changed = linker.output().unwrap();
-    assert!(!changed.status.success(), "{changed:?}");
-    assert!(!String::from_utf8_lossy(&changed.stderr).contains("null-link"));
+    assert!(!run_err(&mut linker).contains("null-link"));
 }
 
 /// PE links must populate the shared profiler, including when --stats is off.
@@ -339,16 +298,11 @@ fn pe_time_trace_contains_link_phases() {
     let t = P::new();
     let object = t.cc("trace.c", "int entry(void){return 0;}\n");
     let trace = t.path("trace.json");
-    let output = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-e", "entry", "--time-trace-granularity=0"])
+    run(bald("entry", &t.path("trace.exe"))
+        .arg("--time-trace-granularity=0")
         .arg(format!("--time-trace={}", trace.display()))
-        .arg("-o")
-        .arg(t.path("trace.exe"))
-        .arg(object)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let text = std::fs::read_to_string(trace).unwrap();
+        .arg(object));
+    let text = fs::read_to_string(trace).unwrap();
     let mut previous = 0;
     for phase in [
         "pe-init",
@@ -381,17 +335,7 @@ fn subsystem_selection() {
     );
 
     let gui = t.path("gui.exe");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-e", "entry", "--subsystem", "windows", "-o"])
-        .arg(&gui)
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    run(bald("entry", &gui).args(["--subsystem", "windows"]).arg(&o));
     assert!(
         header_field(&gui, "Subsystem").contains("GUI"),
         "--subsystem windows should be GUI"
@@ -409,11 +353,8 @@ fn optional_header_controls_reach_pe_image() {
     let t = P::new();
     let o = t.cc("hdr.c", "int entry(void){ return 0; }\n");
     let exe = t.path("hdr.exe");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    run(bald("entry", &exe)
         .args([
-            "--no-fork",
-            "-e",
-            "entry",
             "--subsystem=windows:7.5",
             "--stack=0x300000,0x8000",
             "--heap=0x400000,0x9000",
@@ -423,17 +364,8 @@ fn optional_header_controls_reach_pe_image() {
             "--minor-os-version=2",
             "--major-image-version=3",
             "--minor-image-version=4",
-            "-o",
         ])
-        .arg(&exe)
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+        .arg(&o));
     for (field, expected) in [
         ("SectionAlignment", "8192"),
         ("FileAlignment", "1024"),
@@ -468,56 +400,27 @@ fn pdb_and_codeview_identity_match() {
     );
     let exe = t.path("debug.exe");
     let pdb = t.path("debug.pdb");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-e", "entry", "--pdb"])
-        .arg(&pdb)
-        .args(["-o"])
-        .arg(&exe)
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    run(bald("entry", &exe).arg("--pdb").arg(&pdb).arg(&o));
 
-    let debug = Command::new("llvm-readobj")
-        .arg("--coff-debug-directory")
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let debug = String::from_utf8_lossy(&debug.stdout);
+    let debug = readobj(&["--coff-debug-directory"], &exe);
     assert!(debug.contains("Type: CodeView"), "{debug}");
     assert!(debug.contains(&pdb.display().to_string()), "{debug}");
 
-    // Compare the exact 16 GUID bytes in RSDS with PDB stream 1. This avoids
-    // textual GUID endianness conventions hiding an identity mismatch.
-    let image = std::fs::read(&exe).unwrap();
+    // Compare raw GUID bytes so textual GUID endianness cannot hide a mismatch.
+    let image = fs::read(&exe).unwrap();
     let rsds = image.windows(4).position(|w| w == b"RSDS").unwrap();
-    let pdb_bytes = std::fs::read(&pdb).unwrap();
+    let pdb_bytes = fs::read(&pdb).unwrap();
     let info = pdb_stream(&pdb_bytes, 1);
     assert_eq!(&image[rsds + 4..rsds + 20], &info[12..28]);
     assert!(pdb_bytes.starts_with(b"Microsoft C/C++ MSF 7.00"));
 
-    if Command::new("llvm-pdbutil")
-        .arg("--version")
-        .output()
-        .is_ok()
-    {
-        let summary = Command::new("llvm-pdbutil")
-            .args([
+    if has("llvm-pdbutil") {
+        let summary = pdbutil(
+            &[
                 "dump", "-summary", "-modules", "-files", "-symbols", "-publics", "-l",
-            ])
-            .arg(&pdb)
-            .output()
-            .unwrap();
-        assert!(
-            summary.status.success(),
-            "llvm-pdbutil: {}",
-            String::from_utf8_lossy(&summary.stderr)
+            ],
+            &pdb,
         );
-        let summary = String::from_utf8_lossy(&summary.stdout);
         assert!(summary.contains("Age: 1") && summary.contains("Has Debug Info: true"));
         assert!(summary.contains("debug.c"), "{summary}");
         assert!(
@@ -542,33 +445,21 @@ fn mingw_export_side_outputs_are_reusable() {
     let dll = t.path("provider.dll");
     let implib = t.path("provider.lib");
     let def = t.path("provider.def");
-    let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
+    run(Command::new(env!("CARGO_BIN_EXE_bald"))
         .args(["--no-fork", "--dll", "--export-all-symbols", "--out-implib"])
         .arg(&implib)
         .arg("--output-def")
         .arg(&def)
-        .args(["-o"])
+        .arg("-o")
         .arg(&dll)
-        .arg(&dll_obj)
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "bald DLL: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
+        .arg(&dll_obj));
 
-    let exports = Command::new("llvm-readobj")
-        .arg("--coff-exports")
-        .arg(&dll)
-        .output()
-        .unwrap();
-    let exports = String::from_utf8_lossy(&exports.stdout);
+    let exports = readobj(&["--coff-exports"], &dll);
     assert!(
         exports.contains("exported_func") && exports.contains("exported_data"),
         "{exports}"
     );
-    let definition = std::fs::read_to_string(&def).unwrap();
+    let definition = fs::read_to_string(&def).unwrap();
     assert!(definition.contains("exported_func"), "{definition}");
     assert!(
         definition
@@ -589,48 +480,21 @@ fn mingw_export_side_outputs_are_reusable() {
          __declspec(dllimport) __declspec(noreturn) void ExitProcess(unsigned);\n\
          void mainCRTStartup(void){ExitProcess(exported_func(exported_data));}\n",
     );
-    let exe = t.link_bald(
-        "client.exe",
-        "mainCRTStartup",
-        &[&client, &implib, &kernel32],
-    );
-    let imports = Command::new("llvm-readobj")
-        .arg("--coff-imports")
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let imports = String::from_utf8_lossy(&imports.stdout);
+    let inputs: [&Path; 3] = [&client, &implib, &kernel32];
+    let exe = t.link_bald("client.exe", "mainCRTStartup", &inputs);
+    let imports = readobj(&["--coff-imports"], &exe);
     assert!(
         imports.contains("provider.dll")
             && imports.contains("exported_func")
             && imports.contains("exported_data"),
         "{imports}"
     );
-    if Command::new("lld-link").arg("--version").output().is_ok() {
-        let lld_exe = t.path("client-lld.exe");
-        let output = Command::new("lld-link")
-            .arg("/nodefaultlib")
-            .arg("/subsystem:console")
-            .arg("/entry:mainCRTStartup")
-            .arg(format!("/out:{}", lld_exe.display()))
-            .args([&client, &implib, &kernel32])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "lld-link could not consume bald's import library: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let imports = Command::new("llvm-readobj")
-            .arg("--coff-imports")
-            .arg(&lld_exe)
-            .output()
-            .unwrap();
-        assert!(String::from_utf8_lossy(&imports.stdout).contains("provider.dll"));
+    if has("lld-link") {
+        let lld_exe = t.link_lld("client-lld.exe", "mainCRTStartup", &inputs);
+        assert!(readobj(&["--coff-imports"], &lld_exe).contains("provider.dll"));
     }
     if let Some(mut command) = pe_command(&exe) {
-        let status = command.status().unwrap();
-        assert_eq!(status.code(), Some(42));
+        assert_eq!(command.status().unwrap().code(), Some(42));
     }
 }
 
@@ -644,33 +508,13 @@ fn pe_large_address_aware_can_be_disabled() {
     let object = t.cc("laa.c", "int entry(void){return 0;}\n");
     let normal = t.link_bald("normal.exe", "entry", &[&object]);
     let disabled = t.path("disabled.exe");
-    let output = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "--disable-large-address-aware",
-            "-e",
-            "entry",
-            "-o",
-        ])
-        .arg(&disabled)
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let headers = |path: &Path| {
-        let output = Command::new("llvm-readobj")
-            .arg("--file-headers")
-            .arg(path)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&output.stdout).into_owned()
-    };
-    assert!(headers(&normal).contains("IMAGE_FILE_LARGE_ADDRESS_AWARE"));
-    assert!(!headers(&disabled).contains("IMAGE_FILE_LARGE_ADDRESS_AWARE"));
+    run(bald("entry", &disabled)
+        .arg("--disable-large-address-aware")
+        .arg(&object));
+    let laa =
+        |path: &Path| readobj(&["--file-headers"], path).contains("IMAGE_FILE_LARGE_ADDRESS_AWARE");
+    assert!(laa(&normal));
+    assert!(!laa(&disabled));
 }
 
 /// `--image-base` is shared with ELF's `-Ttext-segment` plumbing, but on a
@@ -684,24 +528,9 @@ fn explicit_image_base_reaches_pe_header() {
     let t = P::new();
     let o = t.cc("base.c", "int entry(void){ return 0; }\n");
     let exe = t.path("base.exe");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "-e",
-            "entry",
-            "--image-base",
-            "0x180000000",
-            "-o",
-        ])
-        .arg(&exe)
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    run(bald("entry", &exe)
+        .args(["--image-base", "0x180000000"])
+        .arg(&o));
     assert_eq!(header_field(&exe, "ImageBase"), "0x180000000");
 }
 
@@ -716,7 +545,7 @@ fn pdb_merges_types_and_remaps_module_symbols() {
     }
     for optimization in ["-O0", "-O2"] {
         let t = P::new();
-        std::fs::write(
+        fs::write(
             t.path("shared.h"),
             "struct Shared { int value; Shared *next; };\n\
              enum class Choice : unsigned { First=1, Second=2 };\n\
@@ -738,109 +567,81 @@ fn pdb_merges_types_and_remaps_module_symbols() {
              int helper(Shared *value){ Nested local={*value,Choice::Second,{1,2,3}}; return increment(local.item.value); }\n", &flags);
         let image = t.path("merged.exe");
         let pdb = t.path("merged.pdb");
-        let link = || {
-            Command::new(env!("CARGO_BIN_EXE_bald"))
-                .args(["--no-fork", "-e", "entry", "--pdb"])
-                .arg(&pdb)
-                .arg("-o")
-                .arg(&image)
-                .args([&a, &b])
-                .output()
-                .unwrap()
-        };
-        let output = link();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let before = std::fs::read(&pdb).unwrap();
+        let link = || run(bald("entry", &image).arg("--pdb").arg(&pdb).args([&a, &b]));
+        link();
+        let before = fs::read(&pdb).unwrap();
         let types = pdb_stream(&before, 2);
         let ids = pdb_stream(&before, 4);
-        let read32 =
-            |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
-        assert!(read32(&types, 12) > 0x1000);
-        assert!(read32(&ids, 12) > 0x1000);
-        let mut shared = Vec::new();
-        let mut at = 56;
-        let mut index = 0x1000u32;
-        while at < types.len() {
-            let size = u16::from_le_bytes(types[at..at + 2].try_into().unwrap()) as usize + 2;
-            let record = &types[at..at + size];
-            let kind = u16::from_le_bytes(record[2..4].try_into().unwrap());
-            if kind == 0x1505
-                && record[6] & 0x80 == 0
-                && record.windows(7).any(|v| v == b"Shared\0")
-            {
-                shared.push(index);
-            }
-            at += size;
-            index += 1;
-        }
+        assert!(read_u32(&types, 12) > 0x1000);
+        assert!(read_u32(&ids, 12) > 0x1000);
+        let shared: Vec<u32> = codeview_records(&types, 56, types.len())
+            .zip(0x1000u32..)
+            .filter(|(record, _)| {
+                read_u16(record, 2) == 0x1505
+                    && record[6] & 0x80 == 0
+                    && record.windows(7).any(|v| v == b"Shared\0")
+            })
+            .map(|(_, index)| index)
+            .collect();
         assert_eq!(shared.len(), 1, "shared complete type was not deduplicated");
         let dbi = pdb_stream(&before, 3);
-        let read16 = |b: &[u8], at| u16::from_le_bytes(b[at..at + 2].try_into().unwrap()) as usize;
-        let global = pdb_stream(&before, read16(&dbi, 12));
-        let public = pdb_stream(&before, read16(&dbi, 16));
-        let records = pdb_stream(&before, read16(&dbi, 20));
+        let global = pdb_stream(&before, read_u16(&dbi, 12));
+        let public = pdb_stream(&before, read_u16(&dbi, 16));
+        let records = pdb_stream(&before, read_u16(&dbi, 20));
         let mut refs = 0;
-        for h in global[16..16 + read32(&global, 8) as usize].chunks_exact(8) {
-            let offset = read32(h, 0) as usize - 1;
+        for h in global[16..16 + read_u32(&global, 8) as usize].chunks_exact(8) {
+            let offset = read_u32(h, 0) as usize - 1;
             let record = &records[offset..];
-            if read16(record, 2) == 0x1125 {
-                let module = read16(record, 12);
+            if read_u16(record, 2) == 0x1125 {
+                let module = read_u16(record, 12);
                 let target = pdb_stream(&before, 6 + module);
-                let target = &target[read32(record, 8) as usize..];
-                assert_eq!(read16(target, 2), 0x1110);
+                let target = &target[read_u32(record, 8) as usize..];
+                assert_eq!(read_u16(target, 2), 0x1110);
                 let end = record[14..].iter().position(|&v| v == 0).unwrap();
                 assert_eq!(&record[14..14 + end], &target[39..39 + end]);
                 refs += 1;
             }
         }
         assert!(refs >= 2);
-        let address_start = 28 + read32(&public, 0) as usize;
+        let address_start = 28 + read_u32(&public, 0) as usize;
         let mut previous = (0, 0);
         for offset in public[address_start..].chunks_exact(4) {
-            let record = &records[read32(offset, 0) as usize..];
-            assert_eq!(read16(record, 2), 0x110e);
-            let address = (read16(record, 12), read32(record, 8));
+            let record = &records[read_u32(offset, 0) as usize..];
+            assert_eq!(read_u16(record, 2), 0x110e);
+            let address = (read_u16(record, 12), read_u32(record, 8));
             assert!(address >= previous);
             previous = address;
         }
-        assert!(read32(&dbi, 28) >= 4 + 28 * 2);
+        assert!(read_u32(&dbi, 28) >= 4 + 28 * 2);
         let optional = 64
             + [24, 28, 32, 36, 40, 52]
                 .into_iter()
-                .map(|at| read32(&dbi, at) as usize)
+                .map(|at| read_u32(&dbi, at) as usize)
                 .sum::<usize>();
-        let headers = pdb_stream(&before, read16(&dbi, optional + 10));
-        let image_bytes = std::fs::read(&image).unwrap();
-        let pe = read32(&image_bytes, 0x3c) as usize;
-        let section_start = pe + 24 + read16(&image_bytes, pe + 20);
+        let headers = pdb_stream(&before, read_u16(&dbi, optional + 10));
+        let image_bytes = fs::read(&image).unwrap();
+        let pe = read_u32(&image_bytes, 0x3c) as usize;
+        let section_start = pe + 24 + read_u16(&image_bytes, pe + 20);
         assert_eq!(
             headers,
-            image_bytes[section_start..section_start + read16(&image_bytes, pe + 6) * 40]
+            image_bytes[section_start..section_start + read_u16(&image_bytes, pe + 6) * 40]
         );
         let mut modi = 64;
         for module in [7, 8] {
             let symbols = pdb_stream(&before, module);
-            let symbol_size = read32(&dbi, modi + 36) as usize;
-            let mut at = 4;
+            let symbol_size = read_u32(&dbi, modi + 36) as usize;
             let mut shared_udt = false;
             let mut shared_local = false;
-            while at < symbol_size {
-                let size = u16::from_le_bytes(symbols[at..at + 2].try_into().unwrap()) as usize + 2;
-                let record = &symbols[at..at + size];
-                let kind = u16::from_le_bytes(record[2..4].try_into().unwrap());
+            for record in codeview_records(&symbols, 4, symbol_size) {
+                let kind = read_u16(record, 2);
                 if kind == 0x1108 && record[8..].starts_with(b"Shared\0") {
-                    assert_eq!(read32(record, 4), shared[0]);
+                    assert_eq!(read_u32(record, 4), shared[0]);
                     shared_udt = true;
                 }
                 if kind == 0x113e && record[10..].starts_with(b"local\0") && module == 7 {
-                    assert_eq!(read32(record, 4), shared[0]);
+                    assert_eq!(read_u32(record, 4), shared[0]);
                     shared_local = true;
                 }
-                at += size;
             }
             assert!(
                 shared_udt && (module != 7 || shared_local),
@@ -852,28 +653,22 @@ fn pdb_merges_types_and_remaps_module_symbols() {
             }
             modi = modi.next_multiple_of(4);
         }
-        if let Ok(dump) = Command::new("llvm-pdbutil")
-            .args([
-                "dump",
-                "-types",
-                "-ids",
-                "-symbols",
-                "-l",
-                "-globals",
-                "-publics",
-                "-section-contribs",
-                "-section-map",
-                "-section-headers",
-            ])
-            .arg(&pdb)
-            .output()
-        {
-            assert!(
-                dump.status.success(),
-                "{}",
-                String::from_utf8_lossy(&dump.stderr)
+        if has("llvm-pdbutil") {
+            let text = pdbutil(
+                &[
+                    "dump",
+                    "-types",
+                    "-ids",
+                    "-symbols",
+                    "-l",
+                    "-globals",
+                    "-publics",
+                    "-section-contribs",
+                    "-section-map",
+                    "-section-headers",
+                ],
+                &pdb,
             );
-            let text = String::from_utf8_lossy(&dump.stdout);
             for expected in [
                 "S_PROCREF",
                 "LF_STRUCTURE",
@@ -898,10 +693,9 @@ fn pdb_merges_types_and_remaps_module_symbols() {
                 );
             }
         }
-        let output = link();
-        assert!(output.status.success(), "{output:?}");
+        link();
         assert_eq!(
-            std::fs::read(&pdb).unwrap(),
+            fs::read(&pdb).unwrap(),
             before,
             "PDB merge must be deterministic"
         );
@@ -915,7 +709,7 @@ fn pdb_indexes_only_the_selected_comdat_function() {
         return;
     }
     let t = P::new();
-    std::fs::write(
+    fs::write(
         t.path("common.h"),
         "inline __declspec(noinline) int common(int value) { return value + 1; }\n",
     )
@@ -929,30 +723,19 @@ fn pdb_indexes_only_the_selected_comdat_function() {
         &flags,
     );
     let pdb = t.path("comdat.pdb");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-e", "entry", "--pdb"])
+    run(bald("entry", &t.path("comdat.exe"))
+        .arg("--pdb")
         .arg(&pdb)
-        .arg("-o")
-        .arg(t.path("comdat.exe"))
-        .args([a, b])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let bytes = std::fs::read(pdb).unwrap();
+        .args([a, b]));
+    let bytes = fs::read(pdb).unwrap();
     let dbi = pdb_stream(&bytes, 3);
-    let read16 = |b: &[u8], at| u16::from_le_bytes(b[at..at + 2].try_into().unwrap()) as usize;
-    let read32 = |b: &[u8], at| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
-    let global = pdb_stream(&bytes, read16(&dbi, 12));
-    let records = pdb_stream(&bytes, read16(&dbi, 20));
-    let common_refs = global[16..16 + read32(&global, 8)]
+    let global = pdb_stream(&bytes, read_u16(&dbi, 12));
+    let records = pdb_stream(&bytes, read_u16(&dbi, 20));
+    let common_refs = global[16..16 + read_u32(&global, 8) as usize]
         .chunks_exact(8)
         .filter(|h| {
-            let record = &records[read32(h, 0) - 1..];
-            read16(record, 2) == 0x1125 && record[14..].starts_with(b"common\0")
+            let record = &records[read_u32(h, 0) as usize - 1..];
+            read_u16(record, 2) == 0x1125 && record[14..].starts_with(b"common\0")
         })
         .count();
     assert_eq!(
@@ -977,7 +760,7 @@ fn failed_image_or_pdb_write_cleans_up_both_outputs() {
     for fail_image in [false, true] {
         for previous in [false, true] {
             let directory = t.path(&format!("failure-{fail_image}-{previous}"));
-            std::fs::create_dir(&directory).unwrap();
+            fs::create_dir(&directory).unwrap();
             let image = directory.join("app.exe");
             let pdb = directory.join("app.pdb");
             let (blocked, other) = if fail_image {
@@ -985,11 +768,11 @@ fn failed_image_or_pdb_write_cleans_up_both_outputs() {
             } else {
                 (&pdb, &image)
             };
-            std::fs::create_dir(blocked).unwrap();
+            fs::create_dir(blocked).unwrap();
             let sentinel = blocked.join("keep");
-            std::fs::write(&sentinel, b"previous contents").unwrap();
+            fs::write(&sentinel, b"previous contents").unwrap();
             if previous {
-                std::fs::write(other, b"previous artifact").unwrap();
+                fs::write(other, b"previous artifact").unwrap();
             }
             let output = Command::new(env!("CARGO_BIN_EXE_bald"))
                 .args([
@@ -1007,7 +790,7 @@ fn failed_image_or_pdb_write_cleans_up_both_outputs() {
                 .unwrap();
             assert!(!output.status.success());
             if previous {
-                assert_eq!(std::fs::read(other).unwrap(), b"previous artifact");
+                assert_eq!(fs::read(other).unwrap(), b"previous artifact");
             } else {
                 assert!(
                     !other.exists(),
@@ -1015,7 +798,7 @@ fn failed_image_or_pdb_write_cleans_up_both_outputs() {
                     other.display()
                 );
             }
-            assert_eq!(std::fs::read(sentinel).unwrap(), b"previous contents");
+            assert_eq!(fs::read(sentinel).unwrap(), b"previous contents");
         }
     }
 }

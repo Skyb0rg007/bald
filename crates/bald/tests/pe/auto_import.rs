@@ -1,11 +1,11 @@
+use super::link_log;
 use bald_test_support_pe::pe::*;
-use std::{
-    path::Path,
-    process::{Command, Output},
-};
+use std::{path::Path, process::Command};
 
-fn link(t: &P, inputs: &[&Path], extra: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_bald"))
+/// A MinGW auto-import link of `inputs` to auto.exe, ready to run.
+fn link(t: &P, inputs: &[&Path], extra: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    command
         .args([
             "--no-fork",
             "/machine:x64",
@@ -17,22 +17,16 @@ fn link(t: &P, inputs: &[&Path], extra: &[&str]) -> Output {
         .arg(format!("/out:{}", t.path("auto.exe").display()))
         .args(extra)
         .args(inputs)
-        .env_remove("BALD_CACHE")
-        .output()
-        .unwrap()
-}
-fn success(output: Output) {
-    assert!(output.status.success(), "{output:?}");
+        .env_remove("BALD_CACHE");
+    command
 }
 fn u64le(bytes: &[u8]) -> u64 {
     u64::from_le_bytes(bytes[..8].try_into().unwrap())
 }
-fn u32le(bytes: &[u8]) -> u32 {
-    u32::from_le_bytes(bytes[..4].try_into().unwrap())
-}
+/// The image base and the (RVA of symbol, RVA of site, bit width) entries of
+/// the v2 runtime pseudo-relocation list, whose bounds lead .data.
 fn table(exe: &Path) -> (u64, Vec<[u32; 3]>) {
-    let base =
-        u64::from_str_radix(header_field(exe, "ImageBase").trim_start_matches("0x"), 16).unwrap();
+    let base = hex(&header_field(exe, "ImageBase"));
     let (_, data) = pe_section(exe, b".data");
     let start = u64le(&data) - base;
     let end = u64le(&data[8..]) - base;
@@ -42,7 +36,7 @@ fn table(exe: &Path) -> (u64, Vec<[u32; 3]>) {
         base,
         bytes[12..]
             .chunks_exact(12)
-            .map(|b| [u32le(b), u32le(&b[4..]), u32le(&b[8..])])
+            .map(|b| [read_u32(b, 0), read_u32(b, 4), read_u32(b, 8)])
             .collect(),
     )
 }
@@ -73,7 +67,7 @@ fn auto_import_table_preserves_addends_and_relative_bias() {
         .quad __imp_values
     "#,
     );
-    success(link(&t, &[&obj, &lib], &[]));
+    run(&mut link(&t, &[&obj, &lib], &[]));
     let exe = t.path("auto.exe");
     let (base, entries) = table(&exe);
     assert_eq!(entries.len(), 2);
@@ -91,25 +85,14 @@ fn auto_import_table_preserves_addends_and_relative_bias() {
     let correction = imported - (base + slot);
     assert_eq!(u64le(&data[16..]) + correction, imported + 12);
     assert_eq!(
-        i64::from(u32le(&data[24..]) as i32) + correction as i64,
+        i64::from(read_u32(&data, 24) as i32) + correction as i64,
         imported as i64 - (base + data_rva + 28) as i64
     );
-    if Command::new("lld-link").arg("--version").output().is_ok() {
+    if has("lld-link") {
         let reference = t.path("reference.exe");
-        success(
-            Command::new("lld-link")
-                .args([
-                    "/lldmingw",
-                    "/entry:entry",
-                    "/nodefaultlib",
-                    "/subsystem:console",
-                    "/opt:noref",
-                ])
-                .arg(format!("/out:{}", reference.display()))
-                .args([&obj, &lib])
-                .output()
-                .unwrap(),
-        );
+        run(lld_link("entry", &reference)
+            .args(["/lldmingw", "/opt:noref"])
+            .args([&obj, &lib]));
         let (_, expected) = table(&reference);
         assert_eq!(
             entries.iter().map(|e| e[2]).collect::<Vec<_>>(),
@@ -124,12 +107,13 @@ fn auto_import_table_preserves_addends_and_relative_bias() {
             vec![16, 24]
         );
     }
-    let disabled = link(&t, &[&obj, &lib], &["--disable-runtime-pseudo-reloc"]);
-    assert!(!disabled.status.success());
-    assert!(
-        String::from_utf8_lossy(&disabled.stderr).contains("requires runtime pseudo-relocations")
-    );
-    success(link(
+    let disabled = run_err(&mut link(
+        &t,
+        &[&obj, &lib],
+        &["--disable-runtime-pseudo-reloc"],
+    ));
+    assert!(disabled.contains("requires runtime pseudo-relocations"));
+    run(&mut link(
         &t,
         &[&obj, &lib],
         &[
@@ -137,8 +121,7 @@ fn auto_import_table_preserves_addends_and_relative_bias() {
             "--enable-runtime-pseudo-reloc",
         ],
     ));
-    let disabled = link(&t, &[&obj, &lib], &["--disable-auto-import"]);
-    assert!(!disabled.status.success());
+    run_err(&mut link(&t, &[&obj, &lib], &["--disable-auto-import"]));
 }
 
 #[test]
@@ -161,12 +144,8 @@ fn auto_import_requires_runtime_only_for_live_fixups() {
         .quad values
     "#,
     );
-    let missing = link(&t, &[&obj, &lib], &[]);
-    assert!(!missing.status.success());
-    assert!(
-        String::from_utf8_lossy(&missing.stderr).contains("_pei386_runtime_relocator"),
-        "{missing:?}"
-    );
+    let missing = run_err(&mut link(&t, &[&obj, &lib], &[]));
+    assert!(missing.contains("_pei386_runtime_relocator"), "{missing}");
     let dead = t.cc(
         "dead.s",
         r#"
@@ -180,14 +159,14 @@ fn auto_import_requires_runtime_only_for_live_fixups() {
         .quad values
     "#,
     );
-    success(link(
+    run(&mut link(
         &t,
         &[&dead, &lib],
         &["/opt:ref", "--disable-runtime-pseudo-reloc"],
     ));
     // A real definition wins even when the import library appears first.
     let native = t.cc("native.c", "int values = 42;");
-    success(link(
+    run(&mut link(
         &t,
         &[&lib, &obj, &native],
         &["--disable-runtime-pseudo-reloc"],
@@ -225,7 +204,7 @@ fn mingw_compiler_refptr_and_folded_sites_are_fixed_once() {
         int entry(void) { _pei386_runtime_relocator(); return a() + b(); }
     "#,
     );
-    success(link(
+    run(&mut link(
         &t,
         &[&root, &a, &b, &lib],
         &[
@@ -258,15 +237,7 @@ fn lazy_iat_provider_and_alias_chain_receive_runtime_fixups() {
         .quad 0
     "#,
     );
-    let archive = t.path("iat.a");
-    success(
-        Command::new("llvm-ar")
-            .arg("crs")
-            .arg(&archive)
-            .arg(&provider)
-            .output()
-            .unwrap(),
-    );
+    let archive = t.llvm_ar("iat.a", &[&provider]);
     let root = t.cc(
         "alias.s",
         r#"
@@ -281,7 +252,7 @@ fn lazy_iat_provider_and_alias_chain_receive_runtime_fixups() {
         .quad alias+8
     "#,
     );
-    success(link(
+    run(&mut link(
         &t,
         &[&root, &archive],
         &[
@@ -317,14 +288,10 @@ fn auto_imported_data_runs_after_v2_runtime_fixup() {
         "provider.c",
         "__declspec(dllexport) int values[2] = {7, 42};",
     );
-    success(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "/machine:x64", "/dll", "/nodefaultlib"])
-            .arg(format!("/out:{}", t.path("provider.dll").display()))
-            .arg(&dll)
-            .output()
-            .unwrap(),
-    );
+    run(Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "/machine:x64", "/dll", "/nodefaultlib"])
+        .arg(format!("/out:{}", t.path("provider.dll").display()))
+        .arg(&dll));
     // A minimal ABI-compatible runtime for writable ADDR64 fields. Production
     // MinGW CRTs call their own implementation, which also handles protection.
     let root = t.cc(
@@ -348,32 +315,28 @@ fn auto_imported_data_runs_after_v2_runtime_fixup() {
         int entry(void) { _pei386_runtime_relocator(); return *pointer; }
     "#,
     );
-    success(link(&t, &[&root, &lib], &["/incremental", "--stats"]));
-    let cached = link(&t, &[&root, &lib], &["/incremental", "--stats"]);
-    assert!(cached.status.success(), "{cached:?}");
-    assert!(
-        String::from_utf8_lossy(&cached.stderr).contains("null-link"),
-        "{cached:?}"
-    );
-    if let Some(mut command) = pe_command(&t.path("auto.exe")) {
+    let incremental = || link(&t, &[&root, &lib], &["/incremental", "--stats"]);
+    let exe = t.path("auto.exe");
+    run(&mut incremental());
+    let cached = link_log(&mut incremental());
+    assert!(cached.contains("null-link"), "{cached}");
+    if let Some(mut command) = pe_command(&exe) {
         assert_eq!(command.output().unwrap().status.code(), Some(42));
     }
     let source = std::fs::read_to_string(t.path("runtime.c"))
         .unwrap()
         .replace("values + 1", "values + 0");
     t.cc("runtime.c", &source);
-    let changed = link(&t, &[&root, &lib], &["/incremental", "--stats"]);
-    assert!(changed.status.success(), "{changed:?}");
-    let log = String::from_utf8_lossy(&changed.stderr);
+    let log = link_log(&mut incremental());
     assert!(
         !log.contains("null-link") && !log.contains("patch-link"),
         "{log}"
     );
-    let rebuilt = std::fs::read(t.path("auto.exe")).unwrap();
+    let rebuilt = std::fs::read(&exe).unwrap();
     std::fs::remove_file(t.path("auto.exe.bald-cache")).unwrap();
-    success(link(&t, &[&root, &lib], &["/incremental", "--stats"]));
-    assert_eq!(std::fs::read(t.path("auto.exe")).unwrap(), rebuilt);
-    if let Some(mut command) = pe_command(&t.path("auto.exe")) {
+    run(&mut incremental());
+    assert_eq!(std::fs::read(&exe).unwrap(), rebuilt);
+    if let Some(mut command) = pe_command(&exe) {
         assert_eq!(command.output().unwrap().status.code(), Some(7));
     }
 }
@@ -402,7 +365,7 @@ fn arm64_auto_import_supports_pointer_fields_and_rejects_split_instructions() {
         .quad 0
     "#,
     );
-    success(link(&t, &[&root], &["/machine:arm64"]));
+    run(&mut link(&t, &[&root], &["/machine:arm64"]));
     let (_, entries) = table(&t.path("auto.exe"));
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0][2], 64);
@@ -417,11 +380,10 @@ fn arm64_auto_import_supports_pointer_fields_and_rejects_split_instructions() {
         ret
     "#,
     );
-    let rejected = link(&t, &[&root, &split], &["/machine:arm64"]);
-    assert!(!rejected.status.success());
+    let rejected = run_err(&mut link(&t, &[&root, &split], &["/machine:arm64"]));
     assert!(
-        String::from_utf8_lossy(&rejected.stderr).contains("unsupported runtime pseudo-relocation"),
-        "{rejected:?}"
+        rejected.contains("unsupported runtime pseudo-relocation"),
+        "{rejected}"
     );
 }
 
@@ -442,7 +404,7 @@ fn explicit_imports_need_no_runtime_and_image_relative_auto_imports_are_rejected
         int entry(void) { return values + function(); }
     "#,
     );
-    success(link(
+    run(&mut link(
         &t,
         &[&direct, &lib],
         &["--disable-runtime-pseudo-reloc"],
@@ -455,7 +417,7 @@ fn explicit_imports_need_no_runtime_and_image_relative_auto_imports_are_rejected
         .quad __RUNTIME_PSEUDO_RELOC_LIST_END__
     "#,
     );
-    success(link(
+    run(&mut link(
         &t,
         &[&direct, &bounds, &lib],
         &["--disable-auto-import", "--disable-runtime-pseudo-reloc"],
@@ -477,11 +439,10 @@ fn explicit_imports_need_no_runtime_and_image_relative_auto_imports_are_rejected
         .long values@IMGREL
     "#,
     );
-    let rejected = link(&t, &[&relative, &lib], &[]);
-    assert!(!rejected.status.success());
+    let rejected = run_err(&mut link(&t, &[&relative, &lib], &[]));
     assert!(
-        String::from_utf8_lossy(&rejected.stderr).contains("unsupported runtime pseudo-relocation"),
-        "{rejected:?}"
+        rejected.contains("unsupported runtime pseudo-relocation"),
+        "{rejected}"
     );
 }
 
@@ -518,7 +479,7 @@ fn icf_does_not_adjust_the_same_instruction_twice() {
         ret
     "#,
     );
-    success(link(&t, &[&root, &lib], &["/opt:icf"]));
+    run(&mut link(&t, &[&root, &lib], &["/opt:icf"]));
     let exe = t.path("auto.exe");
     let (_, entries) = table(&exe);
     let (_, data) = pe_section(&exe, b".data");
