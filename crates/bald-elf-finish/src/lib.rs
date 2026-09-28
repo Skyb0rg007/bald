@@ -1,10 +1,8 @@
-use bald_elf_finish_resolution::post_resolution;
-use bald_elf_finish_resolution::resolution;
-
 use anyhow::{Context, Result};
 use bald_args_common::IcfArg;
 use bald_args_elf::LinkArgs;
 use bald_elf_driver_state::PreparedLink;
+use bald_elf_finish_resolution::{post_resolution, resolution};
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
 use bald_elf_memory::{build_primed_route_pool, live_file_section_bytes};
 use bald_elf_post::post_process_debug;
@@ -78,15 +76,12 @@ pub fn finish_link_expanded<'link>(
     // COMDAT dedup runs after archive extraction (only live files may own a
     // group) but before resolution (discarded definitions must never enter
     // the symbol table, or vague-linkage STB_GNU_UNIQUE duplicates would be
-    // reported as duplicate-symbol errors).
-    // COMDAT dedup (serial, walks group signatures), resolution's phase 1
-    // (parallel per-file name hashing), and the remaining gc-sections
-    // precompute are mutually independent — phase 1 never reads the discard
-    // masks (only phase 2 does), and the precompute's edge structure reads
-    // parsed relocations, not comdat verdicts. Wide archive links prepared
-    // most per-file pieces during extraction; this join assembles those pieces
-    // while the other work runs. Smaller links compute the original batch here.
-    // Either way, staged gc's target build never waits on the classify arm.
+    // reported as duplicate-symbol errors). It, resolution's phase 1 and the
+    // gc-sections precompute are mutually independent: phase 1 never reads
+    // the discard masks (only phase 2 does), and the precompute reads parsed
+    // relocations, not comdat verdicts. Wide archive links prepared most
+    // per-file gc pieces during extraction, which this join assembles; smaller
+    // links compute them all here.
     let ((discarded, phase1), gc_work) = rayon::join(
         || {
             rayon::join(

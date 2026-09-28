@@ -124,6 +124,13 @@ pub fn write_dependency_file(
         .with_context(|| format!("writing --dependency-file {}", path.display()))
 }
 
+pub struct DsoSearchPaths<'a> {
+    pub dynamic_linker: &'a str,
+    pub libraries: &'a [std::path::PathBuf],
+    pub link: &'a [String],
+    pub runtime: &'a [String],
+}
+
 /// Report symbols a shared library on the link line needs and nobody
 /// defines: `--no-allow-shlib-undefined`, which is the default when the
 /// output is an executable.
@@ -136,13 +143,6 @@ pub fn write_dependency_file(
 /// and one library commonly leans on another it names itself. Following the
 /// chain is what keeps the check from reporting things that are perfectly
 /// resolvable, and it is walked only when the check runs.
-pub struct DsoSearchPaths<'a> {
-    pub dynamic_linker: &'a str,
-    pub libraries: &'a [std::path::PathBuf],
-    pub link: &'a [String],
-    pub runtime: &'a [String],
-}
-
 pub fn check_shlib_undefined<'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
@@ -202,8 +202,7 @@ pub fn check_shlib_undefined<'link>(
             if naked_undefs.contains(name) {
                 continue;
             }
-            let satisfied = is_satisfied(name);
-            if !satisfied {
+            if !is_satisfied(name) {
                 open.push((name, &dso.name));
             }
         }
@@ -433,12 +432,10 @@ pub fn dependent_library_inputs<'link>(
                 if name.is_empty() {
                     continue;
                 }
-                let name = match std::str::from_utf8(name) {
-                    Ok(s) => s.to_owned(),
-                    Err(_) => {
-                        anyhow::bail!("{}: .deplibs holds a non-UTF-8 name", obj.name)
-                    }
+                let Ok(name) = std::str::from_utf8(name) else {
+                    anyhow::bail!("{}: .deplibs holds a non-UTF-8 name", obj.name)
                 };
+                let name = name.to_owned();
                 if !named.contains(&name) {
                     named.push(name);
                 }
@@ -470,7 +467,7 @@ pub fn dependent_library_inputs<'link>(
             kind: if name.contains('/') {
                 InputKind::File(name.into())
             } else {
-                InputKind::Lib(name.to_string())
+                InputKind::Lib(name)
             },
             direct: false,
             as_needed: false,

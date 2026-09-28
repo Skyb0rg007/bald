@@ -1,6 +1,7 @@
 use anyhow::Result;
 use bald_args_elf::{SymbolPolicy, UndefAction, Unresolved};
 use bald_elf_driver_inputs::load_just_symbols;
+use bald_input_types::FileRef;
 use bald_resolve_run as resolve_run;
 use bald_resolve_types as resolve_types;
 use bald_timing::Timer;
@@ -53,7 +54,7 @@ pub struct ResolutionRequest<'a, 'link> {
     pub gc: GcOptions<'a>,
     pub pre_layout: PreLayoutOptions<'a>,
     pub timer: &'a mut Timer,
-    pub files: &'a [bald_input_types::FileRef<'link>],
+    pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub undefined: &'a [String],
     pub file_indices: &'a [usize],
@@ -304,7 +305,7 @@ pub fn run<'link>(
 
 fn gc_inputs<'a, 'link>(
     options: GcOptions<'a>,
-    files: &'a [bald_input_types::FileRef<'link>],
+    files: &'a [FileRef<'link>],
     resolution: &'a resolve_types::Resolution<'link>,
     discarded: &'a mut [Option<Vec<bool>>],
     undefined: &'a [String],
@@ -322,7 +323,7 @@ fn gc_inputs<'a, 'link>(
 }
 
 fn report_collected_sections(
-    files: &[bald_input_types::FileRef<'_>],
+    files: &[FileRef<'_>],
     before: &[Option<Vec<bool>>],
     after: &[Option<Vec<bool>>],
 ) {

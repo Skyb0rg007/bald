@@ -3,9 +3,9 @@ use bald_args_common::{Input, InputKind};
 use bald_elf_estimate::{InputEstimate, input_size_estimate};
 use bald_input_types::FileRef;
 use bald_output_io::LayoutPrepopulate;
-use bald_output_policy::memory::CompactPrepopulateRoute;
-use bald_output_policy::memory::ModerateGcProbe;
-use bald_output_policy::memory::PRODUCTION as MEMORY_POLICY;
+use bald_output_policy::memory::{
+    CompactPrepopulateRoute, ModerateGcProbe, PRODUCTION as MEMORY_POLICY,
+};
 use bald_pool_policy::PRODUCTION as POOL_POLICY;
 use rayon::prelude::*;
 
@@ -85,12 +85,11 @@ pub fn start_layout_prepopulate(
     }
     // A large existing output supplies a concrete page estimate even when
     // a few archives hide the link's scale from command-line shape heuristics.
-    // Section GC does not change that: Chrome's GC links otherwise reached
-    // the write with every page unprepared, and faulting workers contended
-    // on the file's dirty-page lock (arm64 release 5% slower). A link of few
-    // inputs has little input mapping for this advice to delay, so a smaller
-    // existing output starts early too (Godot release: 9% faster); with
-    // hundreds of inputs it slowed input loading more than it saved.
+    // Section GC does not change that: unprepared pages leave the write's
+    // faulting workers contending on the file's dirty-page lock. A link of
+    // few inputs has little input mapping for this advice to delay, so a
+    // smaller existing output starts early too; with hundreds of inputs it
+    // slows input loading more than it saves.
     if let Ok(metadata) = std::fs::symlink_metadata(output)
         && ((inputs.len() >= 64 && metadata.len() >= 512 << 20)
             || (inputs.len() < 256 && metadata.len() >= 32 << 20))
@@ -108,8 +107,8 @@ pub fn start_layout_prepopulate(
         // every phase. It pays when a long many-object layout can hide
         // the faults of a substantial output. Rust compiler-driver links
         // put their runtime and standard-library archives at the command
-        // tail, so the final 96 inputs distinguish the applications with
-        // enough output work far better than the old first-64 sample.
+        // tail, so the final inputs say more about the output work than
+        // the first ones do.
         // Only a positive endpoint gate pays to price the middle.
         let mut head_input_bytes = 0u64;
         if let Some(total_input_bytes) =
@@ -178,11 +177,10 @@ pub fn compact_layout_prepopulate_mib(inputs: &[Input<'_>], gc_sections: bool) -
 }
 
 /// GC links just above the compact route can still emit 100-140 MiB while
-/// missing the giant route's runtime-tail gate. The restored application
-/// corpus has five such links: their direct input volume predicts the output
-/// tightly, and their extraction/layout work is long enough to hide a bounded
-/// reservation. Keep this as a fallback after both established routes decline
-/// so it cannot resize an already-covered population.
+/// missing the giant route's runtime-tail gate. Their direct input volume
+/// predicts the output tightly, and their extraction and layout work is long
+/// enough to hide a bounded reservation. This is a fallback after both
+/// established routes decline, so it cannot resize an already-covered link.
 pub fn moderate_gc_prepopulate_mib(inputs: &[Input<'_>]) -> Option<usize> {
     let input_count = inputs.len();
     let probe = MEMORY_POLICY.moderate_gc_probe(input_count)?;
@@ -191,9 +189,8 @@ pub fn moderate_gc_prepopulate_mib(inputs: &[Input<'_>]) -> Option<usize> {
             inputs: sample_inputs,
             min_bytes,
         } => {
-            // The four compact misses have dense direct objects at the front;
-            // nearby Delta/Kondo-sized links fail this endpoint without pricing
-            // their remaining inputs.
+            // Qualifying links have dense direct objects at the front; nearby
+            // shapes fail this endpoint without pricing their other inputs.
             let head = inputs
                 .iter()
                 .take(sample_inputs)
@@ -210,9 +207,8 @@ pub fn moderate_gc_prepopulate_mib(inputs: &[Input<'_>]) -> Option<usize> {
             min_bytes,
             max_bytes,
         } => {
-            // The established giant route already accepts tails of 128 MiB or
-            // more. Fnm sits immediately below it; a 112-MiB lower bound keeps
-            // this fallback away from sparse-runtime commands.
+            // The giant route already accepts the largest tails; the lower
+            // bound keeps this fallback away from sparse-runtime commands.
             let tail = inputs
                 .iter()
                 .rev()

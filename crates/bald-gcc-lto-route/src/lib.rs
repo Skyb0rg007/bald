@@ -293,13 +293,12 @@ fn gcc_ltrans_route(
         return None;
     }
     if std::env::var_os("MAKE").is_some()
-        || !std::path::Path::new("/usr/bin/make").is_file()
-        || !std::path::Path::new("/usr/bin/taskset").is_file()
+        || !Path::new("/usr/bin/make").is_file()
+        || !Path::new("/usr/bin/taskset").is_file()
     {
         return None;
     }
-    let (critical_cpus, other_cpus) = gcc_ltrans_cpu_sets()?;
-    Some((critical_cpus, other_cpus))
+    gcc_ltrans_cpu_sets()
 }
 
 #[cfg(target_os = "linux")]
@@ -586,7 +585,7 @@ pub fn gcc_ltrans_elf_has_cache_pressure(data: &[u8]) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn replace_makefile_atomically(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+fn replace_makefile_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
 
     let temporary = path.with_extension(format!("bald-route-{}", std::process::id()));

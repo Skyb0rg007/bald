@@ -1,6 +1,7 @@
 //! ELF linker-driver orchestration and shared backend dispatch.
 
 use anyhow::Result;
+use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::LinkArgs;
 use bald_elf_driver_inputs::append_dependent_libraries;
 use bald_elf_driver_state::TwoStagePlan;
@@ -9,13 +10,17 @@ use bald_elf_estimate::{InputEstimate, input_bytes_estimate};
 use bald_elf_estimate::{archive_rescue_estimate, is_small_dynamic_link};
 use bald_elf_finish::finish_link_expanded;
 use bald_elf_memory::{build_primed_route_pool, compact_wide_arena, start_layout_prepopulate};
+use bald_elf_prepare::{LinkRuntime, PrepareLinkPlan, prepare_link_expanded};
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_fast_relink::complete_fast_relink;
 use bald_fast_relink_cache::recent_fast_relink;
+use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
 use bald_fast_relink_probe::cached_fast_relink;
 use bald_input as input;
 use bald_input_cache_state as input_cache;
 use bald_input_load::InputContext;
+use bald_input_types::ExpandedInputs;
+
 use bald_output_io::OutputTransaction;
 #[cfg(test)]
 use bald_output_policy::memory::PRODUCTION as MEMORY_POLICY;
@@ -56,7 +61,7 @@ pub struct LinkExecution<'a> {
 
 pub fn link<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
     timer: &mut Timer,
@@ -77,7 +82,7 @@ pub fn link<'arg: 'link, 'link>(
 
 fn link_inner<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
     timer: &mut Timer,
@@ -281,7 +286,7 @@ struct FullLinkExecution<'a> {
 
 fn link_full_scoped<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
     execution: FullLinkExecution<'_>,
@@ -306,7 +311,7 @@ fn link_full_scoped<'arg: 'link, 'link>(
 
 fn link_full<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
     execution: FullLinkExecution<'_>,
@@ -334,21 +339,7 @@ fn link_full<'arg: 'link, 'link>(
         workers,
         args.common.strip_debug || args.common.strip_all,
     )?;
-    let expanded = if input_estimate.prefer_known_len {
-        input::expand_inputs_known_lengths_with_stats(
-            input_context,
-            &args.common.inputs,
-            &args.common.lib_dirs,
-            args.elf.linking.static_mode,
-        )?
-    } else {
-        input::expand_inputs_with_stats(
-            input_context,
-            &args.common.inputs,
-            &args.common.lib_dirs,
-            args.elf.linking.static_mode,
-        )?
-    };
+    let expanded = expand_inputs(input_context, args, input_estimate.prefer_known_len)?;
     timer.phase("expand");
     let mut raw = expanded.units;
     append_dependent_libraries(
@@ -441,15 +432,7 @@ fn link_full<'arg: 'link, 'link>(
     }
 }
 
-/// Two-stage ELF execution for the automatic router.
-///
-/// The bootstrap pool is dropped before post-expand work begins when the
-/// route changes width. A route whose bootstrap and post widths match retains
-/// that pool instead of rebuilding an identical executor. Automatic links use
-/// a retained precreated post pool. Every lifecycle prices its construction
-/// in total time. The active post pool is leaked after the write, matching
-/// Bald's one-shot global-pool lifecycle and keeping teardown off the critical
-/// path.
+/// Where a two-stage link runs its fast-relink check, if it still has one.
 #[derive(Clone, Copy)]
 enum FastRelinkCheck {
     PrecreatedPostPool,
@@ -467,9 +450,18 @@ struct TwoStageExecution<'a> {
     fast_relink_check: FastRelinkCheck,
 }
 
+/// Two-stage ELF execution for the automatic router.
+///
+/// The bootstrap pool is dropped before post-expand work begins when the
+/// route changes width. A route whose bootstrap and post widths match retains
+/// that pool instead of rebuilding an identical executor. Automatic links use
+/// a retained precreated post pool. Every lifecycle prices its construction
+/// in total time. The active post pool is leaked after the write, matching
+/// Bald's one-shot global-pool lifecycle and keeping teardown off the critical
+/// path.
 fn link_full_two_stage<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
     timer: &mut Timer,
@@ -520,9 +512,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     }
     let bootstrap_pool = build_primed_route_pool(plan.bootstrap_workers, runtime.riscv64)?;
     let bootstrap_workers = bootstrap_pool.current_num_threads();
-    // Keep bootstrap construction out of the expansion sample. In the
-    // historical post-first order this also prevents Rayon's one-time process
-    // initialisation from masquerading as faster expansion.
+    // Keep bootstrap construction out of the expansion sample.
     timer.phase("bootstrap-pool");
     if matches!(fast_relink_check, FastRelinkCheck::BootstrapPool) {
         let verdict =
@@ -560,21 +550,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
                 bald_input_storage::CompactArena::install_current_pool(input_context.storage())
             })
             .flatten();
-        let expanded = if input_estimate.prefer_known_len {
-            input::expand_inputs_known_lengths_with_stats(
-                input_context,
-                &args.common.inputs,
-                &args.common.lib_dirs,
-                args.elf.linking.static_mode,
-            )
-        } else {
-            input::expand_inputs_with_stats(
-                input_context,
-                &args.common.inputs,
-                &args.common.lib_dirs,
-                args.elf.linking.static_mode,
-            )
-        };
+        let expanded = expand_inputs(input_context, args, input_estimate.prefer_known_len);
         (compact_arena, expanded)
     });
     let expanded = expanded?;
@@ -672,14 +648,21 @@ fn link_full_two_stage<'arg: 'link, 'link>(
 #[cfg(test)]
 mod tests;
 
-use bald_elf_prepare::LinkRuntime;
-use bald_elf_prepare::{PrepareLinkPlan, prepare_link_expanded};
+fn expand_inputs<'arg: 'link, 'link>(
+    input_context: &InputContext<'link>,
+    args: &LinkArgs<'_, 'arg>,
+    known_lengths: bool,
+) -> bald_error::Result<ExpandedInputs<'link>> {
+    let (inputs, lib_dirs) = (&args.common.inputs, &args.common.lib_dirs);
+    let static_mode = args.elf.linking.static_mode;
+    if known_lengths {
+        input::expand_inputs_known_lengths_with_stats(input_context, inputs, lib_dirs, static_mode)
+    } else {
+        input::expand_inputs_with_stats(input_context, inputs, lib_dirs, static_mode)
+    }
+}
 
-fn cached_elf_relink(
-    cache: bald_input_cache_state::CacheRead<'_>,
-    args: &bald_args_elf::LinkArgs<'_, '_>,
-) -> bald_fast_relink_plan::FastVerdict {
-    use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
+fn cached_elf_relink(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerdict {
     let verdict = cached_fast_relink(cache, &args.common.inputs);
     // Content and section sizes are inputs to balanced ordering. A patch
     // preserves yesterday's layout, whereas unchanged inputs can still reuse it.

@@ -4,8 +4,7 @@ use anyhow::{Context, Result};
 use bald_input_types as input;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
-use bald_resolve_extract_types::WhyExtract;
-use bald_resolve_extract_types::WhyReferrer;
+use bald_resolve_extract_types::{WhyExtract, WhyReferrer};
 use bald_resolve_types::{Definition, Resolution};
 
 #[derive(Clone, Copy)]
@@ -64,10 +63,7 @@ pub fn render_map(
     }
     out
 }
-///
-/// The point of the flag is to refer to another program's memory by name:
-/// the kernel's decompressor and its vDSO builds read `vmlinux` this way.
-/// Nothing of the file is linked — not a section, not a relocation — so the
+
 pub fn raw_unit_name<'a>(unit: &'a input::RawInput<'_>) -> &'a str {
     match unit {
         input::RawInput::Object(obj) => obj.name,

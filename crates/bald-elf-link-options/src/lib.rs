@@ -5,6 +5,7 @@ use rustc_hash::FxHashSet;
 
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_dynamic::SharedObject;
+use bald_elf::Arch;
 use bald_input_types::FileRef;
 use bald_layout_options::{
     DynamicOptions, ImageOptions, Options, ScriptOptions, SectionOptions, SymbolOptions,
@@ -25,7 +26,7 @@ pub struct LinkOptionsInputs<'a> {
 
 /// An in-place `--gdb-index` on a RELA target reads GNU pubnames/pubtypes
 /// from the inputs, so their bytes need not be written and read back.
-pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: bald_elf::Arch) -> bool {
+pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
     args.elf.diagnostics.gdb_index
         && args.elf.diagnostics.separate_debug_file.is_none()
         && !args.elf.output_kind.is_relocatable()
@@ -33,11 +34,7 @@ pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: bald_elf::Arch) -> bool 
         && !args.common.strip_all
         && matches!(
             arch,
-            bald_elf::Arch::X86_64
-                | bald_elf::Arch::Aarch64
-                | bald_elf::Arch::Riscv64
-                | bald_elf::Arch::LoongArch64
-                | bald_elf::Arch::LoongArch32
+            Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64 | Arch::LoongArch64 | Arch::LoongArch32
         )
 }
 
@@ -47,14 +44,14 @@ pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: bald_elf::Arch) -> bool 
 /// crash on startup in some RISC-V environments when the addends are there.
 /// And on SPARC, whose loader adds the place's contents to the record's
 /// addend, so a value there would be counted twice.
-pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: bald_elf::Arch) -> bool {
+pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
     args.elf
         .layout
         .content
         .apply_dynamic_relocs
         .unwrap_or(!matches!(
             arch,
-            bald_elf::Arch::Riscv64 | bald_elf::Arch::Riscv64Be | bald_elf::Arch::Sparc64
+            Arch::Riscv64 | Arch::Riscv64Be | Arch::Sparc64
         ))
 }
 
@@ -70,20 +67,17 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         has_lto,
         rpath,
     } = inputs;
-    // Phase 3 inputs that need nothing from resolution, computed BEFORE it:
-    // target architecture (from the parsed headers) and the layout options.
     // Target architecture: inferred from the first regular object, or from a
     // DSO when the link contains no regular objects, and required to match
     // across all inputs (no cross-arch links).
     let arch = files
         .iter()
-        .find_map(|f| bald_elf::Arch::from_ident(f.e_machine, f.elf32, f.big_endian))
+        .find_map(|f| Arch::from_ident(f.e_machine, f.elf32, f.big_endian))
         .or_else(|| {
-            dsos.iter().find_map(|dso| {
-                bald_elf::Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian)
-            })
+            dsos.iter()
+                .find_map(|dso| Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian))
         })
-        .unwrap_or(bald_elf::Arch::X86_64);
+        .unwrap_or(Arch::X86_64);
     // -EB/-EL name a byte order; the inputs name the target, which has one.
     if let Some(big) = args.elf.optimization.big_endian
         && big != arch.big_endian()
@@ -107,9 +101,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // image is refused by name, as mold does.
     let relocatable = args.elf.output_kind.is_relocatable();
     match (arch, args.elf.optimization.arm_be8) {
-        (bald_elf::Arch::ArmBe, Some(true)) => {}
-        (bald_elf::Arch::ArmBe, _) if relocatable => {}
-        (bald_elf::Arch::ArmBe, _) => {
+        (Arch::ArmBe, Some(true)) => {}
+        (Arch::ArmBe, _) if relocatable => {}
+        (Arch::ArmBe, _) => {
             return Err(bald_error::unsupported(
                 "a big-endian ARM link needs --be8: BE32 images (--be32, or neither \
                  option) are not implemented",
@@ -154,8 +148,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             "--no-apply-dynamic-relocs may not be used on {arch:?}: its dynamic relocations keep their addends in place"
         )));
     }
-    if args.elf.layout.content.apply_dynamic_relocs == Some(true) && arch == bald_elf::Arch::Sparc64
-    {
+    if args.elf.layout.content.apply_dynamic_relocs == Some(true) && arch == Arch::Sparc64 {
         return Err(bald_error::unsupported(
             "--apply-dynamic-relocs may not be used on Sparc64: its loader adds the \
              place's contents to the relocation's addend",
@@ -166,71 +159,67 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // EM_NONE means the input has no architecture to disagree with —
         // a `-b binary` blob, which belongs in a link for any machine.
         .filter(|f| f.e_machine != 0)
-        .find(|f| bald_elf::Arch::from_ident(f.e_machine, f.elf32, f.big_endian) != Some(arch))
+        .find(|f| Arch::from_ident(f.e_machine, f.elf32, f.big_endian) != Some(arch))
     {
-        anyhow::bail!(
-            "{}: object machine {} ({}{}) does not match the link's architecture {:?}",
+        return Err(machine_mismatch(
+            "object",
             bad.name,
             bad.e_machine,
-            if bad.elf32 {
-                "ELFCLASS32"
-            } else {
-                "ELFCLASS64"
-            },
-            if bad.big_endian { ", big-endian" } else { "" },
-            arch
-        );
+            bad.elf32,
+            bad.big_endian,
+            arch,
+        ));
     }
     // A script's OUTPUT_FORMAT/OUTPUT_ARCH names the target it was written
     // for. bald takes the real one from the objects, so every declaration
     // must agree; a later included script cannot erase an earlier mismatch.
     for want in &args.elf.script.script_targets {
         let ok = match arch {
-            bald_elf::Arch::X86_64 => want.contains("x86-64") || want.contains("x86_64"),
-            bald_elf::Arch::Aarch64 => want.contains("aarch64"),
-            bald_elf::Arch::Riscv64 => want.contains("riscv") && !want.contains("32"),
-            bald_elf::Arch::Riscv32 => want.contains("riscv") && !want.contains("64"),
+            Arch::X86_64 => want.contains("x86-64") || want.contains("x86_64"),
+            Arch::Aarch64 => want.contains("aarch64"),
+            Arch::Riscv64 => want.contains("riscv") && !want.contains("32"),
+            Arch::Riscv32 => want.contains("riscv") && !want.contains("64"),
             // GNU ld's "elf64-bigaarch64", "elf32-bigarm", "elf64-bigriscv".
-            bald_elf::Arch::Aarch64Be => want.contains("aarch64") && !want.contains("little"),
-            bald_elf::Arch::ArmBe => want.contains("arm") && !want.contains("little"),
-            bald_elf::Arch::Riscv64Be => {
+            Arch::Aarch64Be => want.contains("aarch64") && !want.contains("little"),
+            Arch::ArmBe => want.contains("arm") && !want.contains("little"),
+            Arch::Riscv64Be => {
                 want.contains("riscv") && !want.contains("32") && !want.contains("little")
             }
-            bald_elf::Arch::Riscv32Be => {
+            Arch::Riscv32Be => {
                 want.contains("riscv") && !want.contains("64") && !want.contains("little")
             }
             // OUTPUT_ARCH(sh), or "elf32-shbig-linux" ("elf32-sh" alone).
-            bald_elf::Arch::Sh4Be => {
+            Arch::Sh4Be => {
                 want.starts_with("sh") || want.contains("elf32-shbig") || want == "elf32-sh"
             }
-            bald_elf::Arch::LoongArch64 => want.contains("loongarch") && !want.contains("32"),
-            bald_elf::Arch::LoongArch32 => want.contains("loongarch") && !want.contains("64"),
+            Arch::LoongArch64 => want.contains("loongarch") && !want.contains("32"),
+            Arch::LoongArch32 => want.contains("loongarch") && !want.contains("64"),
+            Arch::Arm => want.contains("arm") && !want.contains("big"),
+            // GNU ld's "elf64-s390", OUTPUT_ARCH(s390:64-bit).
+            Arch::S390x => want.contains("s390") && !want.contains("31"),
             // ld's name for the 32-bit target is "elf32-i386"; a script
             // written for x86-64 says "x86-64" and must not be applied here.
-            bald_elf::Arch::Arm => want.contains("arm") && !want.contains("big"),
-            // GNU ld's "elf64-s390", OUTPUT_ARCH(s390:64-bit).
-            bald_elf::Arch::S390x => want.contains("s390") && !want.contains("31"),
-            bald_elf::Arch::X86 => {
+            Arch::X86 => {
                 want.contains("i386") && !want.contains("x86-64") && !want.contains("x86_64")
             }
             // OUTPUT_ARCH(sh); little-endian formats are elf32-shl and
             // elf32-sh-linux ("elf32-sh" alone is big-endian).
-            bald_elf::Arch::Sh4 => {
+            Arch::Sh4 => {
                 want.starts_with("sh")
                     || want.contains("elf32-shl")
                     || want.contains("elf32-sh-linux")
             }
             // ld spells the little-endian ELFv2 target "elf64-powerpcle";
             // OUTPUT_ARCH says "powerpc:common64".
-            bald_elf::Arch::Ppc64 => want.contains("powerpc"),
+            Arch::Ppc64 => want.contains("powerpc"),
             // And the big-endian one "elf64-powerpc".
-            bald_elf::Arch::Ppc64V1 => want.contains("powerpc") && !want.contains("powerpcle"),
+            Arch::Ppc64V1 => want.contains("powerpc") && !want.contains("powerpcle"),
             // GNU ld's "elf64-sparc", OUTPUT_ARCH(sparc:v9).
-            bald_elf::Arch::Sparc64 => want.contains("sparc"),
+            Arch::Sparc64 => want.contains("sparc"),
             // "elf32-m68k", OUTPUT_ARCH(m68k).
-            bald_elf::Arch::M68k => want.contains("m68k"),
+            Arch::M68k => want.contains("m68k"),
             // GNU ld's "elf32-powerpc", OUTPUT_ARCH(powerpc:common).
-            bald_elf::Arch::Ppc32 => {
+            Arch::Ppc32 => {
                 want.contains("powerpc") && !want.contains("64") && !want.ends_with("le")
             }
         };
@@ -240,21 +229,18 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             )));
         }
     }
-    if let Some(bad) = dsos.iter().find(|dso| {
-        bald_elf::Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian) != Some(arch)
-    }) {
-        anyhow::bail!(
-            "{}: shared object machine {} ({}{}) does not match the link's architecture {:?}",
-            bad.name,
+    if let Some(bad) = dsos
+        .iter()
+        .find(|dso| Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian) != Some(arch))
+    {
+        return Err(machine_mismatch(
+            "shared object",
+            &bad.name,
             bad.e_machine,
-            if bad.elf32 {
-                "ELFCLASS32"
-            } else {
-                "ELFCLASS64"
-            },
-            if bad.big_endian { ", big-endian" } else { "" },
-            arch
-        );
+            bad.elf32,
+            bad.big_endian,
+            arch,
+        ));
     }
     // Processor-specific header flags. RISC-V capability bits accumulate,
     // while ABI selectors must agree across regular objects and DSOs. The
@@ -270,7 +256,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // GNU ld merges regular objects only; libc.so says sh4 while crt1.o
         // says sh1, and the output claims what the linked code needs.
         bald_elf_sh4::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
-    } else if arch == bald_elf::Arch::M68k {
+    } else if arch == Arch::M68k {
         bald_elf_m68k::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
     } else if arch.is_arm() {
         // EABI version and float ABI must agree; a DSO's float ABI binds
@@ -285,13 +271,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         )?;
         let be8 = arch.big_endian() && !relocatable;
         flags | if be8 { bald_elf_arm::EF_ARM_BE8 } else { 0 }
-    } else if arch == bald_elf::Arch::Sparc64 {
+    } else if arch == Arch::Sparc64 {
         // Regular objects only, as GNU ld merges them.
         bald_elf_sparc64::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
     } else if arch.is_loongarch() {
         bald_elf_loongarch::merge_eflags(object_flags.chain(dso_flags))
             .map_err(anyhow::Error::msg)?
-    } else if arch == bald_elf::Arch::Ppc64 {
+    } else if arch == Arch::Ppc64 {
         // The ABI version: 2 is ELFv2, 0 an object that uses nothing
         // ABI-specific. ELFv1 code calls through function descriptors this
         // target does not build, so it is refused rather than mislinked.
@@ -306,7 +292,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             )));
         }
         2
-    } else if arch == bald_elf::Arch::Ppc64V1 {
+    } else if arch == Arch::Ppc64V1 {
         // Big-endian ELFv2 exists (musl uses it), but it is not this target:
         // its functions have no descriptors to call through.
         if let Some(bad) = files
@@ -471,13 +457,27 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         force_common: args.elf.linking.force_common,
         sort_common: args.elf.linking.sort_common,
     };
-    let opts = Options {
+    Ok(Options {
         target,
         image,
         sections,
         dynamic,
         symbols,
         script,
-    };
-    Ok(opts)
+    })
+}
+
+fn machine_mismatch(
+    kind: &str,
+    name: &str,
+    machine: u16,
+    elf32: bool,
+    big_endian: bool,
+    arch: Arch,
+) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{name}: {kind} machine {machine} ({}{}) does not match the link's architecture {arch:?}",
+        if elf32 { "ELFCLASS32" } else { "ELFCLASS64" },
+        if big_endian { ", big-endian" } else { "" },
+    )
 }

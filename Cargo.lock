@@ -766,6 +766,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-storage",
+ "bald-input-types",
  "bald-layout-options",
  "bald-output-io",
  "bald-output-policy",

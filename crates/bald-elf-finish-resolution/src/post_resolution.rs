@@ -1,12 +1,11 @@
 use anyhow::Result;
 use bald_args_common::IcfArg;
+use bald_args_diagnostics::Diagnostics;
 use bald_elf_reports::write_symbol_counts;
-use bald_input_types::{InputSectionId, SectionFold};
+use bald_input_types::{FileRef, InputSectionId, SectionFold};
 use bald_resolve_types as resolve;
 use bald_timing::Timer;
 use std::path::Path;
-
-type Fold = SectionFold;
 
 #[derive(Clone, Copy)]
 pub struct WhyLiveOptions<'a> {
@@ -35,7 +34,7 @@ pub struct PostResolutionRequest<'a, 'link> {
     pub options: PostResolutionOptions<'a>,
     pub timer: &'a mut Timer,
     pub output_transaction: &'a bald_output_io::OutputTransaction,
-    pub files: &'a [bald_input_types::FileRef<'link>],
+    pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub archive_counts: &'a [(String, usize, usize)],
     pub arch: bald_elf::Arch,
@@ -44,9 +43,9 @@ pub struct PostResolutionRequest<'a, 'link> {
 }
 
 pub fn apply(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    diagnostics: &Diagnostics,
     request: PostResolutionRequest<'_, '_>,
-) -> Result<Vec<Fold>> {
+) -> Result<Vec<SectionFold>> {
     let PostResolutionRequest {
         options,
         timer,
@@ -88,9 +87,9 @@ pub fn apply(
 }
 
 fn report_why_live(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    diagnostics: &Diagnostics,
     options: WhyLiveOptions<'_>,
-    files: &[bald_input_types::FileRef<'_>],
+    files: &[FileRef<'_>],
     resolution: &resolve::Resolution<'_>,
     discarded: &[Option<Vec<bool>>],
 ) -> Result<()> {
@@ -105,16 +104,7 @@ fn report_why_live(
     for chain in
         bald_gc_why_live::why_live(files, resolution, discarded, options.entry, options.symbols)?
     {
-        let place = |&section: &bald_input_types::InputSectionId| {
-            let object = &files[section.file().index()];
-            format!(
-                "{}:({})",
-                object.name,
-                String::from_utf8_lossy(
-                    object.section_name(&object.sections[section.section().index()])
-                )
-            )
-        };
+        let place = |&section: &InputSectionId| section_label(files, section);
         println!(
             "bald: live symbol: {} in {}",
             String::from_utf8_lossy(&chain.symbol),
@@ -130,11 +120,11 @@ fn report_why_live(
 
 fn compute_icf(
     options: IcfOptions<'_>,
-    files: &[bald_input_types::FileRef<'_>],
+    files: &[FileRef<'_>],
     resolution: &resolve::Resolution<'_>,
     discarded: &mut [Option<Vec<bool>>],
     arch: bald_elf::Arch,
-) -> Result<Vec<Fold>> {
+) -> Result<Vec<SectionFold>> {
     if options.mode == IcfArg::None || options.relocatable {
         return Ok(Vec::new());
     }
@@ -170,7 +160,7 @@ fn compute_icf(
     Ok(folds)
 }
 
-fn report_icf(files: &[bald_input_types::FileRef<'_>], folds: &[Fold]) {
+fn report_icf(files: &[FileRef<'_>], folds: &[SectionFold]) {
     let mut by_representative: rustc_hash::FxHashMap<InputSectionId, Vec<InputSectionId>> =
         rustc_hash::FxHashMap::default();
     for fold in folds {
@@ -179,16 +169,7 @@ fn report_icf(files: &[bald_input_types::FileRef<'_>], folds: &[Fold]) {
             .or_default()
             .push(fold.removed());
     }
-    let describe = |section: InputSectionId| {
-        let object = &files[section.file().index()];
-        format!(
-            "{}:({})",
-            object.name,
-            String::from_utf8_lossy(
-                object.section_name(&object.sections[section.section().index()])
-            )
-        )
-    };
+    let describe = |section| section_label(files, section);
     let mut representatives = by_representative.into_iter().collect::<Vec<_>>();
     representatives.sort();
     for (representative, mut gone) in representatives {
@@ -198,4 +179,14 @@ fn report_icf(files: &[bald_input_types::FileRef<'_>], folds: &[Fold]) {
             println!("bald:   removing identical section {}", describe(section));
         }
     }
+}
+
+/// `file:(section)`, as ld names an input section.
+fn section_label(files: &[FileRef<'_>], section: InputSectionId) -> String {
+    let object = &files[section.file().index()];
+    format!(
+        "{}:({})",
+        object.name,
+        String::from_utf8_lossy(object.section_name(&object.sections[section.section().index()]))
+    )
 }

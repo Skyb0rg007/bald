@@ -25,6 +25,7 @@ bald-ppc64-save-restore = { path = "../bald-ppc64-save-restore" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-output-io = { path = "../bald-output-io" }
 bald-pool = { path = "../bald-pool" }

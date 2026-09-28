@@ -6,11 +6,9 @@ use bald_elf_reports::{MapLayout, render_map, report_symbol_uses};
 use bald_input_load::InputContext;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
-use bald_layout_placement::Placement;
-use bald_layout_placement::Segment;
+use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_types::MemoryRegionUsage;
-use bald_layout_types::DynInfo;
-use bald_layout_types::LinkWarning;
+use bald_layout_types::{DynInfo, LinkWarning};
 use bald_output_io::OutputTransaction;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
@@ -65,13 +63,13 @@ pub struct PostLayoutOptions<'a> {
 }
 
 pub struct PostLayoutChecks<'a, 'link> {
-    pub input_context: &'a bald_input_load::InputContext<'link>,
-    pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
-    pub output_transaction: &'a bald_output_io::OutputTransaction,
+    pub input_context: &'a InputContext<'link>,
+    pub diagnostics: &'a Diagnostics,
+    pub output_transaction: &'a OutputTransaction,
     pub post_layout: PostLayoutOptions<'a>,
-    pub files: &'a [bald_input_types::FileRef<'link>],
-    pub dsos: &'a [bald_dynamic::SharedObject<'link>],
-    pub resolution: &'a bald_resolve_types::Resolution<'link>,
+    pub files: &'a [FileRef<'link>],
+    pub dsos: &'a [SharedObject<'link>],
+    pub resolution: &'a Resolution<'link>,
 }
 
 #[derive(Clone, Copy)]

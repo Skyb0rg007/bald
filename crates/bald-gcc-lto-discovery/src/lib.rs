@@ -1,8 +1,9 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
 /// Ask an installed compiler for one of its private runtime artifacts. GCC
 /// may place `liblto_plugin.so` under `lib/gcc` and `lto-wrapper` under
 /// `libexec/gcc`, so each path must be queried independently.
-fn compiler_artifact(argument: &str) -> Option<std::path::PathBuf> {
+fn compiler_artifact(argument: &str) -> Option<PathBuf> {
     ["gcc", "cc"].into_iter().find_map(|driver| {
         let output = std::process::Command::new(driver)
             .arg(argument)
@@ -24,6 +25,6 @@ pub fn default_plugin() -> Option<String> {
     compiler_artifact("-print-file-name=liblto_plugin.so").map(|path| path.display().to_string())
 }
 
-pub fn default_lto_wrapper() -> Option<std::path::PathBuf> {
+pub fn default_lto_wrapper() -> Option<PathBuf> {
     compiler_artifact("-print-prog-name=lto-wrapper")
 }

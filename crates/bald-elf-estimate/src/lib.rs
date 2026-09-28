@@ -162,15 +162,12 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
         && matches!(inputs[0].kind, InputKind::File(_))
         && matches!(inputs[1].kind, InputKind::File(_));
     // A compiler-driver link can name a handful of tiny objects followed by
-    // many dynamic libraries. The generic estimate deliberately prices each
-    // unresolved `-l` at 2 MiB, but that is a conservative search-cost proxy,
-    // not parallel object work. On such links it can manufacture a byte-large
-    // estimate and select the host's entire physical-core pool. Keep enough
-    // syntactic context to recognize this class after the real file bytes are
-    // known. Static/whole-archive work is excluded by counting only ordinary
-    // dynamic-library references.
-    // A shared library named by path is a library to link against like any
-    // `-l`, not object work: only its dynamic symbols are read.
+    // many dynamic libraries. Each unresolved `-l` is priced at 2 MiB as a
+    // search-cost proxy, not object work, so such a link could look
+    // byte-large and take every core. Count the ordinary dynamic-library
+    // references (a shared library named by path is one too; static and
+    // whole-archive ones are object work) to recognize it once the real
+    // file bytes are known.
     let (mut direct_files, mut dynamic_libraries) = (0usize, 0usize);
     for input in inputs {
         let library = match &input.kind {

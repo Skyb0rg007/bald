@@ -207,9 +207,8 @@ fn parse_pipelines<'link>(
     (pre, merge, gc)
 }
 
-// This phase lived directly in the driver before the crate split. Force the
-// private generic and its two boundary wrappers back into that caller so the
-// organizational boundary does not add calls or discard its PGO context.
+// The generic and its two wrappers are forced into the driver so the crate
+// boundary adds no calls and keeps the caller's PGO context.
 #[expect(
     clippy::too_many_arguments,
     reason = "archive preparation keeps independent phase inputs and outputs explicit"

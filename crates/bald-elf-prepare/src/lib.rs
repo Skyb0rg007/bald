@@ -1,8 +1,9 @@
-//! ELF linker-driver orchestration and shared backend dispatch.
+//! Link preparation after input expansion: the LTO plugin run and archive
+//! extraction.
 
 use anyhow::Result;
-use bald_args_common::IcfArg;
-use bald_args_elf::{LinkArgs, OutputKind as ElfOutputKind};
+use bald_args_common::{IcfArg, InputKind};
+use bald_args_elf::{DebugCompress, LinkArgs, OutputKind as ElfOutputKind};
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_estimate::InputEstimate;
 use bald_elf_reports::ExtractionReports;
@@ -53,9 +54,9 @@ pub fn prepare_link_expanded<'link>(
             let mut command = route::CommandShape::default();
             for input in &args.common.inputs {
                 let kind = match input.kind {
-                    bald_args_common::InputKind::File(_) => route::CommandInputKind::File,
-                    bald_args_common::InputKind::Lib(_) => route::CommandInputKind::Library,
-                    bald_args_common::InputKind::Framework(_) => route::CommandInputKind::Framework,
+                    InputKind::File(_) => route::CommandInputKind::File,
+                    InputKind::Lib(_) => route::CommandInputKind::Library,
+                    InputKind::Framework(_) => route::CommandInputKind::Framework,
                 };
                 command.observe(kind, input.whole_archive);
             }
@@ -80,9 +81,9 @@ pub fn prepare_link_expanded<'link>(
                         strip_all: args.common.strip_all,
                         strip_debug: args.common.strip_debug,
                         compress_debug: match args.elf.layout.compress_debug {
-                            bald_args_elf::DebugCompress::None => route::DebugCompression::None,
-                            bald_args_elf::DebugCompress::Zlib => route::DebugCompression::Zlib,
-                            bald_args_elf::DebugCompress::Zstd => route::DebugCompression::Zstd,
+                            DebugCompress::None => route::DebugCompression::None,
+                            DebugCompress::Zlib => route::DebugCompression::Zlib,
+                            DebugCompress::Zstd => route::DebugCompression::Zstd,
                         },
                         build_id: args.elf.layout.build_id.is_some(),
                     },

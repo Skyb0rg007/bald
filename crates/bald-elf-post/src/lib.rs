@@ -1,11 +1,19 @@
 use anyhow::{Context, Result};
+use bald_args_diagnostics::Diagnostics;
 use bald_output_debug_split as debug_split;
 use bald_output_gdb_index as gdb_index;
 use bald_output_gdb_inputs::InputPubs;
 use std::io::{Seek, SeekFrom, Write};
 
+/// The sections `.gdb_index` supersedes in the output.
+const GDB_INDEX_REPLACES: &[&[u8]] = &[
+    b".debug_gnu_pubnames",
+    b".debug_gnu_pubtypes",
+    b".gdb_index",
+];
+
 fn build_gdb_index(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    diagnostics: &Diagnostics,
     image: &[u8],
     input_pubs: Option<&InputPubs<'_>>,
 ) -> Result<Option<Vec<u8>>> {
@@ -63,7 +71,7 @@ fn elf64_end(image: &[u8]) -> Result<u64> {
 /// DWARF pages touched by the builder are faulted through the mapping; the
 /// resulting non-allocated section replaces the old ELF metadata tail.
 fn add_gdb_index_in_place(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    diagnostics: &Diagnostics,
     output: &std::path::Path,
     input_pubs: Option<&InputPubs<'_>>,
 ) -> Result<()> {
@@ -87,16 +95,8 @@ fn add_gdb_index_in_place(
         }
         return Ok(());
     };
-    let tail = debug_split::add_section_tail(
-        &image,
-        &[
-            b".debug_gnu_pubnames",
-            b".debug_gnu_pubtypes",
-            b".gdb_index",
-        ],
-        b".gdb_index",
-        index.len(),
-    )?;
+    let tail =
+        debug_split::add_section_tail(&image, GDB_INDEX_REPLACES, b".gdb_index", index.len())?;
     drop(image);
 
     let tail_len = tail.head.len() + tail.body_len + tail.rest.len();
@@ -148,7 +148,7 @@ fn add_gdb_index_in_place(
 
 /// Apply debug transformations which need the completed output image.
 pub fn post_process_debug(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    diagnostics: &Diagnostics,
     output: &std::path::Path,
     add_gdb_index: bool,
     separate_debug_file: Option<&std::path::Path>,
@@ -162,16 +162,7 @@ pub fn post_process_debug(
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
     let mut rewritten = false;
     if add_gdb_index && let Some(index) = build_gdb_index(diagnostics, &image, None)? {
-        image = debug_split::add_section(
-            &image,
-            &[
-                b".debug_gnu_pubnames",
-                b".debug_gnu_pubtypes",
-                b".gdb_index",
-            ],
-            b".gdb_index",
-            &index,
-        )?;
+        image = debug_split::add_section(&image, GDB_INDEX_REPLACES, b".gdb_index", &index)?;
         rewritten = true;
     }
     match separate_debug_file {
