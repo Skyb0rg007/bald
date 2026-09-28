@@ -1,5 +1,7 @@
 //! Target metadata merging used by binary section layout.
 
+pub mod object_attributes;
+
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 

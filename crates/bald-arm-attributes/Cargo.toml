@@ -5,10 +5,12 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-binary-read = { path = "../bald-binary-read" }
-bald-binary-write = { path = "../bald-binary-write" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-input-types = { path = "../bald-input-types" }
+bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
+
+[dev-dependencies]
+bald-binary-write = { path = "../bald-binary-write" }
 
 [lints]
 workspace = true

@@ -12,11 +12,9 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, bail};
-use bald_binary_read::leb128::read_uleb128;
-use bald_binary_write::write_uleb128;
 use bald_input_types::{FileRef, InputSectionId};
+use bald_layout_bin_attrs::object_attributes::{self, Value, int};
 
-const TAG_FILE: u64 = 1;
 /// Tag_GNU_Power_ABI_FP: bits 0-1 the scalar float ABI (hard double, soft,
 /// hard single), bits 2-3 the long double (IBM 128-bit, 64-bit, IEEE 128).
 const TAG_FP: u64 = 4;
@@ -24,98 +22,6 @@ const TAG_FP: u64 = 4;
 const TAG_VECTOR: u64 = 8;
 /// Tag_GNU_Power_ABI_Struct_Return: in r3/r4 or in memory.
 const TAG_STRUCT_RETURN: u64 = 12;
-const TAG_COMPATIBILITY: u64 = 32;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Value {
-    Int(u64),
-    Str(Vec<u8>),
-    /// Tag_compatibility: a flag and a vendor name.
-    IntStr(u64, Vec<u8>),
-}
-
-fn u32_at(data: &[u8], at: usize) -> Result<u32> {
-    data.get(at..at + 4)
-        .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
-        .context("truncated attribute length")
-}
-
-fn uleb(data: &[u8], pos: &mut usize) -> Result<u64> {
-    read_uleb128(data, pos).map_err(|_| anyhow::anyhow!("invalid ULEB128 attribute value"))
-}
-
-fn ntbs(data: &[u8], pos: &mut usize) -> Result<Vec<u8>> {
-    let len = data
-        .get(*pos..)
-        .and_then(|rest| rest.iter().position(|&b| b == 0))
-        .context("unterminated attribute string")?;
-    let s = data[*pos..*pos + len].to_vec();
-    *pos += len + 1;
-    Ok(s)
-}
-
-/// One input's file-scope "gnu" tags. Other vendors' subsections are kept
-/// whole, first seen wins.
-fn parse(data: &[u8], vendors: &mut BTreeMap<Vec<u8>, Vec<u8>>) -> Result<BTreeMap<u64, Value>> {
-    if data.first() != Some(&b'A') {
-        bail!("unsupported attribute format version");
-    }
-    let mut file = BTreeMap::new();
-    let mut pos = 1;
-    while pos < data.len() {
-        let len = u32_at(data, pos)? as usize;
-        let end = pos
-            .checked_add(len)
-            .filter(|&end| len >= 5 && end <= data.len())
-            .context("attribute subsection overruns the section")?;
-        let block = &data[pos..end];
-        let mut at = 4;
-        let vendor = ntbs(block, &mut at)?;
-        if vendor != b"gnu" {
-            vendors.entry(vendor).or_insert_with(|| block.to_vec());
-            pos = end;
-            continue;
-        }
-        while at < block.len() {
-            let start = at;
-            let tag = uleb(block, &mut at)?;
-            let size = u32_at(block, at)? as usize;
-            let sub_end = start
-                .checked_add(size)
-                .filter(|&e| size >= 5 && e <= block.len())
-                .context("attribute subsubsection overruns its subsection")?;
-            // Section- and symbol-scope attributes describe parts of one
-            // input; the output keeps only the file scope.
-            if tag == TAG_FILE {
-                let sub = &block[..sub_end];
-                let mut p = at + 4;
-                while p < sub.len() {
-                    let tag = uleb(sub, &mut p)?;
-                    // Below 32 every tag is an integer; above it, the parity
-                    // says (odd tags are strings).
-                    let value = if tag == TAG_COMPATIBILITY {
-                        Value::IntStr(uleb(sub, &mut p)?, ntbs(sub, &mut p)?)
-                    } else if tag > 32 && tag % 2 == 1 {
-                        Value::Str(ntbs(sub, &mut p)?)
-                    } else {
-                        Value::Int(uleb(sub, &mut p)?)
-                    };
-                    file.insert(tag, value);
-                }
-            }
-            at = sub_end;
-        }
-        pos = end;
-    }
-    Ok(file)
-}
-
-fn int(map: &BTreeMap<u64, Value>, tag: u64) -> u64 {
-    match map.get(&tag) {
-        Some(Value::Int(v)) => *v,
-        _ => 0,
-    }
-}
 
 /// Merge one field (`mask` of `tag`'s value): unset agrees with anything.
 fn field(out: u64, input: u64, mask: u64, what: &str, name: &str) -> Result<u64> {
@@ -179,37 +85,14 @@ pub fn merge_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> Result<
     Ok(write(file, vendors))
 }
 
-fn write(file: BTreeMap<u64, Value>, vendors: BTreeMap<Vec<u8>, Vec<u8>>) -> Vec<u8> {
-    let mut attrs = Vec::new();
-    for (tag, value) in file {
-        write_uleb128(&mut attrs, tag);
-        match value {
-            Value::Int(v) => write_uleb128(&mut attrs, v),
-            Value::Str(s) => {
-                attrs.extend_from_slice(&s);
-                attrs.push(0);
-            }
-            Value::IntStr(v, s) => {
-                write_uleb128(&mut attrs, v);
-                attrs.extend_from_slice(&s);
-                attrs.push(0);
-            }
-        }
-    }
-    let mut out = vec![b'A'];
-    if !attrs.is_empty() {
-        let sub_len = 1 + 4 + attrs.len();
-        let len = 4 + b"gnu\0".len() + sub_len;
-        out.extend_from_slice(&(len as u32).to_be_bytes());
-        out.extend_from_slice(b"gnu\0");
-        out.push(TAG_FILE as u8);
-        out.extend_from_slice(&(sub_len as u32).to_be_bytes());
-        out.extend_from_slice(&attrs);
-    }
-    for raw in vendors.into_values() {
-        out.extend_from_slice(&raw);
-    }
-    out
+/// One input's file-scope "gnu" tags. Other vendors' subsections are kept
+/// whole, first seen wins.
+fn parse(data: &[u8], vendors: &mut object_attributes::Vendors) -> Result<BTreeMap<u64, Value>> {
+    object_attributes::parse(data, b"gnu", true, object_attributes::is_string, vendors)
+}
+
+fn write(file: BTreeMap<u64, Value>, vendors: object_attributes::Vendors) -> Vec<u8> {
+    object_attributes::write(b"gnu", true, file, vendors)
 }
 
 #[cfg(test)]
