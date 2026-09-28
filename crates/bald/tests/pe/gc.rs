@@ -1,34 +1,32 @@
 //! PE COMDAT reachability and its interaction with debug/import metadata.
-use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::*;
-use std::{path::Path, process::Command};
+use std::{fs, path::Path, process::Command};
 
-fn run(command: &mut Command) -> String {
-    let out = command.output().unwrap();
-    assert!(
-        out.status.success(),
-        "{command:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-fn bald(t: &P, output: &str, objects: &[&Path], flags: &[&str]) {
-    run(Command::new(bald_executable())
-        .args(["--no-fork", "-e", "mainCRTStartup", "-o"])
-        .arg(t.path(output))
+fn link(t: &P, output: &str, objects: &[&Path], flags: &[&str]) {
+    run(bald("mainCRTStartup", &t.path(output))
         .args(flags)
         .args(objects));
 }
 
+fn assert_exit_42(image: &Path) {
+    assert_eq!(Command::new(image).status().unwrap().code(), Some(42));
+}
+
+fn pdb_symbols(pdb: &Path) -> String {
+    run(Command::new("llvm-pdbutil")
+        .args(["dump", "-publics", "-globals", "-symbols"])
+        .arg(pdb))
+}
+
+fn assert_only_live_function(dump: &str) {
+    assert!(dump.contains("live_function"));
+    assert!(!dump.contains("unused_function"), "{dump}");
+    assert!(!dump.contains("unused_blob"), "{dump}");
+}
+
 #[test]
 fn gc_removes_dead_code_data_unwind_and_debug_contributions() {
-    if !tools()
-        || Command::new("llvm-pdbutil")
-            .arg("--version")
-            .output()
-            .is_err()
-    {
+    if !tools() || !has("llvm-pdbutil") {
         eprintln!("skipping: LLVM PE/PDB tools unavailable");
         return;
     }
@@ -39,37 +37,25 @@ __declspec(noinline) int unused_function(int n) { volatile int frame[4]; frame[0
 __declspec(noinline) int live_function(int n) { volatile int frame[4]; frame[0]=n; return frame[0]+1; }
 int mainCRTStartup(void) { return live_function(41); }
 "#, &["-O0", "-ffunction-sections", "-fdata-sections", "-g", "-gcodeview"]);
-    bald(&t, "all.exe", &[&obj], &["--no-gc-sections"]);
+    link(&t, "all.exe", &[&obj], &["--no-gc-sections"]);
     let pdb = t.path("gc.pdb");
-    bald(
+    link(
         &t,
         "gc.exe",
         &[&obj],
         &["--gc-sections", "--pdb", pdb.to_str().unwrap()],
     );
     assert!(
-        std::fs::metadata(t.path("all.exe")).unwrap().len()
-            > std::fs::metadata(t.path("gc.exe")).unwrap().len() + 60_000
+        fs::metadata(t.path("all.exe")).unwrap().len()
+            > fs::metadata(t.path("gc.exe")).unwrap().len() + 60_000
     );
-    let dump = run(Command::new("llvm-pdbutil")
-        .args(["dump", "-publics", "-globals", "-symbols"])
-        .arg(&pdb));
-    assert!(dump.contains("live_function"));
-    assert!(!dump.contains("unused_function"), "{dump}");
-    assert!(!dump.contains("unused_blob"), "{dump}");
-    if Command::new("lld-link").arg("--version").output().is_ok() {
-        run(Command::new("lld-link")
-            .args([
-                "/entry:mainCRTStartup",
-                "/subsystem:console",
-                "/nodefaultlib",
-                "/opt:ref",
-                "/opt:noicf",
-            ])
-            .arg(format!("/out:{}", t.path("lld.exe").display()))
+    assert_only_live_function(&pdb_symbols(&pdb));
+    if has("lld-link") {
+        run(lld_link("mainCRTStartup", &t.path("lld.exe"))
+            .args(["/opt:ref", "/opt:noicf"])
             .arg(&obj));
         let unwind_count = |path: &Path| {
-            run(Command::new("llvm-readobj").arg("--unwind").arg(path))
+            readobj(&["--unwind"], path)
                 .matches("RuntimeFunction {")
                 .count()
         };
@@ -85,28 +71,17 @@ int mainCRTStartup(void) { return live_function(41); }
             .arg(format!("/Fo{}", msvc.display()))
             .arg(t.path("gc.c")));
         let pdb = t.path("msvc.pdb");
-        bald(
+        link(
             &t,
             "msvc.exe",
             &[&msvc],
             &["/OPT:REF,NOICF", "--pdb", pdb.to_str().unwrap()],
         );
-        let dump = run(Command::new("llvm-pdbutil")
-            .args(["dump", "-publics", "-globals", "-symbols"])
-            .arg(pdb));
-        assert!(dump.contains("live_function"));
-        assert!(!dump.contains("unused_function"), "{dump}");
-        assert!(!dump.contains("unused_blob"), "{dump}");
-        assert_eq!(
-            Command::new(t.path("msvc.exe")).status().unwrap().code(),
-            Some(42)
-        );
+        assert_only_live_function(&pdb_symbols(&pdb));
+        assert_exit_42(&t.path("msvc.exe"));
     }
     if cfg!(windows) {
-        assert_eq!(
-            Command::new(t.path("gc.exe")).status().unwrap().code(),
-            Some(42)
-        );
+        assert_exit_42(&t.path("gc.exe"));
     }
 }
 
@@ -133,7 +108,7 @@ int mainCRTStartup(void) { return missing(); }
         &["-O0", "-ffunction-sections", "-g", "-gcodeview"],
     );
     let pdb = t.path("roots.pdb");
-    bald(
+    link(
         &t,
         "roots.exe",
         &[&obj],
@@ -152,10 +127,7 @@ int mainCRTStartup(void) { return missing(); }
         assert!(dump.contains(name), "missing {name}: {dump}");
     }
     if cfg!(windows) {
-        assert_eq!(
-            Command::new(t.path("roots.exe")).status().unwrap().code(),
-            Some(42)
-        );
+        assert_exit_42(&t.path("roots.exe"));
     }
 }
 
@@ -176,16 +148,13 @@ int mainCRTStartup(void) { return 42; }
 "#,
         &["-O0", "-ffunction-sections"],
     );
-    bald(&t, "dead.exe", &[&obj], &["--gc-sections"]);
-    let out = Command::new(bald_executable())
-        .args(["--no-fork", "-e", "mainCRTStartup", "-o"])
-        .arg(t.path("all.exe"))
-        .arg("--no-gc-sections")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("unavailable"));
+    link(&t, "dead.exe", &[&obj], &["--gc-sections"]);
+    let error = run_err(
+        bald("mainCRTStartup", &t.path("all.exe"))
+            .arg("--no-gc-sections")
+            .arg(&obj),
+    );
+    assert!(error.contains("unavailable"));
 }
 
 #[test]
@@ -211,19 +180,14 @@ fn gc_keeps_strong_comdat_data_that_overrides_an_earlier_common() {
         "entry.c",
         "extern int shared; int mainCRTStartup(void) { return shared; }",
     );
-    bald(&t, "common.exe", &[&common, &strong, &entry], &["/OPT:REF"]);
-    let sections = run(Command::new("llvm-readobj")
-        .arg("--sections")
-        .arg(t.path("common.exe")));
+    link(&t, "common.exe", &[&common, &strong, &entry], &["/OPT:REF"]);
+    let sections = readobj(&["--sections"], &t.path("common.exe"));
     assert!(
         sections.contains("Name: .data"),
         "strong definition was replaced by an uninitialized common: {sections}"
     );
     if cfg!(windows) {
-        assert_eq!(
-            Command::new(t.path("common.exe")).status().unwrap().code(),
-            Some(42)
-        );
+        assert_exit_42(&t.path("common.exe"));
     }
 }
 
@@ -259,6 +223,6 @@ debug_only:
 .asciz "x"
 "#,
     );
-    bald(&t, "debug-root.exe", &[&obj], &["--gc-sections"]);
-    assert!(std::fs::metadata(t.path("debug-root.exe")).unwrap().len() < 10_000);
+    link(&t, "debug-root.exe", &[&obj], &["--gc-sections"]);
+    assert!(fs::metadata(t.path("debug-root.exe")).unwrap().len() < 10_000);
 }

@@ -69,6 +69,100 @@ pub fn tools() -> bool {
     clang_coff && available("llvm-readobj")
 }
 
+/// Whether `program --version` can be launched at all (its status is ignored).
+pub fn has(program: &str) -> bool {
+    Command::new(program).arg("--version").output().is_ok()
+}
+
+/// Run a command that must succeed and return its stdout.
+pub fn run(command: &mut Command) -> String {
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{command:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Run a command that must fail and return its stderr.
+pub fn run_err(command: &mut Command) -> String {
+    let output = command.output().unwrap();
+    assert!(
+        !output.status.success(),
+        "{command:?} unexpectedly succeeded"
+    );
+    stderr(&output)
+}
+
+pub fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// Panic with the captured stderr unless `output` succeeded.
+pub fn assert_ok(output: &Output) {
+    assert!(output.status.success(), "{}", stderr(output));
+}
+
+/// `llvm-readobj <args> <path>`, which must succeed.
+pub fn readobj(args: &[&str], path: &Path) -> String {
+    run(Command::new("llvm-readobj").args(args).arg(path))
+}
+
+/// `bald --no-fork -e <entry> -o <out>`, ready for inputs and flags.
+pub fn bald(entry: &str, out: &Path) -> Command {
+    let mut command = Command::new(crate::bald_executable());
+    command.args(["--no-fork", "-e", entry, "-o"]).arg(out);
+    command
+}
+
+/// A freestanding console `lld-link` invocation, ready for inputs and flags.
+pub fn lld_link(entry: &str, out: &Path) -> Command {
+    let mut command = Command::new("lld-link");
+    command
+        .arg(format!("/entry:{entry}"))
+        .args(["/subsystem:console", "/nodefaultlib"])
+        .arg(format!("/out:{}", out.display()));
+    command
+}
+
+/// Whether `needle` occurs anywhere in `haystack`.
+pub fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
+/// Whether the file at `path` contains the little-endian bytes of `marker`.
+pub fn file_has_u64(path: &Path, marker: u64) -> bool {
+    contains_bytes(&std::fs::read(path).unwrap(), &marker.to_le_bytes())
+}
+
+/// When a PE runner exists, run `image` in the 64-bit Wine prefix `prefix`
+/// and assert its exit status.
+pub fn assert_exit_in_prefix(image: &Path, prefix: &Path, expected: i32) {
+    let Some(mut command) = pe_command(image) else {
+        return;
+    };
+    let output = command
+        .env("WINEPREFIX", prefix)
+        .env("WINEARCH", "win64")
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(expected),
+        "{}: {}",
+        image.display(),
+        stderr(&output)
+    );
+}
+
+/// Parse a `0x`-prefixed (or bare) hexadecimal field.
+pub fn hex(value: &str) -> u64 {
+    u64::from_str_radix(value.trim().trim_start_matches("0x"), 16).unwrap()
+}
+
 pub struct P {
     pub dir: tempfile::TempDir,
 }
@@ -114,22 +208,38 @@ impl P {
     }
     pub fn link_bald(&self, out: &str, entry: &str, objs: &[&Path]) -> PathBuf {
         let exe = self.path(out);
-        output_ok(
-            Command::new(crate::bald_executable())
-                .args(["--no-fork", "-e", entry, "-o"])
-                .arg(&exe)
-                .args(objs),
-            "bald",
-        );
+        output_ok(bald(entry, &exe).args(objs), "bald");
         exe
+    }
+    /// `link_bald`'s lld-link counterpart, for reference images.
+    pub fn link_lld(&self, out: &str, entry: &str, inputs: &[&Path]) -> PathBuf {
+        let exe = self.path(out);
+        output_ok(lld_link(entry, &exe).args(inputs), "lld-link");
+        exe
+    }
+    /// An MSVC-style static library built by llvm-lib.
+    pub fn llvm_lib(&self, name: &str, members: &[&Path]) -> PathBuf {
+        let lib = self.path(name);
+        output_ok(
+            Command::new("llvm-lib")
+                .arg(format!("/out:{}", lib.display()))
+                .args(members),
+            "llvm-lib",
+        );
+        lib
+    }
+    /// A GNU-style archive built by `llvm-ar rcs`.
+    pub fn llvm_ar(&self, name: &str, members: &[&Path]) -> PathBuf {
+        let lib = self.path(name);
+        output_ok(
+            Command::new("llvm-ar").arg("rcs").arg(&lib).args(members),
+            "llvm-ar",
+        );
+        lib
     }
     /// Synthesize an import library from a .def with llvm-dlltool.
     pub fn import_lib(&self, dll: &str, exports: &[&str]) -> Option<PathBuf> {
-        if Command::new("llvm-dlltool")
-            .arg("--version")
-            .output()
-            .is_err()
-        {
+        if !has("llvm-dlltool") {
             return None;
         }
         let def = self.path(&format!("{dll}.def"));
@@ -166,7 +276,7 @@ pub fn header_field(exe: &Path, key: &str) -> String {
 }
 
 pub fn pdb_stream(bytes: &[u8], wanted: usize) -> Vec<u8> {
-    let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let u32_at = |at: usize| le_u32(bytes, at);
     let block = u32_at(32);
     let directory_size = u32_at(44);
     let block_map = u32_at(52);
@@ -178,7 +288,7 @@ pub fn pdb_stream(bytes: &[u8], wanted: usize) -> Vec<u8> {
         directory
             .extend_from_slice(&bytes[directory_block * block..directory_block * block + take]);
     }
-    let dir32 = |at: usize| u32::from_le_bytes(directory[at..at + 4].try_into().unwrap()) as usize;
+    let dir32 = |at: usize| le_u32(&directory, at);
     let streams = dir32(0);
     assert!(wanted < streams);
     let sizes: Vec<usize> = (0..streams).map(|i| dir32(4 + i * 4)).collect();
@@ -235,8 +345,13 @@ pub fn read_at_rva(exe: &Path, rva: u64, n: usize) -> Vec<u8> {
     panic!("rva {rva:#x} not found in any section of {}", exe.display());
 }
 
+/// The little-endian u32 at `bytes[at..]`.
+pub fn read_u32(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+}
+
 fn le_u32(bytes: &[u8], at: usize) -> usize {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
+    read_u32(bytes, at) as usize
 }
 
 /// The file offset of the section header named `wanted`.
@@ -270,6 +385,18 @@ pub fn pe_section(exe: &Path, wanted: &[u8]) -> (u64, Vec<u8>) {
     (rva, file[raw..raw + size].to_vec())
 }
 
+/// The section's RVA and the first 8-byte aligned value in it that lies in
+/// `range` (an absolute pointer into the image).
+pub fn first_pointer_in(exe: &Path, wanted: &[u8], range: std::ops::Range<u64>) -> (u64, u64) {
+    let (rva, bytes) = pe_section(exe, wanted);
+    let pointer = bytes
+        .chunks_exact(8)
+        .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
+        .find(|value| range.contains(value))
+        .unwrap_or_else(|| panic!("no image pointer in {}", exe.display()));
+    (rva, pointer)
+}
+
 pub fn pe_section_bytes(exe: &Path, wanted: &[u8]) -> Vec<u8> {
     pe_section(exe, wanted).1
 }
@@ -280,20 +407,11 @@ pub fn pe_has_section(exe: &Path, wanted: &[u8]) -> bool {
 
 pub fn pe_data_directory(exe: &Path, index: usize) -> (u32, u32) {
     let file = std::fs::read(exe).unwrap();
-    let pe = u32::from_le_bytes(file[0x3c..0x40].try_into().unwrap()) as usize;
-    let optional = pe + 4 + 20;
-    assert_eq!(
-        u16::from_le_bytes(file[optional..optional + 2].try_into().unwrap()),
-        0x20b
-    );
-    let count =
-        u32::from_le_bytes(file[optional + 108..optional + 112].try_into().unwrap()) as usize;
-    assert!(index < count);
+    let optional = le_u32(&file, 0x3c) + 4 + 20;
+    assert_eq!(&file[optional..optional + 2], &0x20bu16.to_le_bytes());
+    assert!(index < le_u32(&file, optional + 108));
     let at = optional + 112 + index * 8;
-    (
-        u32::from_le_bytes(file[at..at + 4].try_into().unwrap()),
-        u32::from_le_bytes(file[at + 4..at + 8].try_into().unwrap()),
-    )
+    (read_u32(&file, at), read_u32(&file, at + 4))
 }
 
 pub fn coff_relocation_offset(object: &Path, kind: &str, symbol: &str) -> usize {
@@ -336,7 +454,7 @@ pub fn run_arm64_pe_payload(t: &P, exe: &Path, resolve_first_import: bool) -> Op
         "aarch64-linux-gnu-ld",
         "aarch64-linux-gnu-objcopy",
     ] {
-        if Command::new(tool).arg("--version").output().is_err() {
+        if !has(tool) {
             return None;
         }
     }
