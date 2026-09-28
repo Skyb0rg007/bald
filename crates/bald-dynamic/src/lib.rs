@@ -146,14 +146,10 @@ impl<'link> SharedObject<'link> {
             bail!("{name}: only 64-bit little-endian ELF shared objects are supported");
         }
         if ehdr.e_type != ET_DYN {
-            // Copied to a local: `ehdr` is a packed ELF record, so the field
-            // cannot be borrowed (which formatting would do).
             let e_type = ehdr.e_type;
             bail!("{name}: not a shared object (e_type={e_type})");
         }
         if Arch::from_machine(ehdr.e_machine).is_none() {
-            // Copied to a local: `ehdr` is a packed ELF record, so the field
-            // cannot be borrowed (which formatting would do).
             let machine = ehdr.e_machine;
             return Err(unsupported_machine(&name, machine));
         }
@@ -243,33 +239,6 @@ impl<'link> SharedObject<'link> {
                         if sym.binding() == STB_LOCAL {
                             continue;
                         }
-                        if sym.is_undef() {
-                            let name_offset = sym.st_name;
-                            let nm = c_str(strtab, name_offset as u64).with_context(|| {
-                                format!(
-                                    "{name}: dynsym name offset {name_offset} is outside its string table"
-                                )
-                            })?;
-                            if !nm.is_empty() {
-                                undefs.push(nm);
-                                if sym.binding() != STB_WEAK {
-                                    strong_undefs.push(nm);
-                                }
-                                refs.push(DsoRef {
-                                    name: nm,
-                                    kind: if sym.binding() == STB_WEAK {
-                                        DsoRefKind::Weak
-                                    } else {
-                                        DsoRefKind::Strong
-                                    },
-                                    sym_type: sym.sym_type(),
-                                    versioned: versym
-                                        .and_then(|versions| versions.get(i).copied())
-                                        .is_some_and(|raw| raw & !VERSYM_HIDDEN > VER_NDX_GLOBAL),
-                                });
-                            }
-                            continue;
-                        }
                         let name_offset = sym.st_name;
                         let nm = c_str(strtab, name_offset as u64).with_context(|| {
                             format!(
@@ -277,6 +246,25 @@ impl<'link> SharedObject<'link> {
                             )
                         })?;
                         if nm.is_empty() {
+                            continue;
+                        }
+                        if sym.is_undef() {
+                            undefs.push(nm);
+                            if sym.binding() != STB_WEAK {
+                                strong_undefs.push(nm);
+                            }
+                            refs.push(DsoRef {
+                                name: nm,
+                                kind: if sym.binding() == STB_WEAK {
+                                    DsoRefKind::Weak
+                                } else {
+                                    DsoRefKind::Strong
+                                },
+                                sym_type: sym.sym_type(),
+                                versioned: versym
+                                    .and_then(|versions| versions.get(i).copied())
+                                    .is_some_and(|raw| raw & !VERSYM_HIDDEN > VER_NDX_GLOBAL),
+                            });
                             continue;
                         }
                         // versym index: strip the hidden bit; a hidden entry
@@ -326,9 +314,9 @@ impl<'link> SharedObject<'link> {
                             versioned.push((nm, v, entry));
                         }
                     }
-                    // Pack every `base@version` key into one storage-owned buffer and
-                    // index the deferred entries, first-of-a-key winning (matching
-                    // the previous entry().or_insert order).
+                    // Pack every `base@version` key into one storage-owned
+                    // buffer and index the deferred entries, first of a key
+                    // winning.
                     let total: usize = versioned
                         .iter()
                         .map(|(nm, v, _)| nm.len() + 1 + v.len())
@@ -537,8 +525,6 @@ fn c_str(strtab: &[u8], off: u64) -> Option<&[u8]> {
     if rest.is_empty() {
         return None;
     }
-    // Object-file symbols already use the shared bounded/vectorized reader.
-    // Keep this parser's checked u64 offset and None-on-invalid contract.
     Some(bald_input_name::c_str(rest, 0))
 }
 

@@ -1,13 +1,11 @@
 //! Microsoft COFF archive and short-import reader.
 
 use anyhow::{Context, Result, bail};
+use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
 use bald_binary_read::{FixedRecord, FixedRecordTable};
 
 const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
-
-use bald_ar::ARCHIVE_MAGIC;
-use bald_ar::THIN_MAGIC;
 
 pub fn is_archive(data: &[u8]) -> bool {
     data.starts_with(ARCHIVE_MAGIC) || data.starts_with(THIN_MAGIC)
@@ -53,7 +51,7 @@ impl<'a> Archive<'a> {
         let mut members = Vec::new();
         let mut index = Vec::new();
         let mut off = ARCHIVE_MAGIC.len();
-        let mut linker_member_seen = 0u32;
+        let mut linker_member_seen = false;
         let thin = data.starts_with(THIN_MAGIC);
         let mut long_names = &[][..];
         while off < data.len() {
@@ -80,10 +78,10 @@ impl<'a> Archive<'a> {
             let body = bald_ar::member_body(data, body_off, stored_size)
                 .with_context(|| format!("archive member at {off:#x} extends past end of file"))?;
             let member = if name == "/" || name.is_empty() {
-                if linker_member_seen == 0 {
+                if !linker_member_seen {
                     parse_first_linker_member(body, &mut index)?;
                 }
-                linker_member_seen += 1;
+                linker_member_seen = true;
                 Member::Meta
             } else if name == "//" {
                 long_names = body;

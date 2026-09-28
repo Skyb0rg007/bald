@@ -159,14 +159,12 @@ impl<'a> Iterator for Records<'a> {
         }
         let start = self.offset;
         let Some(initial) = self.u32(start) else {
-            self.failed = true;
+            // A short zero tail is alignment padding, not a record.
             if self.bytes[start..].iter().all(|&byte| byte == 0) {
+                self.failed = true;
                 return None;
             }
-            return Some(Err(Error {
-                offset: start,
-                kind: ErrorKind::TruncatedLength,
-            }));
+            return Some(self.fail(start, ErrorKind::TruncatedLength));
         };
         if initial == 0 {
             self.offset += 4;

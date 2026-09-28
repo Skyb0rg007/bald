@@ -265,7 +265,8 @@ impl SymbolRecord<'_> {
 /// records. Auxiliary records remain borrowed via `CoffObject::first_aux_record`.
 #[derive(Clone, Copy, Debug)]
 pub struct Symbol {
-    /// Either an inline 8-byte name (`Inline`) or a string-table offset.
+    /// Either an inline 8-byte name or, after four zero bytes, a
+    /// string-table offset.
     pub name_raw: [u8; 8],
     pub name_len: u32,
     pub value: u32,

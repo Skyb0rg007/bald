@@ -14,11 +14,11 @@
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
+use std::collections::hash_map::Entry;
 
+use bald_binary_read::leb128::{self, Leb128Error};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
-use bald_layout_placement::DROPPED;
-use bald_layout_placement::EH_FRAME_SEC;
-use bald_layout_placement::Placement;
+use bald_layout_placement::{DROPPED, EH_FRAME_SEC, Placement};
 use bald_layout_script_types::{EhFrameFragmentId, EhFrames, Frag, FragKind};
 use bald_layout_types::GotTarget;
 use bald_resolve_types::Resolution;
@@ -59,34 +59,12 @@ impl<'a> Reader<'a> {
         Ok(v)
     }
     fn uleb(&mut self) -> Result<u64> {
-        bald_binary_read::leb128::read_uleb128(self.data, &mut self.pos).map_err(
-            |error| match error {
-                bald_binary_read::leb128::Leb128Error::Truncated => {
-                    anyhow::anyhow!("eh_frame: truncated")
-                }
-                bald_binary_read::leb128::Leb128Error::Overflow => {
-                    anyhow::anyhow!("eh_frame: unsigned LEB128 exceeds u64")
-                }
-                bald_binary_read::leb128::Leb128Error::TooLong => {
-                    anyhow::anyhow!("eh_frame: unsigned LEB128 is too long")
-                }
-            },
-        )
+        leb128::read_uleb128(self.data, &mut self.pos)
+            .map_err(|error| leb_error(error, "unsigned", "u64"))
     }
     fn sleb(&mut self) -> Result<i64> {
-        bald_binary_read::leb128::read_sleb128(self.data, &mut self.pos).map_err(
-            |error| match error {
-                bald_binary_read::leb128::Leb128Error::Truncated => {
-                    anyhow::anyhow!("eh_frame: truncated")
-                }
-                bald_binary_read::leb128::Leb128Error::Overflow => {
-                    anyhow::anyhow!("eh_frame: signed LEB128 exceeds i64")
-                }
-                bald_binary_read::leb128::Leb128Error::TooLong => {
-                    anyhow::anyhow!("eh_frame: signed LEB128 is too long")
-                }
-            },
-        )
+        leb128::read_sleb128(self.data, &mut self.pos)
+            .map_err(|error| leb_error(error, "signed", "i64"))
     }
     fn skip(&mut self, n: usize) -> Result<()> {
         self.pos =
@@ -115,6 +93,14 @@ impl<'a> Reader<'a> {
                 "eh_frame: unsupported pointer encoding 0x{f:02x}"
             ))),
         }
+    }
+}
+
+fn leb_error(error: Leb128Error, kind: &str, max: &str) -> anyhow::Error {
+    match error {
+        Leb128Error::Truncated => anyhow::anyhow!("eh_frame: truncated"),
+        Leb128Error::Overflow => anyhow::anyhow!("eh_frame: {kind} LEB128 exceeds {max}"),
+        Leb128Error::TooLong => anyhow::anyhow!("eh_frame: {kind} LEB128 is too long"),
     }
 }
 
@@ -292,10 +278,10 @@ fn collect_parallel<'link>(
                 .and_then(Option::take)
                 .context("CIE record has no deduplication key")?;
             match cie_dedup.entry(key) {
-                std::collections::hash_map::Entry::Occupied(e) => {
+                Entry::Occupied(e) => {
                     cies.push((rec.in_off, *e.get(), false));
                 }
-                std::collections::hash_map::Entry::Vacant(e) => {
+                Entry::Vacant(e) => {
                     let idx = EhFrameFragmentId::try_from_usize(first + fdes_before + emitted)
                         .context("too many rebuilt .eh_frame records")?;
                     e.insert(idx);
@@ -408,11 +394,11 @@ fn collect_serial<'link>(
                     .and_then(Option::take)
                     .context("CIE record has no deduplication key")?;
                 match cie_dedup.entry(key) {
-                    std::collections::hash_map::Entry::Occupied(e) => {
+                    Entry::Occupied(e) => {
                         local_cies.push((rec.in_off, *e.get()));
                         continue;
                     }
-                    std::collections::hash_map::Entry::Vacant(e) => {
+                    Entry::Vacant(e) => {
                         let idx = EhFrameFragmentId::try_from_usize(eh.frags.len())
                             .context("too many rebuilt .eh_frame records")?;
                         e.insert(idx);
@@ -613,13 +599,9 @@ fn resolve_target<'link>(
 }
 
 /// Decode an FDE's pc_begin field (already relocated) at absolute address
-/// `field_addr`, returning the function address. An absolute pointer is
-/// `absptr` bytes: the target's word.
-pub fn decode_pc_begin(bytes: &[u8], enc: u8, field_addr: u64, absptr: usize) -> Result<u64> {
-    decode_pc_begin_in(bytes, enc, field_addr, absptr, false)
-}
-
-/// `decode_pc_begin` for a section in the given byte order.
+/// `field_addr`, in a section of the given byte order, returning the
+/// function address. An absolute pointer is `absptr` bytes: the target's
+/// word.
 pub fn decode_pc_begin_in(
     bytes: &[u8],
     enc: u8,
@@ -665,7 +647,7 @@ mod tests {
 
     #[test]
     fn truncated_pc_begin_is_an_error() {
-        let error = decode_pc_begin(&[0; 3], DW_EH_PE_UDATA4, 0, 8).unwrap_err();
+        let error = decode_pc_begin_in(&[0; 3], DW_EH_PE_UDATA4, 0, 8, false).unwrap_err();
         assert!(error.to_string().contains("truncated pc_begin"));
     }
 

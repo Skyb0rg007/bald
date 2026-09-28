@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use bald_binary_read::leb128::Leb128Error;
 
 pub struct Reader<'a> {
     pub bytes: bald_binary_read::Cursor<'a>,
@@ -38,26 +39,14 @@ impl<'a> Reader<'a> {
         self.bytes.take(n).ok_or_else(short)
     }
     pub fn uleb(&mut self) -> Result<u64> {
-        self.bytes.read_uleb128().map_err(|error| match error {
-            bald_binary_read::leb128::Leb128Error::Truncated => short(),
-            bald_binary_read::leb128::Leb128Error::Overflow => {
-                anyhow::anyhow!("malformed DWARF: unsigned LEB128 exceeds u64")
-            }
-            bald_binary_read::leb128::Leb128Error::TooLong => {
-                anyhow::anyhow!("malformed DWARF: unsigned LEB128 too long")
-            }
-        })
+        self.bytes
+            .read_uleb128()
+            .map_err(|error| leb_error(error, "unsigned", "u64"))
     }
     pub fn sleb(&mut self) -> Result<i64> {
-        self.bytes.read_sleb128().map_err(|error| match error {
-            bald_binary_read::leb128::Leb128Error::Truncated => short(),
-            bald_binary_read::leb128::Leb128Error::Overflow => {
-                anyhow::anyhow!("malformed DWARF: signed LEB128 exceeds i64")
-            }
-            bald_binary_read::leb128::Leb128Error::TooLong => {
-                anyhow::anyhow!("malformed DWARF: signed LEB128 too long")
-            }
-        })
+        self.bytes
+            .read_sleb128()
+            .map_err(|error| leb_error(error, "signed", "i64"))
     }
     pub fn cstr(&mut self) -> Result<&'a [u8]> {
         let remaining = self.bytes.remaining();
@@ -70,6 +59,14 @@ impl<'a> Reader<'a> {
 
 pub fn short() -> anyhow::Error {
     anyhow::anyhow!("malformed DWARF: section ends inside a record")
+}
+
+fn leb_error(error: Leb128Error, kind: &str, max: &str) -> anyhow::Error {
+    match error {
+        Leb128Error::Truncated => short(),
+        Leb128Error::Overflow => anyhow::anyhow!("malformed DWARF: {kind} LEB128 exceeds {max}"),
+        Leb128Error::TooLong => anyhow::anyhow!("malformed DWARF: {kind} LEB128 too long"),
+    }
 }
 
 /// One entry of an abbreviation declaration.
@@ -89,10 +86,7 @@ pub fn parse_abbrevs(section: &[u8], offset: u64) -> Result<Abbrevs> {
     let offset = usize::try_from(offset).context("DWARF abbreviation offset exceeds usize")?;
     let mut r = Reader::at(section, offset)?;
     let mut decls = rustc_hash::FxHashMap::default();
-    loop {
-        if r.done() {
-            break;
-        }
+    while !r.done() {
         let code = r.uleb()?;
         if code == 0 {
             break;
@@ -234,7 +228,7 @@ pub fn read_form(
             Value::Num(u64::from(r.u8()?))
         }
         DW_FORM_DATA2 | DW_FORM_REF2 | DW_FORM_STRX2 => Value::Num(u64::from(r.u16()?)),
-        DW_FORM_STRX3 => {
+        DW_FORM_STRX3 | DW_FORM_ADDRX3 => {
             let b = r.bytes(3)?;
             Value::Num(u64::from(u32::from_le_bytes([b[0], b[1], b[2], 0])))
         }
@@ -247,7 +241,7 @@ pub fn read_form(
             Value::Other
         }
         DW_FORM_SDATA => Value::Num(u64::from_ne_bytes(r.sleb()?.to_ne_bytes())),
-        DW_FORM_UDATA | DW_FORM_REF_UDATA | DW_FORM_STRX | DW_FORM_LOCLISTX => {
+        DW_FORM_UDATA | DW_FORM_REF_UDATA | DW_FORM_STRX | DW_FORM_LOCLISTX | DW_FORM_RNGLISTX => {
             Value::Num(r.uleb()?)
         }
         // An index into .debug_addr: the value is only an address once the
@@ -256,12 +250,7 @@ pub fn read_form(
         DW_FORM_ADDRX => Value::Num(r.uleb()?),
         DW_FORM_ADDRX1 => Value::Num(u64::from(r.u8()?)),
         DW_FORM_ADDRX2 => Value::Num(u64::from(r.u16()?)),
-        DW_FORM_ADDRX3 => {
-            let b = r.bytes(3)?;
-            Value::Num(u64::from(u32::from_le_bytes([b[0], b[1], b[2], 0])))
-        }
         DW_FORM_ADDRX4 => Value::Num(u64::from(r.u32()?)),
-        DW_FORM_RNGLISTX => Value::Num(r.uleb()?),
         DW_FORM_STRING => {
             r.cstr()?;
             Value::Other
