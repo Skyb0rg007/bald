@@ -1,4 +1,6 @@
 use super::*;
+use crate::bitstream::tests::runtime_input;
+use std::cell::Cell;
 fn names() -> Vec<String> {
     [
         "sin", "sinf", "sinl", "cos", "cosf", "memcpy", "memmove", "memset", "fma", "fmaf",
@@ -61,7 +63,7 @@ unsafe extern "C" fn libcalls(_: *const c_char, _: usize, context: *mut c_void, 
         unsafe { emit(context, 1, name.as_ptr().cast(), name.len(), 0) };
     }
 }
-thread_local! { static RECONSTRUCTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+thread_local! { static RECONSTRUCTIONS: Cell<usize> = const { Cell::new(0) }; }
 unsafe extern "C" fn bitcode(_: *const c_char, _: usize, context: *mut c_void, emit: Emit) -> u32 {
     RECONSTRUCTIONS.with(|count| count.set(count.get() + 1));
     let name = b"llvm.sin.f64";
@@ -73,7 +75,6 @@ unsafe extern "C" fn intrinsic(data: *const c_char, size: usize) -> u32 {
 }
 #[test]
 fn rust_names_combine_inputs_and_preserve_conservative_errors() {
-    use crate::bitstream::tests::runtime_input;
     let runtime = Runtime {
         libcalls,
         bitcode_symbols: bitcode,
@@ -114,7 +115,7 @@ fn failed_llvm_reconstruction_keeps_all_runtime_candidates() {
         bitcode_symbols: fail,
         intrinsic,
     };
-    let sin = crate::bitstream::tests::runtime_input(b"llvm.sin.f64", b"LLVM");
+    let sin = runtime_input(b"llvm.sin.f64", b"LLVM");
     assert_eq!(
         runtime
             .symbols(b"wasm32", &[&sin, b"BC\xc0\xde"], b"LLVM")
