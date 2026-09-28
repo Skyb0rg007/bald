@@ -1,6 +1,6 @@
 use super::{
     CommonState, DiagnosticsState, ElfLayoutState, IcfArg, OptimizationState, PathBuf, Result,
-    bail, check_oformat, fnv1a, note_aux_file, parse_remap_rule, read_remap_file,
+    bail, check_oformat, fnv1a, parse_remap_rule, read_remap_file,
 };
 use anyhow::Context as _;
 
@@ -68,7 +68,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 Some((_, value)) => value,
                 None => next(arg)?,
             };
-            note_aux_file(&mut state.common.aux_files, path);
+            state.common.aux_files.push(path.into());
             let bytes = std::fs::read(bald_chroot::resolve(path.as_ref()))
                 .with_context(|| format!("cannot read {path}"))?;
             state.common.aux_hash = state.common.aux_hash.rotate_left(5) ^ fnv1a(&bytes);
@@ -96,13 +96,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         s if s.starts_with("--call-graph-ordering-file=") || s == "--call-graph-ordering-file" => {
             let path = match s.strip_prefix("--call-graph-ordering-file=") {
-                Some(p) => p.to_string(),
-                None => next(arg)?.to_string(),
+                Some(p) => p,
+                None => next(arg)?,
             };
-            call_graph_file(&path, state.common, state.optimization)?;
+            call_graph_file(path, state.common, state.optimization)?;
         }
         "--print-symbol-order" => {
-            state.diagnostics.print_symbol_order = Some(PathBuf::from(next(arg)?.to_string()))
+            state.diagnostics.print_symbol_order = Some(PathBuf::from(next(arg)?))
         }
         s if s.starts_with("--print-symbol-order=") => {
             state.diagnostics.print_symbol_order =
@@ -165,8 +165,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--icf=safe" => state.common.icf = IcfArg::Safe,
         "--icf=none" | "--no-icf" => state.common.icf = IcfArg::None,
         "--icf" => {
-            let m = next(arg)?;
-            state.common.icf = match m {
+            state.common.icf = match next(arg)? {
                 "all" => IcfArg::All,
                 "safe" => IcfArg::Safe,
                 "none" => IcfArg::None,
@@ -184,7 +183,7 @@ pub fn call_graph_file(
     common: &mut CommonState,
     optimization: &mut OptimizationState,
 ) -> Result<()> {
-    note_aux_file(&mut common.aux_files, path);
+    common.aux_files.push(path.into());
     let text = std::fs::read_to_string(bald_chroot::resolve(path.as_ref()))
         .with_context(|| format!("cannot read {path}"))?;
     common.aux_hash = common.aux_hash.rotate_left(5) ^ fnv1a(text.as_bytes());

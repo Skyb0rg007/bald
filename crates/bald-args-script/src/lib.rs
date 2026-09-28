@@ -11,13 +11,8 @@ fn chroot<P: AsRef<Path> + ?Sized>(path: &P) -> std::borrow::Cow<'_, Path> {
     bald_chroot::resolve(path.as_ref())
 }
 
-/// Record a non-object file opened while parsing this command line.
-pub fn note_aux_file(aux_files: &mut Vec<PathBuf>, path: impl Into<PathBuf>) {
-    aux_files.push(path.into());
-}
-
 pub fn read_symbol_list(aux_files: &mut Vec<PathBuf>, path: &str) -> Result<Vec<Vec<u8>>> {
-    note_aux_file(aux_files, path);
+    aux_files.push(path.into());
     let text = std::fs::read(chroot(path))
         .with_context(|| format!("reading --retain-symbols-file {path}"))?;
     Ok(text
@@ -45,7 +40,7 @@ pub fn read_remap_file(
     rules: &mut Vec<(String, String)>,
     aux_hash: &mut u64,
 ) -> Result<()> {
-    note_aux_file(aux_files, path);
+    aux_files.push(path.into());
     let text =
         std::fs::read_to_string(chroot(path)).with_context(|| format!("cannot read {path}"))?;
     *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(text.as_bytes());
@@ -118,7 +113,7 @@ pub fn apply_linker_script(
 }
 
 /// What a `-T` script asks of the input list.
-pub enum ScriptInputs {
+enum ScriptInputs {
     /// Nothing: no INPUT/GROUP entries.
     None,
     /// A file list and nothing else.
@@ -131,15 +126,11 @@ pub enum ScriptInputs {
 
 /// Read and parse a `-T` linker script, applying everything in it that is
 /// not an input: the SECTIONS command, ENTRY, SEARCH_DIR.
-pub fn load_linker_script(
-    path: &str,
-    state: &mut LinkerScriptState<'_, '_>,
-) -> Result<ScriptInputs> {
-    note_aux_file(state.aux_files, path);
+fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Result<ScriptInputs> {
+    state.aux_files.push(path.into());
     let text = std::fs::read_to_string(chroot(path))
         .with_context(|| format!("cannot read linker script {path}"))?;
-    // Like a version script: the null-link fast path must re-link when the
-    // script's CONTENT changes, not only when its name does.
+    // The null-link fast path must relink when the content changes.
     *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
     // `INCLUDE "file"` resolves against the including script's directory,
     // then the -L search path, as GNU ld resolves it. Included content is
@@ -219,7 +210,7 @@ pub fn load_linker_script(
 /// Turn a script's INPUT/GROUP entries into inputs. A `-lfoo` entry searches
 /// like any other -l; a relative name resolves against the script's own
 /// directory first, as GNU ld resolves it.
-pub fn push_script_inputs<'arg>(
+fn push_script_inputs<'arg>(
     entries: Vec<bald_script_types::ScriptInput>,
     script_path: &str,
     inputs: &mut Vec<Input<'arg>>,
@@ -263,11 +254,10 @@ pub fn load_version_script(
     text_out: &mut Vec<String>,
     aux_hash: &mut u64,
 ) -> Result<()> {
-    note_aux_file(aux_files, path);
+    aux_files.push(path.into());
     let text = std::fs::read_to_string(chroot(path))
         .with_context(|| format!("cannot read version script {path}"))?;
-    // Fold the script's CONTENT into the aux hash: the null-link fast path
-    // must re-link when the script changes even if the command line didn't.
+    // The null-link fast path must relink when the content changes.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
     // Parsed here only to report the error against the file it came from;
     // the accumulated text is parsed as one script below.
@@ -282,11 +272,10 @@ pub fn load_dynamic_list(
     list: &mut Option<bald_version_script::DynamicList>,
     aux_hash: &mut u64,
 ) -> Result<()> {
-    note_aux_file(aux_files, path);
+    aux_files.push(path.into());
     let text = std::fs::read_to_string(chroot(path))
         .with_context(|| format!("cannot read dynamic list {path}"))?;
-    // Same reasoning as a version script: the null-link fast path has to
-    // re-link when the file's content changes, not only its name.
+    // The null-link fast path must relink when the content changes.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
     let patterns =
         bald_version_script::DynamicList::parse_file(&text).with_context(|| path.to_string())?;
