@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 
-use crate::elf_core::{TestDir, elf_x86_64_host};
+use crate::bald_executable;
+use crate::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use crate::elf_fixtures::PLAIN;
 use crate::elf_libc::bald_as_ld;
 use crate::elf_tools::readelf;
@@ -33,6 +34,22 @@ pub fn driver(t: &TestDir, program: &str) -> Command {
     let mut command = Command::new(program);
     command.arg(format!("-B{}", bald_as_ld(t).display()));
     command
+}
+
+/// Link `t`'s objects into `name` with `args` and environment `envs`,
+/// returning the image's bytes.
+pub fn link_image(t: &TestDir, name: &str, args: &[&str], envs: &[(&str, &str)]) -> Vec<u8> {
+    let image = t.path(name);
+    output_ok(
+        Command::new(bald_executable())
+            .envs(envs.iter().copied())
+            .args(args)
+            .arg("-o")
+            .arg(&image)
+            .args(&t.objects),
+        "bald",
+    );
+    std::fs::read(image).unwrap()
 }
 
 /// Assert that a finished command succeeded, showing its stderr if not.

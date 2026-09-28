@@ -4,10 +4,20 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_dynamic::elf_dynamic::*;
 use bald_test_support_elf::elf_cache::*;
 use bald_test_support_elf::elf_harness::*;
 use std::process::Command;
+
+const DRIFT_FLAGS: &[&str] = &["-O1", "-ffunction-sections", "-fno-pic"];
+const UNCACHED: &[(&str, &str)] = &[("BALD_CACHE", "0")];
+
+/// Rewrite `path` with its own bytes: a new mtime, the same content.
+fn churn(path: &std::path::Path) {
+    let bytes = std::fs::read(path).unwrap();
+    std::fs::write(path, bytes).unwrap();
+}
 
 #[test]
 fn full_relink_overwrites_poisoned_tail_padding() {
@@ -27,21 +37,14 @@ fn full_relink_overwrites_poisoned_tail_padding() {
         );
         let exe = t.path("out");
         let link = || {
-            let result = Command::new(env!("CARGO_BIN_EXE_bald"))
-                .env("BALD_CACHE", "off")
-                .args(["--no-fork", "--build-id=sha1", "-o"])
-                .arg(&exe)
-                .args(&t.objects)
-                .output()
-                .unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
+            link_image(
+                &t,
+                "out",
+                &["--no-fork", "--build-id=sha1"],
+                &[("BALD_CACHE", "off")],
+            )
         };
-        link();
-        let fresh = std::fs::read(&exe).unwrap();
+        let fresh = link();
         let inode = std::fs::metadata(&exe).unwrap().ino();
         std::fs::write(&exe, vec![0xa5; fresh.len()]).unwrap();
         link();
@@ -60,8 +63,7 @@ fn fast_relink_null_and_touch() {
     t.compile("a.s", FAST_A_ASM, &[]);
     t.compile("start.s", FAST_START_ASM, &[]);
     let (exe, out) = t.link(&["--no-fork", "--stats"]);
-    assert!(out.status.success());
-    assert_eq!(relink_verdict(&out), "full");
+    assert_verdict(&out, "full");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
     let cache = t.path("out.bald-cache");
     assert_eq!(
@@ -72,13 +74,7 @@ fn fast_relink_null_and_touch() {
 
     // Unchanged relink: null.
     let (_, out) = t.link(&["--no-fork", "--stats"]);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "null",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "null");
     assert_eq!(
         std::fs::read(&cache).unwrap()[102],
         1,
@@ -86,32 +82,14 @@ fn fast_relink_null_and_touch() {
     );
 
     // Timestamp churn with identical bytes: still null (content-verified).
-    let obj = t.path("a.o");
-    let bytes = std::fs::read(&obj).unwrap();
-    std::fs::write(&obj, &bytes).unwrap();
+    churn(&t.path("a.o"));
     let (exe, out) = t.link(&["--no-fork", "--stats"]);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "null",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "null");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
 
-    // A subsequent full link clears the advisory hint even when the cache's
-    // structural tables remain reusable and persist() only updates fields in
-    // place. This is what keeps ordinary edit/full loops on their established
-    // pool lifecycle.
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .arg("-o")
-        .arg(&exe)
-        .args(["--no-fork", "--stats", "--incremental"])
-        .args(&t.objects)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert_eq!(relink_verdict(&out), "full");
+    // A full link clears the hint even when it only updates the cache in place.
+    let (_, out) = t.link(&["--no-fork", "--stats", "--incremental"]);
+    assert_verdict(&out, "full");
     assert_eq!(
         std::fs::read(&cache).unwrap()[102],
         0,
@@ -128,37 +106,18 @@ fn fast_relink_patch_matches_scratch_link() {
     t.compile("a.s", FAST_A_ASM, &[]);
     t.compile("start.s", FAST_START_ASM, &[]);
     let (exe, out) = t.link(&["--no-fork", "--stats"]);
-    assert!(out.status.success());
+    assert_success(&out);
     assert_eq!(run(&exe).status.code(), Some(0x2a));
 
     // Same-size edit: the imm32 constant changes, shape does not.
-    // (compile() pushes to the object list; pop the duplicate entry.)
-    t.compile("a.s", &FAST_A_ASM.replace("$0x2a", "$0x3b"), &[]);
-    t.objects.pop();
+    t.obj("a.s", &FAST_A_ASM.replace("$0x2a", "$0x3b"), &[]);
     let (exe, out) = t.link(&["--no-fork", "--stats"]);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "patch",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(0x3b));
 
-    // The invariant: the patched output is byte-identical to a from-scratch
-    // full link of the same inputs.
-    let scratch = t.path("scratch");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .arg("--no-fork")
-        .arg("-o")
-        .arg(&scratch)
-        .args(&t.objects)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
     assert_eq!(
         std::fs::read(&exe).unwrap(),
-        std::fs::read(&scratch).unwrap(),
+        link_image(&t, "scratch", &["--no-fork"], &[]),
         "patched output differs from a scratch full link"
     );
 }
@@ -173,8 +132,7 @@ fn fast_relink_follows_positional_input_renames() {
     t.compile("start.s", FAST_START_ASM, &[]);
     let args = ["--no-fork", "--incremental", "--stats"];
     let (_exe, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(relink_verdict(&out), "full");
+    assert_verdict(&out, "full");
 
     // Rust changes the hash in each codegen object's filename after an edit.
     // Preserve position and path length, move the exact same bytes, and prove
@@ -183,49 +141,28 @@ fn fast_relink_follows_positional_input_renames() {
     std::fs::rename(&t.objects[0], &renamed).unwrap();
     t.objects[0] = renamed;
     let (exe, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "null",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "null");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
 
     // The cache paths and strict command hash were committed in place, so a
     // repeat invocation is an ordinary stat-only null link.
     let (_, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(relink_verdict(&out), "null");
+    assert_verdict(&out, "null");
 
     // A real shape-preserving edit at the renamed path still enters the
     // existing patch proof, and the result keeps its scratch-identity rule.
-    t.compile("b.s", &FAST_A_ASM.replace("$0x2a", "$0x4d"), &[]);
-    t.objects.pop();
+    t.obj("b.s", &FAST_A_ASM.replace("$0x2a", "$0x4d"), &[]);
     let (exe, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "patch",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(0x4d));
 
     // And the two events may occur in one invocation, which is Cargo's real
     // shape: a fresh hashed name whose bytes also contain the source edit.
-    t.compile("c.s", &FAST_A_ASM.replace("$0x2a", "$0x5e"), &[]);
-    let combined = t.objects.pop().unwrap();
+    let combined = t.obj("c.s", &FAST_A_ASM.replace("$0x2a", "$0x5e"), &[]);
     std::fs::remove_file(&t.objects[0]).unwrap();
     t.objects[0] = combined;
     let (exe, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "patch",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(0x5e));
 
     // Variable-length path rewrites would require moving cache fields; the
@@ -234,20 +171,18 @@ fn fast_relink_follows_positional_input_renames() {
     std::fs::rename(&t.objects[0], &longer).unwrap();
     t.objects[0] = longer;
     let (exe, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(relink_verdict(&out), "full");
+    assert_verdict(&out, "full");
     assert_eq!(run(&exe).status.code(), Some(0x5e));
 
-    let scratch = t.path("rename-scratch");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--incremental", "-o"])
-        .arg(&scratch)
-        .args(&t.objects)
-        .env("BALD_CACHE", "0")
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert_eq!(std::fs::read(exe).unwrap(), std::fs::read(scratch).unwrap());
+    assert_eq!(
+        std::fs::read(exe).unwrap(),
+        link_image(
+            &t,
+            "rename-scratch",
+            &["--no-fork", "--incremental"],
+            UNCACHED
+        )
+    );
 }
 
 #[test]
@@ -272,13 +207,13 @@ fn fast_relink_patches_more_than_eight_files() {
     t.compile("start.s", &start, &[]);
     let args = ["--no-fork", "--stats"];
     let (exe, out) = t.link(&args);
-    assert!(out.status.success());
+    assert_success(&out);
     assert_eq!(run(&exe).status.code(), Some(224));
 
     // The old eight-file limit forced this otherwise-valid batch through a
     // full link. Every edit preserves object and section shape.
     for i in 0..FILES {
-        t.compile(
+        t.obj(
             &format!("f{i}.s"),
             &format!(
                 ".globl value{i}\nvalue{i}:\n    movl ${}, %eax\n    ret\n",
@@ -286,30 +221,14 @@ fn fast_relink_patches_more_than_eight_files() {
             ),
             &[],
         );
-        t.objects.pop();
     }
     let (exe, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "patch",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(32));
 
-    let scratch = t.path("scratch");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .arg("--no-fork")
-        .arg("-o")
-        .arg(&scratch)
-        .args(&t.objects)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
     assert_eq!(
         std::fs::read(&exe).unwrap(),
-        std::fs::read(&scratch).unwrap(),
+        link_image(&t, "scratch", &["--no-fork"], &[]),
         "multi-file patch differs from a scratch full link"
     );
 
@@ -318,86 +237,45 @@ fn fast_relink_patches_more_than_eight_files() {
     // candidate. Repair records update the cache while the edit still forms
     // a patch, and the following invocation should therefore be a pure null.
     for i in 1..FILES {
-        let object = t.path(&format!("f{i}.o"));
-        let bytes = std::fs::read(&object).unwrap();
-        std::fs::write(&object, bytes).unwrap();
+        churn(&t.path(&format!("f{i}.o")));
     }
-    t.compile(
+    t.obj(
         "f0.s",
         ".globl value0\nvalue0:\n    movl $2, %eax\n    ret\n",
         &[],
     );
-    t.objects.pop();
     let (exe, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "patch",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(33));
 
-    let scratch = t.path("scratch-mixed");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .arg("--no-fork")
-        .arg("-o")
-        .arg(&scratch)
-        .args(&t.objects)
-        .env("BALD_CACHE", "0")
-        .output()
-        .unwrap();
-    assert!(out.status.success());
     assert_eq!(
         std::fs::read(&exe).unwrap(),
-        std::fs::read(scratch).unwrap()
+        link_image(&t, "scratch-mixed", &["--no-fork"], UNCACHED)
     );
 
     let (_, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "null",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "null");
 
     // One rejecting proof must cancel the parallel batch and take a correct
     // full link. Keep the other 63 files in the candidate set as identical
     // rewrites so this cannot accidentally exercise the serial small-batch
     // path.
     for i in 1..FILES {
-        let object = t.path(&format!("f{i}.o"));
-        let bytes = std::fs::read(&object).unwrap();
-        std::fs::write(&object, bytes).unwrap();
+        churn(&t.path(&format!("f{i}.o")));
     }
-    t.compile(
+    t.obj(
         "f0.s",
         ".globl value0\nvalue0:\n    nop\n    movl $2, %eax\n    ret\n",
         &[],
     );
-    t.objects.pop();
     let (exe, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "full",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "full");
     assert_eq!(run(&exe).status.code(), Some(33));
 
-    let scratch = t.path("scratch-reject");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .arg("--no-fork")
-        .arg("-o")
-        .arg(&scratch)
-        .args(&t.objects)
-        .env("BALD_CACHE", "0")
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert_eq!(std::fs::read(exe).unwrap(), std::fs::read(scratch).unwrap());
+    assert_eq!(
+        std::fs::read(exe).unwrap(),
+        link_image(&t, "scratch-reject", &["--no-fork"], UNCACHED)
+    );
 }
 
 #[test]
@@ -409,43 +287,26 @@ fn fast_relink_shape_drift_falls_back_to_full() {
     t.compile("a.s", FAST_A_ASM, &[]);
     t.compile("start.s", FAST_START_ASM, &[]);
     let (_, out) = t.link(&["--no-fork", "--stats"]);
-    assert!(out.status.success());
+    assert_success(&out);
 
     // A size-changing edit (extra instruction) must be a full link.
-    t.compile(
+    t.obj(
         "a.s",
         &FAST_A_ASM.replace("    ret", "    nop\n    ret"),
         &[],
     );
-    t.objects.pop();
     let (exe, out) = t.link(&["--no-fork", "--stats"]);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "full",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "full");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
 
-    // A relocation-window byte edit (different target symbol value via a
-    // new data byte layout) — change what the lea points at by renaming
-    // the data label's contents: keep it simple and edit the reloc's
-    // ADDEND source line instead, which perturbs the rela section.
-    t.compile(
+    // An addend edit changes the relocation section, not just bytes.
+    t.obj(
         "a.s",
         &FAST_A_ASM.replace("lea msg(%rip)", "lea msg+1(%rip)"),
         &[],
     );
-    t.objects.pop();
     let (_, out) = t.link(&["--no-fork", "--stats"]);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "full",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "full");
 }
 
 #[test]
@@ -461,49 +322,24 @@ fn incremental_mode_layout_is_deterministic_and_runs() {
     let first = std::fs::read(&exe).unwrap();
 
     // Deterministic: a scratch incremental link reproduces the bytes.
-    let scratch = t.path("scratch");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--incremental", "-o"])
-        .arg(&scratch)
-        .args(&t.objects)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert_eq!(first, std::fs::read(&scratch).unwrap());
+    assert_eq!(
+        first,
+        link_image(&t, "scratch", &["--no-fork", "--incremental"], &[])
+    );
 
     // Padded layout differs from the unpadded one (the slack is real)...
-    let plain = t.path("plain");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-o"])
-        .arg(&plain)
-        .args(&t.objects)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert_ne!(first, std::fs::read(&plain).unwrap());
+    assert_ne!(first, link_image(&t, "plain", &["--no-fork"], &[]));
 
     // ...and the whole fast-relink ladder still composes with the mode:
     // an unchanged relink is null, a same-shape edit patches, and the
     // patch equals a scratch incremental link.
     let (_, out) = t.link(&["--no-fork", "--incremental", "--stats"]);
-    assert!(out.status.success());
+    assert_success(&out);
     let (_, out) = t.link(&["--no-fork", "--incremental", "--stats"]);
-    assert_eq!(
-        relink_verdict(&out),
-        "null",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    t.compile("a.s", &FAST_A_ASM.replace("$0x2a", "$0x4d"), &[]);
-    t.objects.pop();
+    assert_verdict(&out, "null");
+    t.obj("a.s", &FAST_A_ASM.replace("$0x2a", "$0x4d"), &[]);
     let (exe, out) = t.link(&["--no-fork", "--incremental", "--stats"]);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "patch",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(0x4d));
 }
 
@@ -536,68 +372,39 @@ msg: .byte 1
     t.compile("start.s", FAST_START_ASM, &[]);
     let args = ["--no-fork", "--incremental", "--stats"];
     let (exe, out) = t.link(&args);
-    assert!(out.status.success());
+    assert_success(&out);
     assert_eq!(run(&exe).status.code(), Some(0x2a));
 
     // Grow the function AND move its relocations (insert at the top):
     // still inside the ~18-byte section's quantized slot.
-    t.compile(
+    t.obj(
         "a.s",
         &DRIFT_A.replace("value:\n", "value:\n    .fill 8, 1, 0x90\n"),
         &[],
     );
-    t.objects.pop();
     let (exe, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "patch",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
 
     // The invariant: identical to a from-scratch incremental link.
-    let scratch = t.path("scratch");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--incremental", "-o"])
-        .arg(&scratch)
-        .args(&t.objects)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
     assert_eq!(
         std::fs::read(&exe).unwrap(),
-        std::fs::read(&scratch).unwrap()
+        link_image(&t, "scratch", &["--no-fork", "--incremental"], &[])
     );
 
     // Shrink back (also a drift patch), then overflow the slot (full link).
-    t.compile("a.s", DRIFT_A, &[]);
-    t.objects.pop();
+    t.obj("a.s", DRIFT_A, &[]);
     let (exe, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "patch",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
 
-    t.compile(
+    t.obj(
         "a.s",
         &DRIFT_A.replace("value:\n", "value:\n    .fill 200, 1, 0x90\n"),
         &[],
     );
-    t.objects.pop();
     let (exe, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "full",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "full");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
 }
 
@@ -616,58 +423,32 @@ fn incremental_c_function_edit_patches() {
         "-fno-asynchronous-unwind-tables",
         "-fno-pic",
     ];
-    const MAIN: &str = r#"
-int value(int x);
-void _start(void) {
-    int r = value(5);
-    __asm__ volatile("mov $60, %%eax; mov %0, %%edi; syscall" :: "r"(r) : "eax", "edi");
-}
-"#;
     let mut t = TestDir::new();
     t.compile(
         "f.c",
         "int value(int x) { int a = x + 7; return a * 3; }\n",
         FLAGS,
     );
-    t.compile("main.c", MAIN, FLAGS);
+    t.compile("main.c", DRIFT_MAIN, FLAGS);
     let args = ["--no-fork", "--incremental", "--stats"];
     let (exe, out) = t.link(&args);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     assert_eq!(run(&exe).status.code(), Some(36));
 
     // Body edit: size and st_size both change.
-    t.compile(
+    t.obj(
         "f.c",
         "int value(int x) { int a = x + 7; a *= 3; return a + 10; }\n",
         FLAGS,
     );
-    t.objects.pop();
     let (exe, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "patch",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(46));
 
     // Identity vs scratch, including the repaired st_size in the symtab.
-    let scratch = t.path("scratch");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--incremental", "-o"])
-        .arg(&scratch)
-        .args(&t.objects)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
     assert_eq!(
         std::fs::read(&exe).unwrap(),
-        std::fs::read(&scratch).unwrap()
+        link_image(&t, "scratch", &["--no-fork", "--incremental"], &[])
     );
 }
 
@@ -683,60 +464,33 @@ fn incremental_c_eh_frame_edit_patches() {
     // the linker-written fields (CIE pointer, pc_begin). The extern call
     // makes value() a real frame (prologue/epilogue CFI rows), so the CFI
     // delta actually changes, not just pc_range.
-    const FLAGS: &[&str] = &["-O1", "-ffunction-sections", "-fno-pic"];
-    const MAIN: &str = r#"
-int value(int x);
-void _start(void) {
-    int r = value(5);
-    __asm__ volatile("mov $60, %%eax; mov %0, %%edi; syscall" :: "r"(r) : "eax", "edi");
-}
-"#;
     let mut t = TestDir::new();
-    t.compile("h.c", "int helper(int x) { return x * 2; }\n", FLAGS);
+    t.compile("h.c", "int helper(int x) { return x * 2; }\n", DRIFT_FLAGS);
     t.compile(
         "f.c",
         "int helper(int);\nint value(int x) { int a = helper(x) + 7; return a * 3; }\n",
-        FLAGS,
+        DRIFT_FLAGS,
     );
-    t.compile("main.c", MAIN, FLAGS);
+    t.compile("main.c", DRIFT_MAIN, DRIFT_FLAGS);
     let args = ["--no-fork", "--incremental", "--stats"];
     let (exe, out) = t.link(&args);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     assert_eq!(run(&exe).status.code(), Some(51));
 
-    t.compile(
+    t.obj(
         "f.c",
         "int helper(int);\nint value(int x) { int a = helper(x) + 7; a *= 3; a ^= 12; return a + 10; }\n",
-        FLAGS,
+        DRIFT_FLAGS,
     );
-    t.objects.pop();
     let (exe, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "patch",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(73));
 
     // Identity vs scratch: the repaired FDE (new pc_range, new CFI advance
     // delta) must match what a from-nothing incremental link produces.
-    let scratch = t.path("scratch");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--incremental", "-o"])
-        .arg(&scratch)
-        .args(&t.objects)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
     assert_eq!(
         std::fs::read(&exe).unwrap(),
-        std::fs::read(&scratch).unwrap()
+        link_image(&t, "scratch", &["--no-fork", "--incremental"], &[])
     );
 }
 
@@ -776,40 +530,19 @@ fn incremental_shared_lib_exported_edit_patches() {
             args.push("-s");
         }
         let (_so, out) = t.link(&args);
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert_success(&out);
 
-        t.compile(
+        t.obj(
             "lib.c",
             "int value(int x) { int a = x + 7; a *= 3; a ^= 12; a += x; return a + 10; }\n",
             FLAGS,
         );
-        t.objects.pop();
         let (so, out) = t.link(&args);
-        assert!(out.status.success());
-        assert_eq!(
-            relink_verdict(&out),
-            "patch",
-            "strip={strip}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-
-        let scratch = t.path("scratch.so");
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(&args)
-            .arg("-o")
-            .arg(&scratch)
-            .args(&t.objects)
-            .output()
-            .unwrap();
-        assert!(out.status.success());
+        assert_verdict(&out, "patch");
         assert_eq!(
             std::fs::read(&so).unwrap(),
-            std::fs::read(&scratch).unwrap(),
-            "strip={strip}"
+            link_image(&t, "scratch.so", &args, &[]),
+            "strip={strip}, large={large}"
         );
     }
 }
@@ -819,12 +552,8 @@ fn output_identical_across_thread_counts() {
     if !x86_64_host() {
         return;
     }
-    // The sharded design PROMISES bit-identical output regardless of worker
-    // count — shard assignment, intern order, and every prefix sum are
-    // functions of command-line order, never of scheduling. Nothing had
-    // ever pinned that promise. Nontrivial inputs on purpose: cross-file
-    // calls, mergeable strings shared across objects, per-function
-    // sections.
+    // Sharding depends only on command-line order, never on scheduling.
+    // Cross-file calls, shared mergeable strings and per-function sections.
     const FLAGS: &[&str] = &["-O1", "-ffunction-sections"];
     let mut t = TestDir::new();
     for i in 0..12 {
@@ -849,28 +578,16 @@ fn output_identical_across_thread_counts() {
         ".globl _start\n.text\n_start:\n mov $5, %edi\n call g0\n mov %eax, %edi\n mov $60, %rax\n syscall\n",
         &[],
     );
-    let out_for = |threads: Option<&str>, name: &str| -> Vec<u8> {
-        let exe = t.path(name);
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
-        cmd.args(["--no-fork", "-o"]).arg(&exe).args(&t.objects);
-        if let Some(n) = threads {
-            cmd.env("RAYON_NUM_THREADS", n);
-        }
-        let out = cmd.output().unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+    let deflt = link_image(&t, "out.def", &["--no-fork"], &[]);
+    for threads in ["1", "2", "3"] {
+        let image = link_image(
+            &t,
+            &format!("out.{threads}"),
+            &["--no-fork"],
+            &[("RAYON_NUM_THREADS", threads)],
         );
-        std::fs::read(&exe).unwrap()
-    };
-    let deflt = out_for(None, "out.def");
-    let one = out_for(Some("1"), "out.1");
-    let two = out_for(Some("2"), "out.2");
-    let three = out_for(Some("3"), "out.3");
-    assert_eq!(deflt, one, "default vs 1 thread");
-    assert_eq!(deflt, two, "default vs 2 threads");
-    assert_eq!(deflt, three, "default vs 3 threads");
+        assert_eq!(deflt, image, "default vs {threads} threads");
+    }
 }
 
 #[test]
@@ -878,24 +595,16 @@ fn corrupted_cache_never_changes_output() {
     if !x86_64_host() {
         return;
     }
-    // The warm-relink cache is an UNTRUSTED accelerator: any corruption —
-    // truncation, bit flips anywhere, garbage magic — must at worst force
-    // a full relink, and the output must stay byte-identical to the
-    // pristine link. Exercised in both regimes: unchanged inputs (null
-    // verdict territory) and a content-identical rewrite of one object
-    // (mtime churn, so the verification paths actually read the blob).
-    const FLAGS: &[&str] = &["-O1", "-ffunction-sections", "-fno-pic"];
+    // The cache is untrusted: truncation, bit flips or bad magic may cost a
+    // full relink but never change the output, with inputs unchanged or
+    // rewritten with the same bytes (so verification reads the blob).
     let mut t = TestDir::new();
     t.compile(
         "f.c",
         "int value(int x) { int a = x + 7; a *= 3; return a + 10; }\n",
-        FLAGS,
+        DRIFT_FLAGS,
     );
-    t.compile(
-        "main.c",
-        "int value(int x);\nvoid _start(void) {\n    int r = value(5);\n    __asm__ volatile(\"mov $60, %%eax; mov %0, %%edi; syscall\" :: \"r\"(r) : \"eax\", \"edi\");\n}\n",
-        FLAGS,
-    );
+    t.compile("main.c", DRIFT_MAIN, DRIFT_FLAGS);
     let args = ["--no-fork", "--incremental"];
     let exe = t.link_ok(&args);
     let reference = std::fs::read(&exe).unwrap();
@@ -914,7 +623,6 @@ fn corrupted_cache_never_changes_output() {
     assert!(pristine.len() > 200, "cache suspiciously small");
 
     let f_obj = t.objects[0].clone();
-    let f_bytes = std::fs::read(&f_obj).unwrap();
     let mut variants: Vec<Vec<u8>> = Vec::new();
     for cut in [0usize, 7, 63, pristine.len() / 3, pristine.len() - 1] {
         variants.push(pristine[..cut.min(pristine.len())].to_vec());
@@ -938,22 +646,21 @@ fn corrupted_cache_never_changes_output() {
     variants.push(garbage);
 
     for (k, v) in variants.iter().enumerate() {
-        for churn in [false, true] {
+        for rewrite in [false, true] {
             std::fs::write(&cache_path, v).unwrap();
-            if churn {
-                // Content-identical rewrite: new mtime, same bytes.
-                std::fs::write(&f_obj, &f_bytes).unwrap();
+            if rewrite {
+                churn(&f_obj);
             }
             let (exe, out) = t.link(&args);
             assert!(
                 out.status.success(),
-                "variant {k} churn {churn} failed:\n{}",
+                "variant {k} churn {rewrite} failed:\n{}",
                 String::from_utf8_lossy(&out.stderr)
             );
             assert_eq!(
                 std::fs::read(&exe).unwrap(),
                 reference,
-                "variant {k} churn {churn} changed the output"
+                "variant {k} churn {rewrite} changed the output"
             );
         }
     }
@@ -964,12 +671,8 @@ fn more_than_64k_sections_links_and_runs() {
     if !x86_64_host() {
         return;
     }
-    // 65280+ sections push the section count into section 0's sh_size and
-    // symbols into SHT_SYMTAB_SHNDX (st_shndx = SHN_XINDEX, real index in
-    // a parallel u32 table). The entry path calls a function defined in
-    // one of the LAST sections, so its resolution must go through the
-    // extended table — a linker that reads the raw 0xffff either errors
-    // or binds the wrong section.
+    // Past 0xff00 sections the count lives in section 0 and symbols need
+    // SHT_SYMTAB_SHNDX; the entry calls into one of the last sections.
     let mut src = String::with_capacity(4 << 20);
     src.push_str(".globl _start\n.section .text.start,\"ax\"\n_start:\n call fend\n mov $60, %eax\n syscall\n");
     for i in 0..65400 {
@@ -979,11 +682,7 @@ fn more_than_64k_sections_links_and_runs() {
     let mut t = TestDir::new();
     t.compile("big.s", &src, &[]);
     let (exe, out) = t.link(&["--no-fork"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     let bytes = std::fs::read(&exe).unwrap();
     let shoff = usize::try_from(u64::from_le_bytes(bytes[0x28..0x30].try_into().unwrap())).unwrap();
     assert_eq!(
@@ -1008,63 +707,44 @@ fn executable_auto_exports_definitions_a_dso_touches() {
     if !x86_64_host() {
         return;
     }
-    // A definition in the EXECUTABLE that a linked shared library
-    // references (or also defines) must land in the executable's dynsym
-    // WITHOUT --export-dynamic, or the runtime linker binds the library's
-    // side to its own copy and the two halves of the program silently
-    // disagree. Found by differential fuzzing (round 68): a common split
-    // across the boundary read as zero on one side. Both shapes here: a
-    // back-reference from the .so to an exe function AND to exe data,
-    // with the .so built by bald too.
+    // Without --export-dynamic, executable definitions a linked (bald-built)
+    // DSO references, function and data alike, must still reach .dynsym.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let dir = t.dir.path().to_str().unwrap().to_string();
 
-    let libsrc = t.path("impl.c");
-    std::fs::write(
-        &libsrc,
+    let libsrc = write_file(
+        &t,
+        "impl.c",
         "extern int exe_state;\nint exe_hook(int);\n\
          int lib_go(int x) { exe_state += 7; return exe_hook(x) + exe_state; }\n",
-    )
-    .unwrap();
+    );
     let so = t.path("libback.so");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-shared", "-fpic", "-o"])
-        .arg(&so)
-        .arg(&libsrc)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-shared", "-fpic", "-o"])
+            .arg(&so)
+            .arg(&libsrc),
+        "gcc -shared",
     );
 
-    let mainsrc = t.path("main.c");
-    std::fs::write(
-        &mainsrc,
+    let mainsrc = write_file(
+        &t,
+        "main.c",
         "int exe_state = 3;\nint exe_hook(int x) { return x * 2; }\n\
          int lib_go(int);\nint main(void) { return lib_go(5); }\n",
-    )
-    .unwrap();
+    );
     let exe = t.path("main.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&mainsrc)
-        .args(["-L", &dir, "-lback"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-no-pie", "-o"])
+            .arg(&exe)
+            .arg(&mainsrc)
+            .args(["-L", &dir, "-lback"]),
+        "gcc",
     );
     // lib_go: exe_state 3+7=10, exe_hook(5)=10, return 20. A miss on the
     // export gives a load-time unresolved error or a wrong sum.
@@ -1085,15 +765,11 @@ fn tampered_output_recovers_byte_identical() {
     if !x86_64_host() {
         return;
     }
-    // The output file itself is part of the null-link proof (size, mtime,
-    // inode). A crashed previous link, disk trouble, or a stray tool
-    // touching the output must never let a later relink serve stale or
-    // corrupt bytes: every tamper shape here has to end byte-identical to
-    // the pristine link.
-    const FLAGS: &[&str] = &["-O1", "-ffunction-sections", "-fno-pic"];
+    // The output's size, mtime and inode feed the null-link proof; a relink
+    // after any tampering must restore the pristine bytes.
     let mut t = TestDir::new();
-    t.compile("f.c", DRIFT_F_BASE, FLAGS);
-    t.compile("main.c", DRIFT_MAIN, FLAGS);
+    t.compile("f.c", DRIFT_F_BASE, DRIFT_FLAGS);
+    t.compile("main.c", DRIFT_MAIN, DRIFT_FLAGS);
     let args = ["--no-fork", "--incremental"];
     let exe = t.link_ok(&args);
     let reference = std::fs::read(&exe).unwrap();
@@ -1122,15 +798,11 @@ fn concurrent_identical_links_stay_correct() {
     if !x86_64_host() {
         return;
     }
-    // Buggy build systems race identical link commands on one output.
-    // Identical inputs produce identical bytes, so any interleaving of the
-    // racers' writes must still land the correct image — and the cache
-    // (atomic tmp+rename) must not end torn: a follow-up relink stays
-    // correct too.
-    const FLAGS: &[&str] = &["-O1", "-ffunction-sections", "-fno-pic"];
+    // Racing identical links on one output must leave the right image and
+    // an untorn cache for the next relink.
     let mut t = TestDir::new();
-    t.compile("f.c", DRIFT_F_BASE, FLAGS);
-    t.compile("main.c", DRIFT_MAIN, FLAGS);
+    t.compile("f.c", DRIFT_F_BASE, DRIFT_FLAGS);
+    t.compile("main.c", DRIFT_MAIN, DRIFT_FLAGS);
     let args = ["--no-fork", "--incremental"];
     let exe = t.link_ok(&args);
     let reference = std::fs::read(&exe).unwrap();
@@ -1168,337 +840,146 @@ fn lto_relink_never_takes_the_null_path() {
     if !x86_64_host() {
         return;
     }
-    // An LTO link's output depends on the plugin's compilation, which a
-    // stat sweep cannot reproduce — the null path is vetoed. Pin it: the
-    // second identical invocation must NOT null-link, and must still
-    // produce a working executable.
+    // A stat sweep cannot vouch for the plugin's compilation.
     if !glibc_static_available() || !clang_llvmgold_available() {
         eprintln!("skipping: glibc static or LLVMgold not installed");
         return;
     }
-    // The link below passes -fuse-ld=lld (inert: the -B directory wins, it
-    // only stops clang probing). clang REJECTS the flag outright when lld is
-    // not installed, which fails the test for an environmental reason that
-    // has nothing to do with the linker under test.
+    // clang rejects the -fuse-ld=lld below when lld is not installed.
     if Command::new("ld.lld").arg("--version").output().is_err() {
         eprintln!("skipping: tools/lld unavailable");
         return;
     }
     let t = TestDir::new();
-    let src = t.path("m.c");
-    std::fs::write(
-        &src,
+    let src = write_file(
+        &t,
+        "m.c",
         "static int inner(int x) { return x * 6; }\nint main(void) { return inner(7); }\n",
-    )
-    .unwrap();
-    let obj = t.path("m.o");
-    let out = Command::new("clang")
-        .args(["-O2", "-flto", "-c"])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
     );
-    let bdir = bald_as_ld(&t);
+    let obj = t.path("m.o");
+    output_ok(
+        Command::new("clang")
+            .args(["-O2", "-flto", "-c"])
+            .arg(&src)
+            .arg("-o")
+            .arg(&obj),
+        "clang -flto",
+    );
     let exe = t.path("m.out");
     let link = || {
-        Command::new("clang")
-            .arg(format!("-B{}", bdir.display()))
-            .args(["-fuse-ld=lld"]) // ignored: -B wins; keeps clang from probing
-            .args(["-flto", "-no-pie", "-o"])
-            .arg(&exe)
-            .arg(&obj)
-            .arg("-Wl,--stats")
-            .output()
-            .unwrap()
+        output_ok(
+            driver(&t, "clang")
+                .args(["-fuse-ld=lld"]) // ignored: -B wins; keeps clang from probing
+                .args(["-flto", "-no-pie", "-o"])
+                .arg(&exe)
+                .arg(&obj)
+                .arg("-Wl,--stats"),
+            "clang -flto link",
+        )
     };
-    let first = link();
-    assert!(
-        first.status.success(),
-        "{}",
-        String::from_utf8_lossy(&first.stderr)
-    );
+    link();
     assert_eq!(run(&exe).status.code(), Some(42));
     let second = link();
-    assert!(
-        second.status.success(),
-        "{}",
-        String::from_utf8_lossy(&second.stderr)
-    );
     let err = String::from_utf8_lossy(&second.stderr);
     assert!(!err.contains("null-link"), "LTO relink null-linked:\n{err}");
     assert_eq!(run(&exe).status.code(), Some(42));
 }
 
+/// Build `value` (from `base`) and `main.s` for AArch64, link incrementally,
+/// rebuild `value` from `edit` and relink: the verdict must be `verdict` and
+/// the image identical to a scratch link.
+fn aarch64_relink(value: &str, flags: &[&str], base: &str, edit: &str, main: &str, verdict: &str) {
+    let compile = |t: &TestDir, name: &str, source: &str, flags: &[&str]| {
+        let src = write_file(t, name, source);
+        let obj = src.with_extension("o");
+        output_ok(
+            Command::new("clang")
+                .args(["-target", "aarch64-linux-gnu"])
+                .args(flags)
+                .arg("-c")
+                .arg(&src)
+                .arg("-o")
+                .arg(&obj),
+            "clang",
+        );
+        obj
+    };
+    let mut t = TestDir::new();
+    t.objects = vec![
+        compile(&t, value, base, flags),
+        compile(&t, "main.s", main, &[]),
+    ];
+    let args = ["--no-fork", "--incremental", "--stats"];
+    assert_success(&t.link(&args).1);
+    compile(&t, value, edit, flags);
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, verdict);
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        link_image(&t, "scratch", &["--no-fork", "--incremental"], &[])
+    );
+}
+
+const AARCH64_MAIN: &str =
+    ".globl helper\nhelper: ret\n.globl _start\n_start:\n bl value\n mov w8, #93\n svc #0\n";
+
+/// A leaf-function drift: slot resize, st_size and .eh_frame FDE repair.
 #[test]
 fn aarch64_incremental_drift_patches_and_matches_scratch() {
     if !x86_64_host() {
         return;
     }
-    // A leaf-function size drift exercises the whole conservative AArch64
-    // path: slot resize, symtab st_size repair, and default .eh_frame FDE
-    // repair. The patch is useful only if it is byte-identical to a scratch
-    // link, which remains the oracle on every architecture.
-    // clang cross-targets without a cross-gcc install (same tooling as
-    // tests/aarch64.rs, so this runs wherever those do).
-    if Command::new("clang")
-        .arg("--version")
-        .output()
-        .map_or(true, |o| !o.status.success())
-    {
+    if !available("clang") {
         eprintln!("skipping: clang not available");
         return;
     }
-    let t = TestDir::new();
-    let write_and_compile = |src: &str| {
-        let s = t.path("f.c");
-        std::fs::write(&s, src).unwrap();
-        let out = Command::new("clang")
-            .args([
-                "-target",
-                "aarch64-linux-gnu",
-                "-O1",
-                "-ffunction-sections",
-                "-fno-pic",
-                "-c",
-            ])
-            .arg(&s)
-            .arg("-o")
-            .arg(t.path("f.o"))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    };
-    write_and_compile(DRIFT_F_BASE);
-    let s = t.path("main.s");
-    std::fs::write(
-        &s,
+    aarch64_relink(
+        "f.c",
+        &["-O1", "-ffunction-sections", "-fno-pic"],
+        DRIFT_F_BASE,
+        DRIFT_F_EDIT,
         ".globl _start\n_start:\n bl value\n mov w8, #93\n svc #0\n",
-    )
-    .unwrap();
-    let out = Command::new("clang")
-        .args(["-target", "aarch64-linux-gnu", "-c"])
-        .arg(&s)
-        .arg("-o")
-        .arg(t.path("main.o"))
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let exe = t.path("out");
-    let link = || {
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .arg("-o")
-            .arg(&exe)
-            .args(["--no-fork", "--incremental", "--stats"])
-            .arg(t.path("f.o"))
-            .arg(t.path("main.o"))
-            .output()
-            .unwrap()
-    };
-    let first = link();
-    assert!(
-        first.status.success(),
-        "{}",
-        String::from_utf8_lossy(&first.stderr)
-    );
-    write_and_compile(DRIFT_F_EDIT);
-    let second = link();
-    assert!(
-        second.status.success(),
-        "{}",
-        String::from_utf8_lossy(&second.stderr)
-    );
-    assert_eq!(
-        relink_verdict(&second),
         "patch",
-        "aarch64 leaf-function drift should patch:\n{}",
-        String::from_utf8_lossy(&second.stderr)
-    );
-    let scratch = t.path("scratch");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--incremental", "-o"])
-        .arg(&scratch)
-        .arg(t.path("f.o"))
-        .arg(t.path("main.o"))
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert_eq!(
-        std::fs::read(&exe).unwrap(),
-        std::fs::read(&scratch).unwrap()
     );
 }
 
+/// Only a same-size immediate beyond the BL relocation's window changes.
 #[test]
 fn aarch64_incremental_same_size_relocation_window_patches() {
     if !x86_64_host() {
         return;
     }
-    if Command::new("clang")
-        .arg("--version")
-        .output()
-        .map_or(true, |o| !o.status.success())
-    {
+    if !available("clang") {
         eprintln!("skipping: clang not available");
         return;
     }
-    // The BL relocation is unchanged and its input window is untouched;
-    // only a same-size immediate well beyond that window changes. Saving
-    // and restoring the already-linked window is architecture-neutral.
-    let t = TestDir::new();
-    let compile = |name: &str, src: &str| {
-        let s = t.path(name);
-        std::fs::write(&s, src).unwrap();
-        let out = Command::new("clang")
-            .args(["-target", "aarch64-linux-gnu", "-c"])
-            .arg(&s)
-            .arg("-o")
-            .arg(s.with_extension("o"))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    };
-    const BASE: &str = ".section .text.value,\"ax\"\n.globl value\nvalue:\n bl helper\n .fill 24, 1, 0\n mov w0, #42\n ret\n";
-    const EDIT: &str = ".section .text.value,\"ax\"\n.globl value\nvalue:\n bl helper\n .fill 24, 1, 0\n mov w0, #43\n ret\n";
-    compile("value.s", BASE);
-    compile(
-        "main.s",
-        ".globl helper\nhelper: ret\n.globl _start\n_start:\n bl value\n mov w8, #93\n svc #0\n",
-    );
-    let exe = t.path("out");
-    let link = || {
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "--incremental", "--stats", "-o"])
-            .arg(&exe)
-            .arg(t.path("value.o"))
-            .arg(t.path("main.o"))
-            .output()
-            .unwrap()
-    };
-    let first = link();
-    assert!(first.status.success());
-    compile("value.s", EDIT);
-    let second = link();
-    assert!(
-        second.status.success(),
-        "{}",
-        String::from_utf8_lossy(&second.stderr)
-    );
-    assert_eq!(
-        relink_verdict(&second),
+    aarch64_relink(
+        "value.s",
+        &[],
+        ".section .text.value,\"ax\"\n.globl value\nvalue:\n bl helper\n .fill 24, 1, 0\n mov w0, #42\n ret\n",
+        ".section .text.value,\"ax\"\n.globl value\nvalue:\n bl helper\n .fill 24, 1, 0\n mov w0, #43\n ret\n",
+        AARCH64_MAIN,
         "patch",
-        "same-size AArch64 edit should patch:\n{}",
-        String::from_utf8_lossy(&second.stderr)
-    );
-    let scratch = t.path("scratch");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--incremental", "-o"])
-        .arg(&scratch)
-        .arg(t.path("value.o"))
-        .arg(t.path("main.o"))
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert_eq!(
-        std::fs::read(&exe).unwrap(),
-        std::fs::read(&scratch).unwrap()
     );
 }
 
+/// A moved BL changes an instruction-encoded CALL26 relocation, which the
+/// resize path (raw ABS/PREL fields only) must leave to a full link.
 #[test]
 fn aarch64_incremental_moved_instruction_relocation_falls_back() {
     if !x86_64_host() {
         return;
     }
-    if Command::new("clang")
-        .arg("--version")
-        .output()
-        .map_or(true, |o| !o.status.success())
-    {
+    if !available("clang") {
         eprintln!("skipping: clang not available");
         return;
     }
-    // Moving a BL changes an instruction-encoded CALL26 relocation. The
-    // conservative resize path handles only raw ABS/PREL integer fields;
-    // instruction/GOT/TLS encodings must keep taking a full link.
-    let t = TestDir::new();
-    let compile = |name: &str, src: &str| {
-        let s = t.path(name);
-        std::fs::write(&s, src).unwrap();
-        let out = Command::new("clang")
-            .args(["-target", "aarch64-linux-gnu", "-c"])
-            .arg(&s)
-            .arg("-o")
-            .arg(s.with_extension("o"))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    };
-    const BASE: &str =
-        ".section .text.value,\"ax\"\n.globl value\nvalue:\n .fill 4, 1, 0\n bl helper\n ret\n";
-    const EDIT: &str =
-        ".section .text.value,\"ax\"\n.globl value\nvalue:\n .fill 8, 1, 0\n bl helper\n ret\n";
-    compile("value.s", BASE);
-    compile(
-        "main.s",
-        ".globl helper\nhelper: ret\n.globl _start\n_start:\n bl value\n mov w8, #93\n svc #0\n",
-    );
-    let exe = t.path("out");
-    let link = || {
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "--incremental", "--stats", "-o"])
-            .arg(&exe)
-            .arg(t.path("value.o"))
-            .arg(t.path("main.o"))
-            .output()
-            .unwrap()
-    };
-    let first = link();
-    assert!(first.status.success());
-    compile("value.s", EDIT);
-    let second = link();
-    assert!(
-        second.status.success(),
-        "{}",
-        String::from_utf8_lossy(&second.stderr)
-    );
-    assert_eq!(
-        relink_verdict(&second),
+    aarch64_relink(
+        "value.s",
+        &[],
+        ".section .text.value,\"ax\"\n.globl value\nvalue:\n .fill 4, 1, 0\n bl helper\n ret\n",
+        ".section .text.value,\"ax\"\n.globl value\nvalue:\n .fill 8, 1, 0\n bl helper\n ret\n",
+        AARCH64_MAIN,
         "full",
-        "moved CALL26 must stay conservative"
-    );
-    let scratch = t.path("scratch");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--incremental", "-o"])
-        .arg(&scratch)
-        .arg(t.path("value.o"))
-        .arg(t.path("main.o"))
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert_eq!(
-        std::fs::read(&exe).unwrap(),
-        std::fs::read(&scratch).unwrap()
     );
 }
