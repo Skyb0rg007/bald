@@ -678,6 +678,67 @@ fn x86_64_executable_runs() {
     );
 }
 
+/// An x86-64 store of an immediate to a RIP-relative symbol carries a
+/// SIGNED_1/2/4 relocation, whose stored addend is already reduced by the
+/// immediate's size. Applying it as a plain addend made the instruction
+/// address the byte before the symbol, so `cmpl $64, n(%rip)` read garbage.
+/// The local-label case (a section relocation) must agree.
+#[test]
+fn x86_64_rip_relative_stores_with_immediates_hit_their_symbols() {
+    let Some(sdk) = native_sdk() else {
+        return;
+    };
+    let rosetta = Command::new("arch")
+        .args(["-x86_64", "/usr/bin/true"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !rosetta {
+        eprintln!("skipping: no Rosetta to execute x86-64");
+        return;
+    }
+    let t = Md::new();
+    let target = "x86_64-apple-macos11";
+    let c = t.cc_for(
+        target,
+        "s.c",
+        "extern int bump(void);\n\
+         static signed char sb; static short sw; static int sl; static int lim;\n\
+         signed char gb; short gw; int gl;\n\
+         int main(void){\n\
+           sb = 3; sw = 5; sl = 7; gb = 11; gw = 13; gl = 17;\n\
+           lim = 1;\n\
+           if (lim < 64) lim += 1;\n\
+           return sb + sw + sl + gb + gw + gl + lim + bump();\n\
+         }",
+    );
+    let s = t.cc_for(
+        target,
+        "loc.S",
+        ".section __DATA,__data\n\
+         Lcell: .long 0\n\
+         Lhalf: .short 0\n\
+         Lbyte: .byte 0\n\
+         .text\n\
+         .globl _bump\n\
+         _bump: movl $9, Lcell(%rip)\n\
+         movw $4, Lhalf(%rip)\n\
+         movb $2, Lbyte(%rip)\n\
+         movzwl Lhalf(%rip), %eax\n\
+         movzbl Lbyte(%rip), %ecx\n\
+         addl Lcell(%rip), %eax\n\
+         addl %ecx, %eax\n\
+         ret\n",
+    );
+    let exe = t.link_ok(&[&c, &s], &sdk.libs());
+    // 3 + 5 + 7 + 11 + 13 + 17 + 2 (lim) + (9 + 4 + 2)
+    assert_eq!(
+        exit_code(&exe),
+        Some(73),
+        "RIP-relative store with an immediate missed its symbol"
+    );
+}
+
 /// Linking the same inputs twice produces the same bytes. Same file name in
 /// different directories, since the signature's identifier is the name.
 #[test]

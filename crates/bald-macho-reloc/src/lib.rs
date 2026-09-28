@@ -455,11 +455,17 @@ pub fn apply_relocs_x86_64(
                 let mut output = relocation_field32(out, field, &obj.name)?;
                 let addend = i64::from(output.read_signed_le());
                 let next_pc_out = out_addr as i64 + r.r_address as i64 + 4 + extra;
+                // With a symbol, the assembler stores the addend already
+                // reduced by the trailing immediate's size (-1 for
+                // `cmpl $64, sym(%rip)`), so add it back before subtracting
+                // the full program counter. Otherwise the reference lands
+                // `extra` bytes before the symbol.
+                let symbol_addend = addend + extra;
                 let value = if let Some(t) = import_target {
-                    t as i64 + addend - next_pc_out
+                    t as i64 + symbol_addend - next_pc_out
                 } else if r.is_extern() {
                     let s = reloc_target(&target_context, oi, r)?;
-                    s as i64 + addend - next_pc_out
+                    s as i64 + symbol_addend - next_pc_out
                 } else {
                     // Non-extern: the field holds a relative displacement built
                     // from in-object addresses; rebase both ends.
