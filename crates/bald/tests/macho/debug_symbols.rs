@@ -1,118 +1,46 @@
 //! Mach-O backend tests: debug symbols.
 
-use bald_test_support_base::fs::make_file_link;
+use bald_test_support_macho::image::*;
 use bald_test_support_macho::macho::*;
+use std::collections::HashMap;
 use std::{
     path::{Path, PathBuf},
     process::Command,
 };
 
-/// A `-g` link produces a debug map, not a copy of the DWARF.
-///
-/// ld64 does not put debug info in the linked image. It emits stabs naming
-/// each object (N_OSO) and the source it came from (N_SO), with an N_FUN pair
-/// per function giving the address it was linked at, and the debugger reads
-/// DWARF out of the objects on demand. `dsymutil` consumes the same map to
-/// build a .dSYM.
-///
-/// bald copied the __DWARF sections into the output instead. Debugging
-/// happened to work, but the image was nearly twice the size it should be
-/// (33 KB against ld64's 17 KB for a two-line program), the sections landed
-/// in __DATA while still naming __DWARF — "does not match segment" — and
-/// dsymutil had nothing to read at all.
-///
-/// Checked three ways, because the map can be well-formed and still useless:
-/// the stabs are there, lldb resolves a breakpoint to a source line through
-/// them, and dsymutil builds a .dSYM with a line table.
+/// A `-g` link gets a debug map (N_SO, N_OSO and N_FUN stabs) rather than a
+/// copy of the DWARF, and lldb and dsymutil can both follow it.
 #[test]
 fn a_debug_build_gets_a_debug_map_instead_of_embedded_dwarf() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
-    let src = t.path("dbg.c");
-    std::fs::write(
-        &src,
+    let obj = t.cc_with(
+        "dbg.c",
         "int helper(int x){ return x*3; }\nint main(void){ return helper(14); }\n",
-    )
-    .unwrap();
-    let obj = t.path("dbg.o");
-    let cc = Command::new("clang")
-        .args([
-            "-target",
-            "arm64-apple-macos11",
-            "-isysroot",
-            &sdk,
-            "-g",
-            "-c",
-        ])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        cc.status.success(),
-        "clang: {}",
-        String::from_utf8_lossy(&cc.stderr)
+        &["-isysroot", &sdk.path, "-g"],
     );
-    let libs = ["-lSystem", "-L", &format!("{sdk}/usr/lib")];
-    let (exe, out) = t.link_to("dbg.out", &[&obj], &libs);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let run = Command::new(&exe).output().unwrap();
-    assert_eq!(run.status.code(), Some(42), "the program misbehaved");
+    let exe = t.link_to_ok("dbg.out", &[&obj], &sdk.libs());
+    assert_eq!(exit_code(&exe), Some(42), "the program misbehaved");
 
     // 1. No DWARF in the image, and the stabs that replace it are present.
     let d = std::fs::read(&exe).unwrap();
-    let ncmds = u32::from_le_bytes(d[16..20].try_into().unwrap()) as usize;
-    let mut off = 32usize;
-    let (mut symoff, mut nsyms, mut stroff) = (0usize, 0usize, 0usize);
-    let mut dwarf_sects = 0;
-    for _ in 0..ncmds {
-        let cmd = u32::from_le_bytes(d[off..off + 4].try_into().unwrap());
-        let csz = u32::from_le_bytes(d[off + 4..off + 8].try_into().unwrap()) as usize;
-        if cmd == 2 {
-            symoff = u32::from_le_bytes(d[off + 8..off + 12].try_into().unwrap()) as usize;
-            nsyms = u32::from_le_bytes(d[off + 12..off + 16].try_into().unwrap()) as usize;
-            stroff = u32::from_le_bytes(d[off + 16..off + 20].try_into().unwrap()) as usize;
-        }
-        if cmd == 0x19 {
-            let n = u32::from_le_bytes(d[off + 64..off + 68].try_into().unwrap()) as usize;
-            for i in 0..n {
-                let p = off + 72 + i * 80;
-                let seg = String::from_utf8_lossy(&d[p + 16..p + 32]);
-                if seg.trim_end_matches('\0') == "__DWARF" {
-                    dwarf_sects += 1;
-                }
-            }
-        }
-        off += csz;
-    }
+    let dwarf_sects = macho_sections(&d)
+        .1
+        .iter()
+        .filter(|s| s.segment == "__DWARF")
+        .count();
     assert_eq!(
         dwarf_sects, 0,
         "__DWARF was copied into the image instead of being mapped"
     );
 
-    let mut stabs: Vec<(u8, String)> = Vec::new();
-    for i in 0..nsyms {
-        let e = symoff + i * 16;
-        let strx = u32::from_le_bytes(d[e..e + 4].try_into().unwrap()) as usize;
-        let n_type = d[e + 4];
-        if n_type & 0xe0 != 0 {
-            let start = stroff + strx;
-            let end = start + d[start..].iter().position(|&b| b == 0).unwrap();
-            stabs.push((n_type, String::from_utf8_lossy(&d[start..end]).into_owned()));
-        }
-    }
+    let stabs: Vec<(u8, String)> = symbol_table(&d)
+        .into_iter()
+        .filter(|s| s.n_type & 0xe0 != 0)
+        .map(|s| (s.n_type, s.name))
+        .collect();
     assert!(
         stabs
             .iter()
@@ -162,11 +90,7 @@ fn a_debug_build_gets_a_debug_map_instead_of_embedded_dwarf() {
             .arg(&exe)
             .output()
             .unwrap();
-        assert!(
-            r.status.success(),
-            "dsymutil: {}",
-            String::from_utf8_lossy(&r.stderr)
-        );
+        assert_success(&r, "dsymutil");
         let dsym = exe.with_extension("out.dSYM");
         let dsym = if dsym.exists() {
             dsym
@@ -182,52 +106,20 @@ fn a_debug_build_gets_a_debug_map_instead_of_embedded_dwarf() {
 }
 
 /// `-dead_strip` prunes __eh_frame, and every FDE that survives still points
-/// at its own function.
+/// at its own function: moving an entry must recompute its CIE pointer and
+/// the `pc_begin` addend.
 ///
-/// The section holds no symbols, so it cannot be cut into atoms the way code
-/// and data are, and it is rooted whole — every FDE an input contributed
-/// survived even when its function did not. That was 97 KB on a dead-stripped
-/// Rust link against ld64's 32 KB, the largest single difference left.
-///
-/// Pruning means MOVING the entries that survive, and two things then have to
-/// be repaired. An FDE's back-pointer to its CIE is a distance, so it must be
-/// recomputed. And every pointer in the section is a difference against its
-/// own address — `pc_begin` is `func - .`, which the assembler emits as
-/// -(offset of the field within the section) — so the addends have to shift
-/// with the entry.
-///
-/// Missing the second one is not a link error and not a crash at startup. The
-/// FDE is present, well-formed, and reachable; it simply resolves against
-/// where it used to be. The program runs until something unwinds and then the
-/// unwinder cannot find a frame for a function that plainly has one. So this
-/// checks where each surviving FDE POINTS, not just that the section shrank.
-///
-/// Written in assembly because on arm64 macOS a C++ program produces no
-/// `__eh_frame` at all — compact unwind encodes those frames — and only
+/// Written in assembly: on arm64 a C++ program has no `__eh_frame`, and only
 /// `.cfi_personality` forces the DWARF form.
 #[test]
 fn dead_strip_prunes_eh_frame_and_the_survivors_still_point_at_their_functions() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
-    // Two objects, because the repairs differ in what exposes them.
-    //
-    // Which functions survive is the whole point: if the live FDEs came first
-    // they would not move, and nothing that makes moving safe would be
-    // exercised — the first version of this test called _fn0.._fn2 and passed
-    // with every repair reverted. So main calls the LAST three of each object.
-    //
-    // And two objects rather than one because their __eh_frame sections are
-    // CONCATENATED. A pruned section whose size is no longer a multiple of
-    // the alignment gets zero padding after it, which reads as a zero length
-    // — the end of the table — truncating everything the second object
-    // contributed.
+    // main calls the LAST functions of each object so the live FDEs move,
+    // and two objects' __eh_frame sections are concatenated so padding after
+    // a pruned section cannot truncate the second.
     let mk = |tag: &str, first: usize, n: usize, main: bool| -> String {
         let mut asm = String::from("\t.section __TEXT,__text,regular,pure_instructions\n");
         if main {
@@ -260,57 +152,21 @@ fn dead_strip_prunes_eh_frame_and_the_survivors_still_point_at_their_functions()
         asm.push_str("\t.subsections_via_symbols\n");
         asm
     };
-    let obj_a = t.cc_for("arm64-apple-macos11", "eha.S", &mk("a", 0, 4, false));
-    let obj_b = t.cc_for("arm64-apple-macos11", "ehb.S", &mk("b", 4, 4, true));
-    let libs = ["-lSystem", "-L", &format!("{sdk}/usr/lib")];
-
-    // (__eh_frame address, size, file offset) from the section headers.
-    let eh_of = |d: &[u8]| -> Option<(u64, usize, usize)> {
-        let ncmds = u32::from_le_bytes(d[16..20].try_into().unwrap()) as usize;
-        let mut off = 32usize;
-        for _ in 0..ncmds {
-            let cmd = u32::from_le_bytes(d[off..off + 4].try_into().unwrap());
-            let csz = u32::from_le_bytes(d[off + 4..off + 8].try_into().unwrap()) as usize;
-            if cmd == 0x19 {
-                let n = u32::from_le_bytes(d[off + 64..off + 68].try_into().unwrap()) as usize;
-                for i in 0..n {
-                    let p = off + 72 + i * 80;
-                    if d[p..p + 10] == *b"__eh_frame" {
-                        return Some((
-                            u64::from_le_bytes(d[p + 32..p + 40].try_into().unwrap()),
-                            u64::from_le_bytes(d[p + 40..p + 48].try_into().unwrap()) as usize,
-                            u32::from_le_bytes(d[p + 48..p + 52].try_into().unwrap()) as usize,
-                        ));
-                    }
-                }
-            }
-            off += csz;
-        }
-        None
-    };
+    let obj_a = t.cc("eha.S", &mk("a", 0, 4, false));
+    let obj_b = t.cc("ehb.S", &mk("b", 4, 4, true));
 
     let mut sizes = Vec::new();
     for (label, extra) in [("plain", vec![]), ("strip", vec!["-dead_strip"])] {
-        let args: Vec<&str> = extra.iter().copied().chain(libs.iter().copied()).collect();
-        let (exe, out) = t.link_to(&format!("ehp_{label}.out"), &[&obj_a, &obj_b], &args);
-        assert!(
-            out.status.success(),
-            "{label}: {}",
-            String::from_utf8_lossy(&out.stderr)
+        let exe = t.link_to_ok(
+            &format!("ehp_{label}.out"),
+            &[&obj_a, &obj_b],
+            &sdk.with(&extra),
         );
-        let run = Command::new(&exe)
-            .output()
-            .expect("the linked binary must run");
-        assert_eq!(
-            run.status.code(),
-            Some(42),
-            "{label}: the program misbehaved"
-        );
+        assert_eq!(exit_code(&exe), Some(42), "{label}: the program misbehaved");
 
         // Every defined symbol's address, to check what the FDEs point at.
-        let syms = nm(&exe);
-        let mut at: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
-        for l in syms.lines() {
+        let mut at: HashMap<u64, String> = HashMap::new();
+        for l in nm(&exe).lines() {
             let mut it = l.split_whitespace();
             let (a, _k, n) = (it.next(), it.next(), it.next());
             if let (Some(a), Some(n)) = (a, n)
@@ -321,37 +177,32 @@ fn dead_strip_prunes_eh_frame_and_the_survivors_still_point_at_their_functions()
         }
 
         let d = std::fs::read(&exe).unwrap();
-        let (eh_addr, eh_size, eh_off) = eh_of(&d).expect("no __eh_frame in the output");
+        let eh = section(&d, "__eh_frame").expect("no __eh_frame in the output");
+        let (eh_addr, eh_size, eh_off) = (eh.address, eh.size as usize, eh.file_offset as usize);
         sizes.push(eh_size);
 
-        // Walk the entries. `pc_begin` sits at +8 and is stored relative to
-        // its own address, so the function is `section + offset + 8 + value`.
+        // `pc_begin` sits at +8, relative to its own address.
         let mut o = 0usize;
         let mut found: Vec<String> = Vec::new();
         let mut cies: Vec<usize> = Vec::new();
         while o + 8 <= eh_size {
-            let len =
-                u32::from_le_bytes(d[eh_off + o..eh_off + o + 4].try_into().unwrap()) as usize;
+            let len = le32(&d, eh_off + o) as usize;
             if len == 0 {
                 break;
             }
-            let cie_id = u32::from_le_bytes(d[eh_off + o + 4..eh_off + o + 8].try_into().unwrap());
+            let cie_id = le32(&d, eh_off + o + 4);
             if cie_id == 0 {
                 cies.push(o);
             } else {
-                // The back-pointer is a DISTANCE from this field to the CIE,
-                // so removing entries between them changes it. Landing
-                // anywhere but a CIE means the unwinder reads a frame
-                // description out of the middle of something else.
+                // The back-pointer is a distance from this field to the CIE.
                 let target = (o + 4).checked_sub(cie_id as usize);
                 assert!(
                     target.is_some_and(|t| cies.contains(&t)),
-                    "{label}: the FDE at {o:#x} has a CIE pointer of {cie_id}, which                      lands at {target:?} — not one of the CIEs at {cies:?}"
+                    "{label}: the FDE at {o:#x} has a CIE pointer of {cie_id}, which \
+                     lands at {target:?} — not one of the CIEs at {cies:?}"
                 );
-            }
-            if cie_id != 0 {
-                let v = i64::from_le_bytes(d[eh_off + o + 8..eh_off + o + 16].try_into().unwrap());
-                let pc = (eh_addr + (o as u64) + 8).wrapping_add(v as u64);
+                let v = le64(&d, eh_off + o + 8);
+                let pc = (eh_addr + (o as u64) + 8).wrapping_add(v);
                 let name = at.get(&pc).cloned().unwrap_or_default();
                 assert!(
                     !name.is_empty(),
@@ -366,12 +217,7 @@ fn dead_strip_prunes_eh_frame_and_the_survivors_still_point_at_their_functions()
             found.sort();
             assert_eq!(
                 found,
-                vec![
-                    "_fn2".to_string(),
-                    "_fn3".to_string(),
-                    "_fn6".to_string(),
-                    "_fn7".to_string()
-                ],
+                vec!["_fn2", "_fn3", "_fn6", "_fn7"],
                 "the surviving FDEs are not exactly those of the live functions"
             );
         }
@@ -384,28 +230,14 @@ fn dead_strip_prunes_eh_frame_and_the_survivors_still_point_at_their_functions()
     );
 }
 
-/// `-unexported_symbols_list` hides the names it lists.
-///
-/// The mirror of `-exported_symbols_list`, and it was consumed and discarded
-/// — so a link asking for a symbol to be hidden exported it anyway, in the
-/// symbol table and in a dylib's export trie both. That is the same class of
-/// silent no-op as the export list, which looked implemented because it
-/// filtered the trie while `nm -g` still showed everything.
-///
-/// Checked in both places, because they are separate mechanisms: the trie is
-/// what dyld binds against, the symbol table is what everything else reads.
+/// `-unexported_symbols_list` hides what it names, both in the symbol table
+/// and in a dylib's export trie.
 #[test]
 fn unexported_symbols_list_hides_what_it_names() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
-    let libs = ["-lSystem", "-L", &format!("{sdk}/usr/lib")];
 
     // 1. An executable's symbol table.
     let o = t.cc(
@@ -417,19 +249,12 @@ fn unexported_symbols_list_hides_what_it_names() {
     let list = t.path("hide.txt");
     std::fs::write(&list, "_hide_me\n").unwrap();
     let list_s = list.display().to_string();
-    let args: Vec<&str> = ["-unexported_symbols_list", &list_s]
-        .iter()
-        .copied()
-        .chain(libs.iter().copied())
-        .collect();
-    let (exe, out) = t.link_to("unex.out", &[&o], &args);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
+    let exe = t.link_to_ok(
+        "unex.out",
+        &[&o],
+        &sdk.with(&["-unexported_symbols_list", &list_s]),
     );
-    let run = Command::new(&exe).output().unwrap();
-    assert_eq!(run.status.code(), Some(42), "the program stopped working");
+    assert_eq!(exit_code(&exe), Some(42), "the program stopped working");
 
     let syms = nm(&exe);
     let class_of = |want: &str| -> String {
@@ -449,7 +274,7 @@ fn unexported_symbols_list_hides_what_it_names() {
         "_keep_me should be untouched:\n{syms}"
     );
 
-    // 2. A dylib's export trie, which is the separate half.
+    // 2. A dylib's export trie, which is what dyld binds against.
     let d = t.cc(
         "unexd.c",
         "int pub_fn(void){ return 1; }\nint priv_fn(void){ return 2; }\n",
@@ -457,26 +282,17 @@ fn unexported_symbols_list_hides_what_it_names() {
     let list2 = t.path("hide2.txt");
     std::fs::write(&list2, "_priv_fn\n").unwrap();
     let list2_s = list2.display().to_string();
-    let args: Vec<&str> = [
-        "-dylib",
-        "-install_name",
-        "/tmp/unex.dylib",
-        "-unexported_symbols_list",
-        &list2_s,
-    ]
-    .iter()
-    .copied()
-    .chain(libs.iter().copied())
-    .collect();
-    let (dy, out) = t.link_to("unex.dylib", &[&d], &args);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
+    let dy = t.link_to_ok(
+        "unex.dylib",
+        &[&d],
+        &sdk.with(&[
+            "-dylib",
+            "-install_name",
+            "/tmp/unex.dylib",
+            "-unexported_symbols_list",
+            &list2_s,
+        ]),
     );
-    // Read the TRIE, not the symbol table: `nm -g` reads the latter, which
-    // the filter above already cleaned, so it cannot tell whether the trie
-    // was filtered at all. dyld binds against the trie.
     let r = Command::new("xcrun")
         .args(["dyld_info", "-exports"])
         .arg(&dy)
@@ -497,26 +313,11 @@ fn unexported_symbols_list_hides_what_it_names() {
     }
 }
 
-/// `-order_file` lays functions out in the order it names.
-///
-/// Consumed and discarded before, so a link asking for a particular layout
-/// got input order. The point of the flag is startup: naming the functions a
-/// launch actually runs puts them on the same few pages instead of scattered
-/// across the image, and a project that measured its launch to produce the
-/// file got nothing for it.
-///
-/// Both halves matter. The named functions come out in the order given, and
-/// the ones NOT named keep input order behind them — an implementation that
-/// merely grouped the listed symbols together, or that reordered everything,
-/// would pass a check on only one of those.
+/// `-order_file` lays the named functions out in its order, with the
+/// unnamed ones behind them in input order.
 #[test]
 fn order_file_lays_out_functions_in_the_order_it_names() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
@@ -528,7 +329,6 @@ fn order_file_lays_out_functions_in_the_order_it_names() {
          int delta(int x){ return x+4; }\n\
          int main(void){ return alpha(0)+beta(0)+gamma_(0)+delta(0)+32; }\n",
     );
-    let libs = ["-lSystem", "-L", &format!("{sdk}/usr/lib"), "-dead_strip"];
 
     // The four functions, in address order.
     let layout = |exe: &Path| -> Vec<String> {
@@ -544,12 +344,7 @@ fn order_file_lays_out_functions_in_the_order_it_names() {
             .collect()
     };
 
-    let (plain, out) = t.link_to("ord_plain.out", &[&o], &libs);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let plain = t.link_to_ok("ord_plain.out", &[&o], &sdk.with(&["-dead_strip"]));
     assert_eq!(
         layout(&plain),
         vec!["_alpha", "_beta", "_gamma_", "_delta"],
@@ -557,25 +352,16 @@ fn order_file_lays_out_functions_in_the_order_it_names() {
          cannot tell ordering from chance"
     );
 
-    // Three of the four, reversed. _alpha is left out deliberately.
+    // Three of the four, reversed; _alpha is left out deliberately.
     let ord = t.path("order.txt");
     std::fs::write(&ord, "# a comment\n_delta\narm64:_gamma_\nfoo.o:_beta\n\n").unwrap();
     let ord_s = ord.display().to_string();
-    let args: Vec<&str> = ["-order_file", &ord_s]
-        .iter()
-        .copied()
-        .chain(libs.iter().copied())
-        .collect();
-    let (exe, out) = t.link_to("ord.out", &[&o], &args);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
+    let exe = t.link_to_ok(
+        "ord.out",
+        &[&o],
+        &sdk.with(&["-order_file", &ord_s, "-dead_strip"]),
     );
-    let run = Command::new(&exe)
-        .output()
-        .expect("the linked binary must run");
-    assert_eq!(run.status.code(), Some(42), "the program stopped working");
+    assert_eq!(exit_code(&exe), Some(42), "the program stopped working");
     assert_eq!(
         layout(&exe),
         vec!["_delta", "_gamma_", "_beta", "_alpha"],
@@ -584,95 +370,46 @@ fn order_file_lays_out_functions_in_the_order_it_names() {
     );
 }
 
-/// The GOT and friends go in __DATA_CONST, which dyld makes read-only.
-///
-/// bald emitted everything writable into one __DATA. The pointers dyld fixes
-/// up at load time and nothing touches afterwards — the GOT above all —
-/// belong in a segment carrying SG_READ_ONLY, which dyld drops write
-/// permission on once the fixups are applied. Without it a bald-linked image
-/// leaves a writable GOT for the life of the process, which is strictly
-/// weaker than what the same objects get from any other linker.
-///
-/// Also checks a thread-local and a runtime call in the same image. Splitting
-/// the segment means a fixup now names one of SEVERAL data segments, and
-/// every consumer that turned a (segment, offset) pair back into an address
-/// had to stop assuming there was only one. The ones that were missed did not
-/// fail to link — they wrote a plausible address in the wrong segment, and
-/// the program died at runtime.
+/// The GOT goes in __DATA_CONST with SG_READ_ONLY, apart from mutable data,
+/// and a thread-local and a libc call still work with the split segments.
 #[test]
 fn const_data_goes_in_a_read_only_segment() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
     let o = t.cc(
         "dc.c",
-        // printf is declared by hand: the compile helper passes no -isysroot,
-        // so a system header would not be found. The call is what puts an
-        // entry in the GOT, which is the section this test is about.
+        // printf is declared by hand: `cc` passes no -isysroot. The call puts
+        // an entry in the GOT.
         "int printf(const char *, ...);\n\
          _Thread_local int tls_a = 1;\n\
          int mutable_[4] = {5,6,7,8};\n\
          int main(void){ tls_a += 3; printf(\"%d\\n\", mutable_[1]); return tls_a + 38; }\n",
     );
-    let libs = ["-lSystem", "-L", &format!("{sdk}/usr/lib")];
-    let (exe, out) = t.link_to("dc.out", &[&o], &libs);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let run = Command::new(&exe)
-        .output()
-        .expect("the linked binary must run");
+    let exe = t.link_to_ok("dc.out", &[&o], &sdk.libs());
     assert_eq!(
-        run.status.code(),
+        exit_code(&exe),
         Some(42),
         "the program died — a fixup was probably recorded against the wrong segment"
     );
 
-    // Walk the segment commands: name, flags, and which sections each holds.
     let d = std::fs::read(&exe).unwrap();
-    let ncmds = u32::from_le_bytes(d[16..20].try_into().unwrap()) as usize;
-    let mut off = 32usize;
-    let mut segs: Vec<(String, u32, Vec<String>)> = Vec::new();
-    let mut cmd_count = 0usize;
-    for _ in 0..ncmds {
-        let cmd = u32::from_le_bytes(d[off..off + 4].try_into().unwrap());
-        let csz = u32::from_le_bytes(d[off + 4..off + 8].try_into().unwrap()) as usize;
-        cmd_count += 1;
-        if cmd == 0x19 {
-            let name = String::from_utf8_lossy(&d[off + 8..off + 24])
-                .trim_end_matches('\0')
-                .to_string();
-            let flags = u32::from_le_bytes(d[off + 68..off + 72].try_into().unwrap());
-            let n = u32::from_le_bytes(d[off + 64..off + 68].try_into().unwrap()) as usize;
-            let secs = (0..n)
-                .map(|i| {
-                    let p = off + 72 + i * 80;
-                    String::from_utf8_lossy(&d[p..p + 16])
-                        .trim_end_matches('\0')
-                        .to_string()
-                })
-                .collect();
-            segs.push((name, flags, secs));
-        }
-        off += csz;
-    }
     assert_eq!(
-        cmd_count, ncmds,
+        load_commands(&d).len(),
+        le32(&d, 16) as usize,
         "the header's command count does not match the commands"
     );
+    let segs: Vec<(String, u32, Vec<String>)> = segments(&d)
+        .into_iter()
+        .map(|s| {
+            let secs = s.sections.into_iter().map(|s| s.name).collect();
+            (s.name, s.flags, secs)
+        })
+        .collect();
 
     let dc = segs.iter().find(|(n, _, _)| n == "__DATA_CONST");
     let dc = dc.unwrap_or_else(|| panic!("no __DATA_CONST segment; segments: {segs:?}"));
-    // SG_READ_ONLY is the entire point: without it the segment is just
-    // another writable one under a different name.
     assert_eq!(
         dc.1 & 0x10,
         0x10,
@@ -693,27 +430,14 @@ fn const_data_goes_in_a_read_only_segment() {
     );
 }
 
-/// `-alias` gives an existing symbol a second external name.
-///
-/// Used to publish a compatibility name for a function without emitting the
-/// code twice. bald refused the flag, so a project needing one could not be
-/// linked at all.
-///
-/// The symbol table half is not enough on its own: two entries at the same
-/// address prove nothing about whether the name actually resolves. So this
-/// also builds a dylib, looks the ALIAS up with dlsym, and calls it.
+/// `-alias` gives an existing symbol a second external name: the same
+/// address in the symbol table, and a name dlsym resolves.
 #[test]
 fn alias_adds_a_second_name_for_the_same_symbol() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
-    let libs = ["-lSystem", "-L", &format!("{sdk}/usr/lib")];
 
     // 1. Every name in a reverse-order chain has one address.
     let real_o = t.cc("al_real.c", "int real_fn(void){ return 42; }\n");
@@ -721,41 +445,21 @@ fn alias_adds_a_second_name_for_the_same_symbol() {
         "al_main.c",
         "extern int alias_fn(void);\nint main(void){ return alias_fn(); }\n",
     );
-    let archive = t.path("libalias.a");
-    let ar = Command::new("ar")
-        .args(["crus"])
-        .arg(&archive)
-        .arg(&real_o)
-        .output()
-        .unwrap();
-    assert!(
-        ar.status.success(),
-        "ar: {}",
-        String::from_utf8_lossy(&ar.stderr)
+    let archive = t.archive("libalias.a", &[&real_o]);
+    let exe = t.link_to_ok(
+        "al.out",
+        &[&main_o, &archive],
+        &sdk.with(&[
+            "-dead_strip",
+            "-alias",
+            "_middle_fn",
+            "_alias_fn",
+            "-alias",
+            "_real_fn",
+            "_middle_fn",
+        ]),
     );
-    let args: Vec<&str> = [
-        "-dead_strip",
-        "-alias",
-        "_middle_fn",
-        "_alias_fn",
-        "-alias",
-        "_real_fn",
-        "_middle_fn",
-    ]
-    .iter()
-    .copied()
-    .chain(libs.iter().copied())
-    .collect();
-    let (exe, out) = t.link_to("al.out", &[&main_o, &archive], &args);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let run = Command::new(&exe)
-        .output()
-        .expect("the linked binary must run");
-    assert_eq!(run.status.code(), Some(42), "the program stopped working");
+    assert_eq!(exit_code(&exe), Some(42), "the program stopped working");
     let syms = nm(&exe);
     let addr_of = |want: &str| -> Option<String> {
         syms.lines()
@@ -774,34 +478,26 @@ fn alias_adds_a_second_name_for_the_same_symbol() {
         "the alias is not an external at the target's address"
     );
 
-    // 2. It resolves. A dylib exporting only the alias, called through dlsym.
+    // 2. A dylib exporting only the alias, called through dlsym.
     let d = t.cc("ald.c", "int impl_fn(void){ return 42; }\n");
     let exported = t.path("alias.exports");
     std::fs::write(&exported, "_public_fn\n").unwrap();
-    let args: Vec<&str> = [
-        "-dylib",
-        "-install_name",
-        "/tmp/al.dylib",
-        "-exported_symbols_list",
-        exported.to_str().unwrap(),
-        "-alias",
-        "_impl_fn",
-        "_public_fn",
-    ]
-    .iter()
-    .copied()
-    .chain(libs.iter().copied())
-    .collect();
-    let (dy, out) = t.link_to("al.dylib", &[&d], &args);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
+    let dy = t.link_to_ok(
+        "al.dylib",
+        &[&d],
+        &sdk.with(&[
+            "-dylib",
+            "-install_name",
+            "/tmp/al.dylib",
+            "-exported_symbols_list",
+            exported.to_str().unwrap(),
+            "-alias",
+            "_impl_fn",
+            "_public_fn",
+        ]),
     );
-
-    let host_src = t.path("alhost.c");
-    std::fs::write(
-        &host_src,
+    let host = t.host_exe(
+        "alhost.c",
         "#include <dlfcn.h>\n\
          int main(int argc, char **argv){\n\
            void *h = dlopen(argv[1], RTLD_NOW); if(!h) return 1;\n\
@@ -809,20 +505,7 @@ fn alias_adds_a_second_name_for_the_same_symbol() {
            if(!f) return 2;\n\
            if(dlsym(h, \"impl_fn\")) return 3;\n\
            return f(); }\n",
-    )
-    .unwrap();
-    let host = t.path("alhost");
-    let cc = Command::new("clang")
-        .args(["-target", "arm64-apple-macos11", "-isysroot", &sdk])
-        .arg(&host_src)
-        .arg("-o")
-        .arg(&host)
-        .output()
-        .unwrap();
-    assert!(
-        cc.status.success(),
-        "clang: {}",
-        String::from_utf8_lossy(&cc.stderr)
+        &["-target", ARM64, "-isysroot", &sdk.path],
     );
     let run = Command::new(&host).arg(&dy).output().unwrap();
     assert_eq!(
@@ -831,14 +514,12 @@ fn alias_adds_a_second_name_for_the_same_symbol() {
         "dlsym could not find the alias, or it did not reach the definition"
     );
 
-    // 3. An alias for something the link never defined is a command-line
-    // mistake, not a symbol to quietly leave out.
-    let args: Vec<&str> = ["-alias", "_nope", "_x"]
-        .iter()
-        .copied()
-        .chain(libs.iter().copied())
-        .collect();
-    let (_, out) = t.link_to("al_bad.out", &[&main_o], &args);
+    // 3. An alias for something the link never defined is an error.
+    let (_, out) = t.link_to(
+        "al_bad.out",
+        &[&main_o],
+        &sdk.with(&["-alias", "_nope", "_x"]),
+    );
     assert!(
         !out.status.success(),
         "-alias for an undefined symbol was accepted"
@@ -850,16 +531,8 @@ fn alias_adds_a_second_name_for_the_same_symbol() {
     );
 }
 
-/// A universal binary builds through the driver, and both slices run.
-///
-/// The linker never produces a fat file itself: `clang -arch x86_64 -arch
-/// arm64` runs the linker ONCE PER ARCHITECTURE and lipo's the results. So
-/// "bald cannot emit universal binaries" was never the gap it looked like —
-/// but the driver passes `-arch_multiple` on exactly these links and on no
-/// others, and bald rejected it, which failed the whole build.
-///
-/// That flag is why this test drives clang rather than bald: an audit of
-/// flags on single-architecture links cannot see it, and neither could I.
+/// A universal binary builds through the driver, which runs the linker once
+/// per architecture with `-arch_multiple`, and both slices run.
 #[test]
 fn a_universal_binary_builds_and_both_slices_run() {
     if !can_execute_macho() {
@@ -874,15 +547,7 @@ fn a_universal_binary_builds_and_both_slices_run() {
     )
     .unwrap();
     let out_path = t.path("uni");
-
-    // -B points clang's linker search at a directory holding `ld` -> bald.
-    let stage = t.path("stage");
-    std::fs::create_dir_all(&stage).unwrap();
-    for n in ["ld", "ld.lld"] {
-        let link = stage.join(n);
-        let _ = std::fs::remove_file(&link);
-        make_file_link(env!("CARGO_BIN_EXE_bald"), &link).unwrap();
-    }
+    let stage = t.linker_stage("stage");
     let cc = Command::new("xcrun")
         .arg("clang")
         .args(["-arch", "x86_64", "-arch", "arm64"])
@@ -903,19 +568,14 @@ fn a_universal_binary_builds_and_both_slices_run() {
 
     // Really fat, and holding both slices.
     let d = std::fs::read(&out_path).unwrap();
-    let magic = u32::from_be_bytes(d[0..4].try_into().unwrap());
+    let magic = be32(&d, 0);
     assert!(
         magic == 0xcafe_babe || magic == 0xcafe_babf,
         "not a universal file (magic {magic:#x})"
     );
-    let nfat = u32::from_be_bytes(d[4..8].try_into().unwrap());
-    assert_eq!(nfat, 2, "expected two slices");
+    assert_eq!(be32(&d, 4), 2, "expected two slices");
 
-    // The native one runs.
-    let run = Command::new(&out_path)
-        .output()
-        .expect("the linked binary must run");
-    assert_eq!(run.status.code(), Some(42), "the arm64 slice misbehaved");
+    assert_eq!(exit_code(&out_path), Some(42), "the arm64 slice misbehaved");
 
     // And the other one, if this machine can (Rosetta may be absent).
     let x = Command::new("arch").arg("-x86_64").arg(&out_path).output();
@@ -929,43 +589,23 @@ fn a_universal_binary_builds_and_both_slices_run() {
     }
 }
 
-/// `__unwind_info` is sized for the entries it will hold, not for every
-/// record the inputs offered.
-///
-/// The section is sized before layout and filled afterwards, and the writer
-/// already drops an entry whose function was dead-stripped. Counting every
-/// compact-unwind record therefore reserved space for functions that would
-/// not be there, and left it as padding: 18 KB on a Rust link against ld64's
-/// 6 KB, nearly all of it nothing at all.
-///
-/// Checked by comparing the section against the same link WITHOUT
-/// -dead_strip. Stripping removes functions, so it must remove their unwind
-/// entries too — a section that does not shrink is one sized from the wrong
-/// count. Exceptions still have to work afterwards, which is the half that
-/// says the reservation is not merely smaller but correct.
+/// `__unwind_info` is sized for the entries that survive dead stripping,
+/// and exceptions still work afterwards.
 #[test]
 fn unwind_info_is_sized_for_the_functions_that_survive() {
     if !can_execute_macho() {
         eprintln!("skipping: not a macOS arm64 host");
         return;
     }
-    if Command::new("clang++")
-        .arg("--version")
-        .output()
-        .map(|o| !o.status.success())
-        .unwrap_or(true)
-    {
+    if !have_clangxx() {
         eprintln!("skipping: clang++ unavailable");
         return;
     }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = Sdk::find() else {
         return;
     };
     let t = Md::new();
-    let src = t.path("uw.cpp");
-    // Many unreachable functions, each with unwind info, so there is a real
-    // difference between "records offered" and "entries kept".
+    // Many unreachable functions, each with unwind info.
     let mut prog = String::from("#include <stdexcept>\n#include <string>\n");
     for i in 0..60 {
         prog.push_str(&format!(
@@ -977,68 +617,21 @@ fn unwind_info_is_sized_for_the_functions_that_survive() {
            try { throw std::runtime_error(\"x\"); } catch (const std::exception &) { c++; }\n\
            return c == 1 ? 42 : 1; }\n",
     );
-    std::fs::write(&src, &prog).unwrap();
-    let obj = t.path("uw.o");
-    let cc = Command::new("clang++")
-        .args([
-            "-target",
-            "arm64-apple-macos11",
-            "-isysroot",
-            &sdk,
-            "-O1",
-            "-c",
-        ])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        cc.status.success(),
-        "clang++: {}",
-        String::from_utf8_lossy(&cc.stderr)
-    );
-    let libs = ["-lc++", "-lSystem", "-L", &format!("{sdk}/usr/lib")];
-
-    let uw_size = |exe: &Path| -> u64 {
-        let d = std::fs::read(exe).unwrap();
-        let ncmds = u32::from_le_bytes(d[16..20].try_into().unwrap()) as usize;
-        let mut off = 32usize;
-        for _ in 0..ncmds {
-            let cmd = u32::from_le_bytes(d[off..off + 4].try_into().unwrap());
-            let csz = u32::from_le_bytes(d[off + 4..off + 8].try_into().unwrap()) as usize;
-            if cmd == 0x19 {
-                let n = u32::from_le_bytes(d[off + 64..off + 68].try_into().unwrap()) as usize;
-                for i in 0..n {
-                    let p = off + 72 + i * 80;
-                    if d[p..p + 13] == *b"__unwind_info" {
-                        return u64::from_le_bytes(d[p + 40..p + 48].try_into().unwrap());
-                    }
-                }
-            }
-            off += csz;
-        }
-        0
-    };
+    let obj = t.cxx_with("uw.cpp", &prog, &["-isysroot", &sdk.path, "-O1"]);
 
     let mut sizes = Vec::new();
     for (label, extra) in [("plain", vec![]), ("strip", vec!["-dead_strip"])] {
-        let args: Vec<&str> = extra.iter().copied().chain(libs.iter().copied()).collect();
-        let (exe, out) = t.link_to(&format!("uw_{label}.out"), &[&obj], &args);
-        assert!(
-            out.status.success(),
-            "{label}: {}",
-            String::from_utf8_lossy(&out.stderr)
+        let exe = t.link_to_ok(
+            &format!("uw_{label}.out"),
+            &[&obj],
+            &sdk.with(&[&extra[..], &["-lc++"]].concat()),
         );
-        let run = Command::new(&exe)
-            .output()
-            .expect("the linked binary must run");
         assert_eq!(
-            run.status.code(),
+            exit_code(&exe),
             Some(42),
             "{label}: throwing failed — the unwind table may be sized wrong"
         );
-        sizes.push(uw_size(&exe));
+        sizes.push(section_size(&exe, "__unwind_info"));
     }
     assert!(sizes[0] > 0, "no __unwind_info at all");
     assert!(
@@ -1050,28 +643,11 @@ fn unwind_info_is_sized_for_the_functions_that_survive() {
     );
 }
 
-/// Identical C strings from different objects collapse onto one copy.
-///
-/// Sharing string literals is what the S_CSTRING_LITERALS section type MEANS,
-/// and ld64 has always done it; bald emitted every object's copy. On a
-/// dead-stripped Rust link that was 14.5 KB against ld64's 6.7 KB, the same
-/// messages arriving from many objects.
-///
-/// It works by cutting a `__cstring` section at its NUL boundaries — it
-/// carries no symbols to cut at — and then folding atoms with identical bytes
-/// onto one, which is the same mechanism ICF already uses.
-///
-/// Both halves are checked. The section has to shrink, and every string still
-/// has to print: a fold that pointed a reference at the wrong atom would give
-/// a smaller section and the wrong text, which no size check would catch.
+/// Identical C strings from different objects collapse onto one copy, and
+/// every reference still prints the right text.
 #[test]
 fn identical_c_strings_are_merged_across_objects() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
@@ -1090,21 +666,11 @@ fn identical_c_strings_are_merged_across_objects() {
         "int fa(void); int fb(void);\n\
          int main(void){ fa(); fb(); return 42; }\n",
     );
-    let libs = ["-lSystem", "-L", &format!("{sdk}/usr/lib"), "-dead_strip"];
-    let (exe, out) = t.link_to("cs.out", &[&a, &b, &m], &libs);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let exe = t.link_to_ok("cs.out", &[&a, &b, &m], &sdk.with(&["-dead_strip"]));
 
-    // Every string still prints, and the shared one prints twice — once per
-    // caller, both reaching the single copy.
-    let run = Command::new(&exe)
-        .output()
-        .expect("the linked binary must run");
-    assert_eq!(run.status.code(), Some(42), "the program misbehaved");
-    let text = String::from_utf8_lossy(&run.stdout);
+    let result = run(&exe);
+    assert_eq!(result.status.code(), Some(42), "the program misbehaved");
+    let text = String::from_utf8_lossy(&result.stdout);
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
         lines,
@@ -1119,27 +685,13 @@ fn identical_c_strings_are_merged_across_objects() {
 
     // And the duplicate is really gone from the section.
     let d = std::fs::read(&exe).unwrap();
-    let ncmds = u32::from_le_bytes(d[16..20].try_into().unwrap()) as usize;
-    let mut off = 32usize;
-    let mut cstring: Option<(usize, usize)> = None;
-    for _ in 0..ncmds {
-        let cmd = u32::from_le_bytes(d[off..off + 4].try_into().unwrap());
-        let csz = u32::from_le_bytes(d[off + 4..off + 8].try_into().unwrap()) as usize;
-        if cmd == 0x19 {
-            let n = u32::from_le_bytes(d[off + 64..off + 68].try_into().unwrap()) as usize;
-            for i in 0..n {
-                let p = off + 72 + i * 80;
-                if d[p..p + 9] == *b"__cstring" {
-                    let size = u64::from_le_bytes(d[p + 40..p + 48].try_into().unwrap()) as usize;
-                    let fo = u32::from_le_bytes(d[p + 48..p + 52].try_into().unwrap()) as usize;
-                    cstring = Some((fo, size));
-                }
-            }
-        }
-        off += csz;
-    }
-    let (fo, size) = cstring.expect("no __cstring section");
-    let body = &d[fo..fo + size];
+    let cstring = macho_sections(&d)
+        .1
+        .into_iter()
+        .rfind(|s| s.name == "__cstring")
+        .expect("no __cstring section");
+    let fo = cstring.file_offset as usize;
+    let body = &d[fo..fo + cstring.size as usize];
     let occurrences = body
         .windows(b"shared-string-here".len())
         .filter(|w| *w == b"shared-string-here")
@@ -1150,122 +702,69 @@ fn identical_c_strings_are_merged_across_objects() {
     );
 }
 
-/// LC_LOAD_DYLIB records the DEPENDENCY's versions, not 1.0.0.
-///
-/// dyld refuses at load time to satisfy a reference with a library whose
-/// compatibility version is lower than what the client recorded. bald wrote
-/// 1.0.0 for every dependency, which silently disables that check for every
-/// versioned library in the system.
-///
-/// Both sources are checked. A real dylib states its versions in LC_ID_DYLIB.
-/// A text stub states them as YAML — and a .tbd holds one document per
-/// library it re-exports, so they have to be read from the FIRST document:
-/// libSystem's own document declares no compatibility version at all while a
-/// later one declares 0, and reading the first match anywhere recorded 0.0.0
-/// for libSystem, which tells dyld to accept any version of it.
+/// LC_LOAD_DYLIB records each dependency's own versions: from LC_ID_DYLIB
+/// for a dylib, and from the FIRST document of a multi-document .tbd.
 #[test]
 fn load_commands_record_each_dependency_s_own_versions() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
-    let libs = ["-lSystem", "-L", &format!("{sdk}/usr/lib")];
 
-    // A dependency with versions of its own.
     let core = t.cc("dv_core.c", "int core_calc(int x){ return x + 22; }\n");
-    let args: Vec<&str> = [
-        "-dylib",
-        "-install_name",
-        "@rpath/libdvcore.dylib",
-        "-compatibility_version",
-        "2.0",
-        "-current_version",
-        "3.4.5",
-    ]
-    .iter()
-    .copied()
-    .chain(libs.iter().copied())
-    .collect();
-    let (dylib, out) = t.link_to("libdvcore.dylib", &[&core], &args);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
+    let dylib = t.link_to_ok(
+        "libdvcore.dylib",
+        &[&core],
+        &sdk.with(&[
+            "-dylib",
+            "-install_name",
+            "@rpath/libdvcore.dylib",
+            "-compatibility_version",
+            "2.0",
+            "-current_version",
+            "3.4.5",
+        ]),
     );
 
-    // A client of it.
     let m = t.cc(
         "dv_main.c",
         "int core_calc(int);\nint main(void){ return core_calc(20); }\n",
     );
     let dir = dylib.parent().unwrap().display().to_string();
-    let args: Vec<&str> = ["-L", &dir, "-ldvcore", "-rpath", "@executable_path"]
-        .iter()
-        .copied()
-        .chain(libs.iter().copied())
-        .collect();
-    let (exe, out) = t.link_to("dv.out", &[&m], &args);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
+    let exe = t.link_to_ok(
+        "dv.out",
+        &[&m],
+        &sdk.with(&["-L", &dir, "-ldvcore", "-rpath", "@executable_path"]),
     );
 
-    // Every LC_LOAD_DYLIB: name and the two versions.
-    let d = std::fs::read(&exe).unwrap();
-    let ncmds = u32::from_le_bytes(d[16..20].try_into().unwrap()) as usize;
-    let mut off = 32usize;
-    let mut deps: Vec<(String, u32, u32)> = Vec::new();
-    for _ in 0..ncmds {
-        let cmd = u32::from_le_bytes(d[off..off + 4].try_into().unwrap());
-        let csz = u32::from_le_bytes(d[off + 4..off + 8].try_into().unwrap()) as usize;
-        // LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB
-        if cmd == 0xc || cmd == 0x8000_0018 {
-            let noff = u32::from_le_bytes(d[off + 8..off + 12].try_into().unwrap()) as usize;
-            // dylib_command: cmd, cmdsize, name_off, timestamp,
-            // current_version, compatibility_version — in that order.
-            let current = u32::from_le_bytes(d[off + 16..off + 20].try_into().unwrap());
-            let compat = u32::from_le_bytes(d[off + 20..off + 24].try_into().unwrap());
-            let start = off + noff;
-            let end = start + d[start..off + csz].iter().position(|&b| b == 0).unwrap();
-            deps.push((
-                String::from_utf8_lossy(&d[start..end]).into_owned(),
-                compat,
-                current,
-            ));
-        }
-        off += csz;
-    }
-
+    let deps: Vec<DylibCommand> = dylib_commands(&std::fs::read(&exe).unwrap())
+        .into_iter()
+        .filter(|c| c.cmd == LC_LOAD_DYLIB || c.cmd == LC_LOAD_WEAK_DYLIB)
+        .collect();
     let core_dep = deps
         .iter()
-        .find(|(n, _, _)| n.contains("libdvcore"))
+        .find(|c| c.name.contains("libdvcore"))
         .expect("no LC_LOAD_DYLIB for the dependency");
     // 2.0.0 and 3.4.5 in Mach-O's packed form.
     assert_eq!(
-        (core_dep.1, core_dep.2),
+        (core_dep.compat, core_dep.current),
         (0x0002_0000, 0x0003_0405),
         "the dependency's own versions were not recorded"
     );
 
-    // And the text-stub path: libSystem states a current version and no
-    // compatibility version, which means 1.0.0.
+    // libSystem's stub states a current version and no compatibility
+    // version, which means 1.0.0.
     let sys = deps
         .iter()
-        .find(|(n, _, _)| n.contains("libSystem"))
+        .find(|c| c.name.contains("libSystem"))
         .expect("no LC_LOAD_DYLIB for libSystem");
     assert_eq!(
-        sys.1, 0x0001_0000,
+        sys.compat, 0x0001_0000,
         "libSystem's compatibility version should be 1.0.0"
     );
     assert!(
-        sys.2 > 0x0001_0000,
+        sys.current > 0x0001_0000,
         "libSystem's current version looks like a default, not the stub's: {:#x}",
-        sys.2
+        sys.current
     );
 }

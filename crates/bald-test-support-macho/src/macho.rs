@@ -4,6 +4,7 @@ use std::process::{Command, Output};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_base::fs::make_file_link;
 
 /// The target triple these tests compile for unless they say otherwise.
 pub const ARM64: &str = "arm64-apple-macos11";
@@ -184,6 +185,17 @@ impl Md {
         let (path, out) = self.link_to(out_name, objs, extra);
         assert_success(&out, &format!("bald -o {out_name} {extra:?}"));
         path
+    }
+    /// A directory holding `ld` and `ld.lld` links to bald, for `clang -B`.
+    pub fn linker_stage(&self, name: &str) -> PathBuf {
+        let stage = self.path(name);
+        std::fs::create_dir_all(&stage).unwrap();
+        for n in ["ld", "ld.lld"] {
+            let link = stage.join(n);
+            let _ = std::fs::remove_file(&link);
+            make_file_link(bald_executable(), &link).unwrap();
+        }
+        stage
     }
     /// A dylib installed as `/usr/lib/<name>`.
     pub fn dylib_ok(&self, name: &str, objs: &[&Path]) -> PathBuf {

@@ -16,11 +16,6 @@ fn host_sdk() -> Option<Sdk> {
     sdk
 }
 
-/// Size of the first `name` section in the image at `exe`, or 0.
-fn section_size(exe: &Path, name: &str) -> u64 {
-    section(&std::fs::read(exe).unwrap(), name).map_or(0, |s| s.size)
-}
-
 /// -dead_strip removes unreachable code but keeps the exception tables,
 /// which only the unwind records reach.
 #[test]

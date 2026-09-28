@@ -134,6 +134,11 @@ pub fn section(d: &[u8], name: &str) -> Option<MachoSection> {
     macho_sections(d).1.into_iter().find(|s| s.name == name)
 }
 
+/// The size of the image's first `name` section, or 0 when it has none.
+pub fn section_size(image: &std::path::Path, name: &str) -> u64 {
+    section(&std::fs::read(image).unwrap(), name).map_or(0, |s| s.size)
+}
+
 /// End of the highest-addressed segment: where a well-formed image stops.
 pub fn last_segment_end(data: &[u8]) -> u64 {
     segments(data)
