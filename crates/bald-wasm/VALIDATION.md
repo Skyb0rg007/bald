@@ -1,87 +1,78 @@
 # Wasm linker validation boundary
 
-The normal linker must safely consume its input, implement the linking ABI,
-and preserve validity when transforming valid supported objects. It need not
-prove that every copied function is a valid WebAssembly program. Full program
-validation belongs in external validators, runtimes and development checks.
-Accepting malformed bytecode is not a promise that it will execute successfully.
+The linker must consume its input safely, implement the linking ABI, and
+produce valid output from valid supported objects. It does not prove that each
+copied function is a valid WebAssembly program; that belongs to external
+validators, runtimes and tests. Linking malformed bytecode successfully does
+not promise that it executes.
 
 The [object linking conventions](https://github.com/WebAssembly/tool-conventions/blob/main/Linking.md#overview)
-explicitly design linking to avoid disassembling code. They specify relocation
-and feature-compatibility requirements and condition output guarantees on valid
-input objects. [LLD's documentation](https://lld.llvm.org/WebAssembly.html#function-signatures)
-describes link-time signature checks and typed trap stubs. The
-[LLVM object reader](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Object/WasmObjectFile.cpp#L1584)
-frames function bodies without type-checking their instruction streams.
-These establish a useful boundary, not a requirement to reproduce every LLD
-acceptance decision or failure on malformed inputs.
+are designed so that linking needs no disassembly, and condition output
+guarantees on valid input objects.
+[LLD](https://lld.llvm.org/WebAssembly.html#function-signatures) checks
+signatures at link time and emits typed trap stubs, and LLVM's
+[object reader](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Object/WasmObjectFile.cpp)
+frames function bodies without type-checking them. Bald follows that boundary;
+it does not reproduce LLD's acceptance decisions or failures on malformed
+input.
 
-## Checks that belong in normal linking
+## Checks performed while linking
 
-| Responsibility | Current implementation / reason |
+| Responsibility | Where and why |
 | --- | --- |
-| Safe reads, bounded lengths/counts, integer overflow, string decoding | `bald-wasm-binary`, `bald-wasm-parse`, archive readers. Every byte range and index actually consumed must be checked independently of later validation. |
-| Object/linking metadata and supported format | `bald-wasm-parse`: module header, linking version, symbols, section/body framing, function/code counts, data metadata, constructors and COMDATs. Reject semantics we cannot implement. |
-| Relocation target, symbol kind, index, width, padding and chunk bounds | `bald-wasm-input-relocs`; `bald-wasm-patch` also checks computed values and overflow. A type-correct Wasm module does not prove its linking metadata is correct. |
-| Symbol resolution and cross-object compatibility | `bald-wasm-select`, `bald-wasm-imports`, `bald-wasm-gc`, `bald-wasm-tables`: function signatures, globals, tags, tables, weak/strong selection, duplicates, imports/exports and typed trap recovery. Honor existing compatibility flags. |
-| ABI and feature compatibility | `bald-wasm-features`, memory/table layout: memory32/64, table widths, shared memory/TLS, allowed/required/disallowed features and layout limits. |
-| Type identity and remapping | `bald-wasm-types`: recursive groups, type kinds, references, canonical identity, subtype relationships relevant to linking. Keep the focused type-section validator until those invariants are independently checked. |
-| Expressions and instruction operands that Bald transforms | Initializers, GC/typed-reference type relocations, passive data/element indices, relocation compression. Decode/check what the transform requires; preserve unrelated instruction bytes. |
-| Correct generated output | Layout, index maps, imports/exports, synthetic functions and relocation application are our responsibility. Check locally during construction and verify outputs independently in tests. |
-| Atomic publication and diagnostics | Failed links preserve existing output, including fatal warnings. This must not depend on enabling full validation. |
+| Safe reads, bounded lengths/counts, integer overflow, string decoding | `bald-wasm-binary`, `bald-wasm-parse`, archive readers. Every consumed byte range and index is checked independently of later validation. |
+| Object/linking metadata and supported format | `bald-wasm-parse`: module header, linking version, symbols, section/body framing, function/code counts, data metadata, constructors and COMDATs. Semantics bald cannot implement are rejected. |
+| Relocation target, symbol kind, index, width, padding and chunk bounds | `bald-wasm-input-relocs`; `bald-wasm-patch` checks computed values and overflow. A type-correct module does not prove its linking metadata correct. |
+| Symbol resolution and cross-object compatibility | `bald-wasm-select`, `bald-wasm-imports`, `bald-wasm-gc`, `bald-wasm-tables`: function signatures, globals, tags, tables, weak/strong selection, duplicates, imports/exports and typed trap recovery. |
+| ABI and feature compatibility | `bald-wasm-features` and memory/table layout: memory32/64, table widths, shared memory/TLS, allowed/required/disallowed features and layout limits. |
+| Type identity and remapping | `bald-wasm-types`, `bald-wasm-rec-types`, `bald-wasm-type-check`: recursive groups, type kinds, references, canonical identity and the subtype relationships linking depends on. |
+| Expressions and operands bald transforms | Initializers, GC/typed-reference type relocations, passive data/element indices, relocation compression. Bald decodes what each transform needs and copies other instruction bytes unchanged. |
+| Generated output | Layout, index maps, imports/exports, synthetic functions and relocation application, checked during construction and verified independently in tests. |
+| Atomic publication and diagnostics | Failed links, including those failed by `--fatal-warnings`, preserve existing output regardless of validation settings. |
 
-Bald supports recursive GC types and passive-segment transformations beyond the
-pinned LLD 22 object's capabilities. Its selective operator scan in
-`bald-wasm-code-relocs` is real linking work: it discovers references whose
-indices or liveness change. Removing all instruction decoding would break that
-support. It does not follow that every function needs operand-stack validation.
+Recursive GC types and passive-segment transformations go beyond what LLVM 22
+objects use. The selective operator scan in `bald-wasm-code-relocs` finds
+references whose indices or liveness change; that is linking work, not
+function validation.
 
-Some malformed-input policies are stricter than observed LLD behavior, including
-rejecting overlapping relocations. They are existing defensive/compatibility
-policies, not all universal linker requirements. Evaluate them individually;
-copying LLD's tolerance or crashes is not the goal. In particular, relocation
-value overflow must remain a link error even where a reference version truncates.
+Some malformed-input policies, such as rejecting overlapping relocations, are
+stricter than LLD. Each is a deliberate defensive choice, not a claim about
+what every linker must do. Relocation value overflow stays a link error even
+where a reference linker truncates.
 
-## Checks outside the normal linker's remit
+## Outside the linker's remit
 
-A whole-function proof of operand-stack types, block result types, branch-depth
-validity, local initialization, local-index validity, or every instruction's
-semantic constraints is not needed for byte ranges the linker simply copies.
-Likewise, validating the bodies of an already-linked shared library is unnecessary
-when only its interface is consumed. Unknown/malformed instructions still need
-rejection if an enabled transformation must decode them; do not conflate that
-with type-checking every function on every link.
+Operand-stack and block result types, branch depths, local initialization and
+indices, and other per-instruction semantic constraints are not checked in
+bytes the linker only copies. Shared-library code bodies are not validated when
+only the interface is consumed. An unknown or malformed instruction is still
+rejected when an enabled transformation has to decode it.
 
-The `validate` Cargo feature remains necessary for focused recursive-type
-validation in `InputTypes::read`. A parser replacement need not implement
-a general function validator.
+The shared-library reader (`bald-wasm-dso`) checks export indices in every
+namespace, duplicate export names, section order and uniqueness,
+function/code counts, function/tag type indices and global reference types
+before keeping interface entries. Exact function exports are unsupported.
 
-## Independent checks and development coverage
+`wasmparser` is not a production dependency. It remains a dev-dependency of the
+parser crates for differential tests and benchmarks, and a patched fork in
+`third-party/wasmparser` serves as a development oracle.
 
-The shared-library reader checks export indices in every namespace, duplicate
-export names, section order/uniqueness, function/code counts, function/tag type
-indices and global reference types before retaining interface entries. Unknown
-exact function exports remain unsupported.
+## Test coverage
 
-`InputTypes::read` still validates recursive type sections. GC relocation and
-passive-segment scans remain on the default path. These are linking operations,
-not generic function verification. Operand-stack and initializer expression type
-errors are checked by Node in tests; invalid indices and unsupported encodings
-remain linker diagnostics.
-
-CI runs the ordinary differential suite and the main binary suite, plus GC tests
-for both memory widths. The dedicated link-contract suite exercises
-ordinary/partial/shared/PIE/stripped/build-ID/compressed output and shared-library
-interfaces against Node's validator. Data-staging tests compare buffered and
-staged output and ensure fatal warnings preserve existing files and remove
-temporary files.
-
-`wasm_input` fuzzing runs in the formats/CLI CI shard, with valid and malformed
-shared-library export seeds. The fork's differential oracle against checksummed
-upstream and application runtime checks remain independent correctness checks.
-
-## Evidence
+- `scripts/test-wasm.py` and `scripts/test-wasm-gc.py` (both widths) run the
+  differential and GC suites. Operand-stack and initializer type errors are
+  caught by Node in these tests; invalid indices and unsupported encodings are
+  linker diagnostics.
+- `scripts/test-wasm-link-contract.py` validates final, partial, shared, PIE,
+  stripped, build-ID and compressed output and shared-library interfaces with
+  Node's validator.
+- Data-staging tests in `test-wasm.py` compare buffered and staged output and
+  check that fatal warnings preserve existing files and remove temporaries.
+- Fuzz targets `wasm_input` (with valid and malformed shared-library export
+  seeds), `wasm_dso` and the parser-crate targets run in the `formats-and-cli`
+  shard of `.github/workflows/fuzz.yml`.
+- `.github/workflows/ci.yml` runs `scripts/test-wasmparser-fork.py`, the
+  fork's differential oracle against checksummed upstream.
 
 The [validation-boundary audit](../../scripts/results/wasm-2026-09-18/validation-boundary/README.md)
-records the pre-change comparison with LLD and the implementation checks.
-See [TESTING.md](TESTING.md) for maintained test commands.
+records the comparison with LLD. Commands are in [TESTING.md](TESTING.md).
