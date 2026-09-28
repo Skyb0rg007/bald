@@ -4,11 +4,27 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::{available, readelf, readelf_stdout};
 use bald_test_support_elf::elf_cache::*;
 use bald_test_support_elf::elf_fixtures::*;
 use bald_test_support_elf::elf_harness::*;
+use std::path::PathBuf;
 use std::process::Command;
+
+/// Build a C++ program with g++ and bald under `--icf=all`.
+fn gxx_icf(t: &TestDir, name: &str, source: &str) -> PathBuf {
+    let src = write_file(t, name, source);
+    let exe = t.path("out");
+    output_ok(
+        driver(t, "g++")
+            .args(["-O1", "-ffunction-sections", "-no-pie", "-o"])
+            .arg(&exe)
+            .arg(&src)
+            .arg("-Wl,--icf=all"),
+        "g++/bald",
+    );
+    exe
+}
 
 #[test]
 fn gc_sections_with_absolute_defsym_uses_final_resolution() {
@@ -18,11 +34,7 @@ fn gc_sections_with_absolute_defsym_uses_final_resolution() {
     // A --defsym can override a section definition after resolve phase 2,
     // so links carrying one initialize GC's target table from final
     // resolution. Collection and symbol injection must both hold there.
-    let flags: Vec<&str> = PLAIN
-        .iter()
-        .copied()
-        .chain(["-ffunction-sections", "-fdata-sections"])
-        .collect();
+    let flags = plain_with(&["-ffunction-sections", "-fdata-sections"]);
     let src = format!(
         "{EXIT_HELPERS}{GC_FODDER}
 extern char marker;
@@ -55,11 +67,7 @@ fn gc_sections_follows_defsym_aliases_from_final_resolution() {
     // The phase-2 view sees `alias` as undefined. resolve_finish redirects it
     // to `target`; GC must use that final definition or it will collect the
     // only implementation reached by the entry point.
-    let flags: Vec<&str> = PLAIN
-        .iter()
-        .copied()
-        .chain(["-ffunction-sections", "-fdata-sections"])
-        .collect();
+    let flags = plain_with(&["-ffunction-sections", "-fdata-sections"]);
     let mut t = TestDir::new();
     t.compile(
         "entry.c",
@@ -80,17 +88,9 @@ fn gc_precompute_cache_warm_link_is_identical() {
     if !x86_64_host() {
         return;
     }
-    // The gc precompute tables are cached beside the output; on a relink
-    // where SOME input changed, the unchanged files' tables are decoded
-    // from the cache instead of rebuilt from the relocations. (A relink
-    // where NOTHING changed null-links away without running gc at all, so
-    // the edit is what forces the decode path.) The decoded tables must
-    // reproduce a cache-disabled cold link byte for byte.
-    let flags: Vec<&str> = PLAIN
-        .iter()
-        .copied()
-        .chain(["-ffunction-sections", "-fdata-sections"])
-        .collect();
+    // After an edit, the unchanged inputs' gc tables are decoded from the
+    // cache and must reproduce a cache-disabled link byte for byte.
+    let flags = plain_with(&["-ffunction-sections", "-fdata-sections"]);
     let stable = format!("{EXIT_HELPERS}{GC_FODDER}");
     let mut t = TestDir::new();
     t.compile("m.c", &stable, &flags);
@@ -99,26 +99,9 @@ fn gc_precompute_cache_warm_link_is_identical() {
         "extern int used(int); extern void exit(int); void _start(void) { exit(used(40)); }",
         &flags,
     );
-    let link_nofork = |t: &TestDir, out_name: &str, cache: bool| -> Vec<u8> {
-        let exe = t.path(out_name);
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
-        cmd.arg("-o")
-            .arg(&exe)
-            .args(["--no-fork", "--gc-sections"])
-            .args(&t.objects);
-        if !cache {
-            cmd.env("BALD_CACHE", "0");
-        }
-        let out = cmd.output().unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        std::fs::read(&exe).unwrap()
-    };
+    let args = ["--no-fork", "--gc-sections"];
     // Cold link: populates the cache (including m.o's gc tables).
-    link_nofork(&t, "out", true);
+    link_image(&t, "out", &args, &[]);
     assert!(
         t.path("out.bald-cache").exists(),
         "no cache written; the warm path cannot be under test"
@@ -130,9 +113,8 @@ fn gc_precompute_cache_warm_link_is_identical() {
         "extern int used(int); extern void exit(int); void _start(void) { exit(used(41)); }",
         &flags,
     );
-    let warm = link_nofork(&t, "out", true);
-    // Same inputs, cache disabled: everything recomputed from scratch.
-    let cold = link_nofork(&t, "scratch", false);
+    let warm = link_image(&t, "out", &args, &[]);
+    let cold = link_image(&t, "scratch", &args, &[("BALD_CACHE", "0")]);
     assert_eq!(cold, warm, "cache-decoded gc tables changed the output");
     assert_eq!(run(&t.path("out")).status.code(), Some(42));
 }
@@ -142,10 +124,8 @@ fn gc_eh_frame_fde_bound_to_global_symbol() {
     if !x86_64_host() {
         return;
     }
-    // Compilers bind FDE pc_begin relocations to section symbols; nothing
-    // stops hand-written assembly from binding one to the global function
-    // symbol directly. The gc FDE walk must translate such a symbol through
-    // the dense global-index table instead of the local shndx lookup.
+    // Hand-written assembly may bind an FDE's pc_begin to a global symbol
+    // rather than the section symbol compilers use.
     const HAND_FDE: &str = r#"
     .text
     .globl gfn
@@ -196,13 +176,8 @@ gfn:
     );
     let exe = t.link_ok(&["--gc-sections"]);
     assert_eq!(run(&exe).status.code(), Some(42));
-    let sections = Command::new(readelf())
-        .args(["-SW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
     assert!(
-        String::from_utf8_lossy(&sections.stdout).contains(".gcc_except_table"),
+        readelf_stdout(&["-SW"], &exe).contains(".gcc_except_table"),
         "GC discarded a live FDE conditional target"
     );
 }
@@ -220,11 +195,7 @@ fn gc_retain_and_pinned_sections_survive() {
     .section .ctors,"aw"
     .quad 0
 "#;
-    let flags: Vec<&str> = PLAIN
-        .iter()
-        .copied()
-        .chain(["-ffunction-sections", "-fdata-sections"])
-        .collect();
+    let flags = plain_with(&["-ffunction-sections", "-fdata-sections"]);
     let src = format!(
         "{EXIT_HELPERS}{GC_FODDER}
 __attribute__((used, retain)) int retained_fn(int x) {{ return x * 3; }}
@@ -235,24 +206,12 @@ void _start(void) {{ exit(used(41)); }}"
     t.compile("pin.s", PINNED, &[]);
     let exe = t.link_ok(&["--gc-sections"]);
     assert_eq!(run(&exe).status.code(), Some(42));
-    let sym = Command::new(readelf())
-        .arg("-sW")
-        .arg(&exe)
-        .output()
-        .unwrap();
     assert!(
-        String::from_utf8_lossy(&sym.stdout).contains("retained_fn"),
+        readelf_stdout(&["-sW"], &exe).contains("retained_fn"),
         "retain-attributed function was collected"
     );
-    let secs = Command::new(readelf())
-        .arg("-SW")
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let secs = String::from_utf8_lossy(&secs.stdout);
-    // `.ctors` is pinned against gc, and — as in ld — it is collected into
-    // `.init_array` rather than kept under its own name, so what survives is
-    // the entry, not the section name.
+    let secs = readelf_stdout(&["-SW"], &exe);
+    // As in ld, the pinned `.ctors` survives inside `.init_array`.
     assert!(secs.contains(".init_array"), ".ctors was collected: {secs}");
     assert!(
         secs.contains(".preinit_array"),
@@ -265,42 +224,33 @@ fn shared_lib_keeps_local_dynamic_tls() {
     if !x86_64_host() {
         return;
     }
-    // A shared library cannot relax the local-dynamic TLS sequence: TLSLD
-    // must resolve to the module's shared tls_index GOT entry (DTPMOD64 + 0)
-    // and each variable keeps its DTPOFF against that base. Verified by
-    // running the sequence through the real loader.
+    // A shared library keeps local-dynamic TLS: TLSLD resolves to the module's
+    // tls_index GOT entry, each variable to its DTPOFF from there.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    let libsrc = t.path("tls.c");
-    std::fs::write(
-        &libsrc,
+    let libsrc = write_file(
+        &t,
+        "tls.c",
         "static __thread int ta = 30;
 static __thread int tb = 10;
 int get(int x) { ta += x; return ta + tb; }
 ",
-    )
-    .unwrap();
+    );
     let so = t.path("libldtls.so");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-shared", "-fpic", "-O1", "-ftls-model=local-dynamic", "-o"])
-        .arg(&so)
-        .arg(&libsrc)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-shared", "-fpic", "-O1", "-ftls-model=local-dynamic", "-o"])
+            .arg(&so)
+            .arg(&libsrc),
+        "gcc/bald",
     );
 
-    let mainsrc = t.path("main.c");
-    std::fs::write(
-        &mainsrc,
+    let mainsrc = write_file(
+        &t,
+        "main.c",
         format!(
             r#"
 #include <dlfcn.h>
@@ -314,20 +264,15 @@ int main(void) {{
 "#,
             so.display()
         ),
-    )
-    .unwrap();
+    );
     let exe = t.path("main.out");
-    let out = Command::new("gcc")
-        .args(["-o"])
-        .arg(&exe)
-        .arg(&mainsrc)
-        .arg("-ldl")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-o"])
+            .arg(&exe)
+            .arg(&mainsrc)
+            .arg("-ldl"),
+        "gcc",
     );
     assert_eq!(
         run(&exe).status.code(),
@@ -350,55 +295,39 @@ fn tlsdesc_against_dso_symbol_relaxes_to_ie() {
         return;
     }
     let t = TestDir::new();
-    let libsrc = t.path("impl.c");
-    std::fs::write(&libsrc, "__thread int tvar = 40;\n").unwrap();
+    let libsrc = write_file(&t, "impl.c", "__thread int tvar = 40;\n");
     let so = t.path("libdesctls.so");
-    let out = Command::new("gcc")
-        .args(["-shared", "-fpic", "-o"])
-        .arg(&so)
-        .arg(&libsrc)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fpic", "-o"])
+            .arg(&so)
+            .arg(&libsrc),
+        "gcc",
     );
 
-    let mainsrc = t.path("main.c");
-    std::fs::write(
-        &mainsrc,
+    let mainsrc = write_file(
+        &t,
+        "main.c",
         "extern __thread int tvar;\nint main(void) { tvar += 2; return tvar; }\n",
-    )
-    .unwrap();
+    );
     let mobj = t.path("main.o");
-    let out = Command::new("gcc")
-        .args(["-c", "-O1", "-fpic", "-mtls-dialect=gnu2", "-o"])
-        .arg(&mobj)
-        .arg(&mainsrc)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-c", "-O1", "-fpic", "-mtls-dialect=gnu2", "-o"])
+            .arg(&mobj)
+            .arg(&mainsrc),
+        "gcc",
     );
 
     let exe = t.path("main.out");
-    let bdir = bald_as_ld(&t);
     let dir = t.dir.path().to_str().unwrap().to_string();
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&mobj)
-        .args(["-L", &dir, "-ldesctls"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-no-pie", "-o"])
+            .arg(&exe)
+            .arg(&mobj)
+            .args(["-L", &dir, "-ldesctls"]),
+        "gcc/bald",
     );
     let res = Command::new(&exe)
         .env("LD_LIBRARY_PATH", &dir)
@@ -416,55 +345,38 @@ fn version_script_and_versioned_imports_share_the_index_space() {
     if !x86_64_host() {
         return;
     }
-    // The versym index space is shared between .gnu.version_d and
-    // .gnu.version_r. A shared library carrying BOTH — its own version
-    // script nodes AND versioned libc imports — must number them without
-    // collision, and its UND imports must carry st_value 0 (the canonical
-    // PLT convention is executable-only). Found by zlib: free@GLIBC_2.2.5
-    // read back as free@ZLIB_1.2.0 and the loader refused to bind.
+    // Version definitions and versioned imports share one versym index
+    // space, and a library's UND imports carry st_value 0.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    let libsrc = t.path("v.c");
-    std::fs::write(
-        &libsrc,
+    let libsrc = write_file(
+        &t,
+        "v.c",
         "#include <stdlib.h>\n#include <string.h>\n\
          void *api_alloc(int n){ void *p = malloc(n); memset(p, 0, n); return p; }\n\
          int api_probe(void){ char *p = api_alloc(8); int r = p ? 42 : 1; free(p); return r; }\n",
-    )
-    .unwrap();
-    let map = t.path("v.map");
-    std::fs::write(
-        &map,
+    );
+    let map = write_file(
+        &t,
+        "v.map",
         "VLIB_1.0 { global: api_alloc; api_probe; local: *; };\n",
-    )
-    .unwrap();
+    );
     let so = t.path("libvboth.so");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-shared", "-fpic", "-O1", "-o"])
-        .arg(&so)
-        .arg(&libsrc)
-        .arg(format!("-Wl,--version-script={}", map.display()))
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-shared", "-fpic", "-O1", "-o"])
+            .arg(&so)
+            .arg(&libsrc)
+            .arg(format!("-Wl,--version-script={}", map.display())),
+        "gcc/bald",
     );
 
     // Structural: no UND import may resolve to the library's OWN version
     // node, and UND st_value must be 0.
-    let dyn_syms = Command::new(readelf())
-        .args(["--dyn-syms", "-W"])
-        .arg(&so)
-        .output()
-        .unwrap();
-    let dtext = String::from_utf8_lossy(&dyn_syms.stdout);
+    let dtext = readelf_stdout(&["--dyn-syms", "-W"], &so);
     for line in dtext
         .lines()
         .filter(|l| l.contains(" UND ") && l.contains('@'))
@@ -489,9 +401,9 @@ fn version_script_and_versioned_imports_share_the_index_space() {
     );
 
     // Functional: the loader must accept it.
-    let mainsrc = t.path("main.c");
-    std::fs::write(
-        &mainsrc,
+    let mainsrc = write_file(
+        &t,
+        "main.c",
         format!(
             r#"
 #include <dlfcn.h>
@@ -505,20 +417,15 @@ int main(void) {{
 "#,
             so.display()
         ),
-    )
-    .unwrap();
+    );
     let exe = t.path("main.out");
-    let out = Command::new("gcc")
-        .arg("-o")
-        .arg(&exe)
-        .arg(&mainsrc)
-        .arg("-ldl")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .arg("-o")
+            .arg(&exe)
+            .arg(&mainsrc)
+            .arg("-ldl"),
+        "gcc",
     );
     assert_eq!(
         run(&exe).status.code(),
@@ -532,16 +439,9 @@ fn shared_cache_serves_sibling_outputs() {
     if !x86_64_host() {
         return;
     }
-    // BALD_CACHE=<path> pointed at ONE file by several different outputs
-    // (a test-suite build: N binaries sharing most inputs) serves the
-    // parse-layer tables cross-output. Outputs must stay byte-identical
-    // to cache-off links, including when the shared file's null/patch
-    // records describe some OTHER output (identity checks reject them).
-    let flags: Vec<&str> = PLAIN
-        .iter()
-        .copied()
-        .chain(["-ffunction-sections"])
-        .collect();
+    // One BALD_CACHE=<path> file shared by several outputs must not change
+    // any of them, even when its records describe another output.
+    let flags = plain_with(&["-ffunction-sections"]);
     let mut t = TestDir::new();
     t.compile(
         "lib.c",
@@ -556,26 +456,11 @@ fn shared_cache_serves_sibling_outputs() {
         &flags,
     );
     let shared = t.path("shared.cache");
-    let link_to = |out_name: &str, cache: Option<&std::path::Path>| -> Vec<u8> {
-        let exe = t.path(out_name);
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
-        cmd.arg("-o").arg(&exe).arg("--no-fork").args(&t.objects);
-        match cache {
-            Some(c) => cmd.env("BALD_CACHE", c),
-            None => cmd.env("BALD_CACHE", "0"),
-        };
-        let out = cmd.output().unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        std::fs::read(&exe).unwrap()
-    };
-    let a = link_to("outa", Some(&shared)); // primes the shared cache
+    let cache = [("BALD_CACHE", shared.to_str().unwrap())];
+    let a = link_image(&t, "outa", &["--no-fork"], &cache); // primes the shared cache
     assert!(shared.exists(), "shared cache not written");
-    let b = link_to("outb", Some(&shared)); // sibling: parse served, own output
-    let cold = link_to("outc", None);
+    let b = link_image(&t, "outb", &["--no-fork"], &cache); // sibling: parse served
+    let cold = link_image(&t, "outc", &["--no-fork"], &[("BALD_CACHE", "0")]);
     assert_eq!(a, cold, "shared-cache prime link diverged");
     assert_eq!(b, cold, "shared-cache sibling link diverged");
     assert_eq!(run(&t.path("outb")).status.code(), Some(40));
@@ -590,11 +475,7 @@ fn icf_folds_identical_and_keeps_distinct() {
     // MUST fold. caller_a/caller_b: identical bytes whose call targets are
     // the (folded) clones — MUST fold via refinement. differ_a/differ_b:
     // identical bytes but DIFFERENT call targets — must NOT fold.
-    let flags: Vec<&str> = PLAIN
-        .iter()
-        .copied()
-        .chain(["-O1", "-ffunction-sections"])
-        .collect();
+    let flags = plain_with(&["-O1", "-ffunction-sections"]);
     let mut t = TestDir::new();
     t.compile(
         "a.c",
@@ -641,11 +522,8 @@ fn icf_refinement_keeps_structural_seeds_in_recursive_classes() {
     if !x86_64_host() {
         return;
     }
-    // The two recursive partitions have the same topology but different
-    // instruction bytes. Rehashing the previous class together with its
-    // target let h(x, x) erase that structural distinction. The exact check
-    // prevented a direct wrong fold, but it also lost the legitimate fold
-    // within the second partition; a caller must not inherit the collision.
+    // Two recursive partitions with the same topology but different bytes:
+    // each folds internally, and neither they nor their callers merge.
     let mut t = TestDir::new();
     t.compile(
         "recursive-icf.s",
@@ -709,14 +587,8 @@ fn icf_off_is_byte_identical_to_before() {
     if !x86_64_host() {
         return;
     }
-    // The feature must be invisible when off: same inputs with and without
-    // the bald-icf machinery present in the binary — plain link vs
-    // --icf=none — byte-identical.
-    let flags: Vec<&str> = PLAIN
-        .iter()
-        .copied()
-        .chain(["-O1", "-ffunction-sections"])
-        .collect();
+    // --icf=none must be byte-identical to a plain link.
+    let flags = plain_with(&["-O1", "-ffunction-sections"]);
     let mut t = TestDir::new();
     t.compile(
         "m.c",
@@ -744,9 +616,9 @@ fn icf_safe_honors_address_significance() {
         return;
     }
     let t = TestDir::new();
-    let src = t.path("s.c");
-    std::fs::write(
-        &src,
+    let src = write_file(
+        &t,
+        "s.c",
         "int taken_a(int x) { return x * 5 + 2; }
 int taken_b(int x) { return x * 5 + 2; }
 int plain_a(int x) { return x * 6 + 9; }
@@ -756,38 +628,29 @@ int (*volatile pb)(int) = taken_b;
 void exit(int c){ __asm__ volatile(\"syscall\"::\"a\"(60),\"D\"(c)); __builtin_unreachable(); }
 void _start(void){ exit(pa(1) + pb(2) + plain_a(0) + plain_b(1)); }
 ",
-    )
-    .unwrap();
+    );
     let obj = t.path("s.o");
-    let out = Command::new("clang")
-        .args([
-            "-c",
-            "-O1",
-            "-ffunction-sections",
-            "-fno-pic",
-            "-faddrsig",
-            "-o",
-        ])
-        .arg(&obj)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("clang")
+            .args([
+                "-c",
+                "-O1",
+                "-ffunction-sections",
+                "-fno-pic",
+                "-faddrsig",
+                "-o",
+            ])
+            .arg(&obj)
+            .arg(&src),
+        "clang",
     );
     let exe = t.path("out");
-    let link = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--icf=safe", "-o"])
-        .arg(&exe)
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        link.status.success(),
-        "{}",
-        String::from_utf8_lossy(&link.stderr)
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "--icf=safe", "-o"])
+            .arg(&exe)
+            .arg(&obj),
+        "bald",
     );
     // taken_a(1)=7, taken_b(2)=12, plain_a(0)=9, plain_b(1)=15 -> 43
     assert_eq!(run(&exe).status.code(), Some(43));
@@ -811,9 +674,9 @@ fn icf_folds_exception_code_and_unwinding_survives() {
         return;
     }
     let t = TestDir::new();
-    let src = t.path("e.cpp");
-    std::fs::write(
-        &src,
+    let exe = gxx_icf(
+        &t,
+        "e.cpp",
         r#"
 struct P { int v; };
 __attribute__((noinline)) int thrower_a(int x) { if (x > 0) throw P{x}; return x; }
@@ -825,22 +688,6 @@ int main() {
     return got;
 }
 "#,
-    )
-    .unwrap();
-    let exe = t.path("out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("g++")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O1", "-ffunction-sections", "-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .arg("-Wl,--icf=all")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(
         run(&exe).status.code(),
@@ -856,19 +703,16 @@ fn icf_never_folds_across_different_catch_types() {
     if !x86_64_host() {
         return;
     }
-    // Byte-identical functions catching DIFFERENT types differ only in
-    // their LSDA's typeinfo reference — the code is identical. Folding
-    // them rewrites catch behavior (found live in round 85: the folded
-    // twin's exception escaped its own handler). The LSDA is part of the
-    // fold identity.
+    // Identical code catching different types differs only in the LSDA,
+    // which is part of the fold identity.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    let src = t.path("l.cpp");
-    std::fs::write(
-        &src,
+    let exe = gxx_icf(
+        &t,
+        "l.cpp",
         r#"
 struct A { int v; };
 struct B { int v; };
@@ -887,22 +731,6 @@ int main() {
     return r;
 }
 "#,
-    )
-    .unwrap();
-    let exe = t.path("out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("g++")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O1", "-ffunction-sections", "-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .arg("-Wl,--icf=all")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(
         run(&exe).status.code(),
@@ -918,14 +746,8 @@ fn icf_all_folds_identical_rodata() {
     if !x86_64_host() {
         return;
     }
-    // Identical const tables (different names, different TUs) fold under
-    // --icf=all; a byte-identical FUNCTION must never alias a data table
-    // even if the bytes matched (kind partitioning).
-    let flags: Vec<&str> = PLAIN
-        .iter()
-        .copied()
-        .chain(["-O1", "-ffunction-sections", "-fdata-sections"])
-        .collect();
+    // Identical const tables in different TUs fold under --icf=all.
+    let flags = plain_with(&["-O1", "-ffunction-sections", "-fdata-sections"]);
     let mut t = TestDir::new();
     t.compile(
         "a.c",
@@ -955,19 +777,16 @@ fn icf_never_folds_across_different_cfi() {
     if !x86_64_host() {
         return;
     }
-    // Two functions with IDENTICAL machine code but DIFFERENT unwind rules
-    // (hand-written .cfi directives) must not fold: the folded twin would
-    // inherit the representative's FDE and unwind through wrong CFA rules.
-    // Found live in round 86 (a legitimate unwind aborted). The FDE+CIE
+    // Identical code with different CFI must not fold: the FDE and CIE
     // opcodes are part of the fold identity.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    let asm = t.path("f.s");
-    std::fs::write(
-        &asm,
+    let asm = write_file(
+        &t,
+        "f.s",
         r#"
     .section .text.cfi_good,"ax",@progbits
     .globl cfi_good
@@ -995,23 +814,15 @@ cfi_bad:
     .cfi_endproc
     .size cfi_bad, .-cfi_bad
 "#,
-    )
-    .unwrap();
-    let fobj = t.path("f.o");
-    assert!(
-        Command::new("gcc")
-            .args(["-c"])
-            .arg(&asm)
-            .arg("-o")
-            .arg(&fobj)
-            .output()
-            .unwrap()
-            .status
-            .success()
     );
-    let src = t.path("m.cpp");
-    std::fs::write(
-        &src,
+    let fobj = t.path("f.o");
+    output_ok(
+        Command::new("gcc").arg("-c").arg(&asm).arg("-o").arg(&fobj),
+        "gcc -c",
+    );
+    let src = write_file(
+        &t,
+        "m.cpp",
         r#"
 struct E { int v; };
 extern "C" void helper();
@@ -1019,23 +830,16 @@ extern "C" void cfi_good();
 void helper() { throw E{42}; }
 int main() { try { cfi_good(); } catch (const E &e) { return e.v; } return 0; }
 "#,
-    )
-    .unwrap();
+    );
     let exe = t.path("out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("g++")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O1", "-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .arg(&fobj)
-        .arg("-Wl,--icf=all")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "g++")
+            .args(["-O1", "-no-pie", "-o"])
+            .arg(&exe)
+            .arg(&src)
+            .arg(&fobj)
+            .arg("-Wl,--icf=all"),
+        "g++/bald",
     );
     assert_eq!(
         run(&exe).status.code(),
@@ -1051,12 +855,9 @@ fn icf_folds_functions_carrying_unwind_tables() {
     if !x86_64_host() {
         return;
     }
-    // The FDE-identity machinery must not become so strict it blocks
-    // LEGITIMATE folds: two identical functions WITH default unwind tables
-    // (the common case — no -fno-asynchronous-unwind-tables) must still
-    // fold. Guards against the round-86 CIE-back-pointer regression, where
-    // the position-dependent FDE->CIE distance wrongly distinguished twins.
-    let flags: Vec<&str> = ["-O1", "-ffunction-sections", "-fno-pic"].to_vec();
+    // Identical functions with default unwind tables still fold: the FDE's
+    // position-dependent CIE pointer is not part of the identity.
+    let flags = ["-O1", "-ffunction-sections", "-fno-pic"];
     let mut t = TestDir::new();
     t.compile("a.c", "int ua(int x) { return x + 21; }", &flags);
     t.compile("b.c", "int ub(int x) { return x + 21; }", &flags);
@@ -1076,21 +877,15 @@ fn icf_folds_functions_referencing_equal_string_literals() {
     if !x86_64_host() {
         return;
     }
-    // Two byte-identical functions that reference DISTINCT string literals
-    // via named local symbols (.LC*) in per-function merge sections must
-    // fold ONLY when the referenced strings are equal. Round 88: the
-    // merge-fragment lookup for a named symbol locates the fragment by the
-    // symbol's st_value (the -4 PC-correction addend applies after), so
-    // clones referencing equal literals across TUs tokenize identically —
-    // the fold-volume gap to mold was almost entirely these.
-    let flags: Vec<&str> = [
+    // Identical code referencing string literals through .LC* symbols folds
+    // exactly when the strings are equal.
+    let flags = [
         "-O1",
         "-ffunction-sections",
         "-fdata-sections",
         "-fmerge-all-constants",
         "-fno-pic",
-    ]
-    .to_vec();
+    ];
     let mut t = TestDir::new();
     t.compile(
         "s.c",
@@ -1182,12 +977,6 @@ fn icf_deep_chains_converge_without_losing_valid_folds() {
 
 #[test]
 fn icf_target_fields_keep_registers_and_implicit_addends() {
-    let available = |program: &str| {
-        Command::new(program)
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| output.status.success())
-    };
     if !available("clang") || !available(readelf()) {
         eprintln!("skipping: tools unavailable");
         return;
@@ -1240,20 +1029,15 @@ fn icf_target_fields_keep_registers_and_implicit_addends() {
             ));
         }
         source.push_str(".data\n.globl datum\ndatum: .quad 0\n");
-        let src = t.path("fields.s");
+        let src = write_file(&t, "fields.s", source);
         let obj = t.path("fields.o");
-        std::fs::write(&src, source).unwrap();
-        let output = Command::new("clang")
-            .args(["-target", target, "-c"])
-            .arg(src)
-            .arg("-o")
-            .arg(&obj)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
+        output_ok(
+            Command::new("clang")
+                .args(["-target", target, "-c"])
+                .arg(src)
+                .arg("-o")
+                .arg(&obj),
+            "clang",
         );
         t.objects.push(obj);
         for threads in ["--threads=1", "--threads=4"] {
