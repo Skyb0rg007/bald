@@ -839,7 +839,8 @@ fn parse_non_lto<'link>(
         cache_key: None,
         prehashed_globals,
     };
-    require_object(object_parse_impl(storage, name, data, options)?)
+    object_parse_impl(storage, name, data, options)
+        .and_then(require_object)
         .with_context(|| format!("failed to parse {name}"))
 }
 
@@ -859,7 +860,8 @@ pub fn parse_relocatable_lto_object<'link>(
         cache_key: None,
         prehashed_globals: None,
     };
-    require_object(object_parse_impl(storage, name, data, options)?)
+    object_parse_impl(storage, name, data, options)
+        .and_then(require_object)
         .with_context(|| format!("failed to parse relocatable LTO output {name}"))
 }
 
