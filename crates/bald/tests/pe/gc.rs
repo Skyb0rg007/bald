@@ -8,10 +8,6 @@ fn link(t: &P, output: &str, objects: &[&Path], flags: &[&str]) {
         .args(objects));
 }
 
-fn assert_exit_42(image: &Path) {
-    assert_eq!(Command::new(image).status().unwrap().code(), Some(42));
-}
-
 fn pdb_symbols(pdb: &Path) -> String {
     run(Command::new("llvm-pdbutil")
         .args(["dump", "-publics", "-globals", "-symbols"])
@@ -78,11 +74,9 @@ int mainCRTStartup(void) { return live_function(41); }
             &["/OPT:REF,NOICF", "--pdb", pdb.to_str().unwrap()],
         );
         assert_only_live_function(&pdb_symbols(&pdb));
-        assert_exit_42(&t.path("msvc.exe"));
+        assert_windows_exit(&t.path("msvc.exe"), 42);
     }
-    if cfg!(windows) {
-        assert_exit_42(&t.path("gc.exe"));
-    }
+    assert_windows_exit(&t.path("gc.exe"), 42);
 }
 
 #[test]
@@ -126,9 +120,7 @@ int mainCRTStartup(void) { return missing(); }
     for name in ["forced", "exported", "aliased_export", "fallback"] {
         assert!(dump.contains(name), "missing {name}: {dump}");
     }
-    if cfg!(windows) {
-        assert_exit_42(&t.path("roots.exe"));
-    }
+    assert_windows_exit(&t.path("roots.exe"), 42);
 }
 
 #[test]
@@ -186,9 +178,7 @@ fn gc_keeps_strong_comdat_data_that_overrides_an_earlier_common() {
         sections.contains("Name: .data"),
         "strong definition was replaced by an uninitialized common: {sections}"
     );
-    if cfg!(windows) {
-        assert_exit_42(&t.path("common.exe"));
-    }
+    assert_windows_exit(&t.path("common.exe"), 42);
 }
 
 #[test]

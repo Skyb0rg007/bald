@@ -1,7 +1,7 @@
 //! Windows PE/COFF import and extended-relocation tests.
 
 use bald_test_support_pe::pe::*;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 fn gnu_dlltool_available() -> bool {
@@ -20,13 +20,6 @@ fn gnu_kernel32_import_lib(t: &P, stem: &str) -> PathBuf {
         .arg("-l")
         .arg(&library));
     library
-}
-
-/// When a PE runner exists, `image` must exit with status 42.
-fn assert_exits_42(image: &Path) {
-    if let Some(mut command) = pe_command(image) {
-        assert_eq!(command.output().unwrap().status.code(), Some(42));
-    }
 }
 
 /// GNU dlltool import libraries contain ordinary grouped COFF sections rather
@@ -64,7 +57,7 @@ fn traditional_mingw_import_library_builds_a_loadable_table() {
         imports.contains("kernel32.dll") && imports.contains("ExitProcess"),
         "{imports}"
     );
-    assert_exits_42(&bald);
+    assert_runs_42(&bald);
 }
 
 /// A link may consume ordinary GNU import members and Microsoft's compact
@@ -115,7 +108,7 @@ fn traditional_and_short_import_libraries_share_one_table() {
             && imports.contains("GetSystemMetrics"),
         "{imports}"
     );
-    assert_exits_42(&bald);
+    assert_runs_42(&bald);
 }
 
 /// A program that calls an imported Windows API function links against an

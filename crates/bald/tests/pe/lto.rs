@@ -339,9 +339,7 @@ fn native_definitions_override_weak_bitcode_and_library_discovery_works() {
         );
         let warm = link_log(&mut c);
         assert!(warm.contains("null-link"), "{warm}");
-        if let Some(mut runner) = pe_command(&t.path("app.exe")) {
-            assert_eq!(runner.status().unwrap().code(), Some(42));
-        }
+        assert_runs_42(&t.path("app.exe"));
     }
 }
 
@@ -424,9 +422,7 @@ fn thinlto_cache_reuses_objects_across_parallel_and_edited_links() {
         run(&mut c);
         assert_eq!(fs::read(t.path("app.exe")).unwrap(), edited);
         assert_eq!(fs::read(t.path("app.pdb")).unwrap(), pdb);
-        if let Some(mut runner) = pe_command(&t.path("app.exe")) {
-            assert_eq!(runner.output().unwrap().status.code(), Some(42));
-        }
+        assert_runs_42(&t.path("app.exe"));
         let invalid = t.path("cache-is-a-file");
         fs::write(&invalid, b"keep me").unwrap();
         let failed = run_err(c.arg(format!("--lto-cache-dir={}", invalid.display())));

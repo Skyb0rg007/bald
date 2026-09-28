@@ -320,9 +320,7 @@ fn auto_imported_data_runs_after_v2_runtime_fixup() {
     run(&mut incremental());
     let cached = link_log(&mut incremental());
     assert!(cached.contains("null-link"), "{cached}");
-    if let Some(mut command) = pe_command(&exe) {
-        assert_eq!(command.output().unwrap().status.code(), Some(42));
-    }
+    assert_runs_42(&exe);
     let source = std::fs::read_to_string(t.path("runtime.c"))
         .unwrap()
         .replace("values + 1", "values + 0");

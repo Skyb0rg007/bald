@@ -68,12 +68,6 @@ fn assert_movl_eax(image: &Path, rva: u64, value: u32) {
     assert_eq!(read_u32(&bytes, 1), value);
 }
 
-fn assert_windows_exit_42(image: &Path) {
-    if cfg!(windows) {
-        assert_eq!(Command::new(image).status().unwrap().code(), Some(42));
-    }
-}
-
 #[test]
 fn icf_refines_recursive_relocations_offsets_and_unwind_metadata() {
     if !available() {
@@ -427,7 +421,7 @@ int mainCRTStartup(void) { return first(20)+second(20); }
         }
         let unwind = readobj(&["--unwind"], &image);
         assert_eq!(unwind.matches("RuntimeFunction {").count(), 2, "{unwind}");
-        assert_windows_exit_42(&image);
+        assert_windows_exit(&image, 42);
     }
 }
 
@@ -507,7 +501,7 @@ retq
             u16::from_le_bytes(bytes[516..518].try_into().unwrap()),
             data_index
         );
-        assert_windows_exit_42(&image);
+        assert_windows_exit(&image, 42);
     }
 }
 
@@ -560,7 +554,7 @@ fn output_scheduling_preserves_cross_object_addresses_and_serial_images() {
                     0x1_4000_0000 + symbols[*name]
                 );
             }
-            assert_windows_exit_42(&image);
+            assert_windows_exit(&image, 42);
             images.push(std::fs::read(image).unwrap());
         }
         assert_eq!(images[0], images[1]);

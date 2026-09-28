@@ -138,6 +138,21 @@ pub fn file_has_u64(path: &Path, marker: u64) -> bool {
     contains_bytes(&std::fs::read(path).unwrap(), &marker.to_le_bytes())
 }
 
+/// When a PE runner exists (Windows or Wine), run `image` and assert that it
+/// exits with 42.
+pub fn assert_runs_42(image: &Path) {
+    if let Some(mut command) = pe_command(image) {
+        assert_eq!(command.status().unwrap().code(), Some(42));
+    }
+}
+
+/// On Windows hosts only, run `image` natively and assert its exit status.
+pub fn assert_windows_exit(image: &Path, expected: i32) {
+    if cfg!(windows) {
+        assert_eq!(Command::new(image).status().unwrap().code(), Some(expected));
+    }
+}
+
 /// When a PE runner exists, run `image` in the 64-bit Wine prefix `prefix`
 /// and assert its exit status.
 pub fn assert_exit_in_prefix(image: &Path, prefix: &Path, expected: i32) {

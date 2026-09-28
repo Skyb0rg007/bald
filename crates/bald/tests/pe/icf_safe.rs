@@ -73,9 +73,7 @@ fn safe_icf_folds_only_address_insignificant_functions_and_protects_exports() {
                 );
                 assert_eq!(targets(&t.path("native-option.exe"), names.len()), actual);
             }
-            if let Some(mut process) = pe_command(&t.path("app.exe")) {
-                assert_eq!(process.status().unwrap().code(), Some(42));
-            }
+            assert_runs_42(&t.path("app.exe"));
         }
     }
     for extra in [

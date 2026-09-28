@@ -195,9 +195,7 @@ fn repeated_archives_preserve_first_definitions_and_pdb_bytes() {
             .args(order.into_iter().map(|i| &libraries[i])));
         let bytes = (std::fs::read(&image).unwrap(), std::fs::read(&pdb).unwrap());
         assert_eq!(reference.get_or_insert_with(|| bytes.clone()), &bytes);
-        if let Some(mut command) = pe_command(&image) {
-            assert_eq!(command.status().unwrap().code(), Some(42));
-        }
+        assert_runs_42(&image);
     }
     // Loading bytes once must not silently erase repeated eager objects.
     let error = run_err(
@@ -228,9 +226,7 @@ fn defaultlib_reuses_an_explicit_archive_outside_the_search_path() {
             .arg(format!("/OUT:{}", image.display()))
             .arg(&main)
             .arg(&library));
-        if cfg!(windows) {
-            assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
-        }
+        assert_windows_exit(&image, 42);
     }
 }
 
@@ -258,9 +254,7 @@ fn bigobj_archive_and_wide_associative_comdat_sections_link() {
                 .arg(input));
             let (_, data) = pe_section(&image, b".rdata");
             assert!(contains_bytes(&data, &42u32.to_le_bytes()));
-            if cfg!(windows) {
-                assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
-            }
+            assert_windows_exit(&image, 42);
         }
     }
 }
@@ -804,9 +798,7 @@ fn nonadjacent_static_comdat_leaders_remain_object_local() {
         .args(["--no-fork", "/OPT:REF,ICF", "/ENTRY:mainCRTStartup"])
         .arg(format!("/OUT:{}", output.display()))
         .args(&objects));
-    if let Some(mut command) = pe_command(&output) {
-        assert_eq!(command.status().unwrap().code(), Some(42));
-    }
+    assert_runs_42(&output);
 }
 
 #[test]
@@ -851,9 +843,7 @@ shared_type: .long 22
             run(&mut cmd);
             let (_, bytes) = pe_section(&output, b".xdata");
             assert_eq!(read_u32(&bytes, 0), expected);
-            if let Some(mut command) = pe_command(&output) {
-                assert_eq!(command.status().unwrap().code(), Some(42));
-            }
+            assert_runs_42(&output);
         }
     }
 }

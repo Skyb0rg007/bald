@@ -46,9 +46,7 @@ fn assert_client_exits_42(t: &P, stem: &str, source: &str, implib: &Path) -> Opt
         "mainCRTStartup",
         &[&client, implib, &kernel32],
     );
-    if let Some(mut command) = pe_command(&exe) {
-        assert_eq!(command.output().unwrap().status.code(), Some(42));
-    }
+    assert_runs_42(&exe);
     Some(exe)
 }
 

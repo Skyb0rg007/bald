@@ -493,9 +493,7 @@ fn mingw_export_side_outputs_are_reusable() {
         let lld_exe = t.link_lld("client-lld.exe", "mainCRTStartup", &inputs);
         assert!(readobj(&["--coff-imports"], &lld_exe).contains("provider.dll"));
     }
-    if let Some(mut command) = pe_command(&exe) {
-        assert_eq!(command.status().unwrap().code(), Some(42));
-    }
+    assert_runs_42(&exe);
 }
 
 #[test]

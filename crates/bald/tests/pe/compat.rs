@@ -13,20 +13,6 @@ fn is_lld(linker: &Path) -> bool {
     linker == Path::new("lld-link")
 }
 
-/// When a PE runner exists, assert that `image` exits with 42.
-fn assert_exit_42(image: &Path) {
-    if let Some(mut process) = pe_command(image) {
-        assert_eq!(process.status().unwrap().code(), Some(42));
-    }
-}
-
-/// On Windows hosts, run `image` natively and assert that it exits with 42.
-fn assert_windows_exit_42(image: &Path) {
-    if cfg!(windows) {
-        assert_eq!(Command::new(image).status().unwrap().code(), Some(42));
-    }
-}
-
 /// The `llvm-readobj --sections` block of the section named `name`.
 fn section_block<'a>(dump: &'a str, name: &str) -> &'a str {
     dump.split(&format!("Name: {name}"))
@@ -110,7 +96,7 @@ int entry(void) {
                 section_characteristics(&image, b"prot\0\0\0\0") & 0xfe00_0000,
                 0x4000_0000
             );
-            assert_exit_42(&image);
+            assert_runs_42(&image);
         }
     }
     let object = t.cc(
@@ -170,7 +156,7 @@ int entry(void) {
             target.contains("IMAGE_SCN_MEM_READ") && !target.contains("IMAGE_SCN_MEM_WRITE"),
             "{target}"
         );
-        assert_exit_42(&image);
+        assert_runs_42(&image);
     }
     for directive in [
         "/MERGE:a=b /MERGE:b=a",
@@ -240,7 +226,7 @@ _load_config_used = {320, {0}, &cookie, {0}};"#,
         .arg(&entry)
         .arg(helper_lib)
         .arg(neutral_lib));
-    assert_windows_exit_42(&t.path("neutral.exe"));
+    assert_windows_exit(&t.path("neutral.exe"), 42);
     let natvis = r#"<?xml version="1.0"?><AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010"><Type Name="Sample"><DisplayString>embedded visualization</DisplayString></Type></AutoVisualizer>"#;
     std::fs::write(t.path("Symbols Display.natvis"), natvis).unwrap();
     let output = t.path("windows.exe");
@@ -276,7 +262,7 @@ _load_config_used = {320, {0}, &cookie, {0}};"#,
         .arg(format!("/LIBPATH:{}", t.dir.path().display()))
         .arg(format!("/OUT:{}", bare.display()))
         .arg(&entry));
-    assert_windows_exit_42(&bare);
+    assert_windows_exit(&bare, 42);
     let unused = t.cc("unused.c", "int unneeded(void) { return 0; }");
     std::fs::create_dir(t.path("thin libraries")).unwrap();
     let thin = t.path("thin libraries/helpers.lib");
@@ -298,7 +284,7 @@ _load_config_used = {320, {0}, &cookie, {0}};"#,
         .arg(format!("/OUT:{}", thin_output.display()))
         .arg(&entry)
         .arg(&thin));
-    assert_windows_exit_42(&thin_output);
+    assert_windows_exit(&thin_output, 42);
     let file = std::fs::read(&output).unwrap();
     let pe = read_u32(&file, 60) as usize;
     assert_eq!(read_u32(&file, pe + 8), 1785646800);
@@ -328,7 +314,7 @@ _load_config_used = {320, {0}, &cookie, {0}};"#,
             .arg(&pdb));
         assert!(sources.contains("embedded visualization"), "{sources}");
     }
-    assert_windows_exit_42(&output);
+    assert_windows_exit(&output, 42);
 }
 
 #[test]
@@ -542,7 +528,7 @@ _load_config_used:
         assert!(dump.contains("CET_COMPAT"), "{dump}");
         assert!(!dump.contains("Name: .gfids"), "{dump}");
         assert_eq!(pe_data_directory(&output, 6).1, if pdb { 56 } else { 28 });
-        assert_windows_exit_42(&output);
+        assert_windows_exit(&output, 42);
     }
 }
 
@@ -695,7 +681,7 @@ fn resource_inputs_merge_and_manifests_are_embedded() {
     assert!(xml.contains("Microsoft.Windows.Common-Controls"), "{xml}");
     assert!(xml.contains("asInvoker"), "{xml}");
     assert_ne!(pe_data_directory(&output, 2).0, 0);
-    assert_windows_exit_42(&output);
+    assert_windows_exit(&output, 42);
     if cfg!(windows) {
         let manifest = t.path("extracted.manifest");
         run(Command::new("mt.exe")
