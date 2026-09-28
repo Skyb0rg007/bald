@@ -1,19 +1,54 @@
-# WebAssembly development tests
+# WebAssembly tests
+
+The `scripts/test-wasm-*.py` drivers depend on external toolchains and take
+their paths as arguments, so they are not part of `scripts/test-all.sh`. The
+manually dispatched **WebAssembly acceptance** workflow
+(`.github/workflows/wasm.yml`) runs most of them; see
+[Manual acceptance workflow](#manual-acceptance-workflow). Run each script with
+`uv run --managed-python --script`.
+
+## Integration tests
 
 ```sh
 cargo test -p bald-wasm
-cargo clippy -p bald-wasm --all-targets -- -D warnings
-uv run --managed-python --script scripts/test-wasm.py target/release/bald-wasm
-# After building bald, exercise its dispatch path too:
+cargo build --profile ci-test -p bald -p bald-wasm
+uv run --managed-python --script scripts/build-lto-adapter.py
+uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald-wasm
 BALD_WASM_ARGS=--wasm uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald
-uv run --managed-python --script scripts/bench-wasm-instructions.py \
-  --output /tmp/wasm-instructions.json
 ```
 
-Integration tests require Clang, LLVM ar, llvm-dwarfdump, libLTO, wasm-ld, and Node. They compare executable
-behavior against LLD, include an actual WASI program, and exercise malformed
-inputs and preservation of previous output. CI runs both CLI entry points.
-Real toolchain scripts require additional SDKs:
+`test-wasm.py` requires Clang, `llvm-ar`, `llvm-dwarfdump`, `wasm-ld` and Node
+(overridable with `CLANG`, `LLVM_AR`, `WASM_LD` and `NODE`). It compares
+runtime behavior against LLD and covers a WASI program, malformed inputs and
+preservation of existing output. LTO tests need the helper beside the binary
+(the build command above writes `target/ci-test/libbald-lto.so`) or
+`BALD_LTO_ADAPTER`; they skip otherwise. `BALD_WASM_ARGS` exercises the
+`bald --wasm` dispatch path.
+
+`scripts/test-wasm-link-contract.py target/ci-test/bald-wasm` checks final,
+partial, shared, PIE, stripped, build-ID and compressed output against Node's
+validator; see [VALIDATION.md](VALIDATION.md).
+
+`scripts/bench-wasm-instructions.py --output FILE` compares retired
+instructions with LLD on synthetic links. Instruction counts are not wall-time
+claims; the standard scorecard is in the
+[benchmark guide](../../scripts/WASM-BENCHMARKS.md).
+
+## GC and typed references
+
+Requires Node 22 or newer:
+
+```sh
+NODE=/path/to/node uv run --managed-python --script scripts/test-wasm-gc.py target/ci-test/bald-wasm
+BALD_WASM_TEST_MEMORY64=1 NODE=/path/to/node uv run --managed-python --script scripts/test-wasm-gc.py target/ci-test/bald-wasm
+```
+
+The fixtures shift type indices, share recursive types between objects,
+exercise direct, partial and compressed output, and check malformed-input
+diagnostics. LLVM 22 does not accept these objects, so the runtime assertions
+define the extension's contract.
+
+## Toolchains
 
 ```sh
 rustup target add wasm32-wasip1 wasm32-unknown-unknown
@@ -21,109 +56,79 @@ uv run --managed-python --script scripts/test-wasm-toolchains.py --linker target
 uv run --managed-python --script scripts/test-wasm-emscripten.py --linker target/release/bald-wasm --sdk /path/to/activated/emsdk
 ```
 
-Use a package built against the SDK's LLVM revision to test compiler-driven LTO:
+Both accept `--partial` to link through an intermediate relocatable object.
+`test-wasm-toolchains.py` also takes `--resource-dir` and `--wasmtime PATH`
+(runs each output under Wasmtime as well as Node); set `RUSTUP_TOOLCHAIN` to
+test another Rust release. The Emscripten harness substitutes the linker
+through `EM_LLVM_ROOT` and runs the output in Node.
+
+Compiler-driven LTO needs a package built against the SDK's LLVM revision
+([LTO.md](LTO.md#matching-llvm-sdks)):
 
 ```sh
-uv run --managed-python --script scripts/test-wasm-emscripten.py --sdk /path/to/activated/emsdk \
-  --linker /path/to/installation/bin/bald-wasm --lto full
 uv run --managed-python --script scripts/test-wasm-emscripten.py --sdk /path/to/activated/emsdk \
   --linker /path/to/installation/bin/bald-wasm --lto thin \
   --instructions /tmp/emscripten-thin.json --samples 3
 ```
 
-The Emscripten harness selects the backend through `EM_LLVM_ROOT`, executes the postprocessed output in Node,
-and optionally measures whole-process instructions with Linux perf.
-The [SDK report](../../scripts/results/wasm-2026-09-11/emscripten-sdk-lto.md)
-records measurements and reproduction details. Synthetic instruction counts
-are not wall-time speed claims.
+`--lto full|thin` selects the mode; `--instructions` (not with `--partial`)
+also records linker instructions and elapsed time against the SDK's LLD using
+Linux perf.
 
-## GC and typed references
-
-Run the dedicated binary-object and runtime suite with Node 22 or newer:
-
-```sh
-NODE=/path/to/node uv run --managed-python --script scripts/test-wasm-gc.py target/debug/bald-wasm
-BALD_WASM_TEST_MEMORY64=1 NODE=/path/to/node uv run --managed-python --script scripts/test-wasm-gc.py target/debug/bald-wasm
-```
-
-These fixtures deliberately shift type indices, share recursive types between
-objects, exercise direct/partial/compressed output, and check malformed-input
-diagnostics and preservation of existing output. LLVM 22 does not accept these
-GC objects; the runtime assertions and explicit verification runs establish
-this extension's contract rather than a claim of LLVM compatibility.
+`scripts/test-wasm-sqlite.py --sdk /path/to/emsdk --linker /path/to/bald-wasm
+--directory DIR` downloads a checksum-pinned SQLite 3.50.4 amalgamation and
+runs native, debug, full-LTO and ThinLTO checks against bald and the SDK
+linker.
 
 ## Dynamic linking
 
-Emscripten tests cover SDK-linked hosts and, with `--main-linker`, bald-linked
-main executables, including startup dependencies and runtime `dlopen`:
-
 ```sh
 uv run --managed-python --script scripts/test-wasm-dylink.py --sdk /path/to/emsdk --linker target/release/bald-wasm
-uv run --managed-python --script scripts/test-wasm-dylink.py --main-linker --sdk /path/to/emsdk --linker target/release/bald-wasm
 uv run --managed-python --script scripts/test-wasm-dylink.py --main-linker --partial --sdk /path/to/emsdk --linker target/release/bald-wasm
+uv run --managed-python --script scripts/test-wasm-dylink-tls.py --sdk /path/to/emsdk --linker target/release/bald-wasm
+uv run --managed-python --script scripts/test-wasm-startup-path.py --sdk /path/to/emsdk \
+  --linker target/release/bald-wasm --report /tmp/startup.json
 ```
+
+`--main-linker` links the main executable with bald instead of the SDK;
+`--partial` goes through a relocatable object. `test-wasm-dylink-tls.py` runs
+module-local and imported TLS with pthreads and also accepts `--symbolic` and
+`--dependency`. `test-wasm-startup-path.py` covers startup dependency search
+and `locateFile` routing with bald- and LLD-linked libraries and hosts in both
+widths.
 
 ## Package acceptance
 
-The package pins its own LLVM components; that does not guarantee compatibility
-with bitcode from every compiler. Package acceptance is validated with the
-LLVM 18 compiler and the pinned Emscripten LLVM 22 revision, full/ThinLTO,
-wasm32/memory64, both entry points, partial output,
-and Clang driver selection after moving the installation. Run it with:
+Run against the LLVM 18 compiler or a matching SDK Clang after building a
+package ([LTO.md](LTO.md#toolchain-packages)):
 
 ```sh
 uv run --managed-python --script scripts/test-wasm-package.py --package /path/to/new-bald-installation \
   --clang /path/to/matching/clang
-```
-
-The Linux isolation test goes further: it constructs a fresh filesystem with only
-the package, its declared system libraries, ELF loaders and fixture objects.
-Separate mount and PID namespaces provide a private `/proc`; the host's LLVM
-installation, compiler executables and loader cache are absent. It checks normal
-and advanced LTO, cache reuse, distributed index output, and native/partial links.
-Removing a packaged LLVM library must fail rather than load LLVM from the host.
-Root privileges are needed to construct this test environment, not to use bald:
-
-```sh
 sudo uv run --managed-python --script scripts/test-wasm-package-isolated.py \
   --package /path/to/new-bald-installation --clang /path/to/matching/clang
 ```
 
-This verifies dependency completeness on the test host's system-library versions;
-it does not establish compatibility with older Linux distributions.
+`test-wasm-package.py` moves the installation, removes LLVM from `PATH`,
+verifies that loaded LLVM libraries come from the package, and runs full and
+ThinLTO, both widths, both entry points, partial output and Clang driver
+selection.
 
-## Manual acceptance workflow
+`test-wasm-package-isolated.py` (Linux, root) builds a fresh filesystem with
+only the package, its declared system libraries, ELF loaders and fixture
+objects, in private mount and PID namespaces. It checks ordinary and advanced
+LTO controls, cache reuse, distributed index output and native/partial links;
+removing a packaged LLVM library must fail rather than load host LLVM.
+`--runtime-lib-dir DIR` takes every system library and loader from an older
+sysroot (same kernel); `--report FILE` writes JSON. Without that option it
+verifies dependency completeness only for the test host's library versions.
 
-Run **WebAssembly acceptance** from GitHub Actions with the desired branch,
-or use `gh workflow run wasm.yml --ref BRANCH`. It supports explicit dispatch
-and reusable workflow calls. **Deep validation** can also dispatch it with
-`gh workflow run deep-validation.yml --ref BRANCH -f wasm_only=true`.
+## Applications
 
-The jobs cover LLVM 18 regression tests, a cached matching LLVM 22 development
-runtime, Emscripten full/ThinLTO through both entry points, SQLite, Linux
-isolation, and native macOS/Windows package relocation. A first SDK build can
-be substantial; subsequent runs cache the installed SDK by recipe and host.
-
-`scripts/build-wasm-llvm-sdk.py --directory /path/to/sdk --jobs 2` builds the
-checksum-pinned development runtime matching Emscripten 4.0.14 on each host.
-Use `--toolchain wasi-sdk-33` with a separate directory for WASI SDK 33.
-Pass its `install/bin/llvm-config` and `install/LLVM-NOTICES` to the packager.
-This build dependency is bundled into the resulting runtime package.
-
-`scripts/test-wasm-sqlite.py --sdk /path/to/emsdk --linker /path/to/bald-wasm
---directory /path/to/sqlite-acceptance` downloads a checksum-pinned SQLite
-3.50.4 amalgamation and runs native, debug, full-LTO and ThinLTO application
-checks against bald and the SDK linker. Rust compatibility checks additionally
-cover 1.96.0 using `RUSTUP_TOOLCHAIN=1.96.0` with `test-wasm-toolchains.py`.
-
-## Broader application compatibility
-
-`test-wasm-applications.py` downloads checksum-pinned zlib 1.3.2, Lua 5.5.1 and
-nlohmann/json 3.12.0 sources. It builds each application's inputs once per mode
-and compares runtime results through bald and the SDK linker. Both bald entry
-points also link through an intermediate relocatable object. Defaults cover
-native, optimized debug info, unoptimized debug, full LTO and ThinLTO in
-wasm32 and memory64:
+`scripts/test-wasm-applications.py` downloads checksum-pinned zlib 1.3.2, Lua
+5.5.1 and nlohmann/json 3.12.0, builds each once per mode, and compares runtime
+results through bald (both entry points, direct and partial) and the SDK
+linker:
 
 ```sh
 uv run --managed-python --script scripts/test-wasm-applications.py --sdk /path/to/emsdk \
@@ -131,37 +136,14 @@ uv run --managed-python --script scripts/test-wasm-applications.py --sdk /path/t
   --directory /tmp/wasm-applications
 ```
 
-Use a package with the LLVM backend matching the SDK for full/ThinLTO. The
-harness reuses the existing partial-link driver and does not change workflow
-triggers. `--case zlib|lua|json`, `--mode native|debug|unoptimized|full|thin` and
-`--width 32|64` are repeatable filters. Downloaded sources, build identities,
-command logs, outputs and `acceptance.json` stay in the selected directory.
-An interrupted run leaves a report marked `running`; only a complete requested
-matrix is marked `passed`.
+Filters are repeatable: `--case zlib|lua|json`,
+`--mode native|debug|unoptimized|full|thin`, `--width 32|64`. Full/ThinLTO
+needs a package whose backend matches the SDK. Sources, build identities,
+command logs, outputs and `acceptance.json` stay in `--directory`; the report
+is marked `passed` only after the complete requested matrix. For a system WASI
+toolchain add `--wasi-sysroot`, `--wasi-resource-dir` and `--wasmtime`.
 
-For a system WASI toolchain, supply `--wasi-sysroot`, `--wasi-resource-dir`
-and `--wasmtime`. SDK coverage and limitations are recorded in
-[PARITY.md](PARITY.md).
-
-With WASI SDK 33, Lua's `setjmp`/`longjmp` calls can use the compiler's Wasm
-exception transformation and `libsetjmp`. The harness additionally supplies
-`lua-wasi-config.h`: temporary files use a preopened working directory, shell
-execution reports unsupported, and the SDK's signal/clock emulation is enabled.
-The clock emulation uses wall time rather than process CPU time.
-
-```sh
-uv run --managed-python --script scripts/test-wasm-applications.py --sdk /path/to/emsdk \
-  --wasi-sdk /path/to/wasi-sdk-33 --wasi-only --case lua \
-  --mode native --mode unoptimized \
-  --linker /path/to/bald-wasm --linker /path/to/bald \
-  --wasmtime /path/to/wasmtime --directory /tmp/lua-wasi
-```
-
-Here `--sdk` supplies Node; compilation and the reference linker come from
-`--wasi-sdk`. Tests cover both entry points and partial links under Node and
-Wasmtime, including actual temporary-file I/O and the unavailable-shell result.
-Wasmtime exception support is enabled explicitly. Full and ThinLTO also pass
-with a matching backend. Build and package it using the shared tooling:
+### WASI SDK 33 and Lua
 
 ```sh
 uv run --managed-python --script scripts/build-wasm-llvm-sdk.py --toolchain wasi-sdk-33 \
@@ -172,42 +154,33 @@ uv run --managed-python --script scripts/package-wasm-toolchain.py \
   --clang /path/to/wasi-sdk-33/bin/clang --output /tmp/bald-wasi33
 uv run --managed-python --script scripts/test-wasm-applications.py --sdk /path/to/emsdk \
   --wasi-sdk /path/to/wasi-sdk-33 --wasi-only --case lua \
-  --mode full --mode thin \
+  --mode native --mode unoptimized --mode full --mode thin \
   --wasi-lto-backend /tmp/bald-wasi33/lib/bald/wasm-lto \
   --linker /tmp/bald-wasi33/bin/bald-wasm --linker /tmp/bald-wasi33/bin/bald \
-  --wasmtime /path/to/wasmtime --directory /tmp/lua-wasi-lto
+  --wasmtime /path/to/wasmtime --directory /tmp/lua-wasi
 ```
 
-For SDK 33 Lua LTO, link-time code generation needs
-`-Wl,-mllvm,-wasm-enable-sjlj,-mllvm,-wasm-use-legacy-eh=false,-mllvm,-exception-model=wasm`.
-The runner supplies these flags to both bald and LLD; the partial-link driver
-forwards them, the backend selection and job limits to both stages.
-Without the explicit exception model, full-LTO coroutine handling fails at
-runtime with both linkers. See the [native Lua/WASI record](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33.md)
-and [LTO follow-up](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33-lto.md).
+`--sdk` supplies Node; compilation and the reference linker come from
+`--wasi-sdk`. `--wasi-lto-backend` is required only for `full`/`thin`. Lua's
+`setjmp`/`longjmp` uses the compiler's Wasm exception transformation and
+`libsetjmp`, and the harness includes `lua-wasi-config.h`: temporary files use
+the preopened working directory, shell execution and non-C locales report
+unsupported, empty filenames are rejected, and signal and clock emulation are
+enabled (the clock measures wall time, not CPU time). LTO links pass
+`-Wl,-mllvm,-wasm-enable-sjlj,-mllvm,-wasm-use-legacy-eh=false,-mllvm,-exception-model=wasm`
+to both bald and LLD; without the explicit exception model, full-LTO coroutines
+fail at runtime with both linkers. Wasmtime exception support is enabled
+explicitly.
 
-## Upstream Lua tests and generated resolution cases
+On Linux, `--lua-tests` runs the checksummed upstream Lua 5.5.1 `all.lua` with
+`_port=true`, `_soft=true` and no internal `T` module, in a fresh directory per
+variant; both engines must reach the completion marker. `/dev` is preopened
+for the suite's `/dev/null` and `/dev/full` tests. Shell, expensive and
+internal-C tests stay excluded by the upstream controls.
 
-On Linux, add `--lua-tests` to the WASI-only Lua command above. This downloads
-and checksums the matching upstream Lua 5.5.1 suite and runs its unmodified
-`all.lua` with `_port=true`, `_soft=true` and no internal `T` test module.
-Each linked variant gets a fresh test directory. Both engines must reach the
-upstream completion marker and return successfully. The runner preopens `/dev`
-for the suite's real `/dev/null` and `/dev/full` flush tests; the port supplies
-`PATH=.` inside the guest. Shell, expensive and internal-C tests remain excluded
-by the upstream controls, and skip messages remain in the logs.
+`--wasi-only --width 64` is rejected: WASI SDK 33 has no wasm64 sysroot.
 
-The Lua WASI configuration additionally reports unsupported locales as unavailable
-and rejects empty filenames. SDK 33's libc otherwise accepts non-C locale names
-without their numeric conventions, and opens the preopened directory for an
-empty filename, confusing Lua's module search.
-
-WASI SDK 33 ships no wasm64 WASI sysroot. A source build also fails its
-wasm32 ABI/layout checks, and Wasmtime rejects a direct 64-bit WASI I/O import;
-this requires libc/host-interface development beyond rebuilding libraries.
-`--wasi-only --width 64` is rejected
-instead of silently running wasm32. Freestanding memory64 code from the same
-compiler is covered by the generated resolution suite:
+## Generated resolution cases
 
 ```sh
 uv run --managed-python --script scripts/test-wasm-resolution-stress.py \
@@ -218,19 +191,17 @@ uv run --managed-python --script scripts/test-wasm-resolution-stress.py \
   --node /path/to/node --directory /tmp/wasm-resolution --seeds 8
 ```
 
-The seeded corpus checks an independently calculated runtime result across
-archive/member orders, dependency graphs, weak/strong selection, wrapping,
-function pointers and shared data. Both widths and native/full/ThinLTO are
-covered, including partial objects passed in both directions between bald and
-LLD. Separate controls require duplicate definitions to fail. Wrapping is
-applied once, before LTO; partial output already contains rewritten calls.
-Commands, generated sources, hashes and a completion-checked report stay in the
-selected directory. See [the compatibility follow-up](../../scripts/results/wasm-2026-09-11/upstream-and-stress.md)
-for results and older-Linux/Wine validation.
+The seeded freestanding corpus checks an independently computed runtime result
+across archive/member orders, dependency graphs, weak/strong selection,
+wrapping, function pointers and shared data, in both widths and
+native/full/ThinLTO, with partial objects passed in both directions between
+bald and LLD. Separate controls require duplicate definitions to fail.
+Wrapping applies once, before LTO; partial output already contains rewritten
+calls.
 
-## Malformed input checks
+## Malformed inputs
 
-On Linux, run the bounded native-object/archive corpus with both entry points:
+On Linux:
 
 ```sh
 uv run --managed-python --script scripts/test-wasm-malformed.py \
@@ -238,42 +209,25 @@ uv run --managed-python --script scripts/test-wasm-malformed.py \
   --reference /usr/bin/wasm-ld-18 --directory /tmp/wasm-malformed
 ```
 
-The corpus covers wasm32/memory64, final/partial output, invalid section lengths,
-symbol indexes, relocation indexes/offsets/values, overlapping relocations,
-archive headers/bodies/names, truncations and seeded mutations. Each failed link
-must preserve an existing output and emit a diagnostic. Each subprocess has a
-10-second wall timeout, 5-second CPU limit and 2 GiB address-space limit. Core
-dumps are disabled. Successful controls must emit a Wasm header.
+The corpus covers both widths, final and partial output, invalid section
+lengths, symbol and relocation indexes, relocation offsets and values,
+overlapping relocations, archive headers, bodies and names, truncations and
+seeded mutations. Each failed link must emit a diagnostic and preserve existing
+output; successful controls must emit a Wasm header. Each link runs with a
+10-second wall timeout, 5-second CPU limit, 2 GiB address-space limit and no
+core dumps. Mutations that stay valid may link. Partial output can leave
+relocation values unresolved, so overflow is checked again at the final link.
+Reference outcomes are recorded but do not affect the verdict. This is bounded
+testing, not exhaustive fuzzing; coverage-guided targets such as `wasm_input`
+run in the manually dispatched `.github/workflows/fuzz.yml`.
 
-Mutations can remain valid; their acceptance is not itself a failure. Some
-relocation values are unresolved in partial output, so overflow is checked again
-at the final link. Reference outcomes are recorded separately: LLVM 18 aborts
-on some malformed encodings, and its acceptance policy differs on other inputs.
-The report is marked passed only if bald meets its own checks. This is bounded
-native-object testing, not exhaustive fuzzing or complete instruction validation.
+## Wine
 
-Historical malformed-input results are in the
-[robustness report](../../scripts/results/wasm-2026-09-11/malformed-inputs.md).
-
-## Additional host and runtime acceptance
-
-Use `--binaries-dir /path/to/prebuilt/bin` with `package-wasm-toolchain.py`
-to package linker binaries built in an older Linux userspace. Build the shared
-helper against the same baseline and matching shared LLVM SDK. Inputs still undergo
-backend identity and ordinary full/ThinLTO preflight checks. Their build OS/libc
-are left unknown in the manifest; the packaging host is recorded separately.
-
-`test-wasm-package-isolated.py --runtime-lib-dir /path/to/old/sysroot/usr/lib/x86_64-linux-gnu`
-selects every system library and ELF loader from that directory, refusing missing
-or escaping paths. This tests an older userspace on the current kernel; it does
-not test an older kernel. Without this option the existing host-library isolation
-suite is unchanged.
-
-For Windows execution on Linux, cross-build both entry points using
-`cargo build --release --locked --target x86_64-pc-windows-gnu -p bald -p bald-wasm`.
-With an initialized, isolated Wine prefix and MinGW POSIX compilers:
+Cross-build both entry points, then build a matching Windows backend with an
+initialized, isolated Wine prefix and MinGW POSIX compilers:
 
 ```sh
+cargo build --release --locked --target x86_64-pc-windows-gnu -p bald -p bald-wasm
 uv run --managed-python --script scripts/build-wasm-wine-backend.py --source /path/to/sdk/source \
   --host-tools /path/to/native/llvm/build/bin --directory /path/to/windows-build \
   --prefix /path/to/wine-prefix --jobs 2
@@ -283,16 +237,24 @@ uv run --managed-python --script scripts/test-wasm-wine.py --linker target/x86_6
   --report /path/to/wine-results.json
 ```
 
-Repeat with `bald.exe` for unified dispatch. `--lto-library /path/to/LTO.dll`
-instead of `--backend` tests the C API path. Wine checks include both memory
-widths, native/full/ThinLTO, archives, partial links, relocation through paths
-with spaces, and preservation of previous output when backend files disappear.
-The cross-build helper statically links its MinGW runtime dependencies. This is
-a test backend, not native MSVC packaging or signed-release validation.
+Repeat with `bald.exe`. `--lto-library /path/to/LTO.dll` in place of
+`--backend` tests the unpackaged path. Checks cover both widths,
+native/full/ThinLTO, archives, partial links, relocation through paths with
+spaces, and preservation of existing output when backend files disappear. This
+is a test backend, not native MSVC packaging.
 
-`test-wasm-toolchains.py --wasmtime /path/to/wasmtime` runs each C/Rust output
-with both Node and Wasmtime. The additional tested engine is Wasmtime 48.0.2.
-`test-wasm-startup-path.py --sdk /path/to/emsdk --linker /path/to/bald-wasm
---report /path/to/startup.json` tests the pinned Emscripten 4.0.14 startup-search
-limitation and explicit `locateFile` routing, with bald/LLD library and host
-combinations in both widths.
+## Manual acceptance workflow
+
+Dispatch **WebAssembly acceptance** from GitHub Actions or with
+`gh workflow run wasm.yml --ref BRANCH`; **Deep validation** runs it with
+`gh workflow run deep-validation.yml --ref BRANCH -f wasm_only=true`. It has
+no push, pull-request or schedule trigger. Jobs:
+
+- `wasm`: crate tests, harness self-tests, LLVM 18 differential tests through
+  both entry points, toolchains (including Rust 1.96.0), Emscripten, dynamic
+  linking and TLS, GC in both widths, and packaging with Linux isolation.
+- `sdk-lto`: builds (and caches by recipe hash) the LLVM 22 SDK matching
+  Emscripten 4.0.14, packages it, and runs Emscripten full/ThinLTO through both
+  entry points, SQLite, relocation and isolation.
+- `native-packages`: builds the SDK and package on macOS and Windows and tests
+  package relocation.
