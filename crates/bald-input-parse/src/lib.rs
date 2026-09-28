@@ -17,7 +17,7 @@ use bald_input_decompress::{decompress_section, section_data};
 use bald_input_elf32 as elf32;
 use bald_input_fingerprint::probe_hash;
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
-use bald_input_scan::is_bitcode;
+use bald_input_scan::{is_bitcode, validate_elf_string_table};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
     COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId,
@@ -57,13 +57,6 @@ fn aligned_slice<'link, T: bytemuck::Pod>(
 #[inline]
 fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
     strtab.get(offset as usize..).unwrap_or(&[])
-}
-
-fn validate_elf_string_table(name: &str, table: &[u8], what: &str) -> Result<()> {
-    if table.first() != Some(&0) || table.last() != Some(&0) {
-        bail!("{name}: {what} must begin and end with a NUL byte");
-    }
-    Ok(())
 }
 
 /// Marker in `sec_name_lens` for a section whose type makes its name

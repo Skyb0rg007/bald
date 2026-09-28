@@ -1,8 +1,6 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 
 use bald_elf::{SHN_COMMON, SHN_UNDEF, SHT_STRTAB, SHT_SYMTAB, STB_WEAK};
-#[cfg(test)]
-use bald_elf::{SHN_XINDEX, SHT_PROGBITS};
 use bald_elf_abi::Sym;
 use bald_elf64_view::{Elf64View, SymbolTable};
 use bald_input_elf32 as elf32;
@@ -11,7 +9,7 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_parallel_write::assume_init_prefix;
 
-fn validate_elf_string_table(name: &str, table: &[u8], what: &str) -> Result<()> {
+pub fn validate_elf_string_table(name: &str, table: &[u8], what: &str) -> Result<()> {
     if table.first() != Some(&0) || table.last() != Some(&0) {
         bail!("{name}: {what} must begin and end with a NUL byte");
     }
@@ -149,7 +147,6 @@ pub fn scan_member_retained<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<MemberScan<'link>> {
-    validate_compact_object(name, data)?;
     scan_member_impl(storage, name, data, true)
 }
 
@@ -161,7 +158,6 @@ pub fn scan_elf_member<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<MemberScan<'link>> {
-    validate_compact_object(name, data)?;
     scan_member_impl(storage, name, data, false)
 }
 
@@ -186,7 +182,7 @@ fn checked_elf64_view<'a>(name: &str, data: &'a [u8]) -> Result<Elf64View<'a>> {
         Err(bald_elf64_view::Error::UnsupportedEncoding(_)) => {
             bail!("{name}: only little-endian ELF is supported")
         }
-        Err(error) => Err(anyhow::anyhow!("{name}: {error}")),
+        Err(error) => Err(anyhow!("{name}: {error}")),
     }
 }
 
@@ -196,6 +192,7 @@ fn scan_member_impl<'link>(
     data: &'link [u8],
     prefer_lto_symbols: bool,
 ) -> Result<MemberScan<'link>> {
+    validate_compact_object(name, data)?;
     let name_hash_keys = storage.name_hash().keys();
     // The summary reads the same tables the parser does, so a 32-bit or
     // big-endian member is transcoded here too — into an image of just
@@ -265,8 +262,7 @@ fn scan_member_impl<'link>(
     if let Some(sh) = symtab_section {
         // Construction couples the entry-size, divisibility, first-global,
         // and file-range proofs to the exact records iterated below.
-        let symtab =
-            SymbolTable::parse(data, sh).map_err(|error| anyhow::anyhow!("{name}: {error}"))?;
+        let symtab = SymbolTable::parse(data, sh).map_err(|error| anyhow!("{name}: {error}"))?;
         let strtab_idx = sh.link() as usize;
         if strtab_idx >= shnum {
             bail!("{name}: symbol table string-table index out of range");
@@ -283,8 +279,6 @@ fn scan_member_impl<'link>(
             .with_context(|| format!("{name}: bad strtab"))?;
         validate_elf_string_table(name, strtab, "symbol string table")?;
         let nglobals = symtab.global_count();
-        // SAFETY: the count comes from a validated suffix of the ELF Sym
-        // table; LazySym and GsymMeta are each the same width as Sym.
         let (sym_slots, globals) = storage.with_arena(|arena| {
             // SAFETY: the count comes from a validated suffix of the ELF Sym
             // table; LazySym and GsymMeta are each the same width as Sym.
@@ -346,6 +340,7 @@ fn scan_member_impl<'link>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_elf::{SHN_XINDEX, SHT_PROGBITS};
 
     fn error_message(data: &[u8]) -> String {
         let storage = LinkStorage::new();

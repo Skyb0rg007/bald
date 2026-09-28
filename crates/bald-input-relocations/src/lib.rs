@@ -1,6 +1,8 @@
 //! Normalize ELF relocation tables into the linker's checked RELA representation.
+
 mod crel;
 pub mod lazy;
+
 use anyhow::{Context, Result, bail};
 use bald_elf::{SHF_ALLOC, SHT_CREL, SHT_RELA};
 use bald_elf_abi::{Rela, Shdr};
@@ -26,17 +28,12 @@ pub fn parse<'link>(
 ) -> Result<Parsed<'link>> {
     // Map each section to its RELA section so relocation application can
     // find relocations in O(1) per section. Symbol indices are validated
-    // up front ONLY for relocations targeting SHF_ALLOC sections: those
+    // up front only for relocations targeting SHF_ALLOC sections: those
     // feed the scan/layout fast paths that index `symbols`/`values` by
-    // `rela.sym()` without bounds checks. Non-alloc targets (the DWARF
-    // relocation flood — 88% of all relocations on a -g C++ link) are
-    // exempt: their only consumers (`apply_relocations`, gc's
-    // `target_of`, the -r rewriter) each bounds-check per relocation
-    // anyway, and eagerly streaming megabytes of debug relocation
-    // records here just to re-check what the consumer checks measured
-    // ~1M instructions and ~65k cache misses per link.
-    // SAFETY: one slice pointer pair is smaller than the corresponding Shdr
-    // in the already-valid section table.
+    // `rela.sym()` without bounds checks. Non-alloc targets (mostly DWARF
+    // relocations on a -g link) are exempt: their consumers
+    // (`apply_relocations`, gc's `target_of`, the -r rewriter) each
+    // bounds-check per relocation anyway.
     let relas: &'link mut [&'link [Rela]] = storage.with_arena(|arena| {
         // SAFETY: one slice pointer pair is smaller than the corresponding
         // Shdr in the already-valid section table.
@@ -47,19 +44,21 @@ pub fn parse<'link>(
     let nsyms = symbol_count as u32;
     if has_relocations {
         for shdr in sections {
-            let secrelas: &'link [Rela] = match shdr.sh_type {
+            // Whether the arm already proved every symbol index in range.
+            let (secrelas, symbols_checked): (&'link [Rela], bool) = match shdr.sh_type {
                 SHT_RELA => {
                     let bytes = bald_binary_read::slice_u64(data, shdr.sh_offset, shdr.sh_size)
                         .with_context(|| format!("{name}: bad relocation section"))?;
                     if bytes.len() % size_of::<Rela>() != 0 {
                         bail!("{name}: truncated RELA record");
                     }
-                    match bytemuck::try_cast_slice(bytes) {
+                    let relocations = match bytemuck::try_cast_slice(bytes) {
                         Ok(relocations) => relocations,
                         Err(_) => bytemuck::cast_slice(
                             storage.with_arena(|arena| arena.aligned_copy(bytes)),
                         ),
-                    }
+                    };
+                    (relocations, false)
                 }
                 SHT_CREL => {
                     let bytes = bald_binary_read::slice_u64(data, shdr.sh_offset, shdr.sh_size)
@@ -96,37 +95,27 @@ pub fn parse<'link>(
                             nsyms
                         );
                     }
-                    if target < sections.len() {
-                        if sections[target].sh_flags & SHF_ALLOC != 0 {
-                            alloc_rela_count -= relas[target].len();
-                            alloc_rela_count += decoded.len();
-                        }
-                        relas[target] = decoded;
-                        lazy.retain(|table| table.target as usize != target);
-                    }
-                    continue;
+                    (decoded, true)
                 }
                 _ => continue,
             };
             let target = shdr.sh_info as usize;
             lazy.retain(|table| table.target as usize != target);
-            if target < sections.len()
-                && sections[target].sh_flags & SHF_ALLOC != 0
-                && let Some(bad) = secrelas.iter().find(|r| r.sym() >= nsyms)
-            {
-                bail!(
-                    "{name}: relocation references symbol {} but the table has {}",
-                    bad.sym(),
-                    nsyms
-                );
-            }
-            if target < sections.len() {
-                if sections[target].sh_flags & SHF_ALLOC != 0 {
-                    alloc_rela_count -= relas[target].len();
-                    alloc_rela_count += secrelas.len();
+            let Some(target_header) = sections.get(target) else {
+                continue;
+            };
+            if target_header.sh_flags & SHF_ALLOC != 0 {
+                if !symbols_checked && let Some(bad) = secrelas.iter().find(|r| r.sym() >= nsyms) {
+                    bail!(
+                        "{name}: relocation references symbol {} but the table has {}",
+                        bad.sym(),
+                        nsyms
+                    );
                 }
-                relas[target] = secrelas;
+                alloc_rela_count -= relas[target].len();
+                alloc_rela_count += secrelas.len();
             }
+            relas[target] = secrelas;
         }
     }
     lazy.sort_unstable_by_key(|table| table.target);
