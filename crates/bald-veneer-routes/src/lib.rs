@@ -5,7 +5,7 @@
 //! parallel, and a lookup costs one extra index.
 
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 const SHARD_BITS: u32 = 6;
 const SHARDS: usize = 1 << SHARD_BITS;
@@ -121,15 +121,15 @@ pub fn first_use_targets(parts: &[Vec<(u64, u64)>]) -> Vec<u64> {
 pub fn distinct_keys<T: Sync, K: Copy + Eq + std::hash::Hash + Send>(
     items: &[T],
     key: impl Fn(&T) -> K + Sync,
-) -> rustc_hash::FxHashSet<K> {
+) -> FxHashSet<K> {
     let chunk = items
         .len()
         .div_ceil(rayon::current_num_threads())
         .max(1 << 14);
     items
         .par_chunks(chunk)
-        .map(|part| part.iter().map(&key).collect::<rustc_hash::FxHashSet<K>>())
-        .reduce(rustc_hash::FxHashSet::default, |left, right| {
+        .map(|part| part.iter().map(&key).collect::<FxHashSet<K>>())
+        .reduce(FxHashSet::default, |left, right| {
             let (mut larger, smaller) = if left.len() < right.len() {
                 (right, left)
             } else {

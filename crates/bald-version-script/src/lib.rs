@@ -148,13 +148,9 @@ impl DynamicList {
     }
 
     pub fn matches(&self, name: &[u8], is_data: bool) -> bool {
-        if self.all_data && is_data {
-            return true;
-        }
-        if self.exact.contains(name) {
-            return true;
-        }
-        self.globs.iter().any(|g| g.matches(name))
+        (self.all_data && is_data)
+            || self.exact.contains(name)
+            || self.globs.iter().any(|g| g.matches(name))
     }
 }
 
@@ -220,7 +216,7 @@ impl VersionScript {
             return Err("empty version script".into());
         }
         // Index the exact (literal) patterns for O(1) lookup in `classify`.
-        // First node wins for a global, matching the ordered scan it replaces.
+        // The first node listing a global wins.
         let mut exact_global: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
         let mut exact_local: FxHashSet<Vec<u8>> = FxHashSet::default();
         let mut has_cpp = false;
@@ -228,12 +224,12 @@ impl VersionScript {
             has_cpp |= !n.cpp_globals.is_empty() || !n.cpp_locals.is_empty();
             for p in &n.globals {
                 if let Pattern::Exact(s) = p {
-                    exact_global.entry(s.clone().into_bytes()).or_insert(i);
+                    exact_global.entry(s.as_bytes().to_vec()).or_insert(i);
                 }
             }
             for p in &n.locals {
                 if let Pattern::Exact(s) = p {
-                    exact_local.insert(s.clone().into_bytes());
+                    exact_local.insert(s.as_bytes().to_vec());
                 }
             }
         }
@@ -253,14 +249,14 @@ impl VersionScript {
     /// Resolve a defined global's fate: `Some` if the symbol is exported,
     /// distinguishing the base version from a named script node; `None` if it
     /// is local/hidden.
+    ///
     /// Precedence follows ld: an exact `global:` match wins over any wildcard;
     /// then exact `local:`; then non-catch-all global wildcards, non-catch-all
     /// local wildcards, `global: *`, and finally `local: *`. For matching
     /// non-catch-all global wildcards, the last node wins; wildcard textual
     /// specificity is not considered.
     pub fn classify(&self, name: &[u8]) -> Option<ExportVersion> {
-        // Exact matches first, across all nodes, global beating local. Answered
-        // by the precomputed indexes (was a scan over every node's patterns).
+        // Exact matches first, across all nodes, global beating local.
         if let Some(&i) = self.exact_global.get(name) {
             return Some(ExportVersion::Node(i));
         }
@@ -303,46 +299,25 @@ impl VersionScript {
         let mut local = false;
         let mut star_global = None;
         let mut star_local = false;
+        let demangled = demangled.as_deref().map(str::as_bytes);
         for (i, node) in self.nodes.iter().enumerate() {
-            for pattern in &node.globals {
-                if pattern.is_wildcard() && pattern.matches(name) {
-                    if matches!(pattern, Pattern::Any) {
-                        star_global = Some(i);
-                    } else {
-                        global = Some(i);
-                        break;
-                    }
+            for (globals, locals, name) in [
+                (&node.globals, &node.locals, Some(name)),
+                (&node.cpp_globals, &node.cpp_locals, demangled),
+            ] {
+                let Some(name) = name else {
+                    continue;
+                };
+                let (specific, star) = wildcard_matches(globals, name);
+                if specific {
+                    global = Some(i);
                 }
-            }
-            for pattern in &node.locals {
-                if pattern.is_wildcard() && pattern.matches(name) {
-                    if matches!(pattern, Pattern::Any) {
-                        star_local = true;
-                    } else {
-                        local = true;
-                        break;
-                    }
+                if star {
+                    star_global = Some(i);
                 }
-            }
-            if let Some(demangled) = demangled.as_deref() {
-                for pattern in &node.cpp_globals {
-                    if pattern.is_wildcard() && pattern.matches(demangled.as_bytes()) {
-                        if matches!(pattern, Pattern::Any) {
-                            star_global = Some(i);
-                        } else {
-                            global = Some(i);
-                        }
-                    }
-                }
-                for pattern in &node.cpp_locals {
-                    if pattern.is_wildcard() && pattern.matches(demangled.as_bytes()) {
-                        if matches!(pattern, Pattern::Any) {
-                            star_local = true;
-                        } else {
-                            local = true;
-                        }
-                    }
-                }
+                let (specific, star) = wildcard_matches(locals, name);
+                local |= specific;
+                star_local |= star;
             }
         }
         if let Some(i) = global.or(star_global.filter(|_| !local)) {
@@ -355,6 +330,22 @@ impl VersionScript {
         // visible unless a `local: *` says otherwise).
         Some(ExportVersion::Base)
     }
+}
+
+/// Whether a wildcard in `patterns` matches `name`: (a specific wildcard, the
+/// bare `*` catch-all). Scanning stops at the first specific match.
+fn wildcard_matches(patterns: &[Pattern], name: &[u8]) -> (bool, bool) {
+    let mut star = false;
+    for pattern in patterns {
+        if pattern.is_wildcard() && pattern.matches(name) {
+            if matches!(pattern, Pattern::Any) {
+                star = true;
+            } else {
+                return (true, star);
+            }
+        }
+    }
+    (false, star)
 }
 
 enum ParseError {
@@ -389,10 +380,6 @@ impl From<&str> for ParseError {
     }
 }
 
-/// Stars cannot consume bytes needed by the anchored prefix or suffix. Within
-/// that remaining range, the earliest match of each literal leaves the most
-/// room for all later literals, so no character-by-character backtracking is
-/// needed. Names are arbitrary bytes, as in the general matcher.
 /// A star-only glob with its middle runs' substring searchers built once:
 /// every exported name is tested against every such pattern, and building a
 /// searcher per test dominated classification (TensorFlow: 1.5M names, 24
@@ -421,6 +408,9 @@ impl StarGlob {
         }
     }
 
+    /// Stars cannot consume bytes needed by the anchored prefix or suffix.
+    /// Within that remaining range, the earliest match of each literal leaves
+    /// the most room for all later literals, so no backtracking is needed.
     fn matches(&self, name: &[u8]) -> bool {
         let text = self.text.as_bytes();
         let Some(mut remaining) = name
