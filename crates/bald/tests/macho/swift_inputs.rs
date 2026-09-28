@@ -6,7 +6,6 @@
 //! alternate entries. Each surfaced linking swift-format.
 
 use bald_test_support_macho::macho::*;
-use std::process::Command;
 
 const WEAK_WITH_DWARF_FRAME: &str = "    .section __TEXT,__text,regular,pure_instructions
     .globl _shared
@@ -27,29 +26,10 @@ _shared:
     .subsections_via_symbols
 ";
 
-fn runtime_flags(sdk: &str) -> Vec<String> {
-    vec!["-lSystem".into(), "-L".into(), format!("{sdk}/usr/lib")]
-}
-
-fn link_and_run(t: &Md, objects: &[&std::path::Path], extra: &[&str]) -> Option<i32> {
-    let (exe, out) = t.link(objects, extra);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    Command::new(&exe).status().unwrap().code()
-}
-
 /// `-filelist path,dirname` names inputs one per line, under `dirname`.
 #[test]
 fn filelist_inputs_are_linked_in_place() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
@@ -61,10 +41,8 @@ fn filelist_inputs_are_linked_in_place() {
     let list = t.path("inputs.LinkFileList");
     std::fs::write(&list, "main.o\nhelper.o\n").unwrap();
     let spec = format!("{},{}", list.display(), t.path("").display());
-    let mut flags = vec!["-filelist", &spec];
-    let runtime = runtime_flags(&sdk);
-    flags.extend(runtime.iter().map(String::as_str));
-    assert_eq!(link_and_run(&t, &[], &flags), Some(23));
+    let exe = t.link_ok(&[], &sdk.with(&["-filelist", &spec]));
+    assert_eq!(exit_code(&exe), Some(23));
 }
 
 /// A static archive named by an `LC_LINKER_OPTION`, as Swift objects name
@@ -72,12 +50,7 @@ fn filelist_inputs_are_linked_in_place() {
 /// command line.
 #[test]
 fn autolinked_static_archive_supplies_definitions() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
@@ -92,10 +65,8 @@ fn autolinked_static_archive_supplies_definitions() {
          int auto_fn(void); int main(void){ return auto_fn(); }",
     );
     let directory = archive.parent().unwrap().display().to_string();
-    let mut flags = vec!["-L", &directory];
-    let runtime = runtime_flags(&sdk);
-    flags.extend(runtime.iter().map(String::as_str));
-    assert_eq!(link_and_run(&t, &[&main], &flags), Some(31));
+    let exe = t.link_ok(&[&main], &sdk.with(&["-L", &directory]));
+    assert_eq!(exit_code(&exe), Some(31));
 }
 
 /// Two objects each place a copy of a weak function whose compact unwind
@@ -104,12 +75,7 @@ fn autolinked_static_archive_supplies_definitions() {
 /// chosen copy left the other's compact-unwind entry without an FDE.
 #[test]
 fn weak_copies_keep_their_own_frame_descriptions() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
@@ -119,9 +85,8 @@ fn weak_copies_keep_their_own_frame_descriptions() {
         "main.c",
         "int shared(void); int main(void){ return shared(); }",
     );
-    let runtime = runtime_flags(&sdk);
-    let flags: Vec<&str> = runtime.iter().map(String::as_str).collect();
-    assert_eq!(link_and_run(&t, &[&main, &first, &second], &flags), Some(7));
+    let exe = t.link_ok(&[&main, &first, &second], &sdk.libs());
+    assert_eq!(exit_code(&exe), Some(7));
 }
 
 /// An alternate entry lies inside the atom before it, so dead stripping
@@ -129,12 +94,7 @@ fn weak_copies_keep_their_own_frame_descriptions() {
 /// address point, and the runtime reads the words before it.
 #[test]
 fn alt_entry_keeps_its_enclosing_record() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
@@ -149,8 +109,6 @@ fn alt_entry_keeps_its_enclosing_record() {
         "extern const long record_ap;\n\
          int main(void){ return (int)((&record_ap)[-1] + record_ap); }",
     );
-    let mut flags = vec!["-dead_strip"];
-    let runtime = runtime_flags(&sdk);
-    flags.extend(runtime.iter().map(String::as_str));
-    assert_eq!(link_and_run(&t, &[&main, &record], &flags), Some(42));
+    let exe = t.link_ok(&[&main, &record], &sdk.with(&["-dead_strip"]));
+    assert_eq!(exit_code(&exe), Some(42));
 }
