@@ -14,29 +14,23 @@ use std::{
 };
 
 fn hash(path: &Path) -> Result<String> {
+    let identity = |m: fs::Metadata| {
+        (
+            m.dev(),
+            m.ino(),
+            m.len(),
+            m.mtime(),
+            m.mtime_nsec(),
+            m.ctime(),
+            m.ctime_nsec(),
+        )
+    };
     let mut file = File::open(path).with_context(|| format!("open {}", path.display()))?;
-    let before = file.metadata()?;
+    let before = identity(file.metadata()?);
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
-    let after = fs::metadata(path)?;
     ensure!(
-        (
-            before.dev(),
-            before.ino(),
-            before.len(),
-            before.mtime(),
-            before.mtime_nsec(),
-            before.ctime(),
-            before.ctime_nsec()
-        ) == (
-            after.dev(),
-            after.ino(),
-            after.len(),
-            after.mtime(),
-            after.mtime_nsec(),
-            after.ctime(),
-            after.ctime_nsec()
-        ),
+        before == identity(fs::metadata(path)?),
         "file changed while hashing: {}",
         path.display()
     );

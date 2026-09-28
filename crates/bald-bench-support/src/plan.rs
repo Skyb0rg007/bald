@@ -1,25 +1,22 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::Path;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
-};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
-pub fn confidence() -> f64 {
+fn confidence() -> f64 {
     0.95
 }
-pub fn budget() -> f64 {
+fn budget() -> f64 {
     0.5
 }
-pub fn timeout() -> f64 {
+fn timeout() -> f64 {
     120.0
 }
-pub fn auto() -> Value {
+fn auto() -> Value {
     json!("auto")
 }
-pub fn execute() -> String {
+fn execute() -> String {
     "execute".into()
 }
 

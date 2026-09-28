@@ -1,13 +1,13 @@
 //! Delete x86-64 tail jumps to the following input section.
 use anyhow::Result;
-use bald_elf::{R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE};
-use bald_input_types::{FileRef, InputSectionId};
-use bald_layout_placement::Deletions;
-use bald_layout_placement::SectionDels;
-use bald_layout_types::Layout;
-use bald_layout_types::X86JumpFlip;
+use bald_elf::{
+    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE,
+};
+use bald_input_types::{FileRef, InputSectionId, SectionFold};
+use bald_layout_placement::{Deletions, SectionDels};
+use bald_layout_types::{Layout, X86JumpFlip};
 use bald_output_apply_types::RelocationLayout;
-use bald_resolve_types::Resolution;
+use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct Plan {
@@ -19,7 +19,7 @@ pub fn plan(
     files: &[FileRef],
     resolution: &Resolution,
     layout: &Layout,
-    folds: &[bald_input_types::SectionFold],
+    folds: &[SectionFold],
 ) -> Result<Plan> {
     let view = RelocationLayout::from_layout(layout);
     let aliases: FxHashMap<_, _> = folds
@@ -47,7 +47,7 @@ pub fn plan(
             for rela in file.relas_for(si)? {
                 let bias = match rela.rtype() {
                     R_X86_64_PC32 | R_X86_64_PLT32 => 4,
-                    bald_elf::R_X86_64_64 | bald_elf::R_X86_64_32 | bald_elf::R_X86_64_32S => 0,
+                    R_X86_64_64 | R_X86_64_32 | R_X86_64_32S => 0,
                     _ => continue,
                 };
                 let index = rela.sym() as usize;
@@ -58,9 +58,7 @@ pub fn plan(
                     (fi, index)
                 } else {
                     let global = resolution.file_globals[fi][index - file.first_global];
-                    let bald_resolve_types::Definition::Section(origin) =
-                        resolution.globals[global.index()].def
-                    else {
+                    let Definition::Section(origin) = resolution.globals[global.index()].def else {
                         continue;
                     };
                     (origin.file.index(), origin.sym.index())
@@ -170,9 +168,7 @@ pub fn plan(
             // An independently named entry into the removed jump must keep
             // its original taken destination after the condition is inverted.
             let tail = start as u64;
-            if last_symbol
-                .get(&id)
-                .is_some_and(|&offset| offset >= start as u64)
+            if last_symbol.get(&id).is_some_and(|&offset| offset >= tail)
                 || (tail..tail + 5).any(|address| references.contains(&(id, address)))
             {
                 continue;

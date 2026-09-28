@@ -2,8 +2,10 @@
 mod retained;
 
 use anyhow::Result;
-use bald_elf::{Arch, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE};
-use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SymbolId};
+use bald_elf::{
+    Arch, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE, STT_SECTION,
+};
+use bald_input_types::{FileRef, InputSectionId, InputSymbolId};
 use bald_output_apply_types::RelocationLayout;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
@@ -156,7 +158,7 @@ pub fn resolved_target(
     let file = &files[fi];
     let mut target = layout.values[fi].get(sym)?.get()?;
     if layout.arch == Arch::X86_64
-        && file.symbols[sym].sym_type() == bald_elf::STT_SECTION
+        && file.symbols[sym].sym_type() == STT_SECTION
         && let Some(section) = file.sym_real_section(sym)
     {
         addend = layout.deletions.remap_addend(
@@ -167,10 +169,7 @@ pub fn resolved_target(
         );
     }
     if let Some(dynamic) = layout.dynamic.as_ref().filter(|d| d.shared) {
-        let id = InputSymbolId::new(
-            InputSectionId::from_usize_unchecked(fi, 0).file(),
-            SymbolId::from_usize_unchecked(sym),
-        );
+        let id = InputSymbolId::from_usize_unchecked(fi, sym);
         if let Some(global) =
             bald_reloc::interposable_gidx(file, resolution, dynamic.preemptible, id)
             && let Some(plt) = dynamic.plt_addr(layout.outsecs, global)
