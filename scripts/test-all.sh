@@ -48,6 +48,14 @@ uv run --managed-python --script scripts/test-bench-wasm-scorecard.py || exit 1
 uv run --managed-python --script scripts/test-bench-riscv.py || exit 1
 uv run --managed-python --script scripts/test-bench-cross-elf.py || exit 1
 uv run --managed-python --script scripts/test-bench-many-core.py || exit 1
+uv run --managed-python --script scripts/test-bench-mold-readme.py || exit 1
+uv run --managed-python --script scripts/test-bench-cold-inputs.py || exit 1
+uv run --managed-python --script scripts/test-bench-iterate-windows-apps.py || exit 1
+uv run --managed-python --script scripts/test-bench-iterate-chromium-windows.py || exit 1
+uv run --managed-python --script scripts/test-bench-windows-apps.py || exit 1
+uv run --managed-python --script scripts/test-bench-chromium-windows.py || exit 1
+uv run --managed-python --script scripts/test-bench-wasm-partial-size.py || exit 1
+uv run --managed-python --script scripts/test-wasm-partial-driver.py || exit 1
 uv run --managed-python --script scripts/test-pgo-source-key.py || exit 1
 uv run --managed-python --script scripts/test-pgo-storage.py || exit 1
 uv run --managed-python --script scripts/test-pgo-retain-unchanged.py || exit 1
