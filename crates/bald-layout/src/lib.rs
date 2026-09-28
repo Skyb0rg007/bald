@@ -5,12 +5,12 @@
 use anyhow::Result;
 use bald_error::{ErrorKind, ResultExt as _};
 
+use bald_args_diagnostics::Diagnostics;
 use bald_elf::{Arch, SHF_ALLOC, SHT_PROGBITS};
+use bald_input_cache_state::CacheRecorder;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SectionFold};
 use bald_layout_assign::assign_addresses;
-#[cfg(test)]
-use bald_layout_assign_sections::validate_elf_program_header_count;
 use bald_resolve_types::Resolution;
 
 use bald_layout_merge_types::MergeRoot;
@@ -27,6 +27,7 @@ use bald_reloc_scan_ppc32::calls::Calls;
 use bald_aarch64_errata::Errata;
 
 use bald_layout_bin::rebin::{CodeRebin, RelaxationCycle};
+use bald_layout_bin_types::{PreLayout, PreLayoutPrescan};
 use bald_layout_build_options::{BuildOptions, build_options};
 
 /// Immutable inputs shared by every pass of one layout computation.
@@ -115,9 +116,10 @@ where
                 }
                 _ => inputs.options.target.aarch64_branch_range,
             },
-            errata: match inputs.options.image.relocatable {
-                true => Errata::default(),
-                false => inputs.options.target.errata,
+            errata: if inputs.options.image.relocatable {
+                Errata::default()
+            } else {
+                inputs.options.target.errata
             },
         },
     }
@@ -134,11 +136,11 @@ where
 /// than mutable configuration, so the shared `LayoutInputs` remains immutable
 /// and independent layout computations cannot interfere with one another.
 pub fn compute<'link>(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRecorder<'link>,
+    diagnostics: &Diagnostics,
+    cache: CacheRecorder<'link>,
     inputs: LayoutInputs<'_, '_, 'link>,
     resolution: &mut Resolution<'link>,
-    pre: Option<bald_layout_bin_types::PreLayout<'link>>,
+    pre: Option<PreLayout<'link>>,
 ) -> bald_error::Result<Layout<'link>> {
     let branch_to_branch =
         inputs.options.target.branch_to_branch && !inputs.options.image.relocatable;
@@ -153,11 +155,11 @@ pub fn compute<'link>(
 }
 
 fn compute_impl<'link>(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRecorder<'link>,
+    diagnostics: &Diagnostics,
+    cache: CacheRecorder<'link>,
     inputs: LayoutInputs<'_, '_, 'link>,
     resolution: &mut Resolution<'link>,
-    pre: Option<bald_layout_bin_types::PreLayout<'link>>,
+    pre: Option<PreLayout<'link>>,
 ) -> Result<Layout<'link>> {
     let pack_relative_relocs = inputs.options.dynamic.pack_relative_relocs;
     let plan = layout_plan(inputs);
@@ -190,11 +192,11 @@ fn compute_impl<'link>(
 }
 
 fn compute_inner<'link>(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRecorder<'link>,
+    diagnostics: &Diagnostics,
+    cache: CacheRecorder<'link>,
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
-    pre: Option<bald_layout_bin_types::PreLayout<'link>>,
+    pre: Option<PreLayout<'link>>,
     relr_size_hint: u64,
 ) -> Result<Layout<'link>> {
     let files = plan.build_inputs.files;
@@ -386,8 +388,8 @@ fn compute_inner<'link>(
     reason = "the layout phase boundary keeps independent retry state explicit"
 )]
 fn thunk_layout<'link>(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRecorder<'link>,
+    diagnostics: &Diagnostics,
+    cache: CacheRecorder<'link>,
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
     (mut planning, stripped): (Layout<'link>, bool),
@@ -570,8 +572,8 @@ struct Stubs<'a> {
     reason = "the layout phase boundary keeps independent retry state explicit"
 )]
 fn island_build<'link>(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRecorder<'link>,
+    diagnostics: &Diagnostics,
+    cache: CacheRecorder<'link>,
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
     prepared: Option<Prepared<'link>>,
@@ -616,8 +618,8 @@ fn assign_options<'a>(
 }
 
 fn relax_basic_blocks<'link>(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRecorder<'link>,
+    diagnostics: &Diagnostics,
+    cache: CacheRecorder<'link>,
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
     mut layout: Layout<'link>,
@@ -664,8 +666,8 @@ fn relax_basic_blocks<'link>(
     reason = "the layout phase boundary keeps independent retry state explicit"
 )]
 fn relax_layout<'link>(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRecorder<'link>,
+    diagnostics: &Diagnostics,
+    cache: CacheRecorder<'link>,
     inputs: &BuildInputs<'_, 'link>,
     options: &BuildOptions<'_>,
     resolution: &mut Resolution<'link>,
@@ -709,7 +711,7 @@ struct Prepared<'link> {
 }
 
 impl<'link> Prepared<'link> {
-    fn duplicate(&self, storage: &'link bald_input_storage::LinkStorage) -> Self {
+    fn duplicate(&self, storage: &'link LinkStorage) -> Self {
         Self {
             bin: self.bin.duplicate(storage),
             shape: self.shape.clone(),
@@ -723,8 +725,8 @@ impl<'link> Prepared<'link> {
     reason = "the layout phase boundary keeps independent retry state explicit"
 )]
 fn build<'link>(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRecorder<'link>,
+    diagnostics: &Diagnostics,
+    cache: CacheRecorder<'link>,
     inputs: &BuildInputs<'_, 'link>,
     options: &BuildOptions<'_>,
     resolution: &mut Resolution<'link>,
@@ -762,13 +764,13 @@ fn build<'link>(
     reason = "the layout phase boundary keeps independent retry state explicit"
 )]
 fn prepare<'link>(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRecorder<'link>,
+    diagnostics: &Diagnostics,
+    cache: CacheRecorder<'link>,
     inputs: &BuildInputs<'_, 'link>,
     options: &BuildOptions<'_>,
     resolution: &Resolution<'link>,
     deletions: &Deletions,
-    pre: Option<bald_layout_bin_types::PreLayout<'link>>,
+    pre: Option<PreLayout<'link>>,
     relr_size_hint: u64,
 ) -> Result<Prepared<'link>> {
     let BuildInputs {
@@ -809,9 +811,9 @@ fn prepare<'link>(
     // critical path.
     let (core, scan_prepare) = rayon::join(
         || match pre {
-            Some(bald_layout_bin_types::PreLayout::Core(c)) => Ok(*c),
-            Some(bald_layout_bin_types::PreLayout::Pre(pre)) => {
-                let bald_layout_bin_types::PreLayoutPrescan { class, merge } = *pre;
+            Some(PreLayout::Core(c)) => Ok(*c),
+            Some(PreLayout::Pre(pre)) => {
+                let PreLayoutPrescan { class, merge } = *pre;
                 bald_layout_bin_core::bin_core(
                     storage,
                     cache,
@@ -856,10 +858,9 @@ fn prepare<'link>(
     let shape_pre = Some(scan_res?);
     // Dynamic-shape construction and .eh_frame reconstruction share no
     // mutable state: the former appends output sections, while the latter
-    // only reads the already-final placements. They used to run one after
-    // the other, leaving the pool under-filled through a serial-heavy shape
-    // block. Run them together, then attach the rebuilt unwind sections in
-    // the deterministic tail below.
+    // only reads the already-final placements. Run them together to fill the
+    // pool through the serial-heavy shape block, then attach the rebuilt
+    // unwind sections in the deterministic tail below.
     let has_eh_frame = bin.has_eh_frame;
     let (shape, eh) = rayon::join(
         || {
@@ -914,8 +915,8 @@ fn prepare<'link>(
     reason = "the layout phase boundary keeps independent retry state explicit"
 )]
 fn finish<'link>(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRecorder<'link>,
+    diagnostics: &Diagnostics,
+    cache: CacheRecorder<'link>,
     inputs: &BuildInputs<'_, 'link>,
     assign: bald_layout_assign::AssignOptions<'_>,
     resolution: &mut Resolution<'link>,
@@ -949,15 +950,4 @@ fn finish<'link>(
         bin,
         shape,
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn final_elf_program_header_count_stops_before_pn_xnum() {
-        assert!(validate_elf_program_header_count(u64::from(u16::MAX) - 1).is_ok());
-        assert!(validate_elf_program_header_count(u64::from(u16::MAX)).is_err());
-    }
 }

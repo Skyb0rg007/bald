@@ -3,6 +3,8 @@
 use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use bald_args_diagnostics::Diagnostics;
+use bald_args_elf::{Magic, OrphanHandling};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{Arch, SHF_ALLOC, SHF_TLS, SHF_WRITE, SHN_ABS};
 use bald_elf_abi::Phdr;
@@ -15,13 +17,7 @@ use bald_layout_bin_types::Bin;
 use bald_layout_control::LayoutControl;
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_placement::BASE_ADDR;
-use bald_layout_placement::Deletions;
-use bald_layout_placement::PAGE;
-use bald_layout_placement::Placement;
-use bald_layout_placement::Segment;
-use bald_layout_placement::ehdr_size;
-use bald_layout_placement::phdr_size;
+use bald_layout_placement::{BASE_ADDR, Deletions, PAGE, Placement, Segment, ehdr_size, phdr_size};
 use bald_layout_script_order::rank::section_rank;
 use bald_layout_script_order::{Plan, anchors, insert_order, order_keys, orphans};
 use bald_layout_script_output::data_writes;
@@ -30,8 +26,12 @@ use bald_layout_script_state::{ObjSym, ScriptLayoutInputs};
 use bald_layout_script_types::{
     MemoryRegionUsage, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite,
 };
+use bald_layout_segments::{
+    build_load_segments, note_groups, tls_layout, validate_section_addresses,
+};
 use bald_layout_user_placement as user_placement;
 use bald_resolve_types::{Definition, Resolution};
+use bald_script_sections::Sections;
 
 /// Address-assignment policy, snapshotted from the root linker options before
 /// entering this crate.
@@ -44,16 +44,16 @@ pub struct SectionOptions<'a> {
     pub page_size: u64,
     pub image_base: Option<u64>,
     pub emit_relocs: bool,
-    pub script: Option<&'a bald_script_sections::Sections>,
-    pub orphan_handling: bald_args_elf::OrphanHandling,
-    pub magic: bald_args_elf::Magic,
+    pub script: Option<&'a Sections>,
+    pub orphan_handling: OrphanHandling,
+    pub magic: Magic,
     pub rosegment: bool,
     pub section_start: &'a [(String, u64)],
     pub execute_only: bool,
     pub spare_program_headers: u64,
     pub now: bool,
     pub check_sections: bool,
-    pub control: &'a bald_layout_control::LayoutControl,
+    pub control: &'a LayoutControl,
 }
 
 fn is_relro(name: &[u8], now: bool) -> bool {
@@ -80,11 +80,11 @@ pub fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
 }
 
 fn order_sections(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    diagnostics: &Diagnostics,
     outsecs: &mut [OutputSection],
     placements: &[&mut [Placement]],
-    script: Option<&bald_script_sections::Sections>,
-    orphan_handling: bald_args_elf::OrphanHandling,
+    script: Option<&Sections>,
+    orphan_handling: OrphanHandling,
     control: &LayoutControl,
 ) -> Result<(Vec<OutputSectionId>, Vec<i64>)> {
     for osec in &mut *outsecs {
@@ -142,15 +142,15 @@ fn order_sections(
 }
 
 fn report_orphans(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    sc: &bald_script_sections::Sections,
+    diagnostics: &Diagnostics,
+    sc: &Sections,
     outsecs: &[OutputSection],
     placements: &[&mut [Placement]],
-    orphan_handling: bald_args_elf::OrphanHandling,
+    orphan_handling: OrphanHandling,
 ) -> Result<()> {
     if matches!(
         orphan_handling,
-        bald_args_elf::OrphanHandling::Place | bald_args_elf::OrphanHandling::Discard
+        OrphanHandling::Place | OrphanHandling::Discard
     ) {
         return Ok(());
     }
@@ -168,7 +168,7 @@ fn report_orphans(
         }
     }
     let orphans = orphans(sc, outsecs, &fed);
-    let fatal = orphan_handling == bald_args_elf::OrphanHandling::Error;
+    let fatal = orphan_handling == OrphanHandling::Error;
     for name in &orphans {
         let name = String::from_utf8_lossy(name);
         if fatal {
@@ -189,7 +189,7 @@ fn report_orphans(
 }
 
 fn script_object_symbols(
-    sc: Option<&bald_script_sections::Sections>,
+    sc: Option<&Sections>,
     resolution: &Resolution,
     files: &[FileRef],
     placements: &[&mut [Placement]],
@@ -230,15 +230,11 @@ fn script_object_symbols(
         .collect()
 }
 
-use bald_layout_segments::{
-    build_load_segments, note_groups, tls_layout, validate_section_addresses,
-};
-
 struct AddressInputs<'a, 'opts, 'link> {
-    script: Option<&'opts bald_script_sections::Sections>,
+    script: Option<&'opts Sections>,
     section_start: &'opts [(String, u64)],
     control: &'opts LayoutControl,
-    magic: bald_args_elf::Magic,
+    magic: Magic,
     now: bool,
     resolution: &'a Resolution<'link>,
     order: &'a [OutputSectionId],
@@ -393,7 +389,7 @@ struct BuiltinLayout<'a, 'opts> {
     segments: &'a mut [Segment],
     section_start: &'opts [(String, u64)],
     control: &'opts LayoutControl,
-    magic: bald_args_elf::Magic,
+    magic: Magic,
     now: bool,
     base: u64,
     page: u64,
@@ -469,10 +465,7 @@ fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
         let mut wrote_writable = false;
         for &sec in &order[seg.first..=seg.last] {
             let section = &mut outsecs[sec.index()];
-            if magic == bald_args_elf::Magic::NMagic
-                && !wrote_writable
-                && section.flags & SHF_WRITE != 0
-            {
+            if magic == Magic::NMagic && !wrote_writable && section.flags & SHF_WRITE != 0 {
                 wrote_writable = true;
                 let aligned = align_up(*vaddr, page);
                 *off += aligned - *vaddr;
@@ -593,7 +586,7 @@ fn layout_non_allocated_sections(
 }
 
 pub fn prepare<'link>(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    diagnostics: &Diagnostics,
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     bin: Bin<'link>,
@@ -610,11 +603,10 @@ pub fn prepare<'link>(
         ..
     } = opts;
     let pic = pie || shared;
-    // An explicit -Ttext-segment overrides.
-    // Default load address for a fixed-position (non-PIC) image. GNU ld uses
-    // a per-target default: RISC-V links non-PIE executables at 0x10000,
-    // i386 at 0x08048000 and LoongArch at 0x120000000, not the 0x400000
-    // x86-64 and aarch64 use.
+    // Default load address for a fixed-position (non-PIC) image, unless
+    // -Ttext-segment overrides it. GNU ld uses a per-target default: RISC-V
+    // links non-PIE executables at 0x10000, i386 at 0x08048000 and LoongArch
+    // at 0x120000000, not the 0x400000 x86-64 and aarch64 use.
     let default_base = match opts.arch {
         Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => 0x1_0000,
         Arch::X86
@@ -693,7 +685,7 @@ pub fn prepare<'link>(
         opts.control,
         opts.script.is_some_and(|sc| sc.insert().is_none()),
         !opts.section_start.is_empty(),
-        opts.magic != bald_args_elf::Magic::Normal,
+        opts.magic != Magic::Normal,
     )?;
     // `--section-align` replaces the alignment the inputs gave the section,
     // lower as well as higher, as Mold does: the user is asking for it.
@@ -715,12 +707,10 @@ pub fn prepare<'link>(
 
     let has_tls = outsecs.iter().any(|s| s.flags & SHF_TLS != 0);
     // RELRO is a page-granular region the linker inserts padding to create.
-    // A script's addresses are the author's, not ours to pad, so a script
-    // link does not build one.
-    let replacing_script = opts.script.filter(|sc| sc.insert().is_none());
-    // A script owns the addresses, so the linker cannot pad a RELRO region
-    // into existence; `DATA_SEGMENT_RELRO_END` is how a script says where
+    // A replacing script owns the addresses, so the linker cannot pad one
+    // into existence: `DATA_SEGMENT_RELRO_END` is how a script says where
     // one ends, and without it there is none.
+    let replacing_script = opts.script.filter(|sc| sc.insert().is_none());
     let relro_enabled =
         relro && dyn_info.is_some() && replacing_script.is_none_or(|sc| sc.marks_relro_end());
     // Program headers that are not LOAD segments: PT_GNU_STACK [+ PT_TLS]
@@ -782,16 +772,17 @@ pub fn prepare<'link>(
     };
 
     // `--section-order` places the allocated image, segments and all.
-    let ordered = match opts.control.section_order.is_empty() {
-        true => None,
-        false => Some(ordered_layout(
+    let ordered = if opts.control.section_order.is_empty() {
+        None
+    } else {
+        Some(ordered_layout(
             &opts,
             &order,
             &mut outsecs,
             (base, page, extra_phdrs),
             relro_enabled,
             dyn_info.is_some(),
-        )?),
+        )?)
     };
     let (segments, one_segment) = match ordered {
         Some(_) => (Vec::new(), false),
@@ -973,10 +964,7 @@ pub fn prepare<'link>(
     })
 }
 
-fn provided_syms(
-    sc: &bald_script_sections::Sections,
-    resolution: &Resolution,
-) -> FxHashSet<Vec<u8>> {
+fn provided_syms(sc: &Sections, resolution: &Resolution) -> FxHashSet<Vec<u8>> {
     sc.symbols()
         .iter()
         .filter(|(_, provide, _)| *provide)
@@ -987,4 +975,14 @@ fn provided_syms(
         })
         .map(|(name, _, _)| name.as_bytes().to_vec())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn final_elf_program_header_count_stops_before_pn_xnum() {
+        use super::validate_elf_program_header_count as validate;
+        assert!(validate(u64::from(u16::MAX) - 1).is_ok());
+        assert!(validate(u64::from(u16::MAX)).is_err());
+    }
 }

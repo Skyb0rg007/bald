@@ -11,21 +11,12 @@ use bald_layout_assign_state::{
 };
 use bald_layout_assign_symbols::section_sym_value;
 use bald_layout_placement::Deletions;
-use bald_layout_types::DynamicState;
-use bald_layout_types::GotTarget;
-use bald_layout_types::ImageLayout;
-use bald_layout_types::Layout;
-use bald_layout_types::NoteSegment;
-use bald_layout_types::OutputRelocationSection;
-use bald_layout_types::RelocationLayout;
-use bald_layout_types::ScriptLayout;
-use bald_layout_types::SectionLayout;
-use bald_layout_types::SymChunk;
-use bald_layout_types::SymbolLayout;
-use bald_layout_types::SymtabPlan;
-use bald_layout_types::SyntheticLayout;
-use bald_layout_types::TargetLayout;
-use bald_resolve_types::Resolution;
+use bald_layout_types::{
+    DynamicState, GotTarget, ImageLayout, Layout, NoteSegment, OutputRelocationSection,
+    RelocationLayout, ScriptLayout, SectionLayout, SymChunk, SymbolLayout, SymtabPlan,
+    SyntheticLayout, TargetLayout,
+};
+use bald_resolve_types::{Definition, Resolution};
 
 /// Final ELF metadata policy. Keeping this value local to final assembly
 /// prevents symbol-assignment code from depending on the root option bag.
@@ -156,7 +147,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         .map(|key| -> Result<u64> {
             let origin = match *key {
                 GotTarget::Global(gidx) => match resolution.globals[gidx.index()].def {
-                    bald_resolve_types::Definition::Section(origin) => origin,
+                    Definition::Section(origin) => origin,
                     _ => {
                         return Err(bald_error::internal("ifunc symbol without a definition"));
                     }
@@ -214,7 +205,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             arch,
             // GNU ld states the float ABI the merged attributes describe.
             e_flags: match (arch, &metadata.riscv_attributes) {
-                (bald_elf::Arch::Arm | bald_elf::Arch::ArmBe, Some(attributes)) => {
+                (Arch::Arm | Arch::ArmBe, Some(attributes)) => {
                     let big = arch.big_endian();
                     bald_arm_attributes::output_eflags(opts.e_flags, &attributes.value, big)?
                 }

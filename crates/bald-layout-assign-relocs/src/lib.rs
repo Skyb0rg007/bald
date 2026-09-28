@@ -5,18 +5,15 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_elf::{
-    R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_JAL, SHF_ALLOC, SHT_RELA, STB_LOCAL, STT_SECTION,
+    Arch, EM_X86_64, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_JAL, R_X86_64_PC32, R_X86_64_PLT32,
+    SHF_ALLOC, SHF_EXECINSTR, SHT_RELA, STB_LOCAL, STT_SECTION,
 };
 use bald_elf_abi::{Rela, Sym};
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileRef, InputSectionId};
+use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
-use bald_layout_placement::Deletions;
-use bald_layout_placement::MERGE_SEC;
-use bald_layout_placement::Placement;
-use bald_layout_types::OutputRelocationPlan;
-use bald_layout_types::OutputRelocationSection;
-use bald_layout_types::SymChunk;
+use bald_layout_placement::{Deletions, MERGE_SEC, Placement};
+use bald_layout_types::{OutputRelocationPlan, OutputRelocationSection, SymChunk};
 use bald_resolve_types::Resolution;
 
 pub struct EmitRelocInputs<'a, 'link> {
@@ -158,7 +155,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         }
                         t => t,
                     };
-                    let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
+                    let si = SymbolId::from_u32(rela.sym()).index();
                     let (sym, extra) = if si == 0 {
                         (0, 0)
                     } else if si < obj.first_global {
@@ -192,30 +189,10 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 match plain {
                                     Some(tp) => {
                                         let input = InputSectionId::new(
-                                            bald_input_types::FileId::from_usize_unchecked(fi),
+                                            FileId::from_usize_unchecked(fi),
                                             obj.sym_real_section(si).unwrap(),
                                         );
-                                        let bias = if obj.e_machine == bald_elf::EM_X86_64 {
-                                            let offset = rela.r_offset as usize;
-                                            let bytes = obj.section_bytes(shndx)?;
-                                            let branch = rela.rtype() == bald_elf::R_X86_64_PLT32
-                                                || (rela.rtype() == bald_elf::R_X86_64_PC32
-                                                    && obj.sections[shndx].sh_flags
-                                                        & bald_elf::SHF_EXECINSTR
-                                                        != 0
-                                                    && offset > 0
-                                                    && (matches!(
-                                                        bytes.get(offset - 1),
-                                                        Some(0xe8 | 0xe9)
-                                                    ) || (offset > 1
-                                                        && bytes.get(offset - 2) == Some(&0x0f)
-                                                        && bytes
-                                                            .get(offset - 1)
-                                                            .is_some_and(|b| b & 0xf0 == 0x80))));
-                                            if branch { 4 } else { 0 }
-                                        } else {
-                                            0
-                                        };
+                                        let bias = x86_branch_bias(obj, shndx, rela)?;
                                         let addend = deletions.remap_addend(
                                             input,
                                             local.st_value,
@@ -259,7 +236,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         r_info: ((sym as u64) << 32) | rtype as u64,
                         // SH-4 keeps addends in the relocated word; its
                         // records say 0, as mold writes them.
-                        r_addend: if obj.e_machine == bald_elf::Arch::Sh4.e_machine() {
+                        r_addend: if obj.e_machine == Arch::Sh4.e_machine() {
                             0
                         } else {
                             rela.r_addend + extra
@@ -288,4 +265,23 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         emit_relocs,
         section_syms: Some(section_syms),
     })
+}
+
+/// The bias `remap_addend` applies for an x86-64 relocation: 4 for the
+/// displacement of a call or jump, which is relative to the field's end.
+fn x86_branch_bias(obj: &ObjectFile, shndx: usize, rela: &Rela) -> Result<i64> {
+    if obj.e_machine != EM_X86_64 {
+        return Ok(0);
+    }
+    let offset = rela.r_offset as usize;
+    let bytes = obj.section_bytes(shndx)?;
+    let branch = rela.rtype() == R_X86_64_PLT32
+        || (rela.rtype() == R_X86_64_PC32
+            && obj.sections[shndx].sh_flags & SHF_EXECINSTR != 0
+            && offset > 0
+            && (matches!(bytes.get(offset - 1), Some(0xe8 | 0xe9))
+                || (offset > 1
+                    && bytes.get(offset - 2) == Some(&0x0f)
+                    && bytes.get(offset - 1).is_some_and(|b| b & 0xf0 == 0x80))));
+    Ok(if branch { 4 } else { 0 })
 }

@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bald_args_diagnostics::Diagnostics;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
@@ -12,11 +13,11 @@ use bald_layout_assign_symbols::prep::{GlobalPrepRequest, prepare_globals};
 use bald_layout_assign_symbols::{
     collect_global_records, compact_global_records, relocation_globals,
 };
+use bald_layout_assign_values::*;
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
 use bald_layout_placement::Deletions;
-use bald_layout_types::Layout;
-use bald_layout_types::SymChunk;
+use bald_layout_types::{Layout, SymChunk};
 use bald_resolve_types::Resolution;
 
 #[derive(Clone, Copy)]
@@ -32,15 +33,13 @@ pub struct AssignOptions<'a> {
 
 pub struct AssignInputs<'a, 'link> {
     pub storage: &'link LinkStorage,
-    pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
+    pub diagnostics: &'a Diagnostics,
     pub files: &'a [FileRef<'link>],
     pub options: AssignOptions<'a>,
     pub deletions: Deletions,
     pub folds: &'a [SectionFold],
     pub incremental_recording: bool,
 }
-
-use bald_layout_assign_values::*;
 
 pub fn assign_addresses<'link>(
     inputs: AssignInputs<'_, 'link>,
