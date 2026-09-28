@@ -214,6 +214,15 @@ impl Cross {
         self.view("readelf", &[args, &["-W"]].concat(), name)
     }
 
+    /// The ELF header's `Flags:` line.
+    pub fn header_flags(&self, name: &str) -> String {
+        self.readelf(&["-h"], name)
+            .lines()
+            .find(|line| line.contains("Flags:"))
+            .unwrap_or_default()
+            .to_string()
+    }
+
     /// Dynamic relocations of the `kind` family (such as `R_SH_`) as sorted
     /// `type symbol` strings: what the loader will do, without addresses.
     pub fn dynamic_relocations(&self, name: &str, kind: &str) -> Vec<String> {
@@ -241,6 +250,12 @@ impl Cross {
                 u64::from_str_radix(fields.get(4)?, 16).ok()?,
             ))
         })
+    }
+
+    pub fn section_size(&self, name: &str, section: &str) -> u64 {
+        self.section(name, section)
+            .unwrap_or_else(|| panic!("no {section} in {name}"))
+            .1
     }
 
     pub fn symbol(&self, name: &str, symbol: &str) -> Option<u64> {
