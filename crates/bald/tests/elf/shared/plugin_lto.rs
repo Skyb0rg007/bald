@@ -20,17 +20,13 @@ fn lto_link_via_plugin_optimizes_and_runs() {
         let s = t.path(name);
         std::fs::write(&s, src).unwrap();
         let o = s.with_extension("o");
-        let out = Command::new("gcc")
-            .args(["-O2", "-flto", "-c"])
-            .arg(&s)
-            .arg("-o")
-            .arg(&o)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            Command::new("gcc")
+                .args(["-O2", "-flto", "-c"])
+                .arg(&s)
+                .arg("-o")
+                .arg(&o),
+            "gcc",
         );
         o
     };
@@ -114,7 +110,6 @@ fn relocatable_lto_preserves_ir_for_the_final_link() {
     // those intermediate sections rather than rejecting them as machine-code
     // input or dropping them as it correctly does in a final executable.
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let mk = |name: &str, source: &str| {
         let src = t.path(name);
         let obj = src.with_extension("o");
@@ -139,8 +134,7 @@ fn relocatable_lto_preserves_ir_for_the_final_link() {
         "extern int answer(void); int main(void) { return answer(); }",
     );
     let merged = t.path("partial-lto.o");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args([
             "-flto",
             "-r",
@@ -158,19 +152,14 @@ fn relocatable_lto_preserves_ir_for_the_final_link() {
         "relocatable LTO link failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let sections = Command::new(readelf())
-        .args(["-SW"])
-        .arg(&merged)
-        .output()
-        .unwrap();
+    let sections = readelf_stdout(&["-SW"], &merged);
     assert!(
-        String::from_utf8_lossy(&sections.stdout).contains(".gnu.lto_"),
+        sections.contains(".gnu.lto_"),
         "all-LTO relocatable link discarded GCC IR sections"
     );
 
     let exe = t.path("partial-lto.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-flto", "-o"])
         .arg(&exe)
         .arg(&merged)
@@ -202,8 +191,7 @@ fn relocatable_lto_preserves_ir_for_the_final_link() {
         "extern int answer(void), regular(void); int main(void) { return answer() + regular() - 2; }",
     );
     let mixed = t.path("partial-mixed.o");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args([
             "-flto",
             "-r",
@@ -221,19 +209,14 @@ fn relocatable_lto_preserves_ir_for_the_final_link() {
         "mixed relocatable LTO link failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let sections = Command::new(readelf())
-        .args(["-SW"])
-        .arg(&mixed)
-        .output()
-        .unwrap();
+    let sections = readelf_stdout(&["-SW"], &mixed);
     assert!(
-        !String::from_utf8_lossy(&sections.stdout).contains(".gnu.lto_"),
+        !sections.contains(".gnu.lto_"),
         "mixed relocatable link retained slim IR beside machine code"
     );
 
     let exe = t.path("partial-mixed.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-flto", "-o"])
         .arg(&exe)
         .arg(&mixed)
@@ -308,12 +291,7 @@ fn relocatable_lto_with_the_llvm_plugin() {
     );
     // What came back is a relocatable object with code in it, not bitcode
     // the next link would have to claim all over again.
-    let header = Command::new(readelf())
-        .args(["-h", "-W"])
-        .arg(&partial)
-        .output()
-        .expect("readelf");
-    let header = String::from_utf8_lossy(&header.stdout);
+    let header = readelf_stdout(&["-h", "-W"], &partial);
     assert!(header.contains("REL (Relocatable file)"), "{header}");
 
     let exe = t.path("from-partial");

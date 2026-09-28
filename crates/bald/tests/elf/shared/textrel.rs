@@ -26,17 +26,8 @@ fn text_relocations_mark_the_output_and_load() {
     }
     let mut t = TestDir::new();
     let (library, result) = link_textrel_library(&mut t, &[]);
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let dynamic = Command::new(readelf())
-        .arg("-dW")
-        .arg(&library)
-        .output()
-        .unwrap();
-    let dynamic = String::from_utf8_lossy(&dynamic.stdout);
+    assert_success(&result);
+    let dynamic = readelf_stdout(&["-dW"], &library);
     assert!(dynamic.contains("(TEXTREL)"), "{dynamic}");
     assert!(
         dynamic.contains("FLAGS") && dynamic.contains("TEXTREL"),

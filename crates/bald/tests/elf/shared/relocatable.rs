@@ -49,12 +49,7 @@ int addend(void) { return local_state + 5; }
     );
 
     // Structural checks: ET_REL, relocations preserved, undef survives.
-    let re = Command::new(readelf())
-        .args(["-h", "-r", "-sW"])
-        .arg(&merged)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&re.stdout);
+    let text = readelf_stdout(&["-h", "-r", "-sW"], &merged);
     assert!(
         text.contains("REL (Relocatable file)"),
         "not ET_REL:\n{text}"
@@ -92,12 +87,8 @@ int addend(void) { return local_state + 5; }
     assert_eq!(String::from_utf8_lossy(&res.stdout), "combined=42\n");
 
     // The merged object's DWARF must still resolve after the final link.
-    let a2l_ok = Command::new(readelf())
-        .args(["-SW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    assert!(String::from_utf8_lossy(&a2l_ok.stdout).contains(".debug_info"));
+    let a2l_ok = readelf_stdout(&["-SW"], &exe);
+    assert!(a2l_ok.contains(".debug_info"));
 }
 
 #[test]
@@ -179,12 +170,7 @@ int main(void) { printf("static pie %d\n", answer()); return answer(); }
     assert_eq!(String::from_utf8_lossy(&res.stdout), "static pie 42\n");
     assert_eq!(res.status.code(), Some(42));
 
-    let re = Command::new(readelf())
-        .args(["-hl", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&re.stdout);
+    let text = readelf_stdout(&["-hl", "-W"], &exe);
     assert!(text.contains("DYN"), "static PIE must be ET_DYN:\n{text}");
     assert!(
         !text.contains("INTERP"),
@@ -217,16 +203,12 @@ inline int shared_inline(int x) { return x * 2 + 1; }
         let src = t.path(name);
         std::fs::write(&src, format!("{header}{body}")).unwrap();
         let obj = src.with_extension("o");
-        let out = Command::new("g++")
-            .args(["-c", "-O0", "-fpie", "-o"])
-            .arg(&obj)
-            .arg(&src)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            Command::new("g++")
+                .args(["-c", "-O0", "-fpie", "-o"])
+                .arg(&obj)
+                .arg(&src),
+            "g++",
         );
         obj
     };
@@ -248,12 +230,7 @@ inline int shared_inline(int x) { return x * 2 + 1; }
     );
 
     // Structural: one surviving group naming the inline's section.
-    let re = Command::new(readelf())
-        .args(["-g", "-W"])
-        .arg(&merged)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&re.stdout);
+    let text = readelf_stdout(&["-g", "-W"], &merged);
     assert!(
         text.contains("shared_inline"),
         "no COMDAT group in output:\n{text}"
@@ -286,9 +263,7 @@ int main(void) { return shared_inline(1) + use_a() + use_b() - 33; }  /* 3+9+21-
     // COMDAT FDEs are represented by R_X86_64_NONE entries in .rela.eh_frame;
     // treating those no-ops as unsupported made this second-stage link fail.
     let bald_exe = t.path("bald-final.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("g++")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("g++", &t)
         .arg("-o")
         .arg(&bald_exe)
         .arg(&c)

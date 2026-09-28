@@ -3,6 +3,7 @@
 //! ELF end-to-end tests: tls comdat.
 
 use bald_test_support_base::elf_core::*;
+use bald_test_support_dynamic::driver::*;
 use bald_test_support_elf::elf_fixtures::*;
 
 #[test]
@@ -313,11 +314,7 @@ tv: .zero 8
         .arg(&object)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_success(&output);
     let text = text_bytes(&exe);
     // lea data(%rip), %r16 / %r27: opcode 8b -> 8d, REX2 payload kept.
     assert_eq!(&text[0..4], &[0xd5, 0x48, 0x8d, 0x05]);

@@ -4,7 +4,8 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_dynamic::driver::*;
 use std::process::Command;
 
 #[test]
@@ -62,32 +63,22 @@ fn as_needed_drops_unused_dso() {
             .success()
     );
     let dir = t.dir.path().to_str().unwrap().to_string();
-    let bdir = bald_as_ld(&t);
     let src = t.path("m.c");
     std::fs::write(&src, "int main(void){return 0;}").unwrap();
 
     let needed = |flag: &str| -> bool {
         let exe = t.path("m.out");
-        let out = Command::new("gcc")
-            .arg(format!("-B{}", bdir.display()))
-            .arg(format!("-Wl,{flag}"))
-            .arg("-o")
-            .arg(&exe)
-            .arg(&src)
-            .args(["-L", &dir, "-lunused"])
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            with_bald("gcc", &t)
+                .arg(format!("-Wl,{flag}"))
+                .arg("-o")
+                .arg(&exe)
+                .arg(&src)
+                .args(["-L", &dir, "-lunused"]),
+            "gcc",
         );
-        let d = Command::new(readelf())
-            .arg("-d")
-            .arg(&exe)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&d.stdout).contains("libunused")
+        let d = readelf_stdout(&["-d"], &exe);
+        d.contains("libunused")
     };
     assert!(
         !needed("--as-needed"),
@@ -105,27 +96,18 @@ fn as_needed_drops_unused_dso() {
     let script = t.path("unused.ld");
     std::fs::write(&script, "GROUP(AS_NEEDED(\"libunused.so\"))\n").unwrap();
     let scripted = t.path("scripted.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-Wl,--no-as-needed", "-o"])
-        .arg(&scripted)
-        .arg(&src)
-        .arg(&script)
-        .args(["-L", &dir])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-Wl,--no-as-needed", "-o"])
+            .arg(&scripted)
+            .arg(&src)
+            .arg(&script)
+            .args(["-L", &dir]),
+        "gcc",
     );
-    let d = Command::new(readelf())
-        .arg("-d")
-        .arg(&scripted)
-        .output()
-        .unwrap();
+    let d = readelf_stdout(&["-d"], &scripted);
     assert!(
-        !String::from_utf8_lossy(&d.stdout).contains("libunused"),
+        !d.contains("libunused"),
         "script-scoped AS_NEEDED should drop the unused DSO"
     );
 }
@@ -179,32 +161,21 @@ fn as_needed_tracks_strong_dso_dependencies_but_not_weak_references() {
     )
     .unwrap();
     let exe = t.path("needed.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .arg("-o")
-        .arg(&exe)
-        .arg(&main)
-        .arg("-Wl,--no-as-needed")
-        .arg(&consumer)
-        .arg("-Wl,--as-needed")
-        .arg(&required)
-        .arg(&weak)
-        .arg("-Wl,-rpath,$ORIGIN")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .arg("-o")
+            .arg(&exe)
+            .arg(&main)
+            .arg("-Wl,--no-as-needed")
+            .arg(&consumer)
+            .arg("-Wl,--as-needed")
+            .arg(&required)
+            .arg(&weak)
+            .arg("-Wl,-rpath,$ORIGIN"),
+        "gcc",
     );
 
-    let dynamic = Command::new(readelf())
-        .args(["-dW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let dynamic = String::from_utf8_lossy(&dynamic.stdout);
+    let dynamic = readelf_stdout(&["-dW"], &exe);
     assert!(
         dynamic.contains("libconsumer.so"),
         "consumer was not retained"

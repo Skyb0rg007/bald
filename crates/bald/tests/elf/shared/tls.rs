@@ -27,12 +27,7 @@ int bump_shared(int d) { shared_counter += d; return shared_counter; }
 "#,
         &[],
     );
-    let re = Command::new(readelf())
-        .args(["-d", "-r", "-W"])
-        .arg(&so)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&re.stdout);
+    let text = readelf_stdout(&["-d", "-r", "-W"], &so);
     assert!(
         text.contains("DTPMOD64"),
         "GD/LD need DTPMOD64 records:\n{text}"
@@ -60,17 +55,13 @@ int main(void) {
     .unwrap();
     let dir = t.dir.path().to_str().unwrap().to_string();
     let exe = t.path("m.out");
-    let out = Command::new("gcc")
-        .arg("-o")
-        .arg(&exe)
-        .arg(&mainsrc)
-        .args(["-L", &dir, "-ltl"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .arg("-o")
+            .arg(&exe)
+            .arg(&mainsrc)
+            .args(["-L", &dir, "-ltl"]),
+        "gcc",
     );
     let res = Command::new(&exe)
         .env("LD_LIBRARY_PATH", &dir)
@@ -145,17 +136,7 @@ int main(void) {
     )
     .unwrap();
     let exe = t.path("host.out");
-    let out = Command::new("gcc")
-        .arg("-o")
-        .arg(&exe)
-        .arg(&mainsrc)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    output_ok(Command::new("gcc").arg("-o").arg(&exe).arg(&mainsrc), "gcc");
     let res = Command::new(&exe)
         .current_dir(t.dir.path())
         .output()
@@ -194,12 +175,7 @@ int td_bump_exported(int d) { exported_counter += d; return exported_counter; }
 "#,
         &["-mtls-dialect=gnu2"],
     );
-    let re = Command::new(readelf())
-        .args(["-d", "-r", "-W"])
-        .arg(&so)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&re.stdout);
+    let text = readelf_stdout(&["-d", "-r", "-W"], &so);
     assert!(
         text.contains("TLSDESC"),
         "expected R_X86_64_TLSDESC records:\n{text}"
@@ -226,17 +202,13 @@ int main(void) {
     .unwrap();
     let dir = t.dir.path().to_str().unwrap().to_string();
     let exe = t.path("m.out");
-    let out = Command::new("gcc")
-        .arg("-o")
-        .arg(&exe)
-        .arg(&mainsrc)
-        .args(["-L", &dir, "-ltd"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .arg("-o")
+            .arg(&exe)
+            .arg(&mainsrc)
+            .args(["-L", &dir, "-ltd"]),
+        "gcc",
     );
     let res = Command::new(&exe)
         .env("LD_LIBRARY_PATH", &dir)

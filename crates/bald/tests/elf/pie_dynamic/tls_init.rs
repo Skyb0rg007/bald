@@ -4,8 +4,9 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_base::fs::make_file_link;
+use bald_test_support_dynamic::driver::*;
 use std::{path::PathBuf, process::Command};
 
 #[test]
@@ -24,7 +25,6 @@ fn init_array_ordered_by_priority_across_objects() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     // Object A holds priorities 101 and 200; object B holds 150 and default.
     // Input order (A then B) differs from priority order, exposing the bug.
     std::fs::write(
@@ -63,18 +63,13 @@ int main(void){ puts("main"); return 0; }
     };
     let (ao, bo) = (obj("a.c"), obj("b.c"));
     let exe = t.path("ctor.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&ao)
-        .arg(&bo)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-no-pie", "-o"])
+            .arg(&exe)
+            .arg(&ao)
+            .arg(&bo),
+        "gcc",
     );
     let res = run(&exe);
     assert_eq!(
@@ -102,7 +97,6 @@ fn symver_defines_and_binds_multiple_versions() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     std::fs::write(
         t.path("lib.c"),
         r#"
@@ -120,8 +114,7 @@ int bar(void){ return 42; }
     )
     .unwrap();
     let so = t.path("libx.so.1");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-O2", "-fpic", "-shared", "-o"])
         .arg(&so)
         .arg(t.path("lib.c"))
@@ -141,12 +134,7 @@ int bar(void){ return 42; }
 
     // Both versioned entries must be exported, plus bar. readelf renders them
     // as foo@LIBX_1.0 (non-default) and foo@@LIBX_2.0 (default).
-    let dv = Command::new(readelf())
-        .args(["--dyn-syms", "-W"])
-        .arg(&so)
-        .output()
-        .unwrap();
-    let ds = String::from_utf8_lossy(&dv.stdout);
+    let ds = readelf_stdout(&["--dyn-syms", "-W"], &so);
     assert!(
         ds.contains("foo@LIBX_1.0"),
         "missing non-default foo@LIBX_1.0:\n{ds}"
@@ -157,21 +145,18 @@ int bar(void){ return 42; }
     );
     assert!(ds.contains("bar@@LIBX_1.0"), "missing bar@@LIBX_1.0:\n{ds}");
     // readelf -V must parse cleanly (well-formed verdef + versym).
-    let vv = Command::new(readelf()).arg("-V").arg(&so).output().unwrap();
+    let vv = readelf_stdout(&["-V"], &so);
     assert!(
-        !String::from_utf8_lossy(&vv.stdout)
-            .to_lowercase()
-            .contains("error"),
+        !vv.to_lowercase().contains("error"),
         "readelf -V errors:\n{}",
-        String::from_utf8_lossy(&vv.stdout)
+        vv
     );
 
     let ld = t.path("").display().to_string();
     let link_run = |cname: &str, csrc: &str, expect: i32| {
         std::fs::write(t.path(cname), csrc).unwrap();
         let exe = t.path(&format!("{cname}.out"));
-        let o = Command::new("gcc")
-            .arg(format!("-B{}", bdir.display()))
+        let o = with_bald("gcc", &t)
             .args(["-O2", "-o"])
             .arg(&exe)
             .arg(t.path(cname))
@@ -226,16 +211,12 @@ int *lib_tls_addr(void) { return &lib_tls; }
     )
     .unwrap();
     let so = t.path("libtls.so");
-    let out = Command::new("gcc")
-        .args(["-shared", "-fpic", "-o"])
-        .arg(&so)
-        .arg(&libsrc)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fpic", "-o"])
+            .arg(&so)
+            .arg(&libsrc),
+        "gcc",
     );
 
     let mainsrc = t.path("main.c");
@@ -266,11 +247,7 @@ int main(void) {
         cmd.args(extra).arg("-o").arg(&exe).arg(&mainsrc);
         cmd.args(["-L", &dir, "-ltls"]);
         let out = cmd.output().unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert_success(&out);
         let res = Command::new(&exe)
             .env("LD_LIBRARY_PATH", &dir)
             .output()

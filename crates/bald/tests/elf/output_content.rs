@@ -8,6 +8,7 @@ use bald_test_support_base::cross::gnu_and_qemu;
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
 use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_dynamic::driver::*;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -400,11 +401,7 @@ fn riscv64_leaves_dynamic_relocation_places_zero_by_default() {
             .arg(&src)
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert_success(&out);
         let places = dynamic_places(&exe);
         let relative: Vec<u64> = places
             .iter()

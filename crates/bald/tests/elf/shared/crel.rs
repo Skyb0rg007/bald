@@ -93,16 +93,12 @@ fn compact_relocations_match_rela_bytes_and_runtime() {
     // The relocation-preserving path must emit regular RELA for downstream tools.
     let partial = t.link_ok(&["-r", "--no-fork"]);
     let exe = t.path("final");
-    let result = Command::new(bald_test_support_base::bald_executable())
-        .args(["--no-fork", "-o"])
-        .arg(&exe)
-        .arg(partial)
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
+    output_ok(
+        Command::new(bald_test_support_base::bald_executable())
+            .args(["--no-fork", "-o"])
+            .arg(&exe)
+            .arg(partial),
+        "bald",
     );
     assert_eq!(run(&exe).status.code(), Some(19));
 }

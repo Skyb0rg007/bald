@@ -4,7 +4,8 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
+use bald_test_support_dynamic::driver::*;
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -23,7 +24,6 @@ fn gnu_extensions_claim_the_gnu_osabi() {
     // travels from the inputs, the way bfd merges it — so a program using
     // neither extension must NOT be stamped.
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     std::fs::write(
         t.path("ifunc.c"),
         "static int real_impl(int x) { return x + 1; }\n\
@@ -34,16 +34,11 @@ fn gnu_extensions_claim_the_gnu_osabi() {
     .unwrap();
     std::fs::write(t.path("plain.c"), "int main(void) { return 0; }\n").unwrap();
     let build = |src: &str, out: &str| {
-        let result = Command::new("gcc")
-            .arg(format!("-B{}", bdir.display()))
-            .args(["-O1", "-o", out, src])
-            .current_dir(t.path(""))
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
+        output_ok(
+            with_bald("gcc", &t)
+                .args(["-O1", "-o", out, src])
+                .current_dir(t.path("")),
+            "gcc",
         );
     };
     build("ifunc.c", "ifunc.out");
@@ -78,14 +73,7 @@ fn gnu_extensions_claim_the_gnu_osabi() {
         String::from_utf8_lossy(&syms.stdout).contains("IFUNC"),
         "the ifunc symbol is still undecodable"
     );
-    assert_eq!(
-        Command::new(t.path("ifunc.out"))
-            .output()
-            .unwrap()
-            .status
-            .code(),
-        Some(0)
-    );
+    assert_eq!(run(&t.path("ifunc.out")).status.code(), Some(0));
 }
 
 #[test]
@@ -100,7 +88,6 @@ fn relocatable_output_keeps_merge_flags() {
     // merge what the staged bundle duplicated — 90 bytes of .rodata where
     // GNU ld's partial yielded 53, unrecoverable downstream.
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let literal = "a_long_shared_string_literal_here";
     for (name, func) in [("s1.c", "p1"), ("s2.c", "p2")] {
         std::fs::write(
@@ -117,17 +104,12 @@ fn relocatable_output_keeps_merge_flags() {
     )
     .unwrap();
     let gcc = |args: &[&str]| {
-        let out = Command::new("gcc")
-            .arg(format!("-B{}", bdir.display()))
-            .args(["-O1"])
-            .args(args)
-            .current_dir(t.path(""))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            with_bald("gcc", &t)
+                .args(["-O1"])
+                .args(args)
+                .current_dir(t.path("")),
+            "gcc",
         );
     };
     gcc(&["-r", "-nostdlib", "-o", "stage.o", "s1.c", "s2.c"]);
@@ -164,14 +146,7 @@ fn relocatable_output_keeps_merge_flags() {
         rodata < 2 * literal.len() as u64,
         ".rodata is {rodata} bytes — both copies of the literal survived"
     );
-    assert_eq!(
-        Command::new(t.path("staged.out"))
-            .output()
-            .unwrap()
-            .status
-            .code(),
-        Some(0)
-    );
+    assert_eq!(run(&t.path("staged.out")).status.code(), Some(0));
 }
 
 #[test]
@@ -185,7 +160,6 @@ fn relocatable_output_keeps_function_section_granularity() {
     // `.text.dead_alpha` into `.text` fused live and dead code into one
     // indivisible blob, and --gc-sections in the final link kept all of it.
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     std::fs::write(
         t.path("lib.c"),
         "#include <stdio.h>\n\
@@ -200,17 +174,12 @@ fn relocatable_output_keeps_function_section_granularity() {
     )
     .unwrap();
     let gcc = |args: &[&str]| {
-        let out = Command::new("gcc")
-            .arg(format!("-B{}", bdir.display()))
-            .args(["-O1", "-ffunction-sections", "-fdata-sections"])
-            .args(args)
-            .current_dir(t.path(""))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            with_bald("gcc", &t)
+                .args(["-O1", "-ffunction-sections", "-fdata-sections"])
+                .args(args)
+                .current_dir(t.path("")),
+            "gcc",
         );
     };
     gcc(&["-r", "-nostdlib", "-o", "stage.o", "lib.c"]);
@@ -233,14 +202,7 @@ fn relocatable_output_keeps_function_section_granularity() {
         "--gc-sections could not collect through the staged object"
     );
     assert!(syms.contains("used_one"));
-    assert_eq!(
-        Command::new(t.path("gc.out"))
-            .output()
-            .unwrap()
-            .status
-            .code(),
-        Some(0)
-    );
+    assert_eq!(run(&t.path("gc.out")).status.code(), Some(0));
 }
 
 #[test]
@@ -255,7 +217,6 @@ fn relocatable_output_past_65k_sections_uses_extended_indices() {
     // its writer truncated instead, turning 70,013 sections into 4,477 and
     // producing an object whose section names were garbage.
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let count = 66_000;
     let mut asm = String::with_capacity(count * 48);
     for i in 0..count {
@@ -271,16 +232,11 @@ fn relocatable_output_past_65k_sections_uses_extended_indices() {
         .unwrap();
     assert!(assembled.status.success());
 
-    let staged = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-r", "-nostdlib", "-o", "stage.o", "many.o"])
-        .current_dir(t.path(""))
-        .output()
-        .unwrap();
-    assert!(
-        staged.status.success(),
-        "{}",
-        String::from_utf8_lossy(&staged.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-r", "-nostdlib", "-o", "stage.o", "many.o"])
+            .current_dir(t.path("")),
+        "gcc",
     );
 
     let headers = Command::new(readelf())
@@ -329,25 +285,13 @@ fn relocatable_output_past_65k_sections_uses_extended_indices() {
         "int f0(void);\nint main(void) { f0(); return 0; }\n",
     )
     .unwrap();
-    let final_link = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O1", "-o", "big.out", "m.c", "stage.o"])
-        .current_dir(t.path(""))
-        .output()
-        .unwrap();
-    assert!(
-        final_link.status.success(),
-        "{}",
-        String::from_utf8_lossy(&final_link.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O1", "-o", "big.out", "m.c", "stage.o"])
+            .current_dir(t.path("")),
+        "gcc",
     );
-    assert_eq!(
-        Command::new(t.path("big.out"))
-            .output()
-            .unwrap()
-            .status
-            .code(),
-        Some(0)
-    );
+    assert_eq!(run(&t.path("big.out")).status.code(), Some(0));
 }
 
 #[test]
@@ -363,7 +307,6 @@ fn relocatable_output_keeps_init_priority_section_names() {
     // object: a two-stage build ran its constructors in the wrong order,
     // linked cleanly and exited 0. Found by scripts/fuzz-init-order.py.
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     std::fs::write(
         t.path("prio.c"),
         "#include <stdio.h>\n\
@@ -380,17 +323,12 @@ fn relocatable_output_keeps_init_priority_section_names() {
     std::fs::write(t.path("main.c"), "int main(void) { return 0; }\n").unwrap();
 
     let gcc = |args: &[&str]| {
-        let out = Command::new("gcc")
-            .arg(format!("-B{}", bdir.display()))
-            .args(["-O1"])
-            .args(args)
-            .current_dir(t.path(""))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            with_bald("gcc", &t)
+                .args(["-O1"])
+                .args(args)
+                .current_dir(t.path("")),
+            "gcc",
         );
     };
     gcc(&["-r", "-nostdlib", "-o", "stage.o", "prio.c"]);
@@ -410,7 +348,7 @@ fn relocatable_output_keeps_init_priority_section_names() {
     // And the final link still sorts them against a plain constructor that
     // comes FIRST on the command line: priority wins over link order.
     gcc(&["-o", "prio.out", "main.c", "plain.c", "stage.o"]);
-    let out = Command::new(t.path("prio.out")).output().unwrap();
+    let out = run(&t.path("prio.out"));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout)
             .split_whitespace()
@@ -433,24 +371,18 @@ fn no_eh_frame_hdr_drops_the_index_and_its_segment() {
     // output was not an ELF file at all. Assert the whole shape, not just
     // that the link succeeded.
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let src = t.path("unwind.c");
     std::fs::write(&src, "int main(void) { return 0; }\n").unwrap();
 
     let build = |name: &str, extra: &[&str]| -> std::path::PathBuf {
         let exe = t.path(name);
-        let out = Command::new("gcc")
-            .arg(format!("-B{}", bdir.display()))
-            .args(["-O1", "-o"])
-            .arg(&exe)
-            .arg(&src)
-            .args(extra)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            with_bald("gcc", &t)
+                .args(["-O1", "-o"])
+                .arg(&exe)
+                .arg(&src)
+                .args(extra),
+            "gcc",
         );
         exe
     };
@@ -489,7 +421,7 @@ fn no_eh_frame_hdr_drops_the_index_and_its_segment() {
         phnum(&with),
         "exactly one program header should disappear"
     );
-    assert_eq!(Command::new(&bare).output().unwrap().status.code(), Some(0));
+    assert_eq!(run(&bare).status.code(), Some(0));
 }
 
 #[test]
@@ -509,7 +441,6 @@ fn section_start_places_a_section_without_padding_the_file() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let src = t.path("placed.c");
     std::fs::write(
         &src,
@@ -518,25 +449,15 @@ fn section_start_places_a_section_without_padding_the_file() {
     )
     .unwrap();
     let exe = t.path("placed.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O1", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .arg("-Wl,--section-start=.mysec=0x800000")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O1", "-o"])
+            .arg(&exe)
+            .arg(&src)
+            .arg("-Wl,--section-start=.mysec=0x800000"),
+        "gcc",
     );
-    let sections = Command::new(readelf())
-        .args(["-SW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&sections.stdout);
+    let text = readelf_stdout(&["-SW"], &exe);
     assert!(
         text.lines().any(|line| {
             let f: Vec<&str> = line.split_whitespace().collect();
@@ -552,12 +473,11 @@ fn section_start_places_a_section_without_padding_the_file() {
         size < 1 << 20,
         "the gap was written to the file: {size} bytes"
     );
-    assert_eq!(Command::new(&exe).output().unwrap().status.code(), Some(0));
+    assert_eq!(run(&exe).status.code(), Some(0));
 
     // An address behind what the layout already assigned is refused, as GNU
     // ld refuses it, rather than silently overlapping.
-    let low = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let low = with_bald("gcc", &t)
         .args(["-O1", "-o"])
         .arg(t.path("low.out"))
         .arg(&src)
@@ -586,35 +506,25 @@ fn spare_dynamic_tags_reserves_room_past_the_terminator() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let src = t.path("spare.c");
     std::fs::write(&src, "int main(void) { return 0; }\n").unwrap();
     let size_with = |spare: u32| -> u64 {
         let exe = t.path("spare.out");
-        let out = Command::new("gcc")
-            .arg(format!("-B{}", bdir.display()))
-            .args(["-O1", "-o"])
-            .arg(&exe)
-            .arg(&src)
-            .arg(format!("-Wl,--spare-dynamic-tags={spare}"))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            with_bald("gcc", &t)
+                .args(["-O1", "-o"])
+                .arg(&exe)
+                .arg(&src)
+                .arg(format!("-Wl,--spare-dynamic-tags={spare}")),
+            "gcc",
         );
         assert_eq!(
-            Command::new(&exe).output().unwrap().status.code(),
+            run(&exe).status.code(),
             Some(0),
             "a padded .dynamic must still load"
         );
-        let sections = Command::new(readelf())
-            .args(["-SW"])
-            .arg(&exe)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&sections.stdout)
+        let sections = readelf_stdout(&["-SW"], &exe);
+        sections
             .lines()
             .find_map(|line| {
                 let f: Vec<&str> = line.split_whitespace().collect();
@@ -712,7 +622,6 @@ fn gc_sections_keeps_the_personality_reference_alive() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let src = t.path("unwind.cc");
     std::fs::write(
         &src,
@@ -723,30 +632,25 @@ fn gc_sections_keeps_the_personality_reference_alive() {
     )
     .unwrap();
     let exe = t.path("unwind.out");
-    let out = Command::new("g++")
-        .arg(format!("-B{}", bdir.display()))
-        .args([
-            "-O1",
-            "-ffunction-sections",
-            "-fdata-sections",
-            "-Wl,--gc-sections",
-            "-o",
-        ])
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("g++", &t)
+            .args([
+                "-O1",
+                "-ffunction-sections",
+                "-fdata-sections",
+                "-Wl,--gc-sections",
+                "-o",
+            ])
+            .arg(&exe)
+            .arg(&src),
+        "g++",
     );
     let syms = Command::new("nm").arg(&exe).output().unwrap();
     assert!(
         String::from_utf8_lossy(&syms.stdout).contains("DW.ref.__gxx_personality_v0"),
         "the collector took the personality reference the CIE points at"
     );
-    let run = Command::new(&exe).output().unwrap();
+    let run = run(&exe);
     assert_eq!(
         run.status.code(),
         Some(0),
@@ -771,7 +675,6 @@ fn tlsdesc_relaxes_from_any_register_and_defines_the_module_base() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let src = t.path("tlsdesc.c");
     std::fs::write(
         &src,
@@ -792,8 +695,7 @@ fn tlsdesc_relaxes_from_any_register_and_defines_the_module_base() {
     )
     .unwrap();
     let exe = t.path("tlsdesc.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-O1", "-mtls-dialect=gnu2", "-o"])
         .arg(&exe)
         .arg(&src)
@@ -806,7 +708,7 @@ fn tlsdesc_relaxes_from_any_register_and_defines_the_module_base() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(
-        Command::new(&exe).output().unwrap().status.code(),
+        run(&exe).status.code(),
         Some(0),
         "each thread must see its own copy at the right offsets"
     );
@@ -828,21 +730,16 @@ fn driver_run_relocatable_lto_link_survives_pass_through_libraries() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let ir = |name: &str, src: &str| -> PathBuf {
         let source = t.path(&format!("{name}.c"));
         std::fs::write(&source, src).unwrap();
         let object = t.path(&format!("{name}.o"));
-        let out = Command::new("gcc")
-            .args(["-O2", "-flto", "-fno-fat-lto-objects", "-c", "-o"])
-            .arg(&object)
-            .arg(&source)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            Command::new("gcc")
+                .args(["-O2", "-flto", "-fno-fat-lto-objects", "-c", "-o"])
+                .arg(&object)
+                .arg(&source),
+            "gcc",
         );
         object
     };
@@ -852,8 +749,7 @@ fn driver_run_relocatable_lto_link_survives_pass_through_libraries() {
         "int part_a(void);\nint part_b(void) { return part_a() + 3; }\n",
     );
     let partial = t.path("partial.o");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-O2", "-flto", "-r", "-o"])
         .arg(&partial)
         .arg(&a)
@@ -873,20 +769,15 @@ fn driver_run_relocatable_lto_link_survives_pass_through_libraries() {
     )
     .unwrap();
     let exe = t.path("rel.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-flto", "-o"])
-        .arg(&exe)
-        .arg(&main)
-        .arg(&partial)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-flto", "-o"])
+            .arg(&exe)
+            .arg(&main)
+            .arg(&partial),
+        "gcc",
     );
-    assert_eq!(Command::new(&exe).output().unwrap().status.code(), Some(0));
+    assert_eq!(run(&exe).status.code(), Some(0));
 }
 
 #[test]
@@ -911,21 +802,16 @@ fn wrap_reaches_definitions_the_plugin_owns() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let ir = |name: &str, src: &str| -> PathBuf {
         let source = t.path(&format!("{name}.c"));
         std::fs::write(&source, src).unwrap();
         let object = t.path(&format!("{name}.o"));
-        let out = Command::new("gcc")
-            .args(["-O2", "-flto", "-fno-fat-lto-objects", "-c", "-o"])
-            .arg(&object)
-            .arg(&source)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            Command::new("gcc")
+                .args(["-O2", "-flto", "-fno-fat-lto-objects", "-c", "-o"])
+                .arg(&object)
+                .arg(&source),
+            "gcc",
         );
         object
     };
@@ -962,8 +848,7 @@ fn wrap_reaches_definitions_the_plugin_owns() {
     assert!(out.status.success());
 
     let exe = t.path("wrapped.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-O2", "-flto", "-o"])
         .arg(&exe)
         .arg(&main_object)
@@ -978,7 +863,7 @@ fn wrap_reaches_definitions_the_plugin_owns() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(
-        Command::new(&exe).output().unwrap().status.code(),
+        run(&exe).status.code(),
         Some(15),
         "the call must reach the wrapper, and the wrapper the original"
     );
@@ -1001,7 +886,6 @@ fn lto_keeps_definitions_that_shadow_a_library_export() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let libsrc = t.path("shadowlib.c");
     std::fs::write(
         &libsrc,
@@ -1010,16 +894,12 @@ fn lto_keeps_definitions_that_shadow_a_library_export() {
     )
     .unwrap();
     let so = t.path("libshadow.so");
-    let out = Command::new("gcc")
-        .args(["-shared", "-fpic", "-O2", "-o"])
-        .arg(&so)
-        .arg(&libsrc)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fpic", "-O2", "-o"])
+            .arg(&so)
+            .arg(&libsrc),
+        "gcc",
     );
 
     let mainsrc = t.path("shadowmain.c");
@@ -1034,26 +914,16 @@ fn lto_keeps_definitions_that_shadow_a_library_export() {
     .unwrap();
     let exe = t.path("shadowmain.out");
     let dir = t.dir.path().to_str().unwrap().to_string();
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-flto", "-fno-fat-lto-objects", "-o"])
-        .arg(&exe)
-        .arg(&mainsrc)
-        .args(["-L", &dir, "-lshadow"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-flto", "-fno-fat-lto-objects", "-o"])
+            .arg(&exe)
+            .arg(&mainsrc)
+            .args(["-L", &dir, "-lshadow"]),
+        "gcc",
     );
 
-    let syms = Command::new(readelf())
-        .args(["--dyn-syms", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&syms.stdout);
+    let text = readelf_stdout(&["--dyn-syms", "-W"], &exe);
     assert!(
         text.lines().any(|line| {
             let f: Vec<&str> = line.split_whitespace().collect();
@@ -1089,7 +959,6 @@ fn dynamic_list_symbols_survive_lto_internalization() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let src = t.path("ltolist.c");
     std::fs::write(
         &src,
@@ -1099,42 +968,28 @@ fn dynamic_list_symbols_survive_lto_internalization() {
     )
     .unwrap();
     let obj = t.path("ltolist.o");
-    let out = Command::new("gcc")
-        .args(["-O2", "-flto", "-c"])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-O2", "-flto", "-c"])
+            .arg(&src)
+            .arg("-o")
+            .arg(&obj),
+        "gcc",
     );
     std::fs::write(t.path("ps.list"), "{ ps_published; };\n").unwrap();
     let exe = t.path("ltolist.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-flto", "-o"])
-        .arg(&exe)
-        .arg(&obj)
-        .arg(format!(
-            "-Wl,--dynamic-list={}",
-            t.path("ps.list").display()
-        ))
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-flto", "-o"])
+            .arg(&exe)
+            .arg(&obj)
+            .arg(format!(
+                "-Wl,--dynamic-list={}",
+                t.path("ps.list").display()
+            )),
+        "gcc",
     );
-    let syms = Command::new(readelf())
-        .args(["--dyn-syms", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&syms.stdout);
+    let text = readelf_stdout(&["--dyn-syms", "-W"], &exe);
     let defined = |name: &str| {
         text.lines().any(|line| {
             let f: Vec<&str> = line.split_whitespace().collect();
@@ -1149,7 +1004,7 @@ fn dynamic_list_symbols_survive_lto_internalization() {
         !defined("not_published"),
         "an unlisted symbol must not be exported:\n{text}"
     );
-    assert_eq!(Command::new(&exe).output().unwrap().status.code(), Some(0));
+    assert_eq!(run(&exe).status.code(), Some(0));
 }
 
 #[test]
@@ -1175,28 +1030,18 @@ fn dynamic_list_selectively_exports_from_an_executable() {
     )
     .unwrap();
     std::fs::write(t.path("exp.txt"), "{ listed_fn; };\n").unwrap();
-    let bdir = bald_as_ld(&t);
     let exports = |flag: &str| -> Vec<String> {
         let exe = t.path("exports.out");
-        let out = Command::new("gcc")
-            .arg(format!("-B{}", bdir.display()))
-            .args(["-O1", "-o"])
-            .arg(&exe)
-            .arg(&src)
-            .arg(format!("-Wl,{flag}"))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            with_bald("gcc", &t)
+                .args(["-O1", "-o"])
+                .arg(&exe)
+                .arg(&src)
+                .arg(format!("-Wl,{flag}")),
+            "gcc",
         );
-        let syms = Command::new(readelf())
-            .args(["--dyn-syms", "-W"])
-            .arg(&exe)
-            .output()
-            .unwrap();
-        let mut names: Vec<String> = String::from_utf8_lossy(&syms.stdout)
+        let syms = readelf_stdout(&["--dyn-syms", "-W"], &exe);
+        let mut names: Vec<String> = syms
             .lines()
             .filter_map(|line| {
                 let f: Vec<&str> = line.split_whitespace().collect();
@@ -1248,12 +1093,8 @@ fn canonical_plt_is_published_only_for_address_taken_imports() {
         return;
     }
     fn undefined_dynsym_value(exe: &Path, name: &str) -> Option<u64> {
-        let out = Command::new(readelf())
-            .args(["--dyn-syms", "-W"])
-            .arg(exe)
-            .output()
-            .unwrap();
-        for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let out = readelf_stdout(&["--dyn-syms", "-W"], exe);
+        for line in out.lines() {
             let f: Vec<&str> = line.split_whitespace().collect();
             if f.len() >= 8 && f[7] == name && f[6] == "UND" {
                 return u64::from_str_radix(f[1], 16).ok();
@@ -1275,16 +1116,12 @@ fn canonical_plt_is_published_only_for_address_taken_imports() {
     )
     .unwrap();
     let so = t.path("libcanon.so");
-    let out = Command::new("gcc")
-        .args(["-shared", "-fpic", "-O1", "-o"])
-        .arg(&so)
-        .arg(&libsrc)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fpic", "-O1", "-o"])
+            .arg(&so)
+            .arg(&libsrc),
+        "gcc",
     );
 
     let mainsrc = t.path("main.c");
@@ -1303,20 +1140,14 @@ int main(void) {
     )
     .unwrap();
     let exe = t.path("canon.out");
-    let bdir = bald_as_ld(&t);
     let dir = t.dir.path().to_str().unwrap().to_string();
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-no-pie", "-fno-pie", "-O1", "-o"])
-        .arg(&exe)
-        .arg(&mainsrc)
-        .args(["-L", &dir, "-lcanon"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-no-pie", "-fno-pie", "-O1", "-o"])
+            .arg(&exe)
+            .arg(&mainsrc)
+            .args(["-L", &dir, "-lcanon"]),
+        "gcc",
     );
 
     assert_eq!(

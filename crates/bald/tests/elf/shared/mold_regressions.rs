@@ -92,16 +92,12 @@ fn nocopyreloc_rejects_copy_but_accepts_got_imports() {
     let mut t = TestDir::new();
     let data = t.obj("data.c", "int external_data = 9;", &["-fPIC"]);
     let so = t.path("libdata.so");
-    let result = Command::new(bald_test_support_base::bald_executable())
-        .args(["-shared", "-o"])
-        .arg(&so)
-        .arg(data)
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
+    output_ok(
+        Command::new(bald_test_support_base::bald_executable())
+            .args(["-shared", "-o"])
+            .arg(&so)
+            .arg(data),
+        "bald",
     );
     for (name, instruction, copy) in [
         ("direct.s", "mov external_data(%rip),%edi", true),
@@ -169,16 +165,9 @@ fn shared_start_stop_exports_are_rebased_and_bind_locally() {
     }
     let main = t.obj("load-bounds.c", "#include <dlfcn.h>\nint main(int argc, char **argv) { (void)argc; void *h = dlopen(argv[1], RTLD_NOW); if (!h) return 1; int *start = dlsym(h, \"__start_items\"), *stop = dlsym(h, \"__stop_items\"); long (*count)(void) = dlsym(h, \"count\"); return !start || !stop || !count || stop-start != 1 || *start != 7 || count() != 1; }", &[]);
     let exe = t.path("load-bounds");
-    let result = Command::new("gcc")
-        .arg(main)
-        .args(["-ldl", "-o"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
+    output_ok(
+        Command::new("gcc").arg(main).args(["-ldl", "-o"]).arg(&exe),
+        "gcc",
     );
     let result = Command::new(exe).arg(so).output().unwrap();
     assert_eq!(

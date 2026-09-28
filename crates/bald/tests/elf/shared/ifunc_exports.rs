@@ -12,7 +12,6 @@ fn an_ifunc_a_library_calls_is_exported_as_its_stub() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let lib_src = t.path("l.c");
     std::fs::write(
         &lib_src,
@@ -24,17 +23,12 @@ fn an_ifunc_a_library_calls_is_exported_as_its_stub() {
     )
     .unwrap();
     let library = t.path("libifunc_export.so");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-fPIC", "-shared", "-o"])
-        .arg(&library)
-        .arg(&lib_src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-fPIC", "-shared", "-o"])
+            .arg(&library)
+            .arg(&lib_src),
+        "gcc",
     );
     let main_src = t.path("main.c");
     std::fs::write(
@@ -46,19 +40,14 @@ fn an_ifunc_a_library_calls_is_exported_as_its_stub() {
     )
     .unwrap();
     let program = t.path("main");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-o"])
-        .arg(&program)
-        .arg(&main_src)
-        .arg(&library)
-        .arg(format!("-Wl,-rpath,{}", t.dir.path().display()))
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-o"])
+            .arg(&program)
+            .arg(&main_src)
+            .arg(&library)
+            .arg(format!("-Wl,-rpath,{}", t.dir.path().display())),
+        "gcc",
     );
     let output = run(&program);
     assert_eq!(
@@ -66,12 +55,7 @@ fn an_ifunc_a_library_calls_is_exported_as_its_stub() {
         "6 7 9 1\n",
         "{output:?}"
     );
-    let symbols = Command::new(readelf())
-        .args(["--dyn-syms", "-W"])
-        .arg(&library)
-        .output()
-        .unwrap();
-    let symbols = String::from_utf8_lossy(&symbols.stdout);
+    let symbols = readelf_stdout(&["--dyn-syms", "-W"], &library);
     assert!(
         symbols
             .lines()

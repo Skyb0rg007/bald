@@ -3,8 +3,8 @@
 //! ELF end-to-end tests: options.
 
 use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_dynamic::driver::*;
 use bald_test_support_elf::elf_metadata::*;
 use bald_test_support_elf::elf_script::*;
 use std::{path::Path, process::Command};
@@ -138,31 +138,20 @@ fn audit_and_filter_names_reach_the_dynamic_section() {
     let src = t.path("a.c");
     std::fs::write(&src, "int afn(void){return 1;}\n").unwrap();
     let so = t.path("a.so");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&so)
-        .arg(&src)
-        .args([
-            "-Wl,--audit=libaudit.so",
-            "-Wl,--depaudit=libdepaudit.so",
-            "-Wl,--filter=libreal.so",
-            "-Wl,--auxiliary=libaux.so",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&so)
+            .arg(&src)
+            .args([
+                "-Wl,--audit=libaudit.so",
+                "-Wl,--depaudit=libdepaudit.so",
+                "-Wl,--filter=libreal.so",
+                "-Wl,--auxiliary=libaux.so",
+            ]),
+        "gcc",
     );
-    let d = Command::new(readelf())
-        .args(["-dW"])
-        .arg(&so)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&d.stdout);
+    let text = readelf_stdout(&["-dW"], &so);
     for (tag, name) in [
         ("AUDIT", "libaudit.so"),
         ("DEPAUDIT", "libdepaudit.so"),
@@ -191,11 +180,7 @@ fn executable_stack_and_rwx_segments_are_reported() {
         &[],
     );
     let (_, out) = t.link(&[]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("requires executable stack"),
         "{}",
@@ -227,11 +212,7 @@ fn executable_stack_and_rwx_segments_are_reported() {
     .unwrap();
     let sc = script.to_str().unwrap().to_string();
     let (_, out) = t2.link(&["-T", &sc]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("RWX permissions"),
         "{}",
@@ -310,12 +291,8 @@ fn omagic_and_nmagic_produce_one_compact_segment() {
         assert_eq!(segs.len(), 1, "{flag} must produce one LOAD: {segs:x?}");
         let r = run(&exe);
         assert_eq!(r.status.code(), Some(0), "{flag}: the program did not run");
-        let hdrs = Command::new(readelf())
-            .args(["-lW"])
-            .arg(&exe)
-            .output()
-            .unwrap();
-        let load = String::from_utf8_lossy(&hdrs.stdout)
+        let hdrs = readelf_stdout(&["-lW"], &exe);
+        let load = hdrs
             .lines()
             .find(|l| l.trim_start().starts_with("LOAD"))
             .unwrap()
@@ -356,46 +333,32 @@ fn end_of_options_and_group_flag() {
     let dashed = t.dir.path().join("-weird.o");
     std::fs::copy(&obj, &dashed).unwrap();
     let exe = t.path("eo.out");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .current_dir(t.dir.path())
-        .args(["--no-fork", "-e", "_start", "-o"])
-        .arg(&exe)
-        .args(["--", "-weird.o"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .current_dir(t.dir.path())
+            .args(["--no-fork", "-e", "_start", "-o"])
+            .arg(&exe)
+            .args(["--", "-weird.o"]),
+        "bald",
     );
 
     let t2 = TestDir::new();
     let src = t2.path("g.c");
     std::fs::write(&src, "int gfn(void){return 1;}\n").unwrap();
     let so = t2.path("g.so");
-    let bdir = bald_as_ld(&t2);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&so)
-        .arg(&src)
-        .arg("-Wl,-Bgroup")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t2)
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&so)
+            .arg(&src)
+            .arg("-Wl,-Bgroup"),
+        "gcc",
     );
-    let d = Command::new(readelf())
-        .args(["-dW"])
-        .arg(&so)
-        .output()
-        .unwrap();
+    let d = readelf_stdout(&["-dW"], &so);
     assert!(
-        String::from_utf8_lossy(&d.stdout).contains("GROUP"),
+        d.contains("GROUP"),
         "-Bgroup did not reach DT_FLAGS_1:\n{}",
-        String::from_utf8_lossy(&d.stdout)
+        d
     );
 }
 
@@ -423,11 +386,7 @@ fn icf_reporting_keep_unique_and_segment_shaping() {
         ],
     );
     let (exe, out) = t.link(&["--icf=all", "--print-icf-sections"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     let report = String::from_utf8_lossy(&out.stdout).to_string();
     assert!(report.contains("selected section"), "{report}");
     assert!(
@@ -438,11 +397,7 @@ fn icf_reporting_keep_unique_and_segment_shaping() {
 
     // --keep-unique holds one of them back.
     let (_, out) = t.link(&["--icf=all", "--print-icf-sections", "--keep-unique=twin_b"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     assert!(
         !String::from_utf8_lossy(&out.stdout).contains("twin_b"),
         "--keep-unique did not keep it: {}",
@@ -458,12 +413,7 @@ fn icf_reporting_keep_unique_and_segment_shaping() {
     );
     let exe = t.link_ok(&["--spare-program-headers=3"]);
     assert_eq!(run(&exe).status.code(), Some(0));
-    let hdrs = Command::new(readelf())
-        .args(["-lW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&hdrs.stdout);
+    let text = readelf_stdout(&["-lW"], &exe);
     assert_eq!(
         text.lines()
             .filter(|l| l.trim_start().starts_with("NULL"))
@@ -521,12 +471,8 @@ fn link_order_sections_follow_what_they_describe() {
         ],
     );
     // The compiler has to have produced the thing under test.
-    let secs = Command::new(readelf())
-        .args(["-SW"])
-        .arg(&obj)
-        .output()
-        .unwrap();
-    if !String::from_utf8_lossy(&secs.stdout).contains("__patchable_function_entries") {
+    let secs = readelf_stdout(&["-SW"], &obj);
+    if !secs.contains("__patchable_function_entries") {
         eprintln!("skipping: this compiler does not emit __patchable_function_entries");
         return;
     }
@@ -553,12 +499,7 @@ fn link_order_sections_follow_what_they_describe() {
         );
         // And the header says what it is, pointing at the section it
         // describes — as ld's does.
-        let out = Command::new(readelf())
-            .args(["-SW"])
-            .arg(&exe)
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&out.stdout);
+        let text = readelf_stdout(&["-SW"], &exe);
         let row = text
             .lines()
             .find(|l| l.contains("__patchable_function_entries"))
@@ -605,11 +546,7 @@ fn excluded_sections_are_dropped_and_warnings_delivered() {
     let user = t.objects[0].clone();
 
     let (exe, out) = t.link(&[lib.to_str().unwrap()]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     assert_eq!(run(&exe).status.code(), Some(0));
     // The message reaches whoever referenced the symbol...
     assert!(
@@ -639,16 +576,12 @@ fn excluded_sections_are_dropped_and_warnings_delivered() {
     // A relocatable output keeps both: it is an input to a later link, and
     // that link is the one that has to see them.
     let obj = t.path("rel.o");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-r", "-o"])
-        .arg(&obj)
-        .arg(&lib)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-r", "-o"])
+            .arg(&obj)
+            .arg(&lib),
+        "bald",
     );
     let names: Vec<String> = section_table(&obj).into_iter().map(|(n, _, _)| n).collect();
     assert!(names.iter().any(|n| n == ".excluded"), "{names:?}");
@@ -722,18 +655,9 @@ fn legacy_ctors_entries_run() {
     )
     .unwrap();
     let exe = t.path("c.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O1", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t).args(["-O1", "-o"]).arg(&exe).arg(&src),
+        "gcc",
     );
     let r = run(&exe);
     assert_eq!(
@@ -743,12 +667,7 @@ fn legacy_ctors_entries_run() {
     );
     // Folded into .init_array, and the section is typed and sized as the
     // table of pointers it is.
-    let secs = Command::new(readelf())
-        .args(["-SW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&secs.stdout);
+    let text = readelf_stdout(&["-SW"], &exe);
     assert!(!text.contains(".ctors"), "{text}");
     let row = text
         .lines()
@@ -805,11 +724,7 @@ fn symbol_ordering_file_places_the_named_sections_first() {
         &format!("--symbol-ordering-file={}", list.display()),
         "--warn-symbol-ordering",
     ]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("not_a_symbol"),
         "{}",
@@ -1078,12 +993,8 @@ fn compress_sections_compresses_what_the_glob_names() {
     assert!(compressed < 200, "not compressed: {compressed} bytes");
     // A reader gets the standard SHF_COMPRESSED form: Elf64_Chdr, then the
     // stream, and the header says what it holds.
-    let out = Command::new(readelf())
-        .args(["-SW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let row = String::from_utf8_lossy(&out.stdout)
+    let out = readelf_stdout(&["-SW"], &exe);
+    let row = out
         .lines()
         .find(|l| l.contains(".mynote"))
         .unwrap()
@@ -1159,16 +1070,12 @@ fn script_body_can_move_the_location_counter() {
 
     // ld agrees, symbol for symbol.
     let gnu = t.path("dot.gnu");
-    let out = Command::new("ld")
-        .args(["-T", &sc, "-e", "_start", "-o"])
-        .arg(&gnu)
-        .args(&t.objects)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("ld")
+            .args(["-T", &sc, "-e", "_start", "-o"])
+            .arg(&gnu)
+            .args(&t.objects),
+        "ld",
     );
     for name in [
         "stack_start",
@@ -1227,16 +1134,12 @@ fn linker_defined_symbols_belong_to_their_section() {
     let sc = script.to_str().unwrap().to_string();
     let exe = t.link_ok(&["-T", &sc, "-e", "_start"]);
     let gnu = t.path("sym.gnu");
-    let out = Command::new("ld")
-        .args(["-T", &sc, "-e", "_start", "-o"])
-        .arg(&gnu)
-        .args(&t.objects)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("ld")
+            .args(["-T", &sc, "-e", "_start", "-o"])
+            .arg(&gnu)
+            .args(&t.objects),
+        "ld",
     );
 
     // `nm`'s letter is the section class: T text, D data, A absolute.
@@ -1333,16 +1236,12 @@ fn code_padding_is_nops() {
         );
     }
     let obj = t2.path("rel.o");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-r", "-o"])
-        .arg(&obj)
-        .args(&t2.objects)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-r", "-o"])
+            .arg(&obj)
+            .args(&t2.objects),
+        "bald",
     );
     let out = Command::new("objdump")
         .args(["-d"])

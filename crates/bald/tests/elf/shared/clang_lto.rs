@@ -20,17 +20,13 @@ fn clang_raw_bitcode_lto_links_and_inlines() {
         let s = t.path(name);
         std::fs::write(&s, src).unwrap();
         let o = s.with_extension("o");
-        let out = Command::new("clang")
-            .args(["-O2", "-flto", "-c"])
-            .arg(&s)
-            .arg("-o")
-            .arg(&o)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            Command::new("clang")
+                .args(["-O2", "-flto", "-c"])
+                .arg(&s)
+                .arg("-o")
+                .arg(&o),
+            "clang",
         );
         // Confirm the object really is raw bitcode, not ELF.
         let bytes = std::fs::read(&o).unwrap();
@@ -48,8 +44,7 @@ fn clang_raw_bitcode_lto_links_and_inlines() {
     );
 
     let exe = t.path("clto.out");
-    let out = Command::new("clang")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("clang", &t)
         .arg(format!("-fuse-ld={}", bdir.join("ld").display()))
         .args(["-O2", "-flto", "-o"])
         .arg(&exe)
@@ -141,8 +136,7 @@ fn clang_lto_claims_zero_symbol_bitcode() {
         );
 
         let exe = t.path(&format!("empty-{mode}.out"));
-        let out = Command::new("clang")
-            .arg(format!("-B{}", bdir.display()))
+        let out = with_bald("clang", &t)
             .arg(format!("-fuse-ld={}", bdir.join("ld").display()))
             .args(["-O2", &flag, "-o"])
             .arg(&exe)

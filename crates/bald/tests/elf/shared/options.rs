@@ -76,11 +76,7 @@ fn z_defs_rejects_undefined_in_shared_libraries() {
     );
     // Undefined symbols are normally fine in a shared library...
     let (_, out) = t.link(&["-shared"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     // ...but -z defs turns them into errors.
     let (_, out) = t.link(&["-shared", "-z", "defs"]);
     assert!(!out.status.success());
@@ -106,31 +102,16 @@ fn exclude_libs_hides_archive_symbols_from_exports() {
     );
     t.archive("libhelper.a", &[&member], "rcs");
 
-    let dynsyms = |exe: &Path| -> String {
-        let out = Command::new(readelf())
-            .args(["--dyn-syms", "-W"])
-            .arg(exe)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
+    let dynsyms = |exe: &Path| -> String { readelf_stdout(&["--dyn-syms", "-W"], exe) };
     let (so, out) = t.link(&["-shared"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     assert!(
         dynsyms(&so).contains("helper"),
         "baseline should export helper"
     );
 
     let (so, out) = t.link(&["-shared", "--exclude-libs", "libhelper.a"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     let syms = dynsyms(&so);
     assert!(
         !syms.contains("helper"),
@@ -139,11 +120,7 @@ fn exclude_libs_hides_archive_symbols_from_exports() {
     assert!(syms.contains("api"), "api must stay exported:\n{syms}");
 
     let (so, out) = t.link(&["-shared", "--exclude-libs", "ALL"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     assert!(!dynsyms(&so).contains("helper"));
 }
 
@@ -164,17 +141,8 @@ int get_state(void) { return state; }
         &["-ffreestanding", "-fpic"],
     );
     let (so, out) = t.link(&["-shared", "-init", "my_setup"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let dt = Command::new(readelf())
-        .args(["-d", "-W"])
-        .arg(&so)
-        .output()
-        .unwrap();
-    let dt = String::from_utf8_lossy(&dt.stdout);
+    assert_success(&out);
+    let dt = readelf_stdout(&["-d", "-W"], &so);
     let init_val = dt
         .lines()
         .find(|l| l.contains("(INIT)"))
@@ -239,12 +207,7 @@ void _start(void) { exit(9); }
     );
     let exe = t.link_ok(&["-z", "max-page-size=0x200000"]);
     assert_eq!(run(&exe).status.code(), Some(9));
-    let out = Command::new(readelf())
-        .args(["-l", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = readelf_stdout(&["-l", "-W"], &exe);
     let load = text
         .lines()
         .find(|l| l.trim_start().starts_with("LOAD"))
@@ -325,12 +288,8 @@ fn bstatic_bdynamic_selects_archive_vs_shared() {
         cmd.output().unwrap()
     };
     let needs_libbd = |exe: &Path| -> bool {
-        let d = Command::new(readelf())
-            .args(["-d"])
-            .arg(exe)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&d.stdout).contains("libbd.so")
+        let d = readelf_stdout(&["-d"], exe);
+        d.contains("libbd.so")
     };
 
     // -Bstatic region: the archive is pulled in, so no DT_NEEDED for libbd.
@@ -406,10 +365,6 @@ __asm__(".symver version_impl,version_api@@V1");
         let result = Command::new("python3").args(["-c",
             "import ctypes,sys; lib=ctypes.CDLL(sys.argv[1]); assert lib.public_api()==42; assert lib.version_api()==23"])
             .arg(&so).output().unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        assert_success(&result);
     }
 }

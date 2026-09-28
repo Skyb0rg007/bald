@@ -4,6 +4,7 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
+use bald_test_support_dynamic::driver::*;
 use bald_test_support_elf::elf_fixtures::*;
 use std::{path::Path, process::Command};
 
@@ -210,16 +211,12 @@ int main(void) { level1(); return frames >= 4 ? 0 : 1; }
     )
     .unwrap();
     let obj = t.path("unwind.o");
-    let out = Command::new("musl-gcc")
-        .args(["-c", "-fasynchronous-unwind-tables", "-o"])
-        .arg(&obj)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("musl-gcc")
+            .args(["-c", "-fasynchronous-unwind-tables", "-o"])
+            .arg(&obj)
+            .arg(&src),
+        "musl-gcc",
     );
 
     let exe = t.path("out");
@@ -430,9 +427,7 @@ int main(void){
         );
     }
     let exe = t.path("m.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-pie", "-o"])
         .arg(&exe)
         .arg(&ao)
@@ -704,18 +699,12 @@ fn gcc_driver_uses_bald_as_ld() {
     )
     .unwrap();
     let exe = t.path("d.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-static", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-static", "-o"])
+            .arg(&exe)
+            .arg(&src),
+        "gcc",
     );
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "driver ok\n");
@@ -750,20 +739,16 @@ fn main() {
     .unwrap();
     let exe = t.path("hi.out");
     let bdir = bald_as_ld(&t);
-    let out = Command::new("rustc")
-        .args(["-C", "target-feature=+crt-static", "-C"])
-        .arg(format!("link-arg=-B{}", bdir.display()))
-        .arg("-o")
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("rustc")
+            .args(["-C", "target-feature=+crt-static", "-C"])
+            .arg(format!("link-arg=-B{}", bdir.display()))
+            .arg("-o")
+            .arg(&exe)
+            .arg(&src),
+        "rustc",
     );
-    let res = Command::new(&exe).output().unwrap();
+    let res = run(&exe);
     assert_eq!(
         String::from_utf8_lossy(&res.stdout),
         "rust-1 rust-2 rust-3 linked by bald\npanic caught, unwinding works\n"

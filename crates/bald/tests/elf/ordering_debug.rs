@@ -3,8 +3,8 @@
 //! ELF end-to-end tests: ordering debug.
 
 use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
+use bald_test_support_dynamic::driver::*;
 use bald_test_support_elf::elf_fixtures::*;
 use bald_test_support_elf::elf_metadata::*;
 use bald_test_support_elf::elf_script::*;
@@ -57,12 +57,8 @@ _start:
         return;
     }
     // Some assemblers accept the directive and emit nothing.
-    let sections = Command::new(readelf())
-        .args(["-S", "-W"])
-        .arg(&obj)
-        .output()
-        .expect("readelf");
-    if !String::from_utf8_lossy(&sections.stdout).contains("call") {
+    let sections = readelf_stdout(&["-S", "-W"], &obj);
+    if !sections.contains("call") {
         eprintln!("note: assembler emitted no call-graph profile section, skipping");
         return;
     }
@@ -82,11 +78,7 @@ _start:
         "-o",
         plain.to_str().unwrap(),
     ]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     assert_eq!(
         order(&plain),
         ["cold1", "hot_a", "cold2", "hot_b", "_start"],
@@ -111,12 +103,7 @@ _start:
     // The profile section and the relocations that name its symbols are the
     // linker's input, not the program's output. (bald used to copy the
     // relocation section forward, and nm refused to read the result.)
-    let sections = Command::new(readelf())
-        .args(["-S", "-W"])
-        .arg(&sorted)
-        .output()
-        .expect("readelf");
-    let sections = String::from_utf8_lossy(&sections.stdout);
+    let sections = readelf_stdout(&["-S", "-W"], &sorted);
     assert!(!sections.contains("call-graph"), "{sections}");
     assert!(!sections.contains("call_graph"), "{sections}");
 }
@@ -175,11 +162,7 @@ fn call_graph_ordering_file_orders_and_can_be_replayed() {
         "-o",
         replayed.to_str().unwrap(),
     ]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     assert_eq!(order(&replayed), sorted);
 }
 
@@ -201,29 +184,15 @@ fn no_define_common_makes_commons_imports_of_a_shared_library() {
     );
     let lib = t.path("libndc.so");
     let (_, out) = t.link(&["-shared", "--no-define-common", "-o", lib.to_str().unwrap()]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     // Undefined in the library, with a dynamic relocation to bind it.
-    let syms = Command::new(readelf())
-        .args(["--dyn-syms", "-W"])
-        .arg(&lib)
-        .output()
-        .expect("readelf");
-    let syms = String::from_utf8_lossy(&syms.stdout);
+    let syms = readelf_stdout(&["--dyn-syms", "-W"], &lib);
     let line = syms
         .lines()
         .find(|l| l.ends_with(" shared_counter"))
         .unwrap_or_else(|| panic!("no shared_counter in:\n{syms}"));
     assert!(line.contains("UND"), "{line}");
-    let relocs = Command::new(readelf())
-        .args(["-r", "-W"])
-        .arg(&lib)
-        .output()
-        .expect("readelf");
-    let relocs = String::from_utf8_lossy(&relocs.stdout);
+    let relocs = readelf_stdout(&["-r", "-W"], &lib);
     assert!(relocs.contains("shared_counter"), "{relocs}");
 
     // And it binds at run time to the executable's definition.
@@ -282,24 +251,10 @@ fn default_symver_versions_exports_with_the_soname() {
         "-o",
         lib.to_str().unwrap(),
     ]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let syms = Command::new(readelf())
-        .args(["--dyn-syms", "-W"])
-        .arg(&lib)
-        .output()
-        .expect("readelf");
-    let syms = String::from_utf8_lossy(&syms.stdout);
+    assert_success(&out);
+    let syms = readelf_stdout(&["--dyn-syms", "-W"], &lib);
     assert!(syms.contains("exported@@libdsv.so.3"), "{syms}");
-    let versions = Command::new(readelf())
-        .args(["-V", "-W"])
-        .arg(&lib)
-        .output()
-        .expect("readelf");
-    let versions = String::from_utf8_lossy(&versions.stdout);
+    let versions = readelf_stdout(&["-V", "-W"], &lib);
     assert!(versions.contains("Flags: BASE"), "{versions}");
     assert_eq!(versions.matches("libdsv.so.3").count(), 3, "{versions}");
 
@@ -332,13 +287,8 @@ fn unique_splits_orphan_sections_and_nothing_else() {
     t.compile("uq1.c", &source(1), PLAIN);
     t.compile("uq2.c", &source(2), PLAIN);
     let count = |path: &Path, name: &str| -> usize {
-        let out = Command::new(readelf())
-            .args(["-S", "-W"])
-            .arg(path)
-            .output()
-            .expect("readelf");
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
+        let out = readelf_stdout(&["-S", "-W"], path);
+        out.lines()
             .filter(|l| l.contains(&format!(" {name} ")))
             .count()
     };
@@ -348,11 +298,7 @@ fn unique_splits_orphan_sections_and_nothing_else() {
 
     let unique = t.path("unique");
     let (_, out) = t.link(&["-e", "f1", "--unique", "-o", unique.to_str().unwrap()]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     // One per input section — and .text, which the default script names, is
     // not touched.
     assert_eq!(count(&unique, "orphaned"), 2);
@@ -436,14 +382,7 @@ void _start(void) {
     let exe = t.link_ok(&["--gdb-index"]);
     assert_eq!(run(&exe).status.code(), Some(0));
 
-    let dump = |path: &Path| -> String {
-        let out = Command::new(readelf())
-            .args(["--debug-dump=gdb_index"])
-            .arg(path)
-            .output()
-            .expect("readelf");
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
+    let dump = |path: &Path| -> String { readelf_stdout(&["--debug-dump=gdb_index"], path) };
     let ours = dump(&exe);
     assert!(ours.contains("Version 7"), "{ours}");
     // The symbols the pubnames sections named, at the slots gdb's hash puts
@@ -453,12 +392,7 @@ void _start(void) {
     }
     // The linker consumed the pubnames sections, as lld does once they have
     // become an index.
-    let sections = Command::new(readelf())
-        .args(["-S", "-W"])
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    let sections = String::from_utf8_lossy(&sections.stdout);
+    let sections = readelf_stdout(&["-S", "-W"], &exe);
     assert!(sections.contains(" .gdb_index "), "{sections}");
     assert!(!sections.contains(".debug_gnu_pubnames"), "{sections}");
 
@@ -537,12 +471,7 @@ void _start(void) {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("-ggnu-pubnames"), "{stderr}");
     assert_eq!(run(&exe).status.code(), Some(0));
-    let dump = Command::new(readelf())
-        .args(["--debug-dump=gdb_index"])
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    let dump = String::from_utf8_lossy(&dump.stdout);
+    let dump = readelf_stdout(&["--debug-dump=gdb_index"], &exe);
     // One unit, one address range, no symbols.
     assert!(dump.contains("Version 7"), "{dump}");
     assert!(dump.contains("[  0]"), "{dump}");
@@ -581,12 +510,7 @@ void _start(void) {
 
     // The program is the program: still runs, and no longer carries DWARF.
     assert_eq!(run(&exe).status.code(), Some(0));
-    let sections = Command::new(readelf())
-        .args(["-S", "-W"])
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    let sections = String::from_utf8_lossy(&sections.stdout);
+    let sections = readelf_stdout(&["-S", "-W"], &exe);
     assert!(!sections.contains(" .debug_info "), "{sections}");
     assert!(sections.contains(" .gnu_debuglink "), "{sections}");
     // And readelf finds nothing structurally wrong with either file — the
@@ -610,12 +534,7 @@ void _start(void) {
 
     // The link between them: the name, and a CRC gdb checks before trusting
     // the file it found.
-    let body = Command::new(readelf())
-        .args(["-x", ".gnu_debuglink", "-W"])
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    let dump = String::from_utf8_lossy(&body.stdout);
+    let dump = readelf_stdout(&["-x", ".gnu_debuglink", "-W"], &exe);
     assert!(dump.contains("out.dbg"), "{dump}");
     // readelf's hex dump: an address, up to four four-byte groups, then the
     // same bytes as text — which is also hex-looking, so the groups are
@@ -1052,24 +971,18 @@ fn binary_input_embeds_a_data_file() {
          }\n",
     )
     .unwrap();
-    let bdir = bald_as_ld(&t);
     let exe = t.path("bm.out");
     // The name comes from the path as written, so the link runs from the
     // directory holding the blob — exactly as a build would.
-    let out = Command::new("gcc")
-        .current_dir(t.dir.path())
-        .arg(format!("-B{}", bdir.display()))
-        .arg("-o")
-        .arg(&exe)
-        .arg(&src)
-        .args(["-Xlinker", "-b", "-Xlinker", "binary", "blob.txt"])
-        .args(["-Xlinker", "-b", "-Xlinker", "default"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .current_dir(t.dir.path())
+            .arg("-o")
+            .arg(&exe)
+            .arg(&src)
+            .args(["-Xlinker", "-b", "-Xlinker", "binary", "blob.txt"])
+            .args(["-Xlinker", "-b", "-Xlinker", "default"]),
+        "gcc",
     );
     let r = run(&exe);
     assert_eq!(String::from_utf8_lossy(&r.stdout), "hello blob\n");
@@ -1080,17 +993,13 @@ fn binary_input_embeds_a_data_file() {
     // And the `-r` form, which is how a build turns a blob into an object
     // once and links it everywhere.
     let obj = t.path("blob.o");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .current_dir(t.dir.path())
-        .args(["--no-fork", "-r", "-b", "binary", "-o"])
-        .arg(&obj)
-        .arg("blob.txt")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .current_dir(t.dir.path())
+            .args(["--no-fork", "-r", "-b", "binary", "-o"])
+            .arg(&obj)
+            .arg("blob.txt"),
+        "bald",
     );
     let syms = Command::new("nm").arg(&obj).output().unwrap();
     let text = String::from_utf8_lossy(&syms.stdout);
@@ -1125,17 +1034,13 @@ hot_b: ret
         let src = t.path("cg.s");
         let obj = t.path("cg.o");
         std::fs::write(&src, source).unwrap();
-        let output = Command::new("clang")
-            .args(["-target", target, "-c"])
-            .arg(&src)
-            .arg("-o")
-            .arg(&obj)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
+        output_ok(
+            Command::new("clang")
+                .args(["-target", target, "-c"])
+                .arg(&src)
+                .arg("-o")
+                .arg(&obj),
+            "clang",
         );
         t.objects.push(obj.clone());
         let image = t.link_ok(&[]);

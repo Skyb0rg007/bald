@@ -348,11 +348,7 @@ fn print_dependencies_matches_mold() {
     t.objects.push(so);
 
     let (_, result) = t.link(&["-e", "entry", "--print-dependencies"]);
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    assert_success(&result);
     let prefix = format!("{}/", t.dir.path().display());
     let printed = String::from_utf8(result.stdout)
         .unwrap()

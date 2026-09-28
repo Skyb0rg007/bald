@@ -4,7 +4,8 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
+use bald_test_support_dynamic::driver::*;
 use bald_test_support_elf::elf_debug::*;
 use std::{path::Path, process::Command};
 
@@ -72,12 +73,8 @@ fn relr_static_pie_relocates_under_aslr() {
     let unpacked = t.path("sp.rela");
     build(&unpacked, false);
     let sz = |e: &Path, sec: &str| -> u64 {
-        let o = Command::new(readelf())
-            .args(["-S", "-W"])
-            .arg(e)
-            .output()
-            .unwrap();
-        for l in String::from_utf8_lossy(&o.stdout).lines() {
+        let o = readelf_stdout(&["-S", "-W"], e);
+        for l in o.lines() {
             if let Some(p) = l.find(sec) {
                 // columns after the name: ... Address Off Size ...
                 let rest: Vec<&str> = l[p + sec.len()..].split_whitespace().collect();
@@ -110,10 +107,8 @@ fn relr_dynamic_pie_carries_glibc_marker() {
     let t = TestDir::new();
     let src = t.path("p.c");
     std::fs::write(&src, RELR_PROG).unwrap();
-    let bdir = bald_as_ld(&t);
     let exe = t.path("dp.relr");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-pie", "-fPIE", "-o"])
         .arg(&exe)
         .arg(&src)
@@ -129,12 +124,7 @@ fn relr_dynamic_pie_carries_glibc_marker() {
     assert!(d.contains("(RELR)"), "no DT_RELR:\n{d}");
     // A dynamic executable using DT_RELR MUST carry a bare verneed on
     // GLIBC_ABI_DT_RELR, so an old loader refuses rather than mis-relocating.
-    let v = Command::new(readelf())
-        .args(["-V", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let vt = String::from_utf8_lossy(&v.stdout);
+    let vt = readelf_stdout(&["-V", "-W"], &exe);
     assert!(
         vt.contains("GLIBC_ABI_DT_RELR"),
         "missing GLIBC_ABI_DT_RELR verneed:\n{vt}"
@@ -163,10 +153,8 @@ int total(void){int s=0; for(int i=0;i<6;i++) s+=fns[i](); return s;}
 "#,
     )
     .unwrap();
-    let bdir = bald_as_ld(&t);
     let so = t.path("librelr.so");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-shared", "-fPIC", "-o"])
         .arg(&so)
         .arg(&src)
@@ -320,10 +308,8 @@ fn compress_debug_sections_deterministic() {
     let t = TestDir::new();
     let src = t.path("p.cpp");
     std::fs::write(&src, DEBUG_PROG).unwrap();
-    let bdir = bald_as_ld(&t);
     let link = |exe: &Path| {
-        let out = Command::new("g++")
-            .arg(format!("-B{}", bdir.display()))
+        let out = with_bald("g++", &t)
             .args(["-g", "-O0", "-o"])
             .arg(exe)
             .arg(&src)

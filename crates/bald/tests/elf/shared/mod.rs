@@ -4,7 +4,8 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
+use bald_test_support_dynamic::driver::*;
 use bald_test_support_dynamic::elf_dynamic::*;
 use bald_test_support_elf::elf_fixtures::*;
 use std::{

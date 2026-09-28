@@ -4,7 +4,8 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
+use bald_test_support_dynamic::driver::*;
 use bald_test_support_elf::elf_debug::*;
 use bald_test_support_elf::elf_fixtures::*;
 use std::{
@@ -32,21 +33,15 @@ fn defsym_injects_absolute_symbol() {
     )
     .unwrap();
     let obj = t.path("ds.o");
-    let out = Command::new("cc")
-        .args(["-O2", "-fno-pic", "-c", "-o"])
-        .arg(&obj)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("cc")
+            .args(["-O2", "-fno-pic", "-c", "-o"])
+            .arg(&obj)
+            .arg(&src),
+        "cc",
     );
     let exe = t.path("ds.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-no-pie", "-o"])
         .arg(&exe)
         .arg(&obj)
@@ -60,11 +55,7 @@ fn defsym_injects_absolute_symbol() {
         ])
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "v=0x40000\n");
     assert_eq!(res.status.code(), Some(66));
@@ -84,7 +75,6 @@ fn defsym_aliases_one_symbol_to_another() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     std::fs::write(
         t.path("da.c"),
         "int real_func(void){ return 77; }\nint real_data = 42;\n",
@@ -109,8 +99,7 @@ fn defsym_aliases_one_symbol_to_another() {
     };
     let (ao, mo) = (obj("da.c"), obj("dm.c"));
     let exe = t.path("da.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-no-pie", "-o"])
         .arg(&exe)
         .arg(&mo)
@@ -133,8 +122,7 @@ fn defsym_aliases_one_symbol_to_another() {
     assert_eq!(run(&exe).status.code(), Some(0)); // 77 + 42 - 119 == 0
 
     // Aliasing to an undefined target is a clear error.
-    let bad = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let bad = with_bald("gcc", &t)
         .args(["-no-pie", "-o"])
         .arg(t.path("bad.out"))
         .arg(&mo)
@@ -214,20 +202,16 @@ fn repeated_large_lazy_members_keep_cycles_but_whole_archive_stays_eager() {
         let route = t.path(&format!("route-{workers}"));
         std::fs::create_dir(&route).unwrap();
         let exe = t.path(&format!("cycle-{workers}"));
-        let output = Command::new(bald_test_support_base::bald_executable())
-            .env("BALD_CACHE", "off")
-            .env("BALD_ROUTE_DIR", &route)
-            .arg("--no-fork")
-            .arg(format!("--threads={workers}"))
-            .arg("-o")
-            .arg(&exe)
-            .args([&main, &a, &b, &a])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
+        output_ok(
+            Command::new(bald_test_support_base::bald_executable())
+                .env("BALD_CACHE", "off")
+                .env("BALD_ROUTE_DIR", &route)
+                .arg("--no-fork")
+                .arg(format!("--threads={workers}"))
+                .arg("-o")
+                .arg(&exe)
+                .args([&main, &a, &b, &a]),
+            "bald",
         );
         assert_eq!(run(&exe).status.code(), Some(42));
         let records: Vec<_> = std::fs::read_dir(&route).unwrap().collect();
@@ -285,22 +269,16 @@ fn wrap_redirects_undefined_references() {
         "#include <stdio.h>\nextern int real_target(int);\nint main(void){int r=real_target(5);printf(\"r=%d\\n\",r);return r==1010?55:1;}\n",
         &["-O2"],
     );
-    let bdir = bald_as_ld(&t);
     let exe = t.path("w.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-o"])
-        .arg(&exe)
-        .arg(t.path("wm.o"))
-        .arg(t.path("wt.o"))
-        .arg(t.path("ww.o"))
-        .arg("-Wl,--wrap=real_target")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-o"])
+            .arg(&exe)
+            .arg(t.path("wm.o"))
+            .arg(t.path("wt.o"))
+            .arg(t.path("ww.o"))
+            .arg("-Wl,--wrap=real_target"),
+        "gcc",
     );
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "r=1010\n");
@@ -334,22 +312,16 @@ fn wrap_real_reference_extracts_archive_member() {
         &["-O2"],
     );
     let real_archive = t.archive("libwrap-real-only.a", &[&real], "rcs");
-    let bdir = bald_as_ld(&t);
     let exe = t.path("wra.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-o"])
-        .arg(&exe)
-        .arg(t.path("wra-main.o"))
-        .arg(t.path("wra-wrap.o"))
-        .arg(&real_archive)
-        .arg("-Wl,--wrap=wrapped_archive_target")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-o"])
+            .arg(&exe)
+            .arg(t.path("wra-main.o"))
+            .arg(t.path("wra-wrap.o"))
+            .arg(&real_archive)
+            .arg("-Wl,--wrap=wrapped_archive_target"),
+        "gcc",
     );
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "r=1010\n");
@@ -378,27 +350,18 @@ fn nondefault_dso_symbol_does_not_satisfy_unversioned_archive_reference() {
     )
     .unwrap();
     let compat = t.path("libcompat-only.so");
-    let built = Command::new("gcc")
-        .args(["-shared", "-fpic", "-o"])
-        .arg(&compat)
-        .arg(t.path("compat.c"))
-        .arg(format!(
-            "-Wl,--version-script={}",
-            t.path("compat.map").display()
-        ))
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fpic", "-o"])
+            .arg(&compat)
+            .arg(t.path("compat.c"))
+            .arg(format!(
+                "-Wl,--version-script={}",
+                t.path("compat.map").display()
+            )),
+        "gcc",
     );
-    let dynsyms = Command::new(readelf())
-        .args(["--dyn-syms", "-W"])
-        .arg(&compat)
-        .output()
-        .unwrap();
-    let dynsyms = String::from_utf8_lossy(&dynsyms.stdout);
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &compat);
     assert!(dynsyms.contains("versioned_choice@COMPAT_1"));
     assert!(!dynsyms.contains("versioned_choice@@COMPAT_1"));
 
@@ -413,21 +376,15 @@ fn nondefault_dso_symbol_does_not_satisfy_unversioned_archive_reference() {
         &["-O2"],
     );
     let real_archive = t.archive("libchoice.a", &[&real], "rcs");
-    let bdir = bald_as_ld(&t);
     let exe = t.path("choice.out");
-    let linked = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-o"])
-        .arg(&exe)
-        .arg(t.path("choice-main.o"))
-        .arg(&real_archive)
-        .arg(&compat)
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "{}",
-        String::from_utf8_lossy(&linked.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-o"])
+            .arg(&exe)
+            .arg(t.path("choice-main.o"))
+            .arg(&real_archive)
+            .arg(&compat),
+        "gcc",
     );
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "r=10\n");
@@ -449,7 +406,6 @@ fn version_script_filters_and_versions_exports() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let libsrc = t.path("vl.c");
     std::fs::write(
         &libsrc,
@@ -457,16 +413,12 @@ fn version_script_filters_and_versions_exports() {
     )
     .unwrap();
     let libobj = t.path("vl.o");
-    let out = Command::new("cc")
-        .args(["-O2", "-fpic", "-c", "-o"])
-        .arg(&libobj)
-        .arg(&libsrc)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("cc")
+            .args(["-O2", "-fpic", "-c", "-o"])
+            .arg(&libobj)
+            .arg(&libsrc),
+        "cc",
     );
     let script = t.path("v.map");
     std::fs::write(
@@ -475,29 +427,19 @@ fn version_script_filters_and_versions_exports() {
     )
     .unwrap();
     let libso = t.path("vl.so");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-shared", "-fpic", "-o"])
-        .arg(&libso)
-        .arg(&libobj)
-        .arg(format!("-Wl,--version-script={}", script.display()))
-        .args(["-Wl,-soname,vl.so"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-shared", "-fpic", "-o"])
+            .arg(&libso)
+            .arg(&libobj)
+            .arg(format!("-Wl,--version-script={}", script.display()))
+            .args(["-Wl,-soname,vl.so"]),
+        "gcc",
     );
 
     // internal_helper must not appear in the dynamic symbol table; public_api
     // must appear tagged with the version.
-    let ds = Command::new(readelf())
-        .args(["--dyn-syms"])
-        .arg(&libso)
-        .output()
-        .unwrap();
-    let ds = String::from_utf8_lossy(&ds.stdout);
+    let ds = readelf_stdout(&["--dyn-syms"], &libso);
     assert!(
         ds.contains("public_api@@LIBV_1.0"),
         "public_api not versioned:\n{ds}"
@@ -515,8 +457,7 @@ fn version_script_filters_and_versions_exports() {
     )
     .unwrap();
     let uexe = t.path("vu.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-o"])
         .arg(&uexe)
         .arg(&usrc)
@@ -528,13 +469,9 @@ fn version_script_filters_and_versions_exports() {
         "consumer: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let need = Command::new(readelf())
-        .args(["-V"])
-        .arg(&uexe)
-        .output()
-        .unwrap();
+    let need = readelf_stdout(&["-V"], &uexe);
     assert!(
-        String::from_utf8_lossy(&need.stdout).contains("LIBV_1.0"),
+        need.contains("LIBV_1.0"),
         "consumer did not record the version dependency"
     );
     let dir = t.dir.path().to_str().unwrap();
@@ -553,7 +490,6 @@ fn version_script_extern_cpp_matches_demangled_exports() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let source = t.path("cpp-version.cc");
     std::fs::write(
         &source,
@@ -561,16 +497,12 @@ fn version_script_extern_cpp_matches_demangled_exports() {
     )
     .unwrap();
     let object = t.path("cpp-version.o");
-    let compiled = Command::new("c++")
-        .args(["-O2", "-fpic", "-c", "-o"])
-        .arg(&object)
-        .arg(&source)
-        .output()
-        .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
+    output_ok(
+        Command::new("c++")
+            .args(["-O2", "-fpic", "-c", "-o"])
+            .arg(&object)
+            .arg(&source),
+        "c++",
     );
     let script = t.path("cpp-version.map");
     std::fs::write(
@@ -579,25 +511,15 @@ fn version_script_extern_cpp_matches_demangled_exports() {
     )
     .unwrap();
     let library = t.path("libcpp-version.so");
-    let linked = Command::new("c++")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-shared", "-o"])
-        .arg(&library)
-        .arg(&object)
-        .arg(format!("-Wl,--version-script={}", script.display()))
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "{}",
-        String::from_utf8_lossy(&linked.stderr)
+    output_ok(
+        with_bald("c++", &t)
+            .args(["-shared", "-o"])
+            .arg(&library)
+            .arg(&object)
+            .arg(format!("-Wl,--version-script={}", script.display())),
+        "c++",
     );
-    let symbols = Command::new(readelf())
-        .args(["--dyn-syms", "-W"])
-        .arg(&library)
-        .output()
-        .unwrap();
-    let symbols = String::from_utf8_lossy(&symbols.stdout);
+    let symbols = readelf_stdout(&["--dyn-syms", "-W"], &library);
     assert!(symbols.contains("_ZN2ns7visibleEi@@CPP_1"), "{symbols}");
     assert!(!symbols.contains("_ZN2ns6hiddenEi"), "{symbols}");
 }
@@ -632,21 +554,15 @@ fn whole_archive_forces_unreferenced_members() {
     )
     .unwrap();
     let exe = t.path("wa.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-o"])
-        .arg(&exe)
-        .arg(&main_src)
-        .arg("-Wl,--whole-archive")
-        .arg(&lib)
-        .arg("-Wl,--no-whole-archive")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-o"])
+            .arg(&exe)
+            .arg(&main_src)
+            .arg("-Wl,--whole-archive")
+            .arg(&lib)
+            .arg("-Wl,--no-whole-archive"),
+        "gcc",
     );
     let res = run(&exe);
     // The constructor from the unreferenced member must have run.
@@ -670,7 +586,6 @@ fn rpath_and_cross_dso_exceptions() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let libsrc = t.path("libx.cpp");
     std::fs::write(
         &libsrc,
@@ -683,8 +598,7 @@ __attribute__((visibility("default"))) void do_throw(int x) {
     )
     .unwrap();
     let libso = t.path("libx.so");
-    let out = Command::new("g++")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("g++", &t)
         .args(["-O2", "-fpic", "-shared", "-fvisibility=hidden", "-o"])
         .arg(&libso)
         .arg(&libsrc)
@@ -714,8 +628,7 @@ int main() {
     .unwrap();
     let exe = t.path("appx.out");
     let dir = t.dir.path().to_str().unwrap();
-    let out = Command::new("g++")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("g++", &t)
         .args(["-O2", "-o"])
         .arg(&exe)
         .arg(&appsrc)
@@ -729,12 +642,7 @@ int main() {
     );
 
     // DT_RUNPATH must be present and point at the library directory.
-    let rd = Command::new(readelf())
-        .args(["-d"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let rd = String::from_utf8_lossy(&rd.stdout);
+    let rd = readelf_stdout(&["-d"], &exe);
     assert!(
         rd.contains("RUNPATH") && rd.contains(dir),
         "no DT_RUNPATH:\n{rd}"
@@ -787,18 +695,12 @@ int main() {
     )
     .unwrap();
     let exe = t.path("fn.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("g++")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-no-pie", "-fno-pic", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("g++", &t)
+            .args(["-O2", "-no-pie", "-fno-pic", "-o"])
+            .arg(&exe)
+            .arg(&src),
+        "g++",
     );
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "f=49 g=123\n");
@@ -851,20 +753,14 @@ int main(void) {
     )
     .unwrap();
     let exe = t.path("main.out");
-    let bdir = bald_as_ld(&t);
     let dir = t.dir.path().to_str().unwrap().to_string();
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&mainsrc)
-        .args(["-L", &dir, "-lown"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-no-pie", "-o"])
+            .arg(&exe)
+            .arg(&mainsrc)
+            .args(["-L", &dir, "-lown"]),
+        "gcc",
     );
     let res = Command::new(&exe)
         .env("LD_LIBRARY_PATH", &dir)
@@ -900,21 +796,17 @@ fn versioned_copy_relocation_keeps_provider_version() {
     )
     .unwrap();
     let so = t.path("libversioned-copy.so");
-    let built = Command::new("gcc")
-        .args(["-shared", "-fpic", "-o"])
-        .arg(&so)
-        .arg(t.path("versioned-copy.c"))
-        .arg(format!(
-            "-Wl,--version-script={}",
-            t.path("versioned-copy.map").display()
-        ))
-        .arg("-Wl,-soname,libversioned-copy.so")
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fpic", "-o"])
+            .arg(&so)
+            .arg(t.path("versioned-copy.c"))
+            .arg(format!(
+                "-Wl,--version-script={}",
+                t.path("versioned-copy.map").display()
+            ))
+            .arg("-Wl,-soname,libversioned-copy.so"),
+        "gcc",
     );
 
     std::fs::write(
@@ -931,20 +823,14 @@ int main(void) {
     )
     .unwrap();
     let exe = t.path("versioned-copy.out");
-    let bdir = bald_as_ld(&t);
-    let linked = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-no-pie", "-fno-pic", "-o"])
-        .arg(&exe)
-        .arg(t.path("versioned-copy-main.c"))
-        .arg(&so)
-        .arg("-Wl,-rpath,$ORIGIN")
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "{}",
-        String::from_utf8_lossy(&linked.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-no-pie", "-fno-pic", "-o"])
+            .arg(&exe)
+            .arg(t.path("versioned-copy-main.c"))
+            .arg(&so)
+            .arg("-Wl,-rpath,$ORIGIN"),
+        "gcc",
     );
     assert_eq!(run(&exe).status.code(), Some(0));
 
@@ -974,12 +860,7 @@ int main(void) {
         "COPY symbol lost its provider version:\n{dynsyms}"
     );
 
-    let relocs = Command::new(readelf())
-        .args(["-rW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let relocs = String::from_utf8_lossy(&relocs.stdout);
+    let relocs = readelf_stdout(&["-rW"], &exe);
     assert!(
         relocs.contains("R_X86_64_COPY") && relocs.contains("feature_data@PROBE_1"),
         "missing versioned COPY relocation:\n{relocs}"
@@ -1017,27 +898,17 @@ int main(void) {
     )
     .unwrap();
     let explicit = t.path("versioned-copy-explicit.out");
-    let linked = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-no-pie", "-fno-pic", "-o"])
-        .arg(&explicit)
-        .arg(t.path("versioned-copy-explicit.c"))
-        .arg(&so)
-        .arg("-Wl,-rpath,$ORIGIN")
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "{}",
-        String::from_utf8_lossy(&linked.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-no-pie", "-fno-pic", "-o"])
+            .arg(&explicit)
+            .arg(t.path("versioned-copy-explicit.c"))
+            .arg(&so)
+            .arg("-Wl,-rpath,$ORIGIN"),
+        "gcc",
     );
     assert_eq!(run(&explicit).status.code(), Some(0));
-    let explicit_dynsyms = Command::new(readelf())
-        .args(["--dyn-syms", "-W"])
-        .arg(&explicit)
-        .output()
-        .unwrap();
-    let explicit_dynsyms = String::from_utf8_lossy(&explicit_dynsyms.stdout);
+    let explicit_dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &explicit);
     let explicit_feature_rows: Vec<_> = explicit_dynsyms
         .lines()
         .filter(|line| {
@@ -1088,16 +959,12 @@ fn copy_assignment_at_bulk_boundary() {
         }
         let libobj = t.compile("copy-lib.s", &library, &[]);
         let so = t.path("libcopy.so");
-        let built = Command::new("cc")
-            .args(["-shared", "-nostdlib", "-o"])
-            .arg(&so)
-            .arg(libobj)
-            .output()
-            .unwrap();
-        assert!(
-            built.status.success(),
-            "{}",
-            String::from_utf8_lossy(&built.stderr)
+        output_ok(
+            Command::new("cc")
+                .args(["-shared", "-nostdlib", "-o"])
+                .arg(&so)
+                .arg(libobj),
+            "cc",
         );
         let obj = t.compile("copy-main.s", &main, &[]);
         for flags in [
@@ -1165,16 +1032,12 @@ fn dso_without_soname_keeps_exact_input_path() {
     let mut t = TestDir::new();
     std::fs::write(t.path("naked.c"), "int probe(void) { return 7; }\n").unwrap();
     let so = t.path("libnaked.so");
-    let built = Command::new("gcc")
-        .args(["-shared", "-fpic", "-nostdlib", "-o"])
-        .arg(&so)
-        .arg(t.path("naked.c"))
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fpic", "-nostdlib", "-o"])
+            .arg(&so)
+            .arg(t.path("naked.c")),
+        "gcc",
     );
     let dso_dynamic = Command::new(readelf())
         .args(["-dW"])
@@ -1205,29 +1068,20 @@ _start:
     );
 
     let link = |output: &str, inputs: &[&str]| {
-        let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .current_dir(t.dir.path())
-            .args(["-o", output, "-e", "_start", "-dynamic-linker"])
-            .arg(interpreter)
-            .args(["-rpath", "$ORIGIN", "needed-path.o"])
-            .args(inputs)
-            .output()
-            .unwrap();
-        assert!(
-            linked.status.success(),
-            "{}",
-            String::from_utf8_lossy(&linked.stderr)
+        output_ok(
+            Command::new(env!("CARGO_BIN_EXE_bald"))
+                .current_dir(t.dir.path())
+                .args(["-o", output, "-e", "_start", "-dynamic-linker"])
+                .arg(interpreter)
+                .args(["-rpath", "$ORIGIN", "needed-path.o"])
+                .args(inputs),
+            "bald",
         );
         t.path(output)
     };
 
     let relative = link("relative-needed.out", &["./libnaked.so"]);
-    let relative_dynamic = Command::new(readelf())
-        .args(["-dW"])
-        .arg(&relative)
-        .output()
-        .unwrap();
-    let relative_dynamic = String::from_utf8_lossy(&relative_dynamic.stdout);
+    let relative_dynamic = readelf_stdout(&["-dW"], &relative);
     assert!(
         relative_dynamic.contains("Shared library: [./libnaked.so]"),
         "relative input identity was not preserved:\n{relative_dynamic}"
@@ -1244,12 +1098,7 @@ _start:
 
     let absolute_name = so.to_str().unwrap();
     let absolute = link("absolute-needed.out", &[absolute_name]);
-    let absolute_dynamic = Command::new(readelf())
-        .args(["-dW"])
-        .arg(&absolute)
-        .output()
-        .unwrap();
-    let absolute_dynamic = String::from_utf8_lossy(&absolute_dynamic.stdout);
+    let absolute_dynamic = readelf_stdout(&["-dW"], &absolute);
     assert!(
         absolute_dynamic.contains(&format!("Shared library: [{absolute_name}]")),
         "absolute input identity was not preserved:\n{absolute_dynamic}"
@@ -1257,12 +1106,7 @@ _start:
     assert_eq!(run(&absolute).status.code(), Some(0));
 
     let searched = link("searched-needed.out", &["-L", ".", "-lnaked"]);
-    let searched_dynamic = Command::new(readelf())
-        .args(["-dW"])
-        .arg(&searched)
-        .output()
-        .unwrap();
-    let searched_dynamic = String::from_utf8_lossy(&searched_dynamic.stdout);
+    let searched_dynamic = readelf_stdout(&["-dW"], &searched);
     assert!(
         searched_dynamic.contains("Shared library: [libnaked.so]"),
         "-l search leaked its resolved filesystem path:\n{searched_dynamic}"
@@ -1358,7 +1202,6 @@ fn lto_keeps_defsym_targets_and_excluded_archive_symbols() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let src = t.path("dsx.c");
     std::fs::write(
         &src,
@@ -1374,8 +1217,7 @@ fn lto_keeps_defsym_targets_and_excluded_archive_symbols() {
         .unwrap();
     assert!(out.status.success());
     let exe = t.path("dsx.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-O2", "-flto", "-o"])
         .arg(&exe)
         .arg(&object)
@@ -1418,26 +1260,16 @@ fn lto_keeps_defsym_targets_and_excluded_archive_symbols() {
     )
     .unwrap();
     let exe = t.path("exmain.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-flto", "-o"])
-        .arg(&exe)
-        .arg(&mainsrc)
-        .arg(&archive)
-        .args(["-Wl,--export-dynamic", "-Wl,--exclude-libs,libexcluded.a"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-flto", "-o"])
+            .arg(&exe)
+            .arg(&mainsrc)
+            .arg(&archive)
+            .args(["-Wl,--export-dynamic", "-Wl,--exclude-libs,libexcluded.a"]),
+        "gcc",
     );
-    let syms = Command::new(readelf())
-        .args(["--dyn-syms", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&syms.stdout);
+    let text = readelf_stdout(&["--dyn-syms", "-W"], &exe);
     let exported = |name: &str| {
         text.lines().any(|line| {
             let f: Vec<&str> = line.split_whitespace().collect();
@@ -1452,7 +1284,7 @@ fn lto_keeps_defsym_targets_and_excluded_archive_symbols() {
         !exported("archive_api"),
         "--exclude-libs must survive the plugin regenerating the member:\n{text}"
     );
-    assert_eq!(Command::new(&exe).output().unwrap().status.code(), Some(0));
+    assert_eq!(run(&exe).status.code(), Some(0));
 }
 
 #[test]
@@ -1468,7 +1300,6 @@ fn referenced_weak_undefined_symbols_stay_bindable() {
     // definition was ignored where GNU ld's output called it. Each now gets a
     // WEAK/UND dynsym entry and a GLOB_DAT slot for the loader to fill.
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     std::fs::write(
         t.path("hook.c"),
         "#include <stdio.h>\nvoid __gmon_start__(void) { fprintf(stderr, \"HOOK\\n\"); }\n",
@@ -1480,17 +1311,12 @@ fn referenced_weak_undefined_symbols_stay_bindable() {
     )
     .unwrap();
     let gcc = |args: &[&str]| {
-        let out = Command::new("gcc")
-            .arg(format!("-B{}", bdir.display()))
-            .args(["-O1"])
-            .args(args)
-            .current_dir(t.path(""))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            with_bald("gcc", &t)
+                .args(["-O1"])
+                .args(args)
+                .current_dir(t.path("")),
+            "gcc",
         );
     };
     gcc(&["-fPIC", "-shared", "-o", "hook.so", "hook.c"]);
@@ -1565,14 +1391,7 @@ fn referenced_weak_undefined_symbols_stay_bindable() {
 
     // A static link has no loader to ask, and must be unaffected.
     gcc(&["-static", "-o", "static.out", "main.c"]);
-    assert_eq!(
-        Command::new(t.path("static.out"))
-            .output()
-            .unwrap()
-            .status
-            .code(),
-        Some(0)
-    );
+    assert_eq!(run(&t.path("static.out")).status.code(), Some(0));
 }
 
 #[test]
@@ -1588,7 +1407,6 @@ fn dynamic_tags_match_gnu_for_relacount_flags_and_debug() {
     // is the loader's r_debug slot in a main program and does not belong in a
     // shared library.
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let mut source = String::from("#include <stdio.h>\n");
     for i in 0..64 {
         source.push_str(&format!("static int v{i} = {i};\n"));
@@ -1606,17 +1424,12 @@ fn dynamic_tags_match_gnu_for_relacount_flags_and_debug() {
     .unwrap();
 
     let gcc = |args: &[&str]| {
-        let out = Command::new("gcc")
-            .arg(format!("-B{}", bdir.display()))
-            .args(["-O1"])
-            .args(args)
-            .current_dir(t.path(""))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            with_bald("gcc", &t)
+                .args(["-O1"])
+                .args(args)
+                .current_dir(t.path("")),
+            "gcc",
         );
     };
     gcc(&["-fPIC", "-shared", "-o", "libx.so", "lib.c"]);
@@ -1669,14 +1482,7 @@ fn dynamic_tags_match_gnu_for_relacount_flags_and_debug() {
         !library.contains("(DEBUG)"),
         "a shared library was given the main program's r_debug slot:\n{library}"
     );
-    assert_eq!(
-        Command::new(t.path("prog.out"))
-            .output()
-            .unwrap()
-            .status
-            .code(),
-        Some(0)
-    );
+    assert_eq!(run(&t.path("prog.out")).status.code(), Some(0));
 }
 
 #[test]
@@ -1694,7 +1500,6 @@ fn relocatable_debug_info_follows_the_surviving_comdat_copy() {
     // and must still be neutralized, or the next link sees two FDEs for one
     // function and refuses the image.
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     std::fs::write(
         t.path("inl.hpp"),
         "#pragma once\ninline int inline_helper(int x) { int y = x * 3; return y + 1; }\n",
@@ -1713,17 +1518,12 @@ fn relocatable_debug_info_follows_the_surviving_comdat_copy() {
     )
     .unwrap();
     let gxx = |args: &[&str]| {
-        let out = Command::new("g++")
-            .arg(format!("-B{}", bdir.display()))
-            .args(["-O2", "-g"])
-            .args(args)
-            .current_dir(t.path(""))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            with_bald("g++", &t)
+                .args(["-O2", "-g"])
+                .args(args)
+                .current_dir(t.path("")),
+            "g++",
         );
     };
     gxx(&["-c", "-o", "d1.o", "d1.cc"]);
@@ -1765,14 +1565,7 @@ fn relocatable_debug_info_follows_the_surviving_comdat_copy() {
         .filter(|l| l.trim_end().ends_with("0000000000000000"))
         .count();
     assert_eq!(zeros, 0, "the address table kept null entries:\n{dump}");
-    assert_eq!(
-        Command::new(t.path("staged.out"))
-            .output()
-            .unwrap()
-            .status
-            .code(),
-        Some(0)
-    );
+    assert_eq!(run(&t.path("staged.out")).status.code(), Some(0));
 }
 
 #[test]
@@ -1809,17 +1602,13 @@ fn copy_aliases_stay_with_their_provider_across_many_imports() {
         let input = t.path(&format!("{prefix}.c"));
         std::fs::write(&input, source).unwrap();
         let so = t.path(&format!("lib{prefix}.so"));
-        let built = Command::new("gcc")
-            .args(["-shared", "-fPIC", "-o"])
-            .arg(&so)
-            .arg(&input)
-            .arg(format!("-Wl,-soname,lib{prefix}.so"))
-            .output()
-            .unwrap();
-        assert!(
-            built.status.success(),
-            "{}",
-            String::from_utf8_lossy(&built.stderr)
+        output_ok(
+            Command::new("gcc")
+                .args(["-shared", "-fPIC", "-o"])
+                .arg(&so)
+                .arg(&input)
+                .arg(format!("-Wl,-soname,lib{prefix}.so")),
+            "gcc",
         );
         let symbols = Command::new(readelf())
             .args(["--dyn-syms", "-W"])
@@ -1848,20 +1637,14 @@ fn copy_aliases_stay_with_their_provider_across_many_imports() {
     )
     .unwrap();
     let exe = t.path("copy-main");
-    let bdir = bald_as_ld(&t);
-    let linked = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-no-pie", "-fno-pic", "-o"])
-        .arg(&exe)
-        .arg(&main)
-        .args(&libraries)
-        .args(["-Wl,-rpath,$ORIGIN", "-Wl,--hash-style=both"])
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "{}",
-        String::from_utf8_lossy(&linked.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-no-pie", "-fno-pic", "-o"])
+            .arg(&exe)
+            .arg(&main)
+            .args(&libraries)
+            .args(["-Wl,-rpath,$ORIGIN", "-Wl,--hash-style=both"]),
+        "gcc",
     );
     assert_eq!(run(&exe).status.code(), Some(0));
 }

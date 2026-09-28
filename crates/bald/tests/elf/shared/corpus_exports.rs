@@ -52,11 +52,9 @@ int main(void) {
 "#,
         &["-ffunction-sections", "-fdata-sections"],
     );
-    let driver = bald_as_ld(&t);
     let output = t.path("gc.out");
     check(
-        Command::new("gcc")
-            .arg(format!("-B{}", driver.display()))
+        with_bald("gcc", &t)
             .args(["-Wl,--export-dynamic,--gc-sections", "-o"])
             .arg(&output)
             .arg(object)
@@ -144,11 +142,9 @@ int main(void) { return collision() - 42; }
     );
     let archive = t.path("libnative.a");
     check(Command::new("ar").arg("crs").arg(&archive).arg(native));
-    let driver = bald_as_ld(&t);
     let output = t.path("lto.out");
     check(
-        Command::new("gcc")
-            .arg(format!("-B{}", driver.display()))
+        with_bald("gcc", &t)
             .args(["-O2", "-flto", "-Wl,--export-dynamic", "-o"])
             .arg(&output)
             .args([ir, archive]),

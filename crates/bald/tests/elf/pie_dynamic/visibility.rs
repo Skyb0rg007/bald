@@ -4,7 +4,8 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
+use bald_test_support_dynamic::driver::*;
 use std::{path::PathBuf, process::Command};
 
 #[test]
@@ -100,12 +101,7 @@ fn ttext_segment_sets_custom_load_address() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(run(&exe).status.code(), Some(0));
-    let l = Command::new(readelf())
-        .args(["-lW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let txt = String::from_utf8_lossy(&l.stdout);
+    let txt = readelf_stdout(&["-lW"], &exe);
     let first_load = txt.lines().find(|l| l.contains("LOAD")).unwrap_or("");
     assert!(
         first_load.contains("0x0000000000800000"),
@@ -154,10 +150,8 @@ fn unreferenced_undefined_global_is_not_an_error() {
         "extern int helper(void);\nint main(void){ return helper() - 7; }\n",
     )
     .unwrap();
-    let bdir = bald_as_ld(&t);
     let exe = t.path("u.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-O2", "-o"])
         .arg(&exe)
         .arg(&m)
@@ -200,10 +194,8 @@ fn profiling_build_links_and_runs() {
         eprintln!("skipping: -pg not supported");
         return;
     }
-    let bdir = bald_as_ld(&t);
     let exe = t.path("pg.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-O2", "-pg", "-no-pie", "-o"])
         .arg(&exe)
         .arg(&src)
@@ -273,10 +265,8 @@ int main(void){
         eprintln!("skipping: gcc lacks -mcmodel=large");
         return;
     }
-    let bdir = bald_as_ld(&t);
     let exe = t.path("lg.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-mcmodel=large", "-no-pie", "-o"])
         .arg(&exe)
         .arg(&src)
@@ -308,7 +298,6 @@ fn protected_visibility_symbols_are_exported() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     std::fs::write(
         t.path("p.c"),
         r#"
@@ -320,8 +309,7 @@ __attribute__((visibility("hidden")))    int hidden_fn(void){ return 7; }
     .unwrap();
     let so = t.path("libp.so");
     assert!(
-        Command::new("gcc")
-            .arg(format!("-B{}", bdir.display()))
+        with_bald("gcc", &t)
             .args(["-O2", "-fpic", "-shared", "-o"])
             .arg(&so)
             .arg(t.path("p.c"))
@@ -331,12 +319,7 @@ __attribute__((visibility("hidden")))    int hidden_fn(void){ return 7; }
             .success(),
         "shared lib link"
     );
-    let ds = Command::new(readelf())
-        .args(["--dyn-syms", "-W"])
-        .arg(&so)
-        .output()
-        .unwrap();
-    let ds = String::from_utf8_lossy(&ds.stdout);
+    let ds = readelf_stdout(&["--dyn-syms", "-W"], &so);
     assert!(
         ds.contains("PROTECTED") && ds.contains("prot_fn"),
         "protected prot_fn not exported as PROTECTED:\n{ds}"
@@ -358,8 +341,7 @@ __attribute__((visibility("hidden")))    int hidden_fn(void){ return 7; }
     .unwrap();
     let exe = t.path("p.out");
     let ld = t.path("").display().to_string();
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("gcc", &t)
         .args(["-O2", "-o"])
         .arg(&exe)
         .arg(t.path("pm.c"))
@@ -471,12 +453,7 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
         "staging weak visibility object failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let staged_symbols = Command::new(readelf())
-        .args(["--syms", "-W"])
-        .arg(&weak_stage)
-        .output()
-        .unwrap();
-    let staged_symbols = String::from_utf8_lossy(&staged_symbols.stdout);
+    let staged_symbols = readelf_stdout(&["--syms", "-W"], &weak_stage);
     assert!(
         staged_symbols
             .lines()
@@ -518,9 +495,7 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
          int main(void){ return weak_nondefault_is_zero(); }\n",
     )
     .unwrap();
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("cc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = with_bald("cc", &t)
         .arg("-o")
         .arg(&executable)
         .arg(&main_src)
@@ -536,12 +511,7 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(run(&executable).status.code(), Some(0));
-    let dynamic = Command::new(readelf())
-        .args(["-rW", "--dyn-syms"])
-        .arg(&executable)
-        .output()
-        .unwrap();
-    let dynamic = String::from_utf8_lossy(&dynamic.stdout);
+    let dynamic = readelf_stdout(&["-rW", "--dyn-syms"], &executable);
     assert!(!dynamic.contains("hidden_weak"));
     assert!(!dynamic.contains("protected_weak"));
 
@@ -595,12 +565,7 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
         "linking merged-visibility library failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let dynsym = Command::new(readelf())
-        .args(["--dyn-syms", "-W"])
-        .arg(&library)
-        .output()
-        .unwrap();
-    let dynsym = String::from_utf8_lossy(&dynsym.stdout);
+    let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &library);
     assert!(!dynsym.lines().any(|line| line.ends_with(" hidden_defined")));
     assert!(
         !dynsym
@@ -618,12 +583,7 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
             .any(|line| line.ends_with(" weak_hidden_defined")),
         "weak hidden declaration leaked into dynsym:\n{dynsym}"
     );
-    let symtab = Command::new(readelf())
-        .args(["--syms", "-W"])
-        .arg(&library)
-        .output()
-        .unwrap();
-    let symtab = String::from_utf8_lossy(&symtab.stdout);
+    let symtab = readelf_stdout(&["--syms", "-W"], &library);
     for (name, visibility) in [
         ("hidden_defined", "HIDDEN"),
         ("protected_defined", "PROTECTED"),

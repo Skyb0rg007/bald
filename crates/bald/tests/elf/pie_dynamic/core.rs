@@ -4,6 +4,7 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
+use bald_test_support_dynamic::driver::*;
 use std::process::Command;
 
 #[test]
@@ -32,18 +33,12 @@ int main() {
     )
     .unwrap();
     let exe = t.path("exc.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("g++")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("g++", &t)
+            .args(["-no-pie", "-o"])
+            .arg(&exe)
+            .arg(&src),
+        "g++",
     );
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "dyn\n");
@@ -76,19 +71,7 @@ int main(void) { printf("%p %d\n", (void *)&global_var, global_var); return 7; }
     )
     .unwrap();
     let exe = t.path("aslr.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .arg("-o")
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    output_ok(with_bald("gcc", &t).arg("-o").arg(&exe).arg(&src), "gcc");
 
     // ET_DYN (type 3).
     let bytes = std::fs::read(&exe).unwrap();
@@ -134,19 +117,7 @@ int main() {
     )
     .unwrap();
     let exe = t.path("p.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("g++")
-        .arg(format!("-B{}", bdir.display()))
-        .arg("-o")
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    output_ok(with_bald("g++", &t).arg("-o").arg(&exe).arg(&src), "g++");
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "caught\n");
     assert_eq!(res.status.code(), Some(24));
@@ -178,20 +149,16 @@ fn main() {
     .unwrap();
     let exe = t.path("hi.out");
     let bdir = bald_as_ld(&t);
-    let out = Command::new("rustc")
-        .arg("-C")
-        .arg(format!("link-arg=-B{}", bdir.display()))
-        .arg("-o")
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("rustc")
+            .arg("-C")
+            .arg(format!("link-arg=-B{}", bdir.display()))
+            .arg("-o")
+            .arg(&exe)
+            .arg(&src),
+        "rustc",
     );
-    let res = Command::new(&exe).output().unwrap();
+    let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "r1-r2-r3\n");
     assert_eq!(res.status.code(), Some(19));
 }
@@ -263,19 +230,7 @@ int main() { printf("v=%d\n", g.v); return g.v == 88 ? 0 : 1; }
     )
     .unwrap();
     let exe = t.path("g.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("g++")
-        .arg(format!("-B{}", bdir.display()))
-        .arg("-o")
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    output_ok(with_bald("g++", &t).arg("-o").arg(&exe).arg(&src), "g++");
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "v=88\n");
     assert_eq!(res.status.code(), Some(0));

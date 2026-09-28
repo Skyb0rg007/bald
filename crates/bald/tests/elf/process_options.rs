@@ -4,6 +4,7 @@
 //! `--repro`, `-run`, `--perf`, `--quick-exit`, `--fork`, `--detach`).
 
 use bald_test_support_base::elf_core::*;
+use bald_test_support_dynamic::driver::*;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -32,17 +33,9 @@ fn ok(out: &Output) {
 
 fn untar(tar: &Path, into: &Path) {
     std::fs::create_dir_all(into).unwrap();
-    let out = Command::new("tar")
-        .arg("xf")
-        .arg(tar)
-        .arg("-C")
-        .arg(into)
-        .output()
-        .expect("run tar");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("tar").arg("xf").arg(tar).arg("-C").arg(into),
+        "tar",
     );
 }
 
@@ -272,16 +265,12 @@ fn no_quick_exit_runs_exit_handlers() {
     )
     .unwrap();
     let shim = t.path("marker.so");
-    let out = Command::new("cc")
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&shim)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("cc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&shim)
+            .arg(&src),
+        "cc",
     );
     let marker = t.path("marker");
     let out = Command::new(BALD)
@@ -328,11 +317,7 @@ fn outputs_that_are_not_regular_files_are_written_through() {
         std::thread::spawn(move || std::fs::read(fifo).unwrap())
     };
     let (_, output) = t.link(&["-o", fifo.to_str().unwrap()]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_success(&output);
     let received = reader.join().unwrap();
     use std::os::unix::fs::FileTypeExt;
     assert!(

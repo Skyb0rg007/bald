@@ -26,17 +26,13 @@ fn shared_gc_keeps_exported_definitions_live() {
     .unwrap();
     let dir = t.dir.path().to_str().unwrap().to_string();
     let exe = t.path("m.out");
-    let out = Command::new("gcc")
-        .arg("-o")
-        .arg(&exe)
-        .arg(&mainsrc)
-        .args(["-L", &dir, "-lkeep"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .arg("-o")
+            .arg(&exe)
+            .arg(&mainsrc)
+            .args(["-L", &dir, "-lkeep"]),
+        "gcc",
     );
     let run = Command::new(&exe)
         .env("LD_LIBRARY_PATH", &dir)

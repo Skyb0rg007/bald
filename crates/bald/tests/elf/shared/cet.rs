@@ -52,22 +52,16 @@ fn ibt_outputs_get_landing_pads_in_the_plt_and_still_bind_lazily() {
     let rpath = format!("-Wl,-rpath,{}", t.path("").display());
     let main = t.path("main.c");
     std::fs::write(&main, PROGRAM).unwrap();
-    let bdir = bald_as_ld(&t);
     for (pie, bind) in [("-pie", "-Wl,-z,lazy"), ("-no-pie", "-Wl,-z,now")] {
         let program = t.path("main");
-        let output = Command::new("gcc")
-            .arg(format!("-B{}", bdir.display()))
-            .args(["-fcf-protection=full", pie, bind, "-o"])
-            .arg(&program)
-            .arg(&main)
-            .arg(&library)
-            .arg(&rpath)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
+        output_ok(
+            with_bald("gcc", &t)
+                .args(["-fcf-protection=full", pie, bind, "-o"])
+                .arg(&program)
+                .arg(&main)
+                .arg(&library)
+                .arg(&rpath),
+            "gcc",
         );
         let output = run(&program);
         assert_eq!(output.status.code(), Some(42), "{pie} {bind}");
@@ -141,16 +135,12 @@ fn i386_program_properties_use_the_elf32_layout() {
         return;
     }
     let exe = t.path("start");
-    let output = Command::new(bald_test_support_base::bald_executable())
-        .args(["-m", "elf_i386", "-z", "ibt", "-z", "x86-64-v2", "-o"])
-        .arg(&exe)
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    output_ok(
+        Command::new(bald_test_support_base::bald_executable())
+            .args(["-m", "elf_i386", "-z", "ibt", "-z", "x86-64-v2", "-o"])
+            .arg(&exe)
+            .arg(&object),
+        "bald",
     );
     let text = notes(&exe);
     assert!(
