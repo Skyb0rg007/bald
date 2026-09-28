@@ -1,10 +1,32 @@
 //! Windows PE/COFF core and end-to-end runtime tests.
 
+use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::*;
 use std::{
     path::{Path, PathBuf},
     process::Command,
 };
+
+/// A DLL whose exported `<name>_dispatch` is an absolute (base-relocated)
+/// pointer to a function adding the `bias` DllMain stores on attach.
+fn dispatch_dll_source(name: &str, bias: i32) -> String {
+    format!(
+        r#"
+typedef void *HINSTANCE;
+typedef unsigned long DWORD;
+typedef void *LPVOID;
+static int {name}_bias;
+int DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {{
+    (void)instance; (void)reserved;
+    if (reason == 1) {name}_bias = {bias};
+    return 1;
+}}
+static int add_{name}(int x) {{ return x + {name}_bias; }}
+__declspec(dllexport) int (*{name}_dispatch)(int) = add_{name};
+__declspec(dllexport) int call_{name}(int x) {{ return {name}_dispatch(x); }}
+"#
+    )
+}
 
 #[test]
 fn freestanding_object_links_to_valid_pe32plus() {
@@ -32,33 +54,19 @@ int entry(void){ int r = helper(5); return fp(r) + global; }
         header_field(&exe, "Subsystem").contains("CUI"),
         "not a console subsystem"
     );
-    let entry_rva = u64::from_str_radix(
-        header_field(&exe, "AddressOfEntryPoint").trim_start_matches("0x"),
-        16,
-    )
-    .unwrap();
+    let entry_rva = hex(&header_field(&exe, "AddressOfEntryPoint"));
     assert!(entry_rva >= 0x1000, "entry RVA looks wrong: {entry_rva:#x}");
 
     // The base-relocation directory must carry the fp pointer (a DIR64).
-    let br = Command::new("llvm-readobj")
-        .args(["--coff-basereloc"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let br = String::from_utf8_lossy(&br.stdout);
     assert!(
-        br.contains("DIR64"),
+        readobj(&["--coff-basereloc"], &exe).contains("DIR64"),
         "no DIR64 base relocation for the function pointer"
     );
 }
 
-/// End-to-end: compile with MinGW-w64, link the driver's CRT objects and
-/// library sequence directly with bald, and run through the host PE runner. Covers real
-/// startup, static archives, import libraries (KERNEL32/msvcrt), and — via the
-/// C++ case — that bald's `.pdata` exception directory actually drives SEH
-/// unwinding. It also runs native TLS on two threads and loads two Bald DLLs
-/// with the same preferred base, proving their exports and base relocations
-/// through the Windows loader. Skips unless MinGW and a PE runner are installed.
+/// End-to-end MinGW-w64 programs linked by bald with the driver's CRT objects
+/// and libraries, run through the host PE runner: CRT startup, Win32 imports,
+/// C++ SEH unwinding, native TLS, and two same-base DLLs that must be rebased.
 #[test]
 fn end_to_end_mingw_crt_program_runs() {
     let have = |c: &str| {
@@ -97,19 +105,12 @@ fn end_to_end_mingw_crt_program_runs() {
         let s = t.path(src_name);
         std::fs::write(&s, src).unwrap();
         let object = s.with_extension("o");
-        let compiled = Command::new(cc)
+        run(Command::new(cc)
             .args(["-fno-lto", "-O1", "-c"])
             .args(extra)
             .arg(&s)
             .arg("-o")
-            .arg(&object)
-            .output()
-            .unwrap();
-        assert!(
-            compiled.status.success(),
-            "{cc} compile failed:\n{}",
-            String::from_utf8_lossy(&compiled.stderr)
-        );
+            .arg(&object));
         let find_tool_file = |name: &str| -> Option<PathBuf> {
             let output = Command::new(cc)
                 .arg(format!("-print-file-name={name}"))
@@ -131,7 +132,7 @@ fn end_to_end_mingw_crt_program_runs() {
         let mingw_lib = crt2.parent().unwrap();
         let compiler_rt = find_tool_file("libclang_rt.builtins-x86_64.a");
         let e = t.path(exe);
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        let mut command = Command::new(bald_executable());
         command
             .args(["--no-fork", "-o"])
             .arg(&e)
@@ -194,13 +195,7 @@ fn end_to_end_mingw_crt_program_runs() {
                 "-lkernel32",
             ]);
         }
-        command.arg(&crtend);
-        let out = command.output().unwrap();
-        assert!(
-            out.status.success(),
-            "bald link of {src_name} failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        run(command.arg(&crtend));
         e
     };
 
@@ -293,12 +288,7 @@ int main(void) {
         "tls.exe",
         &[],
     );
-    let tls_dir = Command::new("llvm-readobj")
-        .arg("--coff-tls-directory")
-        .arg(&tls)
-        .output()
-        .unwrap();
-    let tls_dir = String::from_utf8_lossy(&tls_dir.stdout);
+    let tls_dir = readobj(&["--coff-tls-directory"], &tls);
     assert!(
         tls_dir.contains("TLSDirectory") && tls_dir.contains("StartAddressOfRawData"),
         "no native PE TLS directory:\n{tls_dir}"
@@ -307,75 +297,28 @@ int main(void) {
     assert_eq!(out, "tls:42,0\r\n", "TLS was not isolated by thread");
     assert_eq!(code, Some(0), "TLS program failed");
 
-    // 4. Runtime exports + base relocation. Both DLLs have Bald's same default
-    // preferred image base and each contains an absolute function pointer.
-    // They cannot both load there, so successful calls through both pointers
-    // prove that the loader consumed at least one DLL's `.reloc` table.
-    let build_dll = |src_name: &str, src: &str, dll_name: &str| -> PathBuf {
-        let obj = t.cc(src_name, src);
-        let dll = t.path(dll_name);
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    // 5. Runtime exports + base relocation: both DLLs share bald's default
+    // preferred base, so calling through both dispatch pointers proves the
+    // loader applied at least one `.reloc` table.
+    let build_dll = |name: &str, bias: i32| -> PathBuf {
+        let obj = t.cc(&format!("{name}.c"), &dispatch_dll_source(name, bias));
+        let dll = t.path(&format!("{name}.dll"));
+        run(Command::new(bald_executable())
             .args(["--no-fork", "-shared", "-e", "DllMain", "-o"])
             .arg(&dll)
-            .arg(&obj)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "Bald DLL link failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+            .arg(&obj));
         dll
     };
-    let one = build_dll(
-        "one.c",
-        r#"
-typedef void *HINSTANCE;
-typedef unsigned long DWORD;
-typedef void *LPVOID;
-static int one_bias;
-int DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
-    (void)instance; (void)reserved;
-    if (reason == 1) one_bias = 1;
-    return 1;
-}
-static int add_one(int x) { return x + one_bias; }
-__declspec(dllexport) int (*one_dispatch)(int) = add_one;
-__declspec(dllexport) int call_one(int x) { return one_dispatch(x); }
-"#,
-        "one.dll",
-    );
-    let two = build_dll(
-        "two.c",
-        r#"
-typedef void *HINSTANCE;
-typedef unsigned long DWORD;
-typedef void *LPVOID;
-static int two_bias;
-int DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
-    (void)instance; (void)reserved;
-    if (reason == 1) two_bias = 2;
-    return 1;
-}
-static int add_two(int x) { return x + two_bias; }
-__declspec(dllexport) int (*two_dispatch)(int) = add_two;
-__declspec(dllexport) int call_two(int x) { return two_dispatch(x); }
-"#,
-        "two.dll",
-    );
+    let one = build_dll("one", 1);
+    let two = build_dll("two", 2);
     assert_eq!(
         header_field(&one, "ImageBase"),
         header_field(&two, "ImageBase"),
         "test DLLs need the same preferred base to force relocation"
     );
     for dll in [&one, &two] {
-        let relocs = Command::new("llvm-readobj")
-            .arg("--coff-basereloc")
-            .arg(dll)
-            .output()
-            .unwrap();
         assert!(
-            String::from_utf8_lossy(&relocs.stdout).contains("DIR64"),
+            readobj(&["--coff-basereloc"], dll).contains("DIR64"),
             "{} has no DIR64 relocation for its dispatch pointer",
             dll.display()
         );
@@ -407,10 +350,8 @@ int main(void) {
     assert_eq!(out, "dll:42,42\r\n", "DLL exports returned wrong values");
     assert_eq!(code, Some(0), "DLL loader/relocation program failed");
 
-    // Link a second consumer against one.dll's import library. This takes the
-    // ordinary loader/IAT path and covers a code import plus an exported data
-    // symbol whose value is itself an absolute, base-relocated function
-    // pointer.
+    // A second consumer imports one.dll through its import library (IAT path):
+    // a code import plus the exported, base-relocated function pointer.
     let one_lib = t
         .import_lib("one", &["call_one", "one_dispatch"])
         .expect("llvm-dlltool disappeared after the tool probe");

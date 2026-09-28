@@ -1,7 +1,18 @@
 //! Windows ARM64 PE/COFF tests.
 
+use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::*;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// An lld-link reference image for `/machine:<machine>` with entry `entry`.
+fn link_lld_machine(t: &P, out: &str, machine: &str, inputs: &[&Path]) -> PathBuf {
+    let exe = t.path(out);
+    run(lld_link("entry", &exe)
+        .arg(format!("/machine:{machine}"))
+        .args(inputs));
+    exe
+}
 
 /// ARM64 (aarch64) PE: the same pipeline with the ARM64 relocations —
 /// PAGEBASE_REL21 (adrp), PAGEOFFSET_12 (ldr/add), ADDR64 (+DIR64 base reloc),
@@ -31,57 +42,16 @@ int entry(void){ int r = helper(5); return fp(r) + global; }
     );
     assert_eq!(header_field(&exe, "Magic"), "0x20B");
     let image_base = 0x1_4000_0000u64;
-    let text_rva = u64::from_str_radix(
-        header_field(&exe, "BaseOfCode").trim_start_matches("0x"),
-        16,
-    )
-    .unwrap();
+    let text_rva = hex(&header_field(&exe, "BaseOfCode"));
     // fp (ADDR64) must resolve to ImageBase + a code RVA and carry a DIR64.
-    let secs = Command::new("llvm-readobj")
-        .args(["--sections"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let secs = String::from_utf8_lossy(&secs.stdout);
-    let (mut name, mut drva, mut dsz) = (String::new(), 0u64, 0u64);
-    for l in secs.lines() {
-        let tl = l.trim();
-        if let Some(v) = tl.strip_prefix("Name:") {
-            name = v.trim().split(' ').next().unwrap().to_string();
-        } else if let Some(v) = tl.strip_prefix("VirtualAddress:") {
-            if name == ".data" {
-                drva = u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).unwrap();
-            }
-        } else if let Some(v) = tl.strip_prefix("VirtualSize:")
-            && name == ".data"
-        {
-            dsz = u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).unwrap();
-        }
-    }
-    let mut found = None;
-    let mut off = 0;
-    while off + 8 <= dsz {
-        let v = u64::from_le_bytes(read_at_rva(&exe, drva + off, 8).try_into().unwrap());
-        if v >= image_base && v < image_base + 0x100000 {
-            found = Some(v);
-            break;
-        }
-        off += 8;
-    }
-    let ptr = found.expect("no fn pointer in .data");
+    let (data_rva, ptr) = first_pointer_in(&exe, b".data", image_base..image_base + 0x100000);
     let rva = ptr - image_base;
     assert!(
-        rva >= text_rva && rva < drva,
+        rva >= text_rva && rva < data_rva,
         "ADDR64 fn pointer {ptr:#x} not in .text"
     );
-
-    let br = Command::new("llvm-readobj")
-        .args(["--coff-basereloc"])
-        .arg(&exe)
-        .output()
-        .unwrap();
     assert!(
-        String::from_utf8_lossy(&br.stdout).contains("DIR64"),
+        readobj(&["--coff-basereloc"], &exe).contains("DIR64"),
         "no DIR64 base reloc"
     );
 }
@@ -91,7 +61,7 @@ int entry(void){ int r = helper(5); return fp(r) + global; }
 /// establish runtime order; command-line concatenation gives the wrong image.
 #[test]
 fn grouped_section_contributions_are_lexically_ordered() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools or lld-link unavailable");
         return;
     }
@@ -120,19 +90,11 @@ fn grouped_section_contributions_are_lexically_ordered() {
         let late = t.cc_target(target, &format!("group_late_{tag}.s"), late);
         let early = t.cc_target(target, &format!("group_early_{tag}.s"), early);
         let bald = t.link_bald(&format!("grouped_{tag}.exe"), "entry", &[&late, &early]);
-        let lld = t.path(&format!("grouped_{tag}_lld.exe"));
-        let output = Command::new("lld-link")
-            .arg(format!("/machine:{machine}"))
-            .args(["/entry:entry", "/subsystem:console", "/nodefaultlib"])
-            .arg(format!("/out:{}", lld.display()))
-            .arg(&late)
-            .arg(&early)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "lld-link {tag}: {}",
-            String::from_utf8_lossy(&output.stderr)
+        let lld = link_lld_machine(
+            &t,
+            &format!("grouped_{tag}_lld.exe"),
+            machine,
+            &[&late, &early],
         );
         let bald_data = pe_section_bytes(&bald, b".rdata");
         let lld_data = pe_section_bytes(&lld, b".rdata");
@@ -146,7 +108,7 @@ fn grouped_section_contributions_are_lexically_ordered() {
 /// leaving their fields untouched corrupts the consumer's section/offset pair.
 #[test]
 fn allocated_section_relative_relocations_match_lld() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools or lld-link unavailable");
         return;
     }
@@ -163,18 +125,11 @@ fn allocated_section_relative_relocations_match_lld() {
              .globl reloc_values\nreloc_values:\n.secidx target\n.secrel32 target\n",
         );
         let bald = t.link_bald(&format!("section_pair_{tag}.exe"), "entry", &[&object]);
-        let lld = t.path(&format!("section_pair_{tag}_lld.exe"));
-        let output = Command::new("lld-link")
-            .arg(format!("/machine:{machine}"))
-            .args(["/entry:entry", "/subsystem:console", "/nodefaultlib"])
-            .arg(format!("/out:{}", lld.display()))
-            .arg(&object)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "lld-link {tag}: {}",
-            String::from_utf8_lossy(&output.stderr)
+        let lld = link_lld_machine(
+            &t,
+            &format!("section_pair_{tag}_lld.exe"),
+            machine,
+            &[&object],
         );
 
         let bald_data = pe_section_bytes(&bald, b".data");
@@ -190,7 +145,7 @@ fn allocated_section_relative_relocations_match_lld() {
             "{tag} SECTION relocation was left unapplied"
         );
         assert_eq!(
-            u32::from_le_bytes(bald_data[0x23a..0x23e].try_into().unwrap()),
+            read_u32(&bald_data, 0x23a),
             0x234,
             "{tag} SECREL relocation did not encode the target's section offset"
         );
@@ -203,7 +158,7 @@ fn allocated_section_relative_relocations_match_lld() {
 /// so neither half can accidentally pass while left as zero.
 #[test]
 fn clang_tls_section_relative_relocations_match_lld() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools or lld-link unavailable");
         return;
     }
@@ -222,36 +177,28 @@ fn clang_tls_section_relative_relocations_match_lld() {
         let code = t.cc_target(target, &format!("tls_code_{tag}.c"), source);
         let data = t.cc_target(target, &format!("tls_data_{tag}.s"), tls_data);
         let bald = t.link_bald(&format!("tls_reloc_{tag}.exe"), "entry", &[&code, &data]);
-        let lld = t.path(&format!("tls_reloc_{tag}_lld.exe"));
-        let output = Command::new("lld-link")
-            .arg(format!("/machine:{machine}"))
-            .args(["/entry:entry", "/subsystem:console", "/nodefaultlib"])
-            .arg(format!("/out:{}", lld.display()))
-            .arg(&code)
-            .arg(&data)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "lld-link {tag}: {}",
-            String::from_utf8_lossy(&output.stderr)
+        let lld = link_lld_machine(
+            &t,
+            &format!("tls_reloc_{tag}_lld.exe"),
+            machine,
+            &[&code, &data],
         );
         let bald_text = pe_section_bytes(&bald, b".text");
         let lld_text = pe_section_bytes(&lld, b".text");
 
         if tag == "amd64" {
             let at = coff_relocation_offset(&code, "IMAGE_REL_AMD64_SECREL", "tls_value");
-            let bald_value = u32::from_le_bytes(bald_text[at..at + 4].try_into().unwrap());
-            let lld_value = u32::from_le_bytes(lld_text[at..at + 4].try_into().unwrap());
+            let bald_value = read_u32(&bald_text, at);
+            let lld_value = read_u32(&lld_text, at);
             assert_eq!(bald_value, lld_value, "AMD64 TLS SECREL differs from lld");
             assert_eq!(bald_value, 0x5120, "AMD64 TLS SECREL was left unapplied");
         } else {
             let high = coff_relocation_offset(&code, "IMAGE_REL_ARM64_SECREL_HIGH12A", "tls_value");
             let low = coff_relocation_offset(&code, "IMAGE_REL_ARM64_SECREL_LOW12L", "tls_value");
-            let bald_high = u32::from_le_bytes(bald_text[high..high + 4].try_into().unwrap());
-            let lld_high = u32::from_le_bytes(lld_text[high..high + 4].try_into().unwrap());
-            let bald_low = u32::from_le_bytes(bald_text[low..low + 4].try_into().unwrap());
-            let lld_low = u32::from_le_bytes(lld_text[low..low + 4].try_into().unwrap());
+            let bald_high = read_u32(&bald_text, high);
+            let lld_high = read_u32(&lld_text, high);
+            let bald_low = read_u32(&bald_text, low);
+            let lld_low = read_u32(&lld_text, low);
             assert_eq!(
                 bald_high, lld_high,
                 "ARM64 high TLS SECREL differs from lld"
@@ -270,7 +217,7 @@ fn clang_tls_section_relative_relocations_match_lld() {
 /// encoding differs from scalar load/store sizes.
 #[test]
 fn arm64_page_relocations_preserve_addends_and_vector_scale() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools or lld-link unavailable");
         return;
     }
@@ -289,31 +236,14 @@ fn arm64_page_relocations_preserve_addends_and_vector_scale() {
          .byte 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n",
     );
     let bald = t.link_bald("vector_page.exe", "entry", &[&code, &data]);
-    let lld = t.path("vector_page_lld.exe");
-    let output = Command::new("lld-link")
-        .args([
-            "/machine:arm64",
-            "/entry:entry",
-            "/subsystem:console",
-            "/nodefaultlib",
-        ])
-        .arg(format!("/out:{}", lld.display()))
-        .arg(&code)
-        .arg(&data)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "lld-link: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let lld = link_lld_machine(&t, "vector_page_lld.exe", "arm64", &[&code, &data]);
 
     let adrp = coff_relocation_offset(&code, "IMAGE_REL_ARM64_PAGEBASE_REL21", "block");
     let ldr = coff_relocation_offset(&code, "IMAGE_REL_ARM64_PAGEOFFSET_12L", "block");
     for (name, exe) in [("bald", &bald), ("lld", &lld)] {
         let (text_rva, text) = pe_section(exe, b".text");
         let (data_rva, _) = pe_section(exe, b".data");
-        let adrp_word = u32::from_le_bytes(text[adrp..adrp + 4].try_into().unwrap());
+        let adrp_word = read_u32(&text, adrp);
         let encoded = (((adrp_word >> 29) & 0x3) | ((adrp_word >> 3) & 0x1f_fffc)) as i64;
         let page_delta = (encoded << 43) >> 43;
         let resolved_page = (((text_rva + adrp as u64) as i64 >> 12) + page_delta) << 12;
@@ -323,7 +253,7 @@ fn arm64_page_relocations_preserve_addends_and_vector_scale() {
             "{name} discarded ADRP's implicit +16 addend"
         );
 
-        let ldr_word = u32::from_le_bytes(text[ldr..ldr + 4].try_into().unwrap());
+        let ldr_word = read_u32(&text, ldr);
         assert_eq!(
             (ldr_word >> 10) & 0xfff,
             0,
@@ -339,7 +269,7 @@ fn arm64_page_relocations_preserve_addends_and_vector_scale() {
 /// large fixture or output files.
 #[test]
 fn arm64_out_of_range_branches_use_veneers() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools or lld-link unavailable");
         return;
     }
@@ -376,30 +306,14 @@ fn arm64_out_of_range_branches_use_veneers() {
         assert_eq!(coff_relocation_offset(&object, relocation, "target"), 0);
 
         let bald = t.link_bald(&format!("{name}.exe"), "entry", &[&object]);
-        let lld = t.path(&format!("{name}_lld.exe"));
-        let output = Command::new("lld-link")
-            .args([
-                "/machine:arm64",
-                "/entry:entry",
-                "/subsystem:console",
-                "/nodefaultlib",
-            ])
-            .arg(format!("/out:{}", lld.display()))
-            .arg(&object)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "lld-link {name}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let lld = link_lld_machine(&t, &format!("{name}_lld.exe"), "arm64", &[&object]);
 
         for (linker, exe, target_section) in
             [("bald", &bald, b".bss".as_slice()), ("lld", &lld, b".data")]
         {
             let (text_rva, text) = pe_section(exe, b".text");
             assert!(text.len() >= 16, "{linker} emitted no {name} veneer");
-            let branch = u32::from_le_bytes(text[..4].try_into().unwrap());
+            let branch = read_u32(&text, 0);
             let encoded_words = match name {
                 "branch26" => branch & 0x03ff_ffff,
                 "branch19" => (branch >> 5) & 0x0007_ffff,
@@ -459,18 +373,11 @@ fn arm64_branch_to_misaligned_symbol_is_rejected() {
         "misaligned_target.s",
         ".text\n.byte 0\n.globl target\ntarget:\n ret\n",
     );
-    let output = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-e", "entry", "-o"])
-        .arg(t.path("misaligned.exe"))
-        .arg(&code)
-        .arg(&target)
-        .output()
-        .unwrap();
-    assert!(
-        !output.status.success(),
-        "misaligned branch unexpectedly linked"
+    let error = run_err(
+        bald("entry", &t.path("misaligned.exe"))
+            .arg(&code)
+            .arg(&target),
     );
-    let error = String::from_utf8_lossy(&output.stderr);
     assert!(
         error.contains("BRANCH26") && error.contains("misaligned"),
         "wrong diagnostic: {error}"
@@ -518,49 +425,33 @@ fn arm64_imports_from_a_dll() {
         return;
     }
     let t = P::new();
-    let Some(lib) = t.import_lib("kernel32", &["ExitProcess"]) else {
+    if !has("llvm-dlltool") {
         eprintln!("skipping: llvm-dlltool unavailable");
         return;
-    };
-    // Rebuild the import lib for arm64 (the shared helper targets x86-64).
+    }
+    // `P::import_lib` targets x86-64, so build the arm64 import library here.
     let def = t.path("k.def");
     std::fs::write(&def, "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\n").unwrap();
     let alib = t.path("kernel32_arm64.lib");
-    let out = Command::new("llvm-dlltool")
+    run(Command::new("llvm-dlltool")
         .args(["-m", "arm64", "-d"])
         .arg(&def)
         .arg("-l")
-        .arg(&alib)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "llvm-dlltool: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let _ = lib;
+        .arg(&alib));
     let o = t.cc_arm64(
         "ai.c",
         "__declspec(dllimport) void __stdcall ExitProcess(unsigned);\nvoid mainCRTStartup(void){ ExitProcess(42); }\n",
     );
     let exe = t.link_bald("ai.exe", "mainCRTStartup", &[&o, &alib]);
-    let imp = Command::new("llvm-readobj")
-        .args(["--coff-imports"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let imp = String::from_utf8_lossy(&imp.stdout);
+    let imp = readobj(&["--coff-imports"], &exe);
     assert!(
         imp.contains("kernel32.dll") && imp.contains("ExitProcess"),
         "import missing:\n{imp}"
     );
     // The code must reference the IAT via adrp/ldr and branch (br).
-    let dis = Command::new("llvm-objdump")
+    let dis = run(Command::new("llvm-objdump")
         .args(["-d", "--section=.text"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let dis = String::from_utf8_lossy(&dis.stdout);
+        .arg(&exe));
     assert!(
         dis.contains("adrp") && dis.contains("ldr") && dis.contains("br"),
         "expected adrp/ldr/br to the IAT:\n{dis}"
@@ -595,38 +486,17 @@ fn duplicate_import_name_uses_the_first_library() {
         "__declspec(dllimport) int same_name(void);\nint mainCRTStartup(void){return same_name();}\n",
     );
     let exe = t.link_bald("ordered.exe", "mainCRTStartup", &[&object, &first, &second]);
-    let imports = Command::new("llvm-readobj")
-        .arg("--coff-imports")
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let imports = String::from_utf8_lossy(&imports.stdout);
+    let imports = readobj(&["--coff-imports"], &exe);
     assert!(imports.contains("first.dll"), "{imports}");
     assert!(!imports.contains("second.dll"), "{imports}");
 
-    if Command::new("lld-link").arg("--version").output().is_ok() {
-        let reference = t.path("ordered-lld.exe");
-        let output = Command::new("lld-link")
-            .args([
-                "/entry:mainCRTStartup",
-                "/subsystem:console",
-                "/nodefaultlib",
-            ])
-            .arg(format!("/out:{}", reference.display()))
-            .args([&object, &first, &second])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "lld-link: {}",
-            String::from_utf8_lossy(&output.stderr)
+    if has("lld-link") {
+        let reference = t.link_lld(
+            "ordered-lld.exe",
+            "mainCRTStartup",
+            &[&object, &first, &second],
         );
-        let reference_imports = Command::new("llvm-readobj")
-            .arg("--coff-imports")
-            .arg(reference)
-            .output()
-            .unwrap();
-        let reference_imports = String::from_utf8_lossy(&reference_imports.stdout);
+        let reference_imports = readobj(&["--coff-imports"], &reference);
         assert!(
             reference_imports.contains("first.dll"),
             "{reference_imports}"
@@ -640,12 +510,7 @@ fn duplicate_import_name_uses_the_first_library() {
 
 #[test]
 fn ordinal_only_import_sets_the_pe32plus_ordinal_flag() {
-    if !tools()
-        || Command::new("llvm-dlltool")
-            .arg("--version")
-            .output()
-            .is_err()
-    {
+    if !tools() || !has("llvm-dlltool") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -657,32 +522,21 @@ fn ordinal_only_import_sets_the_pe32plus_ordinal_flag() {
     )
     .unwrap();
     let library = t.path("ordinal.lib");
-    let dlltool = Command::new("llvm-dlltool")
+    run(Command::new("llvm-dlltool")
         .args(["-m", "i386:x86-64", "-d"])
         .arg(&definition)
         .arg("-l")
-        .arg(&library)
-        .output()
-        .unwrap();
-    assert!(
-        dlltool.status.success(),
-        "llvm-dlltool: {}",
-        String::from_utf8_lossy(&dlltool.stderr)
-    );
+        .arg(&library));
     let object = t.cc(
         "ordinal.c",
         "__declspec(dllimport) int OrdinalOnly(void);\nint mainCRTStartup(void){return OrdinalOnly();}\n",
     );
     let exe = t.link_bald("ordinal.exe", "mainCRTStartup", &[&object, &library]);
 
-    let image = std::fs::read(&exe).unwrap();
-    let pe = u32::from_le_bytes(image[0x3c..0x40].try_into().unwrap()) as usize;
-    let optional = pe + 24;
-    let import_rva =
-        u32::from_le_bytes(image[optional + 120..optional + 124].try_into().unwrap()) as u64;
+    let import_rva = u64::from(pe_data_directory(&exe, 1).0);
     assert_ne!(import_rva, 0, "missing import directory");
     let descriptor = read_at_rva(&exe, import_rva, 20);
-    let lookup_rva = u32::from_le_bytes(descriptor[..4].try_into().unwrap()) as u64;
+    let lookup_rva = u64::from(read_u32(&descriptor, 0));
     let lookup = u64::from_le_bytes(read_at_rva(&exe, lookup_rva, 8).try_into().unwrap());
     assert_eq!(
         lookup,
@@ -691,10 +545,7 @@ fn ordinal_only_import_sets_the_pe32plus_ordinal_flag() {
     );
 }
 
-/// A PE image has one machine type. Accepting both AMD64 and ARM64 objects in
-/// one link used the first object's header while relocating each contribution
-/// according to its own architecture, producing a hybrid image no loader can
-/// execute.
+/// A PE image has one machine type, so AMD64 and ARM64 objects cannot mix.
 #[test]
 fn mixed_coff_machines_are_rejected() {
     if !tools() {
@@ -704,17 +555,7 @@ fn mixed_coff_machines_are_rejected() {
     let t = P::new();
     let amd64 = t.cc("x64.c", "int entry(void){return 1;}\n");
     let arm64 = t.cc_arm64("arm64.c", "int other(void){return 2;}\n");
-    let output = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-e", "entry", "-o"])
-        .arg(t.path("mixed.exe"))
-        .args([&amd64, &arm64])
-        .output()
-        .unwrap();
-    assert!(
-        !output.status.success(),
-        "mixed-machine link unexpectedly succeeded"
-    );
-    let error = String::from_utf8_lossy(&output.stderr);
+    let error = run_err(bald("entry", &t.path("mixed.exe")).args([&amd64, &arm64]));
     assert!(
         error.contains("does not match output machine"),
         "unexpected diagnostic: {error}"
@@ -732,7 +573,7 @@ fn delayed_imports_preserve_arm64_integer_vector_and_indirect_result_arguments()
         "int sum(void){return 0;} int mixed(void){return 0;} int aggregate(void){return 0;}",
     );
     let library = t.path("delay-provider.lib");
-    let output = Command::new(bald_test_support_base::bald_executable())
+    run(Command::new(bald_executable())
         .args([
             "--no-fork",
             "/DLL",
@@ -742,10 +583,7 @@ fn delayed_imports_preserve_arm64_integer_vector_and_indirect_result_arguments()
         ])
         .arg(format!("/OUT:{}", t.path("delay-provider.dll").display()))
         .arg(format!("/IMPLIB:{}", library.display()))
-        .arg(provider)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
+        .arg(provider));
     let object = t.cc_arm64("delay-entry.c", r#"
 int _fltused=0;
 struct Big { long long a,b,c; };
@@ -778,7 +616,7 @@ int entry(void){
 }
 "#);
     let image = t.path("arm-delay.exe");
-    let output = Command::new(bald_test_support_base::bald_executable())
+    run(Command::new(bald_executable())
         .args([
             "--no-fork",
             "/ENTRY:entry",
@@ -787,17 +625,8 @@ int entry(void){
             "/OPT:REF,ICF",
         ])
         .arg(format!("/OUT:{}", image.display()))
-        .args([&object, &library])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let dump = Command::new("llvm-readobj")
-        .args(["--coff-imports", "--unwind", "--coff-basereloc"])
-        .arg(&image)
-        .output()
-        .unwrap();
-    assert!(dump.status.success(), "{dump:?}");
-    let dump = String::from_utf8_lossy(&dump.stdout);
+        .args([&object, &library]));
+    let dump = readobj(&["--coff-imports", "--unwind", "--coff-basereloc"], &image);
     for expected in [
         "DelayImport {",
         "delay-provider.dll",

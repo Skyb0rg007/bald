@@ -1,14 +1,63 @@
 //! Windows PE/COFF export tests.
 
+use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::*;
-use std::{path::Path, process::Command};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// `bald --no-fork --dll -o <dll>`, ready for flags and inputs.
+fn bald_dll(dll: &Path) -> Command {
+    let mut command = Command::new(bald_executable());
+    command.args(["--no-fork", "--dll", "-o"]).arg(dll);
+    command
+}
+
+/// `lld-link /dll /noentry /nodefaultlib /out:<dll>`, ready for flags and inputs.
+fn lld_dll(dll: &Path) -> Command {
+    let mut command = Command::new("lld-link");
+    command
+        .args(["/dll", "/noentry", "/nodefaultlib"])
+        .arg(format!("/out:{}", dll.display()));
+    command
+}
+
+/// A local alias `public_answer` at ordinal 9 plus the `process_id` forwarder.
+fn assert_answer_and_forwarder_exports(image: &Path) {
+    let exports = readobj(&["--coff-exports"], image);
+    assert!(exports.contains("Ordinal: 9"), "{exports}");
+    assert!(exports.contains("Name: public_answer"), "{exports}");
+    assert!(exports.contains("Name: process_id"), "{exports}");
+    assert!(
+        exports.contains("ForwardedTo: KERNEL32.GetCurrentProcessId"),
+        "{exports}"
+    );
+}
+
+/// Link `<stem>.c` against `implib` and kernel32 and, when a PE runner exists,
+/// require exit status 42. Returns the client, or None without llvm-dlltool.
+fn assert_client_exits_42(t: &P, stem: &str, source: &str, implib: &Path) -> Option<PathBuf> {
+    let Some(kernel32) = t.import_lib("kernel32", &["ExitProcess"]) else {
+        eprintln!("skipping: llvm-dlltool unavailable");
+        return None;
+    };
+    let client = t.cc(&format!("{stem}.c"), source);
+    let exe = t.link_bald(
+        &format!("{stem}.exe"),
+        "mainCRTStartup",
+        &[&client, implib, &kernel32],
+    );
+    if let Some(mut command) = pe_command(&exe) {
+        assert_eq!(command.output().unwrap().status.code(), Some(42));
+    }
+    Some(exe)
+}
 
 /// `-shared` builds a DLL: bald reads the `/EXPORT:` directives that
 /// `__declspec(dllexport)` puts in `.drectve` and synthesizes the export table
 /// (names sorted, ordinals assigned, IMAGE_FILE_DLL set). Verified vs lld-link.
 #[test]
 fn dll_output_exports_declspec_symbols() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -24,25 +73,13 @@ int internal(int x){ return x; }
     );
     // bald DLL (no CRT, no entry).
     let dll = t.path("d.dll");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    run(Command::new(bald_executable())
         .args(["--no-fork", "-shared", "-o"])
         .arg(&dll)
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald -shared: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+        .arg(&o));
 
     let exports = |exe: &Path| -> Vec<String> {
-        let out = Command::new("llvm-readobj")
-            .args(["--coff-exports"])
-            .arg(exe)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout)
+        readobj(&["--coff-exports"], exe)
             .lines()
             .filter_map(|l| l.trim().strip_prefix("Name:").map(|s| s.trim().to_string()))
             .collect()
@@ -53,12 +90,7 @@ int internal(int x){ return x; }
         vec!["add", "counter", "mul"],
         "unexpected/unsorted exports: {e:?}"
     );
-    let hdr = Command::new("llvm-readobj")
-        .arg("--file-headers")
-        .arg(&dll)
-        .output()
-        .unwrap();
-    let hdr = String::from_utf8_lossy(&hdr.stdout);
+    let hdr = readobj(&["--file-headers"], &dll);
     assert!(hdr.contains("IMAGE_FILE_DLL"), "DLL characteristic not set");
     assert!(
         !hdr.lines().any(|l| l.contains("ExportTableRVA: 0x0")),
@@ -67,19 +99,7 @@ int internal(int x){ return x; }
 
     // lld-link exports the same names in the same order.
     let lld = t.path("d_lld.dll");
-    let out = Command::new("lld-link")
-        .arg("/dll")
-        .arg("/noentry")
-        .arg("/nodefaultlib")
-        .arg(format!("/out:{}", lld.display()))
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "lld-link /dll: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    run(lld_dll(&lld).arg(&o));
     assert_eq!(exports(&dll), exports(&lld), "exports differ from lld-link");
 }
 
@@ -89,7 +109,7 @@ int internal(int x){ return x; }
 /// library so a second image can bind and call it through the Windows loader.
 #[test]
 fn dll_export_aliases_resolve_targets_and_feed_import_libraries() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -101,75 +121,29 @@ fn dll_export_aliases_resolve_targets_and_feed_import_libraries() {
     );
     let dll = t.path("alias.dll");
     let implib = t.path("alias.lib");
-    let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--dll", "--out-implib"])
-        .arg(&implib)
-        .arg("-o")
-        .arg(&dll)
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "bald DLL: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
-
+    run(bald_dll(&dll).arg("--out-implib").arg(&implib).arg(&object));
     let lld = t.path("alias-lld.dll");
-    let linked = Command::new("lld-link")
-        .args(["/dll", "/noentry", "/nodefaultlib"])
-        .arg(format!("/out:{}", lld.display()))
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "lld-link: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
-    let exports = |image: &Path| {
-        let output = Command::new("llvm-readobj")
-            .arg("--coff-exports")
-            .arg(image)
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        String::from_utf8_lossy(&output.stdout).into_owned()
-    };
+    run(lld_dll(&lld).arg(&object));
+    let exports = |image: &Path| readobj(&["--coff-exports"], image);
     let bald_exports = exports(&dll);
     let lld_exports = exports(&lld);
     assert!(bald_exports.contains("Name: answer"), "{bald_exports}");
     assert!(!bald_exports.contains("Name: internal_answer"));
     assert!(lld_exports.contains("Name: answer"), "{lld_exports}");
 
-    let Some(kernel32) = t.import_lib("kernel32", &["ExitProcess"]) else {
-        eprintln!("skipping: llvm-dlltool unavailable");
-        return;
-    };
-    let client = t.cc(
-        "alias_client.c",
+    if let Some(exe) = assert_client_exits_42(
+        &t,
+        "alias_client",
         "__declspec(dllimport) int answer(void);\n\
          __declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
          void mainCRTStartup(void){ ExitProcess(answer()); }\n",
-    );
-    let exe = t.link_bald(
-        "alias_client.exe",
-        "mainCRTStartup",
-        &[&client, &implib, &kernel32],
-    );
-    let imports = Command::new("llvm-readobj")
-        .arg("--coff-imports")
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let imports = String::from_utf8_lossy(&imports.stdout);
-    assert!(
-        imports.contains("alias.dll") && imports.contains("answer"),
-        "{imports}"
-    );
-    if let Some(mut command) = pe_command(&exe) {
-        let run = command.output().unwrap();
-        assert_eq!(run.status.code(), Some(42));
+        &implib,
+    ) {
+        let imports = readobj(&["--coff-imports"], &exe);
+        assert!(
+            imports.contains("alias.dll") && imports.contains("answer"),
+            "{imports}"
+        );
     }
 }
 
@@ -179,7 +153,7 @@ fn dll_export_aliases_resolve_targets_and_feed_import_libraries() {
 /// corresponding address from the DLL itself.
 #[test]
 fn explicit_export_ordinals_noname_and_private_match_lld() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -204,45 +178,21 @@ int internal_data = 9;
     let dll = t.path("ordinal_options.dll");
     let implib = t.path("ordinal_options.lib");
     let definition = t.path("ordinal_options.def");
-    let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--dll", "--out-implib"])
+    run(bald_dll(&dll)
+        .arg("--out-implib")
         .arg(&implib)
         .arg("--output-def")
         .arg(&definition)
-        .arg("-o")
-        .arg(&dll)
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "bald DLL: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
+        .arg(&object));
 
     let lld = t.path("ordinal_options_lld.dll");
     let lld_implib = t.path("ordinal_options_lld.lib");
-    let linked = Command::new("lld-link")
-        .args(["/dll", "/noentry", "/nodefaultlib"])
+    run(lld_dll(&lld)
         .arg(format!("/implib:{}", lld_implib.display()))
-        .arg(format!("/out:{}", lld.display()))
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "lld-link: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
+        .arg(&object));
 
     let export_identity = |image: &Path| {
-        let output = Command::new("llvm-readobj")
-            .arg("--coff-exports")
-            .arg(image)
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        String::from_utf8_lossy(&output.stdout)
+        readobj(&["--coff-exports"], image)
             .lines()
             .map(str::trim)
             .filter(|line| line.starts_with("Ordinal:") || line.starts_with("Name:"))
@@ -267,16 +217,8 @@ int internal_data = 9;
     assert!(definition.contains("alpha @21"), "{definition}");
     assert!(definition.contains("zeta @22"), "{definition}");
 
-    let read_imports = |library: &Path| {
-        let output = Command::new("llvm-readobj")
-            .arg("--coff-imports")
-            .arg(library)
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        String::from_utf8_lossy(&output.stdout).into_owned()
-    };
-    for imports in [read_imports(&implib), read_imports(&lld_implib)] {
+    for library in [&implib, &lld_implib] {
+        let imports = readobj(&["--coff-imports"], library);
         assert!(imports.contains("Name type: ordinal"), "{imports}");
         assert!(imports.contains("Symbol: hidden"), "{imports}");
         assert!(imports.contains("Type: data"), "{imports}");
@@ -284,26 +226,15 @@ int internal_data = 9;
         assert!(!imports.contains("private_fn"), "{imports}");
     }
 
-    let Some(kernel32) = t.import_lib("kernel32", &["ExitProcess"]) else {
-        eprintln!("skipping: llvm-dlltool unavailable");
-        return;
-    };
-    let client = t.cc(
-        "ordinal_client.c",
+    assert_client_exits_42(
+        &t,
+        "ordinal_client",
         "__declspec(dllimport) int hidden(void);\n\
          __declspec(dllimport) extern int public_data;\n\
          __declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
          void mainCRTStartup(void){ ExitProcess(hidden() + public_data); }\n",
+        &implib,
     );
-    let exe = t.link_bald(
-        "ordinal_client.exe",
-        "mainCRTStartup",
-        &[&client, &implib, &kernel32],
-    );
-    if let Some(mut command) = pe_command(&exe) {
-        let run = command.output().unwrap();
-        assert_eq!(run.status.code(), Some(42));
-    }
 }
 
 #[test]
@@ -341,14 +272,7 @@ fn invalid_export_requests_are_diagnosed() {
         ),
     ] {
         let object = t.cc(&format!("bad_export_{tag}.c"), source);
-        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "--dll", "-o"])
-            .arg(t.path(&format!("bad_export_{tag}.dll")))
-            .arg(&object)
-            .output()
-            .unwrap();
-        assert!(!output.status.success(), "{tag} unexpectedly linked");
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = run_err(bald_dll(&t.path(&format!("bad_export_{tag}.dll"))).arg(&object));
         assert!(stderr.contains(expected), "{tag}: {stderr}");
     }
 }
@@ -359,7 +283,7 @@ fn invalid_export_requests_are_diagnosed() {
 /// this DLL and generated definition files preserve the forwarding contract.
 #[test]
 fn forwarded_exports_match_lld_and_bind_through_the_loader() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -372,42 +296,16 @@ fn forwarded_exports_match_lld_and_bind_through_the_loader() {
     let dll = t.path("forwarder.dll");
     let implib = t.path("forwarder.lib");
     let definition = t.path("forwarder.def");
-    let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--dll", "--out-implib"])
+    run(bald_dll(&dll)
+        .arg("--out-implib")
         .arg(&implib)
         .arg("--output-def")
         .arg(&definition)
-        .arg("-o")
-        .arg(&dll)
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "bald DLL: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
-
+        .arg(&object));
     let lld = t.path("forwarder_lld.dll");
-    let linked = Command::new("lld-link")
-        .args(["/dll", "/noentry", "/nodefaultlib"])
-        .arg(format!("/out:{}", lld.display()))
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "lld-link: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
+    run(lld_dll(&lld).arg(&object));
     for image in [&dll, &lld] {
-        let exports = Command::new("llvm-readobj")
-            .arg("--coff-exports")
-            .arg(image)
-            .output()
-            .unwrap();
-        assert!(exports.status.success());
-        let exports = String::from_utf8_lossy(&exports.stdout);
+        let exports = readobj(&["--coff-exports"], image);
         assert!(exports.contains("Ordinal: 1"), "{exports}");
         assert!(exports.contains("Name: forwarded"), "{exports}");
         assert!(
@@ -421,25 +319,14 @@ fn forwarded_exports_match_lld_and_bind_through_the_loader() {
         "{definition}"
     );
 
-    let Some(kernel32) = t.import_lib("kernel32", &["ExitProcess"]) else {
-        eprintln!("skipping: llvm-dlltool unavailable");
-        return;
-    };
-    let client = t.cc(
-        "forwarder_client.c",
+    assert_client_exits_42(
+        &t,
+        "forwarder_client",
         "__declspec(dllimport) unsigned long __stdcall forwarded(void);\n\
          __declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
          void mainCRTStartup(void){ ExitProcess(forwarded() != 0 ? 42 : 41); }\n",
+        &implib,
     );
-    let exe = t.link_bald(
-        "forwarder_client.exe",
-        "mainCRTStartup",
-        &[&client, &implib, &kernel32],
-    );
-    if let Some(mut command) = pe_command(&exe) {
-        let run = command.output().unwrap();
-        assert_eq!(run.status.code(), Some(42));
-    }
 }
 
 /// A local target named only by `/EXPORT:public=target` is live even without
@@ -447,10 +334,7 @@ fn forwarded_exports_match_lld_and_bind_through_the_loader() {
 /// member before the export table resolves the alias.
 #[test]
 fn local_export_aliases_pull_archive_members() {
-    if !tools()
-        || Command::new("llvm-lib").arg("--version").output().is_err()
-        || Command::new("lld-link").arg("--version").output().is_err()
-    {
+    if !tools() || !has("llvm-lib") || !has("lld-link") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -464,74 +348,29 @@ fn local_export_aliases_pull_archive_members() {
         "archive_export_member.c",
         "int archive_answer(void){ return 42; }\n",
     );
-    let library = t.path("archive_export.lib");
-    let archived = Command::new("llvm-lib")
-        .arg(format!("/out:{}", library.display()))
-        .arg(&member)
-        .output()
-        .unwrap();
-    assert!(
-        archived.status.success(),
-        "llvm-lib: {}",
-        String::from_utf8_lossy(&archived.stderr)
-    );
+    let library = t.llvm_lib("archive_export.lib", &[&member]);
 
     let dll = t.path("archive_export.dll");
     let implib = t.path("archive_export_import.lib");
-    let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--dll", "--out-implib"])
+    run(bald_dll(&dll)
+        .arg("--out-implib")
         .arg(&implib)
-        .arg("-o")
-        .arg(&dll)
-        .args([&root, &library])
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "bald DLL: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
+        .args([&root, &library]));
     let lld = t.path("archive_export_lld.dll");
-    let linked = Command::new("lld-link")
-        .args(["/dll", "/noentry", "/nodefaultlib"])
-        .arg(format!("/out:{}", lld.display()))
-        .args([&root, &library])
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "lld-link: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
+    run(lld_dll(&lld).args([&root, &library]));
     for image in [&dll, &lld] {
-        let exports = Command::new("llvm-readobj")
-            .arg("--coff-exports")
-            .arg(image)
-            .output()
-            .unwrap();
-        let exports = String::from_utf8_lossy(&exports.stdout);
+        let exports = readobj(&["--coff-exports"], image);
         assert!(exports.contains("Name: public_answer"), "{exports}");
     }
 
-    let Some(kernel32) = t.import_lib("kernel32", &["ExitProcess"]) else {
-        eprintln!("skipping: llvm-dlltool unavailable");
-        return;
-    };
-    let client = t.cc(
-        "archive_export_client.c",
+    assert_client_exits_42(
+        &t,
+        "archive_export_client",
         "__declspec(dllimport) int public_answer(void);\n\
          __declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
          void mainCRTStartup(void){ ExitProcess(public_answer()); }\n",
+        &implib,
     );
-    let exe = t.link_bald(
-        "archive_export_client.exe",
-        "mainCRTStartup",
-        &[&client, &implib, &kernel32],
-    );
-    if let Some(mut command) = pe_command(&exe) {
-        let run = command.output().unwrap();
-        assert_eq!(run.status.code(), Some(42));
-    }
 }
 
 /// Direct linker arguments use the same export grammar and liveness rules as
@@ -540,10 +379,7 @@ fn local_export_aliases_pull_archive_members() {
 /// library must bind both forms for a real consumer.
 #[test]
 fn command_line_exports_match_lld_and_pull_archive_members() {
-    if !tools()
-        || Command::new("llvm-lib").arg("--version").output().is_err()
-        || Command::new("lld-link").arg("--version").output().is_err()
-    {
+    if !tools() || !has("llvm-lib") || !has("lld-link") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -553,88 +389,36 @@ fn command_line_exports_match_lld_and_pull_archive_members() {
         "command_export_member.c",
         "int archive_answer(void){ return 42; }\n",
     );
-    let library = t.path("command_export.lib");
-    let archived = Command::new("llvm-lib")
-        .arg(format!("/out:{}", library.display()))
-        .arg(&member)
-        .output()
-        .unwrap();
-    assert!(
-        archived.status.success(),
-        "llvm-lib: {}",
-        String::from_utf8_lossy(&archived.stderr)
-    );
+    let library = t.llvm_lib("command_export.lib", &[&member]);
 
     let local_export = "/EXPORT:public_answer=archive_answer,@9";
     let forwarded_export = "/export:process_id=KERNEL32.GetCurrentProcessId";
     let dll = t.path("command_export.dll");
     let implib = t.path("command_export_import.lib");
-    let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--dll", "--out-implib"])
+    run(bald_dll(&dll)
+        .arg("--out-implib")
         .arg(&implib)
-        .args([local_export, forwarded_export, "-o"])
-        .arg(&dll)
-        .args([&root, &library])
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "bald DLL: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
-
-    let lld = t.path("command_export_lld.dll");
-    let linked = Command::new("lld-link")
-        .args(["/dll", "/noentry", "/nodefaultlib"])
         .args([local_export, forwarded_export])
-        .arg(format!("/out:{}", lld.display()))
-        .args([&root, &library])
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "lld-link: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
+        .args([&root, &library]));
+    let lld = t.path("command_export_lld.dll");
+    run(lld_dll(&lld)
+        .args([local_export, forwarded_export])
+        .args([&root, &library]));
     for image in [&dll, &lld] {
-        let exports = Command::new("llvm-readobj")
-            .arg("--coff-exports")
-            .arg(image)
-            .output()
-            .unwrap();
-        assert!(exports.status.success());
-        let exports = String::from_utf8_lossy(&exports.stdout);
-        assert!(exports.contains("Ordinal: 9"), "{exports}");
-        assert!(exports.contains("Name: public_answer"), "{exports}");
-        assert!(exports.contains("Name: process_id"), "{exports}");
-        assert!(
-            exports.contains("ForwardedTo: KERNEL32.GetCurrentProcessId"),
-            "{exports}"
-        );
+        assert_answer_and_forwarder_exports(image);
     }
 
-    let Some(kernel32) = t.import_lib("kernel32", &["ExitProcess"]) else {
-        eprintln!("skipping: llvm-dlltool unavailable");
-        return;
-    };
-    let client = t.cc(
-        "command_export_client.c",
+    assert_client_exits_42(
+        &t,
+        "command_export_client",
         "__declspec(dllimport) int public_answer(void);\n\
          __declspec(dllimport) unsigned long __stdcall process_id(void);\n\
          __declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
          void mainCRTStartup(void){\n\
              ExitProcess(public_answer() == 42 && process_id() != 0 ? 42 : 41);\n\
          }\n",
+        &implib,
     );
-    let exe = t.link_bald(
-        "command_export_client.exe",
-        "mainCRTStartup",
-        &[&client, &implib, &kernel32],
-    );
-    if let Some(mut command) = pe_command(&exe) {
-        let run = command.output().unwrap();
-        assert_eq!(run.status.code(), Some(42));
-    }
 }
 
 /// A module-definition file is a PE control input, not an object. It may
@@ -642,10 +426,7 @@ fn command_line_exports_match_lld_and_pull_archive_members() {
 /// as `/EXPORT:`, and supplies the DLL name recorded in the import library.
 #[test]
 fn module_definition_exports_match_lld_and_bind_at_runtime() {
-    if !tools()
-        || Command::new("llvm-lib").arg("--version").output().is_err()
-        || Command::new("lld-link").arg("--version").output().is_err()
-    {
+    if !tools() || !has("llvm-lib") || !has("lld-link") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -654,17 +435,7 @@ fn module_definition_exports_match_lld_and_bind_at_runtime() {
         "definition_export_member.c",
         "int definition_answer(void){ return 42; }\n",
     );
-    let library = t.path("definition_export.lib");
-    let archived = Command::new("llvm-lib")
-        .arg(format!("/out:{}", library.display()))
-        .arg(&member)
-        .output()
-        .unwrap();
-    assert!(
-        archived.status.success(),
-        "llvm-lib: {}",
-        String::from_utf8_lossy(&archived.stderr)
-    );
+    let library = t.llvm_lib("definition_export.lib", &[&member]);
 
     // `/DEF:` identifies the format; the path need not end in `.def`.
     let definition = t.path("definition_export.exports");
@@ -680,10 +451,8 @@ fn module_definition_exports_match_lld_and_bind_at_runtime() {
     .unwrap();
     let dll = t.path("definition_export_physical.dll");
     let implib = t.path("definition_export_import.lib");
-    let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
+    run(bald_dll(&dll)
         .args([
-            "--no-fork",
-            "--dll",
             "--image-base=0x180000000",
             "--stack=0x500000,0xa000",
             "--heap=0x600000,0xb000",
@@ -692,54 +461,21 @@ fn module_definition_exports_match_lld_and_bind_at_runtime() {
             "--out-implib",
         ])
         .arg(&implib)
-        .arg("-o")
-        .arg(&dll)
         .arg(format!("/DeF:{}", definition.display()))
-        .arg(&library)
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "bald DLL: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
+        .arg(&library));
 
     let lld = t.path("definition_export_lld.dll");
-    let linked = Command::new("lld-link")
+    run(lld_dll(&lld)
         .args([
-            "/dll",
-            "/noentry",
-            "/nodefaultlib",
             "/base:0x180000000",
             "/stack:0x500000,0xa000",
             "/heap:0x600000,0xb000",
             "/version:2.3",
         ])
-        .arg(format!("/out:{}", lld.display()))
         .arg(format!("/def:{}", definition.display()))
-        .arg(&library)
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "lld-link: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
+        .arg(&library));
     for image in [&dll, &lld] {
-        let exports = Command::new("llvm-readobj")
-            .arg("--coff-exports")
-            .arg(image)
-            .output()
-            .unwrap();
-        assert!(exports.status.success());
-        let exports = String::from_utf8_lossy(&exports.stdout);
-        assert!(exports.contains("Ordinal: 9"), "{exports}");
-        assert!(exports.contains("Name: public_answer"), "{exports}");
-        assert!(exports.contains("Name: process_id"), "{exports}");
-        assert!(
-            exports.contains("ForwardedTo: KERNEL32.GetCurrentProcessId"),
-            "{exports}"
-        );
+        assert_answer_and_forwarder_exports(image);
     }
     for (field, expected) in [
         ("MajorImageVersion", "2"),
@@ -754,27 +490,19 @@ fn module_definition_exports_match_lld_and_bind_at_runtime() {
     }
     for image in [&dll, &lld] {
         assert_eq!(
-            u64::from_str_radix(
-                header_field(image, "ImageBase").trim_start_matches("0x"),
-                16
-            )
-            .unwrap(),
+            hex(&header_field(image, "ImageBase")),
             0x1a0000000,
             "{} image base",
             image.display()
         );
     }
-    let import_bytes = std::fs::read(&implib).unwrap();
     assert!(
-        import_bytes
-            .windows(b"declared.dll\0".len())
-            .any(|window| window == b"declared.dll\0"),
+        contains_bytes(&std::fs::read(&implib).unwrap(), b"declared.dll\0"),
         "the definition's LIBRARY name did not reach the import library"
     );
 
-    // A forwarder-only definition has no object from which to infer a target.
-    // `/DEF:` itself must still select PE, with AMD64 as the established
-    // object-free default.
+    // A forwarder-only definition has no object to infer the machine from:
+    // `/DEF:` alone must select PE (AMD64).
     let forward_definition = t.path("forward_only.input");
     std::fs::write(
         &forward_definition,
@@ -782,67 +510,35 @@ fn module_definition_exports_match_lld_and_bind_at_runtime() {
     )
     .unwrap();
     let forward_dll = t.path("forward_only.dll");
-    let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--dll", "-o"])
-        .arg(&forward_dll)
-        .arg(format!("/DEF:{}", forward_definition.display()))
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "forward-only bald DLL: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
-    let exports = Command::new("llvm-readobj")
-        .arg("--coff-exports")
-        .arg(&forward_dll)
-        .output()
-        .unwrap();
-    assert!(
-        exports.status.success(),
-        "{}: {}",
-        forward_dll.display(),
-        String::from_utf8_lossy(&exports.stderr)
-    );
-    let exports = String::from_utf8_lossy(&exports.stdout);
+    run(bald_dll(&forward_dll).arg(format!("/DEF:{}", forward_definition.display())));
+    let exports = readobj(&["--coff-exports"], &forward_dll);
     assert!(exports.contains("Name: tick"), "{exports}");
     assert!(
         exports.contains("ForwardedTo: KERNEL32.GetTickCount"),
         "{exports}"
     );
 
-    let Some(kernel32) = t.import_lib("kernel32", &["ExitProcess"]) else {
-        eprintln!("skipping: llvm-dlltool unavailable");
-        return;
-    };
-    let client = t.cc(
-        "definition_export_client.c",
+    // The consumer loads the definition's logical DLL name, not the physical
+    // output path used above.
+    std::fs::copy(&dll, t.path("declared.dll")).unwrap();
+    assert_client_exits_42(
+        &t,
+        "definition_export_client",
         "__declspec(dllimport) int public_answer(void);\n\
          __declspec(dllimport) unsigned long __stdcall process_id(void);\n\
          __declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
          void mainCRTStartup(void){\n\
              ExitProcess(public_answer() == 42 && process_id() != 0 ? 42 : 41);\n\
          }\n",
+        &implib,
     );
-    // The consumer loads the definition's logical DLL name, independently of
-    // the physical output path used above.
-    std::fs::copy(&dll, t.path("declared.dll")).unwrap();
-    let exe = t.link_bald(
-        "definition_export_client.exe",
-        "mainCRTStartup",
-        &[&client, &implib, &kernel32],
-    );
-    if let Some(mut command) = pe_command(&exe) {
-        let run = command.output().unwrap();
-        assert_eq!(run.status.code(), Some(42));
-    }
 }
 
 /// `/EXPORT` is a PE image feature, not a DLL-only feature. Executables may
 /// expose an export directory without acquiring IMAGE_FILE_DLL semantics.
 #[test]
 fn pe_executables_honor_export_directives() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -853,36 +549,11 @@ fn pe_executables_honor_export_directives() {
          void mainCRTStartup(void){}\n",
     );
     let bald = t.link_bald("exe_export.exe", "mainCRTStartup", &[&object]);
-    let lld = t.path("exe_export_lld.exe");
-    let linked = Command::new("lld-link")
-        .args([
-            "/entry:mainCRTStartup",
-            "/subsystem:console",
-            "/nodefaultlib",
-        ])
-        .arg(format!("/out:{}", lld.display()))
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "lld-link: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
+    let lld = t.link_lld("exe_export_lld.exe", "mainCRTStartup", &[&object]);
     for image in [&bald, &lld] {
-        let exports = Command::new("llvm-readobj")
-            .arg("--coff-exports")
-            .arg(image)
-            .output()
-            .unwrap();
-        let exports = String::from_utf8_lossy(&exports.stdout);
+        let exports = readobj(&["--coff-exports"], image);
         assert!(exports.contains("Name: executable_api"), "{exports}");
-        let headers = Command::new("llvm-readobj")
-            .arg("--file-headers")
-            .arg(image)
-            .output()
-            .unwrap();
-        assert!(!String::from_utf8_lossy(&headers.stdout).contains("IMAGE_FILE_DLL"));
+        assert!(!readobj(&["--file-headers"], image).contains("IMAGE_FILE_DLL"));
     }
 }
 
@@ -905,7 +576,7 @@ fn export_side_outputs_do_not_change_the_image() {
         let library = t.path("side.lib");
         let mut expected = None;
         for (write_def, write_lib) in [(false, false), (true, false), (false, true), (true, true)] {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            let mut command = Command::new(bald_executable());
             command
                 .env("BALD_CACHE", "0")
                 .args(["--no-fork", "-shared", "-o"])
@@ -917,12 +588,7 @@ fn export_side_outputs_do_not_change_the_image() {
             if write_lib {
                 command.arg("--out-implib").arg(&library);
             }
-            let output = command.output().unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            run(&mut command);
             let bytes = std::fs::read(&image).unwrap();
             assert_eq!(expected.get_or_insert_with(|| bytes.clone()), &bytes);
             if write_def {
