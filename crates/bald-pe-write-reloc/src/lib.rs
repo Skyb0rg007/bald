@@ -2,38 +2,19 @@
 
 use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
-use bald_coff_types::IMAGE_FILE_MACHINE_ARM64;
-use bald_coff_types::IMAGE_REL_AMD64_ABSOLUTE;
-use bald_coff_types::IMAGE_REL_AMD64_ADDR32;
-use bald_coff_types::IMAGE_REL_AMD64_ADDR32NB;
-use bald_coff_types::IMAGE_REL_AMD64_ADDR64;
-use bald_coff_types::IMAGE_REL_AMD64_REL32;
-use bald_coff_types::IMAGE_REL_AMD64_REL32_1;
-use bald_coff_types::IMAGE_REL_AMD64_REL32_2;
-use bald_coff_types::IMAGE_REL_AMD64_REL32_3;
-use bald_coff_types::IMAGE_REL_AMD64_REL32_4;
-use bald_coff_types::IMAGE_REL_AMD64_REL32_5;
-use bald_coff_types::IMAGE_REL_AMD64_SECREL;
-use bald_coff_types::IMAGE_REL_AMD64_SECTION;
-use bald_coff_types::IMAGE_REL_ARM64_ABSOLUTE;
-use bald_coff_types::IMAGE_REL_ARM64_ADDR32;
-use bald_coff_types::IMAGE_REL_ARM64_ADDR32NB;
-use bald_coff_types::IMAGE_REL_ARM64_ADDR64;
-use bald_coff_types::IMAGE_REL_ARM64_BRANCH14;
-use bald_coff_types::IMAGE_REL_ARM64_BRANCH19;
-use bald_coff_types::IMAGE_REL_ARM64_BRANCH26;
-use bald_coff_types::IMAGE_REL_ARM64_PAGEBASE_REL21;
-use bald_coff_types::IMAGE_REL_ARM64_PAGEOFFSET_12A;
-use bald_coff_types::IMAGE_REL_ARM64_PAGEOFFSET_12L;
-use bald_coff_types::IMAGE_REL_ARM64_REL21;
-use bald_coff_types::IMAGE_REL_ARM64_REL32;
-use bald_coff_types::IMAGE_REL_ARM64_SECREL;
-use bald_coff_types::IMAGE_REL_ARM64_SECREL_HIGH12A;
-use bald_coff_types::IMAGE_REL_ARM64_SECREL_LOW12A;
-use bald_coff_types::IMAGE_REL_ARM64_SECREL_LOW12L;
-use bald_coff_types::IMAGE_REL_ARM64_SECTION;
-use bald_coff_types::IMAGE_SYM_ABSOLUTE;
-use bald_coff_types::Symbol;
+use bald_coff_types::{
+    IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ABSOLUTE, IMAGE_REL_AMD64_ADDR32,
+    IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_ADDR64, IMAGE_REL_AMD64_REL32,
+    IMAGE_REL_AMD64_REL32_1, IMAGE_REL_AMD64_REL32_2, IMAGE_REL_AMD64_REL32_3,
+    IMAGE_REL_AMD64_REL32_4, IMAGE_REL_AMD64_REL32_5, IMAGE_REL_AMD64_SECREL,
+    IMAGE_REL_AMD64_SECTION, IMAGE_REL_ARM64_ABSOLUTE, IMAGE_REL_ARM64_ADDR32,
+    IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_ADDR64, IMAGE_REL_ARM64_BRANCH14,
+    IMAGE_REL_ARM64_BRANCH19, IMAGE_REL_ARM64_BRANCH26, IMAGE_REL_ARM64_PAGEBASE_REL21,
+    IMAGE_REL_ARM64_PAGEOFFSET_12A, IMAGE_REL_ARM64_PAGEOFFSET_12L, IMAGE_REL_ARM64_REL21,
+    IMAGE_REL_ARM64_REL32, IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECREL_HIGH12A,
+    IMAGE_REL_ARM64_SECREL_LOW12A, IMAGE_REL_ARM64_SECREL_LOW12L, IMAGE_REL_ARM64_SECTION,
+    IMAGE_SYM_ABSOLUTE, Symbol, SymbolId,
+};
 use bald_output_field::Field;
 use bald_pe_write_plan::{
     Def, IMAGE_REL_BASED_ABSOLUTE, IMAGE_REL_BASED_DIR64, IMAGE_REL_BASED_HIGHLOW, NO_RVA,
@@ -57,7 +38,7 @@ pub struct RelocTargetContext<'a, 'data> {
 pub fn resolve_target(
     o: &CoffObject,
     sym: &Symbol,
-    idx: bald_coff_types::SymbolId,
+    idx: SymbolId,
     context: &RelocTargetContext<'_, '_>,
 ) -> Result<RelocTarget> {
     // Bound the parallel local-symbol table independently rather than assume
@@ -317,7 +298,7 @@ fn apply_arm64_imm12(mut output: Field<'_, 4>, imm: u64, range_limit: u32) {
 /// Patch an ARM64 unsigned-immediate load/store. Scalar accesses encode
 /// log2(size) in bits 31:30; a 128-bit SIMD/FP access uses an additional pair
 /// of opcode bits and therefore has scale 4 despite size bits 00.
-pub fn apply_arm64_ldr_offset(file: &mut [u8], field: usize, byte_offset: u64) -> Result<()> {
+fn apply_arm64_ldr_offset(file: &mut [u8], field: usize, byte_offset: u64) -> Result<()> {
     let output = output_field::<4>(file, field)?;
     let orig = output.read_le();
     let mut scale = orig >> 30;
@@ -333,7 +314,7 @@ pub fn apply_arm64_ldr_offset(file: &mut [u8], field: usize, byte_offset: u64) -
 
 /// Patch ADR/ADRP while preserving the signed implicit addend already encoded
 /// in the instruction's split 21-bit immediate.
-pub fn apply_arm64_addr(
+fn apply_arm64_addr(
     file: &mut [u8],
     field: usize,
     target_rva: u64,
@@ -372,7 +353,7 @@ pub fn arm64_branch_offset_fits(delta: i64, bits: u32) -> bool {
     delta & 3 == 0 && fits_signed(delta, bits)
 }
 
-pub fn check_arm64_branch_offset(delta: i64, bits: u32, name: &str) -> Result<()> {
+fn check_arm64_branch_offset(delta: i64, bits: u32, name: &str) -> Result<()> {
     if delta & 3 != 0 {
         bail!("ARM64 {name} relocation has misaligned offset {delta:#x}");
     }
@@ -437,18 +418,37 @@ fn apply_absolute(file: &mut [u8], input: RelocInput) -> Result<()> {
     Ok(())
 }
 
-/// Apply an ARM64 COFF relocation. Page-relative forms (ADRP/ADD/LDR, branches)
-/// are position-independent within the image and need no base relocation; only
-/// the absolute ADDR32/ADDR64 forms do. Instruction immediates are inserted by
-/// read-modify-write so register/opcode bits survive.
-pub fn apply_reloc_arm64(
+/// Patch a B/BL, B.cond/CBZ or TBZ/TBNZ word offset of `bits - 2` bits
+/// starting at instruction bit `lsb`.
+fn apply_arm64_branch(
+    file: &mut [u8],
+    field: usize,
+    delta: i128,
+    bits: u32,
+    lsb: u32,
+    name: &str,
+) -> Result<()> {
+    let delta = i64::try_from(delta)
+        .with_context(|| format!("ARM64 {name} relocation offset exceeds i64"))?;
+    check_arm64_branch_offset(delta, bits, name)?;
+    let width = bits - 2;
+    let imm = ((delta >> 2) & ((1 << width) - 1)) as u32;
+    let mut output = output_field::<4>(file, field)?;
+    let orig = output.read_le();
+    output.write_le(bald_aarch64_encoding::patch_field(orig, lsb, width, imm));
+    Ok(())
+}
+
+/// Apply an ARM64 COFF relocation to a non-absolute target. Page-relative
+/// forms (ADRP/ADD/LDR, branches) are position-independent within the image
+/// and need no base relocation; only the absolute ADDR32/ADDR64 forms do.
+/// Instruction immediates are inserted by read-modify-write so register/opcode
+/// bits survive.
+fn apply_reloc_arm64(
     file: &mut [u8],
     input: RelocInput,
     base_relocs: &mut Vec<(u64, u16)>,
 ) -> Result<()> {
-    if input.target_absolute {
-        return apply_absolute(file, input);
-    }
     let RelocInput {
         target_absolute: _,
         machine: _,
@@ -502,33 +502,18 @@ pub fn apply_reloc_arm64(
         }
         // B/BL: 26-bit signed word offset into bits 25:0.
         IMAGE_REL_ARM64_BRANCH26 => {
-            let delta = i64::try_from(i128::from(target_rva) - i128::from(site_rva))
-                .context("ARM64 BRANCH26 relocation offset exceeds i64")?;
-            check_arm64_branch_offset(delta, 28, "BRANCH26")?;
-            let imm = ((delta >> 2) & 0x3ff_ffff) as u32;
-            let mut output = output_field::<4>(file, field)?;
-            let orig = output.read_le();
-            output.write_le(bald_aarch64_encoding::patch_field(orig, 0, 26, imm));
+            let delta = i128::from(target_rva) - i128::from(site_rva);
+            apply_arm64_branch(file, field, delta, 28, 0, "BRANCH26")?;
         }
         // B.cond / CBZ: 19-bit offset into bits 23:5.
         IMAGE_REL_ARM64_BRANCH19 => {
-            let delta = i64::try_from(i128::from(target_rva) - i128::from(site_rva))
-                .context("ARM64 BRANCH19 relocation offset exceeds i64")?;
-            check_arm64_branch_offset(delta, 21, "BRANCH19")?;
-            let imm = ((delta >> 2) & 0x7ffff) as u32;
-            let mut output = output_field::<4>(file, field)?;
-            let orig = output.read_le();
-            output.write_le(bald_aarch64_encoding::patch_field(orig, 5, 19, imm));
+            let delta = i128::from(target_rva) - i128::from(site_rva);
+            apply_arm64_branch(file, field, delta, 21, 5, "BRANCH19")?;
         }
         // TBZ/TBNZ: 14-bit offset into bits 18:5.
         IMAGE_REL_ARM64_BRANCH14 => {
-            let delta = i64::try_from(i128::from(target_rva) - i128::from(site_rva))
-                .context("ARM64 BRANCH14 relocation offset exceeds i64")?;
-            check_arm64_branch_offset(delta, 16, "BRANCH14")?;
-            let imm = ((delta >> 2) & 0x3fff) as u32;
-            let mut output = output_field::<4>(file, field)?;
-            let orig = output.read_le();
-            output.write_le(bald_aarch64_encoding::patch_field(orig, 5, 14, imm));
+            let delta = i128::from(target_rva) - i128::from(site_rva);
+            apply_arm64_branch(file, field, delta, 16, 5, "BRANCH14")?;
         }
         IMAGE_REL_ARM64_REL32 => {
             let output = output_field::<4>(file, field)?;
@@ -650,7 +635,7 @@ mod tests {
     }
 
     #[test]
-    fn absolute_values_do_not_rebase_in_either_machine_api() {
+    fn absolute_values_do_not_rebase_on_either_machine() {
         for (machine, rtype) in [
             (0x8664, IMAGE_REL_AMD64_ADDR64),
             (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_ADDR64),
@@ -660,11 +645,7 @@ mod tests {
             let mut input = input(machine, rtype, 42, 0x1000);
             input.target_absolute = true;
             input.image_base = 0x140000000;
-            if machine == IMAGE_FILE_MACHINE_ARM64 {
-                apply_reloc_arm64(&mut bytes, input, &mut relocations).unwrap();
-            } else {
-                apply_reloc(&mut bytes, input, &mut relocations).unwrap();
-            }
+            apply_reloc(&mut bytes, input, &mut relocations).unwrap();
             assert_eq!(u64::from_le_bytes(bytes), 42);
             assert!(relocations.is_empty());
         }

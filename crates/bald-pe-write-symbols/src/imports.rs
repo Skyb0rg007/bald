@@ -1,11 +1,11 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
-use bald_coff_types::IMAGE_SYM_UNDEFINED;
+use bald_coff_types::{IMAGE_FILE_MACHINE_ARM64, IMAGE_SYM_UNDEFINED};
 use bald_pe_import as import;
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{ImportSelection, Placement, collect_forced_symbols, select_import};
@@ -63,7 +63,7 @@ pub fn plan<'a>(
             .any(|dll| dll.eq_ignore_ascii_case(&n.dll))
     });
     for needed in &delayed {
-        anyhow::ensure!(
+        ensure!(
             available[needed.symbol.as_str()].import_type == 0,
             "cannot delay-load data symbol {} from {}",
             needed.symbol,
@@ -74,7 +74,7 @@ pub fn plan<'a>(
         &delayed,
         objects
             .first()
-            .is_some_and(|o| o.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_ARM64),
+            .is_some_and(|o| o.header.machine == IMAGE_FILE_MACHINE_ARM64),
     )?;
     let mut idata = import::plan(&needed)?;
     let mixed_out = merge_traditional_imports(sections, &needed, &mut idata)?;
@@ -159,13 +159,14 @@ fn merge_traditional_imports<'a>(
         .dir_off
         .checked_add(descriptor_end)
         .context("mixed import layout exceeds 64 bits")?;
+    let output = &mut sections.outsecs[traditional.out.index()];
     shift_placements(
         &mut sections.placements,
         traditional.out,
         descriptor_insert,
         descriptor_size,
     )?;
-    sections.outsecs[traditional.out.index()].size = sections.outsecs[traditional.out.index()]
+    output.size = output
         .size
         .checked_add(descriptor_size)
         .context("mixed import layout exceeds 64 bits")?;
@@ -188,7 +189,7 @@ fn merge_traditional_imports<'a>(
         iat_insert,
         idata.iat_size,
     )?;
-    sections.outsecs[traditional.out.index()].size = sections.outsecs[traditional.out.index()]
+    output.size = output
         .size
         .checked_add(idata.iat_size)
         .context("mixed import layout exceeds 64 bits")?;
@@ -197,12 +198,11 @@ fn merge_traditional_imports<'a>(
         .checked_add(idata.iat_size)
         .context("mixed import layout exceeds 64 bits")?;
 
-    let body_offset = align_up(sections.outsecs[traditional.out.index()].size, 8);
+    let body_offset = align_up(output.size, 8);
     *idata = import::plan_mixed(needed, descriptor_insert, iat_insert, body_offset)?;
-    sections.outsecs[traditional.out.index()].size = idata.size;
-    sections.outsecs[traditional.out.index()].align =
-        sections.outsecs[traditional.out.index()].align.max(8);
-    sections.outsecs[traditional.out.index()].has_raw = true;
+    output.size = idata.size;
+    output.align = output.align.max(8);
+    output.has_raw = true;
     Ok(Some(traditional.out))
 }
 

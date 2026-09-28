@@ -14,8 +14,9 @@ use bald_pe_write_types::{ExportSymbol, OutputSectionId};
 use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
 use bald_coff_archive::{IMPORT_NAME_ORDINAL, IMPORT_TYPE_CODE, ShortImport};
-use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
-use bald_coff_types::IMAGE_FILE_MACHINE_ARM64;
+use bald_coff_types::{
+    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
+};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -382,7 +383,7 @@ fn avalanche(mut value: u64) -> u64 {
 #[cfg(test)]
 mod guid_hash_tests {
     use bald_coff::CoffObject;
-    use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
+    use bald_coff_types::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64};
 
     use super::{GuidHash, coff_content_digest};
 
@@ -414,7 +415,7 @@ mod guid_hash_tests {
             initial,
             coff_content_digest(&CoffObject::parse("big", &bytes).unwrap())
         );
-        bytes[6..8].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_ARM64.to_le_bytes());
+        bytes[6..8].copy_from_slice(&IMAGE_FILE_MACHINE_ARM64.to_le_bytes());
         assert_ne!(
             initial,
             coff_content_digest(&CoffObject::parse("big", &bytes).unwrap())
@@ -638,20 +639,14 @@ pub fn canonical(name: &[u8]) -> &[u8] {
     }
 }
 
-/// Should this input section be dropped rather than laid out? Link-info /
-/// removable / debug metadata that the loader never sees.
-pub fn is_droppable(o: &CoffObject, section: usize) -> bool {
-    o.is_droppable_section(section)
-}
-
 /// An output section accumulating input contributions.
 pub struct OutSec {
     pub name: Vec<u8>,
     pub chars: u32,
     pub align: u64,
     pub size: u64,     // virtual size (bytes actually used)
-    pub rva: u64,      // assigned below
-    pub file_off: u64, // assigned below (0 for .bss)
+    pub rva: u64,      // assigned by layout
+    pub file_off: u64, // assigned by layout (0 for .bss)
     pub has_raw: bool, // any initialized data?
 }
 
@@ -755,8 +750,7 @@ pub fn incremental_slot(object: &CoffObject<'_>, index: usize) -> u64 {
                     .strip_prefix(*prefix)
                     .is_some_and(|tail| tail.starts_with(b"$"))
         });
-    if eligible && section.characteristics & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
-    {
+    if eligible && section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 {
         bald_input_types::incremental_slot_of(section.size_of_raw_data as u64)
     } else {
         section.size_of_raw_data.max(section.virtual_size) as u64

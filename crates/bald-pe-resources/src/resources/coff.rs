@@ -54,10 +54,10 @@ fn named_entry<'a>(
     entry(out, at, id, offset, true)
 }
 
-fn put16(bytes: &mut [u8], at: usize, value: u16) {
+pub(super) fn put16(bytes: &mut [u8], at: usize, value: u16) {
     bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
 }
-fn put32(bytes: &mut [u8], at: usize, value: u32) {
+pub(super) fn put32(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 fn align4(size: usize) -> Option<usize> {
@@ -185,7 +185,6 @@ pub(super) fn object(inputs: &[Vec<u8>], machine: u16, timestamp: u32) -> Option
         }
     }
     resource.resize(align4(resource.len())?, 0);
-    let leaf_count = u16::try_from(leaves.len()).ok()?;
     let mut data_entries = Vec::with_capacity(leaves.len());
     for (at, language, data) in leaves {
         let offset = resource.len();
@@ -200,8 +199,20 @@ pub(super) fn object(inputs: &[Vec<u8>], machine: u16, timestamp: u32) -> Option
         resource.extend_from_slice(data);
         resource.resize(align4(resource.len())?, 0);
     }
-    let relocations = 60usize.checked_add(resource.len())?;
-    let symbols = relocations.checked_add(usize::from(leaf_count) * 10)?;
+    let relocations: Vec<_> = data_entries.iter().map(|&(at, _)| at).collect();
+    wrap(&resource, &relocations, machine, timestamp)
+}
+
+/// Wraps a `.rsrc` payload in a one-section COFF object with ADDR32NB
+/// relocations at `relocations` against the section symbol `$R000000`.
+pub(super) fn wrap(
+    resource: &[u8],
+    relocations: &[usize],
+    machine: u16,
+    timestamp: u32,
+) -> Option<Vec<u8>> {
+    let reloc_table = 60usize.checked_add(resource.len())?;
+    let symbols = reloc_table.checked_add(relocations.len() * 10)?;
     let mut out = vec![0; symbols.checked_add(22)?];
     put16(&mut out, 0, machine);
     put16(&mut out, 2, 1);
@@ -211,15 +222,15 @@ pub(super) fn object(inputs: &[Vec<u8>], machine: u16, timestamp: u32) -> Option
     out[20..25].copy_from_slice(b".rsrc");
     put32(&mut out, 36, u32::try_from(resource.len()).ok()?);
     put32(&mut out, 40, 60);
-    put32(&mut out, 44, u32::try_from(relocations).ok()?);
-    put16(&mut out, 52, leaf_count);
-    put32(&mut out, 56, 0x4030_0040);
-    out[60..relocations].copy_from_slice(&resource);
-    for (i, &(at, _)) in data_entries.iter().enumerate() {
-        put32(&mut out, relocations + i * 10, u32::try_from(at).ok()?);
+    put32(&mut out, 44, u32::try_from(reloc_table).ok()?);
+    put16(&mut out, 52, u16::try_from(relocations.len()).ok()?);
+    put32(&mut out, 56, 0x4030_0040); // read-only initialized data, four-byte alignment
+    out[60..reloc_table].copy_from_slice(resource);
+    for (i, &at) in relocations.iter().enumerate() {
+        put32(&mut out, reloc_table + i * 10, u32::try_from(at).ok()?);
         put16(
             &mut out,
-            relocations + i * 10 + 8,
+            reloc_table + i * 10 + 8,
             if machine == 0xaa64 { 2 } else { 3 },
         );
     }

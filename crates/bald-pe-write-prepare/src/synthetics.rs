@@ -4,12 +4,10 @@ use rustc_hash::FxHashMap;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
-use bald_coff_types::IMAGE_FILE_MACHINE_ARM64;
-use bald_coff_types::IMAGE_SCN_CNT_CODE;
-use bald_coff_types::IMAGE_SCN_CNT_INITIALIZED_DATA;
-use bald_coff_types::IMAGE_SCN_MEM_EXECUTE;
-use bald_coff_types::IMAGE_SCN_MEM_READ;
-use bald_coff_types::IMAGE_SCN_MEM_WRITE;
+use bald_coff_types::{
+    IMAGE_FILE_MACHINE_ARM64, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA,
+    IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
+};
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{DebugPlan, OutSec, codeview_guid};
 use bald_pe_write_reloc::arm64_branch_bits;
@@ -30,11 +28,11 @@ pub(super) struct SyntheticPlan {
     pub order: Vec<OutputSectionId>,
 }
 
-pub(super) fn plan<'a>(
+pub(super) fn plan(
     objects: &[CoffObject<'_>],
     source_imports: &[ShortImport],
     opts: SyntheticOptions<'_>,
-    sections: &mut SectionPlan<'a>,
+    sections: &mut SectionPlan<'_>,
     imports: &ImportPlan<'_>,
     exports: &ExportPlan,
 ) -> Result<SyntheticPlan> {
@@ -71,7 +69,6 @@ pub(super) fn plan<'a>(
             IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
             8,
             imports.delay.size,
-            true,
             true,
         );
         let (text, text_off) = reserve(
@@ -118,8 +115,8 @@ pub(super) fn plan<'a>(
     })
 }
 
-fn reserve_import_thunks<'a>(
-    sections: &mut SectionPlan<'a>,
+fn reserve_import_thunks(
+    sections: &mut SectionPlan<'_>,
     thunk_symbols: &[String],
     thunk_size: u64,
 ) -> (u64, Option<OutputSectionId>) {
@@ -135,7 +132,6 @@ fn reserve_import_thunks<'a>(
             16,
             0,
             true,
-            true,
         )
     });
     let base = align_up(sections.outsecs[index.index()].size, 16);
@@ -144,8 +140,8 @@ fn reserve_import_thunks<'a>(
     (base, text_idx)
 }
 
-fn add_idata_section<'a>(
-    sections: &mut SectionPlan<'a>,
+fn add_idata_section(
+    sections: &mut SectionPlan<'_>,
     imports: &ImportPlan<'_>,
 ) -> Option<IdataSection> {
     if let Some(out) = imports.mixed_out {
@@ -158,14 +154,13 @@ fn add_idata_section<'a>(
             IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
             8,
             imports.idata.size,
-            true,
             false,
         ))
     })
 }
 
-fn add_edata_section<'a>(
-    sections: &mut SectionPlan<'a>,
+fn add_edata_section(
+    sections: &mut SectionPlan<'_>,
     exports: &ExportPlan,
 ) -> Option<OutputSectionId> {
     exports.edata.as_ref().map(|edata| {
@@ -175,16 +170,15 @@ fn add_edata_section<'a>(
             IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
             4,
             edata.size,
-            true,
             false,
         )
     })
 }
 
-fn add_debug_section<'a>(
+fn add_debug_section(
     objects: &[CoffObject<'_>],
     imports: &[ShortImport],
-    sections: &mut SectionPlan<'a>,
+    sections: &mut SectionPlan<'_>,
     opts: SyntheticOptions<'_>,
 ) -> Result<Option<DebugPlan>> {
     if opts.pdb_path.is_none() && !opts.cet_compat {
@@ -202,7 +196,6 @@ fn add_debug_section<'a>(
             IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
             4,
             0,
-            true,
             true,
         ),
     };
@@ -239,18 +232,17 @@ fn add_debug_section<'a>(
     }))
 }
 
-fn reserve_arm64_range_thunks<'a>(
+fn reserve_arm64_range_thunks(
     objects: &[CoffObject<'_>],
-    sections: &mut SectionPlan<'a>,
+    sections: &mut SectionPlan<'_>,
     text_idx: &mut Option<OutputSectionId>,
     section_align: u64,
 ) -> Result<RangeThunks> {
     let mut sites = Vec::new();
     for (object_index, object) in objects.iter().enumerate() {
-        for (section_index, _) in object.sections.iter().enumerate() {
-            if sections.placements[object_index][section_index].dropped
-                || sections.placements[object_index][section_index].folded
-            {
+        for section_index in 0..object.sections.len() {
+            let placement = sections.placements[object_index][section_index];
+            if placement.dropped || placement.folded {
                 continue;
             }
             for (relocation_index, relocation) in object.relocs(section_index).enumerate() {
@@ -303,7 +295,6 @@ fn reserve_arm64_range_thunks<'a>(
             4,
             0,
             true,
-            true,
         )
     });
     let base = align_up(sections.outsecs[index.index()].size, 4);
@@ -321,13 +312,12 @@ fn reserve_arm64_range_thunks<'a>(
     Ok(thunks)
 }
 
-fn add_output_section<'a>(
-    sections: &mut SectionPlan<'a>,
+fn add_output_section(
+    sections: &mut SectionPlan<'_>,
     name: &'static [u8],
     chars: u32,
     align: u64,
     size: u64,
-    has_raw: bool,
     index_by_name: bool,
 ) -> OutputSectionId {
     sections.outsecs.push(OutSec {
@@ -337,7 +327,7 @@ fn add_output_section<'a>(
         size,
         rva: 0,
         file_off: 0,
-        has_raw,
+        has_raw: true,
     });
     let index = OutputSectionId::from_usize_unchecked(sections.outsecs.len() - 1);
     if index_by_name {
@@ -362,8 +352,8 @@ fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
     order
 }
 
-fn reserve<'a>(
-    sections: &mut SectionPlan<'a>,
+fn reserve(
+    sections: &mut SectionPlan<'_>,
     name: &'static [u8],
     chars: u32,
     align: u64,
@@ -373,7 +363,7 @@ fn reserve<'a>(
         .out_index
         .get(name)
         .copied()
-        .unwrap_or_else(|| add_output_section(sections, name, chars, align, 0, true, true));
+        .unwrap_or_else(|| add_output_section(sections, name, chars, align, 0, true));
     let section = &mut sections.outsecs[index.index()];
     let offset = align_up(section.size, align);
     section.size = offset + size;

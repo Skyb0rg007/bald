@@ -1,9 +1,9 @@
 //! Merge ordinary output sections while retaining input symbol/relocation sites.
 use anyhow::{Context, Result, ensure};
 use bald_coff::CoffObject;
-use bald_coff_types::IMAGE_SCN_CNT_CODE;
-use bald_coff_types::IMAGE_SCN_CNT_INITIALIZED_DATA;
-use bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
+use bald_coff_types::{
+    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
+};
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
@@ -94,10 +94,13 @@ pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a
             id
         };
         ensure!(source != destination, "cyclic /MERGE output sections");
-        let source_align = plan.outsecs[source.index()].align;
-        let source_size = plan.outsecs[source.index()].size;
-        let source_chars = plan.outsecs[source.index()].chars;
-        let source_raw = plan.outsecs[source.index()].has_raw;
+        let &OutSec {
+            align: source_align,
+            size: source_size,
+            chars: source_chars,
+            has_raw: source_raw,
+            ..
+        } = &plan.outsecs[source.index()];
         let target = &mut plan.outsecs[destination.index()];
         let offset = target
             .size

@@ -1,16 +1,14 @@
 //! PE image and section header emission.
 
-use bald_coff_types::IMAGE_SCN_CNT_CODE;
-use bald_coff_types::IMAGE_SCN_CNT_INITIALIZED_DATA;
-use bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
-use bald_coff_types::IMAGE_SCN_MEM_EXECUTE;
-use bald_coff_types::IMAGE_SCN_MEM_READ;
-use bald_coff_types::IMAGE_SCN_MEM_WRITE;
+use bald_coff_types::{
+    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
+    IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
+};
 use bald_error::{Diagnostic, ErrorKind};
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
 
-// A tiny DOS stub: "MZ" header handled separately; this is the code + message.
+// DOS stub code and message; the "MZ" header is written separately.
 pub const DOS_STUB: &[u8] = &[
     0x0e, 0x1f, 0xba, 0x0e, 0x00, 0xb4, 0x09, 0xcd, 0x21, 0xb8, 0x01, 0x4c, 0xcd, 0x21, b'T', b'h',
     b'i', b's', b' ', b'p', b'r', b'o', b'g', b'r', b'a', b'm', b' ', b'c', b'a', b'n', b'n', b'o',
@@ -343,47 +341,35 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     put64(file, opt + 96, opts.optional.heap_commit);
     put32(file, opt + 104, 0); // LoaderFlags
     put32(file, opt + 108, 16); // NumberOfRvaAndSizes
-    // Data directories (16 × 8 bytes) start at opt + 112; all zero except
-    // BASE_RELOCATION (index 5) which points at .reloc.
+    // Data directories (16 x 8 bytes). Absent optional directories leave
+    // their existing bytes untouched.
     let dd = opt + 112;
+    let put_dir = |file: &mut [u8], index: usize, [rva, size]: [u32; 2]| {
+        put32(file, dd + index * 8, rva);
+        put32(file, dd + index * 8 + 4, size);
+    };
     if reloc_size > 0 {
-        put32(file, dd + 5 * 8, encoded_reloc[0]);
-        put32(file, dd + 5 * 8 + 4, encoded_reloc[1]);
+        put_dir(file, 5, encoded_reloc);
     }
-    // IMPORT directory (index 1) and IAT directory (index 12).
     if import_dirs[1] > 0 {
-        put32(file, dd + 8, encoded_import[0]);
-        put32(file, dd + 12, encoded_import[1]);
-        put32(file, dd + 12 * 8, encoded_iat[0]);
-        put32(file, dd + 12 * 8 + 4, encoded_iat[1]);
+        put_dir(file, 1, encoded_import);
+        put_dir(file, 12, encoded_iat);
     }
-    // EXCEPTION directory (index 3) → .pdata, for SEH / C++ unwinding.
     if exception_dir[1] > 0 {
-        put32(file, dd + 3 * 8, encoded_exception[0]);
-        put32(file, dd + 3 * 8 + 4, encoded_exception[1]);
+        put_dir(file, 3, encoded_exception);
     }
-    // EXPORT directory (index 0) → .edata, for DLL exports.
     if export_dir[1] > 0 {
-        put32(file, dd, encoded_export[0]);
-        put32(file, dd + 4, encoded_export[1]);
+        put_dir(file, 0, encoded_export);
     }
-    // TLS directory (index 9) → _tls_used, for __declspec(thread) data.
     if tls_dir[1] > 0 {
-        put32(file, dd + 9 * 8, encoded_tls[0]);
-        put32(file, dd + 9 * 8 + 4, encoded_tls[1]);
+        put_dir(file, 9, encoded_tls);
     }
-    // DEBUG directory (index 6) → one IMAGE_DEBUG_DIRECTORY / RSDS record.
     if debug_dir[1] > 0 {
-        put32(file, dd + 6 * 8, encoded_debug[0]);
-        put32(file, dd + 6 * 8 + 4, encoded_debug[1]);
+        put_dir(file, 6, encoded_debug);
     }
-
-    put32(file, dd + 2 * 8, encoded_resource[0]);
-    put32(file, dd + 2 * 8 + 4, encoded_resource[1]);
-    put32(file, dd + 10 * 8, encoded_load_config[0]);
-    put32(file, dd + 10 * 8 + 4, encoded_load_config[1]);
-    put32(file, dd + 13 * 8, encoded_delay[0]);
-    put32(file, dd + 13 * 8 + 4, encoded_delay[1]);
+    put_dir(file, 2, encoded_resource);
+    put_dir(file, 10, encoded_load_config);
+    put_dir(file, 13, encoded_delay);
 
     // Section headers.
     let mut sh = opt + 240;

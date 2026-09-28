@@ -2,13 +2,12 @@
 use anyhow::{Context, Result};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
-use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, SymbolId};
 use bald_pe_comdat::Comdat;
-use bald_pe_write_plan::collect_exports;
-use bald_pe_write_plan::collect_forced_symbols;
+use bald_pe_write_plan::{collect_exports, collect_forced_symbols};
 use bald_pe_write_types::InputSectionRef;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Clone, Copy)]
 pub struct GcOptions<'a> {
@@ -166,8 +165,8 @@ pub fn retain_reachable<'a>(
                         ));
                     }
                 }
-                if let Some(fallback) = object
-                    .weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))
+                if let Some(fallback) =
+                    object.weak_fallback_index(SymbolId::from_usize_unchecked(index))
                 {
                     let fallback = object
                         .symbols
@@ -191,7 +190,7 @@ pub fn retain_reachable<'a>(
     let definitions = Definitions::from_groups(&definition_groups);
     drop(definition_groups);
     let alternate: FxHashMap<_, _> = bald_coff::alternate_names(objects)?.into_iter().collect();
-    let imports: rustc_hash::FxHashSet<_> = options
+    let imports: FxHashSet<_> = options
         .imports
         .iter()
         .map(|import| import.name.as_bytes())
@@ -246,12 +245,8 @@ pub fn retain_reachable<'a>(
             }
         }
     }
-    for name in [options.entry.as_bytes(), b"_tls_used", b"_load_config_used"] {
-        if let Some(target) = bindings.resolve(name) {
-            enqueue(target, &mut live, &mut work);
-        }
-    }
-    for name in collect_forced_symbols(objects)? {
+    let fixed: [&[u8]; 3] = [options.entry.as_bytes(), b"_tls_used", b"_load_config_used"];
+    for name in fixed.into_iter().chain(collect_forced_symbols(objects)?) {
         if let Some(target) = bindings.resolve(name) {
             enqueue(target, &mut live, &mut work);
         }
@@ -470,7 +465,7 @@ struct Bindings<'a, 'imports> {
     definitions: Definitions<'a>,
     weak: FxHashMap<&'a [u8], &'a [u8]>,
     alternate: FxHashMap<&'a [u8], &'a [u8]>,
-    imports: rustc_hash::FxHashSet<&'imports [u8]>,
+    imports: FxHashSet<&'imports [u8]>,
 }
 
 impl Bindings<'_, '_> {
@@ -543,9 +538,8 @@ mod tests {
                 filter: Default::default(),
                 imports: &[],
             };
-            let result =
+            let definitions =
                 retain_reachable(&objects, &roles, &mut kept, options, &mut |_| {}).unwrap();
-            let definitions = result;
             let expected_gc = cases
                 .iter()
                 .position(|&(section, _)| section == 1)
@@ -619,7 +613,7 @@ mod tests {
             definitions: Definitions::from_groups(&[]),
             weak: FxHashMap::default(),
             alternate: FxHashMap::default(),
-            imports: rustc_hash::FxHashSet::default(),
+            imports: FxHashSet::default(),
         };
         for (symbol_index, error) in [(0u32, 1), (1, 2)] {
             bytes[68..72].copy_from_slice(&symbol_index.to_le_bytes());

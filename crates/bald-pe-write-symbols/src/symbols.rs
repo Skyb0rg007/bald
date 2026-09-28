@@ -5,12 +5,10 @@ use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
-use bald_coff_types::IMAGE_SCN_CNT_INITIALIZED_DATA;
-use bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
-use bald_coff_types::IMAGE_SCN_MEM_READ;
-use bald_coff_types::IMAGE_SCN_MEM_WRITE;
-use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
-use bald_coff_types::IMAGE_SYM_UNDEFINED;
+use bald_coff_types::{
+    IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_READ,
+    IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED, SymbolId,
+};
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{OutSec, Placement};
 use bald_pe_write_types::OutputSectionId;
@@ -106,7 +104,7 @@ fn collect_weak_aliases<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<(&'a [u
     for object in objects {
         for (index, symbol) in object.symbols.iter().enumerate() {
             let Some(fallback_index) =
-                object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))
+                object.weak_fallback_index(SymbolId::from_usize_unchecked(index))
             else {
                 continue;
             };
@@ -137,23 +135,13 @@ fn synthesize_runtime_list<'a>(
     if defined.contains_key(symbol_name) {
         return None;
     }
-    let index = match sections.out_index.get(section_name) {
-        Some(&index) => index,
-        None => {
-            sections.outsecs.push(OutSec {
-                name: section_name.to_vec(),
-                chars: IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
-                align: 8,
-                size: 0,
-                rva: 0,
-                file_off: 0,
-                has_raw: true,
-            });
-            let output = OutputSectionId::from_usize_unchecked(sections.outsecs.len() - 1);
-            sections.out_index.insert(section_name, output);
-            output
-        }
-    };
+    let index = output_section(
+        sections,
+        section_name,
+        IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
+        8,
+        true,
+    );
     for object_placements in &mut sections.placements {
         for placement in object_placements {
             if !placement.dropped && placement.out == index {
@@ -180,35 +168,49 @@ fn allocate_commons<'a>(
         return (FxHashMap::default(), None);
     }
 
-    let index = match sections.out_index.get(b".bss".as_slice()) {
-        Some(&index) => index,
-        None => {
-            sections.outsecs.push(OutSec {
-                name: b".bss".to_vec(),
-                chars: IMAGE_SCN_CNT_UNINITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
-                align: 1,
-                size: 0,
-                rva: 0,
-                file_off: 0,
-                has_raw: false,
-            });
-            let output = OutputSectionId::from_usize_unchecked(sections.outsecs.len() - 1);
-            sections.out_index.insert(b".bss".as_slice(), output);
-            output
-        }
-    };
-    sections.outsecs[index.index()].chars |= IMAGE_SCN_CNT_UNINITIALIZED_DATA;
+    let index = output_section(
+        sections,
+        b".bss",
+        IMAGE_SCN_CNT_UNINITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
+        1,
+        false,
+    );
+    let output = &mut sections.outsecs[index.index()];
+    output.chars |= IMAGE_SCN_CNT_UNINITIALIZED_DATA;
     let mut placements = FxHashMap::default();
     for &(name, size, align) in &commons {
-        let offset = align_up(sections.outsecs[index.index()].size, align);
+        let offset = align_up(output.size, align);
         placements.insert(name, offset);
-        sections.outsecs[index.index()].size = offset + size;
-        sections.outsecs[index.index()].align = sections.outsecs[index.index()].align.max(align);
-    }
-    for (name, _, _) in &commons {
+        output.size = offset + size;
+        output.align = output.align.max(align);
         defined.insert(name, ());
     }
     (placements, Some(index))
+}
+
+/// Looks up `name`, creating an empty output section if it does not exist.
+fn output_section(
+    sections: &mut SectionPlan<'_>,
+    name: &'static [u8],
+    chars: u32,
+    align: u64,
+    has_raw: bool,
+) -> OutputSectionId {
+    if let Some(&index) = sections.out_index.get(name) {
+        return index;
+    }
+    let index = OutputSectionId::from_usize_unchecked(sections.outsecs.len());
+    sections.outsecs.push(OutSec {
+        name: name.to_vec(),
+        chars,
+        align,
+        size: 0,
+        rva: 0,
+        file_off: 0,
+        has_raw,
+    });
+    sections.out_index.insert(name, index);
+    index
 }
 
 fn collect_commons<'a>(

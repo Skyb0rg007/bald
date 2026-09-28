@@ -89,8 +89,7 @@ fn radix_pass(
     }
     let mut positions = [0usize; 256];
     for contribution in source {
-        let bucket = byte(contribution);
-        positions[usize::from(bucket)] += 1;
+        positions[usize::from(byte(contribution))] += 1;
     }
     let mut next = 0;
     for position in &mut positions {
@@ -163,7 +162,7 @@ pub fn order(
             continue;
         }
         let mut group = None;
-        for (section_index, _) in object.sections.iter().enumerate() {
+        for section_index in 0..object.sections.len() {
             if object.section_name_at(section_index) != b".idata$7" {
                 continue;
             }

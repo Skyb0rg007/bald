@@ -32,11 +32,9 @@ pub(super) fn plan(
             forwarder: request.forwarder.then(|| request.target.clone()),
         })
         .collect::<Vec<_>>();
-    let edata = if entries.is_empty() {
-        None
-    } else {
-        Some(export::plan(&entries, opts.dll_name)?)
-    };
+    let edata = (!entries.is_empty())
+        .then(|| export::plan(&entries, opts.dll_name))
+        .transpose()?;
     Ok(ExportPlan { requests, edata })
 }
 
@@ -60,9 +58,7 @@ fn merge_requests(requests: Vec<ExportRequest>) -> Result<FxHashMap<String, Expo
                     request.name
                 );
             }
-            if previous.ordinal.is_none() {
-                previous.ordinal = request.ordinal;
-            }
+            previous.ordinal = previous.ordinal.or(request.ordinal);
             previous.noname |= request.noname;
             previous.data |= request.data;
             previous.private |= request.private;
@@ -85,13 +81,15 @@ fn add_all_symbols(
                 continue;
             }
             let input = symbol.section_number as usize - 1;
-            if input >= placements[object_index].len() || placements[object_index][input].dropped {
+            let symbol_name = object.symbol_name(symbol);
+            if placements[object_index]
+                .get(input)
+                .is_none_or(|placement| placement.dropped)
+                || !filter.allows(&object.name, symbol_name)
+            {
                 continue;
             }
-            if !filter.allows(&object.name, object.symbol_name(symbol)) {
-                continue;
-            }
-            let name = String::from_utf8_lossy(object.symbol_name(symbol)).into_owned();
+            let name = String::from_utf8_lossy(symbol_name).into_owned();
             requests
                 .entry(name.clone())
                 .or_insert_with(|| ExportRequest {

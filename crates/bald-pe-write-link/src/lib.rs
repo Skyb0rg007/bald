@@ -1,13 +1,9 @@
 //! PE link orchestration and image construction.
 
 mod image;
-use bald_pe_image_layout::layout;
-use bald_pe_image_layout::section_attributes;
-use bald_pe_image_layout::symbols;
+use bald_pe_image_layout::{layout, section_attributes, symbols};
 use bald_pe_image_metadata::metadata;
-use bald_pe_image_relocations::pseudo_reloc;
-use bald_pe_image_relocations::relocations;
-use bald_pe_image_relocations::security;
+use bald_pe_image_relocations::{pseudo_reloc, relocations, security};
 use bald_pe_incremental::incremental;
 
 use anyhow::{Result, bail};
@@ -29,7 +25,6 @@ pub fn link_with_pdb_timed<'a>(
 }
 
 /// Link while writing the PDB through a caller-owned output transaction.
-/// The in-memory API remains available to library callers and unit tests.
 pub fn link_with_pdb_output_timed<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
@@ -331,10 +326,8 @@ fn link_output<'a>(
         && !(opts.call_graph_profile_sort
             && (!opts.call_graph_order.is_empty()
                 || objects.iter().any(|o| {
-                    o.sections
-                        .iter()
-                        .enumerate()
-                        .any(|(si, _)| o.section_name_at(si) == b".llvm.call-graph-profile")
+                    (0..o.sections.len())
+                        .any(|si| o.section_name_at(si) == b".llvm.call-graph-profile")
                 }))))
     .then(|| {
         incremental::record(

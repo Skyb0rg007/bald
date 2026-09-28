@@ -1,7 +1,6 @@
 //! Emit ordinary .res files and standalone manifests directly as COFF.
 //! Extended resource metadata uses the SDK/MSVC converter (LLVM elsewhere),
-//! and explicit manifest inputs still use the SDK XML merger. Any required
-//! subprocess remains part of each full link and benchmark wall time.
+//! and explicit manifest inputs still use the SDK XML merger.
 mod coff;
 
 use anyhow::{Context, Result, ensure};
@@ -227,43 +226,16 @@ fn manifest_resource(manifest: &[u8], id: u16) -> Result<Vec<u8>> {
 }
 
 // A generated manifest has one type/name/language path. Emit its COFF resource
-// contribution directly instead of starting cvtres for this fixed tree. The
-// data RVA uses a normal ADDR32NB relocation against this section's symbol.
+// contribution directly instead of starting cvtres for this fixed tree.
 fn manifest_object(manifest: &[u8], id: u16, machine: u16, timestamp: u32) -> Result<Vec<u8>> {
     let payload = 88usize;
-    let size = u32::try_from(
-        payload
-            .checked_add(manifest.len())
-            .context("manifest size overflow")?,
-    )?;
-    let reloc = 60usize + size as usize;
-    let symbols = reloc
-        .checked_add(10)
-        .context("manifest COFF size overflow")?;
-    let mut out = vec![0; symbols + 18 + 4];
-    let put16 = |out: &mut [u8], at: usize, value: u16| {
-        out[at..at + 2].copy_from_slice(&value.to_le_bytes())
-    };
-    let put32 = |out: &mut [u8], at: usize, value: u32| {
-        out[at..at + 4].copy_from_slice(&value.to_le_bytes())
-    };
-    put16(&mut out, 0, machine);
-    put16(&mut out, 2, 1);
-    put32(&mut out, 4, timestamp);
-    put32(&mut out, 8, u32::try_from(symbols)?);
-    put32(&mut out, 12, 1);
-    out[20..25].copy_from_slice(b".rsrc");
-    put32(&mut out, 36, size);
-    put32(&mut out, 40, 60);
-    put32(&mut out, 44, u32::try_from(reloc)?);
-    put16(&mut out, 52, 1);
-    put32(&mut out, 56, 0x4030_0040); // read-only initialized data, four-byte alignment
+    let mut resource = vec![0; payload];
     for (level, name) in [24u32, u32::from(id), 0x409].into_iter().enumerate() {
-        let at = 60 + level * 24;
-        put16(&mut out, at + 14, 1);
-        put32(&mut out, at + 16, name);
-        put32(
-            &mut out,
+        let at = level * 24;
+        coff::put16(&mut resource, at + 14, 1);
+        coff::put32(&mut resource, at + 16, name);
+        coff::put32(
+            &mut resource,
             at + 20,
             if level == 2 {
                 72
@@ -272,14 +244,8 @@ fn manifest_object(manifest: &[u8], id: u16, machine: u16, timestamp: u32) -> Re
             },
         );
     }
-    put32(&mut out, 60 + 72, payload as u32);
-    put32(&mut out, 60 + 76, u32::try_from(manifest.len())?);
-    out[60 + payload..reloc].copy_from_slice(manifest);
-    put32(&mut out, reloc, 72);
-    put16(&mut out, reloc + 8, if machine == 0xaa64 { 2 } else { 3 });
-    out[symbols..symbols + 8].copy_from_slice(b"$R000000");
-    put16(&mut out, symbols + 12, 1);
-    out[symbols + 16] = 3;
-    put32(&mut out, symbols + 18, 4);
-    Ok(out)
+    coff::put32(&mut resource, 72, payload as u32);
+    coff::put32(&mut resource, 76, u32::try_from(manifest.len())?);
+    resource.extend_from_slice(manifest);
+    coff::wrap(&resource, &[72], machine, timestamp).context("manifest COFF size overflow")
 }

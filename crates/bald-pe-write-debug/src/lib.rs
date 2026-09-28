@@ -3,24 +3,19 @@
 mod gc;
 
 use anyhow::{Context, Result, bail};
+use bald_binary_read::{read_u16_le, read_u32_le};
 use bald_coff::CoffObject;
-use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
-use bald_coff_types::IMAGE_FILE_MACHINE_ARM64;
-use bald_coff_types::IMAGE_REL_AMD64_ADDR32NB;
-use bald_coff_types::IMAGE_REL_AMD64_SECREL;
-use bald_coff_types::IMAGE_REL_AMD64_SECTION;
-use bald_coff_types::IMAGE_REL_ARM64_ADDR32NB;
-use bald_coff_types::IMAGE_REL_ARM64_SECREL;
-use bald_coff_types::IMAGE_REL_ARM64_SECTION;
-use bald_coff_types::IMAGE_SCN_CNT_CODE;
-use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_coff_types::{
+    IMAGE_COMDAT_SELECT_ANY, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64,
+    IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION,
+    IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECTION, IMAGE_SCN_CNT_CODE,
+    IMAGE_SYM_CLASS_EXTERNAL, is_codeview_type_section,
+};
 use bald_output_field::Field;
-use bald_pe_comdat::Comdat;
-use bald_pe_comdat::comdat_info;
-use bald_pe_write_plan::Def;
-use bald_pe_write_plan::NO_RVA;
-use bald_pe_write_plan::OutSec;
-use bald_pe_write_plan::Placement;
+use bald_pdb_model::{C13Patch, Module, PublicSymbol};
+use bald_pe_comdat::{Comdat, comdat_info};
+use bald_pe_names::names::NameMap;
+use bald_pe_write_plan::{Def, NO_RVA, OutSec, Placement};
 use rayon::prelude::*;
 use std::ops::Range;
 
@@ -51,12 +46,12 @@ pub struct ModuleMetadata<'a, 'data> {
 pub fn collect_pdb_modules_with_metadata<'a>(
     objects: &'a [CoffObject<'a>],
     placements: &[Vec<Placement>],
-    defs: &bald_pe_names::names::NameMap<'_, Def>,
+    defs: &NameMap<'_, Def>,
     local_rva: &[Vec<u64>],
     outsecs: &[OutSec],
     out_to_pe_section: &[u16],
     metadata: ModuleMetadata<'_, 'a>,
-) -> Result<Vec<bald_pdb_model::Module<'a>>> {
+) -> Result<Vec<Module<'a>>> {
     let relocation_context = DebugRelocationContext {
         placements,
         definitions: defs,
@@ -66,7 +61,7 @@ pub fn collect_pdb_modules_with_metadata<'a>(
     };
     // Indexed collection retains object order for stable PDB stream numbers
     // and deterministic error selection while each module is independent.
-    let modules: Vec<Result<bald_pdb_model::Module<'a>>> = objects
+    let modules: Vec<Result<Module<'a>>> = objects
         .par_iter()
         .enumerate()
         .map(|(object_index, object)| {
@@ -92,12 +87,12 @@ pub fn collect_pdb_modules_with_metadata<'a>(
 fn collect_pdb_module<'a>(
     object: &'a CoffObject<'a>,
     object_index: usize,
-    defs: &bald_pe_names::names::NameMap<'_, Def>,
+    defs: &NameMap<'_, Def>,
     context: &DebugRelocationContext<'_, '_>,
     record_patches: bool,
     comdats: Option<&[Option<Comdat<'a>>]>,
     public_sources: Option<&[usize]>,
-) -> Result<bald_pdb_model::Module<'a>> {
+) -> Result<Module<'a>> {
     let object_rvas = context.local_rvas.get(object_index).with_context(|| {
         format!(
             "{}: PDB symbol state is missing object {object_index}",
@@ -177,7 +172,7 @@ fn collect_pdb_module<'a>(
                     String::from_utf8_lossy(name)
                 )
             })?;
-        symbols.push(bald_pdb_model::PublicSymbol {
+        symbols.push(PublicSymbol {
             name,
             section,
             offset,
@@ -185,7 +180,7 @@ fn collect_pdb_module<'a>(
         });
     }
 
-    let mut module = bald_pdb_model::Module {
+    let mut module = Module {
         name: object.name.clone(),
         symbols,
         types: &[],
@@ -221,7 +216,7 @@ fn collect_pdb_module<'a>(
     }
     let mut debug = Vec::new();
     for (section_index, section) in object.sections.iter().enumerate() {
-        if bald_coff_types::is_codeview_type_section(object.section_name_at(section_index)) {
+        if is_codeview_type_section(object.section_name_at(section_index)) {
             if !module.types.is_empty() {
                 bail!("{}: multiple CodeView type sections", object.name);
             }
@@ -258,14 +253,14 @@ fn collect_pdb_module<'a>(
             debug = gc::prune(&debug, &dead)?;
         }
         let before = module.c13_patches.len();
-        append_c13_records_with_patches(
+        append_c13_records(
             &debug,
             strings,
             &mut module,
             (record_patches
                 && dead.is_empty()
                 && !matches!(comdats[section_index], Some(Comdat::Leader { selection, .. })
-                    if selection != bald_coff_types::IMAGE_COMDAT_SELECT_ANY))
+                    if selection != IMAGE_COMDAT_SELECT_ANY))
             .then_some(section_index),
         )
         .with_context(|| format!("{}: collecting CodeView symbols", object.name))?;
@@ -283,7 +278,7 @@ fn collect_pdb_module<'a>(
 
 struct DebugRelocationContext<'a, 'data> {
     placements: &'a [Vec<Placement>],
-    definitions: &'a bald_pe_names::names::NameMap<'data, Def>,
+    definitions: &'a NameMap<'data, Def>,
     local_rvas: &'a [Vec<u64>],
     output_sections: &'a [OutSec],
     pe_section_numbers: &'a [u16],
@@ -422,12 +417,12 @@ fn c13_strings(debug: &[u8]) -> Result<Option<&[u8]>> {
 // Only values copied verbatim into C13 are mutable. Preserve record counts,
 // source IDs, checksum kinds/sizes, relocation addends and all type references.
 fn direct_c13_ranges(kind: u32, data: &[u8]) -> Option<Vec<Range<usize>>> {
-    let u32_at = |at| bald_binary_read::read_u32_le(data, at).map(|v| v as usize);
+    let u32_at = |at| read_u32_le(data, at).map(|v| v as usize);
     let mut ranges = Vec::new();
     match kind {
         0xf2 => {
             data.get(..12)?;
-            let columns = bald_binary_read::read_u16_le(data, 6)? & 1 != 0;
+            let columns = read_u16_le(data, 6)? & 1 != 0;
             let mut at = 12;
             while at < data.len() {
                 let count = u32_at(at + 4)?;
@@ -463,19 +458,10 @@ fn direct_c13_ranges(kind: u32, data: &[u8]) -> Option<Vec<Range<usize>>> {
     Some(ranges)
 }
 
-#[cfg(test)]
 fn append_c13_records(
     debug: &[u8],
     strings: &[u8],
-    module: &mut bald_pdb_model::Module<'_>,
-) -> Result<()> {
-    append_c13_records_with_patches(debug, strings, module, None)
-}
-
-fn append_c13_records_with_patches(
-    debug: &[u8],
-    strings: &[u8],
-    module: &mut bald_pdb_model::Module<'_>,
+    module: &mut Module<'_>,
     section: Option<usize>,
 ) -> Result<()> {
     if debug.get(..4) != Some(&4u32.to_le_bytes()) {
@@ -505,21 +491,15 @@ fn append_c13_records_with_patches(
             let ranges = direct_c13_ranges(kind, data);
             module
                 .c13_patches
-                .extend(
-                    ranges
-                        .into_iter()
-                        .flatten()
-                        .map(|range| bald_pdb_model::C13Patch {
-                            section,
-                            input: input + range.start,
-                            c13: record + 8 + range.start,
-                            len: range.len(),
-                        }),
-                );
+                .extend(ranges.into_iter().flatten().map(|range| C13Patch {
+                    section,
+                    input: input + range.start,
+                    c13: record + 8 + range.start,
+                    len: range.len(),
+                }));
         }
         if kind == 0xf6 {
-            let signature =
-                bald_binary_read::read_u32_le(data, 0).context("truncated inlinee lines")?;
+            let signature = read_u32_le(data, 0).context("truncated inlinee lines")?;
             if signature > 1 {
                 bail!("unsupported inlinee lines signature {signature}");
             }
@@ -530,7 +510,7 @@ fn append_c13_records_with_patches(
                 module.inlinee_indices.push(record + 8 + entry);
                 entry += 12;
                 if signature == 1 {
-                    let count = bald_binary_read::read_u32_le(data, entry)
+                    let count = read_u32_le(data, entry)
                         .context("truncated inlinee extra file count")?
                         as usize;
                     let size = count
@@ -552,9 +532,8 @@ fn append_c13_records_with_patches(
             let head = data
                 .get(checked_range(entry, 6, "CodeView file-checksum header")?)
                 .context("truncated CodeView file checksum")?;
-            let name_offset = bald_binary_read::read_u32_le(head, 0)
-                .context("truncated CodeView file checksum")?
-                as usize;
+            let name_offset =
+                read_u32_le(head, 0).context("truncated CodeView file checksum")? as usize;
             let checksum_size = head[4] as usize;
             let entry_size = 6usize
                 .checked_add(checksum_size)
@@ -564,22 +543,18 @@ fn append_c13_records_with_patches(
                 .context("CodeView checksum padding overflows usize")?;
             data.get(checked_range(entry, entry_size, "CodeView checksum bytes")?)
                 .context("truncated CodeView checksum bytes")?;
+            let patch = record
+                .checked_add(8)
+                .and_then(|offset| offset.checked_add(entry))
+                .context("CodeView checksum patch offset overflows usize")?;
             let source = c13_string(strings, name_offset);
             if !source.is_empty() {
                 let source = String::from_utf8_lossy(source).into_owned();
-                let patch = record
-                    .checked_add(8)
-                    .and_then(|offset| offset.checked_add(entry))
-                    .context("CodeView checksum patch offset overflows usize")?;
                 module.checksum_names.push((patch, source.clone()));
                 if !module.sources.contains(&source) {
                     module.sources.push(source);
                 }
             } else {
-                let patch = record
-                    .checked_add(8)
-                    .and_then(|offset| offset.checked_add(entry))
-                    .context("CodeView checksum patch offset overflows usize")?;
                 module
                     .c13
                     .get_mut(checked_range(patch, 4, "CodeView checksum patch")?)
@@ -594,24 +569,17 @@ fn append_c13_records_with_patches(
     Ok(())
 }
 
-fn append_symbols(
-    data: &[u8],
-    strings: &[u8],
-    module: &mut bald_pdb_model::Module<'_>,
-) -> Result<()> {
+fn append_symbols(data: &[u8], strings: &[u8], module: &mut Module<'_>) -> Result<()> {
     let mut at = 0;
     while at < data.len() {
-        let length = bald_binary_read::read_u16_le(data, at).context("truncated CodeView symbol")?
-            as usize
-            + 2;
+        let length = read_u16_le(data, at).context("truncated CodeView symbol")? as usize + 2;
         if length < 4 {
             bail!("CodeView symbol is shorter than its header");
         }
         let record = data
             .get(checked_range(at, length, "CodeView symbol")?)
             .context("truncated CodeView symbol")?;
-        let kind =
-            bald_binary_read::read_u16_le(record, 2).context("truncated CodeView symbol kind")?;
+        let kind = read_u16_le(record, 2).context("truncated CodeView symbol kind")?;
         // FILESTATIC's module filename and DEFRANGE's program expression
         // address the object's string table, not its type table.
         let string_field = match kind {
@@ -620,8 +588,8 @@ fn append_symbols(
             _ => None,
         };
         if let Some(field) = string_field {
-            let offset = bald_binary_read::read_u32_le(record, field)
-                .context("truncated CodeView string reference")? as usize;
+            let offset =
+                read_u32_le(record, field).context("truncated CodeView string reference")? as usize;
             let name = c13_string(strings, offset);
             if offset != 0 && name.is_empty() {
                 bail!("CodeView symbol references a missing string");
@@ -642,21 +610,18 @@ fn c13_subsection_at(debug: &[u8], at: usize) -> Result<(u32, &[u8], usize)> {
     let header = debug
         .get(checked_range(at, 8, "CodeView debug subsection header")?)
         .context("truncated CodeView debug subsection header")?;
-    let kind = bald_binary_read::read_u32_le(header, 0)
-        .context("truncated CodeView debug subsection header")?;
-    let len = bald_binary_read::read_u32_le(header, 4)
-        .context("truncated CodeView debug subsection header")? as usize;
-    let end = at
-        .checked_add(8)
-        .and_then(|value| value.checked_add(len))
+    let kind = read_u32_le(header, 0).context("truncated CodeView debug subsection header")?;
+    let len =
+        read_u32_le(header, 4).context("truncated CodeView debug subsection header")? as usize;
+    // The header range check above guarantees `at + 8` fits.
+    let data_start = at + 8;
+    let end = data_start
+        .checked_add(len)
         .context("CodeView debug subsection size overflow")?;
     let next = end
         .checked_add(3)
         .map(|value| value & !3)
         .context("CodeView debug subsection padding overflows usize")?;
-    let data_start = at
-        .checked_add(8)
-        .context("CodeView debug subsection offset overflows usize")?;
     let data = debug
         .get(data_start..end)
         .context("truncated CodeView debug subsection")?;
@@ -701,7 +666,7 @@ mod tests {
         ];
         let placements = vec![vec![Placement::default()]; 2];
         let out = placements[0][0].out;
-        let defs = bald_pe_names::names::NameMap::from_groups(
+        let defs = NameMap::from_groups(
             &[vec![
                 (b"dup".as_slice(), Def::from_input(100, out, 1, 0)),
                 (b"keep".as_slice(), Def::from_input(101, out, 0, 1)),
@@ -764,8 +729,8 @@ mod tests {
         );
     }
 
-    fn empty_module() -> bald_pdb_model::Module<'static> {
-        bald_pdb_model::Module {
+    fn empty_module() -> Module<'static> {
+        Module {
             name: "object.o".to_string(),
             symbols: Vec::new(),
             types: &[],
@@ -801,9 +766,9 @@ mod tests {
         debug.extend_from_slice(&1u32.to_le_bytes()); // a.cpp in other section
         debug.extend_from_slice(&[0, 0, b'x', 0]);
         let mut module = empty_module();
-        append_c13_records(&debug, strings, &mut module).unwrap();
+        append_c13_records(&debug, strings, &mut module, None).unwrap();
         assert_eq!(module.symbol_names, [(0, 8, "a.cpp".into())]);
-        assert!(append_c13_records(&debug, &[], &mut empty_module()).is_err());
+        assert!(append_c13_records(&debug, &[], &mut empty_module(), None).is_err());
     }
 
     #[test]
@@ -812,7 +777,7 @@ mod tests {
         debug.extend_from_slice(&0xf4u32.to_le_bytes());
         debug.extend_from_slice(&u32::MAX.to_le_bytes());
 
-        let error = append_c13_records(&debug, &[], &mut empty_module()).unwrap_err();
+        let error = append_c13_records(&debug, &[], &mut empty_module(), None).unwrap_err();
         assert!(
             error
                 .to_string()
@@ -828,7 +793,7 @@ mod tests {
         debug.extend_from_slice(&8u32.to_le_bytes());
         debug.extend_from_slice(&[0, 0, 0, 0, u8::MAX, 0, 0, 0]);
 
-        let error = append_c13_records(&debug, &[], &mut empty_module()).unwrap_err();
+        let error = append_c13_records(&debug, &[], &mut empty_module(), None).unwrap_err();
         assert!(
             error
                 .to_string()

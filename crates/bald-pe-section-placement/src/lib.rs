@@ -1,10 +1,12 @@
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
-use bald_coff_types::{IMAGE_SCN_CNT_UNINITIALIZED_DATA, align_of_characteristics};
+use bald_coff_types::{
+    IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE, align_of_characteristics,
+};
 use bald_pe_section_plan::{Discovered, SectionPlan};
-use bald_pe_write_plan::TraditionalImportPlan;
-use bald_pe_write_types::InputSectionRef;
+use bald_pe_write_plan::{OutSec, Placement, TraditionalImportPlan};
+use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 use rustc_hash::FxHashMap;
 mod merge;
 pub fn place<'a>(
@@ -27,7 +29,7 @@ pub fn place<'a>(
         let sh = &objects[object].sections[section];
         let os = &mut outsecs[out.index()];
         let align = align_of_characteristics(sh.characteristics).max(
-            if guard_cf && sh.characteristics & bald_coff_types::IMAGE_SCN_MEM_EXECUTE != 0 {
+            if guard_cf && sh.characteristics & IMAGE_SCN_MEM_EXECUTE != 0 {
                 16
             } else {
                 1
@@ -37,11 +39,9 @@ pub fn place<'a>(
         let size = if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
             sh.size_of_raw_data.max(sh.virtual_size) as u64
         } else {
+            os.has_raw |= sh.size_of_raw_data > 0;
             sh.size_of_raw_data as u64
         };
-        if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 && size > 0 {
-            os.has_raw = true;
-        }
         let reserved = if incremental {
             bald_pe_write_plan::incremental_slot(&objects[object], section)
         } else {
@@ -58,113 +58,8 @@ pub fn place<'a>(
         placements[input.object().index()][input.section().index()] = placement;
     }
 
-    // GNU/MinGW import libraries encode the import directory as ordinary
-    // grouped COFF contributions. The `$2` descriptors must be followed by a
-    // null descriptor before the `$4` lookup table. GNU dlltool leaves that
-    // terminator for the linker to synthesize, so reserve a zero-filled slot
-    // and shift every later contribution. Also retain the descriptor and IAT
-    // ranges for the PE data directories written below.
-    let traditional_import = if let Some(&idata_out) = out_index.get(b".idata".as_slice()) {
-        let mut dir_start: Option<u64> = None;
-        let mut descriptors_end = 0u64;
-        let mut null_start: Option<u64> = None;
-        let mut null_end = 0u64;
-        for (oi, object) in objects.iter().enumerate() {
-            for (si, section) in object.sections.iter().enumerate() {
-                let placement = placements[oi][si];
-                if placement.dropped || placement.out != idata_out {
-                    continue;
-                }
-                let name = object.section_name_at(si);
-                let size = section.size_of_raw_data as u64;
-                if name == b".idata$2" && size > 0 {
-                    if !size.is_multiple_of(20) {
-                        bail!(
-                            "{}: traditional import descriptor section has size {}, not a multiple of 20",
-                            object.name,
-                            size
-                        );
-                    }
-                    dir_start =
-                        Some(dir_start.map_or(placement.off, |start| start.min(placement.off)));
-                    descriptors_end = descriptors_end.max(placement.off + size);
-                } else if name == b".idata$3" && size > 0 {
-                    if object.section_data(section).iter().any(|&byte| byte != 0) {
-                        bail!(
-                            "{}: traditional import terminator section is not zero-filled",
-                            object.name
-                        );
-                    }
-                    null_start =
-                        Some(null_start.map_or(placement.off, |start| start.min(placement.off)));
-                    null_end = null_end.max(placement.off + size);
-                }
-            }
-        }
-
-        if let Some(dir_start) = dir_start {
-            if null_start.is_none() {
-                for (oi, object) in objects.iter().enumerate() {
-                    for (si, _) in object.sections.iter().enumerate() {
-                        let placement = &mut placements[oi][si];
-                        if !placement.dropped
-                            && placement.out == idata_out
-                            && placement.off >= descriptors_end
-                            && object.section_name_at(si) != b".idata$2"
-                        {
-                            placement.off = placement
-                                .off
-                                .checked_add(20)
-                                .context("traditional import layout exceeds 64 bits")?;
-                        }
-                    }
-                }
-                outsecs[idata_out.index()].size =
-                    outsecs[idata_out.index()]
-                        .size
-                        .checked_add(20)
-                        .context("traditional import layout exceeds 64 bits")?;
-            } else if null_start
-                .is_some_and(|start| start < descriptors_end || null_end - start < 20)
-            {
-                bail!("traditional import table has an invalid null-descriptor contribution");
-            }
-
-            let mut iat_start: Option<u64> = None;
-            let mut iat_end = 0u64;
-            for (oi, object) in objects.iter().enumerate() {
-                for (si, section) in object.sections.iter().enumerate() {
-                    let placement = placements[oi][si];
-                    let size = section.size_of_raw_data as u64;
-                    if !placement.dropped
-                        && placement.out == idata_out
-                        && object.section_name_at(si) == b".idata$5"
-                        && size > 0
-                    {
-                        iat_start =
-                            Some(iat_start.map_or(placement.off, |start| start.min(placement.off)));
-                        iat_end = iat_end.max(placement.off + size);
-                    }
-                }
-            }
-            let iat_start = iat_start
-                .context("traditional import table has descriptors but no IAT contributions")?;
-            Some(TraditionalImportPlan {
-                out: idata_out,
-                dir_off: dir_start,
-                // Only the first null descriptor terminates this directory.
-                // An oversized `$3` contribution may contain more zeros, but
-                // those bytes are not part of the advertised table.
-                dir_size: descriptors_end + 20 - dir_start,
-                iat_off: iat_start,
-                iat_size: iat_end - iat_start,
-            })
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    let traditional_import =
+        traditional_import(objects, &out_index, &mut outsecs, &mut placements)?;
     let mut plan = SectionPlan {
         comdats: comdat_info,
         outsecs,
@@ -174,4 +69,116 @@ pub fn place<'a>(
     };
     merge::apply(objects, &mut plan)?;
     Ok(plan)
+}
+
+// GNU/MinGW import libraries encode the import directory as ordinary grouped
+// COFF contributions. The `$2` descriptors must be followed by a null
+// descriptor before the `$4` lookup table. GNU dlltool leaves that terminator
+// for the linker to synthesize, so reserve a zero-filled slot and shift every
+// later contribution. Also retain the descriptor and IAT ranges for the PE
+// data directories.
+fn traditional_import(
+    objects: &[CoffObject<'_>],
+    out_index: &FxHashMap<&[u8], OutputSectionId>,
+    outsecs: &mut [OutSec],
+    placements: &mut [Vec<Placement>],
+) -> Result<Option<TraditionalImportPlan>> {
+    let Some(&idata_out) = out_index.get(b".idata".as_slice()) else {
+        return Ok(None);
+    };
+    let mut dir_start: Option<u64> = None;
+    let mut descriptors_end = 0u64;
+    let mut null_start: Option<u64> = None;
+    let mut null_end = 0u64;
+    for (oi, object) in objects.iter().enumerate() {
+        for (si, section) in object.sections.iter().enumerate() {
+            let placement = placements[oi][si];
+            if placement.dropped || placement.out != idata_out {
+                continue;
+            }
+            let name = object.section_name_at(si);
+            let size = section.size_of_raw_data as u64;
+            if name == b".idata$2" && size > 0 {
+                if !size.is_multiple_of(20) {
+                    bail!(
+                        "{}: traditional import descriptor section has size {}, not a multiple of 20",
+                        object.name,
+                        size
+                    );
+                }
+                dir_start = Some(dir_start.map_or(placement.off, |start| start.min(placement.off)));
+                descriptors_end = descriptors_end.max(placement.off + size);
+            } else if name == b".idata$3" && size > 0 {
+                if object.section_data(section).iter().any(|&byte| byte != 0) {
+                    bail!(
+                        "{}: traditional import terminator section is not zero-filled",
+                        object.name
+                    );
+                }
+                null_start =
+                    Some(null_start.map_or(placement.off, |start| start.min(placement.off)));
+                null_end = null_end.max(placement.off + size);
+            }
+        }
+    }
+    let Some(dir_start) = dir_start else {
+        return Ok(None);
+    };
+    match null_start {
+        None => {
+            for (oi, object) in objects.iter().enumerate() {
+                for (si, _) in object.sections.iter().enumerate() {
+                    let placement = &mut placements[oi][si];
+                    if !placement.dropped
+                        && placement.out == idata_out
+                        && placement.off >= descriptors_end
+                        && object.section_name_at(si) != b".idata$2"
+                    {
+                        placement.off = placement
+                            .off
+                            .checked_add(20)
+                            .context("traditional import layout exceeds 64 bits")?;
+                    }
+                }
+            }
+            let idata = &mut outsecs[idata_out.index()];
+            idata.size = idata
+                .size
+                .checked_add(20)
+                .context("traditional import layout exceeds 64 bits")?;
+        }
+        Some(start) if start < descriptors_end || null_end - start < 20 => {
+            bail!("traditional import table has an invalid null-descriptor contribution");
+        }
+        Some(_) => {}
+    }
+
+    let mut iat_start: Option<u64> = None;
+    let mut iat_end = 0u64;
+    for (oi, object) in objects.iter().enumerate() {
+        for (si, section) in object.sections.iter().enumerate() {
+            let placement = placements[oi][si];
+            let size = section.size_of_raw_data as u64;
+            if !placement.dropped
+                && placement.out == idata_out
+                && object.section_name_at(si) == b".idata$5"
+                && size > 0
+            {
+                iat_start = Some(iat_start.map_or(placement.off, |start| start.min(placement.off)));
+                iat_end = iat_end.max(placement.off + size);
+            }
+        }
+    }
+    let iat_start =
+        iat_start.context("traditional import table has descriptors but no IAT contributions")?;
+    Ok(Some(TraditionalImportPlan {
+        out: idata_out,
+        dir_off: dir_start,
+        // Only the first null descriptor terminates this directory. An
+        // oversized `$3` contribution may contain more zeros, but those bytes
+        // are not part of the advertised table.
+        dir_size: descriptors_end + 20 - dir_start,
+        iat_off: iat_start,
+        iat_size: iat_end - iat_start,
+    }))
 }

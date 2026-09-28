@@ -3,6 +3,7 @@ use super::*;
 use anyhow::ensure;
 use bald_call_graph_sort::{Edge, NodeId};
 use bald_call_graph_types::NamedCallGraphEdge;
+use bald_coff_types::{IMAGE_SCN_MEM_EXECUTE, Symbol};
 
 pub(super) fn order(
     objects: &[CoffObject<'_>],
@@ -28,7 +29,7 @@ pub(super) fn order(
     let mut sizes = Vec::new();
     for &(input, _, _) in contributions.iter() {
         let section = &objects[input.object().index()].sections[input.section().index()];
-        if section.characteristics & bald_coff_types::IMAGE_SCN_MEM_EXECUTE == 0 {
+        if section.characteristics & IMAGE_SCN_MEM_EXECUTE == 0 {
             continue;
         }
         ensure!(
@@ -38,7 +39,7 @@ pub(super) fn order(
         nodes.insert(input, NodeId::from_usize_unchecked(sizes.len()));
         sizes.push(u64::from(section.size_of_raw_data));
     }
-    let section_node = |oi: usize, symbol: &bald_coff_types::Symbol| {
+    let section_node = |oi: usize, symbol: &Symbol| {
         let si = usize::try_from(symbol.section_number)
             .ok()?
             .checked_sub(1)?;

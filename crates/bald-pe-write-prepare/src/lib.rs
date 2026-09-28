@@ -1,8 +1,6 @@
 //! Input-section planning for the PE image writer.
 
 mod exports;
-use bald_pe_write_symbols::imports;
-use bald_pe_write_symbols::symbols;
 mod synthetics;
 
 use anyhow::Result;
@@ -20,6 +18,7 @@ use bald_pe_write_plan::{
     validate_options,
 };
 use bald_pe_write_sections::plan_with_security_timed as plan_sections;
+use bald_pe_write_symbols::{imports, symbols};
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
 
 pub struct Prepared<'a> {
