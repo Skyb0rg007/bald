@@ -1,4 +1,4 @@
-use super::{Element, Expression};
+use crate::support::{Element, Expression};
 use anyhow::Result;
 use bald_wasm_binary::binary::Reader;
 use bald_wasm_const_expr as current;

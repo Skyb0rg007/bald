@@ -1,5 +1,4 @@
-#![allow(dead_code)]
-pub mod differential;
+//! Previous element-expression pipeline, kept as a differential oracle.
 // Application-owned passive elements are distinct from LLVM pointer metadata.
 use anyhow::{Context, Result, ensure};
 use bald_wasm_binary::binary::{Reader, uint};
@@ -46,15 +45,6 @@ impl Expression {
         (reader.byte().ok()? == 0x0b && reader.done()).then_some(symbol)
     }
 
-    pub fn function(index: u32) -> Self {
-        let mut bytes = vec![0xd2];
-        uint(&mut bytes, index);
-        bytes.push(0x0b);
-        Self {
-            bytes,
-            symbols: vec![],
-        }
-    }
     pub fn read(reader: &mut Reader<'_>, passive: bool) -> Result<Self> {
         let mut parser = wasmparser::BinaryReader::new(&reader.bytes[reader.pos..], 0);
         let expression: wasmparser::ConstExpr<'_> = parser.read()?;

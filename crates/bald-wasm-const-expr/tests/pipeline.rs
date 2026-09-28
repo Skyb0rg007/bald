@@ -1,7 +1,9 @@
+#[path = "support/differential.rs"]
+mod differential;
 mod support;
 use bald_wasm_binary::binary::{Reader, sint, uint};
 use bald_wasm_const_expr::{Element, Expression};
-use support::differential::compare;
+use differential::compare;
 
 fn fixtures() -> Vec<Vec<u8>> {
     let mut cases = vec![vec![0x0b]];
