@@ -15,6 +15,7 @@ import subprocess
 import sys
 
 import windows_app_common as common
+from script_support import save_json
 
 
 def capture(values: list[str], cwd: Path, directory: Path, name: str) -> None:
@@ -60,7 +61,7 @@ def capture(values: list[str], cwd: Path, directory: Path, name: str) -> None:
         rewritten.append('/LIBPATH:' + str(directory_path))
         paths.update(directory_path.glob('*.lib'))
         paths.update(directory_path.glob('*.pdb'))
-    common.save(directory / 'capture.json', {
+    save_json(directory / 'capture.json', {
         'schema': common.SCHEMA, 'name': name, 'prepared': False,
         'cwd': str(cwd), 'original_arguments': values, 'arguments': rewritten,
         'inputs': [common.record(p) for p in sorted(paths)],
@@ -86,7 +87,7 @@ def main() -> None:
         path = Path(os.environ['BALD_CAPTURE_DIRECTORY']) / 'capture.json'
         report = json.loads(path.read_text())
         report['reference_exit_code'] = result.returncode
-        common.save(path, report)
+        save_json(path, report)
     sys.exit(result.returncode)
 
 

@@ -6,18 +6,11 @@ argument forms used by test-wasm-toolchains.py and test-wasm-emscripten.py.
 """
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 import tempfile
 
-
-def expand(args):
-    for arg in args:
-        if arg.startswith('@'):
-            yield from expand(shlex.split(Path(arg[1:]).read_text()))
-        else:
-            yield arg
+from script_support import expand_response_files
 
 
 def shared_library(path):
@@ -35,7 +28,7 @@ def shared_library(path):
 
 
 real = os.environ['BALD_REAL_LINKER']
-args = list(expand(sys.argv[1:]))
+args = list(expand_response_files(sys.argv[1:]))
 if any(arg in ('--version', '-v', '--help', '-h', '-r', '--relocatable') for arg in args):
     raise SystemExit(subprocess.call([real, '--wasm', *args]))
 partial, final = [], []

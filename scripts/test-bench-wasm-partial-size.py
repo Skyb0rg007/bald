@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from script_support import load_script
+from script_support import expand_response_files, load_script
 
 bench = load_script('bench-wasm-partial-size.py', 'bench')
 
@@ -18,7 +18,7 @@ class Tests(unittest.TestCase):
             root = Path(tmp)
             (root/'inner').write_text('"an input.o" --threads=2')
             (root/'outer').write_text('@'+str(root/'inner')+' -r')
-            self.assertEqual(list(bench.expand(['@'+str(root/'outer')])),
+            self.assertEqual(list(expand_response_files(['@'+str(root/'outer')])),
                              ['an input.o', '--threads=2', '-r'])
 
     def test_capture_preserves_inputs_and_identifies_combined(self):

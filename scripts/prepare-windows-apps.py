@@ -17,6 +17,7 @@ import urllib.request
 import zipfile
 
 import windows_app_common as common
+from script_support import save_json
 
 PINS = {
     'godot': ('https://github.com/godotengine/godot.git', '4.4.1-stable',
@@ -128,7 +129,7 @@ def finalize(root: Path, name: str, source: Path, config: dict, llvm: Path, fixt
     report['inputs'] = list({item['path']: item for item in report['inputs']}.values())
     report['input_content_sha256'] = common.content_identity(report['inputs'])
     report['prepared'] = True
-    common.save(path, report)
+    save_json(path, report)
     print('CAPTURE', path, len(report['inputs']), 'preserved inputs', flush=True)
 
 

@@ -13,27 +13,18 @@ import json
 import os
 from pathlib import Path
 import random
-import shlex
 import shutil
 import statistics
 import subprocess
 import sys
 import time
 
-from script_support import sha256_file as digest
-
-
-def expand(args):
-    for arg in args:
-        if arg.startswith('@'):
-            yield from expand(shlex.split(Path(arg[1:]).read_text()))
-        else:
-            yield arg
+from script_support import expand_response_files, sha256_file as digest
 
 
 def capture():
     """Internal shim called by wasm-partial-driver.py, not a timed process."""
-    args = list(expand(sys.argv[1:]))
+    args = list(expand_response_files(sys.argv[1:]))
     real = os.environ['BALD_SIZE_REAL']
     if '-o' in args:
         directory = Path(os.environ['BALD_SIZE_CAPTURE'])

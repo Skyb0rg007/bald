@@ -16,7 +16,7 @@ import subprocess
 import time
 
 import windows_app_common as common
-from script_support import load_script
+from script_support import load_script, save_json
 
 ARMS = ('bald', 'rad', 'rad-large-pages', 'lld')
 
@@ -75,7 +75,7 @@ def run_sample(manifest, arm, binary, directory, round_index, probe, lldb, pytho
     command = [str(binary), '@' + str(rsp)]
     sample = {'arm': arm, 'round': round_index, 'command': command, 'directory': str(directory),
               'timings_seconds': {}}
-    common.save(directory / 'sample.json', sample)
+    save_json(directory / 'sample.json', sample)
     try:
         start = time.perf_counter()
         if manifest['name'] == 'blender':
@@ -112,7 +112,7 @@ def run_sample(manifest, arm, binary, directory, round_index, probe, lldb, pytho
         sample['timings_seconds']['runtime_support_rehash'] = time.perf_counter() - start
     except (ValueError, OSError, subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
         sample['failure'] = str(error)
-    common.save(directory / 'sample.json', sample)
+    save_json(directory / 'sample.json', sample)
     return sample
 
 
@@ -174,7 +174,7 @@ def main():
               'started_utc': datetime.now(timezone.utc).isoformat(), 'directory': str(directory),
               'allocator_environment': {'BALD_LARGE_PAGES': os.environ.get('BALD_LARGE_PAGES')},
               'worker_environment': {'RAYON_NUM_THREADS': os.environ.get('RAYON_NUM_THREADS')}}
-    common.save(report_path, report)
+    save_json(report_path, report)
     try:
         chromium = load_script('bench-chromium-windows.py', 'chromium_bench')
         probe = load_script('probe-windows-app.py', 'application_probe')
@@ -216,7 +216,7 @@ def main():
                 initial = common.snapshot(paths)
                 workload = {'manifest': manifest, 'manifest_file': common.record(manifest_path), 'samples': [], 'disabled': {}}
                 report['workloads'][name] = workload
-                common.save(report_path, report)
+                save_json(report_path, report)
                 orders = comparison_orders(rounds)
                 workload['execution_order'] = orders
                 workload['order_design'] = 'position-and-predecessor-balanced-eight-round-blocks'
@@ -234,7 +234,7 @@ def main():
                         if 'failure' in sample:
                             workload['disabled'][arm] = sample['failure']
                         workload['summary'] = summarize(workload['samples'], rounds)
-                        common.save(report_path, report)
+                        save_json(report_path, report)
                         print(name, arm, round_index, sample.get('seconds'), sample.get('failure', 'VALIDATED'), flush=True)
                     if round_index == -1:
                         bytes_per_round = sum(sum(a['bytes'] for a in s.get('artifacts', [])) for s in workload['samples'])
@@ -262,7 +262,7 @@ def main():
         raise
     finally:
         report['finished_utc'] = datetime.now(timezone.utc).isoformat()
-        common.save(report_path, report)
+        save_json(report_path, report)
         print('REPORT', report_path, flush=True)
 
 

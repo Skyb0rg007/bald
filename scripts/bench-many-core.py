@@ -22,19 +22,13 @@ import sys
 import bench_manifest
 import bench_stats
 import wasm_benchmark_suite
-from script_support import load_script
+from script_support import load_script, save_json
 
 SCRIPTS = Path(__file__).resolve().parent
 
 
 def load(name):
     return load_script(name + '.py', name)
-
-
-def write_json(path, value):
-    temporary = path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(value, indent=2) + '\n')
-    temporary.replace(path)
 
 
 def topology(cpus=None, sysfs=Path('/sys/devices/system/cpu')):
@@ -270,14 +264,14 @@ def main():
                     host_before=bench_manifest.linux_host_controls(),
                     identities=bench_manifest.file_identities([a.manifest, *([a.arms] if a.arms else []),
                                                               *SCRIPTS.glob('*.py')]))
-        write_json(directory/'plan.json', plan)
+        save_json(directory/'plan.json', plan)
         governors = {}
         try:
             if not a.preflight_only:
                 for row in rows:
                     path = Path(f'/sys/devices/system/cpu/cpu{row["cpu"]}/cpufreq/scaling_governor')
                     governors[str(path)] = path.read_text().strip()
-                write_json(directory/'original-governors.json', governors)
+                save_json(directory/'original-governors.json', governors)
                 for path in governors:
                     Path(path).write_text('performance')
             for config in configs:
@@ -309,15 +303,15 @@ def main():
         finally:
             for path, original in governors.items():
                 Path(path).write_text(original)
-            write_json(directory/'restored-governors.json', {path: Path(path).read_text().strip() for path in governors})
-            write_json(directory/'host-after.json', bench_manifest.linux_host_controls())
+            save_json(directory/'restored-governors.json', {path: Path(path).read_text().strip() for path in governors})
+            save_json(directory/'host-after.json', bench_manifest.linux_host_controls())
         if a.preflight_only:
-            write_json(directory/'preflight.json', dict(status='preflight-completed', configurations=configs))
+            save_json(directory/'preflight.json', dict(status='preflight-completed', configurations=configs))
             return
     summary = inspect_reports(directory, a.backend, manifest, configs, a.samples, a.confirmation_samples)
     if bench_manifest.changed_file_identities(plan['identities']):
         raise ValueError('campaign inputs or harness changed')
-    write_json(directory/'summary.json', summary)
+    save_json(directory/'summary.json', summary)
     (directory/'summary.md').write_text(markdown(summary))
     with (directory/'comparisons.csv').open('w') as stream:
         writer = csv.writer(stream)

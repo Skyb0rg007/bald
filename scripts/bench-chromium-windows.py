@@ -25,8 +25,8 @@ import time
 from datetime import UTC, datetime
 
 import bench_stats
-from script_support import sha256_file as sha256
-from windows_app_common import arguments as windows_arguments, read_text, save
+from script_support import save_json as save, sha256_file as sha256
+from windows_app_common import arguments as windows_arguments, read_text
 
 
 def replace_once(text: str, old: str, new: str) -> str:

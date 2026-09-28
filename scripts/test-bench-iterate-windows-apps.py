@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from script_support import load_script
+from script_support import load_script, save_json
 
 iteration = load_script('bench-iterate-windows-apps.py', 'iteration')
 common = iteration.common
@@ -121,7 +121,7 @@ class IterationTests(unittest.TestCase):
         state_path = state / 'build/iteration-state.json'
         directory = self.root / 'run'
         directory.mkdir()
-        common.save(state_path, {'sources': {'crates/lib.rs': 'old'}, 'configuration': 'old'})
+        save_json(state_path, {'sources': {'crates/lib.rs': 'old'}, 'configuration': 'old'})
         outputs = ['rustc version', b'{"packages": []}', b'patch', b'']
         with patch.object(common, 'source_inventory', return_value={'crates/lib.rs': 'new'}), \
                 patch.object(subprocess, 'check_output', side_effect=outputs), \

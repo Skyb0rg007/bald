@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 
 import windows_app_common as common
-from script_support import load_script
+from script_support import load_script, save_json
 
 URL = 'https://projects.blender.org/blender/blender.git'
 REVISION = '67807e1800cc48cc7bff3c793525e1179a4d64ca'
@@ -105,7 +105,7 @@ print('BALD_BLENDER_OK:26')
     manifest['inputs'] += [common.record(p) for p in [*support, fixture / 'check.py', source / 'source/creator/creator.cc']]
     manifest['inputs'] = list({item['path']: item for item in manifest['inputs']}.values())
     manifest['input_content_sha256'] = common.content_identity(manifest['inputs'])
-    common.save(path, manifest)
+    save_json(path, manifest)
     print('CAPTURE', path, len(manifest['inputs']), 'preserved inputs', flush=True)
 
 

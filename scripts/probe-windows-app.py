@@ -10,6 +10,7 @@ import re
 import subprocess
 
 import windows_app_common as common
+from script_support import save_json
 
 
 def functional_cases(name: str, fixture: Path, directory: Path | None = None) -> list[dict]:
@@ -187,7 +188,7 @@ def main():
     parser.add_argument('--python-home', type=Path, required=True)
     args = parser.parse_args()
     result = validate(json.loads(args.manifest.read_text()), args.executable, args.executable.parent, args.lldb, args.python_home)
-    common.save(args.executable.parent / 'validation.json', result)
+    save_json(args.executable.parent / 'validation.json', result)
     print(json.dumps(result, indent=2))
 
 

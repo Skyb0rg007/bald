@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 from types import ModuleType
@@ -28,6 +29,15 @@ def run_checked(command: list[str], *, cwd: Path, capture: bool = False) -> str:
         text=capture,
     )
     return completed.stdout.strip() if capture else ""
+
+
+def expand_response_files(arguments):
+    """Yield arguments with each ``@file`` replaced by its shell-split contents, recursively."""
+    for argument in arguments:
+        if argument.startswith("@"):
+            yield from expand_response_files(shlex.split(Path(argument[1:]).read_text()))
+        else:
+            yield argument
 
 
 def tool_version(tool: Path) -> str:
@@ -61,6 +71,14 @@ def load_script(filename: str, name: str | None = None) -> ModuleType:
 def load_json(path: Path):
     with path.open(encoding="utf-8") as source:
         return json.load(source)
+
+
+def save_json(path: Path, value: object) -> None:
+    """Write indented JSON through a temporary sibling and an atomic rename."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
 
 
 def load_one_route_record(record_directory: Path):

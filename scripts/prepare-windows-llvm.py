@@ -13,7 +13,7 @@ from pathlib import Path
 import subprocess
 
 import windows_app_common as common
-from script_support import load_script
+from script_support import load_script, save_json
 
 TAG = 'llvmorg-22.1.8'
 REVISION = 'ca7933e47d3a3451d81e72ac174dcb5aa28b59d1'
@@ -111,7 +111,7 @@ def main():
         manifest['inputs'].append(common.record(source / SOURCE_FILES[name]))
         manifest['inputs'] = list({item['path']: item for item in manifest['inputs']}.values())
         manifest['input_content_sha256'] = common.content_identity(manifest['inputs'])
-        common.save(manifest_path, manifest)
+        save_json(manifest_path, manifest)
         print('CAPTURE', manifest_path, len(manifest['inputs']), 'preserved inputs', flush=True)
 
 

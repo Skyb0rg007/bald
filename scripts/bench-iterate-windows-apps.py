@@ -18,7 +18,7 @@ import subprocess
 import time
 
 import windows_app_common as common
-from script_support import load_script
+from script_support import load_script, save_json
 
 applications = load_script('bench-windows-apps.py', 'applications')
 
@@ -59,7 +59,7 @@ def check_inputs(manifest, state_path, fresh=False):
         common.verify_inputs(manifest)
         if inventory(paths) != before:
             raise ValueError('Inputs changed during verification')
-        common.save(state_path, {'verified_key': key})
+        save_json(state_path, {'verified_key': key})
         mode = 'full-content'
     return {'mode': mode, 'identity': key}, paths, before
 
@@ -99,7 +99,7 @@ def build(repo, state, directory, report):
                    affected_packages(before.get('sources', {}), sources, metadata['packages'], repo))
     report['build'] = {'source_content_sha256': common.json_digest(sources), 'configuration': common.json_digest(configuration),
                        'invalidated_packages': invalidated, 'target': str(target)}
-    common.save(directory / 'source-inventory.json', sources)
+    save_json(directory / 'source-inventory.json', sources)
     # Retain tracked patches plus new source bytes locally, so an uncommitted
     # candidate remains reconstructible after the next edit/build.
     (directory / 'source.patch').write_bytes(subprocess.check_output(['git', 'diff', 'HEAD', '--binary'], cwd=repo))
@@ -122,7 +122,7 @@ def build(repo, state, directory, report):
                        cwd=repo, stdout=log, stderr=subprocess.STDOUT, check=True)
     if common.source_inventory(repo) != sources:
         raise ValueError('Source changed during build')
-    common.save(state_path, {'configuration': common.json_digest(configuration), 'sources': sources})
+    save_json(state_path, {'configuration': common.json_digest(configuration), 'sources': sources})
     return target / 'release/bald.exe'
 
 
@@ -142,11 +142,11 @@ def reclaim(sample, executable, report_path, report):
     if any(item['path'] not in owned for item in actual):
         raise ValueError('Output is outside this diagnostic')
     sample['reclamation'] = {'independently_verified': actual, 'removed': []}
-    common.save(report_path, report)
+    save_json(report_path, report)
     for item in actual:
         Path(item['path']).unlink()
         sample['reclamation']['removed'].append(item['path'])
-    common.save(report_path, report)
+    save_json(report_path, report)
 
 
 def run(args):
@@ -161,7 +161,7 @@ def run(args):
               'performance_claim_allowed': False, 'cache': 'as-is; diagnostic only',
               'head': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip(),
               'samples': [], 'started_utc': datetime.now(timezone.utc).isoformat()}
-    common.save(report_path, report)
+    save_json(report_path, report)
     print('REPORT', report_path, flush=True)
     chromium = applications.module('chromium_iteration', 'bench-chromium-windows.py')
     probe = applications.module('application_probe', 'probe-windows-app.py')
@@ -208,7 +208,7 @@ def run(args):
                     sample['input_verification'] = verification
                     sample['pre_batch_cpu_percent'] = idle
                     report['samples'].append(sample)
-                    common.save(report_path, report)
+                    save_json(report_path, report)
                     if sample.get('failure'):
                         raise ValueError(sample['failure'])
                     if inventory(paths) != initial or inventory([manifest_path, binary, lldb, *scripts]) != watched:
@@ -224,7 +224,7 @@ def run(args):
     finally:
         report['total_seconds'] = time.perf_counter() - started
         report['finished_utc'] = datetime.now(timezone.utc).isoformat()
-        common.save(report_path, report)
+        save_json(report_path, report)
         print(f'TOTAL {report["total_seconds"]:.3f}s; REPORT {report_path}', flush=True)
 
 
