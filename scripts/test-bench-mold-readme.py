@@ -284,13 +284,26 @@ class MoldReadmeTests(unittest.TestCase):
             source = Path(tmp) / "input.o"
             cache = Path(tmp) / "digests.json.gz"
             source.write_bytes(b"first")
-            first = bench_manifest.sha256(source)
+            # The file was just written; treat its timestamps as settled.
+            with patch.object(bench_manifest, "_RACY_WINDOW_NS", 0):
+                first = bench_manifest.sha256(source)
             bench_manifest.save_digest_cache(cache)
             bench_manifest._FILE_DIGESTS.clear()
             bench_manifest.load_digest_cache(cache)
             with patch.object(bench_manifest.hashlib, "sha256", side_effect=AssertionError):
                 self.assertEqual(bench_manifest.sha256(source), first)
             source.write_bytes(b"second")
+            self.assertNotEqual(bench_manifest.sha256(source), first)
+
+    def test_same_size_rewrites_within_a_clock_tick_are_rehashed(self):
+        import bench_manifest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.o"
+            source.write_bytes(b"first")
+            first = bench_manifest.sha256(source)
+            # Same size, and likely the same coarse mtime and ctime.
+            source.write_bytes(b"third")
             self.assertNotEqual(bench_manifest.sha256(source), first)
 
 

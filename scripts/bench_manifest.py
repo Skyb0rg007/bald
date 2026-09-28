@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
@@ -17,6 +18,10 @@ from pathlib import Path
 _FILE_DIGESTS: dict[str, tuple[tuple[int, int, int, int, int], str]] = {}
 _STRACE_RESULT = re.compile(r"= [0-9]+<(.+)>$")
 _PSEUDO_FILESYSTEMS = ("/proc/", "/sys/")
+# Timestamps come from a coarse kernel clock, so two same-size writes a few
+# milliseconds apart can leave a file's identity unchanged. Only cache files
+# whose last change is older than this.
+_RACY_WINDOW_NS = 2_000_000_000
 
 
 def _stat_identity(metadata: os.stat_result) -> tuple[int, int, int, int, int]:
@@ -34,7 +39,9 @@ def load_digest_cache(path: Path) -> None:
 
     An entry is reused only while the file keeps its device, inode, size,
     mtime and ctime. Any write updates ctime, which an unprivileged process
-    cannot set back, so an unchanged identity proves unchanged content.
+    cannot set back, and `sha256` only caches files whose ctime is older than
+    the timestamp granularity, so an unchanged identity proves unchanged
+    content.
     """
     try:
         entries = json.loads(gzip.decompress(path.read_bytes()))
@@ -101,7 +108,8 @@ def sha256(path: Path, *, fresh: bool = False) -> str:
             continue
         if identity == opened == after == path_after:
             value = digest.hexdigest()
-            _FILE_DIGESTS[str(path)] = (identity, value)
+            if max(identity[3], identity[4]) < time.time_ns() - _RACY_WINDOW_NS:
+                _FILE_DIGESTS[str(path)] = (identity, value)
             return value
     raise RuntimeError(f"file changed while it was hashed: {path}")
 
