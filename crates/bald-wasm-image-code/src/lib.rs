@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, ensure};
 use bald_wasm_binary::binary::{blob, section, uint, uint_len};
-pub type Ref = (usize, usize);
 pub struct Input<'ctx, 'a> {
     pub code_offset: u32,
     pub function_count: u32,
@@ -79,8 +78,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
                 }
                 end.checked_mul(2)?.checked_sub(output.len())
             })();
-            // This is only a capacity hint. Allocation failure retains the
-            // established allocation and diagnostic path below.
+            // Only a capacity hint: on failure, ordinary growth reports errors.
             if let Some(additional) = reserve {
                 let _ = output.try_reserve(additional);
             }
@@ -123,8 +121,8 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
                     output.copy_from_slice(chunk.bytes);
                     patcher.in_place(oi, chunk, None, false, code_offsets, output)
                 } else {
-                    // Index growth needs the established rewrite/coordinate
-                    // logic; ordinary LLVM bodies are patched directly above.
+                    // Rewriting segment or element indices may change their
+                    // LEB widths, so these bodies cannot be patched in place.
                     let bytes = patcher.patch(oi, chunk, None, false, code_offsets)?;
                     let (bytes, _) = bald_wasm_segments::segments::rewrite_code(
                         object,

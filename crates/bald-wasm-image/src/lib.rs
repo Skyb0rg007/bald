@@ -3,8 +3,6 @@ pub mod image;
 
 use bald_wasm_emit::emit;
 
-use bald_wasm_resolution::link;
-
 use bald_wasm_object::object;
 
 use bald_wasm_output::output;

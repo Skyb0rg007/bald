@@ -1,14 +1,13 @@
 use crate::object::*;
 use anyhow::{Context, Result, ensure};
+use bald_wasm_binary::Ref;
 use bald_wasm_binary::binary::{blob, name, section, uint};
-use std::collections::BTreeMap;
-
-pub type Ref = (usize, usize);
-// Input bytes and generated spellings are retained for the entire link.
-// The selection table and symbol records share those immutable names.
-
 use bald_wasm_image_layout::layout::Image;
 use bald_wasm_output::output::Linked;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+
 pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     let (
         input,
@@ -97,14 +96,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         weak_functions,
         weak_start,
     } = input;
-    let _resolve =
-        |r| resolution_cache.resolve(r, || bald_wasm_resolution::link::resolve(objects, &defs, r));
-    let is_stub = |value: u64| {
-        (u64::from(weak_start)..u64::from(tls_id)).contains(&value)
-            || signature_stub_ids.contains(&value)
-    };
     let resolution_cache = resolution_cache.freeze();
-    let resolve = |r| resolution_cache.resolve(r, || crate::link::resolve(objects, &defs, r));
     let patcher = bald_wasm_image_patch::Context {
         opts,
         objects,
@@ -125,6 +117,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         tls_id,
         signature_stub_ids: &signature_stub_ids,
     };
+    let resolve = |r| patcher.resolve(r);
     let mut compressed_bodies = Vec::new();
     if opts.compress_relocations {
         let mut offset = Vec::new();
@@ -237,7 +230,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         } else if symbol.kind == 0 {
             (
                 Some(1),
-                if is_stub(values[&r]) {
+                if patcher.is_stub(values[&r]) {
                     0
                 } else {
                     table_ids[&values[&r]]
@@ -249,27 +242,24 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 values[&r],
             )
         };
+        let mut offset = value.wrapping_add(addend as u64);
+        if symbol.kind == 1 && !symbol.undefined() && !symbol.common() && !symbol.absolute() {
+            offset = u64::try_from(i128::from(symbol.offset) + i128::from(addend))
+                .ok()
+                .and_then(|offset| strings.address((r.0, symbol.index as usize), offset))
+                .unwrap_or(offset);
+        }
         crate::shared::Address {
             global,
-            offset: if symbol.kind == 1
-                && !symbol.undefined()
-                && !symbol.common()
-                && !symbol.absolute()
-            {
-                u64::try_from(i128::from(symbol.offset) + i128::from(addend))
-                    .ok()
-                    .and_then(|offset| strings.address((r.0, symbol.index as usize), offset))
-                    .unwrap_or_else(|| value.wrapping_add(addend as u64))
-                    & address_limit
-            } else {
-                value.wrapping_add(addend as u64) & address_limit
-            },
+            offset: offset & address_limit,
         }
     };
     // Ordinary data acquired addresses monotonically in layout order. Pooled
     // strings and common symbols are appended separately and still need sorting.
     let mut pending_segments =
         crate::segments::Pending::new(strings.pools.is_empty() && commons.is_empty());
+    let zero_fill =
+        !opts.emit_relocs && (emit_memory_init || (!opts.pic() && opts.import_memory.is_none()));
     for &(oi, di) in &data {
         if objects[oi].data_strings[di] && strings.pool((oi, di)).is_some() {
             continue;
@@ -281,31 +271,28 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             name,
             data_addrs[oi][di].expect("missing data address"),
             if d.relocs.is_empty() {
-                std::borrow::Cow::Borrowed(d.bytes)
+                Cow::Borrowed(d.bytes)
             } else {
-                std::borrow::Cow::Owned(patcher.patch(oi, d, Some(di), false, &code_offsets)?)
+                Cow::Owned(patcher.patch(oi, d, Some(di), false, &code_offsets)?)
             },
             d.tls,
-            (name.starts_with(".bss") || d.tls)
-                && !opts.emit_relocs
-                && (emit_memory_init || (!opts.pic() && opts.import_memory.is_none())),
+            (name.starts_with(".bss") || d.tls) && zero_fill,
         ));
     }
     for &(address, size) in commons.values() {
         pending_segments.push((
             ".bss",
             address,
-            std::borrow::Cow::Owned(vec![0; usize::try_from(size)?]),
+            Cow::Owned(vec![0; usize::try_from(size)?]),
             false,
-            !opts.emit_relocs
-                && (emit_memory_init || (!opts.pic() && opts.import_memory.is_none())),
+            zero_fill,
         ));
     }
     for pool in &strings.pools {
         pending_segments.push((
             pool.name.as_str(),
             pool.base.unwrap(),
-            std::borrow::Cow::Borrowed(pool.bytes.as_slice()),
+            Cow::Borrowed(pool.bytes.as_slice()),
             false,
             false,
         ));
@@ -365,8 +352,8 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         section(&mut output, 12, &p);
     }
     // Size the small synthesized suffix before reserving the native body
-    // span. Defer any suffix error until native emission has completed so its
-    // original first-error precedence is retained.
+    // span. Its errors are reported only after native emission, which has
+    // first-error precedence.
     let code_tail = (|| -> Result<Vec<u8>> {
         let mut tail = Vec::new();
         for _ in &weak_functions {
@@ -481,9 +468,9 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     )
                 })
             }));
-        // Large literal-data links otherwise allocate/copy the payload twice.
-        // Keep code-heavy links on their existing name pipeline;
-        // consumers needing a contiguous mutable module keep that path too.
+        // Stream large literal data instead of copying it into the module.
+        // Code-heavy links and consumers of the complete in-memory module
+        // keep the contiguous path.
         let stream = code_offset < 256 * 1024
             && !opts.emit_relocs
             && !opts.print_map
@@ -529,7 +516,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         }
         section(&mut output, 11, &p);
     }
-    let mut custom_output = BTreeMap::<String, std::borrow::Cow<'_, [u8]>>::new();
+    let mut custom_output = BTreeMap::<String, Cow<'_, [u8]>>::new();
     for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for custom in &object.custom {
             if custom_offsets.contains_key(&(oi, custom.section))
@@ -537,10 +524,10 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             {
                 let bytes = patcher.patch(oi, &custom.chunk, None, true, &code_offsets)?;
                 match custom_output.entry(custom.name.clone()) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(std::borrow::Cow::Owned(bytes));
+                    Entry::Vacant(entry) => {
+                        entry.insert(Cow::Owned(bytes));
                     }
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    Entry::Occupied(mut entry) => {
                         entry.get_mut().to_mut().extend(bytes);
                     }
                 }
@@ -548,7 +535,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         }
     }
     for pool in &custom_strings.pools {
-        custom_output.insert(pool.name.clone(), std::borrow::Cow::Borrowed(&pool.bytes));
+        custom_output.insert(pool.name.clone(), Cow::Borrowed(&pool.bytes));
     }
     for (section_name, bytes) in custom_output {
         p.clear();
@@ -611,7 +598,6 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         output_global_count,
         output_segments,
         passive_data,
-        segments,
         staged,
         symbols,
         synthetic_global_ids,

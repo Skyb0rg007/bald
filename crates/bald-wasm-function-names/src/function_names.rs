@@ -13,6 +13,16 @@ struct NameSource<'view, 'a> {
     debug: &'view DebugNames<'a>,
 }
 
+impl<'view, 'a> NameSource<'view, 'a> {
+    fn new(object: &'view Object<'a>) -> Self {
+        Self {
+            symbols: &object.symbols,
+            imports: object.imports.len(),
+            debug: &object.debug_names,
+        }
+    }
+}
+
 fn collect_object<'a>(
     names: &mut [Option<Cow<'a, str>>],
     base: u32,
@@ -49,6 +59,32 @@ fn collect_object<'a>(
     literal
 }
 
+/// Name the functions of each object in turn. The first alias supplies the
+/// fallback name; explicit debug names override it. Returns the indices of
+/// debug names that must not be demangled.
+pub fn collect_serial<'a>(
+    names: &mut [Option<Cow<'a, str>>],
+    objects: &[Object<'a>],
+    ids: &RaggedTable<Option<u32>>,
+    functions: &[Ref],
+    demangle: bool,
+) -> Vec<u32> {
+    let mut literal = Vec::new();
+    for group in functions.chunk_by(|a, b| a.0 == b.0) {
+        let oi = group[0].0;
+        literal.extend(collect_object(
+            names,
+            0,
+            NameSource::new(&objects[oi]),
+            &ids[oi],
+            group,
+            demangle,
+        ));
+    }
+    literal
+}
+
+/// Parallel form of [`collect_serial`] for `names[imported..]`.
 pub fn collect<'a>(
     names: &mut [Option<Cow<'a, str>>],
     imported: usize,
@@ -74,15 +110,10 @@ pub fn collect<'a>(
         jobs.into_par_iter()
             .flat_map_iter(|(output, base, group)| {
                 let oi = group[0].0;
-                let object = &objects[oi];
                 collect_object(
                     output,
                     base,
-                    NameSource {
-                        symbols: &object.symbols,
-                        imports: object.imports.len(),
-                        debug: &object.debug_names,
-                    },
+                    NameSource::new(&objects[oi]),
                     &ids[oi],
                     group,
                     demangle,

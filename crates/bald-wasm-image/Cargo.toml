@@ -10,7 +10,6 @@ bald-wasm-image-patch = { path = "../bald-wasm-image-patch" }
 bald-wasm-image-layout = { path = "../bald-wasm-image-layout" }
 bald-wasm-image-prefix = { path = "../bald-wasm-image-prefix" }
 bald-wasm-finish = { path = "../bald-wasm-finish" }
-bald-wasm-resolution = { path = "../bald-wasm-resolution" }
 bald-wasm-shared = { path = "../bald-wasm-shared" }
 bald-wasm-segments = { path = "../bald-wasm-segments" }
 bald-wasm-runtime = { path = "../bald-wasm-runtime" }

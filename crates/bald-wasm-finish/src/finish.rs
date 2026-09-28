@@ -1,13 +1,11 @@
 use crate::Options;
 use anyhow::Result;
 use bald_ragged_table::RaggedTable;
+use bald_wasm_output::output::Linked;
 use hashbrown::HashSet;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-// Input bytes and generated spellings are retained for the entire link.
-// The selection table and symbol records share those immutable names.
-
-use bald_wasm_output::output::Linked;
 pub struct Finish<'ctx, 'a> {
     pub active: Vec<bool>,
     pub archive_pool: Option<bald_wasm_inputs::inputs::ArchivePool>,
@@ -33,7 +31,6 @@ pub struct Finish<'ctx, 'a> {
     pub output_global_count: usize,
     pub output_segments: Vec<bald_wasm_segments::segments::Output<'a>>,
     pub passive_data: Vec<(usize, usize)>,
-    pub segments: Vec<bald_wasm_runtime::runtime::Segment>,
     pub staged: Option<bald_wasm_output::output::Staged>,
     pub symbols: Vec<(usize, usize)>,
     pub synthetic_global_ids: hashbrown::HashMap<String, u32>,
@@ -72,7 +69,6 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         output_global_count,
         output_segments,
         passive_data,
-        segments: _,
         staged,
         symbols,
         synthetic_global_ids,
@@ -85,13 +81,13 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         wrapper_ids,
     } = input;
     if opts.keep_metadata("name") {
-        let collect_names = || {
+        let (maps, literal) = {
             let mut literal = HashSet::new();
             let mut names = vec![None; imports.len() + function_count as usize];
             for (i, (import, _)) in imports.iter().enumerate() {
-                names[i] = Some(std::borrow::Cow::Borrowed(import.name));
+                names[i] = Some(Cow::Borrowed(import.name));
             }
-            if let Some(pool) = archive_pool.as_deref().filter(|pool| {
+            let literal_functions = if let Some(pool) = archive_pool.as_deref().filter(|pool| {
                 functions.len() >= 4096
                     && pool.current_num_threads() > 1
                     && functions
@@ -99,47 +95,25 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                         .zip(functions.last())
                         .is_some_and(|(a, b)| a.0 != b.0)
             }) {
-                literal.extend(
-                    crate::function_names::collect(
-                        &mut names,
-                        imports.len(),
-                        objects,
-                        &function_ids,
-                        &functions,
-                        opts.demangle,
-                        pool,
-                    )
-                    .into_iter()
-                    .map(|index| (1, index)),
-                );
+                crate::function_names::collect(
+                    &mut names,
+                    imports.len(),
+                    objects,
+                    &function_ids,
+                    &functions,
+                    opts.demangle,
+                    pool,
+                )
             } else {
-                // Visit each symbol once. The first alias supplies the fallback name;
-                // explicit debug names below still override it.
-                for (oi, object) in objects.iter().enumerate() {
-                    for symbol in object.symbols.iter().filter(|symbol| symbol.kind == 0) {
-                        if let Some(index) = (symbol.index as usize)
-                            .checked_sub(object.imports.len())
-                            .and_then(|ci| function_ids[oi].get(ci))
-                            .copied()
-                            .flatten()
-                        {
-                            names[index as usize].get_or_insert_with(|| symbol.name.into());
-                        }
-                    }
-                }
-                for &(oi, ci) in &functions {
-                    let index = function_ids[oi][ci].expect("missing function index");
-                    if let Some(debug) = objects[oi]
-                        .debug_names
-                        .get(&(1, (ci + objects[oi].imports.len()) as u32))
-                    {
-                        names[index as usize] = Some((*debug).into());
-                        if opts.demangle {
-                            literal.insert((1, index));
-                        }
-                    }
-                }
-            }
+                crate::function_names::collect_serial(
+                    &mut names,
+                    objects,
+                    &function_ids,
+                    &functions,
+                    opts.demangle,
+                )
+            };
+            literal.extend(literal_functions.into_iter().map(|index| (1, index)));
             for (index, (r, _)) in weak_functions.iter().enumerate() {
                 names[weak_start as usize + index] = Some(objects[r.0].symbols[r.1].name.into());
             }
@@ -179,14 +153,14 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             for &r in &symbols {
                 let sym = &objects[r.0].symbols[r.1];
                 if sym.kind == 2 {
-                    global_names[values[&r] as usize].get_or_insert_with(|| sym.name.into());
-                }
-                if sym.kind == 2
-                    && let Some(debug) = objects[r.0].debug_names.get(&(7, sym.index))
-                {
-                    global_names[values[&r] as usize] = Some((*debug).into());
-                    if opts.demangle {
-                        literal.insert((7, values[&r] as u32));
+                    let slot = &mut global_names[values[&r] as usize];
+                    if let Some(debug) = objects[r.0].debug_names.get(&(7, sym.index)) {
+                        *slot = Some((*debug).into());
+                        if opts.demangle {
+                            literal.insert((7, values[&r] as u32));
+                        }
+                    } else {
+                        slot.get_or_insert_with(|| sym.name.into());
                     }
                 }
                 if sym.kind == 5 {
@@ -227,7 +201,6 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             ];
             (maps, literal)
         };
-        let (maps, literal) = collect_names();
         crate::metadata::names(&mut output, opts, &maps, &literal, archive_pool.as_deref());
     }
     timer.phase("wasm-names");

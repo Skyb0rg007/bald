@@ -1,9 +1,10 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, bail};
+use bald_wasm_binary::Ref;
 use bald_wasm_binary::binary::{name, pointer, section, uint};
 use hashbrown::HashSet;
 use std::collections::{BTreeMap, BTreeSet};
-pub type Ref = (usize, usize);
+
 pub struct Input<'ctx, 'a> {
     pub active: &'ctx Vec<bool>,
     pub synthetic_globals: Vec<(String, bool)>,
@@ -231,13 +232,14 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
         uint(p, i);
     }
     section(output, 7, p);
-    if emit_memory_init {
+    let start = if emit_memory_init {
+        Some(init_memory_id)
+    } else {
+        emit_global_relocs.then_some(global_relocs_id)
+    };
+    if let Some(start) = start {
         p.clear();
-        uint(p, init_memory_id);
-        section(output, 8, p);
-    } else if emit_global_relocs {
-        p.clear();
-        uint(p, global_relocs_id);
+        uint(p, start);
         section(output, 8, p);
     }
     let declare_functions = objects
@@ -254,11 +256,11 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
         );
         for &(oi, _, element) in passive_elements {
             element.write(p, &type_maps[oi], |si| {
-                Ok(values
-                    .get(&resolve((oi, si as usize)))
-                    .context("passive element references a discarded symbol")?
-                    .to_owned()
-                    .try_into()?)
+                Ok(u32::try_from(
+                    *values
+                        .get(&resolve((oi, si as usize)))
+                        .context("passive element references a discarded symbol")?,
+                )?)
             })?;
         }
         if !table_functions.is_empty() {

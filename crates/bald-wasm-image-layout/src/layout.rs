@@ -1,17 +1,15 @@
 use crate::{Options, object::*};
 use anyhow::{Context, Result, ensure};
 use bald_ragged_table::RaggedTable;
+use bald_wasm_binary::Ref;
 use bald_wasm_binary::binary::{uint, uint_len};
 use bald_wasm_definitions::definitions::Definitions;
-use hashbrown::{HashMap, HashSet};
-use std::collections::{BTreeMap, BTreeSet};
-
-pub type Ref = (usize, usize);
-// Input bytes and generated spellings are retained for the entire link.
-// The selection table and symbol records share those immutable names.
-
 use bald_wasm_inputs::inputs::ArchivePool;
 use bald_wasm_resolution::link::function_type_index;
+use hashbrown::{HashMap, HashSet};
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
+
 pub struct Image<'ctx, 'a> {
     pub active: Vec<bool>,
     pub address_limit: u64,
@@ -97,68 +95,42 @@ pub struct Layout<'a> {
     pub custom_offsets: HashMap<Ref, u32>,
     pub custom_sizes: BTreeMap<String, u32>,
 }
-pub fn prepare<'ctx, 'a>(input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>, Layout<'a>)> {
+pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>, Layout<'a>)> {
     let Image {
-        active,
-        address_limit,
-        archive_pool,
-        commons,
-        constructors,
+        ref active,
+        ref commons,
+        ref constructors,
         ctors_id,
-        data,
-        data_addrs,
-        data_end,
-        defs,
+        ref data,
+        ref defs,
         dtors,
-        dynamic_got,
-        element_ids,
-        exports,
-        features,
-        function_ids,
-        functions,
-        global_imports,
-        imports,
-        init_flag,
-        initial,
-        libraries,
-        live_globals,
-        live_tags,
-        maximum,
-        memory64,
+        ref dynamic_got,
+        ref element_ids,
+        ref exports,
+        ref features,
+        ref functions,
+        ref global_imports,
+        ref live_globals,
         objects,
         opts,
-        passive_data,
-        passive_elements,
-        passive_ids,
-        pointer_type,
-        resolution_cache,
-        retained_dwarf,
-        runtime_exports,
-        signature_stubs,
-        stack_top,
-        strings,
-        symbols,
-        synthetic_global_ids,
-        synthetic_globals,
-        synthetic_object,
+        ref passive_ids,
+        ref resolution_cache,
+        ref retained_dwarf,
+        ref signature_stubs,
+        ref symbols,
+        ref synthetic_globals,
         table64,
-        tag_imports,
-        timer,
-        tls_alignment,
-        tls_base,
+        ref mut timer,
         tls_id,
-        tls_size,
-        tls_type,
-        type_maps,
-        types,
-        mut values,
-        void_type,
+        ref type_maps,
+        ref mut values,
         want_ctors,
-        weak_functions,
+        ref weak_functions,
         weak_start,
+        ..
     } = input;
     let resolve =
-        |r| resolution_cache.resolve(r, || bald_wasm_resolution::link::resolve(objects, &defs, r));
+        |r| resolution_cache.resolve(r, || bald_wasm_resolution::link::resolve(objects, defs, r));
     let chunks = functions
         .iter()
         .map(|&(oi, ci)| (oi, &objects[oi].code[ci]))
@@ -198,7 +170,7 @@ pub fn prepare<'ctx, 'a>(input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>, Lay
                         + synthetic_globals.len() as u32
                         + live_globals.len() as u32
                         + local_got_count;
-                    if let std::collections::btree_map::Entry::Vacant(entry) = got.entry(r) {
+                    if let Entry::Vacant(entry) = got.entry(r) {
                         entry.insert(index);
                         local_got_count += 1;
                     }
@@ -206,7 +178,7 @@ pub fn prepare<'ctx, 'a>(input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>, Lay
             }
         }
     }
-    for &(oi, gi) in &live_globals {
+    for &(oi, gi) in live_globals {
         for reference in &objects[oi].global_refs[gi] {
             if reference.kind == 0 {
                 let si = objects[oi].initializer_symbol(reference)?;
@@ -235,8 +207,8 @@ pub fn prepare<'ctx, 'a>(input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>, Lay
     let import_table = opts.import_table && (!opts.pic() || need_table);
     let tables = crate::tables::Tables::layout(
         objects,
-        &symbols,
-        &type_maps,
+        symbols,
+        type_maps,
         (need_table || import_table).then_some((
             import_table,
             bald_wasm_types::table_type::TableType {
@@ -328,9 +300,8 @@ pub fn prepare<'ctx, 'a>(input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>, Lay
     for group in functions.chunk_by(|a, b| a.0 == b.0) {
         let oi = group[0].0;
         let object = &objects[oi];
-        // Ordinary relocation-only bodies keep their input length. Establish
-        // that once per object, then fill the compact starts without creating
-        // per-function rewrite results or rechecking the layout representation.
+        // Relocation-only bodies keep their input length, so their starts
+        // follow directly from the input sizes without rewriting.
         if object.code_data_refs.iter().all(Vec::is_empty)
             && object.code_element_refs.iter().all(Vec::is_empty)
             && let Some(starts) = code_offsets.unchanged_row(oi)
@@ -371,7 +342,7 @@ pub fn prepare<'ctx, 'a>(input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>, Lay
                 .context("code section overflow")?;
         }
     }
-    let custom_strings = crate::strings::Strings::custom(opts, objects, &active)?;
+    let custom_strings = crate::strings::Strings::custom(opts, objects, active)?;
     let mut custom_offsets = HashMap::new();
     let mut custom_sizes = BTreeMap::<String, u32>::new();
     for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
@@ -391,65 +362,7 @@ pub fn prepare<'ctx, 'a>(input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>, Lay
         }
     }
     Ok((
-        Image {
-            active,
-            address_limit,
-            archive_pool,
-            commons,
-            constructors,
-            ctors_id,
-            data,
-            data_addrs,
-            data_end,
-            defs,
-            dtors,
-            dynamic_got,
-            element_ids,
-            exports,
-            features,
-            function_ids,
-            functions,
-            global_imports,
-            imports,
-            init_flag,
-            initial,
-            libraries,
-            live_globals,
-            live_tags,
-            maximum,
-            memory64,
-            objects,
-            opts,
-            passive_data,
-            passive_elements,
-            passive_ids,
-            pointer_type,
-            resolution_cache,
-            retained_dwarf,
-            runtime_exports,
-            signature_stubs,
-            stack_top,
-            strings,
-            symbols,
-            synthetic_global_ids,
-            synthetic_globals,
-            synthetic_object,
-            table64,
-            tag_imports,
-            timer,
-            tls_alignment,
-            tls_base,
-            tls_id,
-            tls_size,
-            tls_type,
-            type_maps,
-            types,
-            values,
-            void_type,
-            want_ctors,
-            weak_functions,
-            weak_start,
-        },
+        input,
         Layout {
             initialize_imported_bss,
             signature_stub_ids,
