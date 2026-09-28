@@ -8,7 +8,7 @@ fn link_textrel_library(t: &mut TestDir, extra: &[&str]) -> (PathBuf, Output) {
         &["-fno-pic", "-mcmodel=large"],
     );
     let library = t.path("libtextrel.so");
-    let output = Command::new(bald_test_support_base::bald_executable())
+    let output = Command::new(bald_executable())
         .args(["-shared", "-o"])
         .arg(&library)
         .arg(object)
@@ -42,15 +42,15 @@ fn text_relocations_mark_the_output_and_load() {
     )
     .unwrap();
     let program = t.path("main");
-    let status = Command::new("cc")
-        .arg("-o")
-        .arg(&program)
-        .arg(&main)
-        .arg(&library)
-        .arg(format!("-Wl,-rpath,{}", t.path("").display()))
-        .status()
-        .unwrap();
-    assert!(status.success());
+    output_ok(
+        Command::new("cc")
+            .arg("-o")
+            .arg(&program)
+            .arg(&main)
+            .arg(&library)
+            .arg(format!("-Wl,-rpath,{}", t.path("").display())),
+        "cc",
+    );
     assert_eq!(run(&program).status.code(), Some(3));
 }
 
@@ -70,10 +70,9 @@ fn z_text_rejects_text_relocations_and_warn_textrel_reports_them() {
     );
 
     let (_, result) = link_textrel_library(&mut t, &["-z", "text", "-z", "notext"]);
-    assert!(result.status.success());
+    assert_success(&result);
 
     let (_, result) = link_textrel_library(&mut t, &["--warn-textrel"]);
-    assert!(result.status.success());
-    let warning = String::from_utf8_lossy(&result.stderr);
+    let warning = assert_success(&result);
     assert!(warning.contains("DT_TEXTREL"), "{warning}");
 }

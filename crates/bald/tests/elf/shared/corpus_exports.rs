@@ -9,26 +9,8 @@ fn supported() -> bool {
     }
 }
 
-fn check(command: &mut Command) -> Output {
-    let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{command:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
-}
-
 fn exports(path: &Path, name: &str) -> bool {
-    let output = check(
-        Command::new(readelf())
-            .args(["--dyn-syms", "--wide"])
-            .arg(path),
-    );
-    String::from_utf8_lossy(&output.stdout).lines().any(|line| {
-        let fields: Vec<_> = line.split_whitespace().collect();
-        fields.len() >= 8 && fields[6] != "UND" && fields[7] == name
-    })
+    dynsym_defines(&readelf_ok(&["--dyn-syms", "--wide"], path), name)
 }
 
 #[test]
@@ -53,7 +35,7 @@ int main(void) {
         &["-ffunction-sections", "-fdata-sections"],
     );
     let output = t.path("gc.out");
-    check(
+    checked(
         with_bald("gcc", &t)
             .args(["-Wl,--export-dynamic,--gc-sections", "-o"])
             .arg(&output)
@@ -63,7 +45,7 @@ int main(void) {
     assert!(exports(&output, "exported_tls"));
     assert!(exports(&output, "exported_function"));
     assert!(!exports(&output, "hidden_function"));
-    check(&mut Command::new(output));
+    checked(&mut Command::new(output));
 }
 
 #[test]
@@ -85,25 +67,23 @@ fn archive_before_dso_keeps_its_implementation() {
     let collision = t.compile("archive.c", "int collision(void) { return 42; }", &[]);
     let shared = t.compile("shared.c", "int collision(void) { return 17; }", &["-fPIC"]);
     let archive = t.path("libarchive.a");
-    check(
+    checked(
         Command::new("ar")
             .arg("crs")
             .arg(&archive)
             .args([top, collision]),
     );
     let dso = t.path("libcollision.so");
-    check(
+    checked(
         Command::new("gcc")
             .args(["-shared", "-o"])
             .arg(&dso)
             .arg(shared),
     );
-    let driver = bald_as_ld(&t);
     for (first, expected) in [(true, 42), (false, 17)] {
         let output = t.path(if first { "archive-first" } else { "dso-first" });
-        let mut command = Command::new("gcc");
+        let mut command = with_bald("gcc", &t);
         command
-            .arg(format!("-B{}", driver.display()))
             .args(["-Wl,--export-dynamic,--no-as-needed", "-o"])
             .arg(&output)
             .arg(&main);
@@ -112,7 +92,7 @@ fn archive_before_dso_keeps_its_implementation() {
         } else {
             [&dso, &archive]
         });
-        check(&mut command);
+        checked(&mut command);
         assert_eq!(exports(&output, "collision"), first);
         assert_eq!(
             Command::new(&output).status().unwrap().code(),
@@ -141,14 +121,14 @@ int main(void) { return collision() - 42; }
         &[],
     );
     let archive = t.path("libnative.a");
-    check(Command::new("ar").arg("crs").arg(&archive).arg(native));
+    checked(Command::new("ar").arg("crs").arg(&archive).arg(native));
     let output = t.path("lto.out");
-    check(
+    checked(
         with_bald("gcc", &t)
             .args(["-O2", "-flto", "-Wl,--export-dynamic", "-o"])
             .arg(&output)
             .args([ir, archive]),
     );
     assert!(exports(&output, "collision"));
-    check(&mut Command::new(output));
+    checked(&mut Command::new(output));
 }

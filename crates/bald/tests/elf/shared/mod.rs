@@ -2,9 +2,10 @@
 
 //! ELF end-to-end tests: shared.
 
+use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
+use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_dynamic::driver::*;
 use bald_test_support_dynamic::elf_dynamic::*;
 use bald_test_support_elf::elf_fixtures::*;
@@ -30,3 +31,29 @@ mod symbol_policy;
 mod textrel;
 mod tls;
 mod weak_calls;
+
+/// Run `command`, asserting success with the command line in the message.
+fn checked(command: &mut Command) -> Output {
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{command:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+/// Link `mainsrc` against `-l<lib>` from the test directory and run it there.
+fn run_against(t: &TestDir, mainsrc: &Path, lib: &str) -> Output {
+    let dir = t.dir.path().to_str().unwrap();
+    let exe = t.path("m.out");
+    output_ok(
+        Command::new("gcc")
+            .arg("-o")
+            .arg(&exe)
+            .arg(mainsrc)
+            .args(["-L", dir, &format!("-l{lib}")]),
+        "gcc",
+    );
+    run_with_library_path(&exe, dir)
+}

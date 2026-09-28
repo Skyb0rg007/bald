@@ -13,17 +13,8 @@ use std::{
 
 /// Compile `src` to an LTO-only (`-fno-fat-lto-objects`) object `name.o`.
 fn lto_object(t: &TestDir, name: &str, src: &str) -> PathBuf {
-    let source = t.path(&format!("{name}.c"));
-    std::fs::write(&source, src).unwrap();
-    let object = t.path(&format!("{name}.o"));
-    output_ok(
-        Command::new("gcc")
-            .args(["-O2", "-flto", "-fno-fat-lto-objects", "-c", "-o"])
-            .arg(&object)
-            .arg(&source),
-        "gcc",
-    );
-    object
+    let flags = ["-O2", "-flto", "-fno-fat-lto-objects"];
+    compile_with(t, "gcc", &flags, &format!("{name}.c"), src)
 }
 
 #[test]

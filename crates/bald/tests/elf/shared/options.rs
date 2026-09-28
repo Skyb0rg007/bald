@@ -1,5 +1,10 @@
 use super::*;
 
+fn nm(image: &Path) -> String {
+    let out = Command::new("nm").arg(image).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
 #[test]
 fn dash_u_forces_archive_extraction_and_require_defined_errors_when_unsatisfied() {
     if !elf_x86_64_host() {
@@ -25,29 +30,24 @@ void _start(void) { exit(7); }
 
     // Nothing references the member: without -u it stays out of the link.
     let exe = t.link_ok(&[]);
-    let nm = Command::new("nm").arg(&exe).output().unwrap();
-    assert!(!String::from_utf8_lossy(&nm.stdout).contains("feature_init"));
+    assert!(!nm(&exe).contains("feature_init"));
 
     // -u pulls it in.
     let exe = t.link_ok(&["-u", "feature_init"]);
     assert_eq!(run(&exe).status.code(), Some(7));
-    let nm = Command::new("nm").arg(&exe).output().unwrap();
-    assert!(String::from_utf8_lossy(&nm.stdout).contains("feature_init"));
+    assert!(nm(&exe).contains("feature_init"));
 
     // --wrap rewrites undefined occurrences from input files, not the literal
     // command-line -u seed. GNU extracts feature_init here, not its wrapper.
     let exe = t.link_ok(&["-u", "feature_init", "--wrap=feature_init"]);
-    let nm = Command::new("nm").arg(&exe).output().unwrap();
-    let syms = String::from_utf8_lossy(&nm.stdout);
+    let syms = nm(&exe);
     assert!(syms.contains("feature_init"));
     assert!(!syms.contains("__wrap_feature_init"));
 
-    // A forced undefined is also a GC root. Extracting the member and then
-    // sweeping its defining section made -u ineffective under --gc-sections.
+    // A forced undefined is also a GC root.
     let exe = t.link_ok(&["--gc-sections", "-u", "feature_init"]);
     assert_eq!(run(&exe).status.code(), Some(7));
-    let nm = Command::new("nm").arg(&exe).output().unwrap();
-    assert!(String::from_utf8_lossy(&nm.stdout).contains("feature_init"));
+    assert!(nm(&exe).contains("feature_init"));
 
     // A plain -u that nothing satisfies is not an error, as in ld and mold.
     let exe = t.link_ok(&["-u", "no_such_symbol"]);
@@ -102,7 +102,7 @@ fn exclude_libs_hides_archive_symbols_from_exports() {
     );
     t.archive("libhelper.a", &[&member], "rcs");
 
-    let dynsyms = |exe: &Path| -> String { readelf_stdout(&["--dyn-syms", "-W"], exe) };
+    let dynsyms = |exe: &Path| readelf_stdout(&["--dyn-syms", "-W"], exe);
     let (so, out) = t.link(&["-shared"]);
     assert_success(&out);
     assert!(
@@ -221,55 +221,42 @@ fn bstatic_bdynamic_selects_archive_vs_shared() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // A -l inside a -Bstatic region resolves to lib<name>.a (pulled into the
-    // image); the default / -Bdynamic region resolves to lib<name>.so (recorded
-    // as DT_NEEDED). This is exactly how rustc links its static rlibs while
-    // leaving system libraries dynamic. -Bstatic must NOT force the whole link
-    // static — the executable is still dynamic (has an interpreter, needs libc).
+    // -l finds lib<name>.a inside a -Bstatic region and lib<name>.so outside
+    // it, without making the whole link static.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let libdir = t.path("libdir");
     std::fs::create_dir_all(&libdir).unwrap();
 
-    // Build lib "bd" in BOTH forms in the same directory.
+    // libbd.a and libbd.so side by side.
     let bd_c = t.path("bd.c");
     std::fs::write(&bd_c, "int bd_value(void){ return 42; }\n").unwrap();
     let bd_o = t.path("bd.o");
-    assert!(
+    output_ok(
         Command::new("cc")
             .args(["-O2", "-fpic", "-c"])
             .arg(&bd_c)
             .arg("-o")
-            .arg(&bd_o)
-            .output()
-            .unwrap()
-            .status
-            .success()
+            .arg(&bd_o),
+        "cc",
     );
-    assert!(
+    output_ok(
         Command::new("ar")
             .arg("rcs")
             .arg(libdir.join("libbd.a"))
-            .arg(&bd_o)
-            .output()
-            .unwrap()
-            .status
-            .success()
+            .arg(&bd_o),
+        "ar",
     );
-    assert!(
+    output_ok(
         Command::new("cc")
             .args(["-shared", "-fpic", "-o"])
             .arg(libdir.join("libbd.so"))
             .arg(&bd_o)
-            .args(["-Wl,-soname,libbd.so"])
-            .output()
-            .unwrap()
-            .status
-            .success()
+            .arg("-Wl,-soname,libbd.so"),
+        "cc -shared",
     );
 
     let main_c = t.path("bdmain.c");
@@ -279,43 +266,30 @@ fn bstatic_bdynamic_selects_archive_vs_shared() {
     )
     .unwrap();
 
-    let link = |extra: &[&str], exe: &Path| -> Output {
-        let mut cmd = Command::new("gcc");
-        cmd.arg(format!("-B{}", bdir.display()));
-        cmd.args(["-no-pie", "-o"]).arg(exe).arg(&main_c);
-        cmd.arg(format!("-L{}", libdir.display()));
-        cmd.args(extra);
-        cmd.output().unwrap()
+    let link = |extra: &[&str], exe: &Path, what: &str| {
+        output_ok(
+            with_bald("gcc", &t)
+                .args(["-no-pie", "-o"])
+                .arg(exe)
+                .arg(&main_c)
+                .arg(format!("-L{}", libdir.display()))
+                .args(extra),
+            what,
+        );
     };
-    let needs_libbd = |exe: &Path| -> bool {
-        let d = readelf_stdout(&["-d"], exe);
-        d.contains("libbd.so")
-    };
+    let needs_libbd = |exe: &Path| readelf_stdout(&["-d"], exe).contains("libbd.so");
 
-    // -Bstatic region: the archive is pulled in, so no DT_NEEDED for libbd.
     let stat_exe = t.path("bd_static.out");
-    let o = link(&["-Wl,-Bstatic,-lbd,-Bdynamic"], &stat_exe);
-    assert!(
-        o.status.success(),
-        "-Bstatic link failed:\n{}",
-        String::from_utf8_lossy(&o.stderr)
-    );
+    link(&["-Wl,-Bstatic,-lbd,-Bdynamic"], &stat_exe, "-Bstatic link");
     assert_eq!(run(&stat_exe).status.code(), Some(0));
     assert!(
         !needs_libbd(&stat_exe),
         "-Bstatic -lbd should pull the archive, not DT_NEEDED libbd.so"
     );
 
-    // Default (dynamic) region: the .so wins, recorded as DT_NEEDED. An rpath
-    // lets the loader find it so the executable also runs.
     let dyn_exe = t.path("bd_dyn.out");
     let rpath = format!("-Wl,-rpath,{}", libdir.display());
-    let o = link(&[&rpath, "-lbd"], &dyn_exe);
-    assert!(
-        o.status.success(),
-        "dynamic link failed:\n{}",
-        String::from_utf8_lossy(&o.stderr)
-    );
+    link(&[&rpath, "-lbd"], &dyn_exe, "dynamic link");
     assert_eq!(run(&dyn_exe).status.code(), Some(0));
     assert!(
         needs_libbd(&dyn_exe),
@@ -357,9 +331,8 @@ __asm__(".symver version_impl,version_api@@V1");
             args.push("--defsym=export_alias=public_api");
         }
         let so = t.link_ok(&args);
-        let output = Command::new("nm").arg(&so).output().unwrap();
-        assert!(output.status.success());
-        let names = String::from_utf8_lossy(&output.stdout);
+        let names = String::from_utf8_lossy(&output_ok(Command::new("nm").arg(&so), "nm").stdout)
+            .into_owned();
         assert!(!names.contains("unused_local"), "{names}");
         assert!(names.contains("live_local"), "{names}");
         let result = Command::new("python3").args(["-c",

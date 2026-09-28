@@ -10,10 +10,8 @@ fn tls_inside_bald_built_shared_library() {
         eprintln!("skipping: glibc not installed");
         return;
     }
-    // A __thread variable defined and used inside a bald-built .so. The
-    // general/local-dynamic sequences are kept as real __tls_get_addr calls
-    // against DTPMOD64/DTPOFF64 tls_index entries — no DF_STATIC_TLS, so the
-    // library stays dlopen-able even when the static TLS reserve is spent.
+    // GD/LD sequences in a bald-built .so stay __tls_get_addr calls, with no
+    // DF_STATIC_TLS, so the library stays dlopen-able.
     let t = TestDir::new();
     let so = bald_shared_lib(
         &t,
@@ -53,20 +51,7 @@ int main(void) {
 "#,
     )
     .unwrap();
-    let dir = t.dir.path().to_str().unwrap().to_string();
-    let exe = t.path("m.out");
-    output_ok(
-        Command::new("gcc")
-            .arg("-o")
-            .arg(&exe)
-            .arg(&mainsrc)
-            .args(["-L", &dir, "-ltl"]),
-        "gcc",
-    );
-    let res = Command::new(&exe)
-        .env("LD_LIBRARY_PATH", &dir)
-        .output()
-        .unwrap();
+    let res = run_against(&t, &mainsrc, "tl");
     assert_eq!(
         res.status.code(),
         Some(42),
@@ -85,9 +70,7 @@ fn dlopened_library_with_dynamic_tls() {
         eprintln!("skipping: glibc not installed");
         return;
     }
-    // dlopen is where real dynamic TLS matters: a module loaded at runtime
-    // cannot count on space in the static TLS reserve, so its __thread
-    // access must go through __tls_get_addr + DTPMOD64/DTPOFF64.
+    // A dlopened module's __thread accesses go through __tls_get_addr.
     let t = TestDir::new();
     bald_shared_lib(
         &t,
@@ -160,8 +143,7 @@ fn tlsdesc_in_shared_library_stays_dynamic() {
         eprintln!("skipping: glibc not installed");
         return;
     }
-    // -mtls-dialect=gnu2 inside a bald-built .so: the descriptor sequence is
-    // kept, resolved lazily via R_X86_64_TLSDESC — no static-TLS demand.
+    // gnu2 descriptors in a bald-built .so stay R_X86_64_TLSDESC.
     let t = TestDir::new();
     let so = bald_shared_lib(
         &t,
@@ -200,20 +182,7 @@ int main(void) {
 "#,
     )
     .unwrap();
-    let dir = t.dir.path().to_str().unwrap().to_string();
-    let exe = t.path("m.out");
-    output_ok(
-        Command::new("gcc")
-            .arg("-o")
-            .arg(&exe)
-            .arg(&mainsrc)
-            .args(["-L", &dir, "-ltd"]),
-        "gcc",
-    );
-    let res = Command::new(&exe)
-        .env("LD_LIBRARY_PATH", &dir)
-        .output()
-        .unwrap();
+    let res = run_against(&t, &mainsrc, "td");
     assert_eq!(
         res.status.code(),
         Some(42),

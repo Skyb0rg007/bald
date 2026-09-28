@@ -13,13 +13,13 @@ fn called_weak_undefined_functions_bind_at_run_time_in_a_pie() {
     let mut t = TestDir::new();
     let hook = t.obj("hook.c", "int hook(void) { return 42; }", &["-fPIC"]);
     let library = t.path("libhook.so");
-    let status = Command::new("cc")
-        .args(["-shared", "-o"])
-        .arg(&library)
-        .arg(&hook)
-        .status()
-        .unwrap();
-    assert!(status.success());
+    output_ok(
+        Command::new("cc")
+            .args(["-shared", "-o"])
+            .arg(&library)
+            .arg(&hook),
+        "cc -shared",
+    );
     let program = link_via_gcc(
         &t,
         "main.c",

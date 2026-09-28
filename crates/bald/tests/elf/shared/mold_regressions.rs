@@ -36,7 +36,7 @@ fn default_version_definition_binds_plain_and_explicit_references() {
     let exe = t.link_ok(&["-u", "implementation", "--gc-sections"]);
     assert_eq!(run(&exe).status.code(), Some(14));
     let so = t.link_ok(&["-shared", "-u", "implementation"]);
-    let symbols = elf_text(&so, "--dyn-syms");
+    let symbols = readelf_ok(&["--dyn-syms"], &so);
     assert_eq!(
         symbols
             .lines()
@@ -66,7 +66,7 @@ fn dso_handle_fallback_is_local_and_does_not_override_crt() {
         "-z",
         "nocopyreloc",
     ]);
-    let symbols = elf_text(&exe, "-sW");
+    let symbols = readelf_ok(&["-sW"], &exe);
     assert!(
         symbols
             .lines()
@@ -75,7 +75,7 @@ fn dso_handle_fallback_is_local_and_does_not_override_crt() {
     );
     t.compile("crt.c", "void *__dso_handle = (void *)123;", &["-fPIC"]);
     let exe = t.link_ok(&["-shared", "-z", "defs"]);
-    let symbols = elf_text(&exe, "-sW");
+    let symbols = readelf_ok(&["-sW"], &exe);
     assert!(
         symbols
             .lines()
@@ -93,7 +93,7 @@ fn nocopyreloc_rejects_copy_but_accepts_got_imports() {
     let data = t.obj("data.c", "int external_data = 9;", &["-fPIC"]);
     let so = t.path("libdata.so");
     output_ok(
-        Command::new(bald_test_support_base::bald_executable())
+        Command::new(bald_executable())
             .args(["-shared", "-o"])
             .arg(&so)
             .arg(data),
@@ -114,7 +114,7 @@ fn nocopyreloc_rejects_copy_but_accepts_got_imports() {
         );
         let output = t.path("copy-test");
         for prohibit in [false, true] {
-            let mut link = Command::new(bald_test_support_base::bald_executable());
+            let mut link = Command::new(bald_executable());
             link.args(["-o"]).arg(&output).arg(&object).arg(&so);
             if prohibit {
                 link.args(["-z", "nocopyreloc"]);
@@ -127,22 +127,15 @@ fn nocopyreloc_rejects_copy_but_accepts_got_imports() {
                 String::from_utf8_lossy(&result.stderr)
             );
             if result.status.success() {
-                assert_eq!(elf_text(&output, "-rW").contains("R_X86_64_COPY"), copy);
+                assert_eq!(
+                    readelf_ok(&["-rW"], &output).contains("R_X86_64_COPY"),
+                    copy
+                );
             } else {
                 assert!(String::from_utf8_lossy(&result.stderr).contains("nocopyreloc"));
             }
         }
     }
-}
-
-fn elf_text(path: &Path, flag: &str) -> String {
-    let result = Command::new(readelf())
-        .arg(flag)
-        .arg(path)
-        .output()
-        .unwrap();
-    assert!(result.status.success());
-    String::from_utf8(result.stdout).unwrap()
 }
 
 #[test]
@@ -153,7 +146,7 @@ fn shared_start_stop_exports_are_rebased_and_bind_locally() {
     let mut t = TestDir::new();
     t.compile("bounds.c", "int item __attribute__((section(\"items\"))) = 7; extern int __start_items[], __stop_items[]; long count(void) { return __stop_items - __start_items; }", &["-fPIC"]);
     let so = t.link_ok(&["-shared", "--gc-sections", "-z", "defs"]);
-    let symbols = elf_text(&so, "--dyn-syms");
+    let symbols = readelf_ok(&["--dyn-syms"], &so);
     for name in ["__start_items", "__stop_items"] {
         assert!(
             symbols.lines().any(|line| line.contains(name)
@@ -186,7 +179,7 @@ fn shared_start_stop_exports_are_rebased_and_bind_locally() {
         "--version-script",
         version.to_str().unwrap(),
     ]);
-    let symbols = elf_text(&so, "--dyn-syms");
+    let symbols = readelf_ok(&["--dyn-syms"], &so);
     assert!(symbols.contains("count@@V"), "{symbols}");
     assert!(!symbols.contains("__start_items"), "{symbols}");
     assert!(!symbols.contains("__stop_items"), "{symbols}");

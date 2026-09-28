@@ -1,15 +1,5 @@
 use super::*;
 
-fn checked(command: &mut Command) -> Output {
-    let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{command:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
-}
-
 #[test]
 fn large_dynamic_tables_preserve_bytes_and_runtime_across_threads() {
     if !elf_x86_64_host() || !glibc_static_available() {
@@ -26,7 +16,7 @@ fn large_dynamic_tables_preserve_bytes_and_runtime_across_threads() {
     asm.push_str(".section .tdata,\"awT\",@progbits\n.globl exported_tls\n.type exported_tls,@tls_object\nexported_tls: .long 7\n.size exported_tls,4\n.comm exported_common,16,16\n.globl exported_absolute\n.set exported_absolute,0x1234\n.section .note.GNU-stack,\"\",@progbits\n");
     let object = t.compile("exports.s", &asm, &["-fPIC"]);
     let output = t.path("libexports.so");
-    let bald = bald_test_support_base::bald_executable();
+    let bald = bald_executable();
     let link = |threads: &str| {
         checked(
             Command::new(&bald)

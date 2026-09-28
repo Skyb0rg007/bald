@@ -21,13 +21,7 @@ fn objdump_section(path: &Path, section: &str) -> String {
 }
 
 fn notes(path: &Path) -> String {
-    let output = Command::new(readelf())
-        .arg("-nW")
-        .arg(path)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    readelf_ok(&["-nW"], path)
 }
 
 /// A CET-marked PLT must give every entry a landing pad, and the lazy path
@@ -42,13 +36,13 @@ fn ibt_outputs_get_landing_pads_in_the_plt_and_still_bind_lazily() {
     let library = t.path("libget.so");
     let source = t.path("get.c");
     std::fs::write(&source, "int get(void) { return 41; }").unwrap();
-    let status = Command::new("cc")
-        .args(["-shared", "-fPIC", "-fcf-protection=full", "-o"])
-        .arg(&library)
-        .arg(&source)
-        .status()
-        .unwrap();
-    assert!(status.success());
+    output_ok(
+        Command::new("cc")
+            .args(["-shared", "-fPIC", "-fcf-protection=full", "-o"])
+            .arg(&library)
+            .arg(&source),
+        "cc -shared",
+    );
     let rpath = format!("-Wl,-rpath,{}", t.path("").display());
     let main = t.path("main.c");
     std::fs::write(&main, PROGRAM).unwrap();
@@ -97,8 +91,7 @@ void _start(void) { exit(5); }
     );
 
     let (_, output) = t.link(&["-z", "cet-report=warning"]);
-    assert!(output.status.success());
-    let warning = String::from_utf8_lossy(&output.stderr);
+    let warning = assert_success(&output);
     assert!(
         warning.contains("missing GNU_PROPERTY_X86_FEATURE_1_IBT")
             && warning.contains("missing GNU_PROPERTY_X86_FEATURE_1_SHSTK"),
@@ -136,7 +129,7 @@ fn i386_program_properties_use_the_elf32_layout() {
     }
     let exe = t.path("start");
     output_ok(
-        Command::new(bald_test_support_base::bald_executable())
+        Command::new(bald_executable())
             .args(["-m", "elf_i386", "-z", "ibt", "-z", "x86-64-v2", "-o"])
             .arg(&exe)
             .arg(&object),

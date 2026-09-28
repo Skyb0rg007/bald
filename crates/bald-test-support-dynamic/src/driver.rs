@@ -1,5 +1,5 @@
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use crate::elf_core::{TestDir, output_ok};
@@ -28,6 +28,30 @@ pub fn with_bald_in_dir(t: &TestDir, driver: &str, args: &[&str]) -> Output {
         with_bald(driver, t).args(args).current_dir(t.dir.path()),
         driver,
     )
+}
+
+/// Write `source` to `name` and compile it with `compiler <flags> -c`,
+/// returning the object beside it.
+pub fn compile_with(
+    t: &TestDir,
+    compiler: &str,
+    flags: &[&str],
+    name: &str,
+    source: &str,
+) -> PathBuf {
+    let src = t.path(name);
+    std::fs::write(&src, source).unwrap();
+    let obj = src.with_extension("o");
+    output_ok(
+        Command::new(compiler)
+            .args(flags)
+            .arg("-c")
+            .arg(&src)
+            .arg("-o")
+            .arg(&obj),
+        &format!("{compiler} {name}"),
+    );
+    obj
 }
 
 /// Run `exe` with `dir` as its `LD_LIBRARY_PATH`.

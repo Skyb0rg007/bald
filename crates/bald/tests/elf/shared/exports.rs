@@ -24,25 +24,12 @@ fn shared_gc_keeps_exported_definitions_live() {
         "int kept_export(void); int main(void) { return kept_export(); }\n",
     )
     .unwrap();
-    let dir = t.dir.path().to_str().unwrap().to_string();
-    let exe = t.path("m.out");
-    output_ok(
-        Command::new("gcc")
-            .arg("-o")
-            .arg(&exe)
-            .arg(&mainsrc)
-            .args(["-L", &dir, "-lkeep"]),
-        "gcc",
-    );
-    let run = Command::new(&exe)
-        .env("LD_LIBRARY_PATH", &dir)
-        .output()
-        .unwrap();
+    let res = run_against(&t, &mainsrc, "keep");
     assert_eq!(
-        run.status.code(),
+        res.status.code(),
         Some(42),
         "stderr: {}",
-        String::from_utf8_lossy(&run.stderr)
+        String::from_utf8_lossy(&res.stderr)
     );
 }
 

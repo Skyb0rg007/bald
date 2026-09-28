@@ -30,7 +30,7 @@ fn repeated_dso_imports_keep_each_error_origin_and_accept_late_providers() {
     );
     let needed = t.path("libaudit-needed.so");
     output_ok(
-        Command::new(bald_test_support_base::bald_executable())
+        Command::new(bald_executable())
             .args([
                 "--no-fork",
                 "-shared",
@@ -47,7 +47,7 @@ fn repeated_dso_imports_keep_each_error_origin_and_accept_late_providers() {
         let name = format!("libaudit{index}.so");
         let path = t.path(&name);
         output_ok(
-            Command::new(bald_test_support_base::bald_executable())
+            Command::new(bald_executable())
                 .env("BALD_CACHE", "off")
                 .args(["--no-fork", "-shared", "-soname", &name, "-o"])
                 .arg(&path)
@@ -59,12 +59,10 @@ fn repeated_dso_imports_keep_each_error_origin_and_accept_late_providers() {
         importers.push(path);
     }
     let provider = importers.pop().unwrap();
-    let bdir = bald_as_ld(&t);
     for supplied in [false, true] {
         let exe = t.path(if supplied { "audit-good" } else { "audit-bad" });
-        let mut link = Command::new("gcc");
+        let mut link = with_bald("gcc", &t);
         link.env("BALD_CACHE", "off")
-            .arg(format!("-B{}", bdir.display()))
             .args([
                 "-Wl,--no-fork",
                 "-Wl,--no-as-needed",
@@ -95,13 +93,12 @@ fn repeated_dso_imports_keep_each_error_origin_and_accept_late_providers() {
             }
         }
     }
-    // With an unavailable transitive dependency the import may be supplied
-    // at runtime. An incomplete closure must not produce a fatal warning.
+    // With a transitive dependency missing, the import may still be supplied
+    // at run time, so there is no fatal warning.
     std::fs::remove_file(&needed).unwrap();
     output_ok(
-        Command::new("gcc")
+        with_bald("gcc", &t)
             .env("BALD_CACHE", "off")
-            .arg(format!("-B{}", bdir.display()))
             .args([
                 "-Wl,--no-fork",
                 "-Wl,--no-as-needed",

@@ -8,17 +8,9 @@ use super::*;
 /// Link through gcc with bald as its `ld`, returning the output.
 fn gcc_link(t: &TestDir, output: &str, args: &[&str]) -> PathBuf {
     let path = t.path(output);
-    let result = Command::new("gcc")
-        .arg(format!("-B{}", bald_as_ld(t).display()))
-        .args(args)
-        .arg("-o")
-        .arg(&path)
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "gcc/bald failed:\n{}",
-        String::from_utf8_lossy(&result.stderr)
+    output_ok(
+        with_bald("gcc", t).args(args).arg("-o").arg(&path),
+        "gcc/bald",
     );
     path
 }
@@ -34,13 +26,7 @@ fn stdout_with(exe: &Path, preload: Option<&Path>) -> String {
 }
 
 fn text(path: &Path, flag: &str) -> String {
-    let result = Command::new(readelf())
-        .args([flag, "-W"])
-        .arg(path)
-        .output()
-        .unwrap();
-    assert!(result.status.success());
-    String::from_utf8(result.stdout).unwrap()
+    readelf_ok(&[flag, "-W"], path)
 }
 
 fn names_symbol(table: &str, name: &str) -> bool {
@@ -65,8 +51,7 @@ fn nodynamic_undefined_weak_settles_unbound_weak_references_to_zero() {
     let provider = gcc_link(&t, "libdef.so", &["-shared", definition.to_str().unwrap()]);
     let program = program.to_str().unwrap();
 
-    // bald's default, which `-z dynamic-undefined-weak` spells out: the loader
-    // binds the reference, so a preloaded definition is seen.
+    // bald's default, `-z dynamic-undefined-weak`: the loader binds it.
     for flags in [&[][..], &["-Wl,-z,dynamic-undefined-weak"]] {
         let exe = gcc_link(&t, "dynamic", &[&["-pie", program], flags].concat());
         assert!(names_symbol(&text(&exe, "--dyn-syms"), "wvar"));
@@ -212,8 +197,7 @@ fn start_stop_defines_markers_for_sections_that_are_not_identifiers() {
         "{symbols}"
     );
     // Without the option these are ordinary undefined symbols.
-    let result = Command::new("gcc")
-        .arg(format!("-B{}", bald_as_ld(&t).display()))
+    let result = with_bald("gcc", &t)
         .args(["-pie", object, "-o"])
         .arg(t.path("without"))
         .output()
@@ -230,21 +214,20 @@ fn execstack_if_needed_follows_the_inputs_quietly() {
     let stack = |objects: &[&Path], flags: &[&str]| -> (String, String) {
         let t = TestDir::new();
         let exe = t.path("out");
-        let result = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .arg("-o")
-            .arg(&exe)
-            .args(["-e", "_start"])
-            .args(flags)
-            .args(objects)
-            .output()
-            .unwrap();
-        assert!(result.status.success());
+        let result = output_ok(
+            Command::new(env!("CARGO_BIN_EXE_bald"))
+                .arg("-o")
+                .arg(&exe)
+                .args(["-e", "_start"])
+                .args(flags)
+                .args(objects),
+            "bald",
+        );
         let program_headers = text(&exe, "-l");
         let line = program_headers
             .lines()
             .find(|line| line.contains("GNU_STACK"))
-            .unwrap()
-            .to_string();
+            .unwrap();
         let flags = line.split_whitespace().nth(6).unwrap().to_string();
         (flags, String::from_utf8_lossy(&result.stderr).into_owned())
     };
@@ -338,13 +321,13 @@ fn print_dependencies_matches_mold() {
         &flags,
     );
     let so = t.path("libs.so");
-    let result = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["-shared", "-o"])
-        .arg(&so)
-        .arg(&s)
-        .output()
-        .unwrap();
-    assert!(result.status.success());
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["-shared", "-o"])
+            .arg(&so)
+            .arg(&s),
+        "bald -shared",
+    );
     t.objects.push(so);
 
     let (_, result) = t.link(&["-e", "entry", "--print-dependencies"]);
@@ -374,7 +357,7 @@ libs.so\ta.o:(.data)\tu\tgvar
     assert_eq!(printed, expected);
     // Nothing is printed without the option.
     let (_, result) = t.link(&["-e", "entry"]);
-    assert!(result.status.success());
+    assert_success(&result);
     assert!(result.stdout.is_empty());
 }
 
@@ -406,7 +389,7 @@ fn print_dependencies_skips_comdat_losers_but_not_collected_sections() {
         &flags,
     );
     let (_, result) = t.link(&["--gc-sections", "--print-dependencies"]);
-    assert!(result.status.success());
+    assert_success(&result);
     let prefix = format!("{}/", t.dir.path().display());
     let printed = String::from_utf8(result.stdout)
         .unwrap()

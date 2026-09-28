@@ -94,7 +94,7 @@ fn compact_relocations_match_rela_bytes_and_runtime() {
     let partial = t.link_ok(&["-r", "--no-fork"]);
     let exe = t.path("final");
     output_ok(
-        Command::new(bald_test_support_base::bald_executable())
+        Command::new(bald_executable())
             .args(["--no-fork", "-o"])
             .arg(&exe)
             .arg(partial),

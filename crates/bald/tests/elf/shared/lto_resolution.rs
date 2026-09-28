@@ -6,80 +6,41 @@ fn lto_and_regular_objects_mix() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // One IR object and one ordinary (non-LTO) object in the same link: the
-    // regular object's definition must preempt anything, and the reference
-    // from IR to the regular symbol must resolve.
+    // An IR reference resolves to an ordinary object's definition.
     if !glibc_static_available() {
         eprintln!("skipping: glibc static not installed");
         return;
     }
     let t = TestDir::new();
-    let ir = {
-        let s = t.path("ir.c");
-        std::fs::write(
-            &s,
-            "extern int plain(void); int viair(void) { return plain() + 2; }\n",
-        )
-        .unwrap();
-        let o = s.with_extension("o");
-        assert!(
-            Command::new("gcc")
-                .args(["-O2", "-flto", "-c"])
-                .arg(&s)
-                .arg("-o")
-                .arg(&o)
-                .output()
-                .unwrap()
-                .status
-                .success()
-        );
-        o
-    };
-    let plain = {
-        let s = t.path("plain.c");
-        std::fs::write(&s, "int plain(void) { return 40; }\n").unwrap();
-        let o = s.with_extension("o");
-        assert!(
-            Command::new("gcc")
-                .args(["-O2", "-c"])
-                .arg(&s)
-                .arg("-o")
-                .arg(&o)
-                .output()
-                .unwrap()
-                .status
-                .success()
-        );
-        o
-    };
-    let m = {
-        let s = t.path("mm.c");
-        std::fs::write(&s, "#include <stdio.h>\nextern int viair(void);\nint main(void){printf(\"%d\\n\",viair());return viair()-42;}\n").unwrap();
-        let o = s.with_extension("o");
-        assert!(
-            Command::new("gcc")
-                .args(["-O2", "-flto", "-c"])
-                .arg(&s)
-                .arg("-o")
-                .arg(&o)
-                .output()
-                .unwrap()
-                .status
-                .success()
-        );
-        o
-    };
+    let lto = ["-O2", "-flto"];
+    let ir = compile_with(
+        &t,
+        "gcc",
+        &lto,
+        "ir.c",
+        "extern int plain(void); int viair(void) { return plain() + 2; }\n",
+    );
+    let plain = compile_with(
+        &t,
+        "gcc",
+        &["-O2"],
+        "plain.c",
+        "int plain(void) { return 40; }\n",
+    );
+    let m = compile_with(
+        &t,
+        "gcc",
+        &lto,
+        "mm.c",
+        "#include <stdio.h>\nextern int viair(void);\nint main(void){printf(\"%d\\n\",viair());return viair()-42;}\n",
+    );
     let exe = t.path("mix.out");
-    let out = with_bald("gcc", &t)
-        .args(["-O2", "-flto", "-no-pie", "-o"])
-        .arg(&exe)
-        .args([&m, &ir, &plain])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "mixed link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-flto", "-no-pie", "-o"])
+            .arg(&exe)
+            .args([&m, &ir, &plain]),
+        "mixed link",
     );
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "42\n");
@@ -96,29 +57,10 @@ fn lto_weak_definition_satisfies_ir_references() {
         eprintln!("skipping: glibc static not installed");
         return;
     }
-    // ld-plugin.h numbers UNDEF before COMMON. Bald once had those enum
-    // values swapped, so an undefined IR reference looked like a tentative
-    // definition and incorrectly preempted a later weak definition. Strong
-    // definitions hid the mistake by displacing the false COMMON entry.
+    // An undefined IR reference (LDPK_UNDEF, not LDPK_COMMON) must not
+    // preempt a later weak definition.
     let t = TestDir::new();
-    let compile = |name: &str, source: &str| {
-        let src = t.path(name);
-        std::fs::write(&src, source).unwrap();
-        let obj = src.with_extension("o");
-        let out = Command::new("gcc")
-            .args(["-O2", "-flto", "-c"])
-            .arg(&src)
-            .arg("-o")
-            .arg(&obj)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "compile {name} failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        obj
-    };
+    let compile = |name: &str, src: &str| compile_with(&t, "gcc", &["-O2", "-flto"], name, src);
     let main = compile(
         "weak-main.c",
         "extern int weak_hook(void); int main(void) { return weak_hook() - 42; }\n",
@@ -128,17 +70,13 @@ fn lto_weak_definition_satisfies_ir_references() {
         "__attribute__((weak)) int weak_hook(void) { return 42; }\n",
     );
     let exe = t.path("weak-lto.out");
-    let out = with_bald("gcc", &t)
-        .args(["-O2", "-flto", "-no-pie", "-o"])
-        .arg(&exe)
-        // Reference first: this order exposed the false-COMMON bug.
-        .args([&main, &weak])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "weak LTO link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-flto", "-no-pie", "-o"])
+            .arg(&exe)
+            // Reference first.
+            .args([&main, &weak]),
+        "weak LTO link",
     );
     assert_eq!(run(&exe).status.code(), Some(0));
 }
@@ -149,39 +87,15 @@ fn lto_archive_member_dead_code_is_stripped() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // A -flto build where an LTO object lives in a static archive and contains
-    // a *dead* function referencing a symbol absent from the link. Pulling the
-    // member in for its live function must not drag in the dead reference:
-    // (1) the archive member is named `libfoo.a(member.o)`, which gcc's
-    //     lto-wrapper cannot open by name — bald must extract it to a real file;
-    // (2) the dead function must be marked IR-only so the plugin dead-strips it,
-    //     or the link fails with an undefined reference to the absent symbol.
-    // Both used to break; the whole grep -flto build hit exactly this.
+    // An LTO archive member is extracted to a real file for lto-wrapper, and
+    // its dead function's reference to a missing symbol is stripped.
     if !glibc_static_available() {
         eprintln!("skipping: glibc static not installed");
         return;
     }
     let t = TestDir::new();
-    let mk_lto = |name: &str, src: &str| -> PathBuf {
-        let s = t.path(name);
-        std::fs::write(&s, src).unwrap();
-        let o = s.with_extension("o");
-        assert!(
-            Command::new("gcc")
-                .args(["-O2", "-g", "-flto", "-c"])
-                .arg(&s)
-                .arg("-o")
-                .arg(&o)
-                .output()
-                .unwrap()
-                .status
-                .success(),
-            "compile {name}"
-        );
-        o
-    };
-    // libdead.a member: one live function + one dead function that references a
-    // symbol nothing in the final link defines.
+    let mk_lto =
+        |name: &str, src: &str| compile_with(&t, "gcc", &["-O2", "-g", "-flto"], name, src);
     let libo = mk_lto(
         "dead.c",
         r#"
@@ -191,17 +105,7 @@ int dead(int x) { return never_defined(x) + 1; }
 "#,
     );
     let arc = t.path("libdead.a");
-    assert!(
-        Command::new("ar")
-            .arg("rcs")
-            .arg(&arc)
-            .arg(&libo)
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-    // main uses only live(); dead() is unreachable and must be stripped.
+    output_ok(Command::new("ar").arg("rcs").arg(&arc).arg(&libo), "ar");
     let mo = mk_lto(
         "dmain.c",
         r#"
@@ -212,21 +116,15 @@ int main(void){ printf("%d\n", live(7)); return live(7) - 21; }
     );
 
     let exe = t.path("deadlto.out");
-    let out = with_bald("gcc", &t)
-        // GCC may return an auxiliary debug object beside Bald's extracted
-        // archive member. -save-temps keeps that path observable and guards
-        // against deleting the extraction directory before mapping every
-        // plugin output.
-        .args(["-O2", "-g", "-flto", "-save-temps", "-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&mo)
-        .arg(&arc)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "LTO archive-member link failed (dead code not stripped?):\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    // -save-temps keeps GCC's auxiliary debug object beside the extracted
+    // member, which must outlive every plugin output.
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-g", "-flto", "-save-temps", "-no-pie", "-o"])
+            .arg(&exe)
+            .arg(&mo)
+            .arg(&arc),
+        "LTO archive-member link",
     );
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "21\n");
