@@ -27,6 +27,7 @@ Usage: bench-perf.py <workload>[,...] [runs] [arm[,arm...]]
 
 Every arm is a cold full link with a fresh output and BALD_CACHE=0.
 """
+import glob
 import os
 import re
 import subprocess
@@ -44,7 +45,7 @@ LINKERS = bench_corpus.reference_linkers()
 PERF = os.environ.get("PERF") or next(
     (p for p in (
         "/usr/lib/linux-tools-6.8.0-136/perf",
-        *sorted(__import__("glob").glob("/usr/lib/linux-tools-*/perf")),
+        *sorted(glob.glob("/usr/lib/linux-tools-*/perf")),
     ) if os.path.exists(p)), "perf")
 
 # Kept small enough to avoid multiplexing (the scaling column must read
