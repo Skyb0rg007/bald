@@ -11,27 +11,19 @@ use bald_input_cache_types::SymbolSlot;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SymbolId, SymbolTableId};
 use bald_layout_merge_types::{MergeWriteGroup, MergeWritePlan, OutputSection, OutputSectionId};
-use bald_layout_placement::shdr_size;
-use bald_layout_placement::sym_size;
-use bald_layout_types::Layout;
-use bald_layout_types::SymtabPlan;
+use bald_layout_placement::{shdr_size, sym_size};
+use bald_layout_types::{Layout, SymtabPlan};
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
 use bald_output_apply_types::{Job, JobGap, JobSpan};
 use bald_output_build::DebugBlob;
 use bald_output_dyn::{DynamicLayout, write_dynamic};
 use bald_output_image_edits::ImageEdits;
-#[cfg(all(test, windows))]
-use bald_output_io::open_output;
 use bald_output_io::{LayoutPrepopulate, OutputTransaction};
-#[cfg(test)]
-use bald_output_patch::digest_partials_from;
 use bald_output_patch::{
     DIGEST_CHUNK, DigestPartial, DynamicHeaderSections, ElfHeaderLayout, RelroSegment,
     build_id_digest, digest_chunk_partial, digest_finish, digest_partials, write_elf_headers,
 };
-#[cfg(all(test, target_arch = "x86_64"))]
-use bald_output_patch::{digest_chunk_aes, digest_chunk_scalar};
-use bald_output_policy::output::PRODUCTION as OUTPUT_POLICY;
+use bald_output_policy::output::{PRODUCTION as OUTPUT_POLICY, StreamingWriteRoute};
 use bald_output_prepare::{
     MapRequest, MappedOutput, OpenPlan, OpenPlanRequest, Population, map_output, open_and_plan,
 };
@@ -89,6 +81,18 @@ fn retained_merge_output_bytes(groups: &[MergeWriteGroup<'_>]) -> u64 {
     })
 }
 
+fn streaming_route(
+    prepared_output: bool,
+    file_data_end: u64,
+    retained_merge_bytes: u64,
+) -> Option<StreamingWriteRoute> {
+    cfg!(target_os = "linux")
+        .then(|| {
+            OUTPUT_POLICY.streaming_write(prepared_output, file_data_end, retained_merge_bytes)
+        })
+        .flatten()
+}
+
 /// Whether the finished layout has enough output-ordered copy and merge work
 /// to repay a dedicated streaming write pool.
 pub fn streaming_write_workers(
@@ -96,20 +100,13 @@ pub fn streaming_write_workers(
     merge_writes: &MergeWritePlan<'_>,
     prepared_output: bool,
 ) -> Option<usize> {
-    cfg!(target_os = "linux")
-        .then(|| {
-            OUTPUT_POLICY.streaming_write(
-                prepared_output,
-                file_data_end,
-                retained_merge_output_bytes(merge_writes.groups()),
-            )
-        })
-        .flatten()
-        .map(|route| route.workers)
+    streaming_route(
+        prepared_output,
+        file_data_end,
+        retained_merge_output_bytes(merge_writes.groups()),
+    )
+    .map(|route| route.workers)
 }
-
-#[cfg(test)]
-use bald_output_binary::binary_image_span;
 
 /// Inputs for materializing a completed ELF layout.
 pub struct WriteRequest<'a, 'link> {
@@ -581,20 +578,16 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         defer_close,
     } = request;
     let retained_merge_bytes = retained_merge_output_bytes(layout.sections.merge_writes.groups());
-    let streaming_route = cfg!(target_os = "linux")
-        .then(|| {
-            OUTPUT_POLICY.streaming_write(
-                prepared_output
-                    .as_ref()
-                    .is_some_and(LayoutPrepopulate::streaming_supported),
-                layout.image.file_data_end,
-                retained_merge_bytes,
-            )
-        })
-        .flatten();
-    let streaming_write = streaming_route.is_some();
-    let ordered_chunk_bytes = streaming_route.map(|route| route.ordered_chunk_bytes);
-    let giant_write = streaming_route.is_some_and(|route| route.giant);
+    let route = streaming_route(
+        prepared_output
+            .as_ref()
+            .is_some_and(LayoutPrepopulate::streaming_supported),
+        layout.image.file_data_end,
+        retained_merge_bytes,
+    );
+    let streaming_write = route.is_some();
+    let ordered_chunk_bytes = route.map(|route| route.ordered_chunk_bytes);
+    let giant_write = route.is_some_and(|route| route.giant);
     let SectionNames {
         bytes: shstrtab,
         offsets: name_offsets,
@@ -603,7 +596,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         shstrtab: shstrtab_name,
     } = section_names(&layout.sections.outsecs, &layout.sections.order);
 
-    let bald_layout_types::SymtabPlan {
+    let SymtabPlan {
         local_chunks,
         global_syms,
         local_idxs,
@@ -659,12 +652,9 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         prepared_map,
     } = output?;
     // Sizes are known from the layout-gathered symbols; the tables themselves
-    // are assembled directly into the output mapping below, sparing an
-    // intermediate copy of half a megabyte on a large link.
-    // Per-chunk (symbol count, name bytes incl. NUL) totals, computed in
-    // parallel: they yield the table sizes here AND the per-chunk scatter
-    // bases that let the tail assembly below run in parallel — the serial
-    // per-symbol append was ~14 ms of one worker on a 111k-symbol link.
+    // are assembled directly into the output mapping below. The per-chunk
+    // name-byte totals also give the scatter bases that let that assembly
+    // run in parallel.
     let (symtab_size, strtab_size, first_global) = if strip {
         (0u64, 0u64, 0u32)
     } else {
@@ -862,9 +852,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
     //
     // The munmap DOES stay on the critical path, and must: a writable shared
     // mapping holds the inode's writecount, so a build that links and then
-    // executes the output gets ETXTBSY until it is gone. Leaking it into the
-    // teardown child (tried, measured, reverted) made every "link then run"
-    // racy — the benchmark harness caught it immediately.
+    // executes the output gets ETXTBSY until it is gone.
     //
     // On Linux the completed mapping's PTEs are discarded first (MADV_DONTNEED
     // keeps the dirty page-cache bytes); the drop below still releases the
@@ -888,6 +876,12 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_output_binary::binary_image_span;
+    #[cfg(windows)]
+    use bald_output_io::open_output;
+    use bald_output_patch::digest_partials_from;
+    #[cfg(target_arch = "x86_64")]
+    use bald_output_patch::{digest_chunk_aes, digest_chunk_scalar};
 
     #[test]
     fn binary_image_span_rejects_wrapped_lma() {

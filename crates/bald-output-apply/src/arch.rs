@@ -94,8 +94,9 @@ pub(super) fn apply_aarch64<const BE: bool>(
 
     // Calls to preemptible exports route through the PLT. Calls beyond the
     // architectural branch range route through a layout-created veneer.
+    let branch = matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26);
     let (mut branch_symbol, mut branch_addend) = (symbol, addend);
-    if matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26)
+    if branch
         && let Some(dynamic) = shared_dyn
         && sym_idx >= obj.first_global
     {
@@ -108,35 +109,19 @@ pub(super) fn apply_aarch64<const BE: bool>(
             branch_addend = 0;
         }
     }
-    if matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26)
+    let in_branch_range = |target: u64| {
+        let distance = (target as i64).wrapping_sub(place);
+        (-(1 << 27)..(1 << 27)).contains(&distance) && distance & 3 == 0
+    };
+    if branch
         && let Some(routes) = layout.branch_routes
         && let Some(&target) = routes.get(&(branch_symbol.wrapping_add(branch_addend) as u64))
+        && in_branch_range(target)
     {
-        let distance = (target as i64).wrapping_sub(place);
-        if (-(1 << 27)..(1 << 27)).contains(&distance) && distance & 3 == 0 {
-            branch_symbol = target as i64;
-            branch_addend = 0;
-            // A direct in-range destination supersedes a veneer for the old chain.
-            return aarch64::apply::<BE>(
-                dst,
-                aarch64::ApplyInput {
-                    offset: off,
-                    rtype,
-                    symbol: branch_symbol,
-                    addend: branch_addend,
-                    place,
-                    thread_pointer,
-                    shared: layout.shared,
-                    got_slot,
-                    got_addr: layout.got_addr,
-                },
-                &err_ctx,
-            );
-        }
-    }
-    if matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26)
-        && let Some(veneer) = layout.veneer_route.get(place as u64)
-    {
+        // A direct in-range destination supersedes a veneer for the old chain.
+        branch_symbol = target as i64;
+        branch_addend = 0;
+    } else if branch && let Some(veneer) = layout.veneer_route.get(place as u64) {
         branch_symbol = veneer as i64;
         branch_addend = 0;
     }

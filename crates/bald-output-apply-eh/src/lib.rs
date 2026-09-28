@@ -244,10 +244,8 @@ fn write_run<const BE: bool>(
         let values = &layout.values[frag.section.file().index()];
         for rela in bald_eh_frame::relas_for_frag(obj, frag)? {
             // A relocatable link neutralizes references from discarded
-            // COMDAT copies with relocation type zero. NONE is zero on every
-            // supported ELF architecture and has no target, width, or effect.
-            // Skip it before classification and symbol indexing so Bald can
-            // consume its own -r output just as GNU ld can.
+            // COMDAT copies with type zero, NONE on every supported ELF
+            // architecture; skip it before classification and symbol indexing.
             if rela.rtype() == 0 {
                 continue;
             }
@@ -271,8 +269,7 @@ fn write_run<const BE: bool>(
             };
             // A malformed object can present relocations whose r_offset falls
             // outside this fragment (relas_for_frag's range narrowing assumes a
-            // sorted table); compute the in-fragment position defensively and
-            // skip anything that would write out of bounds.
+            // sorted table); reject anything that would write out of bounds.
             let rel = match rela.r_offset.checked_sub(frag.in_off as u64) {
                 Some(r) if (r as usize) + kind.width() <= bytes.len() => r as usize,
                 _ => bail!("{}: .eh_frame relocation offset out of range", obj.name),
@@ -506,10 +503,7 @@ pub fn write_eh_frame<'link>(
     // udata4; table entries as datarel (hdr-relative) sdata4 pairs.
     //
     // There may be no header section: --no-eh-frame-hdr suppresses it while
-    // .eh_frame stays. This used to `unwrap()`, and the state it could not
-    // express was worse than a panic — an unplaced section has offset 0, so
-    // the header bytes went over the ELF magic and the output stopped being
-    // an ELF file at all.
+    // .eh_frame stays.
     let Some(hdr_sec) = layout.eh_hdr_sec else {
         return Ok(());
     };

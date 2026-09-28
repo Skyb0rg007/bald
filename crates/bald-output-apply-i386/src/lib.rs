@@ -168,7 +168,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
 
 /// How many bytes a type writes, for the bounds check on a relocation near
 /// the end of a section.
-pub fn width(rtype: u32) -> usize {
+fn width(rtype: u32) -> usize {
     match rtype {
         R_386_8 | R_386_PC8 => 1,
         R_386_16 | R_386_PC16 => 2,

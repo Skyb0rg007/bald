@@ -10,6 +10,7 @@
 //! relocations' fields follow the target's byte order (`BE`).
 
 use anyhow::{Error, Result};
+use bald_aarch64_encoding::{patch_adr, patch_field as patch};
 use bald_elf::{
     R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC,
     R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
@@ -24,6 +25,7 @@ use bald_elf::{
     R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, R_AARCH64_TLSLE_ADD_TPREL_HI12,
     R_AARCH64_TLSLE_ADD_TPREL_LO12, R_AARCH64_TLSLE_ADD_TPREL_LO12_NC, R_AARCH64_TSTBR14,
 };
+use bald_elf_byteorder::{put16, put32, put64};
 
 fn read32(dst: &[u8], off: usize) -> u32 {
     u32::from_le_bytes(dst[off..off + 4].try_into().unwrap())
@@ -31,9 +33,10 @@ fn read32(dst: &[u8], off: usize) -> u32 {
 fn write32(dst: &mut [u8], off: usize, v: u32) {
     dst[off..off + 4].copy_from_slice(&v.to_le_bytes());
 }
-use bald_elf_byteorder::{put16, put32, put64};
-
-use bald_aarch64_encoding::{patch_adr, patch_field as patch};
+/// Set bits `lsb..lsb + width` of the instruction at `off` to `value`.
+fn patch_at(dst: &mut [u8], off: usize, lsb: u32, width: u32, value: u32) {
+    write32(dst, off, patch(read32(dst, off), lsb, width, value));
+}
 
 /// Values used to apply one AArch64 relocation.
 ///
@@ -79,6 +82,8 @@ pub fn apply<const BE: bool>(
     }
     let sa = s + a;
     let pg = |x: i64| x & !0xfff; // page base
+    let slot_or =
+        |missing: &str| got_slot.ok_or_else(|| bald_error::internal(err(missing).to_string()));
 
     match rtype {
         R_AARCH64_ABS64 => put64::<BE>(&mut dst[off..], sa as u64),
@@ -115,8 +120,7 @@ pub fn apply<const BE: bool>(
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("ADR_PREL_LO21 out of ±1MB range"));
             }
-            let insn = patch_adr(read32(dst, off), v);
-            write32(dst, off, insn);
+            write32(dst, off, patch_adr(read32(dst, off), v));
         }
         // ADRP: 4KB-page offset from P's page. _NC skips the range check.
         R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_PREL_PG_HI21_NC => {
@@ -124,8 +128,7 @@ pub fn apply<const BE: bool>(
             if rtype == R_AARCH64_ADR_PREL_PG_HI21 && !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("ADRP out of ±4GB range"));
             }
-            let insn = patch_adr(read32(dst, off), v);
-            write32(dst, off, insn);
+            write32(dst, off, patch_adr(read32(dst, off), v));
         }
         // GOT-relative: ADRP to the GOT slot's page, then a 64-bit load at
         // its 12-bit offset (>>3 for an 8-byte slot). The addend is ignored
@@ -139,8 +142,7 @@ pub fn apply<const BE: bool>(
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("GOT page out of ±4GB range"));
             }
-            let insn = patch_adr(read32(dst, off), v);
-            write32(dst, off, insn);
+            write32(dst, off, patch_adr(read32(dst, off), v));
         }
         R_AARCH64_LD64_GOT_LO12_NC => {
             let insn = match got_slot {
@@ -154,22 +156,16 @@ pub fn apply<const BE: bool>(
         // imported). The code is identical to a GOT address load — ADRP to
         // the slot's page, then a 64-bit load at its scaled 12-bit offset.
         R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 => {
-            let slot = got_slot.ok_or_else(|| {
-                bald_error::internal(err("internal error: no GOT slot").to_string())
-            })? as i64;
+            let slot = slot_or("internal error: no GOT slot")? as i64;
             let v = (pg(slot) - pg(p)) >> 12;
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("GOTTPREL page out of ±4GB range"));
             }
-            let insn = patch_adr(read32(dst, off), v);
-            write32(dst, off, insn);
+            write32(dst, off, patch_adr(read32(dst, off), v));
         }
         R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
-            let slot = got_slot.ok_or_else(|| {
-                bald_error::internal(err("internal error: no GOT slot").to_string())
-            })?;
-            let insn = patch(read32(dst, off), 10, 12, ((slot & 0xfff) >> 3) as u32);
-            write32(dst, off, insn);
+            let slot = slot_or("internal error: no GOT slot")?;
+            patch_at(dst, off, 10, 12, ((slot & 0xfff) >> 3) as u32);
         }
         // TLS local-exec: TPREL(x) = x - TP is a link-time constant patched
         // into ADD immediates. HI12 carries bits 23:12, LO12(_NC) bits 11:0.
@@ -178,16 +174,14 @@ pub fn apply<const BE: bool>(
             if !(0..(1i64 << 24)).contains(&v) {
                 return Err(err("TLS local-exec offset out of 24-bit range"));
             }
-            let insn = patch(read32(dst, off), 10, 12, ((v >> 12) & 0xfff) as u32);
-            write32(dst, off, insn);
+            patch_at(dst, off, 10, 12, ((v >> 12) & 0xfff) as u32);
         }
         R_AARCH64_TLSLE_ADD_TPREL_LO12 | R_AARCH64_TLSLE_ADD_TPREL_LO12_NC => {
             let v = sa - tp;
             if rtype == R_AARCH64_TLSLE_ADD_TPREL_LO12 && !(0..(1i64 << 12)).contains(&v) {
                 return Err(err("TLS local-exec offset out of 12-bit range"));
             }
-            let insn = patch(read32(dst, off), 10, 12, (v & 0xfff) as u32);
-            write32(dst, off, insn);
+            patch_at(dst, off, 10, 12, (v & 0xfff) as u32);
         }
         // TLS general-dynamic (TLSDESC). A shared library keeps the four
         // instructions, pointing them at the 16-byte descriptor the loader
@@ -218,8 +212,7 @@ pub fn apply<const BE: bool>(
             match (shared, got_slot) {
                 // Kept descriptor: ldr x1, [x0, #desc_lo12] (preserve regs).
                 (true, Some(slot)) => {
-                    let insn = patch(read32(dst, off), 10, 12, ((slot & 0xfff) >> 3) as u32);
-                    write32(dst, off, insn);
+                    patch_at(dst, off, 10, 12, ((slot & 0xfff) >> 3) as u32);
                 }
                 // IE relax: ldr x0, [x0, #gottprel_lo12].
                 (false, Some(slot)) => {
@@ -239,11 +232,8 @@ pub fn apply<const BE: bool>(
         }
         R_AARCH64_TLSDESC_ADD_LO12 => {
             if shared {
-                let slot = got_slot.ok_or_else(|| {
-                    bald_error::internal(err("internal error: no TLSDESC slot").to_string())
-                })?;
-                let insn = patch(read32(dst, off), 10, 12, (slot & 0xfff) as u32);
-                write32(dst, off, insn);
+                let slot = slot_or("internal error: no TLSDESC slot")?;
+                patch_at(dst, off, 10, 12, (slot & 0xfff) as u32);
             } else {
                 write32(dst, off, 0xd503_201f); // nop
             }
@@ -260,36 +250,28 @@ pub fn apply<const BE: bool>(
         // from that page — 15 bits, eight-byte aligned, in the same 12-bit
         // immediate the other LDST forms use.
         R_AARCH64_LD64_GOTPAGE_LO15 => {
-            let slot = got_slot.ok_or_else(|| {
-                bald_error::internal(err("internal error: no GOT slot").to_string())
-            })?;
+            let slot = slot_or("internal error: no GOT slot")?;
             let v = slot.wrapping_sub(got_addr & !0xfff);
             if v >= 1 << 15 || v & 0x7 != 0 {
                 return Err(err("GOT slot beyond the 15-bit page-relative range"));
             }
-            let insn = patch(read32(dst, off), 10, 12, (v >> 3) as u32);
-            write32(dst, off, insn);
+            patch_at(dst, off, 10, 12, (v >> 3) as u32);
         }
         // ADD / LDST: 12-bit unsigned low bits, scaled by the access size.
         R_AARCH64_ADD_ABS_LO12_NC | R_AARCH64_LDST8_ABS_LO12_NC => {
-            let insn = patch(read32(dst, off), 10, 12, (sa & 0xfff) as u32);
-            write32(dst, off, insn);
+            patch_at(dst, off, 10, 12, (sa & 0xfff) as u32);
         }
         R_AARCH64_LDST16_ABS_LO12_NC => {
-            let insn = patch(read32(dst, off), 10, 12, ((sa & 0xfff) >> 1) as u32);
-            write32(dst, off, insn);
+            patch_at(dst, off, 10, 12, ((sa & 0xfff) >> 1) as u32);
         }
         R_AARCH64_LDST32_ABS_LO12_NC => {
-            let insn = patch(read32(dst, off), 10, 12, ((sa & 0xfff) >> 2) as u32);
-            write32(dst, off, insn);
+            patch_at(dst, off, 10, 12, ((sa & 0xfff) >> 2) as u32);
         }
         R_AARCH64_LDST64_ABS_LO12_NC => {
-            let insn = patch(read32(dst, off), 10, 12, ((sa & 0xfff) >> 3) as u32);
-            write32(dst, off, insn);
+            patch_at(dst, off, 10, 12, ((sa & 0xfff) >> 3) as u32);
         }
         R_AARCH64_LDST128_ABS_LO12_NC => {
-            let insn = patch(read32(dst, off), 10, 12, ((sa & 0xfff) >> 4) as u32);
-            write32(dst, off, insn);
+            patch_at(dst, off, 10, 12, ((sa & 0xfff) >> 4) as u32);
         }
         // B / BL: 26-bit word offset from P (±128MB).
         R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {
@@ -297,8 +279,7 @@ pub fn apply<const BE: bool>(
             if v & 0x3 != 0 || !(-(1 << 27)..(1 << 27)).contains(&v) {
                 return Err(err("branch target out of ±128MB range"));
             }
-            let insn = patch(read32(dst, off), 0, 26, (v >> 2) as u32);
-            write32(dst, off, insn);
+            patch_at(dst, off, 0, 26, (v >> 2) as u32);
         }
         // B.cond / CBZ: 19-bit word offset at bits 23:5 (±1MB).
         R_AARCH64_CONDBR19 => {
@@ -306,8 +287,7 @@ pub fn apply<const BE: bool>(
             if v & 0x3 != 0 || !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("conditional branch out of ±1MB range"));
             }
-            let insn = patch(read32(dst, off), 5, 19, (v >> 2) as u32);
-            write32(dst, off, insn);
+            patch_at(dst, off, 5, 19, (v >> 2) as u32);
         }
         // TBZ/TBNZ: 14-bit word offset at bits 18:5 (±32KB).
         R_AARCH64_TSTBR14 => {
@@ -315,37 +295,27 @@ pub fn apply<const BE: bool>(
             if v & 0x3 != 0 || !(-(1 << 15)..(1 << 15)).contains(&v) {
                 return Err(err("test-branch out of ±32KB range"));
             }
-            let insn = patch(read32(dst, off), 5, 14, (v >> 2) as u32);
-            write32(dst, off, insn);
+            patch_at(dst, off, 5, 14, (v >> 2) as u32);
         }
         // MOVZ/MOVK: 16-bit slice at bits 20:5. _NC variants skip the range
         // check; the checked forms verify the value fits the slices below.
         R_AARCH64_MOVW_UABS_G0 | R_AARCH64_MOVW_UABS_G0_NC => {
-            let insn = patch(read32(dst, off), 5, 16, (sa & 0xffff) as u32);
-            write32(dst, off, insn);
+            patch_at(dst, off, 5, 16, (sa & 0xffff) as u32);
         }
         R_AARCH64_MOVW_UABS_G1 | R_AARCH64_MOVW_UABS_G1_NC => {
-            let insn = patch(read32(dst, off), 5, 16, ((sa >> 16) & 0xffff) as u32);
-            write32(dst, off, insn);
+            patch_at(dst, off, 5, 16, ((sa >> 16) & 0xffff) as u32);
         }
         R_AARCH64_MOVW_UABS_G2 | R_AARCH64_MOVW_UABS_G2_NC => {
-            let insn = patch(read32(dst, off), 5, 16, ((sa >> 32) & 0xffff) as u32);
-            write32(dst, off, insn);
+            patch_at(dst, off, 5, 16, ((sa >> 32) & 0xffff) as u32);
         }
         R_AARCH64_MOVW_UABS_G3 => {
-            let insn = patch(read32(dst, off), 5, 16, ((sa >> 48) & 0xffff) as u32);
-            write32(dst, off, insn);
+            patch_at(dst, off, 5, 16, ((sa >> 48) & 0xffff) as u32);
         }
         other => {
             return Err(bald_error::unsupported(format!(
-                "unsupported aarch64 relocation {} (dynamic/GOT/TLS forms are not yet implemented)",
-                rtype_name_aarch64(other)
+                "unsupported aarch64 relocation R_AARCH64_<{other}> (dynamic/GOT/TLS forms are not yet implemented)"
             )));
         }
     }
     Ok(())
-}
-
-fn rtype_name_aarch64(rtype: u32) -> String {
-    format!("R_AARCH64_<{rtype}>")
 }

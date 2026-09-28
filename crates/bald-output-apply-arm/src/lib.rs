@@ -21,7 +21,7 @@ use bald_elf_arm::{
     R_ARM_THM_CALL, R_ARM_THM_JUMP8, R_ARM_THM_JUMP11, R_ARM_THM_JUMP19, R_ARM_THM_JUMP24,
     R_ARM_THM_MOVT_ABS, R_ARM_THM_MOVT_PREL, R_ARM_THM_MOVW_ABS_NC, R_ARM_THM_MOVW_PREL_NC,
     R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32,
-    R_ARM_TLS_LDM32, R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX,
+    R_ARM_TLS_LDM32, R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX, load, store,
 };
 
 const ARM_NOP: u32 = 0xe320_f000;
@@ -68,8 +68,6 @@ pub struct ApplyInput {
     /// it adds the symbol to what is here, so only the addend belongs here.
     pub symbolic: bool,
 }
-
-use bald_elf_arm::{load, store};
 
 /// The field a whole rewritten instruction occupies.
 const fn insn_field(thumb: bool) -> Field {

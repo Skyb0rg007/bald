@@ -19,10 +19,8 @@ use bald_resolve_types::Resolution;
 
 use bald_output_apply_merge::{self as merge, MergeState};
 
-/// Build the "relocation R against `sym` <what>" error. Kept out of line and
-/// cold so the per-relocation hot loop never materializes a capturing closure
-/// just to have an error builder on hand — the arguments are assembled only
-/// when a relocation actually fails.
+/// Build the "relocation R against `sym` <what>" error. Out of line and cold
+/// so the hot loop assembles the arguments only when a relocation fails.
 #[cold]
 #[inline(never)]
 pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
@@ -122,6 +120,14 @@ fn clear_dynamic_places(
     Ok(())
 }
 
+fn merge_layout<'a, 'link>(layout: &RelocationLayout<'a, 'link>) -> merge::MergeLayout<'a, 'link> {
+    merge::MergeLayout {
+        placements: layout.placements,
+        merge: layout.merge,
+        outsecs: layout.outsecs,
+    }
+}
+
 fn apply_section<'link>(
     job: &Job,
     dst: &mut [u8],
@@ -147,11 +153,7 @@ fn apply_section<'link>(
     // section's relocations as one stream; ppc32's big-endian fields and
     // r30-relative forms keep out of the shared loop the same way.
     if layout.arch == Arch::Ppc32 {
-        let merge_layout = merge::MergeLayout {
-            placements: layout.placements,
-            merge: layout.merge,
-            outsecs: layout.outsecs,
-        };
+        let merge_layout = merge_layout(layout);
         let mut merge_state = MergeState::new();
         return bald_output_apply_ppc32::apply_section(
             job,
@@ -163,11 +165,7 @@ fn apply_section<'link>(
         );
     }
     if layout.arch.is_loongarch() {
-        let merge_layout = merge::MergeLayout {
-            placements: layout.placements,
-            merge: layout.merge,
-            outsecs: layout.outsecs,
-        };
+        let merge_layout = merge_layout(layout);
         let mut merge_state = MergeState::new();
         return bald_output_apply_loongarch64::apply_section(
             job,
@@ -182,11 +180,7 @@ fn apply_section<'link>(
     // SPARC applies a section backwards, as a unit: a relaxed TLS call takes
     // the instruction in its delay slot, which must be final by then.
     if layout.arch == Arch::Sparc64 {
-        let merge_layout = merge::MergeLayout {
-            placements: layout.placements,
-            merge: layout.merge,
-            outsecs: layout.outsecs,
-        };
+        let merge_layout = merge_layout(layout);
         let mut merge_state = MergeState::new();
         return bald_output_apply_sparc64::apply_section(
             job,
@@ -197,10 +191,9 @@ fn apply_section<'link>(
             |sym, addend| merge_state.resolve::<false>(job, obj, &merge_layout, sym, addend),
         );
     }
-    // Monomorphize the per-relocation loop on the architecture: the arch
-    // test ran once per relocation (half a million wasted tests on a large
-    // link), and the compile-time split also drops the entire aarch64
-    // block out of the x86-64 instantiation's hot loop.
+    // Monomorphize the per-relocation loop on the architecture, so the arch
+    // test runs once per section rather than per relocation and each
+    // instantiation's hot loop carries only its own architecture's code.
     // The big-endian forms of aarch64, ARM and SH-4 get their own
     // instantiations (`BE`), so their byte order costs the others nothing.
     if layout.arch == Arch::Aarch64 {
@@ -304,11 +297,7 @@ fn apply_relocations_arch<
     // DTP (what __tls_get_addr would return for offset 0) is the start of
     // the TLS block; our LD→LE rewrite materializes exactly that in %rax.
     let dtp = layout.tls_vaddr as i64;
-    let merge_layout = merge::MergeLayout {
-        placements: layout.placements,
-        merge: layout.merge,
-        outsecs: layout.outsecs,
-    };
+    let merge_layout = merge_layout(layout);
 
     let mut merge_state = MergeState::new();
     let section_deletions = layout.deletions.section(job.section);
