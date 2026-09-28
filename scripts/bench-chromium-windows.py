@@ -371,6 +371,8 @@ def run(args) -> None:
     if args.archive_report:
         archive_final_outputs(args.archive_report)
         return
+    # Time full links, not reuse of earlier rounds; other linkers ignore it.
+    link_env = {**os.environ, "BALD_CACHE": "0"}
     if args.rounds < 2:
         raise ValueError("At least two balanced rounds are required")
     if git(args.repo, "status", "--porcelain"):
@@ -486,7 +488,8 @@ def run(args) -> None:
             with logfile.open("wb") as log:
                 start = time.perf_counter_ns()
                 process = subprocess.run(commands[arm], cwd=args.build, stdout=log,
-                                         stderr=subprocess.STDOUT, timeout=1800, check=False)
+                                         stderr=subprocess.STDOUT, timeout=1800, check=False,
+                                         env=link_env)
                 elapsed = (time.perf_counter_ns() - start) / 1e9
             sample = {"arm": arm, "round": round_index + 1, "warmup": round_index < 0,
                       "started_utc": started, "elapsed_seconds": elapsed,

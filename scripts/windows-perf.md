@@ -40,9 +40,8 @@ unpublished inputs from that chart. No UE5 or Fortnite result is claimed.
 - Replay identical inputs with matching GC, ICF, LTO, debug and
   incremental-link settings. Record unsupported flags or inputs as
   compatibility failures; never drop them silently from one linker's command.
-- Disable Bald's persistent reuse with `BALD_CACHE=0`. The harness scripts do
-  not set it; the scored run set it in its
-  [run helper](results/windows-2026-09-09/final-full-link-run.py).
+- Disable Bald's persistent reuse with `BALD_CACHE=0`. The harness scripts
+  set it for every linker invocation.
 - Validate every output before it counts. A successful link and a parseable
   PDB do not establish debug equivalence: check execution, source breakpoints,
   typed locals and stack walking.

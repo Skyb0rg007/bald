@@ -86,6 +86,7 @@ def run_sample(manifest, arm, binary, directory, round_index, probe, lldb, pytho
             sample['runtime_support'] = blender_runtime(manifest, directory, runtime_cache)
         env = dict(os.environ)
         env['LIB'] = ''  # Every search path is explicit in the captured response.
+        env['BALD_CACHE'] = '0'  # Time full links, not reuse of earlier samples.
         sample['timings_seconds']['setup'] = time.perf_counter() - start
         with (directory / 'link.log').open('wb') as log:
             start = time.perf_counter()
