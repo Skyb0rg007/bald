@@ -25,6 +25,7 @@ import time
 
 from fuzz_support import (
     make_argument_parser,
+    make_assembler,
     make_executor,
     make_runner,
     make_success_checker,
@@ -48,13 +49,7 @@ run = make_runner(Finding, HarnessError, default_timeout=10)
 require_success = make_success_checker(Finding, HarnessError)
 
 
-def assemble(case, stem, source):
-    write(case / f"{stem}.s", source)
-    result = run(
-        ["clang", "-c", "-o", f"{stem}.o", f"{stem}.s"],
-        cwd=case,
-    )
-    require_success(result, f"assembling {stem}")
+assemble = make_assembler(run, require_success, "clang")
 
 
 def symbol_name(item):

@@ -34,6 +34,9 @@ import tempfile
 import time
 
 from fuzz_support import (
+    add_coverage,
+    available_arches,
+    coverage_summary,
     linker_driver_directory as linker_dir,
     make_argument_parser,
     make_runner,
@@ -249,18 +252,6 @@ def execute(case, name, expected, plan, *, candidate=False):
     raise error(f"{name}.out returned {detail}, expected {expected}")
 
 
-def available_arches():
-    """Architectures whose compiler and runner are both installed."""
-    found = []
-    for name, spec in ARCHES.items():
-        if not shutil.which(spec["cc"]) or not shutil.which(spec["ld"]):
-            continue
-        if spec["run"] and not shutil.which(spec["run"][0]):
-            continue
-        found.append(name)
-    return found
-
-
 def generate(case, rng, arches):
     arch = rng.choice(arches)
     count = rng.randint(2, 6)
@@ -353,7 +344,7 @@ def main():
         print("skipping semantic TLS fuzzing: x86-64 execution oracle required")
         return 0
 
-    arches = available_arches()
+    arches = available_arches(ARCHES)
     if not arches:
         print("skipping semantic TLS fuzzing: no usable toolchain")
         return 0
@@ -395,9 +386,7 @@ def main():
                 print(f"[{cases}] finding, seed {case_seed}: {exc}", file=sys.stderr)
                 print(f"preserved at {target}", file=sys.stderr)
                 return 1
-            manifest = json.loads((case / "manifest.json").read_text(encoding="utf-8"))
-            for state, reached in manifest["coverage"].items():
-                covered[state] = covered.get(state, 0) + int(reached)
+            add_coverage(covered, case / "manifest.json")
             cases += 1
             shutil.rmtree(case)
     finally:
@@ -408,8 +397,7 @@ def main():
     if unsupported:
         for kind in sorted(unsupported_kinds):
             print(f"skipping: {unsupported} cases used a form Bald declines — {kind}")
-    states = ", ".join(f"{state} {count}" for state, count in sorted(covered.items()))
-    print(f"{cases} semantic TLS cases — clean [{states}]")
+    print(f"{cases} semantic TLS cases — clean [{coverage_summary(covered)}]")
     return 0
 
 

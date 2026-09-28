@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import random
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -99,12 +104,12 @@ def make_argument_parser(
     return parse_args
 
 
-def make_assembler(run, require_success):
+def make_assembler(run, require_success, compiler="cc"):
     """Bind the common write/assemble/check sequence to a fuzzer's policy."""
 
     def assemble(case, stem, source):
         write_text(case / f"{stem}.s", source)
-        result = run(["cc", "-c", "-o", f"{stem}.o", f"{stem}.s"], cwd=case)
+        result = run([compiler, "-c", "-o", f"{stem}.o", f"{stem}.s"], cwd=case)
         require_success(result, f"assembling {stem}")
 
     return assemble
@@ -142,6 +147,18 @@ def make_partial_linker(run, require_success):
         require_success(result, f"building {output}", candidate=candidate)
 
     return partial_link
+
+
+def available_arches(arches):
+    """Names of the ``arches`` whose compiler, linker, and runner are installed."""
+    found = []
+    for name, spec in arches.items():
+        if not shutil.which(spec["cc"]) or not shutil.which(spec["ld"]):
+            continue
+        if spec["run"] and not shutil.which(spec["run"][0]):
+            continue
+        found.append(name)
+    return found
 
 
 def linker_driver_directory(case: Path, linker, name: str) -> Path:
@@ -188,6 +205,60 @@ def make_crash_classifier(bald, work):
         return None, stderr
 
     return classify
+
+
+def run_cases(prefix, budget, seed, fuzz_one, finding_error, harness_error):
+    """Run ``fuzz_one(case, rng)`` in fresh case directories until ``budget``.
+
+    At least one case runs. A failing case is moved under the work
+    directory's failures/ and reported on stderr; the work directory is
+    removed only when nothing failed. Returns ``(status, cases)``: status is
+    2 for a harness error, 1 for a finding, and 0 when every case passed.
+    """
+    rng = random.Random(seed)
+    work = Path(tempfile.mkdtemp(prefix=prefix))
+    failures = work / "failures"
+    failures.mkdir()
+    cases = 0
+    started = time.monotonic()
+    try:
+        while cases == 0 or time.monotonic() - started < budget:
+            case_seed = rng.getrandbits(64)
+            case = work / f"case-{cases:06d}"
+            case.mkdir()
+            try:
+                fuzz_one(case, random.Random(case_seed))
+            except harness_error as exc:
+                target = failures / f"harness-{case_seed}"
+                os.replace(case, target)
+                print(f"harness error at case {cases}, seed {case_seed}: {exc}", file=sys.stderr)
+                print(f"preserved at {target}", file=sys.stderr)
+                return 2, cases
+            except finding_error as exc:
+                digest = hashlib.sha1(str(exc).encode()).hexdigest()[:12]
+                target = failures / f"finding-{case_seed}-{digest}"
+                os.replace(case, target)
+                print(f"[{cases}] finding, seed {case_seed}: {exc}", file=sys.stderr)
+                print(f"preserved at {target}", file=sys.stderr)
+                return 1, cases
+            cases += 1
+            shutil.rmtree(case)
+    finally:
+        if failures.exists() and not any(failures.iterdir()):
+            shutil.rmtree(work, ignore_errors=True)
+    return 0, cases
+
+
+def add_coverage(covered, record_path):
+    """Add a case record's reached coverage states to ``covered``; return the record."""
+    record = json.loads(Path(record_path).read_text(encoding="utf-8"))
+    for state, reached in record["coverage"].items():
+        covered[state] = covered.get(state, 0) + int(reached)
+    return record
+
+
+def coverage_summary(covered) -> str:
+    return ", ".join(f"{state} {count}" for state, count in sorted(covered.items()))
 
 
 def write_text(path, contents) -> None:

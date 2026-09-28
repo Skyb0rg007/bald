@@ -53,21 +53,20 @@ reader as well as its final --as-needed decision.
 Usage: uv run --script scripts/fuzz-as-needed-semantic.py [seconds] [seed] [--bald PATH]
 """
 
-import hashlib
 import json
 import os
 from pathlib import Path
-import random
 import re
 import shutil
 import sys
-import tempfile
-import time
 
 from fuzz_support import (
+    add_coverage,
+    coverage_summary,
     make_argument_parser,
     make_runner,
     make_success_checker,
+    run_cases,
     write_text as write,
 )
 
@@ -1398,47 +1397,18 @@ def main():
         print("skipping semantic --as-needed fuzzing: no x86-64 ELF loader")
         return 0
 
-    rng = random.Random(seed)
-    work = Path(tempfile.mkdtemp(prefix="bald-as-needed-semantic-"))
-    failures = work / "failures"
-    failures.mkdir()
-    cases = 0
     covered = {}
-    started = time.monotonic()
-    try:
-        while cases == 0 or time.monotonic() - started < budget:
-            case_seed = rng.getrandbits(64)
-            case_rng = random.Random(case_seed)
-            case = work / f"case-{cases:06d}"
-            case.mkdir()
-            try:
-                fuzz_case(case, bald, case_rng, loader)
-            except HarnessError as exc:
-                target = failures / f"harness-{case_seed}"
-                os.replace(case, target)
-                print(
-                    f"harness error at case {cases}, seed {case_seed}: {exc}",
-                    file=sys.stderr,
-                )
-                print(f"preserved at {target}", file=sys.stderr)
-                return 2
-            except Finding as exc:
-                digest = hashlib.sha1(str(exc).encode()).hexdigest()[:12]
-                target = failures / f"finding-{case_seed}-{digest}"
-                os.replace(case, target)
-                print(f"[{cases}] finding, seed {case_seed}: {exc}", file=sys.stderr)
-                print(f"preserved at {target}", file=sys.stderr)
-                return 1
-            manifest = json.loads((case / "manifest.json").read_text(encoding="utf-8"))
-            for state, reached in manifest["coverage"].items():
-                covered[state] = covered.get(state, 0) + int(reached)
-            cases += 1
-            shutil.rmtree(case)
-    finally:
-        if failures.exists() and not any(failures.iterdir()):
-            shutil.rmtree(work, ignore_errors=True)
-    states = ", ".join(f"{state} {count}" for state, count in sorted(covered.items()))
-    print(f"{cases} semantic --as-needed cases — clean [{states}]")
+
+    def fuzz_one(case, case_rng):
+        fuzz_case(case, bald, case_rng, loader)
+        add_coverage(covered, case / "manifest.json")
+
+    status, cases = run_cases(
+        "bald-as-needed-semantic-", budget, seed, fuzz_one, Finding, HarnessError
+    )
+    if status:
+        return status
+    print(f"{cases} semantic --as-needed cases — clean [{coverage_summary(covered)}]")
     return 0
 
 

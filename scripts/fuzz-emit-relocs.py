@@ -20,18 +20,14 @@ the oracle failing rather than as a finding against bald.
 Usage: uv run --script scripts/fuzz-emit-relocs.py [seconds] [seed] [--bald PATH]
 """
 
-import hashlib
 import os
 from pathlib import Path
-import random
 import re
 import shutil
 import subprocess
 import sys
-import tempfile
-import time
 
-from fuzz_support import make_argument_parser, make_runner, make_success_checker
+from fuzz_support import make_argument_parser, make_runner, make_success_checker, run_cases
 
 
 
@@ -188,37 +184,17 @@ def main():
         print("skipping emit-relocs fuzzing: this Bald does not implement --emit-relocs")
         return 0
 
-    rng = random.Random(seed)
-    work = Path(tempfile.mkdtemp(prefix="bald-emit-relocs-"))
-    failures = work / "failures"
-    failures.mkdir()
-    cases = records = 0
-    started = time.monotonic()
-    try:
-        while cases == 0 or time.monotonic() - started < budget:
-            case_seed = rng.getrandbits(64)
-            case = work / f"case-{cases:06d}"
-            case.mkdir()
-            try:
-                records += fuzz_case(case, bald, random.Random(case_seed))
-            except HarnessError as exc:
-                target = failures / f"harness-{case_seed}"
-                os.replace(case, target)
-                print(f"harness error at case {cases}, seed {case_seed}: {exc}", file=sys.stderr)
-                print(f"preserved at {target}", file=sys.stderr)
-                return 2
-            except Finding as exc:
-                digest = hashlib.sha1(str(exc).encode()).hexdigest()[:12]
-                target = failures / f"finding-{case_seed}-{digest}"
-                os.replace(case, target)
-                print(f"[{cases}] finding, seed {case_seed}: {exc}", file=sys.stderr)
-                print(f"preserved at {target}", file=sys.stderr)
-                return 1
-            cases += 1
-            shutil.rmtree(case)
-    finally:
-        if failures.exists() and not any(failures.iterdir()):
-            shutil.rmtree(work, ignore_errors=True)
+    records = 0
+
+    def fuzz_one(case, case_rng):
+        nonlocal records
+        records += fuzz_case(case, bald, case_rng)
+
+    status, cases = run_cases(
+        "bald-emit-relocs-", budget, seed, fuzz_one, Finding, HarnessError
+    )
+    if status:
+        return status
     print(f"{cases} --emit-relocs cases, {records} records — all describe the image")
     return 0
 

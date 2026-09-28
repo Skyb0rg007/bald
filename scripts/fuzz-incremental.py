@@ -27,14 +27,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import random
 import shutil
 import subprocess
 import sys
-import tempfile
-import time
 
-from fuzz_support import make_argument_parser, make_success_checker, write_text as write
+from fuzz_support import make_argument_parser, make_success_checker, run_cases, write_text as write
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -430,47 +427,21 @@ def main():
         print("skipping incremental fuzzing: x86-64 execution oracle required")
         return 0
 
-    rng = random.Random(seed)
-    work = Path(tempfile.mkdtemp(prefix="bald-incremental-"))
-    failures = work / "failures"
-    failures.mkdir()
-    cases = 0
     cycles = {"null": 0, "patch": 0, "full": 0}
     performed = {}
-    started = time.monotonic()
-    try:
-        while cases == 0 or time.monotonic() - started < budget:
-            case_seed = rng.getrandbits(64)
-            case_rng = random.Random(case_seed)
-            case = work / f"case-{cases:06d}"
-            case.mkdir()
-            try:
-                tally, edits = fuzz_case(case, bald, case_rng)
-            except HarnessError as exc:
-                target = failures / f"harness-{case_seed}"
-                os.replace(case, target)
-                print(
-                    f"harness error at case {cases}, seed {case_seed}: {exc}",
-                    file=sys.stderr,
-                )
-                print(f"preserved at {target}", file=sys.stderr)
-                return 2
-            except Finding as exc:
-                digest = hashlib.sha1(str(exc).encode()).hexdigest()[:12]
-                target = failures / f"finding-{case_seed}-{digest}"
-                os.replace(case, target)
-                print(f"[{cases}] finding, seed {case_seed}: {exc}", file=sys.stderr)
-                print(f"preserved at {target}", file=sys.stderr)
-                return 1
-            for name, count in tally.items():
-                cycles[name] += count
-            for edit in edits:
-                performed[edit] = performed.get(edit, 0) + 1
-            cases += 1
-            shutil.rmtree(case)
-    finally:
-        if failures.exists() and not any(failures.iterdir()):
-            shutil.rmtree(work, ignore_errors=True)
+
+    def fuzz_one(case, case_rng):
+        tally, edits = fuzz_case(case, bald, case_rng)
+        for name, count in tally.items():
+            cycles[name] += count
+        for edit in edits:
+            performed[edit] = performed.get(edit, 0) + 1
+
+    status, cases = run_cases(
+        "bald-incremental-", budget, seed, fuzz_one, Finding, HarnessError
+    )
+    if status:
+        return status
     total = sum(cycles.values())
     kinds = ", ".join(
         f"{edit} {count}" for edit, count in sorted(performed.items()) if edit != "skip"

@@ -24,17 +24,20 @@ GNU ld must reproduce the model before Bald is judged against it.
 Usage: uv run --script scripts/fuzz-init-order.py [seconds] [seed] [--bald PATH]
 """
 
-import hashlib
 import json
 import os
 from pathlib import Path
-import random
 import shutil
 import sys
-import tempfile
-import time
 
-from fuzz_support import make_argument_parser, make_runner, make_success_checker
+from fuzz_support import (
+    add_coverage,
+    coverage_summary,
+    make_argument_parser,
+    make_runner,
+    make_success_checker,
+    run_cases,
+)
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -284,43 +287,18 @@ def main():
     if not bald.exists():
         raise SystemExit(f"build the release binary first ({bald} missing)")
 
-    rng = random.Random(seed)
-    work = Path(tempfile.mkdtemp(prefix="bald-init-order-"))
-    failures = work / "failures"
-    failures.mkdir()
-    cases = 0
     covered = {}
-    started = time.monotonic()
-    try:
-        while cases == 0 or time.monotonic() - started < budget:
-            case_seed = rng.getrandbits(64)
-            case = work / f"case-{cases:06d}"
-            case.mkdir()
-            try:
-                fuzz_case(case, bald, random.Random(case_seed))
-            except HarnessError as exc:
-                target = failures / f"harness-{case_seed}"
-                os.replace(case, target)
-                print(f"harness error at case {cases}, seed {case_seed}: {exc}", file=sys.stderr)
-                print(f"preserved at {target}", file=sys.stderr)
-                return 2
-            except Finding as exc:
-                digest = hashlib.sha1(str(exc).encode()).hexdigest()[:12]
-                target = failures / f"finding-{case_seed}-{digest}"
-                os.replace(case, target)
-                print(f"[{cases}] finding, seed {case_seed}: {exc}", file=sys.stderr)
-                print(f"preserved at {target}", file=sys.stderr)
-                return 1
-            shape = json.loads((case / "shape.json").read_text(encoding="utf-8"))
-            for state, reached in shape["coverage"].items():
-                covered[state] = covered.get(state, 0) + int(reached)
-            cases += 1
-            shutil.rmtree(case)
-    finally:
-        if failures.exists() and not any(failures.iterdir()):
-            shutil.rmtree(work, ignore_errors=True)
-    states = ", ".join(f"{state} {count}" for state, count in sorted(covered.items()))
-    print(f"{cases} init-order cases — clean [{states}]")
+
+    def fuzz_one(case, case_rng):
+        fuzz_case(case, bald, case_rng)
+        add_coverage(covered, case / "shape.json")
+
+    status, cases = run_cases(
+        "bald-init-order-", budget, seed, fuzz_one, Finding, HarnessError
+    )
+    if status:
+        return status
+    print(f"{cases} init-order cases — clean [{coverage_summary(covered)}]")
     return 0
 
 
