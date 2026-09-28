@@ -225,7 +225,7 @@ impl Sdk {
     pub fn find() -> Option<Sdk> {
         let sdk = Sdk::probe();
         if sdk.is_none() {
-            eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+            eprintln!("skipping: no SDK");
         }
         sdk
     }
