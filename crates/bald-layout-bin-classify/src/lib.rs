@@ -6,7 +6,6 @@ use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_NOBITS};
-use bald_elf_abi::Shdr;
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_merge_scan::is_mergeable;
@@ -254,110 +253,6 @@ fn retain_script_name<'script, 'link>(
     copy
 }
 
-/// The per-file inputs both classification walks consult for every section.
-#[derive(Clone, Copy)]
-struct SectionFilter<'a, 'link> {
-    storage: &'link LinkStorage,
-    obj: &'a ObjectFile<'link>,
-    comdat_mask: Option<&'a [bool]>,
-    strip_debug: DebugOutput,
-    script: Option<&'a bald_script_sections::Sections>,
-}
-
-impl<'a, 'link> SectionFilter<'a, 'link> {
-    /// The checks the pre-pass and the full classify share. Returns the
-    /// section's input name and where a script sends it, or None when the
-    /// section reaches no output section. Executable-stack markers and link
-    /// warnings met on the way are recorded.
-    #[inline(always)]
-    fn admit(
-        self,
-        shndx: usize,
-        shdr: &Shdr,
-        stack_exec: &mut bool,
-        warning_secs: &mut Vec<(SectionId, LinkWarning<'link>)>,
-    ) -> Result<Option<(&'link [u8], Option<bald_script_sections::Place<'a>>)>> {
-        let obj = self.obj;
-        // These types are never placed, and their names are deliberately
-        // left lazy by the parser. Test the structural verdict before asking
-        // for a name; `.rela.*` alone mirrors ~12 MB of mangled names on W8.
-        if name_irrelevant_type(shdr.sh_type) {
-            return Ok(None);
-        }
-        if self.comdat_mask.is_some_and(|m| m[shndx]) {
-            // Preserve the old ordering's executable-stack side effect even
-            // for the pathological case where the marker is a COMDAT loser.
-            // The flags gate makes real COMDAT data skip even this O(1)
-            // cached-name lookup.
-            if shdr.sh_flags & SHF_EXECINSTR != 0 && obj.section_name(shdr) == b".note.GNU-stack" {
-                *stack_exec = true;
-            }
-            return Ok(None);
-        }
-        let raw_name = obj.section_name(shdr);
-        let in_name = match decompressed_debug_suffix(obj, shndx, raw_name) {
-            Some(suffix) => {
-                let renamed = [b".debug_", suffix].concat();
-                self.storage.retain(renamed)
-            }
-            None => raw_name,
-        };
-        match section_disposition(shdr, in_name, self.strip_debug) {
-            SectionDisposition::Placed => {}
-            SectionDisposition::LinkWarning(symbol) => {
-                warning_secs.push((
-                    SectionId::from_usize_unchecked(shndx),
-                    LinkWarning {
-                        symbol,
-                        text: obj.section_bytes(shndx)?,
-                    },
-                ));
-                return Ok(None);
-            }
-            SectionDisposition::Dropped => {
-                if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
-                    *stack_exec = true;
-                }
-                return Ok(None);
-            }
-        }
-        // Where a script sends this section, asked once. `/DISCARD/`
-        // outranks every special case after it, and a section a spec claims
-        // is placed whole rather than merge-deduplicated (see the serial
-        // walk for why).
-        let placed = match self.script {
-            Some(sc) => sc.place(obj.name, in_name, shdr.sh_flags),
-            None => None,
-        };
-        if placed == Some(bald_script_sections::Place::Discard) {
-            return Ok(None);
-        }
-        Ok(Some((in_name, placed)))
-    }
-
-    /// The output section an admitted, unspecial section lands in: the
-    /// script's, or the orphan rule's.
-    #[inline(always)]
-    fn output_name(
-        self,
-        script_names: &mut Vec<(&'a [u8], &'link [u8])>,
-        in_name: &'link [u8],
-        placed: Option<bald_script_sections::Place<'a>>,
-        keep_text_prefix: bool,
-    ) -> Result<(&'link [u8], ContribRank)> {
-        Ok(match placed {
-            Some(bald_script_sections::Place::Into { name, rank, .. }) => (
-                retain_script_name(self.storage, script_names, name),
-                ContribRank::named(rank)?,
-            ),
-            _ => (
-                orphan_output_name(self.obj.name, in_name, keep_text_prefix),
-                ContribRank::ORPHAN,
-            ),
-        })
-    }
-}
-
 /// Run the name-heavy classification pre-pass ahead of time (parallel per
 /// file). Returns None below the parallel-binning cutoff — the serial walk
 /// re-derives everything anyway.
@@ -419,19 +314,61 @@ fn prepass_file<'link>(
     let mut onames: Vec<(&'link [u8], ContribRank)> = Vec::new();
     let mut oname_lookup = NameLookup::default();
     let mut script_names = Vec::new();
-    let filter = SectionFilter {
-        storage,
-        obj,
-        comdat_mask,
-        strip_debug,
-        script,
-    };
     for (shndx, shdr) in obj.sections.iter().enumerate() {
-        let Some((in_name, placed)) =
-            filter.admit(shndx, shdr, &mut stack_exec, &mut warning_secs)?
-        else {
+        // These types are never placed, and their names are deliberately
+        // left lazy by the parser. Test the structural verdict before asking
+        // for a name; `.rela.*` alone mirrors ~12 MB of mangled names on W8.
+        if name_irrelevant_type(shdr.sh_type) {
             continue;
+        }
+        if comdat_mask.is_some_and(|m| m[shndx]) {
+            // Preserve the old ordering's executable-stack side effect even
+            // for the pathological case where the marker is a COMDAT loser.
+            // The flags gate makes real COMDAT data skip even this O(1)
+            // cached-name lookup.
+            if shdr.sh_flags & SHF_EXECINSTR != 0 && obj.section_name(shdr) == b".note.GNU-stack" {
+                stack_exec = true;
+            }
+            continue;
+        }
+        let raw_name = obj.section_name(shdr);
+        let in_name = match decompressed_debug_suffix(obj, shndx, raw_name) {
+            Some(suffix) => {
+                let renamed = [b".debug_", suffix].concat();
+                storage.retain(renamed)
+            }
+            None => raw_name,
         };
+        match section_disposition(shdr, in_name, strip_debug) {
+            SectionDisposition::Placed => {}
+            SectionDisposition::LinkWarning(symbol) => {
+                warning_secs.push((
+                    SectionId::from_usize_unchecked(shndx),
+                    LinkWarning {
+                        symbol,
+                        text: obj.section_bytes(shndx)?,
+                    },
+                ));
+                continue;
+            }
+            SectionDisposition::Dropped => {
+                if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
+                    stack_exec = true;
+                }
+                continue;
+            }
+        }
+        // Where a script sends this section, asked once. `/DISCARD/`
+        // outranks every special case below it, and a section a spec claims
+        // is placed whole rather than merge-deduplicated (see the serial
+        // walk for why).
+        let placed = match script {
+            Some(sc) => sc.place(obj.name, in_name, shdr.sh_flags),
+            None => None,
+        };
+        if placed == Some(bald_script_sections::Place::Discard) {
+            continue;
+        }
         let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
         let class = if !claimed
             && shdr.sh_flags & SHF_MERGE != 0
@@ -448,8 +385,16 @@ fn prepass_file<'link>(
         } else if is_eh_frame_section(in_name) {
             PreSec::EhFrame
         } else {
-            let (oname, rank) =
-                filter.output_name(&mut script_names, in_name, placed, keep_text_prefix)?;
+            let (oname, rank) = match placed {
+                Some(bald_script_sections::Place::Into { name, rank, .. }) => (
+                    retain_script_name(storage, &mut script_names, name),
+                    ContribRank::named(rank)?,
+                ),
+                _ => (
+                    orphan_output_name(obj.name, in_name, keep_text_prefix),
+                    ContribRank::ORPHAN,
+                ),
+            };
             // Under a script the priority sort does not run: the script's
             // own SORT_BY_INIT_PRIORITY is what orders these.
             if script.is_none() && (oname == b".init_array" || oname == b".fini_array") {
@@ -684,19 +629,51 @@ pub fn classify_file<'link>(
     let mut link_order_secs: Vec<SectionId> = Vec::new();
     let mut warning_secs: Vec<(SectionId, LinkWarning<'link>)> = Vec::new();
     let mut chunk_lookup = ChunkLookup::default();
-    let filter = SectionFilter {
-        storage,
-        obj,
-        comdat_mask,
-        strip_debug,
-        script,
-    };
     for (shndx, shdr) in obj.sections.iter().enumerate() {
-        let Some((in_name, placed)) =
-            filter.admit(shndx, shdr, &mut fb.stack_exec, &mut warning_secs)?
-        else {
+        if name_irrelevant_type(shdr.sh_type) {
             continue;
+        }
+        if comdat_mask.is_some_and(|m| m[shndx]) {
+            if shdr.sh_flags & SHF_EXECINSTR != 0 && obj.section_name(shdr) == b".note.GNU-stack" {
+                fb.stack_exec = true;
+            }
+            continue;
+        }
+        let raw_name = obj.section_name(shdr);
+        let in_name = match decompressed_debug_suffix(obj, shndx, raw_name) {
+            Some(suffix) => {
+                let renamed = [b".debug_", suffix].concat();
+                storage.retain(renamed)
+            }
+            None => raw_name,
         };
+        match section_disposition(shdr, in_name, strip_debug) {
+            SectionDisposition::Placed => {}
+            SectionDisposition::LinkWarning(symbol) => {
+                warning_secs.push((
+                    SectionId::from_usize_unchecked(shndx),
+                    LinkWarning {
+                        symbol,
+                        text: obj.section_bytes(shndx)?,
+                    },
+                ));
+                continue;
+            }
+            SectionDisposition::Dropped => {
+                if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
+                    fb.stack_exec = true;
+                }
+                continue;
+            }
+        }
+        // Where a script sends this section (see `prepass_file`).
+        let placed = match script {
+            Some(sc) => sc.place(obj.name, in_name, shdr.sh_flags),
+            None => None,
+        };
+        if placed == Some(bald_script_sections::Place::Discard) {
+            continue;
+        }
         let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
         if !claimed
             && shdr.sh_flags & SHF_MERGE != 0
@@ -728,8 +705,16 @@ pub fn classify_file<'link>(
             fb.has_eh_frame = true;
             continue;
         }
-        let (name, rank) =
-            filter.output_name(&mut script_names, in_name, placed, keep_text_prefix)?;
+        let (name, rank) = match placed {
+            Some(bald_script_sections::Place::Into { name, rank, .. }) => (
+                retain_script_name(storage, &mut script_names, name),
+                ContribRank::named(rank)?,
+            ),
+            _ => (
+                orphan_output_name(obj.name, in_name, keep_text_prefix),
+                ContribRank::ORPHAN,
+            ),
+        };
         if script.is_none() && (name == b".init_array" || name == b".fini_array") {
             priority_secs.push(SectionId::from_usize_unchecked(shndx));
         }
