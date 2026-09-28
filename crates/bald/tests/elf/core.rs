@@ -3,10 +3,28 @@
 //! ELF end-to-end tests: core.
 
 use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_tools::{read_at_va, readelf, sym_addr};
+use bald_test_support_base::elf_tools::{available, read_at_va, readelf, readelf_stdout, sym_addr};
 use bald_test_support_elf::elf_fixtures::*;
 use bald_test_support_elf::elf_harness::*;
+use std::path::Path;
 use std::process::Command;
+
+/// The size of `.got`, or 0 when there is none.
+fn got_size(exe: &Path) -> u64 {
+    readelf_ok(&["-S", "-W"], exe)
+        .lines()
+        .find_map(|line| {
+            let words: Vec<_> = line.split_whitespace().collect();
+            let name = words.iter().position(|word| *word == ".got")?;
+            u64::from_str_radix(words.get(name + 4)?, 16).ok()
+        })
+        .unwrap_or(0)
+}
+
+/// Archive `member` alone into `archive`, off the link line.
+fn ar_rcs(archive: &Path, member: &Path) {
+    output_ok(Command::new("ar").arg("rcs").arg(archive).arg(member), "ar");
+}
 
 #[test]
 fn minimal_exit_code() {
@@ -45,25 +63,14 @@ fn discard_all_omits_local_symbols_but_keeps_the_symbol_table() {
     );
 
     let ordinary = t.link_ok(&[]);
-    let ordinary_symbols = Command::new(readelf())
-        .args(["-Ws"])
-        .arg(&ordinary)
-        .output()
-        .unwrap();
-    let ordinary_symbols = String::from_utf8_lossy(&ordinary_symbols.stdout);
+    let ordinary_symbols = readelf_stdout(&["-Ws"], &ordinary);
     assert!(
         ordinary_symbols.contains("named_local"),
         "{ordinary_symbols}"
     );
 
     let discarded = t.link_ok(&["-x"]);
-    let discarded_symbols = Command::new(readelf())
-        .args(["-Ws"])
-        .arg(&discarded)
-        .output()
-        .unwrap();
-    assert!(discarded_symbols.status.success());
-    let discarded_symbols = String::from_utf8_lossy(&discarded_symbols.stdout);
+    let discarded_symbols = readelf_ok(&["-Ws"], &discarded);
     assert!(
         !discarded_symbols.contains("named_local"),
         "{discarded_symbols}"
@@ -74,16 +81,7 @@ fn discard_all_omits_local_symbols_but_keeps_the_symbol_table() {
     // Retained relocations still need local STT_SECTION records even though
     // ordinary locals are gone.
     let emitted = t.link_ok(&["-x", "--emit-relocs"]);
-    let relocations = Command::new(readelf())
-        .args(["-rW"])
-        .arg(emitted)
-        .output()
-        .unwrap();
-    assert!(
-        relocations.status.success(),
-        "{}",
-        String::from_utf8_lossy(&relocations.stderr)
-    );
+    readelf_ok(&["-rW"], &emitted);
 }
 
 #[test]
@@ -185,11 +183,9 @@ fn legacy_gotpcrel_local_relaxation() {
     if !x86_64_host() {
         return;
     }
-    // Rust uses plain (non-X) GOTPCREL for -fno-plt calls and address loads.
-    // Once the final definition is known to bind locally, the exact call/mov
-    // instruction forms can use the same length-preserving direct rewrites as
-    // GOTPCRELX and need no GOT slot. Force the legacy relocations here: modern
-    // GNU as otherwise upgrades these forms to GOTPCRELX automatically.
+    // Rust emits plain GOTPCREL for -fno-plt calls and address loads; a local
+    // definition needs no GOT slot. -mrelax-relocations=no keeps GNU as from
+    // upgrading these to GOTPCRELX.
     let mut t = TestDir::new();
     let obj = t.compile(
         "legacy-got.s",
@@ -216,33 +212,15 @@ local_data:
 "#,
         &["-Wa,-mrelax-relocations=no"],
     );
-    let relocs = Command::new(readelf())
-        .args(["-r", "-W"])
-        .arg(&obj)
-        .output()
-        .expect("run readelf");
     assert!(
-        String::from_utf8_lossy(&relocs.stdout).contains("R_X86_64_GOTPCREL "),
+        readelf_stdout(&["-r", "-W"], &obj).contains("R_X86_64_GOTPCREL "),
         "fixture did not contain legacy GOTPCREL"
     );
     let exe = t.link_ok(&[]);
     assert_eq!(run(&exe).status.code(), Some(33));
-    let sections = Command::new(readelf())
-        .args(["-S", "-W"])
-        .arg(&exe)
-        .output()
-        .expect("run readelf");
-    assert!(sections.status.success());
-    let got_size = String::from_utf8_lossy(&sections.stdout)
-        .lines()
-        .find_map(|line| {
-            let words: Vec<_> = line.split_whitespace().collect();
-            let name = words.iter().position(|word| *word == ".got")?;
-            u64::from_str_radix(words.get(name + 4)?, 16).ok()
-        })
-        .unwrap_or(0);
     assert_eq!(
-        got_size, 0,
+        got_size(&exe),
+        0,
         "local legacy GOTPCREL references should not allocate GOT slots"
     );
 }
@@ -310,21 +288,10 @@ _start:
     );
     let exe = t.link_ok(&[]);
     assert_eq!(run(&exe).status.code(), Some(0));
-    let sections = Command::new(readelf())
-        .args(["-S", "-W"])
-        .arg(&exe)
-        .output()
-        .expect("run readelf");
-    assert!(sections.status.success());
-    let got_size = String::from_utf8_lossy(&sections.stdout)
-        .lines()
-        .find_map(|line| {
-            let words: Vec<_> = line.split_whitespace().collect();
-            let name = words.iter().position(|word| *word == ".got")?;
-            u64::from_str_radix(words.get(name + 4)?, 16).ok()
-        })
-        .unwrap_or(0);
-    assert!(got_size > 0, "legacy GOTPCREL data must retain a GOT slot");
+    assert!(
+        got_size(&exe) > 0,
+        "legacy GOTPCREL data must retain a GOT slot"
+    );
 }
 
 /// An absolute symbol's value does not move with a position-independent
@@ -333,12 +300,6 @@ _start:
 /// address relaxes it.
 #[test]
 fn gotpcrel_to_an_absolute_symbol_relaxes_only_at_a_fixed_address() {
-    let available = |program: &str| {
-        Command::new(program)
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| output.status.success())
-    };
     if !available("clang") || !available("llvm-nm") || !available(readelf()) {
         eprintln!("skipping: tools unavailable");
         return;
@@ -352,20 +313,15 @@ fn gotpcrel_to_an_absolute_symbol_relaxes_only_at_a_fixed_address() {
         ),
         ("def.s", ".globl abs_sym\nabs_sym = 0x1234\n"),
     ] {
-        let src = t.path(name);
-        std::fs::write(&src, source).unwrap();
+        let src = write_file(&t, name, source);
         let obj = src.with_extension("o");
-        let out = Command::new("clang")
-            .args(["-target", "x86_64-linux-gnu", "-c"])
-            .arg(&src)
-            .arg("-o")
-            .arg(&obj)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            Command::new("clang")
+                .args(["-target", "x86_64-linux-gnu", "-c"])
+                .arg(&src)
+                .arg("-o")
+                .arg(&obj),
+            "clang",
         );
         objects.push(obj);
     }
@@ -376,18 +332,14 @@ fn gotpcrel_to_an_absolute_symbol_relaxes_only_at_a_fixed_address() {
         (&["-shared"][..], 0x8b),
     ] {
         let image = t.path("out");
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "-e", "_start"])
-            .args(flags)
-            .arg("-o")
-            .arg(&image)
-            .args(&objects)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args(["--no-fork", "-e", "_start"])
+                .args(flags)
+                .arg("-o")
+                .arg(&image)
+                .args(&objects),
+            "bald",
         );
         let start = sym_addr(&image, "_start");
         assert_eq!(read_at_va(&image, start + 1, 1)[0], opcode, "{flags:?}");
@@ -471,7 +423,7 @@ fn common_symbols_merge() {
         return;
     }
     let mut t = TestDir::new();
-    let flags: Vec<&str> = PLAIN.iter().copied().chain(["-fcommon"]).collect();
+    let flags = plain_with(&["-fcommon"]);
     t.compile(
         "c1.c",
         r#"
@@ -670,10 +622,8 @@ fn huge_archive_keeps_raw_members_lazy() {
     if !x86_64_host() {
         return;
     }
-    // The driver deliberately keeps archives this large in compact RawInput
-    // form through reachability. Repeating one member makes the route cheap to
-    // construct while still proving that exactly one of 8192 candidates is
-    // materialized and linked.
+    // Archives this large stay in compact RawInput form through reachability;
+    // exactly one of the 8192 members may be materialized.
     let mut t = TestDir::new();
     t.compile(
         "main.c",
@@ -741,13 +691,7 @@ fn library_search_with_dash_l() {
     );
     let m = t.obj("m.c", "int from_lib(void) { return 23; }", PLAIN);
     let lib = t.path("libm23.a");
-    let out = Command::new("ar")
-        .arg("rcs")
-        .arg(&lib)
-        .arg(&m)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
+    ar_rcs(&lib, &m);
     let dir = t.dir.path().to_str().unwrap().to_string();
     let exe = t.link_ok(&["-L", &dir, "-lm23"]);
     assert_eq!(run(&exe).status.code(), Some(23));
@@ -769,13 +713,7 @@ fn sysroot_expands_marked_library_search_paths() {
     let libdir = sysroot.join("usr/lib");
     std::fs::create_dir_all(&libdir).unwrap();
     let archive = libdir.join("librooted.a");
-    let ar = Command::new("ar")
-        .arg("rcs")
-        .arg(&archive)
-        .arg(&member)
-        .output()
-        .unwrap();
-    assert!(ar.status.success());
+    ar_rcs(&archive, &member);
 
     let root_arg = format!("--sysroot={}", sysroot.display());
     let exe = t.link_ok(&[&root_arg, "-L=/usr/lib", "-lrooted"]);
@@ -855,7 +793,7 @@ fn common_symbol_upgraded_by_archive_definition() {
     // A tentative (common) definition in an eager file; the archive holds the
     // real initialized definition. The member must be extracted.
     let mut t = TestDir::new();
-    let flags: Vec<&str> = PLAIN.iter().copied().chain(["-fcommon"]).collect();
+    let flags = plain_with(&["-fcommon"]);
     t.compile(
         "main.c",
         &format!("{EXIT_HELPERS} int setting; void _start(void) {{ exit(setting); }}"),
@@ -883,15 +821,7 @@ fn sysroot_applies_to_absolute_inputs_in_nested_library_scripts() {
     let libdir = root.join("usr/lib");
     std::fs::create_dir_all(&libdir).unwrap();
     let archive = libdir.join("librooted.a");
-    assert!(
-        Command::new("ar")
-            .arg("rcs")
-            .arg(&archive)
-            .arg(member)
-            .status()
-            .unwrap()
-            .success()
-    );
+    ar_rcs(&archive, &member);
     std::fs::write(libdir.join("librooted.so"), "GROUP ( /usr/lib/nested.ld )").unwrap();
     std::fs::write(libdir.join("nested.ld"), "INPUT ( /usr/lib/librooted.a )").unwrap();
     let outside = t.path("outside.ld");
@@ -904,19 +834,15 @@ fn sysroot_applies_to_absolute_inputs_in_nested_library_scripts() {
                 "$SYSROOT/usr/lib/librooted.a".into(),
             ] {
                 std::fs::write(&outside, format!("GROUP ( {target} )")).unwrap();
-                let result = Command::new(env!("CARGO_BIN_EXE_bald"))
-                    .current_dir(t.dir.path())
-                    .args(["--no-fork", "--sysroot", &sysroot, "-L=/usr/lib"])
-                    .arg(&main)
-                    .arg(&entry)
-                    .arg("-o")
-                    .arg(&output)
-                    .output()
-                    .unwrap();
-                assert!(
-                    result.status.success(),
-                    "{sysroot} {entry} {target}: {}",
-                    String::from_utf8_lossy(&result.stderr)
+                output_ok(
+                    Command::new(env!("CARGO_BIN_EXE_bald"))
+                        .current_dir(t.dir.path())
+                        .args(["--no-fork", "--sysroot", &sysroot, "-L=/usr/lib"])
+                        .arg(&main)
+                        .arg(&entry)
+                        .arg("-o")
+                        .arg(&output),
+                    &format!("bald {sysroot} {entry} {target}"),
                 );
                 assert_eq!(run(&output).status.code(), Some(31));
             }
