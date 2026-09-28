@@ -58,13 +58,11 @@ pub fn collect<'link>(
         })
         .collect::<Vec<_>>();
     let mut pubs = InputPubs::default();
-    let mut types = Vec::new();
     for result in per_file {
-        let (names, file_types) = result?;
+        let (names, types) = result?;
         pubs.names.extend(names);
-        types.push(file_types);
+        pubs.types.extend(types);
     }
-    pubs.types = types.into_iter().flatten().collect();
     Ok(pubs)
 }
 

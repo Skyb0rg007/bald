@@ -8,20 +8,20 @@ use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 #[cfg(target_os = "linux")]
 use std::os::unix::io::AsRawFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct FileIdentity(u64, u64);
 
 struct TrackedOutput {
-    path: std::path::PathBuf,
-    key: std::path::PathBuf,
+    path: PathBuf,
+    key: PathBuf,
     identity: FileIdentity,
 }
 
 struct DisplacedOutput {
-    original: std::path::PathBuf,
-    aside: std::path::PathBuf,
+    original: PathBuf,
+    aside: PathBuf,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -56,7 +56,7 @@ impl OutputTransaction {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn record_displaced(&self, original: &Path, aside: std::path::PathBuf) {
+    fn record_displaced(&self, original: &Path, aside: PathBuf) {
         let mut state = self.state();
         debug_assert_eq!(state.status, TransactionStatus::Open);
         state.displaced.push(DisplacedOutput {
@@ -120,10 +120,6 @@ impl OutputTransaction {
     /// renamed aside. Identity checks prevent deleting an unrelated file that
     /// replaced the output path concurrently.
     pub fn rollback(&self) -> Result<()> {
-        self.rollback_inner()
-    }
-
-    fn rollback_inner(&self) -> Result<()> {
         let (touched, displaced) = {
             let mut state = self.state();
             match state.status {
@@ -172,7 +168,7 @@ impl OutputTransaction {
         }
     }
 
-    pub fn take_superseded(&self) -> Vec<std::path::PathBuf> {
+    pub fn take_superseded(&self) -> Vec<PathBuf> {
         let mut state = self.state();
         debug_assert_eq!(state.status, TransactionStatus::Committed);
         state
@@ -192,7 +188,7 @@ impl Drop for OutputTransaction {
             .status
             == TransactionStatus::Open
         {
-            let _rollback_result = self.rollback_inner();
+            let _rollback_result = self.rollback();
         }
     }
 }
@@ -397,7 +393,7 @@ fn windows_local_mapping(path: &Path, file: &std::fs::File) -> bool {
     filesystem.eq_ignore_ascii_case("NTFS") || filesystem.eq_ignore_ascii_case("ReFS")
 }
 
-fn path_key(path: &Path) -> Result<std::path::PathBuf> {
+fn path_key(path: &Path) -> Result<PathBuf> {
     let absolute = if path.is_absolute() {
         path.to_owned()
     } else {
@@ -425,7 +421,7 @@ fn path_key(path: &Path) -> Result<std::path::PathBuf> {
 pub struct LayoutPrepopulate {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     handle: Option<std::thread::JoinHandle<(std::fs::File, MmapMut)>>,
-    cleanup_path: Option<std::path::PathBuf>,
+    cleanup_path: Option<PathBuf>,
     identity: FileIdentity,
     streaming_supported: bool,
     reused: bool,
@@ -554,10 +550,10 @@ impl LayoutPrepopulate {
             }
         };
         // Reused pages, and fresh ones past 1 GiB, dirty under one page-cache
-        // lock; more than eight workers only spin (Chrome debug 0.915, 0.95).
+        // lock; more than eight workers only spin.
         let cap = if reused || len >= 1 << 30 { 8 } else { 32 };
-        // Wide requests are sized for fresh outputs; a short link can ask
-        // for a few (Godot release: one left half its output unprepared).
+        // Wide requests are sized for fresh outputs; one worker prepares a
+        // short reused output more completely than several.
         let workers = if reused && len < 512 << 20 && workers > 4 {
             1
         } else {
@@ -630,8 +626,7 @@ fn prepopulate_supported_for_type(file_system_type: u64) -> bool {
 pub fn prepopulate_supported_on_file_system(file: &std::fs::File) -> bool {
     let mut information = std::mem::MaybeUninit::<libc::statfs>::uninit();
     let result = unsafe { libc::fstatfs(file.as_raw_fd(), information.as_mut_ptr()) };
-    // Preserve the established path when the kernel cannot identify the
-    // filesystem. The targeted regression is specifically known tmpfs.
+    // Only a filesystem known to be tmpfs is excluded.
     result != 0
         || prepopulate_supported_for_type(unsafe { information.assume_init() }.f_type as u64)
 }
@@ -674,17 +669,17 @@ pub fn open_regular_output(
     open_output_mode(path, transaction, OutputMode::Regular, true)
 }
 
-fn displaced_path(path: &Path) -> std::path::PathBuf {
+fn displaced_path(path: &Path) -> PathBuf {
     let mut candidate = path.as_os_str().to_owned();
     candidate.push(format!(".bald-old-{}", std::process::id()));
-    let first = std::path::PathBuf::from(candidate);
+    let first = PathBuf::from(candidate);
     if !first.exists() {
         return first;
     }
     for suffix in 1u32.. {
         let mut candidate = path.as_os_str().to_owned();
         candidate.push(format!(".bald-old-{}-{suffix}", std::process::id()));
-        let candidate = std::path::PathBuf::from(candidate);
+        let candidate = PathBuf::from(candidate);
         if !candidate.exists() {
             return candidate;
         }

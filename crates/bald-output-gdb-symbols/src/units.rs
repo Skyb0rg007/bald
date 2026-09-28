@@ -39,13 +39,13 @@ impl<'a> Units<'a> for [(&'a [u8], Option<u64>)] {
         self[unit].0.len() / 48
     }
     fn read(&self, unit: usize, emit: impl FnMut(Pub<'a>)) -> Result<()> {
-        read_unit_with(self[unit].0, self[unit].1, emit)
+        read_unit(self[unit].0, self[unit].1, emit)
     }
 }
 
 /// Decode one unit. Input units carry the relocated `.debug_info` offset
 /// separately; output units already contain it.
-pub fn read_unit_with<'a>(
+fn read_unit<'a>(
     section: &'a [u8],
     relocated: Option<u64>,
     mut emit: impl FnMut(Pub<'a>),
@@ -69,35 +69,26 @@ pub fn read_unit_with<'a>(
         .position()
         .checked_add(unit_length)
         .ok_or_else(short)?;
-    if end > section.len() {
-        bail!("malformed DWARF: pubnames unit extends past the end of its section");
-    }
     let bounded = section
         .get(..end)
         .context("malformed DWARF: pubnames unit extends past the end of its section")?;
     r = Reader::at(bounded, r.bytes.position())?;
+    let offset = |r: &mut Reader<'a>| -> Result<u64> {
+        if offset_size == 8 {
+            r.u64()
+        } else {
+            Ok(u64::from(r.u32()?))
+        }
+    };
     let _version = r.u16()?;
-    let unit_offset = if offset_size == 8 {
-        r.u64()?
-    } else {
-        u64::from(r.u32()?)
-    };
-    let unit_offset = relocated.unwrap_or(unit_offset);
-    let _unit_size = if offset_size == 8 {
-        r.u64()?
-    } else {
-        u64::from(r.u32()?)
-    };
+    let unit_offset = relocated.unwrap_or(offset(&mut r)?);
+    let _unit_size = offset(&mut r)?;
     if r.bytes.position() > end {
         bail!("malformed DWARF: pubnames header exceeds its declared length");
     }
     let mut terminated = false;
     while r.bytes.position() < end {
-        let die = if offset_size == 8 {
-            r.u64()?
-        } else {
-            u64::from(r.u32()?)
-        };
+        let die = offset(&mut r)?;
         if die == 0 {
             terminated = true;
             break;

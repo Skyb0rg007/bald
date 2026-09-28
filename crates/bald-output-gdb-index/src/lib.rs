@@ -17,12 +17,13 @@
 //! table in it.
 
 use anyhow::{Context, Result, bail};
+use bald_dwarf_read::*;
 use bald_output_gdb_inputs::InputPubs;
 use bald_output_gdb_symbols::table;
+use rayon::prelude::*;
 
 /// An encoded pubnames unit and, for an input unit, its relocated unit offset.
 type PubUnit<'a> = (&'a [u8], Option<u64>);
-use rayon::prelude::*;
 
 /// Everything the builder reads out of the image.
 #[derive(Default)]
@@ -36,8 +37,6 @@ pub struct DebugSections<'a> {
     pub pubnames: &'a [u8],
     pub pubtypes: &'a [u8],
 }
-
-use bald_dwarf_read::*;
 
 /// A unit header, as far as the index cares about it.
 struct Unit {
@@ -91,42 +90,30 @@ fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
             .get(..end)
             .context("malformed DWARF: unit extends past the end of its section")?;
         r = Reader::at(bounded, r.bytes.position())?;
+        let offset = |r: &mut Reader<'_>| -> Result<u64> {
+            if offset_size == 8 {
+                r.u64()
+            } else {
+                Ok(u64::from(r.u32()?))
+            }
+        };
         let version = r.u16()?;
-        let mut type_signature = None;
-        let mut type_offset = 0;
-        let (abbrev_offset, addr_size);
+        let (abbrev_offset, addr_size, type_unit);
         if version >= 5 {
             let unit_type = r.u8()?;
             addr_size = r.u8()?;
-            abbrev_offset = if offset_size == 8 {
-                r.u64()?
-            } else {
-                u64::from(r.u32()?)
-            };
-            if unit_type == DW_UT_TYPE || unit_type == DW_UT_SPLIT_TYPE {
-                type_signature = Some(r.u64()?);
-                type_offset = if offset_size == 8 {
-                    r.u64()?
-                } else {
-                    u64::from(r.u32()?)
-                };
-            }
+            abbrev_offset = offset(&mut r)?;
+            type_unit = unit_type == DW_UT_TYPE || unit_type == DW_UT_SPLIT_TYPE;
         } else {
-            abbrev_offset = if offset_size == 8 {
-                r.u64()?
-            } else {
-                u64::from(r.u32()?)
-            };
+            abbrev_offset = offset(&mut r)?;
             addr_size = r.u8()?;
-            if dwarf4_types {
-                type_signature = Some(r.u64()?);
-                type_offset = if offset_size == 8 {
-                    r.u64()?
-                } else {
-                    u64::from(r.u32()?)
-                };
-            }
+            type_unit = dwarf4_types;
         }
+        let (type_signature, type_offset) = if type_unit {
+            (Some(r.u64()?), offset(&mut r)?)
+        } else {
+            (None, 0)
+        };
         if r.bytes.position() > end {
             bail!("malformed DWARF: unit header exceeds its declared length");
         }
@@ -148,13 +135,10 @@ fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
 }
 
 /// The address ranges one unit's code occupies.
-fn unit_ranges(
-    sections: &DebugSections<'_>,
-    section: &[u8],
-    unit: &Unit,
-) -> Result<Vec<(u64, u64)>> {
+fn unit_ranges(sections: &DebugSections<'_>, unit: &Unit) -> Result<Vec<(u64, u64)>> {
     let abbrevs = parse_abbrevs(sections.abbrev, unit.abbrev_offset)?;
-    let unit_section = section
+    let unit_section = sections
+        .info
         .get(..unit.end_offset)
         .context("malformed DWARF: unit end is outside its section")?;
     let mut r = Reader::at(unit_section, unit.die_offset)?;
@@ -517,7 +501,7 @@ pub fn build(
             cus.par_iter()
                 .enumerate()
                 .map(|(i, unit)| -> Result<Vec<(u64, u64, u32)>> {
-                    let mut ranges = unit_ranges(sections, sections.info, unit)?;
+                    let mut ranges = unit_ranges(sections, unit)?;
                     // Drop tombstones. A range naming a discarded section is
                     // relocated to zero (GNU) or all ones (LLVM).
                     ranges.retain(|&(low, high)| {
@@ -864,7 +848,7 @@ mod tests {
             ..DebugSections::default()
         };
 
-        let error = unit_ranges(&sections, sections.info, &units[0]).unwrap_err();
+        let error = unit_ranges(&sections, &units[0]).unwrap_err();
         assert!(error.to_string().contains("section ends"), "{error}");
     }
 
