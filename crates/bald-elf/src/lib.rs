@@ -29,7 +29,7 @@ pub const EM_386: u16 = 3;
 pub const EM_X86_64: u16 = 62;
 pub const EM_AARCH64: u16 = 183;
 pub const EM_RISCV: u16 = 243;
-pub const EM_LOONGARCH: u16 = bald_elf_loongarch::EM_LOONGARCH;
+pub const EM_LOONGARCH: u16 = la::EM_LOONGARCH;
 pub const EM_ARM: u16 = 40;
 pub const EM_S390: u16 = 22;
 
@@ -252,7 +252,7 @@ impl Arch {
             Arch::Sh4 | Arch::Sh4Be => sh4::R_SH_RELATIVE,
             Arch::Arm | Arch::ArmBe => R_ARM_RELATIVE,
             Arch::S390x => R_390_RELATIVE,
-            Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_RELATIVE,
+            Arch::LoongArch64 | Arch::LoongArch32 => la::R_LARCH_RELATIVE,
             Arch::Ppc64 | Arch::Ppc64V1 => ppc64::R_PPC64_RELATIVE,
             Arch::Sparc64 => sparc::R_SPARC_RELATIVE,
             Arch::M68k => m68k::R_68K_RELATIVE,
@@ -289,7 +289,7 @@ impl Arch {
             Arch::Sh4 | Arch::Sh4Be => sh4::R_SH_JMP_SLOT,
             Arch::Arm | Arch::ArmBe => R_ARM_JUMP_SLOT,
             Arch::S390x => R_390_JMP_SLOT,
-            Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_JUMP_SLOT,
+            Arch::LoongArch64 | Arch::LoongArch32 => la::R_LARCH_JUMP_SLOT,
             Arch::Ppc64 | Arch::Ppc64V1 => ppc64::R_PPC64_JMP_SLOT,
             Arch::Sparc64 => sparc::R_SPARC_JMP_SLOT,
             Arch::M68k => m68k::R_68K_JMP_SLOT,
@@ -322,7 +322,7 @@ impl Arch {
             Arch::Sh4 | Arch::Sh4Be => sh4::R_SH_COPY,
             Arch::Arm | Arch::ArmBe => R_ARM_COPY,
             Arch::S390x => R_390_COPY,
-            Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_COPY,
+            Arch::LoongArch64 | Arch::LoongArch32 => la::R_LARCH_COPY,
             Arch::Ppc64 | Arch::Ppc64V1 => ppc64::R_PPC64_COPY,
             Arch::Sparc64 => sparc::R_SPARC_COPY,
             Arch::M68k => m68k::R_68K_COPY,
@@ -338,7 +338,7 @@ impl Arch {
             Arch::Sh4 | Arch::Sh4Be => sh4::R_SH_NONE, // no IFUNC: the scan refuses it
             Arch::Arm | Arch::ArmBe => R_ARM_IRELATIVE,
             Arch::S390x => R_390_IRELATIVE,
-            Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_IRELATIVE,
+            Arch::LoongArch64 | Arch::LoongArch32 => la::R_LARCH_IRELATIVE,
             Arch::Ppc64 => ppc64::R_PPC64_IRELATIVE,
             Arch::Ppc64V1 => ppc64::R_PPC64_JMP_IREL, // descriptor slots
             Arch::Sparc64 => sparc::R_SPARC_IRELATIVE,
@@ -610,13 +610,13 @@ pub const DT_HASH: i64 = 4;
 pub const DT_STRTAB: i64 = 5;
 pub const DT_SYMTAB: i64 = 6;
 pub const DT_RELA: i64 = 7;
-// RELR compact relative relocations (DT_RELR / .relr.dyn).
 /// The REL family, which is what a 32-bit image's dynamic relocations are.
 pub const DT_REL: i64 = 17;
 pub const DT_RELSZ: i64 = 18;
 pub const DT_RELENT: i64 = 19;
 pub const DT_RELCOUNT: i64 = 0x6fff_fffa;
 
+// RELR compact relative relocations (DT_RELR / .relr.dyn).
 pub const DT_RELR: i64 = 0x24;
 pub const DT_RELRSZ: i64 = 0x23;
 pub const DT_RELRENT: i64 = 0x25;
@@ -873,7 +873,7 @@ pub const R_X86_64_CODE_6_GOTPCRELX: u32 = 49;
 pub const R_X86_64_CODE_6_GOTTPOFF: u32 = 50;
 pub const R_X86_64_CODE_6_GOTPC32_TLSDESC: u32 = 51;
 
-// aarch64 relocation types (static subset — dynamic/GOT/TLS arrive later).
+// aarch64 relocation types.
 pub const R_AARCH64_NONE: u32 = 0;
 pub const R_AARCH64_ABS64: u32 = 257;
 pub const R_AARCH64_ABS32: u32 = 258;

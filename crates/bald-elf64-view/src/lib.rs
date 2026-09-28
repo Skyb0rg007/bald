@@ -288,13 +288,6 @@ impl<'a> Elf64View<'a> {
         } else {
             encoded_name_index as usize
         };
-        if section_name_index >= section_count {
-            return Err(Error::SectionNameIndexOutOfBounds {
-                index: section_name_index,
-                count: section_count,
-            });
-        }
-
         let name_header = SectionHeader::new(section_headers.get(section_name_index).ok_or(
             Error::SectionNameIndexOutOfBounds {
                 index: section_name_index,

@@ -15,9 +15,6 @@ pub const EM_LOONGARCH: u16 = 258;
 
 // ELF header flags: the base ABI (float-register use) in the low three bits
 // and the object-file ABI version above them.
-pub const EF_LOONGARCH_ABI_SOFT_FLOAT: u32 = 0x1;
-pub const EF_LOONGARCH_ABI_SINGLE_FLOAT: u32 = 0x2;
-pub const EF_LOONGARCH_ABI_DOUBLE_FLOAT: u32 = 0x3;
 pub const EF_LOONGARCH_ABI_MODIFIER_MASK: u32 = 0x7;
 pub const EF_LOONGARCH_OBJABI_V1: u32 = 0x40;
 pub const EF_LOONGARCH_OBJABI_MASK: u32 = 0xc0;

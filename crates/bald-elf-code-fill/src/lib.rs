@@ -5,13 +5,11 @@ use bald_elf_loongarch as la;
 
 /// Fill padding inside an executable section with no-ops.
 ///
-/// Zeroes are not padding in a code section: a disassembler walking the
-/// bytes decodes them (`add %al,(%rax)` on x86-64) and, when the gap is not
-/// a multiple of that instruction's length, walks off the end of it and
-/// desynchronises from the real instructions that follow. The kernel's
-/// objtool reads `vmlinux.o` exactly that way and reported "can't find
-/// starting instruction" for the first function after such a gap. ld fills
-/// with the architecture's no-ops, and so does this.
+/// Zeroes are not padding in a code section: a disassembler decodes them
+/// (`add %al,(%rax)` on x86-64) and, when the gap is not a multiple of that
+/// instruction's length, desynchronises from the real instructions that
+/// follow (objtool on `vmlinux.o`: "can't find starting instruction"). ld
+/// fills with the architecture's no-ops, and so does this.
 pub fn code_fill(arch: Arch, dst: &mut [u8]) {
     match arch {
         // The multi-byte no-ops binutils emits, longest first. Ten is the
@@ -70,7 +68,7 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
             for c in &mut chunks {
                 c.copy_from_slice(&nop);
             }
-            // riscv has a two-byte no-op; aarch64 has nothing to say here.
+            // riscv has a two-byte no-op.
             let tail = chunks.into_remainder();
             if arch.is_riscv() && tail.len() >= 2 {
                 tail[..2].copy_from_slice(&[0x01, 0x00]);

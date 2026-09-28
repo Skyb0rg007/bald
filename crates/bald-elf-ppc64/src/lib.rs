@@ -13,9 +13,8 @@ pub trait Abi: Copy + 'static {
     /// ELFv1: functions are called through descriptors, and the TOC save
     /// slot is `40(r1)`.
     const V1: bool;
-    /// The instruction that saves r2 before leaving this module, and the
-    /// one the caller's `nop` becomes to reload it.
-    const SAVE_R2: u32 = if Self::V1 { STD_R2_40_R1 } else { STD_R2_24_R1 };
+    /// The instruction a caller's `nop` becomes to reload r2 after a call
+    /// that left this module.
     const RESTORE_R2: u32 = if Self::V1 { LD_R2_40_R1 } else { LD_R2_24_R1 };
     fn get16(b: &[u8]) -> u16;
     fn put16(b: &mut [u8], v: u16);
@@ -225,6 +224,16 @@ pub const NOP: u32 = 0x6000_0000;
 /// `std r2, 24(r1)`: a call stub parks the caller's TOC pointer in the
 /// ELFv2 TOC save slot of the caller's frame.
 pub const STD_R2_24_R1: u32 = 0xf841_0018;
+/// `ld r2, 24(r1)`: what the `nop` after a call through a stub becomes, so
+/// the caller gets its own TOC pointer back.
+pub const LD_R2_24_R1: u32 = 0xe841_0018;
+/// ELFv1's TOC save slot is `40(r1)`.
+pub const STD_R2_40_R1: u32 = 0xf841_0028;
+pub const LD_R2_40_R1: u32 = 0xe841_0028;
+pub const MTCTR_R12: u32 = 0x7d89_03a6;
+pub const BCTR: u32 = 0x4e80_0420;
+/// `add r3, r3, r13`: a general-dynamic call relaxed to initial-exec.
+pub const ADD_R3_R3_R13: u32 = 0x7c63_6a14;
 
 /// Whether the short r2-saving thunk at `at`, `std r2, 24(r1); b x`,
 /// reaches `target` with its `b`. The long form, which reaches through r2
@@ -236,16 +245,6 @@ pub fn save_r2_branch_reaches(at: u64, target: u64) -> bool {
     let v = target.wrapping_sub(at + 4) as i64;
     (-(1 << 25)..(1 << 25)).contains(&v)
 }
-/// `ld r2, 24(r1)`: what the `nop` after a call through a stub becomes, so
-/// the caller gets its own TOC pointer back.
-pub const LD_R2_24_R1: u32 = 0xe841_0018;
-/// ELFv1's TOC save slot is `40(r1)`.
-pub const STD_R2_40_R1: u32 = 0xf841_0028;
-pub const LD_R2_40_R1: u32 = 0xe841_0028;
-pub const MTCTR_R12: u32 = 0x7d89_03a6;
-pub const BCTR: u32 = 0x4e80_0420;
-/// `add r3, r3, r13`: a general-dynamic call relaxed to initial-exec.
-pub const ADD_R3_R3_R13: u32 = 0x7c63_6a14;
 
 /// The TP bias of variant-1 TLS on PowerPC: r13 points 0x7000 past the start
 /// of the thread's first TLS block, so a signed 16-bit offset reaches 4 KiB of

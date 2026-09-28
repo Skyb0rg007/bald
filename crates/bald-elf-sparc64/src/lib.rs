@@ -22,13 +22,6 @@ pub const EF_SPARC_SUN_US1: u32 = 0x200;
 pub const EF_SPARC_HAL_R1: u32 = 0x400;
 pub const EF_SPARC_SUN_US3: u32 = 0x800;
 
-/// A symbol naming an application register (`.register %g2, #scratch`):
-/// its value is the register number, not an address, and an undefined one
-/// asks nothing of the link.
-pub const STT_SPARC_REGISTER: u8 = 13;
-/// A `.dynamic` entry GNU ld writes per register symbol; nothing reads it.
-pub const DT_SPARC_REGISTER: i64 = 0x7000_0001;
-
 pub const R_SPARC_NONE: u32 = 0;
 pub const R_SPARC_8: u32 = 1;
 pub const R_SPARC_16: u32 = 2;

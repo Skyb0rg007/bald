@@ -267,10 +267,11 @@ const VERDAUX: Fields = &[4, 4];
 const VERNEED: Fields = &[2, 2, 4, 4, 4];
 const VERNAUX: Fields = &[4, 2, 2, 4, 4];
 
-/// Walk a chain of records starting at offset 0: `next(bytes, at)` reads the
-/// offset of the following record relative to this one, in the current
-/// order, and `swap(bytes, at)` converts the record. Bounded by the section
-/// size so a cyclic or wild chain stops rather than spins.
+/// Walk a chain of `record`-byte records starting at offset 0. The 4-byte
+/// field at `next_at` holds the offset of the following record relative to
+/// this one, read in the current order before `swap(bytes, at, big)`
+/// converts the record. Bounded by the section size so a cyclic or wild
+/// chain stops rather than spins.
 fn walk(
     bytes: &mut [u8],
     big: bool,
@@ -289,10 +290,10 @@ fn walk(
         if swap(bytes, at, big).is_none() || next == 0 {
             return;
         }
-        at = match at.checked_add(next as usize) {
-            Some(at) => at,
-            None => return,
+        let Some(following) = at.checked_add(next as usize) else {
+            return;
         };
+        at = following;
     }
 }
 

@@ -56,7 +56,6 @@ pub const R_ARM_THM_TLS_DESCSEQ32: u32 = 130;
 /// The unwind index table: 8-byte (function, unwind) pairs, SHF_LINK_ORDER
 /// to the code they describe, found at run time through PT_ARM_EXIDX.
 pub const SHT_ARM_EXIDX: u32 = 0x7000_0001;
-pub const SHT_ARM_ATTRIBUTES: u32 = 0x7000_0003;
 pub const PT_ARM_EXIDX: u32 = 0x7000_0001;
 /// An `.ARM.exidx` word saying the function cannot be unwound through.
 pub const EXIDX_CANTUNWIND: u32 = 1;
@@ -251,8 +250,9 @@ pub fn rel_addend<const BE: bool>(rtype: u32, content: &[u8], off: usize) -> i64
 }
 
 /// ICF's view of a relocated field: its width and the input bits that
-/// survive application, as `load` reads them. Branches may be rewritten between BL and BLX, so
-/// that bit is not part of what makes two functions identical.
+/// survive application, as `load` reads them. Branches may be rewritten
+/// between BL and BLX, so that bit is not part of what makes two functions
+/// identical.
 pub fn icf_field(rtype: u32) -> (usize, u64) {
     let Some(field) = field(rtype) else {
         return (0, 0);
