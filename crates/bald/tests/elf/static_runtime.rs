@@ -146,16 +146,13 @@ fn musl_real_unwinder_walks_our_eh_frame() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // libgcc's DWARF unwinder consumes the PT_GNU_EH_FRAME segment and the
-    // .eh_frame_hdr binary search table bald produced. A successful
-    // multi-frame backtrace validates the whole chain: phdr → hdr table →
-    // FDE → CIE.
+    // libgcc's unwinder walks bald's PT_GNU_EH_FRAME, .eh_frame_hdr, FDEs and
+    // CIEs through several frames.
     if !musl_available() {
         eprintln!("skipping: musl not installed");
         return;
     }
-    let gcc_dir = "/usr/lib/gcc/x86_64-linux-gnu/13";
-    if !Path::new(gcc_dir).join("libgcc_eh.a").exists() {
+    if !Path::new(GCC_DIR).join("libgcc_eh.a").exists() {
         eprintln!("skipping: libgcc_eh.a not found");
         return;
     }
@@ -220,21 +217,17 @@ int main(void) { level1(); return frames >= 4 ? 0 : 1; }
     );
 
     let exe = t.path("out");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .arg("-o")
-        .arg(&exe)
-        .arg("-static")
-        .arg(format!("{MUSL_DIR}/crt1.o"))
-        .arg(format!("{MUSL_DIR}/crti.o"))
-        .arg(&obj)
-        .args(["-L", MUSL_DIR, "-L", gcc_dir, "-lc", "-lgcc_eh", "-lgcc"])
-        .arg(format!("{MUSL_DIR}/crtn.o"))
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .arg("-o")
+            .arg(&exe)
+            .arg("-static")
+            .arg(format!("{MUSL_DIR}/crt1.o"))
+            .arg(format!("{MUSL_DIR}/crti.o"))
+            .arg(&obj)
+            .args(["-L", MUSL_DIR, "-L", GCC_DIR, "-lc", "-lgcc_eh", "-lgcc"])
+            .arg(format!("{MUSL_DIR}/crtn.o")),
+        "bald",
     );
     let res = run(&exe);
     assert_eq!(
@@ -262,22 +255,20 @@ void _start(void) {{ exit(pf(2)); }}"
     );
     let unwind_flags: &[&str] = &["-fasynchronous-unwind-tables"];
 
-    let mut t1 = TestDir::new();
-    t1.compile("main.c", &main_src, PLAIN);
-    t1.compile_cxx(
-        "x.cpp",
-        &format!("{SRC} int (*pf)(int) = &comdat_fn;"),
-        unwind_flags,
-    );
+    let with_x = || {
+        let mut t = TestDir::new();
+        t.compile("main.c", &main_src, PLAIN);
+        t.compile_cxx(
+            "x.cpp",
+            &format!("{SRC} int (*pf)(int) = &comdat_fn;"),
+            unwind_flags,
+        );
+        t
+    };
+    let t1 = with_x();
     let exe1 = t1.link_ok(&[]);
 
-    let mut t2 = TestDir::new();
-    t2.compile("main.c", &main_src, PLAIN);
-    t2.compile_cxx(
-        "x.cpp",
-        &format!("{SRC} int (*pf)(int) = &comdat_fn;"),
-        unwind_flags,
-    );
+    let mut t2 = with_x();
     t2.compile_cxx(
         "y.cpp",
         &format!("{SRC} int (*pg)(int) = &comdat_fn;"),
@@ -335,7 +326,7 @@ fn merge_strings_deduplicate_across_files() {
     // Identical literals in different TUs must land at the same address
     // (SHF_MERGE dedup), and distinct ones must not. -O1 puts literals in
     // .rodata.str1.1 and keeps rodata addressing simple.
-    let flags: Vec<&str> = PLAIN.iter().copied().chain(["-O1"]).collect();
+    let flags = [PLAIN, &["-O1"]].concat();
     let mut t = TestDir::new();
     t.compile(
         "main.c",
@@ -381,12 +372,8 @@ fn merge_strings_pie_data_pointers() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // Regression: in a PIE, a data pointer to a deduplicated SHF_MERGE string
-    // is emitted as an R_X86_64_RELATIVE whose addend must be mapped through
-    // the fragment table. bald was adding the raw addend to the section base,
-    // so pointers landed on the wrong (or a suffix of another) string —
-    // silently corrupting e.g. every function name in a real SQLite link.
-    // The prior merge tests were all -fno-pic, so this path was untested.
+    // In a PIE, the addend of an R_X86_64_RELATIVE pointing into a merged
+    // string section is mapped through the deduplicated layout.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -413,31 +400,23 @@ int main(void){
     let ao = t.path("ma.o");
     let bo = t.path("mb.o");
     for (src, obj) in [(&a, &ao), (&b, &bo)] {
-        let out = Command::new("cc")
-            .args(["-O2", "-fpie", "-c"])
-            .arg(src)
-            .arg("-o")
-            .arg(obj)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "cc: {}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            Command::new("cc")
+                .args(["-O2", "-fpie", "-c"])
+                .arg(src)
+                .arg("-o")
+                .arg(obj),
+            "cc",
         );
     }
     let exe = t.path("m.out");
-    let out = with_bald("gcc", &t)
-        .args(["-pie", "-o"])
-        .arg(&exe)
-        .arg(&ao)
-        .arg(&bo)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "link: {}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-pie", "-o"])
+            .arg(&exe)
+            .arg(&ao)
+            .arg(&bo),
+        "link",
     );
     let res = run(&exe);
     assert_eq!(
@@ -459,7 +438,7 @@ fn merge_constants_deduplicate() {
         return;
     }
     // Floating-point constants live in .rodata.cst8 (SHF_MERGE, entsize 8).
-    let flags: Vec<&str> = PLAIN.iter().copied().chain(["-O1"]).collect();
+    let flags = [PLAIN, &["-O1"]].concat();
     let mut t = TestDir::new();
     t.compile(
         "main.c",
@@ -486,10 +465,9 @@ fn merge_constants_preserve_strictest_duplicate_alignment() {
         return;
     }
     let mut t = TestDir::new();
-    // These eight cst8 values put one fragment in each of the merge
-    // deduplicator's content shards. The align-1 cst16 below therefore lands
-    // eight bytes into its shard. A later identical align-16 cst16 may share
-    // that fragment only if its output address still satisfies alignment 16.
+    // One cst8 fragment per dedup shard leaves the align-1 cst16 below eight
+    // bytes into its shard; the identical align-16 copy may share it only if
+    // the shared address is 16-aligned.
     t.compile(
         "shard-prefix.s",
         ".section .rodata.cst8,\"aM\",@progbits,8\n\
@@ -504,18 +482,12 @@ fn merge_constants_preserve_strictest_duplicate_alignment() {
          .byte 0\n",
         &[],
     );
-    // GNU as raises a fixed-size merge section to its entry-size alignment.
-    // LLVM legitimately emits cst16 sections with lower sh_addralign, which
-    // is the real Rust shape this test models, so lower the fixture header.
-    let adjusted = Command::new("objcopy")
-        .args(["--set-section-alignment", ".rodata.cst16=1"])
-        .arg(&loose)
-        .output()
-        .expect("run objcopy");
-    assert!(
-        adjusted.status.success(),
-        "objcopy failed:\n{}",
-        String::from_utf8_lossy(&adjusted.stderr)
+    // GNU as aligns cst16 to 16; lower it to the alignment LLVM may emit.
+    output_ok(
+        Command::new("objcopy")
+            .args(["--set-section-alignment", ".rodata.cst16=1"])
+            .arg(&loose),
+        "objcopy",
     );
     t.compile(
         "strict-constant.s",
@@ -614,13 +586,10 @@ int main(void) {
     )
     .unwrap();
     let obj = t.path("hello.o");
-    let out = Command::new("gcc")
-        .args(["-c", "-o"])
-        .arg(&obj)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
+    output_ok(
+        Command::new("gcc").args(["-c", "-o"]).arg(&obj).arg(&src),
+        "gcc",
+    );
     let exe = link_glibc_static(&t, &obj, false);
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "glibc static works\n");
@@ -665,13 +634,10 @@ int main() {
     )
     .unwrap();
     let obj = t.path("exc.o");
-    let out = Command::new("g++")
-        .args(["-c", "-o"])
-        .arg(&obj)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
+    output_ok(
+        Command::new("g++").args(["-c", "-o"]).arg(&obj).arg(&src),
+        "g++",
+    );
     let exe = link_glibc_static(&t, &obj, true);
     let res = run(&exe);
     assert_eq!(

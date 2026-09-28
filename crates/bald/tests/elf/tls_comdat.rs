@@ -2,9 +2,12 @@
 
 //! ELF end-to-end tests: tls comdat.
 
+use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::*;
-use bald_test_support_dynamic::driver::*;
+use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_elf::elf_fixtures::*;
+use std::path::Path;
+use std::process::Command;
 
 #[test]
 fn tls_local_exec() {
@@ -165,9 +168,8 @@ fn comdat_duplicate_copies_are_dropped_not_just_tolerated() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // x.cpp and y.cpp contain ONLY a comdat function (plus a data pointer to
-    // force emission). Linking main+x and main+x+y must produce identical
-    // .text sizes: the duplicate group is discarded, not appended.
+    // x.cpp and y.cpp hold only the same COMDAT function, so adding y.cpp
+    // must not grow .text.
     const PURE_COMDAT: &str = r#"
 inline long big_inline(long v) {
     long r = v;
@@ -181,22 +183,20 @@ extern long (*px)(long);
 void _start(void) {{ exit(px(1) & 0x3f); }}"
     );
 
-    let mut t1 = TestDir::new();
-    t1.compile("main.c", &main_src, PLAIN);
-    t1.compile_cxx(
-        "x.cpp",
-        &format!("{PURE_COMDAT} long (*px)(long) = &big_inline;"),
-        &[],
-    );
+    let with_x = || {
+        let mut t = TestDir::new();
+        t.compile("main.c", &main_src, PLAIN);
+        t.compile_cxx(
+            "x.cpp",
+            &format!("{PURE_COMDAT} long (*px)(long) = &big_inline;"),
+            &[],
+        );
+        t
+    };
+    let t1 = with_x();
     let exe1 = t1.link_ok(&[]);
 
-    let mut t2 = TestDir::new();
-    t2.compile("main.c", &main_src, PLAIN);
-    t2.compile_cxx(
-        "x.cpp",
-        &format!("{PURE_COMDAT} long (*px)(long) = &big_inline;"),
-        &[],
-    );
+    let mut t2 = with_x();
     t2.compile_cxx(
         "y.cpp",
         &format!("{PURE_COMDAT} long (*py)(long) = &big_inline;"),
@@ -212,15 +212,15 @@ void _start(void) {{ exit(px(1) & 0x3f); }}"
     );
 }
 
-fn text_bytes(exe: &std::path::Path) -> Vec<u8> {
-    let output = std::process::Command::new("objcopy")
-        .args(["-O", "binary", "--only-section=.text"])
-        .arg(exe)
-        .arg("/dev/stdout")
-        .output()
-        .expect("objcopy");
-    assert!(output.status.success());
-    output.stdout
+fn text_bytes(exe: &Path) -> Vec<u8> {
+    output_ok(
+        Command::new("objcopy")
+            .args(["-O", "binary", "--only-section=.text"])
+            .arg(exe)
+            .arg("/dev/stdout"),
+        "objcopy",
+    )
+    .stdout
 }
 
 /// An executable's initial-exec access to its own thread-local needs no GOT
@@ -297,7 +297,7 @@ tv: .zero 8
     )
     .unwrap();
     let object = t.path("apx.o");
-    if !std::process::Command::new("as")
+    if !Command::new("as")
         .arg("-o")
         .arg(&object)
         .arg(&source)
@@ -308,13 +308,13 @@ tv: .zero 8
         return;
     }
     let exe = t.path("apx");
-    let output = std::process::Command::new(bald_test_support_base::bald_executable())
-        .arg("-o")
-        .arg(&exe)
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert_success(&output);
+    output_ok(
+        Command::new(bald_executable())
+            .arg("-o")
+            .arg(&exe)
+            .arg(&object),
+        "bald",
+    );
     let text = text_bytes(&exe);
     // lea data(%rip), %r16 / %r27: opcode 8b -> 8d, REX2 payload kept.
     assert_eq!(&text[0..4], &[0xd5, 0x48, 0x8d, 0x05]);
@@ -326,19 +326,14 @@ tv: .zero 8
     assert_eq!(&text[36..38], &[0x66, 0x90]);
 
     let library = t.path("libapx.so");
-    let output = std::process::Command::new(bald_test_support_base::bald_executable())
-        .args(["-shared", "-o"])
-        .arg(&library)
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let relocations = std::process::Command::new(bald_test_support_base::elf_tools::readelf())
-        .arg("-rW")
-        .arg(&library)
-        .output()
-        .unwrap();
-    let relocations = String::from_utf8_lossy(&relocations.stdout);
+    output_ok(
+        Command::new(bald_executable())
+            .args(["-shared", "-o"])
+            .arg(&library)
+            .arg(&object),
+        "bald -shared",
+    );
+    let relocations = readelf_stdout(&["-rW"], &library);
     assert!(relocations.contains("R_X86_64_TLSDESC"), "{relocations}");
     assert!(relocations.contains("R_X86_64_TPOFF64"), "{relocations}");
 }
