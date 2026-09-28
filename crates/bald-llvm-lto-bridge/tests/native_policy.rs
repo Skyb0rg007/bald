@@ -1,7 +1,12 @@
 // Exercise policy without LLVM so winner and visibility rules stay reviewable.
 #[path = "../src/native.rs"]
 mod native;
+#[path = "../src/resolution.rs"]
+mod resolution;
+use bald_lto_request::decode::{DecodedModule, Symbols};
 use native::{File, Group, Symbol, plan};
+use std::collections::BTreeMap;
+
 fn symbol(name: &'static [u8], flags: u32, size: u64, comdat: i64) -> Symbol<'static> {
     Symbol {
         name: name.into(),
@@ -9,6 +14,18 @@ fn symbol(name: &'static [u8], flags: u32, size: u64, comdat: i64) -> Symbol<'st
         common_size: size,
         comdat,
     }
+}
+fn group(name: &'static [u8], flags: u32) -> Group<'static> {
+    Group {
+        name: name.into(),
+        flags,
+    }
+}
+fn module(symbols: Symbols<'static>) -> [DecodedModule<'static>; 1] {
+    [DecodedModule {
+        identifier: b"input",
+        symbols,
+    }]
 }
 fn file(symbols: Vec<Symbol<'static>>) -> File<'static> {
     File {
@@ -85,20 +102,7 @@ fn visibility_interposition_and_probes() {
 #[test]
 fn dependent_groups_are_probed_and_any_groups_keep_first() {
     let make = || File {
-        groups: vec![
-            Group {
-                name: b"any".as_slice().into(),
-                flags: 0,
-            },
-            Group {
-                name: b"largest".as_slice().into(),
-                flags: 1,
-            },
-            Group {
-                name: b"native".as_slice().into(),
-                flags: 0,
-            },
-        ],
+        groups: vec![group(b"any", 0), group(b"largest", 1), group(b"native", 0)],
         symbols: vec![],
     };
     let mut events = vec![];
@@ -123,10 +127,7 @@ fn dependent_groups_are_probed_and_any_groups_keep_first() {
 #[test]
 fn rejected_groups_and_unrelated_native_associates() {
     let make = |flags| File {
-        groups: vec![Group {
-            name: b"leader".as_slice().into(),
-            flags,
-        }],
+        groups: vec![group(b"leader", flags)],
         symbols: vec![symbol(b"leader", 0, 0, 0), symbol(b"associate", 0, 0, 0)],
     };
     let files = [make(2), make(0)];
@@ -140,20 +141,12 @@ fn rejected_groups_and_unrelated_native_associates() {
     );
 }
 
-#[path = "../src/resolution.rs"]
-mod resolution;
-use bald_lto_request::decode::{DecodedModule, Symbols};
-use std::collections::BTreeMap;
-
 #[test]
 fn named_resolutions_follow_llvm_order_and_clear_undefined_prevailing() {
-    let modules = [DecodedModule {
-        identifier: b"input",
-        symbols: Symbols::Named(BTreeMap::from([
-            (b"first".as_slice(), 7),
-            (b"second".as_slice(), 31),
-        ])),
-    }];
+    let modules = module(Symbols::Named(BTreeMap::from([
+        (b"first".as_slice(), 7),
+        (b"second".as_slice(), 31),
+    ])));
     let files = [file(vec![
         symbol(b"second", 1, 0, -1),
         symbol(b"first", 0, 0, -1),
@@ -170,10 +163,7 @@ fn ordered_resolutions_validate_counts_and_preserve_other_bits() {
         symbol(b"undefined", 1, 0, -1),
     ])];
     for bits in [&[][..], &[7][..], &[7, 7, 7][..]] {
-        let modules = [DecodedModule {
-            identifier: b"input",
-            symbols: Symbols::Ordered(bits),
-        }];
+        let modules = module(Symbols::Ordered(bits));
         assert!(
             resolution::ordered(&modules, &files)
                 .unwrap_err()
@@ -181,10 +171,7 @@ fn ordered_resolutions_validate_counts_and_preserve_other_bits() {
                 .contains("resolution count")
         );
     }
-    let modules = [DecodedModule {
-        identifier: b"input",
-        symbols: Symbols::Ordered(&[31, 31]),
-    }];
+    let modules = module(Symbols::Ordered(&[31, 31]));
     assert_eq!(
         resolution::ordered(&modules, &files).unwrap(),
         [vec![31, 30]]
@@ -198,10 +185,7 @@ fn ordered_resolutions_validate_counts_and_preserve_other_bits() {
 }
 #[test]
 fn missing_named_resolution_is_reported_before_compilation() {
-    let modules = [DecodedModule {
-        identifier: b"input",
-        symbols: Symbols::Named(BTreeMap::new()),
-    }];
+    let modules = module(Symbols::Named(BTreeMap::new()));
     let files = [file(vec![symbol(b"missing", 0, 0, -1)])];
     assert_eq!(
         resolution::ordered(&modules, &files)

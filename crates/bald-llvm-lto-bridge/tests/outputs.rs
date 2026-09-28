@@ -13,11 +13,20 @@ fn request(flags: u32) -> Request<'static> {
         modules: vec![],
     }
 }
+fn module(identifier: &[u8]) -> DecodedModule<'_> {
+    DecodedModule {
+        identifier,
+        symbols: Symbols::Ordered(&[]),
+    }
+}
+fn path_string(dir: &tempfile::TempDir, name: &str) -> String {
+    dir.path().join(name).to_str().unwrap().to_owned()
+}
 #[test]
 fn preserves_emitted_indexes_and_fills_only_missing_companions() {
     let dir = tempfile::tempdir().unwrap();
-    let thin = dir.path().join("thin.o").to_str().unwrap().to_owned();
-    let full = dir.path().join("full.o").to_str().unwrap().to_owned();
+    let thin = path_string(&dir, "thin.o");
+    let full = path_string(&dir, "full.o");
     for (suffix, content) in [
         (".thinlto.bc", b"real index".as_slice()),
         (".imports", b"real imports"),
@@ -26,12 +35,7 @@ fn preserves_emitted_indexes_and_fills_only_missing_companions() {
         fs::write(format!("{full}{suffix}"), b"stale").unwrap();
     }
     let mut q = request(EMIT_INDEXES | EMIT_IMPORTS);
-    q.modules = [&thin, &full]
-        .map(|s| DecodedModule {
-            identifier: s.as_bytes(),
-            symbols: Symbols::Ordered(&[]),
-        })
-        .into();
+    q.modules = vec![module(thin.as_bytes()), module(full.as_bytes())];
     outputs::finish(&q, &BTreeSet::from([thin.as_bytes().to_vec()]), || {
         panic!("no skipped modules")
     })
@@ -50,7 +54,7 @@ fn preserves_emitted_indexes_and_fills_only_missing_companions() {
 #[test]
 fn skipped_inputs_get_mapped_directories_and_a_shared_serialized_marker() {
     let dir = tempfile::tempdir().unwrap();
-    let prefix = dir.path().join("nested").to_str().unwrap().to_owned();
+    let prefix = path_string(&dir, "nested");
     let mut q = request(EMIT_INDEXES | EMIT_IMPORTS);
     q.lists[0] = vec![b"old/a.o", b"old/b.o"];
     q.strings[4] = b"old";
@@ -78,12 +82,9 @@ fn skipped_inputs_get_mapped_directories_and_a_shared_serialized_marker() {
 #[test]
 fn disabled_indexes_do_nothing_and_imports_are_optional() {
     let dir = tempfile::tempdir().unwrap();
-    let name = dir.path().join("full.o").to_str().unwrap().to_owned();
+    let name = path_string(&dir, "full.o");
     let mut q = request(EMIT_IMPORTS);
-    q.modules.push(DecodedModule {
-        identifier: name.as_bytes(),
-        symbols: Symbols::Ordered(&[]),
-    });
+    q.modules.push(module(name.as_bytes()));
     outputs::finish(&q, &BTreeSet::new(), || panic!("indexes disabled")).unwrap();
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     q.settings[0] = EMIT_INDEXES;
@@ -95,12 +96,7 @@ fn disabled_indexes_do_nothing_and_imports_are_optional() {
 fn filesystem_errors_are_returned() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("blocked"), b"file").unwrap();
-    let name = dir
-        .path()
-        .join("blocked/skipped.o")
-        .to_str()
-        .unwrap()
-        .to_owned();
+    let name = path_string(&dir, "blocked/skipped.o");
     let mut q = request(EMIT_INDEXES);
     q.lists[0].push(name.as_bytes());
     assert!(
@@ -120,10 +116,7 @@ fn preserves_non_utf8_module_paths() {
     let mut name = dir.path().as_os_str().as_bytes().to_vec();
     name.extend_from_slice(b"/module-\xff.o");
     let mut q = request(EMIT_INDEXES);
-    q.modules.push(DecodedModule {
-        identifier: &name,
-        symbols: Symbols::Ordered(&[]),
-    });
+    q.modules.push(module(&name));
     outputs::finish(&q, &BTreeSet::new(), || panic!("no skipped modules")).unwrap();
     name.extend_from_slice(b".thinlto.bc");
     assert!(
