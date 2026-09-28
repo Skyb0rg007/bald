@@ -49,7 +49,7 @@ record = {
     "phases": [{"name": "write", "total_wall_ns": 100 + workers, "child_cpu_ns": 0, "child_minor_faults": 0}],
 }
 record["route"]["intermediate_workers"] = 8 if adaptive else None
-record["route"]["refinement_phase"] = "extraction" if adaptive else None
+record["route"]["refinement_phase"] = "expanded" if adaptive else None
 record_dir = Path(os.environ["BALD_ROUTE_DIR"])
 record_dir.mkdir(parents=True, exist_ok=True)
 path = record_dir / f"route-{time.time_ns()}-{os.getpid()}.json"

@@ -26,7 +26,7 @@ def validate(record: dict, source: Path) -> None:
     phase = route['refinement_phase']
     if intermediate is not None and (not isinstance(intermediate, int) or intermediate <= 0):
         raise ValueError(f'{source}: route.intermediate_workers must be null or positive')
-    if phase not in (None, 'extraction'):
+    if phase not in (None, 'expanded'):
         raise ValueError(f'{source}: invalid route.refinement_phase {phase!r}')
     if (intermediate is None) != (phase is None):
         raise ValueError(f'{source}: intermediate workers and refinement phase must agree')
