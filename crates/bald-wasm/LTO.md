@@ -1,53 +1,88 @@
-# LLVM helper and toolchain packages
+# WebAssembly LTO backends and toolchain packages
 
-For a native toolchain installation with LTO ready to use, build a package against
-the LLVM development SDK used by that toolchain:
+Wasm full LTO and ThinLTO load two libraries built from the same LLVM: the
+compiler's libLTO and bald's shared helper (`libbald-lto-<LLVM major>.so`,
+`.dylib`, or `bald-lto-<major>.dll`, built from
+[`crates/bald-llvm-lto/adapter`](../bald-llvm-lto/adapter)). The helper runs in
+process through a C interface and shares libLTO's LLVM runtime; it borrows
+bitcode and returns object bytes directly. There is no subprocess route. Input
+selection, symbol resolution and final linking stay in bald.
+
+Every Wasm LTO link requires a matching helper; a missing one fails the link
+rather than reducing optimization. The helper reads resolution fields through
+LLVM's IR symbol table and falls back to libLTO's metadata reader when a
+producer table is missing or mismatched. LLVM fatal errors terminate the
+linker; atomic publication leaves any existing output intact.
+
+Native LTO uses the same helper with different fallbacks; see
+[LLVM LTO (Mach-O and PE)](../../docs/compatibility.md#llvm-lto-mach-o-and-pe).
+
+## Backend selection
+
+1. A packaged installation's `lib/bald/wasm-lto/backend.json` (relative to the
+   running linker) selects libLTO and the helper as a pair. Links verify the
+   recorded helper SHA-256. A broken installed backend fails rather than
+   falling back to another SDK.
+2. `--lto-backend=DIR` selects a backend directory explicitly.
+3. `--lto-library=PATH`, `--lto-adapter=PATH` and `BALD_LTO_ADAPTER` bypass the
+   package. They cannot be combined with `--lto-backend`.
+4. Without a package or `--lto-library`, libLTO is found beside the Clang on
+   `PATH` (`../lib/libLTO.so`, `../lib/libLTO.dylib` or `LTO.dll`).
+
+Without an explicit helper, discovery checks libLTO itself (source-built static
+SDKs can embed the helper), then libLTO's directory and its sibling `bin`, the
+linker's directory and its `../lib/bald/wasm-lto`, and `PATH`. It accepts the
+versioned and unversioned names and skips helpers built for another LLVM
+version; a helper that fails to load is an error. Explicit helper paths are
+strict. `--verbose` reports the selected manifest.
+
+## Building the helper
+
+```sh
+uv run --managed-python --script scripts/build-lto-adapter.py --llvm-config llvm-config \
+  --install-dir target/release
+```
+
+The SDK must provide LLVM as a shared library. The compiler defaults to the
+SDK's `clang++` (`--cxx` overrides). The helper is published only after it
+compiles and passes a load and version check, so a failed build leaves the
+installed helper untouched. Without `--install-dir` or `--output` it is written
+to `target/ci-test/libbald-lto.so` (or the platform equivalent), where
+`scripts/test-wasm.py` finds it beside a `ci-test` binary.
+
+## Toolchain packages
+
+Build a native installation against the LLVM development SDK used by the
+target compiler:
 
 ```sh
 uv run --managed-python --script scripts/package-wasm-toolchain.py --llvm-config /path/to/llvm-config \
   --output /path/to/new-bald-installation
 ```
 
-This builds `bin/bald`, `bin/bald-wasm` and a `bin/wasm-ld` alias. The installation
-includes the shared helper (including Wasm metadata access), `libLTO`, and its
-required LLVM shared libraries under
-`lib/bald/wasm-lto`. It includes LLVM notices and a `package.json` with file hashes,
-LLVM version, build libc and non-LLVM system dependency names. The build requires
-Cargo, LLVM development files and Python; Linux additionally uses `ldd` and
-`patchelf`, macOS uses `otool`, `install_name_tool` and `codesign`, and Windows
-uses the SDK's `llvm-readobj`. Application
-developers using the package do not need LLVM development files or a separate
-LLVM installation. The package still requires compatible host system libraries;
-validated Linux packages include Ubuntu 24.04 x86_64 (glibc 2.39) and an
-Ubuntu 22.04 build tested against glibc 2.35. Build all components against the
-older baseline to target it; packaging newer binaries does not lower their
-libc requirements. macOS uses
-relative dylib references and ad-hoc signing; Windows colocates LLVM DLLs with
-the worker. MinGW Windows executables and a matching Windows LLVM backend pass relocation
-and full/ThinLTO under Wine. Native Windows/MSVC and macOS acceptance remain pending. The manual macOS
-job targets macOS 14 or newer.
+The installation contains `bin/bald`, `bin/bald-wasm` and a `bin/wasm-ld`
+alias; libLTO, the helper and their LLVM shared libraries under
+`lib/bald/wasm-lto`; LLVM notices; and a `package.json` with file hashes, LLVM
+version, build and packaging libc/OS, and non-LLVM system dependency names.
+Other options: `--llvm-license` (required when the notices file is not found
+automatically), `--clang` for the preflight compiler, `--cxx` for the helper,
+`--binaries-dir` to package prebuilt `bald`/`bald-wasm` (for example, built in
+an older Linux userspace; their build OS/libc are then recorded as unknown),
+`--profile release|ci-test` and `--jobs`.
 
-For an SDK that ships compiler executables but no LLVM development libraries,
-build LLVM's `LLVM`, `LTO`, and `llvm-config` targets from the compiler's LLVM
-source revision. Configure `LLVM_TARGETS_TO_BUILD=WebAssembly`,
-`LLVM_BUILD_LLVM_DYLIB=ON` and `LLVM_LINK_LLVM_DYLIB=ON`. Install the LLVM,
-LTO, llvm-config and llvm-headers components into a development SDK prefix,
-including LLVM's versioned shared-library aliases. Pass that prefix's
-`bin/llvm-config` to the packager, `--clang /path/to/sdk/clang` for its
-preflight compiler, `--cxx /path/to/host/clang++` for building the worker, and
-`--llvm-license /path/to/llvm/LICENSE.TXT` for the source distribution's notices.
-The shared helper records the selected SDK's library directory in its runtime
-search path. Packaging replaces that path with installation-relative lookup.
-`LLVM_DYLIB_COMPONENTS="LTO;WebAssembly"` limits a WebAssembly-only runtime to
-the LTO and target components it needs; the worker builder requests those
-components instead of every library in the development SDK.
+Building requires Cargo, the LLVM SDK and Python, plus `ldd` and `patchelf` on
+Linux, `otool`, `install_name_tool` and `codesign` on macOS, and the SDK's
+`llvm-readobj` on Windows. The output directory must not exist: the packager
+links full and ThinLTO fixtures with an empty `PATH` before publishing, so a
+failure leaves existing installations untouched. LLVM lookup is relative
+(`$ORIGIN` on Linux, relative dylib references with ad-hoc signing on macOS,
+colocated DLLs on Windows); move the installation as a whole. It needs no LLVM
+on `PATH` or `LD_LIBRARY_PATH`, and application developers need no LLVM
+installation. Host system libraries are still required: packaging does not
+lower a binary's libc requirement, so build every component against the oldest
+target baseline.
 
-The output directory must be new. Builds validate ordinary backend discovery with
-full and ThinLTO before publishing the directory, so failures leave existing
-installations untouched. Move the whole installation together; its LLVM lookup
-uses relative paths, and works without LLVM on `PATH` or `LD_LIBRARY_PATH`.
-
-Select it from Clang using the normal linker path option, for example:
+Select the package from Clang with the normal linker-path option:
 
 ```sh
 clang --target=wasm32 -nostdlib -flto=thin \
@@ -55,109 +90,74 @@ clang --target=wasm32 -nostdlib -flto=thin \
   -Wl,--no-entry,--export=result input.c -o result.wasm
 ```
 
-`backend.json` selects the bitcode reader and worker as a pair for both ordinary
-and advanced WebAssembly LTO. A broken installed backend fails rather than
-silently selecting another SDK. Toolchain maintainers can pass
-`--lto-backend=/path/to/backend-directory` to select a pair explicitly. Existing
-`--lto-library`, `--lto-adapter` and `BALD_LTO_ADAPTER` overrides bypass automatic
-package selection; they cannot be combined with explicit `--lto-backend`.
-`--verbose` reports the selected manifest. Compiled-object links do not load the
-backend. ELF, Mach-O and PE keep their existing compiler-supplied LTO interfaces.
+The package pins its LLVM components; compiler bitcode must still be
+compatible with that LLVM version. Rebuild packages with the linker, since the
+manifest's `library`/`helper` pair and the helper ABI change together.
+[Package acceptance](TESTING.md#package-acceptance) covers relocation and Linux
+isolation. Validated hosts are Linux x86_64 (Ubuntu 24.04, and an Ubuntu
+22.04/glibc 2.35 userspace) and MinGW Windows binaries under Wine. Native
+macOS and Windows/MSVC acceptance is pending; the manually dispatched
+`native-packages` job in `.github/workflows/wasm.yml` builds both, targeting
+macOS 14 or newer.
 
-The shared helper reads resolution fields through LLVM's IR symbol-table API.
-Missing or mismatched producer tables use the libLTO metadata reader. The helper must
-match the selected libLTO version and share its LLVM runtime.
+## Matching LLVM SDKs
 
-Native and Wasm LTO call the helper synchronously through a C interface, borrowing
-bitcode and returning object bytes directly. There is no subprocess route or
-`--no-in-process` mode. LLVM fatal errors terminate the linker; final output is
-still published atomically. All LTO links require the matching helper; missing
-helpers fail instead of disabling interprocedural optimization. Per-request
-settings apply on every call, including repeated archive-extraction rounds.
-
-Native links pass actual export/entry/directive roots and native references to
-LLVM; unneeded IR definitions can be internalized. Mach-O runtime-interposable
-definitions retain their binding semantics. Ordinary
-`any` groups retain combined LTO directly. Size/content-dependent collisions,
-or groups colliding with native definitions, first generate selection objects
-for the participating inputs. Bald's existing COFF resolver selects whole groups
-from their actual sections. Rejected IR bodies and associates are removed, then
-all inputs enter the normal full/ThinLTO pipeline, retaining cross-module
-optimization. Native section decisions remain fixed through final layout;
-newly extracted native archive members trigger selection and compilation again.
-The extra selection pass costs link time for affected inputs, not runtime
-optimization.
-
-The packager requires a shared LLVM SDK. The Wine source builder instead embeds
-the helper in libLTO itself, sharing one runtime with static Windows LLVM builds.
-Rebuild backend packages with the linker: the manifest names `library` and
-`helper`, and the compiler ABI is `bald_lto_run_configured`.
-
-The package pins its LLVM components, but compiler bitcode must still be
-compatible with that LLVM version. See [package acceptance](TESTING.md#package-acceptance)
-for relocation and Linux isolation checks.
-
-For toolchains that already supply `libLTO`, the worker can still be built alone.
-
-The source SDK builder can also optimize LLVM itself. For example, on Linux with
-Clang/LLD 18 installed:
+Compiler distributions usually ship executables without LLVM development
+libraries. `scripts/build-wasm-llvm-sdk.py` builds a checksum-pinned
+development runtime matching a supported toolchain:
 
 ```sh
-uv run --managed-python --script scripts/build-wasm-llvm-sdk.py --directory /path/to/new-hostlto-sdk \
-  --cc clang-18 --cxx clang++-18 --host-lto thin --linker /usr/bin/ld.lld-18 --jobs 8
+uv run --managed-python --script scripts/build-wasm-llvm-sdk.py --directory /path/to/sdk --jobs 2
+uv run --managed-python --script scripts/build-wasm-llvm-sdk.py --toolchain wasi-sdk-33 \
+  --directory /path/to/wasi-sdk-33-llvm --jobs 2
 ```
 
-For PGO, build a separate SDK with `--instrument`, package it normally, and run
-representative training links with `LLVM_PROFILE_FILE` pointing into a fresh
-training directory. Merge those profiles with the host compiler's matching
-`llvm-profdata merge`, then build another SDK using `--pgo-profile=FILE` and the
-same LLVM source revision and host compiler. Do not distribute the instrumented
-package. Keep performance-validation applications out of the training set.
-These options change the host compiler backend, not the linked application's LTO
-optimization level. They remain opt-in; measure latency and memory before choosing
-a production build. The SDK stamp records the selected settings and profile hash,
-and rejects reuse under a different configuration.
+`--toolchain` is `emscripten-4.0.14` (default) or `wasi-sdk-33`. Pass the
+result's `install/bin/llvm-config` and `install/LLVM-NOTICES` to the packager.
+The build configures `LLVM_TARGETS_TO_BUILD=WebAssembly` and
+`LLVM_DYLIB_COMPONENTS=LTO;WebAssembly` with a shared `libLLVM` (static on
+Windows). `install/bald-sdk.json` records the source revision and checksum,
+host, compiler, options, profile hash and a hash of the build script; reusing a
+directory with a different identity is an error.
 
-The pinned Emscripten SDK always applies the ThinLTO GUID-reuse patch. It reuses
-symbol GUIDs across summary passes and existing global resolution entries while
-preserving LLVM's hashing and mangling rules. Renaming an IR value invalidates
-its cached GUID; differing IR-name spellings use the original calculation.
-Values live only within the current LTO link. Training and profile-use builds
-apply the same patch automatically. The source and installed SDK record its
-hash and reject mismatched reuse. The WASI SDK keeps its own unpatched revision.
-The SDK identity also fingerprints the build script, so changing the recipe
-requires a new installation directory.
+The Emscripten revision always applies
+[`scripts/llvm-thinlto-guid-reuse.patch`](../../scripts/llvm-thinlto-guid-reuse.patch),
+which reuses symbol GUIDs across ThinLTO summary passes and global resolution
+entries within one link without changing LLVM's hashing or mangling. The WASI
+SDK revision is unpatched.
 
-Advanced LTO controls use a small worker compiled against the compiler's matching
-LLVM development SDK. It invokes LLVM's LTO API, not another linker. Input
-selection, symbol resolution and final linking remain in bald.
+For another compiler revision, build LLVM's `LLVM`, `LTO` and `llvm-config`
+targets from that revision with the same CMake settings, install the `LLVM`,
+`LTO`, `llvm-config` and `llvm-headers` components (including versioned
+shared-library aliases), and pass that prefix's `bin/llvm-config`,
+`--clang` and `--llvm-license` to the packager.
 
-```sh
-uv run --managed-python --script scripts/build-lto-adapter.py --llvm-config llvm-config \
-  --install-dir target/release
-```
+`--host-lto thin` (with `--linker`, for example `/usr/bin/ld.lld-18`) and PGO
+optimize LLVM itself, not the linked application. For PGO, build an SDK with
+`--instrument`, package it, run representative training links with
+`LLVM_PROFILE_FILE` set, merge the profiles with the host compiler's
+`llvm-profdata merge`, and rebuild from the same revision and host compiler
+with `--pgo-profile=FILE`. Do not distribute the instrumented package or train
+on the applications used for performance validation. Both options are opt-in.
 
-The installer publishes `libbald-lto-<LLVM major>.so` (or `.dylib` / `bald-lto-<major>.dll`) only after compilation and
-version validation succeed; failed builds preserve the installed worker. Its
-compiler defaults to `clang++` from the selected LLVM SDK.
+`scripts/build-wasm-wine-backend.py` cross-builds a static MinGW Windows
+backend with the helper embedded in libLTO, for Wine testing only.
 
-Automatic discovery checks beside libLTO, its sibling `bin` directory, beside
-bald, and on PATH. It recognizes versioned and unversioned worker names and
-continues past incompatible installations. Set `BALD_LTO_ADAPTER` or pass
-`--lto-adapter=PATH` to select the shared library explicitly; these overrides require a
-matching LLVM version and helper ABI and also enable the worker for ordinary LTO.
-The worker enables `--lto-CGO0..3`, `--lto-partitions=N`,
-`--save-temps`, `--thinlto-cache-policy`, `--lto-debug-pass-manager`, and distributed
-ThinLTO's `--thinlto-emit-index-files`, `--thinlto-emit-imports-files`,
-`--thinlto-index-only[=FILE]`, prefix replacement and object-suffix replacement.
-Duplicate-definition controls on bitcode also use this resolution API.
-Index-only mode preserves any existing final executable. Backend compilation must
-use the same LLVM version as the generated index.
+## LTO controls
 
-Wrapping uses per-symbol `LinkerRedefined` resolutions so other IR optimization
-can run normally.
+Beyond the options in the [README](README.md#lto), Wasm LTO supports
+`--lto-CGO0`..`3`, `--lto-partitions=N`, `--save-temps`,
+`--thinlto-cache-dir=DIR`, `--thinlto-cache-policy=POLICY`,
+`--lto-debug-pass-manager`, `-mllvm OPTION`, and distributed ThinLTO's
+`--thinlto-emit-index-files`, `--thinlto-emit-imports-files`,
+`--thinlto-index-only[=FILE]`, `--thinlto-prefix-replace` and
+`--thinlto-object-suffix-replace`. Index-only links write no final output and
+leave an existing one intact. Backend compilation must use the LLVM version
+that generated the index.
+
 Mixed native/bitcode definitions follow strength and original input order,
-including duplicate-definition policies. The worker internalizes unused IR while
-preserving native references, exports, wrapping and partial-link symbols.
-The worker build and distributed backend round trip are tested with LLVM 18;
-newer option behavior is compared with the pinned LLVM 22 linker.
+including duplicate-definition policies. Wrapping uses per-symbol
+`LinkerRedefined` resolutions, so other IR optimization proceeds normally.
+Unused IR is internalized while native references, exports, wrapped symbols
+and partial-link symbols are preserved. These controls are tested with LLVM 18
+and compared with the pinned LLVM 22 `wasm-ld`.
