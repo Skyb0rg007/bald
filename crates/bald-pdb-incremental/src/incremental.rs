@@ -20,14 +20,6 @@ fn position(index: &Index) -> (usize, usize) {
     )
 }
 
-fn flag(c: &mut Cursor<'_>) -> Option<bool> {
-    match c.num()? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    }
-}
-
 fn names(module: &Module<'_>) -> Vec<u8> {
     let mut out = Vec::new();
     put(&mut out, module.sources.len());
@@ -134,26 +126,19 @@ fn state(bytes: &[u8]) -> Option<State<'_>> {
     if (0..2).any(|i| before[i] > after[i] || after[i] > total[i]) {
         return None;
     }
-    let n = c.num()?;
-    if n > c.remaining_len() / 24 {
-        return None;
-    }
+    let n = c.count(24)?;
     let mut indices = Vec::with_capacity(n);
     let mut owned = Vec::with_capacity(n);
     for _ in 0..n {
-        let space = if flag(&mut c)? {
-            Space::Id
-        } else {
-            Space::Type
-        };
+        let space = if c.flag()? { Space::Id } else { Space::Type };
         let value = u32::try_from(c.num()?).ok()?;
         if value < FIRST {
             return None;
         }
         indices.push(Index { space, value });
-        owned.push(flag(&mut c)?);
+        owned.push(c.flag()?);
     }
-    let can_change_types = flag(&mut c)?;
+    let can_change_types = c.flag()?;
     let history = c.blob()?;
     let history = if history.is_empty() {
         None
@@ -162,10 +147,7 @@ fn state(bytes: &[u8]) -> Option<State<'_>> {
         let base = h.blob()?.to_vec();
         let mut mapping = [Vec::new(), Vec::new()];
         for values in &mut mapping {
-            let n = h.num()?;
-            if n > h.remaining_len() / 4 {
-                return None;
-            }
+            let n = h.count(4)?;
             for _ in 0..n {
                 values.push(u32::from_le_bytes(h.array()?));
             }

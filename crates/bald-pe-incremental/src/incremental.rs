@@ -6,7 +6,6 @@ use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{
     IMAGE_COMDAT_SELECT_ANY, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
-    IMAGE_SYM_CLASS_STATIC,
 };
 use bald_pe_incremental_debug as advanced;
 use bald_pe_write_plan::{GuidHash, coff_content_digest};
@@ -37,7 +36,6 @@ struct DebugSlot {
 }
 fn shape(object: &CoffObject<'_>, slots: &[Slot], debug: &[DebugSlot]) -> Option<[u8; 16]> {
     let mut proof = Vec::new();
-    let header = &object.header;
     let mut by_section = vec![None; object.sections.len()];
     for slot in slots {
         let entry = by_section.get_mut(slot.section)?;
@@ -54,15 +52,7 @@ fn shape(object: &CoffObject<'_>, slots: &[Slot], debug: &[DebugSlot]) -> Option
     for ranges in &mut debug_sections {
         ranges.sort_unstable_by_key(|r| r.input);
     }
-    for value in [
-        header.machine as usize,
-        header.number_of_sections as usize,
-        header.number_of_symbols as usize,
-        header.size_of_optional_header as usize,
-        header.characteristics as usize,
-    ] {
-        put(&mut proof, value);
-    }
+    advanced::prove_header(&mut proof, object);
     for (si, sh) in object.sections.iter().enumerate() {
         blob(&mut proof, object.section_name_at(si));
         let slot = by_section[si];
@@ -90,15 +80,7 @@ fn shape(object: &CoffObject<'_>, slots: &[Slot], debug: &[DebugSlot]) -> Option
             proof.extend_from_slice(&hash(bytes.get(at..)?).to_le_bytes());
             sh.size_of_raw_data as usize
         };
-        for value in [
-            size,
-            sh.virtual_size as usize,
-            sh.virtual_address as usize,
-            sh.characteristics as usize,
-            sh.number_of_line_numbers as usize,
-        ] {
-            put(&mut proof, value);
-        }
+        advanced::prove_section(&mut proof, sh, size);
         let relocations = object.relocs(si);
         put(&mut proof, relocations.len());
         for reloc in relocations {
@@ -107,48 +89,19 @@ fn shape(object: &CoffObject<'_>, slots: &[Slot], debug: &[DebugSlot]) -> Option
             put(&mut proof, reloc.rtype as usize);
         }
     }
-    let mut i = 0;
-    while i < object.symbols.len() {
-        let symbol = &object.symbols[i];
-        blob(&mut proof, object.symbol_name(symbol));
-        for value in [
-            symbol.value as usize,
-            symbol.section_number as u32 as usize,
-            symbol.sym_type as usize,
-            symbol.storage_class as usize,
-            symbol.aux_count as usize,
-        ] {
-            put(&mut proof, value);
+    // A section definition's length and checksum may change with a patched
+    // slot or C13 range.
+    advanced::prove_symbols(&mut proof, object, |section, aux| {
+        if let Some(slot) = by_section.get(section).copied().flatten() {
+            aux.get_mut(..4)?
+                .copy_from_slice(&(slot.capacity as u32).to_le_bytes());
+            aux.get_mut(8..12)?.fill(0);
         }
-        if symbol.aux_count != 0 {
-            let first = object.first_aux_record(i)?;
-            let at = (first.as_ptr() as usize).checked_sub(object.data.as_ptr() as usize)?;
-            let mut aux = object
-                .data
-                .get(at..at.checked_add(first.len() * symbol.aux_count as usize)?)?
-                .to_vec();
-            // A section definition's length and checksum may change with
-            // a patched slot or C13 range.
-            if symbol.storage_class == IMAGE_SYM_CLASS_STATIC
-                && symbol.value == 0
-                && symbol.sym_type == 0
-                && symbol.aux_count == 1
-                && symbol.section_number > 0
-            {
-                let section = symbol.section_number as usize - 1;
-                if let Some(slot) = by_section.get(section).copied().flatten() {
-                    aux.get_mut(..4)?
-                        .copy_from_slice(&(slot.capacity as u32).to_le_bytes());
-                    aux.get_mut(8..12)?.fill(0);
-                }
-                if debug_sections.get(section).is_some_and(|r| !r.is_empty()) {
-                    aux.get_mut(8..12)?.fill(0);
-                }
-            }
-            blob(&mut proof, &aux);
+        if debug_sections.get(section).is_some_and(|r| !r.is_empty()) {
+            aux.get_mut(8..12)?.fill(0);
         }
-        i += 1 + symbol.aux_count as usize;
-    }
+        Some(())
+    })?;
     Some(hash(&proof).to_le_bytes())
 }
 fn write_slot(out: &mut Vec<u8>, slot: &Slot) {
@@ -362,10 +315,7 @@ pub fn prepare(encoded: &[u8], changed: &BTreeMap<String, Vec<u8>>, image: &[u8]
     if image_hash != hash(image).to_le_bytes() {
         return None;
     }
-    let count = cur.num()?;
-    if count > cur.remaining_len() / 48 {
-        return None;
-    }
+    let count = cur.count(48)?;
     let mut snapshot = MAGIC.to_vec();
     snapshot.extend_from_slice(&[0; 16]);
     put(&mut snapshot, guid_offset);
@@ -382,10 +332,7 @@ pub fn prepare(encoded: &[u8], changed: &BTreeMap<String, Vec<u8>>, image: &[u8]
         let name = std::str::from_utf8(cur.blob()?).ok()?;
         let mut digest = cur.array::<16>()?;
         let mut fingerprint = cur.array::<16>()?;
-        let n = cur.num()?;
-        if n > cur.remaining_len() / 48 {
-            return None;
-        }
+        let n = cur.count(48)?;
         let mut slots = Vec::with_capacity(n);
         for _ in 0..n {
             let section = cur.num()?;
@@ -396,20 +343,8 @@ pub fn prepare(encoded: &[u8], changed: &BTreeMap<String, Vec<u8>>, image: &[u8]
             if len > capacity || !matches!(fill, 0 | 0xcccc_cccc | 0xd420_0020) {
                 return None;
             }
-            let nw = cur.num()?;
             image.get(output..output.checked_add(capacity)?)?;
-            if nw > cur.remaining_len() / 16 {
-                return None;
-            }
-            let mut windows = Vec::with_capacity(nw);
-            for _ in 0..nw {
-                let a = cur.num()?;
-                let b = cur.num()?;
-                if a > b || b > len {
-                    return None;
-                }
-                windows.push((a, b));
-            }
+            let windows = cur.ranges(len)?;
             slots.push(Slot {
                 section,
                 output,
@@ -419,10 +354,7 @@ pub fn prepare(encoded: &[u8], changed: &BTreeMap<String, Vec<u8>>, image: &[u8]
                 windows,
             });
         }
-        let nd = cur.num()?;
-        if nd > cur.remaining_len() / 48 {
-            return None;
-        }
+        let nd = cur.count(48)?;
         let mut debug = Vec::with_capacity(nd);
         for _ in 0..nd {
             let range = bald_pdb_model::C13Patch {
@@ -515,10 +447,7 @@ pub fn prepare(encoded: &[u8], changed: &BTreeMap<String, Vec<u8>>, image: &[u8]
     if found != changed.len() || found == 0 {
         return None;
     }
-    let count = cur.num()?;
-    if count > cur.remaining_len() / 8 {
-        return None;
-    }
+    let count = cur.count(8)?;
     put(&mut snapshot, count);
     for _ in 0..count {
         let bytes = cur.blob()?;

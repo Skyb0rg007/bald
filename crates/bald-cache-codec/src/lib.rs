@@ -36,6 +36,40 @@ impl<'a> Cursor<'a> {
         usize::try_from(self.0.read_u64_le()?).ok()
     }
 
+    /// Reads a record count, rejecting counts the remaining bytes cannot hold
+    /// at `min_record_len` bytes each so callers may preallocate safely.
+    #[inline]
+    pub fn count(&mut self, min_record_len: usize) -> Option<usize> {
+        let n = self.num()?;
+        (n <= self.remaining_len() / min_record_len).then_some(n)
+    }
+
+    /// Reads a boolean stored as a count of exactly 0 or 1.
+    #[inline]
+    pub fn flag(&mut self) -> Option<bool> {
+        match self.num()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
+    /// Reads a counted list of `(start, end)` pairs, each ordered and ending
+    /// at or before `limit`.
+    pub fn ranges(&mut self, limit: usize) -> Option<Vec<(usize, usize)>> {
+        let n = self.count(16)?;
+        let mut ranges = Vec::with_capacity(n);
+        for _ in 0..n {
+            let start = self.num()?;
+            let end = self.num()?;
+            if start > end || end > limit {
+                return None;
+            }
+            ranges.push((start, end));
+        }
+        Some(ranges)
+    }
+
     #[inline]
     pub fn blob(&mut self) -> Option<&'a [u8]> {
         let size = self.num()?;
@@ -108,5 +142,34 @@ mod tests {
         assert_eq!(cursor.array::<4>(), None);
         assert_eq!(cursor.remaining(), b"123");
         assert_eq!(cursor.array::<3>(), Some(*b"123"));
+    }
+
+    #[test]
+    fn counts_and_flags_reject_impossible_values() {
+        let mut bytes = Vec::new();
+        for value in [2, 1, 0, 2] {
+            write_usize(&mut bytes, value);
+        }
+        let mut cursor = Cursor::new(&bytes);
+        // Two records of 12 bytes fit in the 24 bytes that follow the count;
+        // two of 13 do not.
+        assert_eq!(cursor.count(12), Some(2));
+        assert_eq!(cursor.flag(), Some(true));
+        assert_eq!(cursor.flag(), Some(false));
+        assert_eq!(cursor.flag(), None);
+        let mut cursor = Cursor::new(&bytes);
+        assert_eq!(cursor.count(13), None);
+
+        let mut bytes = Vec::new();
+        for value in [2, 0, 3, 3, 4] {
+            write_usize(&mut bytes, value);
+        }
+        assert_eq!(
+            Cursor::new(&bytes).ranges(4),
+            Some(Vec::from([(0, 3), (3, 4)]))
+        );
+        assert_eq!(Cursor::new(&bytes).ranges(3), None);
+        bytes[8] = 4;
+        assert_eq!(Cursor::new(&bytes).ranges(4), None);
     }
 }

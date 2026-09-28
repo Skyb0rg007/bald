@@ -7,7 +7,7 @@ use bald_coff_types::{
     IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_REL32,
     IMAGE_REL_AMD64_REL32_5, IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION,
     IMAGE_REL_ARM64_ADDR32, IMAGE_REL_ARM64_ADDR64, IMAGE_REL_ARM64_BRANCH26, IMAGE_SCN_CNT_CODE,
-    IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_STATIC,
+    IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_STATIC, SectionHeader,
 };
 use bald_pdb_incremental::incremental;
 use bald_pe_comdat::Comdat;
@@ -95,6 +95,74 @@ fn binding(c: &Context, symbol: usize, kind: u16) -> Option<&Reloc> {
         .flat_map(|s| &s.relocs)
         .find(|r| r.symbol == symbol && r.kind == kind)
 }
+/// Appends the COFF file header fields that a snapshot proof covers.
+pub fn prove_header(out: &mut Vec<u8>, o: &CoffObject<'_>) {
+    for n in [
+        o.header.machine as usize,
+        o.header.number_of_sections as usize,
+        o.header.number_of_symbols as usize,
+        o.header.size_of_optional_header as usize,
+        o.header.characteristics as usize,
+    ] {
+        put(out, n);
+    }
+}
+/// Appends a section header's proved fields, with `size` standing in for the
+/// raw size (a patchable slot proves its capacity instead).
+pub fn prove_section(out: &mut Vec<u8>, s: &SectionHeader, size: usize) {
+    for n in [
+        size,
+        s.virtual_size as usize,
+        s.virtual_address as usize,
+        s.characteristics as usize,
+        s.number_of_line_numbers as usize,
+    ] {
+        put(out, n);
+    }
+}
+/// Appends every symbol record and its aux bytes to a snapshot proof.
+/// `section_aux` receives each section definition's zero-based section index
+/// and aux record, and blanks the length and checksum fields that a patched
+/// slot or C13 range may legitimately change.
+pub fn prove_symbols(
+    out: &mut Vec<u8>,
+    o: &CoffObject<'_>,
+    mut section_aux: impl FnMut(usize, &mut [u8]) -> Option<()>,
+) -> Option<()> {
+    let mut i = 0;
+    while i < o.symbols.len() {
+        let sym = &o.symbols[i];
+        blob(out, o.symbol_name(sym));
+        for n in [
+            sym.value as usize,
+            sym.section_number as u32 as usize,
+            sym.sym_type as usize,
+            sym.storage_class as usize,
+            sym.aux_count as usize,
+        ] {
+            put(out, n);
+        }
+        if sym.aux_count != 0 {
+            let first = o.first_aux_record(i)?;
+            let at = (first.as_ptr() as usize).checked_sub(o.data.as_ptr() as usize)?;
+            let mut aux = o
+                .data
+                .get(at..at.checked_add(first.len() * sym.aux_count as usize)?)?
+                .to_vec();
+            if sym.storage_class == IMAGE_SYM_CLASS_STATIC
+                && sym.value == 0
+                && sym.sym_type == 0
+                && sym.aux_count == 1
+                && sym.section_number > 0
+            {
+                section_aux(sym.section_number as usize - 1, &mut aux)?;
+            }
+            blob(out, &aux);
+        }
+        i += 1 + sym.aux_count as usize;
+    }
+    Some(())
+}
 fn shape(o: &CoffObject<'_>, c: &Context) -> Option<[u8; 16]> {
     if o.sections.len() != c.sections.len() || o.symbols.len() != c.locals.len() {
         return None;
@@ -106,15 +174,7 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Option<[u8; 16]> {
         .map(|r| (r.symbol, r.kind))
         .collect();
     let mut out = Vec::new();
-    for n in [
-        o.header.machine as usize,
-        o.header.number_of_sections as usize,
-        o.header.number_of_symbols as usize,
-        o.header.size_of_optional_header as usize,
-        o.header.characteristics as usize,
-    ] {
-        put(&mut out, n);
-    }
+    prove_header(&mut out, o);
     for (si, s) in o.sections.iter().enumerate() {
         let cached = &c.sections[si];
         let bytes = o.section_data(s);
@@ -135,15 +195,7 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Option<[u8; 16]> {
             blob(&mut out, &hash(bytes).to_le_bytes());
             s.size_of_raw_data as usize
         };
-        for n in [
-            size,
-            s.virtual_size as usize,
-            s.virtual_address as usize,
-            s.characteristics as usize,
-            s.number_of_line_numbers as usize,
-        ] {
-            put(&mut out, n);
-        }
+        prove_section(&mut out, s, size);
         if cached.debug {
             continue;
         }
@@ -196,51 +248,18 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Option<[u8; 16]> {
             blob(&mut out, bytes.get(a..b)?);
         }
     }
-    let mut i = 0;
-    while i < o.symbols.len() {
-        let sym = &o.symbols[i];
-        blob(&mut out, o.symbol_name(sym));
-        for n in [
-            sym.value as usize,
-            sym.section_number as u32 as usize,
-            sym.sym_type as usize,
-            sym.storage_class as usize,
-            sym.aux_count as usize,
-        ] {
-            put(&mut out, n);
-        }
-        if sym.aux_count != 0 {
-            let first = o.first_aux_record(i)?;
-            let at = (first.as_ptr() as usize).checked_sub(o.data.as_ptr() as usize)?;
-            let mut aux = o
-                .data
-                .get(at..at.checked_add(first.len() * sym.aux_count as usize)?)?
-                .to_vec();
-            if sym.storage_class == IMAGE_SYM_CLASS_STATIC
-                && sym.value == 0
-                && sym.sym_type == 0
-                && sym.aux_count == 1
-                && sym.section_number > 0
-            {
-                let s = c.sections.get(sym.section_number as usize - 1)?;
-                if s.editable || s.debug {
-                    aux.get_mut(..4)?.copy_from_slice(
-                        &(if s.debug { 0 } else { s.capacity as u32 }).to_le_bytes(),
-                    );
-                    aux.get_mut(8..12)?.fill(0);
-                    if s.debug
-                        || o.sections[sym.section_number as usize - 1].characteristics
-                            & IMAGE_SCN_CNT_CODE
-                            != 0
-                    {
-                        aux.get_mut(4..6)?.fill(0);
-                    }
-                }
+    prove_symbols(&mut out, o, |section, aux| {
+        let s = c.sections.get(section)?;
+        if s.editable || s.debug {
+            aux.get_mut(..4)?
+                .copy_from_slice(&(if s.debug { 0 } else { s.capacity as u32 }).to_le_bytes());
+            aux.get_mut(8..12)?.fill(0);
+            if s.debug || o.sections[section].characteristics & IMAGE_SCN_CNT_CODE != 0 {
+                aux.get_mut(4..6)?.fill(0);
             }
-            blob(&mut out, &aux);
         }
-        i += 1 + sym.aux_count as usize;
-    }
+        Some(())
+    })?;
     Some(hash(&out).to_le_bytes())
 }
 fn apply(o: &CoffObject<'_>, si: usize, c: &Context) -> Option<Vec<u8>> {
@@ -555,24 +574,13 @@ fn encode(c: &Context) -> Vec<u8> {
     }
     out
 }
-fn count(c: &mut Cursor<'_>, min: usize) -> Option<usize> {
-    let n = c.num()?;
-    (n <= c.remaining_len() / min).then_some(n)
-}
-fn boolean(c: &mut Cursor<'_>) -> Option<bool> {
-    match c.num()? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    }
-}
 fn decode(bytes: &[u8]) -> Option<Context> {
     let mut c = Cursor::new(bytes);
     let proof = c.array::<16>()?;
     let image_base = c.num()? as u64;
     let state = c.blob()?.to_vec();
     let source_path = std::str::from_utf8(c.blob()?).ok()?.to_owned();
-    let n = count(&mut c, 64)?;
+    let n = c.count(64)?;
     let mut outputs = Vec::with_capacity(n);
     let mut numbers = Vec::with_capacity(n);
     for _ in 0..n {
@@ -582,7 +590,7 @@ fn decode(bytes: &[u8]) -> Option<Context> {
         let size = c.num()? as u64;
         let rva = c.num()? as u64;
         let file_off = c.num()? as u64;
-        let has_raw = boolean(&mut c)?;
+        let has_raw = c.flag()?;
         numbers.push(u16::try_from(c.num()?).ok()?);
         outputs.push(OutSec {
             name,
@@ -594,7 +602,7 @@ fn decode(bytes: &[u8]) -> Option<Context> {
             has_raw,
         });
     }
-    let n = count(&mut c, 24)?;
+    let n = c.count(24)?;
     let mut locals = Vec::with_capacity(n);
     let mut defs = Vec::with_capacity(n);
     for _ in 0..n {
@@ -613,7 +621,7 @@ fn decode(bytes: &[u8]) -> Option<Context> {
             ))
         });
     }
-    let n = count(&mut c, 8)?;
+    let n = c.count(8)?;
     let mut publics = Vec::with_capacity(n);
     for _ in 0..n {
         let i = c.num()?;
@@ -622,7 +630,7 @@ fn decode(bytes: &[u8]) -> Option<Context> {
         }
         publics.push(i);
     }
-    let n = count(&mut c, 96)?;
+    let n = c.count(96)?;
     let mut sections = Vec::with_capacity(n);
     for _ in 0..n {
         let out = c.num()?;
@@ -632,35 +640,35 @@ fn decode(bytes: &[u8]) -> Option<Context> {
         let placement = Placement {
             out: OutputSectionId::from_u32(u32::try_from(out).ok()?),
             off: c.num()? as u64,
-            dropped: boolean(&mut c)?,
-            folded: boolean(&mut c)?,
+            dropped: c.flag()?,
+            folded: c.flag()?,
         };
         let len = c.num()?;
         let capacity = c.num()?;
         if len > capacity {
             return None;
         }
-        let editable = boolean(&mut c)?;
-        let debug = boolean(&mut c)?;
+        let editable = c.flag()?;
+        let debug = c.flag()?;
         let fill = u32::try_from(c.num()?).ok()?;
         if !matches!(fill, 0 | 0xcccccccc | 0xd4200020) {
             return None;
         }
-        let n = count(&mut c, 24)?;
+        let n = c.count(24)?;
         let mut chunks = Vec::with_capacity(n);
         for _ in 0..n {
             chunks.push((c.num()?, c.num()?, c.num()?));
         }
-        let n = count(&mut c, 56)?;
+        let n = c.count(56)?;
         let mut relocs = Vec::with_capacity(n);
         for _ in 0..n {
             let symbol = c.num()?;
             if symbol >= locals.len() {
                 return None;
             }
-            let call = boolean(&mut c)?;
+            let call = c.flag()?;
             let kind = u16::try_from(c.num()?).ok()?;
-            let absolute = boolean(&mut c)?;
+            let absolute = c.flag()?;
             let rva = c.num()? as u64;
             let offset = c.num()?;
             let number = c.num()?;
@@ -678,16 +686,7 @@ fn decode(bytes: &[u8]) -> Option<Context> {
                 },
             });
         }
-        let n = count(&mut c, 16)?;
-        let mut protected = Vec::with_capacity(n);
-        for _ in 0..n {
-            let a = c.num()?;
-            let b = c.num()?;
-            if a > b || b > len {
-                return None;
-            }
-            protected.push((a, b));
-        }
+        let protected = c.ranges(len)?;
         sections.push(Section {
             placement,
             len,
