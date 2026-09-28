@@ -93,65 +93,52 @@ impl<'a, const N: usize> FixedRecord<'a, N> {
     }
 
     #[inline(always)]
-    pub const fn u32_le<const OFFSET: usize>(self) -> u32 {
-        u32::from_le_bytes([
+    const fn array4<const OFFSET: usize>(self) -> [u8; 4] {
+        [
             self.bytes[OFFSET],
             self.bytes[OFFSET + 1],
             self.bytes[OFFSET + 2],
             self.bytes[OFFSET + 3],
-        ])
+        ]
+    }
+
+    #[inline(always)]
+    const fn array8<const OFFSET: usize>(self) -> [u8; 8] {
+        [
+            self.bytes[OFFSET],
+            self.bytes[OFFSET + 1],
+            self.bytes[OFFSET + 2],
+            self.bytes[OFFSET + 3],
+            self.bytes[OFFSET + 4],
+            self.bytes[OFFSET + 5],
+            self.bytes[OFFSET + 6],
+            self.bytes[OFFSET + 7],
+        ]
+    }
+
+    #[inline(always)]
+    pub const fn u32_le<const OFFSET: usize>(self) -> u32 {
+        u32::from_le_bytes(self.array4::<OFFSET>())
     }
 
     #[inline(always)]
     pub const fn u64_le<const OFFSET: usize>(self) -> u64 {
-        u64::from_le_bytes([
-            self.bytes[OFFSET],
-            self.bytes[OFFSET + 1],
-            self.bytes[OFFSET + 2],
-            self.bytes[OFFSET + 3],
-            self.bytes[OFFSET + 4],
-            self.bytes[OFFSET + 5],
-            self.bytes[OFFSET + 6],
-            self.bytes[OFFSET + 7],
-        ])
+        u64::from_le_bytes(self.array8::<OFFSET>())
     }
 
     #[inline(always)]
     pub const fn i64_le<const OFFSET: usize>(self) -> i64 {
-        i64::from_le_bytes([
-            self.bytes[OFFSET],
-            self.bytes[OFFSET + 1],
-            self.bytes[OFFSET + 2],
-            self.bytes[OFFSET + 3],
-            self.bytes[OFFSET + 4],
-            self.bytes[OFFSET + 5],
-            self.bytes[OFFSET + 6],
-            self.bytes[OFFSET + 7],
-        ])
+        i64::from_le_bytes(self.array8::<OFFSET>())
     }
 
     #[inline(always)]
     pub const fn u32_be<const OFFSET: usize>(self) -> u32 {
-        u32::from_be_bytes([
-            self.bytes[OFFSET],
-            self.bytes[OFFSET + 1],
-            self.bytes[OFFSET + 2],
-            self.bytes[OFFSET + 3],
-        ])
+        u32::from_be_bytes(self.array4::<OFFSET>())
     }
 
     #[inline(always)]
     pub const fn u64_be<const OFFSET: usize>(self) -> u64 {
-        u64::from_be_bytes([
-            self.bytes[OFFSET],
-            self.bytes[OFFSET + 1],
-            self.bytes[OFFSET + 2],
-            self.bytes[OFFSET + 3],
-            self.bytes[OFFSET + 4],
-            self.bytes[OFFSET + 5],
-            self.bytes[OFFSET + 6],
-            self.bytes[OFFSET + 7],
-        ])
+        u64::from_be_bytes(self.array8::<OFFSET>())
     }
 }
 

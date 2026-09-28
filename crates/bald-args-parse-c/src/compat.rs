@@ -68,14 +68,8 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
         | "--toc-optimize"
         | "--no-toc-optimize"
         | "--pcrel-optimize"
-        | "--no-pcrel-optimize" => bail!(
-            "{arg} is not implemented: it is a PowerPC option, and bald targets \
-                 x86-64, aarch64 and riscv64"
-        ),
-        s if s.starts_with("--power10-stubs=") => bail!(
-            "{s} is not implemented: it is a PowerPC option, and bald targets \
-                 x86-64, aarch64 and riscv64"
-        ),
+        | "--no-pcrel-optimize" => super::powerpc_option(arg),
+        s if s.starts_with("--power10-stubs=") => super::powerpc_option(s),
         _ => Ok(false),
     }
 }

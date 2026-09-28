@@ -142,14 +142,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         | "--tls-get-addr-optimize"
         | "--no-tls-get-addr-optimize"
         | "--text-reorder"
-        | "--no-text-reorder" => bail!(
-            "{arg} is not implemented: it is a PowerPC option, and bald targets \
-                 x86-64, aarch64 and riscv64"
-        ),
-        s if s.starts_with("--plt-align=") => bail!(
-            "{s} is not implemented: it is a PowerPC option, and bald targets \
-                 x86-64, aarch64 and riscv64"
-        ),
+        | "--no-text-reorder" => return super::powerpc_option(arg),
+        s if s.starts_with("--plt-align=") => return super::powerpc_option(s),
         // --add-needed is --copy-dt-needed-entries under gold's name, and
         // gets the same warning rather than silence.
         "--add-needed" => diagnostics.warn(format_args!(

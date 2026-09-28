@@ -14,6 +14,7 @@ pub trait ExprParser {
     fn assert_call(&mut self) -> Result<(Expr, String)>;
     fn expr(&mut self) -> Result<Expr>;
     fn paren_expr(&mut self) -> Result<Expr>;
+    fn paren_pair(&mut self) -> Result<(Expr, Expr)>;
     fn binary(&mut self, min_prec: u8) -> Result<Expr>;
     fn peek_binop(&self) -> Option<(BinOp, u8, usize)>;
     fn unary(&mut self) -> Result<Expr>;
@@ -373,6 +374,16 @@ impl<'a> ExprParser for Parser<'a> {
         Ok(e)
     }
 
+    /// `( a , b )`: a two-argument function's operands.
+    fn paren_pair(&mut self) -> Result<(Expr, Expr)> {
+        self.expect("(")?;
+        let a = self.expr()?;
+        self.expect(",")?;
+        let b = self.expr()?;
+        self.expect(")")?;
+        Ok((a, b))
+    }
+
     /// Precedence-climbing over the C operator set ld's expressions use.
     fn binary(&mut self, min_prec: u8) -> Result<Expr> {
         let mut lhs = self.unary()?;
@@ -504,11 +515,7 @@ impl<'a> ExprParser for Parser<'a> {
             }
             "ABSOLUTE" => Ok(Expr::Absolute(Box::new(self.paren_expr()?))),
             "MAX" | "MIN" => {
-                self.expect("(")?;
-                let a = self.expr()?;
-                self.expect(",")?;
-                let b = self.expr()?;
-                self.expect(")")?;
+                let (a, b) = self.paren_pair()?;
                 Ok(if name == "MAX" {
                     Expr::Max(Box::new(a), Box::new(b))
                 } else {
@@ -538,11 +545,7 @@ impl<'a> ExprParser for Parser<'a> {
                 Ok(Expr::Assert(Box::new(e), msg))
             }
             "DATA_SEGMENT_ALIGN" | "DATA_SEGMENT_RELRO_END" => {
-                self.expect("(")?;
-                let a = self.expr()?;
-                self.expect(",")?;
-                let b = self.expr()?;
-                self.expect(")")?;
+                let (a, b) = self.paren_pair()?;
                 Ok(if name == "DATA_SEGMENT_ALIGN" {
                     Expr::DataSegmentAlign(Box::new(a), Box::new(b))
                 } else {

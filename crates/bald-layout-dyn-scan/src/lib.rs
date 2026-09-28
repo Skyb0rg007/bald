@@ -22,6 +22,24 @@ pub struct ScanPre {
     pub per_file_got: Vec<ScanResult>,
 }
 
+/// Classify every global in index order, across threads once the table is
+/// large enough to pay for it.
+#[inline]
+fn scan_globals<'g, T: Send>(
+    globals: &'g [Global],
+    classify: impl Fn((usize, &'g Global)) -> Option<T> + Sync + Send,
+) -> Vec<T> {
+    if bald_performance_policy::symbols::PRODUCTION.parallel_export_scan(globals.len()) {
+        globals
+            .par_iter()
+            .enumerate()
+            .filter_map(classify)
+            .collect()
+    } else {
+        globals.iter().enumerate().filter_map(classify).collect()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct ScanPrepareOptions<'a> {
     pub shared: bool,
@@ -171,23 +189,7 @@ pub fn scan_prepare(
                 }
                 Some(GlobalId::from_usize_unchecked(gidx))
             };
-            exports = if bald_performance_policy::symbols::PRODUCTION
-                .parallel_export_scan(resolution.globals.len())
-            {
-                resolution
-                    .globals
-                    .par_iter()
-                    .enumerate()
-                    .filter_map(classify)
-                    .collect()
-            } else {
-                resolution
-                    .globals
-                    .iter()
-                    .enumerate()
-                    .filter_map(classify)
-                    .collect()
-            };
+            exports = scan_globals(&resolution.globals, classify);
             if has_symver.load(Ordering::Relaxed) {
                 let versions: Vec<_> = exports
                     .par_iter()
@@ -216,23 +218,7 @@ pub fn scan_prepare(
                     symver.map(|(version, default)| (version.to_vec(), default)),
                 ))
             };
-            let classified: Vec<_> = if bald_performance_policy::symbols::PRODUCTION
-                .parallel_export_scan(resolution.globals.len())
-            {
-                resolution
-                    .globals
-                    .par_iter()
-                    .enumerate()
-                    .filter_map(classify)
-                    .collect()
-            } else {
-                resolution
-                    .globals
-                    .iter()
-                    .enumerate()
-                    .filter_map(classify)
-                    .collect()
-            };
+            let classified = scan_globals(&resolution.globals, classify);
             exports.reserve(classified.len());
             export_node.reserve(classified.len().min(64));
             explicit_ver.reserve(classified.len().min(64));

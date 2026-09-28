@@ -23,6 +23,14 @@ use bald_args_values::{
     parse_pe_subsystem, parse_remap_rule, parse_u64,
 };
 
+/// Refuse a PowerPC-only option by name.
+fn powerpc_option(arg: &str) -> Result<bool> {
+    bail!(
+        "{arg} is not implemented: it is a PowerPC option, and bald targets \
+         x86-64, aarch64 and riscv64"
+    )
+}
+
 pub struct State<'state, 'arg> {
     pub input: &'state mut InputState<'arg>,
     pub common: &'state mut CommonState,
