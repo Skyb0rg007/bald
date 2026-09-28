@@ -10,7 +10,9 @@ use memmap2::Mmap;
 use bald_input_cache_state as cache;
 use bald_input_name::metadata_identity;
 use bald_input_storage::LinkStorage;
-use rustc_hash::{FxHashMap, FxHashSet};
+#[cfg(target_os = "linux")]
+use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
 
 /// A poisoned lock means another thread already panicked; take the guard and
 /// let that error surface.

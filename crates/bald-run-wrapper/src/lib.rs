@@ -7,12 +7,16 @@
 //! compiled with bald and embedded in its binary, so there is no second file
 //! to install or keep in step; it is written once per user and content hash.
 
-use anyhow::{Context, Result, bail};
+#[cfg(unix)]
+use anyhow::Context;
+use anyhow::{Result, bail};
 use std::ffi::OsString;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
 
 /// The compiled shim; empty when bald was built without a C compiler for
 /// its target.
+#[cfg(unix)]
 static SHIM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bald-wrapper.so"));
 
 /// If bald was started as `bald -run ...` (or `--run`), replace this process
@@ -35,6 +39,7 @@ pub fn exec_if_requested(first: Option<&str>) -> Result<()> {
 }
 
 /// `ld`-family names the shim substitutes, with or without a cross prefix.
+#[cfg(unix)]
 fn is_linker(program: &Path) -> bool {
     let Some(name) = program.file_name().and_then(|name| name.to_str()) else {
         return false;
@@ -143,7 +148,7 @@ fn private_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::is_linker;
     use std::path::Path;

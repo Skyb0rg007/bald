@@ -45,12 +45,18 @@ pub fn redirect(output: &mut PathBuf) {
 }
 
 /// `/dev/null` itself, under whatever name: the same device node.
+#[cfg(unix)]
 fn is_null(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     match (std::fs::metadata(path), std::fs::metadata("/dev/null")) {
         (Ok(path), Ok(null)) => (path.dev(), path.ino()) == (null.dev(), null.ino()),
         _ => false,
     }
+}
+
+#[cfg(not(unix))]
+fn is_null(_: &Path) -> bool {
+    false
 }
 
 /// An existing path that is neither a regular file nor a directory: a
