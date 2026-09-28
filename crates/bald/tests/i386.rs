@@ -6,9 +6,9 @@
 //! same objects are linked with `ld -m elf_i386` and the two are compared.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::{read_at_va, readelf, readelf_stdout, sym_addr};
 
 /// Can this host build and run 32-bit x86 programs? Both halves matter: a
 /// container may have the compiler's 32-bit support and a kernel without
@@ -118,6 +118,114 @@ fn run(exe: &Path) -> std::process::Output {
     Command::new(exe).output().expect("run the linked program")
 }
 
+/// readelf's view of `path`, which must come with no complaint.
+fn readelf_clean(args: &[&str], path: &Path) -> String {
+    let out = Command::new(readelf())
+        .args(args)
+        .arg(path)
+        .output()
+        .expect("readelf");
+    assert!(
+        out.stderr.is_empty(),
+        "readelf {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// `cc -m32` with `flags`, compiling `src` to `obj`.
+fn cc32(src: &Path, obj: &Path, flags: &[&str]) -> Output {
+    Command::new("cc")
+        .arg("-m32")
+        .args(flags)
+        .args(["-c", "-o"])
+        .arg(obj)
+        .arg(src)
+        .output()
+        .expect("cc")
+}
+
+fn object32(src: &Path, obj: &Path, flags: &[&str]) {
+    let cc = cc32(src, obj, flags);
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+}
+
+/// Link bald's partial output `partial` into `exe` with bald (given
+/// `bald_args` too) or with `ld -m elf_i386`.
+fn relink(linker: &str, bald_args: &[&str], partial: &Path, exe: &Path) {
+    let mut command = if linker == "bald" {
+        let mut bald = Command::new(env!("CARGO_BIN_EXE_bald"));
+        bald.arg("--no-fork").args(bald_args);
+        bald
+    } else {
+        let mut ld = Command::new("ld");
+        ld.args(["-m", "elf_i386"]);
+        ld
+    };
+    let out = command
+        .args(["-e", "_start", "-o"])
+        .arg(exe)
+        .arg(partial)
+        .output()
+        .expect("run the linker");
+    assert!(
+        out.status.success(),
+        "{linker} could not link bald's partial output:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Link `inputs` with bald into a dynamic 32-bit glibc program, the way
+/// `gcc -m32` would, with `options` besides.
+fn link_glibc32(
+    (gcc32, lib32): &(String, String),
+    exe: &Path,
+    pie: bool,
+    options: &[&str],
+    inputs: &[&Path],
+) {
+    let (crt1, begin, end) = if pie {
+        ("Scrt1.o", "crtbeginS.o", "crtendS.o")
+    } else {
+        ("crt1.o", "crtbegin.o", "crtend.o")
+    };
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args([
+            "--no-fork",
+            "-m",
+            "elf_i386",
+            "--eh-frame-hdr",
+            "--hash-style=gnu",
+            "-dynamic-linker",
+            "/lib/ld-linux.so.2",
+        ])
+        .args(if pie { &["-pie"][..] } else { &[] })
+        .args(options)
+        .arg("-o")
+        .arg(exe)
+        .arg(format!("{lib32}/{crt1}"))
+        .arg(format!("{lib32}/crti.o"))
+        .arg(format!("{gcc32}/{begin}"))
+        .arg(format!("-L{gcc32}"))
+        .arg(format!("-L{lib32}"))
+        .args(inputs)
+        .args(["-lgcc", "-lgcc_s", "-lc", "-lgcc"])
+        .arg(format!("{gcc32}/{end}"))
+        .arg(format!("{lib32}/crtn.o"))
+        .output()
+        .expect("run bald");
+    assert!(
+        out.status.success(),
+        "bald failed ({}):\n{}",
+        if pie { "pie" } else { "no-pie" },
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 fn sections(path: &Path) -> String {
     let out = Command::new(readelf())
         .args(["-S", "-W"])
@@ -170,34 +278,15 @@ fn i386_static_executable_runs() {
     assert_eq!(out.status.code(), Some(42));
 
     // ELF32, i386, and loaded where ld loads a fixed-position 32-bit image.
-    let header = Command::new(readelf())
-        .args(["-h", "-W"])
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    let header = String::from_utf8_lossy(&header.stdout);
+    let header = readelf_stdout(&["-h", "-W"], &exe);
     assert!(header.contains("ELF32"), "{header}");
     assert!(header.contains("Intel 80386"), "{header}");
-    let segments = Command::new(readelf())
-        .args(["-l", "-W"])
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    let segments = String::from_utf8_lossy(&segments.stdout);
+    let segments = readelf_stdout(&["-l", "-W"], &exe);
     assert!(segments.contains("0x08048000"), "{segments}");
     // readelf parses every table it was given: a wrong entry size or a
     // 64-bit structure in a 32-bit file shows up here.
     for arg in ["-h", "-l", "-S", "-s"] {
-        let out = Command::new(readelf())
-            .args([arg, "-W"])
-            .arg(&exe)
-            .output()
-            .expect("readelf");
-        assert!(
-            out.stderr.is_empty(),
-            "readelf {arg}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        readelf_clean(&[arg, "-W"], &exe);
     }
 }
 
@@ -246,48 +335,16 @@ fn i386_relocatable_output_is_rel_and_links_again() {
     let text = sections(&partial);
     assert!(text.contains(".rel.text"), "{text}");
     assert!(!text.contains(".rela.text"), "{text}");
-    let header = Command::new(readelf())
-        .args(["-h", "-W"])
-        .arg(&partial)
-        .output()
-        .expect("readelf");
-    assert!(
-        String::from_utf8_lossy(&header.stdout).contains("ELF32"),
-        "{}",
-        String::from_utf8_lossy(&header.stdout)
-    );
-    let relocs = Command::new(readelf())
-        .args(["-r", "-W"])
-        .arg(&partial)
-        .output()
-        .expect("readelf");
-    let relocs = String::from_utf8_lossy(&relocs.stdout);
+    let header = readelf_stdout(&["-h", "-W"], &partial);
+    assert!(header.contains("ELF32"), "{header}");
+    let relocs = readelf_stdout(&["-r", "-W"], &partial);
     assert!(relocs.contains("R_386_32"), "{relocs}");
     assert!(relocs.contains("R_386_PC32"), "{relocs}");
 
     // The real test: link it, twice over, and run what comes out.
     for linker in ["bald", "ld"] {
         let exe = t.path(&format!("from-{linker}"));
-        let out = if linker == "bald" {
-            Command::new(env!("CARGO_BIN_EXE_bald"))
-                .args(["--no-fork", "-e", "_start", "-o"])
-                .arg(&exe)
-                .arg(&partial)
-                .output()
-                .expect("run bald")
-        } else {
-            Command::new("ld")
-                .args(["-m", "elf_i386", "-e", "_start", "-o"])
-                .arg(&exe)
-                .arg(&partial)
-                .output()
-                .expect("run ld")
-        };
-        assert!(
-            out.status.success(),
-            "{linker} could not link bald's partial output:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        relink(linker, &[], &partial, &exe);
         let run = run(&exe);
         assert_eq!(
             String::from_utf8_lossy(&run.stdout),
@@ -330,26 +387,7 @@ void _start(void) { sys_exit(transform_ptr(9)); }
 
     for linker in ["bald", "ld"] {
         let exe = t.path(&format!("rebased-{linker}"));
-        let out = if linker == "bald" {
-            Command::new(env!("CARGO_BIN_EXE_bald"))
-                .args(["--no-fork", "-m", "elf_i386", "-e", "_start", "-o"])
-                .arg(&exe)
-                .arg(&partial)
-                .output()
-                .expect("run bald")
-        } else {
-            Command::new("ld")
-                .args(["-m", "elf_i386", "-e", "_start", "-o"])
-                .arg(&exe)
-                .arg(&partial)
-                .output()
-                .expect("run ld")
-        };
-        assert!(
-            out.status.success(),
-            "{linker} could not link bald's partial output:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        relink(linker, &["-m", "elf_i386"], &partial, &exe);
         assert_eq!(run(&exe).status.code(), Some(29), "{linker}");
     }
 }
@@ -405,7 +443,7 @@ fn i386_dynamic_executable_runs_against_glibc() {
         eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
         return;
     }
-    let Some((gcc32, lib32)) = glibc32() else {
+    let Some(glibc) = glibc32() else {
         eprintln!("skipping: no 32-bit glibc runtime on this host");
         return;
     };
@@ -419,62 +457,11 @@ fn i386_dynamic_executable_runs_against_glibc() {
     )
     .expect("write");
     let obj = t.path("hello.o");
-    let cc = Command::new("cc")
-        .args(["-m32", "-c", "-o"])
-        .arg(&obj)
-        .arg(&src)
-        .output()
-        .expect("cc");
-    assert!(
-        cc.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cc.stderr)
-    );
+    object32(&src, &obj, &[]);
 
     for pie in [true, false] {
         let exe = t.path(if pie { "hello-pie" } else { "hello" });
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
-        cmd.args([
-            "--no-fork",
-            "-m",
-            "elf_i386",
-            "--eh-frame-hdr",
-            "--hash-style=gnu",
-            "-dynamic-linker",
-            "/lib/ld-linux.so.2",
-            "-z",
-            "now",
-            "-z",
-            "relro",
-        ]);
-        if pie {
-            cmd.arg("-pie");
-        }
-        let (crt1, begin, end) = if pie {
-            ("Scrt1.o", "crtbeginS.o", "crtendS.o")
-        } else {
-            ("crt1.o", "crtbegin.o", "crtend.o")
-        };
-        let out = cmd
-            .arg("-o")
-            .arg(&exe)
-            .arg(format!("{lib32}/{crt1}"))
-            .arg(format!("{lib32}/crti.o"))
-            .arg(format!("{gcc32}/{begin}"))
-            .arg(format!("-L{gcc32}"))
-            .arg(format!("-L{lib32}"))
-            .arg(&obj)
-            .args(["-lgcc", "-lgcc_s", "-lc", "-lgcc"])
-            .arg(format!("{gcc32}/{end}"))
-            .arg(format!("{lib32}/crtn.o"))
-            .output()
-            .expect("run bald");
-        assert!(
-            out.status.success(),
-            "bald failed ({}):\n{}",
-            if pie { "pie" } else { "no-pie" },
-            String::from_utf8_lossy(&out.stderr)
-        );
+        link_glibc32(&glibc, &exe, pie, &["-z", "now", "-z", "relro"], &[&obj]);
         let ran = run(&exe);
         assert_eq!(
             String::from_utf8_lossy(&ran.stdout),
@@ -485,17 +472,7 @@ fn i386_dynamic_executable_runs_against_glibc() {
         assert_eq!(ran.status.code(), Some(0));
 
         // The tables the loader read to get there, in their 32-bit forms.
-        let dynamic = Command::new(readelf())
-            .args(["-d", "-W"])
-            .arg(&exe)
-            .output()
-            .expect("readelf");
-        assert!(
-            dynamic.stderr.is_empty(),
-            "{}",
-            String::from_utf8_lossy(&dynamic.stderr)
-        );
-        let dynamic = String::from_utf8_lossy(&dynamic.stdout);
+        let dynamic = readelf_clean(&["-d", "-W"], &exe);
         assert!(dynamic.contains("(REL)"), "{dynamic}");
         assert!(dynamic.contains("(RELENT)"), "{dynamic}");
         assert!(dynamic.contains("(PLTREL)"), "{dynamic}");
@@ -515,10 +492,11 @@ fn i386_shared_library_is_usable_by_both_linkers() {
         eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
         return;
     }
-    let Some((gcc32, lib32)) = glibc32() else {
+    let Some(glibc) = glibc32() else {
         eprintln!("skipping: no 32-bit glibc runtime on this host");
         return;
     };
+    let lib32 = &glibc.1;
     let t = T::new();
     let libsrc = t.path("lib.c");
     std::fs::write(
@@ -529,17 +507,7 @@ fn i386_shared_library_is_usable_by_both_linkers() {
     )
     .expect("write");
     let libobj = t.path("lib.o");
-    let cc = Command::new("cc")
-        .args(["-m32", "-fPIC", "-c", "-o"])
-        .arg(&libobj)
-        .arg(&libsrc)
-        .output()
-        .expect("cc");
-    assert!(
-        cc.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cc.stderr)
-    );
+    object32(&libsrc, &libobj, &["-fPIC"]);
     let lib = t.path("libbald32.so");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
         .args([
@@ -592,50 +560,11 @@ fn i386_shared_library_is_usable_by_both_linkers() {
     assert_eq!(ran.status.code(), Some(0));
 
     let useobj = t.path("use.o");
-    let cc = Command::new("cc")
-        .args(["-m32", "-c", "-o"])
-        .arg(&useobj)
-        .arg(&usesrc)
-        .output()
-        .expect("cc");
-    assert!(cc.status.success());
+    object32(&usesrc, &useobj, &[]);
     let exe = t.path("use-bald");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "-m",
-            "elf_i386",
-            "--eh-frame-hdr",
-            "--hash-style=gnu",
-            "-dynamic-linker",
-            "/lib/ld-linux.so.2",
-            "-pie",
-            "-z",
-            "now",
-            "-z",
-            "relro",
-            "-rpath",
-        ])
-        .arg(t.dir.path())
-        .arg("-o")
-        .arg(&exe)
-        .arg(format!("{lib32}/Scrt1.o"))
-        .arg(format!("{lib32}/crti.o"))
-        .arg(format!("{gcc32}/crtbeginS.o"))
-        .arg(format!("-L{gcc32}"))
-        .arg(format!("-L{lib32}"))
-        .arg(&useobj)
-        .arg(&lib)
-        .args(["-lgcc", "-lgcc_s", "-lc", "-lgcc"])
-        .arg(format!("{gcc32}/crtendS.o"))
-        .arg(format!("{lib32}/crtn.o"))
-        .output()
-        .expect("run bald");
-    assert!(
-        out.status.success(),
-        "bald failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let rpath = t.dir.path().to_str().unwrap();
+    let options = ["-z", "now", "-z", "relro", "-rpath", rpath];
+    link_glibc32(&glibc, &exe, true, &options, &[&useobj, &lib]);
     let ran = run(&exe);
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "42 4 4\n");
     assert_eq!(ran.status.code(), Some(0));
@@ -661,8 +590,8 @@ fn i386_symbolic_words_in_a_shared_library_hold_only_their_addends() {
         true,
     );
     let lib = t.link_ok("lib.so", &["-shared"]);
-    let at = bald_test_support_base::elf_tools::sym_addr(&lib, "words");
-    let bytes = bald_test_support_base::elf_tools::read_at_va(&lib, at, 16);
+    let at = sym_addr(&lib, "words");
+    let bytes = read_at_va(&lib, at, 16);
     let words: Vec<u32> = bytes
         .chunks(4)
         .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
@@ -679,7 +608,7 @@ fn i386_unwinder_walks_the_stack() {
         eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
         return;
     }
-    let Some((gcc32, lib32)) = glibc32() else {
+    let Some(glibc) = glibc32() else {
         eprintln!("skipping: no 32-bit glibc runtime on this host");
         return;
     };
@@ -695,49 +624,9 @@ fn i386_unwinder_walks_the_stack() {
     )
     .expect("write");
     let obj = t.path("bt.o");
-    let cc = Command::new("cc")
-        .args(["-m32", "-O0", "-c", "-o"])
-        .arg(&obj)
-        .arg(&src)
-        .output()
-        .expect("cc");
-    assert!(
-        cc.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cc.stderr)
-    );
+    object32(&src, &obj, &["-O0"]);
     let exe = t.path("bt");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "-m",
-            "elf_i386",
-            "--eh-frame-hdr",
-            "--hash-style=gnu",
-            "-dynamic-linker",
-            "/lib/ld-linux.so.2",
-            "-pie",
-            "-z",
-            "now",
-            "-o",
-        ])
-        .arg(&exe)
-        .arg(format!("{lib32}/Scrt1.o"))
-        .arg(format!("{lib32}/crti.o"))
-        .arg(format!("{gcc32}/crtbeginS.o"))
-        .arg(format!("-L{gcc32}"))
-        .arg(format!("-L{lib32}"))
-        .arg(&obj)
-        .args(["-lgcc", "-lgcc_s", "-lc", "-lgcc"])
-        .arg(format!("{gcc32}/crtendS.o"))
-        .arg(format!("{lib32}/crtn.o"))
-        .output()
-        .expect("run bald");
-    assert!(
-        out.status.success(),
-        "bald failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    link_glibc32(&glibc, &exe, true, &["-z", "now"], &[&obj]);
     let ran = run(&exe);
     assert_eq!(ran.status.code(), Some(0));
     let text = String::from_utf8_lossy(&ran.stdout);
@@ -759,10 +648,11 @@ fn i386_ifunc_resolves_at_startup() {
         eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
         return;
     }
-    let Some((gcc32, lib32)) = glibc32() else {
+    let Some(glibc) = glibc32() else {
         eprintln!("skipping: no 32-bit glibc runtime on this host");
         return;
     };
+    let (gcc32, lib32) = &glibc;
     let t = T::new();
     let src = t.path("ifunc.c");
     std::fs::write(
@@ -771,59 +661,18 @@ fn i386_ifunc_resolves_at_startup() {
     )
     .expect("write");
     let obj = t.path("ifunc.o");
-    let cc = Command::new("cc")
-        .args(["-m32", "-c", "-o"])
-        .arg(&obj)
-        .arg(&src)
-        .output()
-        .expect("cc");
-    if !cc.status.success() {
+    if !cc32(&src, &obj, &[]).status.success() {
         eprintln!("note: this compiler cannot build a 32-bit ifunc, skipping");
         return;
     }
 
     // Dynamic: the loader runs the resolver out of the PLT relocation table.
     let exe = t.path("ifunc-dyn");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "-m",
-            "elf_i386",
-            "--eh-frame-hdr",
-            "--hash-style=gnu",
-            "-dynamic-linker",
-            "/lib/ld-linux.so.2",
-            "-pie",
-            "-z",
-            "now",
-            "-o",
-        ])
-        .arg(&exe)
-        .arg(format!("{lib32}/Scrt1.o"))
-        .arg(format!("{lib32}/crti.o"))
-        .arg(format!("{gcc32}/crtbeginS.o"))
-        .arg(format!("-L{gcc32}"))
-        .arg(format!("-L{lib32}"))
-        .arg(&obj)
-        .args(["-lgcc", "-lgcc_s", "-lc", "-lgcc"])
-        .arg(format!("{gcc32}/crtendS.o"))
-        .arg(format!("{lib32}/crtn.o"))
-        .output()
-        .expect("run bald");
-    assert!(
-        out.status.success(),
-        "bald failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    link_glibc32(&glibc, &exe, true, &["-z", "now"], &[&obj]);
     let ran = run(&exe);
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "42\n");
     assert_eq!(ran.status.code(), Some(0));
-    let relocs = Command::new(readelf())
-        .args(["-r", "-W"])
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    let relocs = String::from_utf8_lossy(&relocs.stdout);
+    let relocs = readelf_stdout(&["-r", "-W"], &exe);
     assert!(relocs.contains("R_386_IRELATIVE"), "{relocs}");
     // In the PLT table, where the loader reads it after the JUMP_SLOTs — a
     // resolver may call through the PLT, and those slots must be live by
@@ -870,12 +719,7 @@ fn i386_ifunc_resolves_at_startup() {
     let ran = run(&exe);
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "42\n");
     assert_eq!(ran.status.code(), Some(0));
-    let syms = Command::new(readelf())
-        .args(["-s", "-W"])
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    let syms = String::from_utf8_lossy(&syms.stdout);
+    let syms = readelf_stdout(&["-s", "-W"], &exe);
     // The 32-bit spellings, which is what glibc's static startup looks for.
     assert!(syms.contains("__rel_iplt_start"), "{syms}");
     assert!(syms.contains("__rel_iplt_end"), "{syms}");
