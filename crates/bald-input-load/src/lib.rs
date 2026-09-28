@@ -1,5 +1,8 @@
+use std::borrow::Cow;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, Result};
 use memmap2::Mmap;
@@ -7,13 +10,26 @@ use memmap2::Mmap;
 use bald_input_cache_state as cache;
 use bald_input_name::metadata_identity;
 use bald_input_storage::LinkStorage;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// A poisoned lock means another thread already panicked; take the guard and
+/// let that error surface.
+trait LockIgnoringPoison<T> {
+    fn lock_ignoring_poison(&self) -> MutexGuard<'_, T>;
+}
+
+impl<T> LockIgnoringPoison<T> for Mutex<T> {
+    fn lock_ignoring_poison(&self) -> MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
 
 pub type Remap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
 
 #[cfg(target_os = "linux")]
 type MappingKey = (u64, u64, u64, i64, i64, i64, i64);
 #[cfg(target_os = "linux")]
-type SharedMapping<'a> = std::sync::Arc<std::sync::Mutex<Option<&'a [u8]>>>;
+type SharedMapping<'a> = std::sync::Arc<Mutex<Option<&'a [u8]>>>;
 
 #[cfg(target_os = "linux")]
 const LOAD_SHARDS: usize = 64;
@@ -28,21 +44,20 @@ fn load_shard(key: &impl std::hash::Hash) -> usize {
 pub struct InputContext<'a> {
     storage: &'a LinkStorage,
     cache: cache::CacheRecorder<'a>,
-    dependencies: std::sync::Mutex<Vec<PathBuf>>,
+    dependencies: Mutex<Vec<PathBuf>>,
     record_dependencies: bool,
     verbose: bool,
     remap: Option<Remap>,
     sysroot: Option<PathBuf>,
-    cleanup_pool: std::sync::Mutex<Option<&'a rayon::ThreadPool>>,
+    cleanup_pool: Mutex<Option<&'a rayon::ThreadPool>>,
     // Both tables are touched once per mapped input by every loading worker;
     // shard them so a debug link's thousands of large inputs do not queue on
     // one mutex.
     #[cfg(target_os = "linux")]
-    mapped_inputs: [std::sync::Mutex<Vec<&'a Mmap>>; LOAD_SHARDS],
+    mapped_inputs: [Mutex<Vec<&'a Mmap>>; LOAD_SHARDS],
     #[cfg(target_os = "linux")]
-    shared_mappings:
-        [std::sync::Mutex<rustc_hash::FxHashMap<MappingKey, SharedMapping<'a>>>; LOAD_SHARDS],
-    read_medium_windows_inputs: std::sync::atomic::AtomicBool,
+    shared_mappings: [Mutex<FxHashMap<MappingKey, SharedMapping<'a>>>; LOAD_SHARDS],
+    read_medium_windows_inputs: AtomicBool,
     /// Known-length inputs up to this size are read instead of mapped.
     read_cutoff: usize,
 }
@@ -59,19 +74,17 @@ impl<'a> InputContext<'a> {
         Self {
             storage,
             cache,
-            dependencies: std::sync::Mutex::new(Vec::new()),
+            dependencies: Mutex::new(Vec::new()),
             record_dependencies,
             verbose,
             remap,
             sysroot: None,
-            cleanup_pool: std::sync::Mutex::new(None),
+            cleanup_pool: Mutex::new(None),
             #[cfg(target_os = "linux")]
-            mapped_inputs: std::array::from_fn(|_| std::sync::Mutex::new(Vec::new())),
+            mapped_inputs: std::array::from_fn(|_| Mutex::new(Vec::new())),
             #[cfg(target_os = "linux")]
-            shared_mappings: std::array::from_fn(|_| {
-                std::sync::Mutex::new(rustc_hash::FxHashMap::default())
-            }),
-            read_medium_windows_inputs: std::sync::atomic::AtomicBool::new(false),
+            shared_mappings: std::array::from_fn(|_| Mutex::new(FxHashMap::default())),
+            read_medium_windows_inputs: AtomicBool::new(false),
             read_cutoff: bald_performance_policy::input::PRODUCTION.read_cutoff(None),
         }
     }
@@ -147,7 +160,7 @@ impl<'a> InputContext<'a> {
     /// Retain a completed link's executor so input cleanup can reuse its workers.
     pub fn retain_executor(&self, pool: rayon::ThreadPool) -> &'a rayon::ThreadPool {
         let pool = self.storage.retain(pool);
-        *self.cleanup_pool.lock().unwrap_or_else(|p| p.into_inner()) = Some(pool);
+        *self.cleanup_pool.lock_ignoring_poison() = Some(pool);
         pool
     }
 
@@ -162,7 +175,7 @@ impl<'a> InputContext<'a> {
             let mappings: Vec<&Mmap> = self
                 .mapped_inputs
                 .iter()
-                .flat_map(|shard| shard.lock().unwrap_or_else(|p| p.into_inner()).clone())
+                .flat_map(|shard| shard.lock_ignoring_poison().clone())
                 .collect();
             // Below this scale, extra madvise calls and worker startup can
             // cost more than the ordinary teardown they replace.
@@ -190,7 +203,7 @@ impl<'a> InputContext<'a> {
             let limit = if mapped_bytes < 2 << 30 { 4 } else { 16 };
             let workers = requested_workers.clamp(1, limit).min(chunks.len());
             let discard = || loop {
-                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let index = next.fetch_add(1, Ordering::Relaxed);
                 let Some(&(address, len)) = chunks.get(index) else {
                     break;
                 };
@@ -200,7 +213,7 @@ impl<'a> InputContext<'a> {
                     libc::madvise(address as *mut _, len, libc::MADV_DONTNEED);
                 }
             };
-            let pool = *self.cleanup_pool.lock().unwrap_or_else(|p| p.into_inner());
+            let pool = *self.cleanup_pool.lock_ignoring_poison();
             if let Some(pool) = pool {
                 use rayon::prelude::*;
                 let workers = requested_workers
@@ -224,25 +237,23 @@ impl<'a> InputContext<'a> {
     /// address-space teardown cost; very large archives remain lazily mapped.
     pub fn read_medium_windows_inputs(&self) {
         self.read_medium_windows_inputs
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+            .store(true, Ordering::Relaxed);
     }
 
     /// Restore dependency reporting when a backend reuses a cached input ledger.
     pub fn record_cached_dependency(&self, path: &Path) {
         if self.record_dependencies {
             self.dependencies
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
+                .lock_ignoring_poison()
                 .push(path.to_path_buf());
         }
     }
 
     /// Every path opened by this invocation, first occurrence only.
     pub fn dependencies(&self) -> Vec<PathBuf> {
-        let mut seen = rustc_hash::FxHashSet::default();
+        let mut seen = FxHashSet::default();
         self.dependencies
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .lock_ignoring_poison()
             .iter()
             .filter(|path| seen.insert((*path).clone()))
             .cloned()
@@ -340,15 +351,15 @@ fn mmap_input_meta_impl<'link>(
 /// `--remap-inputs`: a rule set that rewrites an input path just before it is
 /// opened. The result is still a logical path: `--chroot` rebases it only at
 /// the open, so dependency records and diagnostics keep the logical name.
-fn remapped<'a>(context: &InputContext<'_>, path: &'a Path) -> std::borrow::Cow<'a, Path> {
+fn remapped<'a>(context: &InputContext<'_>, path: &'a Path) -> Cow<'a, Path> {
     match context.remap.as_ref().and_then(|remap| remap(path)) {
         Some(to) => {
             if context.verbose {
                 eprintln!("bald: remapping {} to {}", path.display(), to.display());
             }
-            std::borrow::Cow::Owned(to)
+            Cow::Owned(to)
         }
-        None => std::borrow::Cow::Borrowed(path),
+        None => Cow::Borrowed(path),
     }
 }
 
@@ -415,18 +426,14 @@ fn mmap_opened_hinted<'link>(
     if context.record_dependencies {
         context
             .dependencies
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .lock_ignoring_poison()
             .push(path.to_path_buf());
     }
     if context.verbose {
         eprintln!("bald: attempt to open {} succeeded", path.display());
     }
     #[cfg(windows)]
-    if context
-        .read_medium_windows_inputs
-        .load(std::sync::atomic::Ordering::Relaxed)
-    {
+    if context.read_medium_windows_inputs.load(Ordering::Relaxed) {
         use std::io::Read;
         let len = known_len.or_else(|| {
             file.metadata()
@@ -443,14 +450,12 @@ fn mmap_opened_hinted<'link>(
             return Ok((context.storage().retain(bytes), None));
         }
     }
-    // Small files are read into the arena instead of mmapped. mmap takes the
-    // process-wide mmap_lock, while a plain read measured over twice as fast
-    // on 2,000 small objects and also avoids later page faults. A known size
-    // permits a larger read because no failed probe has to be abandoned.
+    // Small files are read into the arena instead of mmapped: mmap takes the
+    // process-wide mmap_lock, while a plain read is much faster for small
+    // objects and also avoids later page faults. A known size permits a larger
+    // read because no failed probe has to be abandoned.
     let staged = match known_len {
-        // Passing a known length to MmapOptions below suppresses its fstat;
-        // below the cutoff it also turns the old probe+EOF read into one
-        // exact read.
+        // Below the cutoff a known length allows one exact read.
         Some(len) if len <= context.read_cutoff => context.storage().with_arena(|arena| {
             let buf = arena.alloc(len);
             let n = read_full(file, buf)?;
@@ -515,12 +520,11 @@ fn mmap_opened_hinted<'link>(
             meta.ctime_nsec(),
         );
         let slot = context.shared_mappings[load_shard(&key)]
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+            .lock_ignoring_poison()
             .entry(key)
             .or_default()
             .clone();
-        let mut mapped = slot.lock().unwrap_or_else(|p| p.into_inner());
+        let mut mapped = slot.lock_ignoring_poison();
         if let Some(bytes) = *mapped {
             return Ok((bytes, None));
         }
@@ -537,28 +541,11 @@ fn map_large<'link>(
     file: &File,
     known_len: Option<usize>,
 ) -> Result<&'link [u8]> {
-    // Opening inputs does not scale, and it is worth knowing by how much:
-    // instrumented on the mold self-link (715 inputs), the SUMMED per-input
-    // work is 36.99 ms at one thread, 52.00 at four and 117.46 at sixteen —
-    // the same work costs 3.18x more CPU when sixteen workers do it. Each
-    // `mmap` takes the process's mmap_lock in WRITE mode, which blocks every
-    // other worker's page faults. That is the effect `pool::build_sized`
-    // is sizing around.
-    //
-    // Serialising the syscall was tried: a global mutex here cuts the summed
-    // work (77.29 -> 67.17 ms) and even the expand phase's own wall clock
-    // (6.13 -> 5.17 ms), but LOSES on the full link — paired A/B, n=21,
-    // median ratio 1.111 on W6 and 1.004 on W10, with a 3-input control at
-    // 0.999. Serialising 715 syscalls puts ~1.4 ms on the critical path to
-    // remove contention the pool was already overlapping. A bounded gate was
-    // then tested too — round-robin over N mutexes so N
-    // threads may enter `mmap` at once, swept N = 1, 2, 4, 8 against
-    // ungated, n=13 paired. Ungated wins or ties everywhere: on W6
-    // 1.000 against 1.671 / 1.443 / 1.755 / 1.066, on W10 1.000 against
-    // 1.155 / 0.992 / 1.049 / 1.056. The best gated result is 0.992, inside
-    // the noise. The contention is real but the pool already overlaps it;
-    // every way of throttling the syscall costs the critical path more than
-    // it recovers.
+    // Each `mmap` takes the process's mmap_lock in write mode, blocking every
+    // other worker's page faults, so opening inputs does not scale; the pool
+    // is sized around that. Serializing or gating the syscall was measured
+    // slower on full links: the pool already overlaps the contention, and
+    // throttling puts more on the critical path than it recovers.
     // SAFETY: standard mmap caveat — the mapping is UB if the file is
     // concurrently truncated. Every linker accepts this.
     let mmap = match known_len {
@@ -567,17 +554,14 @@ fn map_large<'link>(
     }
     .with_context(|| format!("cannot mmap {}", path.display()))?;
     // No per-file advice. WILLNEED/POPULATE was measured slower, and
-    // MADV_RANDOM on large links cost more still: each call takes mmap_lock
-    // for write (half of Chrome debug's lock waits while loading), and with
-    // uncached inputs it turns every fault into a synchronous 4 KiB read
-    // (Clang debug 13.9 s against 2.5 s). Demand paging plus the kernel's
-    // normal readahead wins.
+    // MADV_RANDOM more so: each call takes mmap_lock for write, and with
+    // uncached inputs it turns every fault into a synchronous 4 KiB read.
+    // Demand paging plus the kernel's normal readahead wins.
     let mmap = context.storage().retain(mmap);
     #[cfg(target_os = "linux")]
     if mmap.len() >= 64 << 10 {
         context.mapped_inputs[load_shard(&(mmap.as_ptr() as usize))]
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+            .lock_ignoring_poison()
             .push(mmap);
     }
     Ok(mmap)
@@ -586,23 +570,17 @@ fn map_large<'link>(
 /// Read from the start of `file` via pread until `buf` is full or EOF,
 /// returning the byte count. Tolerates short reads.
 fn read_full(file: &File, buf: &mut [u8]) -> std::io::Result<usize> {
-    read_at_full(file, buf, 0)
-}
-
-/// pread into `buf` starting at file offset `off` until full or EOF,
-/// returning the byte count. Tolerates short reads.
-fn read_at_full(file: &File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
     let mut done = 0usize;
     while done < buf.len() {
         #[cfg(unix)]
         let n = {
             use std::os::unix::fs::FileExt;
-            file.read_at(&mut buf[done..], off + done as u64)?
+            file.read_at(&mut buf[done..], done as u64)?
         };
         #[cfg(windows)]
         let n = {
             use std::os::windows::fs::FileExt;
-            file.seek_read(&mut buf[done..], off + done as u64)?
+            file.seek_read(&mut buf[done..], done as u64)?
         };
         if n == 0 {
             break;

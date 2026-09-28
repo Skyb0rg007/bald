@@ -3,16 +3,17 @@ use std::mem::size_of;
 use anyhow::{Context, Result, bail};
 
 use bald_elf::{
-    Arch, EI_OSABI, ELFOSABI_GNU, ET_REL, GRP_COMDAT, SHF_COMPRESSED, SHN_LORESERVE, SHN_UNDEF,
-    SHN_XINDEX, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_LLVM_CALL_GRAPH_PROFILE,
-    SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS, SHT_NULL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
-    SHT_SYMTAB_SHNDX,
+    Arch, EI_OSABI, EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ELFCLASS32, ELFDATA2MSB, ELFOSABI_GNU,
+    ET_REL, GRP_COMDAT, SHF_COMPRESSED, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_CREL, SHT_GROUP,
+    SHT_LLVM_ADDRSIG, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS,
+    SHT_NULL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_elf64_view::Elf64View;
 use bald_input_cache_format::Key;
 use bald_input_cache_state::{CacheRead, CacheRecorder};
 use bald_input_cache_store::{CachedParseTables, ParsedFileRecord, lookup, record};
+use bald_input_decompress::{decompress_section, section_data};
 use bald_input_elf32 as elf32;
 use bald_input_fingerprint::probe_hash;
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
@@ -22,6 +23,7 @@ use bald_input_types::{
     COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId,
     SectionNameLength,
 };
+use rustc_hash::FxHashMap;
 
 fn aligned_slice<'link, T: bytemuck::Pod>(
     storage: &'link LinkStorage,
@@ -79,12 +81,9 @@ fn section_name_is_lazy(sh_type: u32) -> bool {
     )
 }
 
-/// Parse, or classify as LTO input. With `probe_lto`, returns `None` as
-/// soon as a `.gnu.lto_*` section name is seen — the caller hands the
-/// raw bytes to the linker plugin instead of linking them.
-/// Returns the object already arena-boxed: constructing in place spares
-/// each caller two ~150-byte `ObjectFile` moves through result rewraps
-/// (measured per-file on the profile).
+/// How one object is parsed. With `probe_lto`, parsing stops as soon as a
+/// `.gnu.lto_*` section name is seen — the caller hands the raw bytes to the
+/// linker plugin instead of linking them.
 #[derive(Clone, Copy)]
 struct ParseOptions<'link> {
     cache: CacheRecorder<'link>,
@@ -213,26 +212,25 @@ fn parse_headers<'link>(
     })
 }
 
-/// One fused walk over the section headers. This used to be five
-/// separate passes (bounds validation, symtab search, slim-LTO name
-/// probe, RELA/GROUP mapping, compressed-section scan) plus a
-/// pre-parse `.gnu.lto_*` probe by the caller; each pass re-fetched
-/// headers and names. The single sweep reads each header once and
-/// each section name at most once.
+/// One fused walk over the section headers: bounds validation, the symtab
+/// search, the LTO and compressed-name probes, and RELA/GROUP mapping read
+/// each header once and each section name at most once.
 fn scan_sections<'link>(
     name: &str,
     headers: Headers<'link>,
     options: ParseOptions<'link>,
 ) -> Result<Option<SectionScan<'link>>> {
-    let mut symtab: Option<&Shdr> = None;
-    let mut shndx_ext_hdr: Option<&Shdr> = None;
-    let mut group_sections = Vec::new();
-    let mut any_rela = false;
-    let mut any_compressed = false;
-    let mut any_lto_name = false;
-    let mut has_linkonce = false;
-    let mut has_cg_profile = false;
-    let mut has_deplibs = false;
+    let mut scan = SectionScan {
+        symtab: None,
+        shndx_ext: None,
+        groups: Vec::new(),
+        has_relocations: false,
+        has_compressed: false,
+        has_lto: false,
+        has_linkonce: false,
+        has_cg_profile: false,
+        has_deplibs: false,
+    };
     for (i, shdr) in headers.sections.iter().enumerate() {
         if shdr.sh_name as usize >= headers.shstrtab.len() {
             let offset = shdr.sh_name;
@@ -257,21 +255,21 @@ fn scan_sections<'link>(
                 if options.probe_lto {
                     return Ok(None);
                 }
-                any_lto_name = true;
+                scan.has_lto = true;
             }
-            has_linkonce |= nm.starts_with(b".gnu.linkonce.");
+            scan.has_linkonce |= nm.starts_with(b".gnu.linkonce.");
         }
         if shdr.sh_flags & SHF_COMPRESSED != 0 || nm.starts_with(b".zdebug_") {
-            any_compressed = true;
+            scan.has_compressed = true;
         }
         match shdr.sh_type {
             SHT_NULL | SHT_NOBITS => continue,
-            SHT_SYMTAB => symtab = symtab.or(Some(shdr)),
-            SHT_SYMTAB_SHNDX => shndx_ext_hdr = shndx_ext_hdr.or(Some(shdr)),
-            SHT_RELA | SHT_CREL => any_rela = true,
-            SHT_LLVM_CALL_GRAPH_PROFILE => has_cg_profile = true,
-            SHT_LLVM_DEPENDENT_LIBRARIES => has_deplibs = true,
-            SHT_GROUP => group_sections.push(SectionId::from_usize_unchecked(i)),
+            SHT_SYMTAB => scan.symtab = scan.symtab.or(Some(shdr)),
+            SHT_SYMTAB_SHNDX => scan.shndx_ext = scan.shndx_ext.or(Some(shdr)),
+            SHT_RELA | SHT_CREL => scan.has_relocations = true,
+            SHT_LLVM_CALL_GRAPH_PROFILE => scan.has_cg_profile = true,
+            SHT_LLVM_DEPENDENT_LIBRARIES => scan.has_deplibs = true,
+            SHT_GROUP => scan.groups.push(SectionId::from_usize_unchecked(i)),
             _ => {}
         }
         // Every section that carries file content must lie within the
@@ -291,17 +289,7 @@ fn scan_sections<'link>(
             );
         }
     }
-    Ok(Some(SectionScan {
-        symtab,
-        shndx_ext: shndx_ext_hdr,
-        groups: group_sections,
-        has_relocations: any_rela,
-        has_compressed: any_compressed,
-        has_lto: any_lto_name,
-        has_linkonce,
-        has_cg_profile,
-        has_deplibs,
-    }))
+    Ok(Some(scan))
 }
 
 fn parse_symbol_tables<'link>(
@@ -432,7 +420,7 @@ fn reject_slim_lto(
     Ok(())
 }
 
-type DecompressedSections<'link> = rustc_hash::FxHashMap<u32, (&'link [u8], u64)>;
+type DecompressedSections<'link> = FxHashMap<u32, (&'link [u8], u64)>;
 
 fn parse_compressed_sections<'link>(
     storage: &'link LinkStorage,
@@ -443,7 +431,7 @@ fn parse_compressed_sections<'link>(
     // Decompress SHF_COMPRESSED sections (compiled with -gz) up front so
     // every downstream consumer — sizing, copying, relocation offsets —
     // sees the uncompressed content the relocations were computed against.
-    let mut decompressed = rustc_hash::FxHashMap::default();
+    let mut decompressed = FxHashMap::default();
     if has_compressed {
         for (i, shdr) in headers.sections.iter().enumerate() {
             let is_zdebug = name_at(headers.shstrtab, shdr.sh_name).starts_with(b".zdebug_");
@@ -511,36 +499,31 @@ fn global_symbol_metadata<'link>(
     // global. Build this before COMDAT decoding: most group signatures
     // name a global symbol, so their metadata can be reused instead of
     // scanning and hashing the same long mangled name twice.
-    if symbols.symbols.len() > symbols.first_global {
-        let nglobals = symbols.symbols.len() - symbols.first_global;
-        match lookup.tables {
-            Some(tables) => tables.globals,
-            None => match prehashed_globals {
-                Some(metadata) if metadata.len() == nglobals => metadata,
-                _ => {
-                    // SAFETY: GsymMeta has the same width as each Sym in the
-                    // already-valid suffix that supplies this count.
-                    let m = storage.with_arena(|arena| {
-                        // SAFETY: GsymMeta has the same width as each Sym in
-                        // the already-valid suffix that supplies this count.
-                        unsafe { arena.slice_zeroed_trusted_len::<GsymMeta>(nglobals) }
-                    });
-                    for (i, sym) in symbols.symbols[symbols.first_global..].iter().enumerate() {
-                        let (nm, h, c) = c_str_hash2(name_hash_keys, symbols.strtab, sym.st_name);
-                        m[i] = GsymMeta {
-                            len: nm.len() as u32,
-                            _pad: 0,
-                            h,
-                            c,
-                        };
-                    }
-                    m
-                }
-            },
-        }
-    } else {
-        &[]
+    if symbols.symbols.len() <= symbols.first_global {
+        return &[];
     }
+    let nglobals = symbols.symbols.len() - symbols.first_global;
+    if let Some(tables) = lookup.tables {
+        return tables.globals;
+    }
+    if let Some(metadata) = prehashed_globals.filter(|metadata| metadata.len() == nglobals) {
+        return metadata;
+    }
+    let m = storage.with_arena(|arena| {
+        // SAFETY: GsymMeta has the same width as each Sym in the
+        // already-valid suffix that supplies this count.
+        unsafe { arena.slice_zeroed_trusted_len::<GsymMeta>(nglobals) }
+    });
+    for (i, sym) in symbols.symbols[symbols.first_global..].iter().enumerate() {
+        let (nm, h, c) = c_str_hash2(name_hash_keys, symbols.strtab, sym.st_name);
+        m[i] = GsymMeta {
+            len: nm.len() as u32,
+            _pad: 0,
+            h,
+            c,
+        };
+    }
+    m
 }
 
 #[expect(
@@ -565,114 +548,105 @@ fn parse_comdat_tables<'link>(
             signatures: &[],
         });
     }
-    let tables = {
-        let empty = ComdatGroup {
-            confirm: 0,
-            members: &[],
-            sig_len: 0,
-            shard: 0,
-        };
+    let empty = ComdatGroup {
+        confirm: 0,
+        members: &[],
+        sig_len: 0,
+        shard: 0,
+    };
+    let (out, sig_out) = storage.with_arena(|arena| {
         // SAFETY: there can be at most one group per Shdr; both output
         // records are no larger than that validated input record.
-        let (out, sig_out) = storage.with_arena(|arena| {
-            // SAFETY: there can be at most one group per Shdr; both output
-            // records are no larger than that validated input record.
-            unsafe {
-                (
-                    arena.slice_trusted_len(scan.groups.len(), empty),
-                    arena.slice_zeroed_trusted_len::<GsymMeta>(scan.groups.len()),
-                )
-            }
-        });
-        let cached_sigs = lookup.tables.map(|tables| tables.comdat_signatures);
-        let mut shard_counts = [0u32; NAME_SHARDS];
-        let mut n = 0usize;
-        for &gsec in &scan.groups {
-            let shdr = &headers.sections[gsec.index()];
-            let count = (shdr.sh_size / 4) as usize;
-            let content = aligned_slice::<u32>(
-                storage,
-                headers.data,
-                shdr.sh_offset,
-                count,
-                "section group",
+        unsafe {
+            (
+                arena.slice_trusted_len(scan.groups.len(), empty),
+                arena.slice_zeroed_trusted_len::<GsymMeta>(scan.groups.len()),
             )
-            .with_context(|| format!("{name}: bad section group"))?;
-            if content.is_empty() || content[0] & GRP_COMDAT == 0 {
-                continue;
-            }
-            let sig_idx = shdr.sh_info as usize;
-            if sig_idx >= symbols.symbols.len() {
-                bail!("{name}: group signature symbol index out of range");
-            }
-            let st_name = symbols.symbols[sig_idx].st_name as usize;
-            if st_name >= symbols.strtab.len() {
-                bail!("{name}: group signature name offset out of range");
-            }
-            // Row n of the cached table IS the n-th emitted group —
-            // the emission order is a pure function of the file
-            // bytes the validators pinned down.
-            let known = cached_sigs.and_then(|s| s.get(n)).copied().or_else(|| {
-                (sig_idx >= symbols.first_global).then(|| globals[sig_idx - symbols.first_global])
-            });
-            let (sig, hash, confirm) = match known.and_then(|GsymMeta { len, h, c, .. }| {
+        }
+    });
+    let cached_sigs = lookup.tables.map(|tables| tables.comdat_signatures);
+    let mut shard_counts = [0u32; NAME_SHARDS];
+    let mut n = 0usize;
+    for &gsec in &scan.groups {
+        let shdr = &headers.sections[gsec.index()];
+        let count = (shdr.sh_size / 4) as usize;
+        let content = aligned_slice::<u32>(
+            storage,
+            headers.data,
+            shdr.sh_offset,
+            count,
+            "section group",
+        )
+        .with_context(|| format!("{name}: bad section group"))?;
+        if content.is_empty() || content[0] & GRP_COMDAT == 0 {
+            continue;
+        }
+        let sig_idx = shdr.sh_info as usize;
+        if sig_idx >= symbols.symbols.len() {
+            bail!("{name}: group signature symbol index out of range");
+        }
+        let st_name = symbols.symbols[sig_idx].st_name as usize;
+        if st_name >= symbols.strtab.len() {
+            bail!("{name}: group signature name offset out of range");
+        }
+        // Row n of the cached table IS the n-th emitted group —
+        // the emission order is a pure function of the file
+        // bytes the validators pinned down.
+        let known = cached_sigs.and_then(|s| s.get(n)).copied().or_else(|| {
+            (sig_idx >= symbols.first_global).then(|| globals[sig_idx - symbols.first_global])
+        });
+        let (sig, hash, confirm) = known
+            .and_then(|GsymMeta { len, h, c, .. }| {
                 symbols
                     .strtab
                     .get(st_name..)
                     .and_then(|rest| rest.get(..len as usize))
                     .map(|sig| (sig, h, c))
-            }) {
-                Some(x) => x,
-                None => {
-                    let (nm, h, c) = c_str_hash2(
-                        name_hash_keys,
-                        symbols.strtab,
-                        symbols.symbols[sig_idx].st_name,
-                    );
-                    (nm, h, c)
-                }
-            };
-            sig_out[n] = GsymMeta {
-                len: sig.len() as u32,
-                _pad: 0,
-                h: hash,
-                c: confirm,
-            };
-            let shard = (hash as usize & (NAME_SHARDS - 1)) as u8;
-            out[n] = ComdatGroup {
-                confirm,
-                members: bytemuck::cast_slice(&content[1..]),
-                sig_len: sig.len() as u32,
-                shard,
-            };
-            shard_counts[usize::from(shard)] += 1;
-            n += 1;
-        }
-        let mut offsets = [0u32; NAME_SHARDS + 1];
-        for sh in 0..NAME_SHARDS {
-            offsets[sh + 1] = offsets[sh] + shard_counts[sh];
-        }
-        // SAFETY: `n` cannot exceed the already-valid group output above and
-        // ComdatGroupId is smaller than one group record.
-        let order = storage.with_arena(|arena| {
-            // SAFETY: `n` cannot exceed the already-valid group output above
-            // and ComdatGroupId is smaller than one group record.
-            unsafe { arena.slice_zeroed_trusted_len::<ComdatGroupId>(n) }
-        });
-        let mut cursor = offsets;
-        for (gi, g) in out[..n].iter().enumerate() {
-            let sh = g.shard_index();
-            order[cursor[sh] as usize] = ComdatGroupId::from_usize_unchecked(gi);
-            cursor[sh] += 1;
-        }
-        ComdatTables {
-            groups: &out[..n],
-            order: &*order,
-            offsets: storage.with_arena(|arena| &*arena.boxed(offsets)),
-            signatures: &sig_out[..n],
-        }
-    };
-    Ok(tables)
+            })
+            .unwrap_or_else(|| {
+                c_str_hash2(
+                    name_hash_keys,
+                    symbols.strtab,
+                    symbols.symbols[sig_idx].st_name,
+                )
+            });
+        sig_out[n] = GsymMeta {
+            len: sig.len() as u32,
+            _pad: 0,
+            h: hash,
+            c: confirm,
+        };
+        let shard = (hash as usize & (NAME_SHARDS - 1)) as u8;
+        out[n] = ComdatGroup {
+            confirm,
+            members: bytemuck::cast_slice(&content[1..]),
+            sig_len: sig.len() as u32,
+            shard,
+        };
+        shard_counts[usize::from(shard)] += 1;
+        n += 1;
+    }
+    let mut offsets = [0u32; NAME_SHARDS + 1];
+    for sh in 0..NAME_SHARDS {
+        offsets[sh + 1] = offsets[sh] + shard_counts[sh];
+    }
+    let order = storage.with_arena(|arena| {
+        // SAFETY: `n` cannot exceed the already-valid group output above
+        // and ComdatGroupId is smaller than one group record.
+        unsafe { arena.slice_zeroed_trusted_len::<ComdatGroupId>(n) }
+    });
+    let mut cursor = offsets;
+    for (gi, g) in out[..n].iter().enumerate() {
+        let sh = g.shard_index();
+        order[cursor[sh] as usize] = ComdatGroupId::from_usize_unchecked(gi);
+        cursor[sh] += 1;
+    }
+    Ok(ComdatTables {
+        groups: &out[..n],
+        order: &*order,
+        offsets: storage.with_arena(|arena| &*arena.boxed(offsets)),
+        signatures: &sig_out[..n],
+    })
 }
 
 fn section_name_lengths<'link>(
@@ -687,8 +661,6 @@ fn section_name_lengths<'link>(
             tables.section_name_lengths
         }
         _ => {
-            // SAFETY: one four-byte length corresponds to each much larger
-            // Shdr in this already-valid section table.
             let lengths = storage.with_arena(|arena| {
                 // SAFETY: one four-byte length corresponds to each much
                 // larger Shdr in this already-valid section table.
@@ -701,7 +673,7 @@ fn section_name_lengths<'link>(
                     SectionNameLength::LAZY
                 } else {
                     SectionNameLength::from_validated_length(
-                        c_str_link(headers.shstrtab, shdr.sh_name).len(),
+                        c_str(headers.shstrtab, shdr.sh_name).len(),
                     )
                 };
             }
@@ -710,28 +682,15 @@ fn section_name_lengths<'link>(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "object parsing keeps independent inputs explicit instead of rebuilding a context bag"
-)]
+/// Parse one object, already arena-boxed: constructing in place spares each
+/// caller moves of the wide `ObjectFile` through result rewraps.
 fn object_parse_impl<'link>(
     storage: &'link LinkStorage,
-    cache_session: CacheRecorder<'link>,
     name: &'link str,
     data: &'link [u8],
-    probe_lto: bool,
-    allow_slim_lto: bool,
-    cache_key: Option<Key<'link>>,
-    prehashed_globals: Option<&'link [GsymMeta]>,
+    options: ParseOptions<'link>,
 ) -> Result<ObjectParse<'link>> {
     let name_hash_keys = storage.name_hash().keys();
-    let options = ParseOptions {
-        cache: cache_session,
-        probe_lto,
-        allow_slim_lto,
-        cache_key,
-        prehashed_globals,
-    };
     let headers = parse_headers(storage, name, data)?;
     let Some(scan) = scan_sections(name, headers, options)? else {
         return Ok(ObjectParse::Lto);
@@ -798,8 +757,8 @@ fn object_parse_impl<'link>(
             cache_record,
             data: headers.data,
             e_machine: headers.ehdr.e_machine,
-            elf32: headers.ehdr.e_ident[bald_elf::EI_WIDENED_ELF32] == bald_elf::ELFCLASS32,
-            big_endian: headers.ehdr.e_ident[bald_elf::EI_TRANSCODED_MSB] == bald_elf::ELFDATA2MSB,
+            elf32: headers.ehdr.e_ident[EI_WIDENED_ELF32] == ELFCLASS32,
+            big_endian: headers.ehdr.e_ident[EI_TRANSCODED_MSB] == ELFDATA2MSB,
             e_flags: headers.ehdr.e_flags,
             gnu_osabi: headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
             has_linkonce: scan.has_linkonce,
@@ -825,19 +784,9 @@ fn object_parse_impl<'link>(
     })))
 }
 
-use bald_input_decompress::{decompress_section, section_data};
-
-#[inline]
-fn c_str_link(strtab: &[u8], offset: u32) -> &[u8] {
-    c_str(strtab, offset)
-}
-
-/// Fully parse an object, realigning archive-member bytes when the ar
-/// format's 2-byte alignment breaks our zero-copy Pod casts.
 /// Parse an object during expansion, where a linker plugin may claim LTO
 /// input: `None` means the file carries `.gnu.lto_*` sections and stays raw
-/// for the claim pass. One walk decides both — the separate `is_lto_bytes`
-/// pre-probe re-read every section header and name.
+/// for the claim pass. One section walk decides both.
 pub fn parse_object_or_lto<'link>(
     storage: &'link LinkStorage,
     cache_session: CacheRecorder<'link>,
@@ -848,27 +797,37 @@ pub fn parse_object_or_lto<'link>(
     if is_bitcode(data) {
         return Ok(None);
     }
-    let parsed = object_parse_impl(
-        storage,
-        cache_session,
-        name,
-        data,
-        true,
-        false,
+    let options = ParseOptions {
+        cache: cache_session,
+        probe_lto: true,
+        allow_slim_lto: false,
         cache_key,
-        None,
-    )
-    .with_context(|| format!("failed to parse {name}"))?;
+        prehashed_globals: None,
+    };
+    let parsed = object_parse_impl(storage, name, data, options)
+        .with_context(|| format!("failed to parse {name}"))?;
     Ok(match parsed {
         ObjectParse::Object(object) => Some(object),
         ObjectParse::Lto => None,
     })
 }
 
+/// Fully parse an object. A 2-aligned archive member is not copied whole:
+/// parse borrows the bulk section content in place and aligns only the small
+/// structural tables (headers/symbols/relocations) via `aligned_slice`.
 pub fn parse_object<'link>(
     storage: &'link LinkStorage,
     name: &'link str,
     data: &'link [u8],
+) -> Result<&'link mut ObjectFile<'link>> {
+    parse_non_lto(storage, name, data, None)
+}
+
+fn parse_non_lto<'link>(
+    storage: &'link LinkStorage,
+    name: &'link str,
+    data: &'link [u8],
+    prehashed_globals: Option<&'link [GsymMeta]>,
 ) -> Result<&'link mut ObjectFile<'link>> {
     // Bitcode reaching here means LTO didn't consume it: no plugin was found,
     // or the plugin declined it. Report that clearly rather than failing the
@@ -880,20 +839,15 @@ pub fn parse_object<'link>(
              -flto / with -ffat-lto-objects"
         )));
     }
-    // No whole-member copy for 2-aligned archive members: parse borrows the
-    // bulk section content in place and aligns only the small structural
-    // tables (headers/symbols/relocations) via `aligned_slice`.
-    require_object(object_parse_impl(
-        storage,
-        CacheRecorder::disabled(),
-        name,
-        data,
-        false,
-        false,
-        None,
-        None,
-    )?)
-    .with_context(|| format!("failed to parse {name}"))
+    let options = ParseOptions {
+        cache: CacheRecorder::disabled(),
+        probe_lto: false,
+        allow_slim_lto: false,
+        cache_key: None,
+        prehashed_globals,
+    };
+    require_object(object_parse_impl(storage, name, data, options)?)
+        .with_context(|| format!("failed to parse {name}"))
 }
 
 /// Parse the slim LTO object emitted by GCC's plugin for a relocatable link.
@@ -905,17 +859,15 @@ pub fn parse_relocatable_lto_object<'link>(
     name: &'link str,
     data: &'link [u8],
 ) -> Result<&'link mut ObjectFile<'link>> {
-    require_object(object_parse_impl(
-        storage,
-        CacheRecorder::disabled(),
-        name,
-        data,
-        false,
-        true,
-        None,
-        None,
-    )?)
-    .with_context(|| format!("failed to parse relocatable LTO output {name}"))
+    let options = ParseOptions {
+        cache: CacheRecorder::disabled(),
+        probe_lto: false,
+        allow_slim_lto: true,
+        cache_key: None,
+        prehashed_globals: None,
+    };
+    require_object(object_parse_impl(storage, name, data, options)?)
+        .with_context(|| format!("failed to parse relocatable LTO output {name}"))
 }
 
 pub fn parse_object_prehashed<'link>(
@@ -924,28 +876,5 @@ pub fn parse_object_prehashed<'link>(
     data: &'link [u8],
     globals: &'link [GsymMeta],
 ) -> Result<&'link mut ObjectFile<'link>> {
-    // Bitcode reaching here means LTO didn't consume it: no plugin was found,
-    // or the plugin declined it. Report that clearly rather than failing the
-    // ELF parse with a cryptic magic-mismatch error.
-    if is_bitcode(data) {
-        return Err(bald_error::unsupported(format!(
-            "{name}: LLVM bitcode (LTO) object, but no linker plugin claimed it. \
-             Pass -plugin <LLVMgold.so|liblto_plugin.so>, or recompile without \
-             -flto / with -ffat-lto-objects"
-        )));
-    }
-    // No whole-member copy for 2-aligned archive members: parse borrows the
-    // bulk section content in place and aligns only the small structural
-    // tables (headers/symbols/relocations) via `aligned_slice`.
-    require_object(object_parse_impl(
-        storage,
-        CacheRecorder::disabled(),
-        name,
-        data,
-        false,
-        false,
-        None,
-        Some(globals),
-    )?)
-    .with_context(|| format!("failed to parse {name}"))
+    parse_non_lto(storage, name, data, Some(globals))
 }

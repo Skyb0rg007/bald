@@ -1,5 +1,6 @@
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use rayon::prelude::*;
+use std::sync::OnceLock;
 
 use bald_input_parse::{parse_object, parse_object_prehashed};
 use bald_input_scan::{is_bitcode, scan_elf_member};
@@ -73,24 +74,20 @@ fn materialize_one<'link>(
     }
 }
 
-/// Materialize the live subset chosen by the extraction fixpoint: eager
-/// files pass through, extracted lazy members get their full parse (in
-/// parallel), unextracted members are dropped, and shared objects split off
-/// into their own list (they contribute symbols, not contents).
 /// Parse slots for the extraction fixpoint's pipeline.
 ///
-/// The drain is a serial worklist — on a Rust link it runs at ~2.2 of 16
-/// cores for several ms — and the very next thing the link does is parse the
-/// members it just marked live, which is pure parallel work depending only on
-/// each member's bytes. `select_live` fills these slots as it marks, so the
-/// parse happens INSIDE the drain's idle window instead of after it.
+/// The drain is a serial worklist that leaves most cores idle, and the very
+/// next thing the link does is parse the members it just marked live, which
+/// is pure parallel work depending only on each member's bytes. `select_live`
+/// fills these slots as it marks, so the parse happens inside the drain's
+/// idle window instead of after it.
 ///
 /// Slots are indexed by file, so the resulting order is exactly what the
 /// sequential pass produced; parsing is a pure function of the member's
 /// bytes, so the contents are identical too.
 struct PreSlot<'link> {
-    object: std::sync::OnceLock<Result<&'link ObjectFile<'link>>>,
-    globals: std::sync::OnceLock<&'link [GsymMeta]>,
+    object: OnceLock<Result<&'link ObjectFile<'link>>>,
+    globals: OnceLock<&'link [GsymMeta]>,
 }
 
 pub struct PreParsed<'link>(Vec<PreSlot<'link>>);
@@ -100,8 +97,8 @@ impl<'link> PreParsed<'link> {
         PreParsed(
             (0..n)
                 .map(|_| PreSlot {
-                    object: std::sync::OnceLock::new(),
-                    globals: std::sync::OnceLock::new(),
+                    object: OnceLock::new(),
+                    globals: OnceLock::new(),
                 })
                 .collect(),
         )
@@ -132,16 +129,13 @@ impl<'link> PreParsed<'link> {
             }
             .map(|object| &*object)
         });
-        match parsed {
-            Ok(obj) => Some(*obj),
-            Err(_) => None,
-        }
+        parsed.as_ref().ok().copied()
     }
     fn take(&self, idx: usize) -> Option<Result<&'link ObjectFile<'link>>> {
         self.0[idx].object.get().map(|r| match r {
             Ok(o) => Ok(*o),
             // anyhow::Error is not Clone; re-raise with the same message.
-            Err(e) => Err(anyhow::anyhow!("{e:#}")),
+            Err(e) => Err(anyhow!("{e:#}")),
         })
     }
     fn globals(&self, idx: usize) -> Option<&'link [GsymMeta]> {
@@ -158,7 +152,23 @@ pub struct MaterializedInputs<'link> {
     pub dso_indices: Vec<usize>,
 }
 
-/// `materialize_pre` plus the original loaded-file index of every returned
+impl<'link> MaterializedInputs<'link> {
+    fn new(
+        indexed: Vec<(usize, FileRef<'link>)>,
+        dsos: Vec<bald_dynamic::SharedObject<'link>>,
+        dso_indices: Vec<usize>,
+    ) -> Self {
+        let (file_indices, files) = indexed.into_iter().unzip();
+        Self {
+            files,
+            dsos,
+            file_indices,
+            dso_indices,
+        }
+    }
+}
+
+/// The live subset chosen by the extraction fixpoint, plus the original loaded-file index of every returned
 /// object and DSO. The extraction pipeline uses object indices to attach
 /// per-member analyses prepared beside parsing; dynamic layout uses both
 /// vectors to preserve positional `--as-needed` decisions after the two input
@@ -220,18 +230,7 @@ pub fn materialize_pre_indexed<'link>(
             })
             .collect()
     };
-    let mut objects = Vec::with_capacity(indexed.len());
-    let mut indices = Vec::with_capacity(indexed.len());
-    for (idx, obj) in indexed {
-        indices.push(idx);
-        objects.push(obj);
-    }
-    Ok(MaterializedInputs {
-        files: objects,
-        dsos,
-        file_indices: indices,
-        dso_indices,
-    })
+    Ok(MaterializedInputs::new(indexed, dsos, dso_indices))
 }
 
 /// Materialize the selected subset of a non-LTO raw input table directly.
@@ -284,16 +283,5 @@ pub fn materialize_selected_raw<'link>(
             }?;
             Ok((i, obj))
         }))?;
-    let mut objects = Vec::with_capacity(indexed.len());
-    let mut indices = Vec::with_capacity(indexed.len());
-    for (idx, obj) in indexed {
-        indices.push(idx);
-        objects.push(obj);
-    }
-    Ok(MaterializedInputs {
-        files: objects,
-        dsos,
-        file_indices: indices,
-        dso_indices,
-    })
+    Ok(MaterializedInputs::new(indexed, dsos, dso_indices))
 }
