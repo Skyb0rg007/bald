@@ -51,7 +51,7 @@ fn read_unit<'a>(
     mut emit: impl FnMut(Pub<'a>),
 ) -> Result<()> {
     let mut r = Reader::at(section, 0)?;
-    let mut offset_size = 4usize;
+    let mut offset_size = 4u8;
     let mut unit_length = u64::from(r.u32()?);
     if unit_length == 0xffff_ffff {
         offset_size = 8;
@@ -73,22 +73,15 @@ fn read_unit<'a>(
         .get(..end)
         .context("malformed DWARF: pubnames unit extends past the end of its section")?;
     r = Reader::at(bounded, r.bytes.position())?;
-    let offset = |r: &mut Reader<'a>| -> Result<u64> {
-        if offset_size == 8 {
-            r.u64()
-        } else {
-            Ok(u64::from(r.u32()?))
-        }
-    };
     let _version = r.u16()?;
-    let unit_offset = relocated.unwrap_or(offset(&mut r)?);
-    let _unit_size = offset(&mut r)?;
+    let unit_offset = relocated.unwrap_or(r.offset(offset_size)?);
+    let _unit_size = r.offset(offset_size)?;
     if r.bytes.position() > end {
         bail!("malformed DWARF: pubnames header exceeds its declared length");
     }
     let mut terminated = false;
     while r.bytes.position() < end {
-        let die = offset(&mut r)?;
+        let die = r.offset(offset_size)?;
         if die == 0 {
             terminated = true;
             break;

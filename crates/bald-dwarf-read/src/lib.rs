@@ -38,6 +38,15 @@ impl<'a> Reader<'a> {
     fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
         self.bytes.take(n).ok_or_else(short)
     }
+    /// A section offset: 8 bytes in 64-bit DWARF, 4 in 32-bit.
+    #[inline]
+    pub fn offset(&mut self, offset_size: u8) -> Result<u64> {
+        if offset_size == 8 {
+            self.u64()
+        } else {
+            Ok(u64::from(self.u32()?))
+        }
+    }
     pub fn uleb(&mut self) -> Result<u64> {
         self.bytes
             .read_uleb128()
@@ -186,13 +195,6 @@ pub fn read_form(
     addr_size: u8,
     offset_size: u8,
 ) -> Result<Value> {
-    let offset = |r: &mut Reader<'_>| -> Result<u64> {
-        Ok(if offset_size == 8 {
-            r.u64()?
-        } else {
-            u64::from(r.u32()?)
-        })
-    };
     Ok(match form {
         DW_FORM_ADDR => Value::Addr(match addr_size {
             8 => r.u64()?,
@@ -256,7 +258,7 @@ pub fn read_form(
             Value::Other
         }
         DW_FORM_STRP | DW_FORM_LINE_STRP | DW_FORM_SEC_OFFSET | DW_FORM_REF_ADDR
-        | DW_FORM_STRP_SUP => Value::Num(offset(r)?),
+        | DW_FORM_STRP_SUP => Value::Num(r.offset(offset_size)?),
         DW_FORM_FLAG_PRESENT => Value::Num(1),
         DW_FORM_IMPLICIT_CONST => Value::Num(u64::from_ne_bytes(implicit_const.to_ne_bytes())),
         DW_FORM_INDIRECT => {

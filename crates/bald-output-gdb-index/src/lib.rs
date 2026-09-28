@@ -90,27 +90,20 @@ fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
             .get(..end)
             .context("malformed DWARF: unit extends past the end of its section")?;
         r = Reader::at(bounded, r.bytes.position())?;
-        let offset = |r: &mut Reader<'_>| -> Result<u64> {
-            if offset_size == 8 {
-                r.u64()
-            } else {
-                Ok(u64::from(r.u32()?))
-            }
-        };
         let version = r.u16()?;
         let (abbrev_offset, addr_size, type_unit);
         if version >= 5 {
             let unit_type = r.u8()?;
             addr_size = r.u8()?;
-            abbrev_offset = offset(&mut r)?;
+            abbrev_offset = r.offset(offset_size)?;
             type_unit = unit_type == DW_UT_TYPE || unit_type == DW_UT_SPLIT_TYPE;
         } else {
-            abbrev_offset = offset(&mut r)?;
+            abbrev_offset = r.offset(offset_size)?;
             addr_size = r.u8()?;
             type_unit = dwarf4_types;
         }
         let (type_signature, type_offset) = if type_unit {
-            (Some(r.u64()?), offset(&mut r)?)
+            (Some(r.u64()?), r.offset(offset_size)?)
         } else {
             (None, 0)
         };
