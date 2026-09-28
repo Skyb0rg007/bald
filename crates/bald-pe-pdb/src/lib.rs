@@ -9,11 +9,11 @@ use bald_pdb_index::index;
 use bald_pdb_model::*;
 use bald_pdb_msf::msf;
 use bald_pdb_sections::sections;
-use bald_pdb_symbols::symbols;
+use bald_pdb_symbols::{build_module_stream, symbols};
 use bald_pdb_type_merge::types;
 use bald_pdb_type_server::type_server;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -42,27 +42,6 @@ pub fn prepare_types<'a>(
     })
 }
 
-pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module<'_>]) -> Result<Vec<u8>> {
-    build_pdb_with_image(guid, machine, modules, &[], &[])
-}
-
-pub fn build_pdb_with_image(
-    guid: [u8; 16],
-    machine: u16,
-    modules: &[Module<'_>],
-    image: &[u8],
-    contributions: &[Contribution],
-) -> Result<Vec<u8>> {
-    build_pdb_with_options(
-        guid,
-        machine,
-        modules,
-        image,
-        contributions,
-        BuildOptions::default(),
-    )
-}
-
 #[derive(Default, Clone, Copy)]
 pub struct BuildOptions<'a> {
     pub incremental_inputs: Option<&'a rustc_hash::FxHashSet<String>>,
@@ -72,75 +51,24 @@ pub struct BuildOptions<'a> {
     pub injected_sources: &'a [(String, Vec<u8>)],
 }
 
-pub fn build_pdb_with_options(
-    guid: [u8; 16],
-    machine: u16,
-    modules: &[Module<'_>],
-    image: &[u8],
-    contributions: &[Contribution],
-    options: BuildOptions<'_>,
-) -> Result<Vec<u8>> {
-    build_pdb_with_options_timed(
-        guid,
-        machine,
-        modules,
-        image,
-        contributions,
-        options,
-        &mut |_| {},
-    )
-}
-
-pub fn build_pdb_with_options_timed(
-    guid: [u8; 16],
-    machine: u16,
-    modules: &[Module<'_>],
-    image: &[u8],
-    contributions: &[Contribution],
-    options: BuildOptions<'_>,
-    phase: &mut dyn FnMut(&str),
-) -> Result<Vec<u8>> {
+/// Build a PDB in memory with default options.
+pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module<'_>]) -> Result<Vec<u8>> {
     let mut output = Vec::new();
-    write_pdb_with_options_timed(
+    write_pdb_with_prepared_types_timed(
         guid,
         machine,
         modules,
-        image,
-        contributions,
-        options,
-        phase,
+        &[],
+        &[],
+        BuildOptions::default(),
+        None,
+        &mut |_| {},
         &mut |size, populate| {
             output.resize(size, 0);
             populate(&mut output)
         },
     )?;
     Ok(output)
-}
-
-// Timing and mapped-output callbacks extend the shared PDB input API.
-#[expect(clippy::too_many_arguments)]
-pub fn write_pdb_with_options_timed(
-    guid: [u8; 16],
-    machine: u16,
-    modules: &[Module<'_>],
-    image: &[u8],
-    contributions: &[Contribution],
-    options: BuildOptions<'_>,
-    phase: &mut dyn FnMut(&str),
-    writer: &mut OutputWriter<'_>,
-) -> Result<()> {
-    write_pdb_with_prepared_types_timed(
-        guid,
-        machine,
-        modules,
-        image,
-        contributions,
-        options,
-        None,
-        phase,
-        writer,
-    )
-    .map(|_| ())
 }
 
 /// Write with optional types prepared from exactly these immutable modules.
@@ -162,7 +90,7 @@ pub fn write_pdb_with_prepared_types_timed(
     }
 
     let merged = if let Some(prepared) = prepared {
-        anyhow::ensure!(
+        ensure!(
             prepared.type_server_dir.as_deref() == options.type_server_dir
                 && prepared.sources.len() == modules.len()
                 && prepared
@@ -573,8 +501,6 @@ impl<'a> PatchReader<'a> {
         self.0.ranges_from_end(stream, from_end, len)
     }
 }
-
-use bald_pdb_symbols::build_module_stream;
 
 #[cfg(test)]
 mod tests {

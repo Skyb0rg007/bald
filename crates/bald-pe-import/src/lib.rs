@@ -141,17 +141,13 @@ fn plan_at(
                 continue;
             }
             import.hint_name_off = cur;
-            let name_len = u64::try_from(import.name.len())
-                .map_err(|_| malformed("PE import name length exceeds u64"))?;
-            cur = add(cur, add(name_len, 3)?)?;
+            cur = add(cur, import.name.len() as u64 + 3)?;
             cur = align_up(cur, 2)?;
         }
     }
     for d in &mut dlls {
         d.name_rva_off = cur;
-        let name_len =
-            u64::try_from(d.name.len()).map_err(|_| malformed("PE DLL name length exceeds u64"))?;
-        cur = add(cur, add(name_len, 1)?)?;
+        cur = add(cur, d.name.len() as u64 + 1)?;
         cur = align_up(cur, 2)?;
     }
 
@@ -193,18 +189,13 @@ fn plan_inner(needed: &[Needed]) -> DiagnosticResult<Idata> {
 
     let groups = group(needed);
 
-    let ndll =
-        u64::try_from(groups.len()).map_err(|_| malformed("PE import DLL count exceeds u64"))?;
-    let dir_off = 0u64;
-    let dir_size = add(ndll, 1)?
-        .checked_mul(20)
-        .ok_or_else(|| malformed("PE import-directory size overflows u64"))?;
+    let dir_size = bytes_for(groups.len(), 1, 20)?;
     let ilt_off = dir_size;
     let ilt_size = groups.iter().try_fold(0u64, |size, (_, imports)| {
         add(size, bytes_for(imports.len(), 1, 8)?)
     })?;
     let iat_off = add(ilt_off, ilt_size)?;
-    plan_at(&groups, dir_off, dir_size, ilt_off, iat_off)
+    plan_at(&groups, 0, dir_size, ilt_off, iat_off)
 }
 
 /// Plan short-import records inside an existing traditional `.idata` output
@@ -240,13 +231,17 @@ pub fn write(idata: &Idata, rva: u64) -> bald_error::Result<Vec<u8>> {
         .map_err(|diagnostic| bald_error::categorize(ErrorKind::InternalInvariant, diagnostic))
 }
 
-fn write_inner(idata: &Idata, rva: u64) -> DiagnosticResult<Vec<u8>> {
-    let size = usize::try_from(idata.size).map_err(|_| {
+fn planned_size(idata: &Idata) -> DiagnosticResult<usize> {
+    usize::try_from(idata.size).map_err(|_| {
         invariant(format!(
             "PE import-table size {:#x} exceeds usize",
             idata.size
         ))
-    })?;
+    })
+}
+
+fn write_inner(idata: &Idata, rva: u64) -> DiagnosticResult<Vec<u8>> {
+    let size = planned_size(idata)?;
     let mut buf = vec![0u8; size];
     // This buffer is private until success, so writes can be applied while
     // they are validated; a later error simply discards it.
@@ -397,12 +392,7 @@ pub fn write_into(idata: &Idata, rva: u64, buf: &mut [u8]) -> bald_error::Result
 }
 
 fn write_into_inner(idata: &Idata, rva: u64, buf: &mut [u8]) -> DiagnosticResult<()> {
-    let planned_size = usize::try_from(idata.size).map_err(|_| {
-        invariant(format!(
-            "PE import-table size {:#x} exceeds usize",
-            idata.size
-        ))
-    })?;
+    let planned_size = planned_size(idata)?;
     if buf.len() < planned_size {
         return Err(invariant(format!(
             "PE import-table buffer is {} bytes, but the plan requires {planned_size}",

@@ -1,16 +1,19 @@
 //! Stable-layout replay for changed direct objects only. Symbol identities,
 //! relocation bindings and GC edges are proved before reusing any addresses.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
-fn hash(bytes: &[u8]) -> u128 {
-    twox_hash::XxHash3_128::oneshot_with_seed(0, bytes)
-}
-use crate::symbols::{ImportAddresses, Symbols};
 use bald_coff::CoffObject;
+use bald_coff_types::{
+    IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_NODUPLICATES, IMAGE_FILE_MACHINE_AMD64,
+    IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_REL32,
+    IMAGE_REL_AMD64_REL32_5, IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION,
+    IMAGE_REL_ARM64_ADDR32, IMAGE_REL_ARM64_ADDR64, IMAGE_REL_ARM64_BRANCH26, IMAGE_SCN_CNT_CODE,
+    IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_STATIC,
+};
+use bald_pdb_incremental::incremental;
 use bald_pe_comdat::Comdat;
-use bald_pe_write_plan as plan;
-use bald_pe_write_plan::Def;
-use bald_pe_write_plan::OutSec;
-use bald_pe_write_plan::Placement;
+use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
+use bald_pe_image_metadata::metadata::source_path;
+use bald_pe_write_plan::{self as plan, Def, OutSec, Placement};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::{RelocInput, RelocTargetContext, apply_reloc, resolve_target};
 use bald_pe_write_types::OutputSectionId;
@@ -48,6 +51,9 @@ pub struct Context {
     source_path: String,
     proof: [u8; 16],
 }
+fn hash(bytes: &[u8]) -> u128 {
+    twox_hash::XxHash3_128::oneshot_with_seed(0, bytes)
+}
 fn is(name: &[u8], prefix: &[u8]) -> bool {
     name == prefix
         || name
@@ -56,21 +62,16 @@ fn is(name: &[u8], prefix: &[u8]) -> bool {
 }
 fn pc_relative(machine: u16, kind: u16) -> bool {
     match machine {
-        bald_coff_types::IMAGE_FILE_MACHINE_AMD64 => {
-            matches!(
-                kind,
-                bald_coff_types::IMAGE_REL_AMD64_REL32..=bald_coff_types::IMAGE_REL_AMD64_REL32_5
-            ) || matches!(
-                kind,
-                bald_coff_types::IMAGE_REL_AMD64_ADDR32NB
-                    | bald_coff_types::IMAGE_REL_AMD64_SECTION
-                    | bald_coff_types::IMAGE_REL_AMD64_SECREL
-            )
+        IMAGE_FILE_MACHINE_AMD64 => {
+            matches!(kind, IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5)
+                || matches!(
+                    kind,
+                    IMAGE_REL_AMD64_ADDR32NB | IMAGE_REL_AMD64_SECTION | IMAGE_REL_AMD64_SECREL
+                )
         }
-        bald_coff_types::IMAGE_FILE_MACHINE_ARM64 => !matches!(
-            kind,
-            bald_coff_types::IMAGE_REL_ARM64_ADDR64 | bald_coff_types::IMAGE_REL_ARM64_ADDR32
-        ),
+        IMAGE_FILE_MACHINE_ARM64 => {
+            !matches!(kind, IMAGE_REL_ARM64_ADDR64 | IMAGE_REL_ARM64_ADDR32)
+        }
         _ => false,
     }
 }
@@ -78,19 +79,13 @@ fn pc_relative(machine: u16, kind: u16) -> bool {
 // must already have a retained binding, and each original call edge stays live.
 fn call(machine: u16, bytes: &[u8], at: usize, kind: u16) -> bool {
     match machine {
-        bald_coff_types::IMAGE_FILE_MACHINE_AMD64
-            if kind == bald_coff_types::IMAGE_REL_AMD64_REL32 =>
-        {
+        IMAGE_FILE_MACHINE_AMD64 if kind == IMAGE_REL_AMD64_REL32 => {
             at.checked_sub(1).and_then(|i| bytes.get(i)) == Some(&0xe8)
                 || at.checked_sub(2).and_then(|i| bytes.get(i..at)) == Some(&[0xff, 0x15])
         }
-        bald_coff_types::IMAGE_FILE_MACHINE_ARM64
-            if kind == bald_coff_types::IMAGE_REL_ARM64_BRANCH26 =>
-        {
-            bytes.get(at..at.saturating_add(4)).is_some_and(|b| {
-                u32::from_le_bytes(b.try_into().unwrap()) & 0xfc000000 == 0x94000000
-            })
-        }
+        IMAGE_FILE_MACHINE_ARM64 if kind == IMAGE_REL_ARM64_BRANCH26 => bytes
+            .get(at..at.saturating_add(4))
+            .is_some_and(|b| u32::from_le_bytes(b.try_into().unwrap()) & 0xfc000000 == 0x94000000),
         _ => false,
     }
 }
@@ -221,7 +216,7 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Option<[u8; 16]> {
                 .data
                 .get(at..at.checked_add(first.len() * sym.aux_count as usize)?)?
                 .to_vec();
-            if sym.storage_class == bald_coff_types::IMAGE_SYM_CLASS_STATIC
+            if sym.storage_class == IMAGE_SYM_CLASS_STATIC
                 && sym.value == 0
                 && sym.sym_type == 0
                 && sym.aux_count == 1
@@ -235,7 +230,7 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Option<[u8; 16]> {
                     aux.get_mut(8..12)?.fill(0);
                     if s.debug
                         || o.sections[sym.section_number as usize - 1].characteristics
-                            & bald_coff_types::IMAGE_SCN_CNT_CODE
+                            & IMAGE_SCN_CNT_CODE
                             != 0
                     {
                         aux.get_mut(4..6)?.fill(0);
@@ -353,12 +348,12 @@ pub fn record(
         let name = o.section_name_at(si);
         let placement = p.placements[oi][si];
         let output = &p.outsecs[placement.out.index()];
-        let sensitive = matches!(p.comdats[oi][si],Some(Comdat::Leader{selection,..}) if !matches!(selection, bald_coff_types::IMAGE_COMDAT_SELECT_ANY | bald_coff_types::IMAGE_COMDAT_SELECT_NODUPLICATES));
+        let sensitive = matches!(p.comdats[oi][si],Some(Comdat::Leader{selection,..}) if !matches!(selection, IMAGE_COMDAT_SELECT_ANY | IMAGE_COMDAT_SELECT_NODUPLICATES));
         let editable = !sensitive
             && !placement.dropped
             && !placement.folded
             && sh.size_of_raw_data != 0
-            && sh.characteristics & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
+            && sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
             && [
                 b".text".as_slice(),
                 b".data",
@@ -390,7 +385,7 @@ pub fn record(
                     (None, None)
                 };
                 relocs.push(Reloc {
-                    call: sh.characteristics & bald_coff_types::IMAGE_SCN_CNT_CODE != 0
+                    call: sh.characteristics & IMAGE_SCN_CNT_CODE != 0
                         && call(
                             o.header.machine,
                             o.section_data(sh),
@@ -429,7 +424,7 @@ pub fn record(
             capacity,
             editable,
             debug,
-            fill: if output.chars & bald_coff_types::IMAGE_SCN_CNT_CODE == 0 {
+            fill: if output.chars & IMAGE_SCN_CNT_CODE == 0 {
                 0
             } else if p.arm64 {
                 0xd4200020
@@ -782,7 +777,7 @@ pub fn prepare(module: usize, o: &CoffObject<'_>, encoded: &[u8], image: &[u8]) 
         .find(|(i, _)| bald_coff_types::is_codeview_type_section(o.section_name_at(*i)))
         .map_or(&[][..], |(_, s)| o.section_data(s));
     if !old_state.is_empty() {
-        context.state = bald_pdb_incremental::incremental::advance_state(&old_state, types)?;
+        context.state = incremental::advance_state(&old_state, types)?;
     }
     let encoded = encode(&context);
     context.state = old_state;
@@ -802,10 +797,7 @@ impl Change {
     pub fn has_pdb(&self) -> bool {
         !self.context.state.is_empty()
     }
-    pub fn module<'a>(
-        &'a self,
-        objects: &'a [CoffObject<'a>],
-    ) -> Option<bald_pdb_incremental::incremental::Change<'a>> {
+    pub fn module<'a>(&'a self, objects: &'a [CoffObject<'a>]) -> Option<incremental::Change<'a>> {
         let o = &objects[0];
         let c = &self.context;
         let defs: Vec<_> = c
@@ -835,13 +827,13 @@ impl Change {
         let mut input = modules.pop()?;
         if !c.source_path.is_empty() {
             for n in &mut input.sources {
-                *n = crate::metadata::source_path(&c.source_path, n);
+                *n = source_path(&c.source_path, n);
             }
             for (_, n) in &mut input.checksum_names {
-                *n = crate::metadata::source_path(&c.source_path, n);
+                *n = source_path(&c.source_path, n);
             }
         }
-        Some(bald_pdb_incremental::incremental::Change {
+        Some(incremental::Change {
             module: self.module,
             input,
             state: &c.state,
@@ -862,22 +854,15 @@ pub fn retire_type_ownership(encoded: &[u8]) -> Option<Vec<u8>> {
     }
     let mut context = decode(encoded)?;
     if !context.state.is_empty() {
-        context.state = bald_pdb_incremental::incremental::retire_ownership(&context.state)?;
+        context.state = incremental::retire_ownership(&context.state)?;
     }
     Some(encode(&context))
 }
 
-pub fn reindex_types(
-    encoded: &[u8],
-    repair: &bald_pdb_incremental::incremental::reindex::Reindex,
-) -> Option<Vec<u8>> {
+pub fn reindex_types(encoded: &[u8], repair: &incremental::reindex::Reindex) -> Option<Vec<u8>> {
     let mut context = decode(encoded)?;
     if !context.state.is_empty() {
-        context.state =
-            bald_pdb_incremental::incremental::reindex::rewrite_state(&context.state, repair)?;
+        context.state = incremental::reindex::rewrite_state(&context.state, repair)?;
     }
     Some(encode(&context))
 }
-
-use bald_pe_image_layout::symbols;
-use bald_pe_image_metadata::metadata;
