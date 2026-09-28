@@ -593,12 +593,7 @@ pub fn merge_records_seeded(
                     );
                 }
             }
-            // CodeView types in a PDB must be four-byte aligned, even
-            // for producers that omit padding in the object stream.
-            let padding = (4 - bytes.len() % 4) % 4;
-            for n in (1..=padding).rev() {
-                bytes.push(0xf0 + n as u8);
-            }
+            pad_record(&mut bytes);
             let length = u16::try_from(bytes.len() - 2).context("PDB type record is too large")?;
             put16(&mut bytes, 0, length);
             let value = if rec.space == Space::Type {
@@ -618,6 +613,15 @@ pub fn merge_records_seeded(
         .into_iter()
         .map(|v| v.expect("merged all records"))
         .collect())
+}
+
+/// CodeView types in a PDB must be four-byte aligned, even for producers
+/// that omit padding in the object stream.
+fn pad_record(bytes: &mut Vec<u8>) {
+    let padding = (4 - bytes.len() % 4) % 4;
+    for n in (1..=padding).rev() {
+        bytes.push(0xf0 + n as u8);
+    }
 }
 
 pub fn remap(map: &[Index], value: u32, space: Space) -> Result<u32> {
@@ -770,6 +774,17 @@ pub fn merge_prefix(raw: &[u8], old: &[Records; 2], before: [usize; 2]) -> Resul
             );
         }
     }
+    let [mut tpi, mut ipi] = tables;
+    let map = embedded_map(raw, &mut tpi, &mut ipi)?;
+    Ok(PrefixMerge {
+        map,
+        records: [tpi.records, ipi.records],
+    })
+}
+
+/// Merge an object's embedded `.debug$T` stream (signature included) into
+/// `tpi`/`ipi`, returning its index map.
+pub fn embedded_map(raw: &[u8], tpi: &mut Table, ipi: &mut Table) -> Result<Map> {
     let mut references = Vec::new();
     let records = if raw.is_empty() {
         Vec::new()
@@ -779,18 +794,13 @@ pub fn merge_prefix(raw: &[u8], old: &[Records; 2], before: [usize; 2]) -> Resul
             .map(|r| parse_record(r?, &mut references))
             .collect::<Result<Vec<_>>>()?
     };
-    let [mut tpi, mut ipi] = tables;
-    let map = Map::embedded(merge_records(
+    Ok(Map::embedded(merge_records(
         &records,
         &references,
         None,
-        &mut tpi,
-        &mut ipi,
-    )?);
-    Ok(PrefixMerge {
-        map,
-        records: [tpi.records, ipi.records],
-    })
+        tpi,
+        ipi,
+    )?))
 }
 
 /// Preserve the existing DFS/dedup order only when the input graph is unchanged.
@@ -841,10 +851,7 @@ pub fn stable_graph_records(old: &[u8], new: &[u8], map: &Map) -> Result<Vec<Sta
                 let v = map.remap(u32_at(record, r.at as usize)?, r.space)?;
                 put32(&mut bytes, r.at as usize, v);
             }
-            let padding = (4 - bytes.len() % 4) % 4;
-            for n in (1..=padding).rev() {
-                bytes.push(0xf0 + n as u8);
-            }
+            pad_record(&mut bytes);
             let len = u16::try_from(bytes.len() - 2)?;
             put16(&mut bytes, 0, len);
             Ok(bytes)

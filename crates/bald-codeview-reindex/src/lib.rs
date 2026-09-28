@@ -10,20 +10,7 @@ pub struct Replay {
     pub mapping: [Vec<u32>; 2],
     pub after: [usize; 2],
 }
-fn raw_map(raw: &[u8], tpi: &mut Table, ipi: &mut Table) -> Result<Map> {
-    let mut refs = Vec::new();
-    let records = if raw.is_empty() {
-        Vec::new()
-    } else {
-        ensure!(u32_at(raw, 0)? == 4, "unsupported type signature");
-        record_iter(&raw[4..])
-            .map(|r| parse_record(r?, &mut refs))
-            .collect::<Result<Vec<_>>>()?
-    };
-    Ok(Map::embedded(merge_records(
-        &records, &refs, None, tpi, ipi,
-    )?))
-}
+
 fn translate_into(
     record: &[u8],
     mapping: &[Vec<u32>; 2],
@@ -47,6 +34,7 @@ fn translate_into(
     }
     Ok(())
 }
+
 pub fn inverse(mapping: &[Vec<u32>; 2], counts: [usize; 2]) -> Result<[Vec<u32>; 2]> {
     let mut inverse = [vec![0; counts[0]], vec![0; counts[1]]];
     for space in 0..2 {
@@ -61,6 +49,7 @@ pub fn inverse(mapping: &[Vec<u32>; 2], counts: [usize; 2]) -> Result<[Vec<u32>;
     }
     Ok(inverse)
 }
+
 pub fn replay(
     raw: &[u8],
     baseline_raw: &[u8],
@@ -96,9 +85,9 @@ pub fn replay(
             );
         }
     }
-    let local = raw_map(raw, &mut tpi, &mut ipi)?;
+    let local = embedded_map(raw, &mut tpi, &mut ipi)?;
     let new_after = [tpi.records.len(), ipi.records.len()];
-    let probe = raw_map(baseline_raw, &mut tpi, &mut ipi)?;
+    let probe = embedded_map(baseline_raw, &mut tpi, &mut ipi)?;
     ensure!(
         new_after == [tpi.records.len(), ipi.records.len()],
         "edit removes or changes a baseline type"
@@ -115,12 +104,12 @@ pub fn replay(
     }
     for (a, b) in baseline_map.records.iter().zip(probe.records.iter()) {
         ensure!(a.space == b.space, "baseline namespace changed");
-        let slot = mapping[usize::from(a.space == Space::Id)]
+        let space = usize::from(a.space == Space::Id);
+        let slot = mapping[space]
             .get_mut((a.value - FIRST) as usize)
             .context("baseline index out of range")?;
         ensure!(*slot == 0 || *slot == b.value, "baseline alias split");
         *slot = b.value;
-        let space = usize::from(a.space == Space::Id);
         dense[space][(previous[space][(a.value - FIRST) as usize] - FIRST) as usize] = b.value;
     }
     // TPI records depend on TPI; IPI records may depend on both namespaces.
