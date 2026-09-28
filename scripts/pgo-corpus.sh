@@ -1,7 +1,7 @@
 #!/bin/sh
 # PGO training corpus: the six canonical benchmark workloads (cold, warm,
 # cache-off), one giant-symbol DSO, plus the incremental ladder.
-# BALD_LARGE_CPP_ROOT additionally trains the four required large-C++ workloads.
+# BALD_LARGE_CPP_ROOT additionally trains the five large-C++ workloads listed below.
 # $1 = instrumented bald (absolute path).
 set -e
 B=$1
