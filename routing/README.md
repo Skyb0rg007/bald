@@ -1,54 +1,61 @@
 # ELF workload routing
 
-Bald sizes its ELF worker pools from cheap workload facts. This directory is
-the operational reference for the production policy, opt-in workload records,
-and validation tools.
-
-The former dated plans and results were preregistered experiment records, not
-runtime documentation. Their complete pre-compaction snapshot remains in Git
-at commit `99a6a7b7`:
-
-```sh
-git ls-tree -r --name-only 99a6a7b7 routing/
-git show 99a6a7b7:routing/PILOT-2026-08-08.md
-git log --all --full-history -- routing/
-```
+Bald sizes its ELF worker pools from cheap workload facts. This page covers
+the production policy, workload recording, and the validation tools. Exact
+constants and precedence live in
+[`crates/bald-pool-policy/src/lib.rs`](../crates/bald-pool-policy/src/lib.rs),
+whose boundary tests cover every branch; estimate bounds live in
+[`crates/bald-performance-policy/src/estimate.rs`](../crates/bald-performance-policy/src/estimate.rs).
+The dated experiment plans and results that produced this policy are in Git
+at commit `99a6a7b7` (`git show 99a6a7b7:routing/PILOT-2026-08-08.md`).
 
 ## Production policy
 
-Explicit `--threads=N` or `--no-threads` settings take precedence, followed by
-`RAYON_NUM_THREADS`. They retain single-pool semantics and suppress automatic
-routing. Worker counts below are capped by available capacity.
+`--threads=N`, `--no-threads`, and `RAYON_NUM_THREADS` (in that precedence)
+select one pool of that width and disable automatic routing and refinement.
+Explicit widths above 32 (64 for fewer than 512 inputs) on links with at least
+64 inputs still get a narrower bootstrap pool for input expansion; below 512
+inputs the remaining phases also cap at 12 workers.
 
-With no override, Bald first establishes a host width. Small hosts use all
-logical CPUs. Larger uniform hosts start from physical cores; proven hybrid
-hosts use performance cores. Workloads with enough sustained parallel work may
-use a bounded SMT reserve, capped at 24 workers.
+Without an override, Bald first picks a host width:
 
-The pre-expansion route applies these decisions in order:
+- hosts with at most 8 logical CPUs use all of them;
+- larger uniform hosts use their physical cores (at least 8);
+- proven hybrid hosts use their performance cores;
+- on SMT hosts, byte-large (at least 24 MiB) or dense (at least 512 inputs
+  averaging 4 KiB) workloads add up to 8 siblings; the automatic width is
+  capped at 24 on any SMT host.
+
+All worker counts below are capped by that width.
+
+### Pre-expansion route
+
+The estimate stats at most 64 direct inputs, stops once it reaches 24 MiB, and
+scales an undecided sample to the full input count. An unresolved library is
+priced at 2 MiB. Decisions apply in order:
 
 ```text
-inputs >= 512 and estimated bytes/input >= 4 KiB
-                                                     => single 16
-300 <= inputs < 500 and estimated bytes >= 24 MiB
-                                                     => single 12
+inputs >= 512 and estimated bytes/input >= 4 KiB    => single 16
+300 <= inputs < 500 and estimated bytes >= 24 MiB   => single 12
 300 <= inputs < 500                                 => bootstrap 8, post 8
 estimated bytes >= 24 MiB and inputs >= 16          => bootstrap 8, post 12
 otherwise                                           => single-pool fallback
 ```
 
-The estimate reads at most 64 direct-input metadata records and stops early
-once the byte class is decided. An unresolved library is conservatively priced
-at 2 MiB. When the normal decision table declines and the first 32 inputs
-average at least 32 KiB, the archive-rescue estimate also prices the last 32
-inputs. A combined endpoint volume of at least 24 MiB selects the existing
-`8 -> 12` route; this adds no probes to explicit-width links.
+The two-stage routes need a worker capacity of at least 12. When an `8 -> 12`
+route has an estimate of at least 256 MiB and an existing ext4 output that can
+be rewritten in place, the post pool widens to the host width (at most 24 on
+SMT hosts) and skips the refinements below.
 
-The single-pool fallback uses these measured corrections around its baseline
-of one worker per 16 inputs, floored at four and capped by the host width:
+When the table declines and the first 32 inputs average at least 32 KiB, the
+archive-rescue estimate also prices the last 32 inputs. A combined endpoint
+volume of at least 24 MiB selects `8 -> 12`. Explicit widths skip these probes.
+
+The single-pool fallback starts from one worker per 16 inputs, floored at four,
+and applies these corrections:
 
 ```text
-exactly 2 direct files and estimate < 4 MiB           => 2 workers
+exactly 2 direct files and estimate < 4 MiB          => 2 workers
 small compiler-driver dynamic link                   => 4 workers
 estimated bytes >= 8 MiB                             => full host width
 inputs < 300 and estimate < 4 MiB                    => 4 workers
@@ -56,35 +63,39 @@ inputs >= 512 and estimated bytes/input < 4 KiB      => cap at 8 workers
 otherwise                                            => count-based baseline
 ```
 
+### Large inputs
+
+ELF links with at least 64 inputs whose estimate reaches 16 MiB price every
+input once. From a full total of 512 MiB, automatic routing sizes the link as
+if `--threads=16` were given; from 1 GiB it uses 32, or 40 for links with at
+least 16,384 inputs and under 4 GiB. The width is skipped when the host has
+fewer physical cores. The census also pins workers to distinct physical cores:
+16 for 512 MiB to 2 GiB when an existing ext4 output of 128 to 512 MiB will be
+rewritten, and 32 from 2 GiB.
+
 ### Refinement after archive expansion
 
 Expansion can reveal far more object work than the command line suggests.
-Bald has three bounded refinements, both disabled by explicit thread controls:
+These refinements reuse counts that expansion already produces; they add no
+input scan and are disabled by explicit thread controls:
 
-- A `8 -> 8` moderate route replaces the precreated eight-worker pool with a
-  fresh 16-worker pool when expansion finds at least 1,024 units and either
-  at least 336 command inputs plus 64 MiB of object bytes, or 256 MiB of object
-  bytes regardless of command count.
-- An `8 -> 12` route replaces the precreated twelve-worker pool with a fresh
-  16-worker pool only when expansion finds at least 1,024 units and 1 GiB of
-  object bytes. The pre-expansion estimate stops at 24 MiB, so this decision
-  deliberately uses the expanded volume. The article's Godot workload improves;
-  the sub-GiB Clang workload retains twelve workers. See the
-  [measurements](../scripts/results/article-improvements-2026-09-20/README.md).
-- A single pool no wider than four is replaced with a fresh 16-worker pool
-  when the command has at least 96 inputs and expansion finds at least 512
-  units and 64 MiB of object bytes.
+- `8 -> 8` becomes a fresh 16-worker pool when expansion finds at least 1,024
+  units and either at least 336 command inputs plus 64 MiB of object bytes, or
+  256 MiB of object bytes.
+- `8 -> 12` becomes a fresh 16-worker pool when expansion finds at least 1,024
+  units and 1 GiB of object bytes. This improves Godot and keeps the sub-GiB
+  Clang link at twelve workers
+  ([measurements](../scripts/results/article-improvements-2026-09-20/README.md)).
+- A single pool of at most four workers becomes a fresh 16-worker pool when the
+  command has at least 96 inputs and expansion finds at least 512 units and
+  64 MiB of object bytes.
+- Without `--gc-sections`, a 16-worker pool widens to 32 (capped by physical
+  cores) once expansion finds at least 2 GiB of object bytes.
 
-These decisions use counts and byte totals already produced by expansion.
-They do not add another input scan. Workload records identify the discarded
-pool as `intermediate_workers` and set `refinement_phase` to `"expanded"`.
-
-The source of truth for exact constants and precedence is
-`crates/bald-pool-policy/src/lib.rs`; its boundary tests cover every branch.
+Workload records name the discarded pool in `intermediate_workers` and set
+`refinement_phase` to `"expanded"`.
 
 ## Decision summary
-
-The experiment history led to a deliberately small production policy:
 
 | Question | Decision |
 |---|---|
@@ -94,25 +105,20 @@ The experiment history led to a deliberately small production policy:
 | Moderate byte-large links | Shipped as one 12-worker pool. |
 | Dense high-fan-in links | Shipped as one 16-worker pool. |
 | Ultra-tiny high-count links | Shipped with an eight-worker ceiling. |
-| Lower or blanket single-eight leaves | Rejected or left unchanged when independent populations failed or lacked coverage. |
+| Lower or blanket single-eight leaves | Rejected: independent populations failed or lacked coverage. |
 | Late relocation-count and retained-pool routes | Rejected on frozen overhead gates. |
-| Archive-expanded byte/unit refinement | Shipped only for the bounded shapes described above. |
+| Archive-expanded byte/unit refinement | Shipped only for the bounded shapes above. |
 | Tiny-member per-archive two-lane implementation | Rejected; phase wins did not survive end to end. |
 
-The broad regression corpus contains 144 final links from 133 projects across
-15 capture populations: 135 non-LTO and nine full-LTO links. New routing work
-must split training and validation by repository, freeze its decision and
-acceptance gate before opening holdout timing, and validate every output.
+The regression corpus is the 144-link captured-application corpus (133
+projects, 15 capture populations, 135 non-LTO and nine full-LTO links).
 
 ## Recording workload shapes
 
-Set `BALD_ROUTE_DIR` to write one current-contract JSON record for each successful
-full ELF link. Recording is off when the variable is absent or empty and is
-not required by automatic routing. Records omit paths, command lines, symbol
-names, section names, host names, and file contents. The optional
-`BALD_ROUTE_WORKLOAD_ID` is the only free-form identifier.
-
-The current contract is [`schema.md`](schema.md).
+Set `BALD_ROUTE_DIR` to write one JSON record per successful full ELF link;
+`BALD_ROUTE_WORKLOAD_ID` attaches an optional opaque label. Recording is off
+when the variable is unset or empty and does not change routing. The record
+format and privacy guarantees are in [`schema.md`](schema.md).
 
 For a direct linker invocation, sweep worker widths in interleaved order and
 execute every output:
@@ -125,21 +131,23 @@ uv run --script scripts/route-sweep.py \
   -- /absolute/path/to/bald @/absolute/path/to/link.rsp
 ```
 
-Use `--verify-arg` for program arguments and `--verify-argv0` for multicall
-binaries. For a compiler-driver link, add `--compiler-driver`; do not include
-source files, because compilation would then contaminate the experiment and
-could replace inputs between arms.
+- `--verify-arg` passes program arguments; `--verify-argv0` sets `argv[0]` for
+  multicall binaries.
+- `--compiler-driver` accepts a compiler-driver link. Do not include source
+  files: compilation would contaminate the timing and could change inputs
+  between arms.
+- `--verify exists` is only for artifacts that cannot run directly, such as
+  shared libraries. Validate those with an independent load or structural
+  check.
+- `--objective total` ranks the complete link instead of post-expansion work.
 
-Use `--verify exists` only for an artifact that cannot run directly, such as a
-shared library, and provide an independent load or structural check around the
-sweep. The harness disables Bald's caches and fork path, uses fresh outputs,
-requires byte-identical results across widths, and ranks Bald's internal phase
-timings rather than compiler-driver wall time.
+The harness disables Bald's cache and fork path, uses fresh outputs, requires
+byte-identical outputs across widths, and ranks Bald's internal phase timings
+rather than compiler-driver wall time.
 
 ## Auditing the production decision
 
-Use `scripts/route-production-sweep.py` to compare automatic routing with
-explicit single-pool controls:
+Compare automatic routing with explicit single-pool controls:
 
 ```sh
 uv run --script scripts/route-production-sweep.py \
@@ -150,19 +158,18 @@ uv run --script scripts/route-production-sweep.py \
   -- /absolute/path/to/bald @/absolute/path/to/link.rsp
 ```
 
-`--paired-single` is the predeclared primary control and must also occur in
+`--paired-single` is the predeclared primary control and must also appear in
 `--single-workers`. Automatic and that control run adjacently in balanced
 order; the median of their per-round ratios is the primary regression
-statistic. Other widths remain shuffled exploratory oracle probes.
+statistic. Other widths are shuffled exploratory probes.
 
-Freeze the workload, paired control, seeds, and acceptance rule before using
-oracle columns to judge a production change. A favorable point estimate alone
-is not a policy result.
+Freeze the workload, paired control, seeds, and acceptance rule before reading
+the exploratory columns. A favorable point estimate alone is not a policy
+result.
 
 ## Packing and analysis
 
-Per-invocation files are atomic but inefficient for durable storage. Validate
-and pack a completed batch with:
+Validate and pack a completed batch of records:
 
 ```sh
 uv run --script scripts/route-pack.py \
@@ -170,10 +177,10 @@ uv run --script scripts/route-pack.py \
   /home/user/reference/bald-routing/batch-001.jsonl.gz
 ```
 
-The packer refuses to overwrite an artifact. `--remove-source` removes the
-validated input records only after the compressed batch is complete.
+The packer refuses to overwrite its output. `--remove-source` deletes the
+validated records only after the compressed batch is complete.
 
-Analyze one or more workload sessions with:
+Analyze one or more workloads:
 
 ```sh
 uv run --script scripts/route-analyze.py \
@@ -182,21 +189,24 @@ uv run --script scripts/route-analyze.py \
   /home/user/reference/bald-routing/lua.jsonl.gz
 ```
 
-Each positional input is one workload. The report gives workloads equal
-weight rather than letting a build with hundreds of similar links dominate.
+Each positional input (a record directory or packed file) is one workload, and
+workloads get equal weight, so a build with hundreds of similar links does not
+dominate. `--objective` selects `post-expand` (default), `post-pool`, or
+`total`, as defined in [`schema.md`](schema.md#measurement-and-phases).
 
 ## Data and validation policy
 
 - Keep checkouts, compiler outputs, response files, raw records, and packed
   datasets outside Git. `/.bald-routing/` is ignored for local scratch work.
 - Track only small manifests: upstream identity, immutable revision, license,
-  toolchain, build recipe, verifier, artifact size, and SHA-256.
+  toolchain, build recipe, verifier, artifact size, and SHA-256. Start from
+  [`corpora.example.toml`](corpora.example.toml).
 - Run `uv run --script scripts/check-git-size.py` before committing; it rejects
   tracked or non-ignored files above 10 MiB.
-- Treat a link invocation as one observation, but split training and holdout at
-  the repository level. Repeated binaries from one build are not independent.
+- Treat a link invocation as one observation, but split training and holdout by
+  repository: repeated binaries from one build are not independent. Freeze the
+  decision and acceptance gate before timing the holdout.
 - Use real repositories for relevance and generated corpora for boundary and
-  adversarial coverage. Generated data cannot substitute for a required real
-  holdout.
-- A workload record describes shape and timing; it is not a correctness
-  oracle. Execute, load, or structurally validate every linked artifact.
+  adversarial coverage. Generated data cannot replace a required real holdout.
+- A record describes shape and timing, not correctness. Execute, load, or
+  structurally validate every linked artifact.
