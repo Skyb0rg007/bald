@@ -241,12 +241,14 @@ fn rel32(bytes: &mut [u8], at: usize, rva: u64, target: u64) -> Result<()> {
 }
 fn resolver_code() -> (Vec<u8>, usize, usize) {
     let mut code = vec![0x48, 0x81, 0xec, 0x88, 0, 0, 0]; // sub rsp,136 (shadow space, GPRs, XMMs, alignment)
-    for (rex, modrm, off) in [
+    // (REX, ModRM, stack offset) of the rcx, rdx, r8, r9 argument saves.
+    const ARGUMENTS: [(u8, u8, u8); 4] = [
         (0x48, 0x4c, 0x20),
         (0x48, 0x54, 0x28),
         (0x4c, 0x44, 0x30),
         (0x4c, 0x4c, 0x38),
-    ] {
+    ];
+    for (rex, modrm, off) in ARGUMENTS {
         code.extend_from_slice(&[rex, 0x89, modrm, 0x24, off]);
     }
     for i in 0..4 {
@@ -262,12 +264,7 @@ fn resolver_code() -> (Vec<u8>, usize, usize) {
     for i in 0..4 {
         code.extend_from_slice(&[0x66, 0x0f, 0x6f, 0x44 + i * 8, 0x24, 0x40 + i * 16]);
     }
-    for (rex, modrm, off) in [
-        (0x48, 0x4c, 0x20),
-        (0x48, 0x54, 0x28),
-        (0x4c, 0x44, 0x30),
-        (0x4c, 0x4c, 0x38),
-    ] {
+    for (rex, modrm, off) in ARGUMENTS {
         code.extend_from_slice(&[rex, 0x8b, modrm, 0x24, off]);
     }
     code.extend_from_slice(&[0x48, 0x81, 0xc4, 0x88, 0, 0, 0, 0xff, 0xe0]); // add rsp,136; jmp rax
