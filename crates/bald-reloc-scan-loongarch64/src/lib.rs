@@ -76,45 +76,44 @@ fn read32(bytes: &[u8], off: u64) -> Option<u32> {
     ))
 }
 
-/// The `pcalau12i` + `ld.d` GOT load at `relas[i]` that mold rewrites when
-/// the symbol's address is a link-time constant: both halves relaxable,
-/// adjacent, and loading into the register the high half set.
-pub fn relaxable_got_load(relas: &[Rela], i: usize, bytes: &[u8]) -> bool {
+/// A `pcalau12i` at `relas[i]` and its `lo_type` low half, both relaxable
+/// and adjacent, where the low instruction satisfies `is_lo` and reads and
+/// writes the register the high half set.
+#[inline]
+fn relaxable_pair(
+    relas: &[Rela],
+    i: usize,
+    bytes: &[u8],
+    lo_type: u32,
+    is_lo: fn(u32) -> bool,
+) -> bool {
     let (Some(lo), Some(_)) = (relas.get(i + 2), relas.get(i + 3)) else {
         return false;
     };
     if !relaxable(relas, i)
-        || lo.rtype() != R_LARCH_GOT_PC_LO12
+        || lo.rtype() != lo_type
         || lo.r_offset != relas[i].r_offset + 4
         || !relaxable(relas, i + 2)
     {
         return false;
     }
-    let (Some(hi), Some(ld)) = (read32(bytes, relas[i].r_offset), read32(bytes, lo.r_offset))
+    let (Some(hi), Some(insn)) = (read32(bytes, relas[i].r_offset), read32(bytes, lo.r_offset))
     else {
         return false;
     };
-    is_ld_d(ld) && rd(hi) == rd(ld) && rd(ld) == rj(ld)
+    is_lo(insn) && rd(hi) == rd(insn) && rd(insn) == rj(insn)
+}
+
+/// The `pcalau12i` + `ld.d` GOT load at `relas[i]` that mold rewrites when
+/// the symbol's address is a link-time constant.
+pub fn relaxable_got_load(relas: &[Rela], i: usize, bytes: &[u8]) -> bool {
+    relaxable_pair(relas, i, bytes, R_LARCH_GOT_PC_LO12, is_ld_d)
 }
 
 /// The `pcalau12i` + `addi.d` address computation at `relas[i]` that a
 /// `pcaddi` can replace.
 pub fn relaxable_pcala(relas: &[Rela], i: usize, bytes: &[u8]) -> bool {
-    let (Some(lo), Some(_)) = (relas.get(i + 2), relas.get(i + 3)) else {
-        return false;
-    };
-    if !relaxable(relas, i)
-        || lo.rtype() != R_LARCH_PCALA_LO12
-        || lo.r_offset != relas[i].r_offset + 4
-        || !relaxable(relas, i + 2)
-    {
-        return false;
-    }
-    let (Some(hi), Some(add)) = (read32(bytes, relas[i].r_offset), read32(bytes, lo.r_offset))
-    else {
-        return false;
-    };
-    is_addi_d(add) && rd(hi) == rd(add) && rd(add) == rj(add)
+    relaxable_pair(relas, i, bytes, R_LARCH_PCALA_LO12, is_addi_d)
 }
 
 /// Is a symbol's address fixed relative to the code that names it — defined
