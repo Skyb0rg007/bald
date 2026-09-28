@@ -132,31 +132,25 @@ pub fn write_elf_headers(
             .base
             .checked_add(ehdr_len)
             .context("program-header address overflows")?;
-        phdrs.push(Phdr {
-            p_type: PT_PHDR,
-            p_flags: PF_R,
-            p_offset: ehdr_len,
-            p_vaddr: table_addr,
-            p_paddr: table_addr,
-            p_filesz: table_size,
-            p_memsz: table_size,
-            p_align: arch.word_size(),
-        });
+        phdrs.push(readonly_phdr(
+            PT_PHDR,
+            ehdr_len,
+            table_addr,
+            table_size,
+            arch.word_size(),
+        ));
         if let Some(is) = dynamic.interp {
             let interp = layout
                 .outsecs
                 .get(is.index())
                 .internal_context("internal error: missing interpreter output section")?;
-            phdrs.push(Phdr {
-                p_type: PT_INTERP,
-                p_flags: PF_R,
-                p_offset: interp.offset,
-                p_vaddr: interp.addr,
-                p_paddr: interp.addr,
-                p_filesz: interp.size,
-                p_memsz: interp.size,
-                p_align: 1,
-            });
+            phdrs.push(readonly_phdr(
+                PT_INTERP,
+                interp.offset,
+                interp.addr,
+                interp.size,
+                1,
+            ));
         }
     }
     phdrs.extend(layout.segments.iter().map(|seg| Phdr {
@@ -174,16 +168,13 @@ pub fn write_elf_headers(
         p_align: layout.load_align,
     }));
     if let Some(relro) = layout.relro {
-        phdrs.push(Phdr {
-            p_type: PT_GNU_RELRO,
-            p_flags: PF_R,
-            p_offset: relro.offset,
-            p_vaddr: relro.addr,
-            p_paddr: relro.addr,
-            p_filesz: relro.size,
-            p_memsz: relro.size,
-            p_align: 1,
-        });
+        phdrs.push(readonly_phdr(
+            PT_GNU_RELRO,
+            relro.offset,
+            relro.addr,
+            relro.size,
+            1,
+        ));
     }
     if let Some(dynamic) = layout.dynamic {
         let dynsec = layout
@@ -213,44 +204,35 @@ pub fn write_elf_headers(
             .outsecs
             .get(gp.index())
             .internal_context("internal error: missing GNU property output section")?;
-        phdrs.push(Phdr {
-            p_type: PT_GNU_PROPERTY,
-            p_flags: PF_R,
-            p_offset: note.offset,
-            p_vaddr: note.addr,
-            p_paddr: note.addr,
-            p_filesz: note.size,
-            p_memsz: note.size,
-            p_align: 8,
-        });
+        phdrs.push(readonly_phdr(
+            PT_GNU_PROPERTY,
+            note.offset,
+            note.addr,
+            note.size,
+            8,
+        ));
     }
     for segment in layout.note_segments {
-        phdrs.push(Phdr {
-            p_type: PT_NOTE,
-            p_flags: PF_R,
-            p_offset: segment.offset,
-            p_vaddr: segment.address,
-            p_paddr: segment.address,
-            p_filesz: segment.size,
-            p_memsz: segment.size,
-            p_align: segment.align,
-        });
+        phdrs.push(readonly_phdr(
+            PT_NOTE,
+            segment.offset,
+            segment.address,
+            segment.size,
+            segment.align,
+        ));
     }
     if let Some(hdr_sec) = layout.eh_hdr_sec {
         let hdr = layout
             .outsecs
             .get(hdr_sec.index())
             .internal_context("internal error: missing EH-frame header output section")?;
-        phdrs.push(Phdr {
-            p_type: PT_GNU_EH_FRAME,
-            p_flags: PF_R,
-            p_offset: hdr.offset,
-            p_vaddr: hdr.addr,
-            p_paddr: hdr.addr,
-            p_filesz: hdr.size,
-            p_memsz: hdr.size,
-            p_align: 4,
-        });
+        phdrs.push(readonly_phdr(
+            PT_GNU_EH_FRAME,
+            hdr.offset,
+            hdr.addr,
+            hdr.size,
+            4,
+        ));
     }
     if let Some(tls) = layout.tls {
         phdrs.push(Phdr {
@@ -270,16 +252,13 @@ pub fn write_elf_headers(
         .then(|| bald_arm_exidx::segment(layout.outsecs))
         .flatten()
     {
-        phdrs.push(Phdr {
-            p_type: bald_elf_arm::PT_ARM_EXIDX,
-            p_flags: PF_R,
-            p_offset: exidx.offset,
-            p_vaddr: exidx.addr,
-            p_paddr: exidx.addr,
-            p_filesz: exidx.size,
-            p_memsz: exidx.size,
-            p_align: 4,
-        });
+        phdrs.push(readonly_phdr(
+            bald_elf_arm::PT_ARM_EXIDX,
+            exidx.offset,
+            exidx.addr,
+            exidx.size,
+            4,
+        ));
     }
     phdrs.push(Phdr {
         p_type: PT_GNU_STACK,
@@ -305,16 +284,24 @@ pub fn write_elf_headers(
     for _ in 0..layout.spare_program_headers {
         phdrs.push(Phdr {
             p_type: PT_NULL,
-            p_flags: 0,
-            p_offset: 0,
-            p_vaddr: 0,
-            p_paddr: 0,
-            p_filesz: 0,
-            p_memsz: 0,
-            p_align: 0,
+            ..bytemuck::Zeroable::zeroed()
         });
     }
     write_headers(out, arch, &ehdr, layout.phnum, &phdrs)
+}
+
+/// A read-only segment whose file and memory images are the same size.
+fn readonly_phdr(p_type: u32, offset: u64, addr: u64, size: u64, align: u64) -> Phdr {
+    Phdr {
+        p_type,
+        p_flags: PF_R,
+        p_offset: offset,
+        p_vaddr: addr,
+        p_paddr: addr,
+        p_filesz: size,
+        p_memsz: size,
+        p_align: align,
+    }
 }
 
 fn encoded_section_counts(shnum: u64) -> Result<(u16, u16)> {
@@ -521,10 +508,10 @@ fn digest_seeds(ci: usize) -> DigestPartial {
     let x = (ci as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     std::array::from_fn(|lane| {
         let a = 0x243f_6a88_85a3_08d3u64
-            ^ x.rotate_left(u32::try_from(lane * 7).expect("digest lane rotation fits u32"))
+            ^ x.rotate_left((lane * 7) as u32)
             ^ (lane as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         let b = 0x1319_8a2e_0370_7344u64
-            ^ x.rotate_right(u32::try_from(lane * 9).expect("digest lane rotation fits u32"))
+            ^ x.rotate_right((lane * 9) as u32)
             ^ (lane as u64).wrapping_mul(0x94d0_49bb_1331_11eb);
         let mut out = [0u8; 16];
         out[..8].copy_from_slice(&a.to_le_bytes());
@@ -678,9 +665,7 @@ pub fn digest_finish(
     }
     let all = h[0] ^ h[1].rotate_left(21) ^ h[2].rotate_left(43) ^ len as u64;
     for (lane, v) in h.iter_mut().enumerate() {
-        *v = digest_avalanche(
-            *v ^ all.rotate_left(u32::try_from(lane * 19).expect("digest lane rotation fits u32")),
-        );
+        *v = digest_avalanche(*v ^ all.rotate_left((lane * 19) as u32));
     }
     let mut bytes = [0u8; 24];
     for (lane, v) in h.iter().enumerate() {

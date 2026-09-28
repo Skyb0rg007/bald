@@ -1,6 +1,5 @@
 use anyhow::Result;
 use bald_elf::Arch;
-use bald_elf_abi::Rela;
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynsymMap, PltSections};
@@ -167,12 +166,7 @@ fn write_x86_64(
             (got_plt.offset + (3 + index as u64) * 8) as usize,
             entry_addr + 6,
         );
-        let relocation = Rela {
-            r_offset: slot_addr,
-            r_info: ((symbols.dynsym_map.index(global_index).get() as u64) << 32)
-                | Arch::X86_64.r_jump_slot() as u64,
-            r_addend: 0,
-        };
+        let relocation = symbols.jump_slot(Arch::X86_64, global_index, slot_addr, 0);
         let offset = (rela_plt.offset + index as u64 * 24) as usize;
         out[offset..offset + 24].copy_from_slice(bytemuck::bytes_of(&relocation));
     }
@@ -227,12 +221,7 @@ fn write_x86_64_ibt(
             (got_plt.offset + (3 + index as u64) * 8) as usize,
             plt.addr,
         );
-        let relocation = Rela {
-            r_offset: slot_addr,
-            r_info: ((symbols.dynsym_map.index(global_index).get() as u64) << 32)
-                | Arch::X86_64.r_jump_slot() as u64,
-            r_addend: 0,
-        };
+        let relocation = symbols.jump_slot(Arch::X86_64, global_index, slot_addr, 0);
         let offset = (rela_plt.offset + index as u64 * 24) as usize;
         out[offset..offset + 24].copy_from_slice(bytemuck::bytes_of(&relocation));
     }

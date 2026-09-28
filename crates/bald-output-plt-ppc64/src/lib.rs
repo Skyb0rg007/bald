@@ -52,6 +52,25 @@ fn write_notoc_stub(out: &mut [u8], at: usize, stub_addr: u64, slot: u64) {
     write32(out, at + 12, BCTR);
 }
 
+/// Write `.rela.plt` record `index`: the `JUMP_SLOT` binding `global` at
+/// `slot`.
+pub(crate) fn write_jump_slot(
+    out: &mut [u8],
+    rela_plt: &OutputSection,
+    index: u64,
+    slot: u64,
+    dynsym_map: &DynsymMap,
+    global: GlobalId,
+) {
+    let r = Rela {
+        r_offset: slot,
+        r_info: (u64::from(dynsym_map.index(global).get()) << 32) | u64::from(R_PPC64_JMP_SLOT),
+        r_addend: 0,
+    };
+    let at = (rela_plt.offset + 24 * index) as usize;
+    out[at..at + 24].copy_from_slice(bytemuck::bytes_of(&r));
+}
+
 fn write_tail(out: &mut [u8], at: usize) {
     write32(out, at, MTCTR_R12);
     write32(out, at + 4, BCTR);
@@ -120,13 +139,7 @@ pub fn write_plt(
         write_stub(out, base + stub as usize, plt.addr + stub, slot, toc, tail);
         let twin = stub + bald_elf_ppc64::plt_notoc_shift(symbols.len() as u64);
         write_notoc_stub(out, base + twin as usize, plt.addr + twin, slot);
-        let r = Rela {
-            r_offset: slot,
-            r_info: (u64::from(dynsym_map.index(global).get()) << 32) | u64::from(R_PPC64_JMP_SLOT),
-            r_addend: 0,
-        };
-        let at = (rela_plt.offset + 24 * i as u64) as usize;
-        out[at..at + 24].copy_from_slice(bytemuck::bytes_of(&r));
+        write_jump_slot(out, rela_plt, i as u64, slot, dynsym_map, global);
     }
     // Pad between the glink stubs and the first call stub with traps.
     let glink_end = PLT_GLINK + 4 * symbols.len() as u64;

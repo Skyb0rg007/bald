@@ -9,16 +9,15 @@
 //! mold's resolver loads `_dl_runtime_resolve`'s descriptor and the link
 //! map from the reserved first slot.
 
-use bald_elf_abi::Rela;
 use bald_elf_ppc64::{
-    BCTR, MTCTR_R12, PLT_GLINK, PLT_TAIL, R_PPC64_JMP_SLOT, STD_R2_40_R1, TOC_BIAS, V1_DESCRIPTOR,
-    V1_PLT_RESOLVER, ha, lo, v1_glink_offset,
+    BCTR, MTCTR_R12, PLT_GLINK, PLT_TAIL, STD_R2_40_R1, TOC_BIAS, V1_DESCRIPTOR, V1_PLT_RESOLVER,
+    ha, lo, v1_glink_offset,
 };
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::DynsymMap;
 
-use crate::{PltSections, TRAP, branch};
+use crate::{PltSections, TRAP, branch, write_jump_slot};
 
 fn put(out: &mut [u8], at: usize, insn: u32) {
     out[at..at + 4].copy_from_slice(&insn.to_be_bytes());
@@ -108,13 +107,7 @@ pub fn write_plt(
         let stub = header_size + 16 * index;
         let slot = got_plt.addr + V1_DESCRIPTOR * (1 + index);
         write_stub(out, base + stub as usize, plt.addr + stub, slot, toc, tail);
-        let r = Rela {
-            r_offset: slot,
-            r_info: (u64::from(dynsym_map.index(global).get()) << 32) | u64::from(R_PPC64_JMP_SLOT),
-            r_addend: 0,
-        };
-        let at = (rela_plt.offset + 24 * index) as usize;
-        out[at..at + 24].copy_from_slice(bytemuck::bytes_of(&r));
+        write_jump_slot(out, rela_plt, index, slot, dynsym_map, global);
     }
     let glink_end = PLT_GLINK + v1_glink_offset(symbols.len() as u64);
     for at in (glink_end..header_size).step_by(4) {

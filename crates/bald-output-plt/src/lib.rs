@@ -13,6 +13,18 @@ pub struct PltSymbols<'a> {
     pub dynsym_map: &'a DynsymMap,
 }
 
+impl PltSymbols<'_> {
+    /// The `JUMP_SLOT` record binding `global` at `r_offset`.
+    pub fn jump_slot(&self, arch: Arch, global: GlobalId, r_offset: u64, r_addend: i64) -> Rela {
+        Rela {
+            r_offset,
+            r_info: ((self.dynsym_map.index(global).get() as u64) << 32)
+                | arch.r_jump_slot() as u64,
+            r_addend,
+        }
+    }
+}
+
 /// Write the i386 PLT.
 ///
 /// Two forms, because 32-bit x86 has no PC-relative addressing: an
@@ -46,12 +58,7 @@ pub fn write_plt_i386(
     }
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let slot_addr = gp.addr + (3 + i as u64) * 4;
-        let r = Rela {
-            r_offset: slot_addr,
-            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
-                | Arch::X86.r_jump_slot() as u64,
-            r_addend: 0,
-        };
+        let r = symbols.jump_slot(Arch::X86, gidx, slot_addr, 0);
         let mut at = (rp.offset + i as u64 * 8) as usize;
         put_reloc(out, Arch::X86, outsecs, &mut at, r)?;
     }
@@ -214,12 +221,7 @@ pub fn write_plt_aarch64(
         write32(out, e + 12, 0xd61f_0220); // br x17
         // Lazy slot: initially points at PLT0 so the first call resolves.
         write64(out, (gp.offset + (3 + i as u64) * 8) as usize, plt.addr);
-        let r = Rela {
-            r_offset: slot_addr,
-            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
-                | Arch::Aarch64.r_jump_slot() as u64,
-            r_addend: 0,
-        };
+        let r = symbols.jump_slot(Arch::Aarch64, gidx, slot_addr, 0);
         let off = (rp.offset + i as u64 * 24) as usize;
         out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
     }
@@ -279,18 +281,8 @@ pub fn write_plt_riscv64(
             (gp.offset + (reserved + i as u64) * word) as usize,
             plt.addr,
         );
-        let r = Rela {
-            r_offset: slot_addr,
-            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
-                | arch.r_jump_slot() as u64,
-            r_addend: 0,
-        };
-        if rv32 {
-            at += bald_elf_abi::put_reloc32(&mut out[at..], &r, true)?;
-        } else {
-            out[at..at + 24].copy_from_slice(bytemuck::bytes_of(&r));
-            at += 24;
-        }
+        let r = symbols.jump_slot(arch, gidx, slot_addr, 0);
+        put_reloc(out, arch, &[], &mut at, r)?;
     }
     Ok(())
 }
@@ -350,12 +342,7 @@ pub fn write_plt_sh4(
             (i as u64 * Arch::Sh4.reloc_entry_size()) as u32,
         );
         write_word(out, Arch::Sh4, (gp.offset + slot_off) as usize, plt.addr);
-        let r = Rela {
-            r_offset: gp.addr + slot_off,
-            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
-                | Arch::Sh4.r_jump_slot() as u64,
-            r_addend: 0,
-        };
+        let r = symbols.jump_slot(Arch::Sh4, gidx, gp.addr + slot_off, 0);
         at += bald_elf_abi::put_reloc32(&mut out[at..], &r, true)?;
     }
     Ok(())
@@ -392,18 +379,8 @@ pub fn write_plt_loongarch(
         }
         let slot = (gp.offset + (reserved + i as u64) * word) as usize;
         write_word(out, arch, slot, plt.addr);
-        let r = Rela {
-            r_offset: slot_addr,
-            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
-                | arch.r_jump_slot() as u64,
-            r_addend: 0,
-        };
-        if la32 {
-            at += bald_elf_abi::put_reloc32(&mut out[at..], &r, true)?;
-        } else {
-            out[at..at + 24].copy_from_slice(bytemuck::bytes_of(&r));
-            at += 24;
-        }
+        let r = symbols.jump_slot(arch, gidx, slot_addr, 0);
+        put_reloc(out, arch, &[], &mut at, r)?;
     }
     Ok(())
 }
@@ -457,12 +434,7 @@ pub fn write_plt_arm(
             (gp.offset + (3 + i as u64) * 4) as usize,
             plt.addr as u32,
         );
-        let r = Rela {
-            r_offset: slot,
-            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
-                | Arch::Arm.r_jump_slot() as u64,
-            r_addend: 0,
-        };
+        let r = symbols.jump_slot(Arch::Arm, gidx, slot, 0);
         let mut at = (rp.offset + i as u64 * 8) as usize;
         put_reloc(out, arch, outsecs, &mut at, r)?;
     }
@@ -514,12 +486,7 @@ pub fn write_plt_s390x(
         out[e + 2..e + 6].copy_from_slice(&halfwords(entry_addr, slot_addr).to_be_bytes());
         // Lazy slot: PLT0 until the loader binds it.
         write64(out, (gp.offset + (3 + i as u64) * 8) as usize, plt.addr);
-        let r = Rela {
-            r_offset: slot_addr,
-            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
-                | Arch::S390x.r_jump_slot() as u64,
-            r_addend: 0,
-        };
+        let r = symbols.jump_slot(Arch::S390x, gidx, slot_addr, 0);
         let off = (rp.offset + i as u64 * 24) as usize;
         out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
     }
@@ -572,12 +539,7 @@ pub fn write_plt_sparc64(
             out[at..at + 8].copy_from_slice(&plt.addr.wrapping_sub(call).to_be_bytes());
             (plt.addr + data, call.wrapping_neg() as i64)
         };
-        let r = Rela {
-            r_offset,
-            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
-                | Arch::Sparc64.r_jump_slot() as u64,
-            r_addend,
-        };
+        let r = symbols.jump_slot(Arch::Sparc64, gidx, r_offset, r_addend);
         let off = (rp.offset + index * 24) as usize;
         out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
     }
@@ -628,12 +590,7 @@ pub fn write_plt_m68k(
         );
         // Lazy slot: PLT0 until the loader binds it.
         write_word(out, Arch::M68k, (gp.offset + slot_off) as usize, plt.addr);
-        let r = Rela {
-            r_offset: gp.addr + slot_off,
-            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
-                | Arch::M68k.r_jump_slot() as u64,
-            r_addend: 0,
-        };
+        let r = symbols.jump_slot(Arch::M68k, gidx, gp.addr + slot_off, 0);
         at += bald_elf_abi::put_reloc32(&mut out[at..], &r, true)?;
     }
     Ok(())
@@ -662,12 +619,7 @@ pub fn write_plt_ppc32(
         out[e..e + PLT_ENTRY_SIZE as usize]
             .copy_from_slice(&load_stub(plt.addr + entry, gp.addr + slot));
         write_word(out, Arch::Ppc32, (gp.offset + slot) as usize, plt.addr);
-        let r = Rela {
-            r_offset: gp.addr + slot,
-            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
-                | Arch::Ppc32.r_jump_slot() as u64,
-            r_addend: 0,
-        };
+        let r = symbols.jump_slot(Arch::Ppc32, gidx, gp.addr + slot, 0);
         let mut off = (rp.offset + i as u64 * 12) as usize;
         put_reloc(out, Arch::Ppc32, &[], &mut off, r)?;
     }
