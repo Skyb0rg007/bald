@@ -48,7 +48,6 @@ pub fn filetype(data: &[u8]) -> u32 {
         return 0;
     }
     // Unaligned: a universal file's slice may start at any offset.
-
     let hdr: MachHeader64 = bytemuck::pod_read_unaligned(&data[..32]);
     hdr.filetype
 }

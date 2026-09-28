@@ -318,7 +318,6 @@ fn build_chained(input: ChainedInput<'_>) -> Result<Vec<u8>> {
         arm64e,
     } = input;
     use bald_macho_chain_encoding::{Fixup, FixupKind, Import, ImportId, SegmentSpan};
-
     let mut imports = Vec::new();
     let mut import_indices: FxHashMap<Vec<u8>, ImportId> = FxHashMap::default();
     let mut fixups = Vec::new();

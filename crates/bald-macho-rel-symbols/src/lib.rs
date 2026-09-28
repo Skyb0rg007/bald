@@ -153,7 +153,6 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
         Some(off - before * CU_RECORD)
     };
     // Locals first, then externals, the order every assembler emits.
-
     let mut strtab = Strtab::new();
     let mut syms: Vec<Nlist64> = Vec::new();
     // Each surviving input symbol maps to its output symbol identity.

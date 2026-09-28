@@ -214,7 +214,6 @@ mod fat_tests {
 
     /// A slice starts wherever the index says — including at an ODD offset,
     /// so nothing downstream may assume the header is 4-byte aligned.
-
     #[test]
     fn a_slice_at_an_odd_offset_is_read_not_panicked_on() {
         let mut hdr = Vec::new();

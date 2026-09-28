@@ -81,7 +81,6 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
             // Assembler temporaries (`ltmp0`, `L_.str`) are left out, as ld64
             // does: at the same address as a real symbol they would take its
             // size.
-
             if name.is_empty() || name.starts_with(b"l") || name.starts_with(b"L") {
                 continue;
             }

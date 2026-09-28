@@ -5,7 +5,6 @@ use bald_macho::{
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
-
 use bald_ragged_table::RaggedTable;
 
 use crate::unwind;

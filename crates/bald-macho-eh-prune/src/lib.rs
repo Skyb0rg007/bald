@@ -233,7 +233,6 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
                 continue;
             };
             r.r_address = (new_start + (r.r_address as usize - start)) as i32;
-
             kept_relocs.push(r);
         }
 

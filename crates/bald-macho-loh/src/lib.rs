@@ -508,7 +508,6 @@ fn apply_object(
                 let Some(third) = third() else {
                     continue;
                 };
-
                 relax_adrp_ldr_got(
                     out,
                     out_secs,
