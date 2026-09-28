@@ -140,17 +140,13 @@ pub fn write_elf_headers(
             arch.word_size(),
         ));
         if let Some(is) = dynamic.interp {
-            let interp = layout
-                .outsecs
-                .get(is.index())
-                .internal_context("internal error: missing interpreter output section")?;
-            phdrs.push(readonly_phdr(
+            phdrs.push(section_phdr(
+                layout.outsecs,
+                is,
+                "interpreter",
                 PT_INTERP,
-                interp.offset,
-                interp.addr,
-                interp.size,
                 1,
-            ));
+            )?);
         }
     }
     phdrs.extend(layout.segments.iter().map(|seg| Phdr {
@@ -200,17 +196,13 @@ pub fn write_elf_headers(
         });
     }
     if let Some(gp) = layout.gnu_property_sec {
-        let note = layout
-            .outsecs
-            .get(gp.index())
-            .internal_context("internal error: missing GNU property output section")?;
-        phdrs.push(readonly_phdr(
+        phdrs.push(section_phdr(
+            layout.outsecs,
+            gp,
+            "GNU property",
             PT_GNU_PROPERTY,
-            note.offset,
-            note.addr,
-            note.size,
             8,
-        ));
+        )?);
     }
     for segment in layout.note_segments {
         phdrs.push(readonly_phdr(
@@ -222,17 +214,13 @@ pub fn write_elf_headers(
         ));
     }
     if let Some(hdr_sec) = layout.eh_hdr_sec {
-        let hdr = layout
-            .outsecs
-            .get(hdr_sec.index())
-            .internal_context("internal error: missing EH-frame header output section")?;
-        phdrs.push(readonly_phdr(
+        phdrs.push(section_phdr(
+            layout.outsecs,
+            hdr_sec,
+            "EH-frame header",
             PT_GNU_EH_FRAME,
-            hdr.offset,
-            hdr.addr,
-            hdr.size,
             4,
-        ));
+        )?);
     }
     if let Some(tls) = layout.tls {
         phdrs.push(Phdr {
@@ -302,6 +290,21 @@ fn readonly_phdr(p_type: u32, offset: u64, addr: u64, size: u64, align: u64) -> 
         p_memsz: size,
         p_align: align,
     }
+}
+
+/// A read-only segment covering exactly the output section `id`, which
+/// layout promised holds `what`.
+fn section_phdr(
+    outsecs: &[OutputSection],
+    id: OutputSectionId,
+    what: &str,
+    p_type: u32,
+    align: u64,
+) -> Result<Phdr> {
+    let sec = outsecs
+        .get(id.index())
+        .with_internal_context(|| format!("internal error: missing {what} output section"))?;
+    Ok(readonly_phdr(p_type, sec.offset, sec.addr, sec.size, align))
 }
 
 fn encoded_section_counts(shnum: u64) -> Result<(u16, u16)> {

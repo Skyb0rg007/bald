@@ -426,26 +426,25 @@ fn apply_relocations_arch<
             continue;
         }
         let p = (job.addr + off as u64) as i64;
+        // The generic per-architecture appliers' view of this relocation.
+        let input = arch::ApplyInput {
+            job,
+            obj,
+            resolution,
+            layout,
+            rela,
+            shared_dyn,
+            off,
+            rtype,
+            sym_idx,
+            symbol: s,
+            addend: a,
+            place: p,
+            thread_pointer: tp,
+        };
 
         if A64 {
-            arch::apply_aarch64::<BE>(
-                dst,
-                arch::ApplyInput {
-                    job,
-                    obj,
-                    resolution,
-                    layout,
-                    rela,
-                    shared_dyn,
-                    off,
-                    rtype,
-                    sym_idx,
-                    symbol: s,
-                    addend: a,
-                    place: p,
-                    thread_pointer: tp,
-                },
-            )?;
+            arch::apply_aarch64::<BE>(dst, input)?;
             continue;
         }
 
@@ -514,24 +513,7 @@ fn apply_relocations_arch<
                 bald_elf_arm::store::<BE>(word, bald_elf_arm::Field::Word, (s + a) as u32);
                 continue;
             }
-            arch::apply_arm::<BE>(
-                dst,
-                arch::ApplyInput {
-                    job,
-                    obj,
-                    resolution,
-                    layout,
-                    rela,
-                    shared_dyn,
-                    off,
-                    rtype,
-                    sym_idx,
-                    symbol: s,
-                    addend: a,
-                    place: p,
-                    thread_pointer: tp,
-                },
-            )?;
+            arch::apply_arm::<BE>(dst, input)?;
             continue;
         }
 
@@ -561,24 +543,7 @@ fn apply_relocations_arch<
         }
 
         if X86 {
-            arch::apply_i386(
-                dst,
-                arch::ApplyInput {
-                    job,
-                    obj,
-                    resolution,
-                    layout,
-                    rela,
-                    shared_dyn,
-                    off,
-                    rtype,
-                    sym_idx,
-                    symbol: s,
-                    addend: a,
-                    place: p,
-                    thread_pointer: tp,
-                },
-            )?;
+            arch::apply_i386(dst, input)?;
             continue;
         }
 

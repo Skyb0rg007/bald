@@ -200,6 +200,44 @@ fn write_shdr(
     out.extend_from_slice(&entsize.to_le_bytes());
 }
 
+/// Append the headers a rewritten table ends with: the appended section's,
+/// if any, then the section-name table's. Each is `(name, offset, size)`.
+fn write_trailing_shdrs(
+    out: &mut Vec<u8>,
+    appended: Option<(u32, u64, usize)>,
+    (shstrtab_name, shstrtab_offset, shstrtab_len): (u32, u64, usize),
+) -> Result<()> {
+    if let Some((name, offset, len)) = appended {
+        write_shdr(
+            out,
+            name,
+            SHT_PROGBITS,
+            0,
+            0,
+            offset,
+            u64::try_from(len).context("ELF extra-section size exceeds u64")?,
+            0,
+            0,
+            4,
+            0,
+        );
+    }
+    write_shdr(
+        out,
+        shstrtab_name,
+        SHT_STRTAB,
+        0,
+        0,
+        shstrtab_offset,
+        u64::try_from(shstrtab_len).context("ELF section-name table size exceeds u64")?,
+        0,
+        0,
+        1,
+        0,
+    );
+    Ok(())
+}
+
 /// Rebuild an ELF from `data`, keeping each section as `verdict` says and
 /// optionally appending one new non-allocated section.
 ///
@@ -407,34 +445,15 @@ fn rewrite(
             sh.sh_entsize,
         );
     }
-    if let (Some(name), Some(offset), Some((_, body))) = (extra_name_off, extra_offset, extra) {
-        write_shdr(
-            &mut out,
-            name,
-            SHT_PROGBITS,
-            0,
-            0,
-            offset,
-            u64::try_from(body.len()).context("ELF extra-section size exceeds u64")?,
-            0,
-            0,
-            4,
-            0,
-        );
-    }
-    write_shdr(
+    let appended = match (extra_name_off, extra_offset, extra) {
+        (Some(name), Some(offset), Some((_, body))) => Some((name, offset, body.len())),
+        _ => None,
+    };
+    write_trailing_shdrs(
         &mut out,
-        shstrtab_name_off,
-        SHT_STRTAB,
-        0,
-        0,
-        shstrtab_offset,
-        u64::try_from(shstrtab.len()).context("ELF section-name table size exceeds u64")?,
-        0,
-        0,
-        1,
-        0,
-    );
+        appended,
+        (shstrtab_name_off, shstrtab_offset, shstrtab.len()),
+    )?;
 
     // Program headers. Offsets and addresses are unchanged — allocated
     // content did not move — so the only field that can be wrong is the file
@@ -723,32 +742,11 @@ pub fn add_section_tail(
             section.sh_entsize,
         );
     }
-    write_shdr(
+    write_trailing_shdrs(
         &mut bytes,
-        extra_name,
-        SHT_PROGBITS,
-        0,
-        0,
-        body_offset,
-        u64::try_from(body_len).context("ELF extra-section size exceeds u64")?,
-        0,
-        0,
-        4,
-        0,
-    );
-    write_shdr(
-        &mut bytes,
-        shstrtab_name,
-        SHT_STRTAB,
-        0,
-        0,
-        shstrtab_offset,
-        u64::try_from(shstrtab.len()).context("ELF section-name table size exceeds u64")?,
-        0,
-        0,
-        1,
-        0,
-    );
+        Some((extra_name, body_offset, body_len)),
+        (shstrtab_name, shstrtab_offset, shstrtab.len()),
+    )?;
 
     Ok(SectionTail {
         at,
