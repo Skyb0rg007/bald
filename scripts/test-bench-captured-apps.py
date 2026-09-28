@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import shlex
@@ -13,18 +12,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+from script_support import load_script
 
-def load_benchmark_module():
-    path = Path(__file__).with_name("bench-captured-apps.py")
-    spec = importlib.util.spec_from_file_location("bench_captured_apps", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load {path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-BENCHMARK = load_benchmark_module()
+BENCHMARK = load_script("bench-captured-apps.py")
 
 
 def add_capture(
@@ -78,7 +68,7 @@ def main() -> None:
     assert BENCHMARK.logical_project_name("008-pueue") == "pueue"
     assert BENCHMARK.logical_project_name("pueue") == "pueue"
     assert BENCHMARK.logical_binary_name("pueued-0123456789abcdef") == "pueued"
-    assert BENCHMARK.replay_arguments([
+    assert BENCHMARK.REPLAY_COMPILER.replay_arguments([
         "old.o", "-o", "old", "-B", "/old", "-fuse-ld=lld", "new.o"
     ]) == ["old.o", "new.o"]
     command, cwd = BENCHMARK.compiler_command(

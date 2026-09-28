@@ -15,6 +15,7 @@ from pathlib import Path
 
 import bench_manifest
 import bench_stats
+from script_support import load_script
 
 
 def load_scorecard():
@@ -25,16 +26,6 @@ def load_scorecard():
     module = importlib.util.module_from_spec(spec)
     # dataclasses resolves postponed annotations through sys.modules.
     sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def load_pgo_key():
-    path = Path(__file__).with_name("pgo-training-key.py")
-    spec = importlib.util.spec_from_file_location("pgo_training_key", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load {path}")
-    module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
@@ -243,7 +234,7 @@ def main() -> None:
         assert rc == 0, diagnostic
         assert inputs and all(path.is_file() for path in inputs)
 
-        pgo_key = load_pgo_key()
+        pgo_key = load_script("pgo-training-key.py")
         library = temporary / "libexample.so"
         response = temporary / "link.rsp"
         library.write_bytes(b"first")

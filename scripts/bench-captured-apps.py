@@ -28,6 +28,7 @@ import bench_exec
 import bench_env
 import bench_manifest
 import bench_stats
+from script_support import load_script
 
 
 CAPTURE_SCHEMA = "bald.compiler-capture"
@@ -52,6 +53,7 @@ SCRUBBED_ENVIRONMENT = set(bench_env.SCRUB_EXACT) | {
 }
 SCRUBBED_ENVIRONMENT_PREFIXES = bench_env.SCRUB_PREFIXES
 LINKER_CAPTURE_SHIM = Path(__file__).with_name("capture-linker-invocation.py")
+REPLAY_COMPILER = load_script("route-replay-compiler.py")
 
 
 def parse_args() -> argparse.Namespace:
@@ -196,32 +198,6 @@ def compiles_source(capture: dict[str, Any]) -> bool:
     )
 
 
-def replay_arguments(arguments: list[str]) -> list[str]:
-    """Remove output and linker-selection options owned by the harness."""
-    result: list[str] = []
-    index = 0
-    while index < len(arguments):
-        argument = arguments[index]
-        if argument == "-o" and index + 1 < len(arguments):
-            index += 2
-            continue
-        if argument.startswith("-o") and len(argument) > 2:
-            index += 1
-            continue
-        if argument in {"-B", "-fuse-ld"} and index + 1 < len(arguments):
-            index += 2
-            continue
-        if argument.startswith("-B") and len(argument) > 2:
-            index += 1
-            continue
-        if argument.startswith("-fuse-ld="):
-            index += 1
-            continue
-        result.append(argument)
-        index += 1
-    return result
-
-
 def compiler_command(
     capture: dict[str, Any], driver: Path, output: Path
 ) -> tuple[list[str], Path]:
@@ -238,7 +214,7 @@ def compiler_command(
         [
             str(compiler),
             f"-B{driver.resolve()}",
-            *replay_arguments(arguments),
+            *REPLAY_COMPILER.replay_arguments(arguments),
             "-o",
             str(output),
         ],
