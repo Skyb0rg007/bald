@@ -3,7 +3,7 @@
 //! byte-level read/write helpers every Mach-O crate shares.
 
 use anyhow::{Context, Result, bail};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho::{
     ARM64_RELOC_BRANCH26, ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12,
@@ -13,6 +13,7 @@ use bald_macho::{
     X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_TLV,
 };
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId};
+use bald_macho_names::NameId;
 
 pub const PAGEZERO_SIZE: u64 = 0x1_0000_0000;
 pub const TEXT_BASE: u64 = 0x1_0000_0000;
@@ -150,10 +151,6 @@ impl OutputMode {
     }
 }
 
-/// The symbols an executable's entry may be, best first. `-e` names one
-/// exactly, as ld64 reads it, or else as a C name. Without it, a C
-/// `_start`, `_main`, or their assembly spellings, as Bald has always
-/// looked. An explicit entry never falls back to these.
 /// LC_SOURCE_VERSION: cmd, cmdsize and a packed version.
 pub const SOURCE_VERSION_CMD_SIZE: u32 = 16;
 
@@ -174,6 +171,10 @@ pub fn chained_fixups_by_default(arch: Arch, (platform, minos, _): (u32, u32, u3
     }
 }
 
+/// The symbols an executable's entry may be, best first. `-e` names one
+/// exactly, as ld64 reads it, or else as a C name. Without it, a C
+/// `_start`, `_main`, or their assembly spellings. An explicit entry never
+/// falls back to these.
 pub fn entry_candidates(entry: &str) -> Vec<String> {
     if entry.is_empty() {
         ["__start", "_main", "_start", "main"]
@@ -263,12 +264,10 @@ pub struct MachoOpts<'a> {
     /// `-exported_symbols_list`: when present, only these names are exported.
     /// Entries may end in `*`, which ld64 treats as a prefix wildcard.
     ///
-    /// This is not cosmetic for a dlopen'd plugin. rustc builds every
-    /// proc-macro dylib with a list naming one symbol, because the plugin is
-    /// loaded into a rustc that already contains its own copy of std, `syn`
-    /// and friends; exporting all 6451 of them instead of the single
-    /// `__rustc_proc_macro_decls_*` puts two definitions of the same names in
-    /// one flat namespace.
+    /// rustc builds every proc-macro dylib with a list naming one symbol:
+    /// the plugin is loaded into a rustc that already has its own copy of
+    /// std, and exporting everything would put two definitions of the same
+    /// names in one flat namespace.
     pub exported_symbols: Option<&'a [String]>,
     /// `-unexported_symbols_list`: names forced to local, whatever else says.
     pub unexported_symbols: Option<&'a [String]>,
@@ -340,15 +339,8 @@ pub struct MachoOpts<'a> {
 }
 
 /// One output segment: a named, page-aligned span holding some of the output
-/// sections.
-///
-/// bald used to emit a fixed set — __PAGEZERO, __TEXT, __DATA, __LINKEDIT —
-/// with the two interesting ones hardcoded everywhere from address assignment
-/// to which segment index a rebase names. Describing them as data instead is
-/// what lets __DATA_CONST exist: the writable data an image never changes
-/// after dyld has applied its fixups belongs in a segment that can then be
-/// made read-only, which is what ld64 does and what leaves a bald-linked
-/// image with more writable pages than it needs.
+/// sections, such as __DATA_CONST, whose data dyld makes read-only once its
+/// fixups are applied.
 #[derive(Clone)]
 pub struct SegOut {
     pub name: String,
@@ -451,13 +443,13 @@ pub fn seg_rank(seg: &str) -> u32 {
 
 #[derive(Default)]
 pub struct Imports {
-    pub stub: FxHashMap<bald_macho_names::NameId, u64>,
+    pub stub: FxHashMap<NameId, u64>,
     /// arm64 Objective-C selector stub name → synthetic stub address.
-    pub objc_stub: FxHashMap<bald_macho_names::NameId, u64>,
-    pub got: FxHashMap<bald_macho_names::NameId, u64>,
-    pub names: rustc_hash::FxHashSet<bald_macho_names::NameId>,
+    pub objc_stub: FxHashMap<NameId, u64>,
+    pub got: FxHashMap<NameId, u64>,
+    pub names: FxHashSet<NameId>,
     /// TLV descriptor name → its __thread_ptrs slot address.
-    pub tlv: FxHashMap<bald_macho_names::NameId, u64>,
+    pub tlv: FxHashMap<NameId, u64>,
     /// A GOT slot for a symbol DEFINED in this image, keyed by name.
     ///
     /// GOT slots are usually an import mechanism, but a relocation can ask for
@@ -466,7 +458,7 @@ pub struct Imports {
     /// `indirect|pcrel|sdata4` encoding requires a slot to indirect through.
     /// Such a slot holds the symbol's linked address and is rebased rather
     /// than bound.
-    pub local_got: FxHashMap<bald_macho_names::NameId, u64>,
+    pub local_got: FxHashMap<NameId, u64>,
 }
 
 /// How an import is referenced: a call needs a stub, a GOT load needs a slot.
@@ -611,18 +603,15 @@ pub fn check_i32(v: i64) -> Result<()> {
     }
 }
 
-/// As `put_load_dylib`, but `weak` emits LC_LOAD_WEAK_DYLIB — the dependency
-/// may be missing at runtime and dyld binds its symbols to zero instead of
-/// refusing to load the image.
+/// One LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB (the dependency may be missing at
+/// runtime, and dyld binds its symbols to zero) or LC_REEXPORT_DYLIB.
 pub fn put_load_dylib_kind(
     out: &mut [u8],
     off: &mut usize,
     name: &str,
     dylib_use: DylibUse,
-    // The DEPENDENCY's own versions. dyld refuses at load time to satisfy
-    // this reference with a library whose compatibility version is lower
-    // than what was recorded here, so writing 1.0.0 for everything — which
-    // bald did — silently disables that check for every versioned library.
+    // The DEPENDENCY's own versions: dyld refuses at load time to satisfy
+    // this reference with a library whose compatibility version is lower.
     versions: (u32, u32),
 ) {
     let n = name.as_bytes();

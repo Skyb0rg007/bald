@@ -108,29 +108,24 @@ pub fn build(
     // none for an authenticated bind). Larger values live in the IMPORT
     // record instead. Since that record's addend applies to every pointer
     // naming it, one symbol used at +300 and -8 needs two import records.
-    // Keying only by symbol silently truncated both pointer fields.
     let mut import_records: Vec<(ImportId, i64)> = Vec::new();
     let mut import_record_index: FxHashMap<(ImportId, i64), ImportRecordId> = FxHashMap::default();
-    // Parallel only to bind fixups, in the now-sorted fixup order. This costs
-    // four bytes per bind and keeps caller-owned Fixup values in their input
-    // identity domain; the old code overwrote them with record ordinals.
+    // Parallel to the bind fixups, in sorted fixup order.
     let mut bind_records: Vec<ImportRecordId> = Vec::new();
     for fixup in fixups.iter() {
         let FixupKind::Bind { import, addend } = fixup.kind else {
             continue;
         };
-        let original = import;
-        let original_index = original.index();
-        if imports.get(original_index).is_none() {
+        if import.index() >= imports.len() {
             return Err(invariant(format!(
                 "chained bind names import {}, but only {} imports exist",
-                original.index(),
+                import.index(),
                 imports.len()
             )));
         }
         let inline = inline_bind_addend_fits(arm64e, fixup.auth, addend);
         let record_addend = if inline { 0 } else { addend };
-        let key = (original, record_addend);
+        let key = (import, record_addend);
         let record = match import_record_index.entry(key) {
             Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => {
@@ -151,10 +146,13 @@ pub fn build(
         bind_records.push(record);
     }
     // --- chain the slots, one chain per page, and write them in ------------
-    // Walk sorted non-overlapping segments and sorted fixups together. Besides
-    // making uncovered fixups explicit, this is one linear pass: the previous
-    // implementation rescanned every fixup and allocated an index Vec for
-    // every segment.
+    // Walk sorted non-overlapping segments and sorted fixups together, in one
+    // linear pass that also catches fixups no segment covers.
+    // `next` counts strides of 4 bytes in the plain 64-bit chains and 8 on
+    // arm64e, where it is also a bit narrower to make room for the auth flag.
+    // `pack` shifts it into place unmasked, so an overflow must fail here.
+    let stride = if arm64e { 8 } else { 4 };
+    let next_limit = if arm64e { 0x7FF } else { 0xFFF };
     let mut seg_pages: Vec<Option<Vec<u16>>> = vec![None; segments.len()];
     let mut fixup_cursor = 0usize;
     let mut bind_cursor = 0usize;
@@ -213,12 +211,6 @@ pub fn build(
             for k in i..j {
                 // `next` is the stride to the following fixup ON THIS PAGE; the
                 // last one in a page terminates the chain with 0.
-                // The stride UNIT differs by format: 4 bytes for the plain
-                // 64-bit chains, 8 for arm64e. Encoding an 8-byte gap as 2
-                // strides when the reader multiplies by 8 sends it 16 bytes
-                // on — so the chain walks past the next fixup and reads
-                // whatever follows as a pointer record.
-                let stride = if arm64e { 8 } else { 4 };
                 let next = if k + 1 < j {
                     let delta = fixups[k + 1].offset - fixups[k].offset;
                     if delta == 0 || !delta.is_multiple_of(stride) {
@@ -233,19 +225,10 @@ pub fn build(
                 } else {
                     0
                 };
-                // `next` is 12 bits. It cannot overflow for the page sizes we
-                // emit (a 16 KiB page holds a maximum stride of 4095), but
-                // `pack` shifts it into place with no mask, so an overflow
-                // would silently corrupt the bind bit and the target rather
-                // than fail — the kind of thing that only shows up as a
-                // crash in someone's program.
-                // arm64e spends a bit of `next` on the auth flag, so its
-                // reach is half as far.
-                let limit = if arm64e { 0x7FF } else { 0xFFF };
-                if next > limit {
+                if next > next_limit {
                     return Err(unsupported(format!(
                         "chained-fixup stride {next} exceeds the `next` field \
-                         (page size {page_size:#x}, limit {limit:#x})"
+                         (page size {page_size:#x}, limit {next_limit:#x})"
                     )));
                 }
                 let f = &fixups[k];
@@ -339,19 +322,16 @@ pub fn build(
         let imp = &imports[original];
         let name_off = name_offsets[original];
         match imports_format {
-            DYLD_CHAINED_IMPORT => {
+            DYLD_CHAINED_IMPORT | DYLD_CHAINED_IMPORT_ADDEND => {
                 let ord = u32::from(ordinal8_bits(imp.lib_ordinal));
                 let packed = ord | ((imp.weak as u32) << 8) | (name_off << 9);
                 import_recs.extend_from_slice(&packed.to_le_bytes());
-            }
-            DYLD_CHAINED_IMPORT_ADDEND => {
-                let ord = u32::from(ordinal8_bits(imp.lib_ordinal));
-                let packed = ord | ((imp.weak as u32) << 8) | (name_off << 9);
-                import_recs.extend_from_slice(&packed.to_le_bytes());
-                let addend = i32::try_from(addend).map_err(|_| {
-                    invariant(format!("chained import addend {addend} exceeds i32"))
-                })?;
-                import_recs.extend_from_slice(&addend.to_le_bytes());
+                if imports_format == DYLD_CHAINED_IMPORT_ADDEND {
+                    let addend = i32::try_from(addend).map_err(|_| {
+                        invariant(format!("chained import addend {addend} exceeds i32"))
+                    })?;
+                    import_recs.extend_from_slice(&addend.to_le_bytes());
+                }
             }
             DYLD_CHAINED_IMPORT_ADDEND64 => {
                 if !(-15..=65_520).contains(&imp.lib_ordinal.raw()) {

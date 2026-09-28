@@ -163,9 +163,8 @@ pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
                     let off = p.u32()? as usize;
                     cstr_at(sect("__debug_line_str")?, off)
                 }
-                // DW_FORM_strx / strx1..4 — what clang emits by default under
-                // DWARF 5, and what this used to give up on, leaving every
-                // debug map naming the OBJECT file instead of the source.
+                // DW_FORM_strx / strx1..4, what clang emits by default under
+                // DWARF 5.
                 0x1a => strx(p.uleb()?),
                 0x25 => strx(p.u8()? as u64),
                 0x26 => strx(p.u16()? as u64),
@@ -174,10 +173,7 @@ pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
                     strx(u32::from_le_bytes(b) as u64)
                 }
                 0x28 => strx(p.u32()? as u64),
-                _ => {
-                    let _ = implicit;
-                    None
-                }
+                _ => None,
             };
             if at == DW_AT_NAME {
                 name = value;
@@ -193,7 +189,7 @@ pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
         if implicit.is_some() {
             continue; // DW_FORM_implicit_const occupies no bytes in the DIE
         }
-        skip_form(&mut p, form, version)?;
+        skip_form(&mut p, form)?;
     }
     let name = name?;
     Some(match comp_dir {
@@ -214,7 +210,7 @@ fn cstr_at(sec: &[u8], off: usize) -> Option<String> {
 
 /// Advance past one attribute value. Returns None for any form whose size
 /// cannot be determined, which aborts the whole read rather than desynchronise.
-fn skip_form(p: &mut Cur, form: u64, _version: u16) -> Option<()> {
+fn skip_form(p: &mut Cur, form: u64) -> Option<()> {
     let n = match form {
         0x01 => 8,                           // addr (64-bit targets only, as here)
         0x0b | 0x21_00 => 1,                 // data1
@@ -223,10 +219,7 @@ fn skip_form(p: &mut Cur, form: u64, _version: u16) -> Option<()> {
         0x07 => 8,                           // data8
         0x1e => 16,                          // data16
         0x08 => return p.cstr().map(|_| ()), // string
-        0x09 => {
-            let n = p.uleb()?;
-            n as usize
-        } // block
+        0x09 => p.uleb()? as usize,          // block
         0x0a => p.u8()? as usize,            // block1
         0x03 => 2,                           // block2
         0x04 => 4,                           // block4
@@ -243,16 +236,9 @@ fn skip_form(p: &mut Cur, form: u64, _version: u16) -> Option<()> {
         0x16 => {
             // indirect: the form itself is in the data
             let f = p.uleb()?;
-            return skip_form(p, f, _version);
+            return skip_form(p, f);
         }
-        0x18 => {
-            let n = p.uleb()?;
-            n as usize
-        } // exprloc
-        // strx is a ULEB index; strx1 is one BYTE. Reading strx1 as a ULEB
-        // agrees for indices under 128 and silently desynchronises the whole
-        // DIE above that, which is the shape of bug that reads as "this
-        // object has no name" rather than as a parse error.
+        0x18 => p.uleb()? as usize,          // exprloc
         0x1a => return p.uleb().map(|_| ()), // strx
         0x25 => 1,                           // strx1
         0x1b => return p.uleb().map(|_| ()), // addrx

@@ -174,10 +174,9 @@ pub const ARM64_RELOC_AUTHENTICATED_POINTER: u8 = 11;
 pub const N_GSYM: u8 = 0x20;
 pub const N_FUN: u8 = 0x24;
 /// Brackets one function in a debug map: `N_BNSYM` before its `N_FUN` pair
-/// and `N_ENSYM` after, both carrying the function's address. ld64 emits them
-/// and its own reader needs them — a debug map without the brackets crashed
-/// ld64 outright when it read back a `-r` output that had the `N_FUN` entries
-/// but not these.
+/// and `N_ENSYM` after, both carrying the function's address. ld64's own
+/// reader needs them: it crashes on a `-r` output with `N_FUN` entries but
+/// no brackets.
 pub const N_BNSYM: u8 = 0x2e;
 pub const N_ENSYM: u8 = 0x4e;
 pub const N_SO: u8 = 0x64;

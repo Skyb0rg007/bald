@@ -30,6 +30,7 @@ impl IcfMode {
 /// Folded atom -> the representative whose output bytes it shares.
 pub type Folds = FxHashMap<AtomId, AtomId>;
 
+/// Whether a section may be cut into atoms for identical-code folding.
 ///
 /// Code only. Folding data would need proof that nothing depends on two
 /// objects having distinct addresses, and the literal sections (`__cstring`
@@ -43,8 +44,7 @@ pub fn splittable(sec: &MachoSection) -> bool {
 ///
 /// Data counts, not just code. Dead-stripping at whole-`__const` granularity
 /// keeps every constant any surviving object contributed, and drags the code
-/// those constants point at back in with them — which is why the bulk of the
-/// size gap against ld64 lived here rather than in `__text`.
+/// those constants point at back in with them.
 ///
 /// Excluded: literal sections, whose contents are coalesced by value and have
 /// no symbols to cut at; `__eh_frame` and `__compact_unwind`, which are
@@ -147,9 +147,8 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
 
 /// Cut only around weak functions: each weak definition in a code section
 /// becomes its own atom, and everything else stays whole. That is all
-/// ld64's coalescing of weak copies and its deduplication need, and
-/// splitting a whole link for them doubled the cost of relocating and
-/// writing clang.
+/// ld64's coalescing of weak copies and its deduplication need, at a
+/// fraction of the relocation and write cost of splitting everything.
 ///
 /// With `unexported`, local and hidden functions get atoms too, for
 /// deduplication, which folds whatever no other image can see.
@@ -207,38 +206,18 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>) {
     let mut old = std::mem::take(&mut obj.sections);
 
     // A section-based relocation names its target by SECTION INDEX, and
-    // splitting renumbers every section after the first one it cuts. Both
-    // fields of a `__compact_unwind` record are of this kind (the
-    // function, and the LSDA in `__gcc_except_tab`), so leaving them alone
-    // silently repointed unwind data at whatever atom inherited the old
-    // number — an exception then reached an LSDA that was really code,
-    // and the program aborted instead of catching.
-    //
-    // Each one is either RESOLVABLE — an 8-byte absolute whose field holds
-    // the target address, so the exact atom is knowable — or not, in which
-    // case the section it points into is left unsplit so that a plain
-    // index remap stays exact.
-    // Section eligibility is invariant while collecting cuts. Cache it
-    // alongside relocation restrictions instead of checking names and
-    // flags again for every symbol in a large section.
+    // splitting renumbers every section after the first one it cuts (both
+    // fields of a `__compact_unwind` record are of this kind). Each one is
+    // either RESOLVABLE — an 8-byte absolute whose field holds the target
+    // address, so the exact atom is knowable — or not, in which case the
+    // section it points into is left unsplit so that a plain index remap
+    // stays exact.
     let mut keep_whole: Vec<bool> = old.iter().map(|sec| !can_split(sec)).collect();
     for sec in &old {
         for r in &sec.relocs {
-            // ARM64_RELOC_ADDEND is not a relocation of its own: it
-            // carries the addend for the next entry, in `r_symbolnum` —
-            // the field a section-based relocation uses for its section
-            // index. Reading it as one marked `keep_whole[addend - 1]`,
-            // so an addend of 1 (which is everywhere) pinned section 0.
-            //
-            // On a Rust link that is section 0 of libstd: all 322 KB of
-            // its `__text`, 1350 symbols, held together as a single atom.
-            // Reaching `main` then kept every function in the standard
-            // library, which was the whole of the remaining size gap
-            // against ld64 — 261 KB on a hello-world-sized program.
-            if r.r_type() == ARM64_RELOC_ADDEND {
-                continue;
-            }
-            if r.is_extern() {
+            // ARM64_RELOC_ADDEND carries the next entry's addend in
+            // `r_symbolnum`, not a section index.
+            if r.r_type() == ARM64_RELOC_ADDEND || r.is_extern() {
                 continue;
             }
             let Some(target_section) = InputSectionId::from_macho_ordinal(r.symbolnum()) else {
@@ -261,21 +240,13 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>) {
         if narrow.is_some() || sec.sect_type() != 0x2 || keep_whole[si] {
             continue;
         }
-        let bytes = {
-            let d = obj.data;
-            &d[sec.offset as usize..sec.offset as usize + sec.size as usize]
-        };
-        let mut at = 0u64;
+        let bytes = &obj.data[sec.offset as usize..sec.offset as usize + sec.size as usize];
         for (k, &b) in bytes.iter().enumerate() {
-            if b == 0 {
-                let next = k as u64 + 1;
-                if next < sec.size {
-                    cuts[si].push(next);
-                }
-                at = next;
+            let next = k as u64 + 1;
+            if b == 0 && next < sec.size {
+                cuts[si].push(next);
             }
         }
-        let _ = at;
     }
     for (syi, sym) in obj.symbols.iter().enumerate() {
         // An alternate entry lies inside the atom before it. Cutting there
@@ -336,12 +307,10 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>) {
 
     // Repoint section-based relocations at the piece they actually mean.
     for si in 0..old.len() {
-        // The field is in the section HOLDING the relocation, `si`. Its
-        // bytes are borrowed from the object's mapping, not from `old`,
-        // so taking the relocations out below does not disturb them.
-        // Taken from the object's own mapping rather than through
-        // `section_bytes`, whose result borrows the SECTION — which is
-        // mutated below. Nothing has rewritten a section this early.
+        // The field is in the section HOLDING the relocation, `si`, read
+        // from the object's mapping: `section_bytes` would borrow the
+        // section, which is mutated below, and nothing has rewritten a
+        // section this early.
         let data = obj.data;
         let holder = {
             let sec = &old[si];
@@ -385,8 +354,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>) {
             }
             if pieces[ts].len() == 1 {
                 let idx = pieces[ts][0].2;
-                fixed[i].r_info =
-                    (fixed[i].r_info & !0x00ff_ffff) | ((idx as u32 + 1) & 0x00ff_ffff);
+                fixed[i].r_info = with_symbolnum(fixed[i].r_info, idx as u32 + 1);
                 continue;
             }
             // Where in the target section this points. Two different
@@ -395,12 +363,8 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>) {
             // is instruction encoding, and the offset came in the ADDEND
             // above; reading the field for one of those interprets
             // instruction bits as an address.
-            //
-            // Hardening: clang names the target of such a pair with an
-            // EXTERN relocation in every case observed, and those are
-            // skipped above, so this arm is not known to be reachable.
-            // It is written the correct way rather than the way that
-            // happens not to be exercised.
+            // (clang names the target of such a pair with an EXTERN
+            // relocation in every case observed, so this arm is defensive.)
             let target = match addend {
                 Some((_, a)) => a,
                 None => field_at(r.r_address as usize, r.field_width())
@@ -410,12 +374,12 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>) {
             let &(start, _, idx) = find_piece(&pieces[ts], target)
                 .or_else(|| pieces[ts].last())
                 .unwrap_or(&pieces[ts][0]);
-            fixed[i].r_info = (fixed[i].r_info & !0x00ff_ffff) | ((idx as u32 + 1) & 0x00ff_ffff);
+            fixed[i].r_info = with_symbolnum(fixed[i].r_info, idx as u32 + 1);
             // The addend was measured from the whole section's base; the
             // relocation now names a piece that starts later.
             if let Some((ai, a)) = addend {
                 let rebased = a.saturating_sub(start) as u32;
-                fixed[ai].r_info = (fixed[ai].r_info & !0x00ff_ffff) | (rebased & 0x00ff_ffff);
+                fixed[ai].r_info = with_symbolnum(fixed[ai].r_info, rebased);
             }
         }
         old[si].relocs = fixed;
@@ -482,6 +446,11 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>) {
         obj.sym_sect[syi] = InputSectionId::from_usize_unchecked(idx);
     }
     obj.sections = new_secs;
+}
+
+/// `r_info` with its 24-bit `r_symbolnum` field replaced by `value`.
+fn with_symbolnum(r_info: u32, value: u32) -> u32 {
+    (r_info & !0x00ff_ffff) | (value & 0x00ff_ffff)
 }
 
 /// Cuts around each weak function in a code section: at its start, and at

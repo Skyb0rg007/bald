@@ -26,16 +26,11 @@ use bald_macho_ids::OutputSectionId;
 /// This has to be driven by the emission order rather than recomputed from
 /// `out_secs`, because the two differ: the synthetic sections (__stubs, __got,
 /// __thread_ptrs) are appended to `out_secs` after the input-derived ones but
-/// emitted first within their segment. Deriving the number from `out_secs`
-/// order gave every symbol `n_sect = 1` — nominally __TEXT,__stubs — so `nm`
-/// typed them `S` instead of `T` and lldb could not resolve a single name.
+/// emitted first within their segment.
 pub fn out_sec_number(order: &[OutputSectionId], target: OutputSectionId) -> usize {
     order.iter().position(|&i| i == target).map_or(0, |p| p + 1)
 }
 
-// --- Field read/write helpers ----------------------------------------------
-
-/// Emit one LC_LOAD_DYLIB with the dependency's install name.
 pub struct CommandInputs<'a> {
     pub header: CommandHeader<'a>,
     pub segments: CommandSegments,
@@ -138,12 +133,12 @@ pub fn write_header_and_commands(
             out.len()
         );
     }
-    validate_command_string(header.install_name, 24, "install name")?;
+    command_string_size(header.install_name, 24, "install name")?;
     for name in &header.dylib_names {
-        validate_command_string(name, 24, "dependency name")?;
+        command_string_size(name, 24, "dependency name")?;
     }
     for path in &header.rpaths {
-        validate_command_string(path, 12, "rpath")?;
+        command_string_size(path, 12, "rpath")?;
     }
 
     let mach_header = build_mach_header(header, segments, linkedit, out_secs)?;
@@ -157,16 +152,11 @@ pub fn write_header_and_commands(
     if matches!(header.mode, OutputMode::Dylib)
         && let Some(umbrella) = &header.options.umbrella
     {
-        let cmdsize = validate_command_string(umbrella, 12, "umbrella name")?;
+        let cmdsize = command_string_size(umbrella, 12, "umbrella name")?;
         put(out, &mut offset, &LC_SUB_FRAMEWORK.to_le_bytes());
         put(out, &mut offset, &cmdsize.to_le_bytes());
         put(out, &mut offset, &12u32.to_le_bytes());
-        put_padded_string(
-            out,
-            &mut offset,
-            umbrella.as_bytes(),
-            usize::try_from(cmdsize).expect("command size fits usize") - 12,
-        );
+        put_padded_string(out, &mut offset, umbrella.as_bytes(), cmdsize, 12);
     }
 
     if header.mode.is_dylib_like() {
@@ -205,10 +195,6 @@ pub fn write_header_and_commands(
         );
     }
     Ok(())
-}
-
-fn validate_command_string(value: &str, header_size: u32, field: &str) -> Result<u32> {
-    command_string_size(value, header_size, field)
 }
 
 fn build_mach_header(
@@ -400,6 +386,11 @@ fn write_segment_commands(
     Ok(())
 }
 
+/// A __LINKEDIT table's offset, or zero when the table is empty.
+fn present(offset: u32, size: u32) -> u32 {
+    if size > 0 { offset } else { 0 }
+}
+
 fn write_dyld_commands(
     out: &mut [u8],
     offset: &mut usize,
@@ -425,7 +416,7 @@ fn write_dyld_commands(
             let command = LinkeditDataCommand {
                 cmd,
                 cmdsize: LINKEDIT_DATA_CMD_SIZE,
-                dataoff: if size > 0 { dataoff } else { 0 },
+                dataoff: present(dataoff, size),
                 datasize: size,
             };
             put(out, offset, bytemuck::bytes_of(&command));
@@ -436,27 +427,15 @@ fn write_dyld_commands(
     let command = DyldInfoCommand {
         cmd: LC_DYLD_INFO_ONLY,
         cmdsize: DYLD_INFO_CMD_SIZE,
-        rebase_off: if linkedit.rebase_size > 0 {
-            linkedit.rebase_off
-        } else {
-            0
-        },
+        rebase_off: present(linkedit.rebase_off, linkedit.rebase_size),
         rebase_size: linkedit.rebase_size,
-        bind_off: if linkedit.bind_size > 0 {
-            linkedit.bind_off
-        } else {
-            0
-        },
+        bind_off: present(linkedit.bind_off, linkedit.bind_size),
         bind_size: linkedit.bind_size,
         weak_bind_off: 0,
         weak_bind_size: 0,
         lazy_bind_off: 0,
         lazy_bind_size: 0,
-        export_off: if linkedit.export_size > 0 {
-            linkedit.export_off
-        } else {
-            0
-        },
+        export_off: present(linkedit.export_off, linkedit.export_size),
         export_size: linkedit.export_size,
     };
     put(out, offset, bytemuck::bytes_of(&command));
@@ -488,11 +467,7 @@ fn write_symbol_commands(out: &mut [u8], offset: &mut usize, linkedit: &CommandL
         nmodtab: 0,
         extrefsymoff: 0,
         nextrefsyms: 0,
-        indirectsymoff: if linkedit.nindirect > 0 {
-            linkedit.indirect_off
-        } else {
-            0
-        },
+        indirectsymoff: present(linkedit.indirect_off, linkedit.nindirect),
         nindirectsyms: linkedit.nindirect,
         extreloff: 0,
         nextrel: 0,
@@ -510,8 +485,7 @@ fn write_dylib_identity(
     if !matches!(header.mode, OutputMode::Dylib) {
         return Ok(());
     }
-    let name = header.install_name.as_bytes();
-    let cmdsize = validate_command_string(header.install_name, 24, "install name")?;
+    let cmdsize = command_string_size(header.install_name, 24, "install name")?;
     let command = DylibCommand {
         cmd: LC_ID_DYLIB,
         cmdsize,
@@ -521,12 +495,7 @@ fn write_dylib_identity(
         compatibility_version: header.compatibility_version.unwrap_or(0x1_0000),
     };
     put(out, offset, bytemuck::bytes_of(&command));
-    put_padded_string(
-        out,
-        offset,
-        name,
-        usize::try_from(cmdsize).expect("command size fits usize") - 24,
-    );
+    put_padded_string(out, offset, header.install_name.as_bytes(), cmdsize, 24);
     Ok(())
 }
 
@@ -549,9 +518,17 @@ fn write_dependencies(out: &mut [u8], offset: &mut usize, header: &CommandHeader
     }
 }
 
-fn put_padded_string(out: &mut [u8], offset: &mut usize, value: &[u8], field_size: usize) {
+/// A load command's trailing string, zero-padded to the end of a command of
+/// `cmdsize` bytes whose fixed part is `header_size`.
+fn put_padded_string(
+    out: &mut [u8],
+    offset: &mut usize,
+    value: &[u8],
+    cmdsize: u32,
+    header_size: u32,
+) {
     put(out, offset, value);
-    for _ in value.len()..field_size {
+    for _ in value.len()..(cmdsize - header_size) as usize {
         out[*offset] = 0;
         *offset += 1;
     }
@@ -561,11 +538,7 @@ fn write_function_starts(out: &mut [u8], offset: &mut usize, linkedit: &CommandL
     let command = LinkeditDataCommand {
         cmd: LC_FUNCTION_STARTS,
         cmdsize: LINKEDIT_DATA_CMD_SIZE,
-        dataoff: if linkedit.func_starts_size > 0 {
-            linkedit.func_starts_off
-        } else {
-            0
-        },
+        dataoff: present(linkedit.func_starts_off, linkedit.func_starts_size),
         datasize: linkedit.func_starts_size,
     };
     put(out, offset, bytemuck::bytes_of(&command));
@@ -600,20 +573,14 @@ fn write_dynamic_executable_commands(
     segments: &CommandSegments,
 ) -> Result<()> {
     const DYLD_PATH: &str = "/usr/lib/dyld";
-    let name = DYLD_PATH.as_bytes();
-    let cmdsize = validate_command_string(DYLD_PATH, 12, "dynamic-linker path")?;
+    let cmdsize = command_string_size(DYLD_PATH, 12, "dynamic-linker path")?;
     let dylinker = DylinkerCommand {
         cmd: LC_LOAD_DYLINKER,
         cmdsize,
         name_off: 12,
     };
     put(out, offset, bytemuck::bytes_of(&dylinker));
-    put_padded_string(
-        out,
-        offset,
-        name,
-        usize::try_from(cmdsize).expect("command size fits usize") - 12,
-    );
+    put_padded_string(out, offset, DYLD_PATH.as_bytes(), cmdsize, 12);
 
     let main = EntryPointCommand {
         cmd: LC_MAIN,
@@ -858,12 +825,9 @@ mod tests {
     #[test]
     fn validates_variable_command_string_sizes() {
         assert_eq!(
-            validate_command_string("/usr/lib/dyld", 12, "path").unwrap(),
+            command_string_size("/usr/lib/dyld", 12, "path").unwrap(),
             32
         );
-        assert_eq!(
-            validate_command_string("libx.dylib", 24, "name").unwrap(),
-            40
-        );
+        assert_eq!(command_string_size("libx.dylib", 24, "name").unwrap(), 40);
     }
 }

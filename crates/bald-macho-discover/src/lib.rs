@@ -56,6 +56,16 @@ enum SlotEvent {
     LocalGot(NameId, Option<Def>),
 }
 
+/// The in-image definition of symbol `symbol_id`, when this object defines it.
+fn section_def(obj: &MachoObject, object_id: ObjectId, symbol_id: SymbolId) -> Option<Def> {
+    let sym = &obj.symbols[symbol_id.index()];
+    sym.is_defined_sect().then(|| Def::Section {
+        obj: object_id,
+        sect: obj.sym_sect[symbol_id.index()],
+        value: sym.n_value,
+    })
+}
+
 pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     let DiscoveryInputs {
         arch,
@@ -102,7 +112,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
         .find(b"_objc_msgSend")
         .filter(|&name| import_ord_of(name).is_some());
     // Every referenced import (any ref kind), for the apply pass to recognize.
-    let mut import_all: rustc_hash::FxHashSet<NameId> = rustc_hash::FxHashSet::default();
+    let mut import_all: FxHashSet<NameId> = FxHashSet::default();
     let add_got = |name: NameId, got_names: &mut Vec<NameId>, seen_got: &mut FxHashSet<NameId>| {
         if seen_got.insert(name) {
             got_names.push(name);
@@ -150,16 +160,9 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                         }
                         let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
                         // Undefined HERE is not undefined in the link: another
-                        // object — usually an archive member pulled in for exactly
-                        // this reference — may define it. That check is implicit
-                        // for an executable, where a name no dylib exports gets no
-                        // ordinal and is dropped below. A dylib has no such filter:
-                        // `import_ord_of` hands out flat lookup for any name at
-                        // all, so every cross-object reference became an import
-                        // ALONGSIDE its own definition. The symbol was emitted
-                        // twice, N_SECT and N_UNDF, and dyld was asked to bind a
-                        // name the image itself defines — which is why rustc could
-                        // not load a bald-linked proc-macro dylib.
+                        // object may define it, and `import_ord_of` hands out
+                        // flat lookup for any name at all, so `eligibility`
+                        // rules out names the link defines.
                         let entry = known.entry(name).or_insert_with(|| {
                             let (importable, objc_stub) = eligibility(name);
                             (importable, objc_stub, 0)
@@ -227,22 +230,11 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     // must point at a slot *holding* the typeinfo's address — and the typeinfo
     // of a locally-defined class is itself local.
     //
-    // Resolving such a relocation straight to the symbol (which is what
-    // happened before this existed) makes the personality routine dereference
-    // the typeinfo and use its vtable pointer AS the typeinfo, then call a
-    // virtual function on it. `throw 7` was fine; `throw SomeClass{}`
-    // segfaulted.
-    //
     // These slots hold an in-image address, so they are rebased, not bound,
     // and they carry INDIRECT_SYMBOL_LOCAL in the indirect symbol table.
     let mut local_got_names: Vec<NameId> = Vec::new();
-    // The defining object for a slot whose symbol is not global — the same
-    // problem the TLVP table has, and the same remedy. An "external"
-    // relocation only means r_symbolnum indexes the symbol table; the symbol
-    // it names can still be local, and a local never reaches `globals`. The
-    // fill below resolved slots through `globals` alone and silently left
-    // those at zero, which is a null pointer in a table whose whole purpose
-    // is to be dereferenced.
+    // The defining object for a slot whose symbol is not global, as for TLVP
+    // below: a local never reaches `globals`.
     let mut local_got_def: Vec<Option<Def>> = Vec::new();
     let mut local_got_idx: FxHashMap<NameId, LocalGotSlotId> = FxHashMap::default();
     // Thread-local variable references (TLVP): each unique TLV descriptor a
@@ -279,13 +271,8 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     }
                     if has_dyld && is_tlvp_reloc(arch, r.r_type()) {
                         let symbol_id = SymbolId::from_raw(r.symbolnum());
-                        let sym = &obj.symbols[symbol_id.index()];
                         let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
-                        let def = sym.is_defined_sect().then(|| Def::Section {
-                            obj: object_id,
-                            sect: obj.sym_sect[symbol_id.index()],
-                            value: sym.n_value,
-                        });
+                        let def = section_def(obj, object_id, symbol_id);
                         events.push(SlotEvent::Tlvp(name, def));
                         continue;
                     }
@@ -299,13 +286,8 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     //     `big.o` below does it for __ZTV7Derived and the
                     //     destructor, both defined in that same object.
                     //
-                    // Resolving either straight to the symbol is wrong in the same
-                    // way: the consumer indirects through what it is handed, so it
-                    // reads the symbol's first word instead of its address.
-                    //
                     // NOT ImportRef::Call: a BRANCH26 to a local definition is an
-                    // ordinary direct call wanting no slot at all, and giving it
-                    // one changed the output of every link that needs none.
+                    // ordinary direct call wanting no slot at all.
                     if !matches!(import_ref_kind(arch, r.r_type()), Some(ImportRef::Got)) {
                         continue;
                     }
@@ -318,33 +300,19 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     }
                     // Defined here — in one of this object's sections, resolved to
                     // another object's definition, or a COMMON that this link will
-                    // allocate in __common.
-                    //
-                    // A common belongs on this side of the line. It used to be
-                    // skipped here alongside the imports, but it is not an import:
-                    // bald allocates it itself, in __common, in this image. With no
-                    // local GOT slot made for it, a GOT_LOAD relocation against it
-                    // resolved to the variable's own address, so the program did
-                    // `ldr x8, [the variable]` — loading the (zero) CONTENTS of an
-                    // uninitialised global and using it as a pointer. openssl's
-                    // `_global_engine_lock` is exactly that, and it stored through
-                    // the null on the first call.
-                    //
-                    // `def` stays None for a common because its address is not
-                    // assigned yet; the slot is filled later from `globals`, which
-                    // has the allocated address by then.
+                    // allocate in __common. `def` stays None for a common because
+                    // its address is not assigned yet; the slot is filled later
+                    // from `globals`.
                     if !sym.is_defined_sect()
                         && !commons.contains_key(&name)
                         && !globals.contains_key(&name)
                     {
                         continue;
                     }
-                    let def = sym.is_defined_sect().then(|| Def::Section {
-                        obj: object_id,
-                        sect: obj.sym_sect[symbol_id.index()],
-                        value: sym.n_value,
-                    });
-                    events.push(SlotEvent::LocalGot(name, def));
+                    events.push(SlotEvent::LocalGot(
+                        name,
+                        section_def(obj, object_id, symbol_id),
+                    ));
                 }
             }
             events
@@ -486,25 +454,16 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                 pers_names.push(name);
                 add_got(name, &mut got_names, &mut seen_got);
             } else if sym.is_defined_sect() || globals.contains_key(&name) {
-                // Defined in this image rather than imported, which is
-                // where every Rust link lands: _rust_eh_personality
-                // comes out of libstd, not a dylib. Requiring an import
-                // ordinal here left the personality array empty, and an
-                // __unwind_info with no personalities gives the unwinder
-                // nothing to ask about a handler — catch_unwind then
-                // fails phase 1 outright ("failed to initiate panic,
-                // error 3"). The array holds image offsets of pointer
-                // slots, so a local definition still needs one.
+                // Defined in this image rather than imported, as Rust's
+                // _rust_eh_personality is. The personality array holds
+                // image offsets of pointer slots, so a local definition
+                // still needs one.
                 pers_idx.insert(name, PersonalityId::from_usize_unchecked(pers_names.len()));
                 pers_names.push(name);
                 if let std::collections::hash_map::Entry::Vacant(slot) = local_got_idx.entry(name) {
                     slot.insert(LocalGotSlotId::from_usize_unchecked(local_got_names.len()));
                     local_got_names.push(name);
-                    local_got_def.push(sym.is_defined_sect().then(|| Def::Section {
-                        obj: object_id,
-                        sect: obj.sym_sect[symbol_id.index()],
-                        value: sym.n_value,
-                    }));
+                    local_got_def.push(section_def(obj, object_id, symbol_id));
                 }
             }
         }

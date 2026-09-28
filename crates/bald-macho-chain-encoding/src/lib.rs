@@ -166,24 +166,23 @@ pub fn pack_arm64e(kind: PreparedFixupKind, auth: Option<Auth>, next: u64) -> u6
             (u64::from(record.raw()) & 0xFFFF) | (a << 32) | tail
         }
         (PreparedFixupKind::Rebase { target }, Some(au)) => {
-            (target & 0xFFFF_FFFF)
-                | ((au.diversity as u64) << 32)
-                | ((au.addr_div as u64) << 48)
-                | ((au.key as u64 & 3) << 49)
-                | tail
-                | (1 << 63)
+            (target & 0xFFFF_FFFF) | auth_bits(au) | tail
         }
+        // An authenticated bind has no addend field: the space is the
+        // discriminator. dyld signs whatever the symbol resolves to.
         (PreparedFixupKind::Bind { record, .. }, Some(au)) => {
-            // An authenticated bind has no addend field: the space is the
-            // discriminator. dyld signs whatever the symbol resolves to.
-            u64::from(record.raw())
-                | ((au.diversity as u64) << 32)
-                | ((au.addr_div as u64) << 48)
-                | ((au.key as u64 & 3) << 49)
-                | tail
-                | (1 << 63)
+            u64::from(record.raw()) | auth_bits(au) | tail
         }
     }
+}
+
+/// An authenticated arm64e slot's upper half: discriminator, address
+/// diversity, key, and the `auth` bit.
+fn auth_bits(au: Auth) -> u64 {
+    ((au.diversity as u64) << 32)
+        | ((au.addr_div as u64) << 48)
+        | ((au.key as u64 & 3) << 49)
+        | (1 << 63)
 }
 
 pub fn inline_bind_addend_fits(arm64e: bool, auth: Option<Auth>, addend: i64) -> bool {
