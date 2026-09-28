@@ -3,6 +3,7 @@
 //! interprets these at load time to slide internal pointers (rebase), resolve
 //! imports (bind), and answer `dlsym`/two-level lookups (exports).
 
+use bald_binary_write::{write_sleb128 as sleb, write_uleb128 as uleb};
 use bald_macho::{
     BIND_OPCODE_DO_BIND, BIND_OPCODE_DONE, BIND_OPCODE_SET_ADDEND_SLEB,
     BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB, BIND_OPCODE_SET_DYLIB_SPECIAL_IMM,
@@ -12,11 +13,9 @@ use bald_macho::{
     REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DONE,
     REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, REBASE_OPCODE_SET_TYPE_IMM, REBASE_TYPE_POINTER,
 };
+use bald_macho_chain_encoding::Auth;
 use bald_macho_ids::{DylibOrdinal, OutputSegmentId};
-
-use bald_binary_write::write_uleb128 as uleb;
-
-use bald_binary_write::write_sleb128 as sleb;
+use rayon::prelude::*;
 
 /// One pointer-sized location to rebase (slide by the load bias).
 #[derive(Clone)]
@@ -26,7 +25,7 @@ pub struct Rebase {
     /// Offset of the pointer within that segment.
     pub seg_off: u64,
     /// arm64e: how dyld must sign the pointer it writes here.
-    pub auth: Option<bald_macho_chain_encoding::Auth>,
+    pub auth: Option<Auth>,
 }
 
 /// Encode a rebase opcode stream for a set of pointer locations. All are
@@ -68,7 +67,7 @@ pub struct Bind {
     pub addend: i64,
     pub weak: bool,
     /// arm64e: how dyld must sign the bound pointer.
-    pub auth: Option<bald_macho_chain_encoding::Auth>,
+    pub auth: Option<Auth>,
 }
 
 /// Encode a bind opcode stream (non-lazy binds; one DO_BIND per location).
@@ -143,7 +142,6 @@ struct TrieNode<'a> {
 }
 
 pub fn encode_exports(exports: Vec<Export<'_>>) -> Vec<u8> {
-    use rayon::prelude::*;
     if exports.is_empty() {
         return Vec::new();
     }
@@ -224,7 +222,6 @@ pub fn encode_exports(exports: Vec<Export<'_>>) -> Vec<u8> {
 /// new name climbs it to its shared depth, splitting an edge if that depth
 /// falls inside one, then hangs its remainder there. No label is copied.
 fn build_trie<'a>(exports: &[&Export<'a>]) -> Vec<TrieNode<'a>> {
-    use rayon::prelude::*;
     let shared: Vec<usize> = (0..exports.len())
         .into_par_iter()
         .map(|index| {
@@ -454,8 +451,6 @@ mod tests {
         out
     }
 
-    /// Every name decodes to its own flags and address, including names that
-    /// are prefixes of others and a repeated name, whose last entry wins.
     #[test]
     fn common_prefix_matches_a_bytewise_scan() {
         let names: &[&[u8]] = &[
@@ -475,6 +470,8 @@ mod tests {
         }
     }
 
+    /// Every name decodes to its own flags and address, including names that
+    /// are prefixes of others and a repeated name, whose last entry wins.
     #[test]
     fn export_trie_round_trips() {
         let names: &[&[u8]] = &[
@@ -523,9 +520,7 @@ mod tests {
 /// Each value is the distance from the previous function start, the first
 /// being the distance from the image base; a zero terminates the list and the
 /// blob is padded. Crash reporters and debuggers use it to attribute an
-/// address to a function in a STRIPPED image, where the symbol table is gone —
-/// which is exactly the situation bald's own crash reports were in while the
-/// Mach-O bugs of rounds 149-152 were being chased.
+/// address to a function in a STRIPPED image, where the symbol table is gone.
 ///
 /// `addrs` are image-relative offsets; they are sorted and deduplicated here,
 /// so callers may pass them in any order.

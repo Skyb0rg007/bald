@@ -3,6 +3,7 @@ use anyhow::Result;
 use bald_args_common::InputKind;
 use bald_input_load::{InputContext, mmap_input_meta};
 use bald_input_storage::par_collect_ok;
+use bald_llvm_lto::native::NativeInput;
 use bald_macho as macho;
 use bald_macho_driver_archive::{extract_archive_members, load_archive};
 use bald_macho_driver_lto::run_lto;
@@ -13,6 +14,9 @@ use bald_macho_load_types::{
     ArchiveMember, DylibKind, LoadRequest, LoadedInput, LoadedInputs, LoadedState,
 };
 use rayon::prelude::*;
+use rustc_hash::FxHashSet;
+use std::path::{Path, PathBuf};
+
 pub fn load<'link>(
     input_context: &InputContext<'link>,
     request: LoadRequest<'_, '_>,
@@ -28,8 +32,8 @@ pub fn load<'link>(
     )?;
     let mut duplicate_archives = Vec::new();
     if request.options.warn_duplicate_libraries {
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut warned = rustc_hash::FxHashSet::default();
+        let mut seen = FxHashSet::default();
+        let mut warned = FxHashSet::default();
         for ((path, _, _), input) in paths.iter().zip(&loaded) {
             if matches!(
                 input,
@@ -86,11 +90,11 @@ pub fn load<'link>(
 fn resolve_input_paths(
     input_context: &InputContext<'_>,
     request: &LoadRequest<'_, '_>,
-) -> Result<Vec<(std::path::PathBuf, bool, bool)>> {
+) -> Result<Vec<(PathBuf, bool, bool)>> {
     let mut paths = Vec::with_capacity(request.inputs.len());
     for input in request.inputs {
         let path = match &input.kind {
-            InputKind::File(path) => std::path::PathBuf::from(path.as_ref()),
+            InputKind::File(path) => PathBuf::from(path.as_ref()),
             InputKind::Lib(name) => find_lib(
                 input_context,
                 name,
@@ -115,7 +119,7 @@ fn resolve_input_paths(
 
 fn load_resolved_inputs<'link>(
     input_context: &InputContext<'link>,
-    paths: &[(std::path::PathBuf, bool, bool)],
+    paths: &[(PathBuf, bool, bool)],
     target_cputype: i32,
     objc_load: bool,
 ) -> Result<Vec<LoadedInput<'link>>> {
@@ -135,7 +139,7 @@ fn load_resolved_inputs<'link>(
 
 fn load_resolved_input<'link>(
     input_context: &InputContext<'link>,
-    path: &std::path::Path,
+    path: &Path,
     whole_archive: bool,
     weak: bool,
     target_cputype: i32,
@@ -189,41 +193,35 @@ fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedStat
 }
 
 fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'link>) {
-    {
-        match input {
-            LoadedInput::Object(object) => state.objects.push(object),
-            LoadedInput::Dylib(path, kind, weak, data) => {
-                state.dylibs.push((path, kind, weak, data));
-            }
-            LoadedInput::Bitcode(data) => state
-                .bitcode
-                .push(bald_llvm_lto::native::NativeInput::new(data)),
-            LoadedInput::ArchiveBitcode(members, bitcode, whole) => {
+    match input {
+        LoadedInput::Object(object) => state.objects.push(object),
+        LoadedInput::Dylib(path, kind, weak, data) => {
+            state.dylibs.push((path, kind, weak, data));
+        }
+        LoadedInput::Bitcode(data) => state.bitcode.push(NativeInput::new(data)),
+        LoadedInput::ArchiveBitcode(members, bitcode, whole) => {
+            state
+                .archive_members
+                .extend(members.into_iter().map(ArchiveMember::Parsed));
+            if whole {
                 state
-                    .archive_members
-                    .extend(members.into_iter().map(ArchiveMember::Parsed));
-                if whole {
-                    state.bitcode.extend(
-                        bitcode
-                            .into_iter()
-                            .map(|(_, data)| bald_llvm_lto::native::NativeInput::new(data)),
-                    );
-                } else {
-                    state.bitcode_members.extend(
-                        bitcode.into_iter().map(|(name, data)| {
-                            (name, bald_llvm_lto::native::NativeInput::new(data))
-                        }),
-                    );
-                }
+                    .bitcode
+                    .extend(bitcode.into_iter().map(|(_, data)| NativeInput::new(data)));
+            } else {
+                state.bitcode_members.extend(
+                    bitcode
+                        .into_iter()
+                        .map(|(name, data)| (name, NativeInput::new(data))),
+                );
             }
-            LoadedInput::Archive(members) => state.archive_members.extend(members),
-            LoadedInput::WholeArchive(members) => state.objects.extend(members),
-            LoadedInput::ObjcArchive(objc, rest) => {
-                state.objects.extend(objc);
-                state
-                    .archive_members
-                    .extend(rest.into_iter().map(ArchiveMember::Parsed));
-            }
+        }
+        LoadedInput::Archive(members) => state.archive_members.extend(members),
+        LoadedInput::WholeArchive(members) => state.objects.extend(members),
+        LoadedInput::ObjcArchive(objc, rest) => {
+            state.objects.extend(objc);
+            state
+                .archive_members
+                .extend(rest.into_iter().map(ArchiveMember::Parsed));
         }
     }
 }
@@ -238,7 +236,7 @@ fn add_autolinked_libraries<'link>(
     request: &LoadRequest<'_, '_>,
     target_cputype: i32,
 ) -> Result<()> {
-    let mut seen: rustc_hash::FxHashSet<String> = state
+    let mut seen: FxHashSet<String> = state
         .dylibs
         .iter()
         .map(|(path, _, _, _)| path.display().to_string())
@@ -308,7 +306,7 @@ fn archive_link_roots<'a>(
 
 fn trace_loaded_inputs(
     objects: &[macho_input::MachoObject<'_>],
-    dylibs: &[(std::path::PathBuf, DylibKind, bool, &[u8])],
+    dylibs: &[(PathBuf, DylibKind, bool, &[u8])],
 ) {
     for object in objects {
         println!("{}", object.name);

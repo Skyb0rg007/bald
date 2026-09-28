@@ -7,6 +7,8 @@ use bald_macho_input as macho_input;
 use bald_macho_load_types::{ArchiveMember, ArchiveName, LoadedInput};
 use bald_macho_names::diagnostic_symbol;
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
+
 pub fn extract_archive_members<'link>(
     objects: &mut Vec<macho_input::MachoObject<'link>>,
     members: Vec<ArchiveMember<'link>>,
@@ -30,8 +32,8 @@ pub fn extract_archive_members<'link>(
             .iter()
             .map(|symbols| symbols.defined.len())
             .sum();
-        let mut ids: rustc_hash::FxHashMap<ArchiveName<'_>, usize> =
-            rustc_hash::FxHashMap::with_capacity_and_hasher(definitions, Default::default());
+        let mut ids: FxHashMap<ArchiveName<'_>, usize> =
+            FxHashMap::with_capacity_and_hasher(definitions, Default::default());
         let mut names = Vec::with_capacity(definitions);
         let mut definers = Vec::with_capacity(definitions);
         let member_defined: Vec<Vec<usize>> = (member_symbols.iter().enumerate())
@@ -149,7 +151,9 @@ pub fn load_archive<'link>(
     // nearly all of its codegen units (96% of 25,000 members in Bald's debug
     // link), so scanning its members' symbols before parsing the selected
     // ones parses them twice. Parse it outright.
-    let rlib = path.extension().is_some_and(|extension| extension == "rlib");
+    let rlib = path
+        .extension()
+        .is_some_and(|extension| extension == "rlib");
     if bitcode.is_empty()
         && !whole_archive
         && !objc_load

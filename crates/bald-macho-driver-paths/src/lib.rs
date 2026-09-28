@@ -1,11 +1,14 @@
 use bald_input_cache_state as cache;
 use bald_input_load::InputContext;
+use bald_macho as macho;
 use bald_macho_core::Arch;
+use std::path::{Path, PathBuf};
+
 /// Where the toolchain's `libLTO.dylib` lives, when the driver did not say.
 ///
 /// clang passes `-lto_library` on every link it drives, so this is only for a
 /// linker invoked directly. `xcrun -f clang` locates the active toolchain.
-pub fn default_lto_library() -> Option<std::path::PathBuf> {
+pub fn default_lto_library() -> Option<PathBuf> {
     let out = std::process::Command::new("xcrun")
         .args(["-f", "clang"])
         .output()
@@ -14,28 +17,25 @@ pub fn default_lto_library() -> Option<std::path::PathBuf> {
         return None;
     }
     let clang = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let p = std::path::Path::new(&clang)
+    let p = Path::new(&clang)
         .parent()?
         .parent()?
         .join("lib/libLTO.dylib");
     p.exists().then_some(p)
 }
 
-/// Resolve `-l<name>` to a file, or None.
 /// Resolve `-l<name>`: in each directory, a dylib (or its stub), then an
 /// archive. With `dylibs_first` (`-search_dylibs_first`), every directory
 /// is searched for a dylib before any is searched for an archive.
 pub fn find_lib(
     input_context: &InputContext<'_>,
     name: &str,
-    lib_dirs: &[std::path::PathBuf],
-    syslibroot: &Option<std::path::PathBuf>,
+    lib_dirs: &[PathBuf],
+    syslibroot: &Option<PathBuf>,
     dylibs_first: bool,
-) -> Option<std::path::PathBuf> {
-    let root = syslibroot
-        .clone()
-        .unwrap_or_else(|| std::path::PathBuf::from("/"));
-    let defaults: Vec<std::path::PathBuf> = ["usr/lib", "usr/local/lib"]
+) -> Option<PathBuf> {
+    let root = syslibroot.clone().unwrap_or_else(|| PathBuf::from("/"));
+    let defaults: Vec<PathBuf> = ["usr/lib", "usr/local/lib"]
         .iter()
         .map(|d| root.join(d))
         .collect();
@@ -63,13 +63,11 @@ pub fn find_lib(
 pub fn find_framework(
     input_context: &InputContext<'_>,
     name: &str,
-    fw_dirs: &[std::path::PathBuf],
-    syslibroot: &Option<std::path::PathBuf>,
-) -> Option<std::path::PathBuf> {
-    let root = syslibroot
-        .clone()
-        .unwrap_or_else(|| std::path::PathBuf::from("/"));
-    let defaults: Vec<std::path::PathBuf> = ["System/Library/Frameworks", "Library/Frameworks"]
+    fw_dirs: &[PathBuf],
+    syslibroot: &Option<PathBuf>,
+) -> Option<PathBuf> {
+    let root = syslibroot.clone().unwrap_or_else(|| PathBuf::from("/"));
+    let defaults: Vec<PathBuf> = ["System/Library/Frameworks", "Library/Frameworks"]
         .iter()
         .map(|d| root.join(d))
         .collect();
@@ -104,10 +102,7 @@ pub fn find_framework(
 /// The re-rooted path is tried first and the literal one kept as a fallback,
 /// which costs a stat on a miss and keeps a `-L` pointing at a real directory
 /// outside the SDK working.
-fn search_dirs(
-    syslibroot: &Option<std::path::PathBuf>,
-    dirs: &[std::path::PathBuf],
-) -> Vec<std::path::PathBuf> {
+fn search_dirs(syslibroot: &Option<PathBuf>, dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::with_capacity(dirs.len() * 2);
     for d in dirs {
         if let Some(root) = syslibroot
@@ -121,15 +116,11 @@ fn search_dirs(
     out
 }
 
-use bald_macho as macho;
 /// The cputype whose slice we want out of any universal input.
 ///
 /// Only ever consulted for universal files: a thin input carries its own
 /// cputype, and the link's target still comes from the objects.
-pub fn macho_target_cputype(
-    requested_arch: Option<&str>,
-    paths: &[(std::path::PathBuf, bool, bool)],
-) -> i32 {
+pub fn macho_target_cputype(requested_arch: Option<&str>, paths: &[(PathBuf, bool, bool)]) -> i32 {
     const HOST: i32 = if cfg!(target_arch = "aarch64") {
         macho::CPU_TYPE_ARM64
     } else {
@@ -152,11 +143,9 @@ pub fn macho_target_cputype(
         if f.read_exact(&mut hdr).is_err() {
             continue;
         }
-        // Fields read directly rather than through `filetype()`: that one
-        // goes via bytemuck::from_bytes, which PANICS on a slice not aligned
-        // to the header's 4 bytes, and this buffer is a 1-aligned stack
-        // array. Everywhere else it is handed a page-aligned mapping.
-        // cputype is at 4, filetype at 12 (mach_header_64).
+        // Fields read directly rather than through `filetype()`, whose
+        // bytemuck cast panics on this 1-aligned stack buffer. cputype is at
+        // 4, filetype at 12 (mach_header_64).
         let Some(file_type) = bald_binary_read::read_u32_le(&hdr, 12) else {
             continue;
         };

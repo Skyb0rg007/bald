@@ -1,9 +1,6 @@
-//! Parsing of Mach-O 64-bit relocatable object files (arm64 / x86-64).
-//!
-//! We read the whole object into memory and index its segments' sections,
-//! symbol table (nlist_64 + string table) and per-section relocation arrays.
-//! Mach-O objects carry a single anonymous `LC_SEGMENT_64` holding every
-//! section; we flatten that into one section list.
+//! Parsing of the dylibs a Mach-O link binds against: binary dylibs (and a
+//! `-bundle_loader` executable) through their export trie or symbol table,
+//! and TAPI text stubs (`.tbd`).
 
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
@@ -11,12 +8,12 @@ use std::path::Path;
 
 use bald_macho::{
     DyldInfoCommand, DylibCommand, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, LC_DYLD_INFO,
-    LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_SYMTAB, LoadCommand, MH_DYLIB, MachHeader64, Nlist64,
-    SymtabCommand,
+    LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_SYMTAB, LoadCommand, MH_DYLIB,
+    MH_EXECUTE, MachHeader64, Nlist64, SymtabCommand,
 };
 use bald_macho_fat::{fat_slice, is_fat};
-
 use bald_macho_read::{array_bounds, filetype, read_at, validate_string_table};
+
 /// A shared library on the link line: its install name (recorded as an
 /// `LC_LOAD_DYLIB` dependency) and the set of symbols it exports.
 pub struct MachoDylib {
@@ -27,18 +24,12 @@ pub struct MachoDylib {
     /// advertise MH_WEAK_DEFINES so dyld coalesces the library's uses to it.
     pub weak_exports: Vec<Vec<u8>>,
     /// `reexported-libraries` from a text stub: install names whose exports
-    /// this library republishes as its own.
-    ///
-    /// Following these is not optional. `Foundation.tbd` declares barely any
-    /// Objective-C classes itself — `NSArray`, `NSData`, `NSDictionary` and
-    /// most of the rest live in `CoreFoundation.tbd`, which Foundation
-    /// re-exports — so a link that stops at the first stub cannot resolve
-    /// `_OBJC_CLASS_$_NSArray` and no Objective-C program links.
+    /// this library republishes as its own. Following them is not optional:
+    /// most of Foundation's Objective-C classes live in CoreFoundation.
     pub reexported: Vec<String>,
     /// The dependency's own LC_ID_DYLIB versions, packed. A client records
     /// these in its LC_LOAD_DYLIB, and dyld refuses at load time to satisfy
-    /// it with a library whose compatibility version is LOWER. Hardcoding
-    /// 1.0.0 here defeats that check silently.
+    /// it with a library whose compatibility version is LOWER.
     pub compatibility_version: u32,
     pub current_version: u32,
     /// How many of `exports` are the library's own, before those of the
@@ -86,16 +77,14 @@ fn parse_dylib_bytes_impl(
     } else {
         whole
     };
-    if filetype(data) != MH_DYLIB && !(executable && filetype(data) == bald_macho::MH_EXECUTE) {
+    if filetype(data) != MH_DYLIB && !(executable && filetype(data) == MH_EXECUTE) {
         bail!(
             "{name}: not a Mach-O {}",
             if executable { "executable" } else { "dylib" }
         );
     }
-    // pod_read_unaligned, not from_bytes: a slice of a universal file
-    // starts wherever that file's index says, so `data` is no longer
-    // guaranteed to be the head of a page-aligned mapping — and
-    // from_bytes PANICS on a slice not aligned to the header's 4 bytes.
+    // pod_read_unaligned, not from_bytes: a slice of a universal file need
+    // not be 4-byte aligned, and from_bytes panics on one that is not.
     let hdr: MachHeader64 = bytemuck::pod_read_unaligned(&data[..32]);
     let mut install_name = name.to_string();
     let mut reexported = Vec::new();
@@ -116,7 +105,7 @@ fn parse_dylib_bytes_impl(
             bail!("{name}: bad load command size");
         }
         match lc.cmd {
-            LC_ID_DYLIB | bald_macho::LC_REEXPORT_DYLIB => {
+            LC_ID_DYLIB | LC_REEXPORT_DYLIB => {
                 let dc: DylibCommand = read_at(data, off, "LC_ID_DYLIB")?;
                 if lc.cmd == LC_ID_DYLIB {
                     compatibility_version = dc.compatibility_version;
@@ -206,7 +195,6 @@ fn parse_dylib_bytes_impl(
     })
 }
 
-/// Walk an export trie, collecting the full exported symbol names.
 /// An export trie's names, and separately those that are weak definitions.
 #[derive(Debug, Default, PartialEq)]
 struct TrieNames {
@@ -386,6 +374,17 @@ fn tbd_records(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// An Objective-C name from a stub's objc lists, without the underscore tbd
+/// v2 attached (`_NSObject`). Later versions write names bare, so a leading
+/// underscore there is part of the name, as in Swift's `_TtCs12_SwiftObject`.
+fn objc_name(name: &str, tbd_version: u32) -> &str {
+    if tbd_version <= 2 {
+        name.strip_prefix('_').unwrap_or(name)
+    } else {
+        name
+    }
+}
+
 #[doc(hidden)]
 pub fn parse_tbd_text<const EXPORTS: bool>(
     text: &str,
@@ -418,13 +417,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
     let mut tbd_current: Option<u32> = None;
     // -1 so the first `---` makes it 0: the file opens with one.
     let mut doc_index: i32 = -1;
-    // Which spelling the objc-class lists use. tbd v2 wrote class names with
-    // the leading underscore already attached (`_NSObject`); v3 and later
-    // write them bare (`NSObject`). Stripping unconditionally is wrong for
-    // any class whose name genuinely BEGINS with an underscore — Swift's
-    // runtime is full of them (`_TtCs12_SwiftObject`), and turning that into
-    // `_OBJC_CLASS_$_TtCs12_SwiftObject` left every Swift program with an
-    // undefined symbol.
+    // Which spelling the objc-class lists use: see `objc_name`.
     let mut tbd_version = 4u32;
     let mut exports: Vec<Vec<u8>> = Vec::new();
     let mut weak_exports: Vec<Vec<u8>> = Vec::new();
@@ -479,14 +472,8 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
             }
             // A client records these in its LC_LOAD_DYLIB and dyld enforces
             // them at load time. Written dotted-decimal, and a stub may give
-            // only a major ("1319").
-            //
-            // FIRST DOCUMENT only, not first occurrence. A .tbd holds one
-            // document per library it re-exports — libSystem.tbd has dozens —
-            // and its own document declares no compatibility version at all
-            // while document 8 declares 0. Taking the first match anywhere
-            // therefore recorded 0.0.0 for libSystem, which tells dyld to
-            // accept any version of it.
+            // only a major ("1319"). FIRST DOCUMENT only: the later ones
+            // describe the libraries it re-exports.
             if doc_index == 0 {
                 if let Some(v) = trimmed.strip_prefix("current-version:") {
                     tbd_current = parse_dotted(tbd_unquote(v));
@@ -538,13 +525,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
             }
             "objc-classes" if entry_live && EXPORTS => {
                 for name in tbd_list(value) {
-                    // Only v2 attached the underscore; later versions mean it
-                    // literally (see `tbd_version`).
-                    let name = if tbd_version <= 2 {
-                        name.strip_prefix('_').unwrap_or(name)
-                    } else {
-                        name
-                    };
+                    let name = objc_name(name, tbd_version);
                     for v in [
                         format!("_OBJC_CLASS_$_{name}").into_bytes(),
                         format!("_OBJC_METACLASS_$_{name}").into_bytes(),
@@ -555,27 +536,14 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
                     }
                 }
             }
-            "objc-ivars" if entry_live && EXPORTS => {
+            key @ ("objc-ivars" | "objc-eh-types") if entry_live && EXPORTS => {
+                let prefix = if key == "objc-ivars" {
+                    "_OBJC_IVAR_$_"
+                } else {
+                    "_OBJC_EHTYPE_$_"
+                };
                 for name in tbd_list(value) {
-                    let name = if tbd_version <= 2 {
-                        name.strip_prefix('_').unwrap_or(name)
-                    } else {
-                        name
-                    };
-                    let v = format!("_OBJC_IVAR_$_{name}").into_bytes();
-                    if keep(&v) {
-                        exports.push(v);
-                    }
-                }
-            }
-            "objc-eh-types" if entry_live && EXPORTS => {
-                for name in tbd_list(value) {
-                    let name = if tbd_version <= 2 {
-                        name.strip_prefix('_').unwrap_or(name)
-                    } else {
-                        name
-                    };
-                    let v = format!("_OBJC_EHTYPE_$_{name}").into_bytes();
+                    let v = format!("{prefix}{}", objc_name(name, tbd_version)).into_bytes();
                     if keep(&v) {
                         exports.push(v);
                     }

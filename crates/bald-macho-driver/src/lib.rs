@@ -8,18 +8,21 @@ use bald_fast_relink_commit::commit_null;
 use bald_fast_relink_plan::FastVerdict;
 use bald_fast_relink_probe::cached_fast_relink;
 use bald_input_load::InputContext;
-use bald_macho_core::{MachoOpts, OutputKind};
+use bald_macho_atoms::IcfMode;
+use bald_macho_core::{Arch, DylibUse, HeaderOptions, MachoOpts, OutputKind};
 use bald_macho_driver_dylibs::{DylibRequest, parse as parse_dylibs};
 use bald_macho_driver_load::load;
 use bald_macho_link as macho_layout;
 use bald_macho_load_types::{LoadRequest, LoadedInputs};
 use bald_output_io::{OutputMode, OutputTransaction, write_artifact, write_file};
 use bald_timing::Timer;
+use rustc_hash::FxHashSet;
+use std::path::{Path, PathBuf};
 
 pub struct LinkRequest<'view, 'arg> {
     pub inputs: &'view [Input<'arg>],
-    pub lib_dirs: &'view [std::path::PathBuf],
-    pub output: &'view std::path::Path,
+    pub lib_dirs: &'view [PathBuf],
+    pub output: &'view Path,
     pub output_transaction: &'view OutputTransaction,
     pub entry: &'view str,
     pub strip_all: bool,
@@ -31,7 +34,7 @@ pub struct LinkRequest<'view, 'arg> {
     pub relocatable: bool,
     pub rpaths: &'view [String],
     pub init: Option<&'view str>,
-    pub map_file: Option<&'view std::path::Path>,
+    pub map_file: Option<&'view Path>,
     pub trace: bool,
     pub why_load: bool,
     pub llvm_options: &'view [String],
@@ -45,7 +48,7 @@ pub struct LinkRequest<'view, 'arg> {
 }
 
 #[cfg(unix)]
-fn ensure_executable(path: &std::path::Path) -> Result<()> {
+fn ensure_executable(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     let metadata = std::fs::metadata(path)
@@ -201,13 +204,7 @@ fn link_inner(
     paths.extend(parsed_dylibs.dependency_paths);
     let dylibs = parsed_dylibs.dylibs;
     // -pagezero_size rounds up to a page, as Apple ld rounds it, warning.
-    let page = if bald_macho_core::Arch::from_cputype(target_cputype)
-        == Some(bald_macho_core::Arch::X86_64)
-    {
-        0x1000
-    } else {
-        0x4000
-    };
+    let page = Arch::from_cputype(target_cputype).map_or(0x4000, Arch::page);
     let pagezero_size = macho_args.pagezero_size.map(|size| {
         let aligned = size.next_multiple_of(page);
         if aligned != size {
@@ -228,7 +225,7 @@ fn link_inner(
         }
         None => Vec::new(),
     };
-    let explicit_install_names: rustc_hash::FxHashSet<_> = if macho_args.warn_unused_dylibs {
+    let explicit_install_names: FxHashSet<_> = if macho_args.warn_unused_dylibs {
         dylibs
             .iter()
             .take(explicit_dylibs)
@@ -238,8 +235,8 @@ fn link_inner(
         Default::default()
     };
     if macho_args.warn_duplicate_libraries {
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut warned = rustc_hash::FxHashSet::default();
+        let mut seen = FxHashSet::default();
+        let mut warned = FxHashSet::default();
         for dylib in dylibs.iter().take(explicit_dylibs) {
             if !seen.insert(&dylib.install_name) && warned.insert(&dylib.install_name) {
                 diagnostics.warn(format_args!("duplicate library: {}", dylib.install_name));
@@ -307,7 +304,7 @@ fn link_inner(
         platform_version: macho_args.platform_version,
         install_name: soname,
         chained_fixups: macho_args.fixup_chains.unwrap_or_else(|| {
-            bald_macho_core::Arch::from_cputype(target_cputype).is_none_or(|arch| {
+            Arch::from_cputype(target_cputype).is_none_or(|arch| {
                 bald_macho_core::chained_fixups_by_default(arch, macho_args.platform_version)
             })
         }),
@@ -331,7 +328,7 @@ fn link_inner(
         strip_debug: strip_debug || strip_all,
         init,
         emit_map: map_file.is_some(),
-        header: bald_macho_core::HeaderOptions {
+        header: HeaderOptions {
             app_extension_safe: macho_args.app_extension_safe,
             dead_strippable_dylib: macho_args.dead_strippable_dylib,
             stack_size: macho_args.stack_size.unwrap_or(0),
@@ -353,11 +350,11 @@ fn link_inner(
         discard_locals: discard_locals || strip_all,
         icf: match icf {
             IcfArg::None if macho_args.deduplicate.unwrap_or(macho_args.optimize > 0) => {
-                bald_macho_atoms::IcfMode::Deduplicate
+                IcfMode::Deduplicate
             }
-            IcfArg::None => bald_macho_atoms::IcfMode::None,
-            IcfArg::Safe => bald_macho_atoms::IcfMode::Safe,
-            IcfArg::All => bald_macho_atoms::IcfMode::All,
+            IcfArg::None => IcfMode::None,
+            IcfArg::Safe => IcfMode::Safe,
+            IcfArg::All => IcfMode::All,
         },
     };
 
@@ -381,7 +378,7 @@ fn link_inner(
         }
     }
     // -needed_* and -reexport_* name inputs; a dylib is either by its path.
-    let named = |indices: &[usize]| -> Vec<&std::path::Path> {
+    let named = |indices: &[usize]| -> Vec<&Path> {
         (indices.iter())
             .filter_map(|&index| paths.get(index).map(|path| path.as_path()))
             .collect()
@@ -391,8 +388,8 @@ fn link_inner(
         named(&macho_args.reexport_inputs),
     );
     // Those after the explicit ones are auto-linked.
-    let dylib_uses: Vec<bald_macho_core::DylibUse> = (dylib_paths.iter().enumerate())
-        .map(|(index, (path, _, weak, _))| bald_macho_core::DylibUse {
+    let dylib_uses: Vec<DylibUse> = (dylib_paths.iter().enumerate())
+        .map(|(index, (path, _, weak, _))| DylibUse {
             weak: *weak,
             reexport: reexported.contains(&path.as_path()),
             needed: needed.contains(&path.as_path()),
@@ -495,8 +492,8 @@ mod tests {
 /// Write Xcode's compact linker-dependency ledger when requested.
 fn write_dependency_info(
     options: &MachoArgs,
-    inputs: &[std::path::PathBuf],
-    output: &std::path::Path,
+    inputs: &[PathBuf],
+    output: &Path,
     output_transaction: &OutputTransaction,
 ) -> Result<()> {
     let Some(path) = &options.dependency_info else {
@@ -532,15 +529,12 @@ fn write_dependency_info(
         .with_context(|| format!("cannot write -dependency_info {}", path.display()))
 }
 
-/// Sign `image` and write it. Only the pages holding the UUID, and the
-/// signature itself, depend on the page hashes, so every other page is
-/// written while the hashes are computed, and those follow.
 /// Complete the signature and write whatever of the image `emit` did not
 /// already write early: the header pages, which hold the UUID, and the
 /// link-edit data, which ends in the signature.
 #[cfg(unix)]
 fn write_signed(
-    path: &std::path::Path,
+    path: &Path,
     file: &std::fs::File,
     linked: macho_layout::LinkedImage,
 ) -> Result<()> {
@@ -591,7 +585,7 @@ fn write_signed(
 
 #[cfg(not(unix))]
 fn write_signed(
-    path: &std::path::Path,
+    path: &Path,
     linked: macho_layout::LinkedImage,
     transaction: &OutputTransaction,
 ) -> Result<()> {

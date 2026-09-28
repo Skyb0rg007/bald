@@ -1,10 +1,14 @@
 use anyhow::{Context, Result};
 use bald_input_load::{InputContext, mmap_input};
+use bald_llvm_lto::native::{NativeInput, NativeLink};
+use bald_llvm_lto::{ModuleSymbolKind, Session};
 use bald_macho_driver_archive::extract_archive_members;
 use bald_macho_driver_paths::default_lto_library;
 use bald_macho_input as macho_input;
 use bald_macho_load_types::{LoadRequest, LoadedState};
 use bald_macho_names::{NameId, NameTable};
+use rustc_hash::FxHashSet;
+
 pub fn run_lto<'link>(
     input_context: &InputContext<'link>,
     state: &mut LoadedState<'link>,
@@ -26,7 +30,7 @@ pub fn run_lto<'link>(
             )
         })?;
     mmap_input(input_context, &library)?;
-    let lto = bald_llvm_lto::Session::open_with_options(&library, request.llvm_options)?;
+    let lto = Session::open_with_options(&library, request.llvm_options)?;
     mmap_input(input_context, lto.runtime().image())?;
 
     loop {
@@ -60,12 +64,7 @@ pub fn run_lto<'link>(
             Ok(worker) => Some(worker),
             // No helper can be built for Xcode's libLTO (Apple ships its LLVM
             // without headers), so libLTO compiles on its own.
-            Err(error)
-                if explicit.is_none()
-                    && bald_llvm_lto::native::NativeLink::no_matching_adapter(&error) =>
-            {
-                None
-            }
+            Err(error) if explicit.is_none() && NativeLink::no_matching_adapter(&error) => None,
             Err(error) => return Err(error),
         };
         let objects = {
@@ -85,8 +84,7 @@ pub fn run_lto<'link>(
                 .iter()
                 .map(|name| Ok(std::str::from_utf8(name)?.to_owned()))
                 .collect::<Result<Vec<_>>>()?;
-            let visible_names: rustc_hash::FxHashSet<_> =
-                visible.iter().map(String::as_bytes).collect();
+            let visible_names: FxHashSet<_> = visible.iter().map(String::as_bytes).collect();
             let mut interposable = Vec::new();
             for module in &state.bitcode {
                 for (name, flags) in &module.metadata(&lto)?.symbols {
@@ -163,14 +161,13 @@ pub fn run_lto<'link>(
 fn select_bitcode_archive_members(
     state: &mut LoadedState<'_>,
     roots: &[&[u8]],
-    lto: &bald_llvm_lto::Session,
+    lto: &Session,
 ) -> Result<()> {
     if state.bitcode_members.is_empty() {
         return Ok(());
     }
     let mut names = NameTable::default();
-    let mut live =
-        bald_archive_providers::SymbolState::from_definitions(rustc_hash::FxHashSet::default());
+    let mut live = bald_archive_providers::SymbolState::from_definitions(FxHashSet::default());
     for object in &state.objects {
         for symbol in &object.symbols {
             if symbol.is_stab() || !symbol.is_ext() {
@@ -192,8 +189,8 @@ fn select_bitcode_archive_members(
         module.visit_symbols(lto, |kind, name| {
             if let Some(name) = names.try_intern(name) {
                 match kind {
-                    bald_llvm_lto::ModuleSymbolKind::Defined => live.define(name),
-                    bald_llvm_lto::ModuleSymbolKind::Undefined => {
+                    ModuleSymbolKind::Defined => live.define(name),
+                    ModuleSymbolKind::Undefined => {
                         live.reference(name);
                     }
                 }
@@ -266,8 +263,8 @@ struct LtoModuleSymbols {
 
 fn intern_lto_module_symbols(
     names: &mut NameTable,
-    lto: &bald_llvm_lto::Session,
-    module: &bald_llvm_lto::native::NativeInput<'_>,
+    lto: &Session,
+    module: &NativeInput<'_>,
 ) -> Result<LtoModuleSymbols> {
     let mut symbols = LtoModuleSymbols::default();
     let mut capacity_exceeded = false;
@@ -277,8 +274,8 @@ fn intern_lto_module_symbols(
             return;
         };
         match kind {
-            bald_llvm_lto::ModuleSymbolKind::Defined => symbols.defined.push(name),
-            bald_llvm_lto::ModuleSymbolKind::Undefined => symbols.undefined.push(name),
+            ModuleSymbolKind::Defined => symbols.defined.push(name),
+            ModuleSymbolKind::Undefined => symbols.undefined.push(name),
         }
     })?;
     if capacity_exceeded {
@@ -298,7 +295,7 @@ fn lto_preserve_set(
     state: &LoadedState<'_>,
     request: &LoadRequest<'_, '_>,
     roots: &[&[u8]],
-    lto: &bald_llvm_lto::Session,
+    lto: &Session,
 ) -> Result<LtoPreserveSet> {
     let mut names = NameTable::default();
     let mut preserve = Vec::new();

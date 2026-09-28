@@ -7,15 +7,19 @@ use bald_macho_core::Arch;
 use bald_macho_dylib::MachoDylib;
 use bald_macho_input::MachoObject;
 use bald_macho_load_types::DylibKind;
+use rayon::prelude::*;
+use rustc_hash::FxHashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 pub struct DylibRequest<'a, 'link> {
     pub input_context: &'a InputContext<'link>,
     pub record_paths: bool,
-    pub overrides: &'a [(String, std::path::PathBuf)],
-    pub inputs: &'a [(std::path::PathBuf, DylibKind, bool, &'link [u8])],
+    pub overrides: &'a [(String, PathBuf)],
+    pub inputs: &'a [(PathBuf, DylibKind, bool, &'link [u8])],
     pub objects: &'a [MachoObject<'link>],
     pub target_cputype: i32,
-    pub syslibroot: &'a Option<std::path::PathBuf>,
+    pub syslibroot: &'a Option<PathBuf>,
 }
 
 /// The stub file for a library's install name, under the SDK.
@@ -24,19 +28,14 @@ pub struct DylibRequest<'a, 'link> {
 /// dyld shared cache — and the stub sits at the framework's top level rather
 /// than under `Versions/A`, so the install name needs rewriting rather than
 /// just rooting.
-fn tbd_for_install_name(
-    syslibroot: &Option<std::path::PathBuf>,
-    install: &str,
-) -> Option<std::path::PathBuf> {
-    let root = syslibroot
-        .clone()
-        .unwrap_or_else(|| std::path::PathBuf::from("/"));
+fn tbd_for_install_name(syslibroot: &Option<PathBuf>, install: &str) -> Option<PathBuf> {
+    let root = syslibroot.clone().unwrap_or_else(|| PathBuf::from("/"));
     let rel = install.trim_start_matches('/');
     let joined = root.join(rel);
     let mut candidates = vec![joined.with_extension("tbd"), joined];
     // .../Foo.framework/Versions/A/Foo -> .../Foo.framework/Foo.tbd
-    if let Some(name) = std::path::Path::new(rel).file_name() {
-        let mut path = std::path::PathBuf::from(rel);
+    if let Some(name) = Path::new(rel).file_name() {
+        let mut path = PathBuf::from(rel);
         path.pop(); // Foo
         if path
             .file_name()
@@ -59,7 +58,7 @@ fn tbd_for_install_name(
 
 pub struct ParsedDylibs {
     pub dylibs: Vec<MachoDylib>,
-    pub dependency_paths: Vec<std::path::PathBuf>,
+    pub dependency_paths: Vec<PathBuf>,
 }
 
 pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
@@ -89,7 +88,6 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
     let resolve_stub_imports =
         bald_performance_policy::macho::PRODUCTION.filter_stub_definitions(stub_bytes);
     // Without any import, only a stub's metadata matters.
-    use rayon::prelude::*;
     let metadata_only = !objects.par_iter().any(|object| {
         (object.symbols.iter()).any(|symbol| {
             !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() && !symbol.is_common()
@@ -101,7 +99,7 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
     let pending = inputs
         .par_iter()
         .map(|(path, _, _, data)| -> anyhow::Result<_> {
-            let parse_bytes = |path: &std::path::Path, data: &[u8]| {
+            let parse_bytes = |path: &Path, data: &[u8]| {
                 if bald_macho_dylib::is_tbd(data) {
                     if metadata_only {
                         bald_macho_dylib::parse_tbd_metadata_bytes(path, data, arch_name)
@@ -122,7 +120,7 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
             // Re-exports use the umbrella's ordinal, regardless of where the
             // nested library was found. An override changes its source only.
             let mut queue = std::mem::take(&mut dylib.reexported);
-            let mut seen: rustc_hash::FxHashSet<String> = Default::default();
+            let mut seen: FxHashSet<String> = Default::default();
             let mut budget = 64usize;
             while let Some(install_name) = queue.pop() {
                 if budget == 0 || !seen.insert(install_name.clone()) {
@@ -189,8 +187,6 @@ fn keep_imported_exports(
     objects: &[MachoObject],
     subtract_definitions: bool,
 ) {
-    use rayon::prelude::*;
-    use std::sync::atomic::{AtomicU8, Ordering};
     const IMPORTED: u8 = 1;
     const DEFINED: u8 = 2;
     // Each distinct stub export, and each stub export's distinct id.
@@ -226,7 +222,7 @@ fn keep_imported_exports(
             .find(hash, |&(_, d, e)| dylibs[d].exports[e] == name)
             .map(|&(_, d, e)| ids[d][e] as usize)
     };
-    let objc_stubs = std::sync::atomic::AtomicBool::new(false);
+    let objc_stubs = AtomicBool::new(false);
     objects.par_iter().for_each(|object| {
         for symbol in &object.symbols {
             if symbol.is_stab() || !symbol.is_ext() {
