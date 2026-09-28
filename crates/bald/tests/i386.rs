@@ -940,6 +940,7 @@ fn i386_output_agrees_with_ld() {
 }
 
 /// A directory whose `ld` is bald, for linking through the compiler driver.
+#[cfg(unix)]
 fn bald_ld_dir(t: &T) -> PathBuf {
     let dir = t.path("bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -953,6 +954,7 @@ fn bald_ld_dir(t: &T) -> PathBuf {
 /// `-fno-plt` forms with the GOT base in any register; a shared library keeps
 /// them, with local-dynamic offsets counted from the start of its TLS block.
 #[test]
+#[cfg(unix)]
 fn i386_dynamic_tls_models_relax_in_executables_and_count_from_the_block() {
     if !tools() || glibc32().is_none() {
         eprintln!("skipping: needs 32-bit x86 glibc");
