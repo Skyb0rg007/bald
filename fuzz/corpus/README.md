@@ -1,29 +1,31 @@
-# Coverage-guided parser corpora
+# Coverage-guided fuzzing seed corpora
 
-These directories are seed corpora for the `cargo fuzz` targets in
-`../fuzz_targets`. The data files are intentionally content-addressed:
-libFuzzer/corpus minimization names inputs by their digest, so the filenames
-are opaque and must not be given descriptive aliases.
+Each directory seeds the `cargo fuzz` target of the same name in
+[`../fuzz_targets`](../fuzz_targets). Files from fuzzing and `cmin` are named
+by content digest; keep those names opaque and never rename or edit them by
+hand. `codecs/` is the exception: it holds small hand-written seeds with
+descriptive names.
 
-| Corpus | Target | Boundary exercised |
-| --- | --- | --- |
-| `parse_object/` | `parse_object` | Full ELF object decoding |
-| `scan_member/` | `scan_member` | Lazy archive-member scanning |
-| `parse_archive/` | `parse_archive` | GNU and thin archive envelopes |
-| `shared_object/` | `shared_object` | ELF dynamic-object decoding |
-| `cache_decoders/` | `cache_decoders` | Persistent cache record decoders |
-| `pe_text_input/` | `pe_text_input` | PE module-definition and export-directive parsing |
-| `version_script/` | `version_script` | GNU version scripts, dynamic lists, and symbol classification |
-| `pdb_codeview/` | `pdb_codeview` | PDB/MSF and embedded CodeView record decoders |
-| `coff_structured/` | `coff_structured` | Valid COFF objects plus structure-aware mutations |
-| `wasm_input/` | `wasm_input` | Wasm object, archive-member, and shared-module parsers via raw and structure-aware mutations |
+| Corpus | Boundary exercised |
+| --- | --- |
+| `parse_object/` | Full ELF object decoding |
+| `scan_member/` | Lazy archive-member scanning |
+| `parse_archive/` | GNU and thin archive envelopes |
+| `shared_object/` | ELF dynamic-object decoding |
+| `cache_decoders/` | Persistent cache record decoders |
+| `codecs/` | LEB128 reads and writes, bounded fixed-width reads, and cache length-prefixed blobs, checked against independent models |
+| `pe_text_input/` | PE module-definition and export-directive parsing |
+| `version_script/` | GNU version scripts, dynamic lists, and symbol classification |
+| `pdb_codeview/` | PDB/MSF and embedded CodeView record decoders |
+| `coff_structured/` | Valid COFF objects plus structure-aware mutations |
+| `wasm_input/` | Wasm object, archive-member, and shared-module parsers, with raw and structure-aware mutations |
 
-`wasm_input` also synthesizes native, recursive-GC and passive data/element GC relocatable seeds inside
-the harness so new campaigns immediately reach linking metadata, type-group
-validation, runtime segment-index checks, and relocation handling.
+The `wasm_input` harness also synthesizes native, recursive-GC, and passive
+data/element GC relocatable seeds, so new campaigns reach linking metadata,
+type-group validation, segment-index checks, and relocation handling
+immediately. The other targets in `fuzz/Cargo.toml` have no committed seeds.
 
-The remaining fuzz targets start effectively from generated/default inputs and
-do not yet have committed seed directories. To run or minimize a corpus:
+Run or minimize a corpus:
 
 ```sh
 cargo +nightly fuzz run parse_object fuzz/corpus/parse_object
@@ -31,6 +33,6 @@ cargo +nightly fuzz cmin parse_object
 ```
 
 Commit a new input only when it adds coverage, preserves a regression, or
-survives `cmin`. Do not edit or rename corpus files by hand. Ordinary workspace
-tests do not build this separate cargo-fuzz package; `scripts/test-all.sh`
-explicitly checks all fuzz targets so crate-boundary drift is caught.
+survives `cmin`. The fuzz package is outside the workspace, so ordinary tests
+do not build it; `scripts/test-all.sh` checks every fuzz target and runs the
+`codec_contracts` test.
