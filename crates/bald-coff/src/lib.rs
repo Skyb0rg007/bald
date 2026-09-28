@@ -9,6 +9,7 @@
 use anyhow::{Context, Result, bail};
 use bald_binary_read::FixedRecord;
 use bald_error::{ErrorKind, ResultExt as _};
+use std::collections::HashMap;
 
 use bald_coff_types::*;
 
@@ -50,10 +51,9 @@ impl<'a> CoffObject<'a> {
         if data.len() < std::mem::size_of::<FileHeader>() {
             bail!("{name}: too small for a COFF header");
         }
-        // pod_read_unaligned, not from_bytes: `from_bytes` panics unless the
-        // slice is aligned for the type, and this one need not be — a COFF
-        // object inside an archive starts at whatever offset the member header
-        // left it at, not a 4-byte boundary.
+        // Headers are read unaligned: an archive member starts at whatever
+        // offset its header left it at, and `sec_off` carries the object's
+        // own size_of_optional_header.
         let bigobj = bald_coff_archive::is_bigobj(data);
         let (header, sec_off, symbol_size) = if bigobj {
             let h = FixedRecord::<56>::at(data, 0).context("truncated bigobj header")?;
@@ -106,20 +106,11 @@ impl<'a> CoffObject<'a> {
         let mut relocations = Vec::with_capacity(nsec);
         for i in 0..nsec {
             let o = sec_off + i * 40;
-            // Unaligned read: `sec_off` carries the object's own
-            // size_of_optional_header, so `o` lands wherever that field says —
-            // an odd value made `from_bytes` panic on alignment rather than
-            // report a bad object.
             let sh: SectionHeader = bald_binary_read::pod(data, o)
                 .with_context(|| format!("{name}: truncated section header {i}"))?;
-            // A section that claims raw data must actually have it in the file.
-            // `section_data` already fails soft (an out-of-range slice yields
-            // &[]), but LAYOUT reserves size_of_raw_data whether the bytes
-            // exist or not — so a garbage size silently became image size, and
-            // a mutated header produced a ~13 GB output written to disk. That
-            // is a bad object, and the honest answer is to say so.
-            // Uninitialised (.bss-style) sections are exempt: their
-            // virtual_size legitimately exceeds anything stored in the file.
+            // A section that claims raw data must have it in the file: layout
+            // reserves size_of_raw_data whether the bytes exist or not.
+            // Uninitialized (.bss-style) sections store nothing.
             if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
                 && sh.size_of_raw_data != 0
             {
@@ -281,54 +272,53 @@ impl<'a> CoffObject<'a> {
         let mut droppable_sections = Vec::with_capacity(sections.len());
         let mut directives = Vec::new();
         for (i, section) in sections.iter().enumerate() {
-            if section.name[0] != b'/' {
+            // `start == usize::MAX` marks a name inline in the header.
+            let (section_name, cached) = if section.name[0] != b'/' {
                 let end = section
                     .name
                     .iter()
                     .position(|&byte| byte == 0)
                     .unwrap_or(section.name.len());
-                let section_name = &section.name[..end];
-                if section_name == b".drectve" {
-                    append_directives(section_bytes(data, section), &mut directives);
-                }
-                droppable_sections.push(u8::from(section_is_droppable(section, section_name)));
-                section_names.push(SectionName {
+                let cached = SectionName {
                     start: usize::MAX,
                     end,
-                });
-                continue;
-            }
-            let digits = &section.name[1..];
-            let end = digits
-                .iter()
-                .position(|&byte| byte == 0)
-                .unwrap_or(digits.len());
-            let text = std::str::from_utf8(&digits[..end])
-                .with_context(|| format!("{name}: section {i} has a non-ASCII long-name offset"))?;
-            let offset = text.parse::<usize>().with_context(|| {
-                format!("{name}: section {i} has invalid long-name offset `{text}`")
-            })?;
-            validate_string_offset(
-                &name,
-                string_table_off,
-                string_table_end,
-                last_string_nul,
-                offset,
-                "section",
-                i,
-            )?;
-            let start = string_table_off + offset;
-            let string = &data[start..string_table_end];
-            let end = memchr::memchr(0, string).expect("validated COFF section name");
-            let section_name = &string[..end];
+                };
+                (&section.name[..end], cached)
+            } else {
+                let digits = &section.name[1..];
+                let end = digits
+                    .iter()
+                    .position(|&byte| byte == 0)
+                    .unwrap_or(digits.len());
+                let text = std::str::from_utf8(&digits[..end]).with_context(|| {
+                    format!("{name}: section {i} has a non-ASCII long-name offset")
+                })?;
+                let offset = text.parse::<usize>().with_context(|| {
+                    format!("{name}: section {i} has invalid long-name offset `{text}`")
+                })?;
+                validate_string_offset(
+                    &name,
+                    string_table_off,
+                    string_table_end,
+                    last_string_nul,
+                    offset,
+                    "section",
+                    i,
+                )?;
+                let start = string_table_off + offset;
+                let string = &data[start..string_table_end];
+                let end = memchr::memchr(0, string).expect("validated COFF section name");
+                let cached = SectionName {
+                    start,
+                    end: start + end,
+                };
+                (&string[..end], cached)
+            };
             if section_name == b".drectve" {
                 append_directives(section_bytes(data, section), &mut directives);
             }
             droppable_sections.push(u8::from(section_is_droppable(section, section_name)));
-            section_names.push(SectionName {
-                start,
-                end: start + end,
-            });
+            section_names.push(cached);
         }
         Ok(CoffObject {
             name,
@@ -553,25 +543,10 @@ pub fn alternate_names<'a>(
     objects: impl IntoIterator<Item = &'a CoffObject<'a>>,
 ) -> Result<Vec<(&'a [u8], &'a [u8])>> {
     let mut mappings = Vec::new();
-    let mut by_source: std::collections::HashMap<&[u8], &[u8]> = std::collections::HashMap::new();
+    let mut by_source: HashMap<&[u8], &[u8]> = HashMap::new();
     for object in objects {
         for value in object.directive_values(b"alternatename") {
-            let Some(equal) = value.iter().position(|&byte| byte == b'=') else {
-                bail!(
-                    "{}: /ALTERNATENAME has invalid argument `{}`",
-                    object.name,
-                    String::from_utf8_lossy(value)
-                );
-            };
-            let (from, rest) = value.split_at(equal);
-            let to = &rest[1..];
-            if from.is_empty() || to.is_empty() {
-                bail!(
-                    "{}: /ALTERNATENAME has invalid argument `{}`",
-                    object.name,
-                    String::from_utf8_lossy(value)
-                );
-            }
+            let (from, to) = key_value(object, "/ALTERNATENAME", value)?;
             if let Some(&previous) = by_source.get(from) {
                 if previous != to {
                     bail!(
@@ -596,26 +571,10 @@ pub fn alternate_names<'a>(
 /// in archive members that were never extracted are intentionally absent from
 /// `objects` and therefore do not affect the link.
 pub fn validate_fail_if_mismatch(objects: &[CoffObject<'_>]) -> Result<()> {
-    let mut required: std::collections::HashMap<Vec<u8>, (Vec<u8>, String)> =
-        std::collections::HashMap::new();
+    let mut required: HashMap<Vec<u8>, (Vec<u8>, String)> = HashMap::new();
     for object in objects {
         for argument in object.directive_values(b"failifmismatch") {
-            let Some(equal) = argument.iter().position(|&byte| byte == b'=') else {
-                bail!(
-                    "{}: /FAILIFMISMATCH has invalid argument `{}`",
-                    object.name,
-                    String::from_utf8_lossy(argument)
-                );
-            };
-            let (key, rest) = argument.split_at(equal);
-            let value = &rest[1..];
-            if key.is_empty() || value.is_empty() {
-                bail!(
-                    "{}: /FAILIFMISMATCH has invalid argument `{}`",
-                    object.name,
-                    String::from_utf8_lossy(argument)
-                );
-            }
+            let (key, value) = key_value(object, "/FAILIFMISMATCH", argument)?;
             if let Some((previous, source)) = required.get(key) {
                 if previous != value {
                     bail!(
@@ -633,6 +592,24 @@ pub fn validate_fail_if_mismatch(objects: &[CoffObject<'_>]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Split a directive's `key=value` argument; both halves must be non-empty.
+fn key_value<'v>(
+    object: &CoffObject<'_>,
+    option: &str,
+    argument: &'v [u8],
+) -> Result<(&'v [u8], &'v [u8])> {
+    match argument.iter().position(|&byte| byte == b'=') {
+        Some(equal) if equal != 0 && equal + 1 != argument.len() => {
+            Ok((&argument[..equal], &argument[equal + 1..]))
+        }
+        _ => bail!(
+            "{}: {option} has invalid argument `{}`",
+            object.name,
+            String::from_utf8_lossy(argument)
+        ),
+    }
 }
 
 fn validate_string_offset(
@@ -681,11 +658,9 @@ pub fn is_coff(data: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-use bald_ar::ARCHIVE_MAGIC;
-
-#[cfg(test)]
 mod tests {
     use super::*;
+    use bald_ar::ARCHIVE_MAGIC;
     use bald_coff_archive::{
         Archive, IMPORT_NAME_EXPORTAS, IMPORT_NAME_UNDECORATE, IMPORT_TYPE_CODE, parse_short_import,
     };
