@@ -3,7 +3,7 @@
 Rejected or bounded experiments, kept so they are not retried blindly. The
 numbers are historical, not current scorecards; current measurement rules are
 in [BENCHMARKS.md](../BENCHMARKS.md). Original comments and workload context
-are recoverable with `git show b2596139:<source-path>`.
+are recoverable with `git show 49ca9ba5:<source-path>`.
 
 ## Relocation and output copying
 
