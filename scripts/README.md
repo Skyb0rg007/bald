@@ -140,7 +140,8 @@ The standalone script installs pinned Git for Windows, the current
 Microsoft-signed Visual Studio 2026 C++ Build Tools and Windows SDK, enables
 OpenSSH, clones `main` to `C:\src\bald`, and hands off to the setup script in
 that checkout. It then installs native LLVM for MSVC-targeted development,
-LLVM-MinGW (only for the gnullvm runtime check), uv, Rust's MSVC and gnullvm
+LLVM-MinGW (only for the gnullvm runtime check), MSYS2's MinGW-w64 GCC and
+binutils (appended to `PATH` for tests of GNU-built inputs), uv, Rust's MSVC and gnullvm
 toolchains, and the released RAD Linker. `build-pe-llvm-sdk.py` then builds
 that LLVM release as a DLL with `LTO.dll` and Bald's LTO helper beside it
 (`BALD_PE_LTO_SDK`); `windows-env.ps1` puts it first on `PATH`, because a
@@ -166,6 +167,7 @@ Visual Studio bootstrapper is checked by its Authenticode signature.
 | `-GrantLargePagePrivilege` | Grant the privilege needed for `bench-pe.ps1 -RadLargePages`. Changes local security policy; sign out and back in afterwards. |
 | `-ResetBaseline` | Replace the preserved `BALD_BASELINE` and `BALD_MAIN` on rerun. |
 | `-SkipLtoSdk` | Skip the PE LTO runtime; PE LTO tests then fail under `BALD_REQUIRE_PE_LTO`. |
+| `-SkipMsys2` | Skip MSYS2's MinGW-w64 GCC and binutils; tests linking GCC-built programs or GNU import libraries then skip. |
 | `-SkipMainBuild`, `-SkipBuild`, `-SkipTests`, `-SkipPowerPlan` | Partial reruns. |
 
 Keep the repository on `C:` and commit results rather than storing them with

@@ -24,6 +24,7 @@ param(
     [switch]$SkipBuild,
     [switch]$SkipTests,
     [switch]$SkipLtoSdk,
+    [switch]$SkipMsys2,
     [switch]$SkipPowerPlan
 )
 
@@ -46,6 +47,8 @@ $uvVersion = '0.12.8'
 $uvSha256 = 'e07acf3f8a29fe41f9e04b799c3325cb0e0893836bb222bf102829b45c679ad6'
 $radVersion = '0.9.28-alpha'
 $radSha256 = 'fe24c82e56961847f7acccc6d1d037b2ddc272c92d8d54c9ba468700dc48685f'
+$msys2Version = '20260611'
+$msys2Sha256 = 'c105946e64e08f099ac0e4647461ce762b95333ad211777666476a9a41451d65'
 $rustToolchain = '1.97.1'
 $gnullvmToolchain = '1.97.1-x86_64-pc-windows-gnullvm'
 $gitVersion = '2.55.0.5'
@@ -588,6 +591,32 @@ if (-not (Test-Path -LiteralPath $nativeClang -PathType Leaf)) {
     if (-not (Test-Path -LiteralPath $nativeClang -PathType Leaf)) {
         throw "native LLVM installer did not create $nativeClang"
     }
+}
+
+$msys2Root = Join-Path $ToolRoot "msys2-$msys2Version"
+if (-not $SkipMsys2) {
+    # GCC-built MinGW programs and GNU dlltool import libraries are PE inputs
+    # that only a GNU toolchain produces. Packages come from MSYS2's rolling
+    # repository; the base system is pinned.
+    Write-Step "installing MSYS2 $msys2Version with the MinGW-w64 GCC toolchain"
+    $msys2Bash = Join-Path $msys2Root 'usr\bin\bash.exe'
+    if (-not (Test-Path -LiteralPath $msys2Bash -PathType Leaf)) {
+        $msys2Archive = Join-Path $downloadRoot "msys2-base-x86_64-$msys2Version.sfx.exe"
+        Get-VerifiedDownload `
+            -Url "https://repo.msys2.org/distrib/x86_64/msys2-base-x86_64-$msys2Version.sfx.exe" `
+            -Destination $msys2Archive -Sha256 $msys2Sha256
+        $staging = "$msys2Root.partial"
+        if (Test-Path -LiteralPath $staging) {
+            Remove-Item -LiteralPath $staging -Recurse -Force
+        }
+        Invoke-Native -File $msys2Archive -Arguments @('-y', "-o$staging")
+        Move-Item -LiteralPath (Join-Path $staging 'msys64') -Destination $msys2Root
+        Remove-Item -LiteralPath $staging -Recurse -Force
+    }
+    # The first login shell initializes the package keyring.
+    Invoke-Native -File $msys2Bash -Arguments @('-lc',
+        'pacman -S --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils')
+    [Environment]::SetEnvironmentVariable('BALD_MSYS2', $msys2Root, 'User')
 }
 
 Write-Step "installing uv $uvVersion"

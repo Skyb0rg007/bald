@@ -65,6 +65,7 @@ $nativeLlvmRoot = [Environment]::GetEnvironmentVariable('BALD_NATIVE_LLVM', 'Use
 $uvRoot = [Environment]::GetEnvironmentVariable('BALD_UV', 'User')
 $radRoot = [Environment]::GetEnvironmentVariable('BALD_RADLINK', 'User')
 $peLtoRoot = [Environment]::GetEnvironmentVariable('BALD_PE_LTO_SDK', 'User')
+$msys2Root = [Environment]::GetEnvironmentVariable('BALD_MSYS2', 'User')
 
 # VsDevCmd preserves its inherited PATH but prepends the MSVC/SDK tools. Add
 # our portable tools afterwards so this pinned clang wins over any optional
@@ -80,6 +81,16 @@ foreach ($path in @(
 )) {
     if ($path) {
         Add-ProcessPath $path
+    }
+}
+
+# MinGW GCC and GNU binutils serve the tests that name them. Append them so
+# they never shadow the pinned LLVM or MSVC tools above.
+if ($msys2Root) {
+    $mingwBin = Join-Path $msys2Root 'mingw64\bin'
+    if ((Test-Path -LiteralPath $mingwBin -PathType Container) -and
+        -not (@($env:PATH -split ';') -contains $mingwBin)) {
+        $env:PATH = "$env:PATH;$mingwBin"
     }
 }
 
