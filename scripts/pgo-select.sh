@@ -106,14 +106,11 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-# Worst per-row delta, as a percentage, for the profile currently in place.
-score() {
-    REPORT=$(mktemp "$WORK/score.XXXXXX")
-    ./scripts/build-pgo.sh --allow-stale-profile >/dev/null 2>&1
-    ./scripts/perf-gate.sh "$CONTROL" >"$REPORT" 2>&1 || true
-    if ! grep -Eq '^perf-gate: (OK|FAILED)$' "$REPORT"; then
+# Worst per-row delta, as a percentage, in a perf-gate report.
+worst_row() {
+    if ! grep -Eq '^perf-gate: (OK|FAILED)$' "$1"; then
         echo "pgo-select: performance gate did not complete" >&2
-        cat "$REPORT" >&2
+        cat "$1" >&2
         return 1
     fi
     awk '
@@ -129,26 +126,25 @@ score() {
             }
             printf "%.6f\n", worst
         }
-    ' "$REPORT"
+    ' "$1"
+}
+
+# Build a profile in its own target directory, keep the binary as
+# $WORK/<name>.bald, and (when $3 is 1) gate it against the control. Builds
+# and callgrind gates are deterministic and independent, so these run
+# concurrently; only wall-time scoring needs a quiet machine.
+build_and_gate() { # name profile gate
+    ./scripts/build-pgo.sh --profile "$2" --target-dir "$WORK/target-$1" \
+        >/dev/null 2>&1 || return 1
+    cp "$WORK/target-$1/release/bald" "$WORK/$1.bald"
+    rm -rf "$WORK/target-$1"
+    [ "$3" = 1 ] || return 0
+    BALD_GATE_CANDIDATE="$WORK/$1.bald" ./scripts/perf-gate.sh "$CONTROL" \
+        >"$WORK/$1.report" 2>&1 || true
 }
 
 # Candidates gate against one control: measure it once per selection.
 export BALD_GATE_CONTROL_CACHE="$WORK/gate-control"
-# A stale incumbent can never be kept, so its gate score is unused; it is
-# built only as the wall-time baseline.
-INCUMBENT_SCORE=""
-if [ "$INCUMBENT_FRESH" = 1 ]; then
-    printf 'incumbent  '
-    INCUMBENT_SCORE=$(score)
-    echo "worst row ${INCUMBENT_SCORE}%"
-    cp target/release/bald "$WORK/incumbent.bald"
-elif [ "$WALL" = 1 ]; then
-    echo "incumbent  stale for this source; built as the wall baseline, not gated"
-    ./scripts/build-pgo.sh --allow-stale-profile >/dev/null 2>&1
-    cp target/release/bald "$WORK/incumbent.bald"
-else
-    echo "incumbent  stale for this source; not gated"
-fi
 
 # Best candidate outright: they are all equally fresh draws, so there is no
 # reason to prefer the earlier one. The margin belongs on the decision to
@@ -162,8 +158,15 @@ BEST_TOOLCHAIN=""
 # draws, so train them together: one instrumented build, then every corpus run
 # at once. Each run takes about 10% longer than it would alone, and the four
 # raw profiles' total counts spread the same 30-40% as sequential runs do.
-# Scoring below still installs and builds one candidate at a time.
+# The incumbent's build and gate need no quiet machine, so they overlap the
+# training. A stale incumbent can never be kept, so its gate score is unused;
+# it is built only as the wall-time baseline.
 BALD_PGO_BUILD_ONLY=1 ./scripts/pgo-train.sh "$CORPUS" >/dev/null 2>&1
+INCUMBENT_PID=""
+if [ "$INCUMBENT_FRESH" = 1 ] || [ "$WALL" = 1 ]; then
+    build_and_gate incumbent "$INCUMBENT" "$INCUMBENT_FRESH" &
+    INCUMBENT_PID=$!
+fi
 TRAIN_PIDS=""
 i=1
 while [ "$i" -le "$CANDIDATES" ]; do
@@ -175,10 +178,21 @@ done
 for pid in $TRAIN_PIDS; do
     wait "$pid" || { echo "pgo-select: a training run failed" >&2; exit 1; }
 done
+if [ -n "$INCUMBENT_PID" ]; then
+    wait "$INCUMBENT_PID" || { echo "pgo-select: building the incumbent failed" >&2; exit 1; }
+fi
+INCUMBENT_SCORE=""
+if [ "$INCUMBENT_FRESH" = 1 ]; then
+    printf 'incumbent  '
+    INCUMBENT_SCORE=$(worst_row "$WORK/incumbent.report")
+    echo "worst row ${INCUMBENT_SCORE}%"
+elif [ "$WALL" = 1 ]; then
+    echo "incumbent  stale for this source; built as the wall baseline, not gated"
+else
+    echo "incumbent  stale for this source; not gated"
+fi
 i=1
 while [ "$i" -le "$CANDIDATES" ]; do
-    install_profile "$WORK/raw-$i.profdata" "$WORK/raw-$i.profdata.source-key" \
-        "$WORK/raw-$i.profdata.toolchain-key"
     RETAIN=1
     [ "$WALL" = 1 ] && [ $((i % 2)) = 0 ] && RETAIN=0
     if [ "$RETAIN" = 1 ] && [ "$INCUMBENT_FRESH" != 1 ] \
@@ -189,17 +203,29 @@ while [ "$i" -le "$CANDIDATES" ]; do
         # Keep an old record only when its normalized symbol and LLVM function
         # hash both match; changed functions retain this run's fresh counters.
         ./scripts/pgo_retain_unchanged.py \
-            "$INCUMBENT" "$PGO_PROFILE" "$WORK/retained-$i.profdata"
-        cp "$WORK/retained-$i.profdata" "$PGO_PROFILE"
-        pgo_pack_profile
+            "$INCUMBENT" "$WORK/raw-$i.profdata" "$WORK/candidate-$i.profdata"
+    else
+        cp "$WORK/raw-$i.profdata" "$WORK/candidate-$i.profdata"
     fi
-    cp "$PGO_PROFILE" "$WORK/candidate-$i.profdata"
-    cp "$PGO_SOURCE_KEY_FILE" "$WORK/candidate-$i.source-key"
-    cp "$PGO_TOOLCHAIN_KEY_FILE" "$WORK/candidate-$i.toolchain-key"
+    cp "$WORK/raw-$i.profdata.source-key" "$WORK/candidate-$i.source-key"
+    cp "$WORK/raw-$i.profdata.toolchain-key" "$WORK/candidate-$i.toolchain-key"
+    i=$((i + 1))
+done
+SCORE_PIDS=""
+i=1
+while [ "$i" -le "$CANDIDATES" ]; do
+    build_and_gate "candidate-$i" "$WORK/candidate-$i.profdata" 1 &
+    SCORE_PIDS="$SCORE_PIDS $!"
+    i=$((i + 1))
+done
+for pid in $SCORE_PIDS; do
+    wait "$pid" || { echo "pgo-select: building a candidate failed" >&2; exit 1; }
+done
+i=1
+while [ "$i" -le "$CANDIDATES" ]; do
     printf 'candidate %s  ' "$i"
-    THIS=$(score)
+    THIS=$(worst_row "$WORK/candidate-$i.report")
     echo "worst row ${THIS}%"
-    cp target/release/bald "$WORK/candidate-$i.bald"
     echo "$THIS" >"$WORK/candidate-$i.gate"
     if [ -z "$BEST" ] \
         || [ "$(awk -v a="$THIS" -v b="$BEST" 'BEGIN { print (a < b) ? "yes" : "no" }')" = yes ]; then
@@ -227,31 +253,40 @@ if [ "$INCUMBENT_FRESH" = 1 ] \
 fi
 
 if [ "$WALL" = 1 ]; then
+    # A candidate whose worst gate row is over 2.5% can never be chosen, so it
+    # is not worth a quarter of the timing run.
     BINARIES="$WORK/incumbent.bald"
+    ELIGIBLE=""
     i=1
     while [ "$i" -le "$CANDIDATES" ]; do
-        BINARIES="$BINARIES $WORK/candidate-$i.bald"
-        i=$((i + 1))
-    done
-    # shellcheck disable=SC2086
-    python3 scripts/pgo_wall_score.py "$BALD_LARGE_CPP_ROOT" "$PWD/target/pgo-wall" \
-        $BINARIES >"$WORK/wall" 2>"$WORK/wall.log" \
-        || { cat "$WORK/wall.log" >&2; exit 1; }
-    WALL_CHOICE=""
-    WALL_BEST=""
-    i=1
-    while read -r ratio; do
-        gate=$(cat "$WORK/candidate-$i.gate")
-        echo "candidate $i  large links ${ratio}x incumbent"
-        if [ "$(awk -v g="$gate" -v r="$ratio" \
-            'BEGIN { print (g <= 1.5 || (g <= 2.5 && r <= 0.97)) ? "yes" : "no" }')" = yes ] \
-            && { [ -z "$WALL_BEST" ] \
-                || [ "$(awk -v a="$ratio" -v b="$WALL_BEST" 'BEGIN { print (a < b) ? "yes" : "no" }')" = yes ]; }; then
-            WALL_CHOICE=$i
-            WALL_BEST=$ratio
+        if [ "$(awk -v g="$(cat "$WORK/candidate-$i.gate")" 'BEGIN { print (g <= 2.5) ? "yes" : "no" }')" = yes ]; then
+            BINARIES="$BINARIES $WORK/candidate-$i.bald"
+            ELIGIBLE="$ELIGIBLE $i"
+        else
+            echo "candidate $i  skipped: gate row over 2.5%"
         fi
         i=$((i + 1))
-    done <"$WORK/wall"
+    done
+    WALL_CHOICE=""
+    WALL_BEST=""
+    if [ -n "$ELIGIBLE" ]; then
+        # shellcheck disable=SC2086
+        python3 scripts/pgo_wall_score.py "$BALD_LARGE_CPP_ROOT" "$PWD/target/pgo-wall" \
+            $BINARIES >"$WORK/wall" 2>"$WORK/wall.log" \
+            || { cat "$WORK/wall.log" >&2; exit 1; }
+        for i in $ELIGIBLE; do
+            read -r ratio
+            gate=$(cat "$WORK/candidate-$i.gate")
+            echo "candidate $i  large links ${ratio}x incumbent"
+            if [ "$(awk -v g="$gate" -v r="$ratio" \
+                'BEGIN { print (g <= 1.5 || (g <= 2.5 && r <= 0.97)) ? "yes" : "no" }')" = yes ] \
+                && { [ -z "$WALL_BEST" ] \
+                    || [ "$(awk -v a="$ratio" -v b="$WALL_BEST" 'BEGIN { print (a < b) ? "yes" : "no" }')" = yes ]; }; then
+                WALL_CHOICE=$i
+                WALL_BEST=$ratio
+            fi
+        done <"$WORK/wall"
+    fi
     if [ -n "$WALL_CHOICE" ] && { [ "$INCUMBENT_FRESH" != 1 ] \
         || [ "$(awk -v r="$WALL_BEST" 'BEGIN { print (r <= 0.98) ? "yes" : "no" }')" = yes ]; }; then
         BEST=$(cat "$WORK/candidate-$WALL_CHOICE.gate")

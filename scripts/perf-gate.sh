@@ -41,7 +41,9 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 
-BALD=$PWD/target/release/bald
+# BALD_GATE_CANDIDATE gates a binary built elsewhere (pgo-select builds and
+# gates its candidates concurrently); the default is the tree's PGO binary.
+BALD=${BALD_GATE_CANDIDATE:-$PWD/target/release/bald}
 CONTROL=$1
 BENCH=${BALD_BENCH_ROOT:-/home/user/reference/bench}
 MOLD_BUILD=${BALD_MOLD_BUILD:-/home/user/reference/mold/build}
@@ -260,8 +262,9 @@ control_count() { # name command...
     local count
     count=$("$@") || return 1
     if [ -n "$CONTROL_CACHE" ]; then
+        # Atomic: concurrent gates may race to fill the same entry.
         mkdir -p "$CONTROL_CACHE"
-        printf '%s\n' "$count" >"$cached"
+        printf '%s\n' "$count" >"$cached.$$" && mv "$cached.$$" "$cached"
     fi
     printf '%s\n' "$count"
 }

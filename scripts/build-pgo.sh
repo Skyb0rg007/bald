@@ -21,41 +21,60 @@ sha256_file() {
 }
 
 ALLOW_STALE=0
-case ${1:-} in
-    --allow-stale-profile) ALLOW_STALE=1; shift ;;
-    -h|--help)
-        echo "usage: scripts/build-pgo.sh [--allow-stale-profile] [cargo build arguments...]"
-        exit 0
-        ;;
-esac
-
-if [ ! -f "$PGO_PROFILE_ARCHIVE" ] || [ ! -f "$SOURCE_KEY_FILE" ]; then
-    echo "build-pgo: no committed profile for $PGO_HOST" >&2
-    echo "  expected: $PGO_PROFILE_ARCHIVE" >&2
-    echo "train it with scripts/pgo-train.sh and a host-native corpus" >&2
-    exit 1
+# Candidate builds during selection: an uninstalled profile, its own target
+# directory, no stamp. Such a build is never the tree's PGO binary.
+CUSTOM_PROFILE=
+CUSTOM_TARGET=
+while :; do
+    case ${1:-} in
+        --allow-stale-profile) ALLOW_STALE=1; shift ;;
+        --profile) CUSTOM_PROFILE=${2:?--profile needs a file}; shift 2 ;;
+        --target-dir) CUSTOM_TARGET=${2:?--target-dir needs a directory}; shift 2 ;;
+        -h|--help)
+            echo "usage: scripts/build-pgo.sh [--allow-stale-profile] [--profile FILE --target-dir DIR] [cargo build arguments...]"
+            exit 0
+            ;;
+        *) break ;;
+    esac
+done
+if [ -n "$CUSTOM_PROFILE" ] && [ -z "$CUSTOM_TARGET" ]; then
+    echo "build-pgo: --profile needs --target-dir" >&2
+    exit 2
 fi
-pgo_unpack_profile
-PROFILE_HASH=$(sha256_file "$PROFILE")
-CURRENT_SOURCE_KEY=$(./scripts/pgo-source-key.py)
-TRAINED_SOURCE_KEY=$(cat "$SOURCE_KEY_FILE" 2>/dev/null || true)
-if [ "$CURRENT_SOURCE_KEY" != "$TRAINED_SOURCE_KEY" ]; then
-    echo "build-pgo: PGO profile for $PGO_HOST is stale for this source/toolchain" >&2
-    echo "  trained: ${TRAINED_SOURCE_KEY:-<missing>}" >&2
-    echo "  current: $CURRENT_SOURCE_KEY" >&2
-    if [ "$ALLOW_STALE" != 1 ]; then
-        case $PGO_HOST in
-            x86_64-unknown-linux-gnu)
-                echo "retrain with scripts/pgo-select.sh, or use --allow-stale-profile only for an explicit comparison" >&2
-                ;;
-            *)
-                echo "retrain with scripts/pgo-train.sh and accept it through a host-native comparison" >&2
-                echo "or use --allow-stale-profile only for an explicit comparison" >&2
-                ;;
-        esac
+
+if [ -n "$CUSTOM_PROFILE" ]; then
+    PROFILE=$CUSTOM_PROFILE
+else
+    if [ ! -f "$PGO_PROFILE_ARCHIVE" ] || [ ! -f "$SOURCE_KEY_FILE" ]; then
+        echo "build-pgo: no committed profile for $PGO_HOST" >&2
+        echo "  expected: $PGO_PROFILE_ARCHIVE" >&2
+        echo "train it with scripts/pgo-train.sh and a host-native corpus" >&2
         exit 1
     fi
-    echo "build-pgo: WARNING: explicitly building with stale counters" >&2
+    pgo_unpack_profile
+fi
+PROFILE_HASH=$(sha256_file "$PROFILE")
+if [ -z "$CUSTOM_PROFILE" ]; then
+    CURRENT_SOURCE_KEY=$(./scripts/pgo-source-key.py)
+    TRAINED_SOURCE_KEY=$(cat "$SOURCE_KEY_FILE" 2>/dev/null || true)
+    if [ "$CURRENT_SOURCE_KEY" != "$TRAINED_SOURCE_KEY" ]; then
+        echo "build-pgo: PGO profile for $PGO_HOST is stale for this source/toolchain" >&2
+        echo "  trained: ${TRAINED_SOURCE_KEY:-<missing>}" >&2
+        echo "  current: $CURRENT_SOURCE_KEY" >&2
+        if [ "$ALLOW_STALE" != 1 ]; then
+            case $PGO_HOST in
+                x86_64-unknown-linux-gnu)
+                    echo "retrain with scripts/pgo-select.sh, or use --allow-stale-profile only for an explicit comparison" >&2
+                    ;;
+                *)
+                    echo "retrain with scripts/pgo-train.sh and accept it through a host-native comparison" >&2
+                    echo "or use --allow-stale-profile only for an explicit comparison" >&2
+                    ;;
+            esac
+            exit 1
+        fi
+        echo "build-pgo: WARNING: explicitly building with stale counters" >&2
+    fi
 fi
 # Artifact identity must not depend on a caller's Cargo profile overrides or
 # encoded rustflags (which take precedence over RUSTFLAGS below).
@@ -86,6 +105,14 @@ esac
 # exactly when the profile content changes. Normal repeated PGO builds stay
 # incremental, and plain release/test builds are still detected by the stamp's
 # mtime below.
+if [ -n "$CUSTOM_PROFILE" ]; then
+    # A candidate directory is built once from a profile file that is never
+    # rewritten in place, so there is no stale release object to clean.
+    mkdir -p "$CUSTOM_TARGET"
+    RUSTFLAGS="-Cprofile-use=$PROFILE$SELF_LINK_FLAGS" \
+        cargo build --release --locked --target-dir "$CUSTOM_TARGET" "$@"
+    exit 0
+fi
 if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP" 2>/dev/null)" != "$PROFILE_HASH" ]; then
     cargo clean --release
 fi
