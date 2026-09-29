@@ -1092,6 +1092,51 @@ int api(void){return 1;} int hidden(void){return 2;} int secret(void){return 3;}
 }
 
 #[test]
+fn aligncomm_directives_raise_common_symbol_alignment() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let link = |directive: &str| {
+        // GNU tools spell a common symbol's alignment this way; `a0` puts
+        // `buf` at offset 4 unless the directive is honored.
+        let source = format!(
+            "#pragma comment(linker, \"{directive}\")\nchar a0; char buf[3];\nint api(void){{return a0+buf[0];}}\n"
+        );
+        let object = t.cc_flags(
+            "x86_64-pc-windows-msvc",
+            "commons.c",
+            &source,
+            &["-fcommon"],
+        );
+        let image = t.path("commons.dll");
+        let output = Command::new(bald_executable())
+            .args(["--no-fork", "/DLL", "/EXPORT:buf,DATA"])
+            .arg(format!("/OUT:{}", image.display()))
+            .arg(&object)
+            .output()
+            .unwrap();
+        (output, image)
+    };
+    let (output, image) = link("-aligncomm:\\\"buf\\\",6");
+    assert!(output.status.success(), "{output:?}");
+    let dump = readobj(&["--coff-exports"], &image);
+    let rva = dump
+        .split("Export {")
+        .find(|entry| entry.contains("Name: buf"))
+        .and_then(|entry| entry.lines().find_map(|l| l.trim().strip_prefix("RVA: 0x")))
+        .map(|rva| u64::from_str_radix(rva, 16).unwrap())
+        .unwrap_or_else(|| panic!("no buf export:\n{dump}"));
+    assert_eq!(rva % 64, 0, "{dump}");
+    let (output, _) = link("-aligncomm:buf");
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("invalid /ALIGNCOMM"),
+        "{output:?}"
+    );
+}
+
+#[test]
 fn mingw_export_filters_and_def_sections_share_native_semantics() {
     if !tools() {
         return;

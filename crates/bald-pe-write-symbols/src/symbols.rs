@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use bald_pe_names::names::NameMap;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -47,7 +47,7 @@ pub fn plan<'a>(
     let dtor_list_out = references_dtor_list
         .then(|| synthesize_runtime_list(sections, &mut defined, b".dtors", b"__DTOR_LIST__"))
         .flatten();
-    let (common_place, common_out) = allocate_commons(objects, sections, &mut defined);
+    let (common_place, common_out) = allocate_commons(objects, sections, &mut defined)?;
 
     Ok(SymbolPlan {
         defined,
@@ -158,14 +158,23 @@ fn synthesize_runtime_list<'a>(
     Some(index)
 }
 
+/// Each common symbol's `.bss` offset, and that section when any exist.
+type CommonLayout<'a> = (FxHashMap<&'a [u8], u64>, Option<OutputSectionId>);
+
 fn allocate_commons<'a>(
     objects: &'a [CoffObject<'a>],
     sections: &mut SectionPlan<'a>,
     defined: &mut NameMap<'a, ()>,
-) -> (FxHashMap<&'a [u8], u64>, Option<OutputSectionId>) {
-    let commons = collect_commons(objects, defined);
+) -> Result<CommonLayout<'a>> {
+    let mut commons = collect_commons(objects, defined);
     if commons.is_empty() {
-        return (FxHashMap::default(), None);
+        return Ok((FxHashMap::default(), None));
+    }
+    let alignments = common_alignments(objects)?;
+    for (name, _, align) in &mut commons {
+        if let Some(&minimum) = alignments.get(name) {
+            *align = (*align).max(minimum);
+        }
     }
 
     let index = output_section(
@@ -185,7 +194,41 @@ fn allocate_commons<'a>(
         output.align = output.align.max(align);
         defined.insert(name, ());
     }
-    (placements, Some(index))
+    Ok((placements, Some(index)))
+}
+
+/// GNU tools record a common symbol's alignment as `-aligncomm:"name",log2`.
+fn common_alignments<'a>(objects: &'a [CoffObject<'a>]) -> Result<FxHashMap<&'a [u8], u64>> {
+    let mut alignments = FxHashMap::default();
+    for object in objects {
+        for value in object.directive_values(b"aligncomm") {
+            let parsed = value
+                .iter()
+                .rposition(|&byte| byte == b',')
+                .and_then(|comma| {
+                    let name = &value[..comma];
+                    let name = name
+                        .strip_prefix(b"\"")
+                        .and_then(|name| name.strip_suffix(b"\""))
+                        .unwrap_or(name);
+                    let log2: u32 = std::str::from_utf8(&value[comma + 1..])
+                        .ok()?
+                        .parse()
+                        .ok()?;
+                    (!name.is_empty() && log2 < 32).then_some((name, 1u64 << log2))
+                });
+            let Some((name, align)) = parsed else {
+                bail!(
+                    "{}: invalid /ALIGNCOMM value `{}`",
+                    object.name,
+                    String::from_utf8_lossy(value)
+                );
+            };
+            let entry = alignments.entry(name).or_insert(align);
+            *entry = (*entry).max(align);
+        }
+    }
+    Ok(alignments)
 }
 
 /// Looks up `name`, creating an empty output section if it does not exist.

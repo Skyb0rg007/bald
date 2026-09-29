@@ -23,6 +23,8 @@ pub fn validate(objects: &[bald_coff::CoffObject<'_>]) -> Result<()> {
                     | b"disallowlib"
                     // MinGW auto-export exclusions, as emitted by rustc.
                     | b"exclude-symbols"
+                    // GNU common-symbol alignment, applied when commons are laid out.
+                    | b"aligncomm"
                     // Compiler annotations accepted as no-ops by LLD for full links.
                     | b"editandcontinue"
                     | b"guardsym"
