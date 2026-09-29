@@ -73,7 +73,7 @@ tuning workloads, not held-out ones.
 
 ## Training time
 
-A four-candidate selection takes about 6 minutes. It builds one instrumented
+A four-candidate selection takes about 5 minutes. It builds one instrumented
 binary and trains every candidate at once, and each candidate's corpus runs as
 three parallel shards (`BALD_PGO_SHARDS`, `BALD_CORPUS_SHARD` in
 `scripts/pgo-corpus.sh`): the canonical workloads with the fast large links,
