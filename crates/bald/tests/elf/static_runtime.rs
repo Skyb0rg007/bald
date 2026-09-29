@@ -532,7 +532,7 @@ extern Rela __rela_iplt_start[], __rela_iplt_end[];
 
 static int impl_picked(void) {{ return 42; }}
 __attribute__((unused)) static int impl_wrong(void) {{ return 1; }}
-static void *pick(void) {{ return (void *)&impl_picked; }}
+static void *pick(void) {{ void *p = (void *)(&impl_picked); __asm__("" : "+r"(p)); return p; }}
 int chosen(void) __attribute__((ifunc("pick")));
 
 void _start(void) {{

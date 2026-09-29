@@ -226,7 +226,7 @@ void lib_bump(void) { lib_tls++; lib_local_tls++; lib_ie += 2; }
 int lib_call(int (*f)(int), int x) { return f(x) + lib_counter; }
 static int impl_a(int x) { return x * 3; }
 static int impl_b(int x) { return x * 4; }
-static void *pick(void) { return lib_counter > 5 ? (void *)impl_a : (void *)impl_b; }
+static void *pick(void) { void *p = (void *)(lib_counter > 5 ? (void *)impl_a : (void *)impl_b); __asm__("" : "+r"(p)); return p; }
 int lib_ifunc(int) __attribute__((ifunc("pick")));
 int lib_ifunc_twice(int x) { return 2 * lib_ifunc(x); }
 int (*lib_ifunc_address(void))(int) { return lib_ifunc; }

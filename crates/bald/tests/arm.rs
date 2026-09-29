@@ -195,7 +195,7 @@ fn ifunc_in_static_pie_and_fixed_images() {
         "ifunc.c",
         "#include <stdio.h>\n\
          static int impl_b(int x) { return x + 2; }\n\
-         static void *resolve(void) { return impl_b; }\n\
+         static void *resolve(void) { void *p = (void *)(impl_b); __asm__(\"\" : \"+r\"(p)); return p; }\n\
          int twice(int) __attribute__((ifunc(\"resolve\")));\n\
          int (*volatile fp)(int) = twice;\n\
          int main(void) { printf(\"ifunc %d %d %d\\n\", twice(40), fp(40), fp == twice); return 0; }\n",

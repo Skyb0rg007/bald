@@ -29,7 +29,7 @@ fn gnu_extensions_claim_the_gnu_osabi() {
     std::fs::write(
         t.path("ifunc.c"),
         "static int real_impl(int x) { return x + 1; }\n\
-         static void *resolver(void) { return (void *)real_impl; }\n\
+         static void *resolver(void) { void *p = (void *)(real_impl); __asm__(\"\" : \"+r\"(p)); return p; }\n\
          int fn(int) __attribute__((ifunc(\"resolver\")));\n\
          int main(void) { return fn(41) == 42 ? 0 : 1; }\n",
     )

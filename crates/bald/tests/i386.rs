@@ -657,7 +657,7 @@ fn i386_ifunc_resolves_at_startup() {
     let src = t.path("ifunc.c");
     std::fs::write(
         &src,
-        "#include <stdio.h>\n         static int impl_a(void){ return 41; }\n         static int impl_b(void){ return 1; }\n         static int flag = 1;\n         static void *resolve_it(void){ return (void *)(flag ? impl_a : impl_b); }\n         int chosen(void) __attribute__((ifunc(\"resolve_it\")));\n         int main(void){ int v = chosen() + 1; printf(\"%d\\n\", v);\n         return v == 42 ? 0 : 1; }\n",
+        "#include <stdio.h>\n         static int impl_a(void){ return 41; }\n         static int impl_b(void){ return 1; }\n         static int flag = 1;\n         static void *resolve_it(void){ void *p = (void *)(flag ? impl_a : impl_b); __asm__(\"\" : \"+r\"(p)); return p; }\n         int chosen(void) __attribute__((ifunc(\"resolve_it\")));\n         int main(void){ int v = chosen() + 1; printf(\"%d\\n\", v);\n         return v == 42 ? 0 : 1; }\n",
     )
     .expect("write");
     let obj = t.path("ifunc.o");

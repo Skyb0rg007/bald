@@ -360,7 +360,7 @@ int (*fn_ptr)(int) = other_func;
 
 static int one(void) { return 1; }
 static int two(void) { return 2; }
-static int (*pick(void))(void) { return two; }
+static int (*pick(void))(void) { int (*p)(void) = two; __asm__("" : "+r"(p)); return p; }
 int which(void) __attribute__((ifunc("pick")));
 int (*which_ptr)(void) = which;
 
@@ -564,7 +564,7 @@ int lib_entry(int x) {
 }
 int (*lib_fp)(int) = lib_entry;
 static int impl(void) { return 1; }
-static int (*resolve(void))(void) { return impl; }
+static int (*resolve(void))(void) { int (*p)(void) = impl; __asm__("" : "+r"(p)); return p; }
 int lib_ifunc(void) __attribute__((ifunc("resolve")));
 int call_ifunc(void) { return lib_ifunc(); }
 "#;

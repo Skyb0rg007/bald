@@ -262,7 +262,7 @@ extern int get_ie(void), get_gd(void);
 extern int *addr_gd(void);
 #ifndef __sh__
 static int impl(void) { return 42; }
-static void *resolve(void) { return (void *)impl; }
+static void *resolve(void) { void *p = (void *)(impl); __asm__("" : "+r"(p)); return p; }
 int ifunc_fn(void) __attribute__((ifunc("resolve")));
 #endif
 #ifdef __arm__
@@ -359,7 +359,7 @@ int lib_get_tls(void) { return lib_tls + lib_tls_local + ext_tls; }
 int *lib_tls_addr(void) { return &lib_tls; }
 #ifndef __sh__
 static int lib_impl(void) { return 42; }
-static void *lib_resolve(void) { return (void *)lib_impl; }
+static void *lib_resolve(void) { void *p = (void *)(lib_impl); __asm__("" : "+r"(p)); return p; }
 int lib_ifunc(void) __attribute__((ifunc("lib_resolve")));
 int call_ifunc(void) { return lib_ifunc(); }
 #endif

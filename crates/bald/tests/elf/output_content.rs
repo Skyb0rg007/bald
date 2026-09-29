@@ -277,7 +277,7 @@ fn no_apply_dynamic_relocs_leaves_rela_places_zero() {
          int *ptr = &value;\nint *eptr = &ext;\nchar *plus3 = (char *)&value + 3;\n\
          static __thread int tls_local = 9;\nint (*fp)(void) = get;\n\
          static int impl(void) { return 77; }\n\
-         static int (*pick(void))(void) { return impl; }\n\
+         static int (*pick(void))(void) { int (*p)(void) = impl; __asm__(\"\" : \"+r\"(p)); return p; }\n\
          int ifn(void) __attribute__((ifunc(\"pick\")));\nint (*ifp)(void) = ifn;\n\
          int main(void) {\n\
            printf(\"%d %d %d %d %d %d %d\\n\", *ptr, *eptr, (int)(plus3 - (char *)&value),\n\

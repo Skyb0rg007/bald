@@ -13,7 +13,7 @@ fn an_ifunc_a_library_calls_is_exported_as_its_stub() {
     std::fs::write(
         &lib_src,
         "static int triple(int x) { return x * 3; }\n\
-         static void *pick(void) { return (void *)triple; }\n\
+         static void *pick(void) { void *p = (void *)(triple); __asm__(\"\" : \"+r\"(p)); return p; }\n\
          int f(int) __attribute__((ifunc(\"pick\")));\n\
          int g(int x) { return f(x) + 1; }\n\
          int (*address_of_f(void))(int) { return f; }\n",

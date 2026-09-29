@@ -260,7 +260,7 @@ fn ifuncs_resolve_in_static_and_dynamic_programs() {
 static int a(void) { return 5; }
 static int b(void) { return 6; }
 static int use_b;
-static void *pick(void) { return use_b ? (void *)b : (void *)a; }
+static void *pick(void) { void *p = (void *)(use_b ? (void *)b : (void *)a); __asm__("" : "+r"(p)); return p; }
 int chosen(void) __attribute__((ifunc("pick")));
 int (*const address)(void) = chosen;
 int main(void) { printf("%d %d %d\n", chosen(), address(), address == chosen); return 0; }

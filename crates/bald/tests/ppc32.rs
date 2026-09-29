@@ -379,7 +379,7 @@ const CALLS_MAIN: &str = r#"
 int ext_data = 100;
 int lib(int);
 static int one(void) { return 1; }
-static void *pick(void) { return (void *)one; }
+static void *pick(void) { void *p = (void *)(one); __asm__("" : "+r"(p)); return p; }
 int ifn(void) __attribute__((ifunc("pick")));
 __attribute__((weak)) void maybe2(void);
 int main(void) { if (maybe2) maybe2(); int (*volatile p)(void) = ifn; return lib(ifn() + p()); }

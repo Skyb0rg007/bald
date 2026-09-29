@@ -241,7 +241,7 @@ __thread int exe_tls = 11;
 static __thread long exe_tls_big[300];
 int exe_value(void) { return 1234; }
 static int impl_b(int x) { return x * 3; }
-static int (*resolve_mul(void))(int) { return impl_b; }
+static int (*resolve_mul(void))(int) { int (*p)(int) = impl_b; __asm__("" : "+r"(p)); return p; }
 int mul(int) __attribute__((ifunc("resolve_mul")));
 int main(void) {
   int fails = 0;
@@ -481,7 +481,7 @@ fn ifuncs_resolve_in_dynamic_and_static_images() {
 #include <stdio.h>
 static int one(void) { return 1; }
 static int two(void) { return 2; }
-static int (*pick(void))(void) { return two; }
+static int (*pick(void))(void) { int (*p)(void) = two; __asm__("" : "+r"(p)); return p; }
 int which(void) __attribute__((ifunc("pick")));
 int (*addr)(void) = which;
 int main(void) { printf("ifunc=%d %d\n", which(), addr()); return which() != 2 || addr() != 2 || one() != 1; }
