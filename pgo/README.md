@@ -59,9 +59,10 @@ With the corpus set, selection:
   whose normalized symbol and LLVM control-flow hash still match; changed
   functions get fresh counters;
 - times the incumbent and every candidate with `scripts/pgo_wall_score.py` on
-  Chrome release x86-64 (reused output), Chrome debug x86-64, TensorFlow
-  release and Blender release (fresh ext4 outputs, default fork mode), and
-  Chrome arm64 release (reused output, `--no-fork`);
+  Chrome release x86-64 (reused output), TensorFlow release and Blender
+  release (fresh ext4 outputs, default fork mode), and Chrome arm64 release
+  (reused output, `--no-fork`). Debug-info links are not scored: none told the
+  profiles apart from a plain build beyond noise;
 - makes a candidate eligible when its worst gate row is at most +1.5%, or at
   most +2.5% when it is at least 3% faster on those links. The fastest
   eligible candidate replaces a current incumbent only when at least 2%
@@ -72,7 +73,7 @@ tuning workloads, not held-out ones.
 
 ## Training time
 
-A four-candidate selection takes about 8 minutes. It builds one instrumented
+A four-candidate selection takes about 6 minutes. It builds one instrumented
 binary and trains every candidate at once, and each candidate's corpus runs as
 three parallel shards (`BALD_PGO_SHARDS`, `BALD_CORPUS_SHARD` in
 `scripts/pgo-corpus.sh`): the canonical workloads with the fast large links,
@@ -83,10 +84,10 @@ running, against 111 seconds for one candidate's sequential corpus alone. The
 incumbent's build and gate overlap the training, and the candidates' builds and
 callgrind gates run concurrently after it, since neither needs a quiet
 machine. The paired wall-time scoring of the incumbent and all candidates
-cannot overlap anything and is now more than half of the run (about 3.5
-minutes; Chrome debug, 60% of a round, runs 4 rounds and noisy Blender release
-16, since repeated links vary by 1.7% and 12%); a candidate whose worst gate row is over 2.5% is left out of it,
-because it cannot be chosen. `pgo-select.sh` prints how far into the run each
+cannot overlap anything and is now about half of the run (about 2 minutes;
+noisy Blender release runs 16 rounds and the others 8, since repeated links vary
+by 2-3% and 12%). A candidate whose worst gate row is over 2.5% is left out of
+it, because it cannot be chosen. `pgo-select.sh` prints how far into the run each
 phase ends.
 
 Instrumented large links are slow because every worker increments the same

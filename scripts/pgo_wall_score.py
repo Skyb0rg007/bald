@@ -26,13 +26,16 @@ from pathlib import Path
 # TensorFlow are not in the training corpus; Blender and Chrome arm64 release
 # are. The arm64 row is the Mold qualification's closest case, reused output
 # without fork. Rounds follow each link's noise, not a common count: repeated
-# links vary by about 1.7% (Chrome debug, 2.6 s), 2-3% (the 0.5-0.75 s
-# links) and 12% (Blender release, 0.2 s). Chrome debug is 60% of a round's
-# time and the steadiest, so it takes half the rounds; Blender is cheap and the
-# noisiest, so it takes twice.
+# links vary by about 2-3% (the 0.5-0.75 s links) and 12% (Blender release,
+# 0.2 s), so Blender takes twice the rounds.
+#
+# There is no debug-info row. Chrome debug (2.6 s) was 40% of the scoring time,
+# and on 2026-09-29 neither it nor godot, libmergedlo, blender or firefox debug
+# told a plain build, the previous profile, or a profile trained without any
+# large link apart from the current one beyond noise (all within 0.96-1.03),
+# while the release rows did. Blender debug and Godot debug still train.
 WORKLOADS = [
     ("chrome-release-x86_64", "reuse", [], 8),
-    ("chrome-debug-x86_64", "fresh", [], 4),
     ("tensorflow-release", "fresh", [], 8),
     ("blender-release", "fresh", [], 16),
     ("chrome-release-arm64", "reuse", ["--no-fork"], 8),
