@@ -23,6 +23,10 @@ def list_closure(source: Path, build: Path, jobs: int) -> None:
     """After configuring with CMAKE_OPTIONS, relist the DLL's components as the
     `lto all-targets` closure. Every component library defines LLVM_EXPORTS
     either way, so the change relinks the DLL without recompiling."""
+    # CMake's first run spells build.ninja paths differently from every later
+    # run, which ninja takes as a changed command for every object. Settle the
+    # files before building, or the relisting recompiles all of LLVM.
+    subprocess.run(['cmake', '-S', str(source), '-B', str(build)], check=True)
     subprocess.run(['cmake', '--build', str(build), '--parallel', str(jobs), '--target', 'LLVM', 'llvm-config'],
                    check=True)
     names = subprocess.check_output([str(build/'bin/llvm-config.exe'), '--link-static', '--libnames',
