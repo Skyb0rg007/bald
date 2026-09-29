@@ -34,6 +34,8 @@ foreach ($key in $PSBoundParameters.Keys) {
 }
 
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell's progress display slows Invoke-WebRequest about 90-fold.
+$ProgressPreference = 'SilentlyContinue'
 if ($env:OS -ne 'Windows_NT') {
     throw 'setup-windows.ps1 must run on Windows'
 }
@@ -230,7 +232,9 @@ function Install-ZipTool {
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     [void](New-Item -ItemType Directory -Force -Path $stage)
     try {
-        Expand-Archive -LiteralPath $Archive -DestinationPath $stage -Force
+        # Expand-Archive takes about 20 times as long as the inbox bsdtar.
+        Invoke-Native -File (Join-Path $env:SystemRoot 'System32\tar.exe') `
+            -Arguments @('-xf', $Archive, '-C', $stage)
         $source = if ($ArchiveRoot) { Join-Path $stage $ArchiveRoot } else { $stage }
         if (-not (Test-Path -LiteralPath (Join-Path $source $ExpectedFile) -PathType Leaf)) {
             throw "archive $Archive did not contain $ExpectedFile"

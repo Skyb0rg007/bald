@@ -23,7 +23,10 @@ from script_support import load_script
 # the bitcode this runtime consumes.
 TAG = 'llvmorg-22.1.8'
 REVISION = 'ca7933e47d3a3451d81e72ac174dcb5aa28b59d1'
-SOURCE_SHA256 = '9dd0aba32a0c2b9e8e808e9b67502cc977f22220f67268bbfd937fa07e5ee6ce'
+# The release's source archive, not a codeload snapshot of the tag: GitHub
+# generates those on demand, about 100 times slower to download.
+SOURCE = 'llvm-project-22.1.8.src'
+SOURCE_SHA256 = '922f1817a0df7b1489272d18134ee0087a8b068828f87ac63b9861b1a9965888'
 TARGETS = 'X86;AArch64'
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -85,17 +88,19 @@ assert lto.lto_get_version()==helper.bald_lto_runtime_identity(), 'helper and LT
 
 
 def build_llvm(d, install, llvm_bin, jobs):
-    archive = d/'source.tar.gz'
+    archive = d/f'{SOURCE}.tar.xz'
     if not archive.exists():
         temporary = d/'source.download'
-        urllib.request.urlretrieve(f'https://codeload.github.com/llvm/llvm-project/tar.gz/{REVISION}', temporary)
+        urllib.request.urlretrieve(
+            f'https://github.com/llvm/llvm-project/releases/download/{TAG}/{SOURCE}.tar.xz', temporary)
         temporary.rename(archive)
     if hashlib.sha256(archive.read_bytes()).hexdigest() != SOURCE_SHA256:
         raise RuntimeError('LLVM source checksum mismatch')
     source = d/'source'
     # Unbuilt documentation and tests hold paths beyond Windows' MAX_PATH.
     load_script('build-wasm-llvm-sdk.py').extract_source(
-        archive, source, REVISION, exclude=('llvm/docs/', 'llvm/test/', 'llvm/unittests/'))
+        archive, source, SOURCE.removeprefix('llvm-project-'),
+        exclude=('llvm/docs/', 'llvm/test/', 'llvm/unittests/'))
     build = d/'build'
     subprocess.run(['cmake', '-G', 'Ninja', '-S', str(source/'llvm'), '-B', str(build),
                     '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_INSTALL_PREFIX='+str(install),
