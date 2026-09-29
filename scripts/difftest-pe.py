@@ -6,10 +6,11 @@ TO, once each image's own layout is accounted for.
 The structural comparison works on any host with the LLVM tools. A
 deterministic semantic matrix covers archive reachability, COMDAT selection,
 imports, common symbols, and weak/strong resolution; random multi-TU cases
-continue to exercise relocation and layout combinations. When Wine is
-available, every case is also executed: the generator computes its expected
-exit code, and both bald's and lld-link's images must return it. This catches
-loader-visible defects that a structural comparison cannot.
+continue to exercise relocation and layout combinations. Natively on Windows,
+or under Wine when available, every case is also executed: the generator
+computes its expected exit code, and both bald's and lld-link's images must
+return it. This catches loader-visible defects that a structural comparison
+cannot. --no-wine skips execution.
 
 Comparing the bytes directly does NOT work, and the way it fails is worth
 recording. bald and lld-link lay sections out differently by design — bald
@@ -35,7 +36,7 @@ Skips loudly without clang's MSVC target or lld-link.
 import hashlib, os, random, re, shutil, struct, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BALD = os.path.join(ROOT, "target", "release", "bald")
+BALD = os.path.join(ROOT, "target", "release", "bald" + (".exe" if os.name == "nt" else ""))
 TARGET = "x86_64-pc-windows-msvc"
 
 
@@ -532,7 +533,7 @@ def make_semantic_cases(root, have):
     return cases, skipped
 
 
-def run_semantic_case(case, bald, wine, wine_env):
+def run_semantic_case(case, bald, runner, wine_env):
     name, d, inputs, expected, checks = case
     bald_exe, lld_exe = os.path.join(d, "bald.exe"), os.path.join(d, "lld.exe")
     rb = subprocess.run([bald, "--no-fork", "-e", "mainCRTStartup", "-o", bald_exe, *inputs],
@@ -554,16 +555,16 @@ def run_semantic_case(case, bald, wine, wine_env):
         bad.append(str(error))
 
     wine_runs = wine_passed = 0
-    if wine:
-        bald_run = subprocess.run([wine, bald_exe], cwd=d, env=wine_env, capture_output=True)
-        lld_run = subprocess.run([wine, lld_exe], cwd=d, env=wine_env, capture_output=True)
+    if runner is not None:
+        bald_run = subprocess.run([*runner, bald_exe], cwd=d, env=wine_env, capture_output=True)
+        lld_run = subprocess.run([*runner, lld_exe], cwd=d, env=wine_env, capture_output=True)
         wine_runs = 1
         if bald_run.returncode == expected and lld_run.returncode == expected:
             wine_passed = 1
         if bald_run.returncode != expected:
-            bad.append(f"Wine exit code: bald {bald_run.returncode}, expected {expected}")
+            bad.append(f"exit code: bald {bald_run.returncode}, expected {expected}")
         if lld_run.returncode != expected:
-            bad.append(f"Wine exit code: lld {lld_run.returncode}, expected {expected}")
+            bad.append(f"exit code: lld {lld_run.returncode}, expected {expected}")
     return bad, wine_runs, wine_passed
 
 
@@ -589,7 +590,9 @@ def main():
 
     rng = random.Random(seed)
     root = tempfile.mkdtemp(prefix="bald-diffpe-")
-    wine = None if "--no-wine" in sys.argv else shutil.which("wine")
+    # Execute images natively on Windows, otherwise under Wine when present.
+    wine = None if "--no-wine" in sys.argv or os.name == "nt" else shutil.which("wine")
+    runner = None if "--no-wine" in sys.argv else [] if os.name == "nt" else [wine] if wine else None
     wine_runs = 0
     wine_passed = 0
     wine_env = None
@@ -613,7 +616,7 @@ def main():
     semantic_bad = 0
     for case in semantic_cases:
         name = case[0]
-        bad, ran, passed = run_semantic_case(case, bald, wine, wine_env)
+        bad, ran, passed = run_semantic_case(case, bald, runner, wine_env)
         wine_runs += ran
         wine_passed += passed
         if bad:
@@ -673,18 +676,18 @@ def main():
             bad_runs += 1
             random_bad += 1
             continue
-        if wine and not bad:
-            bald_run = subprocess.run([wine, be], cwd=d, env=wine_env,
+        if runner is not None and not bad:
+            bald_run = subprocess.run([*runner, be], cwd=d, env=wine_env,
                                       capture_output=True)
-            lld_run = subprocess.run([wine, le], cwd=d, env=wine_env,
+            lld_run = subprocess.run([*runner, le], cwd=d, env=wine_env,
                                      capture_output=True)
             wine_runs += 1
             if bald_run.returncode == expected and lld_run.returncode == expected:
                 wine_passed += 1
             if bald_run.returncode != expected:
-                bad.append(f"Wine exit code: bald {bald_run.returncode}, expected {expected}")
+                bad.append(f"exit code: bald {bald_run.returncode}, expected {expected}")
             if lld_run.returncode != expected:
-                bad.append(f"Wine exit code: lld {lld_run.returncode}, expected {expected}")
+                bad.append(f"exit code: lld {lld_run.returncode}, expected {expected}")
         if bad:
             bad_runs += 1
             random_bad += 1
@@ -703,8 +706,9 @@ def main():
              if semantic_skipped else ""))
     print(f"random: {compared}/{iters} compared and agreed with lld-link"
           + (f" ({skipped} skipped: input did not build, or lld-link declined it)" if skipped else ""))
-    if wine:
-        print(f"runtime: {wine_passed}/{wine_runs} generated cases returned the expected result under Wine")
+    if runner is not None:
+        where = "natively" if os.name == "nt" else "under Wine"
+        print(f"runtime: {wine_passed}/{wine_runs} generated cases returned the expected result {where}")
     else:
         print("runtime: skipped (Wine unavailable or --no-wine); structural comparison only")
     if compared + semantic_compared == 0:

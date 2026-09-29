@@ -4,8 +4,26 @@ use bald_test_support_pe::pe::*;
 use std::path::PathBuf;
 use std::process::Command;
 
+/// GNU dlltool: the cross-prefixed name, or the plain one a native MinGW host
+/// (MSYS2) installs. LLVM's dlltool writes short imports, which these avoid.
+fn gnu_dlltool() -> Option<&'static str> {
+    let names: &[&'static str] = if cfg!(windows) {
+        &["x86_64-w64-mingw32-dlltool", "dlltool"]
+    } else {
+        &["x86_64-w64-mingw32-dlltool"]
+    };
+    names.iter().copied().find(|tool| {
+        Command::new(tool)
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| {
+                output.status.success() && String::from_utf8_lossy(&output.stdout).contains("GNU")
+            })
+    })
+}
+
 fn gnu_dlltool_available() -> bool {
-    tools() && has("x86_64-w64-mingw32-dlltool") && has("lld-link")
+    tools() && gnu_dlltool().is_some() && has("lld-link")
 }
 
 /// A GNU (traditional, non-short-import) kernel32 import library exporting
@@ -14,7 +32,7 @@ fn gnu_kernel32_import_lib(t: &P, stem: &str) -> PathBuf {
     let definition = t.path(&format!("{stem}.def"));
     std::fs::write(&definition, "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\n").unwrap();
     let library = t.path(&format!("{stem}.a"));
-    run(Command::new("x86_64-w64-mingw32-dlltool")
+    run(Command::new(gnu_dlltool().unwrap())
         .arg("-d")
         .arg(&definition)
         .arg("-l")
