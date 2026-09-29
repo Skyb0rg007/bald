@@ -158,10 +158,27 @@ BEST=""
 BEST_PROFILE=""
 BEST_KEY=""
 BEST_TOOLCHAIN=""
+# Training is three quarters of a selection and the candidates are independent
+# draws, so train them together: one instrumented build, then every corpus run
+# at once. Each run takes about 10% longer than it would alone, and the four
+# raw profiles' total counts spread the same 30-40% as sequential runs do.
+# Scoring below still installs and builds one candidate at a time.
+BALD_PGO_BUILD_ONLY=1 ./scripts/pgo-train.sh "$CORPUS" >/dev/null 2>&1
+TRAIN_PIDS=""
 i=1
 while [ "$i" -le "$CANDIDATES" ]; do
-    install_profile "$INCUMBENT" "$INCUMBENT_KEY" "$INCUMBENT_TOOLCHAIN"
-    ./scripts/pgo-train.sh "$CORPUS" >/dev/null 2>&1
+    BALD_PGO_PREBUILT=1 BALD_PGO_OUT="$WORK/raw-$i.profdata" \
+        ./scripts/pgo-train.sh "$CORPUS" >/dev/null 2>&1 &
+    TRAIN_PIDS="$TRAIN_PIDS $!"
+    i=$((i + 1))
+done
+for pid in $TRAIN_PIDS; do
+    wait "$pid" || { echo "pgo-select: a training run failed" >&2; exit 1; }
+done
+i=1
+while [ "$i" -le "$CANDIDATES" ]; do
+    install_profile "$WORK/raw-$i.profdata" "$WORK/raw-$i.profdata.source-key" \
+        "$WORK/raw-$i.profdata.toolchain-key"
     RETAIN=1
     [ "$WALL" = 1 ] && [ $((i % 2)) = 0 ] && RETAIN=0
     if [ "$RETAIN" = 1 ] && [ "$INCUMBENT_FRESH" != 1 ] \

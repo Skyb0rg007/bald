@@ -72,11 +72,18 @@ tuning workloads, not held-out ones.
 
 ## Training time
 
-A four-candidate selection takes about 20-25 minutes, three quarters of it in
-training. Instrumented large links are slow because every worker increments
-the same counters: Chrome arm64 release takes about 50 s instead of 0.8 s,
-Blender debug 30 s, Godot debug 13 s. The canonical workloads take under a
-second each.
+A four-candidate selection takes about 15 minutes. It builds one instrumented
+binary and trains every candidate at once: each corpus run takes about 10%
+longer than it would alone (about 4 minutes, against 3.5), and the raw
+profiles' total counts spread as widely across concurrent runs as across
+sequential ones. Scoring then installs and builds one candidate at a time, and
+the paired wall-time scoring of the incumbent and all candidates is now the
+longest single step (about 5 minutes).
+
+Instrumented large links are slow because every worker increments the same
+counters: Chrome arm64 release takes about 50 s instead of 0.8 s, Blender debug
+32 s, Godot debug 14 s. The canonical workloads take under a second each.
+Training all four candidates one after another took 25 minutes.
 
 Keep full counters. LLVM's `-sampled-instrumentation` cut a selection to about
 13 minutes, but sampled candidates scored +3.1-3.6% on the instruction gate

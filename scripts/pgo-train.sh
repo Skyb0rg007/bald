@@ -5,6 +5,12 @@
 # Each argument is run as a shell command with the instrumented binary at
 # target-pgo/release/bald.
 #
+# Several runs may train concurrently (scripts/pgo-select.sh does): build the
+# instrumented binary once with BALD_PGO_BUILD_ONLY=1, then run each with
+# BALD_PGO_PREBUILT=1 and BALD_PGO_OUT=<file> so it writes only that profile and
+# its two key files (<file>.source-key, <file>.toolchain-key) instead of
+# installing into pgo/. Concurrent runs cost about 10% each in wall time.
+#
 # Training is not reproducible: rerunning this on unchanged source produces a
 # different profile and a measurably different binary, because instrumentation
 # counts rayon's idle spin loops along with real work. scripts/pgo-select.sh
@@ -65,9 +71,16 @@ esac
 # Build scripts and procedural macros also execute instrumented code during
 # compilation. Keep their profiles outside the actual linker training corpus.
 mkdir "$PROF/build" "$PROF/run"
-LLVM_PROFILE_FILE="$PROF/build/%p-%m.profraw" \
-RUSTFLAGS="-Cprofile-generate=$PROF/build$SELF_LINK_FLAGS" \
-    cargo build --release --locked --target-dir target-pgo
+# The rustc flags name the profile directory, so a prebuilt binary must not be
+# rebuilt by a concurrent run with a different one.
+if [ "${BALD_PGO_PREBUILT:-0}" != 1 ]; then
+    LLVM_PROFILE_FILE="$PROF/build/%p-%m.profraw" \
+    RUSTFLAGS="-Cprofile-generate=$PROF/build$SELF_LINK_FLAGS" \
+        cargo build --release --locked --target-dir target-pgo
+fi
+if [ "${BALD_PGO_BUILD_ONLY:-0}" = 1 ]; then
+    exit 0
+fi
 # The linker forks before doing the real work. Parent and child otherwise
 # inherit the same default profile filename and can concurrently corrupt it;
 # give every process its own raw file and let llvm-profdata merge them below.
@@ -93,6 +106,13 @@ if [ "$SOURCE_KEY_BEFORE" != "$SOURCE_KEY_AFTER" ]; then
     echo "  before: $SOURCE_KEY_BEFORE" >&2
     echo "  after:  $SOURCE_KEY_AFTER" >&2
     exit 1
+fi
+
+if [ -n "${BALD_PGO_OUT:-}" ]; then
+    cp "$PROF/bald.profdata" "$BALD_PGO_OUT"
+    printf '%s\n' "$SOURCE_KEY_AFTER" > "$BALD_PGO_OUT.source-key"
+    printf '%s\n' "$TOOLCHAIN_KEY" > "$BALD_PGO_OUT.toolchain-key"
+    exit 0
 fi
 
 PROFILE_STAGE="pgo/.$PGO_PROFILE_STEM.profdata.$$.tmp"
