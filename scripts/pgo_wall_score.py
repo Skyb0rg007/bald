@@ -22,17 +22,21 @@ import sys
 import time
 from pathlib import Path
 
-# (workload, output mode, extra arguments). Chrome x86-64 and TensorFlow are
-# not in the training corpus; Blender and Chrome arm64 release are. The arm64
-# row is the Mold qualification's closest case, reused output without fork.
+# (workload, output mode, extra arguments, rounds). Chrome x86-64 and
+# TensorFlow are not in the training corpus; Blender and Chrome arm64 release
+# are. The arm64 row is the Mold qualification's closest case, reused output
+# without fork. Rounds follow each link's noise, not a common count: repeated
+# links vary by about 1.7% (Chrome debug, 2.6 s), 2-3% (the 0.5-0.75 s
+# links) and 12% (Blender release, 0.2 s). Chrome debug is 60% of a round's
+# time and the steadiest, so it takes half the rounds; Blender is cheap and the
+# noisiest, so it takes twice.
 WORKLOADS = [
-    ("chrome-release-x86_64", "reuse", []),
-    ("chrome-debug-x86_64", "fresh", []),
-    ("tensorflow-release", "fresh", []),
-    ("blender-release", "fresh", []),
-    ("chrome-release-arm64", "reuse", ["--no-fork"]),
+    ("chrome-release-x86_64", "reuse", [], 8),
+    ("chrome-debug-x86_64", "fresh", [], 4),
+    ("tensorflow-release", "fresh", [], 8),
+    ("blender-release", "fresh", [], 16),
+    ("chrome-release-arm64", "reuse", ["--no-fork"], 8),
 ]
-ROUNDS = 8
 AMBIENT = ("BALD_", "WILD_", "RELD_", "RAYON_", "OMP_", "GOMP_", "MALLOC_",
            "MIMALLOC_", "JEMALLOC_", "KMP_", "MOLD_")
 
@@ -46,7 +50,7 @@ def main() -> None:
     env = {k: v for k, v in os.environ.items() if not k.startswith(AMBIENT)}
     env["BALD_CACHE"] = "off"
     scores = [[] for _ in binaries]
-    for workload, mode, extra in WORKLOADS:
+    for workload, mode, extra, rounds in WORKLOADS:
         cwd = root / workload
         if not (cwd / "rsp").is_file():
             sys.exit(f"pgo-wall: missing {cwd / 'rsp'}")
@@ -68,7 +72,7 @@ def main() -> None:
         for binary in binaries:
             link(binary)  # warm inputs, and the output for reuse
         times = [[] for _ in binaries]
-        for round_index in range(ROUNDS):
+        for round_index in range(rounds):
             order = list(range(len(binaries)))
             if round_index % 2:
                 order.reverse()

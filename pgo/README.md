@@ -83,8 +83,9 @@ running, against 111 seconds for one candidate's sequential corpus alone. The
 incumbent's build and gate overlap the training, and the candidates' builds and
 callgrind gates run concurrently after it, since neither needs a quiet
 machine. The paired wall-time scoring of the incumbent and all candidates
-cannot overlap anything and is now more than half of the run (about 4.5
-minutes); a candidate whose worst gate row is over 2.5% is left out of it,
+cannot overlap anything and is now more than half of the run (about 3.5
+minutes; Chrome debug, 60% of a round, runs 4 rounds and noisy Blender release
+16, since repeated links vary by 1.7% and 12%); a candidate whose worst gate row is over 2.5% is left out of it,
 because it cannot be chosen. `pgo-select.sh` prints how far into the run each
 phase ends.
 
