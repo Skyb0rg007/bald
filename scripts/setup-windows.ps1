@@ -23,6 +23,7 @@ param(
     [switch]$SkipMainBuild,
     [switch]$SkipBuild,
     [switch]$SkipTests,
+    [switch]$SkipLtoSdk,
     [switch]$SkipPowerPlan
 )
 
@@ -731,6 +732,17 @@ Write-Step 'installing the pinned Python runtime and fetching Rust dependencies'
 Push-Location $repoRoot
 try {
     Invoke-Native -File (Join-Path $uvRoot 'uv.exe') -Arguments @('python', 'install')
+
+    if (-not $SkipLtoSdk) {
+        Write-Step "building the PE LTO runtime and helper from LLVM $nativeLlvmVersion"
+        $peLtoRoot = Join-Path $ToolRoot "pe-lto-llvm-$nativeLlvmVersion"
+        Invoke-Native -File (Join-Path $uvRoot 'uv.exe') -Arguments @(
+            'run', '--managed-python', '--with', 'cmake==3.31.6', '--with', 'ninja==1.11.1.4',
+            '--script', 'scripts\build-pe-llvm-sdk.py', '--directory', $peLtoRoot,
+            '--llvm', $nativeLlvmRoot)
+        [Environment]::SetEnvironmentVariable('BALD_PE_LTO_SDK', $peLtoRoot, 'User')
+        . $envScript -Quiet
+    }
     Invoke-Native -File (Join-Path $cargoBin 'cargo.exe') -Arguments @('fetch', '--locked')
 
     if (-not $SkipBuild) {

@@ -30,9 +30,12 @@ if config('--shared-mode', 'lto', 'all-targets') != 'shared':
     p.error('the helper must share the LLVM runtime with libLTO; use a shared LLVM SDK')
 if os.name == 'nt':
     libdir = Path(config('--libdir'))
+    # LLVM's DLL build exports no inline members; link its import library.
+    # The driver also requests the static CRT, which MSVC link.exe prefers.
     flags = ['-I'+config('--includedir'), '-D__STDC_CONSTANT_MACROS',
-             '-D__STDC_FORMAT_MACROS', '-D__STDC_LIMIT_MACROS', '-fms-runtime-lib=dll']
-    flags.extend(str(libdir/name) for name in config('--libnames', 'lto', 'all-targets').split())
+             '-D__STDC_FORMAT_MACROS', '-D__STDC_LIMIT_MACROS', '-fms-runtime-lib=dll',
+             '-Xclang', '-fno-dllexport-inlines', '-Xlinker', '/nodefaultlib:libcmt']
+    flags.extend(str(libdir/Path(name).with_suffix('.lib')) for name in config('--libnames', 'lto', 'all-targets').split())
     flags.extend(config('--system-libs').split())
 else:
     flags = shlex.split(config('--cxxflags', '--ldflags', '--system-libs', '--libs', 'lto', 'all-targets'))
@@ -46,7 +49,9 @@ with tempfile.TemporaryDirectory(prefix='.bald-lto-build-', dir=output.parent) a
     sources = [str(root/'crates/bald-llvm-lto/adapter'/file) for file in ['main.cpp', 'metadata.cpp']]
     subprocess.run([compiler, *sources, *flags, '-std=c++17', '-O2', *shared, '-o', str(temporary)], check=True)
     # Load/version-check in a build-time child so Windows can rename the DLL.
-    code = '''import ctypes,sys
+    code = '''import ctypes,os,sys
+if os.name == 'nt':
+    os.add_dll_directory(sys.argv[3])
 library=ctypes.CDLL(sys.argv[1])
 library.bald_lto_version.restype=ctypes.c_char_p
 assert library.bald_lto_version().decode()==sys.argv[2]
@@ -61,6 +66,6 @@ lookup=ctypes.CFUNCTYPE(ctypes.c_uint, ctypes.c_char_p, ctypes.c_size_t)(address
 assert lookup(b'llvm.memcpy', 11) != 0
 assert lookup(b'not.an.intrinsic', 15) == 0
 '''
-    subprocess.run([sys.executable, '-c', code, str(temporary), version], check=True)
+    subprocess.run([sys.executable, '-c', code, str(temporary), version, config('--bindir')], check=True)
     os.replace(temporary, output)
 print(f'{output}: LLVM {version} shared helper')

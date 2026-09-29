@@ -64,6 +64,7 @@ function Import-VsDevEnvironment {
 $nativeLlvmRoot = [Environment]::GetEnvironmentVariable('BALD_NATIVE_LLVM', 'User')
 $uvRoot = [Environment]::GetEnvironmentVariable('BALD_UV', 'User')
 $radRoot = [Environment]::GetEnvironmentVariable('BALD_RADLINK', 'User')
+$peLtoRoot = [Environment]::GetEnvironmentVariable('BALD_PE_LTO_SDK', 'User')
 
 # VsDevCmd preserves its inherited PATH but prepends the MSVC/SDK tools. Add
 # our portable tools afterwards so this pinned clang wins over any optional
@@ -73,7 +74,9 @@ foreach ($path in @(
     (Join-Path $env:USERPROFILE '.cargo\bin'),
     $radRoot,
     $uvRoot,
-    $(if ($nativeLlvmRoot) { Join-Path $nativeLlvmRoot 'bin' })
+    $(if ($nativeLlvmRoot) { Join-Path $nativeLlvmRoot 'bin' }),
+    # Its LTO.dll shares LLVM with Bald's helper; the release copy cannot.
+    $(if ($peLtoRoot) { Join-Path $peLtoRoot 'install\bin' })
 )) {
     if ($path) {
         Add-ProcessPath $path

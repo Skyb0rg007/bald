@@ -141,7 +141,11 @@ Microsoft-signed Visual Studio 2026 C++ Build Tools and Windows SDK, enables
 OpenSSH, clones `main` to `C:\src\bald`, and hands off to the setup script in
 that checkout. It then installs native LLVM for MSVC-targeted development,
 LLVM-MinGW (only for the gnullvm runtime check), uv, Rust's MSVC and gnullvm
-toolchains, and the released RAD Linker. It builds Bald and keeps that clean
+toolchains, and the released RAD Linker. `build-pe-llvm-sdk.py` then builds
+that LLVM release as a DLL with `LTO.dll` and Bald's LTO helper beside it
+(`BALD_PE_LTO_SDK`); `windows-env.ps1` puts it first on `PATH`, because a
+release `LTO.dll` links LLVM statically and no helper can share its runtime.
+This takes a few minutes on a many-core host. It builds Bald and keeps that clean
 pre-edit executable as `BALD_BASELINE`, builds `origin/main` in a temporary
 worktree as `BALD_MAIN`, and runs the native PE checks. Generated workloads
 and the disposable main build tree live on the benchmark volume; JSON reports
@@ -161,6 +165,7 @@ Visual Studio bootstrapper is checked by its Authenticode signature.
 | `-ExcludeBenchmarkFromDefender` | Exclude only the generated-data directory from Defender, recorded in benchmark provenance. Needs elevation; for disposable VMs only. |
 | `-GrantLargePagePrivilege` | Grant the privilege needed for `bench-pe.ps1 -RadLargePages`. Changes local security policy; sign out and back in afterwards. |
 | `-ResetBaseline` | Replace the preserved `BALD_BASELINE` and `BALD_MAIN` on rerun. |
+| `-SkipLtoSdk` | Skip the PE LTO runtime; PE LTO tests then fail under `BALD_REQUIRE_PE_LTO`. |
 | `-SkipMainBuild`, `-SkipBuild`, `-SkipTests`, `-SkipPowerPlan` | Partial reruns. |
 
 Keep the repository on `C:` and commit results rather than storing them with

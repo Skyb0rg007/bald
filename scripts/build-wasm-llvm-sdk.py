@@ -21,7 +21,7 @@ TOOLCHAINS = {
                     '8d1c513efc817c7b4bef634156e6666e19462de2044c64e8f2df4fdd375a0600'),
 }
 
-def extract_source(archive, source, revision=REVISION, patch=None):
+def extract_source(archive, source, revision=REVISION, patch=None, exclude=()):
     """Extract only build dependencies, without publishing an incomplete tree."""
     source = Path(source)
     patch_key = hashlib.sha256(patch.read_bytes()).hexdigest() if patch else None
@@ -38,7 +38,8 @@ def extract_source(archive, source, revision=REVISION, patch=None):
     with tempfile.TemporaryDirectory(prefix='.llvm-source-', dir=source.parent) as temporary:
         with tarfile.open(archive) as tar:
             members = (member for member in tar if len(member.name.split('/')) > 1
-                       and member.name.split('/')[1] in ('llvm', 'cmake', 'third-party'))
+                       and member.name.split('/')[1] in ('llvm', 'cmake', 'third-party')
+                       and not member.name.split('/', 1)[1].startswith(exclude))
             tar.extractall(temporary, members=members, filter='data')
         extracted = Path(temporary, 'llvm-project-'+revision)
         if patch:

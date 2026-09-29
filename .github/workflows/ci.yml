@@ -179,7 +179,8 @@ jobs:
     # Pin the OS/toolchain baseline. The hosted image supplies MSVC and the
     # standalone LLVM tools used as PE/COFF structural and linker oracles.
     runs-on: windows-2025
-    timeout-minutes: 45
+    # An uncached PE LTO runtime build adds about half an hour.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - name: LLVM tools
@@ -209,6 +210,20 @@ jobs:
           if ((Get-Command clang.exe).Source -ne 'C:\Program Files\LLVM\bin\clang.exe') {
             throw 'windows-env.ps1 did not prioritize the configured native LLVM'
           }
+      - name: Cache PE LTO runtime
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/pe-lto-llvm/install
+          key: pe-lto-llvm22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-pe-llvm-sdk.py') }}
+      - name: PE LTO runtime and helper
+        # A release LTO.dll links LLVM statically, so Bald's helper cannot
+        # share its runtime. Put a DLL-built LLVM's LTO.dll first on PATH.
+        shell: powershell
+        run: |
+          . .\scripts\windows-env.ps1 -Quiet
+          python scripts/build-pe-llvm-sdk.py --directory "$env:RUNNER_TEMP\pe-lto-llvm" --llvm 'C:\Program Files\LLVM'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP\pe-lto-llvm\install\bin"
       - name: Toolchain
         run: |
           rustup show active-toolchain

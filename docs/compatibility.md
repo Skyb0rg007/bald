@@ -644,6 +644,9 @@ and data exports, rebasing).
   instead.
 - **LTO helper.** Mach-O and PE need the matching LLVM shared helper:
   `python3 scripts/build-lto-adapter.py --llvm-config /path/to/llvm-config`.
+  Release Windows LLVM links `LTO.dll` statically, so on Windows
+  `scripts/build-pe-llvm-sdk.py` builds LLVM as a DLL with `LTO.dll` and the
+  helper together; put its `bin` first on `PATH`.
   It is searched beside libLTO, in its adjacent `bin`, beside bald and on
   `PATH`; `--lto-adapter PATH` overrides. On PE a missing or incompatible
   helper is an error. On Mach-O without a matching helper (always the case
