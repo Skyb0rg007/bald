@@ -139,7 +139,8 @@ extern int get_ie(void), get_gd(void), get_desc(void);
 extern int *addr_desc(void);
 extern __thread int tls_far[1024];
 static int impl(void) { return 42; }
-static void *resolve(void) { return (void *)impl; }
+/* Opaque, or newer compilers resolve the ifunc and emit no IRELATIVE. */
+static void *resolve(void) { void *p = (void *)impl; __asm__("" : "+r"(p)); return p; }
 int ifunc_fn(void) __attribute__((ifunc("resolve")));
 __attribute__((noinline)) int add1(int x) { return x + 1; }
 #define CHECK(c) do { if (!(c)) { rt_puts("FAIL: " #c "\n"); fails++; } } while (0)
@@ -456,7 +457,10 @@ fn static_pie_relocates_itself_with_rela_and_relr() {
     // A static PIE has no loader to assign it a module id: none is asked for.
     let relocs = readelf_out(&["-r"], &pie);
     assert!(!relocs.contains("DTPMOD"), "{relocs}");
-    assert!(relocs.contains("R_RISCV_RELATIVE") && relocs.contains("R_RISCV_IRELATIVE"));
+    assert!(
+        relocs.contains("R_RISCV_RELATIVE") && relocs.contains("R_RISCV_IRELATIVE"),
+        "{relocs}"
+    );
     // RELR words are four bytes at ELFCLASS32.
     let packed = readelf_out(&["-d", "-S"], &relr);
     assert!(
