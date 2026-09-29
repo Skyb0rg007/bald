@@ -61,6 +61,15 @@ def main():
     llvm_config = install/'bin/llvm-config.exe'
     if subprocess.check_output([str(llvm_config), '--shared-mode', 'lto', 'all-targets'], text=True).strip() != 'shared':
         raise RuntimeError('LLVM DLL does not contain the LTO and target components')
+    # Tests take their toolchain from llvm-config's bindir, as with a full
+    # LLVM installation; this SDK builds no tools of its own.
+    for tool in ('clang', 'lld-link', 'llvm-ar', 'llvm-objdump', 'llvm-readobj'):
+        source, target = llvm_bin/f'{tool}.exe', install/'bin'/f'{tool}.exe'
+        target.unlink(missing_ok=True)
+        try:
+            os.link(source, target)
+        except OSError:
+            shutil.copy2(source, target)
     # The helper follows the checkout, so rebuild it even over a cached runtime.
     subprocess.run([sys.executable, str(ROOT/'scripts/build-lto-adapter.py'), '--llvm-config', str(llvm_config),
                     '--cxx', str(llvm_bin/'clang++.exe'), '--install-dir', str(install/'bin')], check=True)

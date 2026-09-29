@@ -83,6 +83,15 @@ foreach ($path in @(
     }
 }
 
+# Native LTO tests load this helper explicitly rather than through PATH.
+$peLtoHelper = if ($peLtoRoot) {
+    Get-ChildItem -Path (Join-Path $peLtoRoot 'install\bin') -Filter 'bald-lto-*.dll' `
+        -ErrorAction SilentlyContinue | Select-Object -First 1
+}
+if ($peLtoHelper) {
+    $env:BALD_TEST_LTO_ADAPTER = $peLtoHelper.FullName
+}
+
 $benchRoot = [Environment]::GetEnvironmentVariable('BALD_BENCH_ROOT', 'User')
 if ($benchRoot -and (Test-Path -LiteralPath $benchRoot -PathType Container)) {
     $env:BALD_BENCH_ROOT = [IO.Path]::GetFullPath($benchRoot)
