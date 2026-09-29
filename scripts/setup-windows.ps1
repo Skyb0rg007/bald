@@ -331,9 +331,22 @@ function Install-GitForWindows {
 }
 
 function Install-VisualStudioBuildTools {
+    # ATL serves LLVM's DIA-based PDB support in the Clang and LLD workloads.
+    $atl = 'Microsoft.VisualStudio.Component.VC.ATL'
     $existing = Get-VisualStudioCppInstallation
     if ($existing) {
         Write-Host "using installed Visual Studio C++ tools at $existing"
+        $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
+        $installer = Join-Path $programFilesX86 'Microsoft Visual Studio\Installer'
+        $withAtl = @(& (Join-Path $installer 'vswhere.exe') -products * -requires $atl -property installationPath)
+        if ($withAtl -notcontains $existing) {
+            Write-Host "adding $atl"
+            $modify = Start-Process -FilePath (Join-Path $installer 'setup.exe') -Wait -PassThru -ArgumentList @(
+                'modify', '--installPath', "`"$existing`"", '--add', $atl, '--quiet', '--norestart')
+            if ($modify.ExitCode -notin @(0, 3010)) {
+                throw "Visual Studio installer failed to add $atl with exit code $($modify.ExitCode)"
+            }
+        }
         return
     }
 
@@ -358,6 +371,7 @@ function Install-VisualStudioBuildTools {
         '--add', 'Microsoft.VisualStudio.Workload.VCTools',
         '--add', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
         '--add', 'Microsoft.VisualStudio.Component.Windows11SDK.26100',
+        '--add', $atl,
         '--addProductLang', 'en-US')
     if ($install.ExitCode -notin @(0, 3010)) {
         throw "Visual Studio Build Tools installer failed with exit code $($install.ExitCode)"
