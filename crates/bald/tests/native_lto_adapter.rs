@@ -39,6 +39,31 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         }
         let installed_worker = modern_bin.join(worker_name);
         std::fs::copy(&worker, &installed_worker).unwrap();
+        // A co-located SDK (the Windows one) keeps a helper beside libLTO,
+        // where discovery would find it. Give the bare linker a mirror of
+        // libLTO's libraries without one.
+        let library_dir = library.parent().unwrap();
+        let is_helper = |name: &std::ffi::OsStr| name.to_string_lossy().contains("bald-lto");
+        let (bare_library, bare_path) = if std::fs::read_dir(library_dir)
+            .unwrap()
+            .flatten()
+            .any(|entry| is_helper(&entry.file_name()))
+        {
+            let mirror = path("bare-lto");
+            std::fs::create_dir(&mirror).unwrap();
+            for entry in std::fs::read_dir(library_dir).unwrap().flatten() {
+                let name = entry.file_name();
+                if entry.path().extension() == library.extension() && !is_helper(&name) {
+                    let target = mirror.join(&name);
+                    if std::fs::hard_link(entry.path(), &target).is_err() {
+                        std::fs::copy(entry.path(), &target).unwrap();
+                    }
+                }
+            }
+            (mirror.join(library.file_name().unwrap()), mirror)
+        } else {
+            (library.clone(), bin.clone())
+        };
         let compile = |name: &str, source: &str, mode: &str| {
             let src = path(&format!("{name}.c"));
             let obj = path(&format!("{name}.o"));
@@ -70,7 +95,7 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
             let mut c =
                 Command::new(if modern { &modern_bin } else { &bare_bin }.join(executable_name));
             c.env_remove("BALD_LTO_ADAPTER");
-            c.env("PATH", &bin);
+            c.env("PATH", if modern { &bin } else { &bare_path });
             c.env("BALD_CACHE", path("link-cache"));
             c.args(["--no-fork", "--stats", "-o"]).arg(output);
             if macho {
@@ -84,7 +109,8 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
                     "--lto-library",
                 ]);
             }
-            c.arg(&library).args(inputs);
+            c.arg(if modern { &library } else { &bare_library })
+                .args(inputs);
             if macho {
                 match &sdk {
                     Some(sdk) => c.args(["-syslibroot", sdk, "-lSystem"]),
