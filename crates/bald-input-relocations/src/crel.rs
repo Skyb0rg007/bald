@@ -86,7 +86,6 @@ fn leb(bytes: &mut &[u8], signed: bool) -> Result<u64> {
     leb_long(bytes, signed)
 }
 
-#[cold]
 fn leb_long(bytes: &mut &[u8], signed: bool) -> Result<u64> {
     let mut value = 0u64;
     for shift in (0..70).step_by(7) {

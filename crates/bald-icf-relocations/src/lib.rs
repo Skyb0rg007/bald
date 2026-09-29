@@ -255,7 +255,12 @@ fn ppc64(kind: u32) -> (usize, u64) {
     }
 }
 
+#[inline]
 pub fn preserved(arch: Arch, kind: u32, bytes: &[u8], offset: usize) -> u64 {
+    // x86 relocations replace their whole field, so no input bits survive.
+    if matches!(arch, Arch::X86 | Arch::X86_64) {
+        return 0;
+    }
     let (width, mask) = field(arch, kind);
     if mask == 0 {
         return 0;
