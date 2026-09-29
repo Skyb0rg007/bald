@@ -179,7 +179,7 @@ jobs:
     # Pin the OS/toolchain baseline. The hosted image supplies MSVC and the
     # standalone LLVM tools used as PE/COFF structural and linker oracles.
     runs-on: windows-2025
-    # An uncached PE LTO runtime build adds about half an hour.
+    # An uncached PE LTO runtime build adds about 20 minutes on a 4-core runner.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
