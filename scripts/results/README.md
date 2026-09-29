@@ -6,10 +6,10 @@ records it relies on.
 
 Records nothing links to, and the raw run archives of the rest, are removed
 once superseded; Git history keeps them. Everything removed on 2026-09-28 is
-intact at commit `84f7300c`:
+intact at commit `82f347a5`:
 
 ```sh
-git checkout 84f7300c -- scripts/results/<directory>
+git checkout 82f347a5 -- scripts/results/<directory>
 ```
 
 That removal covered:

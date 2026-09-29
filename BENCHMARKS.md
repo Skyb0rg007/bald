@@ -4,7 +4,7 @@ This document defines how Bald is measured and summarizes the current
 results. Each result links to its record under `scripts/results/`, which keeps
 the raw data, provenance and every loss. Older rounds are in Git history
 (`git show 66bf338e:BENCHMARKS.md` for rounds 1-375,
-`git show 899e55cd:BENCHMARKS.md` for the macOS campaign).
+`git show b2596139:BENCHMARKS.md` for the macOS campaign).
 
 Run the canonical scorecard with:
 
@@ -91,7 +91,7 @@ disabled for every linker. Every row is a cold full link, fresh output,
 native-default thread policy and 1/4/all-CPU scaling as diagnostics. There is
 no incremental comparison because no rival has a compatible incremental mode.
 
-[2026-09-28](scripts/results/scorecard-2026-09-28/README.md), Bald `3c0819df`
+[2026-09-28](scripts/results/scorecard-2026-09-28/README.md), Bald `96a9953c`
 against Wild `dc695e66`, Reld `92436c0a` and Mold 2.42.1 `99d79c42` (all PGO;
 Mold with its default mimalloc and no LTO). Bald wins all 14 rows against all
 three:
@@ -115,7 +115,7 @@ invocation, validates every output, then runs 12 pairs per link and 30-pair
 confirmation of every row that does not establish a win.
 
 [2026-09-27](scripts/results/captured-qualification-2026-09-27/README.md),
-Bald `3a52b183` on ext4, default fork mode, against the frozen 09-19 Mold and
+Bald `b9cecdf4` on ext4, default fork mode, against the frozen 09-19 Mold and
 Wild builds:
 
 | Rival | Wins | Losses | Inconclusive | Unavailable | Non-LTO `rival/Bald` | Full-LTO |
@@ -129,7 +129,7 @@ the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
 ### Large C++ (Mold README corpus)
 
 [2026-09-27 evening](scripts/results/mold-qualification-2026-09-27-evening/README.md),
-shipped PGO build of `3a52b183` against Mold 2.42.1: 84 of 84 cases won
+shipped PGO build of `b9cecdf4` against Mold 2.42.1: 84 of 84 cases won
 (21 workloads × fresh/reused output × fork/no-fork). The geometric-mean
 Mold/Bald ratio is 1.470; the lowest interval bound is 1.055.
 
