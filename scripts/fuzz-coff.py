@@ -28,7 +28,7 @@ Usage:  uv run --script scripts/fuzz-coff.py [seconds] [random-seed]
 import os, sys, random, struct, subprocess, tempfile, time, hashlib, shutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BALD = os.path.join(ROOT, "target", "release", "bald")
+BALD = os.path.join(ROOT, "target", "release", "bald" + (".exe" if os.name == "nt" else ""))
 WORK = tempfile.mkdtemp(prefix="bald-fuzzcoff-")
 CRASH_DIR = os.path.join(WORK, "crashes")
 os.makedirs(CRASH_DIR, exist_ok=True)
@@ -243,6 +243,8 @@ def classify(args, data, suffix=".obj"):
         return f"SIGNAL{-rc}", err
     if rc == 101:
         return "PANIC", err
+    if os.name == "nt" and isinstance(rc, int) and rc >= 0xC0000000:
+        return f"EXCEPTION{rc:#x}", err  # Windows reports crashes as NTSTATUS
     if isinstance(rc, int) and rc > 128:
         return f"SIGNAL{rc-128}", err
     return None, err
