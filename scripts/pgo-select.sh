@@ -161,6 +161,12 @@ BEST_TOOLCHAIN=""
 # The incumbent's build and gate need no quiet machine, so they overlap the
 # training. A stale incumbent can never be kept, so its gate score is unused;
 # it is built only as the wall-time baseline.
+T_START=$(date +%s)
+phase() { echo "pgo-select: $1 after $(( $(date +%s) - T_START ))s" >&2; }
+# With the large-C++ corpus the slowest instrumented links train in parallel
+# shards (scripts/pgo-corpus.sh): the critical path drops from the whole
+# corpus to Chrome arm64 alone.
+[ "$WALL" = 1 ] && export BALD_PGO_SHARDS=3
 BALD_PGO_BUILD_ONLY=1 ./scripts/pgo-train.sh "$CORPUS" >/dev/null 2>&1
 INCUMBENT_PID=""
 if [ "$INCUMBENT_FRESH" = 1 ] || [ "$WALL" = 1 ]; then
@@ -178,6 +184,7 @@ done
 for pid in $TRAIN_PIDS; do
     wait "$pid" || { echo "pgo-select: a training run failed" >&2; exit 1; }
 done
+phase "training finished"
 if [ -n "$INCUMBENT_PID" ]; then
     wait "$INCUMBENT_PID" || { echo "pgo-select: building the incumbent failed" >&2; exit 1; }
 fi
@@ -221,6 +228,7 @@ done
 for pid in $SCORE_PIDS; do
     wait "$pid" || { echo "pgo-select: building a candidate failed" >&2; exit 1; }
 done
+phase "builds and gates finished"
 i=1
 while [ "$i" -le "$CANDIDATES" ]; do
     printf 'candidate %s  ' "$i"
@@ -287,6 +295,7 @@ if [ "$WALL" = 1 ]; then
             fi
         done <"$WORK/wall"
     fi
+    phase "wall-time scoring finished"
     if [ -n "$WALL_CHOICE" ] && { [ "$INCUMBENT_FRESH" != 1 ] \
         || [ "$(awk -v r="$WALL_BEST" 'BEGIN { print (r <= 0.98) ? "yes" : "no" }')" = yes ]; }; then
         BEST=$(cat "$WORK/candidate-$WALL_CHOICE.gate")

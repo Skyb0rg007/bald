@@ -72,14 +72,21 @@ tuning workloads, not held-out ones.
 
 ## Training time
 
-A four-candidate selection takes about 9 minutes. It builds one instrumented
-binary and trains every candidate at once: each corpus run takes about 10%
-longer than it would alone (about 2.5 minutes). The incumbent's build and gate
-overlap the training, and the candidates' builds and callgrind gates run
-concurrently after it, since neither needs a quiet machine. The paired
-wall-time scoring of the incumbent and all candidates cannot overlap anything
-and is now more than half of the run (about 5 minutes); a candidate whose worst
-gate row is over 2.5% is left out of it, because it cannot be chosen.
+A four-candidate selection takes about 8 minutes. It builds one instrumented
+binary and trains every candidate at once, and each candidate's corpus runs as
+three parallel shards (`BALD_PGO_SHARDS`, `BALD_CORPUS_SHARD` in
+`scripts/pgo-corpus.sh`): the canonical workloads with the fast large links,
+Blender debug, and Chrome arm64. Counters are additive, so the merged shards
+match one sequential run (3,193 against 3,171 functions, 6.8 and 6.6 billion
+counts), and training finishes in about 95 seconds with all twelve processes
+running, against 111 seconds for one candidate's sequential corpus alone. The
+incumbent's build and gate overlap the training, and the candidates' builds and
+callgrind gates run concurrently after it, since neither needs a quiet
+machine. The paired wall-time scoring of the incumbent and all candidates
+cannot overlap anything and is now more than half of the run (about 4.5
+minutes); a candidate whose worst gate row is over 2.5% is left out of it,
+because it cannot be chosen. `pgo-select.sh` prints how far into the run each
+phase ends.
 
 Instrumented large links are slow because every worker increments the same
 counters: Chrome arm64 release takes about 50 s instead of 0.8 s, Blender debug

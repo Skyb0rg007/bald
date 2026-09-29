@@ -84,7 +84,24 @@ fi
 # The linker forks before doing the real work. Parent and child otherwise
 # inherit the same default profile filename and can concurrently corrupt it;
 # give every process its own raw file and let llvm-profdata merge them below.
-for cmd in "$@"; do LLVM_PROFILE_FILE="$PROF/run/%p-%m.profraw" sh -c "$cmd"; done
+if [ -n "${BALD_PGO_SHARDS:-}" ]; then
+    # Each command runs once per shard, all at once, as BALD_CORPUS_SHARD=1..N
+    # (see scripts/pgo-corpus.sh). Profiles are additive, so the merge below
+    # equals a sequential run of the whole corpus.
+    for cmd in "$@"; do
+        SHARD_PIDS=""
+        shard=1
+        while [ "$shard" -le "$BALD_PGO_SHARDS" ]; do
+            BALD_CORPUS_SHARD=$shard LLVM_PROFILE_FILE="$PROF/run/%p-%m.profraw" \
+                sh -c "$cmd" &
+            SHARD_PIDS="$SHARD_PIDS $!"
+            shard=$((shard + 1))
+        done
+        for pid in $SHARD_PIDS; do wait "$pid"; done
+    done
+else
+    for cmd in "$@"; do LLVM_PROFILE_FILE="$PROF/run/%p-%m.profraw" sh -c "$cmd"; done
+fi
 # The profraw files carry the LLVM version of the rustc that BUILT the
 # instrumented binary, so the merge must use that same toolchain's
 # llvm-profdata. Globbing the toolchain dir and taking the first hit picked

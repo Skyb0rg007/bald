@@ -3,8 +3,15 @@
 # cache-off), one giant-symbol DSO, plus the incremental ladder.
 # BALD_LARGE_CPP_ROOT additionally trains the five large-C++ workloads listed below.
 # $1 = instrumented bald (absolute path).
+# BALD_CORPUS_SHARD=1..3 runs one third of the corpus, so the slow instrumented
+# large links (Chrome arm64 50 s, Blender debug 32 s) train in parallel instead
+# of one after another: shard 1 is the canonical workloads, the incremental
+# ladder and the fast large links, 2 is Blender debug, 3 is Chrome arm64.
+# Unset runs everything. Counters are additive, so the merged shards equal one
+# sequential run's.
 set -e
 B=$1
+SHARD=${BALD_CORPUS_SHARD:-}
 LARGE_CPP_ROOT=${BALD_LARGE_CPP_ROOT:-}
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # A normal Bald invocation releases its caller before the teardown child has
@@ -44,6 +51,7 @@ rm -rf $T && mkdir -p $T
 # W5's response file is generated, not committed with the corpus.
 [ -f "$S/w5.rsp" ] || (cd "$BENCH" && ls cpp-dbg/*.o > "$S/w5.rsp")
 
+if [ -z "$SHARD" ] || [ "$SHARD" = 1 ]; then
 # W1: many small objects
 cd $BENCH/w1
 run_bald -o $T/w1 s*.o main.o                 # cold (no cache yet)
@@ -116,7 +124,7 @@ run_bald --incremental -o inc f.o main.o        # patch-grow
 printf 'int value(int x) { return x + 5; }\n' > f.c
 cc -c $CFLAGS f.c -o f.o
 run_bald --incremental -o inc f.o main.o        # patch-shrink
-
+fi
 
 # These are now known corpus workloads, not unseen holdouts. Capture the root
 # before run_bald clears routing environment variables. Fresh and reused full
@@ -132,6 +140,14 @@ if [ -n "$LARGE_CPP_ROOT" ]; then
     # and the profile ran that link 2% slower than a plain build.
     for workload in clang-release blender-release godot-debug blender-debug chrome-release-arm64; do
         test -f "$LARGE_CPP_ROOT/$workload/rsp"
+        case $workload in
+            blender-debug) mine=2 ;;
+            chrome-release-arm64) mine=3 ;;
+            *) mine=1 ;;
+        esac
+        if [ -n "$SHARD" ] && [ "$SHARD" != "$mine" ]; then
+            continue
+        fi
         cd "$LARGE_CPP_ROOT/$workload"
         echo "pgo-corpus: large-cpp/$workload"
         BALD_CACHE=off run_bald @rsp -o "$T/large-cpp.out"
