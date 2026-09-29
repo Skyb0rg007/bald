@@ -13,6 +13,16 @@ cannot reuse a different profile. Profile hashes and PGO build stamps refer to
 the uncompressed bytes. Compression is deterministic gzip; it neither drops
 counters nor retrains.
 
+The profile is sparse: `llvm-profdata merge --sparse` omits functions whose
+counters are all zero, which is about 90% of the records the corpus emits and
+takes the archive from 3.5 MB to 0.34 MB (each retrain adds a new incompressible
+blob to history). LLVM optimizes a function with no record normally, where an
+all-zero record marks it cold and size-optimized, so the dense profile built a
+15.6 MB `.text` against 25.6 MB sparse. Paired against the dense profile it was
+level on large-link wall time (three draws, 0.98-1.02), on cold-input links and
+on the instruction gate (0.03-0.49% fewer instructions). Do not compare
+profiles across the two forms on size or on cold-start behavior.
+
 `scripts/pgo-train.sh` and `scripts/pgo-select.sh` install the archive and keys
 when they accept a profile, and restore them when selection rolls back. Do not
 edit or replace the cache: the next build restores the committed archive.

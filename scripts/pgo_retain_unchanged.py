@@ -111,7 +111,7 @@ def main() -> None:
         subprocess.run((tool, "merge", "--text", args.prior, "-o", prior_text), check=True)
         subprocess.run((tool, "merge", "--text", args.fresh, "-o", fresh_text), check=True)
         retained, fresh = retain_unchanged_records(prior_text, fresh_text, retained_text)
-        subprocess.run((tool, "merge", retained_text, "-o", args.output), check=True)
+        subprocess.run((tool, "merge", "--sparse", retained_text, "-o", args.output), check=True)
 
     print(f"retained {retained} unchanged function records; kept {fresh} fresh records")
 

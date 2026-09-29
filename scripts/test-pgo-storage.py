@@ -79,7 +79,7 @@ class StorageTests(unittest.TestCase):
             executable(fake_bin / 'cargo', emitter.replace('DATA', "b'compiler-only'"))
             executable(fake_bin / 'training-link', emitter.replace('DATA', "b'linker-only'"))
             executable(tools / 'llvm-profdata',
-                       '#!/usr/bin/env python3\nimport pathlib,sys\nassert sys.argv[1:3]==["merge","-o"]\ninputs=[pathlib.Path(p).read_bytes() for p in sys.argv[4:]]\nassert inputs==[b"linker-only"],inputs\npathlib.Path(sys.argv[3]).write_bytes(inputs[0])\n')
+                       '#!/usr/bin/env python3\nimport pathlib,sys\nassert sys.argv[1:3]==["merge","--sparse"]\nassert sys.argv[3]=="-o"\ninputs=[pathlib.Path(p).read_bytes() for p in sys.argv[5:]]\nassert inputs==[b"linker-only"],inputs\npathlib.Path(sys.argv[4]).write_bytes(inputs[0])\n')
             env = dict(os.environ, PATH=str(fake_bin) + os.pathsep + os.environ['PATH'],
                        BALD_PGO_TMPDIR=str(root), LLVM_PROFILE_FILE=str(root / 'wrong.profraw'))
             subprocess.run(['sh', str(scripts / 'pgo-train.sh'), 'training-link'],

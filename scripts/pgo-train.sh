@@ -79,7 +79,10 @@ for cmd in "$@"; do LLVM_PROFILE_FILE="$PROF/run/%p-%m.profraw" sh -c "$cmd"; do
 # profiles emitted by stable (LLVM 21). Ask rustc where it lives instead.
 PROFDATA="$(rustc --print sysroot)/lib/rustlib/$PGO_HOST/bin/llvm-profdata"
 [ -x "$PROFDATA" ] || { echo "no llvm-profdata in $(rustc --print sysroot) — rustup component add llvm-tools"; exit 1; }
-"$PROFDATA" merge -o "$PROF/bald.profdata" "$PROF/run"/*.profraw
+# --sparse drops functions that never ran in training (about 90% of the
+# records, 80% of the counters): the archive shrinks about tenfold. LLVM
+# compiles a function with no record normally rather than as cold.
+"$PROFDATA" merge --sparse -o "$PROF/bald.profdata" "$PROF/run"/*.profraw
 
 # Do not label a mixed-source training run as valid. The old profile remains
 # untouched if an editor or another process changes a release input while the
