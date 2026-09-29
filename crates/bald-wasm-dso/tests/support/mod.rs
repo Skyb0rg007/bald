@@ -1,4 +1,4 @@
-// Frozen DSO interface reader from 03cc7c24, development-only oracle.
+// Frozen DSO interface reader from d4871d77, development-only oracle.
 pub mod old;
 use bald_wasm_binary::binary::section;
 use bald_wasm_dso::dso::Library;

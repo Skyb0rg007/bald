@@ -2,7 +2,7 @@
 
 This is the decision register for consolidating benchmark workloads. It
 concerns which workloads are needed, not runner speed or sample budgets. It was
-last reviewed against main `22830566` (2026-09-21). No new link timings were
+last reviewed against main `bd067ae1` (2026-09-21). No new link timings were
 collected; the [reproducer and evidence](results/benchmark-overlap-2026-09-21/README.md)
 recompute the inputs to these decisions.
 

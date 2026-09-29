@@ -1,4 +1,4 @@
-// Frozen production implementation from 0ed472c0, used only as an oracle.
+// Frozen production implementation from 9b49c15e, used only as an oracle.
 #[path = "old_types.rs"]
 pub mod old;
 use bald_wasm_types::types::{InputTypes, Types};

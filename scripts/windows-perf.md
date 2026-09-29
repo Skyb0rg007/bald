@@ -8,7 +8,7 @@ in [Native Windows bootstrap](README.md#native-windows-bootstrap).
 ## Current result
 
 The [final full-link comparison](results/windows-2026-09-09/final-full-link-summary.md)
-at `9a72a025` covers all seven public workloads against RAD 0.9.28-alpha
+at `cef4e5e8` covers all seven public workloads against RAD 0.9.28-alpha
 (ordinary and large pages) and LLD 22.1.8. Bald leads the faster RAD
 configuration on median and mean for every workload and wins all 56 measured
 pairs, saving 16.6% (Blender) to 45.5% (SQLite) of median link time. Chromium

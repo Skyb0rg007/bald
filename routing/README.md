@@ -7,7 +7,7 @@ constants and precedence live in
 whose boundary tests cover every branch; estimate bounds live in
 [`crates/bald-performance-policy/src/estimate.rs`](../crates/bald-performance-policy/src/estimate.rs).
 The dated experiment plans and results that produced this policy are in Git
-at commit `99a6a7b7` (`git show 99a6a7b7:routing/PILOT-2026-08-08.md`).
+at commit `66bf338e` (`git show 66bf338e:routing/PILOT-2026-08-08.md`).
 
 ## Production policy
 
