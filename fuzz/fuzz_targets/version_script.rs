@@ -8,13 +8,7 @@ fuzz_target!(|data: &[u8]| {
     };
 
     let pattern = Pattern::parse(text);
-    for name in [
-        b"".as_slice(),
-        b"api",
-        b"api_v2",
-        b"internal",
-        data,
-    ] {
+    for name in [b"".as_slice(), b"api", b"api_v2", b"internal", data] {
         let _ = pattern.matches(name);
     }
 
@@ -35,7 +29,10 @@ fuzz_target!(|data: &[u8]| {
             }
         }
         for name in script.exact_global_names() {
-            assert!(matches!(script.classify(name), Some(ExportVersion::Node(_))));
+            assert!(matches!(
+                script.classify(name),
+                Some(ExportVersion::Node(_))
+            ));
         }
     }
 });

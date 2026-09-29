@@ -859,7 +859,9 @@ impl WorkerThread {
                 } else {
                     self.registry
                         .sleep
-                        .no_work_found_wide::<false>(&mut idle_state, latch, || self.has_injected_job())
+                        .no_work_found_wide::<false>(&mut idle_state, latch, || {
+                            self.has_injected_job()
+                        })
                 }
             }
 
@@ -970,7 +972,9 @@ impl WorkerThread {
                     backoff.spin();
                     self.registry
                         .sleep
-                        .no_work_found_wide::<true>(&mut idle_state, latch, || self.has_injected_job())
+                        .no_work_found_wide::<true>(&mut idle_state, latch, || {
+                            self.has_injected_job()
+                        })
                 }
             }
 

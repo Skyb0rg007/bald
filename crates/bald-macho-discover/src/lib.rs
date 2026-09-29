@@ -354,8 +354,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                 if seen_stubs.insert(name) {
                     stub_names.push(name);
                 }
-                if let std::collections::hash_map::Entry::Vacant(slot) = local_got_idx.entry(name)
-                {
+                if let std::collections::hash_map::Entry::Vacant(slot) = local_got_idx.entry(name) {
                     slot.insert(LocalGotSlotId::from_usize_unchecked(local_got_names.len()));
                     local_got_names.push(name);
                     local_got_def.push(None);

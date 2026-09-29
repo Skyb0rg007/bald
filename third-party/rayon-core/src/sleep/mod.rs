@@ -173,7 +173,12 @@ impl Sleep {
             thread::yield_now();
         } else {
             debug_assert_eq!(idle_state.rounds, SHORT_ROUNDS_UNTIL_SLEEPY + 1);
-            self.sleep(idle_state, latch, SHORT_ROUNDS_UNTIL_SLEEPY, has_injected_jobs);
+            self.sleep(
+                idle_state,
+                latch,
+                SHORT_ROUNDS_UNTIL_SLEEPY,
+                has_injected_jobs,
+            );
         }
     }
 

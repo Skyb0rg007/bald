@@ -65,7 +65,11 @@ pub fn assert_success(out: &Output) {
 /// The standard output of `readelf <args> <image>`, which must succeed.
 #[track_caller]
 pub fn readelf_ok(args: &[&str], image: &Path) -> String {
-    let out = Command::new(readelf()).args(args).arg(image).output().unwrap();
+    let out = Command::new(readelf())
+        .args(args)
+        .arg(image)
+        .output()
+        .unwrap();
     assert!(
         out.status.success(),
         "readelf {args:?} {}: {}",

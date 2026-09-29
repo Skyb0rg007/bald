@@ -86,8 +86,9 @@ fn check_round_trip(definition: &bald_pe_definition::ModuleDefinition) {
         expected.push(export);
     }
 
-    let reparsed = bald_pe_definition::parse_module_definition("roundtrip.def", canonical.as_bytes())
-        .expect("canonical module definition must reparse");
+    let reparsed =
+        bald_pe_definition::parse_module_definition("roundtrip.def", canonical.as_bytes())
+            .expect("canonical module definition must reparse");
     assert_eq!(reparsed.name, definition.name);
     assert_eq!(reparsed.image_base, definition.image_base);
     assert_eq!(reparsed.stack, definition.stack);

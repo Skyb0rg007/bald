@@ -513,17 +513,15 @@ fn apply_object(
                     hint.kind == LOH_ARM64_ADRP_ADD_LDR,
                 )
             }
-            LOH_ARM64_ADRP_LDR_GOT => {
-                relax_adrp_ldr_got(
-                    out,
-                    out_secs,
-                    weak_slots,
-                    first.field,
-                    first.pc,
-                    second.field,
-                    None,
-                )
-            }
+            LOH_ARM64_ADRP_LDR_GOT => relax_adrp_ldr_got(
+                out,
+                out_secs,
+                weak_slots,
+                first.field,
+                first.pc,
+                second.field,
+                None,
+            ),
             LOH_ARM64_ADRP_LDR_GOT_LDR | LOH_ARM64_ADRP_LDR_GOT_STR => {
                 let Some(third) = third() else {
                     continue;

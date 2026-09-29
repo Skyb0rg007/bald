@@ -193,7 +193,8 @@ pub struct WeakDefinitionInputs<'a> {
 /// definitions count; an executable only competes with the weak exports of
 /// the dylibs it links.
 pub fn weak_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
-    if !input.mode.has_dyld() || (!input.mode.is_dylib_like() && input.dylib_weak_exports.is_empty())
+    if !input.mode.has_dyld()
+        || (!input.mode.is_dylib_like() && input.dylib_weak_exports.is_empty())
     {
         return FxHashSet::default();
     }
@@ -213,7 +214,10 @@ pub fn weak_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
                 }
                 let name = input
                     .object_names
-                    .get(InputSymbolId::from_indices_unchecked(object_index, symbol_index));
+                    .get(InputSymbolId::from_indices_unchecked(
+                        object_index,
+                        symbol_index,
+                    ));
                 // Only the copy resolution chose is the definition.
                 let chosen = matches!(
                     input.globals.get(&name),
