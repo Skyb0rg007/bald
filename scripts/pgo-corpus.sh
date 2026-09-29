@@ -121,6 +121,11 @@ run_bald --incremental -o inc f.o main.o        # patch-shrink
 # These are now known corpus workloads, not unseen holdouts. Capture the root
 # before run_bald clears routing environment variables. Fresh and reused full
 # links cover both output paths without weighting null/patch cache hits.
+#
+# The reused-output path is generic, and the two fast x86 links below cover
+# it. A second pass over the slow instrumented links (Chrome arm64 50 s,
+# Blender debug 32 s, Godot debug 14 s) only reached 14 and 13 functions the
+# fast pair missed, at under 0.001% of their counts, so those run once.
 if [ -n "$LARGE_CPP_ROOT" ]; then
     # Chrome arm64 release gives the AArch64 paths (veneer planning,
     # relocation scan and apply) counters: without it they were all cold,
@@ -130,7 +135,11 @@ if [ -n "$LARGE_CPP_ROOT" ]; then
         cd "$LARGE_CPP_ROOT/$workload"
         echo "pgo-corpus: large-cpp/$workload"
         BALD_CACHE=off run_bald @rsp -o "$T/large-cpp.out"
-        BALD_CACHE=off run_bald @rsp -o "$T/large-cpp.out"
+        case $workload in
+            clang-release|blender-release)
+                BALD_CACHE=off run_bald @rsp -o "$T/large-cpp.out"
+                ;;
+        esac
         rm -f "$T/large-cpp.out"
     done
 fi

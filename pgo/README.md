@@ -50,9 +50,9 @@ plain release build
 With the corpus set, selection:
 
 - trains on `scripts/pgo-corpus.sh`: the canonical benchmark workloads, a
-  giant-symbol DSO, the incremental ladder, and fresh and reused cache-disabled
-  full links of Clang release, Blender release and debug, Godot debug, and
-  Chrome arm64 release (the only AArch64 link);
+  giant-symbol DSO, the incremental ladder, and cache-disabled full links of
+  Clang release and Blender release (fresh, then reused output), Blender debug,
+  Godot debug, and Chrome arm64 release (the only AArch64 link), which run once;
 - trains every even-numbered candidate without retained counters, so old
   layouts are not carried forward indefinitely. Other candidates, across
   same-toolchain source edits, keep the incumbent's counters for functions
@@ -72,7 +72,7 @@ tuning workloads, not held-out ones.
 
 ## Training time
 
-A four-candidate selection takes about 15 minutes. It builds one instrumented
+A four-candidate selection takes about 12 minutes. It builds one instrumented
 binary and trains every candidate at once: each corpus run takes about 10%
 longer than it would alone (about 4 minutes, against 3.5), and the raw
 profiles' total counts spread as widely across concurrent runs as across
