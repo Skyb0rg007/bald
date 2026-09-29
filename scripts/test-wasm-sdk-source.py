@@ -197,6 +197,13 @@ class SourceExtraction(unittest.TestCase):
                 self.assertEqual((source/component/'CMakeLists.txt').read_bytes(), b'test')
             self.assertFalse((source/'clang').exists())
 
+    def test_excluded_subtrees_are_not_extracted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary); source = root/'source'
+            builder['extract_source'](self.archive(root, 'clang'), source, exclude=('cmake/',))
+            self.assertTrue((source/'llvm/CMakeLists.txt').is_file())
+            self.assertFalse((source/'cmake/CMakeLists.txt').exists())
+
     def test_wasi_sdk_revision_is_selected(self):
         revision, _ = builder['TOOLCHAINS']['wasi-sdk-33']
         with tempfile.TemporaryDirectory() as temporary:

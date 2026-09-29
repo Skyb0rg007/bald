@@ -211,7 +211,10 @@ jobs:
         run: |
           . .\scripts\windows-env.ps1 -Quiet
           $llvmTools = 'C:\Program Files\LLVM\bin'
-          python scripts/build-wasm-llvm-sdk.py --directory "$env:RUNNER_TEMP/wasm-llvm" --jobs 2 --cc "$llvmTools/clang.exe" --cxx "$llvmTools/clang++.exe"
+          # Packaging inspects DLL imports with this llvm-readobj.
+          $env:PATH = "$llvmTools;$env:PATH"
+          # LLVM's DLL build needs the MSVC-style driver.
+          python scripts/build-wasm-llvm-sdk.py --directory "$env:RUNNER_TEMP/wasm-llvm" --jobs 2 --cc "$llvmTools/clang-cl.exe" --cxx "$llvmTools/clang-cl.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$env:RUNNER_TEMP/emsdk"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

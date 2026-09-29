@@ -120,7 +120,7 @@ def main():
         try:
             manifest.write_text(json.dumps({k: v for k, v in definition.items() if k != 'helper_sha256'}))
             result = subprocess.run(command, env=env, text=True, capture_output=True)
-            assert result.returncode != 0 and 'missing or invalid worker SHA256' in result.stderr, result.stderr
+            assert result.returncode != 0 and 'missing or invalid adapter SHA256' in result.stderr, result.stderr
             assert out.read_bytes() == b'previous output'
         finally:
             manifest.write_bytes(original_manifest)
@@ -128,8 +128,8 @@ def main():
                      ({'helper': 'missing-helper'}, 'helper not found'),
                      ({'library': '../outside.so'}, 'relative path'),
                      ({'helper_sha256': '0'*64}, 'SHA256 mismatch'),
-                     ({'helper_sha256': 'invalid'}, 'invalid worker SHA256'),
-                     ({'helper_sha256': 42}, 'invalid worker SHA256')]
+                     ({'helper_sha256': 'invalid'}, 'invalid adapter SHA256'),
+                     ({'helper_sha256': 42}, 'invalid adapter SHA256')]
         for changes, expected in malformed:
             manifest.write_text(json.dumps({**definition, **changes}))
             out.write_bytes(b'previous output')

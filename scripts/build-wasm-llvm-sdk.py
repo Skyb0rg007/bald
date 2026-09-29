@@ -11,6 +11,8 @@ import tarfile
 import tempfile
 import urllib.request
 
+import llvm_windows_dll
+
 REVISION = '1cc84bcc08f723a6ba9d845c3fed1777547f45f9'
 SOURCE_SHA256 = 'ef47b1de67e897fc838d9610dc803da5d123edb14ffe5dbb691154f2ba9ac40a'
 GUID_REUSE_PATCH = Path(__file__).with_name('llvm-thinlto-guid-reuse.patch')
@@ -110,7 +112,9 @@ def main():
     if hashlib.sha256(archive.read_bytes()).hexdigest() != source_sha256:
         raise RuntimeError('LLVM source checksum mismatch')
     source = d/'source'
-    extract_source(archive, source, revision, patch)
+    # Unbuilt documentation and tests hold paths beyond Windows' MAX_PATH.
+    extract_source(archive, source, revision, patch,
+                   exclude=('llvm/docs/', 'llvm/test/', 'llvm/unittests/') if windows else ())
     build = d/'build'
     subprocess.run(['cmake', '-G', 'Ninja', '-S', str(source/'llvm'), '-B', str(build),
                     '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_INSTALL_PREFIX='+str(install),
@@ -125,16 +129,21 @@ def main():
                     '-DLLVM_APPEND_VC_REV=ON', '-DLLVM_FORCE_VC_REVISION='+revision,
                     *(['-DLLVM_VERSION_SUFFIX='+version_suffix] if version_suffix is not None else []),
                     *(['-DCMAKE_OSX_DEPLOYMENT_TARGET='+os.environ['MACOSX_DEPLOYMENT_TARGET']] if platform.system()=='Darwin' and 'MACOSX_DEPLOYMENT_TARGET' in os.environ else []),
-                    '-DLLVM_TARGETS_TO_BUILD=WebAssembly', '-DLLVM_BUILD_LLVM_DYLIB='+('OFF' if windows else 'ON'),
-                    '-DLLVM_LINK_LLVM_DYLIB='+('OFF' if windows else 'ON'), '-DLLVM_DYLIB_COMPONENTS=LTO;WebAssembly',
+                    '-DLLVM_TARGETS_TO_BUILD=WebAssembly',
+                    *(llvm_windows_dll.CMAKE_OPTIONS if windows else
+                      ['-DLLVM_BUILD_LLVM_DYLIB=ON', '-DLLVM_LINK_LLVM_DYLIB=ON', '-DLLVM_DYLIB_COMPONENTS=LTO;WebAssembly']),
                     '-DLLVM_ENABLE_ZLIB=OFF', '-DLLVM_ENABLE_ZSTD=OFF', '-DLLVM_ENABLE_LIBXML2=OFF',
                     '-DLLVM_ENABLE_LIBEDIT=OFF', '-DLLVM_ENABLE_TERMINFO=OFF',
-                    '-DLLVM_INCLUDE_TESTS=OFF', '-DLLVM_INCLUDE_EXAMPLES=OFF', '-DLLVM_INCLUDE_BENCHMARKS=OFF'], check=True)
-    subprocess.run(['cmake', '--build', str(build), '--parallel', str(a.jobs),
-                    '--target', *([] if windows else ['LLVM']), 'LTO', 'llvm-config', 'llvm-readobj'], check=True)
+                    '-DLLVM_INCLUDE_TESTS=OFF', '-DLLVM_INCLUDE_DOCS=OFF', '-DLLVM_INCLUDE_EXAMPLES=OFF',
+                    '-DLLVM_INCLUDE_BENCHMARKS=OFF'], check=True)
     if windows:
-        subprocess.run(['cmake', '--build', str(build), '--parallel', str(a.jobs), '--target', 'install-llvm-libraries'], check=True)
-    for component in (*([] if windows else ['LLVM']), 'LTO', 'llvm-config', 'llvm-readobj', 'llvm-headers'):
+        llvm_windows_dll.list_closure(source/'llvm', build, a.jobs)
+    # Windows tools link the LLVM DLL, which lacks llvm-readobj's libraries;
+    # packaging there uses llvm-readobj from PATH.
+    readobj = [] if windows else ['llvm-readobj']
+    subprocess.run(['cmake', '--build', str(build), '--parallel', str(a.jobs),
+                    '--target', 'LLVM', 'LTO', 'llvm-config', *readobj], check=True)
+    for component in ('LLVM', 'LTO', 'llvm-config', *readobj, 'llvm-headers'):
         subprocess.run(['cmake', '--install', str(build), '--component', component], check=True)
     # Copy the exact source notice into the SDK so cached installations are self-contained.
     (install/'LLVM-NOTICES').write_bytes((source/'llvm/LICENSE.TXT').read_bytes())

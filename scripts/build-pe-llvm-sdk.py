@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Build the pinned LLVM LTO runtime and Bald's helper for native Windows PE LTO.
 
-A release LTO.dll links LLVM statically, so no separately built helper can
-share its runtime. This builds LLVM as LLVM-<major>.dll with LTO.dll, then
-installs the helper beside them. Put the installation's bin first on PATH so
-tests and Bald's discovery select this LTO.dll over the compiler's copy.
+This builds LLVM as LLVM-<major>.dll (see llvm_windows_dll.py) with LTO.dll,
+then installs the helper beside them. Put the installation's bin first on PATH
+so tests and Bald's discovery select this LTO.dll over the compiler's copy.
 """
 import argparse
 import hashlib
@@ -12,10 +11,12 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import urllib.request
 
+import llvm_windows_dll
 from script_support import load_script
 
 # Match the native LLVM installed by setup-windows.ps1, whose Clang compiles
@@ -24,20 +25,6 @@ TAG = 'llvmorg-22.1.8'
 REVISION = 'ca7933e47d3a3451d81e72ac174dcb5aa28b59d1'
 SOURCE_SHA256 = '9dd0aba32a0c2b9e8e808e9b67502cc977f22220f67268bbfd937fa07e5ee6ce'
 TARGETS = 'X86;AArch64'
-# LLVM-<major>.dll whole-archives only listed components; a dependency outside
-# the list contributes just the objects something else references, dropping
-# exports the helper needs. So list the whole `llvm-config --link-static
-# --libnames lto all-targets` closure for this tag and TARGETS, which the build
-# verifies. The default "all" is unusable: ORC's annotations fail as a DLL.
-COMPONENTS = '''AArch64Disassembler AArch64AsmParser AArch64CodeGen AArch64Desc AArch64Utils
-AArch64Info X86TargetMCA MCA X86Disassembler X86AsmParser X86CodeGen X86Desc X86Info MCDisassembler
-AsmPrinter LTO Plugins Passes IRPrinter HipStdPar Coroutines GlobalISel SelectionDAG CFGuard ipo
-Instrumentation Vectorize SandboxIR Linker FrontendOpenMP FrontendDirective FrontendAtomic
-FrontendOffloading ObjectYAML Extensions CodeGen Target ScalarOpts InstCombine ObjCARCOpts CodeGenTypes
-CGData BitWriter AggressiveInstCombine TransformUtils Analysis ProfileData Symbolize DebugInfoBTF
-DebugInfoPDB DebugInfoMSF DebugInfoCodeView DebugInfoGSYM DebugInfoDWARF Object TextAPI MCParser
-IRReader AsmParser MC DebugInfoDWARFLowLevel BitReader FrontendHLSL Core Remarks BitstreamReader
-BinaryFormat TargetParser Support Demangle'''.split()
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -66,8 +53,9 @@ def main():
                 'machine': platform.machine(), 'compiler': compiler,
                 'recipe_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     if not stamp.exists() or json.loads(stamp.read_text()) != identity:
-        if stamp.exists():
-            raise RuntimeError('SDK identity differs; use a new directory')
+        # setup-windows.ps1 reruns in place; rebuild rather than mix recipes.
+        for stale in (install, d/'build'):
+            shutil.rmtree(stale, ignore_errors=True)
         build_llvm(d, install, llvm_bin, a.jobs)
         stamp.write_text(json.dumps(identity, indent=2)+'\n')
     llvm_config = install/'bin/llvm-config.exe'
@@ -106,17 +94,12 @@ def build_llvm(d, install, llvm_bin, jobs):
                     '-DCMAKE_CXX_COMPILER='+str(llvm_bin/'clang-cl.exe'),
                     '-DCMAKE_LINKER='+str(llvm_bin/'lld-link.exe'),
                     '-DLLVM_APPEND_VC_REV=ON', '-DLLVM_FORCE_VC_REVISION='+REVISION,
-                    '-DLLVM_TARGETS_TO_BUILD='+TARGETS,
-                    # MSVC-style hosts need explicit symbol annotations.
-                    '-DLLVM_BUILD_LLVM_DYLIB_VIS=ON', '-DLLVM_BUILD_LLVM_DYLIB=ON', '-DLLVM_LINK_LLVM_DYLIB=ON',
-                    '-DLLVM_DYLIB_COMPONENTS='+';'.join(COMPONENTS), '-DLLVM_ENABLE_DIA_SDK=OFF',
+                    '-DLLVM_TARGETS_TO_BUILD='+TARGETS, *llvm_windows_dll.CMAKE_OPTIONS,
                     '-DLLVM_ENABLE_ZLIB=OFF', '-DLLVM_ENABLE_ZSTD=OFF', '-DLLVM_ENABLE_LIBXML2=OFF',
                     '-DLLVM_INCLUDE_TESTS=OFF', '-DLLVM_INCLUDE_DOCS=OFF', '-DLLVM_INCLUDE_EXAMPLES=OFF',
                     '-DLLVM_INCLUDE_BENCHMARKS=OFF'], check=True)
+    llvm_windows_dll.list_closure(source/'llvm', build, jobs)
     subprocess.run(['cmake', '--build', str(build), '--parallel', str(jobs), '--target', 'LLVM', 'LTO', 'llvm-config'], check=True)
-    closure = subprocess.check_output([str(build/'bin/llvm-config.exe'), '--link-static', '--libnames', 'lto', 'all-targets'], text=True).split()
-    if sorted(n.removeprefix('LLVM').removesuffix('.lib') for n in closure) != sorted(COMPONENTS):
-        raise RuntimeError(f'update COMPONENTS to the LLVM closure: {closure}')
     for component in ('LLVM', 'LTO', 'llvm-config', 'llvm-headers'):
         subprocess.run(['cmake', '--install', str(build), '--component', component], check=True)
 

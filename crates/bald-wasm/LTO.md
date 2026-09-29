@@ -71,8 +71,8 @@ an older Linux userspace; their build OS/libc are then recorded as unknown),
 `--profile release|ci-test` and `--jobs`.
 
 Building requires Cargo, the LLVM SDK and Python, plus `ldd` and `patchelf` on
-Linux, `otool`, `install_name_tool` and `codesign` on macOS, and the SDK's
-`llvm-readobj` on Windows. The output directory must not exist: the packager
+Linux, `otool`, `install_name_tool` and `codesign` on macOS, and `llvm-readobj` on
+`PATH` on Windows, where the SDK builds LLVM as a DLL so the helper can share it. The output directory must not exist: the packager
 links full and ThinLTO fixtures with an empty `PATH` before publishing, so a
 failure leaves existing installations untouched. LLVM lookup is relative
 (`$ORIGIN` on Linux, relative dylib references with ad-hoc signing on macOS,
