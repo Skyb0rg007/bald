@@ -1063,6 +1063,35 @@ fn fixed_images_and_optional_security_flags_match_lld() {
 }
 
 #[test]
+fn exclude_symbols_directives_filter_automatic_exports() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    // rustc's MinGW objects carry their exclusions as linker directives.
+    let object = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "directive-exclusions.c",
+        r#"
+#pragma comment(linker, "-exclude-symbols:hidden,secret")
+int api(void){return 1;} int hidden(void){return 2;} int secret(void){return 3;}
+"#,
+        &[],
+    );
+    let image = t.path("directive-exclusions.dll");
+    run(Command::new(bald_executable())
+        .args(["--no-fork", "/DLL", "--export-all-symbols"])
+        .arg(format!("/OUT:{}", image.display()))
+        .arg(&object));
+    let dump = readobj(&["--coff-exports"], &image);
+    let names: Vec<_> = dump
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("Name: "))
+        .collect();
+    assert_eq!(names, ["api"], "{dump}");
+}
+
+#[test]
 fn mingw_export_filters_and_def_sections_share_native_semantics() {
     if !tools() {
         return;

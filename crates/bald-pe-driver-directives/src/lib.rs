@@ -21,6 +21,8 @@ pub fn validate(objects: &[bald_coff::CoffObject<'_>]) -> Result<()> {
                     | b"section"
                     | b"merge"
                     | b"disallowlib"
+                    // MinGW auto-export exclusions, as emitted by rustc.
+                    | b"exclude-symbols"
                     // Compiler annotations accepted as no-ops by LLD for full links.
                     | b"editandcontinue"
                     | b"guardsym"
@@ -42,6 +44,21 @@ pub fn validate(objects: &[bald_coff::CoffObject<'_>]) -> Result<()> {
             .join("; ")
     );
     Ok(())
+}
+
+/// Add `-exclude-symbols:a,b` directive names to the auto-export exclusions,
+/// as LLD does for MinGW objects.
+pub fn excluded_symbols(objects: &[bald_coff::CoffObject<'_>], symbols: &mut Vec<String>) {
+    for object in objects {
+        for value in object.directive_values(b"exclude-symbols") {
+            symbols.extend(
+                value
+                    .split(|&byte| byte == b',')
+                    .filter(|name| !name.is_empty())
+                    .map(|name| String::from_utf8_lossy(name).into_owned()),
+            );
+        }
+    }
 }
 
 pub fn object(machine: u16, directives: &[String]) -> Result<Vec<u8>> {
@@ -97,5 +114,16 @@ mod tests {
             parsed.directive_values(b"defaultlib").collect::<Vec<_>>(),
             [b"C:\\Program Files\\a.lib"]
         );
+    }
+
+    #[test]
+    fn exclude_symbols_directives_extend_auto_export_exclusions() {
+        let bytes = object(0x8664, &["-exclude-symbols:a,b".into()]).unwrap();
+        let parsed = bald_coff::CoffObject::parse("rust.o", &bytes).unwrap();
+        let objects = [parsed];
+        validate(&objects).unwrap();
+        let mut symbols = vec!["cli".to_owned()];
+        excluded_symbols(&objects, &mut symbols);
+        assert_eq!(symbols, ["cli", "a", "b"]);
     }
 }

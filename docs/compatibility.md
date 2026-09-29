@@ -514,7 +514,8 @@ libraries and static archives.
   (`__declspec(dllexport)`) produce `.edata` and IMAGE_FILE_DLL.
 - `--export-all-symbols` exports external definitions, filtered by
   `--exclude-symbols` and `--exclude-libs` (comma- or colon-separated; `ALL`
-  excludes every archive). Explicit exports override filters. Archive
+  excludes every archive) and by `.drectve` `-exclude-symbols:` directives,
+  which rustc emits for MinGW targets. Explicit exports override filters. Archive
   filtering covers regular and thin archives; LLVM bitcode selected from an
   excluded archive is rejected because LTO loses its source identity (use
   symbol exclusions or explicit exports).

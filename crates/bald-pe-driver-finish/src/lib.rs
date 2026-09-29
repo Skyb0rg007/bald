@@ -57,6 +57,8 @@ pub fn finish<'link>(
         auto_import_names,
     } = loaded;
     directives::validate(&objects)?;
+    let mut excluded_symbols = pe_args.excluded_symbols.clone();
+    directives::excluded_symbols(&objects, &mut excluded_symbols);
     let dll_name = module_definition
         .as_ref()
         .and_then(|definition| definition.name.clone())
@@ -197,7 +199,7 @@ pub fn finish<'link>(
         delay_load: pe_args.delay_load.clone(),
         collect_export_metadata: pe_args.out_implib.is_some() || pe_args.output_def.is_some(),
         export_all_symbols: pe_args.export_all_symbols,
-        excluded_symbols: pe_args.excluded_symbols.clone(),
+        excluded_symbols,
         excluded_libraries: pe_args.excluded_libraries.clone(),
         exports: explicit_exports,
         large_address_aware: pe_args.large_address_aware,
