@@ -529,10 +529,17 @@ if (-not (Test-Path -LiteralPath (Join-Path $repoRoot '.git'))) {
 }
 
 function Find-BenchmarkVolume {
-    $volume = Get-Volume -ErrorAction SilentlyContinue |
-        Where-Object { $_.FileSystemLabel -eq 'BALD_BENCH' -and $_.DriveLetter } |
-        Select-Object -First 1
-    return $volume
+    # BALD_BENCH is the Azure NVMe stripe below; DATA is a provisioned data
+    # disk, such as the D: that cherry-windows creates from an empty disk.
+    foreach ($label in 'BALD_BENCH', 'DATA') {
+        $volume = Get-Volume -ErrorAction SilentlyContinue |
+            Where-Object { $_.FileSystemLabel -eq $label -and $_.DriveLetter } |
+            Select-Object -First 1
+        if ($volume) {
+            return $volume
+        }
+    }
+    return $null
 }
 
 function Initialize-AzureBenchmarkVolume {

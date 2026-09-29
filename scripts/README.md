@@ -161,7 +161,7 @@ Visual Studio bootstrapper is checked by its Authenticode signature.
 | `-SkipSsh` | Leaves remote access unchanged. |
 | `-RepositoryRoot`, `-RepositoryUrl`, `-Branch` | Override the clone. A bundle clone has the bundle as `origin`; point it at `git@github.com:kevinheavey/bald.git` and set up GitHub authentication before pushing. |
 | `-GitUserName`, `-GitUserEmail` | Set a Git identity on a fresh host. Setup never accepts or stores a GitHub token. |
-| `-BenchmarkRoot D:\bald-bench` | Use an existing formatted data disk. Setup never guesses which generic disk is safe to erase. |
+| `-BenchmarkRoot D:\bald-bench` | Use an existing formatted data disk. Without it, a volume labelled `BALD_BENCH` or `DATA` is used. Setup never guesses which generic disk is safe to erase. |
 | `-InitializeAzureNvme` | Stripe and format only unused devices whose Azure model name contains `NVMe Direct Disk`, label the volume `BALD_BENCH`, and record it in `BALD_BENCH_ROOT`. |
 | `-ExcludeBenchmarkFromDefender` | Exclude only the generated-data directory from Defender, recorded in benchmark provenance. Needs elevation; for disposable VMs only. |
 | `-GrantLargePagePrivilege` | Grant the privilege needed for `bench-pe.ps1 -RadLargePages`. Changes local security policy; sign out and back in afterwards. |
