@@ -298,6 +298,11 @@ pub struct Resolution<'link> {
     /// dependency selection uses this to keep its uncommon positional-common
     /// scan completely off ordinary links.
     pub has_common: bool,
+    /// Ascending superset of the globals still undefined after resolution,
+    /// gathered per shard, so later passes need not scan every global.
+    /// Globals appended from `undefined_tail` on are not in the list.
+    pub undefined: Vec<GlobalId>,
+    pub undefined_tail: usize,
     /// Empty for ordinary one-definition names. Kept out of `Global` so this
     /// correctness state does not enlarge the hot per-symbol record.
     pub positional_history: Vec<PositionalHistory>,

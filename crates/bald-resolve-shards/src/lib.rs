@@ -167,6 +167,9 @@ pub struct ShardOut<'link> {
     pub errors: Vec<String>,
     pub saw_common: bool,
     pub positional_history: Vec<UnrebasedPositionalHistory>,
+    /// Shard-local indices of globals left undefined, gathered while this
+    /// shard's table is still in its worker's cache.
+    pub undefined: Vec<u32>,
 }
 
 /// Shard-local `PositionalHistory`, recorded before global-table
@@ -589,12 +592,17 @@ pub fn resolve_mid<'link>(
                     }
                 }
             }
+            let undefined = (globals.iter().enumerate())
+                .filter(|(_, global)| global.rank == RANK_UNDEF)
+                .map(|(index, _)| index as u32)
+                .collect();
             ShardOut {
                 map,
                 globals,
                 errors,
                 saw_common,
                 positional_history,
+                undefined,
             }
         })
         .collect();

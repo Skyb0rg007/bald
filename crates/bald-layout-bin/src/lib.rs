@@ -278,7 +278,10 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     let mut common_offsets: Vec<(GlobalId, u64)> = Vec::new();
     // -r keeps commons tentative (SHN_COMMON in the output symtab); the
     // final link allocates them.
+    // `has_common` is set whenever resolution saw any COMMON, so the scan of
+    // every global runs only on links that may still hold one.
     let has_commons = (!relocatable || opts.force_common)
+        && resolution.has_common
         && resolution
             .globals
             .iter()

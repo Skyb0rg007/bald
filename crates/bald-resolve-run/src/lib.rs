@@ -82,6 +82,7 @@ struct MergedResolution<'link> {
     errors: Vec<String>,
     positional_history: Vec<PositionalHistory>,
     has_common: bool,
+    undefined: Vec<GlobalId>,
 }
 
 /// Concatenate the shard-local tables and rebase every encoded global index.
@@ -117,6 +118,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
                 errors,
                 saw_common: _,
                 positional_history,
+                undefined,
             } = out;
             // SAFETY: this shard owns [base, base + len), every Global is
             // moved exactly once, and the source is forgotten before drop.
@@ -135,15 +137,20 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
                 .into_iter()
                 .map(|history| history.rebase(base))
                 .collect();
-            (map, errors, positional_history)
+            let undefined: Vec<GlobalId> = (undefined.into_iter())
+                .map(|local| GlobalId::from_usize_unchecked((base + local) as usize))
+                .collect();
+            (map, errors, positional_history, undefined)
         })
         .collect::<Vec<_>>();
     let mut positional_history = Vec::new();
+    let mut undefined = Vec::new();
     let shards = merged_shards
         .into_iter()
-        .map(|(map, shard_errors, history)| {
+        .map(|(map, shard_errors, history, shard_undefined)| {
             errors.extend(shard_errors);
             positional_history.extend(history);
+            undefined.extend(shard_undefined);
             map
         })
         .collect();
@@ -167,6 +174,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
         errors,
         positional_history,
         has_common,
+        undefined,
     })
 }
 
@@ -276,6 +284,7 @@ fn alloc_output_names<'link>(files: &[FileRef<'link>]) -> Vec<&'link [u8]> {
 /// linker definitions, deferred TLS, or the diagnostics pass.
 fn classify_undefined<'link>(
     globals: &mut [Global<'link>],
+    candidates: &[GlobalId],
     inputs: UndefinedBindingInputs<'_, 'link>,
 ) -> UndefinedClassification<'link> {
     let dso_lookup = |name: &[u8], weak: bool| -> Option<Definition> {
@@ -335,11 +344,10 @@ fn classify_undefined<'link>(
         3
     };
     let mut strong_dynamic_references = Vec::new();
-    // Undefined globals are sparse; find them without a serial scan.
-    let undefined: Vec<usize> = globals
-        .par_iter()
-        .enumerate()
-        .filter_map(|(index, global)| (global.rank == RANK_UNDEF).then_some(index))
+    // Undefined globals are sparse; resolution listed the candidates.
+    let undefined: Vec<usize> = (candidates.iter())
+        .map(|global| global.index())
+        .filter(|&index| globals[index].rank == RANK_UNDEF)
         .collect();
     for index in undefined {
         let global = &mut globals[index];
@@ -623,7 +631,7 @@ pub fn resolve_finish<'link>(
         relocatable,
         defsyms,
         defsym_aliases,
-        undefined,
+        undefined: undefined_names,
         no_undefined,
         unresolved,
         symbols,
@@ -639,7 +647,15 @@ pub fn resolve_finish<'link>(
         mut errors,
         positional_history,
         has_common,
+        mut undefined,
     } = merge_mid(mid)?;
+    let merged_len = globals.len();
+    // Names from objects carry a version only if parsing saw `@` in them;
+    // COMMONs are object names too. Explicit definitions are the rest.
+    let may_version = !defsyms.is_empty()
+        || !just_symbols.is_empty()
+        || !script_symbols.is_empty()
+        || files.iter().any(|file| file.versioned_globals);
     inject_explicit_definitions(
         &mut shards,
         &mut globals,
@@ -649,43 +665,48 @@ pub fn resolve_finish<'link>(
             defsyms,
             just_symbols,
             script_symbols,
-            undefined,
+            undefined: undefined_names,
         },
     );
+    undefined.extend((merged_len..globals.len()).map(GlobalId::from_usize_unchecked));
 
     // A default-version definition also satisfies unversioned references and
     // explicit requests for that same version. Preserve the definition's own
     // spelling for dynamic version metadata.
-    let defaults: Vec<_> = globals
-        .par_iter()
-        .enumerate()
-        .filter_map(|(index, global)| {
-            // Only a definition can be a default version; skip scanning the
-            // names of the rest.
-            if global.rank == RANK_UNDEF {
-                return None;
-            }
-            // Parsing noted which objects have `@` in any global name, so
-            // most definitions need no scan of their (cold) names.
-            if let Definition::Section(section) = global.def
-                && !files[section.file.index()].versioned_globals
-            {
-                return None;
-            }
-            let at = memchr::memchr(b'@', global.name)?;
-            if global.name.get(at + 1) != Some(&b'@') {
-                return None;
-            }
-            Some((
-                GlobalId::from_usize_unchecked(index),
-                global.name,
-                at,
-                global.def,
-                global.value,
-                global.rank,
-            ))
-        })
-        .collect();
+    let defaults: Vec<_> = if !may_version {
+        Vec::new()
+    } else {
+        globals
+            .par_iter()
+            .enumerate()
+            .filter_map(|(index, global)| {
+                // Only a definition can be a default version; skip scanning the
+                // names of the rest.
+                if global.rank == RANK_UNDEF {
+                    return None;
+                }
+                // Parsing noted which objects have `@` in any global name, so
+                // most definitions need no scan of their (cold) names.
+                if let Definition::Section(section) = global.def
+                    && !files[section.file.index()].versioned_globals
+                {
+                    return None;
+                }
+                let at = memchr::memchr(b'@', global.name)?;
+                if global.name.get(at + 1) != Some(&b'@') {
+                    return None;
+                }
+                Some((
+                    GlobalId::from_usize_unchecked(index),
+                    global.name,
+                    at,
+                    global.def,
+                    global.value,
+                    global.rank,
+                ))
+            })
+            .collect()
+    };
     let mut aliases = rustc_hash::FxHashMap::default();
     for (canonical, name, at, def, value, rank) in defaults {
         let mut versioned = name.to_vec();
@@ -718,6 +739,7 @@ pub fn resolve_finish<'link>(
         start_stop_renamed,
     } = classify_undefined(
         &mut globals,
+        &undefined,
         UndefinedBindingInputs {
             files,
             dsos,
@@ -748,14 +770,16 @@ pub fn resolve_finish<'link>(
 
     Ok(Resolution {
         name_hash_keys,
-        globals,
         file_globals,
         shards,
         start_stop_defined,
         start_stop_renamed,
         has_common,
+        undefined_tail: globals.len(),
+        undefined,
         positional_history,
         strong_dynamic_references,
+        globals,
     })
 }
 
@@ -765,11 +789,11 @@ pub fn diagnose_live_undefined<'link>(
     resolution: &mut Resolution<'link>,
     inputs: UndefinedDiagnosticInputs<'_, 'link>,
 ) -> Result<()> {
-    let candidates = resolution
-        .globals
-        .par_iter()
-        .enumerate()
-        .filter_map(|(index, global)| {
+    let indices = (resolution.undefined.iter().map(|global| global.index()))
+        .chain(resolution.undefined_tail..resolution.globals.len());
+    let candidates = indices
+        .filter_map(|index| {
+            let global = &resolution.globals[index];
             if global.rank != RANK_UNDEF || !matches!(global.def, Definition::WeakUndef) {
                 return None;
             }
