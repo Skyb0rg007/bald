@@ -601,7 +601,8 @@ pub fn select_import(name: &[u8], selection: &mut ImportSelection<'_>) -> bool {
         };
         let base = symbol.strip_prefix("__imp_").unwrap_or(symbol);
         if let Some(import) = selection.available.get(base) {
-            if selection.needed_seen.insert(base.to_string()) {
+            if !selection.needed_seen.contains(base) {
+                selection.needed_seen.insert(base.to_string());
                 selection.needed.push(import::Needed {
                     dll: import.dll.clone(),
                     symbol: base.to_string(),
@@ -615,8 +616,9 @@ pub fn select_import(name: &[u8], selection: &mut ImportSelection<'_>) -> bool {
             // IAT entry and import descriptor live.
             if symbol == base
                 && import.import_type == IMPORT_TYPE_CODE
-                && selection.thunk_seen.insert(base.to_string())
+                && !selection.thunk_seen.contains(base)
             {
+                selection.thunk_seen.insert(base.to_string());
                 selection.thunk_symbols.push(base.to_string());
             }
             return true;

@@ -98,7 +98,10 @@ fn select_relocation_imports(
         .par_iter()
         .enumerate()
         .map(|(object_index, object)| {
+            // Selecting a name again has no effect, so keep only each name's
+            // first use; most relocations repeat an already named import.
             let mut names = Vec::new();
+            let mut seen = FxHashSet::default();
             for (section_index, _) in object.sections.iter().enumerate() {
                 if placements[object_index][section_index].dropped {
                     continue;
@@ -118,7 +121,7 @@ fn select_relocation_imports(
                             })?;
                     if symbol.section_number == IMAGE_SYM_UNDEFINED {
                         let name = object.symbol_name(symbol);
-                        if !defined.contains_key(name) {
+                        if seen.insert(name) && !defined.contains_key(name) {
                             names.push(name);
                         }
                     }
@@ -128,9 +131,12 @@ fn select_relocation_imports(
         })
         .collect();
     // Indexed collection preserves first-use ordering of import slots/thunks.
+    let mut selected = FxHashSet::default();
     for names in candidates {
         for name in names? {
-            select_import(name, selection);
+            if selected.insert(name) {
+                select_import(name, selection);
+            }
         }
     }
     Ok(())
