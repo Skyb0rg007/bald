@@ -15,6 +15,7 @@
 use anyhow::Result;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::Cell;
 
 use bald_input_types::{FileId, LazySym};
 use bald_resolve_extract_types::WhyReferrer;
@@ -57,6 +58,10 @@ pub struct DrainState<'s, 'link, 'table> {
     pub queue: &'s mut Vec<QueueEntry<'table>>,
     pub causes: &'s mut Vec<Cause<'link>>,
     pub live: &'s mut [bool],
+    /// Run the parallel steps on the drain's own pool once set: the caller
+    /// sets it when extractions start queueing work (member parsing) on the
+    /// link pool. Until then a second pool only oversubscribes the cores.
+    pub own_pool: &'s Cell<bool>,
 }
 
 /// Drain the queue. `members(index)` returns a lazy member's symbols (None
@@ -108,7 +113,9 @@ where
         queue,
         causes,
         live,
+        own_pool,
     } = state;
+
     let mut head = 0usize;
     while head < queue.len() {
         let end = queue.len();
@@ -136,6 +143,7 @@ where
             continue;
         }
         head = speculate(
+            own_pool.get().then(drain_pool).flatten(),
             members,
             rename,
             want_why,
@@ -280,8 +288,8 @@ fn drain_pool() -> Option<&'static rayon::ThreadPool> {
     .as_ref()
 }
 
-fn on_drain_pool<R: Send>(work: impl FnOnce() -> R + Send) -> R {
-    match drain_pool() {
+fn on_drain_pool<R: Send>(pool: Option<&rayon::ThreadPool>, work: impl FnOnce() -> R + Send) -> R {
+    match pool {
         Some(pool) => pool.install(work),
         None => work(),
     }
@@ -290,6 +298,7 @@ fn on_drain_pool<R: Send>(work: impl FnOnce() -> R + Send) -> R {
 /// Drain a prefix of `range` in parallel and return the next queue position.
 #[allow(clippy::too_many_arguments)]
 fn speculate<'a, 'link, 'table, M, R, E>(
+    pool: Option<&rayon::ThreadPool>,
     members: &M,
     rename: &R,
     want_why: bool,
@@ -310,7 +319,7 @@ where
     let segment = &queue[range];
     let (claimed, commit) = {
         let live: &[bool] = live;
-        on_drain_pool(|| plan_segment(members, segment, live))
+        on_drain_pool(pool, || plan_segment(members, segment, live))
     };
     let committed = &claimed[..claimed.partition_point(|&(offset, _)| offset < commit)];
     for &(offset, member) in committed {
@@ -318,7 +327,7 @@ where
         on_extract(member, causes.get(head + offset).copied());
     }
     let live: &[bool] = live;
-    let found = on_drain_pool(|| -> Result<Vec<_>> {
+    let found = on_drain_pool(pool, || -> Result<Vec<_>> {
         let raised: Vec<Result<()>> = committed
             .par_iter()
             .map(|&(_, member)| members(member).map_or(Ok(()), raise_definitions))
@@ -333,8 +342,13 @@ where
             })
             .collect())
     })?;
-    append_runs(queue, found.iter().map(|(entries, _)| entries.as_slice()));
     append_runs(
+        pool,
+        queue,
+        found.iter().map(|(entries, _)| entries.as_slice()),
+    );
+    append_runs(
+        pool,
         causes,
         found
             .iter()
@@ -346,6 +360,7 @@ where
 /// Append runs in order, copying them into their reserved ranges in
 /// parallel. A segment can queue hundreds of thousands of references.
 fn append_runs<'r, T: Copy + Send + Sync + 'r>(
+    pool: Option<&rayon::ThreadPool>,
     out: &mut Vec<T>,
     runs: impl Iterator<Item = &'r [T]>,
 ) {
@@ -367,7 +382,7 @@ fn append_runs<'r, T: Copy + Send + Sync + 'r>(
         pieces.push((piece, *run));
         rest = tail;
     }
-    on_drain_pool(|| {
+    on_drain_pool(pool, || {
         pieces.into_par_iter().for_each(|(piece, run)| {
             for (slot, &value) in piece.iter_mut().zip(run) {
                 slot.write(value);

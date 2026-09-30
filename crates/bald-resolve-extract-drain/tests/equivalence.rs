@@ -129,6 +129,7 @@ fn run(
             queue: &mut queue,
             causes: &mut causes,
             live: &mut live,
+            own_pool: &std::cell::Cell::new(true),
         },
         |member, cause| {
             let cause =

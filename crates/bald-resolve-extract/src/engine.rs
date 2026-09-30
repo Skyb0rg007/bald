@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use rayon::prelude::*;
+use std::cell::Cell;
 
 use bald_elf::STB_WEAK;
 use bald_elf_abi::Sym;
@@ -652,6 +653,7 @@ where
     match pre {
         Some(parsed) => rayon::scope(|scope| {
             let mut extracted_bytes = 0usize;
+            let spawned = Cell::new(false);
             drain(
                 files,
                 resolved,
@@ -659,9 +661,11 @@ where
                 want_why,
                 why,
                 worklist,
+                &spawned,
                 |member, name, data| {
                     extracted_bytes += data.len();
                     if EXTRACTION.spawn_parsed_member(extracted_bytes, data.len()) {
+                        spawned.set(true);
                         scope.spawn(move |_| {
                             if let Some(object) = parsed.fill(storage, member, name, data)
                                 && let Some(analyze) = on_parsed
@@ -680,11 +684,16 @@ where
             want_why,
             why,
             worklist,
+            &Cell::new(false),
             |_, _, _| {},
         ),
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the drain keeps its tables, reporting and pool choice explicit"
+)]
 fn drain<'link, 'table, T, R, S>(
     files: &[T],
     resolved: &ResolvedMembers<'_, 'link, 'table>,
@@ -692,6 +701,7 @@ fn drain<'link, 'table, T, R, S>(
     want_why: bool,
     mut why: Option<&mut Vec<WhyExtract<'link>>>,
     worklist: &mut Worklist<'link, 'table>,
+    own_pool: &Cell<bool>,
     mut spawn: S,
 ) -> Result<()>
 where
@@ -713,6 +723,7 @@ where
             queue: &mut worklist.queue,
             causes: &mut worklist.causes,
             live: &mut worklist.live,
+            own_pool,
         },
         |member, cause| {
             if let Some(records) = why.as_deref_mut()
