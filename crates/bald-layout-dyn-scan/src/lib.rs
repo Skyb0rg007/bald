@@ -6,7 +6,7 @@ use bald_elf::{Arch, STT_GNU_IFUNC, STT_OBJECT};
 use bald_input_name::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{FileId, FileRef, GlobalId};
-use bald_layout_dyn_common::{quick_tag, split_symver};
+use bald_layout_dyn_common::split_symver;
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
 use bald_reloc::scan_file;
@@ -266,10 +266,7 @@ pub fn scan_prepare(
     // binding is unaffected — these names never enter `preemptible`.
     if !shared && !export_dynamic && !dsos.is_empty() {
         let mut seen: FxHashSet<GlobalId> = exports.iter().copied().collect();
-        let mut consider = |name: &[u8]| {
-            let Some(gidx) = resolution.lookup_idx(name) else {
-                return;
-            };
+        let mut consider = |gidx: GlobalId| {
             if !seen.insert(gidx) {
                 return;
             }
@@ -287,62 +284,25 @@ pub fn scan_prepare(
                 exports.push(gidx);
             }
         };
-        // Virtually every DSO name misses the regular-definition table, and
-        // each miss still pays a full-name hash inside lookup_idx. When the
-        // walk is big enough to matter, a Bloom bitmap over the global names,
-        // probed with the O(1) quick_tag, screens out guaranteed misses
-        // first. False positives fall through to the exact lookup; false
-        // negatives are impossible, so the export set is unchanged.
-        //
-        // The walk stays serial: a link has few DSOs with very uneven name
-        // counts, so splitting it per DSO gains little.
-        let candidates: usize = dsos.iter().map(|d| d.defs.len() + d.refs.len()).sum();
-        if candidates > 512 && candidates * 4 >= resolution.globals.len() {
-            let bits = (resolution.globals.len() * 16)
-                .next_power_of_two()
-                .clamp(1 << 17, 1 << 21);
-            let mask = bits - 1;
-            // Built in parallel with relaxed atomic ORs: setting a bit is
-            // idempotent and order-free, so the bitmap matches a serial fold,
-            // and the pool overlaps the two dependent cache misses per
-            // global (the globals array, then the name bytes).
-            use std::sync::atomic::{AtomicU64, Ordering};
-            let bloom: Vec<AtomicU64> = (0..bits / 64).map(|_| AtomicU64::new(0)).collect();
-            resolution.globals.par_iter().for_each(|g| {
-                let t = quick_tag(g.name);
-                let (b1, b2) = (t as usize & mask, (t >> 21) as usize & mask);
-                bloom[b1 / 64].fetch_or(1 << (b1 % 64), Ordering::Relaxed);
-                bloom[b2 / 64].fetch_or(1 << (b2 % 64), Ordering::Relaxed);
-            });
-            let hit = |name: &[u8]| {
-                let t = quick_tag(name);
-                let (b1, b2) = (t as usize & mask, (t >> 21) as usize & mask);
-                bloom[b1 / 64].load(Ordering::Relaxed) & (1 << (b1 % 64)) != 0
-                    && bloom[b2 / 64].load(Ordering::Relaxed) & (1 << (b2 % 64)) != 0
-            };
-            for dso in dsos {
-                for name in dso.defs.keys() {
-                    if hit(name) {
-                        consider(name);
-                    }
-                }
-                for reference in &dso.refs {
-                    if reference.kind != bald_dynamic::DsoRefKind::Needed && hit(reference.name) {
-                        consider(reference.name);
-                    }
-                }
-            }
-        } else {
-            for dso in dsos {
-                for name in dso.defs.keys() {
-                    consider(name);
-                }
-                for reference in &dso.refs {
-                    if reference.kind != bald_dynamic::DsoRefKind::Needed {
-                        consider(reference.name);
-                    }
-                }
-            }
+        // Nearly every DSO name misses the regular-definition table. Probe
+        // them all in parallel, then admit the hits serially in DSO order,
+        // which is the export order.
+        let names: Vec<&[u8]> = dsos
+            .iter()
+            .flat_map(|dso| {
+                let refs = dso
+                    .refs
+                    .iter()
+                    .filter(|reference| reference.kind != bald_dynamic::DsoRefKind::Needed);
+                (dso.defs.keys().copied()).chain(refs.map(|reference| reference.name))
+            })
+            .collect();
+        let found: Vec<Option<GlobalId>> = names
+            .par_iter()
+            .map(|name| resolution.lookup_idx(name))
+            .collect();
+        for gidx in found.into_iter().flatten() {
+            consider(gidx);
         }
     }
 
