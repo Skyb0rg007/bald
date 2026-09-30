@@ -265,7 +265,31 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     let mut name_align: Vec<u64> = Vec::new();
     let mut sec_ni: Vec<MergeNameId> = Vec::with_capacity(nsec);
     let mut sec_align: Vec<u64> = Vec::with_capacity(nsec);
-    for &section in merge_inputs {
+    // Serial and in order: fetch coming headers, then (once cached) the name
+    // bytes they locate, so this walk's cold loads overlap.
+    let prefetch = |at: usize, name: bool| {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(&section) = merge_inputs.get(at) {
+            let obj = &files[section.file().index()];
+            let shdr = &obj.sections[section.section().index()];
+            let target: *const u8 = if name {
+                obj.shstrtab.as_ptr().wrapping_add(shdr.sh_name as usize)
+            } else {
+                std::ptr::from_ref(shdr).cast()
+            };
+            // SAFETY: prefetching never faults and never dereferences.
+            unsafe {
+                core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(
+                    target.cast(),
+                );
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = (at, name);
+    };
+    for (si, &section) in merge_inputs.iter().enumerate() {
+        prefetch(si + 16, false);
+        prefetch(si + 8, true);
         let obj = &files[section.file().index()];
         let shdr = &obj.sections[section.section().index()];
         // output_name yields canonical constants for almost every merge

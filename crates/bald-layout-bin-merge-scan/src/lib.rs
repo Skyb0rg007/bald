@@ -578,6 +578,17 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
         let mut scan_indices = Vec::with_capacity(keys.len());
         let mut unique = Vec::new();
         for (si, key) in keys.iter().enumerate() {
+            // Serial and in order: fetch a coming section's bytes while this
+            // one is compared, so the cold loads overlap instead of queueing.
+            #[cfg(target_arch = "x86_64")]
+            if let Some(ahead) = keys.get(si + 8) {
+                // SAFETY: prefetching never faults; the pointer is a live slice.
+                unsafe {
+                    core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(
+                        ahead.data.as_ptr().cast(),
+                    );
+                }
+            }
             let (rep, scan) = match whole.entry(
                 key.h,
                 |e| {
