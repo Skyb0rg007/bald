@@ -113,6 +113,7 @@ struct SymbolTables<'link> {
     strtab: &'link [u8],
     shndx_ext: &'link [u32],
     first_global: usize,
+    has_ifunc: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -296,6 +297,7 @@ fn parse_symbol_tables<'link>(
     let mut strtab: &'link [u8] = &[];
     let mut shndx_ext: &'link [u32] = &[];
     let mut first_global = 0usize;
+    let mut has_ifunc = false;
     if let Some(shdr) = scan.symtab {
         if shdr.sh_entsize != size_of::<Sym>() as u64 {
             let size = shdr.sh_entsize;
@@ -350,6 +352,7 @@ fn parse_symbol_tables<'link>(
         // Prove both compact indices in one pass. Name access and placement
         // lookup downstream can then remain branch-free.
         for (i, symbol) in symbols.iter().enumerate() {
+            has_ifunc |= symbol.sym_type() == bald_elf::STT_GNU_IFUNC;
             if symbol.st_name as usize >= strtab.len() {
                 let offset = symbol.st_name;
                 bail!("{name}: symbol {i} name offset {offset} is outside its string table");
@@ -385,6 +388,7 @@ fn parse_symbol_tables<'link>(
         strtab,
         shndx_ext,
         first_global,
+        has_ifunc,
     })
 }
 
@@ -785,6 +789,7 @@ fn object_parse_impl<'link>(
             sec_name_lens,
             sec_class,
             copied_bytes,
+            has_ifunc: symbols.has_ifunc,
             versioned_globals: gsym_meta
                 .iter()
                 .any(|meta| meta.flags & GsymMeta::UNVERSIONED == 0),

@@ -159,9 +159,12 @@ impl MergeIndex {
         Self { starts, sections }
     }
 
+    fn file(&self, file: usize) -> &[(u32, MergeInputId)] {
+        &self.sections[self.starts[file] as usize..self.starts[file + 1] as usize]
+    }
+
     fn get(&self, file: usize, shndx: usize) -> Option<MergeInputId> {
-        let range = self.starts[file] as usize..self.starts[file + 1] as usize;
-        let sections = &self.sections[range];
+        let sections = self.file(file);
         let at = sections
             .binary_search_by_key(&(shndx as u32), |&(s, _)| s)
             .ok()?;
@@ -242,6 +245,11 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             if !needs_symbol_roots[fi] {
                 return roots;
             }
+            // Every symbol asks: a dense table beats a search per symbol.
+            let mut merge_of = vec![None; obj.sections.len()];
+            for &(shndx, id) in merge_index.file(fi) {
+                merge_of[shndx as usize] = Some(id);
+            }
             for (sym_idx, sym) in obj.symbols.iter().enumerate() {
                 if sym.sym_type() == STT_SECTION || sym.is_undef() || sym.is_abs() {
                     continue;
@@ -249,7 +257,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 let Some(shndx) = obj.sym_real_section(sym_idx) else {
                     continue;
                 };
-                let Some(si) = merge_index.get(fi, shndx.index()) else {
+                let Some(si) = merge_of.get(shndx.index()).copied().flatten() else {
                     continue;
                 };
                 // Decode the name only for symbols in a merge input.

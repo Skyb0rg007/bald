@@ -375,9 +375,7 @@ pub fn scan_prepare(
     // IFUNC references are rare (glibc, a few crypto libraries); most links
     // define none. When there are none, scan_file's per-relocation ifunc probe
     // is pure overhead, so settle it once here and let the scan skip it.
-    let has_ifuncs = files
-        .par_iter()
-        .any(|obj| obj.symbols.iter().any(|s| s.sym_type() == STT_GNU_IFUNC));
+    let has_ifuncs = files.par_iter().any(|obj| obj.has_ifunc);
     // One dense flag byte per global answers every per-relocation predicate
     // below — the scan's hottest loads were the three-deep resolution
     // chains this replaces.

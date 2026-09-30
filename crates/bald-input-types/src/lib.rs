@@ -622,6 +622,8 @@ pub struct ObjectFile<'link> {
     pub copied_bytes: u64,
     /// Some global's name may carry a symbol version (`@`).
     pub versioned_globals: bool,
+    /// Some symbol, local or global, is `STT_GNU_IFUNC`.
+    pub has_ifunc: bool,
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
     /// sections: shndx → (bytes, alignment). Everything downstream sees the
     /// uncompressed view — relocation offsets refer to it.
