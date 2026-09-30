@@ -12,7 +12,6 @@ use bald_pe_extract_types::{
 };
 pub struct Input<'ctx, 'lto, 'a> {
     pub paths: &'ctx [std::path::PathBuf],
-    pub datas: &'ctx [&'a [u8]],
     pub entry: &'ctx str,
     pub explicit_exports: &'ctx [String],
     pub objects: Vec<ParsedCoff<'a>>,
@@ -25,7 +24,6 @@ pub fn extract<'a>(
 ) -> Result<(Vec<ParsedCoff<'a>>, Vec<coff_archive::ShortImport>)> {
     let Input {
         paths,
-        datas,
         entry,
         explicit_exports,
         mut objects,
@@ -35,7 +33,6 @@ pub fn extract<'a>(
     } = input;
     let ExtractionCache {
         names,
-        prefetched_archives,
         object_slots,
         definers: ar_index,
         archives,
@@ -75,6 +72,8 @@ pub fn extract<'a>(
     let mut loaded_archive_members: rustc_hash::FxHashSet<(usize, u64)> = Default::default();
     let mut archive_claims: rustc_hash::FxHashSet<usize> = Default::default();
     let mut previous_state: Option<archive_extract::IdState> = None;
+    // Members already considered for speculative parsing.
+    let mut speculated: rustc_hash::FxHashSet<(usize, u64)> = Default::default();
     loop {
         let mut eager = bald_archive_providers::Symbols::default();
         // A selected short-import member defines both its public spelling and
@@ -130,7 +129,7 @@ pub fn extract<'a>(
                 }
                 member
             },
-            |loc, reason| {
+            |loc, reason, frontier| {
                 archive_claims.insert(*reason);
                 if !loaded_archive_members.insert(loc) {
                     return Ok(Arc::new(ArchiveSymbols {
@@ -138,47 +137,59 @@ pub fn extract<'a>(
                         ..Default::default()
                     }));
                 }
-                let members = &archives[&loc.0].members;
-                // Once an archive is actually needed, parse independent COFF
-                // payloads in parallel. Selection, symbol interning and directive
-                // order remain lazy and serial. Errors in unselected members are
-                // ignored here; a selected malformed member is parsed normally
-                // below and reports the original diagnostic.
-                if (members.len() >= 128
-                    || (members.len() >= 8 && datas[loc.0].len() >= 8 * 1024 * 1024))
-                    && datas[loc.0].len() <= 512 * 1024 * 1024
-                    && rayon::current_num_threads() > 1
-                    && prefetched_archives.insert(loc.0)
+                if rayon::current_num_threads() > 1
+                    && !cached_objects.contains_key(&loc)
+                    && coff_member(archives, loc).is_some()
+                    && speculated.insert(loc)
                 {
-                    let known = &*names;
-                    let parsed: Vec<_> = members
-                        .par_iter()
-                        .filter_map(|(offset, member)| {
-                            let coff_archive::Member::Coff(bytes) = member else {
-                                return None;
-                            };
-                            let key = (loc.0, *offset);
-                            if cached_objects.contains_key(&key) {
-                                return None;
-                            }
-                            coff::CoffObject::parse(
-                                format!("{}(member at {:#x})", paths[loc.0].display(), offset),
-                                bytes,
-                            )
-                            .ok()
-                            .map(|object| {
-                                // Hash and look up the member's names now,
-                                // off the serial selection path.
-                                let planned = PlannedSymbols::new(&object, known);
-                                (key, Arc::new(object), planned)
-                            })
-                        })
+                    let seeds = std::iter::once(loc).chain(
+                        frontier
+                            .pending()
+                            .filter_map(|id| ar_index.get(id).copied().flatten()),
+                    );
+                    let mut level: Vec<_> = seeds
+                        .filter(|&key| key == loc || speculated.insert(key))
                         .collect();
-                    for (key, object, planned) in parsed {
-                        cached_objects.insert(key, object);
-                        symbol_cache.planned.insert(key, planned);
+                    // Parse, level by level and in parallel, what selection
+                    // can reach from here: members the pending names pull,
+                    // then members their references pull, skipping names
+                    // already defined. Selection, symbol interning and
+                    // directive order remain serial. Errors in speculative
+                    // members are ignored here; a selected malformed member
+                    // is parsed normally below and reports the diagnostic.
+                    let known = &*names;
+                    let loaded = &loaded_archive_members;
+                    while !level.is_empty() {
+                        let parsed: Vec<_> = level
+                            .par_iter()
+                            .filter(|&&key| !cached_objects.contains_key(&key))
+                            .filter_map(|&key| {
+                                let object = coff::CoffObject::parse(
+                                    format!("{}(member at {:#x})", paths[key.0].display(), key.1),
+                                    coff_member(archives, key)?,
+                                )
+                                .ok()?;
+                                let planned = PlannedSymbols::new(&object, known);
+                                let mut next: Vec<_> = planned
+                                    .known_references()
+                                    .filter(|&id| !frontier.is_defined(id))
+                                    .filter_map(|id| ar_index.get(id).copied().flatten())
+                                    .filter(|member| !loaded.contains(member))
+                                    .collect();
+                                next.sort_unstable();
+                                next.dedup();
+                                Some((key, Arc::new(object), planned, next))
+                            })
+                            .collect();
+                        level.clear();
+                        for (key, object, planned, next) in parsed {
+                            cached_objects.insert(key, object);
+                            symbol_cache.planned.insert(key, planned);
+                            level.extend(next.into_iter().filter(|&key| speculated.insert(key)));
+                        }
                     }
                 }
+                let members = &archives[&loc.0].members;
                 let member = members
                     .binary_search_by_key(&loc.1, |(offset, _)| *offset)
                     .ok()
@@ -285,4 +296,21 @@ pub fn extract<'a>(
     }
     phase("pe-archive-extract");
     Ok((objects, imports))
+}
+
+/// A regular COFF archive member's bytes: the members speculation parses.
+/// Selection itself loads imports and thin or bitcode members, and reparses a
+/// malformed object to report its diagnostic.
+fn coff_member<'a>(
+    archives: &rustc_hash::FxHashMap<usize, bald_pe_extract_types::CachedArchive<'a>>,
+    (archive, offset): (usize, u64),
+) -> Option<&'a [u8]> {
+    let members = &archives.get(&archive)?.members;
+    let index = members
+        .binary_search_by_key(&offset, |(offset, _)| *offset)
+        .ok()?;
+    match members[index].1 {
+        coff_archive::Member::Coff(bytes) if coff::is_coff(bytes) => Some(bytes),
+        _ => None,
+    }
 }

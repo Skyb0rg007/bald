@@ -188,7 +188,34 @@ where
     F: FnMut(M, &usize) -> Result<S>,
     S: SymbolIds,
 {
-    extend_ids_with_state(IdState::new(symbol_count)?, defined, roots, definer, load)
+    let mut load = load;
+    extend_ids_with_state(
+        IdState::new(symbol_count)?,
+        defined,
+        roots,
+        definer,
+        |member, name, _: &Frontier<'_>| load(member, name),
+    )
+}
+
+/// Names waiting on the extraction stack, and the definitions made so far.
+/// Each pending name will pull its definer unless a member selected before it
+/// defines the name, so a loader can prepare those members ahead of the
+/// serial selection order.
+pub struct Frontier<'s> {
+    queue: &'s [usize],
+    state: &'s [u8],
+}
+impl Frontier<'_> {
+    pub fn pending(&self) -> impl Iterator<Item = usize> + '_ {
+        self.queue
+            .iter()
+            .copied()
+            .filter(|&name| !self.is_defined(name))
+    }
+    pub fn is_defined(&self, id: usize) -> bool {
+        self.state.get(id).is_some_and(|state| state & 1 != 0)
+    }
 }
 
 /// Continue a completed extraction with additional roots and eager definitions.
@@ -208,7 +235,7 @@ where
     M: Copy + Eq + Hash,
     D: IntoIterator<Item = usize>,
     I: IntoIterator<Item = usize>,
-    F: FnMut(M, &usize) -> Result<S>,
+    F: FnMut(M, &usize, &Frontier<'_>) -> Result<S>,
     S: SymbolIds,
 {
     anyhow::ensure!(
@@ -240,7 +267,11 @@ where
             unresolved_claims.push(name);
             continue;
         }
-        let symbols = load(member, &name)?;
+        let frontier = Frontier {
+            queue: &queue,
+            state: &state,
+        };
+        let symbols = load(member, &name, &frontier)?;
         for &id in symbols.defined() {
             mark(&mut state, id, 1)?;
         }
@@ -561,7 +592,7 @@ mod tests {
                     eager.iter().copied(),
                     roots.iter().copied(),
                     lookup,
-                    |member, reason| load(member, reason, &mut continued_order),
+                    |member, reason, _: &Frontier<'_>| load(member, reason, &mut continued_order),
                 )
                 .unwrap();
                 assert_eq!(
@@ -605,7 +636,7 @@ mod tests {
                     [],
                     [2],
                     |_| Some(0),
-                    |_, _| -> Result<Symbols<usize>> { unreachable!() },
+                    |_, _, _: &Frontier<'_>| -> Result<Symbols<usize>> { unreachable!() },
                 )
                 .is_err()
             );
@@ -639,9 +670,13 @@ mod tests {
                 undefined: vec![0, 1000],
             })
         };
-        let (_, continued) = extend_ids_with_state(state, [], [0, 2], lookup, |member, reason| {
-            load(member, reason, &mut continued_order)
-        })
+        let (_, continued) = extend_ids_with_state(
+            state,
+            [],
+            [0, 2],
+            lookup,
+            |member, reason, _: &Frontier<'_>| load(member, reason, &mut continued_order),
+        )
         .unwrap();
         let (_, restarted) = extract_ids_with_state(0, [0, 1], [0, 2], lookup, |member, reason| {
             load(member, reason, &mut restarted_order)

@@ -63,7 +63,6 @@ impl archive_extract::SymbolIds for ArchiveSymbols {
 pub struct ExtractionCache<'a> {
     pub names: ArchiveNames<'a>,
     pub indexed_inputs: usize,
-    pub prefetched_archives: rustc_hash::FxHashSet<usize>,
     pub object_slots: Vec<usize>,
     pub bitcode_slots: Vec<usize>,
     pub definers: Vec<Option<(usize, u64)>>,
@@ -176,6 +175,11 @@ impl<'a> PlannedSymbols<'a> {
             hashes,
             known,
         }
+    }
+    /// Referenced names that already have IDs; only those can have definers.
+    pub fn known_references(&self) -> impl Iterator<Item = usize> + '_ {
+        (self.known.iter().zip(&self.plan.defined))
+            .filter_map(|(&known, &defined)| known.filter(|_| !defined))
     }
 }
 

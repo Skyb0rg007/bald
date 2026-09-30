@@ -22,7 +22,6 @@ pub fn extract_coff_inputs<'a>(
         bald_pe_extract_load::Prepared::Eager(objects) => {
             bald_pe_extract_traverse::extract(bald_pe_extract_traverse::Input {
                 paths,
-                datas,
                 entry,
                 explicit_exports,
                 objects,
