@@ -92,76 +92,74 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     prefer_known_len: bool,
     collect_stats: bool,
 ) -> Result<ExpandedInputs<'link>> {
-    // Library search probes the filesystem; resolve inputs in parallel and
-    // report the first failure in command-line order.
+    // Library search probes the filesystem. Resolution and expansion share
+    // one parallel pass, so opening files never waits on the slowest `-l`
+    // lookup; failures surface in command-line order in the flatten below.
     let libraries = LibrarySearch::new(lib_dirs);
-    let paths: Vec<Result<ExpansionPath<'link>>> = inputs
-        .par_iter()
-        .map(|input| {
-            // A -l resolves static-only under the global -static or a positional
-            // -Bstatic region; a directly-named file is taken as given
-            // (borrowed — no clone, no revalidation). Resolved library paths
-            // (a handful per link) are retained by this link's storage.
-            let (p, dso_name): (&'link str, Option<&'link str>) = match &input.kind {
-                InputKind::File(Cow::Borrowed(p)) => (*p, None),
-                InputKind::File(Cow::Owned(p)) => {
-                    (retain_string(input_context.storage(), p.clone()), None)
-                }
-                InputKind::Lib(name) => {
-                    let resolved =
-                        libraries.find(input_context, name, static_mode || input.link_static)?;
-                    // -lfoo and -l:filename name a searched library rather
-                    // than directly naming the path found below a -L entry.
-                    // If it is a DSO without DT_SONAME, GNU records
-                    // libfoo.so / filename in DT_NEEDED, not that resolved
-                    // path. Static archives never consume this identity.
-                    let identity = name.strip_prefix(':').map_or_else(
-                        || {
-                            resolved
-                                .file_name()
-                                .map(|name| name.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| resolved.to_string_lossy().into_owned())
-                        },
-                        str::to_string,
-                    );
-                    (
-                        retain_path(input_context.storage(), resolved),
-                        Some(retain_string(input_context.storage(), identity)),
-                    )
-                }
-                // Frameworks are a Mach-O concept; reaching here means the
-                // link was routed to the ELF backend, which cannot use one.
-                InputKind::Framework(name) => {
-                    bail!("-framework {name} is a Mach-O option, but this is an ELF link")
-                }
-            };
-            Ok(ExpansionPath {
-                path: p,
-                dso_name,
-                as_needed: input.as_needed,
-                whole_archive: input.whole_archive,
-                binary: input.binary,
-                // --whole-archive over --start-lib: an object the link line
-                // says to take unconditionally is not a candidate.
-                lazy: input.lazy && !input.whole_archive,
-            })
-        })
-        .collect();
-    let paths = paths.into_iter().collect::<Result<Vec<_>>>()?;
     let context = ExpansionContext {
         input: input_context,
         libraries: &libraries,
         static_mode,
         prefer_known_len,
     };
+    let resolve = |input: &Input<'arg>| -> Result<ExpansionPath<'link>> {
+        // A -l resolves static-only under the global -static or a positional
+        // -Bstatic region; a directly-named file is taken as given
+        // (borrowed — no clone, no revalidation). Resolved library paths
+        // (a handful per link) are retained by this link's storage.
+        let (p, dso_name): (&'link str, Option<&'link str>) = match &input.kind {
+            InputKind::File(Cow::Borrowed(p)) => (*p, None),
+            InputKind::File(Cow::Owned(p)) => {
+                (retain_string(input_context.storage(), p.clone()), None)
+            }
+            InputKind::Lib(name) => {
+                let resolved =
+                    libraries.find(input_context, name, static_mode || input.link_static)?;
+                // -lfoo and -l:filename name a searched library rather
+                // than directly naming the path found below a -L entry.
+                // If it is a DSO without DT_SONAME, GNU records
+                // libfoo.so / filename in DT_NEEDED, not that resolved
+                // path. Static archives never consume this identity.
+                let identity = name.strip_prefix(':').map_or_else(
+                    || {
+                        resolved
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| resolved.to_string_lossy().into_owned())
+                    },
+                    str::to_string,
+                );
+                (
+                    retain_path(input_context.storage(), resolved),
+                    Some(retain_string(input_context.storage(), identity)),
+                )
+            }
+            // Frameworks are a Mach-O concept; reaching here means the
+            // link was routed to the ELF backend, which cannot use one.
+            InputKind::Framework(name) => {
+                bail!("-framework {name} is a Mach-O option, but this is an ELF link")
+            }
+        };
+        Ok(ExpansionPath {
+            path: p,
+            dso_name,
+            as_needed: input.as_needed,
+            whole_archive: input.whole_archive,
+            binary: input.binary,
+            // --whole-archive over --start-lib: an object the link line
+            // says to take unconditionally is not a candidate.
+            lazy: input.lazy && !input.whole_archive,
+        })
+    };
 
     // Collect into `Vec<Result<..>>`, not `Result<Vec<..>>`: the fallible
     // collect drops rayon to the unindexed path, funneling every `RawGroup`
     // through per-thread buffers and tree merges. The indexed collect writes
     // each slot once; errors surface in the serial flatten below.
-    let groups: Vec<Result<RawGroup<'link>>> = paths
+    let groups: Vec<Result<RawGroup<'link>>> = inputs
         .par_iter()
-        .map(|&input| {
+        .map(|input| {
+            let input = resolve(input)?;
             if input.binary {
                 return binary_input(input_context, input.path);
             }
