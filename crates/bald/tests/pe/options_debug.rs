@@ -625,24 +625,40 @@ fn pdb_merges_types_and_remaps_module_symbols() {
             image_bytes[section_start..section_start + read_u16(&image_bytes, pe + 6) * 40]
         );
         let mut modi = 64;
+        let mut shared_udt_offsets = Vec::new();
         for module in [7, 8] {
             let symbols = pdb_stream(&before, module);
             let symbol_size = read_u32(&dbi, modi + 36) as usize;
-            let mut shared_udt = false;
             let mut shared_local = false;
             for record in codeview_records(&symbols, 4, symbol_size) {
                 let kind = read_u16(record, 2);
-                if kind == 0x1108 && record[8..].starts_with(b"Shared\0") {
-                    assert_eq!(read_u32(record, 4), shared[0]);
-                    shared_udt = true;
-                }
+                // File-scope type names live once in the global records.
+                assert!(
+                    !(kind == 0x1108 && record[8..].starts_with(b"Shared\0")),
+                    "module {module} repeats a global S_UDT"
+                );
                 if kind == 0x113e && record[10..].starts_with(b"local\0") && module == 7 {
                     assert_eq!(read_u32(record, 4), shared[0]);
                     shared_local = true;
                 }
             }
+            // The module references them through its global-reference list.
+            let references = symbol_size + read_u32(&dbi, modi + 44) as usize;
+            let size = read_u32(&symbols, references) as usize;
+            assert_eq!(references + 4 + size, symbols.len());
+            let shared_udt = symbols[references + 4..]
+                .chunks_exact(4)
+                .map(|offset| read_u32(offset, 0) as usize)
+                .find(|&offset| {
+                    read_u16(&records[offset..], 2) == 0x1108
+                        && records[offset + 8..].starts_with(b"Shared\0")
+                });
+            let shared_udt = shared_udt
+                .unwrap_or_else(|| panic!("module {module} lacks its shared S_UDT reference"));
+            assert_eq!(read_u32(&records[shared_udt..], 4), shared[0]);
+            shared_udt_offsets.push(shared_udt);
             assert!(
-                shared_udt && (module != 7 || shared_local),
+                module != 7 || shared_local,
                 "module {module} lacks remapped shared type symbols"
             );
             modi += 64;
@@ -651,6 +667,10 @@ fn pdb_merges_types_and_remaps_module_symbols() {
             }
             modi = modi.next_multiple_of(4);
         }
+        assert_eq!(
+            shared_udt_offsets[0], shared_udt_offsets[1],
+            "shared S_UDT was not deduplicated"
+        );
         if has("llvm-pdbutil") {
             let text = pdbutil(
                 &[

@@ -60,6 +60,9 @@ pub struct ModuleStream {
     pub bytes: Vec<u8>,
     pub symbols_size: u32,
     pub c13_size: u32,
+    /// File-scope S_UDT/S_CONSTANT records, carried by the global symbol
+    /// stream and referenced from the module's global-reference list.
+    pub globals: Vec<u8>,
 }
 
 /// Allocate an exactly sized, zero-initialized output, run its population

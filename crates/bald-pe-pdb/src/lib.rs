@@ -51,6 +51,15 @@ pub struct BuildOptions<'a> {
     pub injected_sources: &'a [(String, Vec<u8>)],
 }
 
+/// What a PDB write reports beyond the file itself.
+pub struct Written {
+    /// Incremental-relink state per module.
+    pub incremental: Vec<Vec<u8>>,
+    /// Per module, the byte length of the global-reference list that ends its
+    /// stream after the C13 lines.
+    pub reference_bytes: Vec<usize>,
+}
+
 /// Build a PDB in memory with default options.
 fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module<'_>]) -> Result<Vec<u8>> {
     let mut output = Vec::new();
@@ -83,7 +92,7 @@ pub fn write_pdb_with_prepared_types_timed(
     prepared: Option<PreparedTypes<'_>>,
     phase: &mut dyn FnMut(&str),
     writer: &mut OutputWriter<'_>,
-) -> Result<Vec<Vec<u8>>> {
+) -> Result<Written> {
     // Thirteen fixed/index/hash streams; 0xffff is the invalid stream-index sentinel.
     if modules.len() > usize::from(u16::MAX) - 13 {
         bail!("too many COFF modules for a PDB DBI stream");
@@ -130,11 +139,13 @@ pub fn write_pdb_with_prepared_types_timed(
     let mut module_streams = Vec::with_capacity(built.len());
     let mut sym_sizes = Vec::with_capacity(built.len());
     let mut c13_sizes = Vec::with_capacity(built.len());
+    let mut module_globals = Vec::with_capacity(built.len());
     for stream in built {
         let stream = stream?;
         module_streams.push(stream.bytes);
         sym_sizes.push(stream.symbols_size);
         c13_sizes.push(stream.c13_size);
+        module_globals.push(stream.globals);
     }
     phase("pe-pdb-modules");
 
@@ -144,7 +155,29 @@ pub fn write_pdb_with_prepared_types_timed(
     let id_hash_index = hash_index
         .checked_add(1)
         .context("too many PDB module streams")?;
-    let indexes = index::build(modules, &module_streams, &sym_sizes, phase)?;
+    let indexes = index::build(modules, &module_streams, &sym_sizes, &module_globals, phase)?;
+    drop(module_globals);
+    let mut reference_bytes = Vec::with_capacity(module_streams.len());
+    for (stream, refs) in module_streams.iter_mut().zip(&indexes.module_refs) {
+        // Replace the empty list the module stream was built with.
+        ensure!(
+            stream.len() >= 4 && stream[stream.len() - 4..] == [0; 4],
+            "PDB module stream lacks its global-reference list"
+        );
+        stream.truncate(stream.len() - 4);
+        let size = refs
+            .len()
+            .checked_mul(4)
+            .context("PDB global references overflow")?;
+        push32(
+            stream,
+            u32::try_from(size).context("PDB global references overflow")?,
+        );
+        for &offset in refs {
+            push32(stream, offset);
+        }
+        reference_bytes.push(size + 4);
+    }
     phase("pe-pdb-indexes");
     let section_headers = sections::headers(image)?;
     let section_contributions =
@@ -195,7 +228,10 @@ pub fn write_pdb_with_prepared_types_timed(
     drop(merged.maps);
     drop(name_ids);
     phase("pe-pdb-free-maps");
-    Ok(incremental)
+    Ok(Written {
+        incremental,
+        reference_bytes,
+    })
 }
 
 struct DbiExtra<'a> {
@@ -450,6 +486,7 @@ pub fn fuzz_decoders(data: &[u8]) {
         sources: Vec::new(),
     };
     let _ = symbols::append(
+        &mut Vec::new(),
         &mut Vec::new(),
         &module,
         &FxHashMap::default(),

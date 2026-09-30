@@ -468,7 +468,7 @@ fn prepare_checked(
         )?);
     }
     phase("pe-patch-module-symbols");
-    for (change, built) in &updates {
+    for (change, built) in &mut updates {
         let mut at = 64;
         let mut index = 0;
         while index < change.module {
@@ -482,6 +482,9 @@ fn prepare_checked(
             "wrong DBI module"
         );
         let old_size = u32_at(&dbi, at + 36)?;
+        let old_lines_end = (old_size as usize)
+            .checked_add(u32_at(&dbi, at + 44)? as usize)
+            .context("module size overflow")?;
         let previous;
         let old_module = if let Some(data) = streams.get(&(7 + change.module)) {
             data.as_slice()
@@ -497,6 +500,14 @@ fn prepare_checked(
             change.module,
             &mut global,
         )?;
+        let references = crate::index::carry_global_references(
+            old_module,
+            old_lines_end,
+            &built.globals,
+            &global,
+        )?;
+        built.bytes.truncate(built.bytes.len() - 4);
+        built.bytes.extend_from_slice(&references);
         crate::put32(&mut dbi, at + 36, built.symbols_size);
         crate::put32(&mut dbi, at + 44, built.c13_size);
         for &(section, offset, old, new) in &change.sizes {

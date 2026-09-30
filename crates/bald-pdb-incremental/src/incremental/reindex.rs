@@ -231,11 +231,16 @@ pub(super) fn modules(
         .map(|(stream, symbols, c13)| {
             let mut data = reader.stream(stream)?.context("missing retained module")?;
             let line_end = symbols.checked_add(c13).context("module size overflow")?;
+            // The global-reference list names records of the global stream,
+            // which is reindexed as a whole above.
+            let references = u32_at(&data, line_end)? as usize;
             ensure!(
                 symbols >= 4
                     && u32_at(&data, 0)? == 4
-                    && line_end.checked_add(4) == Some(data.len())
-                    && u32_at(&data, line_end)? == 0,
+                    && line_end
+                        .checked_add(4)
+                        .and_then(|end| end.checked_add(references))
+                        == Some(data.len()),
                 "unsupported retained module layout"
             );
             let map = if stream == 7 + reindex.owner {

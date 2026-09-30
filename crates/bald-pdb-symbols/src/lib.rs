@@ -20,7 +20,8 @@ pub fn build_module_stream(
         .checked_add(4)
         .context("PDB module size overflow")?;
     bytes.reserve(capacity);
-    symbols::append(&mut bytes, module, name_ids, type_map, ids)?;
+    let mut globals = Vec::new();
+    symbols::append(&mut bytes, &mut globals, module, name_ids, type_map, ids)?;
     let symbols_size = u32::try_from(bytes.len()).context("PDB module symbols are too large")?;
     let c13_size = u32::try_from(module.c13.len()).context("PDB module lines are too large")?;
     let extra = module
@@ -49,11 +50,14 @@ pub fn build_module_stream(
             .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
         dst.copy_from_slice(&id.to_le_bytes());
     }
-    bytes.extend_from_slice(&0u32.to_le_bytes()); // global-reference byte count
+    // Global-reference byte count; the writer lists `globals` here once
+    // their offsets in the global symbol stream are known.
+    bytes.extend_from_slice(&0u32.to_le_bytes());
     Ok(ModuleStream {
         bytes,
         symbols_size,
         c13_size,
+        globals,
     })
 }
 

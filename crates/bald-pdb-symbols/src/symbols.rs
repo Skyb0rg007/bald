@@ -118,8 +118,13 @@ pub fn reindex_records(bytes: &mut [u8], map: &Map, ids: &types::Records) -> Res
     Ok(())
 }
 
+/// Append a module's symbols to its stream. File-scope S_UDT and S_CONSTANT
+/// records go to `globals` instead: the global symbol stream carries them
+/// once for the whole PDB, as LLD and MSVC do, rather than in every module
+/// that includes the same headers.
 pub fn append(
     out: &mut Vec<u8>,
+    globals: &mut Vec<u8>,
     module: &Module<'_>,
     names: &FxHashMap<&str, u32>,
     map: &Map,
@@ -168,6 +173,7 @@ pub fn append(
                 put32(&mut bytes, field, value);
             }
             let kind = u16_at(&bytes, 2)?;
+            let global_only = scopes.is_empty() && matches!(kind, 0x1107 | 0x1108);
             let here = out.len();
             match kind {
                 0x1102 | 0x1103 | 0x110f | 0x1110 | 0x114d | 0x1155 | 0x115d => {
@@ -201,7 +207,11 @@ pub fn append(
             }
             let size = u16::try_from(bytes.len() - 2).context("PDB symbol record is too large")?;
             put16(&mut bytes, 0, size);
-            out.extend_from_slice(&bytes);
+            if global_only {
+                globals.extend_from_slice(&bytes);
+            } else {
+                out.extend_from_slice(&bytes);
+            }
             input_at += record.len();
         }
         ensure!(scopes.is_empty(), "unclosed CodeView symbol scope");
@@ -353,6 +363,7 @@ mod tests {
         let mut output = vec![0; 32]; // existing signature and symbol records
         append(
             &mut output,
+            &mut Vec::new(),
             &module,
             &FxHashMap::default(),
             &Map::default(),
@@ -367,6 +378,7 @@ mod tests {
         assert!(
             append(
                 &mut vec![],
+                &mut vec![],
                 &module,
                 &FxHashMap::default(),
                 &Map::default(),
@@ -377,6 +389,7 @@ mod tests {
         module.codeview_symbols[0] = record(0x0006, 4);
         assert!(
             append(
+                &mut vec![],
                 &mut vec![],
                 &module,
                 &FxHashMap::default(),

@@ -20,6 +20,9 @@ pub struct Streams {
     pub records: Vec<u8>,
     pub globals: Vec<u8>,
     pub publics: Vec<u8>,
+    /// Per module, the global-record offsets of its file-scope S_UDT and
+    /// S_CONSTANT records, in the module's order: its global references.
+    pub module_refs: Vec<Vec<u32>>,
 }
 fn name(record: &[u8], at: usize) -> Result<&[u8]> {
     Ok(&record[at..cstring_end(record, at)? - 1])
@@ -138,25 +141,57 @@ fn global_records(stream: &[u8], size: u32) -> Result<Vec<GlobalRecord<'_>>> {
     Ok(selected)
 }
 
+/// A module's file-scope S_UDT and S_CONSTANT records, which its stream
+/// omits (see `bald_pdb_symbols::symbols::append`).
+fn scope_free_records(records: &[u8]) -> Result<Vec<GlobalRecord<'_>>> {
+    let mut selected = Vec::new();
+    for record in record_iter(records) {
+        let record = record?;
+        let kind = u16_at(record, 2)?;
+        let record_name = match kind {
+            0x1108 => name(record, 8)?,
+            0x1107 => name(record, numeric_end(record, 8)?)?,
+            _ => anyhow::bail!("unexpected global-only CodeView record {kind:#x}"),
+        };
+        let mut hasher = FxHasher::default();
+        record.hash(&mut hasher);
+        selected.push(GlobalRecord {
+            hash: hasher.finish(),
+            record,
+            name: record_name,
+            kind,
+            offset: 0,
+        });
+    }
+    Ok(selected)
+}
+
 // Preserve first-occurrence order and exact equality even when hashes collide.
-fn insert_global_record<'a>(
-    seen: &mut HashTable<(u64, &'a [u8])>,
+// Returns the record's global offset, and whether this occurrence is its first.
+fn global_record_offset<'a>(
+    seen: &mut HashTable<(u64, &'a [u8], u32)>,
     hash: u64,
     record: &'a [u8],
-) -> bool {
-    if seen.find(hash, |&(_, bytes)| bytes == record).is_some() {
-        return false;
+    offset_if_new: u32,
+) -> (u32, bool) {
+    if let Some(&(_, _, offset)) = seen.find(hash, |&(_, bytes, _)| bytes == record) {
+        return (offset, false);
     }
-    seen.insert_unique(hash, (hash, record), |&(hash, _)| hash);
-    true
+    seen.insert_unique(hash, (hash, record, offset_if_new), |&(hash, _, _)| hash);
+    (offset_if_new, true)
 }
 
 pub fn build(
     modules: &[Module<'_>],
     streams: &[Vec<u8>],
     sizes: &[u32],
+    module_globals: &[Vec<u8>],
     phase: &mut dyn FnMut(&str),
 ) -> Result<Streams> {
+    ensure!(
+        module_globals.len() == streams.len(),
+        "global-only record lists do not match the module streams"
+    );
     let mut public_entries = Vec::new();
     let mut address_map = Vec::new();
     let mut public_plan = Vec::new();
@@ -182,18 +217,51 @@ pub fn build(
     let selected: Vec<Result<_>> = streams
         .par_iter()
         .zip(sizes.par_iter())
-        .map(|(stream, &size)| global_records(stream, size))
+        .zip(module_globals.par_iter())
+        .map(|((stream, &size), globals)| {
+            Ok((global_records(stream, size)?, scope_free_records(globals)?))
+        })
         .collect();
     phase("pe-pdb-global-scan");
     let mut globals = Vec::new();
     let mut seen = HashTable::new();
     let mut total_size = public_size;
     let mut plans = Vec::with_capacity(selected.len());
+    let mut module_refs = Vec::with_capacity(selected.len());
     for (module, selected) in selected.into_iter().enumerate() {
+        let (selected, scope_free) = selected?;
         let mut plan = Vec::new();
-        for entry in selected? {
+        let mut refs = Vec::with_capacity(scope_free.len());
+        for entry in scope_free {
+            let (offset, first) = global_record_offset(
+                &mut seen,
+                entry.hash,
+                entry.record,
+                u32::try_from(total_size)?,
+            );
+            refs.push(offset);
+            if first {
+                globals.push(Entry {
+                    name: entry.name,
+                    offset,
+                });
+                let size = entry.record.len();
+                total_size = total_size
+                    .checked_add(size)
+                    .context("PDB symbols size overflow")?;
+                plan.push((entry, offset as usize, size));
+            }
+        }
+        module_refs.push(refs);
+        for entry in selected {
             if matches!(entry.kind, 0x1107 | 0x1108)
-                && !insert_global_record(&mut seen, entry.hash, entry.record)
+                && !global_record_offset(
+                    &mut seen,
+                    entry.hash,
+                    entry.record,
+                    u32::try_from(total_size)?,
+                )
+                .1
             {
                 continue;
             }
@@ -274,7 +342,37 @@ pub fn build(
         records,
         globals,
         publics: psi,
+        module_refs,
     })
+}
+
+/// The global-reference list for a rebuilt module, proving that its file-scope
+/// S_UDT/S_CONSTANT records (`globals`) are exactly those its previous stream
+/// referenced in the retained global record stream `global`. A module whose
+/// set changed needs a full global rebuild, so that is an error.
+pub fn carry_global_references(
+    old_module: &[u8],
+    old_lines_end: usize,
+    globals: &[u8],
+    global: &[u8],
+) -> Result<Vec<u8>> {
+    let size = u32_at(old_module, old_lines_end)? as usize;
+    let list = old_module
+        .get(old_lines_end + 4..)
+        .filter(|list| list.len() == size && size.is_multiple_of(4))
+        .context("invalid PDB module global-reference list")?;
+    let mut expected = record_iter(globals);
+    for offset in list.chunks_exact(4) {
+        let offset = u32::from_le_bytes(offset.try_into().unwrap()) as usize;
+        let len = usize::from(u16_at(global, offset)?) + 2;
+        let referenced = global
+            .get(offset..offset + len)
+            .context("global reference outside the symbol records")?;
+        let rebuilt = expected.next().transpose()?;
+        ensure!(rebuilt == Some(referenced), "global record changed");
+    }
+    ensure!(expected.next().is_none(), "global record changed");
+    Ok(old_module[old_lines_end..].to_vec())
 }
 
 pub fn patch_procedures(
@@ -369,7 +467,7 @@ mod tests {
         let mut stream = 4u32.to_le_bytes().to_vec();
         stream.extend_from_slice(&udt);
         let size = stream.len() as u32;
-        let indexes = build(&[module], &[stream], &[size], &mut |_| {}).unwrap();
+        let indexes = build(&[module], &[stream], &[size], &[Vec::new()], &mut |_| {}).unwrap();
         let output = records(&indexes.records).unwrap();
         assert_eq!(output.len(), 2);
         assert_eq!(u16_at(output[0], 2).unwrap(), 0x110e);
@@ -389,13 +487,93 @@ mod tests {
     fn global_record_hash_collisions_keep_distinct_records_through_growth() {
         let records: Vec<_> = (0..256u32).map(u32::to_le_bytes).collect();
         let mut seen = HashTable::new();
-        for record in &records {
-            assert!(insert_global_record(&mut seen, 7, record));
+        for (offset, record) in records.iter().enumerate() {
+            assert_eq!(
+                global_record_offset(&mut seen, 7, record, offset as u32),
+                (offset as u32, true)
+            );
         }
-        for record in records.iter().rev() {
-            assert!(!insert_global_record(&mut seen, 7, record));
+        for (offset, record) in records.iter().enumerate().rev() {
+            assert_eq!(
+                global_record_offset(&mut seen, 7, record, u32::MAX),
+                (offset as u32, false)
+            );
         }
         assert_eq!(seen.len(), records.len());
+    }
+
+    #[test]
+    fn scope_free_records_are_shared_and_referenced_by_every_module() {
+        let udt = fixture_record(0x1108, 4, b"Type");
+        let other = fixture_record(0x1108, 4, b"Other");
+        let constant = fixture_record(0x1107, 6, b"constant");
+        let proc = fixture_record(0x1110, 35, b"procedure");
+        let end = fixture_record(0x0006, 0, b"");
+        let mut stream = 4u32.to_le_bytes().to_vec();
+        stream.extend_from_slice(&proc);
+        stream.extend_from_slice(&end);
+        let streams = vec![stream.clone(), stream];
+        let sizes: Vec<_> = streams.iter().map(|s| s.len() as u32).collect();
+        let globals = vec![
+            [udt.clone(), constant.clone()].concat(),
+            [other.clone(), udt.clone()].concat(),
+        ];
+        let indexes = build(&[], &streams, &sizes, &globals, &mut |_| {}).unwrap();
+        let output = records(&indexes.records).unwrap();
+        // Each distinct record appears once; procedures still get references.
+        assert_eq!(
+            output
+                .iter()
+                .map(|r| u16_at(r, 2).unwrap())
+                .collect::<Vec<_>>(),
+            [0x1108, 0x1107, 0x1125, 0x1108, 0x1125]
+        );
+        let offsets: Vec<u32> = output
+            .iter()
+            .scan(0u32, |at, r| {
+                let here = *at;
+                *at += r.len() as u32;
+                Some(here)
+            })
+            .collect();
+        assert_eq!(
+            indexes.module_refs,
+            [vec![offsets[0], offsets[1]], vec![offsets[3], offsets[0]]]
+        );
+        let mixed = [udt.as_slice(), &proc].concat();
+        assert!(
+            scope_free_records(&mixed).is_err(),
+            "only S_UDT/S_CONSTANT may be global-only"
+        );
+    }
+
+    #[test]
+    fn carried_references_require_the_same_records() {
+        let udt = fixture_record(0x1108, 4, b"Type");
+        let other = fixture_record(0x1108, 4, b"Other");
+        let global = [udt.clone(), other.clone()].concat();
+        let mut module = vec![0xaa; 12]; // symbols and lines
+        module.extend_from_slice(&8u32.to_le_bytes());
+        module.extend_from_slice(&0u32.to_le_bytes());
+        module.extend_from_slice(&(udt.len() as u32).to_le_bytes());
+        let carried =
+            carry_global_references(&module, 12, &[udt.clone(), other.clone()].concat(), &global)
+                .unwrap();
+        assert_eq!(carried, module[12..]);
+        assert!(
+            carry_global_references(&module, 12, &[other.clone(), udt.clone()].concat(), &global)
+                .is_err()
+        );
+        assert!(carry_global_references(&module, 12, &udt, &global).is_err());
+        assert!(
+            carry_global_references(
+                &module,
+                12,
+                &[udt.clone(), other.clone(), udt].concat(),
+                &global
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -422,7 +600,14 @@ mod tests {
             .iter()
             .map(|stream| stream.len() as u32)
             .collect::<Vec<_>>();
-        let indexes = build(&[], &streams, &sizes, &mut |_| {}).unwrap();
+        let indexes = build(
+            &[],
+            &streams,
+            &sizes,
+            &[Vec::new(), Vec::new()],
+            &mut |_| {},
+        )
+        .unwrap();
         let output = records(&indexes.records).unwrap();
         assert_eq!(
             output

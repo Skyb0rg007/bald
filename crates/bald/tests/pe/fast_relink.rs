@@ -197,6 +197,32 @@ fn code_edit_patches_image_and_pdb_identically_to_full_link() {
 }
 
 #[test]
+fn file_scope_type_records_patch_or_rebuild_like_a_fresh_pdb() {
+    if !tools() {
+        return;
+    }
+    // A file-scope S_UDT lives in the global records, referenced by its module.
+    let t = P::new();
+    let source = |body: &str, fields: &str| {
+        format!("typedef struct Pair {{ {fields} }} Pair;\nPair pair;\nint entry(void){{{body}}}\n")
+    };
+    let o = cv(&t, "entry.c", &source("return pair.a;", "int a;"));
+    link(&t, &o, &[]);
+    // Unchanged types: the rebuilt module carries its references.
+    cv(&t, "entry.c", &source("return pair.a + 1;", "int a;"));
+    assert_patched(&link(&t, &o, &[]), "code-only edit");
+    equal_to_scratch(&t, &o, &[]);
+    // A changed type must not reuse the old global record.
+    cv(
+        &t,
+        "entry.c",
+        &source("return pair.a + pair.b;", "int a; int b;"),
+    );
+    link(&t, &o, &[]);
+    equal_to_scratch(&t, &o, &[]);
+}
+
+#[test]
 fn function_size_drift_without_debug_metadata_patches_within_slot() {
     if !tools() {
         return;

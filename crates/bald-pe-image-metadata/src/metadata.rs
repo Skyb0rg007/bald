@@ -247,7 +247,7 @@ pub fn pdb(
         Some(writer) => writer,
         None => &mut into_bytes,
     };
-    let states = pdb::write_pdb_with_prepared_types_timed(
+    let written = pdb::write_pdb_with_prepared_types_timed(
         debug.guid,
         options.machine,
         &modules,
@@ -261,15 +261,17 @@ pub fn pdb(
     let output = buffered.then_some(bytes);
     let patches = modules
         .iter_mut()
-        .map(|module| {
+        .zip(&written.reference_bytes)
+        .map(|(module, &references)| {
             let mut patches = std::mem::take(&mut module.c13_patches);
             for patch in &mut patches {
-                // Module streams end with C13 followed by a four-byte reference count.
-                patch.c13 = module.c13.len() + 4 - patch.c13;
+                // Module streams end with C13 followed by the global-reference list.
+                patch.c13 = module.c13.len() + references - patch.c13;
             }
             patches
         })
         .collect();
+    let states = written.incremental;
     drop(modules);
     drop(contributions);
     phase("pe-pdb-free-inputs");
