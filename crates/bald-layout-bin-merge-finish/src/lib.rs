@@ -17,7 +17,6 @@ use bald_layout_merge_types::{
 };
 use bald_layout_placement::{DROPPED, Placement};
 use bald_layout_script_types::OutSecs;
-use bald_ragged_table::RaggedTable;
 use bald_resolve_types::{Definition, Resolution};
 
 type MergeStreams<'link> = Vec<(OutputSectionId, Vec<MergeWrite<'link>>)>;
@@ -124,6 +123,50 @@ fn mark_merge_fragment(frags: &[MergeFrag], live: &[AtomicBool], in_off: u64) ->
 /// (the classifier deliberately sends those through the ordinary copy path),
 /// so their liveness graph has no outgoing edges: surviving relocation sites
 /// and symbols are the complete root set.
+/// Merge inputs by file, each file's sorted by section: a lookup is a short
+/// binary search instead of a slot for every input section of the link.
+struct MergeIndex {
+    starts: Vec<u32>,
+    sections: Vec<(u32, MergeInputId)>,
+}
+
+impl MergeIndex {
+    fn new(files: usize, merge_inputs: &[InputSectionId]) -> Self {
+        let mut keyed: Vec<(u32, u32, MergeInputId)> = (merge_inputs.iter().enumerate())
+            .map(|(si, section)| {
+                let (file, shndx) = (section.file().index(), section.section().index());
+                (
+                    file as u32,
+                    shndx as u32,
+                    MergeInputId::from_usize_unchecked(si),
+                )
+            })
+            .collect();
+        keyed.sort_unstable_by_key(|&(file, shndx, _)| (file, shndx));
+        let mut starts = vec![0u32; files + 1];
+        for &(file, _, _) in &keyed {
+            starts[file as usize + 1] += 1;
+        }
+        for file in 0..files {
+            starts[file + 1] += starts[file];
+        }
+        let sections = keyed
+            .into_iter()
+            .map(|(_, shndx, id)| (shndx, id))
+            .collect();
+        Self { starts, sections }
+    }
+
+    fn get(&self, file: usize, shndx: usize) -> Option<MergeInputId> {
+        let range = self.starts[file] as usize..self.starts[file + 1] as usize;
+        let sections = &self.sections[range];
+        let at = sections
+            .binary_search_by_key(&(shndx as u32), |&(s, _)| s)
+            .ok()?;
+        Some(sections[at].1)
+    }
+}
+
 fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     pd: &mut PreDedupN<'link, OFFSETS>,
     files: &[FileRef<'link>],
@@ -134,15 +177,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Option<Vec<bool>>> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
-    let mut merge_index = RaggedTable::filled(
-        files.iter().map(|obj| obj.sections.len()),
-        None::<MergeInputId>,
-    );
-    for (si, &section) in merge_inputs.iter().enumerate() {
-        merge_index[section.file().index()][section.section().index()] =
-            Some(MergeInputId::from_usize_unchecked(si));
-    }
-    let mut whole_inputs = vec![false; merge_inputs.len()];
+    let merge_index = MergeIndex::new(files.len(), merge_inputs);
     // A canonical output name is wholly live only when every input section
     // contributing to it is retained as a unit. Such a group cannot lose a
     // deduplicated fragment, so it can stay out of the hash/remap passes
@@ -157,6 +192,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     // and SHF_GNU_RETAIN likewise mean the whole input section, not merely
     // the fragments for which an ordinary relocation happens to survive.
     const SHF_GNU_RETAIN: u64 = 1 << 21;
+    let mut whole_inputs = vec![false; merge_inputs.len()];
     for (si, &section) in merge_inputs.iter().enumerate() {
         let obj = files[section.file().index()];
         let shdr = &obj.sections[section.section().index()];
@@ -211,7 +247,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 let Some(shndx) = obj.sym_real_section(sym_idx) else {
                     continue;
                 };
-                let Some(si) = merge_index[fi][shndx.index()] else {
+                let Some(si) = merge_index.get(fi, shndx.index()) else {
                     continue;
                 };
                 // Decode the name only for symbols in a merge input.
@@ -240,7 +276,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         if !(0..=u64::MAX as i128).contains(&in_off) {
             return Ok(());
         }
-        let Some(si) = merge_index[target.file().index()][target.section().index()] else {
+        let Some(si) = merge_index.get(target.file().index(), target.section().index()) else {
             return Ok(());
         };
         let si = si.index();
@@ -310,7 +346,10 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             let Some(target_section) = target_obj.sym_real_section(target.sym.index()) else {
                 continue;
             };
-            if merge_index[target.file.index()][target_section.index()].is_none() {
+            if merge_index
+                .get(target.file.index(), target_section.index())
+                .is_none()
+            {
                 continue;
             }
             // Only a section-symbol relocation uses its addend to select the
