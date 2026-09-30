@@ -21,8 +21,8 @@ use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 use bald_input_scan::is_bitcode;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
-    COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId,
-    SectionNameLength,
+    COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile,
+    SectionClass, SectionId, SectionNameLength,
 };
 use rustc_hash::FxHashMap;
 
@@ -512,7 +512,7 @@ fn global_symbol_metadata<'link>(
         let (nm, h, c) = c_str_hash2(name_hash_keys, symbols.strtab, sym.st_name);
         m[i] = GsymMeta {
             len: nm.len() as u32,
-            _pad: 0,
+            flags: GsymMeta::version_flags(nm),
             h,
             c,
         };
@@ -606,7 +606,7 @@ fn parse_comdat_tables<'link>(
             });
         sig_out[n] = GsymMeta {
             len: sig.len() as u32,
-            _pad: 0,
+            flags: 0,
             h: hash,
             c: confirm,
         };
@@ -723,6 +723,16 @@ fn object_parse_impl<'link>(
         lookup,
     )?;
     let sec_name_lens = section_name_lengths(storage, headers, lookup);
+    let sec_class =
+        storage.with_arena(|arena| arena.slice(headers.sections.len(), SectionClass::default()));
+    let mut copied_bytes = 0u64;
+    for (class, shdr) in sec_class.iter_mut().zip(headers.sections) {
+        *class = SectionClass::of(shdr);
+        if class.copied() {
+            copied_bytes = copied_bytes.saturating_add(shdr.sh_size);
+        }
+    }
+    let sec_class: &'link [SectionClass] = sec_class;
     let cache_record = if let Some(key) = options.cache_key
         && symbols.symbols.len() > symbols.first_global
     {
@@ -773,6 +783,11 @@ fn object_parse_impl<'link>(
             comdat_offsets: comdats.offsets,
             gsym_meta,
             sec_name_lens,
+            sec_class,
+            copied_bytes,
+            versioned_globals: gsym_meta
+                .iter()
+                .any(|meta| meta.flags & GsymMeta::UNVERSIONED == 0),
             decompressed,
         })
     })))

@@ -318,7 +318,7 @@ fn prepass_file<'link>(
         // These types are never placed, and their names are deliberately
         // left lazy by the parser. Test the structural verdict before asking
         // for a name; `.rela.*` alone mirrors ~12 MB of mangled names on W8.
-        if name_irrelevant_type(shdr.sh_type) {
+        if !obj.sec_class[shndx].named() {
             continue;
         }
         if comdat_mask.is_some_and(|m| m[shndx]) {

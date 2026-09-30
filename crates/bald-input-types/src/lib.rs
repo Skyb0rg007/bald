@@ -365,9 +365,18 @@ pub fn incremental_slot_of(size: u64) -> u64 {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GsymMeta {
     pub len: u32,
-    pub _pad: u32,
+    pub flags: u32,
     pub h: u64,
     pub c: u64,
+}
+
+impl GsymMeta {
+    /// Set when the name was checked and has no `@` (no symbol version).
+    pub const UNVERSIONED: u32 = 1;
+
+    pub fn version_flags(name: &[u8]) -> u32 {
+        memchr::memchr(b'@', name).is_none() as u32 * Self::UNVERSIONED
+    }
 }
 
 /// Shared width of the name-route partitions used by resolution and COMDAT.
@@ -429,6 +438,51 @@ impl SectionNameLength {
 }
 
 const _: [(); 4] = [(); std::mem::size_of::<SectionNameLength>()];
+
+/// Header facts section walks filter on, one byte per section, so a walk
+/// skips relocation and group sections without reading their headers.
+#[repr(transparent)]
+#[derive(Clone, Copy, Default)]
+pub struct SectionClass(u8);
+
+impl SectionClass {
+    const ALLOC: u8 = 1;
+    const COPIED: u8 = 2;
+    const NAMED: u8 = 4;
+
+    pub fn of(shdr: &Shdr) -> Self {
+        use bald_elf::*;
+        let metadata = matches!(
+            shdr.sh_type,
+            SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_REL | SHT_RELA | SHT_CREL | SHT_GROUP
+        ) || matches!(shdr.sh_type, SHT_SYMTAB_SHNDX | SHT_LLVM_ADDRSIG);
+        let mut class = 0;
+        if shdr.sh_flags & SHF_ALLOC != 0 {
+            class |= Self::ALLOC;
+        }
+        if !metadata && shdr.sh_type != SHT_NOBITS {
+            class |= Self::COPIED;
+        }
+        if !metadata {
+            class |= Self::NAMED;
+        }
+        Self(class)
+    }
+
+    pub fn alloc(self) -> bool {
+        self.0 & Self::ALLOC != 0
+    }
+
+    /// Contributes file bytes to an output: not NOBITS or linker metadata.
+    pub fn copied(self) -> bool {
+        self.0 & Self::COPIED != 0
+    }
+
+    /// Not a symbol, string, relocation, group or addrsig table.
+    pub fn named(self) -> bool {
+        self.0 & Self::NAMED != 0
+    }
+}
 
 /// Global-symbol facts needed by the extraction fixpoint, produced by a
 /// cheap unaligned scan without fully parsing (or realigning) the member.
@@ -562,6 +616,12 @@ pub struct ObjectFile<'link> {
     /// `shstrtab + sh_name` and this length; lengths rather than fat pointers
     /// keep the table at 4 bytes per section.
     pub sec_name_lens: &'link [SectionNameLength],
+    /// Per-section `SectionClass`, parallel to `sections`.
+    pub sec_class: &'link [SectionClass],
+    /// Total size of the `SectionClass::copied` sections.
+    pub copied_bytes: u64,
+    /// Some global's name may carry a symbol version (`@`).
+    pub versioned_globals: bool,
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
     /// sections: shndx → (bytes, alignment). Everything downstream sees the
     /// uncompressed view — relocation offsets refer to it.

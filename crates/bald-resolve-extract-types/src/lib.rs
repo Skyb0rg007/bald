@@ -149,7 +149,7 @@ mod route_tests {
         ];
         let meta = [1, 3, 2, 1, 0].map(|h| GsymMeta {
             len: 1,
-            _pad: 0,
+            flags: 0,
             h,
             c: 0,
         });

@@ -236,34 +236,20 @@ fn moderate_gc_prepopulate_mib(inputs: &[Input<'_>]) -> Option<usize> {
 }
 
 pub fn live_file_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>]) -> u64 {
+    // Parsing totalled each file's copied sections, so only discarded
+    // sections' headers are read here.
     files
         .par_iter()
         .enumerate()
         .map(|(fi, obj)| {
-            let discarded = discarded[fi].as_deref();
-            obj.sections
-                .iter()
-                .enumerate()
-                .filter(|(si, _)| {
-                    !discarded.is_some_and(|mask| mask.get(*si).copied().unwrap_or(false))
-                })
-                .filter(|(_, shdr)| {
-                    !matches!(
-                        shdr.sh_type,
-                        bald_elf::SHT_NULL
-                            | bald_elf::SHT_NOBITS
-                            | bald_elf::SHT_SYMTAB
-                            | bald_elf::SHT_STRTAB
-                            | bald_elf::SHT_REL
-                            | bald_elf::SHT_RELA
-                            | bald_elf::SHT_CREL
-                            | bald_elf::SHT_GROUP
-                            | bald_elf::SHT_SYMTAB_SHNDX
-                            | bald_elf::SHT_LLVM_ADDRSIG
-                    )
-                })
-                .map(|(_, shdr)| shdr.sh_size)
-                .sum::<u64>()
+            let Some(mask) = discarded[fi].as_deref() else {
+                return obj.copied_bytes;
+            };
+            let dropped: u64 = (mask.iter().enumerate())
+                .filter(|&(si, &gone)| gone && obj.sec_class.get(si).is_some_and(|c| c.copied()))
+                .map(|(si, _)| obj.sections[si].sh_size)
+                .sum();
+            obj.copied_bytes - dropped
         })
         .sum()
 }

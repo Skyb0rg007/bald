@@ -573,7 +573,7 @@ pub fn precompute<'link>(
                     // sections. Test the flag before touching the section-name
                     // table; debug-heavy links otherwise rebuild a name slice for
                     // every non-alloc section merely to skip it below.
-                    if shdr.sh_flags & SHF_ALLOC == 0 {
+                    if !obj.sec_class[si].alloc() {
                         continue;
                     }
                     let name = obj.section_name(shdr);

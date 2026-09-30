@@ -665,6 +665,13 @@ pub fn resolve_finish<'link>(
             if global.rank == RANK_UNDEF {
                 return None;
             }
+            // Parsing noted which objects have `@` in any global name, so
+            // most definitions need no scan of their (cold) names.
+            if let Definition::Section(section) = global.def
+                && !files[section.file.index()].versioned_globals
+            {
+                return None;
+            }
             let at = memchr::memchr(b'@', global.name)?;
             if global.name.get(at + 1) != Some(&b'@') {
                 return None;

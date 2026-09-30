@@ -762,7 +762,7 @@ mod tests {
         let keys = context.keys();
         let meta = |name: &[u8]| GsymMeta {
             len: name.len() as u32,
-            _pad: 0,
+            flags: 0,
             h: name_hash(name),
             c: name_confirm(keys, name),
         };
@@ -845,7 +845,7 @@ mod tests {
         let symbols = [LazySym::StrongDef(&first)];
         let metadata = [GsymMeta {
             len: first.len() as u32,
-            _pad: 0,
+            flags: 0,
             h: hash,
             c: confirm,
         }];
