@@ -12,6 +12,7 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SectionFold};
 use bald_layout_assign::assign_addresses;
 use bald_resolve_types::Resolution;
+use rayon::prelude::*;
 
 use bald_layout_merge_types::MergeRoot;
 use bald_layout_options::Options;
@@ -686,6 +687,7 @@ fn relax_layout<'link>(
             .map(|bin| Prepared {
                 bin,
                 shape: first.shape,
+                jump_sites: first.jump_sites,
             }),
         None => None,
     };
@@ -708,6 +710,7 @@ fn relax_layout<'link>(
 struct Prepared<'link> {
     bin: bald_layout_bin_types::Bin<'link>,
     shape: bald_layout_dyn::DynShape,
+    jump_sites: Vec<Vec<bald_input_types::SectionRelocationId>>,
 }
 
 impl<'link> Prepared<'link> {
@@ -715,6 +718,7 @@ impl<'link> Prepared<'link> {
         Self {
             bin: self.bin.duplicate(storage),
             shape: self.shape.clone(),
+            jump_sites: self.jump_sites.clone(),
         }
     }
 }
@@ -856,13 +860,13 @@ fn prepare<'link>(
     let mut bin = bin_res?;
     dynamic_options.output.ibt_plt |= bin.metadata.x86_ibt;
     let shape_pre = Some(scan_res?);
-    // Dynamic-shape construction and .eh_frame reconstruction share no
-    // mutable state: the former appends output sections, while the latter
-    // only reads the already-final placements. Run them together to fill the
-    // pool through the serial-heavy shape block, then attach the rebuilt
-    // unwind sections in the deterministic tail below.
+    // Dynamic-shape construction, .eh_frame reconstruction and the jump-site
+    // scan share no mutable state: the first appends output sections, while
+    // the others only read the already-final placements. Run them together to
+    // fill the pool through the serial-heavy shape block, then attach the
+    // rebuilt unwind sections in the deterministic tail below.
     let has_eh_frame = bin.has_eh_frame;
-    let (shape, eh) = rayon::join(
+    let (shape, (eh, jump_sites)) = rayon::join(
         || {
             bald_layout_dyn::build_dynamic_shape(
                 files,
@@ -876,15 +880,30 @@ fn prepare<'link>(
             )
         },
         || {
-            if has_eh_frame {
-                bald_eh_frame::collect(files, resolution, &bin.placements)
-            } else {
-                Ok(Default::default())
-            }
+            rayon::join(
+                || {
+                    if has_eh_frame {
+                        bald_eh_frame::collect(files, resolution, &bin.placements)
+                    } else {
+                        Ok(Default::default())
+                    }
+                },
+                || -> Result<Vec<_>> {
+                    if !options.branch_sites {
+                        return Ok(Vec::new());
+                    }
+                    (files.par_iter().zip(&bin.placements))
+                        .map(|(obj, placements)| {
+                            bald_reloc::jump_sites(options.scan.arch, obj, placements)
+                        })
+                        .collect()
+                },
+            )
         },
     );
     let mut shape = shape?;
     let eh = eh?;
+    let jump_sites = jump_sites?;
     if !eh.frags.is_empty() {
         let sec = bin.outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
         let osec = &mut bin.outsecs.secs[sec.index()];
@@ -907,7 +926,11 @@ fn prepare<'link>(
         }
     }
     shape.eh = eh;
-    Ok(Prepared { bin, shape })
+    Ok(Prepared {
+        bin,
+        shape,
+        jump_sites,
+    })
 }
 
 #[expect(
@@ -924,7 +947,11 @@ fn finish<'link>(
     stubs: Option<Stubs<'_>>,
     deletions: Deletions,
 ) -> Result<Layout<'link>> {
-    let Prepared { mut bin, shape } = prepared;
+    let Prepared {
+        mut bin,
+        shape,
+        jump_sites,
+    } = prepared;
     if let Some(stubs) = stubs {
         stubs.patches.apply(inputs.files, &mut bin);
         stubs.islands.apply(&mut bin);
@@ -936,7 +963,7 @@ fn finish<'link>(
     // symbol values, and the symtab writers need no fold awareness at all.
     // Representatives are never themselves folded, so order is free.
     bald_layout_placement::apply_folds(&mut bin.placements, inputs.folds);
-    assign_addresses(
+    let mut layout = assign_addresses(
         bald_layout_assign::AssignInputs {
             storage: inputs.storage,
             diagnostics,
@@ -949,5 +976,7 @@ fn finish<'link>(
         resolution,
         bin,
         shape,
-    )
+    )?;
+    layout.relocations.jump_sites = jump_sites;
+    Ok(layout)
 }

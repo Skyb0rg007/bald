@@ -2,10 +2,9 @@
 mod retained;
 
 use anyhow::Result;
-use bald_elf::{
-    Arch, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE, STT_SECTION,
-};
-use bald_input_types::{FileRef, InputSectionId, InputSymbolId};
+use bald_elf::{Arch, SHF_WRITE, STT_SECTION};
+use bald_elf_abi::Rela;
+use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SectionRelocationId};
 use bald_output_apply_types::RelocationLayout;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
@@ -45,76 +44,59 @@ fn collect(
     files: &[FileRef],
     resolution: &Resolution,
     layout: &RelocationLayout<'_, '_>,
+    sites: &[Vec<SectionRelocationId>],
 ) -> Result<FxHashMap<u64, u64>> {
-    // aarch64_be too: its instructions are little-endian.
-    if !matches!(layout.arch, Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be) {
-        return Ok(FxHashMap::default());
-    }
-    let per_file: Vec<Result<FileEdges>> = files
+    // x86-64 relocates the displacement after the one-byte `jmp` opcode.
+    let (lead, bias) = if layout.arch == Arch::X86_64 {
+        (1, 4)
+    } else {
+        (0, 0)
+    };
+    let per_file: Vec<Result<FileEdges>> = sites
         .par_iter()
         .enumerate()
-        .map(|(fi, file)| {
+        .map(|(fi, sites)| {
+            let file = &files[fi];
             let mut edges = FileEdges::default();
-            for (si, section) in file.sections.iter().enumerate() {
-                if section.sh_flags & (SHF_EXECINSTR | SHF_WRITE) != SHF_EXECINSTR {
-                    continue;
+            let mut section: Option<(usize, &[Rela], Option<u64>)> = None;
+            for site in sites {
+                let si = site.section().index();
+                if section.is_none_or(|(current, ..)| current != si) {
+                    let placement = &layout.placements[fi][si];
+                    let base = placement
+                        .out_sec
+                        .output_section()
+                        .map(|output| &layout.outsecs[output.index()])
+                        .filter(|output| output.flags & SHF_WRITE == 0)
+                        .map(|output| output.addr + placement.offset);
+                    section = Some((si, file.relas_for(si)?, base));
                 }
-                let placement = &layout.placements[fi][si];
-                let Some(output) = placement.out_sec.output_section() else {
+                let Some((_, relas, Some(base))) = section else {
                     continue;
                 };
-                if layout.outsecs[output.index()].flags & SHF_WRITE != 0 {
+                let rela = &relas[site.relocation().index()];
+                // Consult relaxation deletions only for an actual jump.
+                if layout
+                    .deletions
+                    .section(InputSectionId::from_usize_unchecked(fi, si))
+                    .is_some_and(|d| d.erased(rela.r_offset))
+                {
                     continue;
                 }
-                let base = layout.outsecs[output.index()].addr + placement.offset;
-                let bytes = file.section_bytes(si)?;
-                for rela in file.relas_for(si)? {
-                    let off = rela.r_offset as usize;
-                    let start = match layout.arch {
-                        Arch::X86_64
-                            if matches!(rela.rtype(), R_X86_64_PC32 | R_X86_64_PLT32)
-                                && off > 0
-                                && bytes.get(off - 1) == Some(&0xe9)
-                                && bytes.get(off..off.saturating_add(4)).is_some() =>
-                        {
-                            off - 1
-                        }
-                        Arch::Aarch64 | Arch::Aarch64Be
-                            if rela.rtype() == R_AARCH64_JUMP26
-                                && bytes.get(off..off.saturating_add(4)).is_some_and(|b| {
-                                    u32::from_le_bytes(b.try_into().unwrap()) & 0xfc00_0000
-                                        == 0x1400_0000
-                                }) =>
-                        {
-                            off
-                        }
-                        _ => continue,
-                    };
-                    // Most executable relocations are calls or data references.
-                    // Consult relaxation deletions only for an actual jump.
-                    if layout
-                        .deletions
-                        .section(InputSectionId::from_usize_unchecked(fi, si))
-                        .is_some_and(|d| d.erased(rela.r_offset))
-                    {
-                        continue;
-                    }
-                    let Some((target, addend)) = resolved_target(
-                        files,
-                        resolution,
-                        layout,
-                        fi,
-                        rela.sym() as usize,
-                        rela.r_addend,
-                    ) else {
-                        continue;
-                    };
-                    let bias = if layout.arch == Arch::X86_64 { 4 } else { 0 };
-                    edges.push((
-                        base + start as u64,
-                        target.wrapping_add_signed(addend).wrapping_add(bias),
-                    ));
-                }
+                let Some((target, addend)) = resolved_target(
+                    files,
+                    resolution,
+                    layout,
+                    fi,
+                    rela.sym() as usize,
+                    rela.r_addend,
+                ) else {
+                    continue;
+                };
+                edges.push((
+                    base + rela.r_offset - lead,
+                    target.wrapping_add_signed(addend).wrapping_add(bias),
+                ));
             }
             Ok(edges)
         })
@@ -141,8 +123,13 @@ pub fn optimize(
     enabled: bool,
 ) -> Result<()> {
     if enabled {
-        layout.relocations.branch_routes =
-            collect(files, resolution, &RelocationLayout::from_layout(layout))?;
+        let sites = std::mem::take(&mut layout.relocations.jump_sites);
+        layout.relocations.branch_routes = collect(
+            files,
+            resolution,
+            &RelocationLayout::from_layout(layout),
+            &sites,
+        )?;
     }
     retained::rewrite(files, resolution, layout)
 }

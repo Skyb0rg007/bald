@@ -827,6 +827,8 @@ pub struct RelocationLayout {
     pub veneer_route: bald_veneer_routes::VeneerRoutes,
     /// Instructions moved out of line for the Cortex-A53 errata, by site.
     pub erratum_patches: Vec<bald_aarch64_errata::Patch>,
+    /// Per file: relocated jumps that branch chaining will resolve.
+    pub jump_sites: Vec<Vec<SectionRelocationId>>,
     /// Final destinations of immutable unconditional branch chains.
     pub branch_routes: FxHashMap<u64, u64>,
     pub x86_jump_flips: FxHashMap<InputSectionId, X86JumpFlip>,
@@ -932,6 +934,7 @@ mod placement_target_tests {
         const FLAT_LAYOUT_SIZE: usize = ORIGINAL_FLAT_LAYOUT_SIZE
             + std::mem::size_of::<Vec<LinkWarning<'static>>>()
             + std::mem::size_of::<FxHashMap<u64, u64>>() // branch_routes
+            + std::mem::size_of::<Vec<Vec<SectionRelocationId>>>() // jump_sites
             + std::mem::size_of::<FxHashMap<InputSectionId, X86JumpFlip>>()
             + std::mem::size_of::<(Vec<bald_aarch64_errata::Patch>, usize)>(); // stubs, scalars
         assert!(

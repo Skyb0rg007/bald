@@ -4,7 +4,9 @@
 //! and output crates so the counting and apply passes agree exactly.
 
 use anyhow::{Result, bail};
-use bald_elf::{Arch, STT_GNU_IFUNC};
+use bald_elf::{
+    Arch, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE, STT_GNU_IFUNC,
+};
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
 };
@@ -274,6 +276,58 @@ pub fn check_no_cross_refs<'link, 'names>(
         }
     }
     Ok(())
+}
+
+/// A relocated unconditional jump: x86-64 `jmp rel32`, whose displacement
+/// follows its one-byte opcode, or AArch64 `b` (little-endian on aarch64_be
+/// too). Judged from the relocation and instruction bytes alone.
+fn is_jump(arch: Arch, rtype: u32, offset: u64, bytes: &[u8]) -> bool {
+    let Some(off) = usize::try_from(offset).ok() else {
+        return false;
+    };
+    let Some(encoded) = off.checked_add(4).and_then(|end| bytes.get(off..end)) else {
+        return false;
+    };
+    match arch {
+        Arch::X86_64 => {
+            matches!(rtype, R_X86_64_PC32 | R_X86_64_PLT32) && off > 0 && bytes[off - 1] == 0xe9
+        }
+        Arch::Aarch64 | Arch::Aarch64Be => {
+            rtype == R_AARCH64_JUMP26
+                && u32::from_le_bytes([encoded[0], encoded[1], encoded[2], encoded[3]])
+                    & 0xfc00_0000
+                    == 0x1400_0000
+        }
+        _ => false,
+    }
+}
+
+/// Relocated jumps in one file's placed, non-writable executable sections,
+/// for branch chaining. Nothing here depends on addresses, so layout finds
+/// these while the pool is otherwise idle and chaining later reads only them.
+pub fn jump_sites(
+    arch: Arch,
+    obj: &ObjectFile,
+    placements: &[Placement],
+) -> Result<Vec<SectionRelocationId>> {
+    let mut sites = Vec::new();
+    if !matches!(arch, Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be) {
+        return Ok(sites);
+    }
+    for (si, section) in obj.sections.iter().enumerate() {
+        if section.sh_flags & (SHF_EXECINSTR | SHF_WRITE) != SHF_EXECINSTR
+            || placements[si].out_sec.output_section().is_none()
+        {
+            continue;
+        }
+        let bytes = obj.section_bytes(si)?;
+        for (ri, rela) in obj.relas_for(si)?.iter().enumerate() {
+            if is_jump(arch, rela.rtype(), rela.r_offset, bytes) {
+                sites.push(SectionRelocationId::from_usize_unchecked(si, ri));
+            }
+        }
+    }
+    Ok(sites)
 }
 
 pub fn scan_file(
