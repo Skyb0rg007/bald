@@ -298,6 +298,18 @@ fn mark_referenced_dso_definitions(
     after_reference: &[(GlobalId, FileId)],
     relevant: &mut FxHashSet<GlobalId>,
 ) {
+    // Resolution found a DSO-resolved global in that DSO's definitions, so
+    // only references that resolved elsewhere need the probes below.
+    let mut unproven = Vec::new();
+    for &(global_index, file) in after_reference {
+        match resolution.globals[global_index.index()].def {
+            Definition::Dynamic { source, .. } if source.dso().is_some() => {
+                relevant.insert(global_index);
+            }
+            _ => unproven.push((global_index, file)),
+        }
+    }
+    let after_reference = unproven.as_slice();
     let definition_count: usize = dsos.iter().map(|dso| dso.defs.len()).sum();
     if after_reference.len().saturating_mul(dsos.len()) <= definition_count {
         for &(global_index, _) in after_reference {
