@@ -3,8 +3,9 @@
 # Update these pins deliberately; benchmark runs must not follow a moving HEAD.
 set -eu
 REF=${BALD_REFERENCE:-/home/user/reference}
-MOLD_REV=0e9fa3df085572d61ba452a64118838856c201ba
-WILD_REV=dc695e66ef2dfdb48e8b0bedf41314f0e31d15c9
+MOLD_REV=a9c709b8a437c1e1627b065b771e32ce331ba363
+WILD_REV=c9fafac582978176fde6212cef7a6aa57a43b7d4
+RELD_REV=1b21f824b861c7b70cd475b477c21fe7370a4273
 
 checkout() {
     name=$1 url=$2 revision=$3
@@ -26,3 +27,4 @@ checkout() {
 mkdir -p "$REF"
 checkout mold https://github.com/rui314/mold.git "$MOLD_REV"
 checkout wild https://github.com/wild-linker/wild.git "$WILD_REV"
+checkout reld https://github.com/zackees/reld.git "$RELD_REV"

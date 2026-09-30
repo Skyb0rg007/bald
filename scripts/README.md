@@ -47,9 +47,9 @@ configuration. Short runs choose experiments; they do not establish wins.
 Reserve the full captured corpus and long paired runs against Mold and Wild
 for final qualification, and confirm remaining losses with targeted reruns.
 
-`scripts/update-benchmark-linkers.sh` checks out the Mold and Wild commits
+`scripts/update-benchmark-linkers.sh` checks out the Mold, Wild and Reld commits
 pinned in the script. It preserves build directories and refuses tracked
-local edits. To refresh, update both pins and rerun it; `setup.sh` uses the
+local edits. To refresh, update the pins and rerun it; `setup.sh` uses the
 same pins for new environments.
 
 `scripts/bench-scorecard.py` then rebuilds source- and corpus-matched PGO
