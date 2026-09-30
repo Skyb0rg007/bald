@@ -255,13 +255,18 @@ fn grouped(
     let entries = unsafe { entries.assume_init() };
     // Fingerprints only need their minimum input rank. Partition once into
     // independent hash tables instead of sorting every duplicate type record.
-    const SHARDS: usize = 32;
+    // A shard is the fingerprint's top bits. hashbrown tags buckets with the
+    // top seven bits of its hash and probes from the low ones, so give it the
+    // fingerprint rotated to keep both clear of the shard bits.
+    const SHARD_BITS: u32 = 7;
+    const SHARDS: usize = 1 << SHARD_BITS;
+    let table_hash = |hash: u64| hash.rotate_left(32);
     let batches: Vec<_> = entries
         .par_chunks(16384)
         .map(|batch| {
             let mut shards: [Vec<Entry>; SHARDS] = std::array::from_fn(|_| Vec::new());
             for &entry in batch {
-                shards[(entry.hash >> 59) as usize].push(entry);
+                shards[(entry.hash >> (u64::BITS - SHARD_BITS)) as usize].push(entry);
             }
             shards
         })
@@ -278,11 +283,15 @@ fn grouped(
                 // emit its representative now instead of looking it up again
                 // in a second pass over every duplicate record.
                 let representative = if let Some(previous) =
-                    table.find(entry.hash, |&(hash, _)| hash == entry.hash)
+                    table.find(table_hash(entry.hash), |&(hash, _)| hash == entry.hash)
                 {
                     previous.1
                 } else {
-                    table.insert_unique(entry.hash, (entry.hash, entry.rank), |&(hash, _)| hash);
+                    table.insert_unique(
+                        table_hash(entry.hash),
+                        (entry.hash, entry.rank),
+                        |&(hash, _)| table_hash(hash),
+                    );
                     entry.rank
                 };
                 // SAFETY: each unique input rank belongs to exactly one shard.
@@ -292,54 +301,10 @@ fn grouped(
     });
     drop(batches);
     phase("pe-pdb-types-group");
-    // The namespace is already encoded in every fingerprint and retained in
-    // each parsed record. This temporary rank table only needs the value.
-    let mut indices = vec![0u32; total];
-    let mut counts = [0usize; 2];
-    for (source, &start) in parsed.iter().zip(&starts) {
-        for (rank, &index) in source.order.iter().enumerate() {
-            let rank = start + rank;
-            if representatives[rank] as usize != rank {
-                continue;
-            }
-            let space = source.records[index].space;
-            let count = &mut counts[usize::from(space == Space::Id)];
-            let value = u32::try_from(*count)
-                .ok()
-                .and_then(|count| FIRST.checked_add(count))
-                .context("PDB type index overflow")?;
-            indices[rank] = value;
-            *count += 1;
-        }
-    }
-    let maps: Vec<Map> = parsed
-        .par_iter()
-        .zip(&starts)
-        .map(|(source, &start)| {
-            let mut records = vec![
-                Index {
-                    space: Space::Type,
-                    value: 0
-                };
-                source.records.len()
-            ];
-            for (rank, &index) in source.order.iter().enumerate() {
-                records[index] = Index {
-                    space: source.records[index].space,
-                    value: indices[representatives[start + rank] as usize],
-                };
-            }
-            Map {
-                records: records.into(),
-                id_start: source.id_start,
-            }
-        })
-        .collect();
-    drop(indices);
-    phase("pe-pdb-types-map");
-    // Canonical records keep their input rank order. A remapped record is its
-    // input padded to four bytes, so size each chunk of ranks first, then
-    // write every chunk straight into the final streams in parallel.
+    // Canonical records keep their input rank order, numbered separately per
+    // namespace. A remapped record is its input padded to four bytes, so size
+    // each chunk of ranks once; both numbering and the final streams then
+    // proceed in parallel from the chunks' prefix sums.
     const CHUNK: usize = 16 * 1024;
     let chunks: Vec<(usize, std::ops::Range<usize>)> = parsed
         .iter()
@@ -382,6 +347,62 @@ fn grouped(
             position
         })
         .collect();
+    ensure!(
+        next.iter().all(|&(count, _)| {
+            count == 0
+                || u32::try_from(count - 1)
+                    .ok()
+                    .and_then(|count| FIRST.checked_add(count))
+                    .is_some()
+        }),
+        "PDB type index overflow"
+    );
+    // The namespace is already encoded in every fingerprint and retained in
+    // each parsed record. This temporary rank table only needs the value.
+    let mut indices = vec![0u32; total];
+    {
+        let indices = SharedMut::new(&mut indices);
+        chunks
+            .par_iter()
+            .zip(&positions)
+            .for_each(|((source, ranks), &position)| {
+                let mut next = position.map(|(count, _)| count);
+                for rank in ranks.clone() {
+                    if let Some(record) = canonical(*source, rank) {
+                        let next = &mut next[usize::from(record.space == Space::Id)];
+                        // SAFETY: every input rank belongs to exactly one chunk.
+                        // The overflow check above bounds every value.
+                        unsafe { indices.write(starts[*source] + rank, FIRST + *next as u32) };
+                        *next += 1;
+                    }
+                }
+            });
+    }
+    let maps: Vec<Map> = parsed
+        .par_iter()
+        .zip(&starts)
+        .map(|(source, &start)| {
+            let mut records = vec![
+                Index {
+                    space: Space::Type,
+                    value: 0
+                };
+                source.records.len()
+            ];
+            for (rank, &index) in source.order.iter().enumerate() {
+                records[index] = Index {
+                    space: source.records[index].space,
+                    value: indices[representatives[start + rank] as usize],
+                };
+            }
+            Map {
+                records: records.into(),
+                id_start: source.id_start,
+            }
+        })
+        .collect();
+    drop(indices);
+    phase("pe-pdb-types-map");
     ensure!(
         next.iter().all(|&(_, bytes)| bytes <= u32::MAX as usize),
         "PDB type stream exceeds 4 GiB"
