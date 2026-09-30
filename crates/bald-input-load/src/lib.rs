@@ -87,14 +87,19 @@ impl<'a> InputContext<'a> {
             #[cfg(target_os = "linux")]
             shared_mappings: std::array::from_fn(|_| Mutex::new(FxHashMap::default())),
             read_medium_windows_inputs: AtomicBool::new(false),
-            read_cutoff: bald_performance_policy::input::PRODUCTION.read_cutoff(None),
+            read_cutoff: bald_performance_policy::input::PRODUCTION.read_cutoff(None, None),
         }
     }
 
-    /// Size the read-versus-map cutoff from the link's total input size.
-    pub fn with_read_cutoff(mut self, total_input_bytes: Option<u64>) -> Self {
+    /// Size the read-versus-map cutoff from the link's total input size and
+    /// worker-pool width.
+    pub fn with_read_cutoff(
+        mut self,
+        total_input_bytes: Option<u64>,
+        workers: Option<usize>,
+    ) -> Self {
         self.read_cutoff =
-            bald_performance_policy::input::PRODUCTION.read_cutoff(total_input_bytes);
+            bald_performance_policy::input::PRODUCTION.read_cutoff(total_input_bytes, workers);
         self
     }
 

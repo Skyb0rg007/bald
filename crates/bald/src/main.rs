@@ -541,7 +541,10 @@ fn run() -> std::result::Result<(), CliFailure> {
         input_remap,
     )
     .with_sysroot(parsed.elf.linking.sysroot.as_deref())
-    .with_read_cutoff(full_input_bytes);
+    .with_read_cutoff(
+        full_input_bytes,
+        initial_pool.as_ref().map(rayon::ThreadPool::current_num_threads),
+    );
     let output_transaction = OutputTransaction::default();
     let execution = bald_elf_driver::LinkExecution {
         runtime: bald_elf_prepare::LinkRuntime {
