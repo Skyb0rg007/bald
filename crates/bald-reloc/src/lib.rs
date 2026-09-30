@@ -278,28 +278,76 @@ pub fn check_no_cross_refs<'link, 'names>(
     Ok(())
 }
 
-/// A relocated unconditional jump: x86-64 `jmp rel32`, whose displacement
-/// follows its one-byte opcode, or AArch64 `b` (little-endian on aarch64_be
-/// too). Judged from the relocation and instruction bytes alone.
+/// An unconditional jump instruction starts at `start`: x86-64 `jmp rel32`
+/// or AArch64 `b` (little-endian on aarch64_be too).
+fn jump_opcode(arch: Arch, bytes: &[u8], start: usize) -> bool {
+    match arch {
+        Arch::X86_64 => bytes.get(start) == Some(&0xe9) && start + 5 <= bytes.len(),
+        Arch::Aarch64 | Arch::Aarch64Be => bytes
+            .get(start..start.saturating_add(4))
+            .and_then(|word| word.try_into().ok())
+            .is_some_and(|word| u32::from_le_bytes(word) & 0xfc00_0000 == 0x1400_0000),
+        _ => false,
+    }
+}
+
+/// A relocated unconditional jump, judged from the relocation and the
+/// instruction bytes alone. x86-64 relocates the displacement after the
+/// one-byte opcode.
 fn is_jump(arch: Arch, rtype: u32, offset: u64, bytes: &[u8]) -> bool {
-    let Some(off) = usize::try_from(offset).ok() else {
-        return false;
-    };
-    let Some(encoded) = off.checked_add(4).and_then(|end| bytes.get(off..end)) else {
+    let Ok(off) = usize::try_from(offset) else {
         return false;
     };
     match arch {
         Arch::X86_64 => {
-            matches!(rtype, R_X86_64_PC32 | R_X86_64_PLT32) && off > 0 && bytes[off - 1] == 0xe9
+            matches!(rtype, R_X86_64_PC32 | R_X86_64_PLT32)
+                && off > 0
+                && jump_opcode(arch, bytes, off - 1)
         }
         Arch::Aarch64 | Arch::Aarch64Be => {
-            rtype == R_AARCH64_JUMP26
-                && u32::from_le_bytes([encoded[0], encoded[1], encoded[2], encoded[3]])
-                    & 0xfc00_0000
-                    == 0x1400_0000
+            rtype == R_AARCH64_JUMP26 && jump_opcode(arch, bytes, off)
         }
         _ => false,
     }
+}
+
+/// Placed, non-writable executable sections: the only code chaining reads.
+fn chained_section(obj: &ObjectFile, placements: &[Placement], si: usize) -> bool {
+    obj.sections
+        .get(si)
+        .is_some_and(|section| section.sh_flags & (SHF_EXECINSTR | SHF_WRITE) == SHF_EXECINSTR)
+        && placements
+            .get(si)
+            .is_some_and(|placement| placement.out_sec.output_section().is_some())
+}
+
+/// Whether some jump in this file could be the destination of another jump.
+/// Jumps reach symbols (or a section symbol plus an addend), so a chain needs
+/// a jump instruction exactly at a symbol's address or a section's start;
+/// most links have none and skip the relocation walk of `jump_sites`. Only
+/// an unnamed mid-section jump target escapes this check.
+pub fn has_jump_target(arch: Arch, obj: &ObjectFile, placements: &[Placement]) -> Result<bool> {
+    if !matches!(arch, Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be) {
+        return Ok(false);
+    }
+    for si in 0..obj.sections.len() {
+        if chained_section(obj, placements, si) && jump_opcode(arch, obj.section_bytes(si)?, 0) {
+            return Ok(true);
+        }
+    }
+    for (index, symbol) in obj.symbols.iter().enumerate() {
+        let Some(si) = obj.sym_real_section(index).map(|section| section.index()) else {
+            continue;
+        };
+        let Ok(start) = usize::try_from(symbol.st_value) else {
+            continue;
+        };
+        if chained_section(obj, placements, si) && jump_opcode(arch, obj.section_bytes(si)?, start)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Relocated jumps in one file's placed, non-writable executable sections,
@@ -314,10 +362,8 @@ pub fn jump_sites(
     if !matches!(arch, Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be) {
         return Ok(sites);
     }
-    for (si, section) in obj.sections.iter().enumerate() {
-        if section.sh_flags & (SHF_EXECINSTR | SHF_WRITE) != SHF_EXECINSTR
-            || placements[si].out_sec.output_section().is_none()
-        {
+    for si in 0..obj.sections.len() {
+        if !chained_section(obj, placements, si) {
             continue;
         }
         let bytes = obj.section_bytes(si)?;

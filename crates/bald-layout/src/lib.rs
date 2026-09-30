@@ -889,7 +889,15 @@ fn prepare<'link>(
                     }
                 },
                 || -> Result<Vec<_>> {
-                    if !options.branch_sites {
+                    let arch = options.scan.arch;
+                    let targets = || {
+                        (files.par_iter().zip(&bin.placements))
+                            .map(|(obj, placements)| {
+                                bald_reloc::has_jump_target(arch, obj, placements)
+                            })
+                            .try_reduce(|| false, |a, b| Ok(a || b))
+                    };
+                    if !options.branch_sites || !targets()? {
                         return Ok(Vec::new());
                     }
                     (files.par_iter().zip(&bin.placements))
