@@ -283,11 +283,17 @@ impl AlignArena {
         self.owner.get() == storage.id
     }
 
-    /// Block size: one transparent huge page, so small input files read into
-    /// the arena fault once per block rather than once per 4 KiB page.
+    /// First block size; each later block doubles, up to `MAX_BLOCK_SHIFT`.
     const BLOCK: usize = 2 * 1024 * 1024;
     /// Largest block growth step: 2 MiB << 4 = 32 MiB.
     const MAX_BLOCK_SHIFT: u32 = 4;
+    /// Smallest block given transparent huge pages. A huge-page fault zeroes
+    /// all 2 MiB at once, on whichever worker touches it first, and every
+    /// worker's partly used page is zeroed in full. On links that fit in a
+    /// few blocks per worker that cost 1-2 ms of a 5-20 ms link at 16
+    /// threads. Only arenas that have already grown past 14 MiB, or single
+    /// allocations this large, use enough of each page to repay it.
+    const HUGE_ADVICE_MIN: usize = 16 * 1024 * 1024;
     pub const fn new() -> Self {
         let dangling = std::ptr::dangling_mut::<u64>().cast::<u8>();
         AlignArena {
@@ -480,15 +486,36 @@ impl AlignArena {
         }
     }
 
-    /// mmap a zeroed block, 2 MiB-aligned (by over-mapping and trimming) so
-    /// THP can back it. The block stays mapped until its owner is destroyed.
+    /// Keep a block below `HUGE_ADVICE_MIN` on small pages even where THP is
+    /// enabled system-wide.
+    #[inline]
+    #[cfg(unix)]
+    fn advise_small(_addr: *mut u8, _size: usize) {
+        #[cfg(target_os = "linux")]
+        unsafe {
+            libc::madvise(_addr.cast(), _size, libc::MADV_NOHUGEPAGE);
+        }
+    }
+
+    /// mmap a zeroed block. Large blocks are 2 MiB-aligned (by over-mapping
+    /// and trimming) so THP can back them. The block stays mapped until its
+    /// owner is destroyed.
     #[cfg(unix)]
     fn map_block<'link>(storage: &'link StorageOwner, bytes: usize) -> ArenaBlock<'link> {
         const HUGE: usize = 2 * 1024 * 1024;
-        // Sub-huge requests (the staging buffer) skip the alignment dance:
-        // they cannot be THP-backed anyway, and the trims cost two syscalls.
-        if bytes < HUGE {
+        // Darwin has no advice to withhold, so only its alignment matters.
+        let small_pages = if cfg!(target_os = "linux") {
+            Self::HUGE_ADVICE_MIN
+        } else {
+            HUGE
+        };
+        // Small-page blocks skip the alignment dance: THP will not back
+        // them, and the trims cost two syscalls.
+        if bytes < small_pages {
             if let Some(raw) = map_anonymous(bytes) {
+                if bytes >= HUGE {
+                    Self::advise_small(raw, bytes);
+                }
                 unsafe {
                     let mapping = storage.retain_mapping(Mapping::new(raw, bytes, 1));
                     return ArenaBlock {
