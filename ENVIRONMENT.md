@@ -11,7 +11,7 @@ option where one exists.
 | `BALD_CACHE` | unset, `0`/`off`, or a path | Uses the default per-output cache, disables caching, or selects a shared cache. |
 | `RAYON_NUM_THREADS` | positive integer | Overrides automatic worker-pool sizing when `--threads` is absent. |
 | `BALD_LTO_ADAPTER` | path | Selects the LLVM LTO adapter, like `--lto-adapter=PATH` (see [the adapter](crates/bald-llvm-lto-adapter/README.md)). |
-| `BALD_LARGE_PAGES` | `0` | Windows only: disables large-page allocation. |
+| `BALD_LARGE_PAGES` | `0` | Windows only: disables large-page allocation, which is otherwise used when the account may lock pages in memory (see the [README](README.md#usage)). |
 
 ## Routing capture
 

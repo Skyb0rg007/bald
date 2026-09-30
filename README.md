@@ -27,6 +27,14 @@ bald -o <output> [-e <entry>] [-L <dir>] [-l <name>] [--stats] <objects/archives
 
 Environment variables are documented in [ENVIRONMENT.md](ENVIRONMENT.md).
 
+On Windows, Bald allocates large pages when the account holds the *Lock pages
+in memory* right (`SeLockMemoryPrivilege`). Large links (Clang, LLD, Blender)
+took about 30% less time with it in our measurements; small links gain less.
+An administrator grants it under Local Security Policy → Local Policies → User
+Rights Assignment (or through Group Policy); it takes effect at the next
+sign-in. Without it, or when memory is too fragmented to supply large pages,
+Bald uses ordinary pages.
+
 ## Development
 
 Install uv, then provision the pinned Python once (developer tooling never
