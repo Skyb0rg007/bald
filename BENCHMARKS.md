@@ -133,6 +133,35 @@ shipped PGO build of `a86fd2f8` against Mold 2.42.1: 84 of 84 cases won
 (21 workloads × fresh/reused output × fork/no-fork). The geometric-mean
 Mold/Bald ratio is 1.470; the lowest interval bound is 1.055.
 
+### PE/COFF (Windows)
+
+Native Windows links of public applications, replayed from captured link
+commands with `scripts/bench-windows-apps.py`. Each is a fresh full link with
+a full PDB, `BALD_CACHE=0` and warm inputs. Every output passed native runtime
+and LLDB debugger checks. Medians of eight balanced rounds; ratios are
+rival/Bald with 95% bootstrap intervals.
+
+[2026-09-30](scripts/results/windows-2026-09-30/README.md), Bald `24e460be`
+against RAD 0.9.28-alpha (ordinary and large pages) and LLD 22.1.8 on a Ryzen
+9 9900X (24 logical CPUs). "Fastest RAD" is RAD's faster configuration for
+each workload. Bald wins every row, and 47 of 48 rounds against the faster RAD:
+
+| Program | Bald | Fastest RAD/Bald | LLD/Bald |
+|---|---:|---:|---:|
+| SQLite 3.50.4 | 32.4 ms | 1.66 [1.65, 1.71] | 2.22 [2.17, 2.27] |
+| ripgrep 15.1.0 | 88.8 ms | 1.44 [1.42, 1.46] | 2.05 [2.04, 2.06] |
+| Godot 4.4.1 | 0.822 s | 1.49 [1.48, 1.52] | 2.83 [2.82, 2.87] |
+| Clang 22.1.8 | 0.958 s | 1.44 [1.41, 1.47] | 2.15 [2.09, 2.18] |
+| LLD 22.1.8 | 0.578 s | 1.45 [1.44, 1.47] | 2.12 [2.09, 2.13] |
+| Blender 4.5.3 | 1.878 s | 1.28 [1.24, 1.46] | 1.78 [1.74, 2.04] |
+
+Blender's one lost round is a slow sample: both large-page linkers varied on
+that workload. Chromium is not in this run. In the
+[2026-09-09 comparison](scripts/results/windows-2026-09-09/final-full-link-summary.md)
+(Bald `8ae38e3d`, Ryzen 9 7950X) it linked in 16.02 s against 28.29 s for RAD
+with large pages and 23.91 s for LLD. See the
+[Windows runbook](scripts/windows-perf.md) for workloads and rules.
+
 ### Mach-O
 
 The macOS protocol unlinks the output before every sample, disables Bald's
