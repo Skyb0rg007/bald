@@ -6,6 +6,7 @@
 use anyhow::{Result, bail};
 use bald_elf::{
     Arch, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE, STT_GNU_IFUNC,
+    STT_SECTION,
 };
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
@@ -322,23 +323,32 @@ fn chained_section(obj: &ObjectFile, placements: &[Placement], si: usize) -> boo
 }
 
 /// Whether some jump in this file could be the destination of another jump.
-/// Jumps reach symbols (or a section symbol plus an addend), so a chain needs
-/// a jump instruction exactly at a symbol's address or a section's start;
-/// most links have none and skip the relocation walk of `jump_sites`. Only
-/// an unnamed mid-section jump target escapes this check.
+/// Jumps reach symbols (a section's start through its section symbol), so a
+/// chain needs a jump exactly at a symbol's address; most links have none and
+/// skip the relocation walk of `jump_sites`. A jump alone is a trampoline of
+/// at most `TRAMPOLINE_MAX` bytes, so only symbols that small, or unsized
+/// (assembly labels), have their first instruction read. Only an unnamed
+/// mid-section jump target escapes this check.
 pub fn has_jump_target(arch: Arch, obj: &ObjectFile, placements: &[Placement]) -> Result<bool> {
+    const TRAMPOLINE_MAX: u64 = 8;
     if !matches!(arch, Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be) {
         return Ok(false);
     }
-    for si in 0..obj.sections.len() {
-        if chained_section(obj, placements, si) && jump_opcode(arch, obj.section_bytes(si)?, 0) {
-            return Ok(true);
-        }
-    }
     for (index, symbol) in obj.symbols.iter().enumerate() {
+        if symbol.st_size > TRAMPOLINE_MAX {
+            continue;
+        }
         let Some(si) = obj.sym_real_section(index).map(|section| section.index()) else {
             continue;
         };
+        if symbol.sym_type() == STT_SECTION
+            && obj
+                .sections
+                .get(si)
+                .is_none_or(|section| section.sh_size > TRAMPOLINE_MAX)
+        {
+            continue;
+        }
         let Ok(start) = usize::try_from(symbol.st_value) else {
             continue;
         };
