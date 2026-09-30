@@ -11,6 +11,7 @@ bald-coff-types = { path = "../bald-coff-types" }
 bald-name-table = { path = "../bald-name-table" }
 rustc-hash.workspace = true
 hashbrown.workspace = true
+rayon.workspace = true
 
 [dev-dependencies]
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }

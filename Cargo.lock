@@ -4812,6 +4812,7 @@ dependencies = [
  "bald-name-table",
  "bald-pe-driver-lto",
  "hashbrown 0.15.5",
+ "rayon",
  "rustc-hash",
 ]
 

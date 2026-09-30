@@ -45,27 +45,12 @@ pub fn prepare<'a>(
         .par_iter()
         .map(|data| coff_archive::is_archive(data).then(|| coff_archive::Archive::parse(data)))
         .collect();
+    let mut parsed = Vec::new();
     for (offset, archive) in indexed.into_iter().enumerate() {
         let i = *indexed_inputs + offset;
         let d = datas[i];
         if let Some(archive) = archive {
-            let ar = archive?;
-            for (name, off) in ar.index {
-                let id = names.intern_borrowed(name);
-                if id >= ar_index.len() {
-                    ar_index.resize(id + 1, None);
-                }
-                if ar_index[id].is_none() {
-                    unchanged = unchanged && !missing_definers.contains(&id);
-                    ar_index[id] = Some((i, off));
-                }
-            }
-            archives.insert(
-                i,
-                CachedArchive {
-                    members: ar.members,
-                },
-            );
+            parsed.push((i, archive?));
         } else if coff::is_coff(d) {
             object_slots.push(i);
         } else if bald_llvm_lto::is_bitcode(d) {
@@ -77,6 +62,30 @@ pub fn prepare<'a>(
                 paths[i].display()
             );
         }
+    }
+    let batch = parsed
+        .iter()
+        .flat_map(|(_, ar)| {
+            ar.index
+                .iter()
+                .map(|&(name, _)| std::borrow::Cow::Borrowed(name))
+        })
+        .collect();
+    let mut ids = names.intern_all(batch).into_iter();
+    ar_index.resize(ar_index.len().max(names.symbol_count()), None);
+    for (i, ar) in parsed {
+        for ((_, off), id) in ar.index.into_iter().zip(ids.by_ref()) {
+            if ar_index[id].is_none() {
+                unchanged = unchanged && !missing_definers.contains(&id);
+                ar_index[id] = Some((i, off));
+            }
+        }
+        archives.insert(
+            i,
+            CachedArchive {
+                members: ar.members,
+            },
+        );
     }
     *indexed_inputs = datas.len();
     phase("pe-archive-index");

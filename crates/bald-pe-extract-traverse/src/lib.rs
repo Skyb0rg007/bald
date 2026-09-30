@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use bald_pe_driver_lto::lto;
 use bald_pe_extract_types::{
-    ArchiveSymbols, ExtractionCache, ParsedCoff, cached_archive_symbols, coff_local_export_target,
+    ArchiveSymbols, ExtractionCache, ParsedCoff, PlannedSymbols, cached_archive_symbols,
+    cached_archive_symbols_all, coff_local_export_target,
 };
 pub struct Input<'ctx, 'lto, 'a> {
     pub paths: &'ctx [std::path::PathBuf],
@@ -38,7 +39,7 @@ pub fn extract<'a>(
         object_slots,
         definers: ar_index,
         archives,
-        summaries: cached_summaries,
+        symbols: symbol_cache,
         objects: cached_objects,
         missing_definers,
         ..
@@ -46,13 +47,12 @@ pub fn extract<'a>(
     let mut imports: Vec<coff_archive::ShortImport> = Vec::new();
     // Cache compact symbol IDs once per object. Repeated reachability rounds
     // must not clone and rehash every long C++ name in the corpus.
-    let mut summaries: Vec<_> = objects
+    let keyed: Vec<_> = objects
         .iter()
         .zip(object_slots.iter())
-        .map(|(object, &slot)| {
-            cached_archive_symbols(object, (slot, u64::MAX), names, cached_summaries)
-        })
+        .map(|(object, &slot)| (object.as_ref(), (slot, u64::MAX)))
         .collect();
+    let mut summaries = cached_archive_symbols_all(&keyed, names, symbol_cache);
     phase("pe-archive-names");
     // A command-line local export is the same liveness root as an embedded
     // `.drectve` export. Forwarders name another DLL and therefore pull no
@@ -150,6 +150,7 @@ pub fn extract<'a>(
                     && rayon::current_num_threads() > 1
                     && prefetched_archives.insert(loc.0)
                 {
+                    let known = &*names;
                     let parsed: Vec<_> = members
                         .par_iter()
                         .filter_map(|(offset, member)| {
@@ -165,10 +166,18 @@ pub fn extract<'a>(
                                 bytes,
                             )
                             .ok()
-                            .map(|object| (key, Arc::new(object)))
+                            .map(|object| {
+                                // Hash and look up the member's names now,
+                                // off the serial selection path.
+                                let planned = PlannedSymbols::new(&object, known);
+                                (key, Arc::new(object), planned)
+                            })
                         })
                         .collect();
-                    cached_objects.extend(parsed);
+                    for (key, object, planned) in parsed {
+                        cached_objects.insert(key, object);
+                        symbol_cache.planned.insert(key, planned);
+                    }
                 }
                 let member = members
                     .binary_search_by_key(&loc.1, |(offset, _)| *offset)
@@ -223,7 +232,7 @@ pub fn extract<'a>(
                     cached_objects.insert(loc, object.clone());
                     object
                 };
-                let symbols = cached_archive_symbols(&object, loc, names, cached_summaries);
+                let symbols = cached_archive_symbols(&object, loc, names, symbol_cache);
                 let selected = symbols.clone();
                 summaries.push(symbols);
                 objects.push(object);
