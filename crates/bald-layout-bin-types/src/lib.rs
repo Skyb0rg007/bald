@@ -181,4 +181,7 @@ pub struct BinCore<'link> {
     pub link_warnings: Vec<LinkWarning<'link>>,
     pub has_eh_frame: bool,
     pub prescanned: Option<PreDedup<'link>>,
+    /// Fragment liveness `bald_layout_bin_merge_finish::gc_prescanned`
+    /// computed for `prescanned` beside packing, when it ran.
+    pub merge_gc: Option<Option<Vec<bool>>>,
 }

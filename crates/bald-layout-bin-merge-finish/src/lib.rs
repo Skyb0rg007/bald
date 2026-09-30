@@ -9,8 +9,10 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile, SymbolId};
-use bald_layout_bin_merge_core::MergeInputId;
-use bald_layout_bin_merge_dedup::{MergeNameId, PreDedupN};
+use bald_layout_bin_merge_core::{
+    LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, MergeInputId, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS,
+};
+use bald_layout_bin_merge_dedup::{MergeNameId, PreDedup, PreDedupN};
 use bald_layout_merge_types::{
     FragMap, MergeFrag, MergeMapId, MergeRoot, MergeWrite, MergeWritePlan, MergeWritePlanBuilder,
     OutputSectionId,
@@ -171,7 +173,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     pd: &mut PreDedupN<'link, OFFSETS>,
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
-    placements: &[&'link mut [Placement]],
+    dropped: &(dyn Fn(usize, usize) -> bool + Sync),
     merge_inputs: &[InputSectionId],
     script: Option<&bald_script_sections::Sections>,
     merge_roots: Option<&[MergeRoot]>,
@@ -303,10 +305,8 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             .map(|root| {
                 let source_obj = files[root.file.index()];
                 let source = root.source_section.index();
-                let Some(placement) = placements[root.file.index()].get(source) else {
-                    return Ok(());
-                };
-                if placement.out_sec == DROPPED
+                if source >= source_obj.sections.len()
+                    || dropped(root.file.index(), source)
                     || source_obj.sections[source].sh_flags & SHF_ALLOC == 0
                 {
                     return Ok(());
@@ -374,10 +374,8 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             .par_iter()
             .enumerate()
             .map(|(fi, obj)| {
-                for (source, placement) in placements[fi].iter().enumerate() {
-                    if placement.out_sec == DROPPED
-                        || obj.sections[source].sh_flags & SHF_ALLOC == 0
-                    {
+                for source in 0..obj.sections.len() {
+                    if dropped(fi, source) || obj.sections[source].sh_flags & SHF_ALLOC == 0 {
                         continue;
                     }
                     scan_source(fi, obj, source)?;
@@ -586,11 +584,51 @@ pub struct MergeDedupContext<'a, 'opts, 'link> {
     pub merge_roots: Option<&'a [MergeRoot]>,
 }
 
+/// Fragment liveness for a prescanned dedup, computed before binning places
+/// any section: `dropped(file, section)` must say exactly which sections the
+/// placements will mark `DROPPED`. `finish_merge_dedup` then takes the result.
+pub fn gc_prescanned<'link>(
+    dedup: &mut PreDedup<'link>,
+    context: MergeDedupContext<'_, '_, 'link>,
+    dropped: &(dyn Fn(usize, usize) -> bool + Sync),
+) -> Result<Option<Vec<bool>>> {
+    let MergeDedupContext {
+        files,
+        resolution,
+        script,
+        merge_inputs,
+        merge_roots,
+        ..
+    } = context;
+    match dedup {
+        PreDedup::Small(pd) => gc_merge_fragments::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(
+            pd,
+            files,
+            resolution,
+            dropped,
+            merge_inputs,
+            script,
+            merge_roots,
+        ),
+        PreDedup::Large(pd) => gc_merge_fragments::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
+            pd,
+            files,
+            resolution,
+            dropped,
+            merge_inputs,
+            script,
+            merge_roots,
+        ),
+    }
+}
+
+/// `gc_done` carries `gc_prescanned`'s result when it already ran.
 pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     mut pd: PreDedupN<'link, OFFSETS>,
     context: MergeDedupContext<'_, '_, 'link>,
+    gc_done: Option<Option<Vec<bool>>>,
     outsecs: &mut OutSecs,
-    placements: &mut Vec<&'link mut [Placement]>,
+    placements: &mut [&'link mut [Placement]],
     merge: &mut Vec<FragMap<'link>>,
 ) -> Result<(bool, MergeWritePlan<'link>)> {
     let MergeDedupContext {
@@ -619,18 +657,22 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
         }
     }
-    let filtered_names = if gc_sections {
-        gc_merge_fragments::<SHARDS, OFFSETS>(
+    let filtered_names = match gc_done {
+        Some(names) => names,
+        None if gc_sections => gc_merge_fragments::<SHARDS, OFFSETS>(
             &mut pd,
             files,
             resolution,
-            placements,
+            &|file, section| {
+                placements[file]
+                    .get(section)
+                    .is_none_or(|p| p.out_sec == DROPPED)
+            },
             merge_inputs,
             script,
             merge_roots,
-        )?
-    } else {
-        None
+        )?,
+        None => None,
     };
     let PreDedupN {
         scanned,

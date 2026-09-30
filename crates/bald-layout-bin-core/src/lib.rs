@@ -8,7 +8,7 @@ use anyhow::Result;
 use bald_input_storage::LinkStorage;
 
 use bald_input_types::FileRef;
-use bald_layout_bin_classify::PreClass;
+use bald_layout_bin_classify::{PreClass, PreSec};
 use bald_layout_bin_merge_dedup::Prescanned;
 use bald_layout_bin_types::BinCore;
 use bald_layout_placement::Deletions;
@@ -40,7 +40,11 @@ pub struct BinOptions<'a> {
     reason = "single-use phase handoff preserves inline ownership; this enum is never collected"
 )]
 pub enum MergePreparation<'a, 'link> {
-    Deduplicated(Prescanned<'link>),
+    /// With `MergeGc` on a section-GC link, fragment liveness is computed
+    /// beside packing rather than serially after it.
+    Deduplicated(Prescanned<'link>, Option<MergeGc<'a, 'link>>),
+    /// Deduplicated work the caller attaches after binning.
+    Deferred,
     Pipeline {
         loaded_indices: &'a [usize],
         scans: &'a bald_layout_bin_merge_scan::MergePipeline<'link>,
@@ -49,6 +53,13 @@ pub enum MergePreparation<'a, 'link> {
     /// shrunken code lands, and keeps every other placement (see
     /// `bald_layout_bin_types::Bin::graft_code`).
     Skip,
+}
+
+/// What merge-fragment GC reads beyond the prescanned dedup.
+#[derive(Clone, Copy)]
+pub struct MergeGc<'a, 'link> {
+    pub resolution: &'a bald_resolve_types::Resolution<'link>,
+    pub merge_roots: Option<&'a [bald_layout_merge_types::MergeRoot]>,
 }
 
 /// Classify input sections, fold them into output sections, and scatter their
@@ -73,9 +84,55 @@ pub fn bin_core<'link>(
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();
     let parallel = bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections);
     let mut core = if !opts.relocatable && parallel && opts.unique.is_none() {
-        parallel::bin(
-            storage, cache, files, discarded, opts, deletions, pre, prescanned,
-        )
+        match (prescanned, pre) {
+            (Some(MergePreparation::Deduplicated(mut ps, Some(gc))), Some(pre)) => {
+                // Packing marks a section DROPPED exactly when classification
+                // left it out, the discard mask covers it, or it is a
+                // property/attributes note; fragment GC reads nothing else of
+                // the placements, so it runs beside packing.
+                let placed = placed_sections(files, discarded, &pre);
+                let context = bald_layout_bin_merge_finish::MergeDedupContext {
+                    storage,
+                    files,
+                    resolution: gc.resolution,
+                    gc_sections: true,
+                    script: opts.script,
+                    merge_inputs: &ps.merge_inputs,
+                    merge_roots: gc.merge_roots,
+                };
+                let dropped = |file: usize, section: usize| !placed[file][section];
+                let (core, live) = rayon::join(
+                    || {
+                        let prescanned = Some(MergePreparation::Deferred);
+                        parallel::bin(
+                            storage,
+                            cache,
+                            files,
+                            discarded,
+                            opts,
+                            deletions,
+                            Some(pre),
+                            prescanned,
+                        )
+                    },
+                    || {
+                        bald_layout_bin_merge_finish::gc_prescanned(
+                            &mut ps.dedup,
+                            context,
+                            &dropped,
+                        )
+                    },
+                );
+                let mut core = core?;
+                debug_assert_eq!(core.merge_inputs, ps.merge_inputs);
+                core.merge_gc = Some(live?);
+                core.prescanned = Some(ps.dedup);
+                Ok(core)
+            }
+            (prescanned, pre) => parallel::bin(
+                storage, cache, files, discarded, opts, deletions, pre, prescanned,
+            ),
+        }
     } else {
         serial::bin(storage, files, discarded, opts, deletions)
     }?;
@@ -84,4 +141,26 @@ pub fn bin_core<'link>(
         zero_to_bss::split_nobits(&mut core, files, deletions);
     }
     Ok(core)
+}
+
+/// Per file: which sections packing will place (not `DROPPED`).
+fn placed_sections(
+    files: &[FileRef<'_>],
+    discarded: &[Option<Vec<bool>>],
+    pre: &PreClass<'_>,
+) -> Vec<Vec<bool>> {
+    use rayon::prelude::*;
+    files
+        .par_iter()
+        .enumerate()
+        .map(|(fi, obj)| {
+            let mut placed = vec![false; obj.sections.len()];
+            let mask = discarded[fi].as_deref();
+            for (shndx, class) in pre.per_file[fi].active.iter() {
+                placed[shndx] = !mask.is_some_and(|mask| mask[shndx])
+                    && matches!(class, PreSec::Merge | PreSec::EhFrame | PreSec::Place(_));
+            }
+            placed
+        })
+        .collect()
 }

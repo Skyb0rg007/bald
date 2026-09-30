@@ -16,6 +16,8 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
 bald-layout-bin-merge-dedup = { path = "../bald-layout-bin-merge-dedup" }
+bald-layout-bin-merge-finish = { path = "../bald-layout-bin-merge-finish" }
+bald-resolve-types = { path = "../bald-resolve-types" }
 bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-bin-script = { path = "../bald-layout-bin-script" }

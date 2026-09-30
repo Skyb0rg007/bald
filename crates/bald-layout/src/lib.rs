@@ -826,7 +826,13 @@ fn prepare<'link>(
                     bin_core,
                     deletions,
                     Some(class),
-                    Some(bald_layout_bin_core::MergePreparation::Deduplicated(merge)),
+                    Some(bald_layout_bin_core::MergePreparation::Deduplicated(
+                        merge,
+                        (options.bin_finish.gc_sections).then_some(bald_layout_bin_core::MergeGc {
+                            resolution,
+                            merge_roots,
+                        }),
+                    )),
                 )
             }
             None => bald_layout_bin_core::bin_core(

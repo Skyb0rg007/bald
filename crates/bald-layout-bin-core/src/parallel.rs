@@ -177,7 +177,11 @@ pub(super) fn bin<'link>(
             fold();
             None
         }
-        Some(MergePreparation::Deduplicated(ps)) => {
+        Some(MergePreparation::Deferred) => {
+            fold();
+            None
+        }
+        Some(MergePreparation::Deduplicated(ps, _)) => {
             // Computed concurrently with the gc mark from the same
             // classification, so the merge-input lists must agree.
             debug_assert_eq!(ps.merge_inputs, merge_inputs);
@@ -348,5 +352,6 @@ pub(super) fn bin<'link>(
         link_warnings,
         has_eh_frame,
         prescanned,
+        merge_gc: None,
     })
 }

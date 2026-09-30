@@ -328,6 +328,7 @@ pub(super) fn bin<'link>(
         link_warnings,
         has_eh_frame,
         prescanned: None,
+        merge_gc: None,
     })
 }
 

@@ -121,6 +121,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         link_warnings,
         has_eh_frame,
         prescanned,
+        merge_gc,
     } = core;
     let relocatable = opts.relocatable;
     let scripted = opts.script.is_some();
@@ -257,6 +258,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             PreDedup::Small(pd) => finish_merge_dedup::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(
                 pd,
                 context,
+                merge_gc,
                 &mut outsecs,
                 &mut placements,
                 &mut merge,
@@ -264,6 +266,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             PreDedup::Large(pd) => finish_merge_dedup::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
                 pd,
                 context,
+                merge_gc,
                 &mut outsecs,
                 &mut placements,
                 &mut merge,
