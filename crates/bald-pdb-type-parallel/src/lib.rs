@@ -216,23 +216,6 @@ fn matches_remapped(
         .all(|(i, &byte)| byte == 0xf0 + (size - record.bytes.len() - i) as u8))
 }
 
-fn concatenate(tables: Vec<Records>) -> Result<Records> {
-    let size = tables.iter().try_fold(56usize, |size, table| {
-        size.checked_add(table.bytes.len() - 56)
-            .context("PDB type stream overflow")
-    })?;
-    ensure!(size <= u32::MAX as usize, "PDB type stream exceeds 4 GiB");
-    let mut bytes = Vec::with_capacity(size);
-    bytes.resize(56, 0);
-    let mut offsets = Vec::with_capacity(tables.iter().map(Records::len).sum());
-    for table in tables {
-        let adjustment = (bytes.len() - 56) as u32;
-        offsets.extend(table.offsets.into_iter().map(|offset| offset + adjustment));
-        bytes.extend_from_slice(&table.bytes[56..]);
-    }
-    Ok(Records { bytes, offsets })
-}
-
 fn grouped(
     parsed: &[Parsed<'_>],
     force_collision: bool,
@@ -354,37 +337,104 @@ fn grouped(
         .collect();
     drop(indices);
     phase("pe-pdb-types-map");
-    let built: Vec<Result<(Records, Records)>> = parsed
-        .par_iter()
-        .zip(&starts)
-        .zip(&maps)
-        .map(|((source, &start), map)| {
-            let mut types = Records::default();
-            let mut ids = Records::default();
-            let mut bytes = Vec::new();
-            for (rank, &index) in source.order.iter().enumerate() {
-                if representatives[start + rank] as usize != start + rank {
-                    continue;
-                }
-                let record = &source.records[index];
-                remap_record(record, &source.references, map, &mut bytes)?;
-                if record.space == Space::Type {
-                    types.push(&bytes)?;
-                } else {
-                    ids.push(&bytes)?;
-                }
-            }
-            Ok((types, ids))
+    // Canonical records keep their input rank order. A remapped record is its
+    // input padded to four bytes, so size each chunk of ranks first, then
+    // write every chunk straight into the final streams in parallel.
+    const CHUNK: usize = 16 * 1024;
+    let chunks: Vec<(usize, std::ops::Range<usize>)> = parsed
+        .iter()
+        .enumerate()
+        .flat_map(|(source, parsed)| {
+            let len = parsed.order.len();
+            (0..len)
+                .step_by(CHUNK)
+                .map(move |at| (source, at..(at + CHUNK).min(len)))
         })
         .collect();
+    let canonical = |source: usize, rank: usize| {
+        let start = starts[source] + rank;
+        (representatives[start] as usize == start)
+            .then(|| &parsed[source].records[parsed[source].order[rank]])
+    };
+    // Per chunk and namespace (types, then IDs): record count and bytes.
+    let sizes: Vec<[(usize, usize); 2]> = chunks
+        .par_iter()
+        .map(|(source, ranks)| {
+            let mut sizes = [(0, 0); 2];
+            for record in ranks.clone().filter_map(|rank| canonical(*source, rank)) {
+                let size = &mut sizes[usize::from(record.space == Space::Id)];
+                size.0 += 1;
+                size.1 += record.bytes.len().next_multiple_of(4);
+            }
+            sizes
+        })
+        .collect();
+    // Leave the TPI/IPI header in place, as `Records::default` does.
+    let mut next = [(0usize, 56usize); 2];
+    let positions: Vec<[(usize, usize); 2]> = sizes
+        .iter()
+        .map(|sizes| {
+            let position = next;
+            for (next, size) in next.iter_mut().zip(sizes) {
+                next.0 += size.0;
+                next.1 += size.1;
+            }
+            position
+        })
+        .collect();
+    ensure!(
+        next.iter().all(|&(_, bytes)| bytes <= u32::MAX as usize),
+        "PDB type stream exceeds 4 GiB"
+    );
+    let mut bytes = next.map(|(_, size)| vec![0u8; size]);
+    let mut offsets = next.map(|(count, _)| vec![0u32; count]);
+    {
+        let [types, ids] = &mut bytes;
+        let bytes = [SharedMut::new(types), SharedMut::new(ids)];
+        let [types, ids] = &mut offsets;
+        let offsets = [SharedMut::new(types), SharedMut::new(ids)];
+        let written: Vec<Result<()>> = chunks
+            .par_iter()
+            .zip(&positions)
+            .map(|((source, ranks), &position)| {
+                let mut position = position;
+                let mut scratch = Vec::new();
+                for record in ranks.clone().filter_map(|rank| canonical(*source, rank)) {
+                    remap_record(
+                        record,
+                        &parsed[*source].references,
+                        &maps[*source],
+                        &mut scratch,
+                    )?;
+                    let space = usize::from(record.space == Space::Id);
+                    let (count, at) = &mut position[space];
+                    // SAFETY: prefix sums give every chunk disjoint record and
+                    // byte ranges in each stream, sized from these records.
+                    unsafe {
+                        bytes[space]
+                            .range(*at..*at + scratch.len())
+                            .copy_from_slice(&scratch);
+                        offsets[space].write(*count, *at as u32);
+                    }
+                    *count += 1;
+                    *at += scratch.len();
+                }
+                Ok(())
+            })
+            .collect();
+        written.into_iter().collect::<Result<()>>()?;
+    }
     drop(representatives);
-    let (tpi, ipi): (Vec<_>, Vec<_>) = built
-        .into_iter()
-        .collect::<Result<Vec<_>>>()?
-        .into_iter()
-        .unzip();
-    let (types, ids) = rayon::join(|| concatenate(tpi), || concatenate(ipi));
-    let (types, ids) = (types?, ids?);
+    let [types, ids] = bytes;
+    let [type_offsets, id_offsets] = offsets;
+    let types = Records {
+        bytes: types,
+        offsets: type_offsets,
+    };
+    let ids = Records {
+        bytes: ids,
+        offsets: id_offsets,
+    };
     phase("pe-pdb-types-remap");
     // Exact validation is essential: fingerprints are not evidence of equal
     // types. Compare every fully remapped input against its proposed canonical
