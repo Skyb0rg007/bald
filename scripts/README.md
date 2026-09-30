@@ -164,7 +164,7 @@ Visual Studio bootstrapper is checked by its Authenticode signature.
 | `-BenchmarkRoot D:\bald-bench` | Use an existing formatted data disk. Without it, a volume labelled `BALD_BENCH` or `DATA` is used. Setup never guesses which generic disk is safe to erase. |
 | `-InitializeAzureNvme` | Stripe and format only unused devices whose Azure model name contains `NVMe Direct Disk`, label the volume `BALD_BENCH`, and record it in `BALD_BENCH_ROOT`. |
 | `-ExcludeBenchmarkFromDefender` | Exclude only the generated-data directory from Defender, recorded in benchmark provenance. Needs elevation; for disposable VMs only. |
-| `-GrantLargePagePrivilege` | Grant the privilege needed for `bench-pe.ps1 -RadLargePages`. Changes local security policy; sign out and back in afterwards. |
+| `-SkipLargePagePrivilege` | Do not grant the current user the large-page (lock pages in memory) privilege. Setup grants it by default: Bald links large applications about 30% faster with it, and `bench-pe.ps1 -RadLargePages` needs it. It changes local security policy and takes effect after signing out and back in. `-GrantLargePagePrivilege` is still accepted. |
 | `-ResetBaseline` | Replace the preserved `BALD_BASELINE` and `BALD_MAIN` on rerun. |
 | `-SkipLtoSdk` | Skip the PE LTO runtime; PE LTO tests then fail under `BALD_REQUIRE_PE_LTO`. |
 | `-SkipMsys2` | Skip MSYS2's MinGW-w64 GCC and binutils; tests linking GCC-built programs or GNU import libraries then skip. |
@@ -219,8 +219,8 @@ wall time.
 
 `-RadLargePages` adds RAD's large-page mode as a separate, non-headline arm.
 RAD recommends large pages only in disposable VMs because repeated use can
-fragment Windows memory until a reboot. Run setup elevated with
-`-GrantLargePagePrivilege`, sign out and back in, then pass `-RadLargePages`.
+fragment Windows memory until a reboot. Elevated setup grants the privilege
+by default; sign out and back in once, then pass `-RadLargePages`.
 
 ## CI tiers
 

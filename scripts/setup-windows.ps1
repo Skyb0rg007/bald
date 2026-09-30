@@ -18,7 +18,8 @@ param(
     [switch]$SkipSsh,
     [switch]$InitializeAzureNvme,
     [switch]$ExcludeBenchmarkFromDefender,
-    [switch]$GrantLargePagePrivilege,
+    [switch]$GrantLargePagePrivilege, # now the default; kept for existing command lines
+    [switch]$SkipLargePagePrivilege,
     [switch]$ResetBaseline,
     [switch]$SkipMainBuild,
     [switch]$SkipBuild,
@@ -776,10 +777,18 @@ if (-not $SkipPowerPlan) {
     }
 }
 
-if ($GrantLargePagePrivilege) {
-    Write-Step 'granting the current user permission to lock large pages'
-    Grant-CurrentUserLargePagePrivilege
-    Write-Warning 'large-page privilege takes effect after sign-out/restart; RAD large pages remain opt-in'
+# Bald links large applications about 30% faster with large pages (and the
+# benchmark comparisons assume them), so development hosts get the right.
+if (-not $SkipLargePagePrivilege) {
+    if (@(& whoami.exe /priv) -match '^SeLockMemoryPrivilege\s') {
+        Write-Host 'large-page privilege already active for this logon'
+    } elseif (-not (Test-Administrator)) {
+        Write-Warning 'not elevated: large-page privilege not granted; Bald links will be slower'
+    } else {
+        Write-Step 'granting the current user permission to lock large pages'
+        Grant-CurrentUserLargePagePrivilege
+        Write-Warning 'large-page privilege takes effect after sign-out/restart; RAD large pages remain opt-in'
+    }
 }
 
 Write-Step 'installing the pinned Python runtime and fetching Rust dependencies'
