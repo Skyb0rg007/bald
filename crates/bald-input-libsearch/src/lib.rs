@@ -2,9 +2,11 @@
 //!
 //! Large links name hundreds of libraries and hundreds of search directories;
 //! probing every `lib<name>.so`/`lib<name>.a` candidate with `stat` made the
-//! search a serial quadratic prefix of the link. Each directory is listed at
-//! most once instead. A name absent from a listing cannot be opened there, so
-//! only listed candidates are confirmed with the original probe.
+//! search a serial quadratic prefix of the link. A directory probed often
+//! enough is listed once instead. A name absent from a listing cannot be
+//! opened there, so only listed candidates are confirmed with the original
+//! probe. Listing a large system directory costs about a millisecond, so
+//! the few libraries of an ordinary link keep probing directly.
 
 use anyhow::{Result, bail};
 use bald_input_cache_state as cache;
@@ -13,6 +15,10 @@ use rustc_hash::FxHashSet;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Direct probes a directory answers before it is listed instead.
+const LIST_AFTER_PROBES: usize = 64;
 
 /// Confirm `path` exists, recording a miss for `--verbose` and the relink cache.
 pub fn probe(input_context: &InputContext<'_>, path: PathBuf) -> Result<PathBuf, PathBuf> {
@@ -39,6 +45,7 @@ fn miss(input_context: &InputContext<'_>, path: PathBuf) -> Result<PathBuf, Path
 pub struct LibrarySearch<'a> {
     dirs: &'a [PathBuf],
     listings: Vec<OnceLock<Option<FxHashSet<OsString>>>>,
+    probes: Vec<AtomicUsize>,
 }
 
 impl<'a> LibrarySearch<'a> {
@@ -46,6 +53,7 @@ impl<'a> LibrarySearch<'a> {
         Self {
             dirs,
             listings: dirs.iter().map(|_| OnceLock::new()).collect(),
+            probes: dirs.iter().map(|_| AtomicUsize::new(0)).collect(),
         }
     }
 
@@ -63,7 +71,9 @@ impl<'a> LibrarySearch<'a> {
     ) -> Result<PathBuf, PathBuf> {
         let dir = &self.dirs[index];
         let path = dir.join(file);
-        if !file.contains('/') {
+        let listed = self.listings[index].get().is_some()
+            || self.probes[index].fetch_add(1, Ordering::Relaxed) >= LIST_AFTER_PROBES;
+        if listed && !file.contains('/') {
             let listing = self.listings[index].get_or_init(|| {
                 std::fs::read_dir(bald_chroot::resolve(dir))
                     .ok()
@@ -157,23 +167,32 @@ mod tests {
         let storage = bald_input_storage::LinkStorage::new();
         let context = InputContext::new(&storage, Default::default(), false, false, None);
         let search = LibrarySearch::new(&dirs);
-        for name in [
-            "a",
-            "b",
-            "c",
-            ":sub/libc.a",
-            ":exact.o",
-            "d",
-            "missing",
-            ":nope",
-        ] {
-            for static_mode in [false, true] {
-                assert_eq!(
-                    search.find(&context, name, static_mode).ok(),
-                    probed(&dirs, name, static_mode),
-                    "-l{name} static={static_mode}"
-                );
+        // Repeat past the threshold so both probing and listings answer.
+        for _ in 0..=LIST_AFTER_PROBES {
+            for name in [
+                "a",
+                "b",
+                "c",
+                ":sub/libc.a",
+                ":exact.o",
+                "d",
+                "missing",
+                ":nope",
+            ] {
+                for static_mode in [false, true] {
+                    assert_eq!(
+                        search.find(&context, name, static_mode).ok(),
+                        probed(&dirs, name, static_mode),
+                        "-l{name} static={static_mode}"
+                    );
+                }
             }
         }
+        assert!(
+            search
+                .listings
+                .iter()
+                .any(|listing| listing.get().is_some())
+        );
     }
 }
