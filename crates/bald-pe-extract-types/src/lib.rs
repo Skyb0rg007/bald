@@ -45,6 +45,11 @@ pub struct ArchiveSymbols {
     pub defined: Vec<usize>,
     pub undefined: Vec<usize>,
     pub weak_indices: Vec<usize>,
+    /// IDs of the `weak_indices` names, interned when first needed so
+    /// default-library restarts keep the original interning order.
+    pub weak_ids: std::sync::OnceLock<Vec<usize>>,
+    /// Whether the object has `/ALTERNATENAME` directives.
+    pub alternate_names: bool,
 }
 
 impl archive_extract::SymbolIds for ArchiveSymbols {
@@ -189,6 +194,7 @@ struct SymbolPlan<'a> {
     names: Vec<Cow<'a, [u8]>>,
     defined: Vec<bool>,
     weak_indices: Vec<usize>,
+    alternate_names: bool,
 }
 
 impl<'a> SymbolPlan<'a> {
@@ -202,6 +208,7 @@ impl<'a> SymbolPlan<'a> {
             names: Vec::new(),
             defined: Vec::new(),
             weak_indices: Vec::new(),
+            alternate_names: o.directive_values(b"alternatename").next().is_some(),
         };
         let mut push = |name: Cow<'a, [u8]>, defined: bool| {
             plan.names.push(name);
@@ -263,6 +270,7 @@ impl<'a> SymbolPlan<'a> {
     fn into_symbols(self, ids: Vec<usize>) -> ArchiveSymbols {
         let mut symbols = ArchiveSymbols {
             weak_indices: self.weak_indices,
+            alternate_names: self.alternate_names,
             ..Default::default()
         };
         for (id, defined) in ids.into_iter().zip(self.defined) {

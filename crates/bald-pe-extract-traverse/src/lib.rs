@@ -42,6 +42,8 @@ pub fn extract<'a>(
         ..
     } = cache;
     let mut imports: Vec<coff_archive::ShortImport> = Vec::new();
+    // The public and `__imp_` name IDs of each selected import.
+    let mut import_ids: Vec<(usize, usize)> = Vec::new();
     // Cache compact symbol IDs once per object. Repeated reachability rounds
     // must not clone and rehash every long C++ name in the corpus.
     let keyed: Vec<_> = objects
@@ -78,11 +80,8 @@ pub fn extract<'a>(
         let mut eager = bald_archive_providers::Symbols::default();
         // A selected short-import member defines both its public spelling and
         // the `__imp_` IAT spelling for subsequent fixpoint rounds.
-        for import in &imports {
-            eager.defined.push(names.intern(import.name.as_bytes()));
-            eager
-                .defined
-                .push(names.intern_owned(format!("__imp_{}", import.name).into_bytes()));
+        for &(public, indirect) in &import_ids {
+            eager.defined.extend([public, indirect]);
         }
         eager.defined.extend(archive_claims.iter().cloned());
         // The entry is a root even if no object references it (test frameworks
@@ -206,6 +205,7 @@ pub fn extract<'a>(
                         let indirect =
                             names.intern_owned(format!("__imp_{}", import.name).into_bytes());
                         imports.push(import);
+                        import_ids.push((public, indirect));
                         return Ok(Arc::new(ArchiveSymbols {
                             defined: vec![*reason, public, indirect],
                             ..Default::default()
@@ -254,7 +254,13 @@ pub fn extract<'a>(
         // queue's definition set immediately, just like ordinary COFF symbols.
         // Only directive aliases can require another reachability pass.
 
-        let alternate_names = coff::alternate_names(objects.iter().map(Arc::as_ref))?;
+        let alternate_names = coff::alternate_names(
+            objects
+                .iter()
+                .zip(&summaries)
+                .filter(|(_, symbols)| symbols.alternate_names)
+                .map(|(object, _)| object.as_ref()),
+        )?;
         if alternate_names.is_empty() {
             // Ordinary references and COFF weak fallbacks have already
             // participated in extraction; only directive aliases remain.
@@ -267,9 +273,11 @@ pub fn extract<'a>(
         // precedence over a directive alias for the same public name.
         let mut coff_weak: rustc_hash::FxHashSet<usize> = Default::default();
         for (object, symbols) in objects.iter().zip(&summaries) {
-            for &index in &symbols.weak_indices {
-                coff_weak.insert(names.intern(object.symbol_name(&object.symbols[index])));
-            }
+            coff_weak.extend(symbols.weak_ids.get_or_init(|| {
+                (symbols.weak_indices.iter())
+                    .map(|&index| names.intern(object.symbol_name(&object.symbols[index])))
+                    .collect()
+            }));
         }
         let mut added = false;
         for (from, to) in alternate_names {
