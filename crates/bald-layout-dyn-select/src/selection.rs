@@ -1,3 +1,4 @@
+use rayon::prelude::*;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
@@ -312,12 +313,18 @@ fn mark_referenced_dso_definitions(
     let after_reference = unproven.as_slice();
     let definition_count: usize = dsos.iter().map(|dso| dso.defs.len()).sum();
     if after_reference.len().saturating_mul(dsos.len()) <= definition_count {
-        for &(global_index, _) in after_reference {
-            let name = resolution.globals[global_index.index()].name;
-            if dsos.iter().any(|dso| dso.defs.contains_key(name)) {
-                relevant.insert(global_index);
-            }
-        }
+        // Independent probes of cold names and tables; this runs while the
+        // rest of the pool is idle, and the set does not depend on order.
+        let defined: Vec<GlobalId> = after_reference
+            .par_iter()
+            .filter_map(|&(global_index, _)| {
+                let name = resolution.globals[global_index.index()].name;
+                dsos.iter()
+                    .any(|dso| dso.defs.contains_key(name))
+                    .then_some(global_index)
+            })
+            .collect();
+        relevant.extend(defined);
     } else if !after_reference.is_empty() {
         let mut referenced = vec![false; resolution.globals.len()];
         let mut filter = NameFilter::new(after_reference.len());

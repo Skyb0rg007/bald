@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
