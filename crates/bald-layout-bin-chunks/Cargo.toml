@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bytemuck.workspace = true
 bald-id = { path = "../bald-id" }
 bald-layout-bin-script = { path = "../bald-layout-bin-script" }
 bald-parallel-write = { path = "../bald-parallel-write" }

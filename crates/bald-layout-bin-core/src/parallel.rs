@@ -216,15 +216,9 @@ pub(super) fn bin<'link>(
         .map(|(fi, _)| {
             let fb = &file_bins[fi];
             let places = &chunk_places[fi];
-            let out = storage.with_arena(|arena| {
-                arena.slice(
-                    fb.classes.len(),
-                    Placement {
-                        out_sec: DROPPED,
-                        offset: 0,
-                    },
-                )
-            });
+            // Zeroed is all DROPPED: sections never visited below stay on
+            // untouched pages.
+            let out = storage.with_arena(|arena| arena.slice_zeroed::<Placement>(fb.classes.len()));
             let placement = |class: SecClass| match class {
                 SecClass::Dropped | SecClass::Property | SecClass::RiscvAttrs => Placement {
                     out_sec: DROPPED,

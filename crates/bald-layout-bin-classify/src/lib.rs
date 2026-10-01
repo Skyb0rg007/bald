@@ -477,7 +477,7 @@ pub fn pack_file<'link>(
         keep_text_prefix,
     } = pre;
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
-        let classes = arena.slice(obj.sections.len(), SecClass::Dropped);
+        let classes = arena.slice_zeroed::<SecClass>(obj.sections.len());
         let fb = arena.boxed(FileBin {
             classes: &[],
             active_secs: Some(active),
@@ -602,7 +602,7 @@ pub fn classify_file<'link>(
     keep_text_prefix: bool,
 ) -> Result<&'link mut FileBin<'link>> {
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
-        let classes = arena.slice(obj.sections.len(), SecClass::Dropped);
+        let classes = arena.slice_zeroed::<SecClass>(obj.sections.len());
         // Built in the arena from the start: the inline chunk array makes a
         // FileBin ~500 bytes, too big to move around per file. `classes`
         // stays a local slice during the loop and is attached at the end.

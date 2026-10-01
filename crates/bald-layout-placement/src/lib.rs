@@ -35,28 +35,31 @@ pub const fn sym_size(arch: bald_elf::Arch) -> u64 {
 ///
 /// A transparent wrapper keeps `Placement` ABI- and cache-identical while
 /// preventing its sentinels from being passed as arbitrary section indices.
+/// Output sections are stored complemented so that `DROPPED` is all-zero:
+/// per-file placement tables then start as untouched zero pages, and only
+/// the sections a file actually places fault memory in.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PlacementTarget(u32);
 
 impl PlacementTarget {
-    const DROPPED: Self = Self(u32::MAX);
-    const EH_FRAME: Self = Self(u32::MAX - 1);
-    const MERGE: Self = Self(u32::MAX - 2);
+    const DROPPED: Self = Self(0);
+    const EH_FRAME: Self = Self(1);
+    const MERGE: Self = Self(2);
 
     /// Number of output-section IDs representable without colliding with a
     /// placement-state tag.
-    pub const OUTPUT_SECTION_CAPACITY: u64 = Self::MERGE.0 as u64;
+    pub const OUTPUT_SECTION_CAPACITY: u64 = (u32::MAX - Self::MERGE.0) as u64;
 
     #[inline]
     const fn output(section: OutputSectionId) -> Self {
-        Self(section.get())
+        Self(!section.get())
     }
 
     #[inline]
     pub const fn output_section(self) -> Option<OutputSectionId> {
-        if self.0 < Self::MERGE.0 {
-            Some(OutputSectionId::from_u32(self.0))
+        if self.0 > Self::MERGE.0 {
+            Some(OutputSectionId::from_u32(!self.0))
         } else {
             None
         }
@@ -67,7 +70,7 @@ impl PlacementTarget {
     #[inline]
     pub fn output_index(self) -> usize {
         debug_assert!(self.output_section().is_some());
-        self.0 as usize
+        !self.0 as usize
     }
 }
 
@@ -94,6 +97,10 @@ pub struct Placement {
     /// Byte offset within the output section.
     pub offset: u64,
 }
+
+// SAFETY: all-zero bytes are `DROPPED` at offset 0, a valid placement; the
+// padding after `out_sec` carries no meaning.
+unsafe impl bytemuck::Zeroable for Placement {}
 
 impl Placement {
     /// Decode `offset` as a merge-map ID after `out_sec == MERGE_SEC` has

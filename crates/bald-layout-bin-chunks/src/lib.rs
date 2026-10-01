@@ -7,9 +7,13 @@ bald_id::define_u32_id! {
 }
 
 /// Per-section binning verdict from the parallel classification pass.
+///
+/// `repr(u32)` fixes `Dropped` as tag 0, so a fresh zeroed table already
+/// drops every section and only the sections a file keeps touch memory.
 #[derive(Clone, Copy)]
+#[repr(u32)]
 pub enum SecClass {
-    Dropped,
+    Dropped = 0,
     Merge,
     EhFrame,
     Property,
@@ -24,6 +28,11 @@ pub enum SecClass {
         rel: u32,
     },
 }
+
+// SAFETY: `SecClass` is `repr(u32)` and all-zero bytes are the field-less
+// `Dropped` variant.
+unsafe impl bytemuck::Zeroable for SecClass {}
+const _: [(); 12] = [(); std::mem::size_of::<SecClass>()];
 
 /// One file's contribution to one output section: every same-named placed
 /// section of the file, laid out relative to a base the serial fold aligns

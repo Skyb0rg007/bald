@@ -1966,6 +1966,7 @@ dependencies = [
  "bald-id",
  "bald-layout-bin-script",
  "bald-parallel-write",
+ "bytemuck",
 ]
 
 [[package]]
@@ -2448,6 +2449,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-parallel-write",
+ "bytemuck",
  "rayon",
  "rustc-hash",
 ]
