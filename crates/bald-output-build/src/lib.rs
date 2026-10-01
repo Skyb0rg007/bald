@@ -96,84 +96,85 @@ pub fn compress_sections<'link>(
     // the merge path below to assemble their bytes.
     let merge_targets: std::collections::HashSet<OutputSectionId> =
         layout.relocation.merge.iter().map(|fm| fm.outsec).collect();
-    let mut blobs = Vec::new();
-    // Phase 1: assemble each candidate's relocated content and deflate it.
-    // Purely an immutable read of `layout`.
-    for (idx, osec) in layout.relocation.outsecs.iter().enumerate() {
-        // Allocated sections are out: a loader reads them as they are, and
-        // compressing one would be a section the program cannot use.
-        if osec.flags & SHF_ALLOC != 0 || osec.is_nobits() {
-            continue;
-        }
-        let scheme = scheme_of(&osec.name);
-        if scheme == bald_args_elf::DebugCompress::None {
-            continue;
-        }
-        let ch_type = if scheme == bald_args_elf::DebugCompress::Zstd {
-            ELFCOMPRESS_ZSTD
-        } else {
-            ELFCOMPRESS_ZLIB
-        };
-        let (job_start, job_end) = span_of[idx];
-        let Some(jobs) = all_jobs.get(job_start..job_end) else {
-            continue;
-        };
-        let output_section = OutputSectionId::from_usize_unchecked(idx);
-        let is_merge = merge_targets.contains(&output_section);
-        if jobs.is_empty() && !is_merge {
-            continue; // no content
-        }
-        let Some(scratch) = assemble(
-            files,
-            resolution,
-            layout,
-            osec,
-            output_section,
-            jobs,
-            is_merge,
-        ) else {
-            continue;
-        };
-        // A fixed level/algorithm keeps the deflate/zstd stream deterministic,
-        // so the whole link stays byte-identical across runs.
-        let stream = if scheme == bald_args_elf::DebugCompress::Zstd {
-            ruzstd::encoding::compress_to_vec(
-                &scratch[..],
-                ruzstd::encoding::CompressionLevel::Fastest,
-            )
-        } else {
-            miniz_oxide::deflate::compress_to_vec_zlib(&scratch, DEBUG_COMPRESS_LEVEL)
-        };
-        let chdr = Chdr {
-            ch_type,
-            ch_reserved: 0,
-            ch_size: osec.size,       // uncompressed length
-            ch_addralign: osec.align, // ORIGINAL alignment
-        };
-        let arch = layout.relocation.arch;
-        let mut blob = Vec::with_capacity(24 + stream.len());
-        if arch.is_32bit() {
-            // Elf32_Chdr: type, size and alignment words, no padding.
-            for word in [ch_type, osec.size as u32, osec.align as u32] {
-                blob.extend_from_slice(&word.to_le_bytes());
+    // Phase 1: assemble each candidate's relocated content and compress it,
+    // sections in parallel and each section's shards in parallel inside
+    // `bald_debug_compress`. Purely an immutable read of `layout`.
+    let candidates: Vec<usize> = (layout.relocation.outsecs.iter().enumerate())
+        .filter(|(_, osec)| {
+            // Allocated sections are out: a loader reads them as they are,
+            // and compressing one would be a section the program cannot use.
+            osec.flags & SHF_ALLOC == 0
+                && !osec.is_nobits()
+                && scheme_of(&osec.name) != bald_args_elf::DebugCompress::None
+        })
+        .map(|(idx, _)| idx)
+        .collect();
+    let blobs: Vec<Option<DebugBlob>> = candidates
+        .par_iter()
+        .map(|&idx| {
+            let osec = &layout.relocation.outsecs[idx];
+            let scheme = scheme_of(&osec.name);
+            let ch_type = if scheme == bald_args_elf::DebugCompress::Zstd {
+                ELFCOMPRESS_ZSTD
+            } else {
+                ELFCOMPRESS_ZLIB
+            };
+            let (job_start, job_end) = span_of[idx];
+            let jobs = all_jobs.get(job_start..job_end)?;
+            let output_section = OutputSectionId::from_usize_unchecked(idx);
+            let is_merge = merge_targets.contains(&output_section);
+            if jobs.is_empty() && !is_merge {
+                return None; // no content
             }
-        } else {
-            blob.extend_from_slice(bytemuck::bytes_of(&chdr));
-        }
-        if arch.big_endian() {
-            let class = bald_elf_byteorder::Class::of(arch.is_32bit());
-            bald_elf_byteorder::swap_records(&mut blob, class.chdr);
-        }
-        blob.extend_from_slice(&stream);
-        // GNU ld's rule: keep it only if it shrank. A section that would grow
-        // stays raw (no flag), so its normal copy jobs still run in `write`.
-        if u64::try_from(blob.len()).expect("buffer length fits u64") < osec.size {
-            blobs.push(DebugBlob {
-                section: output_section,
-                bytes: blob,
-            });
-        }
-    }
+            let scratch = assemble(
+                files,
+                resolution,
+                layout,
+                osec,
+                output_section,
+                jobs,
+                is_merge,
+            )?;
+            // Fixed shard boundaries and a fixed level keep the stream, and so
+            // the whole link, byte-identical across runs and thread counts.
+            let stream = if scheme == bald_args_elf::DebugCompress::Zstd {
+                bald_debug_compress::zstd(&scratch)
+            } else {
+                bald_debug_compress::zlib(&scratch, DEBUG_COMPRESS_LEVEL)
+            };
+            let chdr = Chdr {
+                ch_type,
+                ch_reserved: 0,
+                ch_size: osec.size,       // uncompressed length
+                ch_addralign: osec.align, // ORIGINAL alignment
+            };
+            let arch = layout.relocation.arch;
+            let mut blob = Vec::with_capacity(24 + stream.len());
+            if arch.is_32bit() {
+                // Elf32_Chdr: type, size and alignment words, no padding.
+                for word in [ch_type, osec.size as u32, osec.align as u32] {
+                    blob.extend_from_slice(&word.to_le_bytes());
+                }
+            } else {
+                blob.extend_from_slice(bytemuck::bytes_of(&chdr));
+            }
+            if arch.big_endian() {
+                let class = bald_elf_byteorder::Class::of(arch.is_32bit());
+                bald_elf_byteorder::swap_records(&mut blob, class.chdr);
+            }
+            blob.extend_from_slice(&stream);
+            // GNU ld's rule: keep it only if it shrank. A section that would
+            // grow stays raw (no flag), so its normal copy jobs still run in
+            // `write`.
+            (u64::try_from(blob.len()).expect("buffer length fits u64") < osec.size).then_some(
+                DebugBlob {
+                    section: output_section,
+                    bytes: blob,
+                },
+            )
+        })
+        .collect();
+    let blobs: Vec<DebugBlob> = blobs.into_iter().flatten().collect();
     Ok(blobs)
 }
 

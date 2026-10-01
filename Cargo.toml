@@ -19,6 +19,7 @@ cpp_demangle = "0.5.1"
 hashbrown = "0.15.2"
 allocator-api2 = "0.2.21"
 miniz_oxide = "0.9.1"
+adler2 = "2.0.1"
 ruzstd = "0.8.3"
 tempfile = "3.27.0"
 twox-hash = { version = "2.1.2", default-features = false, features = ["xxhash3_128"] }

@@ -1,0 +1,13 @@
+[package]
+name = "bald-debug-compress"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+adler2.workspace = true
+miniz_oxide.workspace = true
+rayon.workspace = true
+ruzstd.workspace = true
+
+[lints]
+workspace = true

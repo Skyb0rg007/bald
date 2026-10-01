@@ -582,6 +582,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-debug-compress"
+version = "0.1.0"
+dependencies = [
+ "adler2",
+ "miniz_oxide",
+ "rayon",
+ "ruzstd",
+]
+
+[[package]]
 name = "bald-driver-reports"
 version = "0.1.0"
 dependencies = [
@@ -3986,6 +3996,7 @@ dependencies = [
  "anyhow",
  "bald-args-elf",
  "bald-arithmetic",
+ "bald-debug-compress",
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-byteorder",
@@ -4004,10 +4015,8 @@ dependencies = [
  "bald-resolve-types",
  "bald-version-script",
  "bytemuck",
- "miniz_oxide",
  "rayon",
  "rustc-hash",
- "ruzstd",
 ]
 
 [[package]]
