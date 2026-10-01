@@ -126,12 +126,14 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
                 let placement =
                     placements.get(AtomId::from_indices_unchecked(object_index, section_index))?;
                 let input_section = &object.sections[section_index];
-                let address = sections[placement.out_sec.index()].addr
-                    + placement.offset
-                    + (symbol.n_value - input_section.addr);
+                // A malformed value outside its section gets no export.
+                let address = sections[placement.out_sec.index()]
+                    .addr
+                    .checked_add(placement.offset)?
+                    .checked_add(symbol.n_value.checked_sub(input_section.addr)?)?;
                 Some(Export {
                     name: object.sym_name(symbol),
-                    addr: address - base,
+                    addr: address.checked_sub(base)?,
                     weak: symbol.is_weak_def(),
                     thread_local: sections[placement.out_sec.index()].flags & SECTION_TYPE
                         == S_THREAD_LOCAL_VARIABLES,

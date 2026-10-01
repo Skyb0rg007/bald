@@ -320,10 +320,12 @@ fn build_function_starts(
                     return None;
                 }
                 let input_section = &object.sections[section_index];
-                let address = sections[placement.out_sec.index()].addr
-                    + placement.offset
-                    + (symbol.n_value - input_section.addr);
-                Some(address - base)
+                // A malformed value outside its section gets no function start.
+                let address = sections[placement.out_sec.index()]
+                    .addr
+                    .checked_add(placement.offset)?
+                    .checked_add(symbol.n_value.checked_sub(input_section.addr)?)?;
+                address.checked_sub(base)
             })
         })
         .collect();
