@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-arena-counter = { path = "../bald-arena-counter" }
 bald-arena-core = { path = "../bald-arena-core" }
 anyhow.workspace = true
 bytemuck.workspace = true

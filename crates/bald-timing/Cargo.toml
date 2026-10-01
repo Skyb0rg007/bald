@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-arena-counter = { path = "../bald-arena-counter" }
 anyhow.workspace = true
 libc.workspace = true
 bald-output-io = { path = "../bald-output-io" }

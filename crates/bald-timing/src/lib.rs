@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+
 use std::time::{Duration, Instant};
 
 /// One measured link phase.
@@ -31,7 +31,7 @@ pub struct Timer {
     last_usage: ResourceUsage,
     last_arena: usize,
     samples: Vec<PhaseSample>,
-    arena_total: Option<Arc<AtomicUsize>>,
+    arena_total: Option<Arc<bald_arena_counter::ArenaCounter>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -150,7 +150,7 @@ impl Timer {
         trace: bool,
         start: Instant,
         pre_fork_usage: Option<Usage>,
-        arena_total: Option<Arc<AtomicUsize>>,
+        arena_total: Option<Arc<bald_arena_counter::ArenaCounter>>,
     ) -> Self {
         // Kernel resource counters start at exec (and therefore include the
         // loader/pre-main work that `start`'s wall clock cannot observe). In a
@@ -276,7 +276,7 @@ impl Timer {
     fn arena_total(&self) -> usize {
         self.arena_total
             .as_ref()
-            .map_or(0, |counter| counter.load(Ordering::Relaxed))
+            .map_or(0, |counter| counter.total())
     }
 }
 

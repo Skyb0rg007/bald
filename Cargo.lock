@@ -25,6 +25,7 @@ name = "bald"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arena-counter",
  "bald-args",
  "bald-args-common",
  "bald-args-diagnostics",
@@ -146,6 +147,7 @@ dependencies = [
 name = "bald-arena-core"
 version = "0.1.0"
 dependencies = [
+ "bald-arena-counter",
  "bald-input-name",
  "bald-memory-advice",
  "bytemuck",
@@ -153,6 +155,10 @@ dependencies = [
  "rayon",
  "windows-sys",
 ]
+
+[[package]]
+name = "bald-arena-counter"
+version = "0.1.0"
 
 [[package]]
 name = "bald-args"
@@ -1699,6 +1705,7 @@ dependencies = [
  "allocator-api2",
  "anyhow",
  "bald-arena-core",
+ "bald-arena-counter",
  "bytemuck",
  "rayon",
  "windows-sys",
@@ -5870,6 +5877,7 @@ name = "bald-timing"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arena-counter",
  "bald-output-io",
  "libc",
  "windows-sys",

@@ -2,7 +2,7 @@ use anyhow::Result;
 use bald_arena_core::*;
 use std::mem::{MaybeUninit, align_of, size_of};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[repr(transparent)]
 #[derive(Clone, Default)]
@@ -17,7 +17,7 @@ impl LinkStorage {
         Self(StorageOwner::new_one_shot())
     }
 
-    pub fn with_arena_counter(self, counter: Arc<AtomicUsize>) -> Self {
+    pub fn with_arena_counter(self, counter: Arc<bald_arena_counter::ArenaCounter>) -> Self {
         Self(self.0.with_arena_counter(counter))
     }
 }
@@ -585,6 +585,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
 
     #[test]
     #[should_panic(expected = "link arena allocation exceeds the addressable slice size")]
@@ -724,19 +725,19 @@ mod tests {
 
     #[test]
     fn arena_accounting_is_opt_in_and_link_local() {
-        let counter = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::new(bald_arena_counter::ArenaCounter::new());
         let measured = LinkStorage::new().with_arena_counter(counter.clone());
         measured.with_arena(|arena| {
             let _ = arena.alloc(13);
             let _ = arena.alloc(7);
         });
-        assert_eq!(counter.load(Ordering::Relaxed), 20);
+        assert_eq!(counter.total(), 20);
 
         let ordinary = LinkStorage::new();
         ordinary.with_arena(|arena| {
             let _ = arena.alloc(64);
         });
-        assert_eq!(counter.load(Ordering::Relaxed), 20);
+        assert_eq!(counter.total(), 20);
     }
 
     #[test]

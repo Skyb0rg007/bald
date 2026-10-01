@@ -65,7 +65,7 @@ struct Owned<T> {
 pub struct StorageOwner {
     // Kept beside the Arc to avoid a dependent load on every bump allocation.
     id: usize,
-    arena_counter: Option<Arc<AtomicUsize>>,
+    arena_counter: Option<Arc<bald_arena_counter::ArenaCounter>>,
     inner: Arc<StorageOwnerInner>,
 }
 
@@ -95,7 +95,7 @@ impl StorageOwner {
     }
 
     /// Attach opt-in arena accounting to this link owner.
-    pub fn with_arena_counter(mut self, counter: Arc<AtomicUsize>) -> Self {
+    pub fn with_arena_counter(mut self, counter: Arc<bald_arena_counter::ArenaCounter>) -> Self {
         self.arena_counter = Some(counter);
         self
     }
@@ -278,6 +278,14 @@ pub struct AlignArena {
     blocks: Cell<u32>,
 }
 
+/// Opt-in `--stats` accounting, kept out of line so the inlined allocation
+/// fast path is the same size whether or not a counter is attached.
+#[cold]
+#[inline(never)]
+fn count_arena_bytes(counter: &bald_arena_counter::ArenaCounter, len: usize) {
+    counter.add(len);
+}
+
 impl AlignArena {
     pub fn owns(&self, storage: &StorageOwner) -> bool {
         self.owner.get() == storage.id
@@ -339,7 +347,7 @@ impl AlignArena {
         let len = validate_arena_size(len);
         self.select(storage);
         if let Some(counter) = &storage.arena_counter {
-            counter.fetch_add(len, Ordering::Relaxed);
+            count_arena_bytes(counter, len);
         }
         let need = rounded_valid_arena_size(len);
         let cur = self.cur.get();

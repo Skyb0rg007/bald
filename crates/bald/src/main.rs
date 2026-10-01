@@ -255,7 +255,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     let pre_fork_usage: Option<bald_timing::Usage> = None;
 
     let arena_counter =
-        capture_resources.then(|| std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        capture_resources.then(|| std::sync::Arc::new(bald_arena_counter::ArenaCounter::new()));
 
     // Fork before any threads exist: the parent returns to the build system
     // the moment the output is written; teardown happens in the child.
@@ -543,7 +543,9 @@ fn run() -> std::result::Result<(), CliFailure> {
     .with_sysroot(parsed.elf.linking.sysroot.as_deref())
     .with_read_cutoff(
         full_input_bytes,
-        initial_pool.as_ref().map(rayon::ThreadPool::current_num_threads),
+        initial_pool
+            .as_ref()
+            .map(rayon::ThreadPool::current_num_threads),
     );
     let output_transaction = OutputTransaction::default();
     let execution = bald_elf_driver::LinkExecution {
