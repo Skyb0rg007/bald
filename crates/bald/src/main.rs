@@ -67,6 +67,7 @@ fn main() {
 }
 
 fn run() -> std::result::Result<(), CliFailure> {
+    bald_memory_advice::clear_inherited_thp_disable();
     if let Err(error) = bald_gcc_lto_route::maybe_run_gcc_make_wrapper() {
         let exit_code = error.exit_code();
         return Err(CliFailure::categorized(

@@ -8,6 +8,20 @@ static ARENA: AtomicUsize = AtomicUsize::new(usize::MAX);
 #[cfg(any(target_os = "linux", test))]
 const HUGE: usize = 2 << 20;
 
+/// Undo a `PR_SET_THP_DISABLE` inherited from a parent process: the flag
+/// survives fork and exec and silently turns off transparent huge pages,
+/// and with them every huge-page decision below. Mold clears it too; its
+/// Chromium debug link took 6.2 s instead of 3.4 s under such a parent.
+pub fn clear_inherited_thp_disable() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: both prctl calls take no pointers; the get returns 0 or 1.
+    unsafe {
+        if libc::prctl(libc::PR_GET_THP_DISABLE, 0, 0, 0, 0) == 1 {
+            libc::prctl(libc::PR_SET_THP_DISABLE, 0, 0, 0, 0);
+        }
+    }
+}
+
 /// Configure before link workers start. Large links reserve a third of the
 /// observed high-order free memory for arenas and a sixth for the global
 /// allocator. This is a conservative snapshot, not a promise that other
@@ -125,6 +139,22 @@ unsafe fn advise(address: *mut libc::c_void, bytes: usize, budget: &AtomicUsize)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn inherited_thp_disable_is_cleared() {
+        // SAFETY: as in `clear_inherited_thp_disable`.
+        unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0) };
+        assert_eq!(
+            unsafe { libc::prctl(libc::PR_GET_THP_DISABLE, 0, 0, 0, 0) },
+            1
+        );
+        clear_inherited_thp_disable();
+        assert_eq!(
+            unsafe { libc::prctl(libc::PR_GET_THP_DISABLE, 0, 0, 0, 0) },
+            0
+        );
+    }
     #[test]
     fn counts_only_free_normal_blocks_large_enough_for_huge_pages() {
         let data = "Node 0, zone Normal 1 2 3 4 5 6 7 8 9 10 11\nNode 0, zone DMA32 0 0 0 0 0 0 0 0 0 99 99";
