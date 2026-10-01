@@ -491,9 +491,14 @@ impl AlignArena {
     #[inline]
     #[cfg(unix)]
     fn advise_small(_addr: *mut u8, _size: usize) {
+        // Only THP's `always` mode backs unadvised memory with huge pages.
+        // Elsewhere the advice is a wasted syscall that splits the VMA under
+        // the exclusive mmap lock while other workers fault pages in.
         #[cfg(target_os = "linux")]
-        unsafe {
-            libc::madvise(_addr.cast(), _size, libc::MADV_NOHUGEPAGE);
+        if thp_always() {
+            unsafe {
+                libc::madvise(_addr.cast(), _size, libc::MADV_NOHUGEPAGE);
+            }
         }
     }
 
@@ -756,4 +761,14 @@ impl Default for AlignArena {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Whether transparent huge pages back all anonymous memory by default.
+#[cfg(target_os = "linux")]
+fn thp_always() -> bool {
+    static ALWAYS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ALWAYS.get_or_init(|| {
+        std::fs::read("/sys/kernel/mm/transparent_hugepage/enabled")
+            .map_or(true, |mode| mode.starts_with(b"[always]"))
+    })
 }

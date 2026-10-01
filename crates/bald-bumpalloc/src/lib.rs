@@ -128,6 +128,12 @@ pub fn configure_one_shot_process() {
     unsafe {
         libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 30);
         libc::mallopt(libc::M_TRIM_THRESHOLD, i32::MAX);
+        // One arena: glibc otherwise gives each new worker thread its own,
+        // reserving 64 MiB and unmapping the misaligned remainder. Those
+        // unmaps land while the other workers run, and each one interrupts
+        // them all to flush their TLBs. This allocator serves the frequent
+        // small requests, so the shared arena sees little contention.
+        libc::mallopt(libc::M_ARENA_MAX, 1);
     }
 }
 
