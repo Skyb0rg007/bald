@@ -96,7 +96,7 @@ pub fn start_layout_prepopulate(
     {
         let len = usize::try_from(metadata.len().min(8 << 30)).unwrap_or(usize::MAX & !4095);
         let workers = if len < 512 << 20 { 4 } else { 16 };
-        if let Some(prepared) = LayoutPrepopulate::start(output, len, workers, false)? {
+        if let Some(prepared) = LayoutPrepopulate::start(output, (len, len), workers, false)? {
             return Ok(Some(prepared));
         }
     }
@@ -138,7 +138,9 @@ pub fn start_layout_prepopulate(
     // Large predicted mappings spend otherwise-idle layout cores prefaulting
     // more of the output. Smaller links retain the established width.
     let prepopulate_workers = MEMORY_POLICY.prepopulate_workers(mib, link_workers);
-    LayoutPrepopulate::start(output, mib << 20, prepopulate_workers, !strip_debug)
+    let len = mib << 20;
+    let held = (len, MEMORY_POLICY.prepopulate_hold(len));
+    LayoutPrepopulate::start(output, held, prepopulate_workers, !strip_debug)
 }
 
 /// A small command can still hide a substantial output behind either Rust's

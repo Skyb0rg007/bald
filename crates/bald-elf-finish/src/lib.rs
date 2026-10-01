@@ -65,7 +65,8 @@ pub fn finish_link_expanded<'link>(
         // Expansion exposes large archive-heavy links whose command line
         // did not provide enough separate inputs for the early estimate.
         let estimate = (total_file_bytes / 4 + (48 << 20)).min(2 << 30) as usize;
-        layout_prepopulate = LayoutPrepopulate::start(&args.common.output, estimate, 16, false)?;
+        layout_prepopulate =
+            LayoutPrepopulate::start(&args.common.output, (estimate, estimate), 16, false)?;
     }
     let automatic_sparse_candidate = layout_prepopulate.is_none()
         && cfg!(target_os = "linux")
@@ -347,6 +348,13 @@ pub fn finish_link_expanded<'link>(
     // set and the remaining layout is long enough to hide a sparse mapping's
     // fault work. Count only section types that can contribute bytes to the
     // output; relocation/symbol/string metadata is consumed, not copied.
+    // GC has fixed the live input: let a held reservation prepare as far as
+    // the copied bytes predict, and no further.
+    if let Some(prepared) = &layout_prepopulate {
+        let live =
+            early_live_file_bytes.unwrap_or_else(|| live_file_section_bytes(&files, &discarded));
+        prepared.raise_to(bald_output_policy::memory::PRODUCTION.prepopulate_after_gc(live));
+    }
     let price_sparse = layout_prepopulate.is_none() && automatic_sparse_candidate;
     let live_file_bytes: u64 = if price_sparse {
         early_live_file_bytes.unwrap_or_else(|| live_file_section_bytes(&files, &discarded))

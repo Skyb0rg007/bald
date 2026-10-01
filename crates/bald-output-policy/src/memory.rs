@@ -262,6 +262,29 @@ impl MemoryPolicy {
         mib >= 256
     }
 
+    /// Bytes of a fresh reservation prepared before liveness is known.
+    /// Reservations of up to 256 MiB (the giant route's floor and the compact
+    /// routes) overshoot their images most: w10 reserves 256 MiB for 47 MB,
+    /// and preparing it all made the link 1.8x slower and 170 MiB larger
+    /// (pages past the final size are truncated serially). They prepare a
+    /// quarter until GC prices the live input. Larger reservations sit near
+    /// their images (Chrome release 512 MiB for 535) and holding them cost
+    /// Chrome 8%, so they prepare everything at once, as before.
+    #[inline]
+    pub fn prepopulate_hold(self, len: usize) -> usize {
+        if len <= 256 << 20 { len / 4 } else { len }
+    }
+
+    /// How far preparation may continue once GC has fixed the live input.
+    /// Copied section bytes predict the image before symbol tables and
+    /// merge deduplication; the margin covers the tables.
+    #[inline]
+    pub fn prepopulate_after_gc(self, live_bytes: u64) -> usize {
+        live_bytes
+            .saturating_add(live_bytes / 4)
+            .saturating_add(16 << 20) as usize
+    }
+
     #[inline]
     pub fn prepopulate_workers(self, mib: usize, link_workers: usize) -> usize {
         if mib == 1_024 {

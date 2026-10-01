@@ -1,5 +1,8 @@
 #![cfg(target_os = "linux")]
 
+use bald_output_populate::Control;
+use std::sync::Arc;
+
 #[test]
 fn preparing_existing_pages_preserves_every_byte_and_length() {
     use std::io::Write as _;
@@ -9,10 +12,64 @@ fn preparing_existing_pages_preserves_every_byte_and_length() {
         .collect();
     file.write_all(&bytes).unwrap();
     let map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (file, map) = bald_output_populate::start(file, map, stop, 4, 4096, true)
+    let control = Arc::new(Control::new(usize::MAX));
+    let (file, map) = bald_output_populate::start(file, map, control, 4, 4096, true)
         .join()
         .unwrap();
     assert_eq!(file.metadata().unwrap().len(), bytes.len() as u64);
     assert_eq!(&*map, bytes.as_slice());
+}
+
+/// Pages of `[address, address + len)` mapped into this process (what RSS
+/// counts), from `/proc/self/pagemap`'s present bit. Page-cache residency
+/// would also count readahead neighbours that no worker touched.
+fn resident_pages(address: usize, len: usize) -> usize {
+    use std::io::{Read as _, Seek as _};
+    let page = 4096;
+    let mut pagemap = std::fs::File::open("/proc/self/pagemap").unwrap();
+    pagemap
+        .seek(std::io::SeekFrom::Start((address / page * 8) as u64))
+        .unwrap();
+    let mut entries = vec![0u8; len / page * 8];
+    pagemap.read_exact(&mut entries).unwrap();
+    entries
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .filter(|e| u64::from_le_bytes(**e) >> 63 == 1)
+        .count()
+}
+
+fn wait_for(mut done: impl FnMut() -> bool) {
+    let start = std::time::Instant::now();
+    while !done() {
+        assert!(
+            start.elapsed().as_secs() < 10,
+            "preparation never got there"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn fresh_preparation_waits_at_its_limit_until_raised() {
+    const MIB: usize = 1 << 20;
+    let file = tempfile::tempfile().unwrap();
+    file.set_len(8 * MIB as u64).unwrap();
+    let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
+    let address = map.as_mut_ptr() as usize;
+    let control = Arc::new(Control::new(2 * MIB));
+    let handle = bald_output_populate::start(file, map, control.clone(), 2, 4096, false);
+    wait_for(|| resident_pages(address, 2 * MIB) == 2 * MIB / 4096);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(
+        resident_pages(address + 2 * MIB, 6 * MIB),
+        0,
+        "prepared past the limit"
+    );
+    control.raise_to(8 * MIB);
+    wait_for(|| resident_pages(address, 8 * MIB) == 8 * MIB / 4096);
+    control.stop();
+    let (_file, map) = handle.join().unwrap();
+    assert!(map.iter().all(|&b| b == 0));
 }

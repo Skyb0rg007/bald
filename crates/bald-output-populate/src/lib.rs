@@ -3,10 +3,43 @@ use memmap2::MmapMut;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+/// Shared with the preparing workers: when to stop, and how far they may go.
+///
+/// The output size is only an estimate until the link knows its live input,
+/// and preparing past the final size costs twice: its pages count against
+/// memory, and truncating them back is serial. Workers wait at `limit`
+/// until it is raised or they are stopped.
+pub struct Control {
+    stop: AtomicBool,
+    limit: AtomicUsize,
+}
+
+impl Control {
+    pub fn new(limit: usize) -> Self {
+        Self {
+            stop: AtomicBool::new(false),
+            limit: AtomicUsize::new(limit),
+        }
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Let workers prepare up to `bytes`; the limit never moves back.
+    pub fn raise_to(&self, bytes: usize) {
+        self.limit.fetch_max(bytes, Ordering::Release);
+    }
+}
+
 pub fn start(
     file: std::fs::File,
     mut map: MmapMut,
-    stop: Arc<AtomicBool>,
+    control: Arc<Control>,
     workers: usize,
     page_size: usize,
     reused: bool,
@@ -19,15 +52,30 @@ pub fn start(
         std::thread::scope(|scope| {
             for _ in 0..workers {
                 let next = &next;
-                let stop = &stop;
+                let control = &control;
                 scope.spawn(move || {
                     loop {
-                        if stop.load(Ordering::Relaxed) {
+                        if control.stopped() {
                             break;
                         }
-                        let off = next.fetch_add(CHUNK, Ordering::Relaxed);
+                        let off = next.load(Ordering::Relaxed);
                         if off >= len {
                             break;
+                        }
+                        if off >= control.limit.load(Ordering::Acquire) {
+                            std::thread::sleep(std::time::Duration::from_micros(200));
+                            continue;
+                        }
+                        if next
+                            .compare_exchange_weak(
+                                off,
+                                off + CHUNK,
+                                Ordering::Relaxed,
+                                Ordering::Relaxed,
+                            )
+                            .is_err()
+                        {
+                            continue;
                         }
                         let end = (off + CHUNK).min(len);
                         if reused {
@@ -47,7 +95,7 @@ pub fn start(
                             while page < end {
                                 if page != off
                                     && (page - off).is_multiple_of(64 << 10)
-                                    && stop.load(Ordering::Relaxed)
+                                    && control.stopped()
                                 {
                                     break;
                                 }

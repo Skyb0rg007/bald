@@ -22,12 +22,12 @@ fn prepared_existing_output_survives_abort_and_retains_its_inode() {
     };
     let inode = fs::metadata(&path).unwrap().ino();
     drop(
-        LayoutPrepopulate::start(&path, 4 << 20, 4, false)
+        LayoutPrepopulate::start(&path, (4 << 20, 4 << 20), 4, false)
             .unwrap()
             .unwrap(),
     );
     assert_eq!(fs::read(&path).unwrap(), bytes);
-    let prepared = LayoutPrepopulate::start(&path, 4 << 20, 4, false)
+    let prepared = LayoutPrepopulate::start(&path, (4 << 20, 4 << 20), 4, false)
         .unwrap()
         .unwrap();
     let transaction = OutputTransaction::default();
@@ -44,7 +44,7 @@ fn preparation_rejects_replaced_output_without_deleting_replacement() {
     let Some(path) = existing_output(directory.path(), &[0x33; 8192]) else {
         return;
     };
-    let prepared = LayoutPrepopulate::start(&path, 8192, 2, false)
+    let prepared = LayoutPrepopulate::start(&path, (8192, 8192), 2, false)
         .unwrap()
         .unwrap();
     fs::rename(&path, directory.path().join("old")).unwrap();

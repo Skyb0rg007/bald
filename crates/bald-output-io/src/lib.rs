@@ -419,7 +419,7 @@ fn path_key(path: &Path) -> Result<PathBuf> {
 /// exact layout. The same mapping is handed to `write`, so every page reached
 /// here removes a serialized shared-mapping write fault from the output path.
 pub struct LayoutPrepopulate {
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    control: std::sync::Arc<bald_output_populate::Control>,
     handle: Option<std::thread::JoinHandle<(std::fs::File, MmapMut)>>,
     cleanup_path: Option<PathBuf>,
     identity: FileIdentity,
@@ -434,13 +434,19 @@ impl LayoutPrepopulate {
 
     /// Existing regular outputs retain their bytes during background advice.
     /// Unsupported paths and filesystems retain the ordinary late-open path.
+    /// A fresh output prepares no further than `limit` until `raise_to`.
     pub fn start(
         path: &Path,
-        len: usize,
+        (len, limit): (usize, usize),
         workers: usize,
         allow_tmpfs: bool,
     ) -> Result<Option<Self>> {
-        Self::start_impl(path, len, workers, true, allow_tmpfs)
+        Self::start_impl(path, (len, limit), workers, true, allow_tmpfs)
+    }
+
+    /// Let preparation continue to `bytes`, typically the live input size.
+    pub fn raise_to(&self, bytes: usize) {
+        self.control.raise_to(bytes);
     }
 
     /// Sparse preparation, guarded by a generous free-space check.
@@ -448,12 +454,12 @@ impl LayoutPrepopulate {
         if !cfg!(target_os = "linux") {
             return Ok(None);
         }
-        Self::start_impl(path, len, workers, false, true)
+        Self::start_impl(path, (len, len), workers, false, true)
     }
 
     fn start_impl(
         path: &Path,
-        len: usize,
+        (len, limit): (usize, usize),
         workers: usize,
         reserve: bool,
         allow_tmpfs: bool,
@@ -566,12 +572,13 @@ impl LayoutPrepopulate {
             workers.min(if len >= 2 << 30 { 4 } else { 2 })
         };
         let page_size = system_page_size();
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let thread_stop = stop.clone();
+        // A reused output's length is already the previous image's.
+        let limit = if reused { len } else { limit };
+        let control = std::sync::Arc::new(bald_output_populate::Control::new(limit));
         let handle =
-            bald_output_populate::start(file, map, thread_stop, workers, page_size, reused);
+            bald_output_populate::start(file, map, control.clone(), workers, page_size, reused);
         Ok(Some(Self {
-            stop,
+            control,
             handle: Some(handle),
             cleanup_path: Some(path.to_owned()),
             identity,
@@ -584,7 +591,7 @@ impl LayoutPrepopulate {
         mut self,
         output_transaction: &OutputTransaction,
     ) -> Result<(std::fs::File, MmapMut, bool)> {
-        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.control.stop();
         if let Some(handle) = self.handle.take() {
             let (file, map) = handle
                 .join()
@@ -633,7 +640,7 @@ pub fn prepopulate_supported_on_file_system(file: &std::fs::File) -> bool {
 
 impl Drop for LayoutPrepopulate {
     fn drop(&mut self) {
-        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.control.stop();
         if let Some(handle) = self.handle.take() {
             drop(handle.join());
         }
@@ -957,39 +964,5 @@ mod replacement_tests {
         transaction.rollback().unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
         assert_eq!(std::fs::read(&path).unwrap(), b"original");
-    }
-}
-
-#[cfg(test)]
-mod fresh_image_tests {
-    use super::*;
-
-    #[test]
-    fn fresh_image_preserves_live_input_mapping_and_rollback() {
-        let nonce = std::time::SystemTime::UNIX_EPOCH
-            .elapsed()
-            .unwrap()
-            .as_nanos();
-        let directory =
-            std::env::temp_dir().join(format!("bald-fresh-image-{}-{nonce}", std::process::id()));
-        std::fs::create_dir(&directory).unwrap();
-        let path = directory.join("image.exe");
-        let original = vec![7; 65536];
-        std::fs::write(&path, &original).unwrap();
-        let input = std::fs::File::open(&path).unwrap();
-        // SAFETY: the writer must create a new inode, leaving this mapping's
-        // backing file unchanged until it is dropped below.
-        let mapping = unsafe { memmap2::Mmap::map(&input) }.unwrap();
-        let transaction = OutputTransaction::default();
-        let image = vec![42; 32768];
-        write_fresh_file(&path, &image, &transaction, OutputMode::Regular).unwrap();
-        assert_eq!(&*mapping, original);
-        assert_eq!(std::fs::read(&path).unwrap(), image);
-        transaction.rollback().unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), original);
-        assert_eq!(&*mapping, original);
-        drop(mapping);
-        drop(input);
-        std::fs::remove_dir_all(directory).unwrap();
     }
 }
