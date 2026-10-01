@@ -23,6 +23,7 @@ use bald_reloc_scan::{
 use bald_reloc_scan_sh4::scan_file_sh4;
 use bald_reloc_scan_x86_64::scan_file_x86_64;
 use bald_resolve_types::{Definition, Resolution};
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 #[derive(Clone, Copy)]
@@ -58,7 +59,6 @@ pub fn build_global_flags(
     // nobody to ask — and `-z nodynamic-undefined-weak` did not say no.
     dynamic_weak_undefs: bool,
 ) -> Vec<u8> {
-    use rayon::prelude::*;
     resolution
         .globals
         .par_iter()
@@ -498,6 +498,35 @@ pub struct RelrLayout<'view, 'link> {
     pub pie: bool,
 }
 
+/// Encoded `.relr.dyn` bytes for `layout`'s relative relocation sites, in
+/// `word`-byte entries. The count is invariant under the uniform shift that
+/// `.relr.dyn`'s own size imposes on the sites after it.
+pub fn relr_size(
+    files: &[FileRef],
+    resolution: &Resolution,
+    layout: &bald_layout_types::Layout,
+    word: u64,
+) -> Result<u64> {
+    let Some(dynamic) = &layout.dynamic.info else {
+        bail!("internal error: RELR sizing without dynamic sections");
+    };
+    let mut addrs = relr_addresses(
+        files,
+        resolution,
+        RelrLayout {
+            outsecs: &layout.sections.outsecs,
+            placements: &layout.sections.placements,
+            got: &layout.synthetic.got,
+            got_addr: layout.synthetic.got_addr,
+            abs64_sites: &layout.relocations.abs64_sites,
+            global_flags: &layout.relocations.global_flags,
+            glob_dat: &dynamic.metadata.glob_dat,
+            pie: layout.image.pie,
+        },
+    )?;
+    Ok(bald_elf_relr::encode_relr_words(&mut addrs, word).len() as u64 * word)
+}
+
 /// The addresses of every R_*_RELATIVE dynamic relocation site, sorted,
 /// for RELR packing. Both `.relr.dyn` sizing and its content come from this
 /// one function so they cannot disagree. It mirrors the RELATIVE walks in
@@ -508,29 +537,38 @@ pub fn relr_addresses(
     resolution: &Resolution,
     layout: RelrLayout<'_, '_>,
 ) -> Result<Vec<u64>> {
-    let mut addrs: Vec<u64> = Vec::new();
     // Absolute 64-bit data sites that resolve base-relative (PIE only).
-    if layout.pie {
-        for (fi, obj) in files.iter().enumerate() {
-            for &site in &layout.abs64_sites[fi] {
-                let shndx = site.section().index();
-                let pl = &layout.placements[fi][shndx];
-                let osec = &layout.outsecs[pl.out_sec.output_index()];
-                let rela = &obj.relas_for(shndx)?[site.relocation().index()];
-                if base_relative_target_cached(
-                    obj,
-                    resolution,
-                    layout.global_flags,
-                    InputSymbolId::new(
-                        FileId::from_usize_unchecked(fi),
-                        SymbolId::from_u32(rela.sym()),
-                    ),
-                ) {
-                    addrs.push(osec.addr + pl.offset + rela.r_offset);
+    // Files are independent; a C++ PIE has millions of these sites.
+    let mut addrs: Vec<u64> = if layout.pie {
+        let per_file = files
+            .par_iter()
+            .enumerate()
+            .map(|(fi, obj)| -> Result<Vec<u64>> {
+                let mut addrs = Vec::new();
+                for &site in &layout.abs64_sites[fi] {
+                    let shndx = site.section().index();
+                    let pl = &layout.placements[fi][shndx];
+                    let osec = &layout.outsecs[pl.out_sec.output_index()];
+                    let rela = &obj.relas_for(shndx)?[site.relocation().index()];
+                    if base_relative_target_cached(
+                        obj,
+                        resolution,
+                        layout.global_flags,
+                        InputSymbolId::new(
+                            FileId::from_usize_unchecked(fi),
+                            SymbolId::from_u32(rela.sym()),
+                        ),
+                    ) {
+                        addrs.push(osec.addr + pl.offset + rela.r_offset);
+                    }
                 }
-            }
-        }
-    }
+                Ok(addrs)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        per_file.concat()
+    } else {
+        Vec::new()
+    };
     // GOT `Addr` slots holding base-relative addresses (any PIC output).
     for &(entry, goff) in &layout.got.entries {
         let GotEntry::Addr(target) = entry else {
@@ -553,6 +591,6 @@ pub fn relr_addresses(
             }
         }
     }
-    addrs.sort_unstable();
+    addrs.par_sort_unstable();
     Ok(addrs)
 }

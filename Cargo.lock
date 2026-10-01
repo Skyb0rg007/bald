@@ -1739,7 +1739,6 @@ dependencies = [
  "bald-eh-frame",
  "bald-elf",
  "bald-elf-arm",
- "bald-elf-relr",
  "bald-error",
  "bald-input-cache-state",
  "bald-input-storage",
@@ -1760,10 +1759,9 @@ dependencies = [
  "bald-layout-relax-loongarch64",
  "bald-layout-types",
  "bald-layout-veneer",
+ "bald-layout-veneer-view",
  "bald-output-io",
- "bald-ppc64-calls",
  "bald-reloc",
- "bald-reloc-scan-ppc32",
  "bald-resolve-types",
  "rayon",
 ]
@@ -2678,6 +2676,19 @@ dependencies = [
  "bald-veneer-routes",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-veneer-view"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-elf-arm",
+ "bald-layout-types",
+ "bald-layout-veneer",
+ "bald-ppc64-calls",
+ "bald-reloc-scan-ppc32",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -5367,6 +5378,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-ppc64",
+ "bald-elf-relr",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",

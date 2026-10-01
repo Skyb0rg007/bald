@@ -4,8 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-reloc-scan-ppc32 = { path = "../bald-reloc-scan-ppc32" }
-bald-ppc64-calls = { path = "../bald-ppc64-calls" }
 bald-layout-relax-loongarch64 = { path = "../bald-layout-relax-loongarch64" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-layout-placement = { path = "../bald-layout-placement" }
@@ -15,7 +13,6 @@ anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
-bald-elf-relr = { path = "../bald-elf-relr" }
 bald-eh-frame = { path = "../bald-eh-frame" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }
@@ -35,6 +32,7 @@ bald-layout-options = { path = "../bald-layout-options" }
 bald-output-io = { path = "../bald-output-io" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-veneer = { path = "../bald-layout-veneer" }
+bald-layout-veneer-view = { path = "../bald-layout-veneer-view" }
 bald-layout-errata = { path = "../bald-layout-errata" }
 bald-layout-build-options = { path = "../bald-layout-build-options" }
 bald-aarch64-errata = { path = "../bald-aarch64-errata" }

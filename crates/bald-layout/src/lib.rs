@@ -23,7 +23,6 @@ use bald_layout_errata as errata;
 use bald_layout_errata::ErrataLayout;
 use bald_layout_relax as relax;
 use bald_layout_veneer as veneer;
-use bald_reloc_scan_ppc32::calls::Calls;
 
 use bald_aarch64_errata::Errata;
 
@@ -164,31 +163,48 @@ fn compute_impl<'link>(
 ) -> Result<Layout<'link>> {
     let pack_relative_relocs = inputs.options.dynamic.pack_relative_relocs;
     let plan = layout_plan(inputs);
+    let retry = plan.retry;
+    if pack_relative_relocs
+        && !thunked(retry.arch)
+        && !retry.arch.is_riscv()
+        && retry.loongarch.is_none()
+        && !(retry.arch == Arch::X86_64 && retry.optimize_bb_jumps)
+    {
+        // Single-pass targets: only `.relr.dyn`'s size differs between the
+        // passes, and nothing before address assignment reads it, so pass 2
+        // reuses pass 1's binning and shape (it re-binned from scratch).
+        let (b, o, d) = (&plan.build_inputs, &plan.build_options, Deletions::default);
+        let mut prepared = prepare(diagnostics, cache, b, o, resolution, &d(), pre, 0)?;
+        let relr = (prepared.shape.dyn_info.as_ref()).and_then(|d| d.layout.relr_dyn_sec);
+        let finish_with = |prepared, strip, res: &mut Resolution<'link>| {
+            finish(
+                diagnostics,
+                cache,
+                b,
+                assign_options(&plan, strip),
+                res,
+                prepared,
+                None,
+                d(),
+            )
+        };
+        let Some(relr) = relr else {
+            return finish_with(prepared, false, resolution);
+        };
+        let planning = finish_with(prepared.duplicate(b.storage), true, resolution)?;
+        let size = bald_reloc::relr_size(b.files, resolution, &planning, retry.arch.word_size())?;
+        prepared.bin.outsecs.secs[relr.index()].size = size;
+        return finish_with(prepared, false, resolution);
+    }
     let l0 = compute_inner(diagnostics, cache, &plan, resolution, pre, 0)?;
-    let Some(dynamic) = &l0.dynamic.info else {
-        return Ok(l0);
-    };
-    if !pack_relative_relocs || dynamic.layout.relr_dyn_sec.is_none() {
+    let relr = l0.dynamic.info.as_ref().and_then(|d| d.layout.relr_dyn_sec);
+    if !pack_relative_relocs || relr.is_none() {
         return Ok(l0);
     }
-    let mut addrs = bald_reloc::relr_addresses(
-        plan.build_inputs.files,
-        resolution,
-        bald_reloc::RelrLayout {
-            outsecs: &l0.sections.outsecs,
-            placements: &l0.sections.placements,
-            got: &l0.synthetic.got,
-            got_addr: l0.synthetic.got_addr,
-            abs64_sites: &l0.relocations.abs64_sites,
-            global_flags: &l0.relocations.global_flags,
-            glob_dat: &dynamic.metadata.glob_dat,
-            pie: l0.image.pie,
-        },
-    )?;
-    let word = plan.retry.arch.word_size();
-    let relr_bytes = bald_elf_relr::encode_relr_words(&mut addrs, word).len() as u64 * word;
     // Pass 2: size `.relr.dyn` exactly (shift-invariant word count from pass
     // 1) and re-lay-out. `pre` was consumed by pass 1, so rebuild from scratch.
+    let word = retry.arch.word_size();
+    let relr_bytes = bald_reloc::relr_size(plan.build_inputs.files, resolution, &l0, word)?;
     compute_inner(diagnostics, cache, &plan, resolution, None, relr_bytes)
 }
 
@@ -408,8 +424,12 @@ fn thunk_layout<'link>(
     // routing says so and every branch is planned instead.
     let mut skip_near = true;
     let (veneer_plan, mut islands, mut layout, mut route) = loop {
-        let Some(veneer_plan) =
-            veneer::plan(files, veneer_view(&planning, resolution), range, skip_near)?
+        let Some(veneer_plan) = veneer::plan(
+            files,
+            bald_layout_veneer_view::of(&planning, resolution),
+            range,
+            skip_near,
+        )?
         else {
             // Every branch reaches: finish the stripped planning layout for real.
             if !stripped {
@@ -447,7 +467,7 @@ fn thunk_layout<'link>(
             false,
             relr_size_hint,
         )?;
-        let view = veneer_view(&layout, resolution);
+        let view = bald_layout_veneer_view::of(&layout, resolution);
         if let Some(route) = veneer::route(files, view, range, &veneer_plan, &islands)? {
             break (veneer_plan, islands, layout, route);
         }
@@ -476,7 +496,7 @@ fn thunk_layout<'link>(
             false,
             relr_size_hint,
         )?;
-        let view = veneer_view(&layout, resolution);
+        let view = bald_layout_veneer_view::of(&layout, resolution);
         route = veneer::route(files, view, range, &veneer_plan, &islands)?
             .ok_or_else(|| bald_error::internal("shrinking aarch64 thunks lengthened a branch"))?;
     }
@@ -494,42 +514,6 @@ fn thunk_layout<'link>(
 /// Targets whose calls may need range-extension thunks.
 fn thunked(arch: Arch) -> bool {
     arch.is_aarch64() || arch.is_arm() || arch.is_ppc64() || arch == Arch::Ppc32
-}
-
-fn veneer_view<'view, 'link>(
-    layout: &'view Layout<'link>,
-    resolution: &'view Resolution<'link>,
-) -> veneer::VeneerLayout<'view, 'link> {
-    let (dynamic, arch) = (layout.dynamic.info.as_ref(), layout.target.arch);
-    veneer::VeneerLayout {
-        outsecs: &layout.sections.outsecs,
-        placements: &layout.sections.placements,
-        values: &layout.symbols.values,
-        arm: arch.is_arm().then(|| bald_elf_arm::branch::BranchContext {
-            plt: (layout.dynamic.info.as_ref())
-                .and_then(|dynamic| dynamic.layout.plt)
-                .map(|plt| &layout.sections.outsecs[plt.code.index()])
-                .map_or((0, 0), |plt| (plt.addr, plt.addr + plt.size)),
-            shared: layout.dynamic.shared,
-        }),
-        ppc32: (arch == Arch::Ppc32).then(|| Calls::of(resolution, layout)),
-        shared_plt: veneer::SharedPlt::of(&resolution.file_globals, layout),
-        ppc64: arch.is_ppc64().then(|| {
-            bald_ppc64_calls::Calls::new(
-                resolution,
-                &layout.symbols.values,
-                &layout.relocations.global_flags,
-                layout.dynamic.shared,
-                &layout.sections.outsecs,
-                dynamic.and_then(|dynamic| {
-                    let plt = dynamic.layout.plt?;
-                    let code = &layout.sections.outsecs[plt.code.index()];
-                    Some((code.addr + plt.header_size, &dynamic.metadata.plt_map))
-                }),
-                layout.target.arch == Arch::Ppc64V1,
-            )
-        }),
-    }
 }
 
 /// Binning and shape kept for aarch64 retries.

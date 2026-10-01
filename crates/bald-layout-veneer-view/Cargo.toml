@@ -1,0 +1,16 @@
+[package]
+name = "bald-layout-veneer-view"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf = { path = "../bald-elf" }
+bald-elf-arm = { path = "../bald-elf-arm" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-veneer = { path = "../bald-layout-veneer" }
+bald-ppc64-calls = { path = "../bald-ppc64-calls" }
+bald-reloc-scan-ppc32 = { path = "../bald-reloc-scan-ppc32" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

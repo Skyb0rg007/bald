@@ -1,0 +1,45 @@
+//! The view of a finished layout that range-extension thunk planning reads.
+
+use bald_elf::Arch;
+use bald_layout_types::Layout;
+use bald_layout_veneer as veneer;
+use bald_reloc_scan_ppc32::calls::Calls;
+use bald_resolve_types::Resolution;
+
+/// Everything `veneer::plan`, `veneer::finalize` and branch routing need from
+/// `layout`: section and symbol addresses plus each target's call conventions.
+pub fn of<'view, 'link>(
+    layout: &'view Layout<'link>,
+    resolution: &'view Resolution<'link>,
+) -> veneer::VeneerLayout<'view, 'link> {
+    let (dynamic, arch) = (layout.dynamic.info.as_ref(), layout.target.arch);
+    veneer::VeneerLayout {
+        outsecs: &layout.sections.outsecs,
+        placements: &layout.sections.placements,
+        values: &layout.symbols.values,
+        arm: arch.is_arm().then(|| bald_elf_arm::branch::BranchContext {
+            plt: (layout.dynamic.info.as_ref())
+                .and_then(|dynamic| dynamic.layout.plt)
+                .map(|plt| &layout.sections.outsecs[plt.code.index()])
+                .map_or((0, 0), |plt| (plt.addr, plt.addr + plt.size)),
+            shared: layout.dynamic.shared,
+        }),
+        ppc32: (arch == Arch::Ppc32).then(|| Calls::of(resolution, layout)),
+        shared_plt: veneer::SharedPlt::of(&resolution.file_globals, layout),
+        ppc64: arch.is_ppc64().then(|| {
+            bald_ppc64_calls::Calls::new(
+                resolution,
+                &layout.symbols.values,
+                &layout.relocations.global_flags,
+                layout.dynamic.shared,
+                &layout.sections.outsecs,
+                dynamic.and_then(|dynamic| {
+                    let plt = dynamic.layout.plt?;
+                    let code = &layout.sections.outsecs[plt.code.index()];
+                    Some((code.addr + plt.header_size, &dynamic.metadata.plt_map))
+                }),
+                layout.target.arch == Arch::Ppc64V1,
+            )
+        }),
+    }
+}
