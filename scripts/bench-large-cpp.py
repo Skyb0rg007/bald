@@ -121,6 +121,9 @@ def main():
     parser.add_argument("--resume", action="store_true",
                         help="retain complete cells in --json after verifying inputs and binaries")
     parser.add_argument("--suite", choices=SUITES, default="mold-readme")
+    parser.add_argument("--workload", action="append", metavar="NAME",
+                        help="run only this workload (repeatable); a subset run is a quick "
+                        "check, and its report lists just the workloads it ran")
     parser.add_argument("--reference", type=Path,
                         help="export reference linker (default: ld.lld for full suite, GNU ld for article)")
     args = parser.parse_args()
@@ -130,6 +133,11 @@ def main():
     if not reference_binary:
         parser.error("reference linker missing; provide --reference")
     workloads = list(SUITES[args.suite])
+    if args.workload:
+        unknown = sorted(set(args.workload) - set(workloads))
+        if unknown:
+            parser.error(f"unknown workloads for suite {args.suite}: {', '.join(unknown)}")
+        workloads = [name for name in workloads if name in args.workload]
     bins = {"bald": str(args.bald.resolve())}
     for value in args.rival:
         name, path = value.split("=", 1)
@@ -197,22 +205,36 @@ def main():
     # untimed work on every run. Their results persist per workload, keyed by
     # the binary, the pinned corpus, the controlled environment and the output
     # filesystem; Bald, which changes between runs, is always checked.
-    cache_path = inputs / ".bald-validation-cache.json.gz"
-    try:
-        pinned_results = json.loads(gzip.decompress(cache_path.read_bytes()))
-    except (OSError, ValueError):
-        pinned_results = {}
-    environment_key = hashlib.sha256(json.dumps(env, sort_keys=True).encode()).hexdigest()
+    # One small file per entry: a miss writes only its own entry, where one
+    # shared archive was rewritten whole (about 45 s once it reached 2.6 GiB).
+    cache_dir = inputs / ".bald-validation-cache"
+    # The environment is hashed without session noise (tmux scopes, SHLVL,
+    # prompt state): only the variables that can change a pinned result count.
+    # The ones that steer a linker are already scrubbed from `env`.
+    environment_key = hashlib.sha256(json.dumps(
+        {name: env.get(name) for name in ("LANG", "LC_ALL", "TZ", "TMPDIR")},
+        sort_keys=True,
+    ).encode()).hexdigest()
 
     def pinned_key(kind, binary_sha256, workload):
         return ":".join((kind, binary_sha256, workload, manifest_hash, environment_key,
                          args.filesystem))
 
+    def entry_path(key):
+        return cache_dir / (hashlib.sha256(key.encode()).hexdigest() + ".json.gz")
+
+    def recall(key):
+        try:
+            return json.loads(gzip.decompress(entry_path(key).read_bytes()))
+        except (OSError, ValueError):
+            return None
+
     def remember(key, value):
-        pinned_results[key] = value
-        temporary = cache_path.with_suffix(".tmp")
-        temporary.write_bytes(gzip.compress(json.dumps(pinned_results).encode(), mtime=0))
-        temporary.replace(cache_path)
+        cache_dir.mkdir(exist_ok=True)
+        path = entry_path(key)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_bytes(gzip.compress(json.dumps(value).encode(), 3, mtime=0))
+        temporary.replace(path)
 
     with tempfile.TemporaryDirectory(
         prefix="bald-large-cpp-", dir=args.output_root
@@ -245,7 +267,7 @@ def main():
                     setup_key = pinned_key(
                         "setup", report["binaries"][arm]["sha256"], workload
                     )
-                    cached = pinned_results.get(setup_key) if arm != "bald" else None
+                    cached = recall(setup_key) if arm != "bald" else None
                     if cached is None:
                         untraced.add(arm)
                         unchecked.add(arm)
@@ -295,7 +317,8 @@ def main():
                 validated = {}
                 ran_cases = 0
                 reference_key = pinned_key("reference", report["reference"]["sha256"], workload)
-                if reference_key not in pinned_results:
+                pinned_reference = recall(reference_key)
+                if pinned_reference is None:
                     reference = root / "reference.out"
                     subprocess.run(
                         [reference_binary, "@rsp", "-o", str(reference)],
@@ -305,18 +328,19 @@ def main():
                         capture_output=True,
                         timeout=300,
                     )
-                    remember(reference_key, {
+                    pinned_reference = {
                         "exports": sorted(dynamic_exports(reference)),
                         "identity": elf_identity(reference),
-                    })
+                    }
+                    remember(reference_key, pinned_reference)
                     reference.unlink()
                 report["timing"].setdefault(workload, {})["setup_s"] = round(
                     time.monotonic() - workload_started, 1
                 )
                 exceptions = optional_reference_exports(workload)
                 report.setdefault("reference_export_exceptions", {})[workload] = sorted(exceptions)
-                exports = set(pinned_results[reference_key]["exports"]) - exceptions
-                reference_identity = pinned_results[reference_key]["identity"]
+                exports = set(pinned_reference["exports"]) - exceptions
+                reference_identity = pinned_reference["identity"]
                 for reuse in (False, True):
                     for fork in (False, True):
                         key = f"{workload}.{fs}.{'reuse' if reuse else 'fresh'}.{'fork' if fork else 'no-fork'}"
