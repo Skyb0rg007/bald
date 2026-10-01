@@ -90,12 +90,17 @@ pub fn objdump_mnemonics(objdump: &str, file: &Path, function: &str) -> Vec<Stri
 
 /// Symbol address reported by `llvm-nm`.
 pub fn sym_addr(exe: &Path, name: &str) -> u64 {
+    sym_addr_opt(exe, name).unwrap_or_else(|| panic!("no symbol {name} in {}", exe.display()))
+}
+
+/// Symbol address reported by `llvm-nm`, `None` when the name is absent
+/// (e.g. a symbol of an ICF-folded section, which `.symtab` omits).
+pub fn sym_addr_opt(exe: &Path, name: &str) -> Option<u64> {
     let output = Command::new("llvm-nm").arg(exe).output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
     text.lines()
         .find(|line| line.split_whitespace().nth(2) == Some(name))
         .map(|line| u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap())
-        .unwrap_or_else(|| panic!("no symbol {name} in {}", exe.display()))
 }
 
 /// Read bytes at a virtual address, mapping through the containing ELF

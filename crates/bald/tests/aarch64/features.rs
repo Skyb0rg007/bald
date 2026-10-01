@@ -1,7 +1,7 @@
 //! AArch64 ELF feature tests.
 
 use bald_test_support_base::elf_tools::{
-    AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr,
+    AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr, sym_addr_opt,
 };
 use bald_test_support_base::fs::make_file_link;
 use bald_test_support_elf::aarch64::*;
@@ -53,21 +53,28 @@ int use(int x){ return call_a(x)+call_b(x)+call_c(x)+leaf_a(x)+leaf_b(x)+leaf_d(
         "folded aarch64 .so did not disassemble"
     );
 
-    let a = |n: &str| sym_addr(&so, n);
+    // Folded copies leave .symtab: exactly one name per folded pair stays,
+    // and functions that stay distinct keep different addresses.
+    let a = |n: &str| sym_addr_opt(&so, n);
+    let survivor = |x: &str, y: &str, what: &str| match (a(x), a(y)) {
+        (Some(addr), None) | (None, Some(addr)) => addr,
+        other => panic!("{what}: {x}/{y} -> {other:x?}"),
+    };
+    let kept = |n: &str| a(n).unwrap_or_else(|| panic!("unfolded {n} lost its name"));
     // Same body + same call target fold; different call target stays.
-    assert_eq!(
-        a("call_a"),
-        a("call_b"),
-        "identical CALL26 functions did not fold"
+    let call = survivor(
+        "call_a",
+        "call_b",
+        "identical CALL26 functions did not fold",
     );
     assert_ne!(
-        a("call_a"),
-        a("call_c"),
+        call,
+        kept("call_c"),
         "different-target functions wrongly folded"
     );
     // Leaf twins fold; distinct leaf stays.
-    assert_eq!(a("leaf_a"), a("leaf_b"), "identical leaves did not fold");
-    assert_ne!(a("leaf_a"), a("leaf_d"), "distinct leaf wrongly folded");
+    let leaf = survivor("leaf_a", "leaf_b", "identical leaves did not fold");
+    assert_ne!(leaf, kept("leaf_d"), "distinct leaf wrongly folded");
 }
 
 #[test]

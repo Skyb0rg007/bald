@@ -199,6 +199,14 @@ pub fn assign_addresses<'link>(
         };
         filter_global_records(&mut global_records, retain, &needed);
     }
+    // ICF-folded sections' symbols stay out of `.symtab` unless
+    // --emit-relocs needs every record a relocation might name.
+    let folded: Option<FxHashSet<_>> =
+        (prep.emit_symtab && !options.emit_relocs && !folds.is_empty())
+            .then(|| folds.iter().map(|fold| fold.removed()).collect());
+    if let Some(folded) = &folded {
+        drop_folded_global_records(&mut global_records, files, resolution, folded);
+    }
     let file_symbol_context = FileSymbolContext {
         storage,
         files,
@@ -209,6 +217,7 @@ pub fn assign_addresses<'link>(
         gnu_unique: options.finish.gnu_unique,
         deletions: &deletions,
         retain: retain_set.as_ref(),
+        folded: folded.as_ref(),
     };
     // Compact globals concurrently with the per-file value/local-symbol
     // pass. Both are stable indexed scatters, preserving the established

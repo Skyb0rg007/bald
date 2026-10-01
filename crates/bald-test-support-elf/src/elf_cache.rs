@@ -65,6 +65,16 @@ const char unused_blob[4096] = { 1 };";
 
 /// Addresses of the named symbols in the output, via readelf.
 pub fn sym_addrs(exe: &Path, names: &[&str]) -> Vec<u64> {
+    sym_addrs_opt(exe, names)
+        .into_iter()
+        .zip(names)
+        .map(|(addr, n)| addr.unwrap_or_else(|| panic!("symbol {n} missing")))
+        .collect()
+}
+
+/// Addresses of the named symbols in the output, `None` for absent names
+/// (e.g. symbols of an ICF-folded section, which `.symtab` omits).
+pub fn sym_addrs_opt(exe: &Path, names: &[&str]) -> Vec<Option<u64>> {
     let text = readelf_stdout(&["-sW"], exe);
     names
         .iter()
@@ -72,7 +82,6 @@ pub fn sym_addrs(exe: &Path, names: &[&str]) -> Vec<u64> {
             text.lines()
                 .find(|l| l.split_whitespace().last() == Some(*n))
                 .map(|l| u64::from_str_radix(l.split_whitespace().nth(1).unwrap(), 16).unwrap())
-                .unwrap_or_else(|| panic!("symbol {n} missing"))
         })
         .collect()
 }

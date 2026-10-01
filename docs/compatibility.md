@@ -165,7 +165,10 @@ their own sections below.
   equivalence, verifies final classes and drops duplicate FDEs. `safe` honors
   `SHT_LLVM_ADDRSIG` and leaves objects without it unfolded; `all` may merge
   address-significant functions. Off by default. `--print-icf-sections`
-  reports folds; `--keep-unique` excludes a section.
+  reports folds; `--keep-unique` excludes a section. As in Mold, `.symtab`
+  omits symbols defined in a folded section (the kept copy's symbols name the
+  address); `--emit-relocs` keeps them, since its relocations index
+  `.symtab`.
 - `--symbol-ordering-file` places the sections defining listed symbols first
   in their output section, matching lld's order. `--warn-symbol-ordering`
   reports names nothing defines.

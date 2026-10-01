@@ -527,6 +527,54 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     }
 }
 
+/// The section `symbol` is defined in, for `.symtab` filtering.
+fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId> {
+    let Definition::Section(origin) = global.def else {
+        return None;
+    };
+    let object = &files[origin.file.index()];
+    let section = object.sym_real_section(origin.sym.index())?;
+    Some(InputSectionId::new(origin.file, section))
+}
+
+/// `.symtab` leaves out symbols defined in a section ICF folded into an
+/// identical copy, as Mold does: that copy's own symbols already name the
+/// address, and on Chrome release the folded duplicates were 387k symbols
+/// and 62 MB of output. Values are unchanged; only the records go.
+pub fn drop_folded_global_records(
+    records: &mut GlobalRecords<'_>,
+    files: &[FileRef],
+    resolution: &Resolution,
+    folded: &FxHashSet<InputSectionId>,
+) {
+    let folded_def = |index: usize| {
+        defining_section(files, &resolution.globals[index])
+            .is_some_and(|section| folded.contains(&section))
+    };
+    match records {
+        GlobalRecords::General(records) => {
+            records
+                .par_iter_mut()
+                .enumerate()
+                .for_each(|(index, record)| {
+                    if record.is_some() && folded_def(index) {
+                        *record = None;
+                    }
+                });
+        }
+        GlobalRecords::Fast(records) => {
+            records
+                .par_iter_mut()
+                .enumerate()
+                .for_each(|(index, record)| {
+                    if record.is_some() && folded_def(index) {
+                        *record = None;
+                    }
+                });
+        }
+    }
+}
+
 pub fn filter_global_records(
     records: &mut GlobalRecords<'_>,
     retain: &FxHashSet<&[u8]>,
@@ -569,6 +617,8 @@ pub struct FileSymbolContext<'a, 'link, 'retain> {
     pub gnu_unique: bool,
     pub deletions: &'a Deletions,
     pub retain: Option<&'a FxHashSet<&'retain [u8]>>,
+    /// Sections ICF folded away, whose symbols `.symtab` omits.
+    pub folded: Option<&'a FxHashSet<InputSectionId>>,
 }
 
 /// An assembler-temporary label, which ld leaves out of the symbol table:
@@ -769,6 +819,14 @@ fn build_object_symbols<'link, const CURSOR: bool>(
         if context
             .retain
             .is_some_and(|retain| !retain.contains(name_tail))
+        {
+            continue;
+        }
+        if let (Some(folded), Some((section, _))) = (context.folded, placed)
+            && folded.contains(&InputSectionId::new(
+                FileId::from_usize_unchecked(file_index),
+                section,
+            ))
         {
             continue;
         }

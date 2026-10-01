@@ -1,7 +1,7 @@
 //! AArch64 ELF core linking tests.
 
 use bald_test_support_base::elf_tools::{
-    AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr,
+    AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr, sym_addr_opt,
 };
 use bald_test_support_elf::aarch64::*;
 use std::process::Command;
@@ -65,11 +65,12 @@ b: ret
         };
         let image = t.path(&format!("{name}.elf"));
         bald_ok(&image, &["--icf=safe", "-e", "a"], &[&input]);
-        assert_eq!(
-            sym_addr(&image, "a") == sym_addr(&image, "b"),
-            folds,
-            "{name}"
-        );
+        // A folded `b` leaves .symtab; an unfolded one keeps its own address.
+        let a = sym_addr(&image, "a");
+        match sym_addr_opt(&image, "b") {
+            None => assert!(folds, "{name}: b wrongly folded"),
+            Some(b) => assert!(!folds && a != b, "{name}: b not folded ({a:#x} vs {b:#x})"),
+        }
     }
 }
 

@@ -26,6 +26,21 @@ fn gxx_icf(t: &TestDir, name: &str, source: &str) -> PathBuf {
     exe
 }
 
+/// Address of the one symbol of an ICF-folded group still in `.symtab`:
+/// symbols of a folded-away copy are omitted, the kept copy's remain.
+#[track_caller]
+fn sole_survivor(addrs: &[Option<u64>], group: &[usize], what: &str) -> u64 {
+    let present: Vec<u64> = group.iter().filter_map(|&i| addrs[i]).collect();
+    assert_eq!(present.len(), 1, "{what}: {group:?} -> {addrs:x?}");
+    present[0]
+}
+
+/// Address of an unfolded symbol, which must stay in `.symtab`.
+#[track_caller]
+fn kept(addrs: &[Option<u64>], i: usize, what: &str) -> u64 {
+    addrs[i].unwrap_or_else(|| panic!("{what}: symbol #{i} missing -> {addrs:x?}"))
+}
+
 #[test]
 fn gc_sections_with_absolute_defsym_uses_final_resolution() {
     if !x86_64_host() {
@@ -504,15 +519,53 @@ void _start(void) {{ exit(caller_a(1) + caller_b(2) + differ_a(3) + differ_b(4))
     let folded = t.link_ok(&["--icf=all"]);
     // caller_a(1)=11, caller_b(2)=18, differ_a(3)=19, differ_b(4)=-2 -> 46
     assert_eq!(run(&folded).status.code(), Some(46));
-    let a = sym_addrs(
+    let a = sym_addrs_opt(
         &folded,
         &[
             "clone_a", "clone_b", "caller_a", "caller_b", "differ_a", "differ_b",
         ],
     );
-    assert_eq!(a[0], a[1], "identical leaves did not fold");
-    assert_eq!(a[2], a[3], "recursive case did not fold");
-    assert_ne!(a[4], a[5], "different-target functions WRONGLY folded");
+    sole_survivor(&a, &[0, 1], "identical leaves did not fold");
+    sole_survivor(&a, &[2, 3], "recursive case did not fold");
+    assert_ne!(
+        kept(&a, 4, "differ_a"),
+        kept(&a, 5, "differ_b"),
+        "different-target functions WRONGLY folded"
+    );
+}
+
+#[test]
+fn icf_drops_folded_symbols_from_symtab_unless_emit_relocs() {
+    if !x86_64_host() {
+        return;
+    }
+    // Folding twin_b into twin_a omits twin_b's .symtab record (the kept
+    // copy still names the address). --emit-relocs keeps it: emitted
+    // relocations reference .symtab indices.
+    let flags = plain_with(&["-O1", "-ffunction-sections"]);
+    let mut t = TestDir::new();
+    t.compile("a.c", "int twin_a(int x) { return x * 3 + 4; }", &flags);
+    t.compile("b.c", "int twin_b(int x) { return x * 3 + 4; }", &flags);
+    t.compile(
+        "main.c",
+        &format!(
+            "{EXIT_HELPERS}
+extern int twin_a(int), twin_b(int);
+void _start(void) {{ exit(twin_a(5) + twin_b(6)); }}"
+        ),
+        &flags,
+    );
+    let names = ["twin_a", "twin_b"];
+    // twin_a(5)=19, twin_b(6)=22 -> 41
+    let exe = t.link_ok(&["--icf=all"]);
+    assert_eq!(run(&exe).status.code(), Some(41));
+    let a = sym_addrs_opt(&exe, &names);
+    assert!(a[0].is_some(), "kept twin_a lost its name: {a:x?}");
+    assert_eq!(a[1], None, "folded twin_b still in .symtab");
+    let exe = t.link_ok(&["--icf=all", "--emit-relocs"]);
+    assert_eq!(run(&exe).status.code(), Some(41));
+    let a = sym_addrs(&exe, &names);
+    assert_eq!(a[0], a[1], "--emit-relocs: twins not folded to one address");
 }
 
 #[test]
@@ -573,11 +626,15 @@ _start:
     );
     let exe = t.link_ok(&["--icf=all"]);
     assert_eq!(run(&exe).status.code(), Some(5));
-    let a = sym_addrs(&exe, &["a1", "a2", "b1", "b2", "wa", "wb"]);
-    assert_eq!(a[0], a[1], "first recursive class did not fold");
-    assert_eq!(a[2], a[3], "second recursive class did not fold");
-    assert_ne!(a[0], a[2], "different structural seeds merged");
-    assert_ne!(a[4], a[5], "callers of different recursive classes folded");
+    let a = sym_addrs_opt(&exe, &["a1", "a2", "b1", "b2", "wa", "wb"]);
+    let first = sole_survivor(&a, &[0, 1], "first recursive class did not fold");
+    let second = sole_survivor(&a, &[2, 3], "second recursive class did not fold");
+    assert_ne!(first, second, "different structural seeds merged");
+    assert_ne!(
+        kept(&a, 4, "wa"),
+        kept(&a, 5, "wb"),
+        "callers of different recursive classes folded"
+    );
 }
 
 #[test]
@@ -652,11 +709,16 @@ void _start(void){ exit(pa(1) + pb(2) + plain_a(0) + plain_b(1)); }
     );
     // taken_a(1)=7, taken_b(2)=12, plain_a(0)=9, plain_b(1)=15 -> 43
     assert_eq!(run(&exe).status.code(), Some(43));
-    let a = sym_addrs(&exe, &["taken_a", "taken_b", "plain_a", "plain_b"]);
-    assert_ne!(a[0], a[1], "address-taken functions folded under safe");
-    assert_eq!(
-        a[2], a[3],
-        "address-insignificant twins did not fold under safe"
+    let a = sym_addrs_opt(&exe, &["taken_a", "taken_b", "plain_a", "plain_b"]);
+    assert_ne!(
+        kept(&a, 0, "taken_a"),
+        kept(&a, 1, "taken_b"),
+        "address-taken functions folded under safe"
+    );
+    sole_survivor(
+        &a,
+        &[2, 3],
+        "address-insignificant twins did not fold under safe",
     );
 }
 
@@ -692,8 +754,8 @@ int main() {
         Some(42),
         "exception through folded frame broke"
     );
-    let a = sym_addrs(&exe, &["_Z9thrower_ai", "_Z9thrower_bi"]);
-    assert_eq!(a[0], a[1], "identical throwers did not fold");
+    let a = sym_addrs_opt(&exe, &["_Z9thrower_ai", "_Z9thrower_bi"]);
+    sole_survivor(&a, &[0, 1], "identical throwers did not fold");
 }
 
 #[test]
@@ -765,9 +827,13 @@ void _start(void) {{ exit(table_a[2] + table_b[3] + table_x[7] + 27); }}"
     );
     let exe = t.link_ok(&["--icf=all"]);
     assert_eq!(run(&exe).status.code(), Some(42));
-    let a = sym_addrs(&exe, &["table_a", "table_b", "table_x"]);
-    assert_eq!(a[0], a[1], "identical const tables did not fold");
-    assert_ne!(a[0], a[2], "different tables wrongly folded");
+    let a = sym_addrs_opt(&exe, &["table_a", "table_b", "table_x"]);
+    let table = sole_survivor(&a, &[0, 1], "identical const tables did not fold");
+    assert_ne!(
+        table,
+        kept(&a, 2, "table_x"),
+        "different tables wrongly folded"
+    );
 }
 
 #[test]
@@ -866,8 +932,8 @@ fn icf_folds_functions_carrying_unwind_tables() {
     );
     let exe = t.link_ok(&["--icf=all"]);
     assert_eq!(run(&exe).status.code(), Some(42));
-    let a = sym_addrs(&exe, &["ua", "ub"]);
-    assert_eq!(a[0], a[1], "identical FDE-bearing functions did not fold");
+    let a = sym_addrs_opt(&exe, &["ua", "ub"]);
+    sole_survivor(&a, &[0, 1], "identical FDE-bearing functions did not fold");
 }
 
 #[test]
@@ -908,10 +974,11 @@ void _start(void) {{ exit(sum_a() - sum_b() + sum_c() - 131); }}"
         Some(254),
         "wrong-string fold changed behavior"
     );
-    let a = sym_addrs(&exe, &["sum_a", "sum_b", "sum_c"]);
-    assert_eq!(a[0], a[2], "equal-string-literal clones did not fold");
+    let a = sym_addrs_opt(&exe, &["sum_a", "sum_b", "sum_c"]);
+    let clone = sole_survivor(&a, &[0, 2], "equal-string-literal clones did not fold");
     assert_ne!(
-        a[0], a[1],
+        clone,
+        kept(&a, 1, "sum_b"),
         "distinct-string-literal functions WRONGLY folded"
     );
 }
@@ -956,15 +1023,20 @@ fn icf_deep_chains_converge_without_losing_valid_folds() {
     let mut previous = None;
     for threads in ["--threads=1", "--threads=4"] {
         let exe = t.link_ok(&["--icf=all", threads]);
-        let addresses = sym_addrs(&exe, &refs);
+        let addresses = sym_addrs_opt(&exe, &refs);
         // Check addresses before running: a regression must fail, not hang.
-        let unique: std::collections::HashSet<_> = addresses[..2 * depth].iter().collect();
+        // Each a/c pair keeps one name; every b link is distinct and kept.
+        let unique: std::collections::HashSet<_> = (0..depth)
+            .map(|i| {
+                sole_survivor(
+                    &addresses,
+                    &[i, 2 * depth + i],
+                    "identical chains did not fold",
+                )
+            })
+            .chain((depth..2 * depth).map(|i| kept(&addresses, i, "b chain")))
+            .collect();
         assert_eq!(unique.len(), 2 * depth, "different depths or leaves folded");
-        assert_eq!(
-            &addresses[..depth],
-            &addresses[2 * depth..],
-            "identical chains did not fold"
-        );
         assert_eq!(run(&exe).status.code(), Some(4));
         if let Some(previous) = previous {
             assert_eq!(addresses, previous, "thread count changed folding");
@@ -1040,10 +1112,11 @@ fn icf_target_fields_keep_registers_and_implicit_addends() {
         t.objects.push(obj);
         for threads in ["--threads=1", "--threads=4"] {
             let image = t.link_ok(&["--icf=all", "-e", "a", threads]);
-            let addresses = sym_addrs(&image, &["a", "b", "c"]);
-            assert_eq!(addresses[0], addresses[2], "{target}: clones not folded");
+            let addresses = sym_addrs_opt(&image, &["a", "b", "c"]);
+            let clone = sole_survivor(&addresses, &[0, 2], &format!("{target}: clones not folded"));
             assert_ne!(
-                addresses[0], addresses[1],
+                clone,
+                kept(&addresses, 1, target),
                 "{target}: different register/addend folded"
             );
         }

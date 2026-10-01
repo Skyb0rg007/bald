@@ -1677,7 +1677,8 @@ fn icf_and_relaxation_share_folded_symbol_offsets() {
     source.push_str(".section .text.leaf,\"ax\",@progbits\nleaf: li a0,41\nret\n.section .text.start,\"ax\",@progbits\n.globl _start\n_start: call b\nli a7,93\necall\n");
     let object = t.cc("fold-relax.s", &source, "medlow");
     for relax in [true, false] {
-        let mut flags = vec!["--icf=all"];
+        // --emit-relocs keeps folded symbols in .symtab, so b's values stay observable.
+        let mut flags = vec!["--icf=all", "--emit-relocs"];
         if !relax {
             flags.push("--no-relax");
         }
