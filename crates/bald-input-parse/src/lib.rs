@@ -557,7 +557,7 @@ fn global_symbol_metadata<'link>(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "COMDAT parsing needs eight independent table views and policies"
+    reason = "COMDAT parsing needs nine independent table views and policies"
 )]
 fn parse_comdat_tables<'link>(
     storage: &'link LinkStorage,
@@ -568,6 +568,7 @@ fn parse_comdat_tables<'link>(
     symbols: SymbolTables<'link>,
     globals: &'link [GsymMeta],
     lookup: CacheLookup<'link>,
+    record_signatures: bool,
 ) -> Result<ComdatTables<'link>> {
     if scan.groups.is_empty() {
         return Ok(ComdatTables {
@@ -583,13 +584,19 @@ fn parse_comdat_tables<'link>(
         sig_len: 0,
         shard: 0,
     };
+    // The signature copy exists only for the relink cache's record.
+    let signature_rows = if record_signatures {
+        scan.groups.len()
+    } else {
+        0
+    };
     let (out, sig_out) = storage.with_arena(|arena| {
         // SAFETY: there can be at most one group per Shdr; both output
         // records are no larger than that validated input record.
         unsafe {
             (
                 arena.slice_trusted_len(scan.groups.len(), empty),
-                arena.slice_zeroed_trusted_len::<GsymMeta>(scan.groups.len()),
+                arena.slice_zeroed_trusted_len::<GsymMeta>(signature_rows),
             )
         }
     });
@@ -639,12 +646,14 @@ fn parse_comdat_tables<'link>(
                     symbols.symbols[sig_idx].st_name,
                 )
             });
-        sig_out[n] = GsymMeta {
-            len: sig.len() as u32,
-            flags: 0,
-            h: hash,
-            c: confirm,
-        };
+        if let Some(row) = sig_out.get_mut(n) {
+            *row = GsymMeta {
+                len: sig.len() as u32,
+                flags: 0,
+                h: hash,
+                c: confirm,
+            };
+        }
         let shard = (hash as usize & (NAME_SHARDS - 1)) as u8;
         out[n] = ComdatGroup {
             confirm,
@@ -674,7 +683,7 @@ fn parse_comdat_tables<'link>(
         groups: &out[..n],
         order: &*order,
         offsets: storage.with_arena(|arena| &*arena.boxed(offsets)),
-        signatures: &sig_out[..n],
+        signatures: &sig_out[..n.min(sig_out.len())],
     })
 }
 
@@ -756,6 +765,7 @@ fn object_parse_impl<'link>(
         symbols,
         gsym_meta,
         lookup,
+        options.cache_key.is_some(),
     )?;
     let sec_name_lens = section_name_lengths(storage, headers, lookup);
     let sec_class =

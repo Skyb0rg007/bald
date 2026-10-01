@@ -583,7 +583,7 @@ pub struct ObjectFile<'link> {
     /// Precomputed at parse so the hot relocation path is a plain index, and
     /// so a 2-aligned member's rela tables are aligned once rather than
     /// re-cast on every access. Arena-backed: one table per file, never freed.
-    pub relas: &'link [&'link [Rela]],
+    pub relas: bald_input_relocations::RelaTables<'link>,
     /// Non-allocated sections' CREL tables, decoded on first use (sorted by
     /// target section; their `relas` slots are empty).
     pub lazy_relas: &'link [LazyRelocations<'link>],
@@ -861,7 +861,7 @@ impl<'link> ObjectFile<'link> {
     /// this is a plain slice index (and already aligned for 2-aligned members).
     /// A non-allocated section's CREL table is decoded and kept on first use.
     pub fn relas_for(&self, idx: usize) -> Result<&'link [Rela]> {
-        let relas = self.relas.get(idx).copied().unwrap_or(&[]);
+        let relas = self.relas.get(idx);
         match self.lazy_relas_for(idx) {
             Some(lazy) if relas.is_empty() => lazy
                 .decoded(self.storage)
@@ -873,7 +873,7 @@ impl<'link> ObjectFile<'link> {
     /// Relocations for one pass over section `idx`: a lazily decoded table
     /// uses this thread's scratch buffer instead of being retained.
     pub fn relas_scratch(&self, idx: usize) -> Result<ScratchRelocations<'link>> {
-        let relas = self.relas.get(idx).copied().unwrap_or(&[]);
+        let relas = self.relas.get(idx);
         match self.lazy_relas_for(idx) {
             Some(lazy) if relas.is_empty() => lazy
                 .scratch()
@@ -884,7 +884,7 @@ impl<'link> ObjectFile<'link> {
 
     /// Number of relocations targeting section `idx`, without decoding.
     pub fn relocation_count(&self, idx: usize) -> usize {
-        let relas = self.relas.get(idx).copied().unwrap_or(&[]);
+        let relas = self.relas.get(idx);
         match self.lazy_relas_for(idx) {
             Some(lazy) if relas.is_empty() => lazy.count(),
             _ => relas.len(),

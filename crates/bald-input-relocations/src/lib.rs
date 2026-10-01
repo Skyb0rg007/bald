@@ -13,9 +13,50 @@ use lazy::LazyRelocations;
 /// targeting SHF_ALLOC sections, and non-allocated CREL tables left encoded
 /// (sorted by target; their `relas` slot is empty).
 pub struct Parsed<'link> {
-    pub relas: &'link [&'link [Rela]],
+    pub relas: RelaTables<'link>,
     pub alloc_rela_count: usize,
     pub lazy: &'link [LazyRelocations<'link>],
+}
+
+/// Each section's decoded relocations. Most sections have none (the RELA
+/// sections themselves, groups, data), so a four-byte slot per section names
+/// one of the few tables instead of every section holding a 16-byte slice.
+#[derive(Clone, Copy)]
+pub struct RelaTables<'link> {
+    /// Per section: 0 for none, else one past its index in `tables`.
+    slots: &'link [u32],
+    tables: &'link [&'link [Rela]],
+}
+
+impl<'link> RelaTables<'link> {
+    pub const EMPTY: Self = Self {
+        slots: &[],
+        tables: &[],
+    };
+
+    #[inline]
+    pub fn get(self, section: usize) -> &'link [Rela] {
+        match self.slots.get(section) {
+            Some(&slot) if slot != 0 => self.tables[slot as usize - 1],
+            _ => &[],
+        }
+    }
+}
+
+/// Set `target`'s table, replacing one an earlier section installed.
+fn install<'link>(
+    slots: &mut [u32],
+    tables: &mut Vec<&'link [Rela]>,
+    target: usize,
+    table: &'link [Rela],
+) {
+    match slots[target] {
+        0 => {
+            tables.push(table);
+            slots[target] = tables.len() as u32;
+        }
+        slot => tables[slot as usize - 1] = table,
+    }
 }
 
 pub fn parse<'link>(
@@ -34,11 +75,12 @@ pub fn parse<'link>(
     // relocations on a -g link) are exempt: their consumers
     // (`apply_relocations`, gc's `target_of`, the -r rewriter) each
     // bounds-check per relocation anyway.
-    let relas: &'link mut [&'link [Rela]] = storage.with_arena(|arena| {
-        // SAFETY: one slice pointer pair is smaller than the corresponding
-        // Shdr in the already-valid section table.
-        unsafe { arena.slice_trusted_len(sections.len(), &[] as &[Rela]) }
+    let slots: &'link mut [u32] = storage.with_arena(|arena| {
+        // SAFETY: one u32 is smaller than the corresponding Shdr in the
+        // already-valid section table.
+        unsafe { arena.slice_zeroed_trusted_len(sections.len()) }
     });
+    let mut tables: Vec<&'link [Rela]> = Vec::new();
     let mut alloc_rela_count = 0usize;
     let mut lazy: Vec<LazyRelocations<'link>> = Vec::new();
     let nsyms = symbol_count as u32;
@@ -73,7 +115,7 @@ pub fn parse<'link>(
                         // Non-allocated targets skip symbol validation (see
                         // above), so nothing needs the records before use.
                         lazy.retain(|table| table.target as usize != target);
-                        relas[target] = &[];
+                        install(slots, &mut tables, target, &[]);
                         lazy.push(LazyRelocations::new(target as u32, bytes, count));
                         continue;
                     }
@@ -112,10 +154,14 @@ pub fn parse<'link>(
                         nsyms
                     );
                 }
-                alloc_rela_count -= relas[target].len();
+                let previous = match slots[target] {
+                    0 => 0,
+                    slot => tables[slot as usize - 1].len(),
+                };
+                alloc_rela_count -= previous;
                 alloc_rela_count += secrelas.len();
             }
-            relas[target] = secrelas;
+            install(slots, &mut tables, target, secrelas);
         }
     }
     lazy.sort_unstable_by_key(|table| table.target);
@@ -124,8 +170,9 @@ pub fn parse<'link>(
     } else {
         storage.retain(lazy).as_slice()
     };
+    let tables = storage.with_arena(|arena| &*arena.copy_slice(&tables));
     Ok(Parsed {
-        relas: &*relas,
+        relas: RelaTables { slots, tables },
         alloc_rela_count,
         lazy,
     })
