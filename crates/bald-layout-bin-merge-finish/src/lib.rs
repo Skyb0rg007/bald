@@ -3,7 +3,7 @@
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
@@ -107,7 +107,7 @@ impl ShardLiveness {
 }
 
 /// Mark the fragment containing `in_off` live; false when none covers it.
-fn mark_merge_fragment(frags: &[MergeFrag], live: &[AtomicBool], in_off: u64) -> bool {
+fn mark_merge_fragment(frags: &[MergeFrag], live: &FragLive, si: usize, in_off: u64) -> bool {
     let i = frags.partition_point(|f| f.in_off as u64 <= in_off);
     let Some(i) = i.checked_sub(1) else {
         return false;
@@ -116,8 +116,55 @@ fn mark_merge_fragment(frags: &[MergeFrag], live: &[AtomicBool], in_off: u64) ->
     if in_off - f.in_off as u64 >= f.len as u64 {
         return false;
     }
-    live[i].store(true, Ordering::Relaxed);
+    live.mark(si, i);
     true
+}
+
+/// One liveness bit per fragment occurrence of every merge input whose
+/// output name can lose fragments, packed into one table: a fraction of the
+/// memory, and of the initialization, of a flag vector per input.
+struct FragLive {
+    base: Vec<usize>,
+    words: Vec<AtomicU64>,
+}
+
+impl FragLive {
+    fn new(counts: impl Iterator<Item = (usize, bool)>) -> Self {
+        let mut base = Vec::new();
+        let mut whole = Vec::new();
+        let mut total = 0usize;
+        for (count, all_live) in counts {
+            base.push(total);
+            if all_live {
+                whole.push((total, count));
+            }
+            total += count;
+        }
+        let words: Vec<AtomicU64> = (0..total.div_ceil(64)).map(|_| AtomicU64::new(0)).collect();
+        let live = Self { base, words };
+        for (start, count) in whole {
+            for bit in start..start + count {
+                live.set(bit);
+            }
+        }
+        live
+    }
+
+    #[inline]
+    fn set(&self, bit: usize) {
+        self.words[bit / 64].fetch_or(1 << (bit % 64), Ordering::Relaxed);
+    }
+
+    #[inline]
+    fn mark(&self, si: usize, fragment: usize) {
+        self.set(self.base[si] + fragment);
+    }
+
+    #[inline]
+    fn get(&self, si: usize, fragment: usize) -> bool {
+        let bit = self.base[si] + fragment;
+        self.words[bit / 64].load(Ordering::Relaxed) & (1 << (bit % 64)) != 0
+    }
 }
 
 /// Remove unreferenced fragments from allocated SHF_MERGE sections after
@@ -219,20 +266,13 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     // Wholly retained names never enter liveness filtering. In particular,
     // debug-string pools need no per-occurrence mark arrays.
     // Marking is idempotent, so roots are applied from many workers.
-    let live: Vec<Vec<AtomicBool>> = pd
-        .scanned
-        .par_iter()
-        .enumerate()
-        .map(|(si, (scan, _))| {
-            if wholly_live_names[pd.sec_ni[si].index()] {
-                Vec::new()
-            } else {
-                (0..scan.len())
-                    .map(|_| AtomicBool::new(whole_inputs[si]))
-                    .collect()
-            }
-        })
-        .collect();
+    let live = FragLive::new(pd.scanned.iter().enumerate().map(|(si, (scan, _))| {
+        if wholly_live_names[pd.sec_ni[si].index()] {
+            (0, false)
+        } else {
+            (scan.len(), whole_inputs[si])
+        }
+    }));
 
     // A named symbol retained in the static/dynamic symbol tables must still
     // denote bytes. Compiler-private .L names are omitted from the output and
@@ -275,7 +315,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         .collect();
     symbol_roots.par_iter().for_each(|roots| {
         for &(si, offset) in roots {
-            mark_merge_fragment(pd.fragments(si), &live[si], offset);
+            mark_merge_fragment(pd.fragments(si), &live, si, offset);
         }
     });
     // Relocations in discarded allocated sections do not keep their target;
@@ -294,7 +334,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             return Ok(());
         }
         let frags = pd.fragments(si);
-        if !mark_merge_fragment(frags, &live[si], in_off as u64) {
+        if !mark_merge_fragment(frags, &live, si, in_off as u64) {
             let target_obj = files[target.file().index()];
             bail!(
                 "{}: live relocation references offset {:#x} outside merge section {}",
@@ -313,10 +353,12 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             .map(|root| {
                 let source_obj = files[root.file.index()];
                 let source = root.source_section.index();
-                if source >= source_obj.sections.len()
-                    || dropped(root.file.index(), source)
-                    || source_obj.sections[source].sh_flags & SHF_ALLOC == 0
-                {
+                // Section GC records merge roots from allocated sources only.
+                debug_assert!(
+                    source >= source_obj.sections.len()
+                        || source_obj.sections[source].sh_flags & SHF_ALLOC != 0
+                );
+                if source >= source_obj.sections.len() || dropped(root.file.index(), source) {
                     return Ok(());
                 }
                 mark_root(
@@ -420,7 +462,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 let frags = pd_view.fragments(si);
                 for (sh, shard_live) in live_unique.iter().enumerate() {
                     for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                        if live[si][e.fi.index()].load(Ordering::Relaxed) {
+                        if live.get(si, e.fi.index()) {
                             shard_live.mark(name, frags[e.fi.index()].out_off);
                         }
                     }
@@ -461,7 +503,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                     }
                     let frags = pd_view.fragments(si);
                     for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                        if live[si][e.fi.index()].load(Ordering::Relaxed) {
+                        if live.get(si, e.fi.index()) {
                             shard_live.insert(name, frags[e.fi.index()].out_off);
                         }
                     }
