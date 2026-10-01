@@ -91,23 +91,25 @@ disabled for every linker. Every row is a cold full link, fresh output,
 native-default thread policy and 1/4/all-CPU scaling as diagnostics. There is
 no incremental comparison because no rival has a compatible incremental mode.
 
-[2026-10-01, current pins](scripts/results/scorecard-2026-10-01-newpins/README.md),
-Bald `9c6f77b1` against Wild `6a992814`, Reld `f9ca82ac` and Mold `b7d67b02`
-(all PGO; Mold with its default mimalloc and no LTO). Bald wins all 14 rows
-against all three:
+[2026-10-02](scripts/results/scorecard-2026-10-02/README.md), Bald
+`7d11e85f` (Rust 1.99.0) against Wild `6a992814`, Reld `f9ca82ac` and Mold
+`b7d67b02` (all PGO; Mold with its default mimalloc and no LTO). Bald wins all
+14 rows against all three:
 
 | Population | Workloads | `Wild/Bald` | `Reld/Bald` | `Mold/Bald` |
 |---|---:|---:|---:|---:|
-| PGO-trained | 6 | **1.507x** [1.493, 1.534] | **1.750x** [1.714, 1.768] | **1.445x** [1.406, 1.462] |
-| Held out | 8 | **1.583x** [1.556, 1.601] | **1.762x** [1.746, 1.784] | **1.499x** [1.478, 1.509] |
+| PGO-trained | 6 | **1.536x** [1.513, 1.559] | **1.765x** [1.747, 1.789] | **1.459x** [1.435, 1.483] |
+| Held out | 8 | **1.564x** [1.544, 1.578] | **1.770x** [1.735, 1.785] | **1.468x** [1.449, 1.485] |
 
-The closest row is the trained GC self-link (`w8-gc`) against Reld, 1.291x.
-Several Reld rows are far slower than on 09-28 and that is unexplained (see
-the run's README). The host has 96 logical CPUs. Wild and Reld default to all of
+The closest rows are shared-dso and cxx-release against Mold (lower bounds
+1.193 and 1.219). Bald's sampled peak RSS is above Wild's on 10 of 14 rows
+and below Mold's on all of them. The host has 96 logical CPUs. Wild and Reld default to all of
 them without a jobserver, while Mold caps its default at 32 threads, so the
 native-default diagnostic is not aggregated into the headline.
 
-Earlier runs: [2026-10-01, previous pins](scripts/results/scorecard-2026-10-01-final/README.md)
+Earlier runs: [2026-10-01, current pins](scripts/results/scorecard-2026-10-01-newpins/README.md)
+(1.507x/1.750x/1.445x trained, 1.583x/1.762x/1.499x held out),
+[2026-10-01, previous pins](scripts/results/scorecard-2026-10-01-final/README.md)
 (1.523x/1.779x/1.444x trained, 1.564x/1.764x/1.473x held out),
 [2026-10-01](scripts/results/scorecard-2026-10-01/README.md)
 (before the small-link fix, with three single-thread rows at or below parity),
@@ -139,16 +141,19 @@ the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
 
 ### Large C++ (Mold README corpus)
 
-[2026-10-01, current Mold](scripts/results/mold-qualification-2026-10-01-newpins/README.md),
-shipped PGO build of `9c6f77b1` against a PGO build of Mold `b7d67b02`: 80 of 80
-completed cases won, geometric-mean Mold/Bald 1.491, lowest interval bound
-1.029. This is not a full 84-case qualification: current Mold refuses to link
+[2026-10-02](scripts/results/mold-qualification-2026-10-02/README.md),
+shipped PGO build of `7d11e85f` against a PGO build of Mold `b7d67b02`: 80 of 80
+completed cases won, geometric-mean Mold/Bald 1.525, lowest interval bound
+1.014 (Chrome release x86-64, reused output, no fork). Firefox release, the
+previous narrowest workload, is now 1.33-1.59. This is not a full 84-case
+qualification: current Mold refuses to link
 `chrome-debug-arm64` (a valid input whose call to a static function needs a
 thunk to a section offset), so those four cases have no result. The run's
 README shows that Bald and `ld.lld` link it correctly and that the Mold used
 before silently put one branch at the wrong address, which means the earlier
 84-case runs compared Bald against one wrong branch in that workload. Earlier
-runs: [2026-10-01, previous Mold](scripts/results/mold-qualification-2026-10-01-final/README.md)
+runs: [2026-10-01, current Mold](scripts/results/mold-qualification-2026-10-01-newpins/README.md)
+80 of 80, 1.491; [2026-10-01, previous Mold](scripts/results/mold-qualification-2026-10-01-final/README.md)
 84 of 84, 1.467 (1.476 over the same 80 cases);
 [2026-10-01](scripts/results/mold-qualification-2026-10-01/README.md) 1.475;
 [2026-09-30](scripts/results/mold-qualification-2026-09-30/README.md) 1.487; and
@@ -261,9 +266,11 @@ standard 49-workload Wasm scorecard. The
 [many-core scorecards](scripts/bench-many-core.md) cover Wasm and RISC-V
 scaling at matched physical-core widths, all-logical-CPU SMT and automatic
 policy (1/4/8/16/32/48/96/auto on the EPYC host). The
-[2026-09-16 publication](scripts/results/many-core-2026-09-16/summary.md)
-records a dense RISC-V archive loss to Wild at 96 threads and two Wasm
-thin-archive losses to LLD at that width.
+[2026-09-17 follow-up](scripts/results/many-core-fixes-2026-09-17/summary.md)
+supersedes the [2026-09-16 publication](scripts/results/many-core-2026-09-16/summary.md)'s
+96-thread losses: Wasm candidate 30 wins every supported comparison against
+Wild and LLD, and RISC-V candidate 29 has no losses, with one inconclusive
+cell against Mold (96 threads with SMT).
 
 ## How to read the results
 

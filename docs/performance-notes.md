@@ -73,6 +73,14 @@ Bald recovers that in GC, ICF and layout (242 against about 306 ms) and in
 writing (90 against 139 ms). ICF is about 115 ms, of which the dependency
 graph build is 15 ms and the refinement rounds 12 ms.
 
+Correction (2026-10-02): `--stats`, `--time-trace` and route recording made
+every arena allocation update one shared atomic until `b390a628`, which
+inflated allocation-heavy input phases (relocation parsing about 5x on
+Chrome). Measured with the fix, Bald's work up to GC on Chrome release is
+301 ms against Mold's 311 ms for reading through GC (excluding ICF), and Bald
+is ahead on Blender and Clang release. The remaining input-phase gap is
+Godot debug (169 against 148 ms), almost all debug-string deduplication.
+
 Chrome debug's resolve phase allocates 2.9 GB. With the page cache holding
 most of this host's memory, `/proc/buddyinfo` showed only about 4 GiB free in
 huge-page-sized blocks, so `bald-memory-advice` caps huge-page advice and most
