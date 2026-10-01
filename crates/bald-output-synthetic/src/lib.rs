@@ -533,8 +533,10 @@ mod tests {
             },
         );
         let words: Vec<u32> = bytes[..16]
-            .chunks_exact(4)
-            .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|word| u32::from_le_bytes(*word))
             .collect();
         assert_eq!(words, [0xb000_0010, 0x9100_0210, 0xd61f_0200, 0xd503_201f]);
         assert!(bytes[16..].iter().all(|&byte| byte == 0xa5));

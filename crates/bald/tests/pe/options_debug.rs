@@ -587,7 +587,10 @@ fn pdb_merges_types_and_remaps_module_symbols() {
         let public = pdb_stream(&before, read_u16(&dbi, 16));
         let records = pdb_stream(&before, read_u16(&dbi, 20));
         let mut refs = 0;
-        for h in global[16..16 + read_u32(&global, 8) as usize].chunks_exact(8) {
+        for h in global[16..16 + read_u32(&global, 8) as usize]
+            .as_chunks::<8>()
+            .0
+        {
             let offset = read_u32(h, 0) as usize - 1;
             let record = &records[offset..];
             if read_u16(record, 2) == 0x1125 {
@@ -603,7 +606,7 @@ fn pdb_merges_types_and_remaps_module_symbols() {
         assert!(refs >= 2);
         let address_start = 28 + read_u32(&public, 0) as usize;
         let mut previous = (0, 0);
-        for offset in public[address_start..].chunks_exact(4) {
+        for offset in public[address_start..].as_chunks::<4>().0 {
             let record = &records[read_u32(offset, 0) as usize..];
             assert_eq!(read_u16(record, 2), 0x110e);
             let address = (read_u16(record, 12), read_u32(record, 8));
@@ -647,7 +650,9 @@ fn pdb_merges_types_and_remaps_module_symbols() {
             let size = read_u32(&symbols, references) as usize;
             assert_eq!(references + 4 + size, symbols.len());
             let shared_udt = symbols[references + 4..]
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|offset| read_u32(offset, 0) as usize)
                 .find(|&offset| {
                     read_u16(&records[offset..], 2) == 0x1108
@@ -750,8 +755,10 @@ fn pdb_indexes_only_the_selected_comdat_function() {
     let global = pdb_stream(&bytes, read_u16(&dbi, 12));
     let records = pdb_stream(&bytes, read_u16(&dbi, 20));
     let common_refs = global[16..16 + read_u32(&global, 8) as usize]
-        .chunks_exact(8)
-        .filter(|h| {
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .filter(|&h| {
             let record = &records[read_u32(h, 0) as usize - 1..];
             read_u16(record, 2) == 0x1125 && record[14..].starts_with(b"common\0")
         })

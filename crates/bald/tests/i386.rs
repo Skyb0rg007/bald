@@ -947,11 +947,13 @@ fn i386_absolute_words_into_many_merged_strings_keep_their_neighbours() {
         .unwrap()
         .stdout;
     let words: Vec<u32> = data
-        .chunks_exact(4)
-        .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| u32::from_le_bytes(*w))
         .collect();
     assert_eq!(words.len(), 20);
-    for pair in words.chunks_exact(2) {
+    for pair in words.as_chunks::<2>().0 {
         assert_ne!(pair[0], 0);
         assert_eq!(pair[1], 0x1122_3344);
     }

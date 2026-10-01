@@ -203,13 +203,13 @@ impl<'a, const N: usize> FixedRecordTable<'a, N> {
     #[inline(always)]
     pub fn iter(self) -> FixedRecordIter<'a, N> {
         FixedRecordIter {
-            chunks: self.bytes.chunks_exact(N),
+            chunks: self.bytes.as_chunks::<N>().0.iter(),
         }
     }
 }
 
 pub struct FixedRecordIter<'a, const N: usize> {
-    chunks: core::slice::ChunksExact<'a, u8>,
+    chunks: core::slice::Iter<'a, [u8; N]>,
 }
 
 impl<'a, const N: usize> Iterator for FixedRecordIter<'a, N> {
@@ -217,7 +217,9 @@ impl<'a, const N: usize> Iterator for FixedRecordIter<'a, N> {
 
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
-        FixedRecord::new(self.chunks.next()?)
+        Some(FixedRecord {
+            bytes: self.chunks.next()?,
+        })
     }
 
     #[inline(always)]

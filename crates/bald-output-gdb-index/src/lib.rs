@@ -605,7 +605,7 @@ pub fn build(
     rayon::join(
         || {
             address_parts.into_par_iter().for_each(|(part, batch)| {
-                for (entry, (low, high, cu)) in part.chunks_exact_mut(20).zip(batch) {
+                for (entry, (low, high, cu)) in part.as_chunks_mut::<20>().0.iter_mut().zip(batch) {
                     entry[..8].copy_from_slice(&low.to_le_bytes());
                     entry[8..16].copy_from_slice(&high.to_le_bytes());
                     entry[16..].copy_from_slice(&cu.to_le_bytes());

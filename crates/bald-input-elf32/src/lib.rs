@@ -319,7 +319,12 @@ fn widen_in<'link, const BE: bool>(
         let dst = &mut out[at..at + new_size[i] as usize];
         match h[1] {
             SHT_SYMTAB | SHT_DYNSYM => {
-                for (e, d) in raw.chunks_exact(SYM32).zip(dst.chunks_exact_mut(24)) {
+                for (e, d) in raw
+                    .as_chunks::<SYM32>()
+                    .0
+                    .iter()
+                    .zip(dst.as_chunks_mut::<24>().0)
+                {
                     let sym = Sym {
                         st_name: u32_at::<BE>(e, 0)?,
                         st_info: e[12],
@@ -340,7 +345,7 @@ fn widen_in<'link, const BE: bool>(
                     .map(content)
                     .transpose()?
                     .unwrap_or(&[]);
-                for (e, d) in raw.chunks_exact(stride).zip(dst.chunks_exact_mut(24)) {
+                for (e, d) in raw.chunks_exact(stride).zip(dst.as_chunks_mut::<24>().0) {
                     let r_offset = u32_at::<BE>(e, 0)?;
                     let info = u32_at::<BE>(e, 4)?;
                     let (sym, rtype) = (info >> 8, info & 0xff);
@@ -387,7 +392,12 @@ fn widen_in<'link, const BE: bool>(
             // tags whose VALUE is a structure size have to be restated at
             // the width they now describe.
             SHT_DYNAMIC => {
-                for (e, d) in raw.chunks_exact(8).zip(dst.chunks_exact_mut(16)) {
+                for (e, d) in raw
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .zip(dst.as_chunks_mut::<16>().0)
+                {
                     let tag = u32_at::<BE>(e, 0)? as i32 as i64;
                     let mut val = u32_at::<BE>(e, 4)? as u64;
                     if tag == DT_SYMENT {

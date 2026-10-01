@@ -18,13 +18,12 @@ pub fn probe_hash(bytes: &[u8]) -> u64 {
         0x1319_8A2E_0370_7344,
         0xA409_3822_299F_31D0,
     ];
-    let mut triples = bytes.chunks_exact(24);
-    for t in &mut triples {
+    let (triples, rem) = bytes.as_chunks::<24>();
+    for t in triples {
         h[0] = (h[0] ^ rd(&t[0..8])).wrapping_mul(PRIME);
         h[1] = (h[1] ^ rd(&t[8..16])).wrapping_mul(PRIME);
         h[2] = (h[2] ^ rd(&t[16..24])).wrapping_mul(PRIME);
     }
-    let rem = triples.remainder();
     let mut lane = 0;
     let mut off = 0;
     while off + 8 <= rem.len() {
@@ -174,7 +173,9 @@ pub struct Fingerprint {
 
 pub fn sorted_rela_offsets(rela_bytes: &[u8]) -> Option<Vec<usize>> {
     let mut offs: Vec<usize> = rela_bytes
-        .chunks_exact(24)
+        .as_chunks::<24>()
+        .0
+        .iter()
         .map(|record| usize::try_from(rd_u64(record, 0)?).ok())
         .collect::<Option<_>>()?;
     offs.sort_unstable();
@@ -260,7 +261,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
                 strtab_hash = probe_hash(bytes_of(sec_range(link)?.body));
             }
             let mut h = FNV_OFFSET;
-            for e in bytes_of(sec_range(i)?.body).chunks_exact(24) {
+            for e in bytes_of(sec_range(i)?.body).as_chunks::<24>().0 {
                 h = fnv1a_bytes(h, &e[0..16]); // name, info, other, shndx, value
                 let size = rd_u64(e, 16)?;
                 sym_sizes.push(size.min(u32::MAX as u64) as u32);
@@ -334,7 +335,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     // else (names, types, flags, links, alignments, entsizes, the section
     // COUNT) must still match exactly.
     let mut sh = FNV_OFFSET;
-    for e in view.section_table_bytes().chunks_exact(64) {
+    for e in view.section_table_bytes().as_chunks::<64>().0 {
         sh = fnv1a_bytes(sh, &e[0..24]);
         sh = fnv1a_bytes(sh, &e[40..64]);
     }

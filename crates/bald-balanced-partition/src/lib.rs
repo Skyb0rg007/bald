@@ -142,7 +142,7 @@ mod tests {
         let utilities: Vec<_> = (0..64).map(|i| vec![i % 8]).collect();
         let result = order(&utilities);
         assert_eq!(result.len(), 64);
-        for group in result.chunks_exact(8) {
+        for group in result.as_chunks::<8>().0 {
             assert!(group.iter().all(|&n| utilities[n] == utilities[group[0]]));
         }
         assert_eq!(order(&vec![Vec::new(); 31]), (0..31).collect::<Vec<_>>());
@@ -155,7 +155,7 @@ mod tests {
         let mut permutation = result.clone();
         permutation.sort_unstable();
         assert_eq!(permutation, (0..4096).collect::<Vec<_>>());
-        for family in result.chunks_exact(64) {
+        for family in result.as_chunks::<64>().0 {
             assert!(family.iter().all(|&n| utilities[n] == utilities[family[0]]));
         }
     }

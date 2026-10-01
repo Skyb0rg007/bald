@@ -80,13 +80,13 @@ fn sha256_scalar(msg: &[u8]) -> [u8; 32] {
 
     // Every full 64-byte block is hashed in place, straight from `msg`.
     let full = msg.len() & !63;
-    for block in msg[..full].chunks_exact(64) {
-        compress(&mut h, &mut w, block.try_into().unwrap());
+    for block in msg[..full].as_chunks::<64>().0 {
+        compress(&mut h, &mut w, block);
     }
 
     let (tail, total) = padded_tail(msg);
-    for block in tail[..total].chunks_exact(64) {
-        compress(&mut h, &mut w, block.try_into().unwrap());
+    for block in tail[..total].as_chunks::<64>().0 {
+        compress(&mut h, &mut w, block);
     }
     digest_bytes(&h)
 }

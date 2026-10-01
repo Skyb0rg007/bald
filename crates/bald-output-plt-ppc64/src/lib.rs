@@ -258,7 +258,7 @@ pub fn thunk_code(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 32], usi
         }
     };
     let mut code = [0u8; 32];
-    for (at, word) in code.chunks_exact_mut(4).zip(words) {
+    for (at, word) in code.as_chunks_mut::<4>().0.iter_mut().zip(words) {
         at.copy_from_slice(&word.to_le_bytes());
     }
     (code, words.len() * 4)
@@ -269,8 +269,10 @@ mod tests {
     use super::*;
 
     fn words(code: &[u8]) -> Vec<u32> {
-        code.chunks_exact(4)
-            .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+        code.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|w| u32::from_le_bytes(*w))
             .collect()
     }
 

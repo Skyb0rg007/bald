@@ -22,7 +22,9 @@ fn targets(image: &Path, count: usize) -> Vec<u64> {
     let first = exports(image)["mainCRTStartup"] + 4;
     let bytes = read_at_rva(image, first, count * 5);
     bytes
-        .chunks_exact(5)
+        .as_chunks::<5>()
+        .0
+        .iter()
         .enumerate()
         .map(|(i, call)| call_destination(first + i as u64 * 5, call))
         .collect()
@@ -278,10 +280,12 @@ fn safe_icf_on_arm64_matches_lld_with_compiler_metadata() {
         let first = exports(&image)["mainCRTStartup"] + 4;
         let code = read_at_rva(&image, first, 16);
         let targets: Vec<_> = code
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
             .map(|(i, bytes)| {
-                let insn = u32::from_le_bytes(bytes.try_into().unwrap());
+                let insn = u32::from_le_bytes(*bytes);
                 assert_eq!(insn & 0xfc00_0000, 0x9400_0000);
                 let displacement = ((insn << 6) as i32 >> 4) as i64;
                 first as i64 + i as i64 * 4 + displacement

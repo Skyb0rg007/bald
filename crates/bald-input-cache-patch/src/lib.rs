@@ -391,7 +391,12 @@ pub fn build_patch_file(
             return None;
         }
         let mut transplants = Vec::with_capacity(old_rela.len() / 24);
-        for (o, n) in old_rela.chunks_exact(24).zip(new_rela.chunks_exact(24)) {
+        for (o, n) in old_rela
+            .as_chunks::<24>()
+            .0
+            .iter()
+            .zip(new_rela.as_chunks::<24>().0)
+        {
             // r_info and r_addend must match pairwise; r_offset may move.
             if o[8..24] != n[8..24] {
                 return None;
@@ -574,7 +579,10 @@ pub fn build_patch_file(
         // the old): field offsets are record-relative.
         let mut relas: Vec<(u64, u64)> = Vec::new(); // (r_offset, width)
         if let Some(rela) = sec.rela {
-            for r in data[rela.offset..rela.offset + rela.len].chunks_exact(24) {
+            for r in data[rela.offset..rela.offset + rela.len]
+                .as_chunks::<24>()
+                .0
+            {
                 let rtype = rd_u32(r, 8)?;
                 let width = match (fp.arch, rtype) {
                     (Arch::X86_64, R_X86_64_64 | R_X86_64_PC64) => 8,

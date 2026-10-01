@@ -220,7 +220,11 @@ impl MachoObject<'_> {
     /// space, length, kind).
     pub fn data_in_code(&self) -> impl Iterator<Item = (u32, u16, u16)> + '_ {
         let (start, count) = (self.data_in_code.0 as usize, self.data_in_code.1 as usize);
-        (self.data[start..start + count * 8].chunks_exact(8)).map(|entry| {
+        (self.data[start..start + count * 8]
+            .as_chunks::<8>()
+            .0
+            .iter())
+        .map(|entry| {
             (
                 u32::from_le_bytes(entry[..4].try_into().expect("four bytes")),
                 u16::from_le_bytes(entry[4..6].try_into().expect("two bytes")),

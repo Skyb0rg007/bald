@@ -72,7 +72,7 @@ fn scan<'data>(name: &str, data: &'data [u8]) -> Result<Option<ArchiveSymbols<'d
         defined: Vec::new(),
         undefined: Vec::new(),
     };
-    for record in data[table.symoff as usize..symbols_end].chunks_exact(16) {
+    for record in data[table.symoff as usize..symbols_end].as_chunks::<16>().0 {
         let symbol: Nlist64 = bytemuck::pod_read_unaligned(record);
         let offset = symbol.n_strx as usize;
         if offset >= strings.len() {

@@ -90,8 +90,8 @@ pub fn reserve(
                         "{}: malformed CFG symbol-index section",
                         object.name
                     );
-                    for bytes in data.chunks_exact(4) {
-                        let index = u32::from_le_bytes(bytes.try_into().unwrap());
+                    for bytes in data.as_chunks::<4>().0 {
+                        let index = u32::from_le_bytes(*bytes);
                         let symbol = object
                             .symbols
                             .get(index as usize)
@@ -232,8 +232,8 @@ impl Security {
             let bytes = file
                 .get_mut(offset..offset + table.values.len() * 4)
                 .context("CFG table extends past image")?;
-            for (dst, rva) in bytes.chunks_exact_mut(4).zip(&table.values) {
-                dst.copy_from_slice(&rva.to_le_bytes());
+            for (dst, rva) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(&table.values) {
+                *dst = rva.to_le_bytes();
             }
         }
         Ok(())

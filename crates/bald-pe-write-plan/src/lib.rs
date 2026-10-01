@@ -347,16 +347,16 @@ impl GuidHash {
         const A_PRIME: u64 = 0x9e37_79b1_85eb_ca87;
         const B_PRIME: u64 = 0xc2b2_ae3d_27d4_eb4f;
         let Self { a, b } = self;
-        let mut chunks = bytes.chunks_exact(8);
-        for chunk in &mut chunks {
-            let word = u64::from_le_bytes(chunk.try_into().expect("an exact chunk is eight bytes"));
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            let word = u64::from_le_bytes(*chunk);
             *a = (*a ^ word).rotate_left(27).wrapping_mul(A_PRIME);
             *b = (*b ^ word.swap_bytes())
                 .rotate_left(31)
                 .wrapping_mul(B_PRIME);
         }
         let mut tail = 0u64;
-        for (shift, &byte) in chunks.remainder().iter().enumerate() {
+        for (shift, &byte) in rest.iter().enumerate() {
             tail |= (byte as u64) << (shift * 8);
         }
         let len = bytes.len() as u64;

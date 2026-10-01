@@ -128,14 +128,14 @@ pub fn swap_records(bytes: &mut [u8], fields: Fields) {
     // rather than a walk over the widths.
     let records = |bytes: &mut [u8]| {
         if fields == ELF64.sym {
-            for sym in bytes.chunks_exact_mut(24) {
+            for sym in bytes.as_chunks_mut::<24>().0 {
                 flip::<4>(&mut sym[..4]);
                 flip::<2>(&mut sym[6..8]);
                 flip::<8>(&mut sym[8..16]);
                 flip::<8>(&mut sym[16..24]);
             }
         } else if fields == ELF32.sym {
-            for sym in bytes.chunks_exact_mut(16) {
+            for sym in bytes.as_chunks_mut::<16>().0 {
                 flip::<4>(&mut sym[..4]);
                 flip::<4>(&mut sym[4..8]);
                 flip::<4>(&mut sym[8..12]);
@@ -168,7 +168,7 @@ fn flip<const N: usize>(field: &mut [u8]) {
 pub fn swap_words(bytes: &mut [u8], width: usize) {
     use rayon::prelude::*;
     fn words<const N: usize>(bytes: &mut [u8]) {
-        for word in bytes.chunks_exact_mut(N) {
+        for word in bytes.as_chunks_mut::<N>().0 {
             flip::<N>(word);
         }
     }

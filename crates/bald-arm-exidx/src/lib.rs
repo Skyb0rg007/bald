@@ -114,7 +114,9 @@ pub fn finish(
     // (function, unwind word, extab address): an extab reference is kept
     // absolute until the entry's final position is known.
     let mut entries: Vec<(u64, u32, Option<u64>)> = table[..copied as usize]
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .enumerate()
         .map(|(i, entry)| {
             let at = section.addr + i as u64 * 8;

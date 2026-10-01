@@ -168,7 +168,7 @@ impl Table<'_> {
             .get_mut(start..end)
             .context("runtime pseudo-relocation table extends past image")?;
         bytes[..12].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
-        for (entry, bytes) in self.entries.iter().zip(bytes[12..].chunks_exact_mut(12)) {
+        for (entry, bytes) in self.entries.iter().zip(bytes[12..].as_chunks_mut::<12>().0) {
             let indirect = format!("__imp_{}", entry.import);
             let iat = symbols
                 .definitions
@@ -177,12 +177,12 @@ impl Table<'_> {
                 .or_else(|| imports.slots.get(entry.import).copied())
                 .with_context(|| format!("auto-import `{}` has no IAT slot", entry.import))?;
             let site = prepared.outsecs[entry.out.index()].rva + entry.offset;
-            for (dst, value) in bytes.chunks_exact_mut(4).zip([
+            for (dst, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([
                 u32::try_from(iat)?,
                 u32::try_from(site)?,
                 entry.bits,
             ]) {
-                dst.copy_from_slice(&value.to_le_bytes());
+                *dst = value.to_le_bytes();
             }
         }
         Ok(())

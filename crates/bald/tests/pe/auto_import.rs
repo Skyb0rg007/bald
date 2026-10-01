@@ -35,7 +35,9 @@ fn table(exe: &Path) -> (u64, Vec<[u32; 3]>) {
     (
         base,
         bytes[12..]
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .map(|b| [read_u32(b, 0), read_u32(b, 4), read_u32(b, 8)])
             .collect(),
     )

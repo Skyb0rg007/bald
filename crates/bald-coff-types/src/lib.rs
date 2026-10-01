@@ -228,7 +228,9 @@ impl<'a> RelocationTable<'a> {
     #[inline(always)]
     pub fn iter(self) -> impl ExactSizeIterator<Item = Reloc> + 'a {
         self.bytes
-            .chunks_exact(RELOC_SIZE)
+            .as_chunks::<RELOC_SIZE>()
+            .0
+            .iter()
             .skip(self.first_real as usize)
             .map(|bytes| {
                 let record = FixedRecord::new(bytes).expect("fixed-size relocation chunk");

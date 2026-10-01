@@ -646,9 +646,10 @@ mod tests {
                     // short load may depend on memory beyond the slice.
                     assert_eq!(c_str_hash2(&keys, &table, offset as u32), expected);
                     table.push(0);
-                    for _ in 0..17 {
-                        assert_eq!(c_str_hash2(&keys, &table, offset as u32), expected);
-                        table.push(0xa5);
+                    let nul_end = table.len();
+                    table.extend(std::iter::repeat_n(0xa5, 16));
+                    for end in nul_end..=table.len() {
+                        assert_eq!(c_str_hash2(&keys, &table[..end], offset as u32), expected);
                     }
                 }
             }

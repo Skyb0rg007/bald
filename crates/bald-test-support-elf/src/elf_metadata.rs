@@ -69,7 +69,9 @@ pub fn link_order_table(exe: &Path) -> Vec<u64> {
     );
     let data = std::fs::read(exe).unwrap();
     data[off..off + size]
-        .chunks_exact(8)
-        .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|c| u64::from_le_bytes(*c))
         .collect()
 }

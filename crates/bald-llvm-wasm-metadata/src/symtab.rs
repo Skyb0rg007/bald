@@ -55,7 +55,9 @@ pub(super) fn names<'a>(
     }
     let symbols = range(table, 28, table, 24)?;
     symbols
-        .chunks_exact(24)
+        .as_chunks::<24>()
+        .0
+        .iter()
         .map(|symbol| range(symbol, 0, strings, 1))
         .collect::<Result<Vec<_>>>()
         .map(Some)
@@ -80,14 +82,14 @@ pub(super) fn read<'a>(
         linker_options: vec![],
         symbols: vec![],
     };
-    for module in module_records.chunks_exact(12) {
+    for module in module_records.as_chunks::<12>().0 {
         let begin = word(module, 0)?;
         let end = word(module, 4)?;
         ensure!(
             begin <= end && end <= symbols.len() / 24,
             "invalid LLVM module symbol range"
         );
-        for symbol in symbols[begin * 24..end * 24].chunks_exact(24) {
+        for symbol in symbols[begin * 24..end * 24].as_chunks::<24>().0 {
             let flags = word(symbol, 20)? as u32;
             // LLVM storage::Symbol::FlagBits: visibility=0..1, undefined=3,
             // weak=4, common=5, global=10, format-specific=11.

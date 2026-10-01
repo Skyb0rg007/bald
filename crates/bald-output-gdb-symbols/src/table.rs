@@ -229,7 +229,7 @@ pub fn write(plan: &Plan, symbols: &[(&[u8], CuVector)], table: &mut [u8], pool:
         .par_chunks_mut(8 * CHUNK)
         .zip(slots.par_chunks(CHUNK))
         .for_each(|(out, slots)| {
-            for (entry, &slot) in out.chunks_exact_mut(8).zip(slots) {
+            for (entry, &slot) in out.as_chunks_mut::<8>().0.iter_mut().zip(slots) {
                 if let Some(i) = (slot as usize).checked_sub(1) {
                     entry[..4].copy_from_slice(&name_offset(i).to_le_bytes());
                     entry[4..].copy_from_slice(&vector_offsets[i].to_le_bytes());
@@ -249,7 +249,9 @@ pub fn write(plan: &Plan, symbols: &[(&[u8], CuVector)], table: &mut [u8], pool:
                         let values = symbols[i].1.as_slice();
                         let (entry, rest) = out.split_at_mut(4 * (values.len() + 1));
                         entry[..4].copy_from_slice(&(values.len() as u32).to_le_bytes());
-                        for (field, value) in entry[4..].chunks_exact_mut(4).zip(values) {
+                        for (field, value) in
+                            entry[4..].as_chunks_mut::<4>().0.iter_mut().zip(values)
+                        {
                             field.copy_from_slice(&value.to_le_bytes());
                         }
                         out = rest;

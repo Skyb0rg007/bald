@@ -362,8 +362,8 @@ pub fn carry_global_references(
         .filter(|list| list.len() == size && size.is_multiple_of(4))
         .context("invalid PDB module global-reference list")?;
     let mut expected = record_iter(globals);
-    for offset in list.chunks_exact(4) {
-        let offset = u32::from_le_bytes(offset.try_into().unwrap()) as usize;
+    for offset in list.as_chunks::<4>().0 {
+        let offset = u32::from_le_bytes(*offset) as usize;
         let len = usize::from(u16_at(global, offset)?) + 2;
         let referenced = global
             .get(offset..offset + len)

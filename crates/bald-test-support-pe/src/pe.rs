@@ -405,8 +405,10 @@ pub fn pe_section(exe: &Path, wanted: &[u8]) -> (u64, Vec<u8>) {
 pub fn first_pointer_in(exe: &Path, wanted: &[u8], range: std::ops::Range<u64>) -> (u64, u64) {
     let (rva, bytes) = pe_section(exe, wanted);
     let pointer = bytes
-        .chunks_exact(8)
-        .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|chunk| u64::from_le_bytes(*chunk))
         .find(|value| range.contains(value))
         .unwrap_or_else(|| panic!("no image pointer in {}", exe.display()));
     (rva, pointer)

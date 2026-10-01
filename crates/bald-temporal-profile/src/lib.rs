@@ -78,8 +78,8 @@ fn indexed(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
     let mut names = FxHashMap::default();
     let mut seen = FxHashSet::default();
     let mut count = 0usize;
-    for chunk in offsets.chunks_exact(8) {
-        let offset = u64::from_le_bytes(chunk.try_into().unwrap());
+    for chunk in offsets.as_chunks::<8>().0 {
+        let offset = u64::from_le_bytes(*chunk);
         if offset == 0 {
             continue;
         }
@@ -124,8 +124,8 @@ fn indexed(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
                 .context("temporal trace count overflow")?,
         )?;
         let mut trace = Vec::with_capacity(count);
-        for name in refs.chunks_exact(8) {
-            let hash = u64::from_le_bytes(name.try_into().unwrap());
+        for name in refs.as_chunks::<8>().0 {
+            let hash = u64::from_le_bytes(*name);
             // A merged profile can retain traces whose counter records were
             // filtered out. Those names cannot identify a linker symbol.
             if let Some(name) = names.get(&hash) {

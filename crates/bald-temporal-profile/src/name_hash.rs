@@ -37,17 +37,16 @@ fn block(state: &mut [u32; 4], bytes: &[u8]) {
 
 pub fn hash(bytes: &[u8]) -> u64 {
     let mut state = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476];
-    let mut chunks = bytes.chunks_exact(64);
-    for chunk in &mut chunks {
+    let (chunks, tail) = bytes.as_chunks::<64>();
+    for chunk in chunks {
         block(&mut state, chunk);
     }
-    let tail = chunks.remainder();
     let mut padding = [0u8; 128];
     padding[..tail.len()].copy_from_slice(tail);
     padding[tail.len()] = 0x80;
     let len = if tail.len() < 56 { 64 } else { 128 };
     padding[len - 8..len].copy_from_slice(&(bytes.len() as u64).wrapping_mul(8).to_le_bytes());
-    for chunk in padding[..len].chunks_exact(64) {
+    for chunk in padding[..len].as_chunks::<64>().0 {
         block(&mut state, chunk);
     }
     u64::from(state[0]) | u64::from(state[1]) << 32

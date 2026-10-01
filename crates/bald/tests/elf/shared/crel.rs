@@ -44,7 +44,7 @@ fn compact_relocations(path: &Path) {
         let mut encoded = Vec::new();
         uleb(((len / 24) as u64) * 8 + 4, &mut encoded);
         let (mut offset, mut symbol, mut kind, mut addend) = (0u64, 0i64, 0i64, 0i64);
-        for record in bytes[begin..begin + len].chunks_exact(24) {
+        for record in bytes[begin..begin + len].as_chunks::<24>().0 {
             let next_offset = u64_at(record, 0);
             let info = u64_at(record, 8);
             let next_symbol = (info >> 32) as i64;

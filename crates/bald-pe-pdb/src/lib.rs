@@ -511,7 +511,7 @@ pub fn fuzz_decoders(data: &[u8]) {
     let mut mutated = MINIMAL
         .get_or_init(|| build_pdb([0x5a; 16], 0x8664, &[]).expect("empty PDB"))
         .clone();
-    for mutation in data.chunks_exact(3) {
+    for mutation in data.as_chunks::<3>().0 {
         let offset = usize::from(u16::from_le_bytes([mutation[0], mutation[1]])) % mutated.len();
         mutated[offset] ^= mutation[2];
     }

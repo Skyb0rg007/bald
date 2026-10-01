@@ -130,7 +130,7 @@ pub const fn ha(v: u64) -> u16 {
 const SELF_ADDRESS: [u32; 4] = [0x7c08_02a6, 0x429f_0005, 0x7d88_02a6, 0x7c08_03a6];
 
 fn store(out: &mut [u8], words: &[u32]) {
-    for (chunk, word) in out.chunks_exact_mut(4).zip(words) {
+    for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(words) {
         chunk.copy_from_slice(&word.to_be_bytes());
     }
 }

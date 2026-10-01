@@ -88,7 +88,7 @@ pub(super) fn order(
             "{}: malformed COFF call-graph profile",
             objects[oi].name
         );
-        for record in data.chunks_exact(16) {
+        for record in data.as_chunks::<16>().0 {
             add(
                 target(oi, u32::from_le_bytes(record[..4].try_into().unwrap()))?,
                 target(oi, u32::from_le_bytes(record[4..8].try_into().unwrap()))?,

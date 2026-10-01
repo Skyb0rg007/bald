@@ -191,7 +191,7 @@ pub fn collect_call_graph(
                     "{}: call-graph profile relocation count does not match weights",
                     obj.name
                 );
-                for (pair, count) in raw.chunks_exact(2 * stride).zip(counts.chunks_exact(8)) {
+                for (pair, count) in raw.chunks_exact(2 * stride).zip(counts.as_chunks::<8>().0) {
                     let caller =
                         FixedRecord::<16>::at(pair, 0).context("call-graph caller relocation")?;
                     let callee = FixedRecord::<16>::at(pair, stride)
@@ -203,7 +203,7 @@ pub fn collect_call_graph(
                         "{}: call-graph profile symbol index out of range",
                         obj.name
                     );
-                    let weight = u64::from_le_bytes(count.try_into().expect("complete weight"));
+                    let weight = u64::from_le_bytes(*count);
                     let (Some(from), Some(to)) =
                         (section_of_sym(fi, from_sym), section_of_sym(fi, to_sym))
                     else {

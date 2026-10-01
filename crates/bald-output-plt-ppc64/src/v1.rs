@@ -153,7 +153,7 @@ pub fn thunk_code(target: u64, toc: u64) -> [u8; 16] {
         BCTR,
     ];
     let mut code = [0u8; 16];
-    for (at, word) in code.chunks_exact_mut(4).zip(words) {
+    for (at, word) in code.as_chunks_mut::<4>().0.iter_mut().zip(words) {
         at.copy_from_slice(&word.to_be_bytes());
     }
     code

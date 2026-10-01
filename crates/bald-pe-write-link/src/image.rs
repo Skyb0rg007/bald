@@ -48,7 +48,7 @@ fn fill_code_padding(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {
             .context("PE code-section size exceeds usize")?;
         let range = output_range(file.len(), section.file_off, width, "code section")?;
         if prepared.arm64 {
-            for word in file[range].chunks_exact_mut(4) {
+            for word in file[range].as_chunks_mut::<4>().0 {
                 word.copy_from_slice(&0xd420_0020u32.to_le_bytes());
             }
         } else {

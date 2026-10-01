@@ -478,8 +478,8 @@ retq
         let symbols = exports(&image);
         let target = hex(&header_field(&image, "ImageBase")) + symbols["target"];
         let bytes = read_at_rva(&image, symbols["refs"], 64 * 8 + 6);
-        for pointer in bytes[..64 * 8].chunks_exact(8) {
-            assert_eq!(u64::from_le_bytes(pointer.try_into().unwrap()), target);
+        for pointer in bytes[..64 * 8].as_chunks::<8>().0 {
+            assert_eq!(u64::from_le_bytes(*pointer), target);
         }
         let data_rva = pe_section(&image, b".data").0;
         assert_eq!(

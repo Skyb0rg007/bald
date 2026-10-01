@@ -10,11 +10,11 @@ pub fn hash(mut x: u64, v: u64) -> u64 {
 /// Eight bytes per step: a multiply per byte made hashing clang's
 /// candidate functions the slowest part of deduplication.
 pub fn hash_bytes(mut x: u64, b: &[u8]) -> u64 {
-    let mut words = b.chunks_exact(8);
-    for word in &mut words {
-        x = hash(x, u64::from_le_bytes(word.try_into().expect("8 bytes")));
+    let (words, rest) = b.as_chunks::<8>();
+    for word in words {
+        x = hash(x, u64::from_le_bytes(*word));
     }
-    for &c in words.remainder() {
+    for &c in rest {
         x = hash(x, c as u64);
     }
     hash(x, b.len() as u64)

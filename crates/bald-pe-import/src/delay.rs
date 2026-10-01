@@ -132,7 +132,7 @@ pub fn write(
         resolver_code()
     };
     if plan.arm64 {
-        for word in text.chunks_exact_mut(4) {
+        for word in text.as_chunks_mut::<4>().0 {
             word.copy_from_slice(&0xd4200020u32.to_le_bytes());
         }
     }

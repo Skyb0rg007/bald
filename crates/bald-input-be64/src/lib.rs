@@ -110,8 +110,10 @@ fn plan(name: &str, data: &[u8]) -> Result<Plan> {
     let mut table = data[shoff..end].to_vec();
     swap_records(&mut table, ELF64.shdr);
     let headers: Vec<Shdr> = table
-        .chunks_exact(SHDR)
-        .map(bytemuck::pod_read_unaligned)
+        .as_chunks::<SHDR>()
+        .0
+        .iter()
+        .map(|c| bytemuck::pod_read_unaligned(c))
         .collect();
     let contents = headers
         .iter()

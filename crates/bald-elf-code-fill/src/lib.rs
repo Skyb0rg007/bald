@@ -64,37 +64,46 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
                 Arch::Ppc32 => bald_elf_ppc32::NOP.to_be_bytes(),
                 _ => 0x0000_0013u32.to_le_bytes(),
             };
-            let mut chunks = dst.chunks_exact_mut(4);
-            for c in &mut chunks {
-                c.copy_from_slice(&nop);
+            let (chunks, tail) = dst.as_chunks_mut::<4>();
+            for c in chunks {
+                *c = nop;
             }
             // riscv has a two-byte no-op.
-            let tail = chunks.into_remainder();
             if arch.is_riscv() && tail.len() >= 2 {
                 tail[..2].copy_from_slice(&[0x01, 0x00]);
             }
         }
         // SH's nop is 0x0009, and its instructions are two bytes wide.
-        Arch::Sh4 => dst
-            .chunks_exact_mut(2)
-            .for_each(|c| c.copy_from_slice(&[0x09, 0x00])),
-        Arch::Sh4Be => dst
-            .chunks_exact_mut(2)
-            .for_each(|c| c.copy_from_slice(&[0x00, 0x09])),
+        Arch::Sh4 => {
+            for c in dst.as_chunks_mut::<2>().0 {
+                *c = [0x09, 0x00];
+            }
+        }
+        Arch::Sh4Be => {
+            for c in dst.as_chunks_mut::<2>().0 {
+                *c = [0x00, 0x09];
+            }
+        }
         // `nopr` (bcr 0,0): s390x instructions are halfword-aligned, and
         // crti/crtn's `.init` and `.fini` pieces fall through the padding
         // between them, which is why mold fills those with it too.
-        Arch::S390x => dst
-            .chunks_exact_mut(2)
-            .for_each(|c| c.copy_from_slice(&[0x07, 0x00])),
+        Arch::S390x => {
+            for c in dst.as_chunks_mut::<2>().0 {
+                *c = [0x07, 0x00];
+            }
+        }
         // SPARC's big-endian `nop`.
-        Arch::Sparc64 => dst
-            .chunks_exact_mut(4)
-            .for_each(|c| c.copy_from_slice(&bald_elf_sparc64::NOP.to_be_bytes())),
+        Arch::Sparc64 => {
+            for c in dst.as_chunks_mut::<4>().0 {
+                *c = bald_elf_sparc64::NOP.to_be_bytes();
+            }
+        }
         // m68k `nop`, big-endian; instructions are whole halfwords.
-        Arch::M68k => dst
-            .chunks_exact_mut(2)
-            .for_each(|c| c.copy_from_slice(&[0x4e, 0x71])),
+        Arch::M68k => {
+            for c in dst.as_chunks_mut::<2>().0 {
+                *c = [0x4e, 0x71];
+            }
+        }
     }
 }
 
@@ -104,6 +113,8 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
 pub fn code_fill_object(arch: Arch, dst: &mut [u8]) {
     code_fill(arch, dst);
     if arch == Arch::ArmBe {
-        dst.chunks_exact_mut(4).for_each(<[u8]>::reverse);
+        for c in dst.as_chunks_mut::<4>().0 {
+            c.reverse();
+        }
     }
 }
