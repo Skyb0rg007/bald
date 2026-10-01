@@ -87,7 +87,14 @@ machine. The paired wall-time scoring of the incumbent and all candidates
 cannot overlap anything and is now about half of the run (about 2 minutes;
 noisy Blender release runs 16 rounds and the others 8, since repeated links vary
 by 2-3% and 12%). A candidate whose worst gate row is over 2.5% is left out of
-it, because it cannot be chosen. `pgo-select.sh` prints how far into the run each
+it, because it cannot be chosen.
+
+Selection never installs counters that fail the gate. If the incumbent is stale
+for the current source and no candidate is eligible (worst gate row over 1.5%,
+or over 2.5% without a clear wall-time win), or an instruction-only selection's
+best candidate is over 1.5%, `pgo-select.sh` exits 1 and restores the committed
+profile, which then stays stale and blocks `build-pgo.sh` until a selection
+passes. `pgo-select.sh` prints how far into the run each
 phase ends.
 
 Instrumented large links are slow because every worker increments the same

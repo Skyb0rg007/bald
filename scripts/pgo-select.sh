@@ -154,6 +154,7 @@ BEST=""
 BEST_PROFILE=""
 BEST_KEY=""
 BEST_TOOLCHAIN=""
+REJECTED=0
 # Training is three quarters of a selection and the candidates are independent
 # draws, so train them together: one instrumented build, then every corpus run
 # at once. Each run takes about 10% longer than it would alone, and the four
@@ -307,7 +308,24 @@ if [ "$WALL" = 1 ]; then
         BEST_PROFILE=$INCUMBENT
         BEST_KEY=$INCUMBENT_KEY
         BEST_TOOLCHAIN=$INCUMBENT_TOOLCHAIN
+    else
+        # A stale incumbent cannot be kept, and no candidate was eligible.
+        REJECTED=1
     fi
+fi
+
+# Never install counters that fail the gate: a candidate is accepted only if
+# its worst row is within the gate's 1.5% ceiling, or it was chosen above on
+# wall time. Rolling back leaves the committed profile in place; it is stale
+# for this source, so the next build refuses it until a selection passes.
+if [ "$BEST_PROFILE" != "$INCUMBENT" ] && [ "$WALL" != 1 ] \
+    && [ "$(awk -v g="$BEST" 'BEGIN { print (g <= 1.5) ? "yes" : "no" }')" != yes ]; then
+    REJECTED=1
+fi
+if [ "$REJECTED" = 1 ]; then
+    echo "pgo-select: no candidate passed the gate (best worst row ${BEST}%, ceiling 1.5%);" >&2
+    echo "pgo-select: the committed profile is unchanged and stale for this source" >&2
+    exit 1
 fi
 
 install_profile "$BEST_PROFILE" "$BEST_KEY" "$BEST_TOOLCHAIN"
