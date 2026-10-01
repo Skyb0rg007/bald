@@ -61,7 +61,7 @@ fn run(
         let name = &names[symbol];
         GsymMeta {
             len: name.len() as u32,
-            flags: 0,
+            _pad: 0,
             h: name_hash(name),
             c: name_confirm(keys, name),
         }

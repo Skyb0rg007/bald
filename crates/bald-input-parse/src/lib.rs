@@ -547,7 +547,7 @@ fn global_symbol_metadata<'link>(
         let (nm, h, c) = c_str_hash2(name_hash_keys, symbols.strtab, sym.st_name);
         m[i] = GsymMeta {
             len: nm.len() as u32,
-            flags: GsymMeta::version_flags(nm),
+            _pad: 0,
             h,
             c,
         };
@@ -649,7 +649,7 @@ fn parse_comdat_tables<'link>(
         if let Some(row) = sig_out.get_mut(n) {
             *row = GsymMeta {
                 len: sig.len() as u32,
-                flags: 0,
+                _pad: 0,
                 h: hash,
                 c: confirm,
             };
@@ -832,9 +832,7 @@ fn object_parse_impl<'link>(
             copied_bytes,
             has_ifunc: symbols.has_ifunc,
             has_merge_symbol: symbols.has_merge_symbol,
-            versioned_globals: gsym_meta
-                .iter()
-                .any(|meta| meta.flags & GsymMeta::UNVERSIONED == 0),
+            versioned_globals: memchr::memchr(b'@', symbols.strtab).is_some(),
             decompressed,
         })
     })))

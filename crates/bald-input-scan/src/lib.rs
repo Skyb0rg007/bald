@@ -70,7 +70,7 @@ fn scan_gcc_lto_symbols<'link>(
         let c = name_confirm(name_hash_keys, name);
         *row = GsymMeta {
             len: name.len() as u32,
-            flags: GsymMeta::version_flags(name),
+            _pad: 0,
             h,
             c,
         };
@@ -298,7 +298,7 @@ fn scan_member_impl<'link>(
             let (nm, h, c) = c_str_hash2(name_hash_keys, strtab, st_name);
             globals[gi] = GsymMeta {
                 len: nm.len() as u32,
-                flags: GsymMeta::version_flags(nm),
+                _pad: 0,
                 h,
                 c,
             };

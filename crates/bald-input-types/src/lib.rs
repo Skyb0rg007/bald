@@ -365,18 +365,9 @@ pub fn incremental_slot_of(size: u64) -> u64 {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GsymMeta {
     pub len: u32,
-    pub flags: u32,
+    pub _pad: u32,
     pub h: u64,
     pub c: u64,
-}
-
-impl GsymMeta {
-    /// Set when the name was checked and has no `@` (no symbol version).
-    pub const UNVERSIONED: u32 = 1;
-
-    pub fn version_flags(name: &[u8]) -> u32 {
-        memchr::memchr(b'@', name).is_none() as u32 * Self::UNVERSIONED
-    }
 }
 
 /// Shared width of the name-route partitions used by resolution and COMDAT.
@@ -620,7 +611,8 @@ pub struct ObjectFile<'link> {
     pub sec_class: &'link [SectionClass],
     /// Total size of the `SectionClass::copied` sections.
     pub copied_bytes: u64,
-    /// Some global's name may carry a symbol version (`@`).
+    /// Some name in the string table may carry a symbol version (`@`); a
+    /// conservative superset of the globals, from one scan of the table.
     pub versioned_globals: bool,
     /// Some symbol, local or global, is `STT_GNU_IFUNC`.
     pub has_ifunc: bool,

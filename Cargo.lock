@@ -1640,6 +1640,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bytemuck",
+ "memchr",
  "rustc-hash",
 ]
 
@@ -1714,7 +1715,6 @@ dependencies = [
  "bald-input-relocations",
  "bald-input-storage",
  "bytemuck",
- "memchr",
  "rustc-hash",
 ]
 

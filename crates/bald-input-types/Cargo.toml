@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-memchr.workspace = true
 bald-input-relocations = { path = "../bald-input-relocations" }
 anyhow.workspace = true
 bytemuck.workspace = true
