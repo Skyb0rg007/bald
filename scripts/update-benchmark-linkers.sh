@@ -3,9 +3,9 @@
 # Update these pins deliberately; benchmark runs must not follow a moving HEAD.
 set -eu
 REF=${BALD_REFERENCE:-/home/user/reference}
-MOLD_REV=a9c709b8a437c1e1627b065b771e32ce331ba363
-WILD_REV=c9fafac582978176fde6212cef7a6aa57a43b7d4
-RELD_REV=1b21f824b861c7b70cd475b477c21fe7370a4273
+MOLD_REV=b7d67b020e49dd6df00ccdd2d650df5141a4a914
+WILD_REV=6a9928141efe12ecc2a647e44c36913d5903e777
+RELD_REV=f9ca82acd7239999fef18848daa7723ae2ea5cf4
 
 checkout() {
     name=$1 url=$2 revision=$3
