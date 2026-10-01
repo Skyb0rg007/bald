@@ -210,7 +210,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         let whole = shdr.sh_flags & SHF_ALLOC == 0 || shdr.sh_flags & SHF_GNU_RETAIN != 0 || keep;
         wholly_live_names[pd.sec_ni[si].index()] &= whole;
         whole_inputs[si] = whole;
-        needs_symbol_roots[section.file().index()] |= !whole;
+        needs_symbol_roots[section.file().index()] |= !whole && obj.has_merge_symbol;
     }
 
     if wholly_live_names.iter().all(|&whole| whole) {

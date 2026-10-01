@@ -624,6 +624,8 @@ pub struct ObjectFile<'link> {
     pub versioned_globals: bool,
     /// Some symbol, local or global, is `STT_GNU_IFUNC`.
     pub has_ifunc: bool,
+    /// Some named symbol is defined in an allocated SHF_MERGE section.
+    pub has_merge_symbol: bool,
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
     /// sections: shndx → (bytes, alignment). Everything downstream sees the
     /// uncompressed view — relocation offsets refer to it.

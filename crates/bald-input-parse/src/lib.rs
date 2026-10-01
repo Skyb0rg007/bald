@@ -114,6 +114,7 @@ struct SymbolTables<'link> {
     shndx_ext: &'link [u32],
     first_global: usize,
     has_ifunc: bool,
+    has_merge_symbol: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -298,6 +299,7 @@ fn parse_symbol_tables<'link>(
     let mut shndx_ext: &'link [u32] = &[];
     let mut first_global = 0usize;
     let mut has_ifunc = false;
+    let mut has_merge_symbol = false;
     if let Some(shdr) = scan.symtab {
         if shdr.sh_entsize != size_of::<Sym>() as u64 {
             let size = shdr.sh_entsize;
@@ -381,6 +383,11 @@ fn parse_symbol_tables<'link>(
                     headers.sections.len()
                 );
             }
+            // Merge-fragment GC roots fragments at such symbols; a file
+            // with none skips that symbol walk.
+            if !has_merge_symbol && symbol.sym_type() != bald_elf::STT_SECTION {
+                has_merge_symbol = names_merge_bytes(headers, symbol, shndx_ext.get(i), strtab);
+            }
         }
     }
     Ok(SymbolTables {
@@ -389,7 +396,31 @@ fn parse_symbol_tables<'link>(
         shndx_ext,
         first_global,
         has_ifunc,
+        has_merge_symbol,
     })
+}
+
+/// Whether `symbol` is defined in an allocated SHF_MERGE section under a
+/// name the output keeps: neither an empty nor a `.L` local.
+fn names_merge_bytes(headers: Headers<'_>, symbol: &Sym, ext: Option<&u32>, strtab: &[u8]) -> bool {
+    let st_shndx = symbol.st_shndx;
+    let shndx = match st_shndx {
+        SHN_XINDEX => ext.map_or(usize::MAX, |&index| index as usize),
+        SHN_UNDEF => return false,
+        index if index >= SHN_LORESERVE => return false,
+        index => index as usize,
+    };
+    let merge = bald_elf::SHF_MERGE | bald_elf::SHF_ALLOC;
+    if headers
+        .sections
+        .get(shndx)
+        .is_none_or(|section| section.sh_flags & merge != merge)
+    {
+        return false;
+    }
+    let name = &strtab[symbol.st_name as usize..];
+    let local = symbol.binding() == bald_elf::STB_LOCAL;
+    !(local && (name.first().is_none_or(|&byte| byte == 0) || name.starts_with(b".L")))
 }
 
 fn reject_slim_lto(
@@ -790,6 +821,7 @@ fn object_parse_impl<'link>(
             sec_class,
             copied_bytes,
             has_ifunc: symbols.has_ifunc,
+            has_merge_symbol: symbols.has_merge_symbol,
             versioned_globals: gsym_meta
                 .iter()
                 .any(|meta| meta.flags & GsymMeta::UNVERSIONED == 0),
