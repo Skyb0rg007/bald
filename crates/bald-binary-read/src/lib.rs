@@ -202,14 +202,13 @@ impl<'a, const N: usize> FixedRecordTable<'a, N> {
 
     #[inline(always)]
     pub fn iter(self) -> FixedRecordIter<'a, N> {
-        FixedRecordIter {
-            chunks: self.bytes.as_chunks::<N>().0.iter(),
-        }
+        FixedRecordIter { bytes: self.bytes }
     }
 }
 
+/// Walks a table whose length the constructors proved is a multiple of `N`.
 pub struct FixedRecordIter<'a, const N: usize> {
-    chunks: core::slice::Iter<'a, [u8; N]>,
+    bytes: &'a [u8],
 }
 
 impl<'a, const N: usize> Iterator for FixedRecordIter<'a, N> {
@@ -217,14 +216,15 @@ impl<'a, const N: usize> Iterator for FixedRecordIter<'a, N> {
 
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
-        Some(FixedRecord {
-            bytes: self.chunks.next()?,
-        })
+        let (bytes, rest) = self.bytes.split_first_chunk::<N>()?;
+        self.bytes = rest;
+        Some(FixedRecord { bytes })
     }
 
     #[inline(always)]
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.chunks.size_hint()
+        let records = self.bytes.len() / N;
+        (records, Some(records))
     }
 }
 
