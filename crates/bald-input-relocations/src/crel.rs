@@ -1,15 +1,45 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_elf_abi::Rela;
 use std::mem::MaybeUninit;
 
+/// Why a CREL table failed to decode. The hot loop carries this one-byte
+/// error instead of an `anyhow` value, so its cursor stays in a register.
+#[derive(Clone, Copy, Debug)]
+enum Malformed {
+    TruncatedLeb,
+    LebOverflow,
+    UnterminatedLeb,
+    TruncatedRecords,
+    TruncatedRecord,
+    CountChanged,
+    TrailingBytes,
+}
+
+impl std::fmt::Display for Malformed {
+    #[cold]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::TruncatedLeb => "truncated CREL LEB128 value",
+            Self::LebOverflow => "CREL LEB128 value overflows 64 bits",
+            Self::UnterminatedLeb => "unterminated CREL LEB128 value",
+            Self::TruncatedRecords => "truncated CREL records",
+            Self::TruncatedRecord => "truncated CREL record",
+            Self::CountChanged => "CREL record count changed",
+            Self::TrailingBytes => "trailing bytes in CREL table",
+        })
+    }
+}
+
+impl std::error::Error for Malformed {}
+
 /// Record count of a CREL table, validated against its size.
 pub(super) fn count(bytes: &[u8]) -> Result<usize> {
-    let mut rest = bytes;
-    let header = leb(&mut rest, false)?;
+    let mut pos = 0;
+    let header = leb(bytes, &mut pos, false)?;
     let count = usize::try_from(header >> 3).context("CREL count exceeds address space")?;
     // Every record consumes at least one byte. Check before allocating.
-    if count > rest.len() {
-        bail!("truncated CREL records");
+    if count > bytes.len() - pos {
+        return Err(Malformed::TruncatedRecords.into());
     }
     Ok(count)
 }
@@ -18,34 +48,49 @@ pub(super) fn count(bytes: &[u8]) -> Result<usize> {
 // and offset scale. Records delta-code offset, symbol, type, and addend.
 /// Decode into `out`, which must hold exactly `count(bytes)` records, and
 /// return the largest symbol index seen.
-pub(super) fn decode_into(mut bytes: &[u8], out: &mut [MaybeUninit<Rela>]) -> Result<u32> {
-    let header = leb(&mut bytes, false)?;
+pub(super) fn decode_into(bytes: &[u8], out: &mut [MaybeUninit<Rela>]) -> Result<u32> {
+    let mut pos = 0;
+    let header = leb(bytes, &mut pos, false)?;
     let count = usize::try_from(header >> 3).context("CREL count exceeds address space")?;
     if count != out.len() {
-        bail!("CREL record count changed");
+        return Err(Malformed::CountChanged.into());
     }
+    Ok(decode_records(bytes, pos, header, out)?)
+}
+
+/// The record loop. A by-value index rather than a `&mut &[u8]` cursor: the
+/// slice form made every LEB128 read store the cursor back to the stack.
+#[inline(always)]
+fn decode_records(
+    bytes: &[u8],
+    mut pos: usize,
+    header: u64,
+    out: &mut [MaybeUninit<Rela>],
+) -> Result<u32, Malformed> {
     let addends = header & 4 != 0;
     let flags = if addends { 3 } else { 2 };
     let scale = (header & 3) as u32;
     let (mut offset, mut symbol, mut kind, mut addend) = (0u64, 0u32, 0u32, 0u64);
     let mut max_symbol = 0u32;
     for slot in out {
-        let (&first, rest) = bytes.split_first().context("truncated CREL record")?;
-        bytes = rest;
+        let Some(&first) = bytes.get(pos) else {
+            return Err(Malformed::TruncatedRecord);
+        };
+        pos += 1;
         let mut delta = u64::from(first & 0x7f) >> flags;
         if first & 0x80 != 0 {
-            delta |= leb(&mut bytes, false)?.wrapping_shl(7 - flags);
+            delta |= leb(bytes, &mut pos, false)?.wrapping_shl(7 - flags);
         }
         offset = offset.wrapping_add(delta);
         if first & 1 != 0 {
-            symbol = symbol.wrapping_add(leb(&mut bytes, true)? as u32);
+            symbol = symbol.wrapping_add(leb(bytes, &mut pos, true)? as u32);
             max_symbol = max_symbol.max(symbol);
         }
         if first & 2 != 0 {
-            kind = kind.wrapping_add(leb(&mut bytes, true)? as u32);
+            kind = kind.wrapping_add(leb(bytes, &mut pos, true)? as u32);
         }
         if addends && first & 4 != 0 {
-            addend = addend.wrapping_add(leb(&mut bytes, true)?);
+            addend = addend.wrapping_add(leb(bytes, &mut pos, true)?);
         }
         slot.write(Rela {
             r_offset: offset.wrapping_shl(scale),
@@ -53,8 +98,8 @@ pub(super) fn decode_into(mut bytes: &[u8], out: &mut [MaybeUninit<Rela>]) -> Re
             r_addend: addend as i64,
         });
     }
-    if !bytes.is_empty() {
-        bail!("trailing bytes in CREL table");
+    if pos != bytes.len() {
+        return Err(Malformed::TrailingBytes);
     }
     Ok(max_symbol)
 }
@@ -70,27 +115,16 @@ fn decode(bytes: &[u8]) -> Result<Vec<Rela>> {
         .collect())
 }
 
-#[inline]
-fn leb(bytes: &mut &[u8], signed: bool) -> Result<u64> {
-    // Most deltas fit one byte.
-    if let Some((&byte, rest)) = bytes.split_first()
-        && byte & 0x80 == 0
-    {
-        *bytes = rest;
-        let mut value = u64::from(byte);
-        if signed && byte & 0x40 != 0 {
-            value |= u64::MAX << 7;
-        }
-        return Ok(value);
-    }
-    leb_long(bytes, signed)
-}
-
-fn leb_long(bytes: &mut &[u8], signed: bool) -> Result<u64> {
+/// Read one LEB128 value at `pos`, advancing it. Most deltas fit one byte.
+#[inline(always)]
+fn leb(bytes: &[u8], pos: &mut usize, signed: bool) -> Result<u64, Malformed> {
     let mut value = 0u64;
-    for shift in (0..70).step_by(7) {
-        let (&byte, rest) = bytes.split_first().context("truncated CREL LEB128 value")?;
-        *bytes = rest;
+    let mut shift = 0u32;
+    loop {
+        let Some(&byte) = bytes.get(*pos) else {
+            return Err(Malformed::TruncatedLeb);
+        };
+        *pos += 1;
         let payload = byte & 0x7f;
         if shift == 63
             && if signed {
@@ -99,7 +133,7 @@ fn leb_long(bytes: &mut &[u8], signed: bool) -> Result<u64> {
                 payload > 1
             }
         {
-            bail!("CREL LEB128 value overflows 64 bits");
+            return Err(Malformed::LebOverflow);
         }
         value |= u64::from(payload) << shift;
         if byte & 0x80 == 0 {
@@ -108,8 +142,11 @@ fn leb_long(bytes: &mut &[u8], signed: bool) -> Result<u64> {
             }
             return Ok(value);
         }
+        shift += 7;
+        if shift > 63 {
+            return Err(Malformed::UnterminatedLeb);
+        }
     }
-    bail!("unterminated CREL LEB128 value")
 }
 
 #[cfg(test)]
@@ -147,5 +184,114 @@ mod tests {
             (r[0].sym(), r[1].sym(), r[1].r_offset, r[1].r_addend),
             (u32::MAX, 0, 1, 0)
         );
+    }
+
+    fn uleb(out: &mut Vec<u8>, mut value: u64) {
+        loop {
+            let byte = (value & 0x7f) as u8;
+            value >>= 7;
+            if value == 0 {
+                out.push(byte);
+                return;
+            }
+            out.push(byte | 0x80);
+        }
+    }
+
+    fn sleb(out: &mut Vec<u8>, mut value: i64) {
+        loop {
+            let byte = (value & 0x7f) as u8;
+            value >>= 7;
+            if (value == 0 && byte & 0x40 == 0) || (value == -1 && byte & 0x40 != 0) {
+                out.push(byte);
+                return;
+            }
+            out.push(byte | 0x80);
+        }
+    }
+
+    /// LLVM's `encodeCrel`, for round trips through every LEB128 width.
+    fn encode(relas: &[(u64, u32, u32, i64)], addends: bool, shift: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        uleb(
+            &mut out,
+            (relas.len() as u64) << 3 | u64::from(addends) << 2 | shift,
+        );
+        let flags = if addends { 3 } else { 2 };
+        let (mut offset, mut symbol, mut kind, mut addend) = (0u64, 0u32, 0u32, 0i64);
+        for &(r_offset, sym, rtype, r_addend) in relas {
+            let delta = (r_offset >> shift).wrapping_sub(offset);
+            offset = r_offset >> shift;
+            let sym_delta = sym.wrapping_sub(symbol) as i32;
+            let type_delta = rtype.wrapping_sub(kind) as i32;
+            let addend_delta = r_addend.wrapping_sub(addend);
+            let mut first =
+                delta << flags | u64::from(sym_delta != 0) | u64::from(type_delta != 0) << 1;
+            if addends {
+                first |= u64::from(addend_delta != 0) << 2;
+            }
+            if first < 0x80 {
+                out.push(first as u8);
+            } else {
+                out.push(first as u8 | 0x80);
+                uleb(&mut out, delta >> (7 - flags));
+            }
+            if sym_delta != 0 {
+                sleb(&mut out, i64::from(sym_delta));
+                symbol = sym;
+            }
+            if type_delta != 0 {
+                sleb(&mut out, i64::from(type_delta));
+                kind = rtype;
+            }
+            if addends && addend_delta != 0 {
+                sleb(&mut out, addend_delta);
+                addend = r_addend;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn round_trips_every_leb_width() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for (addends, shift) in [(true, 0), (false, 0), (true, 3), (false, 2)] {
+            let mut offset = 0u64;
+            let relas: Vec<_> = (0..4096)
+                .map(|_| {
+                    // Mostly small steps, sometimes huge ones and full-width values.
+                    let width = next() % 64;
+                    offset = offset.wrapping_add(next() >> (63 - width.min(62)));
+                    let addend = match next() % 4 {
+                        0 => -4,
+                        1 => next() as i64,
+                        _ => (next() % 512) as i64 - 256,
+                    };
+                    let sym = if next() % 8 == 0 {
+                        next() as u32
+                    } else {
+                        (next() % 300) as u32
+                    };
+                    (
+                        offset >> shift << shift,
+                        sym,
+                        (next() % 42) as u32,
+                        if addends { addend } else { 0 },
+                    )
+                })
+                .collect();
+            let decoded = decode(&encode(&relas, addends, shift)).unwrap();
+            let got: Vec<_> = decoded
+                .iter()
+                .map(|r| (r.r_offset, r.sym(), r.rtype(), r.r_addend))
+                .collect();
+            assert_eq!(got, relas, "addends={addends} shift={shift}");
+        }
     }
 }
