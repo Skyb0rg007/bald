@@ -477,7 +477,7 @@ pub fn pack_file<'link>(
         keep_text_prefix,
     } = pre;
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
-        let classes = arena.slice_zeroed::<SecClass>(obj.sections.len());
+        let classes = arena.slice_zeroed::<PackedClass>(obj.sections.len());
         let fb = arena.boxed(FileBin {
             classes: &[],
             active_secs: Some(active),
@@ -503,22 +503,22 @@ pub fn pack_file<'link>(
         }
         match p {
             PreSec::Merge => {
-                classes[shndx] = SecClass::Merge;
+                classes[shndx] = PackedClass::new(SecClass::Merge);
                 merge_buf[merge_n] = SectionId::from_usize_unchecked(shndx);
                 merge_n += 1;
             }
             PreSec::Property => {
-                classes[shndx] = SecClass::Property;
+                classes[shndx] = PackedClass::new(SecClass::Property);
                 special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
                 special_n += 1;
             }
             PreSec::RiscvAttrs => {
-                classes[shndx] = SecClass::RiscvAttrs;
+                classes[shndx] = PackedClass::new(SecClass::RiscvAttrs);
                 special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
                 special_n += 1;
             }
             PreSec::EhFrame => {
-                classes[shndx] = SecClass::EhFrame;
+                classes[shndx] = PackedClass::new(SecClass::EhFrame);
                 fb.has_eh_frame = true;
             }
             PreSec::Place(ni) => {
@@ -560,7 +560,7 @@ pub fn pack_file<'link>(
 }
 
 pub struct FileBin<'link> {
-    pub classes: &'link [SecClass],
+    pub classes: &'link [PackedClass],
     /// Compact classification stream from `PreClass`. When present, the
     /// placement scatter can leave the pre-filled Dropped entries alone and
     /// visit only sections which classification said could be placed.
@@ -602,7 +602,7 @@ pub fn classify_file<'link>(
     keep_text_prefix: bool,
 ) -> Result<&'link mut FileBin<'link>> {
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
-        let classes = arena.slice_zeroed::<SecClass>(obj.sections.len());
+        let classes = arena.slice_zeroed::<PackedClass>(obj.sections.len());
         // Built in the arena from the start: the inline chunk array makes a
         // FileBin ~500 bytes, too big to move around per file. `classes`
         // stays a local slice during the loop and is attached at the end.
@@ -683,25 +683,25 @@ pub fn classify_file<'link>(
                 !obj.relas_for(shndx)?.is_empty(),
             )
         {
-            classes[shndx] = SecClass::Merge;
+            classes[shndx] = PackedClass::new(SecClass::Merge);
             merge_buf[merge_n] = SectionId::from_usize_unchecked(shndx);
             merge_n += 1;
             continue;
         }
         if is_gnu_property_section(in_name) {
-            classes[shndx] = SecClass::Property;
+            classes[shndx] = PackedClass::new(SecClass::Property);
             special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
             special_n += 1;
             continue;
         }
         if is_riscv_attributes_section(in_name, obj.e_machine) {
-            classes[shndx] = SecClass::RiscvAttrs;
+            classes[shndx] = PackedClass::new(SecClass::RiscvAttrs);
             special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
             special_n += 1;
             continue;
         }
         if is_eh_frame_section(in_name) {
-            classes[shndx] = SecClass::EhFrame;
+            classes[shndx] = PackedClass::new(SecClass::EhFrame);
             fb.has_eh_frame = true;
             continue;
         }
@@ -752,7 +752,7 @@ fn pack_section<'link>(
     (name, rank): NameKey<'link>,
     deletions: &Deletions,
     incremental: bool,
-) -> Result<SecClass> {
+) -> Result<PackedClass> {
     let shndx = section.section().index();
     let shdr = &obj.sections[shndx];
     let (sec_size, align) = obj.section_geometry(shndx);
@@ -794,10 +794,16 @@ fn pack_section<'link>(
             String::from_utf8_lossy(c.name)
         )));
     }
-    let class = SecClass::Normal {
+    if ci >= PackedClass::MAX_CHUNKS {
+        return Err(bald_error::unsupported(format!(
+            "{}: too many distinct output sections in one object",
+            obj.name
+        )));
+    }
+    let class = PackedClass::new(SecClass::Normal {
         chunk: ChunkId::from_usize_unchecked(ci),
         rel: c.size as u32,
-    };
+    });
     c.size += if incremental && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, name) {
         incremental_slot(sec_size)
     } else {

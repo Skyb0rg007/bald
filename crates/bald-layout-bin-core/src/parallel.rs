@@ -159,7 +159,7 @@ pub(super) fn bin<'link>(
             // order (merge inputs were collected before the fold).
             for &shndx in fb.special_secs {
                 let shndx = shndx.index();
-                match fb.classes[shndx] {
+                match fb.classes[shndx].get() {
                     SecClass::Property => {
                         property_inputs.push(InputSectionId::from_usize_unchecked(fi, shndx));
                     }
@@ -242,11 +242,11 @@ pub(super) fn bin<'link>(
             };
             if let Some(active) = fb.active_secs {
                 for (shndx, _) in active.iter() {
-                    out[shndx] = placement(fb.classes[shndx]);
+                    out[shndx] = placement(fb.classes[shndx].get());
                 }
             } else {
                 for (shndx, &class) in fb.classes.iter().enumerate() {
-                    out[shndx] = placement(class);
+                    out[shndx] = placement(class.get());
                 }
             }
             out
@@ -274,7 +274,7 @@ pub(super) fn bin<'link>(
                     let places = &chunk_places[fi];
                     let mut out = Vec::new();
                     let mut visit = |shndx: usize| {
-                        let SecClass::Normal { chunk, .. } = fb.classes[shndx] else {
+                        let SecClass::Normal { chunk, .. } = fb.classes[shndx].get() else {
                             return;
                         };
                         let (out_sec, _) = places[chunk.index()];

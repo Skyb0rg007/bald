@@ -90,7 +90,11 @@ pub const EH_FRAME_SEC: PlacementTarget = PlacementTarget::EH_FRAME;
 /// fragment granularity; addresses go through `Layout::sections.merge` maps.
 pub const MERGE_SEC: PlacementTarget = PlacementTarget::MERGE;
 
+/// Packed to 12 bytes: per-section placement tables span every input
+/// section, so the 4 bytes of padding after `out_sec` were a quarter of
+/// their pages. x86-64 and aarch64 load the unaligned `offset` at full speed.
 #[derive(Clone, Copy)]
+#[repr(C, packed(4))]
 pub struct Placement {
     /// A real `Layout::sections.outsecs` index or a typed non-output state.
     pub out_sec: PlacementTarget,

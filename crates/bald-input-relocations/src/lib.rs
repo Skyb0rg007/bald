@@ -43,19 +43,43 @@ impl<'link> RelaTables<'link> {
     }
 }
 
-/// Set `target`'s table, replacing one an earlier section installed.
-fn install<'link>(
-    slots: &mut [u32],
-    tables: &mut Vec<&'link [Rela]>,
-    target: usize,
-    table: &'link [Rela],
-) {
-    match slots[target] {
-        0 => {
-            tables.push(table);
-            slots[target] = tables.len() as u32;
+/// Section tables written in place: a prefix of a per-section-capacity arena
+/// slice, whose unused tail is never touched.
+struct TableBuilder<'link> {
+    buf: &'link mut [std::mem::MaybeUninit<&'link [Rela]>],
+    len: usize,
+}
+
+impl<'link> TableBuilder<'link> {
+    /// Set `target`'s table, replacing one an earlier section installed.
+    fn install(&mut self, slots: &mut [u32], target: usize, table: &'link [Rela]) {
+        match slots[target] {
+            0 => {
+                self.buf[self.len].write(table);
+                self.len += 1;
+                slots[target] = self.len as u32;
+            }
+            slot => {
+                self.buf[slot as usize - 1].write(table);
+            }
         }
-        slot => tables[slot as usize - 1] = table,
+    }
+
+    fn get(&self, slot: u32) -> &'link [Rela] {
+        match slot {
+            0 => &[],
+            // SAFETY: a nonzero slot names an entry `install` wrote.
+            slot => unsafe { self.buf[slot as usize - 1].assume_init() },
+        }
+    }
+
+    fn finish(self) -> &'link [&'link [Rela]] {
+        let written = &self.buf[..self.len];
+        // SAFETY: `install` initialized every entry below `len`.
+        unsafe {
+            &*(written as *const [std::mem::MaybeUninit<&'link [Rela]>]
+                as *const [&'link [Rela]])
+        }
     }
 }
 
@@ -80,7 +104,14 @@ pub fn parse<'link>(
         // already-valid section table.
         unsafe { arena.slice_zeroed_trusted_len(sections.len()) }
     });
-    let mut tables: Vec<&'link [Rela]> = Vec::new();
+    let mut tables = TableBuilder {
+        buf: if has_relocations {
+            storage.with_arena(|arena| arena.slice_uninit(sections.len()))
+        } else {
+            &mut []
+        },
+        len: 0,
+    };
     let mut alloc_rela_count = 0usize;
     let mut lazy: Vec<LazyRelocations<'link>> = Vec::new();
     let nsyms = symbol_count as u32;
@@ -115,7 +146,7 @@ pub fn parse<'link>(
                         // Non-allocated targets skip symbol validation (see
                         // above), so nothing needs the records before use.
                         lazy.retain(|table| table.target as usize != target);
-                        install(slots, &mut tables, target, &[]);
+                        tables.install(slots, target, &[]);
                         lazy.push(LazyRelocations::new(target as u32, bytes, count));
                         continue;
                     }
@@ -154,14 +185,11 @@ pub fn parse<'link>(
                         nsyms
                     );
                 }
-                let previous = match slots[target] {
-                    0 => 0,
-                    slot => tables[slot as usize - 1].len(),
-                };
+                let previous = tables.get(slots[target]).len();
                 alloc_rela_count -= previous;
                 alloc_rela_count += secrelas.len();
             }
-            install(slots, &mut tables, target, secrelas);
+            tables.install(slots, target, secrelas);
         }
     }
     lazy.sort_unstable_by_key(|table| table.target);
@@ -170,7 +198,7 @@ pub fn parse<'link>(
     } else {
         storage.retain(lazy).as_slice()
     };
-    let tables = storage.with_arena(|arena| &*arena.copy_slice(&tables));
+    let tables = tables.finish();
     Ok(Parsed {
         relas: RelaTables { slots, tables },
         alloc_rela_count,

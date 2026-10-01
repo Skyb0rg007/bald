@@ -391,8 +391,14 @@ fn pie_file_relocations(
     dynamic: RelocationInfo<'_>,
     relr_active: bool,
 ) -> Result<FileRelocations> {
-    let mut found = FileRelocations::default();
-    for &site in &layout.abs64_sites[file_index] {
+    let sites = &layout.abs64_sites[file_index];
+    // At most one record per site; reserving that bound once spares the
+    // regrowth copies, and capacity never written is never faulted in.
+    let mut found = FileRelocations {
+        relative: Vec::with_capacity(if relr_active { 0 } else { sites.len() }),
+        symbolic: Vec::new(),
+    };
+    for &site in sites {
         let section_index = site.section().index();
         let placement = &layout.placements[file_index][section_index];
         let output_section = &layout.outsecs[placement.out_sec.output_index()];

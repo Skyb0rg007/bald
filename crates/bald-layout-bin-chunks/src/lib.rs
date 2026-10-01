@@ -7,32 +7,72 @@ bald_id::define_u32_id! {
 }
 
 /// Per-section binning verdict from the parallel classification pass.
-///
-/// `repr(u32)` fixes `Dropped` as tag 0, so a fresh zeroed table already
-/// drops every section and only the sections a file keeps touch memory.
 #[derive(Clone, Copy)]
-#[repr(u32)]
 pub enum SecClass {
-    Dropped = 0,
+    Dropped,
     Merge,
     EhFrame,
     Property,
     /// `.riscv.attributes`: consumed into one synthetic merged section.
     RiscvAttrs,
     /// Placed in the file-local chunk `chunk` at `rel` bytes past its base.
-    /// `rel` is u32 (one file's sections of one output name summing past
-    /// 4GiB is rejected at pack time), which keeps this entry at 8 bytes
-    /// instead of 16 across hundreds of thousands of sections.
+    /// `rel` is u32: one file's sections of one output name summing past
+    /// 4GiB is rejected at pack time.
     Normal {
         chunk: ChunkId,
         rel: u32,
     },
 }
 
-// SAFETY: `SecClass` is `repr(u32)` and all-zero bytes are the field-less
-// `Dropped` variant.
-unsafe impl bytemuck::Zeroable for SecClass {}
-const _: [(); 12] = [(); std::mem::size_of::<SecClass>()];
+/// A `SecClass` in the 8 bytes its per-section tables store: the tag and
+/// the chunk share one word, so a chunk index is limited to `u32::MAX - 5`.
+/// All-zero bytes are `Dropped`, so a fresh zeroed table already drops every
+/// section and only the sections a file keeps touch memory.
+#[derive(Clone, Copy, bytemuck::Zeroable)]
+#[repr(C)]
+pub struct PackedClass {
+    code: u32,
+    rel: u32,
+}
+
+impl PackedClass {
+    const NORMAL: u32 = 5;
+    /// Chunk indices this encoding can hold.
+    pub const MAX_CHUNKS: usize = (u32::MAX - Self::NORMAL) as usize;
+
+    #[inline]
+    pub fn new(class: SecClass) -> Self {
+        let (code, rel) = match class {
+            SecClass::Dropped => (0, 0),
+            SecClass::Merge => (1, 0),
+            SecClass::EhFrame => (2, 0),
+            SecClass::Property => (3, 0),
+            SecClass::RiscvAttrs => (4, 0),
+            SecClass::Normal { chunk, rel } => {
+                debug_assert!((chunk.get() as usize) < Self::MAX_CHUNKS);
+                (chunk.get() + Self::NORMAL, rel)
+            }
+        };
+        Self { code, rel }
+    }
+
+    #[inline]
+    pub fn get(self) -> SecClass {
+        match self.code {
+            0 => SecClass::Dropped,
+            1 => SecClass::Merge,
+            2 => SecClass::EhFrame,
+            3 => SecClass::Property,
+            4 => SecClass::RiscvAttrs,
+            code => SecClass::Normal {
+                chunk: ChunkId::from_u32(code - Self::NORMAL),
+                rel: self.rel,
+            },
+        }
+    }
+}
+
+const _: [(); 8] = [(); std::mem::size_of::<PackedClass>()];
 
 /// One file's contribution to one output section: every same-named placed
 /// section of the file, laid out relative to a base the serial fold aligns
