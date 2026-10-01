@@ -249,6 +249,12 @@ fn load_partial_word(bytes: &[u8], start: usize) -> u64 {
 /// than one NH chunk (8KB) fall back to `name_confirm`'s recursive path — the
 /// confirm value must be bit-identical because probe-time equality compares
 /// values from both producers.
+///
+/// Always inlined: archive-member scanning calls this once per global symbol,
+/// and the out-of-line call costs about as much as hashing a short C name.
+/// PGO inlined it only in some trainings, which moved the musl static link
+/// by about 6% between otherwise equal profiles.
+#[inline(always)]
 pub fn c_str_hash2<'a>(keys: &NameHashKeys, strtab: &'a [u8], offset: u32) -> (&'a [u8], u64, u64) {
     let offset = offset as usize;
     if offset >= strtab.len() {
