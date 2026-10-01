@@ -91,23 +91,25 @@ disabled for every linker. Every row is a cold full link, fresh output,
 native-default thread policy and 1/4/all-CPU scaling as diagnostics. There is
 no incremental comparison because no rival has a compatible incremental mode.
 
-[2026-10-01, final build](scripts/results/scorecard-2026-10-01-final/README.md),
-Bald `9c6f77b1` against Wild `c9fafac5`, Reld `1b21f824` and Mold `a9c709b8`
+[2026-10-01, current pins](scripts/results/scorecard-2026-10-01-newpins/README.md),
+Bald `9c6f77b1` against Wild `6a992814`, Reld `f9ca82ac` and Mold `b7d67b02`
 (all PGO; Mold with its default mimalloc and no LTO). Bald wins all 14 rows
 against all three:
 
 | Population | Workloads | `Wild/Bald` | `Reld/Bald` | `Mold/Bald` |
 |---|---:|---:|---:|---:|
-| PGO-trained | 6 | **1.523x** [1.508, 1.547] | **1.779x** [1.760, 1.804] | **1.444x** [1.424, 1.469] |
-| Held out | 8 | **1.564x** [1.550, 1.585] | **1.764x** [1.747, 1.787] | **1.473x** [1.456, 1.491] |
+| PGO-trained | 6 | **1.507x** [1.493, 1.534] | **1.750x** [1.714, 1.768] | **1.445x** [1.406, 1.462] |
+| Held out | 8 | **1.583x** [1.556, 1.601] | **1.762x** [1.746, 1.784] | **1.499x** [1.478, 1.509] |
 
-The closest row is the trained GC self-link (`w8-gc`) against Reld, 1.278x.
+The closest row is the trained GC self-link (`w8-gc`) against Reld, 1.291x.
 Several Reld rows are far slower than on 09-28 and that is unexplained (see
 the run's README). The host has 96 logical CPUs. Wild and Reld default to all of
 them without a jobserver, while Mold caps its default at 32 threads, so the
 native-default diagnostic is not aggregated into the headline.
 
-Earlier runs: [2026-10-01](scripts/results/scorecard-2026-10-01/README.md)
+Earlier runs: [2026-10-01, previous pins](scripts/results/scorecard-2026-10-01-final/README.md)
+(1.523x/1.779x/1.444x trained, 1.564x/1.764x/1.473x held out),
+[2026-10-01](scripts/results/scorecard-2026-10-01/README.md)
 (before the small-link fix, with three single-thread rows at or below parity),
 [2026-09-30](scripts/results/scorecard-2026-09-30/README.md)
 (same rivals) was 1.498x/1.740x/1.445x trained and 1.544x/1.761x/1.469x held
@@ -137,15 +139,19 @@ the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
 
 ### Large C++ (Mold README corpus)
 
-[2026-10-01, final build](scripts/results/mold-qualification-2026-10-01-final/README.md),
-shipped PGO build of `9c6f77b1` against a PGO build of Mold `a9c709b8`: 84 of
-84 cases won (21 workloads × fresh/reused output × fork/no-fork). The
-geometric-mean Mold/Bald ratio is 1.467; the lowest interval bound is 1.029
-(Firefox release, fresh output, fork), and the Chrome and Firefox release rows
-remain the narrowest. Earlier runs:
-[2026-10-01](scripts/results/mold-qualification-2026-10-01/README.md) 1.475,
-[2026-09-30](scripts/results/mold-qualification-2026-09-30/README.md) 1.487
-against the same Mold, and
+[2026-10-01, current Mold](scripts/results/mold-qualification-2026-10-01-newpins/README.md),
+shipped PGO build of `9c6f77b1` against a PGO build of Mold `b7d67b02`: 80 of 80
+completed cases won, geometric-mean Mold/Bald 1.491, lowest interval bound
+1.029. This is not a full 84-case qualification: current Mold refuses to link
+`chrome-debug-arm64` (a valid input whose call to a static function needs a
+thunk to a section offset), so those four cases have no result. The run's
+README shows that Bald and `ld.lld` link it correctly and that the Mold used
+before silently put one branch at the wrong address, which means the earlier
+84-case runs compared Bald against one wrong branch in that workload. Earlier
+runs: [2026-10-01, previous Mold](scripts/results/mold-qualification-2026-10-01-final/README.md)
+84 of 84, 1.467 (1.476 over the same 80 cases);
+[2026-10-01](scripts/results/mold-qualification-2026-10-01/README.md) 1.475;
+[2026-09-30](scripts/results/mold-qualification-2026-09-30/README.md) 1.487; and
 [2026-09-27 evening](scripts/results/mold-qualification-2026-09-27-evening/README.md)
 1.470 against Mold 2.42.1 `99d79c42`.
 
