@@ -91,25 +91,28 @@ disabled for every linker. Every row is a cold full link, fresh output,
 native-default thread policy and 1/4/all-CPU scaling as diagnostics. There is
 no incremental comparison because no rival has a compatible incremental mode.
 
-[2026-09-30](scripts/results/scorecard-2026-09-30/README.md), Bald `f7997a83`
+[2026-10-01](scripts/results/scorecard-2026-10-01/README.md), Bald `cefa9b38`
 against Wild `c9fafac5`, Reld `1b21f824` and Mold `a9c709b8` (all PGO;
 Mold with its default mimalloc and no LTO). Bald wins all 14 rows against all
 three:
 
 | Population | Workloads | `Wild/Bald` | `Reld/Bald` | `Mold/Bald` |
 |---|---:|---:|---:|---:|
-| PGO-trained | 6 | **1.498x** [1.468, 1.527] | **1.740x** [1.704, 1.772] | **1.445x** [1.416, 1.469] |
-| Held out | 8 | **1.544x** [1.523, 1.558] | **1.761x** [1.738, 1.785] | **1.469x** [1.450, 1.493] |
+| PGO-trained | 6 | **1.523x** [1.497, 1.540] | **1.741x** [1.709, 1.772] | **1.434x** [1.407, 1.451] |
+| Held out | 8 | **1.560x** [1.533, 1.574] | **1.769x** [1.751, 1.787] | **1.459x** [1.447, 1.475] |
 
-The closest row is the trained GC self-link (`w8-gc`) against Reld, 1.249x.
+The closest row is the trained GC self-link (`w8-gc`) against Reld, 1.272x.
 Several Reld rows are far slower than on 09-28 and that is unexplained (see
-the run's README). The host has 96 logical CPUs. Wild and Reld default to all of
+the run's README). Three single-thread rows are at or below parity, and Bald's
+single-thread time on the two small links is slower than on 09-30. The host has 96 logical CPUs. Wild and Reld default to all of
 them without a jobserver, while Mold caps its default at 32 threads, so the
 native-default diagnostic is not aggregated into the headline.
 
-The previous run, [2026-09-28](scripts/results/scorecard-2026-09-28/README.md),
-Bald `04e5f705` against Wild `dc695e66`, Reld `92436c0a` and Mold `99d79c42`,
-was 1.431x/1.429x/1.420x trained and 1.533x/1.498x/1.457x held out.
+Earlier runs: [2026-09-30](scripts/results/scorecard-2026-09-30/README.md)
+(same rivals) was 1.498x/1.740x/1.445x trained and 1.544x/1.761x/1.469x held
+out; [2026-09-28](scripts/results/scorecard-2026-09-28/README.md), Bald
+`04e5f705` against Wild `dc695e66`, Reld `92436c0a` and Mold `99d79c42`, was
+1.431x/1.429x/1.420x trained and 1.533x/1.498x/1.457x held out.
 
 ### Captured applications
 
@@ -133,12 +136,16 @@ the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
 
 ### Large C++ (Mold README corpus)
 
-[2026-09-30](scripts/results/mold-qualification-2026-09-30/README.md),
-shipped PGO build of `f7997a83` against a PGO build of Mold `a9c709b8`: 84 of
+[2026-10-01](scripts/results/mold-qualification-2026-10-01/README.md),
+shipped PGO build of `cefa9b38` against a PGO build of Mold `a9c709b8`: 84 of
 84 cases won (21 workloads × fresh/reused output × fork/no-fork). The
-geometric-mean Mold/Bald ratio is 1.487; the lowest interval bound is 1.056.
-The previous run, [2026-09-27 evening](scripts/results/mold-qualification-2026-09-27-evening/README.md),
-was 1.470 against Mold 2.42.1 `99d79c42`.
+geometric-mean Mold/Bald ratio is 1.475; the lowest interval bound is 1.003
+(Chrome release x86-64, reused output, no fork), so the Chrome and Firefox
+release rows are close to parity. Earlier runs:
+[2026-09-30](scripts/results/mold-qualification-2026-09-30/README.md) 1.487
+against the same Mold, and
+[2026-09-27 evening](scripts/results/mold-qualification-2026-09-27-evening/README.md)
+1.470 against Mold 2.42.1 `99d79c42`.
 
 ### PE/COFF (Windows)
 
