@@ -70,6 +70,7 @@ dependencies = [
  "bald-memory-advice",
  "bytemuck",
  "libc",
+ "rayon",
  "windows-sys",
 ]
 

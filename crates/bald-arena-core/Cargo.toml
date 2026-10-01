@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bytemuck.workspace = true
 libc.workspace = true
+rayon.workspace = true
 bald-memory-advice = { path = "../bald-memory-advice" }
 bald-input-name = { path = "../bald-input-name" }
 

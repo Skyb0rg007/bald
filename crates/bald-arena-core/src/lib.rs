@@ -293,7 +293,17 @@ impl AlignArena {
     /// few blocks per worker that cost 1-2 ms of a 5-20 ms link at 16
     /// threads. Only arenas that have already grown past 14 MiB, or single
     /// allocations this large, use enough of each page to repay it.
-    const HUGE_ADVICE_MIN: usize = 16 * 1024 * 1024;
+    /// Workers of a pool this wide fault small-page blocks; one narrower, or
+    /// the main thread, keeps huge pages for every 2 MiB block, since a
+    /// single worker uses each page it faults and small pages cost it 1,800
+    /// extra faults on a 20 ms link.
+    const WIDE_WORKERS: usize = 4;
+    fn huge_advice_min() -> usize {
+        // Off a pool there is no index, so this never starts the global pool.
+        let wide = rayon::current_thread_index().is_some()
+            && rayon::current_num_threads() >= Self::WIDE_WORKERS;
+        if wide { 16 << 20 } else { 2 << 20 }
+    }
     pub const fn new() -> Self {
         let dangling = std::ptr::dangling_mut::<u64>().cast::<u8>();
         AlignArena {
@@ -486,7 +496,7 @@ impl AlignArena {
         }
     }
 
-    /// Keep a block below `HUGE_ADVICE_MIN` on small pages even where THP is
+    /// Keep a block below `huge_advice_min` on small pages even where THP is
     /// enabled system-wide.
     #[inline]
     #[cfg(unix)]
@@ -510,7 +520,7 @@ impl AlignArena {
         const HUGE: usize = 2 * 1024 * 1024;
         // Darwin has no advice to withhold, so only its alignment matters.
         let small_pages = if cfg!(target_os = "linux") {
-            Self::HUGE_ADVICE_MIN
+            Self::huge_advice_min()
         } else {
             HUGE
         };
