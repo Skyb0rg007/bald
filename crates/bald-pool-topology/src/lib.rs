@@ -85,21 +85,20 @@ impl TopologySnapshot {
             if logical_per_core(&current) <= 1 {
                 return;
             }
-            let Some(output) = distinct_core_mask(&current, cores.clamp(16, 32), thread_siblings)
-            else {
+            // Both selections take each core's first CPU in ascending order,
+            // so the write's is a prefix of the front end's: read the sysfs
+            // topology once rather than once per selection.
+            let Some(front) = distinct_core_mask(&current, usize::MAX, thread_siblings) else {
                 return;
             };
+            let output = front.prefix(cores.clamp(16, 32));
             if output.count() < 16 || output.count() >= current.count() {
                 return;
             }
-            let front = distinct_core_mask(&current, usize::MAX, thread_siblings);
-            match front {
-                Some(front) if front.count() > output.count() && front.set_current() => {
-                    let _ = OUTPUT_MASK.set(output);
-                }
-                _ => {
-                    let _ = output.set_current();
-                }
+            if front.count() > output.count() && front.set_current() {
+                let _ = OUTPUT_MASK.set(output);
+            } else {
+                let _ = output.set_current();
             }
         }
     }
@@ -277,6 +276,18 @@ impl CpuMask {
         (0..libc::CPU_SETSIZE as usize)
             .filter(|&cpu| self.contains(cpu))
             .count()
+    }
+
+    /// The first `count` CPUs of this mask.
+    fn prefix(&self, count: usize) -> Self {
+        let mut out = Self::empty();
+        for cpu in (0..libc::CPU_SETSIZE as usize)
+            .filter(|&cpu| self.contains(cpu))
+            .take(count)
+        {
+            out.insert(cpu);
+        }
+        out
     }
 
     fn first(&self) -> Option<usize> {
