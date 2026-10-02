@@ -106,8 +106,10 @@ type SectionCursor<'a> = Option<(
 )>;
 
 /// Local symbol `index` of file `file_index`: write its value and merge
-/// flag, and return its `.symtab` record when it has one.
-#[inline]
+/// flag, and return its `.symtab` record when it has one. Inlined into both
+/// walks: as a call it reloaded the layout's tables for every symbol, 1% of
+/// a single-threaded mold link.
+#[inline(always)]
 fn visit_local<'a, 'link, const CURSOR: bool>(
     context: &FileSymbolContext<'a, 'link, '_>,
     file_index: usize,
