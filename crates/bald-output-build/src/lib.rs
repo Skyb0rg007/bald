@@ -438,10 +438,28 @@ pub fn build_jobs<'link>(
         .collect();
     // Stage 2: totals per output section, group order, and each file's start
     // slot within each group.
+    // Chunks of files sum their counts in parallel; Chrome's matrix has
+    // two million entries, which two serial walks took 3 ms to cover.
+    let files_per_chunk = per_file
+        .len()
+        .div_ceil(rayon::current_num_threads() * 2)
+        .max(256);
+    let chunk_totals: Vec<Vec<u32>> = per_file
+        .par_chunks(files_per_chunk)
+        .map(|chunk| {
+            let mut totals = vec![0u32; nsec];
+            for (_, counts) in chunk {
+                for (total, &c) in totals.iter_mut().zip(counts.iter()) {
+                    *total += c;
+                }
+            }
+            totals
+        })
+        .collect();
     let mut totals = vec![0u32; nsec];
-    for (_, counts) in &per_file {
-        for (s, &c) in counts.iter().enumerate() {
-            totals[s] += c;
+    for chunk in &chunk_totals {
+        for (total, &c) in totals.iter_mut().zip(chunk) {
+            *total += c;
         }
     }
     let mut order: Vec<OutputSectionId> = (0..nsec)
@@ -463,13 +481,28 @@ pub fn build_jobs<'link>(
     // begins. Files are walked in command-line order so the runs concatenate
     // in file order, matching the serial build.
     let mut starts = vec![0u32; starts_len];
-    for (f, (_, counts)) in per_file.iter().enumerate() {
-        let row = f * nsec;
-        for (s, &c) in counts.iter().enumerate() {
-            starts[row + s] = base[s];
-            base[s] += c;
-        }
-    }
+    let chunk_bases: Vec<Vec<u32>> = chunk_totals
+        .iter()
+        .map(|chunk| {
+            let start = base.clone();
+            for (base, &c) in base.iter_mut().zip(chunk) {
+                *base += c;
+            }
+            start
+        })
+        .collect();
+    starts[..per_file.len() * nsec]
+        .par_chunks_mut((files_per_chunk * nsec).max(1))
+        .zip(per_file.par_chunks(files_per_chunk))
+        .zip(chunk_bases)
+        .for_each(|((rows, chunk), mut base)| {
+            for (row, (_, counts)) in rows.chunks_mut(nsec.max(1)).zip(chunk) {
+                for ((start, base), &c) in row.iter_mut().zip(base.iter_mut()).zip(counts.iter()) {
+                    *start = *base;
+                    *base += c;
+                }
+            }
+        });
     // Stage 3: scatter into the flat list. Each file writes a disjoint set of
     // slots (the prefix sums make that so), and every slot in 0..total_jobs is
     // written exactly once, so the vector is fully initialized on return.

@@ -105,42 +105,24 @@ pub fn write_code_fill(
             ));
         }
     }
+    let mut jumbled_fills = Vec::new();
     if jumbled.iter().any(|&j| j) {
         fills.retain(|&(sec, _, _)| !jumbled[sec.index()]);
         // Keyed by file position: sections occupy disjoint file ranges, so
         // each section's pieces stay together, in offset order.
-        let mut pieces: Vec<(u64, u64, OutputSectionId)> = per_file
+        let pieces = per_file
             .par_iter()
-            .flat_map_iter(|file| {
+            .map(|file| {
                 file.found
                     .iter()
                     .filter(|&&(sec, _, _)| jumbled[sec.index()])
                     .map(|&(sec, off, size)| (layout.outsecs[sec.index()].offset + off, size, sec))
+                    .collect()
             })
             .collect();
+        let mut pieces: Vec<(u64, u64, OutputSectionId)> = bald_parallel_write::par_flatten(pieces);
         bald_bucket_sort::sort_by_position(&mut pieces, |&(at, _, _)| at);
-        let mut current: Option<(OutputSectionId, u64)> = None;
-        for (at, size, s) in pieces {
-            let off = at - layout.outsecs[s.index()].offset;
-            if current.is_none_or(|(section, _)| section != s) {
-                if let Some((section, at)) = current
-                    && layout.outsecs[section.index()].size > at
-                {
-                    fills.push((section, at, layout.outsecs[section.index()].size - at));
-                }
-                current = Some((s, 0));
-            }
-            let (_, at) = current.get_or_insert((s, 0));
-            if off > *at {
-                fills.push((s, *at, off - *at));
-            }
-            *at = (*at).max(off + size);
-        }
-        if let Some((section, at)) = current
-            && layout.outsecs[section.index()].size > at
-        {
-            fills.push((section, at, layout.outsecs[section.index()].size - at));
-        }
+        jumbled_fills = jumbled_gaps(&pieces, layout.outsecs);
     }
     let stubs = layout
         .stubs
@@ -196,9 +178,85 @@ pub fn write_code_fill(
         fill(at, end);
     };
     rayon::join(
-        || fills.par_iter().for_each(fill_gap),
+        || {
+            fills
+                .par_iter()
+                .chain(jumbled_fills.par_iter().flatten())
+                .for_each(fill_gap)
+        },
         || local_gaps.par_iter().for_each(|gap| fill_gap(gap)),
     );
+}
+
+/// The gaps of jumbled sections, from their pieces sorted by file position:
+/// before each section's first piece, between pieces, and after the last.
+/// Chrome orders a million functions, so chunks of the pieces find their
+/// gaps in parallel, each starting from where the pieces before it end.
+fn jumbled_gaps(
+    pieces: &[(u64, u64, OutputSectionId)],
+    outsecs: &[OutputSection],
+) -> Vec<Vec<(OutputSectionId, u64, u64)>> {
+    let chunk = pieces
+        .len()
+        .div_ceil(rayon::current_num_threads() * 4)
+        .max(1 << 12);
+    let chunks: Vec<_> = pieces.chunks(chunk).collect();
+    // Each chunk's last section and how far that section's pieces in the
+    // chunk reach, as an offset in the section. Sections occupy disjoint
+    // file ranges, so a chunk whose last section continues the one before
+    // it holds no other.
+    let reach = |s: OutputSectionId, at: u64, size: u64| at - outsecs[s.index()].offset + size;
+    let summaries: Vec<(OutputSectionId, u64)> = chunks
+        .par_iter()
+        .map(|chunk| {
+            let last = chunk[chunk.len() - 1].2;
+            let end = chunk
+                .iter()
+                .rev()
+                .take_while(|&&(_, _, s)| s == last)
+                .map(|&(at, size, s)| reach(s, at, size))
+                .max()
+                .unwrap_or(0);
+            (last, end)
+        })
+        .collect();
+    let mut starts: Vec<Option<(OutputSectionId, u64)>> = Vec::with_capacity(chunks.len() + 1);
+    let mut current = None;
+    for &(last, end) in &summaries {
+        starts.push(current);
+        current = Some(match current {
+            Some((section, at)) if section == last => (section, end.max(at)),
+            _ => (last, end),
+        });
+    }
+    let tail = |(section, at): (OutputSectionId, u64)| {
+        let size = outsecs[section.index()].size;
+        (size > at).then_some((section, at, size - at))
+    };
+    let mut gaps: Vec<Vec<_>> = chunks
+        .par_iter()
+        .zip(starts)
+        .map(|(chunk, mut current)| {
+            let mut gaps = Vec::new();
+            for &(at, size, s) in chunk.iter() {
+                let off = at - outsecs[s.index()].offset;
+                if current.is_none_or(|(section, _)| section != s) {
+                    gaps.extend(current.and_then(tail));
+                    current = Some((s, 0));
+                }
+                let Some((_, reached)) = current.as_mut() else {
+                    unreachable!("a section was just started");
+                };
+                if off > *reached {
+                    gaps.push((s, *reached, off - *reached));
+                }
+                *reached = (*reached).max(off + size);
+            }
+            gaps
+        })
+        .collect();
+    gaps.push(current.and_then(tail).into_iter().collect());
+    gaps
 }
 
 /// `--filler`: every byte of the file that neither the headers nor a section
@@ -251,5 +309,86 @@ impl FileFill {
             }
             None => self.extents.push((section, offset, offset + size, false)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::jumbled_gaps;
+    use bald_layout_merge_types::{OutputSection, OutputSectionId};
+
+    /// The single-threaded scan `jumbled_gaps` replaced.
+    fn serial(
+        pieces: &[(u64, u64, OutputSectionId)],
+        outsecs: &[OutputSection],
+    ) -> Vec<(OutputSectionId, u64, u64)> {
+        let mut fills = Vec::new();
+        let mut current: Option<(OutputSectionId, u64)> = None;
+        for &(at, size, s) in pieces {
+            let off = at - outsecs[s.index()].offset;
+            if current.is_none_or(|(section, _)| section != s) {
+                if let Some((section, at)) = current
+                    && outsecs[section.index()].size > at
+                {
+                    fills.push((section, at, outsecs[section.index()].size - at));
+                }
+                current = Some((s, 0));
+            }
+            let (_, at) = current.get_or_insert((s, 0));
+            if off > *at {
+                fills.push((s, *at, off - *at));
+            }
+            *at = (*at).max(off + size);
+        }
+        if let Some((section, at)) = current
+            && outsecs[section.index()].size > at
+        {
+            fills.push((section, at, outsecs[section.index()].size - at));
+        }
+        fills
+    }
+
+    #[test]
+    fn chunked_gaps_match_the_serial_scan() {
+        let mut outsecs = Vec::new();
+        let mut offset = 0x1000;
+        for size in [40_000u64, 3, 900_000, 64] {
+            outsecs.push(OutputSection {
+                name: Box::default(),
+                flags: 0,
+                sh_type: 0,
+                align: 1,
+                size,
+                entsize: 0,
+                addr: 0,
+                lma: 0,
+                offset,
+                rank: 0,
+            });
+            offset += size + 512;
+        }
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move |bound: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % bound
+        };
+        let mut pieces = Vec::new();
+        for (index, section) in outsecs.iter().enumerate() {
+            let id = OutputSectionId::from_usize_unchecked(index);
+            for _ in 0..section.size / 40 {
+                let at = next(section.size);
+                let size = next(64).min(section.size - at);
+                pieces.push((section.offset + at, size, id));
+            }
+        }
+        pieces.sort_unstable();
+        let mut expected = serial(&pieces, &outsecs);
+        let mut actual: Vec<_> = jumbled_gaps(&pieces, &outsecs).concat();
+        expected.sort_unstable_by_key(|&(s, at, len)| (s.index(), at, len));
+        actual.sort_unstable_by_key(|&(s, at, len)| (s.index(), at, len));
+        assert!(!expected.is_empty());
+        assert!(expected == actual);
     }
 }

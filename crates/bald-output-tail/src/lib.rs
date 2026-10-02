@@ -316,56 +316,73 @@ pub fn write_tail(
                 .checked_add(name_bytes)
                 .context("string offset overflows usize")?;
         }
-        units.par_iter().with_max_len(max_units).try_for_each(
-            |unit| -> Result<(), Elf32RangeError> {
-                let symp = view.0.as_mut_ptr();
-                let strp = view.1.as_mut_ptr();
-                let (mut si, mut so) = (unit.symbol_index, unit.string_offset);
-                for &(mut sym, name) in unit.entries {
-                    sym.st_name = u32::try_from(so)
-                        .map_err(|_| Elf32RangeError::new("symbol-name offset"))?;
-                    let narrow = class32.then(|| Sym32::try_from(&sym)).transpose()?;
-                    // SAFETY: unit ranges are disjoint by the prefix sums;
-                    // each stays within the regions sized from the same
-                    // sums. Names are copied with an inline word loop —
-                    // the average symbol name is a few dozen bytes, and a
-                    // memcpy call's fixed dispatch dominated at that size
-                    // (~100k calls per large link).
-                    unsafe {
-                        let n = name.len();
-                        let (s, d) = (name.as_ptr(), strp.add(so));
-                        let mut i = 0;
-                        if n >= 8 {
-                            while i + 8 <= n {
-                                d.add(i)
-                                    .cast::<u64>()
-                                    .write_unaligned(s.add(i).cast::<u64>().read_unaligned());
-                                i += 8;
-                            }
-                            // Overlapping tail word covers the remainder.
-                            d.add(n - 8)
+        // The global chunks always stay separately stealable: grouped into
+        // one leaf behind Chrome's 40k file units, they ran alone for 18 ms.
+        let (local_units, global_units) = units.split_at(local_chunks.len());
+        let write_unit = |unit: &SymtabUnit| -> Result<(), Elf32RangeError> {
+            let symp = view.0.as_mut_ptr();
+            let strp = view.1.as_mut_ptr();
+            let (mut si, mut so) = (unit.symbol_index, unit.string_offset);
+            for &(mut sym, name) in unit.entries {
+                sym.st_name =
+                    u32::try_from(so).map_err(|_| Elf32RangeError::new("symbol-name offset"))?;
+                let narrow = class32.then(|| Sym32::try_from(&sym)).transpose()?;
+                // SAFETY: unit ranges are disjoint by the prefix sums;
+                // each stays within the regions sized from the same
+                // sums. Names are copied with an inline word loop —
+                // the average symbol name is a few dozen bytes, and a
+                // memcpy call's fixed dispatch dominated at that size
+                // (~100k calls per large link).
+                unsafe {
+                    let n = name.len();
+                    let (s, d) = (name.as_ptr(), strp.add(so));
+                    let mut i = 0;
+                    if n >= 8 {
+                        while i + 8 <= n {
+                            d.add(i)
                                 .cast::<u64>()
-                                .write_unaligned(s.add(n - 8).cast::<u64>().read_unaligned());
-                        } else {
-                            while i < n {
-                                *d.add(i) = *s.add(i);
-                                i += 1;
-                            }
+                                .write_unaligned(s.add(i).cast::<u64>().read_unaligned());
+                            i += 8;
                         }
-                        strp.add(so + n).write(0);
-                        let slot = symp.add(si * stride);
-                        if let Some(narrow) = narrow {
-                            slot.cast::<Sym32>().write_unaligned(narrow);
-                        } else {
-                            slot.cast::<Sym>().write_unaligned(sym);
+                        // Overlapping tail word covers the remainder.
+                        d.add(n - 8)
+                            .cast::<u64>()
+                            .write_unaligned(s.add(n - 8).cast::<u64>().read_unaligned());
+                    } else {
+                        while i < n {
+                            *d.add(i) = *s.add(i);
+                            i += 1;
                         }
                     }
-                    so += name.len() + 1;
-                    si += 1;
+                    strp.add(so + n).write(0);
+                    let slot = symp.add(si * stride);
+                    if let Some(narrow) = narrow {
+                        slot.cast::<Sym32>().write_unaligned(narrow);
+                    } else {
+                        slot.cast::<Sym>().write_unaligned(sym);
+                    }
                 }
-                Ok(())
+                so += name.len() + 1;
+                si += 1;
+            }
+            Ok(())
+        };
+        let (locals, globals) = rayon::join(
+            || {
+                local_units
+                    .par_iter()
+                    .with_max_len(max_units)
+                    .try_for_each(write_unit)
             },
-        )?;
+            || {
+                global_units
+                    .par_iter()
+                    .with_max_len(1)
+                    .try_for_each(write_unit)
+            },
+        );
+        locals?;
+        globals?;
     }
     // -z nosectionheader: the file ends with the last section. No
     // header table, and none of the name and symbol tables that only
