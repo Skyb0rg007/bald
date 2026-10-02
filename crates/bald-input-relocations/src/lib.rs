@@ -99,11 +99,10 @@ pub fn parse<'link>(
     // relocations on a -g link) are exempt: their consumers
     // (`apply_relocations`, gc's `target_of`, the -r rewriter) each
     // bounds-check per relocation anyway.
-    let slots: &'link mut [u32] = storage.with_arena(|arena| {
-        // SAFETY: one u32 is smaller than the corresponding Shdr in the
-        // already-valid section table.
-        unsafe { arena.slice_zeroed_trusted_len(sections.len()) }
-    });
+    // Written with zeros rather than trusted to be zero: `install` reads a
+    // slot before writing it, and reading a fresh page first maps the shared
+    // zero page, so the write then copies it and flushes every CPU's TLB.
+    let slots: &'link mut [u32] = storage.with_arena(|arena| arena.slice(sections.len(), 0u32));
     let mut tables = TableBuilder {
         buf: if has_relocations {
             storage.with_arena(|arena| arena.slice_uninit(sections.len()))
