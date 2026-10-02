@@ -12,6 +12,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 pub struct Control {
     stop: AtomicBool,
     limit: AtomicUsize,
+    /// Bytes the file backs. A growable mapping extends past the file, and
+    /// workers never fault beyond its end.
+    end: AtomicUsize,
+    grow: Option<std::sync::Mutex<std::fs::File>>,
 }
 
 impl Control {
@@ -19,7 +23,57 @@ impl Control {
         Self {
             stop: AtomicBool::new(false),
             limit: AtomicUsize::new(limit),
+            end: AtomicUsize::new(usize::MAX),
+            grow: None,
         }
+    }
+
+    /// For a mapping longer than its file, which is `file_len` bytes long:
+    /// [`Self::grow_to`] extends the file, and with it the prepared range.
+    pub fn growable(limit: usize, file_len: usize, file: std::fs::File) -> Self {
+        Self {
+            end: AtomicUsize::new(file_len),
+            grow: Some(std::sync::Mutex::new(file)),
+            ..Self::new(limit)
+        }
+    }
+
+    /// The bytes the file backs, if the mapping can grow past them.
+    pub fn file_len(&self) -> Option<usize> {
+        self.grow
+            .is_some()
+            .then(|| self.end.load(Ordering::Acquire))
+    }
+
+    /// Extend a growable mapping's file to `bytes` (reserving its blocks) so
+    /// preparation can continue there. The caller must know the image needs
+    /// at least that many bytes: pages past its final size are truncated
+    /// again, serially.
+    /// `bytes` is only evaluated for a growable mapping.
+    pub fn grow_to(&self, bytes: impl FnOnce() -> usize) {
+        let Some(file) = &self.grow else {
+            return;
+        };
+        let bytes = bytes();
+        let file = file
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let end = self.end.load(Ordering::Acquire);
+        if bytes <= end || file.set_len(bytes as u64).is_err() {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        // SAFETY: a plain allocation request on an owned file descriptor.
+        unsafe {
+            use std::os::fd::AsRawFd;
+            libc::fallocate(
+                file.as_raw_fd(),
+                0,
+                end as libc::off_t,
+                (bytes - end) as libc::off_t,
+            );
+        }
+        self.end.store(bytes, Ordering::Release);
     }
 
     pub fn stop(&self) {
@@ -35,6 +89,22 @@ impl Control {
     pub fn settle_at(&self, bytes: usize) {
         self.limit.store(bytes, Ordering::Release);
     }
+}
+
+/// Shrink a growable mapping to the file it maps, in place: the prepared
+/// pages stay mapped. Other mappings are returned as they are.
+pub fn fit_to_file(control: &Control, map: MmapMut) -> MmapMut {
+    #[cfg(target_os = "linux")]
+    if let Some(file_len) = control.file_len() {
+        let mut map = map;
+        // SAFETY: the preparing workers have joined; no views of the
+        // mapping's bytes are live, and shrinking never moves it.
+        let _ = unsafe { map.remap(file_len, memmap2::RemapOptions::new()) };
+        return map;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = control;
+    map
 }
 
 pub fn start(
@@ -63,7 +133,11 @@ pub fn start(
                         if off >= len {
                             break;
                         }
-                        if off >= control.limit.load(Ordering::Acquire) {
+                        let bound = control
+                            .limit
+                            .load(Ordering::Acquire)
+                            .min(control.end.load(Ordering::Acquire));
+                        if off >= bound {
                             std::thread::sleep(std::time::Duration::from_micros(200));
                             continue;
                         }
@@ -78,7 +152,11 @@ pub fn start(
                         {
                             continue;
                         }
-                        let end = (off + CHUNK).min(len);
+                        // Never past the file: a chunk claimed below its end
+                        // stops there, rather than at a page it does not back.
+                        let end = (off + CHUNK)
+                            .min(len)
+                            .min(control.end.load(Ordering::Acquire));
                         if reused {
                             #[cfg(target_os = "linux")]
                             // SAFETY: the map remains owned by this thread until

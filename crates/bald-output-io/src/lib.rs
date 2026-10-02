@@ -415,6 +415,14 @@ fn path_key(path: &Path) -> Result<PathBuf> {
         .map_or(parent.clone(), |name| parent.join(name)))
 }
 
+/// Reservations at least this large may grow past their estimate.
+#[cfg(target_os = "linux")]
+const GROWABLE_MIN: usize = 2 << 30;
+/// Address space mapped for a growable reservation; only the file's length
+/// is ever touched.
+#[cfg(target_os = "linux")]
+const GROWABLE_SPAN: usize = 64 << 30;
+
 /// Reserve and fault an estimated fresh output while the link computes its
 /// exact layout. The same mapping is handed to `write`, so every page reached
 /// here removes a serialized shared-mapping write fault from the output path.
@@ -448,6 +456,11 @@ impl LayoutPrepopulate {
     /// input predicts, and stop there.
     pub fn settle_at(&self, bytes: usize) {
         self.control.settle_at(bytes);
+    }
+
+    /// Extend a growable reservation to `bytes`, a lower bound of the image.
+    pub fn grow_to(&self, bytes: impl FnOnce() -> usize) {
+        self.control.grow_to(bytes);
     }
 
     /// Sparse preparation, guarded by a generous free-space check.
@@ -549,12 +562,25 @@ impl LayoutPrepopulate {
             cleanup();
             return Ok(None);
         }
-        let map = match unsafe { MmapMut::map_mut(&file) } {
-            Ok(map) => map,
-            Err(_) => {
-                cleanup();
-                return Ok(None);
-            }
+        // A giant fresh image may outgrow its first reservation: map far
+        // past it, and let GC's lower bound extend the file (`grow_to`).
+        #[cfg(target_os = "linux")]
+        let grow = (!reused && reserve && len >= GROWABLE_MIN)
+            .then(|| file.try_clone().ok())
+            .flatten();
+        #[cfg(not(target_os = "linux"))]
+        let grow: Option<std::fs::File> = None;
+        let mapped = match grow {
+            Some(_) => unsafe {
+                memmap2::MmapOptions::new()
+                    .len(GROWABLE_SPAN)
+                    .map_mut(&file)
+            },
+            None => unsafe { MmapMut::map_mut(&file) },
+        };
+        let Ok(map) = mapped else {
+            cleanup();
+            return Ok(None);
         };
         // Reused pages, and fresh ones past 1 GiB, dirty under one page-cache
         // lock; more than eight workers only spin.
@@ -575,7 +601,10 @@ impl LayoutPrepopulate {
         let page_size = system_page_size();
         // A reused output's length is already the previous image's.
         let limit = if reused { len } else { limit };
-        let control = std::sync::Arc::new(bald_output_populate::Control::new(limit));
+        let control = std::sync::Arc::new(match grow {
+            Some(file) => bald_output_populate::Control::growable(limit, len, file),
+            None => bald_output_populate::Control::new(limit),
+        });
         let handle =
             bald_output_populate::start(file, map, control.clone(), workers, page_size, reused);
         Ok(Some(Self {
@@ -597,6 +626,8 @@ impl LayoutPrepopulate {
             let (file, map) = handle
                 .join()
                 .map_err(|_| anyhow::anyhow!("output prepopulate thread panicked"))?;
+            // Hand the writer a mapping no longer than the file it sizes.
+            let map = bald_output_populate::fit_to_file(&self.control, map);
             let path = self
                 .cleanup_path
                 .as_deref()

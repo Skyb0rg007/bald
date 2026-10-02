@@ -4,7 +4,9 @@ use bald_args_elf::LinkArgs;
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_finish_resolution::{post_resolution, resolution};
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
-use bald_elf_memory::{build_primed_route_pool, live_file_section_bytes};
+use bald_elf_memory::{
+    build_primed_route_pool, live_file_section_bytes, live_unmerged_section_bytes,
+};
 use bald_elf_post::post_process_debug;
 use bald_input_load::InputContext;
 use bald_layout as layout;
@@ -354,6 +356,23 @@ pub fn finish_link_expanded<'link>(
     // all input stops early (libmergedlo reserves 768 MiB for a 190 MiB
     // image, and truncating the excess ran alone for 17 ms).
     if let Some(prepared) = &layout_prepopulate {
+        // A giant image outgrows its first reservation (TensorFlow's debug
+        // link prepared all 2 GiB of a 10 GiB output 300 ms before the
+        // write). Extend it to what the unmergeable input alone will fill,
+        // less a sixteenth for .eh_frame and relaxation; folding,
+        // compression, stripping and --gdb-index (which omits pubnames)
+        // shrink that input.
+        if args.common.icf == IcfArg::None
+            && args.elf.layout.compress_debug == Default::default()
+            && !(args.common.strip_debug || args.common.strip_all)
+            && !args.elf.diagnostics.gdb_index
+            && args.elf.diagnostics.separate_debug_file.is_none()
+        {
+            prepared.grow_to(|| {
+                let bytes = live_unmerged_section_bytes(&files, &discarded);
+                usize::try_from(bytes - bytes / 16).unwrap_or(0)
+            });
+        }
         let live =
             early_live_file_bytes.unwrap_or_else(|| live_file_section_bytes(&files, &discarded));
         prepared.settle_at(bald_output_policy::memory::PRODUCTION.prepopulate_after_gc(live));

@@ -611,6 +611,8 @@ pub struct ObjectFile<'link> {
     pub sec_class: &'link [SectionClass],
     /// Total size of the `SectionClass::copied` sections.
     pub copied_bytes: u64,
+    /// The `SHF_MERGE` part of `copied_bytes`, which deduplication shrinks.
+    pub merge_bytes: u64,
     /// Some name in the string table may carry a symbol version (`@`); a
     /// conservative superset of the globals, from one scan of the table.
     pub versioned_globals: bool,

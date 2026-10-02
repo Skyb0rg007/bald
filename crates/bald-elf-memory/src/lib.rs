@@ -260,6 +260,29 @@ pub fn live_file_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>
         .sum()
 }
 
+/// Copied bytes of live sections that no merge can shrink. Unless ICF folds
+/// or compression shrinks sections, the output holds at least this many.
+/// Like `live_file_section_bytes`, only discarded sections' headers are read.
+pub fn live_unmerged_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>]) -> u64 {
+    files
+        .par_iter()
+        .enumerate()
+        .map(|(fi, obj)| {
+            let unmerged = obj.copied_bytes - obj.merge_bytes;
+            let Some(mask) = discarded[fi].as_deref() else {
+                return unmerged;
+            };
+            let dropped: u64 = (mask.iter().enumerate())
+                .filter(|&(si, &gone)| gone && obj.sec_class.get(si).is_some_and(|c| c.copied()))
+                .map(|(si, _)| &obj.sections[si])
+                .filter(|shdr| shdr.sh_flags & bald_elf::SHF_MERGE == 0)
+                .map(|shdr| shdr.sh_size)
+                .sum();
+            unmerged.saturating_sub(dropped)
+        })
+        .sum()
+}
+
 pub fn build_primed_route_pool(
     workers: usize,
     empty_checks: bool,

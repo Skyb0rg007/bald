@@ -770,11 +770,14 @@ fn object_parse_impl<'link>(
     let sec_name_lens = section_name_lengths(storage, headers, lookup);
     let sec_class =
         storage.with_arena(|arena| arena.slice(headers.sections.len(), SectionClass::default()));
-    let mut copied_bytes = 0u64;
+    let (mut copied_bytes, mut merge_bytes) = (0u64, 0u64);
     for (class, shdr) in sec_class.iter_mut().zip(headers.sections) {
         *class = SectionClass::of(shdr);
         if class.copied() {
             copied_bytes = copied_bytes.saturating_add(shdr.sh_size);
+            if shdr.sh_flags & bald_elf::SHF_MERGE != 0 {
+                merge_bytes = merge_bytes.saturating_add(shdr.sh_size);
+            }
         }
     }
     let sec_class: &'link [SectionClass] = sec_class;
@@ -830,6 +833,7 @@ fn object_parse_impl<'link>(
             sec_name_lens,
             sec_class,
             copied_bytes,
+            merge_bytes,
             has_ifunc: symbols.has_ifunc,
             has_merge_symbol: symbols.has_merge_symbol,
             versioned_globals: memchr::memchr(b'@', symbols.strtab).is_some(),
