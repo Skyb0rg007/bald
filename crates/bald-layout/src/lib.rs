@@ -718,7 +718,7 @@ impl<'link> Prepared<'link> {
     fn duplicate(&self, storage: &'link LinkStorage) -> Self {
         Self {
             bin: self.bin.duplicate(storage),
-            shape: self.shape.clone(),
+            shape: self.shape.duplicate(),
             jump_sites: self.jump_sites.clone(),
         }
     }

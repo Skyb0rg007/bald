@@ -83,6 +83,35 @@ pub struct DynShape {
     pub got_sec: Option<OutputSectionId>,
 }
 
+impl DynShape {
+    /// A copy for another address assignment. Chrome's abs64 sites and
+    /// `.eh_frame` fragments, about two million, took 3.6 ms to clone on one
+    /// thread.
+    pub fn duplicate(&self) -> Self {
+        use rayon::prelude::*;
+        let (abs64_sites, frags) = rayon::join(
+            || self.abs64_sites.par_iter().cloned().collect(),
+            || self.eh.frags.par_iter().cloned().collect(),
+        );
+        Self {
+            got: self.got.clone(),
+            iplt: self.iplt.clone(),
+            abs64_sites,
+            global_flags: self.global_flags.clone(),
+            dyn_info: self.dyn_info.clone(),
+            ifunc_sections: self.ifunc_sections,
+            eh: EhFrames {
+                frags,
+                size: self.eh.size,
+                fde_count: self.eh.fde_count,
+            },
+            eh_sec: self.eh_sec,
+            eh_hdr_sec: self.eh_hdr_sec,
+            got_sec: self.got_sec,
+        }
+    }
+}
+
 struct RelrPolicy {
     provider: Option<DsoId>,
     enabled: bool,

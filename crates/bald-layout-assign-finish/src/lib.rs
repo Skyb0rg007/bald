@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::Arch;
 use bald_elf_abi::Sym;
-use bald_input_types::{FileRef, InputSymbolId, SectionFold, SymbolValue};
+use bald_input_types::{FileRef, InputSymbolId, SymbolValue};
 use bald_layout_assign_state::{
     PreparedImage, PreparedLayout, PreparedScript, PreparedSections, PreparedSynthetic,
 };
@@ -39,7 +39,8 @@ pub struct FinishInputs<'a, 'link> {
     pub resolution: &'a Resolution<'link>,
     pub options: FinishOptions<'a>,
     pub deletions: Deletions,
-    pub folds: &'a [SectionFold],
+    /// The removed sections of `folds`.
+    pub icf_folded: bald_folded_sections::FoldedSections,
     pub prepared: PreparedLayout<'link>,
     pub local_chunks: Vec<SymChunk<'link>>,
     pub global_syms: Vec<(Sym, &'link [u8])>,
@@ -57,7 +58,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         resolution,
         options: opts,
         deletions,
-        folds,
+        icf_folded,
         prepared,
         local_chunks,
         global_syms,
@@ -222,7 +223,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             outsecs,
             order,
             placements,
-            icf_folded: folds.iter().map(|fold| fold.removed()).collect(),
+            icf_folded,
             merge,
             merge_inputs,
             merge_writes,

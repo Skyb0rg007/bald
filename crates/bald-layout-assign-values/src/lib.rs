@@ -545,7 +545,7 @@ pub fn drop_folded_global_records(
     records: &mut GlobalRecords<'_>,
     files: &[FileRef],
     resolution: &Resolution,
-    folded: &FxHashSet<InputSectionId>,
+    folded: &bald_folded_sections::FoldedSections,
 ) {
     let folded_def = |index: usize| {
         defining_section(files, &resolution.globals[index])
@@ -618,7 +618,7 @@ pub struct FileSymbolContext<'a, 'link, 'retain> {
     pub deletions: &'a Deletions,
     pub retain: Option<&'a FxHashSet<&'retain [u8]>>,
     /// Sections ICF folded away, whose symbols `.symtab` omits.
-    pub folded: Option<&'a FxHashSet<InputSectionId>>,
+    pub folded: Option<&'a bald_folded_sections::FoldedSections>,
 }
 
 /// An assembler-temporary label, which ld leaves out of the symbol table:

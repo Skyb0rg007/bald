@@ -38,7 +38,7 @@ pub struct CopyInputs<'a, 'link> {
 #[derive(Clone, Copy)]
 pub struct ContentLayout<'a, 'link> {
     relocation: RelocationLayout<'a, 'link>,
-    icf_folded: &'a rustc_hash::FxHashSet<InputSectionId>,
+    icf_folded: &'a bald_folded_sections::FoldedSections,
     merge_inputs: &'a [InputSectionId],
     merge_writes: &'a MergeWritePlan<'a>,
     image: &'a bald_layout_types::ImageLayout,

@@ -21,7 +21,6 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_types::Layout;
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
 
 /// The final layout state the scan reads.
 #[derive(Clone, Copy)]
@@ -29,7 +28,7 @@ pub struct ErrataLayout<'view, 'link> {
     outsecs: &'view [OutputSection],
     placements: &'view [&'link mut [Placement]],
     /// ICF-folded sections share their representative's bytes and address.
-    icf_folded: &'view FxHashSet<InputSectionId>,
+    icf_folded: &'view bald_folded_sections::FoldedSections,
 }
 
 impl<'view, 'link> ErrataLayout<'view, 'link> {

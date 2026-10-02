@@ -725,7 +725,7 @@ pub struct SectionLayout<'link> {
     /// ALIAS the representative's (symbol values resolve there), so the
     /// copy-job builder must skip them — the representative writes the
     /// bytes once.
-    pub icf_folded: rustc_hash::FxHashSet<InputSectionId>,
+    pub icf_folded: bald_folded_sections::FoldedSections,
     /// Fragment maps for SHF_MERGE inputs, indexed by the corresponding
     /// MERGE_SEC placement's otherwise-unused `offset` field.
     pub merge: Vec<FragMap<'link>>,
@@ -928,7 +928,7 @@ mod placement_target_tests {
     #[cfg(target_pointer_width = "64")]
     fn grouping_adds_at_most_two_words_to_the_flat_layout() {
         // The predecessor's 71 flat fields occupied 2,040 bytes. Link-warning collection and branch
-        // optimizations added a Vec and two maps. Count those in the flat baseline so this guard
+        // optimizations added a Vec and two maps, and the ICF-folded set became a bitmap. Count those in the flat baseline so this guard
         // still measures grouping padding rather than subsequent phase state.
         const ORIGINAL_FLAT_LAYOUT_SIZE: usize = 2_040;
         const FLAT_LAYOUT_SIZE: usize = ORIGINAL_FLAT_LAYOUT_SIZE
@@ -936,7 +936,9 @@ mod placement_target_tests {
             + std::mem::size_of::<FxHashMap<u64, u64>>() // branch_routes
             + std::mem::size_of::<Vec<Vec<SectionRelocationId>>>() // jump_sites
             + std::mem::size_of::<FxHashMap<InputSectionId, X86JumpFlip>>()
-            + std::mem::size_of::<(Vec<bald_aarch64_errata::Patch>, usize)>(); // stubs, scalars
+            + std::mem::size_of::<(Vec<bald_aarch64_errata::Patch>, usize)>() // stubs, scalars
+            + std::mem::size_of::<bald_folded_sections::FoldedSections>()
+            - std::mem::size_of::<rustc_hash::FxHashSet<InputSectionId>>(); // icf_folded
         assert!(
             std::mem::size_of::<Layout<'static>>()
                 <= FLAT_LAYOUT_SIZE + 2 * std::mem::size_of::<usize>()

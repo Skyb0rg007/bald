@@ -295,7 +295,7 @@ pub fn apply_compressed_sections(
 pub struct JobLayout<'a, 'link> {
     pub outsecs: &'a [OutputSection],
     pub placements: &'a [&'link mut [Placement]],
-    pub icf_folded: &'a rustc_hash::FxHashSet<InputSectionId>,
+    pub icf_folded: &'a bald_folded_sections::FoldedSections,
     pub deletions: &'a Deletions,
 }
 

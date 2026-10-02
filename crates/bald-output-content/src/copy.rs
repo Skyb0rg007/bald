@@ -66,7 +66,7 @@ struct JobWriter<'a, 'link> {
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
     layout: RelocationLayout<'a, 'link>,
-    icf_folded: &'a rustc_hash::FxHashSet<InputSectionId>,
+    icf_folded: &'a bald_folded_sections::FoldedSections,
     error: &'a Mutex<Option<anyhow::Error>>,
     output: SharedMut<'a, u8>,
     validated: ValidatedOutput,

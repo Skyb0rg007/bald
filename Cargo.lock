@@ -1193,6 +1193,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-folded-sections"
+version = "0.1.0"
+dependencies = [
+ "bald-input-types",
+]
+
+[[package]]
 name = "bald-gc-edges"
 version = "0.1.0"
 dependencies = [
@@ -1783,6 +1790,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-elf",
+ "bald-folded-sections",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-assign-finish",
@@ -1810,6 +1818,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-error",
+ "bald-folded-sections",
  "bald-input-types",
  "bald-layout-assign-state",
  "bald-layout-assign-symbols",
@@ -1911,6 +1920,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-folded-sections",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-assign-state",
@@ -2254,6 +2264,7 @@ dependencies = [
  "bald-reloc",
  "bald-resolve-types",
  "bald-script-sections",
+ "rayon",
  "rustc-hash",
 ]
 
@@ -2419,13 +2430,13 @@ dependencies = [
  "bald-arithmetic",
  "bald-elf",
  "bald-error",
+ "bald-folded-sections",
  "bald-input-types",
  "bald-layout-bin-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
  "rayon",
- "rustc-hash",
 ]
 
 [[package]]
@@ -2640,6 +2651,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-sparc64",
+ "bald-folded-sections",
  "bald-id",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -4002,6 +4014,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-byteorder",
  "bald-error",
+ "bald-folded-sections",
  "bald-input-cache-state",
  "bald-input-cache-types",
  "bald-input-storage",
@@ -4051,6 +4064,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-code-fill",
  "bald-error",
+ "bald-folded-sections",
  "bald-input-cache-state",
  "bald-input-cache-types",
  "bald-input-types",

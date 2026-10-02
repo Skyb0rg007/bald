@@ -1,0 +1,10 @@
+[package]
+name = "bald-folded-sections"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-types = { path = "../bald-input-types" }
+
+[lints]
+workspace = true
