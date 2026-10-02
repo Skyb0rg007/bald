@@ -203,8 +203,12 @@ fn compute_impl<'link>(
     }
     // Pass 2: size `.relr.dyn` exactly (shift-invariant word count from pass
     // 1) and re-lay-out. `pre` was consumed by pass 1, so rebuild from scratch.
+    // A thunked image already sized it from its planning layout.
     let word = retry.arch.word_size();
     let relr_bytes = bald_reloc::relr_size(plan.build_inputs.files, resolution, &l0, word)?;
+    if relr.is_some_and(|relr| l0.sections.outsecs[relr.index()].size == relr_bytes) {
+        return Ok(l0);
+    }
     compute_inner(diagnostics, cache, &plan, resolution, None, relr_bytes)
 }
 
@@ -336,6 +340,19 @@ fn compute_inner<'link>(
     }
     if !thunked(retry.arch) {
         return Ok(layout);
+    }
+    // A long image's island builds start from the retained binning: size
+    // `.relr.dyn` there from this layout, as the word count does not change
+    // when islands shift the data. `compute_impl` verifies the final size.
+    let relr = layout
+        .dynamic
+        .info
+        .as_ref()
+        .and_then(|d| d.layout.relr_dyn_sec);
+    if let (Some(relr), Some(prepared), 0) = (relr, retained.prepared.as_mut(), relr_size_hint) {
+        let word = retry.arch.word_size();
+        prepared.bin.outsecs.secs[relr.index()].size =
+            bald_reloc::relr_size(plan.build_inputs.files, resolution, &layout, word)?;
     }
     let mut patches = errata::Patches::default();
     let mut layout = thunk_layout(
