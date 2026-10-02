@@ -111,7 +111,7 @@ pub fn bin_core<'link>(
                             discarded,
                             opts,
                             deletions,
-                            Some(pre),
+                            Some(&pre),
                             prescanned,
                         )
                     },
@@ -129,8 +129,52 @@ pub fn bin_core<'link>(
                 core.prescanned = Some(ps.dedup);
                 Ok(core)
             }
+            // Merge inputs come from the classification pre-pass, so the
+            // fragment scan and dedup run beside packing rather than after
+            // it (Godot release: 2 ms off resolve's longer arm).
+            (prescanned @ (None | Some(MergePreparation::Pipeline { .. })), Some(pre)) => {
+                let pipeline = match prescanned {
+                    Some(MergePreparation::Pipeline {
+                        loaded_indices,
+                        scans,
+                    }) => Some((loaded_indices, scans)),
+                    _ => None,
+                };
+                let deferred = Some(MergePreparation::Deferred);
+                let (core, ps) = rayon::join(
+                    || {
+                        parallel::bin(
+                            storage,
+                            cache,
+                            files,
+                            discarded,
+                            opts,
+                            deletions,
+                            Some(&pre),
+                            deferred,
+                        )
+                    },
+                    || {
+                        bald_layout_bin_merge_dedup::prescan_merge_with(
+                            storage, cache, files, &pre, pipeline,
+                        )
+                    },
+                );
+                let mut core = core?;
+                let ps = ps?;
+                debug_assert_eq!(core.merge_inputs, ps.merge_inputs);
+                core.prescanned = Some(ps.dedup);
+                Ok(core)
+            }
             (prescanned, pre) => parallel::bin(
-                storage, cache, files, discarded, opts, deletions, pre, prescanned,
+                storage,
+                cache,
+                files,
+                discarded,
+                opts,
+                deletions,
+                pre.as_ref(),
+                prescanned,
             ),
         }
     } else {

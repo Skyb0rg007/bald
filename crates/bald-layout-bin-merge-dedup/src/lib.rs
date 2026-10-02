@@ -111,6 +111,23 @@ pub fn prescan_merge_pipelined<'link>(
     })
 }
 
+/// `prescan_merge`, or `prescan_merge_pipelined` given archive parsing's
+/// loaded indices and fragment scans.
+pub fn prescan_merge_with<'link>(
+    storage: &'link LinkStorage,
+    cache_session: CacheRecorder<'link>,
+    files: &[FileRef<'link>],
+    pre: &PreClass,
+    pipeline: Option<(&[usize], &MergePipeline<'link>)>,
+) -> Result<Prescanned<'link>> {
+    match pipeline {
+        Some((loaded_indices, pipeline)) => {
+            prescan_merge_pipelined(storage, cache_session, files, pre, loaded_indices, pipeline)
+        }
+        None => prescan_merge(storage, cache_session, files, pre),
+    }
+}
+
 /// Hand the pass's scan tables to the warm-relink cache in ONE batch, then
 /// drop the per-section cache-hit flags. Every caller of
 /// `scan_merge_sections` funnels through here, so the recording is always

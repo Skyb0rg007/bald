@@ -36,7 +36,7 @@ pub(super) fn bin<'link>(
     discarded: &[Option<Vec<bool>>],
     opts: BinOptions<'_>,
     deletions: &Deletions,
-    pre: Option<PreClass<'link>>,
+    pre: Option<&PreClass<'link>>,
     prescanned_in: Option<MergePreparation<'_, 'link>>,
 ) -> Result<BinCore<'link>> {
     let strip_debug = opts.debug;
@@ -173,11 +173,7 @@ pub(super) fn bin<'link>(
         }
     };
     let prescanned: Option<PreDedup<'link>> = match prescanned_in {
-        Some(MergePreparation::Skip) => {
-            fold();
-            None
-        }
-        Some(MergePreparation::Deferred) => {
+        Some(MergePreparation::Skip | MergePreparation::Deferred) => {
             fold();
             None
         }
