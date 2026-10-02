@@ -1001,6 +1001,7 @@ dependencies = [
  "bald-output-gdb-index",
  "bald-output-gdb-inputs",
  "bald-output-io",
+ "bald-output-populate",
  "memmap2",
 ]
 
