@@ -265,38 +265,24 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     let mut name_align: Vec<u64> = Vec::new();
     let mut sec_ni: Vec<MergeNameId> = Vec::with_capacity(nsec);
     let mut sec_align: Vec<u64> = Vec::with_capacity(nsec);
-    // Serial and in order: fetch coming headers, then (once cached) the name
-    // bytes they locate, so this walk's cold loads overlap.
-    let prefetch = |at: usize, name: bool| {
-        #[cfg(target_arch = "x86_64")]
-        if let Some(&section) = merge_inputs.get(at) {
+    // Each section's header and name are cold: read them in parallel (Chrome
+    // has a quarter of a million merge inputs), then intern the names in
+    // order from the compact copy.
+    let headers: Vec<(&'link [u8], u64, u32, u64, u64)> = merge_inputs
+        .par_iter()
+        .map(|&section| {
             let obj = &files[section.file().index()];
             let shdr = &obj.sections[section.section().index()];
-            let target: *const u8 = if name {
-                obj.shstrtab.as_ptr().wrapping_add(shdr.sh_name as usize)
-            } else {
-                std::ptr::from_ref(shdr).cast()
-            };
-            // SAFETY: prefetching never faults and never dereferences.
-            unsafe {
-                core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(
-                    target.cast(),
-                );
-            }
-        }
-        #[cfg(not(target_arch = "x86_64"))]
-        let _ = (at, name);
-    };
-    for (si, &section) in merge_inputs.iter().enumerate() {
-        prefetch(si + 16, false);
-        prefetch(si + 8, true);
-        let obj = &files[section.file().index()];
-        let shdr = &obj.sections[section.section().index()];
-        // output_name yields canonical constants for almost every merge
-        // section, so the pointer fast path resolves repeats; the content
-        // compare keeps two spellings of one name in one group (the dedup
-        // below MUST group exactly as get_sec's by-content map will).
-        let oname = output_name(obj.section_name(shdr));
+            // output_name yields canonical constants for almost every merge
+            // section, so the pointer fast path resolves repeats; the content
+            // compare keeps two spellings of one name in one group (the dedup
+            // below MUST group exactly as get_sec's by-content map will).
+            let oname = output_name(obj.section_name(shdr));
+            let align = shdr.sh_addralign.max(1);
+            (oname, shdr.sh_flags, shdr.sh_type, align, shdr.sh_size)
+        })
+        .collect();
+    for &(oname, flags, sh_type, align, _) in &headers {
         let ni = match names
             .iter()
             .position(|n| std::ptr::eq(*n, oname) || *n == oname)
@@ -304,12 +290,11 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
             Some(i) => i,
             None => {
                 names.push(oname);
-                name_meta.push((shdr.sh_flags, shdr.sh_type));
+                name_meta.push((flags, sh_type));
                 name_align.push(1);
                 names.len() - 1
             }
         };
-        let align = shdr.sh_addralign.max(1);
         name_align[ni] = name_align[ni].max(align);
         sec_ni.push(MergeNameId::from_usize_unchecked(ni));
         sec_align.push(align);
@@ -361,13 +346,11 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     // duplicate-heavy < 80 B), so reserve 75% only beyond 96 bytes.
     let many_merge_frags = representative_frags >= 65_536;
     let unique_heavy = many_merge_frags && {
-        let representative_bytes: u64 = merge_inputs
+        let representative_bytes: u64 = headers
             .iter()
             .enumerate()
             .filter(|&(si, _)| representatives[si].index() == si)
-            .map(|(_, &section)| {
-                files[section.file().index()].sections[section.section().index()].sh_size
-            })
+            .map(|(_, &(_, _, _, _, size))| size)
             .sum();
         representative_bytes >= representative_frags as u64 * 96
     };

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-veneer-routes = { path = "../bald-veneer-routes" }
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

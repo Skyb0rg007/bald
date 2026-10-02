@@ -473,6 +473,7 @@ dependencies = [
  "bald-output-apply-types",
  "bald-reloc",
  "bald-resolve-types",
+ "bald-veneer-routes",
  "rayon",
  "rustc-hash",
 ]

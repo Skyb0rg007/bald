@@ -80,7 +80,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 } else {
                     sv
                 };
-                if let Some(&destination) = routes.get(&(target as u64)) {
+                if let Some(destination) = routes.get(target as u64) {
                     let adjusted = if section_symbol { -4 } else { a };
                     let redirected = (destination as i64).wrapping_add(adjusted).wrapping_sub(p);
                     if check_i32(redirected).is_ok() {

@@ -46,12 +46,14 @@ pub fn prime_input_sizes(inputs: &[Input]) {
     // down, so give each at least this many inputs. Chrome-sized command
     // lines still use every worker; a few hundred inputs are priced here.
     const INPUTS_PER_WORKER: usize = 512;
-    const MAX_WORKERS: usize = 16;
+    // Path lookup dominates: Chrome's 19k inputs took 10 ms on 16 workers.
+    const MAX_WORKERS: usize = 64;
     if inputs.len() < MIN_INPUTS || PRIMED.get().is_some() {
         return;
     }
     let mut bytes = vec![0u64; inputs.len()];
-    let workers = (inputs.len() / INPUTS_PER_WORKER).clamp(1, MAX_WORKERS);
+    let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+    let workers = (inputs.len() / INPUTS_PER_WORKER).clamp(1, MAX_WORKERS.min(cpus));
     let chunk = inputs.len().div_ceil(workers);
     let price_chunk = |out: &mut [u64], inputs: &[Input]| {
         for (out, input) in out.iter_mut().zip(inputs) {

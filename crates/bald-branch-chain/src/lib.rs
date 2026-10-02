@@ -7,6 +7,7 @@ use bald_elf_abi::Rela;
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SectionRelocationId};
 use bald_output_apply_types::RelocationLayout;
 use bald_resolve_types::Resolution;
+use bald_veneer_routes::VeneerRoutes;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -45,7 +46,7 @@ fn collect(
     resolution: &Resolution,
     layout: &RelocationLayout<'_, '_>,
     sites: &[Vec<SectionRelocationId>],
-) -> Result<FxHashMap<u64, u64>> {
+) -> Result<VeneerRoutes> {
     // x86-64 relocates the displacement after the one-byte `jmp` opcode.
     let (lead, bias) = if layout.arch == Arch::X86_64 {
         (1, 4)
@@ -101,19 +102,43 @@ fn collect(
             Ok(edges)
         })
         .collect();
-    // Fold in input order: overlapping contributions retain the original
-    // last-definition behavior, independent of worker scheduling.
-    let mut edges = FxHashMap::default();
-    for file in per_file {
-        match file? {
-            FileEdges::Empty => {}
-            FileEdges::One((source, target)) => {
-                edges.insert(source, target);
+    // Concatenated in input order: overlapping contributions retain the
+    // original last-definition behavior, independent of worker scheduling.
+    let parts = per_file
+        .into_iter()
+        .filter_map(|file| match file {
+            Ok(FileEdges::Empty) => None,
+            Ok(FileEdges::One(edge)) => Some(Ok(vec![edge])),
+            Ok(FileEdges::Many(edges)) => Some(Ok(edges)),
+            Err(error) => Some(Err(error)),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(resolve_chains(VeneerRoutes::from_parts(&parts)))
+}
+
+/// Each edge's final destination, dropping edges in or into cycles. Real
+/// jump chains are a few links long, so every edge walks its own chain in
+/// parallel; should any exceed the bound (or loop), the whole graph is
+/// collapsed serially instead. Chrome has about a million edges.
+fn resolve_chains(edges: VeneerRoutes) -> VeneerRoutes {
+    const STEPS: usize = 64;
+    let overflow = std::sync::atomic::AtomicBool::new(false);
+    let resolved = edges.filter_map(|_, mut target| {
+        for _ in 0..STEPS {
+            match edges.get(target) {
+                Some(next) => target = next,
+                None => return Some(target),
             }
-            FileEdges::Many(file) => edges.extend(file),
         }
+        overflow.store(true, std::sync::atomic::Ordering::Relaxed);
+        None
+    });
+    if !overflow.into_inner() {
+        return resolved;
     }
-    Ok(collapse(edges))
+    let collapsed = collapse(edges.iter().collect());
+    let pairs: Vec<(u64, u64)> = collapsed.into_iter().collect();
+    VeneerRoutes::from_pairs(&pairs)
 }
 
 pub fn optimize(
@@ -259,6 +284,29 @@ mod tests {
             }
             assert_eq!(collapse(edges), expected);
         }
+    }
+
+    #[test]
+    fn parallel_resolution_matches_collapse() {
+        // Merging short chains resolve in parallel; then a cycle, a tail into
+        // it and a chain past the parallel bound take the serial collapse.
+        let mut pairs: Vec<(u64, u64)> = (0..50_000u64)
+            .map(|i| (i * 8, if i % 3 == 0 { i * 8 + 8 } else { i * 8 + 4 }))
+            .collect();
+        let check = |pairs: &[(u64, u64)]| {
+            let resolved = resolve_chains(VeneerRoutes::from_pairs(pairs));
+            let expected = collapse(pairs.iter().copied().collect());
+            assert_eq!(resolved.len(), expected.len());
+            assert!(
+                expected
+                    .iter()
+                    .all(|(&site, &to)| resolved.get(site) == Some(to))
+            );
+        };
+        check(&pairs);
+        pairs.extend([(900_000, 900_008), (900_008, 900_000), (900_016, 900_000)]);
+        pairs.extend((0..100u64).map(|i| (1_000_000 + i * 8, 1_000_008 + i * 8)));
+        check(&pairs);
     }
 
     #[test]

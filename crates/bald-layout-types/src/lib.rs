@@ -830,7 +830,7 @@ pub struct RelocationLayout {
     /// Per file: relocated jumps that branch chaining will resolve.
     pub jump_sites: Vec<Vec<SectionRelocationId>>,
     /// Final destinations of immutable unconditional branch chains.
-    pub branch_routes: FxHashMap<u64, u64>,
+    pub branch_routes: bald_veneer_routes::VeneerRoutes,
     pub x86_jump_flips: FxHashMap<InputSectionId, X86JumpFlip>,
 }
 

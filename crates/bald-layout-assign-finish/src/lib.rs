@@ -268,7 +268,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             veneer_route: Default::default(),
             erratum_patches: Vec::new(),
             jump_sites: Vec::new(),
-            branch_routes: FxHashMap::default(),
+            branch_routes: Default::default(),
             x86_jump_flips: FxHashMap::default(),
         },
         image: ImageLayout {

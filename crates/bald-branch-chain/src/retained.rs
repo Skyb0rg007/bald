@@ -77,10 +77,10 @@ pub(super) fn rewrite(
                 let destination = match layout
                     .relocations
                     .branch_routes
-                    .get(&key)
+                    .get(key)
                     .filter(|_| !x86 || rela.rtype() == R_X86_64_PLT32)
                 {
-                    Some(&destination) => destination,
+                    Some(destination) => destination,
                     None if flip.is_some() => key,
                     None => continue,
                 };

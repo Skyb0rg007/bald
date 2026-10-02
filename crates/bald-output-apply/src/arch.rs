@@ -111,7 +111,7 @@ pub(super) fn apply_aarch64<const BE: bool>(
     };
     if branch
         && let Some(routes) = layout.branch_routes
-        && let Some(&target) = routes.get(&(branch_symbol.wrapping_add(branch_addend) as u64))
+        && let Some(target) = routes.get(branch_symbol.wrapping_add(branch_addend) as u64)
         && in_branch_range(target)
     {
         // A direct in-range destination supersedes a veneer for the old chain.

@@ -86,6 +86,30 @@ impl VeneerRoutes {
     pub fn is_empty(&self) -> bool {
         self.shards.iter().all(FxHashMap::is_empty)
     }
+
+    /// Every (site, value) pair, in no particular order.
+    pub fn iter(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.shards
+            .iter()
+            .flat_map(|shard| shard.iter().map(|(&site, &value)| (site, value)))
+    }
+
+    /// Each site's value replaced by `f(site, value)`, dropping the sites it
+    /// maps to `None`; the shards are rebuilt in parallel.
+    pub fn filter_map(&self, f: impl Fn(u64, u64) -> Option<u64> + Sync) -> Self {
+        Self {
+            shards: self
+                .shards
+                .par_iter()
+                .map(|shard| {
+                    shard
+                        .iter()
+                        .filter_map(|(&site, &value)| Some((site, f(site, value)?)))
+                        .collect()
+                })
+                .collect(),
+        }
+    }
 }
 
 /// A group's distinct targets, ordered by their first branch. A group has

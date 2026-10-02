@@ -182,6 +182,11 @@ impl Graph<'_> {
         out: &mut Vec<usize>,
     ) {
         out.clear();
+        // Chrome's first round schedules from a million changed nodes.
+        if changed.len() >= 1 << 14 {
+            self.schedule_parallel(changed, classes, (heads, next_member), out);
+            return;
+        }
         for &target in changed {
             for &dependent in &self.dependents[self.offsets[target]..self.offsets[target + 1]] {
                 let class = classes[dependent as usize] as usize;
@@ -206,6 +211,48 @@ impl Graph<'_> {
         for &node in out.iter() {
             scheduled[classes[node] as usize] = false;
         }
+    }
+}
+
+impl Graph<'_> {
+    /// `schedule` for many changed nodes: claim each class once, then
+    /// gather and sort the claimed classes' members in parallel.
+    fn schedule_parallel(
+        &self,
+        changed: &[usize],
+        classes: &[u32],
+        (heads, next_member): (&[u32], &[u32]),
+        out: &mut Vec<usize>,
+    ) {
+        let claimed: Vec<AtomicBool> = (0..classes.len())
+            .into_par_iter()
+            .map(|_| AtomicBool::new(false))
+            .collect();
+        let shared: Vec<u32> = changed
+            .par_iter()
+            .flat_map_iter(|&target| {
+                self.dependents[self.offsets[target]..self.offsets[target + 1]].iter()
+            })
+            .filter_map(|&dependent| {
+                let class = classes[dependent as usize] as usize;
+                let head = heads[class];
+                let shared = head != u32::MAX && next_member[head as usize] != u32::MAX;
+                (shared
+                    && !claimed[class].load(Ordering::Relaxed)
+                    && !claimed[class].swap(true, Ordering::Relaxed))
+                .then_some(head)
+            })
+            .collect();
+        *out = shared
+            .par_iter()
+            .flat_map_iter(|&head| {
+                std::iter::successors(Some(head), |&node| {
+                    Some(next_member[node as usize]).filter(|&next| next != u32::MAX)
+                })
+                .map(|node| node as usize)
+            })
+            .collect();
+        out.par_sort_unstable();
     }
 }
 
@@ -278,9 +325,12 @@ pub fn partition(
     // Hash groups are compared serially within a shard; Chrome's initial
     // ICF round spent 20-50 ms in each of 32 shards on 40 workers.
     const SHARDS: usize = 256;
+    // Hashing a candidate walks its relocation targets: Chrome's 64k-node
+    // second round hashed on four threads with fixed 16k-node batches.
+    let batch = n.div_ceil(rayon::current_num_threads() * 4).max(1024);
     let batches: Vec<_> = (0..n)
         .into_par_iter()
-        .chunks(16384)
+        .chunks(batch)
         .map(|indices| {
             let mut shards: [Vec<(u64, u32)>; SHARDS] = std::array::from_fn(|_| Vec::new());
             for i in indices {
@@ -338,7 +388,13 @@ fn partition_serial(
     // Hashing code and relocation targets dominates large refinement rounds.
     // Comparisons and representative assignment stay in input order so hashes
     // remain only accelerators and the earliest equivalent section still wins.
-    let hashes = (n >= 16384).then(|| (0..n).into_par_iter().map(&hash).collect::<Vec<_>>());
+    let hashes = (n >= 1024).then(|| {
+        (0..n)
+            .into_par_iter()
+            .with_min_len(256)
+            .map(&hash)
+            .collect::<Vec<_>>()
+    });
     for i in 0..n {
         let value = hashes.as_ref().map_or_else(|| hash(i), |values| values[i]);
         let head = buckets.entry(value).or_insert(u32::MAX);
@@ -401,6 +457,32 @@ mod tests {
                 reference
             );
         }
+    }
+
+    #[test]
+    fn large_refinement_matches_the_fixpoint() {
+        // Large enough for parallel hashing and parallel scheduling.
+        let n = 50_000;
+        let targets: Vec<_> = (0..n).map(|i| (i * 7919 + 13) % n).collect();
+        let (initial, _) = partition(n, |i| (i % 5) as u64, |a, b| a % 5 == b % 5);
+        let equal = |a: usize, b: usize, classes: &[u32]| {
+            classes[a] == classes[b] && classes[targets[a]] == classes[targets[b]]
+        };
+        let hash = |i: usize, classes: &[u32]| {
+            u64::from(classes[i]) << 32 | u64::from(classes[targets[i]])
+        };
+        let mut reference = initial.clone();
+        loop {
+            let (next, _) = partition(n, |i| hash(i, &reference), |a, b| equal(a, b, &reference));
+            if next == reference {
+                break;
+            }
+            reference = next;
+        }
+        assert_eq!(
+            refine_classes(initial, |i| std::iter::once(targets[i]), hash, equal),
+            reference
+        );
     }
 
     #[test]
