@@ -176,8 +176,12 @@ pub fn build_lazy_table<'link, T: ExtractionInput<'link>>(
     lazy_metadata: &[(&'link [GsymMeta], usize)],
 ) -> LazyTable {
     let definitions = lazy_metadata.iter().map(|(_, count)| *count).sum();
-    let shards =
-        bald_performance_policy::extraction::PRODUCTION.lazy_shards(definitions, NSHARDS / 2);
+    // Twice the workers in shards: with NSHARDS / 2 (8), the table took 3 ms
+    // with eight of Godot's 24 workers busy.
+    let wide = (rayon::current_num_threads() * 2)
+        .next_power_of_two()
+        .clamp(NSHARDS / 2, 128);
+    let shards = bald_performance_policy::extraction::PRODUCTION.lazy_shards(definitions, wide);
     if shards == 1 {
         build_table::<T, false>(files, lazy_metadata, definitions, 1)
     } else {
