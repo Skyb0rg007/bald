@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-assign-locals = { path = "../bald-layout-assign-locals" }
 bald-folded-sections = { path = "../bald-folded-sections" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-assign-values = { path = "../bald-layout-assign-values" }

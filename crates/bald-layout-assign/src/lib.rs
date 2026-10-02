@@ -6,6 +6,7 @@ use rustc_hash::FxHashSet;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SectionFold};
 use bald_layout_assign_finish::{FinishInputs, FinishOptions, finish};
+use bald_layout_assign_locals::{FileSymbolContext, build_file_symbols};
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::{SectionOptions, prepare};
 use bald_layout_assign_state::Prepared;
