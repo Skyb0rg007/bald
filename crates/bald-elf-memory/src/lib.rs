@@ -100,8 +100,8 @@ pub fn start_layout_prepopulate(
             return Ok(Some(prepared));
         }
     }
-    let mib = if let Some(mib) = compact_layout_prepopulate_mib(inputs, gc_sections) {
-        mib
+    let (mib, held_mib) = if let Some(route) = compact_layout_prepopulate_mib(inputs, gc_sections) {
+        route
     } else {
         // Starting early reserves disk space and adds faulting traffic to
         // every phase. It pays when a long many-object layout can hide
@@ -120,11 +120,12 @@ pub fn start_layout_prepopulate(
                 bytes
             })
         {
-            MEMORY_POLICY.layout_prepopulate_mib_for_shape(
+            let mib = MEMORY_POLICY.layout_prepopulate_mib_for_shape(
                 inputs.len(),
                 total_input_bytes,
                 head_input_bytes,
-            )
+            );
+            (mib, None)
         } else {
             let Some(mib) = gc_sections
                 .then(|| moderate_gc_prepopulate_mib(inputs))
@@ -132,27 +133,35 @@ pub fn start_layout_prepopulate(
             else {
                 return Ok(None);
             };
-            mib
+            (mib, None)
         }
     };
     // Large predicted mappings spend otherwise-idle layout cores prefaulting
     // more of the output. Smaller links retain the established width.
     let prepopulate_workers = MEMORY_POLICY.prepopulate_workers(mib, link_workers);
     let len = mib << 20;
-    let held = (len, MEMORY_POLICY.prepopulate_hold(len));
+    let held = (
+        len,
+        held_mib.map_or_else(|| MEMORY_POLICY.prepopulate_hold(len), |mib| mib << 20),
+    );
     LayoutPrepopulate::start(output, held, prepopulate_workers, !strip_debug)
 }
 
 /// A small command can still hide a substantial output behind either Rust's
 /// many GC-able rlibs or a few enormous C++ archives. These shapes need much
 /// tighter reservations than the giant-output route's 512-MiB floor.
-fn compact_layout_prepopulate_mib(inputs: &[Input<'_>], gc_sections: bool) -> Option<usize> {
+fn compact_layout_prepopulate_mib(
+    inputs: &[Input<'_>],
+    gc_sections: bool,
+) -> Option<(usize, Option<usize>)> {
     match MEMORY_POLICY.compact_prepopulate(inputs.len(), gc_sections)? {
         CompactPrepopulateRoute::Gc => {
             let total_bytes = inputs.iter().fold(0u64, |bytes, input| {
                 bytes.saturating_add(input_size_estimate(input))
             });
-            MEMORY_POLICY.compact_gc_prepopulate_mib(inputs.len(), total_bytes)
+            MEMORY_POLICY
+                .compact_gc_prepopulate_mib(inputs.len(), total_bytes)
+                .map(|mib| (mib, None))
         }
         route @ (CompactPrepopulateRoute::Archive | CompactPrepopulateRoute::ArchiveWide) => {
             // Non-GC links are much less predictable: restrict this route to
@@ -174,9 +183,18 @@ fn compact_layout_prepopulate_mib(inputs: &[Input<'_>], gc_sections: bool) -> Op
                 )
             });
             if matches!(route, CompactPrepopulateRoute::ArchiveWide) {
-                MEMORY_POLICY.compact_archive_wide_prepopulate_mib(archive_bytes)
+                MEMORY_POLICY
+                    .compact_archive_wide_prepopulate_mib(archive_bytes)
+                    .map(|mib| (mib, None))
+                    .or_else(|| {
+                        MEMORY_POLICY
+                            .held_archive_wide_prepopulate_mib(archive_bytes)
+                            .map(|(mib, held)| (mib, Some(held)))
+                    })
             } else {
-                MEMORY_POLICY.compact_archive_prepopulate_mib(archive_bytes)
+                MEMORY_POLICY
+                    .compact_archive_prepopulate_mib(archive_bytes)
+                    .map(|mib| (mib, None))
             }
         }
     }

@@ -415,14 +415,6 @@ fn path_key(path: &Path) -> Result<PathBuf> {
         .map_or(parent.clone(), |name| parent.join(name)))
 }
 
-/// Reservations at least this large may grow past their estimate.
-#[cfg(target_os = "linux")]
-const GROWABLE_MIN: usize = 2 << 30;
-/// Address space mapped for a growable reservation; only the file's length
-/// is ever touched.
-#[cfg(target_os = "linux")]
-const GROWABLE_SPAN: usize = 64 << 30;
-
 /// Reserve and fault an estimated fresh output while the link computes its
 /// exact layout. The same mapping is handed to `write`, so every page reached
 /// here removes a serialized shared-mapping write fault from the output path.
@@ -433,11 +425,17 @@ pub struct LayoutPrepopulate {
     identity: FileIdentity,
     streaming_supported: bool,
     reused: bool,
+    held: bool,
 }
 
 impl LayoutPrepopulate {
     pub fn streaming_supported(&self) -> bool {
         self.streaming_supported
+    }
+
+    /// Fresh preparation stopped short of its reservation until `settle_at`.
+    pub fn held(&self) -> bool {
+        self.held
     }
 
     /// Existing regular outputs retain their bytes during background advice.
@@ -565,7 +563,7 @@ impl LayoutPrepopulate {
         // A giant fresh image may outgrow its first reservation: map far
         // past it, and let GC's lower bound extend the file (`grow_to`).
         #[cfg(target_os = "linux")]
-        let grow = (!reused && reserve && len >= GROWABLE_MIN)
+        let grow = (!reused && reserve && len >= bald_output_populate::GROWABLE_MIN)
             .then(|| file.try_clone().ok())
             .flatten();
         #[cfg(not(target_os = "linux"))]
@@ -573,7 +571,7 @@ impl LayoutPrepopulate {
         let mapped = match grow {
             Some(_) => unsafe {
                 memmap2::MmapOptions::new()
-                    .len(GROWABLE_SPAN)
+                    .len(bald_output_populate::GROWABLE_SPAN)
                     .map_mut(&file)
             },
             None => unsafe { MmapMut::map_mut(&file) },
@@ -613,6 +611,7 @@ impl LayoutPrepopulate {
             cleanup_path: Some(path.to_owned()),
             identity,
             streaming_supported: streaming_supported && !reused,
+            held: limit < len,
             reused,
         }))
     }

@@ -173,6 +173,17 @@ impl MemoryPolicy {
         (unclamped <= mib as u64).then_some(mib)
     }
 
+    /// The wide route's reservation for archives the cap declines (Godot's
+    /// debug link, 4.4 GB): reserve the prediction, but prepare only the cap
+    /// until COMDAT dedup prices the live input. (reserved MiB, held MiB).
+    pub fn held_archive_wide_prepopulate_mib(self, archive_bytes: u64) -> Option<(usize, usize)> {
+        let unclamped = archive_bytes
+            .saturating_div(4)
+            .saturating_add(48 << 20)
+            .div_ceil(1 << 20);
+        (unclamped > 192).then(|| (unclamped.next_multiple_of(64).min(2_048) as usize, 192))
+    }
+
     #[inline]
     pub fn late_sparse_prepopulate_mib(
         self,

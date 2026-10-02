@@ -137,13 +137,28 @@ pub fn finish_link_expanded<'link>(
     // that can discard ordinary input sections. Price that exact live set now
     // and start the sparse mapping while resolve and layout are still ahead.
     // Other links retain the post-GC route below.
-    let exact_early_liveness = automatic_sparse_candidate
+    // A held reservation (Godot's debug archives, small archive links)
+    // prepares only a first stretch until it settles: settle it here rather
+    // than after resolution. Others keep the later settle, since live input
+    // can overestimate the image (libmergedlo +7 ms when settled here).
+    let exact_early_liveness = (automatic_sparse_candidate
+        || layout_prepopulate
+            .as_ref()
+            .is_some_and(LayoutPrepopulate::held))
         && !args.elf.output_kind.is_relocatable()
         && !args.elf.linking.incremental
         && !args.elf.layout.gc_sections
         && args.common.icf == IcfArg::None;
     let early_live_file_bytes =
         exact_early_liveness.then(|| live_file_section_bytes(&files, &discarded));
+    if let (Some(prepared), Some(live)) = (
+        layout_prepopulate
+            .as_ref()
+            .filter(|prepared| prepared.held()),
+        early_live_file_bytes,
+    ) {
+        prepared.settle_at(bald_output_policy::memory::PRODUCTION.prepopulate_after_gc(live));
+    }
     let early_sparse_mib = early_live_file_bytes.and_then(|live| {
         bald_output_policy::memory::PRODUCTION.early_sparse_prepopulate_mib(
             exact_early_liveness,
@@ -152,11 +167,12 @@ pub fn finish_link_expanded<'link>(
             live,
         )
     });
-    let mut early_sparse_prepopulate = if let Some(mib) = early_sparse_mib {
-        LayoutPrepopulate::start_sparse(&args.common.output, mib << 20, sparse_workers)?
-    } else {
-        None
-    };
+    let mut early_sparse_prepopulate =
+        if let Some(mib) = early_sparse_mib.filter(|_| layout_prepopulate.is_none()) {
+            LayoutPrepopulate::start_sparse(&args.common.output, mib << 20, sparse_workers)?
+        } else {
+            None
+        };
     let rpath_joined = (!args.common.rpath.is_empty()).then(|| args.common.rpath.join(":"));
     let opts = build_link_options(LinkOptionsInputs {
         tuning: layout_tuning,
