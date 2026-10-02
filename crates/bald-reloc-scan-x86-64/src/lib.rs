@@ -778,18 +778,20 @@ fn split_sections(object: &ObjectFile, placements: &[Placement]) -> Vec<std::ops
             object.sections.get(index).map_or(0, |shdr| shdr.sh_size)
         }
     };
-    let total: u64 = placements
+    // Saturating: a malformed object's section sizes may sum past u64.
+    let total = placements
         .iter()
         .enumerate()
-        .map(|(index, placement)| weight(index, placement))
-        .sum();
+        .fold(0u64, |total, (index, placement)| {
+            total.saturating_add(weight(index, placement))
+        });
     if total < SPLIT || rayon::current_num_threads() == 1 {
         return Vec::new();
     }
     let mut ranges = Vec::new();
     let (mut start, mut bytes) = (0, 0);
     for (index, placement) in placements.iter().enumerate() {
-        bytes += weight(index, placement);
+        bytes = weight(index, placement).saturating_add(bytes);
         if bytes >= PART {
             ranges.push(start..index + 1);
             (start, bytes) = (index + 1, 0);
