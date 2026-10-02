@@ -771,6 +771,11 @@ pub fn scan_file_x86_64(
 fn split_sections(object: &ObjectFile, placements: &[Placement]) -> Vec<std::ops::Range<usize>> {
     const SPLIT: u64 = 8 << 20;
     const PART: u64 = 2 << 20;
+    // Relocated section bytes live in the file: a smaller file cannot reach
+    // the split, so skip pricing its sections (most of a link's objects).
+    if (object.data.len() as u64) < SPLIT || rayon::current_num_threads() == 1 {
+        return Vec::new();
+    }
     let weight = |index: usize, placement: &Placement| {
         if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC {
             0
@@ -785,7 +790,7 @@ fn split_sections(object: &ObjectFile, placements: &[Placement]) -> Vec<std::ops
         .fold(0u64, |total, (index, placement)| {
             total.saturating_add(weight(index, placement))
         });
-    if total < SPLIT || rayon::current_num_threads() == 1 {
+    if total < SPLIT {
         return Vec::new();
     }
     let mut ranges = Vec::new();
