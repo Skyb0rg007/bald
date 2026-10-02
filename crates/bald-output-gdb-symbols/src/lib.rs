@@ -23,11 +23,14 @@ type Symbol<'a> = (usize, &'a [u8], CuVector);
 
 /// One occurrence with its name hash, CU-vector value, and position among
 /// its batch's occurrences.
+#[derive(Clone, Copy)]
 struct Entry<'a> {
     name: &'a [u8],
     hash: u32,
     value: u32,
     local: u32,
+    /// The partition its full hash selects (set when batching).
+    shard: u8,
 }
 
 /// The low half feeds shard-local tables; `shard_of` takes the top byte.
@@ -80,6 +83,7 @@ fn entries<'a, U: Units<'a> + ?Sized>(
                     hash: hash as u32,
                     value: (u32::from(entry.flags) << 24) | (cu & 0x00ff_ffff),
                     local,
+                    shard: 0,
                 },
             );
             local += 1;
@@ -93,7 +97,7 @@ fn entries<'a, U: Units<'a> + ?Sized>(
 
 /// `expected` estimates the distinct names; tables grow past it as needed.
 fn group<'a, 'e>(
-    entries: impl Iterator<Item = (usize, &'e Entry<'a>)>,
+    entries: impl Iterator<Item = (usize, &'e Entry<'a>, &'e [u32])>,
     expected: usize,
 ) -> Vec<Symbol<'a>>
 where
@@ -101,7 +105,7 @@ where
 {
     let mut symbols: Vec<Symbol<'a>> = Vec::with_capacity(expected);
     let mut by_name: HashTable<(u32, u32)> = HashTable::with_capacity(expected);
-    for (base, entry) in entries {
+    for (base, entry, values) in entries {
         let slot = match by_name.entry(
             table_hash(entry.hash),
             |&(_, slot)| symbols[slot as usize].1 == entry.name,
@@ -115,9 +119,70 @@ where
                 slot
             }
         };
-        symbols[slot].2.push(entry.value);
+        for &value in values {
+            symbols[slot].2.push(value);
+        }
     }
     symbols
+}
+
+/// A batch's occurrences grouped by name: one entry per distinct name, at
+/// its first occurrence, with that name's values in occurrence order. The
+/// shard tables then compare each name once per batch, against strings
+/// still in cache (Chrome's 36M occurrences are 10M per-batch names).
+struct Batch<'a> {
+    entries: Vec<Entry<'a>>,
+    starts: Vec<u32>,
+    values: Vec<u32>,
+}
+
+impl<'a> Batch<'a> {
+    fn of(occurrences: Vec<Entry<'a>>) -> Self {
+        let mut table: HashTable<u32> = HashTable::with_capacity(occurrences.len() / 2);
+        let mut entries: Vec<Entry<'a>> = Vec::new();
+        let ids: Vec<u32> = occurrences
+            .iter()
+            .map(|entry| {
+                *table
+                    .entry(
+                        table_hash(entry.hash),
+                        |&id| {
+                            let first = &entries[id as usize];
+                            first.hash == entry.hash && first.name == entry.name
+                        },
+                        |&id| table_hash(entries[id as usize].hash),
+                    )
+                    .or_insert_with(|| {
+                        entries.push(*entry);
+                        entries.len() as u32 - 1
+                    })
+                    .get()
+            })
+            .collect();
+        // Counting sort of the values by name, stable in occurrence order.
+        let mut starts = vec![0u32; entries.len() + 1];
+        for &id in &ids {
+            starts[id as usize + 1] += 1;
+        }
+        for i in 0..entries.len() {
+            starts[i + 1] += starts[i];
+        }
+        let mut next = starts.clone();
+        let mut values = vec![0u32; ids.len()];
+        for (&id, entry) in ids.iter().zip(&occurrences) {
+            values[next[id as usize] as usize] = entry.value;
+            next[id as usize] += 1;
+        }
+        Self {
+            entries,
+            starts,
+            values,
+        }
+    }
+
+    fn values(&self, index: usize) -> &[u32] {
+        &self.values[self.starts[index] as usize..self.starts[index + 1] as usize]
+    }
 }
 
 /// Group every unit's occurrences by name. Both first-name order and each
@@ -130,17 +195,24 @@ pub fn collect<'a, U: Units<'a> + ?Sized>(
 ) -> Result<Vec<(&'a [u8], CuVector)>> {
     const SHARDS: usize = 256;
     const CHUNK: usize = 16384;
-    // Distinct names are a small fraction of C++ occurrences.
-    const EXPECTED_SHARE: usize = 8;
+    // Distinct names are a fraction of each batch's names (Chrome debug:
+    // 2.2M of 10M).
+    const EXPECTED_SHARE: usize = 4;
     let count = units.count();
     let weight: usize = (0..count).map(|unit| units.weight(unit)).sum();
     if weight < 2 * CHUNK {
         let mut all = Vec::new();
         entries(units, 0..count, cus, types, |_, entry| all.push(entry))?;
-        return Ok(group(all.iter().map(|entry| (0, entry)), all.len())
-            .into_iter()
-            .map(|(_, name, values)| (name, values))
-            .collect());
+        let values: Vec<u32> = all.iter().map(|entry| entry.value).collect();
+        return Ok(group(
+            all.iter()
+                .zip(values.chunks(1))
+                .map(|(entry, value)| (0, entry, value)),
+            all.len(),
+        )
+        .into_iter()
+        .map(|(_, name, values)| (name, values))
+        .collect());
     }
     // Contiguous unit runs of roughly equal occurrence counts.
     let mut batches = Vec::new();
@@ -156,12 +228,18 @@ pub fn collect<'a, U: Units<'a> + ?Sized>(
     let buckets = batches
         .into_par_iter()
         .map(|range| {
-            let mut buckets: [Vec<Entry<'_>>; SHARDS] = std::array::from_fn(|_| Vec::new());
-            let count = entries(units, range, cus, types, |hash, entry| {
+            let mut occurrences = Vec::new();
+            let count = entries(units, range, cus, types, |hash, mut entry| {
                 // Keep partition bits apart from the table's hash bits.
-                buckets[(hash >> 56) as usize % SHARDS].push(entry);
+                entry.shard = ((hash >> 56) as usize % SHARDS) as u8;
+                occurrences.push(entry);
             })?;
-            Ok((buckets, count as usize))
+            let batch = Batch::of(occurrences);
+            let mut buckets: [Vec<u32>; SHARDS] = std::array::from_fn(|_| Vec::new());
+            for (index, entry) in batch.entries.iter().enumerate() {
+                buckets[entry.shard as usize].push(index as u32);
+            }
+            Ok(((batch, buckets), count as usize))
         })
         .collect::<Result<Vec<_>>>()?;
     let mut bases = Vec::with_capacity(buckets.len());
@@ -174,11 +252,17 @@ pub fn collect<'a, U: Units<'a> + ?Sized>(
     let grouped: Vec<Vec<Symbol<'a>>> = (0..SHARDS)
         .into_par_iter()
         .map(|shard| {
-            let size: usize = buckets.iter().map(|batch| batch.0[shard].len()).sum();
+            let size: usize = buckets.iter().map(|batch| batch.0.1[shard].len()).sum();
             group(
-                buckets.iter().zip(&bases).flat_map(|((batch, _), &base)| {
-                    batch[shard].iter().map(move |entry| (base, entry))
-                }),
+                buckets
+                    .iter()
+                    .zip(&bases)
+                    .flat_map(|(((batch, ids), _), &base)| {
+                        ids[shard].iter().map(move |&index| {
+                            let index = index as usize;
+                            (base, &batch.entries[index], batch.values(index))
+                        })
+                    }),
                 size / EXPECTED_SHARE,
             )
         })
@@ -251,10 +335,14 @@ mod tests {
             all.push(entry)
         })
         .unwrap();
-        group(all.iter().map(|entry| (0, entry)), all.len())
-            .into_iter()
-            .map(|(_, name, values)| (name, values))
-            .collect()
+        group(
+            all.iter()
+                .map(|entry| (0, entry, std::slice::from_ref(&entry.value))),
+            all.len(),
+        )
+        .into_iter()
+        .map(|(_, name, values)| (name, values))
+        .collect()
     }
 
     #[test]
@@ -275,9 +363,14 @@ mod tests {
                 hash: 0,
                 name: entry.name,
                 value: 0x1000_0007,
+                shard: 0,
             })
             .collect();
-        let symbols = group(all.iter().map(|entry| (0, entry)), 0);
+        let symbols = group(
+            all.iter()
+                .map(|entry| (0, entry, std::slice::from_ref(&entry.value))),
+            0,
+        );
         assert_eq!(symbols.len(), 2);
         assert_eq!(symbols[0].1, b"one");
         assert_eq!(symbols[1].1, b"two");
