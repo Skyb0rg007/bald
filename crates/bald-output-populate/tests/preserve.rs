@@ -52,7 +52,7 @@ fn wait_for(mut done: impl FnMut() -> bool) {
 }
 
 #[test]
-fn fresh_preparation_waits_at_its_limit_until_raised() {
+fn fresh_preparation_waits_at_its_limit_until_settled() {
     const MIB: usize = 1 << 20;
     let file = tempfile::tempfile().unwrap();
     file.set_len(8 * MIB as u64).unwrap();
@@ -67,7 +67,7 @@ fn fresh_preparation_waits_at_its_limit_until_raised() {
         0,
         "prepared past the limit"
     );
-    control.raise_to(8 * MIB);
+    control.settle_at(8 * MIB);
     wait_for(|| resident_pages(address, 8 * MIB) == 8 * MIB / 4096);
     control.stop();
     let (_file, map) = handle.join().unwrap();

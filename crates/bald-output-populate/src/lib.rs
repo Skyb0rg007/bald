@@ -30,9 +30,10 @@ impl Control {
         self.stop.load(Ordering::Relaxed)
     }
 
-    /// Let workers prepare up to `bytes`; the limit never moves back.
-    pub fn raise_to(&self, bytes: usize) {
-        self.limit.fetch_max(bytes, Ordering::Release);
+    /// Let workers prepare up to `bytes` and no further: a held reservation
+    /// continues, and one priced past its image stops early.
+    pub fn settle_at(&self, bytes: usize) {
+        self.limit.store(bytes, Ordering::Release);
     }
 }
 

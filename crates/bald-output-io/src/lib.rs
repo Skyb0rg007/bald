@@ -434,7 +434,7 @@ impl LayoutPrepopulate {
 
     /// Existing regular outputs retain their bytes during background advice.
     /// Unsupported paths and filesystems retain the ordinary late-open path.
-    /// A fresh output prepares no further than `limit` until `raise_to`.
+    /// A fresh output prepares no further than `limit` until `settle_at`.
     pub fn start(
         path: &Path,
         (len, limit): (usize, usize),
@@ -444,9 +444,10 @@ impl LayoutPrepopulate {
         Self::start_impl(path, (len, limit), workers, true, allow_tmpfs)
     }
 
-    /// Let preparation continue to `bytes`, typically the live input size.
-    pub fn raise_to(&self, bytes: usize) {
-        self.control.raise_to(bytes);
+    /// Let preparation continue to `bytes`, typically the size the live
+    /// input predicts, and stop there.
+    pub fn settle_at(&self, bytes: usize) {
+        self.control.settle_at(bytes);
     }
 
     /// Sparse preparation, guarded by a generous free-space check.

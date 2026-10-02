@@ -348,12 +348,14 @@ pub fn finish_link_expanded<'link>(
     // set and the remaining layout is long enough to hide a sparse mapping's
     // fault work. Count only section types that can contribute bytes to the
     // output; relocation/symbol/string metadata is consumed, not copied.
-    // GC has fixed the live input: let a held reservation prepare as far as
-    // the copied bytes predict, and no further.
+    // GC has fixed the live input: prepare as far as the copied bytes
+    // predict, and no further. A held reservation continues; one priced from
+    // all input stops early (libmergedlo reserves 768 MiB for a 190 MiB
+    // image, and truncating the excess ran alone for 17 ms).
     if let Some(prepared) = &layout_prepopulate {
         let live =
             early_live_file_bytes.unwrap_or_else(|| live_file_section_bytes(&files, &discarded));
-        prepared.raise_to(bald_output_policy::memory::PRODUCTION.prepopulate_after_gc(live));
+        prepared.settle_at(bald_output_policy::memory::PRODUCTION.prepopulate_after_gc(live));
     }
     let price_sparse = layout_prepopulate.is_none() && automatic_sparse_candidate;
     let live_file_bytes: u64 = if price_sparse {
