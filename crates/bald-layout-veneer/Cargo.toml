@@ -4,19 +4,16 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-ppc64-calls = { path = "../bald-ppc64-calls" }
 bald-reloc-scan-ppc64 = { path = "../bald-reloc-scan-ppc64" }
 bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
-bald-reloc-scan-ppc32 = { path = "../bald-reloc-scan-ppc32" }
 bald-veneer-ranges = { path = "../bald-veneer-ranges" }
 bald-veneer-routes = { path = "../bald-veneer-routes" }
 bald-veneer-bins = { path = "../bald-veneer-bins" }
+bald-veneer-calls = { path = "../bald-veneer-calls" }
 bald-parallel-write = { path = "../bald-parallel-write" }
-bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-elf = { path = "../bald-elf" }
-bald-elf-arm = { path = "../bald-elf-arm" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

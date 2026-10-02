@@ -2,7 +2,6 @@
 
 use bald_elf::Arch;
 use bald_layout_types::Layout;
-use bald_layout_veneer as veneer;
 use bald_reloc_scan_ppc32::calls::Calls;
 use bald_resolve_types::Resolution;
 
@@ -11,9 +10,9 @@ use bald_resolve_types::Resolution;
 pub fn of<'view, 'link>(
     layout: &'view Layout<'link>,
     resolution: &'view Resolution<'link>,
-) -> veneer::VeneerLayout<'view, 'link> {
+) -> bald_veneer_calls::VeneerLayout<'view, 'link> {
     let (dynamic, arch) = (layout.dynamic.info.as_ref(), layout.target.arch);
-    veneer::VeneerLayout {
+    bald_veneer_calls::VeneerLayout {
         outsecs: &layout.sections.outsecs,
         placements: &layout.sections.placements,
         values: &layout.symbols.values,
@@ -25,7 +24,7 @@ pub fn of<'view, 'link>(
             shared: layout.dynamic.shared,
         }),
         ppc32: (arch == Arch::Ppc32).then(|| Calls::of(resolution, layout)),
-        shared_plt: veneer::SharedPlt::of(&resolution.file_globals, layout),
+        shared_plt: bald_veneer_calls::SharedPlt::of(&resolution.file_globals, layout),
         ppc64: arch.is_ppc64().then(|| {
             bald_ppc64_calls::Calls::new(
                 resolution,

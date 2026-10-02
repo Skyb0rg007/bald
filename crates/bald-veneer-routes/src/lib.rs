@@ -116,19 +116,11 @@ pub fn first_use_targets(parts: &[Vec<(u64, u64)>]) -> Vec<u64> {
     by_first.into_iter().map(|(_, target)| target).collect()
 }
 
-/// The distinct keys of `items`. Thunk groups have few distinct targets
-/// among many calls, so per-chunk sets merge far faster than sorting.
-pub fn distinct_keys<T: Sync, K: Copy + Eq + std::hash::Hash + Send>(
-    items: &[T],
-    key: impl Fn(&T) -> K + Sync,
-) -> FxHashSet<K> {
-    let chunk = items
-        .len()
-        .div_ceil(rayon::current_num_threads())
-        .max(1 << 14);
-    items
-        .par_chunks(chunk)
-        .map(|part| part.iter().map(&key).collect::<FxHashSet<K>>())
+/// The union of per-chunk key sets, each smaller set merged into a larger.
+/// Thunk groups have few distinct targets among many calls, so merging
+/// per-chunk sets is far faster than sorting.
+pub fn merge_keys<K: Copy + Eq + std::hash::Hash + Send>(sets: Vec<FxHashSet<K>>) -> FxHashSet<K> {
+    sets.into_par_iter()
         .reduce(FxHashSet::default, |left, right| {
             let (mut larger, smaller) = if left.len() < right.len() {
                 (right, left)

@@ -15,6 +15,34 @@ pub struct Call {
     pub index: u32,
     pub site: u64,
     pub target: u64,
+    pub origin: Origin,
+}
+
+/// Where an aarch64 branch comes from, so that routing can find it again in
+/// another layout without walking every relocation.
+#[derive(Clone, Copy)]
+pub struct Origin {
+    pub shndx: u32,
+    /// The relocation's offset in its input section.
+    pub at: u32,
+    pub sym: u32,
+    pub addend: i32,
+}
+
+impl Origin {
+    /// A branch routing must find by walking the relocations.
+    pub const UNKNOWN: Self = Self {
+        shndx: 0,
+        at: 0,
+        sym: u32::MAX,
+        addend: 0,
+    };
+
+    #[inline]
+    #[must_use]
+    pub fn known(self) -> bool {
+        self.sym != u32::MAX
+    }
 }
 
 /// Consecutive file ranges of about `size` calls each, given each file's

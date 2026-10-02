@@ -1,0 +1,19 @@
+[package]
+name = "bald-veneer-calls"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-elf-arm = { path = "../bald-elf-arm" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-ppc64-calls = { path = "../bald-ppc64-calls" }
+bald-reloc-scan-ppc32 = { path = "../bald-reloc-scan-ppc32" }
+bald-veneer-bins = { path = "../bald-veneer-bins" }
+
+[lints]
+workspace = true

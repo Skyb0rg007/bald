@@ -1780,6 +1780,7 @@ dependencies = [
  "bald-output-io",
  "bald-reloc",
  "bald-resolve-types",
+ "bald-veneer-calls",
  "rayon",
 ]
 
@@ -2682,19 +2683,16 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-elf-arm",
  "bald-elf-ppc32",
  "bald-error",
  "bald-input-types",
  "bald-layout-bin-types",
  "bald-layout-merge-types",
- "bald-layout-placement",
  "bald-layout-types",
  "bald-parallel-write",
- "bald-ppc64-calls",
- "bald-reloc-scan-ppc32",
  "bald-reloc-scan-ppc64",
  "bald-veneer-bins",
+ "bald-veneer-calls",
  "bald-veneer-ranges",
  "bald-veneer-routes",
  "rayon",
@@ -2708,10 +2706,10 @@ dependencies = [
  "bald-elf",
  "bald-elf-arm",
  "bald-layout-types",
- "bald-layout-veneer",
  "bald-ppc64-calls",
  "bald-reloc-scan-ppc32",
  "bald-resolve-types",
+ "bald-veneer-calls",
 ]
 
 [[package]]
@@ -5926,6 +5924,22 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-parallel-write",
  "rayon",
+]
+
+[[package]]
+name = "bald-veneer-calls"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-arm",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-ppc64-calls",
+ "bald-reloc-scan-ppc32",
+ "bald-veneer-bins",
 ]
 
 [[package]]

@@ -306,7 +306,7 @@ fn compute_inner<'link>(
             relr_size_hint,
             retained.prepared.take().zip(rebin),
             |layout, resolution| {
-                let plt = veneer::SharedPlt::of(&resolution.file_globals, layout);
+                let plt = bald_veneer_calls::SharedPlt::of(&resolution.file_globals, layout);
                 let entry = plt.map(|plt| {
                     move |file, global| plt.entry(&layout.sections.outsecs, file, global)
                 });

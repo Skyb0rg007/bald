@@ -16,18 +16,17 @@
 //! no longer needed and layout is recomputed once. This grow-then-shrink
 //! scheme avoids the traditional whole-layout fixed point.
 
-use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
-use bald_elf_arm::branch::thunk_target;
-use bald_input_types::{FileRef, GlobalId, SymbolId, SymbolValue};
+use bald_elf::SHF_ALLOC;
+use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
-use bald_layout_types::{DynInfo, Layout, Veneer};
+use bald_layout_types::Veneer;
 use bald_reloc_scan_ppc64::calls::{thunk_slots, thunk_slots_bound};
-use bald_veneer_bins::{Call, call_chunks};
-use bald_veneer_routes::{VeneerRoutes, distinct_keys, first_use_targets};
+use bald_veneer_bins::{Call, Origin, call_chunks};
+use bald_veneer_calls::{VeneerLayout, aarch64_target, file_calls, in_range};
+use bald_veneer_routes::{VeneerRoutes, first_use_targets, merge_keys};
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 const VENEER_SIZE: u64 = 16;
 const REAL_THUNK_MARGIN: u64 = 1024 * 1024;
@@ -36,181 +35,6 @@ const REAL_THUNK_MARGIN: u64 = 1024 * 1024;
 /// ends (Chrome plans three to seven 1 MiB islands). Routing detects a
 /// violation and the caller then plans every branch.
 const NEAR_SLACK_SHIFT: u32 = 3;
-
-#[derive(Clone, Copy)]
-pub struct VeneerLayout<'view, 'link> {
-    pub outsecs: &'view [OutputSection],
-    pub placements: &'view [&'link mut [Placement]],
-    pub values: &'view [&'link [SymbolValue]],
-    /// A 32-bit ARM link, whose thunks also change state.
-    pub arm: Option<bald_elf_arm::branch::BranchContext>,
-    /// A ppc64 link, whose calls may need a thunk at any distance too (see
-    /// `bald_reloc_scan_ppc64::calls`); the key says which.
-    pub ppc64: Option<bald_ppc64_calls::Calls<'view, 'link>>,
-    /// A ppc32 link, whose thunks are longer and whose calls may go through
-    /// the PLT.
-    pub ppc32: Option<bald_reloc_scan_ppc32::calls::Calls<'view, 'link>>,
-    /// A shared library: its calls to preemptible exports branch to their
-    /// PLT entries, which may be out of range when the definitions are not.
-    pub shared_plt: Option<SharedPlt<'view, 'link>>,
-}
-
-#[derive(Clone, Copy)]
-pub struct SharedPlt<'view, 'link> {
-    file_globals: &'view [&'link mut [GlobalId]],
-    dynamic: &'view DynInfo,
-}
-
-impl<'view, 'link> SharedPlt<'view, 'link> {
-    /// A shared library's PLT routing; `None` for any other link. (The
-    /// ppc64 and ppc32 call plans route through the PLT themselves.)
-    pub fn of(
-        file_globals: &'view [&'link mut [GlobalId]],
-        layout: &'view Layout<'link>,
-    ) -> Option<Self> {
-        let dynamic = layout.dynamic.info.as_ref()?;
-        layout.dynamic.shared.then_some(Self {
-            file_globals,
-            dynamic,
-        })
-    }
-
-    /// The PLT entry a shared library's call to global `global` (an index
-    /// from the file's first global) of file `file` branches to, when it is
-    /// a preemptible export.
-    #[inline]
-    pub fn entry(&self, outsecs: &[OutputSection], file: usize, global: usize) -> Option<u64> {
-        let global = self.file_globals[file][global];
-        if !self.dynamic.metadata.preemptible.contains(&global) {
-            return None;
-        }
-        self.dynamic.plt_addr(outsecs, global)
-    }
-}
-
-#[inline]
-fn in_range(site: u64, target: u64, range: i64) -> bool {
-    let distance = target as i128 - site as i128;
-    distance >= -(range as i128) && distance < range as i128
-}
-
-/// Pass each of file `file_idx`'s branches to `push` in relocation order,
-/// the order that associates a call with its pessimistic plan after layout
-/// changes its address. Neither planning nor routing stores every branch:
-/// Chrome has nine million, and keeping them cost 200 MB of writes per pass.
-fn file_calls(
-    files: &[FileRef],
-    layout: VeneerLayout<'_, '_>,
-    file_idx: usize,
-    mut push: impl FnMut(Call),
-) -> anyhow::Result<()> {
-    let obj = &files[file_idx];
-    let calls = &mut push;
-    {
-        {
-            let placements = &layout.placements[file_idx];
-            let values = &layout.values[file_idx];
-            for (shndx, placement) in placements.iter().enumerate() {
-                if placement.out_sec == DROPPED
-                    || placement.out_sec == MERGE_SEC
-                    || placement.out_sec == EH_FRAME_SEC
-                {
-                    continue;
-                }
-                let out_sec = placement
-                    .out_sec
-                    .output_section()
-                    .expect("non-output placements were filtered above");
-                let osec = &layout.outsecs[out_sec.index()];
-                if osec.flags & SHF_EXECINSTR == 0 {
-                    continue;
-                }
-                let sec_addr = osec.addr + placement.offset;
-                if let Some(ppc32) = layout.ppc32 {
-                    for rela in obj.relas_for(shndx)? {
-                        let Some(addend) = bald_reloc_scan_ppc32::calls::branch_addend(rela) else {
-                            continue;
-                        };
-                        let sym = SymbolId::from_u32(rela.sym()).index();
-                        let Some(value) = values.get(sym).and_then(|value| value.get()) else {
-                            continue;
-                        };
-                        if let Some(callee) = ppc32.callee(file_idx, obj, rela, sym, value) {
-                            calls(Call {
-                                index: 0,
-                                out_sec,
-                                site: sec_addr + rela.r_offset,
-                                target: callee.wrapping_add_signed(addend),
-                            });
-                        }
-                    }
-                    continue;
-                }
-                if let Some(ppc64) = layout.ppc64 {
-                    ppc64.with_files(files).section_calls(
-                        file_idx,
-                        obj,
-                        obj.relas_for(shndx)?,
-                        |at, target| {
-                            let site = sec_addr + at;
-                            calls(Call {
-                                index: 0,
-                                out_sec,
-                                site,
-                                target,
-                            })
-                        },
-                    )?;
-                    continue;
-                }
-                for rela in obj.relas_for(shndx)? {
-                    if layout.arm.is_none()
-                        && !matches!(rela.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26)
-                    {
-                        continue;
-                    }
-                    let sym = SymbolId::from_u32(rela.sym()).index();
-                    let Some(mut value) = values.get(sym).and_then(|value| value.get()) else {
-                        continue;
-                    };
-                    // aarch64 branches to a PLT entry without the addend
-                    // (see `bald-output-apply`); ARM keeps its pipeline bias.
-                    let mut addend = rela.r_addend;
-                    if let Some(shared_plt) = layout.shared_plt
-                        && sym >= obj.first_global
-                        && let Some(entry) =
-                            shared_plt.entry(layout.outsecs, file_idx, sym - obj.first_global)
-                    {
-                        value = entry;
-                        if layout.arm.is_none() {
-                            addend = 0;
-                        }
-                    }
-                    let target = match layout.arm {
-                        None => (value as i64 + addend) as u64,
-                        Some(arm) => {
-                            let place = obj.symbols.get(sym).is_some_and(|s| {
-                                sym < obj.first_global && s.sym_type() != bald_elf::STT_FUNC
-                            });
-                            let rtype = rela.rtype();
-                            match thunk_target(arm, rtype, value, addend, place) {
-                                Some(target) => target,
-                                None => continue,
-                            }
-                        }
-                    };
-                    calls(Call {
-                        index: 0,
-                        out_sec,
-                        site: sec_addr + rela.r_offset,
-                        target,
-                    });
-                }
-            }
-        }
-    }
-    Ok(())
-}
 
 /// The planned group of an out-of-range call routed through group
 /// `planned` (one-based), checked against the plan.
@@ -378,6 +202,11 @@ pub struct Plan {
     /// Index of each file's first branch, then the total; routing checks
     /// that every file still has as many.
     bases: Vec<usize>,
+    /// The far branches in relocation order, by file, when each one's origin
+    /// is known: routing then need not walk every relocation again.
+    far: Option<Vec<Vec<Call>>>,
+    /// The planning layout's output section addresses and sizes.
+    addresses: Vec<(u64, u64)>,
     /// Branches that could not leave the range were left unplanned.
     skipped_near: bool,
     groups: Vec<IslandRef>,
@@ -427,6 +256,18 @@ fn preceding_shift(groups: &IslandSection, offset: u64, stride: u64) -> u64 {
         .sum()
 }
 
+/// One file's branches as planning walks them.
+struct FileWalk {
+    count: usize,
+    /// Calls that might leave the range, indexed within the file.
+    far: Vec<Call>,
+    out_of_range: bool,
+    /// Every far call's origin is known.
+    exact: bool,
+    /// The output sections holding far calls.
+    outputs: Vec<OutputSectionId>,
+}
+
 /// Build a grow-only thunk plan in a single forward scan of each executable
 /// output section. A real link keeps 1 MiB for each group's entries; the
 /// synthetic small-range tests reserve half their range instead.
@@ -453,27 +294,52 @@ pub fn plan(
     // file's are tagged with their index within the file for now.
     let walked = (0..files.len())
         .into_par_iter()
-        .map(|file_idx| -> anyhow::Result<(usize, Vec<Call>, bool)> {
-            let (mut count, mut far, mut out_of_range) = (0usize, Vec::new(), false);
+        .map(|file_idx| -> anyhow::Result<FileWalk> {
+            let mut walk = FileWalk {
+                count: 0,
+                far: Vec::new(),
+                out_of_range: false,
+                exact: true,
+                outputs: Vec::new(),
+            };
             file_calls(files, layout, file_idx, |mut call| {
-                out_of_range |= !in_range(call.site, call.target, range);
+                walk.out_of_range |= !in_range(call.site, call.target, range);
                 if call.target.abs_diff(call.site) >= near_limit {
-                    call.index = count as u32;
-                    far.push(call);
+                    call.index = walk.count as u32;
+                    walk.exact &= call.origin.known();
+                    if walk
+                        .far
+                        .last()
+                        .is_none_or(|last| last.out_sec != call.out_sec)
+                        && !walk.outputs.contains(&call.out_sec)
+                    {
+                        walk.outputs.push(call.out_sec);
+                    }
+                    walk.far.push(call);
                 }
-                count += 1;
+                walk.count += 1;
             })?;
-            Ok((count, far, out_of_range))
+            Ok(walk)
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    if !walked.iter().any(|&(_, _, out_of_range)| out_of_range) {
+    if !walked.iter().any(|walk| walk.out_of_range) {
         return Ok(None);
     }
     let mut bases = Vec::with_capacity(files.len() + 1);
     let mut total = 0usize;
-    for (count, _, _) in &walked {
+    let exact = walked.iter().all(|walk| walk.exact);
+    // Output sections holding calls, in section order. Each has few groups
+    // (Chrome: four across nine million calls), so every group selects its
+    // batch with one parallel pass instead of sorting all calls by site.
+    let mut outputs: Vec<OutputSectionId> = Vec::new();
+    for walk in &walked {
         bases.push(total);
-        total += count;
+        total += walk.count;
+        for &output in &walk.outputs {
+            if !outputs.contains(&output) {
+                outputs.push(output);
+            }
+        }
     }
     bases.push(total);
     if u32::try_from(total).is_err() {
@@ -484,11 +350,11 @@ pub fn plan(
     let by_file: Vec<Vec<Call>> = walked
         .into_par_iter()
         .zip(&bases)
-        .map(|((_, mut far, _), &base)| {
-            for call in &mut far {
+        .map(|(mut walk, &base)| {
+            for call in &mut walk.far {
                 call.index += base as u32;
             }
-            far
+            walk.far
         })
         .collect();
     let stride = match layout.ppc32 {
@@ -496,26 +362,6 @@ pub fn plan(
         None => VENEER_SIZE,
     };
     let allocated = bald_veneer_ranges::AllocatedRanges::new(layout.outsecs);
-    // Output sections holding calls, in section order. Each has few groups
-    // (Chrome: five across nine million calls), so every group selects its
-    // batch with one parallel pass instead of sorting all calls by site.
-    let mut outputs: Vec<OutputSectionId> = by_file
-        .par_iter()
-        .flat_map_iter(|calls| calls.iter())
-        .fold(Vec::new, |mut seen: Vec<OutputSectionId>, call| {
-            if !seen.contains(&call.out_sec) {
-                seen.push(call.out_sec);
-            }
-            seen
-        })
-        .reduce(Vec::new, |mut left, right| {
-            for output in right {
-                if !left.contains(&output) {
-                    left.push(output);
-                }
-            }
-            left
-        });
     outputs.sort_unstable_by_key(|output| output.get());
 
     let range = range as u64;
@@ -569,33 +415,49 @@ pub fn plan(
             let (needed_calls, count) = loop {
                 // All calls in a batch see the same already-finalized groups, so
                 // their relocation decisions are data-parallel.
-                let needed_calls: Vec<&bald_veneer_bins::Binned> = bins
-                    .between(output, lower, group_position)
-                    .par_iter()
-                    .filter(|call| {
-                        let site_offset = call.site.wrapping_sub(osec.addr);
-                        if site_offset < lower || site_offset >= group_position {
-                            return false;
+                // Each chunk keeps its calls' indices and distinct targets in
+                // one pass: Chrome thunks two million of its calls in four
+                // groups, and rayon's adaptive split of a filtered collect
+                // cost more than the filtering.
+                let needs_thunk = |call: &bald_veneer_bins::Binned| {
+                    let site_offset = call.site.wrapping_sub(osec.addr);
+                    if site_offset < lower || site_offset >= group_position {
+                        return false;
+                    }
+                    // Destinations before the leading cursor have their final
+                    // address: every group which can move them is already
+                    // fixed. Everything else is conservatively thunked.
+                    let known_direct = allocated
+                        .local_target_offset(output, osec, call.target)
+                        .filter(|&target_offset| target_offset < group_position)
+                        .is_some_and(|target_offset| {
+                            let final_site =
+                                call.site + preceding_shift(&section, site_offset, stride);
+                            let final_target = osec.addr
+                                + target_offset
+                                + preceding_shift(&section, target_offset, stride);
+                            in_range(final_site, final_target, range as i64)
+                        });
+                    !known_direct
+                };
+                let batch = bins.between(output, lower, group_position);
+                let chunk = batch
+                    .len()
+                    .div_ceil(rayon::current_num_threads())
+                    .max(1 << 14);
+                let (needed_calls, keys): (Vec<Vec<u32>>, Vec<FxHashSet<u64>>) = batch
+                    .par_chunks(chunk)
+                    .map(|part| {
+                        let mut needed = Vec::new();
+                        let mut keys = FxHashSet::default();
+                        for call in part.iter().filter(|call| needs_thunk(call)) {
+                            needed.push(call.index);
+                            keys.insert(call.target);
                         }
-                        // Destinations before the leading cursor have their final
-                        // address: every group which can move them is already
-                        // fixed. Everything else is conservatively thunked.
-                        let known_direct = allocated
-                            .local_target_offset(output, osec, call.target)
-                            .filter(|&target_offset| target_offset < group_position)
-                            .is_some_and(|target_offset| {
-                                let final_site =
-                                    call.site + preceding_shift(&section, site_offset, stride);
-                                let final_target = osec.addr
-                                    + target_offset
-                                    + preceding_shift(&section, target_offset, stride);
-                                in_range(final_site, final_target, range as i64)
-                            });
-                        !known_direct
+                        (needed, keys)
                     })
-                    .collect();
-
-                let keys = distinct_keys(&needed_calls, |call| call.target);
+                    .unzip();
+                let keys = merge_keys(keys);
                 let count = match layout.ppc64 {
                     Some(_) => {
                         let group = osec.addr
@@ -626,7 +488,7 @@ pub fn plan(
                 };
                 group_position = position;
             };
-            if !needed_calls.is_empty() {
+            if needed_calls.iter().any(|needed| !needed.is_empty()) {
                 let island = IslandRef {
                     section: section_index,
                     group: section.positions.len(),
@@ -636,10 +498,10 @@ pub fn plan(
                 groups.push(island);
                 let id = groups.len() as u32;
                 let routes = bald_parallel_write::SharedMut::new(&mut planned_routes);
-                needed_calls.par_iter().for_each(|call| {
+                needed_calls.par_iter().flatten().for_each(|&index| {
                     // SAFETY: each call index occurs once in one batch, and
                     // batches are disjoint site ranges.
-                    unsafe { routes.write(call.index as usize, id) };
+                    unsafe { routes.write(index as usize, id) };
                 });
             }
             lower = group_position;
@@ -656,6 +518,12 @@ pub fn plan(
             ppc64: layout.ppc64.is_some(),
         },
         bases,
+        far: exact.then_some(by_file),
+        addresses: layout
+            .outsecs
+            .iter()
+            .map(|section| (section.addr, section.size))
+            .collect(),
         skipped_near: skip_near,
         groups,
         routes: planned_routes,
@@ -676,31 +544,22 @@ struct RoutedGroup {
     targets: Vec<u64>,
 }
 
-/// Each planned group's out-of-range (site, target) branches from one chunk.
-type Buckets = Vec<Vec<(u64, u64)>>;
-
-/// Scan a concrete layout and retain only branches that are actually out of
-/// range. Each one uses the forward group chosen during pessimistic planning.
-/// `None` means a branch the plan skipped as near went out of range.
-pub fn route(
+/// Each chunk's out-of-range branches by planned group, walking every
+/// branch relocation of `layout`; `None` if one skipped as near left the
+/// range.
+fn walk_parts(
     files: &[FileRef],
     layout: VeneerLayout<'_, '_>,
     range: i64,
     plan: &Plan,
-    islands: &Islands,
-) -> anyhow::Result<Option<Route>> {
+) -> anyhow::Result<Option<Vec<Buckets>>> {
     let bases = &plan.bases;
     let total = bases.last().copied().unwrap_or(0);
-    if bases.len() != files.len() + 1 || total != plan.routes.len() {
-        return Err(bald_error::internal(
-            "aarch64 thunk plan lost its branch relocation counts",
-        ));
-    }
     // Chunks bucket their branches by planned group, so each group's
     // branches stay in relocation order without sorting them all. Calls are
     // checked as they are walked rather than collected first.
     let size = total.div_ceil(rayon::current_num_threads()).max(1 << 14);
-    let parts = call_chunks(bases, size)
+    call_chunks(bases, size)
         .into_par_iter()
         .map(|chunk| -> anyhow::Result<Option<Buckets>> {
             let mut buckets = vec![Vec::new(); plan.groups.len()];
@@ -739,7 +598,141 @@ pub fn route(
             }
             Ok(Some(buckets))
         })
-        .collect::<anyhow::Result<Option<Vec<_>>>>()?;
+        .collect()
+}
+
+/// Each file's first index among the far branches planning kept, then their
+/// total, when routing may take those alone: every branch's origin is
+/// known, and no address moved far enough to take a branch skipped as near
+/// out of range. Addresses only move up, by at most an output section's
+/// move plus its islands (up to its alignment, for symbols assigned between
+/// sections), so that bound also bounds any change in a branch's distance.
+fn far_bases(
+    plan: &Plan,
+    layout: VeneerLayout<'_, '_>,
+    islands: &Islands,
+    range: i64,
+) -> Option<Vec<usize>> {
+    let far = plan.far.as_ref()?;
+    if plan.skipped_near {
+        if plan.addresses.len() != layout.outsecs.len() {
+            return None;
+        }
+        let mut grown = vec![0u64; layout.outsecs.len()];
+        for section in &islands.sections {
+            let bytes = section.counts.iter().sum::<usize>() as u64 * islands.stride;
+            grown[section.output.index()] += bytes;
+        }
+        let mut moved = 0u64;
+        for ((now, &(addr, size)), grown) in layout.outsecs.iter().zip(&plan.addresses).zip(grown) {
+            if now.flags & SHF_ALLOC == 0 {
+                continue;
+            }
+            if now.addr < addr || now.size < size {
+                return None;
+            }
+            let end = (now.addr + now.size) - (addr + size);
+            moved = moved.max((now.addr - addr + grown).max(end) + now.align.max(1));
+        }
+        if moved > (range as u64) >> NEAR_SLACK_SHIFT {
+            return None;
+        }
+    }
+    let mut bases = Vec::with_capacity(far.len() + 1);
+    let mut total = 0;
+    for calls in far {
+        bases.push(total);
+        total += calls.len();
+    }
+    bases.push(total);
+    Some(bases)
+}
+
+/// [`walk_parts`] for the far branches alone, each found again in `layout`
+/// from its origin.
+fn far_parts(
+    files: &[FileRef],
+    layout: VeneerLayout<'_, '_>,
+    range: i64,
+    plan: &Plan,
+    bases: &[usize],
+) -> anyhow::Result<Option<Vec<Buckets>>> {
+    let far = plan.far.as_deref().unwrap_or_default();
+    if far.len() != files.len() {
+        return Err(bald_error::internal(
+            "aarch64 thunk plan lost its branch relocation counts",
+        ));
+    }
+    let total = bases.last().copied().unwrap_or(0);
+    let size = total.div_ceil(rayon::current_num_threads()).max(1 << 14);
+    call_chunks(bases, size)
+        .into_par_iter()
+        .map(|chunk| -> anyhow::Result<Option<Buckets>> {
+            let mut buckets = vec![Vec::new(); plan.groups.len()];
+            for file_idx in chunk {
+                let obj = &files[file_idx];
+                for planned_call in &far[file_idx] {
+                    let Origin {
+                        shndx,
+                        at,
+                        sym,
+                        addend,
+                    } = planned_call.origin;
+                    let placement = layout.placements[file_idx]
+                        .get(shndx as usize)
+                        .filter(|p| p.out_sec.output_section() == Some(planned_call.out_sec));
+                    let target = aarch64_target(layout, obj, file_idx, sym as usize, addend.into());
+                    let (Some(placement), Some(target)) = (placement, target) else {
+                        return Err(bald_error::internal(
+                            "aarch64 branch changed its section or symbol during thunk layout",
+                        ));
+                    };
+                    let osec = &layout.outsecs[planned_call.out_sec.index()];
+                    let call = Call {
+                        site: osec.addr + placement.offset + u64::from(at),
+                        target,
+                        ..*planned_call
+                    };
+                    if in_range(call.site, call.target, range) {
+                        continue;
+                    }
+                    let planned = plan.routes[call.index as usize];
+                    if planned == 0 && plan.skipped_near {
+                        return Ok(None);
+                    }
+                    let group = route_group(plan, planned, &call)?;
+                    buckets[group].push((call.site, call.target));
+                }
+            }
+            Ok(Some(buckets))
+        })
+        .collect()
+}
+
+/// Each planned group's out-of-range (site, target) branches from one chunk.
+type Buckets = Vec<Vec<(u64, u64)>>;
+
+/// Scan a concrete layout and retain only branches that are actually out of
+/// range. Each one uses the forward group chosen during pessimistic planning.
+/// `None` means a branch the plan skipped as near went out of range.
+pub fn route(
+    files: &[FileRef],
+    layout: VeneerLayout<'_, '_>,
+    range: i64,
+    plan: &Plan,
+    islands: &Islands,
+) -> anyhow::Result<Option<Route>> {
+    let bases = &plan.bases;
+    let total = bases.last().copied().unwrap_or(0);
+    if bases.len() != files.len() + 1 || total != plan.routes.len() {
+        return Err(bald_error::internal(
+            "aarch64 thunk plan lost its branch relocation counts",
+        ));
+    }
+    let parts = match far_bases(plan, layout, islands, range) {
+        Some(far_bases) => far_parts(files, layout, range, plan, &far_bases)?,
+        None => walk_parts(files, layout, range, plan)?,
+    };
     let Some(mut parts) = parts else {
         return Ok(None);
     };

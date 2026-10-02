@@ -1,0 +1,222 @@
+//! The branch relocations of a laid-out image that range-extension thunks
+//! may serve: each one's site and target, found again in another layout.
+
+use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
+use bald_elf_arm::branch::thunk_target;
+use bald_input_types::{FileRef, GlobalId, SymbolId, SymbolValue};
+use bald_layout_merge_types::OutputSection;
+use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_types::{DynInfo, Layout};
+use bald_veneer_bins::{Call, Origin};
+
+#[derive(Clone, Copy)]
+pub struct VeneerLayout<'view, 'link> {
+    pub outsecs: &'view [OutputSection],
+    pub placements: &'view [&'link mut [Placement]],
+    pub values: &'view [&'link [SymbolValue]],
+    /// A 32-bit ARM link, whose thunks also change state.
+    pub arm: Option<bald_elf_arm::branch::BranchContext>,
+    /// A ppc64 link, whose calls may need a thunk at any distance too (see
+    /// `bald_reloc_scan_ppc64::calls`); the key says which.
+    pub ppc64: Option<bald_ppc64_calls::Calls<'view, 'link>>,
+    /// A ppc32 link, whose thunks are longer and whose calls may go through
+    /// the PLT.
+    pub ppc32: Option<bald_reloc_scan_ppc32::calls::Calls<'view, 'link>>,
+    /// A shared library: its calls to preemptible exports branch to their
+    /// PLT entries, which may be out of range when the definitions are not.
+    pub shared_plt: Option<SharedPlt<'view, 'link>>,
+}
+
+#[derive(Clone, Copy)]
+pub struct SharedPlt<'view, 'link> {
+    file_globals: &'view [&'link mut [GlobalId]],
+    dynamic: &'view DynInfo,
+}
+
+impl<'view, 'link> SharedPlt<'view, 'link> {
+    /// A shared library's PLT routing; `None` for any other link. (The
+    /// ppc64 and ppc32 call plans route through the PLT themselves.)
+    pub fn of(
+        file_globals: &'view [&'link mut [GlobalId]],
+        layout: &'view Layout<'link>,
+    ) -> Option<Self> {
+        let dynamic = layout.dynamic.info.as_ref()?;
+        layout.dynamic.shared.then_some(Self {
+            file_globals,
+            dynamic,
+        })
+    }
+
+    /// The PLT entry a shared library's call to global `global` (an index
+    /// from the file's first global) of file `file` branches to, when it is
+    /// a preemptible export.
+    #[inline]
+    pub fn entry(&self, outsecs: &[OutputSection], file: usize, global: usize) -> Option<u64> {
+        let global = self.file_globals[file][global];
+        if !self.dynamic.metadata.preemptible.contains(&global) {
+            return None;
+        }
+        self.dynamic.plt_addr(outsecs, global)
+    }
+}
+
+#[inline]
+pub fn in_range(site: u64, target: u64, range: i64) -> bool {
+    let distance = target as i128 - site as i128;
+    distance >= -(range as i128) && distance < range as i128
+}
+
+/// Pass each of file `file_idx`'s branches to `push` in relocation order,
+/// the order that associates a call with its pessimistic plan after layout
+/// changes its address. Neither planning nor routing stores every branch:
+/// Chrome has nine million, and keeping them cost 200 MB of writes per pass.
+pub fn file_calls(
+    files: &[FileRef],
+    layout: VeneerLayout<'_, '_>,
+    file_idx: usize,
+    mut push: impl FnMut(Call),
+) -> anyhow::Result<()> {
+    let obj = &files[file_idx];
+    let calls = &mut push;
+    {
+        {
+            let placements = &layout.placements[file_idx];
+            let values = &layout.values[file_idx];
+            for (shndx, placement) in placements.iter().enumerate() {
+                if placement.out_sec == DROPPED
+                    || placement.out_sec == MERGE_SEC
+                    || placement.out_sec == EH_FRAME_SEC
+                {
+                    continue;
+                }
+                let out_sec = placement
+                    .out_sec
+                    .output_section()
+                    .expect("non-output placements were filtered above");
+                let osec = &layout.outsecs[out_sec.index()];
+                if osec.flags & SHF_EXECINSTR == 0 {
+                    continue;
+                }
+                let sec_addr = osec.addr + placement.offset;
+                if let Some(ppc32) = layout.ppc32 {
+                    for rela in obj.relas_for(shndx)? {
+                        let Some(addend) = bald_reloc_scan_ppc32::calls::branch_addend(rela) else {
+                            continue;
+                        };
+                        let sym = SymbolId::from_u32(rela.sym()).index();
+                        let Some(value) = values.get(sym).and_then(|value| value.get()) else {
+                            continue;
+                        };
+                        if let Some(callee) = ppc32.callee(file_idx, obj, rela, sym, value) {
+                            calls(Call {
+                                index: 0,
+                                out_sec,
+                                site: sec_addr + rela.r_offset,
+                                target: callee.wrapping_add_signed(addend),
+                                origin: Origin::UNKNOWN,
+                            });
+                        }
+                    }
+                    continue;
+                }
+                if let Some(ppc64) = layout.ppc64 {
+                    ppc64.with_files(files).section_calls(
+                        file_idx,
+                        obj,
+                        obj.relas_for(shndx)?,
+                        |at, target| {
+                            let site = sec_addr + at;
+                            calls(Call {
+                                index: 0,
+                                out_sec,
+                                site,
+                                target,
+                                origin: Origin::UNKNOWN,
+                            })
+                        },
+                    )?;
+                    continue;
+                }
+                for rela in obj.relas_for(shndx)? {
+                    let sym = SymbolId::from_u32(rela.sym()).index();
+                    let site = sec_addr + rela.r_offset;
+                    let Some(arm) = layout.arm else {
+                        if !matches!(rela.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26) {
+                            continue;
+                        }
+                        let Some(target) =
+                            aarch64_target(layout, obj, file_idx, sym, rela.r_addend)
+                        else {
+                            continue;
+                        };
+                        let origin = (u32::try_from(shndx).ok())
+                            .zip(u32::try_from(rela.r_offset).ok())
+                            .zip(u32::try_from(sym).ok().filter(|&sym| sym != u32::MAX))
+                            .zip(i32::try_from(rela.r_addend).ok())
+                            .map_or(Origin::UNKNOWN, |(((shndx, at), sym), addend)| Origin {
+                                shndx,
+                                at,
+                                sym,
+                                addend,
+                            });
+                        calls(Call {
+                            index: 0,
+                            out_sec,
+                            site,
+                            target,
+                            origin,
+                        });
+                        continue;
+                    };
+                    let Some(mut value) = values.get(sym).and_then(|value| value.get()) else {
+                        continue;
+                    };
+                    // ARM keeps its pipeline bias for a PLT entry too.
+                    if let Some(shared_plt) = layout.shared_plt
+                        && sym >= obj.first_global
+                        && let Some(entry) =
+                            shared_plt.entry(layout.outsecs, file_idx, sym - obj.first_global)
+                    {
+                        value = entry;
+                    }
+                    let place = obj.symbols.get(sym).is_some_and(|s| {
+                        sym < obj.first_global && s.sym_type() != bald_elf::STT_FUNC
+                    });
+                    let Some(target) = thunk_target(arm, rela.rtype(), value, rela.r_addend, place)
+                    else {
+                        continue;
+                    };
+                    calls(Call {
+                        index: 0,
+                        out_sec,
+                        site,
+                        target,
+                        origin: Origin::UNKNOWN,
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Where an aarch64 branch of file `file_idx` to its symbol `sym` lands: a
+/// branch to a PLT entry drops the addend (see `bald-output-apply`).
+#[inline]
+pub fn aarch64_target(
+    layout: VeneerLayout<'_, '_>,
+    obj: &FileRef,
+    file_idx: usize,
+    sym: usize,
+    addend: i64,
+) -> Option<u64> {
+    if let Some(shared_plt) = layout.shared_plt
+        && sym >= obj.first_global
+        && layout.values[file_idx].get(sym)?.get().is_some()
+        && let Some(entry) = shared_plt.entry(layout.outsecs, file_idx, sym - obj.first_global)
+    {
+        return Some(entry);
+    }
+    let value = layout.values[file_idx].get(sym)?.get()?;
+    Some((value as i64 + addend) as u64)
+}
