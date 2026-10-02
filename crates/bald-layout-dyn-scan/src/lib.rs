@@ -15,7 +15,7 @@ use bald_resolve_types::{Definition, Global, Resolution};
 
 pub struct ScanPre {
     pub exports: Vec<GlobalId>,
-    pub export_node: FxHashMap<GlobalId, usize>,
+    pub export_node: bald_version_script::ExportNodes,
     pub explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
     pub preemptible: GlobalSet,
     pub global_flags: Vec<u8>,
@@ -69,7 +69,7 @@ pub struct ScanOptions<'a> {
 /// flags to the live-section relocation walk once placements exist.
 pub struct ScanPrepare {
     exports: Vec<GlobalId>,
-    export_node: FxHashMap<GlobalId, usize>,
+    export_node: bald_version_script::ExportNodes,
     explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
     preemptible: GlobalSet,
     gflags: Vec<u8>,
@@ -103,7 +103,7 @@ pub fn scan_prepare(
     // export-dynamic Rust executable has hundreds of thousands of them.
     let has_excluded_lto = !excluded_lto_symbols.is_empty();
     let mut exports: Vec<GlobalId> = Vec::new();
-    let mut export_node: FxHashMap<GlobalId, usize> = FxHashMap::default();
+    let mut export_node = bald_version_script::ExportNodes::default();
     // Symbols carrying an explicit `.symver` version: gidx -> (version, default).
     // Their versym comes from this version, not the version-script node.
     let mut explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)> = FxHashMap::default();
@@ -220,12 +220,11 @@ pub fn scan_prepare(
             };
             let classified = scan_globals(&resolution.globals, classify);
             exports.reserve(classified.len());
-            export_node.reserve(classified.len().min(64));
             explicit_ver.reserve(classified.len().min(64));
             for (gidx, version, symver) in classified {
                 exports.push(gidx);
                 if let bald_version_script::ExportVersion::Node(node) = version {
-                    export_node.insert(gidx, node);
+                    export_node.insert(resolution.globals.len(), gidx.index(), node);
                 }
                 if let Some(symver) = symver {
                     explicit_ver.insert(gidx, symver);

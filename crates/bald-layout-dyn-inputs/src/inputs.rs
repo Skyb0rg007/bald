@@ -11,7 +11,7 @@ use bald_resolve_types::Resolution;
 
 pub struct DynamicInputs {
     pub exports: Vec<GlobalId>,
-    pub export_node: FxHashMap<GlobalId, usize>,
+    pub export_node: bald_version_script::ExportNodes,
     pub explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
     pub preemptible: GlobalSet,
     pub global_flags: Vec<u8>,

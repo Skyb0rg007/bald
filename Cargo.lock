@@ -2368,6 +2368,7 @@ dependencies = [
  "bald-reloc",
  "bald-reloc-scan",
  "bald-resolve-types",
+ "bald-version-script",
  "rayon",
  "rustc-hash",
 ]

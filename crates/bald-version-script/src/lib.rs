@@ -190,6 +190,35 @@ pub enum ExportVersion {
     Node(usize),
 }
 
+/// Each exported global's version-script node, indexed by global. Large
+/// shared links export over a million symbols, which a hash map took
+/// 10 ms to collect on one thread.
+#[derive(Default)]
+pub struct ExportNodes {
+    nodes: Vec<u32>,
+}
+
+impl ExportNodes {
+    const NONE: u32 = u32::MAX;
+
+    /// Record that `global`, one of `globals`, is exported under `node`.
+    pub fn insert(&mut self, globals: usize, global: usize, node: usize) {
+        if self.nodes.is_empty() {
+            self.nodes = vec![Self::NONE; globals];
+        }
+        self.nodes[global] = u32::try_from(node).unwrap_or(Self::NONE);
+    }
+
+    #[inline]
+    pub fn get(&self, global: usize) -> Option<usize> {
+        self.nodes
+            .get(global)
+            .copied()
+            .filter(|&node| node != Self::NONE)
+            .map(|node| node as usize)
+    }
+}
+
 impl VersionScript {
     /// Every EXACT (non-glob) `global:` name in the script, for
     /// --no-undefined-version enforcement. Glob patterns are exempt by

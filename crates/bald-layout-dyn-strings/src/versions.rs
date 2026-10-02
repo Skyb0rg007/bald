@@ -8,7 +8,7 @@ use bald_input_types::{DsoId, GlobalId};
 use bald_layout_dyn_select::EffectiveDynamic;
 use bald_layout_types::{VerDef, VerNeed, VersionRequirement};
 use bald_resolve_types::Resolution;
-use bald_version_script::VersionScript;
+use bald_version_script::{ExportNodes, VersionScript};
 
 use crate::base::{append_string, dynamic_metadata};
 
@@ -26,12 +26,12 @@ impl Definitions {
     /// these definitions were built from. Large shared links export over a
     /// million symbols, so the versions are found here, in parallel, rather
     /// than collected into one map up front.
-    pub fn version(&self, export_node: &FxHashMap<GlobalId, usize>, global: GlobalId) -> u16 {
+    pub fn version(&self, export_node: &ExportNodes, global: GlobalId) -> u16 {
         self.explicit_versions
             .get(&global)
             .copied()
             .or_else(|| {
-                let node = *export_node.get(&global)?;
+                let node = export_node.get(global.index())?;
                 self.node_versions.get(node).copied()
             })
             .unwrap_or(VER_NDX_GLOBAL)
@@ -146,7 +146,7 @@ pub struct RequirementInputs<'a, 'link> {
     pub dynsyms: &'a [GlobalId],
     pub verdefs: &'a [VerDef],
     pub definitions: &'a Definitions,
-    pub export_node: &'a FxHashMap<GlobalId, usize>,
+    pub export_node: &'a ExportNodes,
     pub alias_versions: Vec<Option<(DsoId, &'link [u8])>>,
     pub relr_provider: Option<DsoId>,
 }

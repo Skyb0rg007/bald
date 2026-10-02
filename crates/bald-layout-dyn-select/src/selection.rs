@@ -413,6 +413,10 @@ fn walk_occurrences<'link>(
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
+    // Each DSO's DT_NEEDED entries are checked against every soname on the
+    // command line: once, here, rather than by a scan per entry (TensorFlow
+    // links 1,166 DSOs).
+    let sonames: FxHashSet<&[u8]> = dsos.iter().map(|dso| dso.soname.as_bytes()).collect();
     for (index, dso) in dsos.iter().enumerate() {
         let position = order
             .dso_positions
@@ -444,7 +448,15 @@ fn walk_occurrences<'link>(
             continue;
         }
         retain_direct_dso(index, dsos, identities, state);
-        record_strong_references(index, position, dsos, resolution, order, state, schedule);
+        record_strong_references(
+            (index, position),
+            dsos,
+            &sonames,
+            resolution,
+            order,
+            state,
+            schedule,
+        );
     }
 }
 
@@ -555,21 +567,19 @@ fn retain_direct_dso(
 }
 
 fn record_strong_references<'link>(
-    dso_index: usize,
-    dso_position: InputBoundary,
+    (dso_index, dso_position): (usize, InputBoundary),
     dsos: &[SharedObject<'link>],
+    sonames: &FxHashSet<&[u8]>,
     resolution: &Resolution<'link>,
     order: InputOrder<'_>,
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
     let dso = &dsos[dso_index];
-    let has_unseen_dependency = dso.refs.iter().any(|candidate| {
-        candidate.kind == DsoRefKind::Needed
-            && !dsos
-                .iter()
-                .any(|provider| provider.soname.as_bytes() == candidate.name)
-    });
+    let has_unseen_dependency = dso
+        .refs
+        .iter()
+        .any(|candidate| candidate.kind == DsoRefKind::Needed && !sonames.contains(candidate.name));
     for reference in &dso.refs {
         if reference.kind != DsoRefKind::Strong {
             continue;

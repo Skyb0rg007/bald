@@ -46,7 +46,7 @@ pub struct DynInfoRequest<'a> {
     pub import_flags: &'a FxHashMap<GlobalId, RefFlags>,
     pub import_order: &'a [GlobalId],
     pub exports: Vec<GlobalId>,
-    pub export_node: FxHashMap<GlobalId, usize>,
+    pub export_node: bald_version_script::ExportNodes,
     pub explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
     pub preemptible: GlobalSet,
     pub selection: DynamicSelection,
