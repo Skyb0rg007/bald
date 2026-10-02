@@ -884,6 +884,7 @@ dependencies = [
  "bald-output-rel",
  "bald-output-unmap",
  "bald-performance-policy",
+ "bald-pool-topology",
  "bald-process-lifetime",
  "bald-resolve-comdat",
  "bald-resolve-run",

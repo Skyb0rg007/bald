@@ -183,7 +183,11 @@ pub fn prefer_output_placement(input_bytes: u64, output: &std::path::Path) {
     {
         return;
     }
-    TopologySnapshot::prefer_distinct_physical_cores(route.cores);
+    if route.requires_reused_output {
+        TopologySnapshot::prefer_distinct_physical_cores(route.cores);
+    } else {
+        TopologySnapshot::prefer_distinct_physical_cores_for_output(route.cores);
+    }
 }
 
 fn reusable_ext4_output_bytes(path: &std::path::Path) -> Option<u64> {

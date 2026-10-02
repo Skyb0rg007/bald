@@ -68,6 +68,62 @@ impl TopologySnapshot {
         }
     }
 
+    /// [`Self::prefer_distinct_physical_cores`] for the output write alone:
+    /// until [`Self::enter_output_placement`], workers spread over every
+    /// physical core. Clang's debug link resolved 90 ms sooner on 48 cores,
+    /// but its write, bound by page-cache locks, took 120 ms longer.
+    pub fn prefer_distinct_physical_cores_for_output(cores: usize) {
+        let _ = cores;
+        #[cfg(target_os = "linux")]
+        {
+            if performance_cpu_mask().is_some() {
+                return;
+            }
+            let Some(current) = CpuMask::current() else {
+                return;
+            };
+            if logical_per_core(&current) <= 1 {
+                return;
+            }
+            let Some(output) = distinct_core_mask(&current, cores.clamp(16, 32), thread_siblings)
+            else {
+                return;
+            };
+            if output.count() < 16 || output.count() >= current.count() {
+                return;
+            }
+            let front = distinct_core_mask(&current, usize::MAX, thread_siblings);
+            match front {
+                Some(front) if front.count() > output.count() && front.set_current() => {
+                    let _ = OUTPUT_MASK.set(output);
+                }
+                _ => {
+                    let _ = output.set_current();
+                }
+            }
+        }
+    }
+
+    /// Narrow every thread to the placement the output write prefers, if
+    /// [`Self::prefer_distinct_physical_cores_for_output`] deferred one.
+    /// Threads created afterwards inherit it from their creator.
+    pub fn enter_output_placement() {
+        #[cfg(target_os = "linux")]
+        {
+            let Some(mask) = OUTPUT_MASK.get() else {
+                return;
+            };
+            let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
+                return;
+            };
+            for task in tasks.flatten() {
+                if let Some(tid) = task.file_name().to_str().and_then(|t| t.parse().ok()) {
+                    let _ = mask.set_thread(tid);
+                }
+            }
+        }
+    }
+
     pub fn logical_cpus(self) -> usize {
         self.logical_cpus
     }
@@ -195,6 +251,13 @@ impl CpuMask {
         (result == 0).then_some(mask)
     }
 
+    fn set_thread(&self, tid: libc::pid_t) -> bool {
+        // SAFETY: `self.0` is a valid cpu_set_t of exactly the reported size.
+        unsafe {
+            libc::sched_setaffinity(tid, std::mem::size_of::<libc::cpu_set_t>(), &self.0) == 0
+        }
+    }
+
     fn set_current(&self) -> bool {
         // SAFETY: `self.0` is a valid cpu_set_t of exactly the reported size.
         unsafe { libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &self.0) == 0 }
@@ -259,6 +322,10 @@ fn parse_cpu_list(input: &str) -> Option<CpuMask> {
     }
     (count != 0).then_some(mask)
 }
+
+/// The output write's placement, deferred until it begins.
+#[cfg(target_os = "linux")]
+static OUTPUT_MASK: std::sync::OnceLock<CpuMask> = std::sync::OnceLock::new();
 
 #[cfg(target_os = "linux")]
 fn distinct_core_mask(

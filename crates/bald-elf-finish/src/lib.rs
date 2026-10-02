@@ -508,6 +508,7 @@ pub fn finish_link_expanded<'link>(
         blobs
     };
     timer.phase("compress-debug");
+    bald_pool_topology::TopologySnapshot::enter_output_placement();
 
     // Phase 4: parallel copy + relocate into the output mmap.
     let write_workers = output::streaming_write_workers(

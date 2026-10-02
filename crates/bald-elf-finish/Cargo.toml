@@ -24,6 +24,7 @@ bald-elf = { path = "../bald-elf" }
 bald-elf-diagnostics = { path = "../bald-elf-diagnostics" }
 bald-elf-driver-state = { path = "../bald-elf-driver-state" }
 bald-elf-memory = { path = "../bald-elf-memory" }
+bald-pool-topology = { path = "../bald-pool-topology" }
 bald-elf-link-options = { path = "../bald-elf-link-options" }
 bald-elf-post = { path = "../bald-elf-post" }
 bald-elf-section-edits = { path = "../bald-elf-section-edits" }
