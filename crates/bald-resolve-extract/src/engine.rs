@@ -141,8 +141,10 @@ fn collect_lazy_metadata<'link, T: ExtractionInput<'link>>(
     files: &[T],
     pre: Option<&PreParsed<'link>>,
 ) -> Vec<(&'link [GsymMeta], usize)> {
+    // Counting each member's definitions walks every lazy symbol: Godot's
+    // archives hold thousands of members, so count them in parallel.
     files
-        .iter()
+        .par_iter()
         .enumerate()
         .map(|(index, file)| {
             let ExtractionView::Summary {
