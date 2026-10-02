@@ -745,7 +745,11 @@ pub fn scan_merge_sections_dispatch_pipelined<'link>(
     pipeline: &MergePipeline<'link>,
 ) -> Result<ScannedSectionsAny<'link>> {
     validate_merge_id_capacity(merge_inputs.len())?;
-    if use_large_merge_shards(files, merge_inputs) {
+    // The pipeline's scans are large-shard scans, so use them even below the
+    // large-shard size: rescanning in small shards made Godot release redo
+    // 3 ms of scanning the archive parse had already done. Whether a link has
+    // pipelined scans depends only on its committed extractions.
+    if pipeline.has_scans() {
         scan_merge_sections_large_pipelined(
             storage,
             cache_session,
