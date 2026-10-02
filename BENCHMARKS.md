@@ -91,23 +91,26 @@ disabled for every linker. Every row is a cold full link, fresh output,
 native-default thread policy and 1/4/all-CPU scaling as diagnostics. There is
 no incremental comparison because no rival has a compatible incremental mode.
 
-[2026-10-02](scripts/results/scorecard-2026-10-02/README.md), Bald
-`7d11e85f` (Rust 1.99.0) against Wild `6a992814`, Reld `f9ca82ac` and Mold
+[2026-10-03](scripts/results/scorecard-2026-10-03/README.md), Bald
+`796654ae` (Rust 1.99.0) against Wild `6a992814`, Reld `f9ca82ac` and Mold
 `b7d67b02` (all PGO; Mold with its default mimalloc and no LTO). Bald wins all
 14 rows against all three:
 
 | Population | Workloads | `Wild/Bald` | `Reld/Bald` | `Mold/Bald` |
 |---|---:|---:|---:|---:|
-| PGO-trained | 6 | **1.536x** [1.513, 1.559] | **1.765x** [1.747, 1.789] | **1.459x** [1.435, 1.483] |
-| Held out | 8 | **1.564x** [1.544, 1.578] | **1.770x** [1.735, 1.785] | **1.468x** [1.449, 1.485] |
+| PGO-trained | 6 | **1.541x** [1.519, 1.575] | **1.784x** [1.765, 1.803] | **1.468x** [1.445, 1.498] |
+| Held out | 8 | **1.568x** [1.535, 1.588] | **1.745x** [1.725, 1.771] | **1.483x** [1.468, 1.503] |
 
-The closest rows are shared-dso and cxx-release against Mold (lower bounds
-1.193 and 1.219). Bald's sampled peak RSS is above Wild's on 10 of 14 rows
-and below Mold's on all of them. The host has 96 logical CPUs. Wild and Reld default to all of
+The closest rows are cxx-release and shared-dso against Mold (lower bounds
+1.237 and 1.264). Bald's peak memory is above Wild's on 10 of 14 rows and
+below Mold's on all of them. The run started under load (6.7/18.8/24.5)
+against the script's 2.0 threshold; see its README. The host has 96 logical CPUs. Wild and Reld default to all of
 them without a jobserver, while Mold caps its default at 32 threads, so the
 native-default diagnostic is not aggregated into the headline.
 
-Earlier runs: [2026-10-01, current pins](scripts/results/scorecard-2026-10-01-newpins/README.md)
+Earlier runs: [2026-10-02](scripts/results/scorecard-2026-10-02/README.md)
+(1.536x/1.765x/1.459x trained, 1.564x/1.770x/1.468x held out),
+[2026-10-01, current pins](scripts/results/scorecard-2026-10-01-newpins/README.md)
 (1.507x/1.750x/1.445x trained, 1.583x/1.762x/1.499x held out),
 [2026-10-01, previous pins](scripts/results/scorecard-2026-10-01-final/README.md)
 (1.523x/1.779x/1.444x trained, 1.564x/1.764x/1.473x held out),
@@ -141,18 +144,21 @@ the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
 
 ### Large C++ (Mold README corpus)
 
-[2026-10-02](scripts/results/mold-qualification-2026-10-02/README.md),
-shipped PGO build of `7d11e85f` against a PGO build of Mold `b7d67b02`: 80 of 80
-completed cases won, geometric-mean Mold/Bald 1.525, lowest interval bound
-1.014 (Chrome release x86-64, reused output, no fork). Firefox release, the
-previous narrowest workload, is now 1.33-1.59. This is not a full 84-case
+[2026-10-03](scripts/results/mold-qualification-2026-10-03/README.md),
+shipped PGO build of `796654ae` against a PGO build of Mold `b7d67b02`: 80 of 80
+completed cases won, geometric-mean Mold/Bald 1.650, lowest interval bound
+1.097 (Chrome release x86-64, reused output, no fork). Godot release rose from
+1.16-1.18 to 1.81-1.84 with a fresh output, and TensorFlow debug from 1.27 to
+1.45. Reused-output debug cases vary by 10-20% between runs on this host; the
+README compares them within one run. This is not a full 84-case
 qualification: current Mold refuses to link
 `chrome-debug-arm64` (a valid input whose call to a static function needs a
 thunk to a section offset), so those four cases have no result. The run's
 README shows that Bald and `ld.lld` link it correctly and that the Mold used
 before silently put one branch at the wrong address, which means the earlier
 84-case runs compared Bald against one wrong branch in that workload. Earlier
-runs: [2026-10-01, current Mold](scripts/results/mold-qualification-2026-10-01-newpins/README.md)
+runs: [2026-10-02](scripts/results/mold-qualification-2026-10-02/README.md) 80 of 80, 1.525;
+[2026-10-01, current Mold](scripts/results/mold-qualification-2026-10-01-newpins/README.md)
 80 of 80, 1.491; [2026-10-01, previous Mold](scripts/results/mold-qualification-2026-10-01-final/README.md)
 84 of 84, 1.467 (1.476 over the same 80 cases);
 [2026-10-01](scripts/results/mold-qualification-2026-10-01/README.md) 1.475;
