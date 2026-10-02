@@ -242,6 +242,25 @@ pub enum PreDedup<'link> {
     Large(PreDedupN<'link, LARGE_MERGE_OFFSETS>),
 }
 
+/// Merge inputs per chunk of the parallel header pass.
+const NAME_CHUNK: usize = 1024;
+
+/// One canonical output name as one chunk of merge inputs first saw it.
+struct NameStats<'link> {
+    name: &'link [u8],
+    /// First-seen (sh_flags, sh_type) — what get_sec creation saw.
+    meta: (u64, u32),
+    align: u64,
+    /// Fragments and bytes of whole-section representatives.
+    frags: usize,
+    bytes: u64,
+}
+
+#[inline]
+fn same_name(a: &[u8], b: &[u8]) -> bool {
+    std::ptr::eq(a, b) || a == b
+}
+
 /// Phase 2 of SHF_MERGE dedup, minus anything that needs the outsec table:
 /// group merge inputs by canonical output name, then dedup fragments
 /// sharded by hash — each shard walks its pre-bucketed slice of every
@@ -260,45 +279,93 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
         representatives,
     } = scans;
     let nsec = merge_inputs.len();
+    // Each section's header, name and bytes are cold: read them in parallel
+    // (Chrome has a quarter of a million merge inputs). Each chunk interns
+    // its names locally; merging the chunks' short lists in order then
+    // interns them in first-occurrence order without a serial walk over
+    // every section.
+    let mut sec_align = vec![0u64; nsec];
+    let mut merge_data: Vec<&'link [u8]> = vec![&[]; nsec];
+    let mut sec_local = vec![0u32; nsec];
+    let chunk_names: Vec<Vec<NameStats<'link>>> = sec_align
+        .par_chunks_mut(NAME_CHUNK)
+        .zip(merge_data.par_chunks_mut(NAME_CHUNK))
+        .zip(sec_local.par_chunks_mut(NAME_CHUNK))
+        .enumerate()
+        .map(|(chunk, ((aligns, data), locals))| {
+            let mut stats: Vec<NameStats<'link>> = Vec::new();
+            for k in 0..aligns.len() {
+                let si = chunk * NAME_CHUNK + k;
+                let section = merge_inputs[si];
+                let obj = &files[section.file().index()];
+                let shdr = &obj.sections[section.section().index()];
+                // output_name yields canonical constants for almost every
+                // merge section, so the pointer fast path resolves repeats;
+                // the content compare keeps two spellings of one name in one
+                // group (the dedup below MUST group exactly as get_sec's
+                // by-content map will).
+                let oname = output_name(obj.section_name(shdr));
+                let align = shdr.sh_addralign.max(1);
+                let local = match stats.iter().position(|n| same_name(n.name, oname)) {
+                    Some(i) => i,
+                    None => {
+                        stats.push(NameStats {
+                            name: oname,
+                            meta: (shdr.sh_flags, shdr.sh_type),
+                            align: 1,
+                            frags: 0,
+                            bytes: 0,
+                        });
+                        stats.len() - 1
+                    }
+                };
+                let name = &mut stats[local];
+                name.align = name.align.max(align);
+                if representatives[si].index() == si {
+                    name.frags += scanned[si].0.len();
+                    name.bytes += shdr.sh_size;
+                }
+                aligns[k] = align;
+                data[k] = obj.section_bytes(section.section().index())?;
+                locals[k] = local as u32;
+            }
+            Ok(stats)
+        })
+        .collect::<Result<_>>()?;
     let mut names: Vec<&'link [u8]> = Vec::new();
     let mut name_meta: Vec<(u64, u32)> = Vec::new();
     let mut name_align: Vec<u64> = Vec::new();
-    let mut sec_ni: Vec<MergeNameId> = Vec::with_capacity(nsec);
-    let mut sec_align: Vec<u64> = Vec::with_capacity(nsec);
-    // Each section's header and name are cold: read them in parallel (Chrome
-    // has a quarter of a million merge inputs), then intern the names in
-    // order from the compact copy.
-    let headers: Vec<(&'link [u8], u64, u32, u64, u64)> = merge_inputs
-        .par_iter()
-        .map(|&section| {
-            let obj = &files[section.file().index()];
-            let shdr = &obj.sections[section.section().index()];
-            // output_name yields canonical constants for almost every merge
-            // section, so the pointer fast path resolves repeats; the content
-            // compare keeps two spellings of one name in one group (the dedup
-            // below MUST group exactly as get_sec's by-content map will).
-            let oname = output_name(obj.section_name(shdr));
-            let align = shdr.sh_addralign.max(1);
-            (oname, shdr.sh_flags, shdr.sh_type, align, shdr.sh_size)
+    let mut representative_frags_by_name: Vec<usize> = Vec::new();
+    let mut representative_bytes = 0u64;
+    let remap: Vec<Vec<MergeNameId>> = chunk_names
+        .iter()
+        .map(|stats| {
+            stats
+                .iter()
+                .map(|stat| {
+                    let ni = match names.iter().position(|n| same_name(n, stat.name)) {
+                        Some(i) => i,
+                        None => {
+                            names.push(stat.name);
+                            name_meta.push(stat.meta);
+                            name_align.push(1);
+                            representative_frags_by_name.push(0);
+                            names.len() - 1
+                        }
+                    };
+                    name_align[ni] = name_align[ni].max(stat.align);
+                    representative_frags_by_name[ni] += stat.frags;
+                    representative_bytes += stat.bytes;
+                    MergeNameId::from_usize_unchecked(ni)
+                })
+                .collect()
         })
         .collect();
-    for &(oname, flags, sh_type, align, _) in &headers {
-        let ni = match names
-            .iter()
-            .position(|n| std::ptr::eq(*n, oname) || *n == oname)
-        {
-            Some(i) => i,
-            None => {
-                names.push(oname);
-                name_meta.push((flags, sh_type));
-                name_align.push(1);
-                names.len() - 1
-            }
-        };
-        name_align[ni] = name_align[ni].max(align);
-        sec_ni.push(MergeNameId::from_usize_unchecked(ni));
-        sec_align.push(align);
-    }
+    let sec_ni: Vec<MergeNameId> = sec_local
+        .par_iter()
+        .enumerate()
+        .map(|(si, &local)| remap[si / NAME_CHUNK][local as usize])
+        .collect();
     // The fragment tables don't depend on interning order, so allocate them
     // in parallel; content shards fill them below.
     let mut frag_table_of = Vec::with_capacity(nsec);
@@ -332,12 +399,6 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
         .iter_mut()
         .map(|slots| SharedInit::new(slots))
         .collect();
-    let mut representative_frags_by_name = vec![0usize; nnames];
-    for (si, scan) in scanned.iter().enumerate() {
-        if representatives[si].index() == si {
-            representative_frags_by_name[sec_ni[si].index()] += scan.0.len();
-        }
-    }
     let representative_frags: usize = representative_frags_by_name.iter().sum();
     // Debug-heavy links are usually about 20-30% distinct fragments, but long
     // Rust names can be mostly unique, and starting those tables at 30%
@@ -345,15 +406,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     // fragment length separates the shapes (unique-heavy > 110 B;
     // duplicate-heavy < 80 B), so reserve 75% only beyond 96 bytes.
     let many_merge_frags = representative_frags >= 65_536;
-    let unique_heavy = many_merge_frags && {
-        let representative_bytes: u64 = headers
-            .iter()
-            .enumerate()
-            .filter(|&(si, _)| representatives[si].index() == si)
-            .map(|(_, &(_, _, _, _, size))| size)
-            .sum();
-        representative_bytes >= representative_frags as u64 * 96
-    };
+    let unique_heavy = many_merge_frags && representative_bytes >= representative_frags as u64 * 96;
     // At this scale, duplicate-heavy equality confirmations dominate the
     // dedup pass and are long enough for the two-lane comparator to amortize
     // its setup. Keep the established libc equality loop for the much more
@@ -376,12 +429,6 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
         })
         .collect();
-    // Every content shard walks the same merge-input list, so resolve each
-    // section's bytes once here rather than once per shard.
-    let merge_data: Vec<&'link [u8]> = merge_inputs
-        .iter()
-        .map(|&section| files[section.file().index()].section_bytes(section.section().index()))
-        .collect::<Result<_>>()?;
     let shards: Vec<ShardDedup<'link>> = (0..SHARDS)
         .into_par_iter()
         .map(|sh| {
