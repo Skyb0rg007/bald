@@ -22,6 +22,31 @@ pub fn sort_by_position<T: Ord + Copy + Send + Sync>(
         items.par_sort_unstable();
         return;
     }
+    let sorted = distribute(items, &position, |range| range.sort_unstable());
+    *items = sorted;
+}
+
+/// Sort `items` ascending by `key`, whose values order them completely.
+pub fn sort_slice_by_key<T: Copy + Send + Sync>(items: &mut [T], key: impl Fn(&T) -> u64 + Sync) {
+    if items.len() < DIRECT || rayon::current_num_threads() == 1 {
+        items.par_sort_unstable_by_key(&key);
+        return;
+    }
+    let sorted = distribute(items, &key, |range| range.sort_unstable_by_key(&key));
+    let chunk = items.len().div_ceil(rayon::current_num_threads() * 4);
+    items
+        .par_chunks_mut(chunk)
+        .zip(sorted.par_chunks(chunk))
+        .for_each(|(items, sorted)| items.copy_from_slice(sorted));
+}
+
+/// `items` distributed into position ranges, each then sorted by `sort`.
+fn distribute<T: Copy + Send + Sync>(
+    items: &[T],
+    position: &(impl Fn(&T) -> u64 + Sync),
+    sort: impl Fn(&mut [T]) + Sync,
+) -> Vec<T> {
+    let n = items.len();
     let (low, high) = items
         .par_iter()
         .map(|item| {
@@ -80,17 +105,17 @@ pub fn sort_by_position<T: Ord + Copy + Send + Sync>(
     let mut sorted = std::mem::ManuallyDrop::new(sorted);
     // SAFETY: every index of `sorted` was written once above, and
     // MaybeUninit<T> has T's layout.
-    *items = unsafe { Vec::from_raw_parts(sorted.as_mut_ptr().cast::<T>(), n, sorted.capacity()) };
+    let mut sorted =
+        unsafe { Vec::from_raw_parts(sorted.as_mut_ptr().cast::<T>(), n, sorted.capacity()) };
     let mut ranges = Vec::with_capacity(buckets);
-    let mut rest = items.as_mut_slice();
+    let mut rest = sorted.as_mut_slice();
     for b in 0..buckets {
         let (range, tail) = rest.split_at_mut(starts[b + 1] - starts[b]);
         ranges.push(range);
         rest = tail;
     }
-    ranges
-        .into_par_iter()
-        .for_each(|range| range.sort_unstable());
+    ranges.into_par_iter().for_each(&sort);
+    sorted
 }
 
 #[cfg(test)]
@@ -112,6 +137,9 @@ mod tests {
             expected.sort_unstable();
             sort_by_position(&mut items, |&(at, _)| at);
             assert_eq!(items, expected);
+            let mut keyed: Vec<(u64, u64)> = expected.iter().rev().map(|&(_, b)| (b, b)).collect();
+            sort_slice_by_key(&mut keyed, |&(key, _)| key);
+            assert!(keyed.windows(2).all(|pair| pair[0].0 <= pair[1].0));
         }
     }
 }

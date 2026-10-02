@@ -6,6 +6,7 @@ use bald_error::InternalErrorExt as _;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, SectionId};
 use bald_parallel_write::SeededOnce;
+use std::mem::MaybeUninit;
 
 bald_id::define_u32_id! {
     /// Index of one finalized SHF_MERGE fragment map.
@@ -578,6 +579,12 @@ impl<'link> FragMap<'link> {
                 };
             };
             let nb = (last.in_off as usize >> FRAG_BUCKET_SHIFT) + 1;
+            let frags = self.frags;
+            // ClickHouse's largest map took 9 ms to index on the worker that
+            // first needed it, while the others waited: a large index is
+            // built in parallel ranges, each starting from a binary search.
+            const RANGE: usize = 1 << 14;
+            let parallel = nb >= 4 * RANGE && rayon::current_num_threads() > 1;
             if self.compact_bucket {
                 const BLOCK_BUCKETS: usize = 256;
                 let nc = nb.div_ceil(BLOCK_BUCKETS);
@@ -585,29 +592,36 @@ impl<'link> FragMap<'link> {
                 let mut coarse: Vec<u32> = Vec::with_capacity(nc);
                 let fine_slots = &mut fine.spare_capacity_mut()[..nb];
                 let coarse_slots = &mut coarse.spare_capacity_mut()[..nc];
-                let mut fi = 0usize;
-                let mut base = 0usize;
-                for bi in 0..nb {
-                    let lim = (bi as u64) << FRAG_BUCKET_SHIFT;
-                    // SAFETY: identical monotone walk to the wide builder.
-                    let rest = unsafe { self.frags.get_unchecked(fi + 1..) };
-                    for f in rest {
-                        if (f.in_off as u64) > lim {
-                            break;
+                let fill = |first: usize,
+                            fine: &mut [MaybeUninit<u16>],
+                            coarse: &mut [MaybeUninit<u32>]| {
+                    let mut fi = first_fragment(frags, first);
+                    let mut base = 0usize;
+                    for (offset, slot) in fine.iter_mut().enumerate() {
+                        let bi = first + offset;
+                        fi = advance_fragment(frags, fi, bi);
+                        if bi.is_multiple_of(BLOCK_BUCKETS) {
+                            base = fi;
+                            coarse[offset / BLOCK_BUCKETS].write(fi as u32);
                         }
-                        fi += 1;
+                        let delta = fi - base;
+                        // Each bucket spans 64 input bytes and a block spans 256
+                        // buckets. Valid merge fragments start at distinct byte
+                        // offsets, so even one-byte fragments contribute at most
+                        // 16,384 indices within a block.
+                        debug_assert!(delta <= u16::MAX as usize);
+                        slot.write(delta as u16);
                     }
-                    if bi.is_multiple_of(BLOCK_BUCKETS) {
-                        base = fi;
-                        coarse_slots[bi / BLOCK_BUCKETS].write(fi as u32);
-                    }
-                    let delta = fi - base;
-                    // Each bucket spans 64 input bytes and a block spans 256
-                    // buckets. Valid merge fragments start at distinct byte
-                    // offsets, so even one-byte fragments contribute at most
-                    // 16,384 indices within a block.
-                    debug_assert!(delta <= u16::MAX as usize);
-                    fine_slots[bi].write(delta as u16);
+                };
+                if parallel {
+                    use rayon::prelude::*;
+                    fine_slots
+                        .par_chunks_mut(RANGE)
+                        .zip(coarse_slots.par_chunks_mut(RANGE / BLOCK_BUCKETS))
+                        .enumerate()
+                        .for_each(|(range, (fine, coarse))| fill(range * RANGE, fine, coarse));
+                } else {
+                    fill(0, fine_slots, coarse_slots);
                 }
                 // SAFETY: every fine and coarse slot was initialized above.
                 unsafe {
@@ -626,24 +640,23 @@ impl<'link> FragMap<'link> {
             // pass overwrites it.
             let mut bucket: Vec<u32> = Vec::with_capacity(nb);
             let slots = &mut bucket.spare_capacity_mut()[..nb];
-            // Same shape as the lookup walk, and the same reason for writing
-            // it as a slice walk rather than an index: fi only ever advances,
-            // so the whole build is one pass over the fragments.
-            let mut fi = 0usize;
-            for (bi, slot) in slots.iter_mut().enumerate() {
-                let lim = (bi as u64) << FRAG_BUCKET_SHIFT;
-                // SAFETY: `fi` starts at the first fragment and advances only
-                // while visiting the slice, so one-past it is at most len.
-                let rest = unsafe { self.frags.get_unchecked(fi + 1..) };
-                for f in rest {
-                    if (f.in_off as u64) > lim {
-                        break;
-                    }
-                    fi += 1;
+            let fill = |first: usize, slots: &mut [MaybeUninit<u32>]| {
+                let mut fi = first_fragment(frags, first);
+                for (offset, slot) in slots.iter_mut().enumerate() {
+                    fi = advance_fragment(frags, fi, first + offset);
+                    slot.write(fi as u32);
                 }
-                slot.write(fi as u32);
+            };
+            if parallel {
+                use rayon::prelude::*;
+                slots
+                    .par_chunks_mut(RANGE)
+                    .enumerate()
+                    .for_each(|(range, slots)| fill(range * RANGE, slots));
+            } else {
+                fill(0, slots);
             }
-            // SAFETY: the loop writes each of the `nb` spare slots exactly once.
+            // SAFETY: the fills write each of the `nb` spare slots exactly once.
             unsafe { bucket.set_len(nb) };
             PreparedOffsetMap {
                 slots: bytemuck::cast_slice(storage.retain(bucket).as_slice()),
@@ -651,6 +664,35 @@ impl<'link> FragMap<'link> {
             }
         })
     }
+}
+
+/// The fragment a walk of the buckets would reach just before bucket
+/// `bucket`: the last starting at or before the previous bucket's start, or
+/// the first fragment.
+fn first_fragment(frags: &[MergeFrag], bucket: usize) -> usize {
+    let Some(previous) = bucket.checked_sub(1) else {
+        return 0;
+    };
+    let lim = (previous as u64) << FRAG_BUCKET_SHIFT;
+    frags
+        .partition_point(|f| u64::from(f.in_off) <= lim)
+        .saturating_sub(1)
+}
+
+/// Advance `fi` to the last fragment starting at or before bucket
+/// `bucket`'s first byte; it only ever moves forward.
+#[inline]
+fn advance_fragment(frags: &[MergeFrag], mut fi: usize, bucket: usize) -> usize {
+    let lim = (bucket as u64) << FRAG_BUCKET_SHIFT;
+    // SAFETY: `fi` is a fragment index, so one past it is at most len.
+    let rest = unsafe { frags.get_unchecked(fi + 1..) };
+    for f in rest {
+        if u64::from(f.in_off) > lim {
+            break;
+        }
+        fi += 1;
+    }
+    fi
 }
 
 #[cold]
@@ -754,6 +796,46 @@ mod tests {
             )
             .unwrap_err();
         assert!(error.to_string().contains("exceed"));
+    }
+
+    #[test]
+    fn parallel_fragment_index_matches_serial() {
+        // About 80k buckets of 64 bytes, enough for the parallel ranges, with
+        // fragments of varied lengths and some gaps between them.
+        let mut frags = Vec::new();
+        let mut at = 0u32;
+        for i in 0..120_000u32 {
+            let len = 1 + (i * 7919) % 61;
+            frags.push(MergeFrag {
+                in_off: at,
+                out_off: i.wrapping_mul(5),
+                len,
+                owned: true,
+            });
+            at += len + if i % 11 == 0 { 9 } else { 0 };
+        }
+        let end = u64::from(at);
+        let lookups = |compact: bool, threads: usize| -> Vec<Option<u64>> {
+            let storage = LinkStorage::new();
+            let frags = storage.retain(frags.clone()).as_slice();
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| {
+                    let map = FragMap::new(&storage, OutputSectionId::from_u32(0), frags, compact);
+                    (0..end + 8)
+                        .step_by(3)
+                        .map(|at| map.map_offset(at).ok())
+                        .collect()
+                })
+        };
+        for compact in [false, true] {
+            assert!(
+                lookups(compact, 1) == lookups(compact, 4),
+                "compact {compact}"
+            );
+        }
     }
 
     #[test]
