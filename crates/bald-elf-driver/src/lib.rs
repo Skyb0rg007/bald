@@ -37,15 +37,22 @@ fn two_stage_plan(
     workers: bald_env::WorkerConfig,
     automatic_route: Option<AutomaticRoute>,
 ) -> Option<TwoStagePlan> {
-    automatic_route.map(|plan| TwoStagePlan {
-        bootstrap_workers: plan.bootstrap_workers,
-        post_workers: plan.post_workers,
-        lifecycle: if pool::allows_automatic_route(workers, requested_threads) {
-            route::PoolLifecycle::Precreated
-        } else {
-            route::PoolLifecycle::Fresh
-        },
-        late_post: plan.late_post,
+    let automatic = pool::allows_automatic_route(workers, requested_threads);
+    automatic_route.map(|plan| {
+        let fresh = automatic
+            .then(|| pool::fresh_output_widths(plan.post_workers))
+            .flatten();
+        TwoStagePlan {
+            bootstrap_workers: plan.bootstrap_workers,
+            post_workers: fresh.map_or(plan.post_workers, |(link, _)| link),
+            lifecycle: if automatic {
+                route::PoolLifecycle::Precreated
+            } else {
+                route::PoolLifecycle::Fresh
+            },
+            late_post: plan.late_post,
+            write_workers: fresh.map(|(_, write)| write),
+        }
     })
 }
 
@@ -632,6 +639,9 @@ fn link_full_two_stage<'arg: 'link, 'link>(
             && let Some(phase) = refinement_phase
         {
             timer.exclude(|| record.observe_pool_refinement(phase, intermediate_workers));
+        }
+        if refinement_phase.is_none() {
+            prepared.write_workers = plan.write_workers;
         }
         finish_link_expanded(
             input_context,

@@ -306,6 +306,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         timer.exclude(|| record.observe_live(&files, &dsos));
     }
     Ok(PreparedLink {
+        write_workers: None,
         undefined,
         archive_counts,
         excluded_lto_symbols,

@@ -434,6 +434,12 @@ impl RoutingPolicy {
 
     /// Apply the measured SMT sibling ceiling without capping physical cores.
     #[inline]
+    /// The byte-large route's width.
+    pub fn wide_workers(self) -> usize {
+        self.widths.wide
+    }
+
+    #[inline]
     pub fn cap_default_workers(self, workers: usize, logical_per_core: usize) -> usize {
         if logical_per_core > 1 {
             workers.min(self.widths.smt_ceiling)

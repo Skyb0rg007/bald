@@ -10,6 +10,8 @@ pub struct TwoStagePlan {
     pub post_workers: usize,
     pub lifecycle: route::PoolLifecycle,
     pub late_post: Option<LatePostRoute>,
+    /// The output write's width when narrower than the link's.
+    pub write_workers: Option<usize>,
 }
 
 pub struct PreparedLink<'link> {
@@ -31,4 +33,6 @@ pub struct PreparedLink<'link> {
     pub excluded_lto_symbols: lto::ExcludedLtoSymbols,
     pub route_record: Option<route::WorkloadRecord>,
     pub layout_prepopulate: Option<LayoutPrepopulate>,
+    /// The output write's width when narrower than the link pool's.
+    pub write_workers: Option<usize>,
 }
