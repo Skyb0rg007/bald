@@ -1,0 +1,12 @@
+[package]
+name = "bald-veneer-bins"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-parallel-write = { path = "../bald-parallel-write" }
+rayon.workspace = true
+
+[lints]
+workspace = true

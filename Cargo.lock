@@ -2682,6 +2682,7 @@ dependencies = [
  "bald-ppc64-calls",
  "bald-reloc-scan-ppc32",
  "bald-reloc-scan-ppc64",
+ "bald-veneer-bins",
  "bald-veneer-ranges",
  "bald-veneer-routes",
  "rayon",
@@ -5902,6 +5903,15 @@ dependencies = [
  "bald-output-io",
  "libc",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-veneer-bins"
+version = "0.1.0"
+dependencies = [
+ "bald-layout-merge-types",
+ "bald-parallel-write",
+ "rayon",
 ]
 
 [[package]]

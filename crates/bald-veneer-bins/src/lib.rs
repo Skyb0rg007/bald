@@ -1,22 +1,49 @@
 //! Branch sites bucketed by output section and address, so that each thunk
 //! group scans only the calls of its own batch rather than every call.
 
-use crate::Call;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use rayon::prelude::*;
 
 const SHIFT: u32 = 20;
 
+/// One branch relocation of a thunk-capable output section.
+#[derive(Clone, Copy)]
+pub struct Call {
+    pub out_sec: OutputSectionId,
+    /// Position among all branches in command-line order; planning sets it
+    /// for the calls it keeps.
+    pub index: u32,
+    pub site: u64,
+    pub target: u64,
+}
+
+/// Consecutive file ranges of about `size` calls each, given each file's
+/// first call index and the total (`bases`). Flattening Chrome's nine
+/// million calls cost more than walking them in place.
+#[must_use]
+pub fn call_chunks(bases: &[usize], size: usize) -> Vec<std::ops::Range<usize>> {
+    let files = bases.len().saturating_sub(1);
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    for file in 0..files {
+        if bases[file + 1] - bases[start] >= size || file + 1 == files {
+            chunks.push(start..file + 1);
+            start = file + 1;
+        }
+    }
+    chunks
+}
+
 /// One branch in bin order, carried inline so that batch scans need not
 /// index a flattened call list.
 #[derive(Clone, Copy)]
-pub(crate) struct Binned {
-    pub(crate) site: u64,
-    pub(crate) target: u64,
-    pub(crate) index: u32,
+pub struct Binned {
+    pub site: u64,
+    pub target: u64,
+    pub index: u32,
 }
 
-pub(crate) struct Bins {
+pub struct Bins {
     /// Each planned output section's first bin and bin count.
     runs: Vec<(usize, usize)>,
     /// Rank of each output section in `runs`.
@@ -27,11 +54,11 @@ pub(crate) struct Bins {
 }
 
 impl Bins {
-    pub(crate) fn new(
+    #[must_use]
+    pub fn new(
         by_file: &[Vec<Call>],
         outputs: &[OutputSectionId],
         outsecs: &[OutputSection],
-        keep: impl Fn(&Call) -> bool + Sync,
     ) -> Self {
         let mut ranks = vec![u32::MAX; outsecs.len()];
         let mut runs = Vec::with_capacity(outputs.len());
@@ -47,14 +74,20 @@ impl Bins {
             let offset = call.site.wrapping_sub(outsecs[call.out_sec.index()].addr);
             first + ((offset >> SHIFT) as usize).min(count - 1)
         };
-        let total: usize = by_file.iter().map(Vec::len).sum();
+        let mut bases = Vec::with_capacity(by_file.len() + 1);
+        let mut total = 0;
+        for calls in by_file {
+            bases.push(total);
+            total += calls.len();
+        }
+        bases.push(total);
         let size = total.div_ceil(rayon::current_num_threads()).max(1 << 16);
-        let chunks = crate::call_chunks(by_file, size);
+        let chunks = call_chunks(&bases, size);
         let histograms: Vec<Vec<usize>> = chunks
             .par_iter()
-            .map(|(files, _)| {
+            .map(|files| {
                 let mut histogram = vec![0usize; bins];
-                for call in by_file[files.clone()].iter().flatten().filter(|c| keep(c)) {
+                for call in by_file[files.clone()].iter().flatten() {
                     histogram[bin(call)] += 1;
                 }
                 histogram
@@ -77,16 +110,13 @@ impl Bins {
         chunks
             .par_iter()
             .zip(cursors)
-            .for_each(|((files, base), mut cursor)| {
-                for (offset, call) in by_file[files.clone()].iter().flatten().enumerate() {
-                    if !keep(call) {
-                        continue;
-                    }
+            .for_each(|(files, mut cursor)| {
+                for call in by_file[files.clone()].iter().flatten() {
                     let slot = &mut cursor[bin(call)];
                     let binned = Binned {
                         site: call.site,
                         target: call.target,
-                        index: (base + offset) as u32,
+                        index: call.index,
                     };
                     // SAFETY: each chunk owns its cursor ranges, which
                     // partition `order`.
@@ -110,14 +140,14 @@ impl Bins {
     }
 
     /// Calls whose bins overlap offsets `lower..upper` of `output`.
-    pub(crate) fn between(&self, output: OutputSectionId, lower: u64, upper: u64) -> &[Binned] {
+    pub fn between(&self, output: OutputSectionId, lower: u64, upper: u64) -> &[Binned] {
         let start = self.bounds[self.bin(output, lower)];
         let end = self.bounds[self.bin(output, upper.saturating_sub(1).max(lower)) + 1];
         &self.order[start..end]
     }
 
     /// Bins of `output` from the one holding `lower` onwards, in address order.
-    pub(crate) fn from(
+    pub fn from(
         &self,
         output: OutputSectionId,
         lower: u64,
