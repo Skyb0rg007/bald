@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
 bald-ppc32-attributes = { path = "../bald-ppc32-attributes" }
 bald-arm-attributes = { path = "../bald-arm-attributes" }
 bald-arm-exidx = { path = "../bald-arm-exidx" }

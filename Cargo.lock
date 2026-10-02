@@ -1991,6 +1991,7 @@ dependencies = [
  "bald-ppc32-attributes",
  "bald-resolve-types",
  "bald-script-sections",
+ "rayon",
  "rustc-hash",
 ]
 

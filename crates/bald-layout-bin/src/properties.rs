@@ -1,6 +1,7 @@
 //! `.note.gnu.property` merging and the CET requests that adjust it.
 
 use anyhow::{Result, bail};
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_args_elf::{CetOptions, CetReport};
@@ -35,14 +36,22 @@ pub(crate) fn merge(
     } else {
         Vec::new()
     };
-    for &section in property_inputs {
+    // Every object's note is cold: read and parse them in parallel (Chrome
+    // arm64: 10 ms on one thread), then merge in input order.
+    let parsed = property_inputs
+        .par_iter()
+        .map(|&section| -> Result<Vec<(u32, u32)>> {
+            let file = &files[section.file().index()];
+            let data = file.section_bytes(section.section().index())?;
+            Ok(parse_gnu_properties(data, file.big_endian))
+        })
+        .collect::<Vec<_>>();
+    for (&section, properties) in property_inputs.iter().zip(parsed) {
         debug_assert!(section.file().get() < u32::MAX);
         // SAFETY: finish_link_expanded bounds the finalized file count to
         // u32::MAX, so every zero-based FileId is at most u32::MAX - 1.
         let fi = unsafe { std::num::NonZeroU32::new_unchecked(section.file().get() + 1) };
-        let data = files[section.file().index()].section_bytes(section.section().index())?;
-        let big = files[section.file().index()].big_endian;
-        for (kind, value) in parse_gnu_properties(data, big) {
+        for (kind, value) in properties? {
             if is_and_property(kind) {
                 let e = and_props.entry(kind).or_insert((u32::MAX, 0, None));
                 e.0 &= value;

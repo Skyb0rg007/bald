@@ -22,7 +22,12 @@ pub fn sort_by_position<T: Ord + Copy + Send + Sync>(
         items.par_sort_unstable();
         return;
     }
-    let sorted = distribute(items, &position, |range| range.sort_unstable());
+    let sorted = distribute(
+        items,
+        &position,
+        |range| range.sort_unstable(),
+        |range| range.par_sort_unstable(),
+    );
     *items = sorted;
 }
 
@@ -32,7 +37,12 @@ pub fn sort_slice_by_key<T: Copy + Send + Sync>(items: &mut [T], key: impl Fn(&T
         items.par_sort_unstable_by_key(&key);
         return;
     }
-    let sorted = distribute(items, &key, |range| range.sort_unstable_by_key(&key));
+    let sorted = distribute(
+        items,
+        &key,
+        |range| range.sort_unstable_by_key(&key),
+        |range| range.par_sort_unstable_by_key(&key),
+    );
     let chunk = items.len().div_ceil(rayon::current_num_threads() * 4);
     items
         .par_chunks_mut(chunk)
@@ -40,24 +50,28 @@ pub fn sort_slice_by_key<T: Copy + Send + Sync>(items: &mut [T], key: impl Fn(&T
         .for_each(|(items, sorted)| items.copy_from_slice(sorted));
 }
 
-/// `items` distributed into position ranges, each then sorted by `sort`.
+/// `items` distributed into position ranges, each then sorted by `sort`,
+/// or by `large_sort` if it is much larger than the rest.
 fn distribute<T: Copy + Send + Sync>(
     items: &[T],
     position: &(impl Fn(&T) -> u64 + Sync),
     sort: impl Fn(&mut [T]) + Sync,
+    large_sort: impl Fn(&mut [T]) + Sync,
 ) -> Vec<T> {
     let n = items.len();
-    let (low, high) = items
-        .par_iter()
-        .map(|item| {
-            let at = position(item);
-            (at, at)
-        })
-        .reduce(|| (u64::MAX, 0), |a, b| (a.0.min(b.0), a.1.max(b.1)));
-    // About a thousand items per bucket.
+    // About a thousand items per bucket, split at sampled positions: a few
+    // outlying positions would otherwise put nearly every item in one
+    // bucket of an even split (Chrome debug's .eh_frame_hdr table).
     let buckets = (n >> 10).next_power_of_two();
-    let span = u128::from(high - low) + 1;
-    let bucket = |item: &T| (u128::from(position(item) - low) * buckets as u128 / span) as usize;
+    let mut sample: Vec<u64> = (0..buckets * 8)
+        .map(|index| position(&items[index * n / (buckets * 8)]))
+        .collect();
+    sample.sort_unstable();
+    let splitters: Vec<u64> = (1..buckets).map(|bucket| sample[bucket * 8]).collect();
+    let bucket = |item: &T| {
+        let at = position(item);
+        splitters.partition_point(|&splitter| splitter <= at)
+    };
     let chunk = n.div_ceil(rayon::current_num_threads() * 4);
     let mut counts: Vec<Vec<usize>> = items
         .par_chunks(chunk)
@@ -114,7 +128,16 @@ fn distribute<T: Copy + Send + Sync>(
         ranges.push(range);
         rest = tail;
     }
-    ranges.into_par_iter().for_each(&sort);
+    // A bucket of many equal positions can still be large: sort those with
+    // rayon's own parallel sort instead.
+    let large = 8 * n / buckets;
+    ranges.into_par_iter().for_each(|range| {
+        if range.len() > large {
+            large_sort(range);
+        } else {
+            sort(range);
+        }
+    });
     sorted
 }
 
@@ -131,8 +154,21 @@ mod tests {
             state ^= state << 17;
             state
         };
-        for (n, range) in [(10, 100), (400_000, 1 << 40), (300_000, 50), (500_000, 1)] {
-            let mut items: Vec<(u64, u64)> = (0..n).map(|_| (next() % range, next())).collect();
+        for (n, range) in [
+            (10, 100),
+            (400_000, 1 << 40),
+            (300_000, 50),
+            (500_000, 1),
+            (400_000, 0),
+        ] {
+            // Range 0: clustered positions with a few far outliers.
+            let mut items: Vec<(u64, u64)> = (0..n)
+                .map(|i| match range {
+                    0 if i % 1000 == 0 => (u64::MAX - next() % 1000, next()),
+                    0 => (next() % 100_000, next()),
+                    _ => (next() % range, next()),
+                })
+                .collect();
             let mut expected = items.clone();
             expected.sort_unstable();
             sort_by_position(&mut items, |&(at, _)| at);

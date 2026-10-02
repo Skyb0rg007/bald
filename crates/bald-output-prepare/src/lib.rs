@@ -102,8 +102,9 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         let section_jobs = jobs
             .get_mut(range)
             .internal_context("internal error: copy-job span exceeds the job table")?;
+        // Debug links have millions of jobs: check their order in parallel.
         if section_jobs
-            .windows(2)
+            .par_windows(2)
             .any(|pair| pair[0].output.start() > pair[1].output.start())
         {
             // ClickHouse orders a million jobs: sorting them on one thread
