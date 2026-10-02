@@ -217,32 +217,40 @@ fn collect_history_events<'link>(
                 }
             }
         }
-        let mut consider = |name| {
+        // Chrome's DSOs hold hundreds of thousands of cold names: filter and
+        // look them up in parallel. Both sets only answer membership, so the
+        // order they fill in does not matter.
+        let consider = |name: &[u8]| {
             if !filter.may_contain(name) {
-                return;
+                return None;
             }
-            let Some(global_index) = resolution.lookup_idx(name) else {
-                return;
-            };
+            let global_index = resolution.lookup_idx(name)?;
             let final_common = matches!(
                 resolution.globals[global_index.index()].def,
                 Definition::Common { .. }
             );
-            if final_common || historical_globals.contains(&global_index) {
+            let relevant = final_common || historical_globals.contains(&global_index);
+            let common = final_common || prior_common_globals.contains(&global_index);
+            (relevant || common).then_some((global_index, relevant, common))
+        };
+        let found: Vec<(GlobalId, bool, bool)> = dsos
+            .par_iter()
+            .flat_map(|dso| {
+                let refs = dso
+                    .refs
+                    .par_iter()
+                    .filter(|reference| reference.kind == DsoRefKind::Strong)
+                    .filter_map(|reference| consider(reference.name));
+                let defs = dso.defs.par_iter().filter_map(|(name, _)| consider(name));
+                refs.chain(defs)
+            })
+            .collect();
+        for (global_index, relevant, common) in found {
+            if relevant {
                 relevant_globals.insert(global_index);
             }
-            if final_common || prior_common_globals.contains(&global_index) {
+            if common {
                 common_globals.insert(global_index);
-            }
-        };
-        for dso in dsos {
-            for reference in &dso.refs {
-                if reference.kind == DsoRefKind::Strong {
-                    consider(reference.name);
-                }
-            }
-            for name in dso.defs.keys() {
-                consider(name);
             }
         }
     }

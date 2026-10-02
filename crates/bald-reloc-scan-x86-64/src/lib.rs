@@ -30,6 +30,7 @@ use bald_reloc_scan::{
     X86ScanOptions, classify_gotpcrel, gotpcrel_relaxable, gottpoff_relaxable, target_of,
     tlsdesc_relaxable, tlsgd_relaxable, tlsld_form,
 };
+use rayon::prelude::*;
 use std::mem::MaybeUninit;
 
 // Per-type class byte, so the common scan path settles most relocations with
@@ -684,8 +685,13 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         self.record_got_need(cursor, global, demands)
     }
 
-    fn scan_sections(&self, placements: &[Placement], demands: &mut Demands) -> Result<()> {
-        for (section_index, placement) in placements.iter().enumerate() {
+    fn scan_sections(
+        &self,
+        placements: &[Placement],
+        sections: std::ops::Range<usize>,
+        demands: &mut Demands,
+    ) -> Result<()> {
+        for (section_index, placement) in sections.clone().zip(&placements[sections]) {
             if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC {
                 continue;
             }
@@ -725,10 +731,72 @@ pub fn scan_file_x86_64(
     placements: &[Placement],
 ) -> Result<ScanResult> {
     let scan = FileScan::new(inputs, options, file, object);
-    let mut demands = Demands::new();
-    if options.has_interposable {
-        demands.import_filter.enable();
+    let new_demands = || {
+        let mut demands = Demands::new();
+        if options.has_interposable {
+            demands.import_filter.enable();
+        }
+        demands
+    };
+    let ranges = split_sections(object, placements);
+    if ranges.len() <= 1 {
+        let mut demands = new_demands();
+        scan.scan_sections(placements, 0..placements.len(), &mut demands)?;
+        return Ok(demands.finish());
     }
-    scan.scan_sections(placements, &mut demands)?;
+    // One large object (Firefox has a few) held a worker for 10 ms after
+    // the rest had finished. Its section ranges scan in parallel; their
+    // demands concatenate in section order, so the first-occurrence
+    // deduplication in `finish` gives the serial result.
+    let parts = ranges
+        .into_par_iter()
+        .map(|sections| {
+            let mut demands = new_demands();
+            scan.scan_sections(placements, sections, &mut demands)?;
+            Ok(demands)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut demands = new_demands();
+    for part in parts {
+        demands.got.extend(part.got);
+        demands.ifuncs.extend(part.ifuncs);
+        demands.imports.extend(part.imports);
+        demands.absolute.extend(part.absolute);
+    }
     Ok(demands.finish())
+}
+
+/// Section ranges of about 2 MiB of placed section bytes, for an object
+/// with at least 8 MiB of them; otherwise none, and the object scans whole.
+fn split_sections(object: &ObjectFile, placements: &[Placement]) -> Vec<std::ops::Range<usize>> {
+    const SPLIT: u64 = 8 << 20;
+    const PART: u64 = 2 << 20;
+    let weight = |index: usize, placement: &Placement| {
+        if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC {
+            0
+        } else {
+            object.sections.get(index).map_or(0, |shdr| shdr.sh_size)
+        }
+    };
+    let total: u64 = placements
+        .iter()
+        .enumerate()
+        .map(|(index, placement)| weight(index, placement))
+        .sum();
+    if total < SPLIT || rayon::current_num_threads() == 1 {
+        return Vec::new();
+    }
+    let mut ranges = Vec::new();
+    let (mut start, mut bytes) = (0, 0);
+    for (index, placement) in placements.iter().enumerate() {
+        bytes += weight(index, placement);
+        if bytes >= PART {
+            ranges.push(start..index + 1);
+            (start, bytes) = (index + 1, 0);
+        }
+    }
+    if start < placements.len() {
+        ranges.push(start..placements.len());
+    }
+    ranges
 }
