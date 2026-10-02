@@ -337,32 +337,58 @@ pub fn apply_link_order(
     // here. Every link without such a section skips the whole pass.
     let mut link_order_targets: Vec<LinkOrderTarget> = Vec::new();
     if !link_order_inputs.is_empty() && !relocatable {
+        // ClickHouse's XRay tables are 550k sections: look their placements
+        // up in parallel, then group the compact result in order.
+        let outputs: Vec<Option<OutputSectionId>> = link_order_inputs
+            .par_iter()
+            .map(|section| {
+                placements[section.file().index()][section.section().index()]
+                    .out_sec
+                    .output_section()
+            })
+            .collect();
         let mut by_out: FxHashMap<OutputSectionId, Vec<InputSectionId>> = FxHashMap::default();
-        for &section in link_order_inputs {
-            let p = &placements[section.file().index()][section.section().index()];
-            let Some(output_section) = p.out_sec.output_section() else {
-                continue; // dropped, or folded into another section
-            };
-            by_out.entry(output_section).or_default().push(section);
+        for (&section, output_section) in link_order_inputs.iter().zip(outputs) {
+            // None: dropped, or folded into another section.
+            if let Some(output_section) = output_section {
+                by_out.entry(output_section).or_default().push(section);
+            }
         }
         // How many sections landed in each of those output sections in
         // total: reordering is only safe if the link-order inputs are all of
         // them, which is how a compiler emits these but not something to
         // assume. One pass over the placements, and only for a link that has
         // such a section at all.
-        let mut total: FxHashMap<OutputSectionId, usize> =
-            by_out.keys().map(|&section| (section, 0usize)).collect();
-        for file in placements.iter() {
-            for p in file.iter() {
-                if let Some(output_section) = p.out_sec.output_section()
-                    && let Some(n) = total.get_mut(&output_section)
-                {
-                    *n += 1;
-                }
-            }
-        }
+        // ClickHouse has millions of placements: count them per file in
+        // parallel, into a dense slot per watched output section.
         let mut outs: Vec<OutputSectionId> = by_out.keys().copied().collect();
         outs.sort_unstable();
+        let mut slot = vec![u32::MAX; outsecs.secs.len()];
+        for (i, out) in outs.iter().enumerate() {
+            slot[out.index()] = i as u32;
+        }
+        let counts = placements
+            .par_iter()
+            .map(|file| {
+                let mut counts = vec![0usize; outs.len()];
+                for p in file.iter() {
+                    if let Some(output_section) = p.out_sec.output_section()
+                        && let Some(&i) = slot.get(output_section.index())
+                        && i != u32::MAX
+                    {
+                        counts[i as usize] += 1;
+                    }
+                }
+                counts
+            })
+            .reduce(
+                || vec![0usize; outs.len()],
+                |mut a, b| {
+                    a.iter_mut().zip(b).for_each(|(a, b)| *a += b);
+                    a
+                },
+            );
+        let total: FxHashMap<OutputSectionId, usize> = outs.iter().copied().zip(counts).collect();
         for out_idx in outs {
             let contribs = by_out.remove(&out_idx).unwrap();
             let name = String::from_utf8_lossy(&outsecs.secs[out_idx.index()].name).into_owned();
@@ -384,29 +410,6 @@ pub fn apply_link_order(
                     .output_section()
                     .map(|section| (section, p.offset))
             };
-            // All of them must describe sections in ONE output section, or
-            // the single sh_link the header carries would be a lie.
-            let mut target_sec = None;
-            let mut mixed = false;
-            for &section in &contribs {
-                if let Some((t, _)) = target_of(section) {
-                    match target_sec {
-                        None => target_sec = Some(t),
-                        Some(prev) if prev != t => mixed = true,
-                        _ => {}
-                    }
-                }
-            }
-            if mixed {
-                diagnostics.warn(format_args!(
-                    "{name}: its SHF_LINK_ORDER sections point into several output sections"
-                ));
-            } else if let Some(t) = target_sec {
-                link_order_targets.push(LinkOrderTarget {
-                    section: out_idx,
-                    target: t,
-                });
-            }
             // Keys are unique (the section is last), so an unstable parallel
             // sort of precomputed keys gives the same order.
             let mut keyed: Vec<_> = contribs
@@ -420,13 +423,39 @@ pub fn apply_link_order(
                     )
                 })
                 .collect();
+            // All of them must describe sections in ONE output section, or
+            // the single sh_link the header carries would be a lie. The keys
+            // are still in input order: the first target found names it.
+            let mut targets = keyed.iter().filter(|key| !key.0).map(|key| key.1.0);
+            let target_sec = targets.next();
+            let mixed = target_sec.is_some_and(|first| targets.any(|t| t != first));
+            if mixed {
+                diagnostics.warn(format_args!(
+                    "{name}: its SHF_LINK_ORDER sections point into several output sections"
+                ));
+            } else if let Some(t) = target_sec {
+                link_order_targets.push(LinkOrderTarget {
+                    section: out_idx,
+                    target: t,
+                });
+            }
             keyed.par_sort_unstable();
-            outsecs.secs[out_idx.index()].size = lay_out(
-                files,
-                deletions,
-                placements,
-                keyed.into_iter().map(|(_, _, section)| section),
-            );
+            // `lay_out`, with each section's (cold) header read in parallel.
+            let geometry: Vec<(u64, u64)> = keyed
+                .par_iter()
+                .map(|&(_, _, section)| {
+                    let (size, align) =
+                        files[section.file().index()].section_geometry(section.section().index());
+                    (size - deletions.total(section), align)
+                })
+                .collect();
+            let mut size = 0u64;
+            for (&(_, _, section), (sec_size, align)) in keyed.iter().zip(geometry) {
+                size = bald_arithmetic::align_up_pow2(size, align);
+                placements[section.file().index()][section.section().index()].offset = size;
+                size += sec_size;
+            }
+            outsecs.secs[out_idx.index()].size = size;
         }
     }
     link_order_targets
