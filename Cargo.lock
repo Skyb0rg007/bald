@@ -2425,6 +2425,7 @@ dependencies = [
  "bald-layout-types",
  "bald-resolve-types",
  "bald-version-script",
+ "rayon",
  "rustc-hash",
 ]
 
@@ -2472,6 +2473,7 @@ dependencies = [
  "bald-input-types",
  "bald-parallel-write",
  "bytemuck",
+ "rayon",
 ]
 
 [[package]]
@@ -4398,6 +4400,7 @@ name = "bald-output-prepare"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-bucket-sort",
  "bald-elf",
  "bald-error",
  "bald-input-cache-state",

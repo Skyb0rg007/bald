@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::{VER_FLG_BASE, VER_NDX_GLOBAL, VER_NDX_LOCAL, VERSYM_HIDDEN};
@@ -14,7 +15,27 @@ use crate::base::{append_string, dynamic_metadata};
 pub struct Definitions {
     pub exports: Vec<GlobalId>,
     pub records: Vec<VerDef>,
-    pub by_global: FxHashMap<GlobalId, u16>,
+    /// Each version-script node's version index.
+    pub node_versions: Vec<u16>,
+    /// `.symver` bindings, which win over the script.
+    pub explicit_versions: FxHashMap<GlobalId, u16>,
+}
+
+impl Definitions {
+    /// The version an export is defined under, given the export-to-node map
+    /// these definitions were built from. Large shared links export over a
+    /// million symbols, so the versions are found here, in parallel, rather
+    /// than collected into one map up front.
+    pub fn version(&self, export_node: &FxHashMap<GlobalId, usize>, global: GlobalId) -> u16 {
+        self.explicit_versions
+            .get(&global)
+            .copied()
+            .or_else(|| {
+                let node = *export_node.get(&global)?;
+                self.node_versions.get(node).copied()
+            })
+            .unwrap_or(VER_NDX_GLOBAL)
+    }
 }
 
 pub fn build_definitions(
@@ -22,7 +43,6 @@ pub fn build_definitions(
     script: Option<&VersionScript>,
     base_name: &str,
     exports: Vec<GlobalId>,
-    export_node: &FxHashMap<GlobalId, usize>,
     explicit_versions: &FxHashMap<GlobalId, (Vec<u8>, bool)>,
 ) -> Result<Definitions> {
     let named_definition_count = script
@@ -48,7 +68,7 @@ pub fn build_definitions(
             )
         });
     crate::base::validate_dynstr_growth(dynstr.len(), definition_names, "version definition")?;
-    let mut export_versions = FxHashMap::default();
+    let mut explicit = FxHashMap::default();
     let mut records = Vec::new();
     let mut node_indices = Vec::new();
     let mut version_by_name = FxHashMap::default();
@@ -95,20 +115,11 @@ pub fn build_definitions(
             node_indices = vec![VER_NDX_GLOBAL; script.nodes.len()];
         }
     }
-    // Large shared links export over a million symbols; growing the map
-    // one rehash at a time dominated this pass.
-    export_versions.reserve(export_node.len());
-    for (&global_index, &node) in export_node {
-        let version = node_indices.get(node).copied().unwrap_or(VER_NDX_GLOBAL);
-        if version != VER_NDX_GLOBAL {
-            export_versions.insert(global_index, version);
-        }
-    }
     // Explicit `.symver` wins over the version-script node. A single `@`
     // marks a non-default binding hidden from unversioned lookup.
     for (&global_index, (version, default)) in explicit_versions {
         if let Some(&index) = version_by_name.get(version) {
-            export_versions.insert(
+            explicit.insert(
                 global_index,
                 if *default {
                     index
@@ -121,7 +132,8 @@ pub fn build_definitions(
     Ok(Definitions {
         exports,
         records,
-        by_global: export_versions,
+        node_versions: node_indices,
+        explicit_versions: explicit,
     })
 }
 
@@ -133,7 +145,8 @@ pub struct Requirements {
 pub struct RequirementInputs<'a, 'link> {
     pub dynsyms: &'a [GlobalId],
     pub verdefs: &'a [VerDef],
-    pub export_versions: &'a FxHashMap<GlobalId, u16>,
+    pub definitions: &'a Definitions,
+    pub export_node: &'a FxHashMap<GlobalId, usize>,
     pub alias_versions: Vec<Option<(DsoId, &'link [u8])>>,
     pub relr_provider: Option<DsoId>,
 }
@@ -157,10 +170,19 @@ pub fn build_requirements<'link>(
             .and_then(|symbol| symbol.version)
             .map(|version| (dso, version))
     };
-    let mut unique_requirements: FxHashSet<(DsoId, &'link [u8])> = inputs
+    // Each symbol's provider (a cold DSO table probe) or export version,
+    // found once and in parallel: TensorFlow exports half a million.
+    let provided: Vec<Result<(DsoId, &'link [u8]), u16>> = inputs
         .dynsyms
+        .par_iter()
+        .map(|&global_index| {
+            provider_version(global_index)
+                .ok_or_else(|| inputs.definitions.version(inputs.export_node, global_index))
+        })
+        .collect();
+    let mut unique_requirements: FxHashSet<(DsoId, &'link [u8])> = provided
         .iter()
-        .filter_map(|&global_index| provider_version(global_index))
+        .filter_map(|provided| provided.ok())
         .collect();
     unique_requirements.extend(inputs.alias_versions.iter().flatten().copied());
     if let Some(dso) = inputs.relr_provider {
@@ -198,26 +220,18 @@ pub fn build_requirements<'link>(
     // Verdef and verneed share one index space. Named definitions occupy the
     // first indices after the base version.
     let mut next_version = 2 + named_definition_count as u16;
-    for &global_index in inputs.dynsyms {
-        let version = provider_version(global_index).map_or_else(
-            || {
-                inputs
-                    .export_versions
-                    .get(&global_index)
-                    .copied()
-                    .unwrap_or(VER_NDX_GLOBAL)
-            },
-            |(dso, name)| {
-                intern_requirement(
-                    dynstr,
-                    &mut per_dso,
-                    &mut seen,
-                    &mut next_version,
-                    dso,
-                    name,
-                )
-            },
-        );
+    for &provided in &provided {
+        let version = match provided {
+            Ok((dso, name)) => intern_requirement(
+                dynstr,
+                &mut per_dso,
+                &mut seen,
+                &mut next_version,
+                dso,
+                name,
+            ),
+            Err(version) => version,
+        };
         versym.push(version);
     }
     for version in inputs.alias_versions {

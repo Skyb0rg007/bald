@@ -95,7 +95,6 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         options.version_script,
         options.soname.unwrap_or(options.output_basename),
         exports,
-        &export_node,
         &explicit_ver,
     )?;
     let mut symbols = dynsym::build(
@@ -178,7 +177,8 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         versions::RequirementInputs {
             dynsyms: &symbols.dynsyms,
             verdefs: &definitions.records,
-            export_versions: &definitions.by_global,
+            definitions: &definitions,
+            export_node: &export_node,
             alias_versions: aliases.versions,
             relr_provider,
         },

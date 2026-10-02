@@ -177,7 +177,13 @@ fn detect_inner<'input>(
     let mut first_unknown: Option<&Path> = None;
     let mut first_bitcode: Option<&Path> = None;
     let mut saw_module_definition = false;
-    for input in inputs {
+    // The first object normally decides, so the first inputs are read in
+    // turn. TensorFlow's link names 2,415 archives first, and opening them
+    // one by one took 33 ms: the rest are read in parallel, then judged in
+    // order as before.
+    const SERIAL: usize = 16;
+    let mut later: Vec<Option<std::io::Result<Header>>> = Vec::new();
+    for (index, input) in inputs.iter().enumerate() {
         let path = match &input.kind {
             InputKind::Framework(_) => return Detection::Recognized(InputFormat::Macho),
             InputKind::Lib(_) => continue,
@@ -187,18 +193,18 @@ fn detect_inner<'input>(
             saw_module_definition = true;
             continue;
         }
-        let mut file = match std::fs::File::open(bald_chroot::resolve(path)) {
-            Ok(file) => file,
-            Err(source) => {
-                return Detection::Unreadable(UnreadableInput { path, source });
+        let read = if index < SERIAL {
+            read_header(path)
+        } else {
+            if later.is_empty() {
+                later = read_headers(&inputs[SERIAL..], pe_definitions);
             }
+            later[index - SERIAL]
+                .take()
+                .expect("every later file input has a header result")
         };
-        // Mach-O, fat, ELF, bitcode and ar need at most eight bytes and COFF
-        // 20, but bigobj's distinguishing class ID extends beyond that: read
-        // the largest supported header.
-        let mut header = [0u8; 56];
-        let n = match file.read(&mut header) {
-            Ok(n) => n,
+        let (header, n) = match read {
+            Ok(header) => header,
             Err(source) => {
                 return Detection::Unreadable(UnreadableInput { path, source });
             }
@@ -241,6 +247,51 @@ fn detect_inner<'input>(
             path: first_unknown,
         }
     }
+}
+
+/// An input's first bytes and how many were read. Mach-O, fat, ELF,
+/// bitcode and ar need at most eight bytes and COFF 20, but bigobj's
+/// distinguishing class ID extends beyond that: read the largest supported
+/// header.
+type Header = ([u8; 56], usize);
+
+fn read_header(path: &Path) -> std::io::Result<Header> {
+    let mut file = std::fs::File::open(bald_chroot::resolve(path))?;
+    let mut header = [0u8; 56];
+    let n = file.read(&mut header)?;
+    Ok((header, n))
+}
+
+/// `read_header` for every file input of `inputs` that detection would read,
+/// on up to 16 threads; `None` for the rest.
+fn read_headers(
+    inputs: &[Input<'_>],
+    pe_definitions: &[PathBuf],
+) -> Vec<Option<std::io::Result<Header>>> {
+    let read = |input: &Input<'_>| match &input.kind {
+        InputKind::File(path) => {
+            let path = Path::new(path.as_ref());
+            (!is_module_definition_input(pe_definitions, path)).then(|| read_header(path))
+        }
+        _ => None,
+    };
+    let workers = (inputs.len() / 64).clamp(1, 16);
+    if workers == 1 {
+        return inputs.iter().map(read).collect();
+    }
+    let chunk = inputs.len().div_ceil(workers);
+    let mut headers: Vec<Option<std::io::Result<Header>>> =
+        std::iter::repeat_with(|| None).take(inputs.len()).collect();
+    std::thread::scope(|scope| {
+        for (out, inputs) in headers.chunks_mut(chunk).zip(inputs.chunks(chunk)) {
+            scope.spawn(move || {
+                for (out, input) in out.iter_mut().zip(inputs) {
+                    *out = read(input);
+                }
+            });
+        }
+    });
+    headers
 }
 
 #[cfg(test)]

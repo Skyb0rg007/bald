@@ -340,16 +340,21 @@ fn mark_referenced_dso_definitions(
             referenced[global_index.index()] = true;
             filter.insert(resolution.globals[global_index.index()].name);
         }
-        for dso in dsos {
-            for &name in dso.defs.keys() {
-                if filter.may_contain(name)
-                    && let Some(global_index) = resolution.lookup_idx(name)
-                    && referenced[global_index.index()]
-                {
-                    relevant.insert(global_index);
-                }
-            }
-        }
+        // Every DSO definition is a cold probe: check them in parallel; the
+        // set does not depend on order.
+        let defined: Vec<GlobalId> = dsos
+            .par_iter()
+            .flat_map(|dso| {
+                dso.defs.par_iter().filter_map(|(&name, _)| {
+                    if !filter.may_contain(name) {
+                        return None;
+                    }
+                    let global_index = resolution.lookup_idx(name)?;
+                    referenced[global_index.index()].then_some(global_index)
+                })
+            })
+            .collect();
+        relevant.extend(defined);
     }
 }
 
@@ -419,10 +424,19 @@ fn walk_occurrences<'link>(
             apply_definitions_before(position, dsos, resolution, state, schedule);
         }
         let already_available = state.available_dsos.contains(&identities[index]);
-        let demanded_directly = state
-            .unresolved
-            .keys()
-            .any(|name| dso.defs.contains_key(*name));
+        // Whether any unresolved name is defined here: probe from the smaller
+        // side. TensorFlow walks 1,166 DSOs with 10k unresolved names, most
+        // DSOs defining far fewer.
+        let demanded_directly = if dso.defs.len() < state.unresolved.len() {
+            dso.defs
+                .keys()
+                .any(|name| state.unresolved.contains_key(name))
+        } else {
+            state
+                .unresolved
+                .keys()
+                .any(|name| dso.defs.contains_key(*name))
+        };
         if dso.as_needed && !demanded_directly {
             if already_available {
                 activate_indirect_dependencies(index, dsos, identities, state);
