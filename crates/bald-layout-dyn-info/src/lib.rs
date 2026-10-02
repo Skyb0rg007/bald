@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
 use bald_input_types::{DsoId, DynamicSymbolId, FileRef, GlobalId};
-use bald_layout_dyn_select::{DynamicSelection, RefFlags};
+use bald_layout_dyn_select::DynamicSelection;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynamicMetadata, GlobalSet};
 use bald_resolve_types::Resolution;
@@ -43,7 +43,7 @@ pub struct DynInfoRequest<'a> {
     pub resolution: &'a Resolution<'a>,
     pub outsecs: &'a mut OutSecs,
     pub options: DynInfoOptions<'a>,
-    pub import_flags: &'a FxHashMap<GlobalId, RefFlags>,
+    pub import_flags: &'a bald_layout_dyn_select::ImportFlags,
     pub import_order: &'a [GlobalId],
     pub exports: Vec<GlobalId>,
     pub export_node: bald_version_script::ExportNodes,

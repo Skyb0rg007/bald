@@ -11,7 +11,7 @@ use bald_input_types::{DsoId, FileId, FileRef, GlobalId};
 use bald_layout_dyn_common::{NameFilter, mark_available_dsos};
 use bald_resolve_types::{Definition, PositionalHistory, Resolution, StrongReference};
 
-use crate::{InputOrder, RefFlags, SelectionOptions, UnresolvedPolicy};
+use crate::{InputOrder, SelectionOptions, UnresolvedPolicy};
 
 #[derive(Default)]
 struct Demand {
@@ -61,7 +61,7 @@ pub(super) fn select_needed<'link>(
     dsos: &[SharedObject<'link>],
     resolution: &Resolution<'link>,
     options: SelectionOptions<'_>,
-    import_flags: &FxHashMap<GlobalId, RefFlags>,
+    import_flags: &crate::ImportFlags,
     import_order: &[GlobalId],
     naked_dynamic_imports: &[GlobalId],
 ) -> Result<(FxHashSet<DsoId>, Vec<DsoId>)> {
@@ -117,7 +117,7 @@ fn dso_identities(dsos: &[SharedObject]) -> Vec<DsoId> {
 fn collect_initial_demands<'link>(
     resolution: &Resolution<'link>,
     order: InputOrder<'_>,
-    import_flags: &FxHashMap<GlobalId, RefFlags>,
+    import_flags: &crate::ImportFlags,
     import_order: &[GlobalId],
     naked_dynamic_imports: &[GlobalId],
     state: &mut DemandState<'link>,
@@ -145,8 +145,11 @@ fn collect_initial_demands<'link>(
                     }
                 };
                 let flags = import_flags[&global_index];
-                let diagnostic =
-                    flags.direct || flags.got || flags.tls || flags.plt_call || flags.abs_ref;
+                let diagnostic = flags.direct()
+                    || flags.got()
+                    || flags.tls()
+                    || flags.plt_call()
+                    || flags.abs_ref();
                 schedule
                     .events
                     .push((position, RegularEvent::Demand(global.name, diagnostic)));

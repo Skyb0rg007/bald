@@ -3,7 +3,7 @@ use rustc_hash::FxHashMap;
 
 use bald_input_types::{FileRef, GlobalId, SectionRelocationId};
 use bald_layout_dyn_scan::{ScanOptions, ScanPre, scan_pre};
-use bald_layout_dyn_select::RefFlags;
+use bald_layout_dyn_select::{ImportFlags, RefFlags};
 use bald_layout_placement::Placement;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{GlobalSet, GotTable, ImportKind, IpltTable};
@@ -17,7 +17,7 @@ pub struct DynamicInputs {
     pub global_flags: Vec<u8>,
     pub got: GotTable,
     pub iplt: IpltTable,
-    pub import_flags: FxHashMap<GlobalId, RefFlags>,
+    pub import_flags: ImportFlags,
     pub import_order: Vec<GlobalId>,
     pub naked_dynamic_imports: Vec<GlobalId>,
     pub abs64_sites: Vec<Vec<SectionRelocationId>>,
@@ -58,8 +58,23 @@ pub fn collect(
     // ppc64's `.TOC.` word and s390x's three psABI words head the GOT.
     got.size = scan_options.arch.got_reserved() * got.word;
     let mut iplt = IpltTable::default();
-    let mut import_flags = FxHashMap::default();
-    let mut import_order = Vec::new();
+    // TensorFlow's 8k files name 380k imports 711k times: their flags and
+    // first-reference order are then gathered in parallel.
+    let (import_flags, import_order) = dense_imports(&per_file_got, resolution.globals.len())
+        .unwrap_or_else(|| {
+            let mut flags: FxHashMap<GlobalId, RefFlags> = FxHashMap::default();
+            let mut order = Vec::new();
+            for scan in &per_file_got {
+                for &(gidx, kind) in &scan.imports {
+                    let flags = flags.entry(gidx).or_insert_with(|| {
+                        order.push(gidx);
+                        RefFlags::default()
+                    });
+                    set_kind(flags, kind);
+                }
+            }
+            (ImportFlags::Sparse(flags), order)
+        });
     let mut abs64_sites = Vec::with_capacity(files.len());
     let mut notoc_plt = false;
 
@@ -72,19 +87,6 @@ pub fn collect(
         for target in scan.ifunc_targets {
             if !iplt.try_add(target) {
                 return Err(bald_error::unsupported("too many IPLT slots"));
-            }
-        }
-        for (gidx, kind) in scan.imports {
-            let flags = import_flags.entry(gidx).or_insert_with(|| {
-                import_order.push(gidx);
-                RefFlags::default()
-            });
-            match kind {
-                ImportKind::Direct => flags.direct = true,
-                ImportKind::Got => flags.got = true,
-                ImportKind::Tls => flags.tls = true,
-                ImportKind::PltCall => flags.plt_call = true,
-                ImportKind::AbsRef => flags.abs_ref = true,
             }
         }
     }
@@ -113,4 +115,77 @@ pub fn collect(
         abs64_sites,
         notoc_plt,
     })
+}
+
+fn set_kind(flags: &mut RefFlags, kind: ImportKind) {
+    flags.set(bit(kind));
+}
+
+fn bit(kind: ImportKind) -> u8 {
+    match kind {
+        ImportKind::Direct => RefFlags::DIRECT,
+        ImportKind::Got => RefFlags::GOT,
+        ImportKind::Tls => RefFlags::TLS,
+        ImportKind::PltCall => RefFlags::PLT_CALL,
+        ImportKind::AbsRef => RefFlags::ABS_REF,
+    }
+}
+
+/// Import flags by global and the order of each import's first reference,
+/// for links with many import references; `None` for the rest.
+fn dense_imports(
+    per_file: &[bald_reloc_scan::ScanResult],
+    globals: usize,
+) -> Option<(ImportFlags, Vec<GlobalId>)> {
+    use rayon::prelude::*;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    const DENSE: usize = 1 << 17;
+    let references: usize = per_file.iter().map(|scan| scan.imports.len()).sum();
+    if references < DENSE || rayon::current_num_threads() == 1 {
+        return None;
+    }
+    let kinds: Vec<AtomicU8> = (0..globals)
+        .into_par_iter()
+        .map(|_| AtomicU8::new(0))
+        .collect();
+    // Chunks of files, in order, list the globals they reference first,
+    // while setting each global's kind bits once; a serial pass over those
+    // short lists then keeps each global's first chunk.
+    let chunk = per_file
+        .len()
+        .div_ceil(rayon::current_num_threads())
+        .max(16);
+    let chunk_firsts: Vec<Vec<GlobalId>> = per_file
+        .par_chunks(chunk)
+        .map(|scans| {
+            let mut seen = vec![0u64; globals.div_ceil(64)];
+            let mut firsts = Vec::new();
+            for scan in scans {
+                for &(gidx, kind) in &scan.imports {
+                    let index = gidx.index();
+                    let bit = bit(kind);
+                    if kinds[index].load(Ordering::Relaxed) & bit == 0 {
+                        kinds[index].fetch_or(bit, Ordering::Relaxed);
+                    }
+                    let word = &mut seen[index / 64];
+                    if *word & (1 << (index % 64)) == 0 {
+                        *word |= 1 << (index % 64);
+                        firsts.push(gidx);
+                    }
+                }
+            }
+            firsts
+        })
+        .collect();
+    let mut seen = vec![0u64; globals.div_ceil(64)];
+    let mut order = Vec::new();
+    for gidx in chunk_firsts.into_iter().flatten() {
+        let word = &mut seen[gidx.index() / 64];
+        if *word & (1 << (gidx.index() % 64)) == 0 {
+            *word |= 1 << (gidx.index() % 64);
+            order.push(gidx);
+        }
+    }
+    let flags = RefFlags::from_atomic(kinds);
+    Some((ImportFlags::Dense(flags), order))
 }

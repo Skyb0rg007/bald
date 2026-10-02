@@ -52,7 +52,7 @@ pub(super) fn classify(
     files: &[FileRef],
     resolution: &Resolution,
     policy: ImportPolicy,
-    import_flags: &FxHashMap<GlobalId, RefFlags>,
+    import_flags: &bald_layout_dyn_select::ImportFlags,
     import_order: &[GlobalId],
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
 ) -> Result<ClassifiedImports> {
@@ -68,13 +68,13 @@ pub(super) fn classify(
                 // bind gets a PLT entry for the call, as with ld and lld. It
                 // is not canonical: the symbol's link-time value stays 0, so
                 // `if (&hook)` still reads the loader's answer.
-                if !policy.shared && (flags.direct || flags.plt_call) {
+                if !policy.shared && (flags.direct() || flags.plt_call()) {
                     return Ok(Outcome::Import {
-                        got: flags.got,
+                        got: flags.got(),
                         slot: Slot::Plt { canonical: false },
                     });
                 }
-                return Ok(if flags.got {
+                return Ok(if flags.got() {
                     Outcome::Got
                 } else {
                     Outcome::Skip
@@ -93,24 +93,24 @@ pub(super) fn classify(
                         _ => return Ok(Outcome::Skip),
                     },
                 };
-            if flags.tls {
+            if flags.tls() {
                 return Ok(Outcome::Skip);
             }
             let slot = if policy.shared {
                 classify_shared(global.name, symbol_type, is_import, flags)?
-            } else if policy.pie && policy.arch.is_sh4() && !flags.direct {
+            } else if policy.pie && policy.arch.is_sh4() && !flags.direct() {
                 // An SH-4 PIE's PLT reaches its slots through r12, which only
                 // PIC callers set up, so no address may lead into it: an
                 // address is a symbolic dynamic relocation instead (mold's
                 // DYNREL), and a call gets an ordinary PLT entry.
-                if flags.plt_call {
+                if flags.plt_call() {
                     Slot::Plt { canonical: false }
-                } else if flags.abs_ref && is_import {
+                } else if flags.abs_ref() && is_import {
                     Slot::AbsImport
                 } else {
                     Slot::None
                 }
-            } else if flags.direct || flags.plt_call || flags.abs_ref {
+            } else if flags.direct() || flags.plt_call() || flags.abs_ref() {
                 classify_executable(
                     ImportCandidate {
                         name: global.name,
@@ -124,7 +124,7 @@ pub(super) fn classify(
                 Slot::None
             };
             Ok(Outcome::Import {
-                got: flags.got,
+                got: flags.got(),
                 slot,
             })
         })
@@ -185,8 +185,8 @@ pub(super) fn classify(
 }
 
 fn classify_shared(name: &[u8], symbol_type: u8, is_import: bool, flags: RefFlags) -> Result<Slot> {
-    if flags.plt_call || flags.direct {
-        if symbol_type == STT_OBJECT && flags.direct {
+    if flags.plt_call() || flags.direct() {
+        if symbol_type == STT_OBJECT && flags.direct() {
             bail!(
                 "direct reference to interposable data symbol `{}` cannot be used when making a \
                  shared object (recompile with -fPIC, or bind it locally with -Bsymbolic or a \
@@ -195,7 +195,7 @@ fn classify_shared(name: &[u8], symbol_type: u8, is_import: bool, flags: RefFlag
             );
         }
         Ok(Slot::Plt { canonical: false })
-    } else if flags.abs_ref && is_import {
+    } else if flags.abs_ref() && is_import {
         Ok(Slot::AbsImport)
     } else {
         Ok(Slot::None)
@@ -207,7 +207,7 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
     // code through `.got2` ones, which take symbolic relocations as a GOT
     // would; only a direct access needs a copy (GNU ld and mold agree).
     let pointers = arch.is_ppc64() || arch == Arch::Ppc32;
-    let copied = candidate.flags.direct || (candidate.flags.abs_ref && !pointers);
+    let copied = candidate.flags.direct() || (candidate.flags.abs_ref() && !pointers);
     if candidate.symbol_type == STT_OBJECT && copied {
         if candidate.size == 0 {
             bail!(
@@ -216,13 +216,13 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
             );
         }
         Ok(Slot::Copy)
-    } else if arch.is_ppc64() || (pointers && !candidate.flags.direct) {
+    } else if arch.is_ppc64() || (pointers && !candidate.flags.direct()) {
         // A ppc64 PLT stub is no function's address: it saves r2 for a caller
         // that reloads it, and reads the target through this module's TOC. An
         // address-taking reference gets a symbolic relocation instead, and
         // so does a ppc32 `.got2` word; only an address built from halves
         // (non-PIC code) needs a canonical entry there.
-        Ok(if candidate.flags.plt_call {
+        Ok(if candidate.flags.plt_call() {
             Slot::Plt { canonical: false }
         } else {
             Slot::None
@@ -231,7 +231,7 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
         // Address-taking references need a process-wide canonical stub. GNU's
         // RISC-V backend publishes one for every non-weak reference.
         Ok(Slot::Plt {
-            canonical: candidate.flags.abs_ref || arch.is_riscv(),
+            canonical: candidate.flags.abs_ref() || arch.is_riscv(),
         })
     }
 }
