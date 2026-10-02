@@ -154,7 +154,7 @@ fn compact_layout_prepopulate_mib(inputs: &[Input<'_>], gc_sections: bool) -> Op
             });
             MEMORY_POLICY.compact_gc_prepopulate_mib(inputs.len(), total_bytes)
         }
-        CompactPrepopulateRoute::Archive => {
+        route @ (CompactPrepopulateRoute::Archive | CompactPrepopulateRoute::ArchiveWide) => {
             // Non-GC links are much less predictable: restrict this route to
             // explicit large archives, the common winning shape.
             let archive_bytes = inputs.iter().fold(0u64, |bytes, input| {
@@ -173,7 +173,11 @@ fn compact_layout_prepopulate_mib(inputs: &[Input<'_>], gc_sections: bool) -> Op
                         .unwrap_or(0),
                 )
             });
-            MEMORY_POLICY.compact_archive_prepopulate_mib(archive_bytes)
+            if matches!(route, CompactPrepopulateRoute::ArchiveWide) {
+                MEMORY_POLICY.compact_archive_wide_prepopulate_mib(archive_bytes)
+            } else {
+                MEMORY_POLICY.compact_archive_prepopulate_mib(archive_bytes)
+            }
         }
     }
 }

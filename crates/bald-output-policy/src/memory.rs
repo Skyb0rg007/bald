@@ -40,6 +40,9 @@ pub const PRODUCTION: MemoryPolicy = MemoryPolicy {
 pub enum CompactPrepopulateRoute {
     Gc,
     Archive,
+    /// An archive link above the archive route's input count, prepared
+    /// only when its archives predict a reservation within the route's cap.
+    ArchiveWide,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -68,6 +71,8 @@ impl MemoryPolicy {
             Some(CompactPrepopulateRoute::Gc)
         } else if !gc_sections && inputs <= self.compact_archive_max_inputs {
             Some(CompactPrepopulateRoute::Archive)
+        } else if !gc_sections {
+            Some(CompactPrepopulateRoute::ArchiveWide)
         } else {
             None
         }
@@ -153,6 +158,19 @@ impl MemoryPolicy {
             .saturating_add(48 << 20)
             .div_ceil(1 << 20);
         Some(predicted_mib.next_multiple_of(16).clamp(80, 192) as usize)
+    }
+
+    /// `compact_archive_prepopulate_mib` for the wide route: none when the
+    /// archives predict more than the cap. Godot release (138 inputs, 450
+    /// MiB of archives, a 158 MB image) wrote 31 ms faster prepared; its
+    /// debug build (4.4 GB of archives) keeps its own route.
+    pub fn compact_archive_wide_prepopulate_mib(self, archive_bytes: u64) -> Option<usize> {
+        let mib = self.compact_archive_prepopulate_mib(archive_bytes)?;
+        let unclamped = archive_bytes
+            .saturating_div(4)
+            .saturating_add(48 << 20)
+            .div_ceil(1 << 20);
+        (unclamped <= mib as u64).then_some(mib)
     }
 
     #[inline]
