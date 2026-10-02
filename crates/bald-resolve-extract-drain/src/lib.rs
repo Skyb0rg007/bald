@@ -26,8 +26,10 @@ pub const WEAK_DEF: u8 = 1;
 pub const COMMON_DEF: u8 = 2;
 pub const REAL_DEF: u8 = 3;
 
-/// Segments shorter than this are drained serially.
-const SPECULATION_MIN: usize = 4096;
+/// Segments shorter than this are drained serially. Godot release queues
+/// about 1,700 references at first and 20,000 in all: drained serially below
+/// 4,096 they made the drain, which a wide pool waits on, 3 ms longer.
+const SPECULATION_MIN: usize = 256;
 
 pub type Cause<'link> = (&'link [u8], WhyReferrer);
 
