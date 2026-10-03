@@ -138,26 +138,28 @@ pub fn finish_link_expanded<'link>(
     // that can discard ordinary input sections. Price that exact live set now
     // and start the sparse mapping while resolve and layout are still ahead.
     // Other links retain the post-GC route below.
-    // A held reservation (Godot's debug archives, small archive links)
-    // prepares only a first stretch until it settles: settle it here rather
-    // than after resolution. Others keep the later settle, since live input
-    // can overestimate the image (libmergedlo +7 ms when settled here).
-    let exact_early_liveness = (automatic_sparse_candidate
-        || layout_prepopulate
-            .as_ref()
-            .is_some_and(LayoutPrepopulate::held))
+    //
+    // Settle any prepared output here, not after resolution: on Linux 6.17
+    // preparation runs at about 6.5 GB/s, and libmergedlo debug reached
+    // 1.3 GB of its 802 MB image by the later settle, 850 MB by this one.
+    // Truncating the excess held its write. A held reservation (Godot's debug
+    // archives, small archive links) also stops waiting here.
+    let exact_early_liveness = (automatic_sparse_candidate || layout_prepopulate.is_some())
         && !args.elf.output_kind.is_relocatable()
         && !args.elf.linking.incremental
         && !args.elf.layout.gc_sections
         && args.common.icf == IcfArg::None;
+    // An in-place --gdb-index omits the inputs' GNU pubnames, which are most
+    // of libmergedlo debug's copied bytes.
+    // (Link options infer the same target from the first object, later.)
+    let target = files
+        .iter()
+        .find_map(|f| bald_elf::Arch::from_ident(f.e_machine, f.elf32, f.big_endian));
+    let omit_pubnames =
+        bald_elf_link_options::omit_gnu_pubnames(args, target.unwrap_or(bald_elf::Arch::X86_64));
     let early_live_file_bytes =
-        exact_early_liveness.then(|| live_file_section_bytes(&files, &discarded));
-    if let (Some(prepared), Some(live)) = (
-        layout_prepopulate
-            .as_ref()
-            .filter(|prepared| prepared.held()),
-        early_live_file_bytes,
-    ) {
+        exact_early_liveness.then(|| live_output_bytes(&files, &discarded, omit_pubnames));
+    if let (Some(prepared), Some(live)) = (&layout_prepopulate, early_live_file_bytes) {
         prepared.settle_at(bald_output_policy::memory::PRODUCTION.prepopulate_after_gc(live));
     }
     let early_sparse_mib = early_live_file_bytes.and_then(|live| {
@@ -390,14 +392,8 @@ pub fn finish_link_expanded<'link>(
                 usize::try_from(bytes - bytes / 16).unwrap_or(0)
             });
         }
-        let mut live =
-            early_live_file_bytes.unwrap_or_else(|| live_file_section_bytes(&files, &discarded));
-        // An in-place --gdb-index omits the inputs' GNU pubnames, which are
-        // most of libmergedlo debug's: settled at 2 GiB for an 802 MB image,
-        // truncating the prepared excess held its write 75 ms.
-        if bald_elf_link_options::omit_gnu_pubnames(args, arch) {
-            live -= live_gnu_pubnames_bytes(&files, &discarded);
-        }
+        let live = early_live_file_bytes
+            .unwrap_or_else(|| live_output_bytes(&files, &discarded, omit_pubnames));
         prepared.settle_at(bald_output_policy::memory::PRODUCTION.prepopulate_after_gc(live));
     }
     let price_sparse = layout_prepopulate.is_none() && automatic_sparse_candidate;
@@ -653,6 +649,16 @@ pub fn finish_link_expanded<'link>(
     }
 
     Ok(())
+}
+
+/// Live copied bytes, less GNU pubnames when `--gdb-index` omits them.
+fn live_output_bytes(
+    files: &[bald_input_types::FileRef],
+    discarded: &[Option<Vec<bool>>],
+    omit_pubnames: bool,
+) -> u64 {
+    let pubnames = omit_pubnames.then(|| live_gnu_pubnames_bytes(files, discarded));
+    live_file_section_bytes(files, discarded) - pubnames.unwrap_or(0)
 }
 
 /// Prove the aggregate compact-ID bounds once, before GC, ICF, merge
