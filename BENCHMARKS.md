@@ -145,11 +145,11 @@ the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
 
 [2026-10-03](scripts/results/mold-qualification-2026-10-03/README.md),
 shipped PGO build of `796654ae` against a PGO build of Mold `b7d67b02`: 80 of 80
-completed cases won, geometric-mean Mold/Bald 1.650, lowest interval bound
-1.097 (Chrome release x86-64, reused output, no fork). Godot release rose from
-1.16-1.18 to 1.81-1.84 with a fresh output, and TensorFlow debug from 1.27 to
-1.45. Reused-output debug cases vary by 10-20% between runs on this host; the
-README compares them within one run. This is not a full 84-case
+completed cases won, geometric-mean Mold/Bald 1.676, lowest interval bound
+1.106 (Chrome release x86-64, reused output, no fork). Godot release rose from
+1.16-1.18 to 1.80-1.83 with a fresh output, and no case's Bald median is more
+than 3% above 10-02's. Reused-output debug cases vary by 10-20% between runs on
+a loaded host; the README records an earlier loaded run (1.650). This is not a full 84-case
 qualification: current Mold refuses to link
 `chrome-debug-arm64` (a valid input whose call to a static function needs a
 thunk to a section offset), so those four cases have no result. The run's
