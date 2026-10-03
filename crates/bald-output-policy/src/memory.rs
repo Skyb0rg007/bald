@@ -304,6 +304,20 @@ impl MemoryPolicy {
         if len <= 256 << 20 { len / 4 } else { len }
     }
 
+    /// Where a GC link's larger, sub-giant reservation pauses until GC prices
+    /// the live input, and how fast preparation must get there (bytes per
+    /// second) to pause. TensorFlow release reserves 1.5 GiB for 738 MiB.
+    /// Linux 6.17 on the i9 host prepares at about 6.5 GB/s, filled it all
+    /// in 190 ms, and truncating the excess cost the link 10%. Linux 6.8 on
+    /// the EPYC devbox prepares at about 2.2 GB/s, where a pause cost Chrome
+    /// release (512 MiB for 535) 2.5%. Firefox release's 320 MiB (for 226)
+    /// gains nothing from the pause.
+    #[inline]
+    pub fn fast_prepopulate_hold(self, len: usize, gc_sections: bool) -> Option<(usize, usize)> {
+        (gc_sections && (512 << 20..2 << 30).contains(&len))
+            .then_some((len / 20 * 9, 4_000_000_000))
+    }
+
     /// How far preparation may continue once GC has fixed the live input.
     /// Copied section bytes predict the image before symbol tables and
     /// merge deduplication; the margin covers the tables.

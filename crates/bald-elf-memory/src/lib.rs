@@ -153,7 +153,14 @@ pub fn start_layout_prepopulate(
         len / 4
     };
     let held = (len, held_mib.map_or(hold, |mib| mib << 20));
-    LayoutPrepopulate::start(output, held, prepopulate_workers, !strip_debug)
+    let prepared = LayoutPrepopulate::start(output, held, prepopulate_workers, !strip_debug)?;
+    if let Some(prepared) = &prepared
+        && held.1 == len
+        && let Some(hold) = MEMORY_POLICY.fast_prepopulate_hold(len, gc_sections)
+    {
+        prepared.hold_while_fast(hold);
+    }
+    Ok(prepared)
 }
 
 /// A small command can still hide a substantial output behind either Rust's

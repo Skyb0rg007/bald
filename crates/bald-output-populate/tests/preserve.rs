@@ -13,7 +13,7 @@ fn preparing_existing_pages_preserves_every_byte_and_length() {
     file.write_all(&bytes).unwrap();
     let map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
     let control = Arc::new(Control::new(usize::MAX));
-    let (file, map) = bald_output_populate::start(file, map, control, 4, 4096, true)
+    let (file, map) = bald_output_populate::start(file, map, control, 4, true)
         .join()
         .unwrap();
     assert_eq!(file.metadata().unwrap().len(), bytes.len() as u64);
@@ -59,7 +59,7 @@ fn fresh_preparation_waits_at_its_limit_until_settled() {
     let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
     let address = map.as_mut_ptr() as usize;
     let control = Arc::new(Control::new(2 * MIB));
-    let handle = bald_output_populate::start(file, map, control.clone(), 2, 4096, false);
+    let handle = bald_output_populate::start(file, map, control.clone(), 2, false);
     wait_for(|| resident_pages(address, 2 * MIB) == 2 * MIB / 4096);
     std::thread::sleep(std::time::Duration::from_millis(50));
     assert_eq!(
@@ -72,4 +72,29 @@ fn fresh_preparation_waits_at_its_limit_until_settled() {
     control.stop();
     let (_file, map) = handle.join().unwrap();
     assert!(map.iter().all(|&b| b == 0));
+}
+
+#[test]
+fn fresh_preparation_pauses_at_a_fast_hold_until_settled() {
+    const MIB: usize = 1 << 20;
+    for (rate, pauses) in [(0, true), (usize::MAX, false)] {
+        let file = tempfile::tempfile().unwrap();
+        file.set_len(8 * MIB as u64).unwrap();
+        let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
+        let address = map.as_mut_ptr() as usize;
+        let control = Arc::new(Control::new(8 * MIB));
+        control.hold_while_fast(2 * MIB, rate);
+        let handle = bald_output_populate::start(file, map, control.clone(), 2, false);
+        wait_for(|| resident_pages(address, 2 * MIB) == 2 * MIB / 4096);
+        if pauses {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let past = resident_pages(address + 2 * MIB, 6 * MIB);
+            assert_eq!(past, 0, "prepared past the hold");
+            control.settle_at(8 * MIB);
+        }
+        wait_for(|| resident_pages(address, 8 * MIB) == 8 * MIB / 4096);
+        control.stop();
+        let (_file, map) = handle.join().unwrap();
+        assert!(map.iter().all(|&b| b == 0));
+    }
 }

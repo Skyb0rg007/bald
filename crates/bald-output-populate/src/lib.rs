@@ -18,6 +18,9 @@ pub const GROWABLE_SPAN: usize = 64 << 30;
 pub struct Control {
     stop: AtomicBool,
     limit: AtomicUsize,
+    /// See [`Self::hold_while_fast`]; `usize::MAX` when there is none.
+    fast_hold: AtomicUsize,
+    fast_rate: AtomicUsize,
     /// Bytes the file backs. A growable mapping extends past the file, and
     /// workers never fault beyond its end.
     end: AtomicUsize,
@@ -29,6 +32,8 @@ impl Control {
         Self {
             stop: AtomicBool::new(false),
             limit: AtomicUsize::new(limit),
+            fast_hold: AtomicUsize::new(usize::MAX),
+            fast_rate: AtomicUsize::new(0),
             end: AtomicUsize::new(usize::MAX),
             grow: None,
         }
@@ -93,7 +98,18 @@ impl Control {
     /// Let workers prepare up to `bytes` and no further: a held reservation
     /// continues, and one priced past its image stops early.
     pub fn settle_at(&self, bytes: usize) {
+        self.fast_hold.store(usize::MAX, Ordering::Release);
         self.limit.store(bytes, Ordering::Release);
+    }
+
+    /// Pause a fresh output's preparation at `bytes` until it settles, but
+    /// only if preparation reaches `bytes` at `bytes_per_second` or faster
+    /// (counted from its start). Pages past the image are truncated again,
+    /// serially, and fast preparation outruns the estimate; slow preparation
+    /// would catch up late.
+    pub fn hold_while_fast(&self, bytes: usize, bytes_per_second: usize) {
+        self.fast_rate.store(bytes_per_second, Ordering::Relaxed);
+        self.fast_hold.store(bytes, Ordering::Release);
     }
 }
 
@@ -118,9 +134,10 @@ pub fn start(
     mut map: MmapMut,
     control: Arc<Control>,
     workers: usize,
-    page_size: usize,
     reused: bool,
 ) -> std::thread::JoinHandle<(std::fs::File, MmapMut)> {
+    let page_size = page_size();
+    let started = std::time::Instant::now();
     std::thread::spawn(move || {
         const CHUNK: usize = 2 << 20;
         let len = map.len();
@@ -143,7 +160,15 @@ pub fn start(
                             .limit
                             .load(Ordering::Acquire)
                             .min(control.end.load(Ordering::Acquire));
-                        if off >= bound {
+                        let hold = control.fast_hold.load(Ordering::Acquire);
+                        if off >= hold && !reused {
+                            // Decide once: a paused worker's rate only falls.
+                            let rate = hold as f64 / started.elapsed().as_secs_f64();
+                            if rate < control.fast_rate.swap(0, Ordering::Relaxed) as f64 {
+                                control.fast_hold.store(usize::MAX, Ordering::Release);
+                            }
+                        }
+                        if off >= bound.min(if reused { usize::MAX } else { hold }) {
                             std::thread::sleep(std::time::Duration::from_micros(200));
                             continue;
                         }
@@ -199,4 +224,19 @@ pub fn start(
         });
         (file, map)
     })
+}
+
+#[cfg(unix)]
+pub fn page_size() -> usize {
+    // SAFETY: sysconf takes no pointers.
+    unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as usize
+}
+
+#[cfg(windows)]
+pub fn page_size() -> usize {
+    use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
+    // SAFETY: GetSystemInfo fills the zeroed record it is given.
+    let mut information = unsafe { std::mem::zeroed::<SYSTEM_INFO>() };
+    unsafe { GetSystemInfo(&mut information) };
+    (information.dwPageSize as usize).max(1)
 }

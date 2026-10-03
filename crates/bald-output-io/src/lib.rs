@@ -456,6 +456,10 @@ impl LayoutPrepopulate {
         self.control.settle_at(bytes);
     }
 
+    pub fn hold_while_fast(&self, (bytes, bytes_per_second): (usize, usize)) {
+        self.control.hold_while_fast(bytes, bytes_per_second);
+    }
+
     /// Extend a growable reservation to `bytes`, a lower bound of the image.
     pub fn grow_to(&self, bytes: impl FnOnce() -> usize) {
         self.control.grow_to(bytes);
@@ -596,15 +600,13 @@ impl LayoutPrepopulate {
         } else {
             workers.min(if len >= 2 << 30 { 4 } else { 2 })
         };
-        let page_size = system_page_size();
         // A reused output's length is already the previous image's.
         let limit = if reused { len } else { limit };
         let control = std::sync::Arc::new(match grow {
             Some(file) => bald_output_populate::Control::growable(limit, len, file),
             None => bald_output_populate::Control::new(limit),
         });
-        let handle =
-            bald_output_populate::start(file, map, control.clone(), workers, page_size, reused);
+        let handle = bald_output_populate::start(file, map, control.clone(), workers, reused);
         Ok(Some(Self {
             control,
             handle: Some(handle),
@@ -811,11 +813,6 @@ fn windows_single_link(file: &std::fs::File) -> bool {
     bald_input_name::windows_file_identity(file).is_some_and(|identity| identity.links == 1)
 }
 
-#[cfg(unix)]
-fn system_page_size() -> usize {
-    unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as usize
-}
-
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
@@ -826,14 +823,6 @@ mod tests {
         assert!(prepopulate_supported_for_type(0xef53)); // ext2/3/4
         assert!(prepopulate_supported_for_type(0x5846_5342)); // XFS
     }
-}
-
-#[cfg(windows)]
-fn system_page_size() -> usize {
-    use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
-    let mut information = unsafe { std::mem::zeroed::<SYSTEM_INFO>() };
-    unsafe { GetSystemInfo(&mut information) };
-    (information.dwPageSize as usize).max(1)
 }
 
 #[cfg(all(test, windows))]

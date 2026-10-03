@@ -218,14 +218,7 @@ fn prepare_index_pages(
     }?;
     let control = std::sync::Arc::new(bald_output_populate::Control::new(usize::MAX));
     let prepared_at = start;
-    let preparing = bald_output_populate::start(
-        file.try_clone()?,
-        map,
-        control.clone(),
-        8,
-        PAGE as usize,
-        true,
-    );
+    let preparing = bald_output_populate::start(file.try_clone()?, map, control.clone(), 8, true);
     Ok(Some((control, prepared_at, preparing)))
 }
 
