@@ -140,10 +140,19 @@ pub fn start_layout_prepopulate(
     // more of the output. Smaller links retain the established width.
     let prepopulate_workers = MEMORY_POLICY.prepopulate_workers(mib, link_workers);
     let len = mib << 20;
-    let held = (
-        len,
-        held_mib.map_or_else(|| MEMORY_POLICY.prepopulate_hold(len), |mib| mib << 20),
-    );
+    // Without GC, COMDAT dedup prices the live input before resolution, and
+    // the reservation settles there: until then, prepare only a quarter. A
+    // command-line estimate can overshoot its image fourfold (libmergedlo
+    // release: 768 MiB for 190 MB), and preparing the excess slowed input
+    // loading on a 24-core host from 25 to 150 ms. Giant reservations sit
+    // below their images and keep preparing: held, Chrome's debug link
+    // wrote 90 ms later.
+    let hold = if gc_sections || len >= bald_output_populate::GROWABLE_MIN {
+        MEMORY_POLICY.prepopulate_hold(len)
+    } else {
+        len / 4
+    };
+    let held = (len, held_mib.map_or(hold, |mib| mib << 20));
     LayoutPrepopulate::start(output, held, prepopulate_workers, !strip_debug)
 }
 

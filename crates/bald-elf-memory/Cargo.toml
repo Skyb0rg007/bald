@@ -9,6 +9,7 @@ bald-args-common = { path = "../bald-args-common" }
 anyhow.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-estimate = { path = "../bald-elf-estimate" }
+bald-output-populate = { path = "../bald-output-populate" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-output-io = { path = "../bald-output-io" }

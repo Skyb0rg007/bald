@@ -986,6 +986,7 @@ dependencies = [
  "bald-input-types",
  "bald-output-io",
  "bald-output-policy",
+ "bald-output-populate",
  "bald-performance-policy",
  "bald-pool-policy",
  "rayon",
