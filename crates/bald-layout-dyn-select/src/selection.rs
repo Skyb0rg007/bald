@@ -1,6 +1,6 @@
 use rayon::prelude::*;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::BinaryHeap;
 
 use anyhow::{Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -9,6 +9,7 @@ use bald_args_elf::Unresolved;
 use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId};
 use bald_layout_dyn_common::{NameFilter, mark_available_dsos};
+use bald_layout_dyn_loader::defined_by;
 use bald_resolve_types::{Definition, PositionalHistory, Resolution, StrongReference};
 
 use crate::{InputOrder, SelectionOptions, UnresolvedPolicy};
@@ -715,64 +716,4 @@ fn check_unresolved(
         "undefined reference to `{}'",
         String::from_utf8_lossy(missing[0])
     )
-}
-
-/// Some DSO in `providers` defines `name`.
-fn defined_by<'a>(
-    dsos: &[SharedObject],
-    providers: impl IntoIterator<Item = &'a DsoId>,
-    name: &[u8],
-) -> bool {
-    providers
-        .into_iter()
-        .any(|provider| dsos[provider.index()].defs.contains_key(name))
-}
-
-pub(super) fn retained_direct(
-    dsos: &[SharedObject],
-    used_dsos: &FxHashSet<DsoId>,
-    identities: &[DsoId],
-) -> Vec<DsoId> {
-    let mut retained: Vec<DsoId> = Vec::new();
-    for index in 0..dsos.len() {
-        let identity = identities[index];
-        let dso = DsoId::from_usize_unchecked(index);
-        if used_dsos.contains(&dso)
-            && !retained
-                .iter()
-                .any(|prior| identities[prior.index()] == identity)
-        {
-            retained.push(dso);
-        }
-    }
-    retained
-}
-
-pub(super) fn loaded_closure(
-    dsos: &[SharedObject],
-    retained: &[DsoId],
-    identities: &[DsoId],
-) -> Vec<DsoId> {
-    let mut loaded_identities = FxHashSet::default();
-    let mut loaded = Vec::new();
-    let mut pending = VecDeque::from(retained.to_vec());
-    while let Some(index) = pending.pop_front() {
-        let identity = identities[index.index()];
-        if !loaded_identities.insert(identity) {
-            continue;
-        }
-        loaded.push(index);
-        for reference in &dsos[index.index()].refs {
-            if reference.kind != DsoRefKind::Needed {
-                continue;
-            }
-            if let Some(provider) = dsos
-                .iter()
-                .position(|dso| dso.soname.as_bytes() == reference.name)
-            {
-                pending.push_back(DsoId::from_usize_unchecked(provider));
-            }
-        }
-    }
-    loaded
 }

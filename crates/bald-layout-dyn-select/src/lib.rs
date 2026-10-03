@@ -1,5 +1,4 @@
 mod metadata;
-mod scope;
 mod selection;
 
 use anyhow::Result;
@@ -157,7 +156,7 @@ pub fn select_dynamic_inputs<'link>(
         import_order,
         naked_dynamic_imports,
     )?;
-    let loader_scope = scope::build(
+    let loader_scope = bald_layout_dyn_loader::loader_scope(
         dsos,
         resolution,
         options.unresolved.shared,

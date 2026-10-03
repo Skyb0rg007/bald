@@ -1,0 +1,13 @@
+[package]
+name = "bald-layout-dyn-loader"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-dynamic = { path = "../bald-dynamic" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

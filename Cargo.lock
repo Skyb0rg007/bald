@@ -2378,6 +2378,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-dyn-loader"
+version = "0.1.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-input-types",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-layout-dyn-scan"
 version = "0.1.0"
 dependencies = [
@@ -2412,6 +2422,7 @@ dependencies = [
  "bald-elf",
  "bald-input-types",
  "bald-layout-dyn-common",
+ "bald-layout-dyn-loader",
  "bald-resolve-types",
  "rayon",
  "rustc-hash",
