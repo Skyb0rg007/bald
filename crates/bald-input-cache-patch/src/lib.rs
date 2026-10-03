@@ -18,7 +18,7 @@ use bald_elf::{
 };
 use bald_elf64_view::Elf64View;
 use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
-use bald_input_fingerprint::{Fingerprint, fingerprint, sorted_rela_offsets, win_range};
+use bald_input_fingerprint::{Fingerprint, fingerprint, relocation_windows};
 use bald_input_types::{SectionId, SymbolId, incremental_slot_of};
 
 /// How one drifted section is patched.
@@ -67,13 +67,12 @@ impl PatchWindow {
 
 const _: [(); std::mem::size_of::<(usize, usize)>()] = [(); std::mem::size_of::<PatchWindow>()];
 
-/// The restore windows of sorted relocation offsets. Relocations closer
-/// than a window apart share one window: every window restores the old
-/// output's bytes, so restoring their union is the same patch.
-fn merged_windows(offsets: Vec<usize>, len: usize) -> Vec<PatchWindow> {
-    let mut windows: Vec<PatchWindow> = Vec::with_capacity(offsets.len());
-    for offset in offsets {
-        let (start, end) = win_range(offset, len);
+/// Merge sorted restore windows. Relocations closer than a window apart
+/// share one: every window restores the old output's bytes, so restoring
+/// their union is the same patch.
+fn merged_windows(sorted: Vec<(usize, usize)>) -> Vec<PatchWindow> {
+    let mut windows: Vec<PatchWindow> = Vec::with_capacity(sorted.len());
+    for (start, end) in sorted {
         match windows.last_mut() {
             Some(last) if start <= last.end => last.end = last.end.max(end),
             _ => windows.push(PatchWindow::from_pair((start, end))),
@@ -397,9 +396,12 @@ pub fn build_patch_file(
                 return None;
             }
             let windows = match &sec.rela {
-                Some(rela) => {
-                    merged_windows(sorted_rela_offsets(rela.bytes(&data)?)?, sec.body.len)
-                }
+                Some(rela) => merged_windows(relocation_windows(
+                    fp.arch,
+                    rela.bytes(&data)?,
+                    sec.body.len,
+                    sec.alloc,
+                )?),
                 None => Vec::new(),
             };
             // A padded section may hold longer content from an earlier

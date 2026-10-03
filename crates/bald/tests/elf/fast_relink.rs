@@ -235,6 +235,33 @@ fn debug_edits_never_patch_compressed_debug_output() {
 }
 
 #[test]
+fn debug_bytes_beside_a_relocated_field_patch() {
+    if !x86_64_host() {
+        return;
+    }
+    // A relocated address with data right after it, like a DWARF 5 file
+    // entry's string offset and source MD5. Debug sections never relax, so
+    // only the field itself comes from the old output.
+    const DEBUG_FIELD_ASM: &str = ".text\n.globl dbg\ndbg: ret\n\
+        .section .debug_addr,\"\",@progbits\n.quad value\n.byte 0x11\n";
+    let mut t = TestDir::new();
+    t.compile("a.s", FAST_A_ASM, &[]);
+    t.compile("start.s", FAST_START_ASM, &[]);
+    t.compile("dbg.s", DEBUG_FIELD_ASM, &[]);
+    let (_, out) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&out, "full");
+
+    t.obj("dbg.s", &DEBUG_FIELD_ASM.replace("0x11", "0x22"), &[]);
+    let (exe, out) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&out, "patch");
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        link_image(&t, "scratch", &["--no-fork"], UNCACHED),
+        "patched output differs from a scratch full link"
+    );
+}
+
+#[test]
 fn map_file_relink_names_the_null_veto() {
     if !x86_64_host() {
         return;

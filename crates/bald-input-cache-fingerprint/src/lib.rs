@@ -716,6 +716,7 @@ mod tests {
                 pad: false,
                 body: FileSpan { offset: 0, len: 3 },
                 rela: Some(RelaRecords::File(FileSpan { offset: 1, len: 3 })),
+                alloc: true,
             }],
             rela_target: vec![None],
         };

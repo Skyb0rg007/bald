@@ -1,6 +1,9 @@
 use bald_elf::{
-    Arch, ET_REL, SHF_COMPRESSED, SHF_EXECINSTR, SHF_MERGE, SHT_CREL, SHT_GROUP, SHT_NOBITS,
-    SHT_NOTE, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
+    Arch, ET_REL, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE,
+    R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
+    R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64, SHF_ALLOC,
+    SHF_COMPRESSED, SHF_EXECINSTR, SHF_MERGE, SHT_CREL, SHT_GROUP, SHT_NOBITS, SHT_NOTE,
+    SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
 };
 
 use bald_binary_read::read_u64_le as rd_u64;
@@ -47,11 +50,58 @@ pub fn probe_hash(bytes: &[u8]) -> u64 {
 /// Window a relocation may have rewritten: relaxations touch a few bytes
 /// before the reloc (opcode/modrm rewrites reach back 4; TLS sequences 8
 /// is safe) and up to 16 after (12-byte TLS rewrite + trailing imm32).
-pub fn win_range(off: usize, len: usize) -> (usize, usize) {
+fn win_range(off: usize, len: usize) -> (usize, usize) {
     (
         off.saturating_sub(8).min(len),
         (off.saturating_add(16)).min(len),
     )
+}
+
+/// Bytes a non-allocated section's relocation writes, or `None` for a type
+/// whose width this table does not know.
+fn field_width(arch: Arch, rtype: u32) -> Option<usize> {
+    Some(match (arch, rtype) {
+        (Arch::X86_64, R_X86_64_NONE) | (Arch::Aarch64, R_AARCH64_NONE) => 0,
+        (Arch::Aarch64, R_AARCH64_ABS16 | R_AARCH64_PREL16) => 2,
+        (Arch::X86_64, R_X86_64_32 | R_X86_64_32S | R_X86_64_PC32 | R_X86_64_DTPOFF32)
+        | (Arch::Aarch64, R_AARCH64_ABS32 | R_AARCH64_PREL32) => 4,
+        (Arch::X86_64, R_X86_64_64 | R_X86_64_PC64 | R_X86_64_DTPOFF64)
+        | (Arch::Aarch64, R_AARCH64_ABS64 | R_AARCH64_PREL64) => 8,
+        _ => return None,
+    })
+}
+
+/// The section bytes a patch restores from the old output rather than copies
+/// from the new input, sorted by start. In allocated sections relaxation may
+/// rewrite bytes around a relocated field, so each relocation gets
+/// `win_range`. Nothing relaxes non-allocated (debug) sections: there the
+/// linker writes only the field, so a source MD5 or line number next to it
+/// can still change without forcing a full link.
+pub fn relocation_windows(
+    arch: Arch,
+    records: &[u8],
+    section_len: usize,
+    alloc: bool,
+) -> Option<Vec<(usize, usize)>> {
+    let mut windows = Vec::with_capacity(records.len() / 24);
+    for record in records.as_chunks::<24>().0 {
+        let offset = usize::try_from(rd_u64(record, 0)?).ok()?;
+        let width = (!alloc)
+            .then(|| field_width(arch, rd_u64(record, 8)? as u32))
+            .flatten();
+        windows.push(match width {
+            Some(0) => continue,
+            Some(width) => {
+                let end = offset
+                    .checked_add(width)
+                    .filter(|&end| end <= section_len)?;
+                (offset, end)
+            }
+            None => win_range(offset, section_len),
+        });
+    }
+    windows.sort_unstable();
+    Some(windows)
 }
 
 #[repr(C)]
@@ -86,6 +136,8 @@ pub struct SecFp {
     pub body: FileSpan,
     /// The section's relocation records, if it has any.
     pub rela: Option<RelaRecords>,
+    /// SHF_ALLOC: whether relocations may relax the bytes around them.
+    pub alloc: bool,
 }
 
 /// A section's relocations as `Elf64_Rela` records: an SHT_RELA table in
@@ -205,17 +257,6 @@ pub struct Fingerprint {
     pub rela_target: Vec<Option<SectionId>>,
 }
 
-pub fn sorted_rela_offsets(rela_bytes: &[u8]) -> Option<Vec<usize>> {
-    let mut offs: Vec<usize> = rela_bytes
-        .as_chunks::<24>()
-        .0
-        .iter()
-        .map(|record| usize::try_from(rd_u64(record, 0)?).ok())
-        .collect::<Option<_>>()?;
-    offs.sort_unstable();
-    Some(offs)
-}
-
 fn fnv1a_bytes(mut h: u64, bytes: &[u8]) -> u64 {
     for &b in bytes {
         h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
@@ -332,9 +373,10 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
                 RelaRecords::File(table.body)
             };
             let mut h = FNV_OFFSET;
-            for o in sorted_rela_offsets(records.bytes(data)?)? {
-                let (lo, hi) = win_range(o, section.body.len);
-                h = fnv1a_bytes(h ^ (o as u64), &bytes[lo..hi]);
+            let alloc = section.flags & SHF_ALLOC != 0;
+            for (lo, hi) in relocation_windows(arch, records.bytes(data)?, section.body.len, alloc)?
+            {
+                h = fnv1a_bytes(h ^ (lo as u64), &bytes[lo..hi]);
             }
             rela = Some(records);
             h
@@ -360,6 +402,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
                 && section_name_or_empty(view, sh).starts_with(b".text"),
             body: section.body,
             rela,
+            alloc: section.flags & SHF_ALLOC != 0,
         });
     }
     // Masked section-header hash: EXCLUDES each entry's sh_offset and
