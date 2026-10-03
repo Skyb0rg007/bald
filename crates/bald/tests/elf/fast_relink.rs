@@ -173,6 +173,23 @@ fn gdb_index_relinks_patch_only_when_its_sources_hold() {
     assert_eq!(run(&exe).status.code(), Some(0x3b));
     assert_eq!(std::fs::read(&exe).unwrap(), scratch(&t), "code-only patch");
 
+    // A hashed build ID is computed before the index is appended, so a
+    // patch, which rehashes the finished file, cannot reproduce it.
+    let hashed = [&args[..], &["--build-id=fast"]].concat();
+    t.link_ok(&hashed);
+    t.obj("a.c", &GDB_VALUE_C.replace("0x2a", "0x4c"), &flags);
+    let (exe, out) = t.link(&hashed);
+    assert_verdict(&out, "full");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("does not cover .gdb_index"), "{err}");
+    let scratch_args = ["--no-fork", "--gdb-index", "-no-pie", "--build-id=fast"];
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        link_image(&t, "scratch", &scratch_args, UNCACHED),
+        "hashed build ID"
+    );
+    t.link_ok(&args);
+
     // An index source the patch path can rewrite on its own: no unit refers
     // to these .debug_addr bytes, and they carry no relocations.
     t.obj("extra.s", &GDB_EXTRA_ASM.replace("0x11", "0x22"), &[]);
