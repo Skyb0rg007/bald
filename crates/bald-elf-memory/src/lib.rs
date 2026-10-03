@@ -310,6 +310,26 @@ pub fn live_unmerged_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bo
         .sum()
 }
 
+/// Copied bytes of live `.debug_gnu_pubnames`/`.debug_gnu_pubtypes`, which
+/// an in-place `--gdb-index` reads from the inputs instead of copying.
+pub fn live_gnu_pubnames_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>]) -> u64 {
+    files
+        .par_iter()
+        .enumerate()
+        .map(|(fi, obj)| {
+            let mask = discarded[fi].as_deref();
+            (obj.sections.iter().enumerate())
+                .filter(|&(si, shdr)| {
+                    obj.sec_class.get(si).is_some_and(|c| c.copied())
+                        && !mask.is_some_and(|mask| mask.get(si).copied().unwrap_or(false))
+                        && bald_layout_bin_names::is_gnu_pubnames_section(obj.section_name(shdr))
+                })
+                .map(|(_, shdr)| shdr.sh_size)
+                .sum::<u64>()
+        })
+        .sum()
+}
+
 pub fn build_primed_route_pool(
     workers: usize,
     empty_checks: bool,

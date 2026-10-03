@@ -11,6 +11,7 @@ bald-elf = { path = "../bald-elf" }
 bald-elf-estimate = { path = "../bald-elf-estimate" }
 bald-output-populate = { path = "../bald-output-populate" }
 bald-input-types = { path = "../bald-input-types" }
+bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-output-io = { path = "../bald-output-io" }
 bald-pool-policy = { path = "../bald-pool-policy" }

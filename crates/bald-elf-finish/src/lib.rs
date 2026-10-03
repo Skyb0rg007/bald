@@ -5,7 +5,8 @@ use bald_elf_driver_state::PreparedLink;
 use bald_elf_finish_resolution::{post_resolution, resolution};
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
 use bald_elf_memory::{
-    build_primed_route_pool, live_file_section_bytes, live_unmerged_section_bytes,
+    build_primed_route_pool, live_file_section_bytes, live_gnu_pubnames_bytes,
+    live_unmerged_section_bytes,
 };
 use bald_elf_post::post_process_debug;
 use bald_input_load::InputContext;
@@ -389,8 +390,14 @@ pub fn finish_link_expanded<'link>(
                 usize::try_from(bytes - bytes / 16).unwrap_or(0)
             });
         }
-        let live =
+        let mut live =
             early_live_file_bytes.unwrap_or_else(|| live_file_section_bytes(&files, &discarded));
+        // An in-place --gdb-index omits the inputs' GNU pubnames, which are
+        // most of libmergedlo debug's: settled at 2 GiB for an 802 MB image,
+        // truncating the prepared excess held its write 75 ms.
+        if bald_elf_link_options::omit_gnu_pubnames(args, arch) {
+            live -= live_gnu_pubnames_bytes(&files, &discarded);
+        }
         prepared.settle_at(bald_output_policy::memory::PRODUCTION.prepopulate_after_gc(live));
     }
     let price_sparse = layout_prepopulate.is_none() && automatic_sparse_candidate;

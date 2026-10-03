@@ -984,6 +984,7 @@ dependencies = [
  "bald-elf-estimate",
  "bald-input-storage",
  "bald-input-types",
+ "bald-layout-bin-names",
  "bald-output-io",
  "bald-output-policy",
  "bald-output-populate",
