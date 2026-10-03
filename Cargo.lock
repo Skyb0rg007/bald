@@ -1475,6 +1475,7 @@ version = "0.1.0"
 dependencies = [
  "bald-binary-read",
  "bald-elf",
+ "bald-elf64-view",
  "bald-input-cache-fingerprint",
  "bald-input-fingerprint",
  "bald-input-types",

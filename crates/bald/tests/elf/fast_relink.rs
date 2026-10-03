@@ -122,15 +122,37 @@ fn fast_relink_patch_matches_scratch_link() {
     );
 }
 
+const GDB_VALUE_C: &str = "int value(void) { volatile int tmp = 0x2a; return tmp; }\n";
+/// An object without symbols gets no patch fingerprint, hence `extra`.
+const GDB_EXTRA_ASM: &str = ".text\n.globl extra\nextra: ret\n\
+    .section .debug_addr,\"\",@progbits\n.quad 0x11\n";
+const GDB_START_C: &str = r#"
+extern int value(void);
+void _start(void) {
+    __asm__ volatile("syscall" :: "a"(60), "D"(value()));
+    __builtin_unreachable();
+}
+"#;
+
 #[test]
-fn gdb_index_relinks_null_but_never_patch() {
+fn gdb_index_relinks_patch_only_when_its_sources_hold() {
     if !x86_64_host() {
         return;
     }
+    let flags = ["-g", "-O1", "-ggnu-pubnames", "-fno-pic"];
     let mut t = TestDir::new();
-    t.compile("a.s", FAST_A_ASM, &["-g"]);
-    t.compile("start.s", FAST_START_ASM, &["-g"]);
-    let args = ["--no-fork", "--stats", "--gdb-index"];
+    t.compile("a.c", GDB_VALUE_C, &flags);
+    t.compile("start.c", GDB_START_C, &flags);
+    t.compile("extra.s", GDB_EXTRA_ASM, &[]);
+    let args = ["--no-fork", "--stats", "--gdb-index", "-no-pie"];
+    let scratch = |t: &TestDir| {
+        link_image(
+            t,
+            "scratch",
+            &["--no-fork", "--gdb-index", "-no-pie"],
+            UNCACHED,
+        )
+    };
     let (exe, out) = t.link(&args);
     assert_verdict(&out, "full");
     let first = std::fs::read(&exe).unwrap();
@@ -144,20 +166,24 @@ fn gdb_index_relinks_null_but_never_patch() {
     assert_verdict(&out, "null");
     assert_eq!(std::fs::read(&exe).unwrap(), first);
 
-    // A same-size edit would patch, but a patch cannot rebuild the index.
-    t.obj("a.s", &FAST_A_ASM.replace("$0x2a", "$0x3b"), &["-g"]);
+    // A code-only edit leaves every section the index reads alone.
+    t.obj("a.c", &GDB_VALUE_C.replace("0x2a", "0x3b"), &flags);
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, "patch");
+    assert_eq!(run(&exe).status.code(), Some(0x3b));
+    assert_eq!(std::fs::read(&exe).unwrap(), scratch(&t), "code-only patch");
+
+    // An index source the patch path can rewrite on its own: no unit refers
+    // to these .debug_addr bytes, and they carry no relocations.
+    t.obj("extra.s", &GDB_EXTRA_ASM.replace("0x11", "0x22"), &[]);
     let (exe, out) = t.link(&args);
     assert_verdict(&out, "full");
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("rebuilt .gdb_index"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(run(&exe).status.code(), Some(0x3b));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("rebuilt .gdb_index"), "{err}");
     assert_eq!(
         std::fs::read(&exe).unwrap(),
-        link_image(&t, "scratch", &["--no-fork", "--gdb-index"], UNCACHED),
-        "relinked output differs from a scratch link"
+        scratch(&t),
+        "debug-source edit"
     );
 }
 

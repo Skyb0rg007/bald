@@ -691,7 +691,9 @@ fn cached_elf_relink(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>)
             FastVerdict::Full(FastRelinkMiss::ErratumCodeChanged)
         }
         // A patch rewrites changed sections but not the index built from them.
-        FastVerdict::Patch(_) if args.elf.diagnostics.gdb_index => {
+        FastVerdict::Patch(plan)
+            if args.elf.diagnostics.gdb_index && plan.output.changes_gdb_index_sources() =>
+        {
             FastVerdict::Full(FastRelinkMiss::GdbIndexChanged)
         }
         // A patch re-relocates changed sections, writing addends back into

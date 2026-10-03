@@ -16,6 +16,7 @@ use bald_elf::{
     R_AARCH64_PREL32, R_AARCH64_PREL64, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_NONE,
     R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };
+use bald_elf64_view::Elf64View;
 use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
 use bald_input_fingerprint::{Fingerprint, fingerprint, sorted_rela_offsets, win_range};
 use bald_input_types::{SectionId, SymbolId, incremental_slot_of};
@@ -148,6 +149,8 @@ pub struct PatchFile {
     pub path: String,
     pub data: Vec<u8>,
     pub secs: Vec<PatchSec>,
+    /// Every section whose bytes or size drifted, placed in the output or not.
+    pub drifted: Vec<SectionId>,
     /// Stored per-symbol-size refreshes.
     pub symsize_commits: Vec<SymbolSizeCommit>,
     // Semantic cache-field offsets supplied by the wire-format decoder.
@@ -179,11 +182,50 @@ pub struct BuildIdDescriptor {
 
 const _: [(); std::mem::size_of::<(u64, u32)>()] = [(); std::mem::size_of::<BuildIdDescriptor>()];
 
+/// The DWARF sections `.gdb_index` is built from, without `.debug_`.
+const GDB_INDEX_SOURCES: [&[u8]; 8] = [
+    b"info",
+    b"abbrev",
+    b"ranges",
+    b"rnglists",
+    b"addr",
+    b"types",
+    b"gnu_pubnames",
+    b"gnu_pubtypes",
+];
+
+impl PatchFile {
+    /// Whether the patch changes a section `.gdb_index` is built from. The
+    /// patch keeps layout and symbols, so with those sections unchanged the
+    /// output's index is still exact. Unreadable names count as changed.
+    fn changes_gdb_index_sources(&self) -> bool {
+        let Ok(view) = Elf64View::parse(&self.data) else {
+            return true;
+        };
+        self.drifted.iter().any(|section| {
+            view.section(section.index())
+                .and_then(|header| view.section_name(header))
+                .is_none_or(|name| {
+                    name.strip_prefix(b".debug_")
+                        .or_else(|| name.strip_prefix(b".zdebug_"))
+                        .is_some_and(|base| GDB_INDEX_SOURCES.contains(&base))
+                })
+        })
+    }
+}
+
 pub struct PatchPlan {
     pub files: Vec<PatchFile>,
     /// Present only for content-hash style ids, which must be recomputed
     /// after a patch.
     pub build_id: Option<BuildIdDescriptor>,
+}
+
+impl PatchPlan {
+    /// Whether applying the plan would leave `.gdb_index` stale.
+    pub fn changes_gdb_index_sources(&self) -> bool {
+        self.files.iter().any(PatchFile::changes_gdb_index_sources)
+    }
 }
 
 /// One decoded input-note record during the fast-relink sweep.
@@ -260,6 +302,7 @@ pub fn build_patch_file(
     let patch_blob_file_off = cached.patch_file_off;
     let nsec = fp.secs.len();
     let mut secs = Vec::new();
+    let mut drifted = Vec::new();
     // Stored per-symbol sizes to refresh, when the symtab drifted.
     let mut symsize_commits = Vec::new();
     let mut resized: Vec<bool> = vec![false; nsec];
@@ -277,6 +320,7 @@ pub fn build_patch_file(
         if sec.sechash == pb.sechash[i] && !size_drift {
             continue;
         }
+        drifted.push(section);
         // A drifted RELA table is judged by its target's verdict: a
         // resize validates the rela records pairwise (and stores the new
         // snapshot); anything else keeps rela drift fatal.
@@ -646,6 +690,7 @@ pub fn build_patch_file(
         path: c.path.to_owned(),
         data,
         secs,
+        drifted,
         symsize_commits,
         note_size_off: c.size_field_off,
         note_mtime_off: c.mtime_field_off,
