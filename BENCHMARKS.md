@@ -98,13 +98,12 @@ no incremental comparison because no rival has a compatible incremental mode.
 
 | Population | Workloads | `Wild/Bald` | `Reld/Bald` | `Mold/Bald` |
 |---|---:|---:|---:|---:|
-| PGO-trained | 6 | **1.541x** [1.519, 1.575] | **1.784x** [1.765, 1.803] | **1.468x** [1.445, 1.498] |
-| Held out | 8 | **1.568x** [1.535, 1.588] | **1.745x** [1.725, 1.771] | **1.483x** [1.468, 1.503] |
+| PGO-trained | 6 | **1.547x** [1.524, 1.568] | **1.787x** [1.766, 1.800] | **1.450x** [1.433, 1.468] |
+| Held out | 8 | **1.542x** [1.526, 1.565] | **1.778x** [1.751, 1.795] | **1.476x** [1.463, 1.496] |
 
-The closest rows are cxx-release and shared-dso against Mold (lower bounds
-1.237 and 1.264). Bald's peak memory is above Wild's on 10 of 14 rows and
-below Mold's on all of them. The run started under load (6.7/18.8/24.5)
-against the script's 2.0 threshold; see its README. The host has 96 logical CPUs. Wild and Reld default to all of
+The closest rows are cxx-release against Mold and w8-gc against Reld (lower
+bounds 1.215 and 1.227). Bald's peak memory is above Wild's on 10 of 14 rows
+and below Mold's on all of them. The host has 96 logical CPUs. Wild and Reld default to all of
 them without a jobserver, while Mold caps its default at 32 threads, so the
 native-default diagnostic is not aggregated into the headline.
 
