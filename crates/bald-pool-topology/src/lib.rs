@@ -485,6 +485,21 @@ fn snapshot_from_resolution(resolution: PlacementResolution) -> TopologySnapshot
 
 #[cfg(target_os = "linux")]
 fn current_topology() -> TopologySnapshot {
+    // With the efficiency cores in play, one worker per core: they have no
+    // SMT siblings, so the first CPU's sibling count (two, on a performance
+    // core) halved the i9-14900K's 24 cores to a 16-worker pool. Clang's
+    // debug link took 5% less time with 24; 32 only added stragglers.
+    if EFFICIENCY_CORES_WELCOME.load(std::sync::atomic::Ordering::Relaxed)
+        && let Some(cores) = CpuMask::current()
+            .and_then(|current| distinct_core_mask(&current, usize::MAX, thread_siblings))
+    {
+        return TopologySnapshot::new(
+            cores.count().max(1),
+            1,
+            None,
+            PerformancePlacement::NotAttempted,
+        );
+    }
     let Some(current) = CpuMask::current() else {
         return TopologySnapshot::new(
             available_parallelism(),
