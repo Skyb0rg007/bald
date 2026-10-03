@@ -179,6 +179,19 @@ pub struct VersionScript {
     /// Exact `local:` names (hidden). Same purpose for the local phase.
     exact_local: FxHashSet<Vec<u8>>,
     has_cpp: bool,
+    memo: GlobalMemo,
+}
+
+/// [`VersionScript::classify_global`] answers (0 unknown, 1 hidden, 2 base,
+/// 3 + node): GC roots and dynamic exports classify the same globals.
+#[derive(Debug, Default)]
+struct GlobalMemo(std::sync::OnceLock<(usize, Box<[AtomicU32]>)>);
+use std::sync::atomic::AtomicU32;
+
+impl Clone for GlobalMemo {
+    fn clone(&self) -> Self {
+        Self::default() // entries describe one link's table
+    }
 }
 
 /// An exported symbol either belongs to a specific script node or keeps the
@@ -267,12 +280,55 @@ impl VersionScript {
             exact_global,
             exact_local,
             has_cpp,
+            memo: GlobalMemo::default(),
         })
     }
 
     /// Does this script name at least one version (i.e. need verdef records)?
     pub fn has_named_version(&self) -> bool {
         self.nodes.iter().any(|n| n.name.is_some())
+    }
+
+    /// [`Self::classify`] for global `index` of `globals` (`name` is its
+    /// script name), reusing an answer remembered for the same table (address
+    /// and length). Only `remember` calls create or fill the memo.
+    pub fn classify_global<T>(
+        &self,
+        globals: &[T],
+        index: usize,
+        name: &[u8],
+        remember: bool,
+    ) -> Option<ExportVersion> {
+        let key = globals.as_ptr() as usize;
+        // SAFETY: AtomicU32 has u32's size, alignment and bit validity.
+        let zeroed = || {
+            (key, unsafe {
+                std::mem::transmute::<Box<[u32]>, Box<[AtomicU32]>>(vec![0; globals.len()].into())
+            })
+        };
+        let memo = remember
+            .then(|| self.memo.0.get_or_init(zeroed))
+            .or(self.memo.0.get());
+        let Some(slot) = memo
+            .filter(|m| m.0 == key && m.1.len() == globals.len())
+            .and_then(|m| m.1.get(index))
+        else {
+            return self.classify(name);
+        };
+        let version = match slot.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => self.classify(name),
+            1 => return None,
+            2 => return Some(ExportVersion::Base),
+            node => return Some(ExportVersion::Node(node as usize - 3)),
+        };
+        if remember {
+            let code = version.map_or(1, |v| match v {
+                ExportVersion::Base => 2,
+                ExportVersion::Node(node) => u32::try_from(node + 3).unwrap_or(0),
+            });
+            slot.store(code, std::sync::atomic::Ordering::Relaxed);
+        }
+        version
     }
 
     /// Resolve a defined global's fate: `Some` if the symbol is exported,
@@ -760,6 +816,17 @@ mod tests {
         Some(ExportVersion::Node(index))
     }
 
+    #[test]
+    fn global_memo_repeats_and_keys_on_the_table() {
+        let vs = VersionScript::parse("V { global: a; local: *; };").unwrap();
+        let globals = [0u8; 3];
+        assert_eq!(vs.classify_global(&globals, 0, b"a", false), node(0));
+        assert!(vs.memo.0.get().is_none(), "readers do not create the memo");
+        assert_eq!(vs.classify_global(&globals, 1, b"b", true), None);
+        // Readers reuse the remembered answer; another table ignores it.
+        assert_eq!(vs.classify_global(&globals, 1, b"a", false), None);
+        assert_eq!(vs.classify_global(&[0u8; 2], 1, b"a", false), node(0));
+    }
     #[test]
     fn literal_star_patterns_match_general_globs() {
         // Exhaustive short patterns and arbitrary-byte names cover anchoring,

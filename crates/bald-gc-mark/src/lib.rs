@@ -197,7 +197,8 @@ fn exported_section_roots(
     resolution
         .globals
         .par_iter()
-        .filter_map(|g| {
+        .enumerate()
+        .filter_map(|(index, g)| {
             let Definition::Section(r) = g.def else {
                 return None;
             };
@@ -206,7 +207,12 @@ fn exported_section_roots(
             if !matches!(sym.st_other & 0x3, 0 | 3)
                 || version_script.is_some_and(|script| {
                     script
-                        .classify(bald_layout_dyn_common::split_symver(g.name).0)
+                        .classify_global(
+                            &resolution.globals,
+                            index,
+                            bald_layout_dyn_common::split_symver(g.name).0,
+                            true,
+                        )
                         .is_none()
                 })
             {

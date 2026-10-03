@@ -214,7 +214,7 @@ pub fn scan_prepare(
                 let (base, symver) = split_symver(g.name);
                 Some((
                     GlobalId::from_usize_unchecked(gidx),
-                    vs.classify(base)?,
+                    vs.classify_global(&resolution.globals, gidx, base, false)?,
                     symver.map(|(version, default)| (version.to_vec(), default)),
                 ))
             };
