@@ -279,6 +279,17 @@ fn section_name_or_empty<'a>(view: Elf64View<'a>, section: SectionHeader<'a>) ->
 /// malformed, or on an input the fixed-slot patch model cannot handle. The
 /// cached architecture is compared explicitly before any patch judgment.
 pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
+    fingerprint_keeping(data, true)
+}
+
+/// A fingerprint for the cache, which needs decoded CREL records only for
+/// `--incremental` relocation snapshots. Holding them for every object of a
+/// big link cost gigabytes of memory.
+pub fn fingerprint_for_cache(data: &[u8], incremental: bool) -> Option<Fingerprint> {
+    fingerprint_keeping(data, incremental)
+}
+
+fn fingerprint_keeping(data: &[u8], keep_decoded: bool) -> Option<Fingerprint> {
     let view = Elf64View::parse(data).ok()?;
     let arch = Arch::from_machine(view.machine())?;
     // Not ET_REL, or an architecture the in-place patch path does not
@@ -378,7 +389,9 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
             {
                 h = fnv1a_bytes(h ^ (lo as u64), &bytes[lo..hi]);
             }
-            rela = Some(records);
+            if keep_decoded || matches!(records, RelaRecords::File(_)) {
+                rela = Some(records);
+            }
             h
         } else {
             0

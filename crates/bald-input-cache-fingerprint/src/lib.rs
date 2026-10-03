@@ -8,15 +8,15 @@ use rustc_hash::FxHashMap;
 use bald_input_fingerprint::Fingerprint;
 
 /// Patch blob: the header (`PatchBlobHeader`), then flags u8[nsec] (bit0
-/// eligible, bit1 pad) pad8, sizes u32[nsec] pad8, sechash u64[nsec],
-/// winhash u64[nsec], rela_off u32[nsec] pad8 (blob-relative, 0 = no
-/// snapshot), rela_len u32[nsec] pad8, symbol sizes u32[nsyms] pad8, symtab
-/// and dynsym slots (u32 input, u32 output), FDEs (u32 in_off, u32 len,
-/// u64 out_off), jobs (u32 shndx, u32 pad, u64 out_off, u64 size), then
-/// 8-aligned rela snapshots. Snapshots are
-/// recorded only for eligible sections under --incremental: the
-/// size-drift patcher needs the OLD relocation records (offsets, infos,
-/// addends) to transplant values, and the old object is gone by then.
+/// eligible, bit1 pad) pad8, sizes u32[nsec] pad8, sechash u64[nsec], winhash
+/// u64[nsec], then under --incremental only rela_off u32[nsec] pad8
+/// (blob-relative, 0 = no snapshot) and rela_len u32[nsec] pad8, symbol sizes
+/// u32[nsyms] pad8, symtab and dynsym slots (u32 input, u32 output), FDEs
+/// (u32 in_off, u32 len, u64 out_off), jobs (u32 shndx, u32 pad, u64 out_off,
+/// u64 size), then 8-aligned rela snapshots. Snapshots are recorded only for
+/// eligible sections under --incremental: the size-drift patcher needs the
+/// OLD relocation records (offsets, infos, addends) to transplant values, and
+/// the old object is gone by then.
 const PATCH_BLOB_HEADER_LEN: usize = 80;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -240,8 +240,11 @@ impl<'a> PatchBlobPlan<'a> {
         let sizes = take(&mut cursor, u32_sections)?;
         let section_hashes = take(&mut cursor, nsec.checked_mul(8)?)?;
         let window_hashes = take(&mut cursor, nsec.checked_mul(8)?)?;
-        let relocation_offsets = take(&mut cursor, u32_sections)?;
-        let relocation_lengths = take(&mut cursor, u32_sections)?;
+        // Snapshot locations exist only under --incremental; without it they
+        // were all zero, an eighth of a big link's cache.
+        let snapshot_table = if incremental { u32_sections } else { 0 };
+        let relocation_offsets = take(&mut cursor, snapshot_table)?;
+        let relocation_lengths = take(&mut cursor, snapshot_table)?;
         let symbol_sizes = take(
             &mut cursor,
             nsyms.checked_mul(4)?.checked_next_multiple_of(8)?,
@@ -400,6 +403,9 @@ impl<'a> PatchBlobPlan<'a> {
                 }
                 _ => (0, 0),
             };
+            if !incremental {
+                continue;
+            }
             write(
                 buf,
                 self.layout
@@ -525,15 +531,16 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         .map(|i| rd_u64(blob, off + i * 8))
         .collect::<Option<_>>()?;
     off = off.checked_add(u64_table_len)?;
+    let snapshot_table_len = if header.incremental { u32_table_len } else { 0 };
     let rela_off_pos = off;
-    fits(rela_off_pos, u32_table_len)?;
+    fits(rela_off_pos, snapshot_table_len)?;
     off = off
-        .checked_add(u32_table_len)?
+        .checked_add(snapshot_table_len)?
         .checked_next_multiple_of(8)?;
     let rela_len_pos = off;
-    fits(rela_len_pos, u32_table_len)?;
+    fits(rela_len_pos, snapshot_table_len)?;
     off = off
-        .checked_add(u32_table_len)?
+        .checked_add(snapshot_table_len)?
         .checked_next_multiple_of(8)?;
     let nsyms = header.symbol_size_count;
     let sym_size_off = off;
@@ -587,7 +594,8 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         );
         off += 24;
     }
-    let rela_snap: Vec<(u32, u32)> = (0..nsec)
+    let snapshots = if header.incremental { nsec } else { 0 };
+    let rela_snap: Vec<(u32, u32)> = (0..snapshots)
         .map(|i| {
             Some((
                 rd_u32(blob, rela_off_pos + i * 4)?,

@@ -14,7 +14,7 @@ use bald_input_cache_state::{
     incremental_enabled, mark_cache_stale, null_allowed, push_record,
     set_recent_fast_relink_best_effort, set_record_gcpre, settle_output_best_effort,
 };
-use bald_input_fingerprint::{Fingerprint, eh_records, fingerprint, probe_hash};
+use bald_input_fingerprint::{Fingerprint, eh_records, fingerprint_for_cache, probe_hash};
 use bald_input_types::{CacheRecordId, GsymMeta, SectionNameLength};
 
 struct CacheLayout(usize);
@@ -333,8 +333,11 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
     // ineligible: riscv, malformed, or nothing was recorded for it). This
     // hashes every input's bytes again — cheap HERE, in the lingering
     // child, and it is what makes shape-preserving patches provable later.
-    let fingerprints: Vec<Option<Fingerprint>> =
-        parallel_map(&records, |r| r.data.len(), |r| fingerprint(r.data));
+    let fingerprints: Vec<Option<Fingerprint>> = parallel_map(
+        &records,
+        |r| r.data.len(),
+        |r| fingerprint_for_cache(r.data, incremental),
+    );
     // Hashing every input here is the point of writing the cache in the
     // lingering child: the parent/build system is already free.
     let note_hashes = parallel_map(
