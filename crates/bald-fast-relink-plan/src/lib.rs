@@ -29,6 +29,7 @@ pub enum FastRelinkMiss {
     OrderingInputsChanged,
     ErratumCodeChanged,
     GdbIndexChanged,
+    CompressedOutputChanged,
 }
 
 impl std::fmt::Display for FastRelinkMiss {
@@ -47,6 +48,7 @@ impl std::fmt::Display for FastRelinkMiss {
             Self::OrderingInputsChanged => "changed input bytes affect section ordering",
             Self::ErratumCodeChanged => "changed code can need new Cortex-A53 erratum stubs",
             Self::GdbIndexChanged => "changed inputs need a rebuilt .gdb_index",
+            Self::CompressedOutputChanged => "changed inputs reach a compressed output section",
             Self::PatchProofFailed => "changed inputs are not safely patchable",
         })
     }

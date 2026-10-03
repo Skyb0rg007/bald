@@ -210,10 +210,9 @@ const GDB_INDEX_SOURCES: [&[u8]; 8] = [
 ];
 
 impl PatchFile {
-    /// Whether the patch changes a section `.gdb_index` is built from. The
-    /// patch keeps layout and symbols, so with those sections unchanged the
-    /// output's index is still exact. Unreadable names count as changed.
-    fn changes_gdb_index_sources(&self) -> bool {
+    /// Whether a drifted section's name, without `.debug_` or `.zdebug_` if
+    /// it has one, satisfies `matches`. Unreadable names count as matching.
+    fn drifts(&self, matches: impl Fn(&[u8], bool) -> bool) -> bool {
         let Ok(view) = Elf64View::parse(&self.data) else {
             return true;
         };
@@ -221,9 +220,13 @@ impl PatchFile {
             view.section(section.index())
                 .and_then(|header| view.section_name(header))
                 .is_none_or(|name| {
-                    name.strip_prefix(b".debug_")
+                    match name
+                        .strip_prefix(b".debug_")
                         .or_else(|| name.strip_prefix(b".zdebug_"))
-                        .is_some_and(|base| GDB_INDEX_SOURCES.contains(&base))
+                    {
+                        Some(base) => matches(base, true),
+                        None => matches(name, false),
+                    }
                 })
         })
     }
@@ -237,9 +240,20 @@ pub struct PatchPlan {
 }
 
 impl PatchPlan {
-    /// Whether applying the plan would leave `.gdb_index` stale.
+    /// Whether applying the plan would leave `.gdb_index` stale. A patch
+    /// keeps layout and symbols, so with the index's source sections
+    /// unchanged the output's index is still exact.
     pub fn changes_gdb_index_sources(&self) -> bool {
-        self.files.iter().any(PatchFile::changes_gdb_index_sources)
+        self.files
+            .iter()
+            .any(|file| file.drifts(|base, debug| debug && GDB_INDEX_SOURCES.contains(&base)))
+    }
+
+    /// Whether the plan changes a DWARF section. Compressed output sections
+    /// are written from blobs rather than copy jobs, so a patch would leave
+    /// them stale.
+    pub fn changes_debug_sections(&self) -> bool {
+        self.files.iter().any(|file| file.drifts(|_, debug| debug))
     }
 }
 

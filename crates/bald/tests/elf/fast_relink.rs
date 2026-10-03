@@ -202,6 +202,39 @@ fn gdb_index_relinks_patch_only_when_its_sources_hold() {
 }
 
 #[test]
+fn debug_edits_never_patch_compressed_debug_output() {
+    if !x86_64_host() {
+        return;
+    }
+    for compress in ["none", "zlib"] {
+        let mut t = TestDir::new();
+        t.compile("start.s", FAST_START_ASM, &[]);
+        t.compile("value.s", ".globl value\nvalue: mov $7, %eax\nret\n", &[]);
+        t.compile("extra.s", GDB_EXTRA_ASM, &[]);
+        let flag = format!("--compress-debug-sections={compress}");
+        let args = ["--no-fork", "--stats", flag.as_str()];
+        let (_, out) = t.link(&args);
+        assert_verdict(&out, "full");
+
+        // Only .debug_addr changes; compressed, it has no copy job to patch.
+        t.obj("extra.s", &GDB_EXTRA_ASM.replace("0x11", "0x22"), &[]);
+        let (exe, out) = t.link(&args);
+        let err = String::from_utf8_lossy(&out.stderr);
+        if compress == "none" {
+            assert_verdict(&out, "patch");
+        } else {
+            assert_verdict(&out, "full");
+            assert!(err.contains("compressed output section"), "{err}");
+        }
+        assert_eq!(
+            std::fs::read(&exe).unwrap(),
+            link_image(&t, "scratch", &["--no-fork", flag.as_str()], UNCACHED),
+            "{compress}"
+        );
+    }
+}
+
+#[test]
 fn map_file_relink_names_the_null_veto() {
     if !x86_64_host() {
         return;
