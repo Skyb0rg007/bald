@@ -262,6 +262,36 @@ fn debug_bytes_beside_a_relocated_field_patch() {
 }
 
 #[test]
+fn icf_relinks_refold_instead_of_patching() {
+    if !x86_64_host() {
+        return;
+    }
+    let function = |name: &str, value: &str| {
+        format!(
+            ".section .text.{name},\"ax\",@progbits\n.globl {name}\n{name}: movl ${value}, %eax\nret\n"
+        )
+    };
+    let start = ".globl _start\n_start: call f\nmov %eax, %ebx\ncall g\nadd %eax, %ebx\n\
+                 mov %ebx, %edi\nmov $60, %eax\nsyscall\n";
+    let mut t = TestDir::new();
+    t.compile("start.s", start, &[]);
+    t.compile("f.s", &function("f", "0x2a"), &[]);
+    t.compile("g.s", &function("g", "0x2a"), &[]);
+    let args = ["--no-fork", "--stats", "--icf=all"];
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, "full");
+    assert_eq!(run(&exe).status.code(), Some(84));
+
+    // g no longer matches f; a patch would leave them folded.
+    t.obj("g.s", &function("g", "0x2b"), &[]);
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, "full");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--icf"), "{err}");
+    assert_eq!(run(&exe).status.code(), Some(85));
+}
+
+#[test]
 fn map_file_relink_names_the_null_veto() {
     if !x86_64_host() {
         return;

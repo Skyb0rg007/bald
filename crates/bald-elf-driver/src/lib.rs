@@ -1,6 +1,7 @@
 //! ELF linker-driver orchestration and shared backend dispatch.
 
 use anyhow::Result;
+use bald_args_common::IcfArg;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_elf_driver_inputs::append_dependent_libraries;
@@ -689,6 +690,10 @@ fn cached_elf_relink(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>)
         }
         FastVerdict::Patch(_) if errata.fix_cortex_a53_843419 || errata.fix_cortex_a53_835769 => {
             FastVerdict::Full(FastRelinkMiss::ErratumCodeChanged)
+        }
+        // Identical code folding is decided by section contents.
+        FastVerdict::Patch(_) if args.common.icf != IcfArg::None => {
+            FastVerdict::Full(FastRelinkMiss::FoldingInputsChanged)
         }
         // Compressed output sections are written from blobs, not patched.
         FastVerdict::Patch(plan)

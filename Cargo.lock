@@ -774,6 +774,7 @@ name = "bald-elf-driver"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-elf-driver-inputs",

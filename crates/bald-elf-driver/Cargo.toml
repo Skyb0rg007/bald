@@ -7,6 +7,7 @@ edition.workspace = true
 bald-output-policy = { path = "../bald-output-policy" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-elf-prepare = { path = "../bald-elf-prepare" }
+bald-args-common = { path = "../bald-args-common" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 anyhow.workspace = true

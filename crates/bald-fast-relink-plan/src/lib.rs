@@ -30,6 +30,7 @@ pub enum FastRelinkMiss {
     ErratumCodeChanged,
     GdbIndexChanged,
     CompressedOutputChanged,
+    FoldingInputsChanged,
 }
 
 impl std::fmt::Display for FastRelinkMiss {
@@ -49,6 +50,7 @@ impl std::fmt::Display for FastRelinkMiss {
             Self::ErratumCodeChanged => "changed code can need new Cortex-A53 erratum stubs",
             Self::GdbIndexChanged => "changed inputs need a rebuilt .gdb_index",
             Self::CompressedOutputChanged => "changed inputs reach a compressed output section",
+            Self::FoldingInputsChanged => "changed sections can fold or unfold under --icf",
             Self::PatchProofFailed => "changed inputs are not safely patchable",
         })
     }
