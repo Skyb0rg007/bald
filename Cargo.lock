@@ -1574,6 +1574,7 @@ dependencies = [
  "bald-binary-read",
  "bald-eh-frame-read",
  "bald-elf",
+ "bald-elf-abi",
  "bald-elf-crel",
  "bald-elf64-view",
  "bald-input-types",

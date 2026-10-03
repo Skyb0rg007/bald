@@ -130,8 +130,9 @@ pub struct PatchSec {
     /// the new value to store on commit.
     pub sechash_field_off: usize,
     pub new_sechash: u64,
-    /// Stored-winhash refresh (resized sections move their windows).
-    pub winhash_field_off: usize,
+    /// Stored-winhash refresh (resized sections move their windows); `None`
+    /// for a section without relocations, whose window hash stays zero.
+    pub winhash_field_off: Option<usize>,
     pub new_winhash: u64,
 }
 
@@ -140,7 +141,7 @@ impl PatchSec {
     fn refresh_only(
         sechash_field_off: usize,
         new_sechash: u64,
-        winhash_field_off: usize,
+        winhash_field_off: Option<usize>,
         new_winhash: u64,
     ) -> Self {
         Self {
@@ -375,7 +376,9 @@ pub fn build_patch_file(
         }
         let hash_fields = pb.hash_field_offsets(section)?;
         let sechash_field_off = patch_blob_file_off + hash_fields.section;
-        let winhash_field_off = patch_blob_file_off + hash_fields.relocation_window;
+        let winhash_field_off = hash_fields
+            .relocation_window
+            .map(|offset| patch_blob_file_off + offset);
         let Some(&(out_off, job_size)) = pb.jobs.get(&section) else {
             // Not in the output (gc'd or stripped): the drift is
             // irrelevant, but refresh the stored hash on commit. Size
@@ -534,7 +537,9 @@ pub fn build_patch_file(
         secs.push(PatchSec::refresh_only(
             patch_blob_file_off + hash_fields.section,
             fp.secs[i].sechash,
-            patch_blob_file_off + hash_fields.relocation_window,
+            hash_fields
+                .relocation_window
+                .map(|offset| patch_blob_file_off + offset),
             fp.secs[i].winhash,
         ));
     }
@@ -604,7 +609,9 @@ pub fn build_patch_file(
             mode: PatchMode::FieldWrites { writes },
             sechash_field_off: patch_blob_file_off + hash_fields.section,
             new_sechash: fp.secs[i].sechash,
-            winhash_field_off: patch_blob_file_off + hash_fields.relocation_window,
+            winhash_field_off: hash_fields
+                .relocation_window
+                .map(|offset| patch_blob_file_off + offset),
             new_winhash: fp.secs[i].winhash,
         });
     }
@@ -701,7 +708,9 @@ pub fn build_patch_file(
                 },
                 sechash_field_off: patch_blob_file_off + hash_fields.section,
                 new_sechash: sec.sechash,
-                winhash_field_off: patch_blob_file_off + hash_fields.relocation_window,
+                winhash_field_off: hash_fields
+                    .relocation_window
+                    .map(|offset| patch_blob_file_off + offset),
                 new_winhash: sec.winhash,
             });
         }
@@ -709,7 +718,9 @@ pub fn build_patch_file(
         secs.push(PatchSec::refresh_only(
             patch_blob_file_off + hash_fields.section,
             sec.sechash,
-            patch_blob_file_off + hash_fields.relocation_window,
+            hash_fields
+                .relocation_window
+                .map(|offset| patch_blob_file_off + offset),
             sec.winhash,
         ));
     }

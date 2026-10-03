@@ -150,10 +150,9 @@ fn write_patch_fields(plan: &PatchPlan, write: &mut impl FnMut(usize, &[u8]) -> 
                 section.sechash_field_off,
                 &section.new_sechash.to_le_bytes(),
             );
-            valid &= write(
-                section.winhash_field_off,
-                &section.new_winhash.to_le_bytes(),
-            );
+            if let Some(offset) = section.winhash_field_off {
+                valid &= write(offset, &section.new_winhash.to_le_bytes());
+            }
             if let PatchMode::Resize {
                 snapshot_file_off,
                 new_rela,

@@ -8,6 +8,7 @@ use bald_elf::{
 
 use bald_binary_read::read_u64_le as rd_u64;
 use bald_eh_frame_read::{Entry, Format};
+use bald_elf_abi::Rela;
 use bald_elf64_view::{Elf64View, SectionHeader};
 use bald_input_types::SectionId;
 
@@ -83,12 +84,29 @@ pub fn relocation_windows(
     section_len: usize,
     alloc: bool,
 ) -> Option<Vec<(usize, usize)>> {
-    let mut windows = Vec::with_capacity(records.len() / 24);
-    for record in records.as_chunks::<24>().0 {
-        let offset = usize::try_from(rd_u64(record, 0)?).ok()?;
-        let width = (!alloc)
-            .then(|| field_width(arch, rd_u64(record, 8)? as u32))
-            .flatten();
+    let records = records.as_chunks::<24>().0;
+    windows_of(
+        arch,
+        records
+            .iter()
+            .map(|record| Some((rd_u64(record, 0)?, rd_u64(record, 8)? as u32))),
+        section_len,
+        alloc,
+    )
+}
+
+/// `relocation_windows` over (offset, type) pairs.
+fn windows_of(
+    arch: Arch,
+    relocations: impl ExactSizeIterator<Item = Option<(u64, u32)>>,
+    section_len: usize,
+    alloc: bool,
+) -> Option<Vec<(usize, usize)>> {
+    let mut windows = Vec::with_capacity(relocations.len());
+    for relocation in relocations {
+        let (offset, rtype) = relocation?;
+        let offset = usize::try_from(offset).ok()?;
+        let width = (!alloc).then(|| field_width(arch, rtype)).flatten();
         windows.push(match width {
             Some(0) => continue,
             Some(width) => {
@@ -138,6 +156,9 @@ pub struct SecFp {
     pub rela: Option<RelaRecords>,
     /// SHF_ALLOC: whether relocations may relax the bytes around them.
     pub alloc: bool,
+    /// Whether a relocation table targets the section. Only these can have
+    /// a non-zero `winhash`, and the section headers fix the set.
+    pub relocated: bool,
 }
 
 /// A section's relocations as `Elf64_Rela` records: an SHT_RELA table in
@@ -155,20 +176,25 @@ impl RelaRecords {
         }
     }
 
-    /// Decode a CREL table. Without explicit addends it has REL semantics,
-    /// which the patch path does not handle.
-    fn decode_crel(table: &[u8]) -> Option<Self> {
-        if !bald_elf_crel::has_addends(table).ok()? {
-            return None;
-        }
-        let mut bytes = Vec::new();
-        for rela in bald_elf_crel::decode(table).ok()? {
+    /// RELA-format bytes of decoded CREL records.
+    fn from_crel(relas: &[Rela]) -> Self {
+        let mut bytes = Vec::with_capacity(relas.len() * 24);
+        for rela in relas {
             bytes.extend_from_slice(&rela.r_offset.to_le_bytes());
             bytes.extend_from_slice(&rela.r_info.to_le_bytes());
             bytes.extend_from_slice(&rela.r_addend.to_le_bytes());
         }
-        Some(Self::Decoded(bytes))
+        Self::Decoded(bytes)
     }
+}
+
+/// Decode a CREL table. Without explicit addends it has REL semantics, which
+/// the patch path does not handle.
+fn decode_crel(table: &[u8]) -> Option<Vec<Rela>> {
+    if !bald_elf_crel::has_addends(table).ok()? {
+        return None;
+    }
+    bald_elf_crel::decode(table).ok()
 }
 
 /// One FDE record's boundaries in an input .eh_frame section.
@@ -220,9 +246,9 @@ pub fn eh_records(sec: &[u8]) -> Option<EhRecords> {
         let in_off = u32::try_from(pos).ok()?;
         let record_len = u32::try_from(record.total_len()).ok()?;
         let is_cie = record.is_cie();
-        h = fnv1a_bytes(h ^ (pos as u64) ^ ((end as u64) << 32), &[is_cie as u8]);
+        h = mix_bytes(h ^ (pos as u64) ^ ((end as u64) << 32), &[is_cie as u8]);
         if is_cie {
-            h = fnv1a_bytes(h, record.bytes());
+            h = mix_bytes(h, record.bytes());
         } else {
             fdes.push(FdeRec {
                 in_off,
@@ -257,11 +283,19 @@ pub struct Fingerprint {
     pub rela_target: Vec<Option<SectionId>>,
 }
 
-fn fnv1a_bytes(mut h: u64, bytes: &[u8]) -> u64 {
-    for &b in bytes {
-        h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+/// FNV-style mixing a word at a time. Each step is a bijection of the
+/// state for a given word, so inputs differing in one word always differ.
+/// Byte-at-a-time FNV over every symbol, section header and relocation
+/// window was the costliest part of fingerprinting Chrome's debug objects.
+fn mix_bytes(mut h: u64, bytes: &[u8]) -> u64 {
+    const PRIME: u64 = 0x0000_0100_0000_01B3;
+    let (words, tail) = bytes.as_chunks::<8>();
+    for word in words {
+        h = (h ^ u64::from_le_bytes(*word)).wrapping_mul(PRIME);
     }
-    h
+    let mut last = [0u8; 8];
+    last[..tail.len()].copy_from_slice(tail);
+    (h ^ u64::from_le_bytes(last) ^ (tail.len() as u64) << 59).wrapping_mul(PRIME)
 }
 
 struct SectionView {
@@ -343,7 +377,7 @@ fn fingerprint_keeping(data: &[u8], keep_decoded: bool) -> Option<Fingerprint> {
             }
             let mut h = FNV_OFFSET;
             for e in bytes_of(sec_range(i)?.body).as_chunks::<24>().0 {
-                h = fnv1a_bytes(h, &e[0..16]); // name, info, other, shndx, value
+                h = mix_bytes(h, &e[0..16]); // name, info, other, shndx, value
                 let size = rd_u64(e, 16)?;
                 sym_sizes.push(size.min(u32::MAX as u64) as u32);
             }
@@ -378,19 +412,22 @@ fn fingerprint_keeping(data: &[u8], keep_decoded: bool) -> Option<Fingerprint> {
         let mut rela = None;
         let winhash = if let Some(rela_idx) = rela_idx.filter(|_| section.body.len > 0) {
             let table = sec_range(rela_idx.index())?;
-            let records = if table.sh_type == SHT_CREL {
-                RelaRecords::decode_crel(bytes_of(table.body))?
+            let alloc = section.flags & SHF_ALLOC != 0;
+            let len = section.body.len;
+            let windows = if table.sh_type == SHT_CREL {
+                // The cache keeps decoded records only when it snapshots them.
+                let relas = decode_crel(bytes_of(table.body))?;
+                let pairs = relas.iter().map(|r| Some((r.r_offset, r.r_info as u32)));
+                let windows = windows_of(arch, pairs, len, alloc)?;
+                rela = keep_decoded.then(|| RelaRecords::from_crel(&relas));
+                windows
             } else {
-                RelaRecords::File(table.body)
+                rela = Some(RelaRecords::File(table.body));
+                relocation_windows(arch, bytes_of(table.body), len, alloc)?
             };
             let mut h = FNV_OFFSET;
-            let alloc = section.flags & SHF_ALLOC != 0;
-            for (lo, hi) in relocation_windows(arch, records.bytes(data)?, section.body.len, alloc)?
-            {
-                h = fnv1a_bytes(h ^ (lo as u64), &bytes[lo..hi]);
-            }
-            if keep_decoded || matches!(records, RelaRecords::File(_)) {
-                rela = Some(records);
+            for (lo, hi) in windows {
+                h = mix_bytes(h ^ (lo as u64), &bytes[lo..hi]);
             }
             h
         } else {
@@ -416,6 +453,7 @@ fn fingerprint_keeping(data: &[u8], keep_decoded: bool) -> Option<Fingerprint> {
             body: section.body,
             rela,
             alloc: section.flags & SHF_ALLOC != 0,
+            relocated: rela_idx.is_some(),
         });
     }
     // Masked section-header hash: EXCLUDES each entry's sh_offset and
@@ -426,8 +464,8 @@ fn fingerprint_keeping(data: &[u8], keep_decoded: bool) -> Option<Fingerprint> {
     // COUNT) must still match exactly.
     let mut sh = FNV_OFFSET;
     for e in view.section_table_bytes().as_chunks::<64>().0 {
-        sh = fnv1a_bytes(sh, &e[0..24]);
-        sh = fnv1a_bytes(sh, &e[40..64]);
+        sh = mix_bytes(sh, &e[0..24]);
+        sh = mix_bytes(sh, &e[40..64]);
     }
     // The .eh_frame section (exactly one, named exactly): record layout.
     let mut eh = None;
