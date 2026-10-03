@@ -43,7 +43,13 @@ pub fn fast_relink<'arg>(
         && rename_args_hash != 0
         && loaded.rename_args_hash == rename_args_hash;
     if !strict_args_match && !rename_args_match {
-        return FastVerdict::Full(FastRelinkMiss::CommandChanged);
+        // A link that vetoed the null path stores no arguments hash at all.
+        let miss = if loaded.args_hash == 0 {
+            FastRelinkMiss::NullVetoed
+        } else {
+            FastRelinkMiss::CommandChanged
+        };
+        return FastVerdict::Full(miss);
     }
     if loaded.notes.is_empty() {
         return FastVerdict::Full(FastRelinkMiss::ManifestMissing);

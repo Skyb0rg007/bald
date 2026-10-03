@@ -109,10 +109,11 @@ fn link_inner<'arg: 'link, 'link>(
     let automatic_route_deferred = input_estimate.is_none();
     // Side outputs make an invocation the null path can't reproduce by
     // doing nothing; a link that produces them never stores a null key.
+    // `.gdb_index` is built inside the output before the link completes, so
+    // an unchanged output still carries it; only patches must rebuild it.
     if args.common.map_file.is_some()
         || args.elf.diagnostics.print_map
         || args.elf.diagnostics.separate_debug_file.is_some()
-        || args.elf.diagnostics.gdb_index
     {
         input_cache::veto_null(input_context.cache_recorder());
     }
@@ -688,6 +689,10 @@ fn cached_elf_relink(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>)
         }
         FastVerdict::Patch(_) if errata.fix_cortex_a53_843419 || errata.fix_cortex_a53_835769 => {
             FastVerdict::Full(FastRelinkMiss::ErratumCodeChanged)
+        }
+        // A patch rewrites changed sections but not the index built from them.
+        FastVerdict::Patch(_) if args.elf.diagnostics.gdb_index => {
+            FastVerdict::Full(FastRelinkMiss::GdbIndexChanged)
         }
         // A patch re-relocates changed sections, writing addends back into
         // dynamic-relocation places, and cannot move a section that stopped

@@ -20,6 +20,7 @@ pub enum FastRelinkMiss {
     CacheDisabled,
     CacheUnavailable,
     CommandChanged,
+    NullVetoed,
     ManifestMissing,
     OutputChanged,
     ManifestRejected,
@@ -27,6 +28,7 @@ pub enum FastRelinkMiss {
     PatchProofFailed,
     OrderingInputsChanged,
     ErratumCodeChanged,
+    GdbIndexChanged,
 }
 
 impl std::fmt::Display for FastRelinkMiss {
@@ -35,12 +37,16 @@ impl std::fmt::Display for FastRelinkMiss {
             Self::CacheDisabled => "the cache is disabled for this link",
             Self::CacheUnavailable => "no compatible cache is available",
             Self::CommandChanged => "the command line changed",
+            Self::NullVetoed => {
+                "the previous link wrote side outputs or ran LTO, so it cannot be reused"
+            }
             Self::ManifestMissing => "the cache has no input manifest",
             Self::OutputChanged => "the existing output changed outside the linker",
             Self::ManifestRejected => "the cached input manifest is invalid or incompatible",
             Self::InputProofFailed => "an input could not be proven unchanged or stable",
             Self::OrderingInputsChanged => "changed input bytes affect section ordering",
             Self::ErratumCodeChanged => "changed code can need new Cortex-A53 erratum stubs",
+            Self::GdbIndexChanged => "changed inputs need a rebuilt .gdb_index",
             Self::PatchProofFailed => "changed inputs are not safely patchable",
         })
     }

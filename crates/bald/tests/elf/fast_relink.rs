@@ -4,7 +4,7 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::available;
+use bald_test_support_base::elf_tools::{available, readelf_stdout};
 use bald_test_support_dynamic::elf_dynamic::*;
 use bald_test_support_elf::elf_cache::*;
 use bald_test_support_elf::elf_harness::*;
@@ -120,6 +120,64 @@ fn fast_relink_patch_matches_scratch_link() {
         link_image(&t, "scratch", &["--no-fork"], &[]),
         "patched output differs from a scratch full link"
     );
+}
+
+#[test]
+fn gdb_index_relinks_null_but_never_patch() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", FAST_A_ASM, &["-g"]);
+    t.compile("start.s", FAST_START_ASM, &["-g"]);
+    let args = ["--no-fork", "--stats", "--gdb-index"];
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, "full");
+    let first = std::fs::read(&exe).unwrap();
+    assert!(
+        readelf_stdout(&["-S"], &exe).contains(" .gdb_index "),
+        "no .gdb_index"
+    );
+
+    // The index lives inside the output, so an unchanged relink reuses it.
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, "null");
+    assert_eq!(std::fs::read(&exe).unwrap(), first);
+
+    // A same-size edit would patch, but a patch cannot rebuild the index.
+    t.obj("a.s", &FAST_A_ASM.replace("$0x2a", "$0x3b"), &["-g"]);
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, "full");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("rebuilt .gdb_index"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(run(&exe).status.code(), Some(0x3b));
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        link_image(&t, "scratch", &["--no-fork", "--gdb-index"], UNCACHED),
+        "relinked output differs from a scratch link"
+    );
+}
+
+#[test]
+fn map_file_relink_names_the_null_veto() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", FAST_A_ASM, &[]);
+    t.compile("start.s", FAST_START_ASM, &[]);
+    let map = t.path("out.map");
+    let map = format!("-Map={}", map.display());
+    let args = ["--no-fork", "--stats", map.as_str()];
+    let (_, out) = t.link(&args);
+    assert_verdict(&out, "full");
+    let (_, out) = t.link(&args);
+    assert_verdict(&out, "full");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("wrote side outputs"), "{err}");
 }
 
 #[test]
