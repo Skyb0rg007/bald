@@ -1,6 +1,5 @@
 //! Normalize ELF relocation tables into the linker's checked RELA representation.
 
-mod crel;
 pub mod lazy;
 
 use anyhow::{Context, Result, bail};
@@ -136,7 +135,7 @@ pub fn parse<'link>(
                     let bytes = bald_binary_read::slice_u64(data, shdr.sh_offset, shdr.sh_size)
                         .with_context(|| format!("{name}: bad CREL section"))?;
                     let invalid = || format!("{name}: invalid CREL relocation table");
-                    let count = crel::count(bytes).with_context(invalid)?;
+                    let count = bald_elf_crel::count(bytes).with_context(invalid)?;
                     let target = shdr.sh_info as usize;
                     if count > 0
                         && target < sections.len()
@@ -150,7 +149,8 @@ pub fn parse<'link>(
                         continue;
                     }
                     let out = storage.with_arena(|arena| arena.slice_uninit::<Rela>(count));
-                    let max_symbol = crel::decode_into(bytes, out).with_context(invalid)?;
+                    let max_symbol =
+                        bald_elf_crel::decode_into(bytes, out).with_context(invalid)?;
                     // SAFETY: decode_into initialized every record.
                     let decoded: &'link [Rela] = unsafe { &*(out as *mut [_] as *const [Rela]) };
                     if count > 0

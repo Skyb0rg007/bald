@@ -67,6 +67,21 @@ impl PatchWindow {
 
 const _: [(); std::mem::size_of::<(usize, usize)>()] = [(); std::mem::size_of::<PatchWindow>()];
 
+/// The restore windows of sorted relocation offsets. Relocations closer
+/// than a window apart share one window: every window restores the old
+/// output's bytes, so restoring their union is the same patch.
+fn merged_windows(offsets: Vec<usize>, len: usize) -> Vec<PatchWindow> {
+    let mut windows: Vec<PatchWindow> = Vec::with_capacity(offsets.len());
+    for offset in offsets {
+        let (start, end) = win_range(offset, len);
+        match windows.last_mut() {
+            Some(last) if start <= last.end => last.end = last.end.max(end),
+            _ => windows.push(PatchWindow::from_pair((start, end))),
+        }
+    }
+    windows
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct FieldWrite {
@@ -367,11 +382,10 @@ pub fn build_patch_file(
             if job_size != sec.body.len as u64 {
                 return None;
             }
-            let windows = match sec.rela {
-                Some(rela) => sorted_rela_offsets(&data[rela.offset..rela.offset + rela.len])?
-                    .into_iter()
-                    .map(|o| PatchWindow::from_pair(win_range(o, sec.body.len)))
-                    .collect(),
+            let windows = match &sec.rela {
+                Some(rela) => {
+                    merged_windows(sorted_rela_offsets(rela.bytes(&data)?)?, sec.body.len)
+                }
                 None => Vec::new(),
             };
             // A padded section may hold longer content from an earlier
@@ -427,8 +441,8 @@ pub fn build_patch_file(
             return None;
         }
         let old_rela = snapshot.bytes;
-        let new_rela: &[u8] = match sec.rela {
-            Some(rela) => &data[rela.offset..rela.offset + rela.len],
+        let new_rela: &[u8] = match &sec.rela {
+            Some(rela) => rela.bytes(&data)?,
             None => &[],
         };
         if old_rela.len() != new_rela.len() {
@@ -622,11 +636,8 @@ pub fn build_patch_file(
         // Per-FDE restore windows from the CURRENT relas (verified equal to
         // the old): field offsets are record-relative.
         let mut relas: Vec<(u64, u64)> = Vec::new(); // (r_offset, width)
-        if let Some(rela) = sec.rela {
-            for r in data[rela.offset..rela.offset + rela.len]
-                .as_chunks::<24>()
-                .0
-            {
+        if let Some(rela) = &sec.rela {
+            for r in rela.bytes(&data)?.as_chunks::<24>().0 {
                 let rtype = rd_u32(r, 8)?;
                 let width = match (fp.arch, rtype) {
                     (Arch::X86_64, R_X86_64_64 | R_X86_64_PC64) => 8,

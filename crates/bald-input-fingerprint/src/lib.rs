@@ -67,7 +67,10 @@ const _: [(); std::mem::size_of::<(usize, usize)>()] = [(); std::mem::size_of::<
 /// link decisions bytewise (symtab, strtab, relas, groups, notes, merge
 /// fragments, eh_frame) or are transformed on copy (compressed).
 fn drift_eligible(sh_type: u32, sh_flags: u64, name: &[u8]) -> bool {
-    !(matches!(sh_type, SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_REL | SHT_GROUP | SHT_NOTE)
+    !(matches!(
+        sh_type,
+        SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_REL | SHT_CREL | SHT_GROUP | SHT_NOTE
+    )
         || sh_type >= 0x6000_0000 // OS/processor metadata: profiles, address significance, attributes
         || sh_flags & (SHF_MERGE | SHF_COMPRESSED) != 0
         || name == b".eh_frame")
@@ -81,8 +84,39 @@ pub struct SecFp {
     pub pad: bool,
     /// File range of the section's bytes (zero-length for NOBITS/empty).
     pub body: FileSpan,
-    /// File range of the section's SHT_RELA table, if any.
-    pub rela: Option<FileSpan>,
+    /// The section's relocation records, if it has any.
+    pub rela: Option<RelaRecords>,
+}
+
+/// A section's relocations as `Elf64_Rela` records: an SHT_RELA table in
+/// place, or an SHT_CREL table decoded into the same form.
+pub enum RelaRecords {
+    File(FileSpan),
+    Decoded(Vec<u8>),
+}
+
+impl RelaRecords {
+    pub fn bytes<'a>(&'a self, data: &'a [u8]) -> Option<&'a [u8]> {
+        match self {
+            Self::File(span) => data.get(span.offset..span.offset.checked_add(span.len)?),
+            Self::Decoded(bytes) => Some(bytes),
+        }
+    }
+
+    /// Decode a CREL table. Without explicit addends it has REL semantics,
+    /// which the patch path does not handle.
+    fn decode_crel(table: &[u8]) -> Option<Self> {
+        if !bald_elf_crel::has_addends(table).ok()? {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        for rela in bald_elf_crel::decode(table).ok()? {
+            bytes.extend_from_slice(&rela.r_offset.to_le_bytes());
+            bytes.extend_from_slice(&rela.r_info.to_le_bytes());
+            bytes.extend_from_slice(&rela.r_addend.to_le_bytes());
+        }
+        Some(Self::Decoded(bytes))
+    }
 }
 
 /// One FDE record's boundaries in an input .eh_frame section.
@@ -165,7 +199,7 @@ pub struct Fingerprint {
     /// The (single) .eh_frame section's patchable view, when parseable.
     pub eh: Option<EhFp>,
     pub secs: Vec<SecFp>,
-    /// For each section that IS an SHT_RELA table: the section it
+    /// For each section that IS an SHT_RELA or SHT_CREL table: the section it
     /// relocates, or `None` for non-relocation sections. A rela section's drift is judged by
     /// its TARGET's verdict — a resize validates the rela pairwise.
     pub rela_target: Vec<Option<SectionId>>,
@@ -226,11 +260,6 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     let sec_range = |i: usize| -> Option<SectionView> {
         let sh = view.section(i)?;
         let sh_type = sh.section_type();
-        // Fixed-record relocation transplant cannot patch variable-length CREL.
-        // Fall back to a full link instead of treating relocation bytes as data.
-        if sh_type == SHT_CREL {
-            return None;
-        }
         let body = if sh_type == SHT_NOBITS {
             FileSpan { offset: 0, len: 0 }
         } else {
@@ -270,13 +299,13 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
             break;
         }
     }
-    // Rela targets: rela_for[i] = index of the SHT_RELA section whose
+    // Rela targets: rela_for[i] = index of the SHT_RELA/SHT_CREL section whose
     // sh_info names section i, and the reverse map.
     let mut rela_for: Vec<Option<SectionId>> = vec![None; shnum];
     let mut rela_target: Vec<Option<SectionId>> = vec![None; shnum];
     for (i, target) in rela_target.iter_mut().enumerate() {
         let sh = view.section(i)?;
-        if sh.section_type() == SHT_RELA {
+        if matches!(sh.section_type(), SHT_RELA | SHT_CREL) {
             let info = sh.info() as usize;
             if info < shnum {
                 rela_for[info] = Some(SectionId::from_usize_unchecked(i));
@@ -296,13 +325,18 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
         };
         let mut rela = None;
         let winhash = if let Some(rela_idx) = rela_idx.filter(|_| section.body.len > 0) {
-            let rela_span = sec_range(rela_idx.index())?.body;
-            rela = Some(rela_span);
+            let table = sec_range(rela_idx.index())?;
+            let records = if table.sh_type == SHT_CREL {
+                RelaRecords::decode_crel(bytes_of(table.body))?
+            } else {
+                RelaRecords::File(table.body)
+            };
             let mut h = FNV_OFFSET;
-            for o in sorted_rela_offsets(bytes_of(rela_span))? {
+            for o in sorted_rela_offsets(records.bytes(data)?)? {
                 let (lo, hi) = win_range(o, section.body.len);
                 h = fnv1a_bytes(h ^ (o as u64), &bytes[lo..hi]);
             }
+            rela = Some(records);
             h
         } else {
             0

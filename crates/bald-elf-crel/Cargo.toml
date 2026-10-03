@@ -1,0 +1,11 @@
+[package]
+name = "bald-elf-crel"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-elf-abi = { path = "../bald-elf-abi" }
+
+[lints]
+workspace = true

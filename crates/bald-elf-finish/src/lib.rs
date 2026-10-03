@@ -350,6 +350,7 @@ pub fn finish_link_expanded<'link>(
                 args.elf.diagnostics.separate_debug_file.as_deref(),
                 output_transaction,
                 None,
+                None,
             )?;
             timer.phase("debug-split");
         }
@@ -556,6 +557,9 @@ pub fn finish_link_expanded<'link>(
             .as_ref()
             .is_some_and(LayoutPrepopulate::streaming_supported),
     );
+    // The index step rehashes only what it changes to give a build ID that
+    // covers .gdb_index, as a patch's does.
+    let retained_build_id = std::sync::OnceLock::new();
     let write = || {
         output::write(output::WriteRequest {
             image_edits: bald_output_image_edits::ImageEdits {
@@ -577,6 +581,7 @@ pub fn finish_link_expanded<'link>(
             debug_blobs: &debug_blobs,
             prepared_output: layout_prepopulate,
             tail_follows: bald_elf_link_options::omit_gnu_pubnames(args, arch),
+            retained_build_id: Some(&retained_build_id),
             // Closing a large mapped output on macOS writes it back first;
             // a fork parent need not wait for that. Without one, exit would
             // pay it later and slower.
@@ -617,6 +622,7 @@ pub fn finish_link_expanded<'link>(
             args.elf.diagnostics.separate_debug_file.as_deref(),
             output_transaction,
             input_pubs.as_ref(),
+            retained_build_id.into_inner(),
         )?;
         timer.phase("debug-split");
     }

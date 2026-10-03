@@ -3,6 +3,7 @@ use bald_args_diagnostics::Diagnostics;
 use bald_output_debug_split as debug_split;
 use bald_output_gdb_index as gdb_index;
 use bald_output_gdb_inputs::InputPubs;
+use bald_output_patch::RetainedBuildId;
 use std::io::{Seek, SeekFrom, Write};
 
 /// The sections `.gdb_index` supersedes in the output.
@@ -74,6 +75,7 @@ fn add_gdb_index_in_place(
     diagnostics: &Diagnostics,
     output: &std::path::Path,
     input_pubs: Option<&InputPubs<'_>>,
+    build_id: Option<RetainedBuildId>,
 ) -> Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .read(true)
@@ -152,6 +154,19 @@ fn add_gdb_index_in_place(
             .context("cannot seek to an ELF header field")?;
         file.write_all(&bytes)
             .with_context(|| format!("cannot update the ELF header in {}", output.display()))?;
+    }
+    if let Some(build_id) = build_id {
+        let (descriptor, len) = (build_id.descriptor as u64, build_id.len);
+        // SAFETY: as above; every write to the file is finished.
+        let image = unsafe { memmap2::MmapOptions::new().map(&file) }
+            .with_context(|| format!("cannot map {} to rehash it", output.display()))?;
+        let at = usize::try_from(tail.at).context("ELF tail offset exceeds usize")?;
+        let digest = build_id.redigest(&image, at);
+        drop(image);
+        file.seek(SeekFrom::Start(descriptor))
+            .context("cannot seek to the build ID")?;
+        file.write_all(&digest[..len])
+            .with_context(|| format!("cannot update the build ID in {}", output.display()))?;
     }
     Ok(())
 }
@@ -240,9 +255,10 @@ pub fn post_process_debug(
     separate_debug_file: Option<&std::path::Path>,
     output_transaction: &bald_output_io::OutputTransaction,
     input_pubs: Option<&InputPubs<'_>>,
+    build_id: Option<RetainedBuildId>,
 ) -> Result<()> {
     if add_gdb_index && separate_debug_file.is_none() {
-        return add_gdb_index_in_place(diagnostics, output, input_pubs);
+        return add_gdb_index_in_place(diagnostics, output, input_pubs, build_id);
     }
     let mut image = std::fs::read(output)
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;

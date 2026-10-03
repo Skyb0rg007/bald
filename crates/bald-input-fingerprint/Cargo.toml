@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf = { path = "../bald-elf" }
+bald-elf-crel = { path = "../bald-elf-crel" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-elf64-view = { path = "../bald-elf64-view" }
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }

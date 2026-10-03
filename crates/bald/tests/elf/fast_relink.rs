@@ -173,15 +173,12 @@ fn gdb_index_relinks_patch_only_when_its_sources_hold() {
     assert_eq!(run(&exe).status.code(), Some(0x3b));
     assert_eq!(std::fs::read(&exe).unwrap(), scratch(&t), "code-only patch");
 
-    // A hashed build ID is computed before the index is appended, so a
-    // patch, which rehashes the finished file, cannot reproduce it.
+    // A hashed build ID covers .gdb_index in a full link as in a patch.
     let hashed = [&args[..], &["--build-id=fast"]].concat();
     t.link_ok(&hashed);
     t.obj("a.c", &GDB_VALUE_C.replace("0x2a", "0x4c"), &flags);
     let (exe, out) = t.link(&hashed);
-    assert_verdict(&out, "full");
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("does not cover .gdb_index"), "{err}");
+    assert_verdict(&out, "patch");
     let scratch_args = ["--no-fork", "--gdb-index", "-no-pie", "--build-id=fast"];
     assert_eq!(
         std::fs::read(&exe).unwrap(),
@@ -221,6 +218,148 @@ fn map_file_relink_names_the_null_veto() {
     assert_verdict(&out, "full");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("wrote side outputs"), "{err}");
+}
+
+/// Rewrite every SHT_RELA table of the object at `path` as SHT_CREL, the
+/// way LLVM 19's `--crel` emits it (explicit addends, unscaled offsets).
+/// The CREL bytes go at the end of the file; the old tables become dead.
+fn convert_to_crel(path: &std::path::Path) {
+    const SHT_RELA: u32 = 4;
+    const SHT_CREL: u32 = 0x4000_0014;
+    fn uleb(out: &mut Vec<u8>, mut value: u64) {
+        loop {
+            let byte = (value & 0x7f) as u8;
+            value >>= 7;
+            if value == 0 {
+                return out.push(byte);
+            }
+            out.push(byte | 0x80);
+        }
+    }
+    fn sleb(out: &mut Vec<u8>, mut value: i64) {
+        loop {
+            let byte = (value & 0x7f) as u8;
+            value >>= 7;
+            if (value == 0 && byte & 0x40 == 0) || (value == -1 && byte & 0x40 != 0) {
+                return out.push(byte);
+            }
+            out.push(byte | 0x80);
+        }
+    }
+    let u16_at = |d: &[u8], o: usize| u16::from_le_bytes(d[o..o + 2].try_into().unwrap());
+    let u32_at = |d: &[u8], o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
+    let u64_at = |d: &[u8], o: usize| u64::from_le_bytes(d[o..o + 8].try_into().unwrap());
+    let mut data = std::fs::read(path).unwrap();
+    let shoff = u64_at(&data, 0x28) as usize;
+    let shnum = u16_at(&data, 0x3c) as usize;
+    for i in 0..shnum {
+        let sh = shoff + i * 64;
+        if u32_at(&data, sh + 4) != SHT_RELA {
+            continue;
+        }
+        let (offset, size) = (
+            u64_at(&data, sh + 24) as usize,
+            u64_at(&data, sh + 32) as usize,
+        );
+        let records: Vec<(u64, u64, i64)> = data[offset..offset + size]
+            .as_chunks::<24>()
+            .0
+            .iter()
+            .map(|r| (u64_at(r, 0), u64_at(r, 8), u64_at(r, 16) as i64))
+            .collect();
+        let mut crel = Vec::new();
+        uleb(&mut crel, (records.len() as u64) << 3 | 4);
+        let (mut offset, mut symbol, mut kind, mut addend) = (0u64, 0u32, 0u32, 0i64);
+        for &(r_offset, r_info, r_addend) in &records {
+            let delta = r_offset - offset;
+            let (new_symbol, new_kind) = ((r_info >> 32) as u32, r_info as u32);
+            let flags = u8::from(new_symbol != symbol)
+                | u8::from(new_kind != kind) << 1
+                | u8::from(r_addend != addend) << 2;
+            let rest = delta >> 4;
+            crel.push(((delta << 3) as u8 & 0x7f) | flags | if rest != 0 { 0x80 } else { 0 });
+            if rest != 0 {
+                uleb(&mut crel, rest);
+            }
+            if flags & 1 != 0 {
+                sleb(&mut crel, i64::from(new_symbol.wrapping_sub(symbol) as i32));
+            }
+            if flags & 2 != 0 {
+                sleb(&mut crel, i64::from(new_kind.wrapping_sub(kind) as i32));
+            }
+            if flags & 4 != 0 {
+                sleb(&mut crel, r_addend.wrapping_sub(addend));
+            }
+            (offset, symbol, kind, addend) = (r_offset, new_symbol, new_kind, r_addend);
+        }
+        let at = data.len() as u64;
+        data.extend_from_slice(&crel);
+        data[sh + 4..sh + 8].copy_from_slice(&SHT_CREL.to_le_bytes());
+        data[sh + 24..sh + 32].copy_from_slice(&at.to_le_bytes());
+        data[sh + 32..sh + 40].copy_from_slice(&(crel.len() as u64).to_le_bytes());
+        data[sh + 56..sh + 64].copy_from_slice(&1u64.to_le_bytes());
+    }
+    std::fs::write(path, data).unwrap();
+}
+
+#[test]
+fn crel_objects_patch_like_rela_ones() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let a = t.compile("a.s", FAST_A_ASM, &[]);
+    let start = t.compile("start.s", FAST_START_ASM, &[]);
+    let rela = link_image(&t, "rela", &["--no-fork"], UNCACHED);
+    convert_to_crel(&a);
+    convert_to_crel(&start);
+    let (exe, out) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&out, "full");
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        rela,
+        "CREL inputs link like RELA"
+    );
+
+    // Same-size edit outside the relocation windows: a window patch.
+    let a = t.obj("a.s", &FAST_A_ASM.replace("$0x2a", "$0x3b"), &[]);
+    convert_to_crel(&a);
+    let (exe, out) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&out, "patch");
+    assert_eq!(run(&exe).status.code(), Some(0x3b));
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        link_image(&t, "scratch", &["--no-fork"], UNCACHED),
+        "patched output differs from a scratch full link"
+    );
+}
+
+#[test]
+fn fast_relink_patches_sections_with_neighbouring_relocations() {
+    if !x86_64_host() {
+        return;
+    }
+    // Compiled code puts relocations a few bytes apart, so their restore
+    // windows overlap.
+    let dense = FAST_A_ASM.replace(
+        "lea msg(%rip), %rsi",
+        "lea msg(%rip), %rsi\n    lea msg(%rip), %rdi",
+    );
+    let mut t = TestDir::new();
+    t.compile("a.s", &dense, &[]);
+    t.compile("start.s", FAST_START_ASM, &[]);
+    let (_, out) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&out, "full");
+
+    t.obj("a.s", &dense.replace("$0x2a", "$0x3b"), &[]);
+    let (exe, out) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&out, "patch");
+    assert_eq!(run(&exe).status.code(), Some(0x3b));
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        link_image(&t, "scratch", &["--no-fork"], UNCACHED),
+        "patched output differs from a scratch full link"
+    );
 }
 
 #[test]

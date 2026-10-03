@@ -217,15 +217,15 @@ impl<'a> PatchBlobPlan<'a> {
 
         let mut snapshot_len = 0usize;
         if incremental {
-            for span in fp
+            for rela in fp
                 .secs
                 .iter()
-                .filter_map(|section| section.rela.filter(|_| section.eligible))
+                .filter(|section| section.eligible)
+                .filter_map(|section| section.rela.as_ref())
             {
-                u32::try_from(span.len).ok()?;
-                let end = span.offset.checked_add(span.len)?;
-                data.get(span.offset..end)?;
-                snapshot_len = snapshot_len.checked_add(span.len.checked_next_multiple_of(8)?)?;
+                let len = rela.bytes(data)?.len();
+                u32::try_from(len).ok()?;
+                snapshot_len = snapshot_len.checked_add(len.checked_next_multiple_of(8)?)?;
             }
         }
 
@@ -389,14 +389,14 @@ impl<'a> PatchBlobPlan<'a> {
         }
         let mut snapshot_offset = self.layout.snapshots;
         for (i, s) in fp.secs.iter().enumerate() {
-            let (ro, rl) = match (incremental && s.eligible, s.rela) {
-                (true, Some(span)) => {
-                    let input_end = span.offset.checked_add(span.len)?;
-                    write(buf, snapshot_offset, data.get(span.offset..input_end)?)?;
+            let (ro, rl) = match (incremental && s.eligible, &s.rela) {
+                (true, Some(rela)) => {
+                    let records = rela.bytes(data)?;
+                    write(buf, snapshot_offset, records)?;
                     let here = snapshot_offset;
                     snapshot_offset =
-                        snapshot_offset.checked_add(span.len.checked_next_multiple_of(8)?)?;
-                    (here as u32, span.len as u32)
+                        snapshot_offset.checked_add(records.len().checked_next_multiple_of(8)?)?;
+                    (here as u32, records.len() as u32)
                 }
                 _ => (0, 0),
             };
@@ -634,7 +634,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bald_input_fingerprint::{FileSpan, SecFp, fingerprint};
+    use bald_input_fingerprint::{FileSpan, RelaRecords, SecFp, fingerprint};
 
     fn minimal_elf64(shentsize: u16) -> Vec<u8> {
         let mut data = vec![0; 64 + 2 * 64 + 1];
@@ -715,7 +715,7 @@ mod tests {
                 eligible: true,
                 pad: false,
                 body: FileSpan { offset: 0, len: 3 },
-                rela: Some(FileSpan { offset: 1, len: 3 }),
+                rela: Some(RelaRecords::File(FileSpan { offset: 1, len: 3 })),
             }],
             rela_target: vec![None],
         };

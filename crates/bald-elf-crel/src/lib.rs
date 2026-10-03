@@ -1,3 +1,5 @@
+//! Decoding of `SHT_CREL`, LLVM's compact relocation tables.
+
 use anyhow::{Context, Result};
 use bald_elf_abi::Rela;
 use std::mem::MaybeUninit;
@@ -33,7 +35,7 @@ impl std::fmt::Display for Malformed {
 impl std::error::Error for Malformed {}
 
 /// Record count of a CREL table, validated against its size.
-pub(super) fn count(bytes: &[u8]) -> Result<usize> {
+pub fn count(bytes: &[u8]) -> Result<usize> {
     let mut pos = 0;
     let header = leb(bytes, &mut pos, false)?;
     let count = usize::try_from(header >> 3).context("CREL count exceeds address space")?;
@@ -48,7 +50,7 @@ pub(super) fn count(bytes: &[u8]) -> Result<usize> {
 // and offset scale. Records delta-code offset, symbol, type, and addend.
 /// Decode into `out`, which must hold exactly `count(bytes)` records, and
 /// return the largest symbol index seen.
-pub(super) fn decode_into(bytes: &[u8], out: &mut [MaybeUninit<Rela>]) -> Result<u32> {
+pub fn decode_into(bytes: &[u8], out: &mut [MaybeUninit<Rela>]) -> Result<u32> {
     let mut pos = 0;
     let header = leb(bytes, &mut pos, false)?;
     let count = usize::try_from(header >> 3).context("CREL count exceeds address space")?;
@@ -104,8 +106,14 @@ fn decode_records(
     Ok(max_symbol)
 }
 
-#[cfg(test)]
-fn decode(bytes: &[u8]) -> Result<Vec<Rela>> {
+/// Whether the table's records carry explicit addends (RELA rather than
+/// REL semantics).
+pub fn has_addends(bytes: &[u8]) -> Result<bool> {
+    Ok(leb(bytes, &mut 0, false)? & 4 != 0)
+}
+
+/// Decode a whole table.
+pub fn decode(bytes: &[u8]) -> Result<Vec<Rela>> {
     let mut out = vec![MaybeUninit::uninit(); count(bytes)?];
     decode_into(bytes, &mut out)?;
     // SAFETY: decode_into initialized every record or returned an error.

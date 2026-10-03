@@ -12,8 +12,6 @@ use anyhow::{Context, Result};
 use bald_elf_abi::Rela;
 use bald_input_storage::LinkStorage;
 
-use crate::crel;
-
 /// A non-allocated section's CREL table, validated for size at parse.
 pub struct LazyRelocations<'link> {
     /// Section index the relocations apply to.
@@ -45,7 +43,7 @@ impl<'link> LazyRelocations<'link> {
             return Ok(decoded);
         }
         let out = storage.with_arena(|arena| arena.slice_uninit::<Rela>(self.count));
-        crel::decode_into(self.bytes, out).context("invalid CREL relocation table")?;
+        bald_elf_crel::decode_into(self.bytes, out).context("invalid CREL relocation table")?;
         // SAFETY: decode_into initialized every record.
         let decoded: &'link [Rela] = unsafe { &*(out as *mut [_] as *const [Rela]) };
         // A concurrent first use may also have decoded; either copy is equal.
@@ -69,7 +67,8 @@ impl<'link> LazyRelocations<'link> {
         let mut buffer = SCRATCH.with(|scratch| std::mem::take(&mut *scratch.borrow_mut()));
         buffer.clear();
         buffer.reserve(self.count);
-        let result = crel::decode_into(self.bytes, &mut buffer.spare_capacity_mut()[..self.count]);
+        let result =
+            bald_elf_crel::decode_into(self.bytes, &mut buffer.spare_capacity_mut()[..self.count]);
         match result {
             Ok(_) => {
                 // SAFETY: decode_into initialized the first `count` records.

@@ -696,13 +696,6 @@ fn cached_elf_relink(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>)
         {
             FastVerdict::Full(FastRelinkMiss::GdbIndexChanged)
         }
-        // A full link hashes its build ID before appending .gdb_index; a
-        // patch would rehash the whole file and get a different ID.
-        FastVerdict::Patch(plan)
-            if args.elf.diagnostics.gdb_index && plan.output.build_id.is_some() =>
-        {
-            FastVerdict::Full(FastRelinkMiss::GdbIndexBuildId)
-        }
         // A patch re-relocates changed sections, writing addends back into
         // dynamic-relocation places, and cannot move a section that stopped
         // being all zeros out of BSS. (riscv64's default is safe: the

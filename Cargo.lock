@@ -739,6 +739,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-crel"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+]
+
+[[package]]
 name = "bald-elf-diagnostics"
 version = "0.1.0"
 dependencies = [
@@ -1003,6 +1011,7 @@ dependencies = [
  "bald-output-gdb-index",
  "bald-output-gdb-inputs",
  "bald-output-io",
+ "bald-output-patch",
  "bald-output-populate",
  "memmap2",
 ]
@@ -1565,6 +1574,7 @@ dependencies = [
  "bald-binary-read",
  "bald-eh-frame-read",
  "bald-elf",
+ "bald-elf-crel",
  "bald-elf64-view",
  "bald-input-types",
 ]
@@ -1700,6 +1710,7 @@ dependencies = [
  "bald-binary-read",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-crel",
  "bald-input-storage",
  "bytemuck",
 ]

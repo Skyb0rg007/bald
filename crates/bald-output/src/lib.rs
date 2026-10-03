@@ -21,7 +21,7 @@ use bald_output_image_edits::ImageEdits;
 use bald_output_io::{LayoutPrepopulate, OutputTransaction};
 use bald_output_patch::{
     DIGEST_CHUNK, DigestPartial, DynamicHeaderSections, ElfHeaderLayout, RelroSegment,
-    build_id_digest, digest_chunk_partial, digest_finish, digest_partials, write_elf_headers,
+    digest_chunk_partial, digest_finish, digest_partials, write_elf_headers,
 };
 use bald_output_policy::output::{PRODUCTION as OUTPUT_POLICY, StreamingWriteRoute};
 use bald_output_prepare::{
@@ -131,6 +131,8 @@ pub struct WriteRequest<'a, 'link> {
     pub prepared_output: Option<LayoutPrepopulate>,
     /// A post-link step rewrites the ELF tail and sets the final length.
     pub tail_follows: bool,
+    /// Receives a hashed build ID's state when `tail_follows`.
+    pub retained_build_id: Option<&'a std::sync::OnceLock<bald_output_patch::RetainedBuildId>>,
     /// Leave the output open for the exiting process to close, after the
     /// fork parent is released: macOS writes back the mapping's dirty pages
     /// when the descriptor closes.
@@ -503,6 +505,7 @@ struct BuildIdRequest<'a, 'link> {
     tail_partials: &'a Option<Vec<DigestPartial>>,
     boundary_chunk: usize,
     tail_chunk: usize,
+    retain: Option<&'a std::sync::OnceLock<bald_output_patch::RetainedBuildId>>,
 }
 
 fn write_build_id(request: BuildIdRequest<'_, '_>) {
@@ -514,6 +517,7 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
         tail_partials,
         boundary_chunk,
         tail_chunk,
+        retain,
     } = request;
     let Some((descriptor, build_id)) = build_id else {
         return;
@@ -537,17 +541,26 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
         }
         bald_args_elf::BuildId::Hash(_) => {
             let chunks = out.len().div_ceil(DIGEST_CHUNK);
-            let digest = match (content_partials, tail_partials) {
+            let partials = match (content_partials, tail_partials) {
                 (Some(content), Some(tail)) => {
                     let mut partials = Vec::with_capacity(chunks);
                     partials.extend_from_slice(content);
                     partials.extend(digest_partials(out, boundary_chunk, tail_chunk));
                     partials.extend_from_slice(tail);
                     debug_assert_eq!(partials.len(), chunks);
-                    digest_finish(&partials, out.len())
+                    partials
                 }
-                _ => build_id_digest(out),
+                _ => digest_partials(out, 0, chunks),
             };
+            let digest = digest_finish(&partials, out.len());
+            if let Some(retain) = retain {
+                let len = descriptor_len;
+                let _ = retain.set(bald_output_patch::RetainedBuildId {
+                    partials,
+                    descriptor,
+                    len,
+                });
+            }
             out[descriptor..descriptor + descriptor_len].copy_from_slice(&digest[..descriptor_len]);
         }
     }
@@ -575,6 +588,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         debug_blobs,
         prepared_output,
         tail_follows,
+        retained_build_id,
         defer_close,
     } = request;
     let retained_merge_bytes = retained_merge_output_bytes(layout.sections.merge_writes.groups());
@@ -844,6 +858,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         tail_partials: &tail_partials,
         boundary_chunk,
         tail_chunk,
+        retain: retained_build_id.filter(|_| tail_follows),
     });
 
     // No msync: the page cache is coherent for any subsequent reader, and
@@ -879,7 +894,7 @@ mod tests {
     use bald_output_binary::binary_image_span;
     #[cfg(windows)]
     use bald_output_io::open_output;
-    use bald_output_patch::digest_partials_from;
+    use bald_output_patch::{build_id_digest, digest_partials_from};
     #[cfg(target_arch = "x86_64")]
     use bald_output_patch::{digest_chunk_aes, digest_chunk_scalar};
 

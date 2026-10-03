@@ -679,6 +679,49 @@ pub fn digest_finish(
     out
 }
 
+/// A full link's build-ID hash state, kept when a later step rewrites the
+/// ELF header and tail (in-place `--gdb-index`). Rehashing only what that
+/// step changed gives the ID of the finished file, which is also what a
+/// patch computes.
+pub struct RetainedBuildId {
+    pub partials: Vec<DigestPartial>,
+    pub descriptor: usize,
+    pub len: usize,
+}
+
+impl RetainedBuildId {
+    /// The build ID of `file`, whose bytes changed only in chunk 0 and from
+    /// `tail_at` on, hashed with the descriptor zeroed.
+    pub fn redigest(
+        mut self,
+        file: &[u8],
+        tail_at: usize,
+    ) -> [u8; bald_layout_types::BUILD_ID_LEN] {
+        let descriptor = self.descriptor..self.descriptor + self.len;
+        let chunk = |k: usize| {
+            let range = k * DIGEST_CHUNK..((k + 1) * DIGEST_CHUNK).min(file.len());
+            if range.start < descriptor.end && descriptor.start < range.end {
+                let mut owned = file[range.clone()].to_vec();
+                let zero = descriptor.start.max(range.start) - range.start
+                    ..descriptor.end.min(range.end) - range.start;
+                owned[zero].fill(0);
+                digest_chunk_partial(k, &owned)
+            } else {
+                digest_chunk_partial(k, &file[range])
+            }
+        };
+        let keep = (tail_at / DIGEST_CHUNK).min(self.partials.len());
+        self.partials.truncate(keep);
+        if keep > 0 {
+            self.partials[0] = chunk(0);
+        }
+        let chunks = file.len().div_ceil(DIGEST_CHUNK);
+        self.partials
+            .par_extend((keep..chunks).into_par_iter().map(chunk));
+        digest_finish(&self.partials, file.len())
+    }
+}
+
 pub fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
     let partials = digest_partials(data, 0, data.len().div_ceil(DIGEST_CHUNK));
     digest_finish(&partials, data.len())
