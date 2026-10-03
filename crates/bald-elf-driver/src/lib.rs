@@ -695,6 +695,9 @@ fn cached_elf_relink(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>)
         FastVerdict::Patch(_) if args.common.icf != IcfArg::None => {
             FastVerdict::Full(FastRelinkMiss::FoldingInputsChanged)
         }
+        FastVerdict::Patch(_) if args.elf.linking.z_flags.cet.rewrite_endbr => {
+            FastVerdict::Full(FastRelinkMiss::EndbrRewrite)
+        }
         // Compressed output sections are written from blobs, not patched.
         FastVerdict::Patch(plan)
             if !args.elf.layout.compress_rules.is_empty()

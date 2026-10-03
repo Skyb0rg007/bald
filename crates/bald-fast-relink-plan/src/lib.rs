@@ -31,6 +31,7 @@ pub enum FastRelinkMiss {
     GdbIndexChanged,
     CompressedOutputChanged,
     FoldingInputsChanged,
+    EndbrRewrite,
 }
 
 impl std::fmt::Display for FastRelinkMiss {
@@ -51,6 +52,7 @@ impl std::fmt::Display for FastRelinkMiss {
             Self::GdbIndexChanged => "changed inputs need a rebuilt .gdb_index",
             Self::CompressedOutputChanged => "changed inputs reach a compressed output section",
             Self::FoldingInputsChanged => "changed sections can fold or unfold under --icf",
+            Self::EndbrRewrite => "-z rewrite-endbr must revisit changed code",
             Self::PatchProofFailed => "changed inputs are not safely patchable",
         })
     }

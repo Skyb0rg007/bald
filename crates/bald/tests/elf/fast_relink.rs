@@ -292,6 +292,47 @@ fn icf_relinks_refold_instead_of_patching() {
 }
 
 #[test]
+fn rewrite_endbr_relinks_never_patch() {
+    if !x86_64_host() {
+        return;
+    }
+    // f's address is never taken, so its endbr64 becomes a NOP. A patch
+    // would copy the edited function back with the instruction intact.
+    const IBT: &str = ".section .note.gnu.property,\"a\"\n.p2align 3\n.long 4, 16, 5\n\
+        .asciz \"GNU\"\n.long 0xc0000002, 4, 3\n.p2align 3\n";
+    let function = |value: &str| {
+        format!(
+            ".section .text.f,\"ax\",@progbits\n.globl f\n.type f,@function\n\
+                 f: endbr64\nmovl ${value}, %eax\nret\n{IBT}"
+        )
+    };
+    let mut t = TestDir::new();
+    t.compile(
+        "start.s",
+        &format!("{FAST_START_ASM}{IBT}").replace("value", "f"),
+        &[],
+    );
+    t.compile("f.s", &function("0x2a"), &[]);
+    let args = ["--no-fork", "--stats", "-z", "rewrite-endbr"];
+    let (_, out) = t.link(&args);
+    assert_verdict(&out, "full");
+
+    t.obj("f.s", &function("0x2b"), &[]);
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, "full");
+    assert_eq!(run(&exe).status.code(), Some(0x2b));
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        link_image(
+            &t,
+            "scratch",
+            &["--no-fork", "-z", "rewrite-endbr"],
+            UNCACHED
+        ),
+    );
+}
+
+#[test]
 fn map_file_relink_names_the_null_veto() {
     if !x86_64_host() {
         return;
