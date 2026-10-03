@@ -77,6 +77,11 @@ impl TopologySnapshot {
         #[cfg(target_os = "linux")]
         {
             if performance_cpu_mask().is_some() {
+                // A hybrid host keeps small links on its performance cores,
+                // where efficiency cores only straggle, but a giant link's
+                // front end is throughput-bound: on an i9-14900K, Godot's
+                // debug link took 7% less time with its 16 efficiency cores.
+                EFFICIENCY_CORES_WELCOME.store(true, std::sync::atomic::Ordering::Relaxed);
                 return;
             }
             let Some(current) = CpuMask::current() else {
@@ -503,8 +508,16 @@ fn current_topology() -> TopologySnapshot {
     })
 }
 
+/// Set for giant links on hybrid hosts: run on every allowed core.
+#[cfg(target_os = "linux")]
+static EFFICIENCY_CORES_WELCOME: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(target_os = "linux")]
 fn placed_topology() -> TopologySnapshot {
+    if EFFICIENCY_CORES_WELCOME.load(std::sync::atomic::Ordering::Relaxed) {
+        return current_topology();
+    }
     let Some(current) = CpuMask::current() else {
         return TopologySnapshot::new(
             available_parallelism(),
