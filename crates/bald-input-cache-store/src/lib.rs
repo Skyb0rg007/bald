@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bald_cache_gc_codec::{GcPreEncodePlan, GcPreParts};
 use bald_input_cache_fingerprint::{PatchBlobInputs, PatchBlobPlan, decode_patch_blob};
@@ -12,7 +12,7 @@ use bald_input_cache_state::{
     CacheCommit, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData, Record,
     append_record_merge_scans, args_identity, cache_stale, fast_relink_committed,
     incremental_enabled, mark_cache_stale, null_allowed, push_record,
-    set_recent_fast_relink_best_effort, set_record_gcpre, sync_output_best_effort,
+    set_recent_fast_relink_best_effort, set_record_gcpre, settle_output_best_effort,
 };
 use bald_input_fingerprint::{Fingerprint, eh_records, fingerprint, probe_hash};
 use bald_input_types::{CacheRecordId, GsymMeta, SectionNameLength};
@@ -66,7 +66,7 @@ pub fn finalize_output_best_effort(cache: CacheCommit<'_>) {
     let (Some(cache_path), Some(out)) = (cache.cache_path(), cache.output_path()) else {
         return;
     };
-    sync_output_best_effort(cache);
+    settle_output_best_effort(cache);
     let Some((md, identity)) = stat_path(out) else {
         return;
     };
@@ -273,7 +273,7 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
     // whose cache remains structurally reusable and therefore is not
     // rewritten below.
     set_recent_fast_relink_best_effort(cache, false);
-    sync_output_best_effort(cache);
+    settle_output_best_effort(cache);
     let out_stat = stat_path(output_path)
         .filter(|(metadata, _)| metadata.is_file())
         .map(|(_, identity)| identity);
@@ -334,7 +334,14 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
     // hashes every input's bytes again — cheap HERE, in the lingering
     // child, and it is what makes shape-preserving patches provable later.
     let fingerprints: Vec<Option<Fingerprint>> =
-        records.iter().map(|r| fingerprint(r.data)).collect();
+        parallel_map(&records, |r| r.data.len(), |r| fingerprint(r.data));
+    // Hashing every input here is the point of writing the cache in the
+    // lingering child: the parent/build system is already free.
+    let note_hashes = parallel_map(
+        &notes,
+        |note| note.data.len(),
+        |note| note.content_hash.unwrap_or_else(|| probe_hash(note.data)),
+    );
     let mut plans = Vec::with_capacity(count);
     for (r, fp) in records.iter().zip(&fingerprints) {
         let meta = layout.take(std::mem::size_of_val(r.meta))?;
@@ -423,14 +430,15 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
     }
     .encode_into(name_hash_keys, &mut buf);
     encode_cache_notes(
-        notes.iter().map(|note| CacheNoteRecord {
-            path: note.path.as_str(),
-            size: note.size,
-            mtime_ns: note.mtime_ns,
-            // Hashing every input here is the point of writing the cache in
-            // the lingering child: the parent/build system is already free.
-            content_hash: note.content_hash.unwrap_or_else(|| probe_hash(note.data)),
-        }),
+        notes
+            .iter()
+            .zip(&note_hashes)
+            .map(|(note, &content_hash)| CacheNoteRecord {
+                path: note.path.as_str(),
+                size: note.size,
+                mtime_ns: note.mtime_ns,
+                content_hash,
+            }),
         misses.iter().map(String::as_str),
         direct_inputs.iter().copied(),
         cache_range_mut(&mut buf, notes_off, notes_len)?,
@@ -496,6 +504,54 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
         }
     }
     replace_cache_atomically(path, &buf)
+}
+
+/// Map `items` on scoped threads, largest first. The teardown child hashes
+/// every input byte twice; on one thread that took seconds on debug links.
+/// Capped so the child leaves room for a link that starts while it runs.
+fn parallel_map<T: Sync, R: Send>(
+    items: &[T],
+    weight: impl Fn(&T) -> usize,
+    map: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    const MAX_THREADS: usize = 16;
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_THREADS)
+        .min(items.len());
+    if threads <= 1 {
+        return items.iter().map(map).collect();
+    }
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_unstable_by_key(|&index| std::cmp::Reverse(weight(&items[index])));
+    let next = AtomicUsize::new(0);
+    let worker = || {
+        let mut done = Vec::new();
+        while let Some(&index) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
+            done.push((index, map(&items[index])));
+        }
+        done
+    };
+    let mut slots: Vec<Option<R>> = std::iter::repeat_with(|| None).take(items.len()).collect();
+    std::thread::scope(|scope| {
+        let helpers: Vec<_> = (1..threads).map(|_| scope.spawn(worker)).collect();
+        let own = worker();
+        for (index, value) in helpers
+            .into_iter()
+            .flat_map(|helper| {
+                helper
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .chain(own)
+        {
+            slots[index] = Some(value);
+        }
+    });
+    slots
+        .into_iter()
+        .map(|slot| slot.expect("every index is claimed once"))
+        .collect()
 }
 
 fn cache_temporary_path(path: &Path) -> PathBuf {

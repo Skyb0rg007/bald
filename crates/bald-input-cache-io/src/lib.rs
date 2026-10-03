@@ -2,6 +2,43 @@
 use bald_input_name::file_identity;
 use bald_input_name::{MetadataIdentity, metadata_identity};
 
+/// Whether the file's mtime can still move when its dirty pages are written
+/// back. Local Linux filesystems stamp mtime at the write fault, so a
+/// finished output's mtime is already final; network and FUSE filesystems
+/// let the server stamp it when the data arrives. Unknown platforms are
+/// assumed to behave like the latter.
+pub fn mtime_moves_at_writeback(file: &std::fs::File) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        const REMOTE: [u32; 10] = [
+            0x6969,      // NFS
+            0xFF53_4D42, // CIFS
+            0xFE53_4D42, // SMB2
+            0x517B,      // SMB
+            0x6573_5546, // FUSE
+            0x0102_1997, // 9P
+            0x00C3_6400, // Ceph
+            0x5346_414F, // AFS
+            0x0BD0_0BD0, // Lustre
+            0x4750_4653, // GPFS
+        ];
+        // SAFETY: `stat` is a plain C struct the kernel fills on success.
+        let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+        // SAFETY: the descriptor is open for the call and `stat` is writable.
+        if unsafe { libc::fstatfs(file.as_raw_fd(), &mut stat) } != 0 {
+            return true;
+        }
+        // Every magic fits in 32 bits; `f_type`'s width varies by target.
+        REMOTE.contains(&(stat.f_type as u32))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = file;
+        true
+    }
+}
+
 pub fn stat_id(md: &std::fs::Metadata) -> MetadataIdentity {
     metadata_identity(md)
 }

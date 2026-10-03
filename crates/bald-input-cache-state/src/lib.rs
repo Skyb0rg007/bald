@@ -1,7 +1,7 @@
 use bald_cache_gc_codec::GcPreParts;
 use bald_env::CacheMode;
 use bald_input_cache_format::{CacheHeader, Loaded, MergeScanSec, load};
-use bald_input_cache_io::{touch_modified, write_at};
+use bald_input_cache_io::{mtime_moves_at_writeback, touch_modified, write_at};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SymbolSlot};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
@@ -826,21 +826,23 @@ pub fn set_recent_fast_relink_best_effort(cache: CacheCommit<'_>, value: bool) {
     let _ = write_at(&file, patch.bytes(), patch.offset() as u64);
 }
 
-/// Force the output's dirty pages to disk BEFORE recording its stat.
-/// mmap-dirtied pages update the file's mtime again at kernel WRITEBACK
-/// time — up to dirty_expire (~30 s) after the link — so a stat taken
-/// before writeback silently expires and every later null check would
-/// fall back to a full link. Syncing first (in the teardown child for
-/// full links, on the short patch path for patches) makes the recorded
-/// mtime final. Then give it a precise timestamp: the kernel's coarse write
-/// timestamp can otherwise survive a subsequent write within the same tick.
-/// Errors are ignored: a failed sync just means the fast
-/// path re-arms on the next link.
-pub fn sync_output_best_effort(cache: CacheCommit<'_>) {
+/// Make the output's mtime final BEFORE recording its stat. Where the
+/// server stamps mtime when data arrives (network and FUSE filesystems),
+/// mmap-dirtied pages move it again at WRITEBACK, up to dirty_expire
+/// (~30 s) after the link, which would silently expire the recorded stat;
+/// there the dirty pages are synced first. Local filesystems stamp mtime at
+/// the write fault, and syncing a multi-GB output there cost seconds per
+/// link for nothing. Then give it a precise timestamp: the kernel's coarse
+/// write timestamp can otherwise survive a subsequent write within the same
+/// tick. Errors are ignored: a moved mtime just means the fast path re-arms
+/// on the next link.
+pub fn settle_output_best_effort(cache: CacheCommit<'_>) {
     if let Some(out) = cache.0.map(CacheSession::output_path)
         && let Ok(file) = std::fs::File::open(out)
     {
-        let _ = file.sync_data();
+        if mtime_moves_at_writeback(&file) {
+            let _ = file.sync_data();
+        }
         let _ = touch_modified(out);
     }
 }

@@ -4,7 +4,7 @@ use bald_fast_relink_plan::{CacheRenamePlan, CacheUpdatePlan, FastPatchPlan};
 use bald_input_cache_format::{CacheHeader, CacheHeaderPatch};
 use bald_input_cache_io::{stat_id, stat_path, touch_modified, write_at};
 use bald_input_cache_patch::{PatchMode, PatchPlan};
-use bald_input_cache_state::{CacheCommit, mark_fast_relink_committed, sync_output_best_effort};
+use bald_input_cache_state::{CacheCommit, mark_fast_relink_committed, settle_output_best_effort};
 
 /// Accept a null-relink proof, apply its cache bookkeeping, and make the link
 /// observable by bumping the output timestamp.
@@ -65,7 +65,7 @@ pub fn commit_patch(cache: CacheCommit<'_>, plan: &FastPatchPlan) {
     if !fields_valid {
         return;
     }
-    sync_output_best_effort(cache);
+    settle_output_best_effort(cache);
     if let Some((_, identity)) = stat_path(out) {
         // The output identity is the final commit marker. A failed write
         // leaves the previous identity in place and forces a safe miss.
@@ -213,7 +213,7 @@ fn commit_patch_mapped(
         let rename_args = CacheHeader::rename_args_hash_patch(rename.rename_args_hash);
         fields_valid &= write_field(rename_args.offset(), rename_args.bytes());
     }
-    sync_output_best_effort(cache_session);
+    settle_output_best_effort(cache_session);
     if fields_valid && let Some((_, identity)) = stat_path(out) {
         // The output identity is the commit marker. Write it after every
         // per-input field so a rejected/truncated cache mapping leaves the
