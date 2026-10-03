@@ -148,12 +148,16 @@ the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
 
 ### Large C++ (Mold README corpus)
 
-**On a second host this lead does not hold.** On an Intel Core i9-14900K with
-Linux 6.17 ([2026-10-03](scripts/results/mold-qualification-2026-10-03-i9/README.md)),
-the same builds won 37 of 72 completed cases and lost 31 (geometric-mean
-Mold/Bald 1.043). Bald loses large links writing a fresh output (median
-0.92-0.93, as low as 0.73) and still wins the smaller release links
-(1.25-1.73). The figures below are from the AMD EPYC devbox on Linux 6.8.
+**On a second host the lead is narrower and not complete.** On an Intel Core
+i9-14900K with Linux 6.17, after three fixes for its hybrid CPU
+([2026-10-03 rerun](scripts/results/mold-qualification-2026-10-03-i9-rerun/README.md)),
+Bald won 53 of 71 cases and lost 5: ClickHouse debug (0.79-0.92), TensorFlow
+debug fresh with fork (0.88) and libmergedlo debug fresh without fork (0.95).
+Geometric-mean Mold/Bald is 1.167. Part of the gain is a slower Mold binary,
+rebuilt with a newer Rust. The
+[same morning's run](scripts/results/mold-qualification-2026-10-03-i9/README.md),
+before the fixes, won 37 of 72 and lost 31 (1.043). The figures below are from
+the AMD EPYC devbox on Linux 6.8.
 
 [2026-10-03](scripts/results/mold-qualification-2026-10-03/README.md),
 shipped PGO build of `796654ae` against a PGO build of Mold `b7d67b02`: 80 of 80
