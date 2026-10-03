@@ -1,5 +1,5 @@
 use bald_elf::{
-    Arch, ET_REL, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE,
+    Arch, ET_REL, GRP_COMDAT, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE,
     R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
     R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64, SHF_ALLOC,
     SHF_COMPRESSED, SHF_EXECINSTR, SHF_MERGE, SHT_CREL, SHT_GROUP, SHT_NOBITS, SHT_NOTE,
@@ -159,6 +159,27 @@ pub struct SecFp {
     /// Whether a relocation table targets the section. Only these can have
     /// a non-zero `winhash`, and the section headers fix the set.
     pub relocated: bool,
+    /// How a patch detects that the section changed.
+    pub check: SectionCheck,
+}
+
+/// How a patch detects a change to a section. Outside `--incremental` the
+/// cache records most sections without a hash of their own; everything else
+/// is `Hashed`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SectionCheck {
+    /// By its own stored hash.
+    Hashed,
+    /// Placed and eligible, so its bytes in the output are its input's
+    /// outside relocation windows: compared with the output.
+    Output,
+    /// An unplaced, non-debug COMDAT member. It never reaches the output,
+    /// and which copy is kept depends on order and group signatures, which
+    /// are checked elsewhere.
+    Ignored,
+    /// Ineligible (relocation tables, groups, merged strings...): any change
+    /// is fatal without `--incremental`, so one hash per object covers them.
+    Aggregate,
 }
 
 /// A section's relocations as `Elf64_Rela` records: an SHT_RELA table in
@@ -281,6 +302,19 @@ pub struct Fingerprint {
     /// relocates, or `None` for non-relocation sections. A rela section's drift is judged by
     /// its TARGET's verdict — a resize validates the rela pairwise.
     pub rela_target: Vec<Option<SectionId>>,
+    /// `aggregate_hash` over the `SectionCheck::Aggregate` sections.
+    pub aggregate_hash: u64,
+}
+
+/// One hash over the sections `member` selects: their indices, sizes and
+/// section hashes.
+pub fn aggregate_hash(secs: &[SecFp], member: impl Fn(usize) -> bool) -> u64 {
+    let mut h = FNV_OFFSET;
+    for (i, sec) in secs.iter().enumerate().filter(|&(i, _)| member(i)) {
+        let fields = [i as u64, sec.body.len as u64, sec.sechash];
+        h = mix_bytes(h, bytemuck::cast_slice(&fields));
+    }
+    h
 }
 
 /// FNV-style mixing a word at a time. Each step is a bijection of the
@@ -313,17 +347,26 @@ fn section_name_or_empty<'a>(view: Elf64View<'a>, section: SectionHeader<'a>) ->
 /// malformed, or on an input the fixed-slot patch model cannot handle. The
 /// cached architecture is compared explicitly before any patch judgment.
 pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
-    fingerprint_keeping(data, true)
+    fingerprint_keeping(data, true, None)
 }
 
 /// A fingerprint for the cache, which needs decoded CREL records only for
 /// `--incremental` relocation snapshots. Holding them for every object of a
-/// big link cost gigabytes of memory.
-pub fn fingerprint_for_cache(data: &[u8], incremental: bool) -> Option<Fingerprint> {
-    fingerprint_keeping(data, incremental)
+/// big link cost gigabytes of memory. Outside `--incremental`, sections are
+/// classified by `SectionCheck` using which ones are `placed` in the output.
+pub fn fingerprint_for_cache(
+    data: &[u8],
+    incremental: bool,
+    placed: &dyn Fn(usize) -> bool,
+) -> Option<Fingerprint> {
+    fingerprint_keeping(data, incremental, (!incremental).then_some(placed))
 }
 
-fn fingerprint_keeping(data: &[u8], keep_decoded: bool) -> Option<Fingerprint> {
+fn fingerprint_keeping(
+    data: &[u8],
+    keep_decoded: bool,
+    placed: Option<&dyn Fn(usize) -> bool>,
+) -> Option<Fingerprint> {
     let view = Elf64View::parse(data).ok()?;
     let arch = Arch::from_machine(view.machine())?;
     // Not ET_REL, or an architecture the in-place patch path does not
@@ -399,12 +442,45 @@ fn fingerprint_keeping(data: &[u8], keep_decoded: bool) -> Option<Fingerprint> {
             }
         }
     }
+    // Members of COMDAT groups, for `SectionCheck::Ignored`.
+    let mut comdat = vec![false; shnum];
+    if placed.is_some() {
+        for i in 0..shnum {
+            let section = sec_range(i)?;
+            let words = bytes_of(section.body).as_chunks::<4>().0;
+            let is_comdat = words.first().map(|word| u32::from_le_bytes(*word)) == Some(GRP_COMDAT);
+            if section.sh_type == SHT_GROUP && is_comdat {
+                for word in &words[1..] {
+                    if let Some(member) = comdat.get_mut(u32::from_le_bytes(*word) as usize) {
+                        *member = true;
+                    }
+                }
+            }
+        }
+    }
     let mut secs = Vec::with_capacity(shnum);
     for (i, &rela_idx) in rela_for.iter().enumerate() {
         let sh = view.section(i)?;
         let section = sec_range(i)?;
         let bytes = bytes_of(section.body);
-        let sechash = if section.body.len == 0 {
+        let name = section_name_or_empty(view, sh);
+        let eligible = drift_eligible(section.sh_type, section.flags, name);
+        let debug = name.starts_with(b".debug_") || name.starts_with(b".zdebug_");
+        let check = match placed {
+            None => SectionCheck::Hashed,
+            Some(placed) if eligible && placed(i) => SectionCheck::Output,
+            Some(_) if eligible && comdat[i] && !debug => SectionCheck::Ignored,
+            Some(_)
+                if !eligible
+                    && symtab_idx.is_none_or(|symtab| symtab.index() != i)
+                    && name != b".eh_frame" =>
+            {
+                SectionCheck::Aggregate
+            }
+            Some(_) => SectionCheck::Hashed,
+        };
+        let compared = matches!(check, SectionCheck::Output | SectionCheck::Ignored);
+        let sechash = if section.body.len == 0 || compared {
             0
         } else {
             probe_hash(bytes)
@@ -436,11 +512,8 @@ fn fingerprint_keeping(data: &[u8], keep_decoded: bool) -> Option<Fingerprint> {
         secs.push(SecFp {
             sechash,
             winhash,
-            eligible: drift_eligible(
-                section.sh_type,
-                section.flags,
-                section_name_or_empty(view, sh),
-            ),
+            eligible,
+            check,
             // Mirrors the layout's incremental_pad_eligible exactly: the out
             // name starts with ".text" iff the input name does (output_name
             // either collapses ".text.*" to ".text" or keeps the input name
@@ -490,7 +563,9 @@ fn fingerprint_keeping(data: &[u8], keep_decoded: bool) -> Option<Fingerprint> {
     if eh_count > 1 {
         eh = None; // multiple .eh_frame sections: treat as opaque
     }
+    let aggregate_hash = aggregate_hash(&secs, |i| secs[i].check == SectionCheck::Aggregate);
     Some(Fingerprint {
+        aggregate_hash,
         arch,
         shdr_hash: sh,
         strtab_hash,

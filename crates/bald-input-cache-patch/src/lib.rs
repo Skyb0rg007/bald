@@ -18,7 +18,9 @@ use bald_elf::{
 };
 use bald_elf64_view::Elf64View;
 use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
-use bald_input_fingerprint::{Fingerprint, fingerprint, relocation_windows};
+use bald_input_fingerprint::{
+    Fingerprint, SecFp, SectionCheck, aggregate_hash, fingerprint, relocation_windows,
+};
 use bald_input_types::{SectionId, SymbolId, incremental_slot_of};
 
 /// How one drifted section is patched.
@@ -66,6 +68,47 @@ impl PatchWindow {
 }
 
 const _: [(); std::mem::size_of::<(usize, usize)>()] = [(); std::mem::size_of::<PatchWindow>()];
+
+/// Whether a placed section's new bytes equal the output's outside its
+/// relocation windows, whose input bytes the window hash covers. Anything
+/// unprovable counts as a change, which a window patch then rewrites.
+fn matches_output(
+    arch: bald_elf::Arch,
+    sec: &SecFp,
+    data: &[u8],
+    job: Option<&(u64, u64)>,
+    output: &[u8],
+) -> bool {
+    let len = sec.body.len;
+    let Some(&(out_off, _)) = job.filter(|&&(_, size)| size == len as u64) else {
+        return false;
+    };
+    let (Some(input), Some(out)) = (
+        data.get(sec.body.offset..sec.body.offset + len),
+        usize::try_from(out_off)
+            .ok()
+            .and_then(|at| output.get(at..at.checked_add(len)?)),
+    ) else {
+        return false;
+    };
+    let windows = match &sec.rela {
+        Some(rela) => rela
+            .bytes(data)
+            .and_then(|records| relocation_windows(arch, records, len, sec.alloc)),
+        None => Some(Vec::new()),
+    };
+    let Some(windows) = windows else {
+        return false;
+    };
+    let mut at = 0;
+    for (start, end) in windows {
+        if start > at && input[at..start] != out[at..start] {
+            return false;
+        }
+        at = at.max(end);
+    }
+    input[at..] == out[at..]
+}
 
 /// Merge sorted restore windows. Relocations closer than a window apart
 /// share one: every window restores the old output's bytes, so restoring
@@ -127,8 +170,9 @@ pub struct PatchSec {
     pub src_off: usize,
     pub mode: PatchMode,
     /// Absolute cache-file offset of this section's stored sechash, and
-    /// the new value to store on commit.
-    pub sechash_field_off: usize,
+    /// the new value to store on commit; `None` for a section compared with
+    /// the output, which stores no hash.
+    pub sechash_field_off: Option<usize>,
     pub new_sechash: u64,
     /// Stored-winhash refresh (resized sections move their windows); `None`
     /// for a section without relocations, whose window hash stays zero.
@@ -139,7 +183,7 @@ pub struct PatchSec {
 impl PatchSec {
     /// Refresh a section's stored hashes without writing to the output.
     fn refresh_only(
-        sechash_field_off: usize,
+        sechash_field_off: Option<usize>,
         new_sechash: u64,
         winhash_field_off: Option<usize>,
         new_winhash: u64,
@@ -314,6 +358,7 @@ pub fn build_patch_file(
     data: Vec<u8>,
     new_chash: u64,
     verified_mtime_ns: Option<u64>,
+    output: &[u8],
 ) -> Option<PatchFile> {
     let cached = cached?;
     if cached.patch.is_empty() {
@@ -326,6 +371,11 @@ pub fn build_patch_file(
         || fp.shdr_hash != pb.shdr_hash
         || fp.strtab_hash != pb.strtab_hash
     {
+        return None;
+    }
+    // Any change to an aggregated (ineligible) section is fatal.
+    let aggregated = |i| pb.check(SectionId::from_usize_unchecked(i)) == SectionCheck::Aggregate;
+    if aggregate_hash(&fp.secs, aggregated) != pb.aggregate_hash {
         return None;
     }
     let patch_blob_file_off = cached.patch_file_off;
@@ -346,7 +396,17 @@ pub fn build_patch_file(
     for (i, sec) in fp.secs.iter().enumerate() {
         let section = SectionId::from_usize_unchecked(i);
         let size_drift = sec.body.len as u32 != pb.sizes[i];
-        if sec.sechash == pb.sechash[i] && !size_drift {
+        let unchanged = match pb.check(section) {
+            // Checked as a whole before this loop, or irrelevant.
+            SectionCheck::Aggregate | SectionCheck::Ignored => true,
+            SectionCheck::Output => {
+                !size_drift
+                    && sec.winhash == pb.winhash[i]
+                    && matches_output(fp.arch, sec, &data, pb.jobs.get(&section), output)
+            }
+            SectionCheck::Hashed => sec.sechash == pb.sechash[i] && !size_drift,
+        };
+        if unchanged {
             continue;
         }
         drifted.push(section);
@@ -375,7 +435,9 @@ pub fn build_patch_file(
             return None;
         }
         let hash_fields = pb.hash_field_offsets(section)?;
-        let sechash_field_off = patch_blob_file_off + hash_fields.section;
+        let sechash_field_off = hash_fields
+            .section
+            .map(|offset| patch_blob_file_off + offset);
         let winhash_field_off = hash_fields
             .relocation_window
             .map(|offset| patch_blob_file_off + offset);
@@ -535,7 +597,9 @@ pub fn build_patch_file(
         }
         let hash_fields = pb.hash_field_offsets(section)?;
         secs.push(PatchSec::refresh_only(
-            patch_blob_file_off + hash_fields.section,
+            hash_fields
+                .section
+                .map(|offset| patch_blob_file_off + offset),
             fp.secs[i].sechash,
             hash_fields
                 .relocation_window
@@ -607,7 +671,9 @@ pub fn build_patch_file(
             size: 0,
             src_off: 0,
             mode: PatchMode::FieldWrites { writes },
-            sechash_field_off: patch_blob_file_off + hash_fields.section,
+            sechash_field_off: hash_fields
+                .section
+                .map(|offset| patch_blob_file_off + offset),
             new_sechash: fp.secs[i].sechash,
             winhash_field_off: hash_fields
                 .relocation_window
@@ -706,7 +772,9 @@ pub fn build_patch_file(
                     windows,
                     zero_to: 0,
                 },
-                sechash_field_off: patch_blob_file_off + hash_fields.section,
+                sechash_field_off: hash_fields
+                    .section
+                    .map(|offset| patch_blob_file_off + offset),
                 new_sechash: sec.sechash,
                 winhash_field_off: hash_fields
                     .relocation_window
@@ -716,7 +784,9 @@ pub fn build_patch_file(
         }
         // All FDEs skipped (nothing emitted): still refresh the hashes.
         secs.push(PatchSec::refresh_only(
-            patch_blob_file_off + hash_fields.section,
+            hash_fields
+                .section
+                .map(|offset| patch_blob_file_off + offset),
             sec.sechash,
             hash_fields
                 .relocation_window

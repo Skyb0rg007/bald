@@ -48,6 +48,7 @@ fn read_candidate(
 
 pub(crate) fn inspect(
     loaded: &Loaded<'_>,
+    output: &[u8],
     candidates: &[Candidate<'_, '_>],
     file_count: usize,
     positional_rename: bool,
@@ -64,14 +65,15 @@ pub(crate) fn inspect(
         return None;
     }
     match FAST_RELINK_POLICY.inspection_route(positional_rename, file_count, candidates.len()) {
-        InspectionRoute::Serial => inspect_serial(loaded, candidates),
-        InspectionRoute::Parallel => inspect_parallel(loaded, candidates),
-        InspectionRoute::BulkRename => inspect_bulk_rename(loaded, candidates),
+        InspectionRoute::Serial => inspect_serial(loaded, output, candidates),
+        InspectionRoute::Parallel => inspect_parallel(loaded, output, candidates),
+        InspectionRoute::BulkRename => inspect_bulk_rename(loaded, output, candidates),
     }
 }
 
 fn inspect_candidate(
     loaded: &Loaded<'_>,
+    output: &[u8],
     candidate: &Candidate<'_, '_>,
     can_patch: bool,
     observed: Option<MetadataIdentity>,
@@ -94,23 +96,40 @@ fn inspect_candidate(
     if !can_patch {
         return None;
     }
-    let patch_file = build_patch_file(loaded, check, data, new_content_hash, verified_mtime_ns)?;
+    let patch_file = build_patch_file(
+        loaded,
+        output,
+        check,
+        data,
+        new_content_hash,
+        verified_mtime_ns,
+    )?;
     Some(Inspected::Patch(patch_file))
 }
 
-fn inspect_serial(loaded: &Loaded<'_>, candidates: &[Candidate<'_, '_>]) -> Option<Inspection> {
+fn inspect_serial(
+    loaded: &Loaded<'_>,
+    output: &[u8],
+    candidates: &[Candidate<'_, '_>],
+) -> Option<Inspection> {
     let mut result = Inspection::default();
     for candidate in candidates {
         // If the sweep found more candidates than the measured patch ceiling,
         // inspect at most eight actual edits before falling back. Timestamp-
         // only rebuilds do not count against that early sample.
         let can_patch = FAST_RELINK_POLICY.can_patch(candidates.len(), result.patch_files.len());
-        result.push(inspect_candidate(loaded, candidate, can_patch, None)?);
+        result.push(inspect_candidate(
+            loaded, output, candidate, can_patch, None,
+        )?);
     }
     Some(result)
 }
 
-fn inspect_parallel(loaded: &Loaded<'_>, candidates: &[Candidate<'_, '_>]) -> Option<Inspection> {
+fn inspect_parallel(
+    loaded: &Loaded<'_>,
+    output: &[u8],
+    candidates: &[Candidate<'_, '_>],
+) -> Option<Inspection> {
     // Indexed collection preserves command-line order in the combined patch
     // plan. Option's parallel collector rejects the whole proof on one failure.
     use rayon::prelude::*;
@@ -120,6 +139,7 @@ fn inspect_parallel(loaded: &Loaded<'_>, candidates: &[Candidate<'_, '_>]) -> Op
         .map(|candidate| {
             inspect_candidate(
                 loaded,
+                output,
                 candidate,
                 true,
                 stable_reads.then_some(candidate.observed).flatten(),
@@ -135,6 +155,7 @@ fn inspect_parallel(loaded: &Loaded<'_>, candidates: &[Candidate<'_, '_>]) -> Op
 
 fn inspect_bulk_rename(
     loaded: &Loaded<'_>,
+    output: &[u8],
     candidates: &[Candidate<'_, '_>],
 ) -> Option<Inspection> {
     // Rust-style path churn is the inverse of a bulk edit: hundreds of
@@ -189,7 +210,7 @@ fn inspect_bulk_rename(
     let built: Option<Vec<PatchFile>> = changed
         .into_par_iter()
         .map(|(index, data, hash, mtime)| {
-            build_patch_file(loaded, candidates[index].check, data, hash, mtime)
+            build_patch_file(loaded, output, candidates[index].check, data, hash, mtime)
         })
         .collect();
     result.patch_files = built?;
@@ -215,6 +236,7 @@ fn cache_repair(
 
 fn build_patch_file(
     loaded: &Loaded<'_>,
+    output: &[u8],
     candidate: &FileCheck<'_>,
     data: Vec<u8>,
     new_content_hash: u64,
@@ -248,5 +270,6 @@ fn build_patch_file(
         data,
         new_content_hash,
         verified_mtime_ns,
+        output,
     )
 }

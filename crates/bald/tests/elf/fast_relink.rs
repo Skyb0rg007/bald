@@ -333,6 +333,58 @@ fn rewrite_endbr_relinks_never_patch() {
 }
 
 #[test]
+fn comdat_and_relocation_edits_patch_or_fall_back_like_scratch_links() {
+    if !x86_64_host() {
+        return;
+    }
+    // Both objects carry the same COMDAT function; the link keeps a.o's.
+    let comdat = |value: &str| {
+        format!(
+            ".section .text.shared,\"axG\",@progbits,shared,comdat\n.weak shared\n\
+             shared: movl ${value}, %eax\nret\n"
+        )
+    };
+    let user = |name: &str, value: &str, call: &str| {
+        format!(
+            "{}.text\n.globl {name}\n{name}: {call}\nret\n\
+             .globl {name}_other\n{name}_other: movl $0x5d, %eax\nret\n",
+            comdat(value)
+        )
+    };
+    let start = ".globl _start\n_start: call first\nmov %eax, %edi\nmov $60, %eax\nsyscall\n";
+    let mut t = TestDir::new();
+    t.compile("start.s", start, &[]);
+    t.compile("a.s", &user("first", "0x2a", "call shared"), &[]);
+    t.compile("b.s", &user("second", "0x2a", "nop"), &[]);
+    let args = ["--no-fork", "--stats"];
+    let scratch = |t: &TestDir| link_image(t, "scratch", &["--no-fork"], UNCACHED);
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, "full");
+    assert_eq!(run(&exe).status.code(), Some(0x2a));
+
+    // The discarded copy changes: the output must not.
+    t.obj("b.s", &user("second", "0x3b", "nop"), &[]);
+    let (exe, out) = t.link(&args);
+    assert_eq!(std::fs::read(&exe).unwrap(), scratch(&t), "{out:?}");
+    assert_eq!(run(&exe).status.code(), Some(0x2a));
+
+    // The kept copy changes in place: a patch compared with the output.
+    t.obj("a.s", &user("first", "0x4c", "call shared"), &[]);
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, "patch");
+    assert_eq!(run(&exe).status.code(), Some(0x4c));
+    assert_eq!(std::fs::read(&exe).unwrap(), scratch(&t));
+
+    // Retargeting the call changes only a.o's relocation table: the code
+    // bytes and symbols stay the same, so only the aggregate sees it.
+    t.obj("a.s", &user("first", "0x4c", "call first_other"), &[]);
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, "full");
+    assert_eq!(run(&exe).status.code(), Some(0x5d));
+    assert_eq!(std::fs::read(&exe).unwrap(), scratch(&t));
+}
+
+#[test]
 fn map_file_relink_names_the_null_veto() {
     if !x86_64_host() {
         return;

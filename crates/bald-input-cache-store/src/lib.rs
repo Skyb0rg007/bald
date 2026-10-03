@@ -14,7 +14,7 @@ use bald_input_cache_state::{
     incremental_enabled, mark_cache_stale, null_allowed, push_record,
     set_recent_fast_relink_best_effort, set_record_gcpre, settle_output_best_effort,
 };
-use bald_input_fingerprint::{Fingerprint, eh_records, fingerprint_for_cache, probe_hash};
+use bald_input_fingerprint::{eh_records, fingerprint_for_cache, probe_hash};
 use bald_input_types::{CacheRecordId, GsymMeta, SectionNameLength};
 
 struct CacheLayout(usize);
@@ -251,7 +251,6 @@ struct EntryPlan<'r, 'link> {
     mergescan_plan: MergeScanEncodePlan<'r, 'link>,
     patch: usize,
     patch_len: usize,
-    patch_plan: Option<PatchBlobPlan<'r>>,
 }
 
 fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
@@ -329,15 +328,49 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
     let mut layout = CacheLayout::new(paths_off);
     layout.take(paths_len)?;
     layout.align(align_of::<GsymMeta>())?;
-    // Patch-support fingerprints, one per record (None when the object is
-    // ineligible: riscv, malformed, or nothing was recorded for it). This
-    // hashes every input's bytes again — cheap HERE, in the lingering
-    // child, and it is what makes shape-preserving patches provable later.
-    let fingerprints: Vec<Option<Fingerprint>> = parallel_map(
+    // Patch blobs, one per record (None when the object is ineligible:
+    // riscv, malformed, or nothing was recorded for it). Fingerprinting
+    // hashes the inputs again: cheap here, in the lingering child, and what
+    // makes shape-preserving patches provable later. Each fingerprint is
+    // encoded and dropped at once; holding all of a big link's at a time
+    // took gigabytes.
+    let blobs = parallel_map(
         &records,
         |r| r.data.len(),
-        |r| fingerprint_for_cache(r.data, incremental),
-    );
+        |r| -> std::io::Result<Option<Vec<u8>>> {
+            let mut placed = Vec::new();
+            for job in r.jobs.iter() {
+                let index = job.section.index();
+                if placed.len() <= index {
+                    placed.resize(index + 1, false);
+                }
+                placed[index] = true;
+            }
+            let placed = |i: usize| placed.get(i) == Some(&true);
+            let Some(fingerprint) = fingerprint_for_cache(r.data, incremental, &placed) else {
+                return Ok(None);
+            };
+            let plan = PatchBlobPlan::new(PatchBlobInputs {
+                fingerprint: &fingerprint,
+                jobs: &r.jobs,
+                symtab_slots: &r.sym_slots,
+                dynsym_slots: &r.dynsym_slots,
+                fde_slots: &r.fde_slots,
+                incremental,
+                data: r.data,
+                has_dynsym,
+                symtab_off,
+                dynsym_off,
+            })
+            .ok_or_else(|| std::io::Error::other("invalid patch cache record layout"))?;
+            let mut blob = vec![0; plan.encoded_len()];
+            plan.encode_into(&mut blob)
+                .ok_or_else(|| std::io::Error::other("patch cache write diverged from its plan"))?;
+            Ok(Some(blob))
+        },
+    )
+    .into_iter()
+    .collect::<std::io::Result<Vec<_>>>()?;
     // Hashing every input here is the point of writing the cache in the
     // lingering child: the parent/build system is already free.
     let note_hashes = parallel_map(
@@ -346,7 +379,7 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
         |note| note.content_hash.unwrap_or_else(|| probe_hash(note.data)),
     );
     let mut plans = Vec::with_capacity(count);
-    for (r, fp) in records.iter().zip(&fingerprints) {
+    for (r, blob) in records.iter().zip(&blobs) {
         let meta = layout.take(std::mem::size_of_val(r.meta))?;
         let sig = layout.take(std::mem::size_of_val(r.sig))?;
         let seclens = layout.take(std::mem::size_of_val(r.seclens))?;
@@ -367,25 +400,7 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
         let mergescan_len = mergescan_plan.encoded_len();
         let mergescan = layout.take(mergescan_len)?;
         layout.align(8)?;
-        let patch_plan = fp
-            .as_ref()
-            .map(|fingerprint| {
-                PatchBlobPlan::new(PatchBlobInputs {
-                    fingerprint,
-                    jobs: &r.jobs,
-                    symtab_slots: &r.sym_slots,
-                    dynsym_slots: &r.dynsym_slots,
-                    fde_slots: &r.fde_slots,
-                    incremental,
-                    data: r.data,
-                    has_dynsym,
-                    symtab_off,
-                    dynsym_off,
-                })
-                .ok_or_else(|| std::io::Error::other("invalid patch cache record layout"))
-            })
-            .transpose()?;
-        let patch_len = patch_plan.map_or(0, |plan| plan.encoded_len());
+        let patch_len = blob.as_ref().map_or(0, Vec::len);
         let patch = layout.take(patch_len)?;
         plans.push(EntryPlan {
             meta,
@@ -399,7 +414,6 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
             mergescan_plan,
             patch,
             patch_len,
-            patch_plan,
         });
         layout.align(8)?;
     }
@@ -412,7 +426,11 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
     .ok_or_else(|| std::io::Error::other("cache notes size overflow"))?;
     layout.take(notes_len)?;
     let total = layout.position();
-    let mut buf = vec![0u8; total];
+    // An anonymous mapping, not the heap: the heap prefers huge pages, and
+    // faulting a whole cache image's worth of them on a fragmented host
+    // stalled in memory compaction for seconds.
+    let mut image = memmap2::MmapMut::map_anon(total.max(1))?;
+    let buf = &mut image[..total];
     let output = out_stat.map(CacheOutputIdentity::from).unwrap_or_default();
     let build_id = output_metadata.build_id();
     let build_id_offset = build_id.map_or(0, |record| record.descriptor_offset());
@@ -431,7 +449,7 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
         incremental,
         recent_relink: false,
     }
-    .encode_into(name_hash_keys, &mut buf);
+    .encode_into(name_hash_keys, &mut *buf);
     encode_cache_notes(
         notes
             .iter()
@@ -444,11 +462,11 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
             }),
         misses.iter().map(String::as_str),
         direct_inputs.iter().copied(),
-        cache_range_mut(&mut buf, notes_off, notes_len)?,
+        cache_range_mut(&mut *buf, notes_off, notes_len)?,
     )
     .ok_or_else(|| std::io::Error::other("cache notes exceed their wire representation"))?;
     let mut path_cursor = paths_off;
-    for (i, (r, plan)) in records.iter().zip(&plans).enumerate() {
+    for (i, ((r, plan), blob)) in records.iter().zip(&plans).zip(&blobs).enumerate() {
         CacheEntryRecord {
             path_offset: path_cursor,
             path_len: r.path.len(),
@@ -471,11 +489,11 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
             patch_offset: plan.patch,
             patch_len: plan.patch_len,
         }
-        .encode_at(&mut buf, i)
+        .encode_at(&mut *buf, i)
         .ok_or_else(|| {
             std::io::Error::other("cache entry fields exceed their wire representation")
         })?;
-        cache_range_mut(&mut buf, path_cursor, r.path.len())?.copy_from_slice(r.path.as_bytes());
+        cache_range_mut(&mut *buf, path_cursor, r.path.len())?.copy_from_slice(r.path.as_bytes());
         path_cursor = path_cursor
             .checked_add(r.path.len())
             .ok_or_else(|| std::io::Error::other("cache path cursor overflow"))?;
@@ -484,29 +502,27 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
             (plan.sig, bytemuck::cast_slice(r.sig)),
             (plan.seclens, bytemuck::cast_slice(r.seclens)),
         ] {
-            cache_range_mut(&mut buf, offset, bytes.len())?.copy_from_slice(bytes);
+            cache_range_mut(&mut *buf, offset, bytes.len())?.copy_from_slice(bytes);
         }
         if let Some(gc_plan) = plan.gc_plan {
             gc_plan
-                .encode_into(cache_range_mut(&mut buf, plan.gc, plan.gc_len)?)
+                .encode_into(cache_range_mut(&mut *buf, plan.gc, plan.gc_len)?)
                 .ok_or_else(|| std::io::Error::other("GC cache write diverged from its plan"))?;
         }
         plan.mergescan_plan
             .encode_into(cache_range_mut(
-                &mut buf,
+                &mut *buf,
                 plan.mergescan,
                 plan.mergescan_len,
             )?)
             .ok_or_else(|| {
                 std::io::Error::other("merge-scan cache write diverged from its plan")
             })?;
-        if let Some(patch_plan) = plan.patch_plan {
-            patch_plan
-                .encode_into(cache_range_mut(&mut buf, plan.patch, plan.patch_len)?)
-                .ok_or_else(|| std::io::Error::other("patch cache write diverged from its plan"))?;
+        if let Some(blob) = blob {
+            cache_range_mut(&mut *buf, plan.patch, plan.patch_len)?.copy_from_slice(blob);
         }
     }
-    replace_cache_atomically(path, &buf)
+    replace_cache_atomically(path, buf)
 }
 
 /// Map `items` on scoped threads, largest first. The teardown child hashes

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+memmap2.workspace = true
 bald-cache-gc-codec = { path = "../bald-cache-gc-codec" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bytemuck.workspace = true

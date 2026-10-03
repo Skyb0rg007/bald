@@ -70,8 +70,18 @@ pub fn fast_relink<'arg>(
     let Some(candidates) = stat_sweep::sweep(&manifest) else {
         return FastVerdict::Full(FastRelinkMiss::InputProofFailed);
     };
+    // Sections placed verbatim are checked against the output itself rather
+    // than a stored hash. An unreadable output only makes them all count
+    // as changed.
+    let file = (!candidates.is_empty())
+        .then(|| std::fs::File::open(output).ok())
+        .flatten();
+    // SAFETY: a read-only view of the linker's own output, dropped before
+    // any patch is committed to it.
+    let map = file.and_then(|file| unsafe { memmap2::Mmap::map(&file) }.ok());
     let Some(inspection) = inspect::inspect(
         loaded,
+        map.as_deref().unwrap_or_default(),
         &candidates,
         manifest.files.len(),
         manifest.rename.is_some(),

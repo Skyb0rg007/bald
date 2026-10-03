@@ -146,10 +146,9 @@ fn write_patch_fields(plan: &PatchPlan, write: &mut impl FnMut(usize, &[u8]) -> 
             valid &= write(commit.cache_offset, &commit.size.to_le_bytes());
         }
         for section in &patch_file.secs {
-            valid &= write(
-                section.sechash_field_off,
-                &section.new_sechash.to_le_bytes(),
-            );
+            if let Some(offset) = section.sechash_field_off {
+                valid &= write(offset, &section.new_sechash.to_le_bytes());
+            }
             if let Some(offset) = section.winhash_field_off {
                 valid &= write(offset, &section.new_winhash.to_le_bytes());
             }

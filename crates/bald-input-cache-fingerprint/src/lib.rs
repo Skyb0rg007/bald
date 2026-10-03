@@ -5,20 +5,22 @@ use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SymbolSlot};
 use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolTableId};
 use rustc_hash::FxHashMap;
 
-use bald_input_fingerprint::Fingerprint;
+use bald_input_fingerprint::{Fingerprint, SectionCheck};
 
-/// Patch blob: the header (`PatchBlobHeader`), then flags u8[nsec] (bit0
-/// eligible, bit1 pad, bit2 relocated) pad8, sizes u32[nsec] pad8, sechash
-/// u64[nsec], winhash u64 for each relocated section only (the rest are
-/// zero), then under --incremental only rela_off u32[nsec] pad8
-/// (blob-relative, 0 = no snapshot) and rela_len u32[nsec] pad8, symbol sizes
-/// u32[nsyms] pad8, symtab and dynsym slots (u32 input, u32 output), FDEs
-/// (u32 in_off, u32 len, u64 out_off), jobs (u32 shndx, u32 size, u64
-/// out_off), then 8-aligned rela snapshots. Snapshots are recorded only for
-/// eligible sections under --incremental: the size-drift patcher needs the
-/// OLD relocation records (offsets, infos, addends) to transplant values, and
-/// the old object is gone by then.
-const PATCH_BLOB_HEADER_LEN: usize = 80;
+/// Patch blob: the header (`PatchBlobHeader`, ending with the aggregate hash
+/// of the `Aggregate` sections), then flags u8[nsec] (bit0 eligible, bit1
+/// pad, bit2 relocated, bits 3-5 the `SectionCheck`: output, ignored,
+/// aggregate) pad8, sizes u32 for each hashed or output-checked section pad8,
+/// sechash u64 for each hashed section, winhash u64 for each relocated
+/// section (absent values read as zero), then under --incremental only
+/// rela_off u32[nsec] pad8 (blob-relative, 0 = no snapshot) and rela_len
+/// u32[nsec] pad8, symbol sizes u32[nsyms] pad8, symtab and dynsym slots (u32
+/// input, u32 output), FDEs (u32 in_off, u32 len, u64 out_off), jobs (u32
+/// shndx, u32 size, u64 out_off), then 8-aligned rela snapshots. Snapshots
+/// are recorded only for eligible sections under --incremental: the
+/// size-drift patcher needs the OLD relocation records (offsets, infos,
+/// addends) to transplant values, and the old object is gone by then.
+const PATCH_BLOB_HEADER_LEN: usize = 88;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct PatchBlobHeader {
@@ -39,6 +41,7 @@ struct PatchBlobHeader {
     eh_shndx: Option<SectionId>,
     fde_count: usize,
     out_dynsym_off: u64,
+    aggregate_hash: u64,
 }
 
 impl PatchBlobHeader {
@@ -71,6 +74,7 @@ impl PatchBlobHeader {
         };
         let fde_count = cursor.read_u32_le()? as usize;
         let out_dynsym_off = cursor.read_u64_le()?;
+        let aggregate_hash = cursor.read_u64_le()?;
         cursor.is_done().then_some(Self {
             section_count,
             job_count,
@@ -89,6 +93,7 @@ impl PatchBlobHeader {
             eh_shndx,
             fde_count,
             out_dynsym_off,
+            aggregate_hash,
         })
     }
 
@@ -130,6 +135,7 @@ impl PatchBlobHeader {
         put!(self.eh_shndx.map_or(u32::MAX, SectionId::get));
         put!(self.fde_count as u32);
         put!(self.out_dynsym_off);
+        put!(self.aggregate_hash);
         debug_assert_eq!(offset, PATCH_BLOB_HEADER_LEN);
         bytes
     }
@@ -240,8 +246,21 @@ impl<'a> PatchBlobPlan<'a> {
         let mut cursor = PATCH_BLOB_HEADER_LEN;
         let flags = take(&mut cursor, nsec.checked_next_multiple_of(8)?)?;
         let u32_sections = nsec.checked_mul(4)?.checked_next_multiple_of(8)?;
-        let sizes = take(&mut cursor, u32_sections)?;
-        let section_hashes = take(&mut cursor, nsec.checked_mul(8)?)?;
+        let sized = fp
+            .secs
+            .iter()
+            .filter(|section| stores_size(section.check))
+            .count();
+        let sizes = take(
+            &mut cursor,
+            sized.checked_mul(4)?.checked_next_multiple_of(8)?,
+        )?;
+        let hashed = fp
+            .secs
+            .iter()
+            .filter(|section| section.check == SectionCheck::Hashed)
+            .count();
+        let section_hashes = take(&mut cursor, hashed.checked_mul(8)?)?;
         let window_hashes = take(&mut cursor, relocated.checked_mul(8)?)?;
         // Snapshot locations exist only under --incremental; without it they
         // were all zero, an eighth of a big link's cache.
@@ -279,6 +298,7 @@ impl<'a> PatchBlobPlan<'a> {
             eh_shndx: eh.map(|value| value.shndx),
             fde_count: nfdes,
             out_dynsym_off: dynsym_off,
+            aggregate_hash: fp.aggregate_hash,
         };
         Some(Self {
             input,
@@ -326,20 +346,30 @@ impl<'a> PatchBlobPlan<'a> {
         } = self.input;
         let nsyms = if incremental { fp.sym_sizes.len() } else { 0 };
         write(buf, 0, &self.header.encode())?;
-        let mut window_slot = 0usize;
+        let (mut size_slot, mut hash_slot, mut window_slot) = (0usize, 0usize, 0usize);
         for (i, section) in fp.secs.iter().enumerate() {
-            *buf.get_mut(self.layout.flags.checked_add(i)?)? =
-                section.eligible as u8 | (section.pad as u8) << 1 | (section.relocated as u8) << 2;
-            write(
-                buf,
-                self.layout.sizes.checked_add(i.checked_mul(4)?)?,
-                &(section.body.len as u32).to_le_bytes(),
-            )?;
-            write(
-                buf,
-                self.layout.section_hashes.checked_add(i.checked_mul(8)?)?,
-                &section.sechash.to_le_bytes(),
-            )?;
+            *buf.get_mut(self.layout.flags.checked_add(i)?)? = section.eligible as u8
+                | (section.pad as u8) << 1
+                | (section.relocated as u8) << 2
+                | check_bits(section.check);
+            if stores_size(section.check) {
+                write(
+                    buf,
+                    self.layout.sizes.checked_add(size_slot.checked_mul(4)?)?,
+                    &(section.body.len as u32).to_le_bytes(),
+                )?;
+                size_slot += 1;
+            }
+            if section.check == SectionCheck::Hashed {
+                write(
+                    buf,
+                    self.layout
+                        .section_hashes
+                        .checked_add(hash_slot.checked_mul(8)?)?,
+                    &section.sechash.to_le_bytes(),
+                )?;
+                hash_slot += 1;
+            }
             if section.relocated {
                 write(
                     buf,
@@ -447,6 +477,8 @@ pub struct FdeBlobRec {
 }
 
 pub struct PatchBlobView<'a> {
+    /// `aggregate_hash` of the sections whose check is `Aggregate`.
+    pub aggregate_hash: u64,
     pub arch: Arch,
     pub shdr_hash: u64,
     pub strtab_hash: u64,
@@ -469,8 +501,13 @@ pub struct PatchBlobView<'a> {
     pub sym_slots: FxHashMap<SymbolId, SymbolTableId>,
     pub flags: &'a [u8],
     pub sizes: Vec<u32>,
-    sechash_off: usize, // blob-relative offset of sechash[0]
+    /// Blob-relative offsets of the stored sechash and winhash tables.
+    sechash_off: usize,
+    winhash_off: usize,
+    /// Zero for sections compared with the output, which store none.
     pub sechash: Vec<u64>,
+    /// Each section's index among the stored section hashes.
+    sechash_slot: Vec<Option<u32>>,
     /// Zero for sections without a relocation table, which store none.
     pub winhash: Vec<u64>,
     /// Each section's index among the stored window hashes.
@@ -489,7 +526,8 @@ pub struct PatchBlobSpan<'a> {
 }
 
 pub struct PatchHashFieldOffsets {
-    pub section: usize,
+    /// `None` for a section compared with the output, which stores no hash.
+    pub section: Option<usize>,
     /// `None` for a section without a relocation table: its window hash is
     /// zero in every version the section headers allow.
     pub relocation_window: Option<usize>,
@@ -505,13 +543,28 @@ impl PatchBlobView<'_> {
     #[inline]
     pub fn hash_field_offsets(&self, section: SectionId) -> Option<PatchHashFieldOffsets> {
         let index = section.index();
-        let window_slot = *self.window_slot.get(index)?;
-        (index < self.sechash.len()).then(|| PatchHashFieldOffsets {
-            section: self.sechash_off + index * std::mem::size_of::<u64>(),
-            relocation_window: window_slot.map(|slot| {
-                self.sechash_off + (self.sechash.len() + slot as usize) * std::mem::size_of::<u64>()
-            }),
+        let word = std::mem::size_of::<u64>();
+        Some(PatchHashFieldOffsets {
+            section: (*self.sechash_slot.get(index)?)
+                .map(|slot| self.sechash_off + slot as usize * word),
+            relocation_window: (*self.window_slot.get(index)?)
+                .map(|slot| self.winhash_off + slot as usize * word),
         })
+    }
+
+    /// How a patch detects a change to the section.
+    #[inline]
+    pub fn check(&self, section: SectionId) -> SectionCheck {
+        match self
+            .flags
+            .get(section.index())
+            .map(|flag| flag & CHECK_BITS)
+        {
+            Some(8) => SectionCheck::Output,
+            Some(16) => SectionCheck::Ignored,
+            Some(32) => SectionCheck::Aggregate,
+            _ => SectionCheck::Hashed,
+        }
     }
 
     #[inline]
@@ -521,6 +574,49 @@ impl PatchBlobView<'_> {
         let bytes = bald_binary_read::slice(self.blob, offset, len as usize)?;
         Some(PatchBlobSpan { offset, bytes })
     }
+}
+
+/// Flag bits 3-5: the section's `SectionCheck`, all clear for `Hashed`.
+const CHECK_BITS: u8 = 8 | 16 | 32;
+
+fn check_bits(check: SectionCheck) -> u8 {
+    match check {
+        SectionCheck::Hashed => 0,
+        SectionCheck::Output => 8,
+        SectionCheck::Ignored => 16,
+        SectionCheck::Aggregate => 32,
+    }
+}
+
+/// Whether a section's size is stored: ignored and aggregated sections need
+/// none of their own.
+fn stores_size(check: SectionCheck) -> bool {
+    matches!(check, SectionCheck::Hashed | SectionCheck::Output)
+}
+
+/// Each section's index among the u64s stored for sections whose flag
+/// satisfies `stores`, and how many there are.
+fn stored_slots(flags: &[u8], stores: impl Fn(u8) -> bool) -> Option<(Vec<Option<u32>>, usize)> {
+    let mut stored = 0usize;
+    let mut slots = Vec::with_capacity(flags.len());
+    for &flag in flags {
+        slots.push(if stores(flag) {
+            stored += 1;
+            Some(u32::try_from(stored - 1).ok()?)
+        } else {
+            None
+        });
+    }
+    Some((slots, stored))
+}
+
+/// A per-section u64 table stored only at `slots`, zero elsewhere.
+fn read_stored(blob: &[u8], off: usize, slots: &[Option<u32>], stored: usize) -> Option<Vec<u64>> {
+    bald_binary_read::range_end(blob, off, stored.checked_mul(8)?)?;
+    slots
+        .iter()
+        .map(|slot| slot.map_or(Some(0), |slot| rd_u64(blob, off + slot as usize * 8)))
+        .collect()
 }
 
 pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
@@ -533,37 +629,24 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     let fits = |o: usize, n: usize| bald_binary_read::range_end(blob, o, n).map(|_| ());
     let mut off = PATCH_BLOB_HEADER_LEN.checked_add(nsec.checked_next_multiple_of(8)?)?;
     let u32_table_len = nsec.checked_mul(4)?;
-    fits(off, u32_table_len)?;
-    let sizes: Vec<u32> = (0..nsec)
-        .map(|i| rd_u32(blob, off + i * 4))
+    // Sizes are stored for hashed and output-compared sections, section
+    // hashes for hashed ones, and window hashes for relocated ones.
+    let (size_slot, sized) = stored_slots(flags, |flag| matches!(flag & CHECK_BITS, 0 | 8))?;
+    let sized_len = sized.checked_mul(4)?;
+    fits(off, sized_len)?;
+    let sizes: Vec<u32> = size_slot
+        .iter()
+        .map(|slot| slot.map_or(Some(0), |slot| rd_u32(blob, off + slot as usize * 4)))
         .collect::<Option<_>>()?;
-    off = off
-        .checked_add(u32_table_len)?
-        .checked_next_multiple_of(8)?;
+    off = off.checked_add(sized_len)?.checked_next_multiple_of(8)?;
     let sechash_off = off;
-    let u64_table_len = nsec.checked_mul(8)?;
-    fits(off, u64_table_len)?;
-    let sechash: Vec<u64> = (0..nsec)
-        .map(|i| rd_u64(blob, off + i * 8))
-        .collect::<Option<_>>()?;
-    off = off.checked_add(u64_table_len)?;
-    let mut stored = 0u32;
-    let window_slot: Vec<Option<u32>> = flags
-        .iter()
-        .map(|&flag| {
-            (flag & 4 != 0).then(|| {
-                stored += 1;
-                stored - 1
-            })
-        })
-        .collect();
-    let window_table_len = (stored as usize).checked_mul(8)?;
-    fits(off, window_table_len)?;
-    let winhash: Vec<u64> = window_slot
-        .iter()
-        .map(|slot| slot.map_or(Some(0), |slot| rd_u64(blob, off + slot as usize * 8)))
-        .collect::<Option<_>>()?;
-    off = off.checked_add(window_table_len)?;
+    let (sechash_slot, hashed) = stored_slots(flags, |flag| flag & CHECK_BITS == 0)?;
+    let sechash = read_stored(blob, off, &sechash_slot, hashed)?;
+    off = off.checked_add(hashed.checked_mul(8)?)?;
+    let winhash_off = off;
+    let (window_slot, windows) = stored_slots(flags, |flag| flag & 4 != 0)?;
+    let winhash = read_stored(blob, off, &window_slot, windows)?;
+    off = off.checked_add(windows.checked_mul(8)?)?;
     let snapshot_table_len = if header.incremental { u32_table_len } else { 0 };
     let rela_off_pos = off;
     fits(rela_off_pos, snapshot_table_len)?;
@@ -645,6 +728,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         }
     }
     Some(PatchBlobView {
+        aggregate_hash: header.aggregate_hash,
         arch: header.arch,
         shdr_hash: header.shdr_hash,
         strtab_hash: header.strtab_hash,
@@ -664,7 +748,9 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         flags,
         sizes,
         sechash_off,
+        winhash_off,
         sechash,
+        sechash_slot,
         winhash,
         window_slot,
         rela_snap,
@@ -724,6 +810,7 @@ mod tests {
             eh_shndx: Some(SectionId::from_u32(5)),
             fde_count: 41,
             out_dynsym_off: 43,
+            aggregate_hash: 47,
         };
         let bytes = header.encode();
         assert_eq!(bytes.len(), PATCH_BLOB_HEADER_LEN);
@@ -744,6 +831,7 @@ mod tests {
     #[test]
     fn patch_blob_plan_couples_validation_size_and_encoding() {
         let fingerprint = Fingerprint {
+            aggregate_hash: 53,
             arch: Arch::X86_64,
             shdr_hash: 11,
             strtab_hash: 13,
@@ -760,6 +848,7 @@ mod tests {
                 rela: Some(RelaRecords::File(FileSpan { offset: 1, len: 3 })),
                 alloc: true,
                 relocated: true,
+                check: SectionCheck::Hashed,
             }],
             rela_target: vec![None],
         };
