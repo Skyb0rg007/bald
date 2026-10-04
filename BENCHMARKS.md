@@ -148,16 +148,16 @@ the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
 
 ### Large C++ (Mold README corpus)
 
-**On a second host the lead is narrower and not complete.** On an Intel Core
-i9-14900K with Linux 6.17
-([2026-10-04](scripts/results/mold-qualification-2026-10-04-i9/README.md), PGO
-build of `da62b488`), Bald won 51 of 72 cases and lost 5: Clang debug fresh
-(0.95-0.96) and ClickHouse debug reused (0.70-0.72); geometric-mean Mold/Bald
-1.171. The [10-03 rerun](scripts/results/mold-qualification-2026-10-03-i9-rerun/README.md)
-had 53 wins and 5 losses (1.167 over the same cases), and the
-[first run that day](scripts/results/mold-qualification-2026-10-03-i9/README.md),
-before the hybrid-CPU fixes, 37 wins and 31 losses (1.043). The figures below are from
-the AMD EPYC devbox on Linux 6.8.
+**On a second host Bald now loses no case.** On an Intel Core i9-14900K with
+Linux 6.17 ([2026-10-05](scripts/results/mold-qualification-2026-10-05-i9/README.md),
+PGO build of `02a6dd37`), Bald won 64 of 72 cases and lost none; the other 8
+are inconclusive, all with Mold/Bald above 1 (1.08-1.28). Geometric-mean
+Mold/Bald is 1.359. The [10-04 run](scripts/results/mold-qualification-2026-10-04-i9/README.md)
+had 51 wins and 5 losses (1.171): Clang debug fresh (0.95-0.96, now 1.55-1.59)
+and ClickHouse debug reused (0.70-0.72, now 1.08-1.17). The
+[first run on 10-03](scripts/results/mold-qualification-2026-10-03-i9/README.md),
+before the hybrid-CPU fixes, had 37 wins and 31 losses (1.043). The figures
+below are from the AMD EPYC devbox on Linux 6.8.
 
 [2026-10-03](scripts/results/mold-qualification-2026-10-03/README.md),
 shipped PGO build of `796654ae` against a PGO build of Mold `b7d67b02`: 80 of 80
