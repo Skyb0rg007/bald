@@ -26,6 +26,9 @@ pub struct Control {
     end: AtomicUsize,
     /// The size [`Self::grow_to`] asked for and a worker has yet to apply.
     requested: AtomicUsize,
+    /// See [`Self::reserve_first`]; zero when there is none.
+    reserve: AtomicUsize,
+    failed: AtomicBool,
     grow: Option<std::sync::Mutex<std::fs::File>>,
 }
 
@@ -38,6 +41,8 @@ impl Control {
             fast_rate: AtomicUsize::new(0),
             end: AtomicUsize::new(usize::MAX),
             requested: AtomicUsize::new(0),
+            reserve: AtomicUsize::new(0),
+            failed: AtomicBool::new(false),
             grow: None,
         }
     }
@@ -104,6 +109,19 @@ impl Control {
         self.end.store(bytes, Ordering::Release);
     }
 
+    /// Reserve the file's first `bytes` before preparing any page, on the
+    /// preparing thread: a 2 GiB fallocate held Clang debug's link thread
+    /// for 62 ms. Without the reservation a full disk would fault a page
+    /// with SIGBUS, so a failed one prepares nothing (see [`Self::failed`]).
+    pub fn reserve_first(&self, bytes: usize) {
+        self.reserve.store(bytes, Ordering::Release);
+    }
+
+    /// Whether [`Self::reserve_first`] failed; the mapping is then unusable.
+    pub fn failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
+    }
+
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Release);
     }
@@ -156,6 +174,15 @@ pub fn start(
     let page_size = page_size();
     let started = std::time::Instant::now();
     std::thread::spawn(move || {
+        #[cfg(target_os = "linux")]
+        if let reserve @ 1.. = control.reserve.load(Ordering::Acquire) {
+            use std::os::fd::AsRawFd;
+            // SAFETY: a plain allocation request on an owned file descriptor.
+            if unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, reserve as libc::off_t) } != 0 {
+                control.failed.store(true, Ordering::Release);
+                return (file, map);
+            }
+        }
         const CHUNK: usize = 2 << 20;
         let len = map.len();
         let address = map.as_mut_ptr() as usize;

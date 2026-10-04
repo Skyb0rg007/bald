@@ -98,3 +98,24 @@ fn fresh_preparation_pauses_at_a_fast_hold_until_settled() {
         assert!(map.iter().all(|&b| b == 0));
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_reservation_prepares_nothing() {
+    const MIB: usize = 1 << 20;
+    let file = tempfile::tempfile().unwrap();
+    file.set_len(8 * MIB as u64).unwrap();
+    let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
+    let address = map.as_mut_ptr() as usize;
+    let control = Arc::new(Control::new(8 * MIB));
+    // No filesystem reserves this much, so the fallocate fails.
+    control.reserve_first(1 << 62);
+    let handle = bald_output_populate::start(file, map, control.clone(), 2, false);
+    let (_file, _map) = handle.join().unwrap();
+    assert!(control.failed());
+    assert_eq!(
+        resident_pages(address, 8 * MIB),
+        0,
+        "prepared without a reservation"
+    );
+}

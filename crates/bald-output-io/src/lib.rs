@@ -555,15 +555,6 @@ impl LayoutPrepopulate {
             cleanup();
             return Ok(None);
         }
-        // Sparse preparation passed the free-space check; never reserve it eagerly.
-        #[cfg(target_os = "linux")]
-        if !reused
-            && reserve
-            && unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, len as libc::off_t) } != 0
-        {
-            cleanup();
-            return Ok(None);
-        }
         // A giant fresh image may outgrow its first reservation: map far
         // past it, and let GC's lower bound extend the file (`grow_to`).
         #[cfg(target_os = "linux")]
@@ -606,6 +597,11 @@ impl LayoutPrepopulate {
             Some(file) => bald_output_populate::Control::growable(limit, len, file),
             None => bald_output_populate::Control::new(limit),
         });
+        // Sparse preparation passed the free-space check; never reserve it.
+        #[cfg(target_os = "linux")]
+        if !reused && reserve {
+            control.reserve_first(len);
+        }
         let handle = bald_output_populate::start(file, map, control.clone(), workers, reused);
         Ok(Some(Self {
             control,
@@ -621,12 +617,16 @@ impl LayoutPrepopulate {
     pub fn finish(
         mut self,
         output_transaction: &OutputTransaction,
-    ) -> Result<(std::fs::File, MmapMut, bool)> {
+    ) -> Result<Option<(std::fs::File, MmapMut, bool)>> {
         self.control.stop();
         if let Some(handle) = self.handle.take() {
             let (file, map) = handle
                 .join()
                 .map_err(|_| anyhow::anyhow!("output prepopulate thread panicked"))?;
+            if self.control.failed() {
+                // Unreserved: dropping `self` removes the file for a plain open.
+                return Ok(None);
+            }
             // Hand the writer a mapping no longer than the file it sizes.
             let map = bald_output_populate::fit_to_file(&self.control, map);
             let path = self
@@ -647,7 +647,7 @@ impl LayoutPrepopulate {
                 return Err(error);
             }
             self.cleanup_path = None;
-            return Ok((file, map, self.reused));
+            return Ok(Some((file, map, self.reused)));
         }
         bail!("output prepopulate thread was already joined")
     }

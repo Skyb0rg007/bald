@@ -69,19 +69,23 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         streaming_write,
         giant_write,
     } = request;
-    let output = match prepared_output {
-        Some(prepared) => prepared
-            .finish(output_transaction)
-            .map(|(file, map, reused)| OpenedOutput {
-                file,
-                reused,
-                prepared_map: Some(map),
-            }),
-        None => open_output(path, output_transaction).map(|(file, reused)| OpenedOutput {
+    // A preparation whose reservation failed hands back nothing.
+    let prepared = prepared_output
+        .map(|prepared| prepared.finish(output_transaction))
+        .transpose()
+        .map(Option::flatten);
+    let output = match prepared {
+        Ok(Some((file, map, reused))) => Ok(OpenedOutput {
+            file,
+            reused,
+            prepared_map: Some(map),
+        }),
+        Ok(None) => open_output(path, output_transaction).map(|(file, reused)| OpenedOutput {
             file,
             reused,
             prepared_map: None,
         }),
+        Err(error) => Err(error),
     };
     let reused = output.as_ref().is_ok_and(|output| output.reused);
     let (mut jobs, spans) = if reused || ordered_chunk_bytes.is_some() {

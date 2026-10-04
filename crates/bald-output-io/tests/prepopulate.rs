@@ -31,7 +31,7 @@ fn prepared_existing_output_survives_abort_and_retains_its_inode() {
         .unwrap()
         .unwrap();
     let transaction = OutputTransaction::default();
-    let (file, map, reused) = prepared.finish(&transaction).unwrap();
+    let (file, map, reused) = prepared.finish(&transaction).unwrap().unwrap();
     assert!(reused);
     assert_eq!(file.metadata().unwrap().ino(), inode);
     assert_eq!(&*map, bytes.as_slice());
