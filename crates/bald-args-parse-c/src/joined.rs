@@ -108,9 +108,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             (n, DefsymRhs::Abs(v)) => state.elf_dynamic.defsyms.push((n, v)),
             (n, DefsymRhs::Alias(a)) => state.elf_dynamic.defsym_aliases.push((n, a)),
         },
-        // Linker -O level and debug-section compression don't affect output
-        // correctness for bald; accept and ignore.
-        s if s.len() == 3 && s.starts_with("-O") && s.as_bytes()[2].is_ascii_digit() => {}
         // --compress-debug-sections[=zlib|zstd|none]. A bare flag means zlib.
         // Refuse unsupported algorithms instead of silently changing the
         // requested output format to uncompressed sections.

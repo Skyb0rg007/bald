@@ -277,7 +277,11 @@ pub struct OptimizationState {
     pub unique_orphans: bool,
     pub relax: bool,
     pub relax_gp: bool,
-    pub branch_to_branch: bool,
+    /// Explicit `--[no-]branch-to-branch`; unset follows lld: on at `-O2`.
+    pub branch_to_branch: Option<bool>,
+    /// The linker `-O N` level. Joined `-ON` reaches the Mach-O parser
+    /// first, which records it in `macho.optimize`.
+    pub opt_level: Option<u8>,
     pub optimize_bb_jumps: bool,
     pub fix_cortex_a53_843419: bool,
     pub fix_cortex_a53_835769: bool,
@@ -461,7 +465,8 @@ impl Default for OptimizationState {
             unique_orphans: false,
             relax: true,
             relax_gp: true,
-            branch_to_branch: true,
+            branch_to_branch: None,
+            opt_level: None,
             optimize_bb_jumps: false,
             fix_cortex_a53_843419: false,
             fix_cortex_a53_835769: false,

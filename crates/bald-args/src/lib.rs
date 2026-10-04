@@ -611,6 +611,7 @@ fn build_elf_args(
         relax,
         relax_gp,
         branch_to_branch,
+        opt_level,
         optimize_bb_jumps,
         fix_cortex_a53_843419,
         fix_cortex_a53_835769,
@@ -762,7 +763,7 @@ fn build_elf_args(
             unique_orphans,
             relax,
             relax_gp,
-            branch_to_branch,
+            branch_to_branch: branch_to_branch.unwrap_or(opt_level.is_some_and(|level| level >= 2)),
             optimize_bb_jumps,
             fix_cortex_a53_843419,
             fix_cortex_a53_835769,
@@ -806,9 +807,10 @@ fn finish_parse<'arg>(
         macho,
         script,
         mut pe,
-        optimization,
+        mut optimization,
         input_stack: _,
     } = state;
+    optimization.opt_level = optimization.opt_level.or(Some(macho.optimize));
     let InputState {
         inputs,
         lib_dirs,

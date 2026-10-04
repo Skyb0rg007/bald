@@ -92,7 +92,12 @@ fn branch_chains_preserve_addresses_and_collapse_without_a_depth_limit() {
         }
         let plain = t.path("plain");
         t.link_ok(&["--no-branch-to-branch", "-o", plain.to_str().unwrap()]);
-        let optimized = t.link_ok(&[]);
+        // As in lld, chaining is off by default and on from -O2.
+        let default = t.path("default");
+        t.link_ok(&["-o", default.to_str().unwrap()]);
+        let code = |path: &Path| dump(path).split_once("Disassembly").unwrap().1.to_owned();
+        assert_eq!(code(&default), code(&plain));
+        let optimized = t.link_ok(&["-O2"]);
         let plain_dump = dump(&plain);
         let optimized_dump = dump(&optimized);
         assert!(
@@ -530,9 +535,9 @@ syscall
 "#,
         &[],
     );
-    let serial = t.link_ok(&["--threads=1", "--build-id"]);
+    let serial = t.link_ok(&["--branch-to-branch", "--threads=1", "--build-id"]);
     let serial_bytes = std::fs::read(serial).unwrap();
-    let parallel = t.link_ok(&["--threads=16", "--build-id"]);
+    let parallel = t.link_ok(&["--branch-to-branch", "--threads=16", "--build-id"]);
     assert_eq!(std::fs::read(&parallel).unwrap(), serial_bytes);
     assert_eq!(run(&parallel).status.code(), Some(42));
     let disassembly = dump(&parallel);

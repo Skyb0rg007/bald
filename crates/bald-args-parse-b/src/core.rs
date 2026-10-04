@@ -28,11 +28,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // -Bgroup: the loader resolves this object's references inside
         // its own dependency group first.
         "-Bgroup" => state.elf_link.z.flags.dt_flags_1 |= bald_elf::DF_1_GROUP,
-        // A linker optimization level; bald has one setting, its best.
-        "-O" => {
-            next("-O")?;
+        // A linker optimization level. Only branch-to-branch follows it, as
+        // lld's does (from -O2); everything else is always at its best.
+        "-O" => state.optimization.opt_level = Some(opt_level(next("-O")?)?),
+        s if s.starts_with("-O") && s.len() > 2 && s[2..].bytes().all(|b| b.is_ascii_digit()) => {
+            state.optimization.opt_level = Some(opt_level(&s[2..])?);
         }
-        s if s.starts_with("-O") && s.len() > 2 && s[2..].bytes().all(|b| b.is_ascii_digit()) => {}
         "--no-accept-unknown-input-arch" => {}
         "--accept-unknown-input-arch" => bail!(
             "--accept-unknown-input-arch is not implemented: Bald validates every input architecture"
@@ -208,4 +209,12 @@ fn pack_dyn_relocs(link: &mut ElfLinkState, mode: &str) -> Result<()> {
         other => bail!("unsupported --pack-dyn-relocs mode: {other}"),
     };
     Ok(())
+}
+
+/// A `-O` level: lld accepts 0 through 3 (larger values act as 3).
+fn opt_level(level: &str) -> Result<u8> {
+    level
+        .parse::<u64>()
+        .map(|level| level.min(3) as u8)
+        .map_err(|_| anyhow::anyhow!("-O: expected a number, got {level:?}"))
 }

@@ -930,3 +930,16 @@ fn layout_control_options_parse_in_every_spelling() {
             .relro
     );
 }
+
+#[test]
+fn branch_to_branch_follows_lld_and_the_o_level() {
+    let b2b = |args: &[&str]| ok(args).elf.optimization.branch_to_branch;
+    assert!(!b2b(&["a.o"]));
+    assert!(!b2b(&["-O1", "a.o"]));
+    assert!(b2b(&["-O2", "a.o"]));
+    assert!(b2b(&["-O", "3", "a.o"]));
+    assert!(b2b(&["--branch-to-branch", "a.o"]));
+    assert!(!b2b(&["-O2", "--no-branch-to-branch", "a.o"]));
+    assert!(b2b(&["--branch-to-branch", "-O0", "a.o"]));
+    assert!(p(&["-O", "x", "a.o"]).is_err());
+}

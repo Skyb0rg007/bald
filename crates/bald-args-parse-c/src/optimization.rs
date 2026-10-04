@@ -21,8 +21,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     match arg {
         "--optimize-bb-jumps" => state.optimization.optimize_bb_jumps = true,
         "--no-optimize-bb-jumps" => state.optimization.optimize_bb_jumps = false,
-        "--branch-to-branch" => state.optimization.branch_to_branch = true,
-        "--no-branch-to-branch" => state.optimization.branch_to_branch = false,
+        "--branch-to-branch" => state.optimization.branch_to_branch = Some(true),
+        "--no-branch-to-branch" => state.optimization.branch_to_branch = Some(false),
         "--bp-compression-sort-startup-functions" => {
             state.optimization.balanced_order.startup_compression = true
         }
