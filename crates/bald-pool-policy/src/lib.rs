@@ -409,6 +409,11 @@ impl RoutingPolicy {
         } else {
             return None;
         };
+        // Giant links take every core of a narrower host (ClickHouse debug
+        // 2-8% faster on a 24-core i9); 1-4 GiB release links lost there.
+        if capacity < workers && capacity >= 24 && bytes >= 4 << 30 {
+            return Some(capacity);
+        }
         (capacity >= workers).then_some(workers)
     }
 
@@ -684,29 +689,25 @@ mod tests {
 
     #[test]
     fn full_input_single_pool_requires_complete_volume_and_capacity() {
+        let pool = |bytes, capacity| PRODUCTION.full_input_single_pool(bytes, 1_000, capacity);
         for bytes in [0, (512 << 20) - 1] {
-            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 1_000, 48), None);
+            assert_eq!(pool(bytes, 48), None);
         }
         for bytes in [512 << 20, (1 << 30) - 1] {
-            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 1_000, 15), None);
             assert_eq!(
-                PRODUCTION.full_input_single_pool(bytes, 1_000, 16),
-                Some(16)
-            );
-            assert_eq!(
-                PRODUCTION.full_input_single_pool(bytes, 1_000, 48),
-                Some(16)
+                (pool(bytes, 15), pool(bytes, 16), pool(bytes, 48)),
+                (None, Some(16), Some(16))
             );
         }
-        for bytes in [1 << 30, (2 << 30) - 1, 2 << 30, u64::MAX] {
-            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 1_000, 31), None);
+        for bytes in [1 << 30, 2 << 30, (4 << 30) - 1, 4 << 30, u64::MAX] {
             assert_eq!(
-                PRODUCTION.full_input_single_pool(bytes, 1_000, 32),
-                Some(32)
+                (pool(bytes, 23), pool(bytes, 32), pool(bytes, 48)),
+                (None, Some(32), Some(32))
             );
+            let giant = bytes >= 4 << 30;
             assert_eq!(
-                PRODUCTION.full_input_single_pool(bytes, 1_000, 48),
-                Some(32)
+                (pool(bytes, 24), pool(bytes, 31)),
+                (giant.then_some(24), giant.then_some(31))
             );
         }
     }
