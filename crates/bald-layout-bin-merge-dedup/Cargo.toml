@@ -8,6 +8,7 @@ anyhow.workspace = true
 bytemuck.workspace = true
 hashbrown.workspace = true
 rayon.workspace = true
+bald-elf = { path = "../bald-elf" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-cache-store = { path = "../bald-input-cache-store" }

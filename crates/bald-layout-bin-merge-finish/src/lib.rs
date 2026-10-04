@@ -12,7 +12,7 @@ use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile, Symbo
 use bald_layout_bin_merge_core::{
     LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, MergeInputId, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS,
 };
-use bald_layout_bin_merge_dedup::{MergeNameId, PreDedup, PreDedupN};
+use bald_layout_bin_merge_dedup::{MergeNameId, PreDedup, PreDedupN, expand_results};
 use bald_layout_merge_types::{
     FragMap, MergeFrag, MergeMapId, MergeRoot, MergeWrite, MergeWritePlan, MergeWritePlanBuilder,
     OutputSectionId,
@@ -734,6 +734,9 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         mut frag_tables,
         frag_table_of,
         frag_table_sections,
+        results,
+        result_start,
+        deferred,
         shards,
         many_merge_frags,
         compact_merge_radix,
@@ -799,15 +802,24 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
 
     // Rebase each fragment's shard-local offset, then record the per-section
     // maps. Each fragment names its shard, so one ordered pass suffices.
+    // Deferred tables are built in order and rebased in this same pass.
     frag_tables
         .par_iter_mut()
         .zip(&frag_table_sections)
-        .for_each(|(frags, &si)| {
+        .enumerate()
+        .for_each(|(table, (frags, &si))| {
             let bases = shard_base[sec_out[si.index()].index()].map(|base| base as u32);
+            if deferred[table] {
+                let results = &results[result_start[table]..result_start[table + 1]];
+                *frags =
+                    expand_results::<SHARDS, OFFSETS>(storage, scanned[si.index()], results, bases);
+                return;
+            }
             for f in frags.iter_mut() {
                 f.out_off += bases[usize::from(f.shard)];
             }
         });
+    drop(results);
 
     // GC compaction invalidates the deduplicator's possibly-coalesced stream
     // only for the names it remapped. Rebuild those from their compact owner

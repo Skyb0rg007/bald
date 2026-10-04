@@ -2108,6 +2108,7 @@ name = "bald-layout-bin-merge-dedup"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-elf",
  "bald-input-cache-format",
  "bald-input-cache-state",
  "bald-input-cache-store",
