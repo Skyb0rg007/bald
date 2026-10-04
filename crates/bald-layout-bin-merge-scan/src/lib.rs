@@ -766,7 +766,11 @@ fn scan_merge_sections_large_pipelined<'link>(
             pipeline.hash2,
         );
     }
-    let sections = par_collect_ok(merge_inputs.par_iter().map(
+    // Most sections arrive scanned from the archive parse; the rest (loose
+    // objects on the command line, typically) cluster in one stretch of the
+    // input order. Short chunks keep that stretch from landing on one worker:
+    // ClickHouse debug rescans 486 MB here, which took 120 ms nearly alone.
+    let sections = par_collect_ok(merge_inputs.par_iter().with_max_len(16).map(
         |&section| -> Result<LargeScan<'link>> {
             if let Some(&loaded_idx) = loaded_indices.get(section.file().index())
                 && let Some(scan) = pipeline.get(loaded_idx, section.section())
