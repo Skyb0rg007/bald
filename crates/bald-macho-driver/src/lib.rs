@@ -63,9 +63,9 @@ fn ensure_executable(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Loaded input sections from which a link runs on every core; see
+/// Loaded input relocations from which a link runs on every core; see
 /// `link_inner`.
-const WIDE_POOL_MIN_SECTIONS: usize = 20_000;
+const WIDE_POOL_MIN_RELOCATIONS: usize = 750_000;
 
 pub fn link(
     input_context: &InputContext<'_>,
@@ -397,20 +397,20 @@ fn link_inner(
         })
         .collect();
     // The default pool keeps to the performance cores, which suits small
-    // links (hello world and ripgrep lose 9% on all ten cores of an M4) and
-    // links of a few large objects, whose per-object work leaves a slower
-    // efficiency core as the straggler (rust-analyzer's release link, 6,000
-    // input sections, loses 6%). Links with many sections gain from every
-    // core: libLLVM, clang and opt 5 to 10%. Loading has sized the link;
-    // link the rest on every core.
+    // links: on all ten cores of an M4, ripgrep (414,000 relocations) loses
+    // 8% and llvm-tblgen 14%, an efficiency core straggling on per-object
+    // work. Links with more relocations gain from every core: opt (1.2
+    // million) 5%, libLLVM 11%. Section counts do not separate the two,
+    // since ripgrep's debug link has more sections than clang's release
+    // link. Loading has sized the link; link the rest on every core.
     let wide_pool = (widen_pool && cfg!(target_os = "macos"))
         .then(|| {
-            objects
-                .iter()
-                .map(|object| object.sections.len())
+            (objects.iter())
+                .flat_map(|object| &object.sections)
+                .map(|section| section.relocs.len())
                 .sum::<usize>()
         })
-        .filter(|&sections| sections >= WIDE_POOL_MIN_SECTIONS)
+        .filter(|&relocations| relocations >= WIDE_POOL_MIN_RELOCATIONS)
         .and_then(|_| {
             let cores = std::thread::available_parallelism().map_or(1, usize::from);
             (cores > rayon::current_num_threads())
