@@ -12,15 +12,26 @@ impl Default for Cardinality {
     }
 }
 impl Cardinality {
+    /// The register a hash updates and the value it offers.
     #[inline]
-    pub fn insert(&mut self, mut hash: u64) {
+    pub fn register_of(mut hash: u64) -> (usize, u8) {
         // Fx hashes need avalanching for cardinality estimation, particularly
         // after the caller partitions fragments on a fixed set of hash bits.
         hash = (hash ^ (hash >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
         hash = (hash ^ (hash >> 27)).wrapping_mul(0x94d049bb133111eb);
         hash ^= hash >> 31;
-        let register = &mut self.registers[hash as usize & 511];
-        *register = (*register).max((hash | 511).leading_zeros() as u8 + 1);
+        (hash as usize & 511, (hash | 511).leading_zeros() as u8 + 1)
+    }
+
+    #[inline]
+    pub fn insert(&mut self, hash: u64) {
+        let (index, value) = Self::register_of(hash);
+        let register = &mut self.registers[index];
+        *register = (*register).max(value);
+    }
+
+    pub fn from_registers(registers: [u8; 512]) -> Self {
+        Self { registers }
     }
     pub fn capacity(&self) -> usize {
         let zero = self.registers.iter().filter(|&&r| r == 0).count();

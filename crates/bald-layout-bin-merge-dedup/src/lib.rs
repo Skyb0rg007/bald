@@ -160,6 +160,7 @@ fn record_and_strip<'link, const OFFSETS: usize>(
     DedupScans {
         sections: scanned.sections.into_iter().map(|(sec, _)| sec).collect(),
         representatives: scanned.representatives,
+        estimates: scanned.estimates,
     }
 }
 
@@ -333,6 +334,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     let DedupScans {
         sections: scanned,
         representatives,
+        estimates: scan_estimates,
     } = scans;
     let nsec = merge_inputs.len();
     // Each section's header, name and bytes are cold: read them in parallel
@@ -491,7 +493,21 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                 .iter()
                 .map(|&n| HashTable::with_capacity(if long_compare { 0 } else { n }))
                 .collect();
-            let mut long_tables: Vec<_> = if estimate_tables {
+            let mut long_tables: Vec<_> = if let Some(scan_estimates) = scan_estimates
+                .as_ref()
+                .filter(|_| estimate_tables && SHARDS == LARGE_MERGE_SHARDS)
+            {
+                names
+                    .iter()
+                    .map(|name| {
+                        let estimate = scan_estimates
+                            .iter()
+                            .find(|(known, _)| same_name(known, name))
+                            .map_or(0, |(_, shards)| shards[sh].capacity());
+                        LongTable::with_capacity(estimate)
+                    })
+                    .collect()
+            } else if estimate_tables {
                 // Estimate distinct content within each output name and shard.
                 // Repeated fragments should not inflate the reservation; a
                 // low estimate is safe because the exact table can grow.

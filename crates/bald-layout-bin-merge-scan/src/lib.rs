@@ -15,6 +15,7 @@ use bald_input_cache_state::CacheRead;
 use bald_input_cache_store::mergescan;
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileRef, InputSectionId, ObjectFile, SectionId};
+use bald_layout_bin_merge_core::sketch::ScanSketches;
 use bald_layout_bin_merge_core::{
     FragScan, FragStage, FragmentId, LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, LargeScan,
     MergeInputId, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS, ScanSec, ScannedSections,
@@ -22,6 +23,9 @@ use bald_layout_bin_merge_core::{
 };
 #[cfg(target_pointer_width = "64")]
 use bald_layout_bin_merge_core::{HASH2_SEED1, HASH2_SEED2, hash2_block, hash2_finish};
+
+/// Sketches to feed, and the slot of the scanned section's output name.
+type Sketch<'a, 'link> = (&'a ScanSketches<'link>, usize);
 use bald_layout_bin_names::{DebugOutput, is_placed, name_irrelevant_type, output_name};
 use bald_parallel_write::assume_init_prefix;
 
@@ -33,6 +37,7 @@ pub struct MergePipeline<'link> {
     slots: Vec<std::sync::OnceLock<Vec<(SectionId, LargeScan<'link>)>>>,
     strip_debug: bool,
     has_scans: AtomicBool,
+    sketches: ScanSketches<'link>,
 }
 
 impl<'link> MergePipeline<'link> {
@@ -41,6 +46,7 @@ impl<'link> MergePipeline<'link> {
             slots: (0..n).map(|_| std::sync::OnceLock::new()).collect(),
             strip_debug,
             has_scans: AtomicBool::new(false),
+            sketches: ScanSketches::default(),
         }
     }
 
@@ -67,6 +73,7 @@ impl<'link> MergePipeline<'link> {
                         continue;
                     }
                     let section = SectionId::from_usize_unchecked(shndx);
+                    let sketch = self.sketch(output_name(name));
                     out.push((
                         section,
                         scan_merge_section_obj::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
@@ -74,6 +81,7 @@ impl<'link> MergePipeline<'link> {
                             cache_session,
                             obj,
                             section,
+                            sketch,
                         )?,
                     ));
                 }
@@ -89,6 +97,10 @@ impl<'link> MergePipeline<'link> {
             }
             scans
         });
+    }
+
+    fn sketch(&self, name: &'link [u8]) -> Option<Sketch<'_, 'link>> {
+        Some((&self.sketches, self.sketches.slot(name)?))
     }
 
     pub fn has_scans(&self) -> bool {
@@ -421,13 +433,22 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
     cache_session: CacheRead<'link>,
     obj: &'link ObjectFile<'link>,
     section: SectionId,
+    sketch: Option<Sketch<'_, 'link>>,
 ) -> Result<(ScanSec<'link, OFFSETS>, bool)> {
     // Warm path: the fragment boundaries, hashes (FxHasher — unkeyed,
     // deterministic), and shard sort are pure functions of the section
     // bytes, all pinned by the file's validated cache entry.
     if let Some(sec) = cached_merge_scan::<OFFSETS>(cache_session, obj, section) {
+        if let Some((sketches, _)) = sketch {
+            sketches.mark_incomplete();
+        }
         return Ok((sec, true));
     }
+    let estimate = |h| {
+        if let Some((sketches, slot)) = sketch {
+            sketches.insert(slot, h);
+        }
+    };
     let shdr = &obj.sections[section.index()];
     let data = obj.section_bytes(section.index())?;
     if data.len() > u32::MAX as usize {
@@ -467,6 +488,7 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
                         len: (pos + 1 - start) as u32,
                     });
                     counts[shard_of::<SHARDS>(h)] += 1;
+                    estimate(h);
                     start = pos + 1;
                 }
             }
@@ -480,6 +502,7 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
                     len: len as u32,
                 });
                 counts[shard_of::<SHARDS>(h)] += 1;
+                estimate(h);
                 start += len;
             }
         }
@@ -499,6 +522,7 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
                 len: entsize as u32,
             };
             counts[shard_of::<SHARDS>(h)] += 1;
+            estimate(h);
         }
         let sec = bucket_by_shard::<SHARDS, OFFSETS>(storage, v, counts);
         Ok((sec, false))
@@ -569,6 +593,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
                 cache_session,
                 files[section.file().index()],
                 section.section(),
+                None,
             )
         }))?;
         return Ok(ScannedSections {
@@ -576,6 +601,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
             representatives: (0..merge_inputs.len())
                 .map(MergeInputId::from_usize_unchecked)
                 .collect(),
+            estimates: None,
         });
     }
 
@@ -653,6 +679,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
                 cache_session,
                 files[section.file().index()],
                 section.section(),
+                None,
             )
         }))?;
     let sections = representatives
@@ -676,6 +703,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
     Ok(ScannedSections {
         sections,
         representatives,
+        estimates: None,
     })
 }
 
@@ -706,11 +734,14 @@ fn scan_merge_sections_large_pipelined<'link>(
             {
                 return Ok(scan);
             }
+            let obj = files[section.file().index()];
+            let name = obj.section_name(&obj.sections[section.section().index()]);
             scan_merge_section_obj::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
                 storage,
                 cache_session,
-                files[section.file().index()],
+                obj,
                 section.section(),
+                pipeline.sketch(output_name(name)),
             )
         },
     ))?;
@@ -719,6 +750,7 @@ fn scan_merge_sections_large_pipelined<'link>(
         representatives: (0..merge_inputs.len())
             .map(MergeInputId::from_usize_unchecked)
             .collect(),
+        estimates: pipeline.sketches.estimates(),
     })
 }
 

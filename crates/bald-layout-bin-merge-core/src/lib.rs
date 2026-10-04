@@ -2,6 +2,7 @@
 
 pub mod cardinality;
 pub mod long_table;
+pub mod sketch;
 
 use core::mem::size_of;
 use std::hash::Hasher;
@@ -367,11 +368,14 @@ pub struct ScannedSections<'link, const OFFSETS: usize> {
     /// First byte-identical section with the same output name and fragment
     /// grammar. A representative points to itself.
     pub representatives: Vec<MergeInputId>,
+    /// Distinct-fragment estimates made during the scan, when complete.
+    pub estimates: Option<sketch::NameEstimates<'link>>,
 }
 
 pub struct DedupScans<'link, const OFFSETS: usize> {
     pub sections: Vec<ScanSec<'link, OFFSETS>>,
     pub representatives: Vec<MergeInputId>,
+    pub estimates: Option<sketch::NameEstimates<'link>>,
 }
 
 pub enum ScannedSectionsAny<'link> {
