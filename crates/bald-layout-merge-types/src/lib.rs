@@ -131,7 +131,13 @@ pub struct MergeFrag {
     pub out_off: u32,
     pub len: u32,
     pub owned: bool,
+    /// The dedup shard whose region `out_off` starts in, until rebased. It
+    /// fills padding, and lets the rebase walk each table in order instead
+    /// of scattering through it shard by shard (3 CPU-s on Clang debug).
+    pub shard: u8,
 }
+
+const _: [(); 16] = [(); std::mem::size_of::<MergeFrag>()];
 
 /// One already-deduplicated SHF_MERGE copy. Link storage retains the source
 /// mapping, and distinct records own disjoint output ranges.
@@ -811,6 +817,7 @@ mod tests {
                 out_off: i.wrapping_mul(5),
                 len,
                 owned: true,
+                shard: 0,
             });
             at += len + if i % 11 == 0 { 9 } else { 0 };
         }
@@ -849,6 +856,7 @@ mod tests {
                 out_off: i.wrapping_mul(3),
                 len: 1,
                 owned: true,
+                shard: 0,
             })
             .collect();
         let storage = LinkStorage::new();

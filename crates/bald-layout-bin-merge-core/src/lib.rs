@@ -206,7 +206,7 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
     own: &[FragScan],
     data: &'link [u8],
     table: &mut HashTable<DedupEntry>,
-    output: SharedInit<'_, MergeFrag>,
+    (output, shard): (SharedInit<'_, MergeFrag>, u8),
     align: u64,
     local: &mut u64,
     mut writes: Option<&mut Vec<MergeWrite<'link>>>,
@@ -246,6 +246,7 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
                         out_off: out,
                         len,
                         owned: false,
+                        shard,
                     },
                 );
             }
@@ -297,6 +298,7 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
                     out_off: out as u32,
                     len,
                     owned,
+                    shard,
                 },
             );
         }
@@ -312,7 +314,7 @@ pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool>(
     own: &[FragScan],
     data: &'link [u8],
     table: &mut long_table::Table<'link>,
-    output: SharedInit<'_, MergeFrag>,
+    (output, shard): (SharedInit<'_, MergeFrag>, u8),
     align: u64,
     local: &mut u64,
     mut writes: Option<&mut Vec<MergeWrite<'link>>>,
@@ -365,6 +367,7 @@ pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool>(
                     out_off: out as u32,
                     len,
                     owned,
+                    shard,
                 },
             );
         }

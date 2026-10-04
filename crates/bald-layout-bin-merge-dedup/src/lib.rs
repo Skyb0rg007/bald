@@ -508,7 +508,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                         own,
                         data,
                         &mut long_tables[ni.index()],
-                        fragments,
+                        (fragments, sh as u8),
                         align,
                         local,
                         output,
@@ -518,17 +518,31 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                         own,
                         data,
                         &mut long_tables[ni.index()],
-                        fragments,
+                        (fragments, sh as u8),
                         align,
                         local,
                         output,
                     );
                 } else if align == 1 {
                     dedup_fragment_slice::<false>(
-                        own, data, table, fragments, align, local, output,
+                        own,
+                        data,
+                        table,
+                        (fragments, sh as u8),
+                        align,
+                        local,
+                        output,
                     );
                 } else {
-                    dedup_fragment_slice::<true>(own, data, table, fragments, align, local, output);
+                    dedup_fragment_slice::<true>(
+                        own,
+                        data,
+                        table,
+                        (fragments, sh as u8),
+                        align,
+                        local,
+                        output,
+                    );
                 }
             }
             ShardDedup {

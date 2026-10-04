@@ -798,25 +798,14 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     }
 
     // Rebase each fragment's shard-local offset, then record the per-section
-    // maps. Fresh and cached scans both prove `fi` is a permutation.
+    // maps. Each fragment names its shard, so one ordered pass suffices.
     frag_tables
         .par_iter_mut()
         .zip(&frag_table_sections)
         .for_each(|(frags, &si)| {
-            let si = si.index();
-            let osec = sec_out[si].index();
-            let (scan, offsets) = scanned[si];
-            for sh in 0..SHARDS {
-                let base = shard_base[osec][sh] as u32;
-                for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                    let fi = e.fi.index();
-                    debug_assert!(fi < frags.len());
-                    // SAFETY: scan construction/cache validation proves the
-                    // index is in range and each index occurs exactly once.
-                    unsafe {
-                        frags.get_unchecked_mut(fi).out_off += base;
-                    }
-                }
+            let bases = shard_base[sec_out[si.index()].index()].map(|base| base as u32);
+            for f in frags.iter_mut() {
+                f.out_off += bases[usize::from(f.shard)];
             }
         });
 
