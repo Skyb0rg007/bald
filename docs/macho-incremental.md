@@ -1,0 +1,93 @@
+# Mach-O incremental relinking
+
+`--incremental` on a Mach-O link lays the image out with room to grow,
+and records the link's state beside the relink cache. A later link whose
+inputs changed then re-places only the changed objects' atoms in that
+room, re-relocates only them, and regenerates the image's global tables.
+Its cost is proportional to the change, not to the link.
+
+Without `--incremental`, a relink can still patch edits that keep every
+section's size, symbols and relocations (see `bald-macho-patch`): those
+copy new bytes in place and are byte-identical to a full link. An
+incremental patch is not: new and moved atoms land in reserved space, so
+the image matches a full link in behaviour, not in bytes.
+
+## The rule that keeps it local
+
+Objects that did not change are never touched. Every symbol they
+reference must therefore keep its address. So:
+
+* An atom that defines an external symbol (global or private extern),
+  and that was live before, is **pinned**: it keeps its address and may
+  only grow into its own slot.
+* Every other atom of a changed object (local functions, anonymous
+  constants, exception tables) may move anywhere: only its own object
+  refers to it, and that object is re-relocated in full.
+* A changed object's new external names must not be names an unchanged
+  object referenced (they would rebind it); names it stops defining must
+  not be referenced from outside it.
+
+Anything a patch cannot prove falls back to a full link, which lays out
+fresh room.
+
+## Full link (`--incremental`)
+
+* Code atoms get slots: `incremental_slot_of(size)` (the ELF ladder,
+  ~1.5x + 48 bytes), the slack filled with trapping instructions.
+* Each output section a patch may write to gets a tail reserve for moved
+  and new atoms. Runtime-iterated sections (init/term pointers, Objective-C
+  lists, Swift records, interposing, thread variables, literal pools) get
+  none: a change there links in full.
+* `__unwind_info` is reserved for more entries than it holds.
+* LINKEDIT puts the string table first, so a patch can append the changed
+  objects' names to it and rewrite only what follows (the small blobs and
+  the symbol table), never the large table itself.
+* The fork child records the state a patch needs (below).
+
+## State recorded
+
+By name bytes, since name IDs are per link:
+
+* every live global's address and flags; names imported from dylibs;
+  each defined global's flag "referenced by an object other than its
+  definer";
+* import slots: stub, GOT, TLV, local-GOT and objc-stub addresses by name,
+  import ordinals, weak imports, personalities;
+* per output section: address, file offset, size, reserve cursor and end;
+* per object: its atoms (key, address, slot, pinned), its runs in the
+  symbol table's three bands (debug map, locals, externals), its function
+  starts, data-in-code entries and unwind entries.
+
+## Patch
+
+1. The shared relink proof (`foreign_relink`) names the changed inputs.
+2. Parse and split the changed objects; resolve their names against the
+   recorded globals and import slots. New import slots, new personalities,
+   archive selection changes and new output sections fall back.
+3. Liveness within the changed objects: roots are their atoms that were
+   live, plus atoms an unchanged object references; follow their
+   relocations. A reference to an atom the image does not hold falls back.
+4. Place: a pinned atom in its slot; an unpinned one in its old slot if it
+   fits, else at its section's reserve cursor.
+5. Copy each placed atom's input bytes, apply its relocations with a
+   relocation context built from the recorded state, run its optimization
+   hints. Fill freed space with traps.
+6. Fixups: re-encode the chained-fixup chain of every page that held or
+   now holds a changed object's pointer. Binds must reuse an existing
+   import record.
+7. Re-encode `__unwind_info` from the recorded entries, the changed
+   objects' entries replaced.
+8. Rebuild LINKEDIT: the string table grows by the changed objects' new
+   names; the symbol table splices unchanged objects' runs with the
+   changed objects' regenerated ones; function starts, data in code, the
+   export trie, the indirect table and chained-fixup page starts follow.
+9. Re-sign: page hashes are reused up to the first changed page; the UUID
+   is derived from them as a full link derives it.
+
+## Milestones
+
+1. Incremental layout in full links, and the recorded state.
+2. Patching changed objects within slots and reserves, with no new
+   imports or external names visible to unchanged objects.
+3. New import slots and `__eh_frame` (DWARF unwind) changes.
+4. Speed.

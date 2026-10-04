@@ -3556,6 +3556,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-input-types",
  "bald-macho",
  "bald-macho-atoms",
  "bald-macho-coalesce",

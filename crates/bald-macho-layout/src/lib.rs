@@ -108,6 +108,13 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
             }
         }
     }
+    // An incremental image keeps room at the end of the sections a later
+    // link may write into (docs/macho-incremental.md).
+    if opts.header.incremental {
+        for os in out_secs.iter_mut() {
+            os.size += bald_macho_core::incremental_reserve(os);
+        }
+    }
 
     // Order output sections: by segment, then code/data/zerofill within.
     //
@@ -507,6 +514,7 @@ mod tests {
         no_code_signature: false,
         pagezero_size: None,
         source_version: 0,
+        incremental: false,
     };
 
     fn request<'a>(out_secs: &'a mut [OutSec], headerpad: Option<u64>) -> LayoutRequest<'a> {

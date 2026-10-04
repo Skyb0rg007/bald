@@ -14,6 +14,7 @@ bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-macho = { path = "../bald-macho" }
+bald-input-types = { path = "../bald-input-types" }
 bald-macho-atoms = { path = "../bald-macho-atoms" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-coalesce = { path = "../bald-macho-coalesce" }

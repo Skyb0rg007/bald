@@ -206,3 +206,35 @@ fn a_missing_snapshot_links_in_full() {
     let stats = p.relink(&[&main, &scale_o, &offset_o], "130\n");
     assert!(patched(&stats), "{stats}");
 }
+
+#[test]
+fn incremental_images_keep_room_and_run() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let scale_o = p.object("scale.c", &scale(1));
+    let offset_o = p.object("offset.c", &offset(2));
+    let out = p.t.path("app");
+    let link = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--incremental", "-arch", "arm64", "-syslibroot"])
+        .arg(&p.sdk)
+        .args(["-lSystem", "-o"])
+        .arg(&out)
+        .args([&main, &scale_o, &offset_o])
+        .env("BALD_CACHE", "0")
+        .output()
+        .unwrap();
+    assert_success(&link, "bald --incremental");
+    let verify = Command::new("codesign")
+        .args(["-v", "--strict"])
+        .arg(&out)
+        .output();
+    if let Ok(verify) = verify {
+        assert!(verify.status.success(), "{verify:?}");
+    }
+    // Each code atom has a slot, and __text a reserve past its last slot.
+    let text = bald_test_support_macho::image::section_size(&out, "__text");
+    assert!(text >= 16 << 10, "__text holds no reserve: {text} bytes");
+    if can_execute_macho() {
+        assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "122\n");
+    }
+}

@@ -37,12 +37,16 @@ pub struct LinkeditPayload<'a> {
 
 impl LinkeditLayout {
     /// Unless `signed`, the file ends with the string table, as Apple
-    /// `ld -no_adhoc_codesign` ends it, and the signature is empty.
+    /// `ld -no_adhoc_codesign` ends it, and the signature is empty. With
+    /// `strings_first`, for an incremental image, the string table leads,
+    /// so that a patch can append to it without moving it, and the indirect
+    /// symbol table ends the data instead.
     pub fn new(
         fileoff: u64,
         payload: &LinkeditPayload<'_>,
         output: &Path,
         signed: bool,
+        strings_first: bool,
     ) -> Result<Self> {
         let LinkeditPayload {
             rebase,
@@ -64,8 +68,15 @@ impl LinkeditLayout {
                 )
                 .with_context(|| format!("Mach-O {name} offset exceeds u32"))
         };
-        let rebase_offset =
-            u32::try_from(fileoff).context("Mach-O __LINKEDIT offset exceeds u32")?;
+        let start = u32::try_from(fileoff).context("Mach-O __LINKEDIT offset exceeds u32")?;
+        // The pieces after a leading string table keep their 8-byte alignment.
+        let rebase_offset = if strings_first {
+            add_payload(start, strtab, "string-table")?
+                .checked_next_multiple_of(8)
+                .context("Mach-O __LINKEDIT offset exceeds u32")?
+        } else {
+            start
+        };
         let bind_offset = add_payload(rebase_offset, rebase, "rebase")?;
         let weak_bind_offset = add_payload(bind_offset, bind, "bind")?;
         let chained_offset = add_payload(weak_bind_offset, weak_bind, "weak-bind")?;
@@ -75,13 +86,18 @@ impl LinkeditLayout {
             add_payload(function_starts_offset, function_starts, "function-starts")?;
         let symtab_offset = add_payload(data_in_code_offset, data_in_code, "data-in-code")?;
         let indirect_offset = add_payload(symtab_offset, symtab, "symbol-table")?;
-        let strtab_offset = add_payload(indirect_offset, indirect, "indirect-symbol")?;
+        let after_indirect = add_payload(indirect_offset, indirect, "indirect-symbol")?;
+        let strtab_offset = if strings_first { start } else { after_indirect };
         let signature_identifier = output
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("a.out")
             .to_string();
-        let string_end = add_payload(strtab_offset, strtab, "string-table")?;
+        let string_end = if strings_first {
+            after_indirect
+        } else {
+            add_payload(strtab_offset, strtab, "string-table")?
+        };
         let (code_signature, code_signature_size) = if signed {
             let code_signature = string_end
                 .checked_add(15)
@@ -391,6 +407,7 @@ mod tests {
             &payload(&[]),
             Path::new("a.out"),
             true,
+            false,
         )
         .err()
         .expect("oversized __LINKEDIT offset should fail");
@@ -401,6 +418,7 @@ mod tests {
             &payload(&[0]),
             Path::new("a.out"),
             true,
+            false,
         )
         .err()
         .expect("overflowing __LINKEDIT payload should fail");
@@ -413,7 +431,8 @@ mod tests {
     #[test]
     fn linkedit_writer_checks_the_output_range() {
         let data = [1, 2, 3, 4];
-        let layout = LinkeditLayout::new(0, &payload(&data), Path::new("a.out"), true).unwrap();
+        let layout =
+            LinkeditLayout::new(0, &payload(&data), Path::new("a.out"), true, false).unwrap();
         let error = layout.write(&mut [0; 2], &payload(&data)).unwrap_err();
         assert!(error.to_string().contains("exceeds the image"), "{error}");
     }

@@ -25,6 +25,7 @@ pub fn merge(
     objects: &[MachoObject],
     folds: &Folds,
     live: Option<&LiveSections>,
+    incremental: bool,
 ) -> Result<Plan> {
     use rayon::prelude::*;
     let visit = visit_order(order_file, objects);
@@ -103,9 +104,15 @@ pub fn merge(
         out.size = checked_align_up(out.size, alignment)?;
         let offset = out.size;
         out.parts.push((atom, offset));
+        // An incremental image gives each code atom a slot to grow into.
+        let slot = if incremental && flags & bald_macho::S_ATTR_PURE_INSTRUCTIONS != 0 {
+            bald_input_types::incremental_slot_of(size)
+        } else {
+            size
+        };
         out.size = out
             .size
-            .checked_add(size)
+            .checked_add(slot)
             .context("merged Mach-O output section exceeds u64")?;
         placements.set(
             atom,

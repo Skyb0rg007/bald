@@ -731,6 +731,7 @@ mod tests {
         no_code_signature: false,
         pagezero_size: None,
         source_version: 0,
+        incremental: false,
     };
 
     fn static_commands(sizeofcmds: u32) -> CommandInputs<'static> {

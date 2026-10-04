@@ -47,6 +47,8 @@ pub struct LinkRequest<'view, 'arg> {
     pub widen_pool: bool,
     /// `--stats`: say why a relink could not reuse the output.
     pub stats: bool,
+    /// `--incremental`: see `HeaderOptions::incremental`.
+    pub incremental: bool,
 }
 
 #[cfg(unix)]
@@ -111,6 +113,7 @@ fn link_inner(
         static_executable,
         widen_pool,
         stats,
+        incremental,
     } = request;
 
     // The null-link proof covers the image, not the requested LTO side file.
@@ -378,6 +381,7 @@ fn link_inner(
             no_code_signature: macho_args.no_adhoc_codesign,
             pagezero_size,
             source_version: macho_args.source_version,
+            incremental,
         },
         oso_prefix: oso_prefix.as_deref(),
         dynamic_lookup: &macho_args.dynamic_lookup,

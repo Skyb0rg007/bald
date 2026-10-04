@@ -382,8 +382,13 @@ fn emit_parts(
     // written, and its pages hashed, while the table is built: it is final,
     // and on a debug Rust link the export trie alone is 30 MB.
     let page_size = 1usize << bald_macho::CS_PAGE_SIZE_LOG2;
+    // An incremental image orders its link-edit data differently (see
+    // `LinkeditLayout::new`), which the early write does not handle.
+    let incremental = options.commands.header.incremental;
     let early_file = early_file.filter(|_| {
-        u64::try_from(image_len) == Ok(linkedit_fileoff) && image_len.is_multiple_of(page_size)
+        !incremental
+            && u64::try_from(image_len) == Ok(linkedit_fileoff)
+            && image_len.is_multiple_of(page_size)
     });
     let data_in_code = data_in_code(objects, placements, &sections);
     let before_symtab = LinkeditPayload {
@@ -399,7 +404,13 @@ fn emit_parts(
         strtab: &[],
     };
     let signed = !options.commands.header.no_code_signature;
-    let before_layout = LinkeditLayout::new(linkedit_fileoff, &before_symtab, output, signed)?;
+    let before_layout = LinkeditLayout::new(
+        linkedit_fileoff,
+        &before_symtab,
+        output,
+        signed,
+        incremental,
+    )?;
     let before_pieces = before_layout.pieces(&before_symtab);
     let symtab_at = before_layout.symtab as usize;
     let symtab_page = symtab_at / page_size * page_size;
@@ -494,7 +505,7 @@ fn emit_parts(
             indirect: indirect_bytes,
             strtab: &strtab,
         };
-        let layout = LinkeditLayout::new(linkedit_fileoff, &payload, output, signed)?;
+        let layout = LinkeditLayout::new(linkedit_fileoff, &payload, output, signed, incremental)?;
         let file_end =
             usize::try_from(layout.file_end).context("Mach-O output size exceeds usize")?;
         let code_signature = usize::try_from(layout.code_signature)

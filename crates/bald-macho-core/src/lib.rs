@@ -217,6 +217,9 @@ pub struct HeaderOptions {
     pub pagezero_size: Option<u64>,
     /// `-source_version`, packed A.B.C.D.E as 24.10.10.10.10 bits.
     pub source_version: u64,
+    /// `--incremental`: lay the image out with room for a later link to
+    /// patch it in place (docs/macho-incremental.md).
+    pub incremental: bool,
 }
 
 impl HeaderOptions {
@@ -351,6 +354,39 @@ pub struct SegOut {
     pub flags: u32,
     /// Identities within `out_secs`, in emission order.
     pub members: Vec<OutputSectionId>,
+}
+
+/// Whether a later incremental link may place atoms in this output section:
+/// plain code, data, C strings and zerofill. Sections the runtime walks as
+/// arrays (initializers, Objective-C and Swift lists, thread variables),
+/// linker-built tables and unwind sections may not: a change there links
+/// in full.
+pub fn incremental_section(segname: &str, sectname: &str, flags: u32) -> bool {
+    const REGULAR: u32 = 0;
+    const ZEROFILL: u32 = 1;
+    const CSTRINGS: u32 = 2;
+    matches!(segname, "__TEXT" | "__DATA" | "__DATA_CONST")
+        && matches!(
+            flags & bald_macho::SECTION_TYPE,
+            REGULAR | ZEROFILL | CSTRINGS
+        )
+        && !(sectname.starts_with("__objc")
+            || sectname.starts_with("__swift")
+            || matches!(sectname, "__cfstring" | "__unwind_info" | "__eh_frame"))
+}
+
+/// The room an incremental image keeps at the end of an output section:
+/// a quarter of its size, at least 16 KiB, for atoms a patch moves or adds;
+/// and for `__unwind_info`, which a patch re-encodes whole, room for a
+/// quarter more entries.
+pub fn incremental_reserve(section: &OutSec) -> u64 {
+    if section.segname == "__TEXT" && section.sectname == "__unwind_info" {
+        return (section.size / 4 + 4096).next_multiple_of(4);
+    }
+    if !incremental_section(&section.segname, &section.sectname, section.flags) {
+        return 0;
+    }
+    (section.size / 4).max(16 << 10).next_multiple_of(16)
 }
 
 /// A merged output section (all input sections sharing a seg/sect name).
