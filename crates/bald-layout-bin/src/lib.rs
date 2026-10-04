@@ -17,7 +17,7 @@ use bald_layout_bin_attrs::merge_riscv_attributes;
 use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_core::bin_core;
 #[cfg(test)]
-use bald_layout_bin_merge_core::long_merge_fragment_equal;
+use bald_layout_bin_merge_core::merge_hash2;
 use bald_layout_bin_merge_core::{
     LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS,
 };
@@ -528,20 +528,18 @@ mod tests {
     }
 
     #[test]
-    fn long_merge_equality_covers_full_range() {
-        for len in 32..=512 {
+    fn second_merge_hash_covers_full_range() {
+        // Giant links identify duplicates by hash, so every byte must matter.
+        for len in 1..=512 {
             let original: Vec<u8> = (0..len).map(|i| (i * 37 + len * 11) as u8).collect();
+            let hash = merge_hash2(&original);
             let mut other = original.clone();
-            // SAFETY: both allocations contain exactly `len` readable bytes.
-            assert!(unsafe { long_merge_fragment_equal(original.as_ptr(), other.as_ptr(), len) });
             for pos in [0, len / 2, len - 1] {
                 other[pos] ^= 1;
-                // SAFETY: both allocations contain exactly `len` readable bytes.
-                assert!(!unsafe {
-                    long_merge_fragment_equal(original.as_ptr(), other.as_ptr(), len)
-                });
+                assert_ne!(merge_hash2(&other), hash, "length {len}, byte {pos}");
                 other[pos] ^= 1;
             }
+            assert_ne!(merge_hash2(&original[..len - 1]), hash, "length {len}");
         }
     }
 }

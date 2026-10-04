@@ -18,8 +18,10 @@ use bald_input_types::{FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_merge_core::{
     FragScan, FragStage, FragmentId, LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, LargeScan,
     MergeInputId, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS, ScanSec, ScannedSections,
-    ScannedSectionsAny, shard_of,
+    ScannedSectionsAny, merge_hash2, shard_of,
 };
+#[cfg(target_pointer_width = "64")]
+use bald_layout_bin_merge_core::{HASH2_SEED1, HASH2_SEED2, hash2_block, hash2_finish};
 use bald_layout_bin_names::{DebugOutput, is_placed, name_irrelevant_type, output_name};
 use bald_parallel_write::assume_init_prefix;
 
@@ -123,7 +125,7 @@ fn bucket_by_shard<'link, const SHARDS: usize, const OFFSETS: usize>(
     let sorted = storage.with_arena(|arena| arena.slice_sparse_prefault::<FragScan>(v.len()));
     let mut cursor = offsets;
     let mut in_off = 0u32;
-    for (fi, &FragStage { h, len }) in v.iter().enumerate() {
+    for (fi, &FragStage { h, h2, len }) in v.iter().enumerate() {
         let sh = shard_of::<SHARDS>(h);
         let pos = cursor[sh] as usize;
         debug_assert!(pos < sorted.len());
@@ -136,6 +138,7 @@ fn bucket_by_shard<'link, const SHARDS: usize, const OFFSETS: usize>(
                 .add(pos)
                 .write(std::mem::MaybeUninit::new(FragScan {
                     h,
+                    h2,
                     fi: FragmentId::from_usize_unchecked(fi),
                     in_off,
                     len,
@@ -327,14 +330,24 @@ fn finish_merge_string_hash(data: &[u8], len: usize, mut s0: u64, mut s1: u64) -
     hash_bytes.wrapping_mul(FX_MERGE_K).rotate_left(26)
 }
 
-/// Length (including the first NUL) and FxHash of that exact string.
+/// Length (including the first NUL), FxHash and second hash (see
+/// `merge_hash2`) of that exact string.
 #[cfg(target_pointer_width = "64")]
 #[inline(always)]
-fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64) {
+fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64, u64) {
     let data = strings.bytes();
     let mut s0 = FX_MERGE_SEED1;
     let mut s1 = FX_MERGE_SEED2;
+    let mut u0 = HASH2_SEED1;
+    let mut u1 = HASH2_SEED2;
     let mut pos = 0usize;
+    let finish = |len: usize, s0, s1, u0, u1| {
+        (
+            len,
+            finish_merge_string_hash(data, len, s0, s1),
+            hash2_finish(data, len, u0, u1),
+        )
+    };
 
     // Two rustc-hash rounds at a time. With no NUL they are independent:
     // round two consumes the old s1 while round one consumes the old s0.
@@ -355,15 +368,19 @@ fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64) {
                 let t = merge_hash_mix(s0 ^ w0, FX_MERGE_ZERO_GUARD ^ w1);
                 s0 = s1;
                 s1 = t;
+                let t = hash2_block(u0, w0, w1);
+                u0 = u1;
+                u1 = t;
                 16 + z1
             };
-            let len = pos + rel + 1;
-            return (len, finish_merge_string_hash(data, len, s0, s1));
+            return finish(pos + rel + 1, s0, s1, u0, u1);
         }
         let t0 = merge_hash_mix(s0 ^ w0, FX_MERGE_ZERO_GUARD ^ w1);
         let t1 = merge_hash_mix(s1 ^ w2, FX_MERGE_ZERO_GUARD ^ w3);
         s0 = t0;
         s1 = t1;
+        u0 = hash2_block(u0, w0, w1);
+        u1 = hash2_block(u1, w2, w3);
         pos += 32;
     }
 
@@ -371,22 +388,23 @@ fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64) {
         // SAFETY: the loop guard bounds the 16-byte load.
         let (x, y, zero) = unsafe { load_merge_hash_scan_16(data.as_ptr().add(pos)) };
         if zero != 16 {
-            let len = pos + zero + 1;
-            return (len, finish_merge_string_hash(data, len, s0, s1));
+            return finish(pos + zero + 1, s0, s1, u0, u1);
         }
         let t = merge_hash_mix(s0 ^ x, FX_MERGE_ZERO_GUARD ^ y);
         s0 = s1;
         s1 = t;
+        let t = hash2_block(u0, x, y);
+        u0 = u1;
+        u1 = t;
         pos += 16;
     }
 
-    let len = strings.first_nul_from(pos) + 1;
-    (len, finish_merge_string_hash(data, len, s0, s1))
+    finish(strings.first_nul_from(pos) + 1, s0, s1, u0, u1)
 }
 
 #[cfg(not(target_pointer_width = "64"))]
 #[inline(always)]
-fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64) {
+fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64, u64) {
     let data = strings.bytes();
     // Byte-at-a-time, as the 64-bit path's own tail scan already is: this
     // fallback exists for non-64-bit targets, and carrying a dependency for
@@ -394,7 +412,7 @@ fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64) {
     let len = strings.first_nul_from(0) + 1;
     let mut h = FxHasher::default();
     h.write(&data[..len]);
-    (len, h.finish())
+    (len, h.finish(), merge_hash2(&data[..len]))
 }
 
 #[inline]
@@ -445,6 +463,7 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
                     let h = hash(&data[start..=pos]);
                     v.push(FragStage {
                         h,
+                        h2: merge_hash2(&data[start..=pos]),
                         len: (pos + 1 - start) as u32,
                     });
                     counts[shard_of::<SHARDS>(h)] += 1;
@@ -454,8 +473,12 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
         } else {
             while start < data.len() {
                 // Every suffix retains the sentinel proven by `strings`.
-                let (len, h) = scan_merge_string_hash(strings.suffix(start));
-                v.push(FragStage { h, len: len as u32 });
+                let (len, h, h2) = scan_merge_string_hash(strings.suffix(start));
+                v.push(FragStage {
+                    h,
+                    h2,
+                    len: len as u32,
+                });
                 counts[shard_of::<SHARDS>(h)] += 1;
                 start += len;
             }
@@ -472,6 +495,7 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
             let h = hash(&data[pos..pos + entsize]);
             *slot = FragStage {
                 h,
+                h2: merge_hash2(&data[pos..pos + entsize]),
                 len: entsize as u32,
             };
             counts[shard_of::<SHARDS>(h)] += 1;
@@ -853,11 +877,12 @@ mod tests {
             data.push(0);
 
             let validated = MergeStringData::new(&data).unwrap();
-            let (got_len, got_hash) = scan_merge_string_hash(validated);
+            let (got_len, got_hash, got_hash2) = scan_merge_string_hash(validated);
             let mut expected = FxHasher::default();
             expected.write(&data[..len]);
             assert_eq!(got_len, len, "length {len}");
             assert_eq!(got_hash, expected.finish(), "length {len}");
+            assert_eq!(got_hash2, merge_hash2(&data[..len]), "length {len}");
         }
     }
 

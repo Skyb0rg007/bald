@@ -81,18 +81,21 @@ pub fn shard_of<const SHARDS: usize>(h: u64) -> usize {
     (h >> 32) as usize & (SHARDS - 1)
 }
 
-/// One scanned fragment: its hash, original index within the section
-/// (offset maps are built in original order), and byte range.
+/// One scanned fragment: its two independent hashes, original index within
+/// the section (offset maps are built in original order), and byte range.
+/// The giant-link dedup treats equal 128-bit hashes and lengths as equal
+/// bytes, so it never reads either copy of a duplicate.
 #[repr(C, packed)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct FragScan {
     pub h: u64,
+    pub h2: u64,
     pub fi: FragmentId,
     pub in_off: u32,
     pub len: u32,
 }
 
-const _: [(); 20] = [(); size_of::<FragScan>()];
+const _: [(); 28] = [(); size_of::<FragScan>()];
 
 /// Scan-order staging record. The slice index is the fragment index and the
 /// input offset is the prefix sum of `len`, so neither needs to be stored.
@@ -100,10 +103,76 @@ const _: [(); 20] = [(); size_of::<FragScan>()];
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct FragStage {
     pub h: u64,
+    pub h2: u64,
     pub len: u32,
 }
 
-const _: [(); 12] = [(); size_of::<FragStage>()];
+const _: [(); 20] = [(); size_of::<FragStage>()];
+
+// The second fragment hash: the same two-lane folded-multiply structure as
+// the scan's rustc-hash copy (so the NUL scan can compute both in one pass),
+// with independent seeds and a different pairing of each block's words.
+pub const HASH2_SEED1: u64 = 0x4528_21e6_38d0_1377;
+pub const HASH2_SEED2: u64 = 0xbe54_66cf_34e9_0c6c;
+const HASH2_BLOCK: u64 = 0xc0ac_29b7_c97c_50dd;
+const HASH2_WORD: u64 = 0x3f84_d5b5_b547_0917;
+const HASH2_FINAL: u64 = 0x9216_d5d9_8979_fb1b;
+
+#[inline(always)]
+fn fold_mul(x: u64, y: u64) -> u64 {
+    let full = (x as u128).wrapping_mul(y as u128);
+    (full as u64) ^ (full >> 64) as u64
+}
+
+/// Absorb one full 16-byte block `(x, y)` into lane state `u`.
+#[inline(always)]
+pub fn hash2_block(u: u64, x: u64, y: u64) -> u64 {
+    fold_mul(u ^ y.rotate_left(29) ^ HASH2_BLOCK, x ^ HASH2_WORD)
+}
+
+/// Finish the second hash of `data[..len]` after its full blocks (all but
+/// the last 1..=16 bytes) went through `hash2_block`, alternating lanes.
+#[inline]
+pub fn hash2_finish(data: &[u8], len: usize, mut u0: u64, mut u1: u64) -> u64 {
+    let word = |at: usize| u64::from_le_bytes(data[at..at + 8].try_into().unwrap());
+    let half = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as u64;
+    if len <= 16 {
+        u0 = HASH2_SEED1;
+        u1 = HASH2_SEED2;
+        if len >= 8 {
+            u0 ^= word(0);
+            u1 ^= word(len - 8);
+        } else if len >= 4 {
+            u0 ^= half(0);
+            u1 ^= half(len - 4);
+        } else if len > 0 {
+            u0 ^= data[0] as u64;
+            u1 ^= ((data[len - 1] as u64) << 8) | data[len / 2] as u64;
+        }
+    } else {
+        u0 ^= word(len - 16);
+        u1 ^= word(len - 8);
+    }
+    fold_mul(
+        fold_mul(u0 ^ HASH2_BLOCK, u1 ^ HASH2_WORD) ^ len as u64,
+        HASH2_FINAL,
+    )
+}
+
+/// The second fragment hash of arbitrary bytes.
+pub fn merge_hash2(data: &[u8]) -> u64 {
+    let (mut u0, mut u1) = (HASH2_SEED1, HASH2_SEED2);
+    let mut pos = 0;
+    while data.len() - pos > 16 {
+        let x = u64::from_le_bytes(data[pos..pos + 8].try_into().unwrap());
+        let y = u64::from_le_bytes(data[pos + 8..pos + 16].try_into().unwrap());
+        let t = hash2_block(u0, x, y);
+        u0 = u1;
+        u1 = t;
+        pos += 16;
+    }
+    hash2_finish(data, data.len(), u0, u1)
+}
 
 /// One distinct fragment in a shard/output-name transient dedup table. The
 /// input files stay mapped for the link, so pointer + length represents the
@@ -132,68 +201,6 @@ fn rehash_dedup_entry(e: &DedupEntry) -> u64 {
     let mut h = FxHasher::default();
     h.write(frag);
     h.finish()
-}
-
-/// Equality for the long merge strings that dominate duplicate-heavy debug
-/// links. Almost every hash-table candidate is genuinely equal, so compare
-/// two full 16-byte lanes per iteration and avoid libc memcmp's call/dispatch
-/// and three-way ordering work. The caller retains slice equality for short
-/// fragments, where setup costs more than the loop.
-///
-/// # Safety
-///
-/// Both pointers must address readable ranges of at least `len` bytes.
-#[cfg(target_arch = "x86_64")]
-#[inline(always)]
-pub unsafe fn long_merge_fragment_equal(a: *const u8, b: *const u8, len: usize) -> bool {
-    debug_assert!(len >= 32);
-    #[inline(always)]
-    unsafe fn equal_32(a: *const u8, b: *const u8) -> bool {
-        use core::arch::x86_64::{
-            __m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_or_si128,
-            _mm_setzero_si128, _mm_xor_si128,
-        };
-        // SAFETY: the caller supplies two readable 32-byte ranges.
-        unsafe {
-            let d0 = _mm_xor_si128(
-                _mm_loadu_si128(a.cast::<__m128i>()),
-                _mm_loadu_si128(b.cast::<__m128i>()),
-            );
-            let d1 = _mm_xor_si128(
-                _mm_loadu_si128(a.add(16).cast::<__m128i>()),
-                _mm_loadu_si128(b.add(16).cast::<__m128i>()),
-            );
-            _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_or_si128(d0, d1), _mm_setzero_si128())) == 0xffff
-        }
-    }
-
-    let mut pos = 0usize;
-    while pos + 32 <= len {
-        // SAFETY: the loop condition proves both 32-byte ranges are in bounds.
-        if !unsafe { equal_32(a.add(pos), b.add(pos)) } {
-            return false;
-        }
-        pos += 32;
-    }
-    if pos != len {
-        // Compare an overlapping final block rather than dispatching a short
-        // tail. `len >= 32` proves this start is in bounds.
-        return unsafe { equal_32(a.add(len - 32), b.add(len - 32)) };
-    }
-    true
-}
-
-#[cfg(not(target_arch = "x86_64"))]
-#[inline(always)]
-/// Equality fallback for long merge strings on targets without the x86-64
-/// vectorized implementation.
-///
-/// # Safety
-///
-/// Both pointers must address readable ranges of at least `len` bytes.
-pub unsafe fn long_merge_fragment_equal(a: *const u8, b: *const u8, len: usize) -> bool {
-    // SAFETY: the caller supplies two readable `len`-byte ranges.
-    unsafe { std::slice::from_raw_parts(a, len) == std::slice::from_raw_parts(b, len) }
 }
 
 /// Set in a dedup result when the fragment owns its output bytes; the other
@@ -301,10 +308,12 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
     }
 }
 
-/// Giant duplicate-heavy string populations use the same dedup semantics as
-/// `dedup_fragment_slice`, but a different equality loop. Keep this as a
-/// separate hot-loop clone: adding a per-candidate route to the established
-/// loop costs smaller links, and also discards that loop's retained PGO data.
+/// Giant duplicate-heavy string populations use the same first-occurrence
+/// semantics as `dedup_fragment_slice`, but identify equal fragments by
+/// their 128-bit scan hash and length instead of comparing bytes. Keep this
+/// as a separate hot-loop clone: adding a per-candidate route to the
+/// established loop costs smaller links, and also discards that loop's
+/// retained PGO data.
 #[inline(never)]
 pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool>(
     own: &[FragScan],
@@ -323,31 +332,21 @@ pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool>(
         1
     };
     let first_write = writes.as_ref().map_or(0, |writes| writes.len());
-    for (index, &FragScan { h, in_off, len, .. }) in own.iter().enumerate() {
+    for (
+        index,
+        &FragScan {
+            h, h2, in_off, len, ..
+        },
+    ) in own.iter().enumerate()
+    {
         if let Some(next) = own.get(index + 8) {
             table.prefetch(next.h);
         }
-        #[cfg(target_arch = "x86_64")]
-        if let Some(next) = own.get(index + 8) {
-            use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
-            // SAFETY: scans validate the full fragment range. These hints only
-            // name bytes in that range (or its legal one-past pointer when
-            // empty); they neither read past the mapping nor change contents.
-            unsafe {
-                let address = data.as_ptr().add(next.in_off as usize);
-                _mm_prefetch(address.cast(), _MM_HINT_T0);
-                if next.len > 64 {
-                    _mm_prefetch(address.add(64).cast(), _MM_HINT_T0);
-                }
-            }
-        }
-        #[cfg(not(target_arch = "x86_64"))]
-        let _ = index;
         debug_assert!(in_off as usize + len as usize <= data.len());
         // SAFETY: fresh scans construct the range and cached scans validate it.
         let frag =
             unsafe { std::slice::from_raw_parts(data.as_ptr().add(in_off as usize), len as usize) };
-        let (out, owned) = table.get_or_insert::<CHECK_ALIGN>(h, frag, align, local);
+        let (out, owned) = table.get_or_insert::<CHECK_ALIGN>((h, h2), frag, align, local);
         if owned && let Some(writes) = writes.as_mut() {
             let write = MergeWrite::new(frag, out as u32);
             // SAFETY: this call's records point into the same input section.

@@ -1,10 +1,16 @@
 //! Directly probed merge table with bounded occupancy and bucket prefetch.
 use std::marker::PhantomData;
 
+/// One distinct fragment. Equal 128-bit hashes and lengths identify equal
+/// bytes, so a probe reads only this slot, never either fragment's bytes:
+/// on giant debug links those cold reads bounded the pass. A cache-line
+/// aligned 32-byte slot never straddles two lines.
 #[derive(Clone, Copy)]
+#[repr(C, align(32))]
 struct Slot {
     pointer: *const u8,
     hash: u64,
+    hash2: u64,
     len: u32,
     out: u32,
 }
@@ -12,6 +18,7 @@ struct Slot {
 const EMPTY: Slot = Slot {
     pointer: std::ptr::null(),
     hash: 0,
+    hash2: 0,
     len: 0,
     out: 0,
 };
@@ -50,10 +57,12 @@ impl<'link> Table<'link> {
         let _ = hash;
     }
 
+    /// The output offset of `fragment`, whose scan hashes are `(hash, hash2)`,
+    /// and whether this call placed it.
     #[inline]
     pub(crate) fn get_or_insert<const CHECK_ALIGN: bool>(
         &mut self,
-        hash: u64,
+        (hash, hash2): (u64, u64),
         fragment: &'link [u8],
         align: u64,
         local: &mut u64,
@@ -72,6 +81,7 @@ impl<'link> Table<'link> {
                 self.slots[index] = Slot {
                     pointer: fragment.as_ptr(),
                     hash,
+                    hash2,
                     len: fragment.len() as u32,
                     out: out as u32,
                 };
@@ -79,24 +89,11 @@ impl<'link> Table<'link> {
                 return (out, true);
             }
             if slot.hash == hash
+                && slot.hash2 == hash2
                 && slot.len as usize == fragment.len()
                 && (!CHECK_ALIGN || (slot.out as u64) & (align - 1) == 0)
             {
-                // SAFETY: stored slices have lifetime 'link, and lengths match.
-                let equal = unsafe {
-                    if fragment.len() >= 32 {
-                        super::long_merge_fragment_equal(
-                            slot.pointer,
-                            fragment.as_ptr(),
-                            fragment.len(),
-                        )
-                    } else {
-                        std::slice::from_raw_parts(slot.pointer, slot.len as usize) == fragment
-                    }
-                };
-                if equal {
-                    return (slot.out as u64, false);
-                }
+                return (slot.out as u64, false);
             }
             index = (index + 1) & (self.slots.len() - 1);
         }
@@ -125,51 +122,75 @@ impl<'link> Table<'link> {
 #[cfg(test)]
 mod tests {
     use super::Table;
+    fn hashes(bytes: &[u8]) -> (u64, u64) {
+        use std::hash::Hasher;
+        let mut h = rustc_hash::FxHasher::default();
+        h.write(bytes);
+        (h.finish(), super::super::merge_hash2(bytes))
+    }
     #[test]
-    fn hash_collisions_growth_and_empty_fragments_preserve_exact_identity() {
+    fn growth_and_empty_fragments_preserve_identity() {
         let data: Vec<Vec<u8>> = (0..100u8).map(|n| vec![n; 97]).collect();
         let mut table = Table::with_capacity(0);
         let mut end = 0;
         for (i, value) in data.iter().enumerate() {
             assert_eq!(
-                table.get_or_insert::<false>(7, value, 1, &mut end),
+                table.get_or_insert::<false>(hashes(value), value, 1, &mut end),
                 (i as u64 * 97, true)
             );
         }
         for (i, value) in data.iter().enumerate().rev() {
             assert_eq!(
-                table.get_or_insert::<false>(7, value, 1, &mut end),
+                table.get_or_insert::<false>(hashes(value), value, 1, &mut end),
                 (i as u64 * 97, false)
             );
         }
+        let empty: &[u8] = &[];
         assert_eq!(
-            table.get_or_insert::<false>(7, &[], 1, &mut end),
+            table.get_or_insert::<false>(hashes(empty), empty, 1, &mut end),
             (9700, true)
         );
         assert_eq!(
-            table.get_or_insert::<false>(7, &[], 1, &mut end),
+            table.get_or_insert::<false>(hashes(empty), empty, 1, &mut end),
             (9700, false)
         );
         assert_eq!(end, 9700);
     }
     #[test]
+    fn a_first_hash_collision_is_resolved_by_the_second() {
+        // Equal first hashes and lengths with different second hashes stay
+        // distinct, probing past each other.
+        let data: Vec<Vec<u8>> = (0..10u8).map(|n| vec![n; 40]).collect();
+        let mut table = Table::with_capacity(64);
+        let mut end = 0;
+        for pass in [true, false] {
+            for (i, value) in data.iter().enumerate() {
+                assert_eq!(
+                    table.get_or_insert::<false>((7, hashes(value).1), value, 1, &mut end),
+                    (i as u64 * 40, pass)
+                );
+            }
+        }
+    }
+    #[test]
     fn stronger_alignment_does_not_reuse_an_unaligned_fragment() {
         let mut table = Table::with_capacity(1);
         let mut end = 1;
+        let h = hashes(b"abc");
         assert_eq!(
-            table.get_or_insert::<false>(9, b"abc", 1, &mut end),
+            table.get_or_insert::<false>(h, b"abc", 1, &mut end),
             (1, true)
         );
         assert_eq!(
-            table.get_or_insert::<true>(9, b"abc", 8, &mut end),
+            table.get_or_insert::<true>(h, b"abc", 8, &mut end),
             (8, true)
         );
         assert_eq!(
-            table.get_or_insert::<true>(9, b"abc", 8, &mut end),
+            table.get_or_insert::<true>(h, b"abc", 8, &mut end),
             (8, false)
         );
         assert_eq!(
-            table.get_or_insert::<false>(9, b"abc", 1, &mut end),
+            table.get_or_insert::<false>(h, b"abc", 1, &mut end),
             (1, false)
         );
     }
