@@ -1,6 +1,6 @@
 //! Cache and output bookkeeping committed after a fast-relink proof is accepted.
 
-use bald_fast_relink_plan::{CacheRenamePlan, CacheUpdatePlan, FastPatchPlan};
+use bald_fast_relink_plan::{CacheRenamePlan, CacheUpdatePlan, FastPatchPlan, ForeignChanges};
 use bald_input_cache_format::{CacheHeader, CacheHeaderPatch};
 use bald_input_cache_io::{stat_id, stat_path, touch_modified, write_at};
 use bald_input_cache_patch::{PatchMode, PatchPlan};
@@ -69,6 +69,43 @@ pub fn commit_patch(cache: CacheCommit<'_>, plan: &FastPatchPlan) {
     if let Some((_, identity)) = stat_path(out) {
         // The output identity is the final commit marker. A failed write
         // leaves the previous identity in place and forces a safe miss.
+        write_commit_marker_best_effort(&file, CacheHeader::output_identity_patch(identity));
+    }
+}
+
+/// Commit cache metadata after a format patched its own output from a
+/// [`ForeignChanges`] proof. The output identity is written last, so a torn
+/// update can only force a later full link.
+pub fn commit_foreign(cache: CacheCommit<'_>, plan: &ForeignChanges) {
+    mark_fast_relink_committed(cache);
+    let (Some(cache_path), Some(out)) = (cache.cache_path(), cache.output_path()) else {
+        return;
+    };
+    let Ok(file) = std::fs::OpenOptions::new().write(true).open(cache_path) else {
+        return;
+    };
+    let mut write = |offset, bytes: &[u8]| write_exact_at(&file, bytes, offset);
+    let mut fields_valid = write_repair_fields(&plan.cache, &mut write);
+    for input in &plan.files {
+        if let Some(mtime_ns) = current_mtime_ns(input.verified_mtime_ns, &input.path) {
+            fields_valid &= write(input.note_mtime_off, &mtime_ns.to_le_bytes());
+        }
+        fields_valid &= write(input.note_chash_off, &input.content_hash.to_le_bytes());
+        fields_valid &= write(
+            input.note_size_off,
+            &(input.data.len() as u64).to_le_bytes(),
+        );
+    }
+    fields_valid &= plan
+        .cache
+        .rename
+        .as_ref()
+        .is_none_or(|rename| write_cache_rename_fields(&file, rename));
+    if !fields_valid {
+        return;
+    }
+    settle_output_best_effort(cache);
+    if let Some((_, identity)) = stat_path(out) {
         write_commit_marker_best_effort(&file, CacheHeader::output_identity_patch(identity));
     }
 }

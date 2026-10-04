@@ -62,7 +62,14 @@ pub struct InputContext<'a> {
     read_medium_windows_inputs: AtomicBool,
     /// Known-length inputs up to this size are read instead of mapped.
     read_cutoff: usize,
+    /// Work that may borrow the inputs but need not delay the link's
+    /// completion: see [`InputContext::defer`]. Never dropped, so the
+    /// context has no destructor that could reach borrowed inputs: a job
+    /// that never runs is leaked with the exiting process.
+    deferred: std::mem::ManuallyDrop<Mutex<Vec<DeferredJob<'a>>>>,
 }
+
+type DeferredJob<'a> = Box<dyn FnOnce() + Send + 'a>;
 
 impl<'a> InputContext<'a> {
     #[inline]
@@ -88,6 +95,22 @@ impl<'a> InputContext<'a> {
             shared_mappings: std::array::from_fn(|_| Mutex::new(FxHashMap::default())),
             read_medium_windows_inputs: AtomicBool::new(false),
             read_cutoff: bald_performance_policy::input::PRODUCTION.read_cutoff(None, None),
+            deferred: std::mem::ManuallyDrop::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    /// Run `job` once the link has completed and its waiter was released,
+    /// after the relink cache is persisted. Jobs are best-effort: one that
+    /// never runs (a failed link, an early exit) must lose nothing but speed.
+    pub fn defer(&self, job: impl FnOnce() + Send + 'a) {
+        self.deferred.lock_ignoring_poison().push(Box::new(job));
+    }
+
+    /// Run every job [`InputContext::defer`] queued, in order.
+    pub fn run_deferred(&self) {
+        let jobs = std::mem::take(&mut *self.deferred.lock_ignoring_poison());
+        for job in jobs {
+            job();
         }
     }
 

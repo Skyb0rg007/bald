@@ -8,7 +8,10 @@ mod inspect;
 mod manifest;
 mod stat_sweep;
 
-use bald_fast_relink_plan::{CacheUpdatePlan, FastPatchPlan, FastRelinkMiss, FastVerdict};
+use bald_fast_relink_plan::{
+    CacheUpdatePlan, ChangedInput, FastPatchPlan, FastRelinkMiss, FastVerdict, ForeignChanges,
+    ForeignVerdict,
+};
 use bald_input_cache_format::Loaded;
 use bald_input_cache_io::stat_path;
 use bald_input_cache_patch::{BuildIdDescriptor, PatchPlan};
@@ -22,19 +25,89 @@ pub fn fast_relink<'arg>(
     cache: CacheRead<'_>,
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
 ) -> FastVerdict {
+    // Sections placed verbatim are checked against the output itself rather
+    // than a stored hash. An unreadable output only makes them all count
+    // as changed. The view is only taken once some input changed.
+    let output = std::sync::OnceLock::new();
+    let map_output = || {
+        output.get_or_init(|| {
+            let file = cache
+                .output_path()
+                .and_then(|path| std::fs::File::open(path).ok());
+            // SAFETY: a read-only view of the linker's own output, dropped
+            // before any patch is committed to it.
+            file.and_then(|file| unsafe { memmap2::Mmap::map(&file) }.ok())
+        })
+    };
+    let proved = prove(cache, current_direct_inputs, &|check, data, hash, mtime| {
+        let loaded = cache.loaded()?;
+        let output = map_output().as_deref().unwrap_or_default();
+        inspect::build_patch_file(loaded, output, check, data, hash, mtime)
+    });
+    let (cache_plan, patch_files) = match proved {
+        Ok(proved) => proved,
+        Err(miss) => return FastVerdict::Full(miss),
+    };
+    if patch_files.is_empty() {
+        return FastVerdict::Null(cache_plan);
+    }
     let Some(loaded) = cache.loaded() else {
-        return if cache.is_enabled() {
-            FastVerdict::Full(FastRelinkMiss::CacheUnavailable)
+        return FastVerdict::Full(FastRelinkMiss::CacheUnavailable);
+    };
+    FastVerdict::Patch(FastPatchPlan {
+        output: PatchPlan {
+            files: patch_files,
+            build_id: (loaded.bid_kind == 1).then_some(BuildIdDescriptor {
+                output_offset: loaded.bid_off,
+                len: loaded.bid_len,
+            }),
+        },
+        cache: cache_plan,
+    })
+}
+
+/// [`fast_relink`] for a format that proves and writes its own patches:
+/// the same argument, rename, output and input proofs, but each changed
+/// input comes back with its new bytes instead of an ELF patch.
+pub fn foreign_relink<'arg>(
+    cache: CacheRead<'_>,
+    current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
+) -> ForeignVerdict {
+    let proved = prove(cache, current_direct_inputs, &|check, data, hash, mtime| {
+        Some(ChangedInput {
+            path: check.path.to_owned(),
+            cache_path: check.cache_path.to_owned(),
+            data,
+            content_hash: hash,
+            verified_mtime_ns: mtime,
+            note_size_off: check.size_field_off,
+            note_mtime_off: check.mtime_field_off,
+            note_chash_off: check.chash_field_off,
+        })
+    });
+    match proved {
+        Err(miss) => ForeignVerdict::Full(miss),
+        Ok((cache, files)) if files.is_empty() => ForeignVerdict::Null(cache),
+        Ok((cache, files)) => ForeignVerdict::Changed(ForeignChanges { cache, files }),
+    }
+}
+
+/// The proof both verdicts share: the cache bookkeeping, and what `build`
+/// made of each changed input.
+fn prove<'arg, P: Send>(
+    cache: CacheRead<'_>,
+    current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
+    build: &inspect::Build<'_, P>,
+) -> Result<(CacheUpdatePlan, Vec<P>), FastRelinkMiss> {
+    let Some(loaded) = cache.loaded() else {
+        return Err(if cache.is_enabled() {
+            FastRelinkMiss::CacheUnavailable
         } else {
-            FastVerdict::Full(FastRelinkMiss::CacheDisabled)
-        };
+            FastRelinkMiss::CacheDisabled
+        });
     };
-    let Some(output) = cache.output_path() else {
-        return FastVerdict::Full(FastRelinkMiss::CacheDisabled);
-    };
-    let Some(arguments) = args_identity(cache) else {
-        return FastVerdict::Full(FastRelinkMiss::CacheDisabled);
-    };
+    let output = cache.output_path().ok_or(FastRelinkMiss::CacheDisabled)?;
+    let arguments = args_identity(cache).ok_or(FastRelinkMiss::CacheDisabled)?;
     let args_hash = arguments.args_hash();
     let rename_args_hash = arguments.rename_args_hash();
     let strict_args_match = args_hash != 0 && loaded.args_hash == args_hash;
@@ -44,68 +117,40 @@ pub fn fast_relink<'arg>(
         && loaded.rename_args_hash == rename_args_hash;
     if !strict_args_match && !rename_args_match {
         // A link that vetoed the null path stores no arguments hash at all.
-        let miss = if loaded.args_hash == 0 {
+        return Err(if loaded.args_hash == 0 {
             FastRelinkMiss::NullVetoed
         } else {
             FastRelinkMiss::CommandChanged
-        };
-        return FastVerdict::Full(miss);
+        });
     }
     if loaded.notes.is_empty() {
-        return FastVerdict::Full(FastRelinkMiss::ManifestMissing);
+        return Err(FastRelinkMiss::ManifestMissing);
     }
     if !output_is_current(loaded, output) {
-        return FastVerdict::Full(FastRelinkMiss::OutputChanged);
+        return Err(FastRelinkMiss::OutputChanged);
     }
-
-    let Some(manifest) = manifest::decode(
+    let manifest = manifest::decode(
         loaded,
         args_hash,
         rename_args_hash,
         rename_args_match,
         current_direct_inputs,
-    ) else {
-        return FastVerdict::Full(FastRelinkMiss::ManifestRejected);
-    };
-    let Some(candidates) = stat_sweep::sweep(&manifest) else {
-        return FastVerdict::Full(FastRelinkMiss::InputProofFailed);
-    };
-    // Sections placed verbatim are checked against the output itself rather
-    // than a stored hash. An unreadable output only makes them all count
-    // as changed.
-    let file = (!candidates.is_empty())
-        .then(|| std::fs::File::open(output).ok())
-        .flatten();
-    // SAFETY: a read-only view of the linker's own output, dropped before
-    // any patch is committed to it.
-    let map = file.and_then(|file| unsafe { memmap2::Mmap::map(&file) }.ok());
-    let Some(inspection) = inspect::inspect(
+    )
+    .ok_or(FastRelinkMiss::ManifestRejected)?;
+    let candidates = stat_sweep::sweep(&manifest).ok_or(FastRelinkMiss::InputProofFailed)?;
+    let inspection = inspect::inspect(
         loaded,
-        map.as_deref().unwrap_or_default(),
         &candidates,
         manifest.files.len(),
         manifest.rename.is_some(),
-    ) else {
-        return FastVerdict::Full(FastRelinkMiss::PatchProofFailed);
-    };
-    let cache = CacheUpdatePlan {
+        build,
+    )
+    .ok_or(FastRelinkMiss::PatchProofFailed)?;
+    let plan = CacheUpdatePlan {
         repairs: inspection.repairs,
         rename: manifest.rename,
     };
-    if inspection.patch_files.is_empty() {
-        FastVerdict::Null(cache)
-    } else {
-        FastVerdict::Patch(FastPatchPlan {
-            output: PatchPlan {
-                files: inspection.patch_files,
-                build_id: (loaded.bid_kind == 1).then_some(BuildIdDescriptor {
-                    output_offset: loaded.bid_off,
-                    len: loaded.bid_len,
-                }),
-            },
-            cache,
-        })
-    }
+    Ok((plan, inspection.patch_files))
 }
 
 fn output_is_current(loaded: &Loaded<'_>, output: &std::path::Path) -> bool {

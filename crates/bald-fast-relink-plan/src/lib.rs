@@ -86,6 +86,37 @@ pub struct CacheMtimeRepair {
 /// update can only force a later full link.
 pub struct CacheRenamePlan {
     pub writes: Vec<(usize, String)>,
+    /// Each renamed direct input, from its cached path to its current one.
+    pub renamed: Vec<(String, String)>,
     pub args_hash: u64,
     pub rename_args_hash: u64,
+}
+
+/// A proof for a format that patches its own output: every input that is
+/// not provably unchanged, with its new bytes, and the cache bookkeeping for
+/// the rest. The format proves the patch and commits both.
+pub struct ForeignChanges {
+    pub cache: CacheUpdatePlan,
+    pub files: Vec<ChangedInput>,
+}
+
+/// An input whose bytes changed since the cached link.
+pub struct ChangedInput {
+    /// Where the input is now.
+    pub path: String,
+    /// Where the cached link read it.
+    pub cache_path: String,
+    pub data: Vec<u8>,
+    pub content_hash: u64,
+    /// Present when a stable file-handle read proved the timestamp.
+    pub verified_mtime_ns: Option<u64>,
+    pub note_size_off: usize,
+    pub note_mtime_off: usize,
+    pub note_chash_off: usize,
+}
+
+pub enum ForeignVerdict {
+    Full(FastRelinkMiss),
+    Null(CacheUpdatePlan),
+    Changed(ForeignChanges),
 }

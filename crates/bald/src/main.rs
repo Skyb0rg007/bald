@@ -623,6 +623,7 @@ fn run() -> std::result::Result<(), CliFailure> {
                 Err(error) => report_boundary_error(ErrorKind::InternalInvariant, error),
             }
             bald_input_cache_store::finalize_output_best_effort(cache_commit);
+            input_context.run_deferred();
             if elf_input {
                 let workers = pool::threads(worker_environment, parsed.common.threads);
                 input_context.discard_input_pages(workers);

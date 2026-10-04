@@ -105,6 +105,7 @@ fn decode_rename<'arg: 'link, 'link>(
     let mut forward: rustc_hash::FxHashMap<&str, &str> = Default::default();
     let mut reverse: rustc_hash::FxHashMap<&str, &str> = Default::default();
     let mut writes = Vec::new();
+    let mut renamed = Vec::new();
     for ((old, field_offset), &new) in old_direct.iter().zip(&current) {
         if old.len() != new.len()
             || forward.get(old).is_some_and(|&seen| seen != new)
@@ -116,6 +117,7 @@ fn decode_rename<'arg: 'link, 'link>(
         reverse.insert(new, old);
         if *old != new {
             writes.push((*field_offset, new.to_owned()));
+            renamed.push(((*old).to_owned(), new.to_owned()));
         }
     }
     if writes.is_empty() {
@@ -141,6 +143,7 @@ fn decode_rename<'arg: 'link, 'link>(
     }
     Some(CacheRenamePlan {
         writes,
+        renamed,
         args_hash,
         rename_args_hash,
     })
