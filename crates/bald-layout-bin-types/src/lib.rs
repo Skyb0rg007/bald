@@ -150,6 +150,16 @@ pub enum PreLayout<'link> {
     Pre(Box<PreLayoutPrescan<'link>>),
 }
 
+impl PreLayout<'_> {
+    /// Deduplicated SHF_MERGE bytes already known before layout.
+    pub fn merged_bytes(&self) -> u64 {
+        match self {
+            Self::Core(core) => core.prescanned.as_ref().map_or(0, PreDedup::merged_bytes),
+            Self::Pre(pre) => pre.merge.dedup.merged_bytes(),
+        }
+    }
+}
+
 /// Resolution-independent work prepared for a link that must finish binning
 /// after GC or ICF.
 pub struct PreLayoutPrescan<'link> {

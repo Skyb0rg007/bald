@@ -303,6 +303,17 @@ pub enum PreDedup<'link> {
     Large(PreDedupN<'link, LARGE_MERGE_OFFSETS>),
 }
 
+impl PreDedup<'_> {
+    /// Deduplicated bytes over every output name, before fragment GC.
+    pub fn merged_bytes(&self) -> u64 {
+        let shards = match self {
+            Self::Small(pd) => &pd.shards,
+            Self::Large(pd) => &pd.shards,
+        };
+        shards.iter().flat_map(|shard| shard.sizes.iter()).sum()
+    }
+}
+
 /// Merge inputs per chunk of the parallel header pass.
 const NAME_CHUNK: usize = 1024;
 
