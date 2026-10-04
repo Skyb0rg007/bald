@@ -24,6 +24,8 @@ pub struct Control {
     /// Bytes the file backs. A growable mapping extends past the file, and
     /// workers never fault beyond its end.
     end: AtomicUsize,
+    /// The size [`Self::grow_to`] asked for and a worker has yet to apply.
+    requested: AtomicUsize,
     grow: Option<std::sync::Mutex<std::fs::File>>,
 }
 
@@ -35,6 +37,7 @@ impl Control {
             fast_hold: AtomicUsize::new(usize::MAX),
             fast_rate: AtomicUsize::new(0),
             end: AtomicUsize::new(usize::MAX),
+            requested: AtomicUsize::new(0),
             grow: None,
         }
     }
@@ -60,17 +63,31 @@ impl Control {
     /// preparation can continue there. The caller must know the image needs
     /// at least that many bytes: pages past its final size are truncated
     /// again, serially.
-    /// `bytes` is only evaluated for a growable mapping.
+    /// `bytes` is only evaluated for a growable mapping. A preparing worker
+    /// extends the file once it reaches the old end: the `fallocate` took
+    /// 80 ms on Clang debug's 1.8 GB growth, with every link worker idle.
     pub fn grow_to(&self, bytes: impl FnOnce() -> usize) {
+        if self.grow.is_some() {
+            self.requested.fetch_max(bytes(), Ordering::AcqRel);
+        }
+    }
+
+    /// Perform a pending [`Self::grow_to`].
+    fn extend(&self) {
         let Some(file) = &self.grow else {
             return;
         };
-        let bytes = bytes();
         let file = file
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let end = self.end.load(Ordering::Acquire);
-        if bytes <= end || file.set_len(bytes as u64).is_err() {
+        let bytes = self.requested.load(Ordering::Acquire);
+        if bytes <= end || self.stopped() {
+            return;
+        }
+        if file.set_len(bytes as u64).is_err() {
+            // Stop asking; preparation keeps the range it has.
+            self.requested.store(end, Ordering::Release);
             return;
         }
         #[cfg(target_os = "linux")]
@@ -155,6 +172,12 @@ pub fn start(
                         let off = next.load(Ordering::Relaxed);
                         if off >= len {
                             break;
+                        }
+                        if off >= control.end.load(Ordering::Acquire)
+                            && control.requested.load(Ordering::Acquire)
+                                > control.end.load(Ordering::Acquire)
+                        {
+                            control.extend();
                         }
                         let bound = control
                             .limit
