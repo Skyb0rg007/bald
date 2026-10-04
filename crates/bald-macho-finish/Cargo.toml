@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-macho-dylib = { path = "../bald-macho-dylib" }
 anyhow.workspace = true
+rayon.workspace = true
 rustc-hash.workspace = true
 bald-macho-atoms = { path = "../bald-macho-atoms" }
 bald-macho-core = { path = "../bald-macho-core" }

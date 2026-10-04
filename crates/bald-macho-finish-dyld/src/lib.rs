@@ -29,7 +29,6 @@ pub struct DyldContext<'a> {
 }
 
 pub struct DyldImage<'a> {
-    pub output: &'a mut [u8],
     pub sections: &'a [OutSec],
     pub data_segments: &'a [SegOut],
     pub base: u64,
@@ -56,9 +55,9 @@ pub struct DyldMode {
     pub arm64e: bool,
 }
 
-pub struct DyldInput<'a, 'image> {
+pub struct DyldInput<'a> {
     pub context: DyldContext<'a>,
-    pub image: DyldImage<'image>,
+    pub image: DyldImage<'a>,
     pub fixups: DyldFixups<'a>,
     pub mode: DyldMode,
 }
@@ -77,7 +76,26 @@ pub struct DyldBlobs {
     pub import_ordinals: FxHashMap<NameId, DylibOrdinal>,
 }
 
-pub fn build(input: DyldInput<'_, '_>) -> Result<DyldBlobs> {
+/// Everything but the chained fixups, which [`DyldPlan::apply`] writes into
+/// the image: planning reads only the layout, so it can run while the image
+/// is relocated.
+pub struct DyldPlan<'a> {
+    blobs: DyldBlobs,
+    chained: Option<ChainedInput<'a>>,
+}
+
+impl DyldPlan<'_> {
+    /// Thread the chained fixups through the relocated image.
+    pub fn apply(self, output: &mut [u8]) -> Result<DyldBlobs> {
+        let mut blobs = self.blobs;
+        if let Some(chained) = self.chained {
+            blobs.chained = build_chained(output, chained)?;
+        }
+        Ok(blobs)
+    }
+}
+
+pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
     let DyldInput {
         context:
             DyldContext {
@@ -91,7 +109,6 @@ pub fn build(input: DyldInput<'_, '_>) -> Result<DyldBlobs> {
             },
         image:
             DyldImage {
-                output,
                 sections,
                 data_segments,
                 base,
@@ -263,35 +280,33 @@ pub fn build(input: DyldInput<'_, '_>) -> Result<DyldBlobs> {
         }
     }
 
-    let chained_blob = if chained {
-        build_chained(ChainedInput {
-            output,
-            binds: &all_binds,
-            rebases: &all_rebases,
-            data_segments,
-            text_segment,
-            base,
-            data_fileoff,
-            data_vmaddr,
-            data_vmsize,
-            text_vmsize,
-            page,
-            dylib,
-            arm64e,
-        })?
-    } else {
-        Vec::new()
-    };
+    let chained = chained.then_some(ChainedInput {
+        binds: all_binds,
+        rebases: all_rebases,
+        data_segments,
+        text_segment,
+        base,
+        data_fileoff,
+        data_vmaddr,
+        data_vmsize,
+        text_vmsize,
+        page,
+        dylib,
+        arm64e,
+    });
 
-    Ok(DyldBlobs {
-        rebase: rebase_blob,
-        bind: bind_blob,
-        weak_bind: weak_bind_blob,
-        binds_to_weak,
-        chained: chained_blob,
-        function_starts,
-        import_symbols,
-        import_ordinals: import_set,
+    Ok(DyldPlan {
+        blobs: DyldBlobs {
+            rebase: rebase_blob,
+            bind: bind_blob,
+            weak_bind: weak_bind_blob,
+            binds_to_weak,
+            chained: Vec::new(),
+            function_starts,
+            import_symbols,
+            import_ordinals: import_set,
+        },
+        chained,
     })
 }
 
@@ -340,9 +355,8 @@ fn push_import(name: NameId, imports: &mut Vec<NameId>, seen: &mut FxHashSet<Nam
 }
 
 struct ChainedInput<'a> {
-    output: &'a mut [u8],
-    binds: &'a [Bind],
-    rebases: &'a [Rebase],
+    binds: Vec<Bind>,
+    rebases: Vec<Rebase>,
     data_segments: &'a [SegOut],
     text_segment: OutputSegmentId,
     base: u64,
@@ -355,9 +369,8 @@ struct ChainedInput<'a> {
     arm64e: bool,
 }
 
-fn build_chained(input: ChainedInput<'_>) -> Result<Vec<u8>> {
+fn build_chained(output: &mut [u8], input: ChainedInput<'_>) -> Result<Vec<u8>> {
     let ChainedInput {
-        output,
         binds,
         rebases,
         data_segments,
@@ -382,7 +395,7 @@ fn build_chained(input: ChainedInput<'_>) -> Result<Vec<u8>> {
             .map(|segment| (segment.vmaddr, segment.fileoff))
             .unwrap_or((data_vmaddr, data_fileoff))
     };
-    for bind in binds {
+    for bind in &binds {
         let import = match import_indices.entry(bind.name.clone()) {
             Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => {
@@ -405,7 +418,7 @@ fn build_chained(input: ChainedInput<'_>) -> Result<Vec<u8>> {
             auth: bind.auth,
         });
     }
-    for rebase in rebases {
+    for rebase in &rebases {
         let (segment_vmaddr, segment_fileoff) = segment_address(rebase.seg);
         let file_offset = (segment_fileoff + rebase.seg_off) as usize;
         let target = bald_output_field::Field::<8>::at(output, file_offset)
