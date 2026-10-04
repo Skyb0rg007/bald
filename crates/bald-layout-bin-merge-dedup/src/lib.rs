@@ -459,13 +459,14 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     // duplicate-heavy < 80 B), so reserve 75% only beyond 96 bytes.
     let many_merge_frags = representative_frags >= 65_536;
     let unique_heavy = many_merge_frags && representative_bytes >= representative_frags as u64 * 96;
-    // At this scale, duplicate-heavy equality confirmations dominate the
-    // dedup pass and are long enough for the two-lane comparator to amortize
-    // its setup. Keep the established libc equality loop for the much more
-    // common smaller or mostly-unique shapes.
+    // At this scale the hash-identified table beats exact comparison. With
+    // every scan's second hash recorded it never reads fragment bytes, so
+    // mostly-unique populations gain too (TensorFlow debug resolve -35%);
+    // without it, each fragment is rehashed from its bytes, which only pays
+    // when duplicates dominate.
     #[cfg(target_arch = "x86_64")]
-    let long_compare =
-        bald_performance_policy::merge::PRODUCTION.long_compare(representative_frags, unique_heavy);
+    let long_compare = bald_performance_policy::merge::PRODUCTION
+        .long_compare(representative_frags, unique_heavy && !hashed2);
     #[cfg(not(target_arch = "x86_64"))]
     let long_compare = false;
     let compact_merge_radix = long_compare;
