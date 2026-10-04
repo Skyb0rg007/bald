@@ -1,15 +1,11 @@
 //! The Mach-O link driver: lays out segments/sections, gathers
 //! imports, rebases, and bind records, and writes executables and dylibs.
 
-mod addresses;
-mod image;
-
 use anyhow::Result;
 use bald_process_lifetime::ProcessLifetime;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use std::path::Path;
 
-use bald_macho_commands::out_sec_number;
 use bald_macho_discover::{Discovery, DiscoveryInputs, discover};
 use bald_macho_dylib::MachoDylib;
 use bald_macho_exports::{WeakDefinitionInputs, weak_definitions};
@@ -23,14 +19,15 @@ use bald_macho_layout::{ImageLayout, LayoutOptions, LayoutRequest, layout as lay
 use bald_macho_patch_snapshot::record::PatchSource;
 use bald_macho_prepare::{PrepareOptions, Prepared, prepare};
 
-use bald_macho_core::{
-    Arch, Def, Imports, MachoOpts, OutSec, write_objc_stub, write_stub, write32,
-};
-use bald_macho_reloc_target::final_addr;
+use bald_macho_core::MachoOpts;
 
-use addresses::{AddressImage, AddressImports, AddressOptions, AddressRequest, AddressSymbols};
+use bald_macho_link_image::addresses::{
+    AddressImage, AddressImports, AddressOptions, AddressRequest, AddressSymbols,
+};
+use bald_macho_link_image::image::{
+    BuiltImage, ImageLink, ImageOptions, ImageRequest, ImageSynthetics,
+};
 use bald_macho_link_synthetics::SyntheticRequest;
-use image::{BuiltImage, ImageLink, ImageOptions, ImageRequest, ImageSynthetics};
 
 pub struct LinkedImage<'link> {
     /// Complete except for the UUID and code signature: see `signature`.
@@ -210,7 +207,7 @@ pub fn link<'link>(
         page,
         mode,
     })?;
-    let addresses = addresses::resolve(AddressRequest {
+    let addresses = bald_macho_link_image::addresses::resolve(AddressRequest {
         options: AddressOptions {
             dylib,
             entry: opts.entry,
@@ -248,7 +245,7 @@ pub fn link<'link>(
         local_got_rebases,
         tlvp_rebases,
         tlvp_imports,
-    } = image::build(ImageRequest {
+    } = bald_macho_link_image::image::build(ImageRequest {
         options: ImageOptions {
             arch,
             page,
@@ -353,8 +350,8 @@ pub fn link<'link>(
             unwind_sec: synthetic.unwind,
             stubs_sec: synthetic.stubs,
             got_sec: synthetic.got,
-            got_addr: addresses::section_addr(&out_secs, synthetic.got),
-            tlvp_addr: addresses::section_addr(&out_secs, synthetic.tlvp),
+            got_addr: bald_macho_link_image::addresses::section_addr(&out_secs, synthetic.got),
+            tlvp_addr: bald_macho_link_image::addresses::section_addr(&out_secs, synthetic.tlvp),
         },
         image: FinishImage {
             out: image,

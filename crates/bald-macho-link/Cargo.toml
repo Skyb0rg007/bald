@@ -6,16 +6,12 @@ edition.workspace = true
 [dependencies]
 bald-macho-dylib-plan = { path = "../bald-macho-dylib-plan" }
 bald-process-lifetime = { path = "../bald-process-lifetime" }
-rayon.workspace = true
-bald-parallel-write = { path = "../bald-parallel-write" }
 bald-macho-dylib = { path = "../bald-macho-dylib" }
-bald-arithmetic = { path = "../bald-arithmetic" }
+bald-macho-link-image = { path = "../bald-macho-link-image" }
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-macho-commands = { path = "../bald-macho-commands" }
 bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
 bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-discover = { path = "../bald-macho-discover" }
 bald-macho-exports = { path = "../bald-macho-exports" }
 bald-macho-input = { path = "../bald-macho-input" }
@@ -23,9 +19,7 @@ bald-macho-finish = { path = "../bald-macho-finish" }
 bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
 bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
 bald-macho-layout = { path = "../bald-macho-layout" }
-bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-prepare = { path = "../bald-macho-prepare" }
-bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
 
 [lints]
 workspace = true

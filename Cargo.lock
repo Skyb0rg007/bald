@@ -3367,8 +3367,6 @@ name = "bald-macho-link"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-arithmetic",
- "bald-macho-commands",
  "bald-macho-core",
  "bald-macho-discover",
  "bald-macho-dylib",
@@ -3376,16 +3374,30 @@ dependencies = [
  "bald-macho-exports",
  "bald-macho-finish",
  "bald-macho-finish-emit",
- "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-layout",
+ "bald-macho-link-image",
  "bald-macho-link-synthetics",
- "bald-macho-names",
  "bald-macho-patch-snapshot",
  "bald-macho-prepare",
+ "bald-process-lifetime",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-link-image"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-arithmetic",
+ "bald-macho-commands",
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-input",
+ "bald-macho-link-synthetics",
+ "bald-macho-names",
  "bald-macho-reloc-target",
  "bald-parallel-write",
- "bald-process-lifetime",
  "rayon",
  "rustc-hash",
 ]

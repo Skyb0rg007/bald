@@ -1,10 +1,15 @@
-use super::{Def, FxHashMap, Imports, MachoObject, OutSec, Result, final_addr, out_sec_number};
+use anyhow::Result;
+use bald_macho_commands::out_sec_number;
+use bald_macho_core::{Def, Imports, OutSec};
+use bald_macho_input::MachoObject;
+use bald_macho_reloc_target::final_addr;
+use rustc_hash::FxHashMap;
 
 use bald_macho_ids::OutputSectionId;
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
 use bald_macho_names::{NameId, NameTable, diagnostic_symbol};
 
-pub(super) struct AddressRequest<'a> {
+pub struct AddressRequest<'a> {
     pub options: AddressOptions<'a>,
     pub image: AddressImage<'a>,
     pub imports: AddressImports<'a>,
@@ -12,21 +17,21 @@ pub(super) struct AddressRequest<'a> {
     pub section_order: (&'a [OutputSectionId], &'a [OutputSectionId]),
 }
 
-pub(super) struct AddressOptions<'a> {
+pub struct AddressOptions<'a> {
     pub dylib: bool,
     pub entry: &'a str,
     pub demangle: bool,
     pub stub_size: usize,
 }
 
-pub(super) struct AddressImage<'a> {
+pub struct AddressImage<'a> {
     pub out_secs: &'a [OutSec],
     pub placements: &'a bald_macho_core::MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
     pub synthetic: &'a SyntheticSections,
 }
 
-pub(super) struct AddressImports<'a> {
+pub struct AddressImports<'a> {
     pub stub_names: &'a [NameId],
     pub objc_stub_names: &'a [NameId],
     pub got_names: &'a [NameId],
@@ -35,13 +40,13 @@ pub(super) struct AddressImports<'a> {
     pub all: rustc_hash::FxHashSet<NameId>,
 }
 
-pub(super) struct AddressSymbols<'a> {
+pub struct AddressSymbols<'a> {
     pub names: &'a NameTable<'a>,
     pub alias_common_targets: FxHashMap<NameId, NameId>,
     pub globals: &'a mut FxHashMap<NameId, Def>,
 }
 
-pub(super) struct ResolvedAddresses {
+pub struct ResolvedAddresses {
     pub imports: Imports,
     pub common_symbols: Vec<(NameId, u64, u8)>,
     pub section_order: Vec<OutputSectionId>,
@@ -52,11 +57,11 @@ pub(super) struct ResolvedAddresses {
 }
 
 /// The address of an optional synthetic section, or 0.
-pub(super) fn section_addr(out_secs: &[OutSec], section: Option<OutputSectionId>) -> u64 {
+pub fn section_addr(out_secs: &[OutSec], section: Option<OutputSectionId>) -> u64 {
     section.map_or(0, |index| out_secs[index.index()].addr)
 }
 
-pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
+pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
     let AddressRequest {
         options:
             AddressOptions {

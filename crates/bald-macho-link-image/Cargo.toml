@@ -1,0 +1,21 @@
+[package]
+name = "bald-macho-link-image"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rayon.workspace = true
+bald-parallel-write = { path = "../bald-parallel-write" }
+bald-arithmetic = { path = "../bald-arithmetic" }
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-macho-commands = { path = "../bald-macho-commands" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
+bald-macho-names = { path = "../bald-macho-names" }
+bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
+
+[lints]
+workspace = true

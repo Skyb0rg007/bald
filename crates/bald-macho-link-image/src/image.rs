@@ -1,8 +1,9 @@
-use super::{
-    Arch, Def, FxHashMap, Imports, MachoObject, OutSec, Result, final_addr, write_objc_stub,
-    write_stub, write32,
-};
+use anyhow::Result;
 use anyhow::{Context, bail};
+use bald_macho_core::{Arch, Def, Imports, OutSec, write_objc_stub, write_stub, write32};
+use bald_macho_input::MachoObject;
+use bald_macho_reloc_target::final_addr;
+use rustc_hash::FxHashMap;
 
 use crate::addresses::ResolvedAddresses;
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -11,7 +12,7 @@ use bald_macho_ids::{DylibOrdinal, OutputSectionId, TlvpSlotId};
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
 use bald_macho_names::{NameId, NameTable, diagnostic_symbol};
 
-pub(super) struct ImageRequest<'a> {
+pub struct ImageRequest<'a> {
     pub options: ImageOptions<'a>,
     pub link: ImageLink<'a>,
     pub synthetics: ImageSynthetics<'a>,
@@ -19,7 +20,7 @@ pub(super) struct ImageRequest<'a> {
     pub addresses: ResolvedAddresses,
 }
 
-pub(super) struct ImageOptions<'a> {
+pub struct ImageOptions<'a> {
     pub arch: Arch,
     pub page: u64,
     pub base: u64,
@@ -31,7 +32,7 @@ pub(super) struct ImageOptions<'a> {
     pub flat_ok: bool,
 }
 
-pub(super) struct ImageLink<'a> {
+pub struct ImageLink<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub placements: &'a MachoPlacements,
     pub names: &'a NameTable<'a>,
@@ -39,7 +40,7 @@ pub(super) struct ImageLink<'a> {
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
 }
 
-pub(super) struct ImageSynthetics<'a> {
+pub struct ImageSynthetics<'a> {
     pub synthetic: &'a SyntheticSections,
     pub stub_names: &'a [NameId],
     pub objc_stub_names: &'a [NameId],
@@ -51,7 +52,7 @@ pub(super) struct ImageSynthetics<'a> {
     pub tlvp_local: &'a [Option<Def>],
 }
 
-pub(super) struct BuiltImage {
+pub struct BuiltImage {
     // Input sections with relocations are initialized by finish's relocation
     // jobs; only relocation-free inputs and synthetic data are populated here.
     pub output: Vec<u8>,
@@ -79,7 +80,7 @@ impl LinkView<'_> {
     }
 }
 
-pub(super) fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
+pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
     let ImageRequest {
         options:
             ImageOptions {
