@@ -10,6 +10,7 @@ pub enum InspectionRoute {
 #[derive(Clone, Copy)]
 pub struct FastRelinkPolicy {
     max_rehash_bytes: u64,
+    max_foreign_rehash_bytes: u64,
     max_patch_files: usize,
     patch_sample_files: usize,
     parallel_patch_files: usize,
@@ -21,6 +22,9 @@ pub struct FastRelinkPolicy {
 
 pub const PRODUCTION: FastRelinkPolicy = FastRelinkPolicy {
     max_rehash_bytes: 64 << 20,
+    // A Rust edit rewrites its crate's whole rlib, tens of megabytes, and a
+    // backend patching its own output then hashes its members once more.
+    max_foreign_rehash_bytes: 1 << 30,
     max_patch_files: 128,
     patch_sample_files: 8,
     parallel_patch_files: 32,
@@ -32,13 +36,14 @@ pub const PRODUCTION: FastRelinkPolicy = FastRelinkPolicy {
 
 impl FastRelinkPolicy {
     #[inline]
-    pub fn rehash_budget(self, bytes: u64) -> bool {
-        bytes <= self.max_rehash_bytes
-    }
-
-    #[inline]
     pub fn max_rehash_bytes(self) -> u64 {
         self.max_rehash_bytes
+    }
+
+    /// The rehash ceiling for a backend that patches its own output.
+    #[inline]
+    pub fn max_foreign_rehash_bytes(self) -> u64 {
+        self.max_foreign_rehash_bytes
     }
 
     #[inline]

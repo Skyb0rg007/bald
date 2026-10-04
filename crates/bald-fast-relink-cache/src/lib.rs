@@ -17,6 +17,7 @@ use bald_input_cache_io::stat_path;
 use bald_input_cache_patch::{BuildIdDescriptor, PatchPlan};
 use bald_input_cache_state::{CacheRead, args_identity};
 use bald_input_name::MetadataIdentity;
+use bald_performance_policy::fast_relink::PRODUCTION as FAST_RELINK_POLICY;
 
 /// Prove whether the existing output can be reused or incrementally patched.
 /// The caller must explicitly commit either successful plan; every doubt
@@ -39,11 +40,17 @@ pub fn fast_relink<'arg>(
             file.and_then(|file| unsafe { memmap2::Mmap::map(&file) }.ok())
         })
     };
-    let proved = prove(cache, current_direct_inputs, &|check, data, hash, mtime| {
-        let loaded = cache.loaded()?;
-        let output = map_output().as_deref().unwrap_or_default();
-        inspect::build_patch_file(loaded, output, check, data, hash, mtime)
-    });
+    let limit = FAST_RELINK_POLICY.max_rehash_bytes();
+    let proved = prove(
+        cache,
+        current_direct_inputs,
+        limit,
+        &|check, data, hash, mtime| {
+            let loaded = cache.loaded()?;
+            let output = map_output().as_deref().unwrap_or_default();
+            inspect::build_patch_file(loaded, output, check, data, hash, mtime)
+        },
+    );
     let (cache_plan, patch_files) = match proved {
         Ok(proved) => proved,
         Err(miss) => return FastVerdict::Full(miss),
@@ -73,18 +80,24 @@ pub fn foreign_relink<'arg>(
     cache: CacheRead<'_>,
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
 ) -> ForeignVerdict {
-    let proved = prove(cache, current_direct_inputs, &|check, data, hash, mtime| {
-        Some(ChangedInput {
-            path: check.path.to_owned(),
-            cache_path: check.cache_path.to_owned(),
-            data,
-            content_hash: hash,
-            verified_mtime_ns: mtime,
-            note_size_off: check.size_field_off,
-            note_mtime_off: check.mtime_field_off,
-            note_chash_off: check.chash_field_off,
-        })
-    });
+    let limit = FAST_RELINK_POLICY.max_foreign_rehash_bytes();
+    let proved = prove(
+        cache,
+        current_direct_inputs,
+        limit,
+        &|check, data, hash, mtime| {
+            Some(ChangedInput {
+                path: check.path.to_owned(),
+                cache_path: check.cache_path.to_owned(),
+                data,
+                content_hash: hash,
+                verified_mtime_ns: mtime,
+                note_size_off: check.size_field_off,
+                note_mtime_off: check.mtime_field_off,
+                note_chash_off: check.chash_field_off,
+            })
+        },
+    );
     match proved {
         Err(miss) => ForeignVerdict::Full(miss),
         Ok((cache, files)) if files.is_empty() => ForeignVerdict::Null(cache),
@@ -97,6 +110,7 @@ pub fn foreign_relink<'arg>(
 fn prove<'arg, P: Send>(
     cache: CacheRead<'_>,
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
+    limit: u64,
     build: &inspect::Build<'_, P>,
 ) -> Result<(CacheUpdatePlan, Vec<P>), FastRelinkMiss> {
     let Some(loaded) = cache.loaded() else {
@@ -143,6 +157,7 @@ fn prove<'arg, P: Send>(
         &candidates,
         manifest.files.len(),
         manifest.rename.is_some(),
+        limit,
         build,
     )
     .ok_or(FastRelinkMiss::PatchProofFailed)?;

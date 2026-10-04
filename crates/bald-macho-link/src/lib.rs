@@ -20,6 +20,7 @@ use bald_macho_finish::{
 use bald_macho_finish_emit::{EmitCommandOptions, EmitOptions, EmitSymbolOptions};
 use bald_macho_input::MachoObject;
 use bald_macho_layout::{ImageLayout, LayoutOptions, LayoutRequest, layout as layout_image};
+use bald_macho_patch_snapshot::record::PatchSource;
 use bald_macho_prepare::{PrepareOptions, Prepared, prepare};
 
 use bald_macho_core::{
@@ -31,7 +32,7 @@ use addresses::{AddressImage, AddressImports, AddressOptions, AddressRequest, Ad
 use bald_macho_link_synthetics::SyntheticRequest;
 use image::{BuiltImage, ImageLink, ImageOptions, ImageRequest, ImageSynthetics};
 
-pub struct LinkedImage {
+pub struct LinkedImage<'link> {
     /// Complete except for the UUID and code signature: see `signature`.
     /// The file up to its link-edit data, then the rest.
     pub image: Vec<u8>,
@@ -43,16 +44,17 @@ pub struct LinkedImage {
     pub map: Option<String>,
     pub unused_dylibs: Vec<String>,
     pub signature: bald_macho_finish_emit::PendingSignature,
+    pub patch: Option<PatchSource<'link>>,
 }
 
-pub fn link(
+pub fn link<'link>(
     output: &Path,
     opts: &MachoOpts,
-    objects: Vec<MachoObject>,
+    objects: Vec<MachoObject<'link>>,
     dylibs: Vec<MachoDylib>,
     dylib_uses: &[bald_macho_core::DylibUse],
     phase: &mut dyn FnMut(&str),
-) -> Result<LinkedImage> {
+) -> Result<LinkedImage<'link>> {
     let Prepared {
         arch,
         page,
@@ -63,12 +65,12 @@ pub fn link(
         object_names,
         mut import_ordinal,
         flat_ok,
-        objects,
+        mut objects,
         mut dylibs,
-        folds,
+        mut folds,
         live,
         mut out_secs,
-        placements,
+        mut placements,
         mut globals,
         commons,
         alias_common_targets,
@@ -280,6 +282,7 @@ pub fn link(
         addresses,
     })?;
     phase("macho-layout");
+    let section_offsets = opts.record_patch.then(|| PatchSource::offsets(&out_secs));
     let emitted = finish(FinishInput {
         context: FinishContext {
             output,
@@ -368,6 +371,8 @@ pub fn link(
             linkedit_fileoff,
         },
     })?;
+    let patch = section_offsets
+        .map(|offsets| PatchSource::take(&mut objects, &mut placements, &mut folds, offsets));
     if opts.retain_link {
         let _retained = ProcessLifetime::new((
             objects,
@@ -391,5 +396,6 @@ pub fn link(
         map: emitted.map,
         unused_dylibs,
         signature: emitted.signature,
+        patch,
     })
 }

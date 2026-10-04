@@ -278,6 +278,9 @@ pub struct MachoOpts<'a> {
     /// one-shot process, their destructors are the last 5 ms of a debug
     /// Rust link before the caller hears it is done.
     pub retain_link: bool,
+    /// Hand the objects and their placements back with the image, for a
+    /// snapshot that lets a later link patch this output.
+    pub record_patch: bool,
     /// `-rpath`: directories dyld searches for `@rpath/...` dependencies.
     pub rpaths: &'a [String],
     pub ast_paths: &'a [String],

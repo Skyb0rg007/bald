@@ -46,13 +46,10 @@ impl<P> Inspection<P> {
 fn read_candidate(
     check: &FileCheck<'_>,
     observed: Option<MetadataIdentity>,
+    limit: u64,
 ) -> Option<(Vec<u8>, Option<u64>)> {
     if let Some(observed) = observed {
-        let (data, mtime_ns) = read_stable_patch_candidate(
-            check.path,
-            observed,
-            FAST_RELINK_POLICY.max_rehash_bytes(),
-        )?;
+        let (data, mtime_ns) = read_stable_patch_candidate(check.path, observed, limit)?;
         Some((data, Some(mtime_ns)))
     } else {
         Some((std::fs::read(check.path).ok()?, None))
@@ -64,23 +61,23 @@ pub(crate) fn inspect<P: Send>(
     candidates: &[Candidate<'_, '_>],
     file_count: usize,
     positional_rename: bool,
+    limit: u64,
     build: &Build<'_, P>,
 ) -> Option<Inspection<P>> {
     if candidates.is_empty() {
         return Some(Inspection::default());
     }
-    if !FAST_RELINK_POLICY.rehash_budget(
-        candidates
-            .iter()
-            .map(|candidate| candidate.check.size)
-            .sum::<u64>(),
-    ) {
+    let bytes: u64 = candidates
+        .iter()
+        .map(|candidate| candidate.check.size)
+        .sum();
+    if bytes > limit {
         return None;
     }
     match FAST_RELINK_POLICY.inspection_route(positional_rename, file_count, candidates.len()) {
-        InspectionRoute::Serial => inspect_serial(loaded, candidates, build),
-        InspectionRoute::Parallel => inspect_parallel(loaded, candidates, build),
-        InspectionRoute::BulkRename => inspect_bulk_rename(loaded, candidates, build),
+        InspectionRoute::Serial => inspect_serial(loaded, candidates, limit, build),
+        InspectionRoute::Parallel => inspect_parallel(loaded, candidates, limit, build),
+        InspectionRoute::BulkRename => inspect_bulk_rename(loaded, candidates, limit, build),
     }
 }
 
@@ -89,10 +86,11 @@ fn inspect_candidate<P>(
     candidate: &Candidate<'_, '_>,
     can_patch: bool,
     observed: Option<MetadataIdentity>,
+    limit: u64,
     build: &Build<'_, P>,
 ) -> Option<Inspected<P>> {
     let check = candidate.check;
-    let (data, verified_mtime_ns) = read_candidate(check, observed)?;
+    let (data, verified_mtime_ns) = read_candidate(check, observed, limit)?;
     let new_content_hash = probe_hash(&data);
     if candidate.kind == CandidateKind::SameSize {
         if data.len() as u64 != check.size {
@@ -116,6 +114,7 @@ fn inspect_candidate<P>(
 fn inspect_serial<P>(
     loaded: &Loaded<'_>,
     candidates: &[Candidate<'_, '_>],
+    limit: u64,
     build: &Build<'_, P>,
 ) -> Option<Inspection<P>> {
     let mut result = Inspection::default();
@@ -125,7 +124,7 @@ fn inspect_serial<P>(
         // only rebuilds do not count against that early sample.
         let can_patch = FAST_RELINK_POLICY.can_patch(candidates.len(), result.patch_files.len());
         result.push(inspect_candidate(
-            loaded, candidate, can_patch, None, build,
+            loaded, candidate, can_patch, None, limit, build,
         )?);
     }
     Some(result)
@@ -134,6 +133,7 @@ fn inspect_serial<P>(
 fn inspect_parallel<P: Send>(
     loaded: &Loaded<'_>,
     candidates: &[Candidate<'_, '_>],
+    limit: u64,
     build: &Build<'_, P>,
 ) -> Option<Inspection<P>> {
     // Indexed collection preserves command-line order in the combined patch
@@ -148,6 +148,7 @@ fn inspect_parallel<P: Send>(
                 candidate,
                 true,
                 stable_reads.then_some(candidate.observed).flatten(),
+                limit,
                 build,
             )
         })
@@ -162,6 +163,7 @@ fn inspect_parallel<P: Send>(
 fn inspect_bulk_rename<P: Send>(
     loaded: &Loaded<'_>,
     candidates: &[Candidate<'_, '_>],
+    limit: u64,
     build: &Build<'_, P>,
 ) -> Option<Inspection<P>> {
     // Rust-style path churn is the inverse of a bulk edit: hundreds of
@@ -178,7 +180,7 @@ fn inspect_bulk_rename<P: Send>(
         .enumerate()
         .map(|(index, candidate)| {
             let check = candidate.check;
-            let (data, verified_mtime_ns) = read_candidate(check, candidate.observed)?;
+            let (data, verified_mtime_ns) = read_candidate(check, candidate.observed, limit)?;
             let content_hash = probe_hash(&data);
             if candidate.kind == CandidateKind::SameSize
                 && data.len() as u64 == check.size

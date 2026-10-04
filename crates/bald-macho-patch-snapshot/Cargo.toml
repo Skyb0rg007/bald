@@ -1,0 +1,19 @@
+[package]
+name = "bald-macho-patch-snapshot"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-macho = { path = "../bald-macho" }
+bald-macho-atoms = { path = "../bald-macho-atoms" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-debug = { path = "../bald-macho-debug" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-input = { path = "../bald-macho-input" }
+rayon.workspace = true
+rustc-hash.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

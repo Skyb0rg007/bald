@@ -5,8 +5,8 @@ use bald_args_common::{IcfArg, Input};
 use bald_args_macho::MachoArgs;
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_fast_relink_commit::commit_null;
-use bald_fast_relink_plan::FastVerdict;
-use bald_fast_relink_probe::cached_fast_relink;
+use bald_fast_relink_plan::ForeignVerdict;
+use bald_fast_relink_probe::cached_foreign_relink;
 use bald_input_load::InputContext;
 use bald_macho_atoms::IcfMode;
 use bald_macho_core::{Arch, DylibUse, HeaderOptions, MachoOpts, OutputKind};
@@ -45,6 +45,8 @@ pub struct LinkRequest<'view, 'arg> {
     pub static_executable: bool,
     /// No thread count was configured, so a large link may use every core.
     pub widen_pool: bool,
+    /// `--stats`: say why a relink could not reuse the output.
+    pub stats: bool,
 }
 
 #[cfg(unix)]
@@ -108,6 +110,7 @@ fn link_inner(
         undefined,
         static_executable,
         widen_pool,
+        stats,
     } = request;
 
     // The null-link proof covers the image, not the requested LTO side file.
@@ -115,15 +118,43 @@ fn link_inner(
         && macho_args.dependency_info.is_none()
         && !macho_args.warn_unused_dylibs
         && !macho_args.warn_duplicate_libraries
-        && let FastVerdict::Null(plan) = cached_fast_relink(input_context.cache_read(), inputs)
     {
-        // chmod changes ctime, not the output identity used by the null-link
-        // proof, so restore an accidentally cleared executable bit explicitly.
-        #[cfg(unix)]
-        ensure_executable(output)?;
-        commit_null(cache_commit, &plan)?;
-        timer.phase("null-link");
-        return Ok(());
+        match cached_foreign_relink(input_context.cache_read(), inputs) {
+            ForeignVerdict::Null(plan) => {
+                // chmod changes ctime, not the output identity used by the
+                // null-link proof, so restore an accidentally cleared
+                // executable bit explicitly.
+                #[cfg(unix)]
+                ensure_executable(output)?;
+                commit_null(cache_commit, &plan)?;
+                timer.phase("null-link");
+                return Ok(());
+            }
+            #[cfg(unix)]
+            ForeignVerdict::Changed(changes) if map_file.is_none() => {
+                let request = bald_macho_patch::patch::PatchRequest {
+                    context: input_context,
+                    cache: cache_commit,
+                    output,
+                    transaction: output_transaction,
+                };
+                match bald_macho_patch::patch::patch(&request, &changes) {
+                    Ok(()) => {
+                        ensure_executable(output)?;
+                        timer.phase("patch-link");
+                        return Ok(());
+                    }
+                    Err(reason) if stats => {
+                        eprintln!("bald: fast relink fell back to full link: {reason}");
+                    }
+                    Err(_) => {}
+                }
+            }
+            ForeignVerdict::Full(miss) if stats => {
+                eprintln!("bald: fast relink fell back to full link: {miss}");
+            }
+            _ => {}
+        }
     }
 
     let LoadedInputs {
@@ -285,12 +316,21 @@ fn link_inner(
             .with_context(|| format!("cannot truncate output file {}", output.display()))?;
         file
     };
-    let options = MachoOpts {
+    // A later link may patch this output only if the link writes nothing
+    // a patch would leave stale, and folds no code by content.
+    let side_outputs = macho_args.object_path_lto.is_some()
+        || macho_args.dependency_info.is_some()
+        || macho_args.warn_unused_dylibs
+        || macho_args.warn_duplicate_libraries
+        || map_file.is_some()
+        || macho_args.oso_prefix.is_some();
+    let mut options = MachoOpts {
         #[cfg(unix)]
         early_output: Some(&output_file),
         #[cfg(not(unix))]
         early_output: None,
         retain_link: input_context.storage().is_one_shot(),
+        record_patch: cfg!(unix) && !side_outputs && input_context.cache_read().is_enabled(),
         warn_unused_dylibs: macho_args.warn_unused_dylibs,
         kind: if macho_args.bundle {
             OutputKind::Bundle
@@ -358,6 +398,7 @@ fn link_inner(
         },
     };
 
+    options.record_patch &= options.icf == IcfMode::None;
     write_dependency_info(macho_args, &paths, output, output_transaction)?;
     timer.phase("dylibs");
     // -hidden-l: what the archive's members define is private to the image.
@@ -432,7 +473,7 @@ fn link_inner(
             &mut |phase| timer.phase(phase),
         )
     };
-    let linked = match &wide_pool {
+    let mut linked = match &wide_pool {
         Some(pool) => pool.install(run),
         None => run(),
     }?;
@@ -447,8 +488,17 @@ fn link_inner(
         write_artifact(path, map.as_bytes(), output_transaction)
             .with_context(|| format!("cannot write map file {}", path.display()))?;
     }
+    let patch = linked.patch.take();
     #[cfg(unix)]
     write_signed(output, &output_file, linked)?;
+    if let Some(source) = patch {
+        bald_macho_patch::record::record_after_link(
+            input_context,
+            paths,
+            source,
+            output.to_path_buf(),
+        );
+    }
     #[cfg(not(unix))]
     write_signed(output, linked, output_transaction)?;
     timer.phase("macho-write");

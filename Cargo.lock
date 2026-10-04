@@ -3015,6 +3015,7 @@ dependencies = [
  "bald-macho-finish-emit",
  "bald-macho-link",
  "bald-macho-load-types",
+ "bald-macho-patch",
  "bald-macho-rel",
  "bald-macho-sign",
  "bald-output-io",
@@ -3380,6 +3381,7 @@ dependencies = [
  "bald-macho-layout",
  "bald-macho-link-synthetics",
  "bald-macho-names",
+ "bald-macho-patch-snapshot",
  "bald-macho-prepare",
  "bald-macho-reloc-target",
  "bald-parallel-write",
@@ -3508,6 +3510,44 @@ dependencies = [
  "bald-name-table",
  "cpp_demangle",
  "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-macho-patch"
+version = "0.1.0"
+dependencies = [
+ "bald-ar",
+ "bald-fast-relink-commit",
+ "bald-fast-relink-plan",
+ "bald-input-archive",
+ "bald-input-cache-io",
+ "bald-input-cache-state",
+ "bald-input-fingerprint",
+ "bald-input-load",
+ "bald-macho",
+ "bald-macho-debug",
+ "bald-macho-finish-emit",
+ "bald-macho-input",
+ "bald-macho-patch-snapshot",
+ "bald-output-io",
+ "bald-sha256",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-patch-snapshot"
+version = "0.1.0"
+dependencies = [
+ "bald-input-fingerprint",
+ "bald-macho",
+ "bald-macho-atoms",
+ "bald-macho-core",
+ "bald-macho-debug",
+ "bald-macho-ids",
+ "bald-macho-input",
+ "rayon",
+ "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]

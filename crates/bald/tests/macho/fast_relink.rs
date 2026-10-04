@@ -1,0 +1,208 @@
+//! Mach-O relinks that patch the previous output in place.
+//!
+//! Every relink here is checked against a scratch link of the same inputs
+//! to the same file name (the ad-hoc signature names the file): a patch
+//! must leave exactly the bytes a full link writes.
+
+use bald_test_support_macho::macho::*;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const MAIN: &str = r#"
+#include <stdio.h>
+int scale(int x);
+int offset(int x);
+int main(int argc, char **argv) {
+    printf("%d\n", offset(scale(argc + 40)));
+    return 0;
+}
+"#;
+
+/// Changing `add` changes one instruction's immediate, never a size.
+fn scale(add: u32) -> String {
+    format!("int scale(int x) {{ return x * 3 + {add}; }}\n")
+}
+
+fn offset(by: u32) -> String {
+    format!("int offset(int x) {{ return x - {by}; }}\n")
+}
+
+struct Project {
+    t: Md,
+    sdk: String,
+}
+
+impl Project {
+    fn new() -> Option<Self> {
+        if !have_tools() {
+            eprintln!("skipping: arm64 toolchain unavailable");
+            return None;
+        }
+        Some(Self {
+            t: Md::new(),
+            sdk: sdk_path()?,
+        })
+    }
+
+    /// Compile `src` to `name` (a `.c`), with a debug map's worth of DWARF.
+    fn object(&self, name: &str, src: &str) -> PathBuf {
+        self.t.cc_with(name, src, &["-g", "-O1"])
+    }
+
+    /// `ar` the objects, replacing any previous archive.
+    fn archive(&self, name: &str, members: &[&Path]) -> PathBuf {
+        let _ = std::fs::remove_file(self.t.path(name));
+        self.t.archive(name, members)
+    }
+
+    /// Link `inputs` to `dir/app` and return its path and bald's stderr.
+    /// `cache` false links from scratch.
+    fn link(&self, dir: &str, inputs: &[&Path], cache: bool) -> (PathBuf, String) {
+        let dir = self.t.path(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("app");
+        let cache_path = self.t.path("relink-cache");
+        let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "--stats", "-arch", "arm64", "-syslibroot"])
+            .arg(&self.sdk)
+            .args(["-lSystem", "-o"])
+            .arg(&out)
+            .args(inputs)
+            .env(
+                "BALD_CACHE",
+                if cache {
+                    cache_path.as_os_str()
+                } else {
+                    "0".as_ref()
+                },
+            )
+            .output()
+            .unwrap();
+        assert_success(&result, "bald");
+        (out, String::from_utf8_lossy(&result.stderr).into_owned())
+    }
+
+    /// Relink `inputs` through the cache, and check the output against a
+    /// scratch link and, where it runs, against `expect`.
+    fn relink(&self, inputs: &[&Path], expect: &str) -> String {
+        let (out, stats) = self.link("cached", inputs, true);
+        let (scratch, _) = self.link("scratch", inputs, false);
+        assert!(
+            std::fs::read(&out).unwrap() == std::fs::read(&scratch).unwrap(),
+            "the relinked output differs from a scratch link:\n{stats}"
+        );
+        let verify = Command::new("codesign").arg("-v").arg(&out).output();
+        if let Ok(verify) = verify {
+            assert!(verify.status.success(), "{verify:?}");
+        }
+        if can_execute_macho() {
+            let run = run(&out);
+            assert_eq!(String::from_utf8_lossy(&run.stdout), expect, "{run:?}");
+        }
+        stats
+    }
+
+    /// Bump an input's timestamp past the cached one, as a rebuild would.
+    fn settle(&self) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn patched(stats: &str) -> bool {
+    stats.contains("patch-link")
+}
+
+#[test]
+fn same_size_edits_patch_loose_objects_and_archive_members() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let scale_o = p.object("scale.c", &scale(1));
+    let lib = p.archive("liboffset.a", &[&p.object("offset.c", &offset(2))]);
+    // (1 + 40) * 3 + 1 - 2
+    p.relink(&[&main, &scale_o, &lib], "122\n");
+    p.settle();
+    let scale_o = p.object("scale.c", &scale(5));
+    let stats = p.relink(&[&main, &scale_o, &lib], "126\n");
+    assert!(
+        patched(&stats),
+        "a same-size object edit should patch:\n{stats}"
+    );
+    p.settle();
+    let lib = p.archive("liboffset.a", &[&p.object("offset.c", &offset(7))]);
+    let stats = p.relink(&[&main, &scale_o, &lib], "121\n");
+    assert!(
+        patched(&stats),
+        "a same-size member edit should patch:\n{stats}"
+    );
+}
+
+#[test]
+fn size_and_string_edits_link_in_full() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let scale_o = p.object("scale.c", &scale(1));
+    let offset_o = p.object("offset.c", &offset(2));
+    p.relink(&[&main, &scale_o, &offset_o], "122\n");
+    p.settle();
+    let grown = p.object(
+        "scale.c",
+        "int scale(int x) { return x * 3 + 1 + (x > 9 ? x / 7 : 0); }\n",
+    );
+    let stats = p.relink(&[&main, &grown, &offset_o], "127\n");
+    assert!(
+        !patched(&stats),
+        "a grown function must not patch:\n{stats}"
+    );
+    p.settle();
+    let main = p.object("main.c", &MAIN.replace("%d\\n", "%d!\\n"));
+    let stats = p.relink(&[&main, &grown, &offset_o], "127!\n");
+    assert!(!patched(&stats), "a string edit must not patch:\n{stats}");
+}
+
+#[test]
+fn renamed_inputs_patch_and_update_the_debug_map() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let offset_o = p.object("offset.c", &offset(2));
+    // A build tool's objects for one unit, renamed every build keeping
+    // their length, as rustc names codegen units.
+    let unit = |name: &str, add: u32| {
+        let object = p.t.path(name);
+        std::fs::rename(p.object("scale.c", &scale(add)), &object).unwrap();
+        object
+    };
+    let scale_a = unit("scale_a.o", 1);
+    p.relink(&[&main, &scale_a, &offset_o], "122\n");
+    p.settle();
+    let scale_b = unit("scale_b.o", 5);
+    std::fs::remove_file(&scale_a).unwrap();
+    let stats = p.relink(&[&main, &scale_b, &offset_o], "126\n");
+    assert!(
+        patched(&stats),
+        "a renamed, edited object should patch:\n{stats}"
+    );
+    let map = nm_with(&["-a"], &p.t.path("cached/app"));
+    assert!(
+        map.contains("scale_b.o") && !map.contains("scale_a.o"),
+        "{map}"
+    );
+}
+
+#[test]
+fn a_missing_snapshot_links_in_full() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let scale_o = p.object("scale.c", &scale(1));
+    let offset_o = p.object("offset.c", &offset(2));
+    p.relink(&[&main, &scale_o, &offset_o], "122\n");
+    std::fs::remove_file(p.t.path("relink-cache.macho-patch")).unwrap();
+    p.settle();
+    let scale_o = p.object("scale.c", &scale(5));
+    let stats = p.relink(&[&main, &scale_o, &offset_o], "126\n");
+    assert!(!patched(&stats), "{stats}");
+    // The full link records a new snapshot, so the next edit patches.
+    p.settle();
+    let scale_o = p.object("scale.c", &scale(9));
+    let stats = p.relink(&[&main, &scale_o, &offset_o], "130\n");
+    assert!(patched(&stats), "{stats}");
+}

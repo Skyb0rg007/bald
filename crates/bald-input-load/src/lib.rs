@@ -69,7 +69,7 @@ pub struct InputContext<'a> {
     deferred: std::mem::ManuallyDrop<Mutex<Vec<DeferredJob<'a>>>>,
 }
 
-type DeferredJob<'a> = Box<dyn FnOnce() + Send + 'a>;
+type DeferredJob<'a> = Box<dyn FnOnce(&InputContext<'a>) + Send + 'a>;
 
 impl<'a> InputContext<'a> {
     #[inline]
@@ -102,7 +102,7 @@ impl<'a> InputContext<'a> {
     /// Run `job` once the link has completed and its waiter was released,
     /// after the relink cache is persisted. Jobs are best-effort: one that
     /// never runs (a failed link, an early exit) must lose nothing but speed.
-    pub fn defer(&self, job: impl FnOnce() + Send + 'a) {
+    pub fn defer(&self, job: impl FnOnce(&InputContext<'a>) + Send + 'a) {
         self.deferred.lock_ignoring_poison().push(Box::new(job));
     }
 
@@ -110,7 +110,7 @@ impl<'a> InputContext<'a> {
     pub fn run_deferred(&self) {
         let jobs = std::mem::take(&mut *self.deferred.lock_ignoring_poison());
         for job in jobs {
-            job();
+            job(self);
         }
     }
 

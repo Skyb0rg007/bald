@@ -803,6 +803,17 @@ fn data_in_code(
         .collect()
 }
 
+/// The UUID of an image whose code-signing page hashes, taken with the
+/// UUID field zero, are `page_hashes`: a version-4 UUID from their digest.
+pub fn uuid_from_page_hashes(page_hashes: &[[u8; 32]]) -> [u8; 16] {
+    let digest = bald_sha256::sha256(page_hashes.as_flattened());
+    let mut uuid = [0u8; 16];
+    uuid.copy_from_slice(&digest[..16]);
+    uuid[6] = (uuid[6] & 0x0f) | 0x40;
+    uuid[8] = (uuid[8] & 0x3f) | 0x80;
+    uuid
+}
+
 /// Write the UUID derived from `page_hashes` and return its byte range, or
 /// `None` when the image has no LC_UUID.
 fn write_uuid(
@@ -812,11 +823,7 @@ fn write_uuid(
     let Some(offset) = find_uuid_field(output) else {
         return Ok(None);
     };
-    let digest = bald_sha256::sha256(page_hashes.as_flattened());
-    let mut uuid = [0u8; 16];
-    uuid.copy_from_slice(&digest[..16]);
-    uuid[6] = (uuid[6] & 0x0f) | 0x40;
-    uuid[8] = (uuid[8] & 0x3f) | 0x80;
+    let uuid = uuid_from_page_hashes(page_hashes);
     let end = offset
         .checked_add(16)
         .context("Mach-O UUID range overflows usize")?;

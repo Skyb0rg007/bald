@@ -346,6 +346,10 @@ name = "elf_library_search"
 path = "tests/elf/library_search.rs"
 
 [[test]]
+name = "macho_fast_relink"
+path = "tests/macho/fast_relink.rs"
+
+[[test]]
 name = "macho_option_outputs"
 path = "tests/macho/option_outputs.rs"
 

@@ -837,6 +837,7 @@ fn link<'arg: 'link, 'link>(
                     execution.runtime.workers,
                     args.common.threads,
                 ),
+                stats: args.common.stats,
             };
             let run = || {
                 bald_macho_driver::link(input_context, cache_commit, diagnostics, request, timer)
