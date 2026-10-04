@@ -657,6 +657,8 @@ pub struct MergeScanSec<'link> {
     pub nfrags: u32,
     pub offsets: &'link [u8],
     pub frags: &'link [u8],
+    /// The fragment records carry their second hash.
+    pub hashed2: bool,
 }
 
 /// Identity of the running bald binary: size and mtime of /proc/self/exe,

@@ -12,7 +12,7 @@ use bald_binary_read::nul_strings::NulStrings as MergeStringData;
 use bald_elf::{SHF_MERGE, SHF_STRINGS, SHF_TLS, SHF_WRITE};
 use bald_elf_abi::Shdr;
 use bald_input_cache_state::CacheRead;
-use bald_input_cache_store::mergescan;
+use bald_input_cache_store::{MERGE_SCAN_HASHED2, mergescan};
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_merge_core::sketch::ScanSketches;
@@ -37,15 +37,23 @@ pub struct MergePipeline<'link> {
     slots: Vec<std::sync::OnceLock<Vec<(SectionId, LargeScan<'link>)>>>,
     strip_debug: bool,
     has_scans: AtomicBool,
+    /// Record each fragment's second hash and feed `sketches`: only the
+    /// giant-link dedup uses either.
+    hash2: bool,
     sketches: ScanSketches<'link>,
 }
 
 impl<'link> MergePipeline<'link> {
-    pub fn new(n: usize, strip_debug: bool) -> Self {
+    /// `archive_bytes` are what the archive parse will scan; it decides
+    /// whether the giant-link dedup's second hash is worth recording.
+    pub fn new(n: usize, strip_debug: bool, archive_bytes: u64) -> Self {
+        let hash2 =
+            bald_performance_policy::merge::PRODUCTION.second_hash_for_archives(archive_bytes);
         Self {
             slots: (0..n).map(|_| std::sync::OnceLock::new()).collect(),
             strip_debug,
             has_scans: AtomicBool::new(false),
+            hash2,
             sketches: ScanSketches::default(),
         }
     }
@@ -82,6 +90,7 @@ impl<'link> MergePipeline<'link> {
                             obj,
                             section,
                             sketch,
+                            self.hash2,
                         )?,
                     ));
                 }
@@ -100,6 +109,9 @@ impl<'link> MergePipeline<'link> {
     }
 
     fn sketch(&self, name: &'link [u8]) -> Option<Sketch<'_, 'link>> {
+        if !self.hash2 {
+            return None;
+        }
         Some((&self.sketches, self.sketches.slot(name)?))
     }
 
@@ -167,11 +179,12 @@ fn bucket_by_shard<'link, const SHARDS: usize, const OFFSETS: usize>(
 /// Serve one merge section's scan from the warm-relink cache: walk the
 /// file's blob for a record with this section index, and check the shard
 /// count still matches. The tables are Pod slices into the cache mmap.
+/// Also says whether the cached records carry their second hash.
 fn cached_merge_scan<'link, const OFFSETS: usize>(
     cache_session: CacheRead<'link>,
     obj: &ObjectFile<'link>,
     section: SectionId,
-) -> Option<ScanSec<'link, OFFSETS>> {
+) -> Option<(ScanSec<'link, OFFSETS>, bool)> {
     let blob = mergescan(cache_session, obj.name)?;
     let section_len = obj.section_bytes(section.index()).ok()?.len() as u64;
     if blob.len() < 8 {
@@ -184,7 +197,9 @@ fn cached_merge_scan<'link, const OFFSETS: usize>(
     // the whole link's merge-byte volume. A cache recorded before an input
     // change may therefore carry the other width; reject it instead of
     // interpreting its first fragment bytes as additional offsets.
-    if rd(4)? != OFFSETS * size_of::<u32>() {
+    let width = rd(4)?;
+    let hashed2 = width & MERGE_SCAN_HASHED2 as usize != 0;
+    if width & !(MERGE_SCAN_HASHED2 as usize) != OFFSETS * size_of::<u32>() {
         return None;
     }
     let mut off = 8usize;
@@ -228,7 +243,7 @@ fn cached_merge_scan<'link, const OFFSETS: usize>(
                 }
                 *word |= bit;
             }
-            return Some((frags, offsets));
+            return Some(((frags, offsets), hashed2));
         }
         off = fbytes.1;
     }
@@ -346,7 +361,7 @@ fn finish_merge_string_hash(data: &[u8], len: usize, mut s0: u64, mut s1: u64) -
 /// `merge_hash2`) of that exact string.
 #[cfg(target_pointer_width = "64")]
 #[inline(always)]
-fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64, u64) {
+fn scan_merge_string_hash<const H2: bool>(strings: MergeStringData<'_>) -> (usize, u64, u64) {
     let data = strings.bytes();
     let mut s0 = FX_MERGE_SEED1;
     let mut s1 = FX_MERGE_SEED2;
@@ -357,7 +372,11 @@ fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64, u64) {
         (
             len,
             finish_merge_string_hash(data, len, s0, s1),
-            hash2_finish(data, len, u0, u1),
+            if H2 {
+                hash2_finish(data, len, u0, u1)
+            } else {
+                0
+            },
         )
     };
 
@@ -380,9 +399,11 @@ fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64, u64) {
                 let t = merge_hash_mix(s0 ^ w0, FX_MERGE_ZERO_GUARD ^ w1);
                 s0 = s1;
                 s1 = t;
-                let t = hash2_block(u0, w0, w1);
-                u0 = u1;
-                u1 = t;
+                if H2 {
+                    let t = hash2_block(u0, w0, w1);
+                    u0 = u1;
+                    u1 = t;
+                }
                 16 + z1
             };
             return finish(pos + rel + 1, s0, s1, u0, u1);
@@ -391,8 +412,10 @@ fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64, u64) {
         let t1 = merge_hash_mix(s1 ^ w2, FX_MERGE_ZERO_GUARD ^ w3);
         s0 = t0;
         s1 = t1;
-        u0 = hash2_block(u0, w0, w1);
-        u1 = hash2_block(u1, w2, w3);
+        if H2 {
+            u0 = hash2_block(u0, w0, w1);
+            u1 = hash2_block(u1, w2, w3);
+        }
         pos += 32;
     }
 
@@ -405,9 +428,11 @@ fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64, u64) {
         let t = merge_hash_mix(s0 ^ x, FX_MERGE_ZERO_GUARD ^ y);
         s0 = s1;
         s1 = t;
-        let t = hash2_block(u0, x, y);
-        u0 = u1;
-        u1 = t;
+        if H2 {
+            let t = hash2_block(u0, x, y);
+            u0 = u1;
+            u1 = t;
+        }
         pos += 16;
     }
 
@@ -416,7 +441,7 @@ fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64, u64) {
 
 #[cfg(not(target_pointer_width = "64"))]
 #[inline(always)]
-fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64, u64) {
+fn scan_merge_string_hash<const H2: bool>(strings: MergeStringData<'_>) -> (usize, u64, u64) {
     let data = strings.bytes();
     // Byte-at-a-time, as the 64-bit path's own tail scan already is: this
     // fallback exists for non-64-bit targets, and carrying a dependency for
@@ -424,7 +449,11 @@ fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64, u64) {
     let len = strings.first_nul_from(0) + 1;
     let mut h = FxHasher::default();
     h.write(&data[..len]);
-    (len, h.finish(), merge_hash2(&data[..len]))
+    (
+        len,
+        h.finish(),
+        if H2 { merge_hash2(&data[..len]) } else { 0 },
+    )
 }
 
 #[inline]
@@ -434,16 +463,18 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
     obj: &'link ObjectFile<'link>,
     section: SectionId,
     sketch: Option<Sketch<'_, 'link>>,
-) -> Result<(ScanSec<'link, OFFSETS>, bool)> {
+    hash2: bool,
+) -> Result<(ScanSec<'link, OFFSETS>, bool, bool)> {
     // Warm path: the fragment boundaries, hashes (FxHasher — unkeyed,
     // deterministic), and shard sort are pure functions of the section
     // bytes, all pinned by the file's validated cache entry.
-    if let Some(sec) = cached_merge_scan::<OFFSETS>(cache_session, obj, section) {
+    if let Some((sec, hashed2)) = cached_merge_scan::<OFFSETS>(cache_session, obj, section) {
         if let Some((sketches, _)) = sketch {
             sketches.mark_incomplete();
         }
-        return Ok((sec, true));
+        return Ok((sec, true, hashed2));
     }
+    let second = |b: &[u8]| if hash2 { merge_hash2(b) } else { 0 };
     let estimate = |h| {
         if let Some((sketches, slot)) = sketch {
             sketches.insert(slot, h);
@@ -484,7 +515,7 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
                     let h = hash(&data[start..=pos]);
                     v.push(FragStage {
                         h,
-                        h2: merge_hash2(&data[start..=pos]),
+                        h2: second(&data[start..=pos]),
                         len: (pos + 1 - start) as u32,
                     });
                     counts[shard_of::<SHARDS>(h)] += 1;
@@ -495,7 +526,11 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
         } else {
             while start < data.len() {
                 // Every suffix retains the sentinel proven by `strings`.
-                let (len, h, h2) = scan_merge_string_hash(strings.suffix(start));
+                let (len, h, h2) = if hash2 {
+                    scan_merge_string_hash::<true>(strings.suffix(start))
+                } else {
+                    scan_merge_string_hash::<false>(strings.suffix(start))
+                };
                 v.push(FragStage {
                     h,
                     h2,
@@ -507,7 +542,7 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
         }
         let sec = bucket_by_shard::<SHARDS, OFFSETS>(storage, &v, counts);
-        Ok((sec, false))
+        Ok((sec, false, hash2))
     } else {
         let entsize = (shdr.sh_entsize as usize).max(1);
         let count = data.len() / entsize;
@@ -518,14 +553,14 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
             let h = hash(&data[pos..pos + entsize]);
             *slot = FragStage {
                 h,
-                h2: merge_hash2(&data[pos..pos + entsize]),
+                h2: second(&data[pos..pos + entsize]),
                 len: entsize as u32,
             };
             counts[shard_of::<SHARDS>(h)] += 1;
             estimate(h);
         }
         let sec = bucket_by_shard::<SHARDS, OFFSETS>(storage, v, counts);
-        Ok((sec, false))
+        Ok((sec, false, hash2))
     }
 }
 
@@ -540,6 +575,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
     cache_session: CacheRead<'link>,
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
+    hash2: bool,
 ) -> Result<ScannedSections<'link, OFFSETS>> {
     struct WholeKey<'link> {
         h: u64,
@@ -594,6 +630,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
                 files[section.file().index()],
                 section.section(),
                 None,
+                hash2,
             )
         }))?;
         return Ok(ScannedSections {
@@ -671,7 +708,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
         }
         (representatives, scan_indices, unique)
     };
-    let unique_scans: Vec<(ScanSec<'link, OFFSETS>, bool)> =
+    let unique_scans: Vec<(ScanSec<'link, OFFSETS>, bool, bool)> =
         par_collect_ok(unique.par_iter().map(|&si| {
             let section = merge_inputs[si.index()];
             scan_merge_section_obj::<SHARDS, OFFSETS>(
@@ -680,6 +717,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
                 files[section.file().index()],
                 section.section(),
                 None,
+                hash2,
             )
         }))?;
     let sections = representatives
@@ -689,12 +727,12 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
         .map(|(si, (&rep, scan))| {
             if si != rep.index() {
                 let section = merge_inputs[si];
-                if let Some(sec) = cached_merge_scan::<OFFSETS>(
+                if let Some((sec, hashed2)) = cached_merge_scan::<OFFSETS>(
                     cache_session,
                     files[section.file().index()],
                     section.section(),
                 ) {
-                    return (sec, true);
+                    return (sec, true, hashed2);
                 }
             }
             unique_scans[scan.index()]
@@ -725,6 +763,7 @@ fn scan_merge_sections_large_pipelined<'link>(
             cache_session,
             files,
             merge_inputs,
+            pipeline.hash2,
         );
     }
     let sections = par_collect_ok(merge_inputs.par_iter().map(
@@ -742,6 +781,7 @@ fn scan_merge_sections_large_pipelined<'link>(
                 obj,
                 section.section(),
                 pipeline.sketch(output_name(name)),
+                pipeline.hash2,
             )
         },
     ))?;
@@ -761,11 +801,6 @@ fn merge_input_bytes(files: &[FileRef], merge_inputs: &[InputSectionId]) -> u64 
         .sum()
 }
 
-#[inline]
-fn use_large_merge_shards(files: &[FileRef], merge_inputs: &[InputSectionId]) -> bool {
-    bald_performance_policy::merge::PRODUCTION.large_shards(merge_input_bytes(files, merge_inputs))
-}
-
 pub fn scan_merge_sections_dispatch<'link>(
     storage: &'link LinkStorage,
     cache_session: CacheRead<'link>,
@@ -773,12 +808,15 @@ pub fn scan_merge_sections_dispatch<'link>(
     merge_inputs: &[InputSectionId],
 ) -> Result<ScannedSectionsAny<'link>> {
     validate_merge_id_capacity(merge_inputs.len())?;
-    if use_large_merge_shards(files, merge_inputs) {
+    let policy = bald_performance_policy::merge::PRODUCTION;
+    let bytes = merge_input_bytes(files, merge_inputs);
+    if policy.large_shards(bytes) {
         scan_merge_sections::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
             storage,
             cache_session,
             files,
             merge_inputs,
+            policy.second_hash_for_merge(bytes),
         )
         .map(ScannedSectionsAny::Large)
     } else {
@@ -787,6 +825,7 @@ pub fn scan_merge_sections_dispatch<'link>(
             cache_session,
             files,
             merge_inputs,
+            false,
         )
         .map(ScannedSectionsAny::Small)
     }
@@ -821,6 +860,7 @@ pub fn scan_merge_sections_dispatch_pipelined<'link>(
             cache_session,
             files,
             merge_inputs,
+            false,
         )
         .map(ScannedSectionsAny::Small)
     }
@@ -909,7 +949,9 @@ mod tests {
             data.push(0);
 
             let validated = MergeStringData::new(&data).unwrap();
-            let (got_len, got_hash, got_hash2) = scan_merge_string_hash(validated);
+            let (got_len, got_hash, got_hash2) = scan_merge_string_hash::<true>(validated);
+            let (_, plain_hash, _) = scan_merge_string_hash::<false>(validated);
+            assert_eq!(plain_hash, got_hash, "length {len}");
             let mut expected = FxHasher::default();
             expected.write(&data[..len]);
             assert_eq!(got_len, len, "length {len}");

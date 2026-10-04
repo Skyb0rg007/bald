@@ -597,6 +597,10 @@ fn replace_cache_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
 }
 
+/// Set in a merge-scan blob's width tag when its fragment records carry their
+/// second hash.
+pub const MERGE_SCAN_HASHED2: u32 = 1 << 31;
+
 /// Merge-scan blob: `u32 nsecs, u32 offsets_bytes`, then per section `u32 shndx,
 /// u32 nfrags, offsets bytes, pad-to-8, frags bytes` — frag tables carry
 /// u64 hashes, so every frags run starts 8-aligned within the 8-aligned
@@ -660,7 +664,11 @@ impl<'records, 'link> MergeScanEncodePlan<'records, 'link> {
             Some(())
         };
         write(buf, 0, &self.section_count.to_le_bytes())?;
-        write(buf, 4, &self.offsets_bytes.to_le_bytes())?;
+        // The width tag's top bit says every fragment record carries its
+        // second hash.
+        let hashed2 = self.sections.iter().all(|section| section.hashed2);
+        let width = self.offsets_bytes | if hashed2 { MERGE_SCAN_HASHED2 } else { 0 };
+        write(buf, 4, &width.to_le_bytes())?;
         let mut offset = 8usize;
         for section in self.sections {
             write(buf, offset, &section.shndx.get().to_le_bytes())?;
@@ -726,22 +734,26 @@ mod mergescan_tests {
     #[test]
     fn encoded_blob_records_the_offset_table_width() {
         static OFFSETS: [u8; 36] = [0; 36];
-        static FRAGS: [u8; 20] = [0; 20];
-        let secs = [MergeScanSec {
-            shndx: bald_input_types::SectionId::from_u32(7),
-            nfrags: 1,
-            offsets: &OFFSETS,
-            frags: &FRAGS,
-        }];
-        let plan = MergeScanEncodePlan::new(&secs).unwrap();
-        let mut short = vec![0; plan.encoded_len() - 1];
-        assert!(plan.encode_into(&mut short).is_none());
-        let mut blob = vec![0; plan.encoded_len()];
-        plan.encode_into(&mut blob).unwrap();
-        assert_eq!(u32::from_le_bytes(blob[0..4].try_into().unwrap()), 1);
-        assert_eq!(
-            u32::from_le_bytes(blob[4..8].try_into().unwrap()),
-            OFFSETS.len() as u32
-        );
+        static FRAGS: [u8; 28] = [0; 28];
+        for hashed2 in [false, true] {
+            let secs = [MergeScanSec {
+                shndx: bald_input_types::SectionId::from_u32(7),
+                nfrags: 1,
+                offsets: &OFFSETS,
+                frags: &FRAGS,
+                hashed2,
+            }];
+            let plan = MergeScanEncodePlan::new(&secs).unwrap();
+            let mut short = vec![0; plan.encoded_len() - 1];
+            assert!(plan.encode_into(&mut short).is_none());
+            let mut blob = vec![0; plan.encoded_len()];
+            plan.encode_into(&mut blob).unwrap();
+            assert_eq!(u32::from_le_bytes(blob[0..4].try_into().unwrap()), 1);
+            let flag = if hashed2 { MERGE_SCAN_HASHED2 } else { 0 };
+            assert_eq!(
+                u32::from_le_bytes(blob[4..8].try_into().unwrap()),
+                OFFSETS.len() as u32 | flag
+            );
+        }
     }
 }

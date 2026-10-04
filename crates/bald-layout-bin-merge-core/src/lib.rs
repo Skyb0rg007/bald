@@ -12,7 +12,7 @@ use hashbrown::HashTable;
 use rustc_hash::FxHasher;
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_layout_merge_types::MergeWrite;
+use bald_layout_merge_types::{MergeFrag, MergeWrite};
 use bald_parallel_write::SharedInit;
 
 /// Dedup shard counts. Fragments partition by content, so the merge layout
@@ -208,11 +208,13 @@ fn rehash_dedup_entry(e: &DedupEntry) -> u64 {
 /// bits hold its shard-local output offset.
 pub const DEDUP_OWNED: u32 = 1 << 31;
 
-/// Where one shard slice's dedup results go: the shared result slots and the
-/// slot of the slice's first fragment. Results follow scan order, so each
-/// shard fills one contiguous run instead of scattering a 16-byte record per
-/// fragment by original index, which cost memory bandwidth on giant debug
-/// links (each cache line was written by several shards at different times).
+/// Where one giant-link shard slice's dedup results go: the shared result
+/// slots and the slot of the slice's first fragment. Results follow scan
+/// order, so each shard fills one contiguous run instead of scattering a
+/// 16-byte record per fragment by original index, which cost memory bandwidth
+/// on giant debug links (each cache line was written by several shards at
+/// different times). Smaller links, whose tables stay in cache, write
+/// `MergeFrag` records directly and skip the expansion pass.
 pub type DedupResults<'a> = (SharedInit<'a, u32>, usize);
 
 #[inline(always)]
@@ -231,7 +233,7 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
     own: &[FragScan],
     data: &'link [u8],
     table: &mut HashTable<DedupEntry>,
-    (output, first): DedupResults<'_>,
+    (output, shard): (SharedInit<'_, MergeFrag>, u8),
     align: u64,
     local: &mut u64,
     mut writes: Option<&mut Vec<MergeWrite<'link>>>,
@@ -252,7 +254,10 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
     // route to one shard. Remember the
     // one-byte fragment this call last resolved so repeats skip the probe.
     let mut last_byte: Option<(u8, u32)> = None;
-    for (index, &FragScan { h, in_off, len, .. }) in own.iter().enumerate() {
+    for &FragScan {
+        h, fi, in_off, len, ..
+    } in own
+    {
         debug_assert!(in_off as usize + len as usize <= data.len());
         // Fresh scans construct each range while walking `data`; cached scans
         // validate it once at decode.
@@ -262,9 +267,19 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
             && let Some((byte, out)) = last_byte
             && frag[0] == byte
         {
-            debug_assert!(first + index < output.len());
-            // SAFETY: the slot is in bounds, and this shard is its only writer.
-            unsafe { output.write(first + index, dedup_result(out.into(), false)) };
+            // SAFETY: `fi < output.len`, and this shard is the only writer.
+            unsafe {
+                output.write(
+                    fi.index(),
+                    MergeFrag {
+                        in_off,
+                        out_off: out,
+                        len,
+                        owned: false,
+                        shard,
+                    },
+                );
+            }
             continue;
         }
         let (out, owned) = match table.entry(
@@ -303,20 +318,32 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
         if len == 1 {
             last_byte = Some((frag[0], out as u32));
         }
-        debug_assert!(first + index < output.len());
-        // SAFETY: the slot is in bounds, and this shard is its only writer.
-        unsafe { output.write(first + index, dedup_result(out, owned)) };
+        debug_assert!(fi.index() < output.len());
+        // SAFETY: `fi < output.len`, and this shard is the only writer of this slot.
+        unsafe {
+            output.write(
+                fi.index(),
+                MergeFrag {
+                    in_off,
+                    out_off: out as u32,
+                    len,
+                    owned,
+                    shard,
+                },
+            );
+        }
     }
 }
 
 /// Giant duplicate-heavy string populations use the same first-occurrence
 /// semantics as `dedup_fragment_slice`, but identify equal fragments by
-/// their 128-bit scan hash and length instead of comparing bytes. Keep this
-/// as a separate hot-loop clone: adding a per-candidate route to the
-/// established loop costs smaller links, and also discards that loop's
-/// retained PGO data.
+/// their 128-bit hash and length instead of comparing bytes. `SCAN_H2` says
+/// the scan recorded each fragment's second hash; otherwise it is computed
+/// here from the fragment's bytes. Keep this as a separate hot-loop clone:
+/// adding a per-candidate route to the established loop costs smaller links,
+/// and also discards that loop's retained PGO data.
 #[inline(never)]
-pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool>(
+pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool, const SCAN_H2: bool>(
     own: &[FragScan],
     data: &'link [u8],
     table: &mut long_table::Table<'link>,
@@ -342,11 +369,27 @@ pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool>(
     {
         if let Some(next) = own.get(index + 8) {
             table.prefetch(next.h);
+            #[cfg(target_arch = "x86_64")]
+            if !SCAN_H2 {
+                use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+                // SAFETY: scans validate the full fragment range. These hints
+                // only name bytes in that range (or its legal one-past
+                // pointer when empty); they neither read past the mapping nor
+                // change contents.
+                unsafe {
+                    let address = data.as_ptr().add(next.in_off as usize);
+                    _mm_prefetch(address.cast(), _MM_HINT_T0);
+                    if next.len > 64 {
+                        _mm_prefetch(address.add(64).cast(), _MM_HINT_T0);
+                    }
+                }
+            }
         }
         debug_assert!(in_off as usize + len as usize <= data.len());
         // SAFETY: fresh scans construct the range and cached scans validate it.
         let frag =
             unsafe { std::slice::from_raw_parts(data.as_ptr().add(in_off as usize), len as usize) };
+        let h2 = if SCAN_H2 { h2 } else { merge_hash2(frag) };
         let (out, owned) = table.get_or_insert::<CHECK_ALIGN>((h, h2), frag, align, local);
         if owned && let Some(writes) = writes.as_mut() {
             let write = MergeWrite::new(frag, out as u32);
@@ -364,7 +407,9 @@ pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool>(
 pub type ScanSec<'link, const OFFSETS: usize> = (&'link [FragScan], &'link [u32; OFFSETS]);
 
 pub struct ScannedSections<'link, const OFFSETS: usize> {
-    pub sections: Vec<(ScanSec<'link, OFFSETS>, bool)>,
+    /// Each scan, whether it came from the warm-relink cache, and whether it
+    /// recorded its fragments' second hash (`FragScan::h2`).
+    pub sections: Vec<(ScanSec<'link, OFFSETS>, bool, bool)>,
     /// First byte-identical section with the same output name and fragment
     /// grammar. A representative points to itself.
     pub representatives: Vec<MergeInputId>,
@@ -376,6 +421,8 @@ pub struct DedupScans<'link, const OFFSETS: usize> {
     pub sections: Vec<ScanSec<'link, OFFSETS>>,
     pub representatives: Vec<MergeInputId>,
     pub estimates: Option<sketch::NameEstimates<'link>>,
+    /// Every scan recorded its fragments' second hash (`FragScan::h2`).
+    pub hashed2: bool,
 }
 
 pub enum ScannedSectionsAny<'link> {
@@ -383,4 +430,4 @@ pub enum ScannedSectionsAny<'link> {
     Large(ScannedSections<'link, LARGE_MERGE_OFFSETS>),
 }
 
-pub type LargeScan<'link> = (ScanSec<'link, LARGE_MERGE_OFFSETS>, bool);
+pub type LargeScan<'link> = (ScanSec<'link, LARGE_MERGE_OFFSETS>, bool, bool);

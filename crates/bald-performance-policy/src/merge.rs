@@ -10,6 +10,8 @@ pub struct MergePolicy {
     cardinality_min_fragments: usize,
     discovered_write_min_fragments: usize,
     discovered_write_chunk_fragments: usize,
+    second_hash_min_archive_bytes: u64,
+    second_hash_min_merge_bytes: u64,
 }
 
 pub const PRODUCTION: MergePolicy = MergePolicy {
@@ -21,9 +23,25 @@ pub const PRODUCTION: MergePolicy = MergePolicy {
     cardinality_min_fragments: 32 << 20,
     discovered_write_min_fragments: 2_048,
     discovered_write_chunk_fragments: 512,
+    second_hash_min_archive_bytes: 1 << 30,
+    second_hash_min_merge_bytes: 512 << 20,
 };
 
 impl MergePolicy {
+    /// Whether merge scans record a second fragment hash, which only the
+    /// giant-link dedup (`long_compare`) uses. Decided before scanning, from
+    /// the archive bytes an archive-parse pipeline will scan, or else from
+    /// the merge input bytes. A wrong guess costs speed, never correctness.
+    #[inline]
+    pub fn second_hash_for_archives(self, archive_bytes: u64) -> bool {
+        archive_bytes >= self.second_hash_min_archive_bytes
+    }
+
+    #[inline]
+    pub fn second_hash_for_merge(self, merge_bytes: u64) -> bool {
+        merge_bytes >= self.second_hash_min_merge_bytes
+    }
+
     #[inline]
     pub fn large_shards(self, bytes: u64) -> bool {
         bytes >= self.large_shards_min_bytes
