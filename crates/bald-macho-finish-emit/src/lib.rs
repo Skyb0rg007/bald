@@ -25,7 +25,7 @@ pub struct EmitContext<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub dylibs: &'a [MachoDylib],
     pub placements: &'a MachoPlacements,
-    pub names: &'a NameTable,
+    pub names: &'a NameTable<'a>,
     pub object_names: &'a ObjectNames,
     pub globals: &'a FxHashMap<NameId, Def>,
     pub hidden_weak: &'a FxHashSet<NameId>,

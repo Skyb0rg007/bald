@@ -36,7 +36,7 @@ pub(super) struct AddressImports<'a> {
 }
 
 pub(super) struct AddressSymbols<'a> {
-    pub names: &'a NameTable,
+    pub names: &'a NameTable<'a>,
     pub alias_common_targets: FxHashMap<NameId, NameId>,
     pub globals: &'a mut FxHashMap<NameId, Def>,
 }

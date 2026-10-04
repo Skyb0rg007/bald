@@ -44,49 +44,70 @@ impl NameId {
     }
 }
 
-/// Owns each distinct Mach-O symbol name exactly once for the duration of a link.
+/// Each distinct Mach-O symbol name exactly once for the duration of a link.
 ///
-/// The hash table stores compact IDs rather than another owned copy of each key.
+/// The hash table stores compact IDs rather than another copy of each key.
 /// Resolving an ID is a direct vector index and interning does not allocate for an
-/// already-seen name.
+/// already-seen name. Input symbol names are borrowed from the inputs, which
+/// outlive the link: copying them made interning a fifth slower.
 #[derive(Default)]
-pub struct NameTable {
-    storage: NameStorage,
+pub struct NameTable<'n> {
+    storage: NameStorage<'n>,
     ids: HashTable<NameId>,
 }
 
-/// Every name's bytes, back to back in one allocation.
-#[derive(Default)]
-struct NameStorage {
-    bytes: Vec<u8>,
-    /// `ends[i]` is where name `i` ends in `bytes`.
-    ends: Vec<usize>,
-    hashes: Vec<u64>,
+/// Where a name's bytes live.
+#[derive(Clone, Copy)]
+enum Stored<'n> {
+    Borrowed(&'n [u8]),
+    /// A range of `NameStorage::copied`.
+    Copied(usize, usize),
 }
 
-impl NameStorage {
+#[derive(Default)]
+struct NameStorage<'n> {
+    names: Vec<Stored<'n>>,
+    /// Names interned from transient buffers, back to back.
+    copied: Vec<u8>,
+    hashes: Vec<u64>,
+    bytes: usize,
+}
+
+impl<'n> NameStorage<'n> {
     #[inline]
     fn get(&self, index: usize) -> &[u8] {
-        let start = index
-            .checked_sub(1)
-            .map_or(0, |previous| self.ends[previous]);
-        &self.bytes[start..self.ends[index]]
+        match self.names[index] {
+            Stored::Borrowed(name) => name,
+            Stored::Copied(start, end) => &self.copied[start..end],
+        }
     }
 
     #[inline]
-    fn push(&mut self, name: &[u8], hash: u64) {
-        self.bytes.extend_from_slice(name);
-        self.ends.push(self.bytes.len());
+    fn push(&mut self, name: Stored<'n>, hash: u64, len: usize) {
+        self.names.push(name);
         self.hashes.push(hash);
+        self.bytes += len;
+    }
+
+    #[inline]
+    fn push_borrowed(&mut self, name: &'n [u8], hash: u64) {
+        self.push(Stored::Borrowed(name), hash, name.len());
+    }
+
+    #[inline]
+    fn push_copied(&mut self, name: &[u8], hash: u64) {
+        let start = self.copied.len();
+        self.copied.extend_from_slice(name);
+        self.push(Stored::Copied(start, self.copied.len()), hash, name.len());
     }
 }
 
-impl bald_name_table::NameEntry<NameStorage> for NameId {
+impl<'n> bald_name_table::NameEntry<NameStorage<'n>> for NameId {
     type Id = Self;
-    fn name<'a>(&'a self, storage: &'a NameStorage) -> &'a [u8] {
+    fn name<'a>(&'a self, storage: &'a NameStorage<'n>) -> &'a [u8] {
         storage.get(self.index())
     }
-    fn hash(&self, storage: &NameStorage) -> u64 {
+    fn hash(&self, storage: &NameStorage<'n>) -> u64 {
         storage.hashes[self.index()]
     }
     fn id(&self) -> Self {
@@ -142,37 +163,48 @@ impl ObjectNames {
     }
 }
 
-impl NameTable {
-    /// A table with room for `names` distinct names of `bytes` total bytes
-    /// before it grows.
-    pub fn with_capacity(names: usize, bytes: usize) -> Self {
+impl<'n> NameTable<'n> {
+    /// A table with room for `names` distinct names before it grows.
+    pub fn with_capacity(names: usize) -> Self {
         Self {
             storage: NameStorage {
-                bytes: Vec::with_capacity(bytes),
-                ends: Vec::with_capacity(names),
+                names: Vec::with_capacity(names),
                 hashes: Vec::with_capacity(names),
+                ..NameStorage::default()
             },
             ids: HashTable::with_capacity(names),
         }
     }
 
+    /// Intern a name from a transient buffer, copying it on a miss.
     #[inline]
     pub fn intern_unchecked(&mut self, name: &[u8]) -> NameId {
-        self.intern_hashed_unchecked(name, name_hash(name))
-    }
-
-    /// `hash` must be the result of `name_hash(name)`.
-    #[inline]
-    pub fn intern_hashed_unchecked(&mut self, name: &[u8], hash: u64) -> NameId {
+        let hash = name_hash(name);
         bald_name_table::intern(
             &mut self.ids,
             &mut self.storage,
             hash,
             name,
             |storage, name, next| {
-                let id = NameId::from_usize_unchecked(next);
-                storage.push(name, hash);
-                Some(id)
+                storage.push_copied(name, hash);
+                Some(NameId::from_usize_unchecked(next))
+            },
+        )
+        .expect("unchecked interning always supplies an ID")
+    }
+
+    /// Intern a name that lives as long as the table, borrowing it.
+    /// `hash` must be the result of `name_hash(name)`.
+    #[inline]
+    pub fn intern_hashed_unchecked(&mut self, name: &'n [u8], hash: u64) -> NameId {
+        bald_name_table::intern(
+            &mut self.ids,
+            &mut self.storage,
+            hash,
+            name,
+            |storage, name, next| {
+                storage.push_borrowed(name, hash);
+                Some(NameId::from_usize_unchecked(next))
             },
         )
         .expect("unchecked interning always supplies an ID")
@@ -189,7 +221,7 @@ impl NameTable {
             name,
             |storage, name, next| {
                 let id = NameId(u32::try_from(next).ok()?);
-                storage.push(name, hash);
+                storage.push_copied(name, hash);
                 Some(id)
             },
         )
@@ -213,22 +245,22 @@ impl NameTable {
 
     #[inline]
     pub fn len(&self) -> usize {
-        self.storage.ends.len()
+        self.storage.names.len()
     }
 
     /// Total bytes of every distinct name.
     #[inline]
     pub fn name_bytes(&self) -> usize {
-        self.storage.bytes.len()
+        self.storage.bytes
     }
 
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.storage.ends.is_empty()
+        self.storage.names.is_empty()
     }
 }
 
-impl Index<NameId> for NameTable {
+impl Index<NameId> for NameTable<'_> {
     type Output = [u8];
 
     #[inline]
@@ -257,8 +289,8 @@ mod tests {
 
     #[test]
     fn names_and_hashes_survive_growth_and_reused_source_buffers() {
-        let mut table = NameTable::default();
         let mut expected = Vec::new();
+        let mut table = NameTable::default();
         for i in 0..4096 {
             let mut name = format!("_function_{i}_{}", "x".repeat(i % 127)).into_bytes();
             let id = table.intern_unchecked(&name);
@@ -270,8 +302,23 @@ mod tests {
             assert_eq!(table.find(&name), Some(id));
             assert_eq!(table.hash(id), name_hash(&name));
             assert_eq!(table.intern_unchecked(&name), id);
-            assert_eq!(table.intern_hashed_unchecked(&name, name_hash(&name)), id);
         }
+    }
+
+    #[test]
+    fn borrowed_and_copied_names_share_one_table() {
+        let input = b"_borrowed_copied".to_vec();
+        let mut table = NameTable::with_capacity(2);
+        let borrowed = table.intern_hashed_unchecked(&input[..9], name_hash(&input[..9]));
+        let copied = table.intern_unchecked(b"_copied");
+        assert_eq!(table.intern_unchecked(b"_borrowed"), borrowed);
+        assert_eq!(
+            table.intern_hashed_unchecked(&input[9..], name_hash(&input[9..])),
+            copied
+        );
+        assert_eq!(&table[borrowed], b"_borrowed");
+        assert_eq!(&table[copied], b"_copied");
+        assert_eq!(table.name_bytes(), 16);
     }
 
     #[test]

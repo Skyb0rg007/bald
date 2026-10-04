@@ -245,7 +245,7 @@ fn select_bitcode_archive_members(
 }
 
 struct LtoPreserveSet {
-    names: NameTable,
+    names: NameTable<'static>,
     ids: Vec<NameId>,
 }
 

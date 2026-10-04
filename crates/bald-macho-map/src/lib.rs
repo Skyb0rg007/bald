@@ -13,7 +13,7 @@ pub struct MapInputs<'a> {
     pub out_secs: &'a [OutSec],
     pub sec_order: &'a [OutputSectionId],
     pub placements: &'a MachoPlacements,
-    pub names: &'a NameTable,
+    pub names: &'a NameTable<'a>,
     pub common_syms: &'a [(NameId, u64, u8)],
 }
 

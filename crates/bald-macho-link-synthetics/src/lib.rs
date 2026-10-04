@@ -16,7 +16,7 @@ pub struct SyntheticRequest<'a> {
     pub sectcreate: &'a [(String, String, Vec<u8>)],
     pub has_init: bool,
     pub out_secs: &'a mut Vec<OutSec>,
-    pub names: &'a NameTable,
+    pub names: &'a NameTable<'a>,
     pub tlvp_names: &'a [NameId],
     pub objc_stub_names: &'a [NameId],
     pub stub_names: &'a [NameId],

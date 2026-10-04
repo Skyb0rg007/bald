@@ -23,7 +23,7 @@ pub struct SymtabInputs<'a> {
     pub sec_order: &'a [OutputSectionId],
     pub placements: &'a MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
-    pub names: &'a NameTable,
+    pub names: &'a NameTable<'a>,
     pub object_names: &'a ObjectNames,
     pub common_syms: &'a [(NameId, u64, u8)],
     pub import_syms: &'a [NameId],
@@ -276,7 +276,7 @@ impl<'data> SymtabBuilder<'data> {
 
     fn intern_pending<'s>(
         &mut self,
-        names: &'s NameTable,
+        names: &'s NameTable<'s>,
         name: &'s records::Name<'_>,
         pending: &mut Pending<'s>,
     ) -> Result<u32> {

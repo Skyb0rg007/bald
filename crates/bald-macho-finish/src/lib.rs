@@ -37,7 +37,7 @@ pub struct FinishLink<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub placements: &'a MachoPlacements,
     pub folds: &'a bald_macho_atoms::Folds,
-    pub names: &'a NameTable,
+    pub names: &'a NameTable<'a>,
     pub object_names: &'a ObjectNames,
     pub globals: &'a FxHashMap<NameId, Def>,
     pub hidden_weak: &'a FxHashSet<NameId>,

@@ -34,7 +34,7 @@ pub(super) struct ImageOptions<'a> {
 pub(super) struct ImageLink<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub placements: &'a MachoPlacements,
-    pub names: &'a NameTable,
+    pub names: &'a NameTable<'a>,
     pub globals: &'a FxHashMap<NameId, Def>,
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
 }
@@ -66,7 +66,7 @@ pub(super) struct BuiltImage {
 }
 
 struct LinkView<'a> {
-    names: &'a NameTable,
+    names: &'a NameTable<'a>,
     globals: &'a FxHashMap<NameId, Def>,
     placements: &'a MachoPlacements,
     objects: &'a [MachoObject<'a>],

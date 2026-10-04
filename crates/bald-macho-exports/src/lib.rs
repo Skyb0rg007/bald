@@ -18,7 +18,7 @@ pub struct ExportInputs<'a, 'image> {
     pub hidden_weak: &'a FxHashSet<NameId>,
     pub object_names: &'a ObjectNames,
     pub common_symbols: &'a [(NameId, u64, u8)],
-    pub names: &'a NameTable,
+    pub names: &'a NameTable<'a>,
     pub aliases: &'a [(String, String)],
     pub exported: Option<&'a [String]>,
     pub unexported: Option<&'a [String]>,
@@ -181,7 +181,7 @@ pub struct WeakDefinitionInputs<'a> {
     pub globals: &'a FxHashMap<NameId, Def>,
     pub hidden_weak: &'a FxHashSet<NameId>,
     pub object_names: &'a ObjectNames,
-    pub names: &'a NameTable,
+    pub names: &'a NameTable<'a>,
     pub exported: Option<&'a [String]>,
     pub unexported: Option<&'a [String]>,
     /// Names linked dylibs export as weak definitions.

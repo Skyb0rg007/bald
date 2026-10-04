@@ -19,7 +19,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub struct DyldContext<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub placements: &'a MachoPlacements,
-    pub names: &'a NameTable,
+    pub names: &'a NameTable<'a>,
     pub object_names: &'a ObjectNames,
     pub import_ordinals: &'a FxHashMap<NameId, DylibOrdinal>,
     pub weak_imports: &'a FxHashSet<NameId>,

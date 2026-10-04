@@ -17,21 +17,21 @@ pub struct Plan {
     pub hidden_weak: FxHashSet<NameId>,
 }
 
-pub struct ResolveInputs<'a> {
+pub struct ResolveInputs<'a, 'n> {
     pub aliases: &'a [(String, String)],
     pub objects: &'a [MachoObject<'a>],
     pub base: u64,
     pub dylib: bool,
     pub dylib_uses: &'a [bald_macho_core::DylibUse],
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
-    pub names: &'a mut NameTable,
+    pub names: &'a mut NameTable<'n>,
     pub object_names: &'a ObjectNames,
     pub demangle: bool,
     /// Dead-strip liveness, which drops commons nothing live names.
     pub live: Option<&'a bald_macho_live::LiveSections>,
 }
 
-pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
+pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     let ResolveInputs {
         aliases,
         objects,

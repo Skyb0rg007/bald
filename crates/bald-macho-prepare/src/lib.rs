@@ -16,7 +16,7 @@ pub struct Prepared<'link> {
     pub stub_size: usize,
     pub mode: OutputMode,
     pub dylib_uses: Vec<bald_macho_core::DylibUse>,
-    pub names: NameTable,
+    pub names: NameTable<'link>,
     pub object_names: ObjectNames,
     pub import_ordinal: FxHashMap<NameId, DylibOrdinal>,
     pub flat_ok: bool,
@@ -123,15 +123,9 @@ pub fn prepare<'link>(
         use rayon::prelude::*;
         objects.par_iter().map(MachoObject::symbol_names).collect()
     };
-    // Most symbols repeat a name: half the count, and every name's bytes,
-    // bound a large link's distinct names without regrowing.
-    let name_bytes: usize = {
-        use rayon::prelude::*;
-        (symbol_names.par_iter())
-            .map(|names| names.iter().map(|(name, _)| name.len()).sum::<usize>())
-            .sum()
-    };
-    let mut names = NameTable::with_capacity(total_symbols / 2, name_bytes);
+    // Most symbols repeat a name: half the count bounds a large link's
+    // distinct names without regrowing.
+    let mut names = NameTable::with_capacity(total_symbols / 2);
     let atom_options = atoms::AtomOptions {
         icf: opts.icf,
         dead_strip: opts.dead_strip,

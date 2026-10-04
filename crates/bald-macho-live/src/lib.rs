@@ -143,7 +143,7 @@ pub fn compute_with_edges(
     live
 }
 
-fn index_names(objects: &[MachoObject]) -> (NameTable, ObjectNames) {
+fn index_names(objects: &[MachoObject]) -> (NameTable<'static>, ObjectNames) {
     let mut names = NameTable::default();
     let mut object_names = ObjectNames::with_capacity(
         objects.len(),
