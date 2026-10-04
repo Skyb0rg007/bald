@@ -38,16 +38,22 @@ pub fn configure(input_bytes: u64) {
             // Large debug links can require roughly half their input size in
             // anonymous metadata. Leave the ordinary policy alone when that
             // working set fits in a quarter of high-order memory. Beyond that,
-            // output page cache and small-page faults split the remaining
-            // free blocks, and unbounded advice turns into synchronous
-            // compaction. Cap all advice at half of free huge memory: small
-            // pages cost a fault each and, at exit, an LRU-locked free each
-            // (Chrome debug holds 15 GiB). Three quarters stalled arm64
-            // Chrome debug on compaction; a quarter left most links slower.
+            // the output's page cache splits the remaining free blocks first,
+            // and advised faults turn into synchronous compaction and direct
+            // reclaim. Cap advice at half of free huge memory (Chrome debug
+            // holds 15 GiB of small pages otherwise; three quarters stalled
+            // arm64 Chrome debug). When even all of it would not cover the
+            // working set, give advice up: on an i9 whose page cache held the
+            // corpus, TensorFlow debug after another giant link took 4.9 s
+            // with ~2,900 compaction stalls against 4.1 s without advice.
             if input_bytes / 2 <= bytes as u64 / 4 {
                 return;
             }
-            let total = bytes / 2;
+            let total = if (bytes as u64) < input_bytes / 2 {
+                0
+            } else {
+                bytes / 2
+            };
             HEAP.store(total / 3 / HUGE * HUGE, Ordering::Relaxed);
             ARENA.store(total * 2 / 3 / HUGE * HUGE, Ordering::Relaxed);
         }
