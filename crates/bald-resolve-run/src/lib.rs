@@ -506,14 +506,29 @@ fn diagnose_undefined<'link>(
     for &(index, _, _) in &candidates {
         candidate[index.index()] = true;
     }
+    // Discarded references only excuse a hidden or protected candidate, and
+    // only non-allocated sections (debug information above all) hold most
+    // relocations of a debug link. Skip those unless one can matter.
+    let need_dead = candidates.iter().any(|&(_, _, visibility)| visibility != 0);
     let per_file: Vec<(Vec<GlobalId>, Vec<GlobalId>)> = inputs
         .files
         .par_iter()
         .enumerate()
         .map(|(file_index, object)| {
             let (mut live, mut dead_refs) = (Vec::new(), Vec::new());
+            // A file whose symbol table names no candidate can't reference one.
+            if !file_globals[file_index]
+                .iter()
+                .any(|global| candidate[global.index()])
+            {
+                return (live, dead_refs);
+            }
             for section in 0..object.sections.len() {
-                let dead = object.sections[section].sh_flags & SHF_ALLOC == 0
+                let unallocated = object.sections[section].sh_flags & SHF_ALLOC == 0;
+                if unallocated && !need_dead {
+                    continue;
+                }
+                let dead = unallocated
                     || inputs.discarded[file_index]
                         .as_ref()
                         .is_some_and(|mask| mask[section]);
