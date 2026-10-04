@@ -16,9 +16,18 @@ pub fn record_after_link<'link>(
         return;
     };
     let snapshot_path = path_beside(cache);
+    let state_path = bald_macho_incr_state::path_beside(cache);
     context.defer(move |context| {
         if save(context, &inputs, &source, &output, &snapshot_path).is_none() {
             let _ = std::fs::remove_file(&snapshot_path);
+        }
+        // An incremental image's state, without which a later link cannot
+        // re-place changed objects; a stale one names another UUID.
+        let state = read_head(&output)
+            .and_then(|head| image_uuid(&head))
+            .and_then(|uuid| bald_macho_incr::record::record(uuid, &source));
+        if state.and_then(|state| state.save(&state_path)).is_none() {
+            let _ = std::fs::remove_file(&state_path);
         }
     });
 }

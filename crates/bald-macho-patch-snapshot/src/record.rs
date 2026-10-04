@@ -20,6 +20,21 @@ pub struct PatchSource<'link> {
     pub folds: Folds,
     /// Each output section's file offset, by output section index.
     pub section_offsets: Vec<u64>,
+    /// What an `--incremental` image's state also reads.
+    pub incremental: Option<IncrementalSource<'link>>,
+}
+
+/// The rest of a finished incremental link: its names, definitions, output
+/// sections and import slots (docs/macho-incremental.md).
+pub struct IncrementalSource<'link> {
+    pub names: bald_macho_names::NameTable<'link>,
+    pub object_names: bald_macho_names::ObjectNames,
+    pub globals: FxHashMap<bald_macho_names::NameId, bald_macho_core::Def>,
+    /// The output sections, without their atom lists.
+    pub sections: Vec<bald_macho_core::OutSec>,
+    pub imports: bald_macho_core::Imports,
+    pub import_ordinal: FxHashMap<bald_macho_names::NameId, bald_macho_ids::DylibOrdinal>,
+    pub weak_imports: FxHashSet<bald_macho_names::NameId>,
 }
 
 impl<'link> PatchSource<'link> {
@@ -30,13 +45,25 @@ impl<'link> PatchSource<'link> {
         placements: &mut MachoPlacements,
         folds: &mut Folds,
         section_offsets: Vec<u64>,
+        incremental: Option<IncrementalSource<'link>>,
     ) -> Self {
         Self {
             objects: std::mem::take(objects),
             placements: std::mem::replace(placements, MachoPlacements::new([])),
             folds: std::mem::take(folds),
             section_offsets,
+            incremental,
         }
+    }
+
+    /// The output sections without their atom lists, which placements hold.
+    pub fn sections(sections: &[bald_macho_core::OutSec]) -> Vec<bald_macho_core::OutSec> {
+        (sections.iter())
+            .map(|section| bald_macho_core::OutSec {
+                parts: Vec::new(),
+                ..section.clone()
+            })
+            .collect()
     }
 
     /// Each output section's file offset.

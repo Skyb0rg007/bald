@@ -1,0 +1,462 @@
+//! What an incremental Mach-O link records so that a later link can
+//! re-place only the objects that changed (docs/macho-incremental.md).
+//!
+//! The image itself already holds the symbol table, unwind table, function
+//! starts and data-in-code entries; a patch decodes those from the output
+//! and replaces the changed objects' share, found by their atoms' old
+//! addresses. This state holds only what the image does not say: where
+//! each atom is and how much room it has, which names other objects can
+//! see, and where the import slots are.
+
+/// The state of the image whose `LC_UUID` is `uuid`.
+pub struct IncrState {
+    pub uuid: [u8; 16],
+    pub sections: Vec<SectionState>,
+    pub globals: Vec<GlobalState>,
+    pub imports: Vec<ImportState>,
+    /// Internal names some code loads through a GOT slot of the image's.
+    pub local_got: Vec<(String, u64)>,
+    pub objects: Vec<ObjectState>,
+}
+
+/// An output section, by index.
+pub struct SectionState {
+    pub segname: String,
+    pub sectname: String,
+    pub flags: u32,
+    pub addr: u64,
+    /// File offset; 0 for zerofill.
+    pub offset: u64,
+    /// Its whole extent, reserve included.
+    pub size: u64,
+    /// Where its free reserve begins, relative to `addr`.
+    pub cursor: u64,
+}
+
+/// A defined external or private-extern name.
+pub struct GlobalState {
+    pub name: String,
+    pub addr: u64,
+    /// The defining object, or `u32::MAX` for a linker-made definition.
+    pub definer: u32,
+    pub flags: u8,
+}
+
+impl GlobalState {
+    /// Some object other than the definer refers to it.
+    pub const SEEN_OUTSIDE: u8 = 1;
+    /// A weak definition.
+    pub const WEAK: u8 = 2;
+}
+
+/// A name bound to a dylib, with the image's slots for it (0 for none).
+pub struct ImportState {
+    pub name: String,
+    pub ordinal: i64,
+    pub weak: bool,
+    pub stub: u64,
+    pub got: u64,
+    pub tlv: u64,
+    pub objc_stub: u64,
+}
+
+/// An input object, by its name in the link (`path` or `archive(member)`).
+pub struct ObjectState {
+    pub name: String,
+    pub atoms: Vec<AtomState>,
+}
+
+/// A live atom: where it is, and how far it may grow there.
+#[derive(Clone, Copy)]
+pub struct AtomState {
+    /// A hash of the first symbol naming its start, else of its section and
+    /// position, which matches a changed object's atom to its old place.
+    pub key: u64,
+    pub addr: u64,
+    pub size: u64,
+    /// The room from `addr` that it may fill.
+    pub slot: u64,
+    pub out_sec: u32,
+    /// It defines a name other objects may refer to, so it must stay put.
+    pub pinned: bool,
+}
+
+const MAGIC: &[u8; 8] = b"BMOINC02";
+const HEADER: usize = 8 + 16 + 14 * 8;
+const SECTION: usize = 72;
+const GLOBAL: usize = 24;
+const IMPORT: usize = 56;
+const LOCAL_GOT: usize = 16;
+const OBJECT: usize = 16;
+const ATOM: usize = 40;
+
+impl IncrState {
+    /// The flat form [`StateView`] reads in place: fixed-size records,
+    /// globals and imports sorted by name, and one block of names.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut names = Vec::new();
+        let mut name = |text: &str| -> [u8; 8] {
+            let offset = names.len() as u32;
+            names.extend_from_slice(text.as_bytes());
+            let mut field = [0u8; 8];
+            field[..4].copy_from_slice(&offset.to_le_bytes());
+            field[4..].copy_from_slice(&(text.len() as u32).to_le_bytes());
+            field
+        };
+        let mut sections = Vec::with_capacity(self.sections.len() * SECTION);
+        for section in &self.sections {
+            sections.extend_from_slice(&fixed16(&section.segname));
+            sections.extend_from_slice(&fixed16(&section.sectname));
+            sections.extend_from_slice(&u64::from(section.flags).to_le_bytes());
+            for value in [section.addr, section.offset, section.size, section.cursor] {
+                sections.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        let mut globals_sorted: Vec<&GlobalState> = self.globals.iter().collect();
+        globals_sorted.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+        let mut globals = Vec::with_capacity(self.globals.len() * GLOBAL);
+        for global in globals_sorted {
+            globals.extend_from_slice(&name(&global.name));
+            globals.extend_from_slice(&global.addr.to_le_bytes());
+            globals.extend_from_slice(&global.definer.to_le_bytes());
+            globals.extend_from_slice(&u32::from(global.flags).to_le_bytes());
+        }
+        let mut imports_sorted: Vec<&ImportState> = self.imports.iter().collect();
+        imports_sorted.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+        let mut imports = Vec::with_capacity(self.imports.len() * IMPORT);
+        for import in imports_sorted {
+            imports.extend_from_slice(&name(&import.name));
+            imports.extend_from_slice(&import.ordinal.to_le_bytes());
+            imports.extend_from_slice(&u64::from(import.weak).to_le_bytes());
+            for value in [import.stub, import.got, import.tlv, import.objc_stub] {
+                imports.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        let mut local_got = Vec::with_capacity(self.local_got.len() * LOCAL_GOT);
+        for (local, slot) in &self.local_got {
+            local_got.extend_from_slice(&name(local));
+            local_got.extend_from_slice(&slot.to_le_bytes());
+        }
+        let mut objects = Vec::with_capacity(self.objects.len() * OBJECT);
+        let mut atoms = Vec::new();
+        for object in &self.objects {
+            objects.extend_from_slice(&name(&object.name));
+            objects.extend_from_slice(&((atoms.len() / ATOM) as u32).to_le_bytes());
+            objects.extend_from_slice(&(object.atoms.len() as u32).to_le_bytes());
+            for atom in &object.atoms {
+                for value in [atom.key, atom.addr, atom.size, atom.slot] {
+                    atoms.extend_from_slice(&value.to_le_bytes());
+                }
+                atoms.extend_from_slice(&atom.out_sec.to_le_bytes());
+                atoms.extend_from_slice(&u32::from(atom.pinned).to_le_bytes());
+            }
+        }
+        let tables = [
+            (&sections, self.sections.len()),
+            (&globals, self.globals.len()),
+            (&imports, self.imports.len()),
+            (&local_got, self.local_got.len()),
+            (&objects, self.objects.len()),
+            (&atoms, atoms.len() / ATOM),
+        ];
+        let mut out = MAGIC.to_vec();
+        out.extend_from_slice(&self.uuid);
+        let mut at = HEADER as u64;
+        for (table, count) in tables {
+            out.extend_from_slice(&at.to_le_bytes());
+            out.extend_from_slice(&(count as u64).to_le_bytes());
+            at += table.len() as u64;
+        }
+        out.extend_from_slice(&at.to_le_bytes());
+        out.extend_from_slice(&(names.len() as u64).to_le_bytes());
+        for (table, _) in tables {
+            out.extend_from_slice(table);
+        }
+        out.extend_from_slice(&names);
+        out
+    }
+
+    /// Replace the state at `path` atomically.
+    pub fn save(&self, path: &std::path::Path) -> Option<()> {
+        use std::io::Write as _;
+        let parent = (path.parent())
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."));
+        let mut file = tempfile::NamedTempFile::new_in(parent).ok()?;
+        file.write_all(&self.encode()).ok()?;
+        file.persist(path).ok()?;
+        Some(())
+    }
+}
+
+fn fixed16(text: &str) -> [u8; 16] {
+    let mut field = [0u8; 16];
+    let bytes = &text.as_bytes()[..text.len().min(16)];
+    field[..bytes.len()].copy_from_slice(bytes);
+    field
+}
+
+fn u64_at(bytes: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap_or_default())
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap_or_default())
+}
+
+/// An encoded state, read in place.
+#[derive(Clone, Copy)]
+pub struct StateView<'a> {
+    pub uuid: [u8; 16],
+    tables: [(&'a [u8], usize); 6],
+    names: &'a [u8],
+}
+
+/// A global read from a [`StateView`].
+pub struct Global<'a> {
+    pub name: &'a str,
+    pub addr: u64,
+    pub definer: u32,
+    pub flags: u8,
+}
+
+/// An import read from a [`StateView`].
+pub struct Import<'a> {
+    pub name: &'a str,
+    pub ordinal: i64,
+    pub weak: bool,
+    pub stub: u64,
+    pub got: u64,
+    pub tlv: u64,
+    pub objc_stub: u64,
+}
+
+impl<'a> StateView<'a> {
+    /// `None` unless `bytes` is a complete state of this version.
+    pub fn parse(bytes: &'a [u8]) -> Option<Self> {
+        if bytes.len() < HEADER || &bytes[..8] != MAGIC {
+            return None;
+        }
+        let uuid = bytes[8..24].try_into().ok()?;
+        let mut tables = [(&bytes[..0], 0); 6];
+        let widths = [SECTION, GLOBAL, IMPORT, LOCAL_GOT, OBJECT, ATOM];
+        for (index, width) in widths.into_iter().enumerate() {
+            let at = usize::try_from(u64_at(bytes, 24 + index * 16)).ok()?;
+            let count = usize::try_from(u64_at(bytes, 32 + index * 16)).ok()?;
+            let end = at.checked_add(count.checked_mul(width)?)?;
+            tables[index] = (bytes.get(at..end)?, count);
+        }
+        let at = usize::try_from(u64_at(bytes, 24 + 6 * 16)).ok()?;
+        let len = usize::try_from(u64_at(bytes, 32 + 6 * 16)).ok()?;
+        let names = bytes.get(at..at.checked_add(len)?)?;
+        (at + len == bytes.len()).then_some(Self {
+            uuid,
+            tables,
+            names,
+        })
+    }
+
+    fn record(&self, table: usize, width: usize, index: usize) -> &'a [u8] {
+        &self.tables[table].0[index * width..(index + 1) * width]
+    }
+
+    fn name(&self, field: &[u8]) -> &'a str {
+        let (offset, len) = (u32_at(field, 0) as usize, u32_at(field, 4) as usize);
+        (self.names.get(offset..offset + len))
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn section_count(&self) -> usize {
+        self.tables[0].1
+    }
+
+    pub fn section(&self, index: usize) -> SectionState {
+        let record = self.record(0, SECTION, index);
+        let text = |range: std::ops::Range<usize>| {
+            let field = &record[range];
+            let len = field.iter().position(|&byte| byte == 0).unwrap_or(16);
+            String::from_utf8_lossy(&field[..len]).into_owned()
+        };
+        SectionState {
+            segname: text(0..16),
+            sectname: text(16..32),
+            flags: u64_at(record, 32) as u32,
+            addr: u64_at(record, 40),
+            offset: u64_at(record, 48),
+            size: u64_at(record, 56),
+            cursor: u64_at(record, 64),
+        }
+    }
+
+    fn global_at(&self, index: usize) -> Global<'a> {
+        let record = self.record(1, GLOBAL, index);
+        Global {
+            name: self.name(record),
+            addr: u64_at(record, 8),
+            definer: u32_at(record, 16),
+            flags: u32_at(record, 20) as u8,
+        }
+    }
+
+    pub fn global_count(&self) -> usize {
+        self.tables[1].1
+    }
+
+    /// The global named `name`, by binary search.
+    pub fn global(&self, name: &str) -> Option<Global<'a>> {
+        let (mut low, mut high) = (0, self.global_count());
+        while low < high {
+            let middle = (low + high) / 2;
+            let found = self.global_at(middle);
+            match found.name.cmp(name) {
+                std::cmp::Ordering::Less => low = middle + 1,
+                std::cmp::Ordering::Greater => high = middle,
+                std::cmp::Ordering::Equal => return Some(found),
+            }
+        }
+        None
+    }
+
+    fn import_at(&self, index: usize) -> Import<'a> {
+        let record = self.record(2, IMPORT, index);
+        Import {
+            name: self.name(record),
+            ordinal: u64_at(record, 8) as i64,
+            weak: u64_at(record, 16) != 0,
+            stub: u64_at(record, 24),
+            got: u64_at(record, 32),
+            tlv: u64_at(record, 40),
+            objc_stub: u64_at(record, 48),
+        }
+    }
+
+    /// The import named `name`, by binary search.
+    pub fn import(&self, name: &str) -> Option<Import<'a>> {
+        let (mut low, mut high) = (0, self.tables[2].1);
+        while low < high {
+            let middle = (low + high) / 2;
+            let found = self.import_at(middle);
+            match found.name.cmp(name) {
+                std::cmp::Ordering::Less => low = middle + 1,
+                std::cmp::Ordering::Greater => high = middle,
+                std::cmp::Ordering::Equal => return Some(found),
+            }
+        }
+        None
+    }
+
+    /// Every internal name with a GOT slot, and the slot.
+    pub fn local_got(&self) -> impl Iterator<Item = (&'a str, u64)> + '_ {
+        (0..self.tables[3].1).map(|index| {
+            let record = self.record(3, LOCAL_GOT, index);
+            (self.name(record), u64_at(record, 8))
+        })
+    }
+
+    pub fn object_count(&self) -> usize {
+        self.tables[4].1
+    }
+
+    pub fn object_name(&self, index: usize) -> &'a str {
+        self.name(self.record(4, OBJECT, index))
+    }
+
+    /// The live atoms of object `index`.
+    pub fn atoms(&self, index: usize) -> impl Iterator<Item = AtomState> + '_ {
+        let record = self.record(4, OBJECT, index);
+        let (start, count) = (u32_at(record, 8) as usize, u32_at(record, 12) as usize);
+        (start..start + count).map(|atom| {
+            let record = self.record(5, ATOM, atom);
+            AtomState {
+                key: u64_at(record, 0),
+                addr: u64_at(record, 8),
+                size: u64_at(record, 16),
+                slot: u64_at(record, 24),
+                out_sec: u32_at(record, 32),
+                pinned: u32_at(record, 36) != 0,
+            }
+        })
+    }
+}
+
+/// Where the state for the relink cache at `cache` lives.
+pub fn path_beside(cache: &std::path::Path) -> std::path::PathBuf {
+    let mut path = cache.as_os_str().to_owned();
+    path.push(".macho-incremental");
+    path.into()
+}
+
+/// The key of an atom: a hash of the bytes naming it.
+pub fn key(name: &[u8]) -> u64 {
+    // FNV-1a: stable across builds and hosts, unlike a seeded hasher.
+    name.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn states_round_trip_and_reject_truncation() {
+        let state = IncrState {
+            uuid: [3; 16],
+            sections: vec![SectionState {
+                segname: "__TEXT".into(),
+                sectname: "__text".into(),
+                flags: 0x8000_0400,
+                addr: 0x1_0000_4000,
+                offset: 0x4000,
+                size: 0x8000,
+                cursor: 0x100,
+            }],
+            globals: vec![GlobalState {
+                name: "_main".into(),
+                addr: 0x1_0000_4000,
+                definer: 0,
+                flags: GlobalState::SEEN_OUTSIDE,
+            }],
+            imports: vec![ImportState {
+                name: "_printf".into(),
+                ordinal: 1,
+                weak: false,
+                stub: 0x1_0000_c000,
+                got: 0,
+                tlv: 0,
+                objc_stub: 0,
+            }],
+            local_got: vec![("_local".into(), 0x1_0001_0000)],
+            objects: vec![ObjectState {
+                name: "main.o".into(),
+                atoms: vec![AtomState {
+                    key: key(b"_main"),
+                    addr: 0x1_0000_4000,
+                    size: 0x40,
+                    slot: 0x80,
+                    out_sec: 0,
+                    pinned: true,
+                }],
+            }],
+        };
+        let bytes = state.encode();
+        let view = StateView::parse(&bytes).unwrap();
+        assert_eq!(view.uuid, [3; 16]);
+        assert_eq!(view.section(0).sectname, "__text");
+        assert_eq!(view.section(0).cursor, 0x100);
+        assert_eq!(view.global("_main").unwrap().addr, 0x1_0000_4000);
+        assert!(view.global("_absent").is_none());
+        assert_eq!(view.import("_printf").unwrap().stub, 0x1_0000_c000);
+        assert_eq!(
+            view.local_got().collect::<Vec<_>>(),
+            [("_local", 0x1_0001_0000)]
+        );
+        assert_eq!(view.object_name(0), "main.o");
+        let atom = view.atoms(0).next().unwrap();
+        assert!(atom.pinned && atom.slot == 0x80 && atom.key == key(b"_main"));
+        for cut in 0..bytes.len() {
+            assert!(StateView::parse(&bytes[..cut]).is_none());
+        }
+    }
+}

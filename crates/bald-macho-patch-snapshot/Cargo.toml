@@ -11,6 +11,7 @@ bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-debug = { path = "../bald-macho-debug" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-names = { path = "../bald-macho-names" }
 rayon.workspace = true
 rustc-hash.workspace = true
 tempfile.workspace = true

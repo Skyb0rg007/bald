@@ -238,3 +238,67 @@ fn incremental_images_keep_room_and_run() {
         assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "122\n");
     }
 }
+
+#[test]
+fn incremental_links_record_where_every_name_is() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let scale_o = p.object("scale.c", &scale(1));
+    let offset_o = p.object("offset.c", &offset(2));
+    let out = p.t.path("app");
+    let cache = p.t.path("cache");
+    let link = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args([
+            "--incremental",
+            "--no-fork",
+            "-arch",
+            "arm64",
+            "-syslibroot",
+        ])
+        .arg(&p.sdk)
+        .args(["-lSystem", "-o"])
+        .arg(&out)
+        .args([&main, &scale_o, &offset_o])
+        .env("BALD_CACHE", &cache)
+        .output()
+        .unwrap();
+    assert_success(&link, "bald --incremental");
+    let bytes = std::fs::read(bald_macho_incr_state::path_beside(&cache)).unwrap();
+    let state = bald_macho_incr_state::StateView::parse(&bytes).unwrap();
+    // Every external the image defines is recorded at its address.
+    for line in nm_with(&["-P", "-g", "--defined-only"], &out).lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let (name, address) = (fields[0], u64::from_str_radix(fields[2], 16).unwrap());
+        if name == "__mh_execute_header" {
+            continue;
+        }
+        let global = state
+            .global(name)
+            .unwrap_or_else(|| panic!("{name} unrecorded"));
+        assert_eq!(global.addr, address, "{name}");
+    }
+    // Each object's function is a pinned atom inside its section.
+    let names: Vec<&str> = (0..state.object_count())
+        .map(|i| state.object_name(i))
+        .collect();
+    let scale_index = names
+        .iter()
+        .position(|name| name.ends_with("scale.o"))
+        .unwrap();
+    let atom = state.atoms(scale_index).next().unwrap();
+    let section = state.section(atom.out_sec as usize);
+    assert_eq!(section.sectname, "__text");
+    assert!(
+        atom.pinned && atom.slot > atom.size,
+        "{:?}",
+        (atom.size, atom.slot)
+    );
+    assert!(atom.addr >= section.addr && atom.addr + atom.slot <= section.addr + section.cursor);
+    assert!(section.cursor < section.size, "no reserve past the cursor");
+    assert_eq!(state.global("_scale").unwrap().addr, atom.addr);
+    assert!(
+        state
+            .import("_printf")
+            .is_some_and(|import| import.stub != 0)
+    );
+}

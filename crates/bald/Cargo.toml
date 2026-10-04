@@ -67,6 +67,7 @@ rayon.workspace = true
 serde_json = "1"
 bald-pe-driver-lto = { path = "../bald-pe-driver-lto" }
 bald-coff = { path = "../bald-coff" }
+bald-macho-incr-state = { path = "../bald-macho-incr-state" }
 tempfile.workspace = true
 
 [[test]]

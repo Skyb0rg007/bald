@@ -16,7 +16,7 @@ use bald_macho_finish::{
 use bald_macho_finish_emit::{EmitCommandOptions, EmitOptions, EmitSymbolOptions};
 use bald_macho_input::MachoObject;
 use bald_macho_layout::{ImageLayout, LayoutOptions, LayoutRequest, layout as layout_image};
-use bald_macho_patch_snapshot::record::PatchSource;
+use bald_macho_patch_snapshot::record::{IncrementalSource, PatchSource};
 use bald_macho_prepare::{PrepareOptions, Prepared, prepare};
 
 use bald_macho_core::MachoOpts;
@@ -58,8 +58,8 @@ pub fn link<'link>(
         stub_size,
         mode,
         mut dylib_uses,
-        names,
-        object_names,
+        mut names,
+        mut object_names,
         mut import_ordinal,
         flat_ok,
         mut objects,
@@ -71,7 +71,7 @@ pub fn link<'link>(
         mut globals,
         commons,
         alias_common_targets,
-        weak_imports,
+        mut weak_imports,
         hidden_weak,
     } = prepare(
         PrepareOptions {
@@ -280,6 +280,8 @@ pub fn link<'link>(
     })?;
     phase("macho-layout");
     let section_offsets = opts.record_patch.then(|| PatchSource::offsets(&out_secs));
+    let incremental = (opts.record_patch && opts.header.incremental)
+        .then(|| (PatchSource::sections(&out_secs), imports.clone()));
     let emitted = finish(FinishInput {
         context: FinishContext {
             output,
@@ -368,8 +370,24 @@ pub fn link<'link>(
             linkedit_fileoff,
         },
     })?;
-    let patch = section_offsets
-        .map(|offsets| PatchSource::take(&mut objects, &mut placements, &mut folds, offsets));
+    let incremental = incremental.map(|(sections, imports)| IncrementalSource {
+        names: std::mem::take(&mut names),
+        object_names: std::mem::take(&mut object_names),
+        globals: std::mem::take(&mut globals),
+        sections,
+        imports,
+        import_ordinal: std::mem::take(&mut import_ordinal),
+        weak_imports: std::mem::take(&mut weak_imports),
+    });
+    let patch = section_offsets.map(|offsets| {
+        PatchSource::take(
+            &mut objects,
+            &mut placements,
+            &mut folds,
+            offsets,
+            incremental,
+        )
+    });
     if opts.retain_link {
         let _retained = ProcessLifetime::new((
             objects,

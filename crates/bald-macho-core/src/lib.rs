@@ -390,6 +390,7 @@ pub fn incremental_reserve(section: &OutSec) -> u64 {
 }
 
 /// A merged output section (all input sections sharing a seg/sect name).
+#[derive(Clone)]
 pub struct OutSec {
     pub segname: String,
     pub sectname: String,
@@ -474,7 +475,7 @@ pub fn seg_rank(seg: &str) -> u32 {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Imports {
     pub stub: FxHashMap<NameId, u64>,
     /// A stub for a call to a weak definition of this image that dyld may

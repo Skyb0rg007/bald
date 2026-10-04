@@ -56,6 +56,7 @@ dependencies = [
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-types",
  "bald-macho-driver",
+ "bald-macho-incr-state",
  "bald-memory-advice",
  "bald-output-io",
  "bald-output-unmap",
@@ -3332,6 +3333,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-incr"
+version = "0.1.0"
+dependencies = [
+ "bald-input-types",
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-incr-state",
+ "bald-macho-input",
+ "bald-macho-names",
+ "bald-macho-patch-snapshot",
+ "bald-macho-reloc-target",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-incr-state"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "bald-macho-input"
 version = "0.1.0"
 dependencies = [
@@ -3539,6 +3563,8 @@ dependencies = [
  "bald-macho",
  "bald-macho-debug",
  "bald-macho-finish-emit",
+ "bald-macho-incr",
+ "bald-macho-incr-state",
  "bald-macho-input",
  "bald-macho-patch-snapshot",
  "bald-output-io",
@@ -3557,6 +3583,7 @@ dependencies = [
  "bald-macho-debug",
  "bald-macho-ids",
  "bald-macho-input",
+ "bald-macho-names",
  "rayon",
  "rustc-hash",
  "tempfile",
