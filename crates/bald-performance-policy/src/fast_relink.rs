@@ -12,6 +12,7 @@ pub struct FastRelinkPolicy {
     max_rehash_bytes: u64,
     max_foreign_rehash_bytes: u64,
     max_patch_files: usize,
+    max_foreign_patch_files: usize,
     patch_sample_files: usize,
     parallel_patch_files: usize,
     parallel_min_manifest_files: usize,
@@ -26,6 +27,9 @@ pub const PRODUCTION: FastRelinkPolicy = FastRelinkPolicy {
     // backend patching its own output then hashes its members once more.
     max_foreign_rehash_bytes: 1 << 30,
     max_patch_files: 128,
+    // A backend patching its own output weighs the change by its size
+    // itself; Rust's per-codegen-unit objects make many small files.
+    max_foreign_patch_files: 4096,
     patch_sample_files: 8,
     parallel_patch_files: 32,
     parallel_min_manifest_files: 64,
@@ -66,8 +70,19 @@ impl FastRelinkPolicy {
 
     #[inline]
     pub fn can_patch(self, candidates: usize, patched: usize) -> bool {
-        patched < self.max_patch_files
-            && (candidates <= self.max_patch_files || patched < self.patch_sample_files)
+        self.can_patch_within(self.max_patch_files, candidates, patched)
+    }
+
+    /// [`Self::can_patch`] with at most `max` patched files.
+    #[inline]
+    pub fn can_patch_within(self, max: usize, candidates: usize, patched: usize) -> bool {
+        patched < max && (candidates <= max || patched < self.patch_sample_files)
+    }
+
+    /// The most changed files a backend that patches its own output takes.
+    #[inline]
+    pub fn max_foreign_patch_files(self) -> usize {
+        self.max_foreign_patch_files
     }
 
     #[inline]
@@ -78,6 +93,12 @@ impl FastRelinkPolicy {
     #[inline]
     pub fn patch_count_supported(self, changed: usize) -> bool {
         changed <= self.max_patch_files
+    }
+
+    /// The most changed files an ELF patch takes.
+    #[inline]
+    pub fn patch_count_limit(self) -> usize {
+        self.max_patch_files
     }
 
     #[inline]

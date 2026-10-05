@@ -43,6 +43,7 @@ pub fn fast_relink<'arg>(
     let reads = inspect::Reads {
         limit: FAST_RELINK_POLICY.max_rehash_bytes(),
         map: false,
+        max_files: FAST_RELINK_POLICY.patch_count_limit(),
     };
     let proved = prove(
         cache,
@@ -88,6 +89,7 @@ pub fn foreign_relink<'arg>(
     let reads = inspect::Reads {
         limit: FAST_RELINK_POLICY.max_foreign_rehash_bytes(),
         map: true,
+        max_files: FAST_RELINK_POLICY.max_foreign_patch_files(),
     };
     let proved = prove(
         cache,

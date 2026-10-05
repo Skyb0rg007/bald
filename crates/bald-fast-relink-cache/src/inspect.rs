@@ -33,6 +33,8 @@ pub(crate) type Build<'a, P> =
 pub(crate) struct Reads {
     pub limit: u64,
     pub map: bool,
+    /// The most changed files the proof takes.
+    pub max_files: usize,
 }
 
 /// A changed input's bytes: read into memory, or mapped.
@@ -190,7 +192,11 @@ fn inspect_serial<P>(
         // If the sweep found more candidates than the measured patch ceiling,
         // inspect at most eight actual edits before falling back. Timestamp-
         // only rebuilds do not count against that early sample.
-        let can_patch = FAST_RELINK_POLICY.can_patch(candidates.len(), result.patch_files.len());
+        let can_patch = FAST_RELINK_POLICY.can_patch_within(
+            limit.max_files,
+            candidates.len(),
+            result.patch_files.len(),
+        );
         result.push(inspect_candidate(
             loaded, candidate, can_patch, None, limit, build,
         )?);
@@ -280,7 +286,7 @@ fn inspect_bulk_rename<P: Send>(
             }
         }
     }
-    if !FAST_RELINK_POLICY.patch_count_supported(changed.len()) {
+    if changed.len() > limit.max_files {
         return None;
     }
     let built: Option<Vec<P>> = changed
