@@ -22,6 +22,12 @@ pub struct Split {
     pub all: bool,
     /// Only atoms something live reaches are kept (`-dead_strip`).
     pub dead_strip: bool,
+    /// The image exports weak names (MH_WEAK_DEFINES), which another
+    /// image may have coalesced with: they keep their address.
+    pub weak_exports: bool,
+    /// The image's own references to weak names go through dyld
+    /// (MH_BINDS_TO_WEAK), which a patch does not redo.
+    pub binds_to_weak: bool,
 }
 
 /// The changed objects, ready to relocate.
@@ -35,6 +41,10 @@ pub struct Mini {
     pub imports: Imports,
     pub import_ordinal: FxHashMap<NameId, DylibOrdinal>,
     pub weak_imports: FxHashSet<NameId>,
+    /// The weak names a changed object's copy defines, and those of them
+    /// the full link made local.
+    pub weak_defs: FxHashSet<NameId>,
+    pub hidden_weak: FxHashSet<NameId>,
     /// Functions other objects reach at an address their code left.
     pub thunks: Vec<Thunk>,
     pub placements: MachoPlacements,
@@ -155,6 +165,7 @@ pub fn prepare(
     // What the changed objects define, which must not take a name from an
     // object that did not change, nor give one up that such an object uses.
     let mut globals: FxHashMap<NameId, Def> = FxHashMap::default();
+    let mut weak_copies: FxHashMap<NameId, Vec<(usize, usize)>> = FxHashMap::default();
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
             if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
@@ -162,7 +173,16 @@ pub fn prepare(
             }
             let name = name_of(object_index, symbol_index);
             if symbol.is_weak_def() {
-                return fail(format!("{} defines weak {}", object.name, text(name)));
+                // dyld coalesces this image's references to weak names with
+                // other images' copies: those a patch leaves to a full link.
+                if split.binds_to_weak {
+                    return fail(format!("{} defines weak {}", object.name, text(name)));
+                }
+                weak_copies
+                    .entry(name)
+                    .or_default()
+                    .push((object_index, symbol_index));
+                continue;
             }
             match global_of(name) {
                 Some(global) if !old_set.contains(&global.definer) => {
@@ -191,6 +211,11 @@ pub fn prepare(
             }
         }
     }
+    let weak =
+        bald_macho_incr_live::weak::choose_weak(&objects, weak_copies, &globals, &old, &global_of)
+            .map_err(Refusal::Fail)?;
+    globals.extend(weak.globals.iter().copied());
+    let dropped: FxHashSet<(usize, usize)> = weak.dropped.iter().copied().collect();
     let defined: FxHashSet<usize> = globals
         .keys()
         .filter_map(|&name| global_index(name))
@@ -298,6 +323,7 @@ pub fn prepare(
         &object_names,
         &symbols_by_atom,
         &keys,
+        &dropped,
         &|name| global_of(name).is_some_and(|global| global.addr != 0),
         state,
         &old,
@@ -362,9 +388,62 @@ pub fn prepare(
     );
     for (object_index, object) in objects.iter().enumerate() {
         let by_atom = &symbols_by_atom[object_index];
-        let mut by_key: FxHashMap<u64, usize> = FxHashMap::default();
+        // Atoms keyed by contents may share a key: each has a list.
+        let mut by_key: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
         for (index, atom) in old_atoms[object_index].iter().enumerate() {
-            by_key.entry(atom.key).or_insert(index);
+            by_key.entry(atom.key).or_default().push(index);
+        }
+        // Each atom's old self, claimed before any atom takes a free slot:
+        // the atom where a name it defines was, else one with its key.
+        let mut claims: Vec<Option<(usize, usize)>> = vec![None; object.sections.len()];
+        for (atom_index, atom) in object.sections.iter().enumerate() {
+            let out = (out_secs.iter()).position(|section| {
+                section.segname == atom.segname && section.sectname == atom.sectname
+            });
+            let (Some(out), true) = (out, live[object_index][atom_index] && !skipped(atom)) else {
+                continue;
+            };
+            let (size, align) = (atom.size, 1u64 << atom.align_pow2.min(16));
+            let claim = anchors
+                .get(&(object_index, atom_index))
+                .copied()
+                .or_else(|| {
+                    (by_key
+                        .get(&keys[object_index][atom_index])
+                        .into_iter()
+                        .flatten())
+                    .map(|&index| (object_index, index))
+                    .find(|&(changed, index)| {
+                        let old_atom = &old_atoms[changed][index];
+                        !taken[changed][index]
+                            && old_atom.out_sec as usize == out
+                            && old_atom.slot >= size
+                            && old_atom.addr.is_multiple_of(align)
+                            // A literal may be shared with other objects': it
+                            // is reused only unchanged, and else left as it is.
+                            && (!literal(atom.flags)
+                                || old_bytes(old_atom.addr, size as usize).as_deref()
+                                    == Some(object.section_bytes(atom)))
+                    })
+                });
+            if let Some((changed, index)) = claim {
+                taken[changed][index] = true;
+                claims[atom_index] = claim;
+            }
+        }
+        // The object's other old slots, by section and size: freed, they
+        // take its atoms that found no old self, but for those a name
+        // others reach or a shared literal pinned.
+        let mut free: FxHashMap<u32, Vec<(u64, usize)>> = FxHashMap::default();
+        for (index, old_atom) in old_atoms[object_index].iter().enumerate() {
+            if !taken[object_index][index] && !old_atom.pinned {
+                free.entry(old_atom.out_sec)
+                    .or_default()
+                    .push((old_atom.slot, index));
+            }
+        }
+        for slots in free.values_mut() {
+            slots.sort_unstable();
         }
         for (atom_index, atom) in object.sections.iter().enumerate() {
             if !live[object_index][atom_index] || skipped(atom) {
@@ -385,7 +464,7 @@ pub fn prepare(
             let symbols = &by_atom[atom_index];
             let key = keys[object_index][atom_index];
             let size = atom.size;
-            let need = slot(out_secs[out].flags, size);
+            let need = slot(atom);
             let align = 1u64 << atom.align_pow2.min(16);
             let pinned = defines_external(object, symbols)
                 || (!local_got.is_empty()
@@ -397,30 +476,22 @@ pub fn prepare(
             // pinned literal may hold another object's folded copy: it is
             // reused only unchanged, and else left as it is.
             let is_literal = literal(atom.flags);
-            // Its old self: the atom where a name it defines was, claimed
-            // up front, else the one of its object with its key.
-            let reuse = anchors
-                .get(&(object_index, atom_index))
-                .copied()
-                .or_else(|| {
-                    (by_key.get(&key).copied())
-                        .map(|index| (object_index, index))
-                        .filter(|&(changed, index)| {
-                            let old_atom = &old_atoms[changed][index];
-                            !taken[changed][index]
-                                && old_atom.out_sec as usize == out
-                                && old_atom.slot >= size
-                                && old_atom.addr.is_multiple_of(align)
-                        })
-                        // A literal may be shared with other objects': it is
-                        // reused only unchanged, and else left as it is.
-                        .filter(|&(changed, index)| {
-                            !is_literal
-                                || old_bytes(old_atoms[changed][index].addr, size as usize)
-                                    .as_deref()
-                                    == Some(object.section_bytes(atom))
-                        })
-                });
+            // Its old self, else the smallest free old slot it fits.
+            let reuse = claims[atom_index].or_else(|| {
+                if !room || is_literal {
+                    return None;
+                }
+                let slots = free.get_mut(&(out as u32))?;
+                let first = slots.partition_point(|&(slot, _)| slot < size);
+                let found = (first..slots.len()).find(|&at| {
+                    let index = slots[at].1;
+                    !taken[object_index][index]
+                        && old_atoms[object_index][index].addr.is_multiple_of(align)
+                })?;
+                let (_, index) = slots.remove(found);
+                taken[object_index][index] = true;
+                Some((object_index, index))
+            });
             // A new literal shares an identical one the image holds, as the
             // full link merges them.
             let shared = if reuse.is_none() && is_literal {
@@ -500,7 +571,9 @@ pub fn prepare(
             continue;
         };
         let global = state.global_at(index);
-        let held = used(index) || local_got.contains_key(global.name);
+        let exported_weak =
+            split.weak_exports && weak.chosen.contains(&name) && !weak.hidden.contains(&name);
+        let held = used(index) || local_got.contains_key(global.name) || exported_weak;
         let addr = bald_macho_reloc_target::final_addr(&out_secs, &placements, &objects, def);
         // A name dead stripping dropped had no live reference to keep.
         if !held || addr == global.addr || global.addr == 0 {
@@ -548,6 +621,8 @@ pub fn prepare(
         imports,
         import_ordinal,
         weak_imports,
+        weak_defs: weak.chosen,
+        hidden_weak: weak.hidden,
         thunks,
         placements,
         out_secs,

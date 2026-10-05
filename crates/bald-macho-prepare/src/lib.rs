@@ -135,6 +135,7 @@ pub fn prepare<'link>(
         why_live: opts.why_live,
         undefined: opts.undefined,
         ordered: opts.order_file.is_some(),
+        incremental: opts.header.incremental,
     };
     let (object_names, split) = rayon::join(
         || {

@@ -21,6 +21,9 @@ pub struct AtomOptions<'a> {
     pub undefined: &'a [String],
     /// `-order_file` given: symbols are placed one by one.
     pub ordered: bool,
+    /// `--incremental`: every symbol gets its own atom, and so its own
+    /// slot, so that a patch moves only what changed.
+    pub incremental: bool,
 }
 
 /// What atom splitting yields before names are known: the literal folds,
@@ -34,7 +37,7 @@ pub struct Split {
 pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
     // Without dead stripping, only weak functions need atoms: to coalesce
     // their copies, and for deduplication to fold them.
-    if !opts.dead_strip && !opts.ordered && opts.icf != IcfMode::All {
+    if !opts.dead_strip && !opts.ordered && !opts.incremental && opts.icf != IcfMode::All {
         bald_macho_atoms::split_weak_functions(objects, opts.icf == IcfMode::Deduplicate);
         return Split {
             literal_folds: Folds::default(),

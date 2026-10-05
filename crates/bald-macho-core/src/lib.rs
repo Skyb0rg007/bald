@@ -385,6 +385,24 @@ pub fn incremental_section(segname: &str, sectname: &str, flags: u32) -> bool {
                 || matches!(sectname, "__cfstring" | "__unwind_info"))
 }
 
+/// The room an incremental image gives an atom of `size` bytes from a
+/// section with these names and `flags`, the input's: code gets half again
+/// and more; a large atom in a section a patch may write, as a C or C++
+/// object's whole data or exception tables are, an eighth more; anything
+/// else just its size. Literals are shared, never rewritten, and
+/// thread-local values are copied per thread.
+pub fn incremental_atom_slot(segname: &str, sectname: &str, flags: u32, size: u64) -> u64 {
+    if flags & bald_macho::S_ATTR_PURE_INSTRUCTIONS != 0 {
+        return bald_input_types::incremental_slot_of(size);
+    }
+    let plain = matches!(flags & bald_macho::SECTION_TYPE, 0 | 1);
+    if size >= 4096 && plain && incremental_section(segname, sectname, flags) {
+        (size + size / 8).next_multiple_of(16)
+    } else {
+        size
+    }
+}
+
 /// Add the sections an edit most often needs and an image may lack, empty,
 /// so that an incremental image keeps room in them: a first static, string
 /// or constant then patches instead of needing a new section.
@@ -437,8 +455,28 @@ pub fn incremental_reserve(section: &OutSec) -> u64 {
     match section.flags & bald_macho::SECTION_TYPE {
         0x11 | 0x12 => (section.size / 4).max(1 << 10).next_multiple_of(16),
         0x13 => (section.size / 4 / 24 + 32) * 24,
-        _ => (section.size / 4).max(16 << 10).next_multiple_of(16),
+        // Enough, too, for the largest atom to move once: a C or C++
+        // object's whole section is one.
+        _ => {
+            let largest = largest_slot(section);
+            (section.size / 4)
+                .max(16 << 10)
+                .max(largest + largest / 8)
+                .next_multiple_of(16)
+        }
     }
+}
+
+/// The largest room any of a laid-out section's atoms takes.
+fn largest_slot(section: &OutSec) -> u64 {
+    let mut offsets: Vec<u64> = section.parts.iter().map(|&(_, offset)| offset).collect();
+    offsets.sort_unstable();
+    offsets.push(section.size);
+    offsets
+        .windows(2)
+        .map(|pair| pair[1] - pair[0])
+        .max()
+        .unwrap_or(0)
 }
 
 /// A merged output section (all input sections sharing a seg/sect name).

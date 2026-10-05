@@ -529,6 +529,112 @@ fn incremental_patches_an_output_the_build_deleted() {
     }
 }
 
+/// A patch that rewrites an atom in place with its pointers elsewhere must
+/// still chain the unchanged pointers on its page: walking the chain over the
+/// new bytes once lost them, and dyld never fixed them. The tables are
+/// mutable so that the compiler loads their pointers rather than folding
+/// the calls.
+#[test]
+fn incremental_keeps_neighbouring_pointers_of_a_rewritten_atom() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object(
+        "main.c",
+        "#include <stdio.h>\nint a_sum(void);\nint b_sum(void);\n\
+         int main(void) { printf(\"%d %d\\n\", a_sum(), b_sum()); return 0; }\n",
+    );
+    let b = p.object(
+        "b.c",
+        "int g1(void) { return 10; }\nint g2(void) { return 20; }\n\
+         int (*b_table[])(void) = {g1, g2};\n\
+         int b_sum(void) { return b_table[0]() + b_table[1](); }\n",
+    );
+    let a = |pointer_first: bool| {
+        let fields = if pointer_first {
+            "int (*f)(void); long x;"
+        } else {
+            "long x; int (*f)(void);"
+        };
+        let entries = if pointer_first {
+            "{fa, 1}, {fb, 2}"
+        } else {
+            "{1, fa}, {2, fb}"
+        };
+        format!(
+            "int fa(void) {{ return 3; }}\nint fb(void) {{ return 4; }}\n\
+             struct pair {{ {fields} }};\n\
+             struct pair a_table[2] = {{ {entries} }};\n\
+             int a_sum(void) {{ return a_table[0].f() + a_table[1].f() + (int)a_table[1].x; }}\n"
+        )
+    };
+    let (out, stats) = link_incremental(&p, &[&main, &p.object("a.c", &a(true)), &b], true);
+    assert!(!patched(&stats), "{stats}");
+    if can_execute_macho() {
+        assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "9 30\n");
+    }
+    p.settle();
+    let (out, stats) = link_incremental(&p, &[&main, &p.object("a.c", &a(false)), &b], true);
+    assert!(patched(&stats), "{stats}");
+    if can_execute_macho() {
+        assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "9 30\n");
+    }
+}
+
+/// Weak definitions, as C++ inline functions are, resolve in a patch as in
+/// the full link: the first copy in link order wins. A changed object's copy
+/// that won keeps winning; one that lost is not placed, and its object's
+/// calls reach the winner. Hidden ones, as under -fvisibility=hidden, and
+/// exported ones alike: an image that only exports weak names patches.
+#[test]
+fn incremental_patches_weak_definitions() {
+    let main = "#include <stdio.h>\nint shared(void);\nint a_fn(void);\n\
+                int main(void) { printf(\"%d %d\\n\", shared(), a_fn()); return 0; }\n";
+    for hidden in [true, false] {
+        let attribute = if hidden {
+            "__attribute__((weak, visibility(\"hidden\")))"
+        } else {
+            "__attribute__((weak))"
+        };
+        let a = |add: u32| {
+            format!(
+                "{attribute} int shared(void) {{ return 1; }}\n\
+                 int a_fn(void) {{ return shared() + {add}; }}\n"
+            )
+        };
+        let b = format!(
+            "{attribute} int shared(void) {{ return 2; }}\nint b_fn(void) {{ return shared(); }}\n"
+        );
+        for a_first in [true, false] {
+            let Some(p) = Project::new() else { return };
+            let (main, b) = (p.object("main.c", main), p.object("b.c", &b));
+            let link = |a: &Path| {
+                let inputs: [&Path; 3] = if a_first {
+                    [&main, a, &b]
+                } else {
+                    [&main, &b, a]
+                };
+                link_incremental(&p, &inputs, true)
+            };
+            let winner = if a_first { 1 } else { 2 };
+            let (out, stats) = link(&p.object("a.c", &a(10)));
+            assert!(!patched(&stats), "{stats}");
+            if can_execute_macho() {
+                let expect = format!("{winner} {}\n", winner + 10);
+                assert_eq!(String::from_utf8_lossy(&run(&out).stdout), expect);
+            }
+            p.settle();
+            let (out, stats) = link(&p.object("a.c", &a(20)));
+            assert!(
+                patched(&stats),
+                "hidden {hidden}, a first {a_first}: {stats}"
+            );
+            if can_execute_macho() {
+                let expect = format!("{winner} {}\n", winner + 20);
+                assert_eq!(String::from_utf8_lossy(&run(&out).stdout), expect);
+            }
+        }
+    }
+}
+
 #[test]
 fn incremental_thread_locals_patch_chained_images() {
     incremental_thread_locals_patch(true);

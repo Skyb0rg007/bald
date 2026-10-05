@@ -279,7 +279,6 @@ pub fn rebuild(
                 .map(OutputSectionId::from_usize_unchecked)
         })
         .collect();
-    let no_hidden = FxHashSet::default();
     let input = bald_macho_write::SymtabInputs {
         out_secs: &mini.out_secs,
         sec_order: &sec_order,
@@ -291,7 +290,7 @@ pub fn rebuild(
         import_syms: &[],
         import_ordinal: &mini.import_ordinal,
         globals: &mini.globals,
-        hidden_weak: &no_hidden,
+        hidden_weak: &mini.hidden_weak,
         dylib: options.dylib,
         base,
         discard_locals: options.discard_locals,

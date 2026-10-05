@@ -145,6 +145,14 @@ impl<'a> Overlay<'a> {
         Some(())
     }
 
+    /// `len` bytes at file offset `at`, as the file holds them before the
+    /// patch.
+    pub fn read_original(&self, at: u64, len: usize) -> Option<Vec<u8>> {
+        let mut bytes = vec![0; len];
+        self.file.read_exact_at(&mut bytes, at).ok()?;
+        Some(bytes)
+    }
+
     /// `len` bytes at file offset `at`, as the patch leaves them.
     pub fn read(&mut self, at: u64, len: usize) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(len);

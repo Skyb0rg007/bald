@@ -120,6 +120,15 @@ pub fn patch(
         bald_macho_incr_place::place::Refusal::Fail(reason) => reason,
         _ => "the changed objects cannot be parsed".to_owned(),
     };
+    // Weak names this image exports (MH_WEAK_DEFINES) may have been
+    // coalesced with by other images; its own references to weak names
+    // (MH_BINDS_TO_WEAK) go through dyld.
+    let header_flags = u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default());
+    let split = bald_macho_incr_place::place::Split {
+        weak_exports: header_flags & 0x8000 != 0,
+        binds_to_weak: header_flags & 0x1_0000 != 0,
+        ..request.split
+    };
     let mut parsed = bald_macho_incr_place::place::parse(&changed).map_err(refusal)?;
     let pulled = crate::pull::dropped_definers(&changed, &parsed, &state);
     if !pulled.is_empty() {
@@ -139,7 +148,7 @@ pub fn patch(
             &changed,
             objects,
             &state,
-            request.split,
+            split,
             &old_bytes,
             &new_imports,
         ) {
@@ -417,9 +426,17 @@ fn next_state(
         .collect();
     let old_definers: rustc_hash::FxHashSet<u32> =
         changed.iter().map(|object| object.index as u32).collect();
+    // A name a changed object now defines, whatever defined it before: a
+    // weak one's dropped copy elsewhere loses its record.
+    let redefined: rustc_hash::FxHashSet<&[u8]> = (mini.globals.iter())
+        .filter(|(_, def)| matches!(def, bald_macho_core::Def::Section { .. }))
+        .map(|(&name, _)| mini.names.get(name))
+        .collect();
     let mut globals: Vec<GlobalState> = (0..state.global_count())
         .map(|index| state.global_at(index))
-        .filter(|global| !old_definers.contains(&global.definer))
+        .filter(|global| {
+            !old_definers.contains(&global.definer) && !redefined.contains(global.name.as_bytes())
+        })
         .map(|global| GlobalState {
             name: global.name.to_owned(),
             addr: global.addr,
@@ -435,6 +452,9 @@ fn next_state(
         let mut flags = state
             .global(&spelled)
             .map_or(GlobalState::SEEN_OUTSIDE, |global| global.flags);
+        if mini.weak_defs.contains(&name) {
+            flags |= GlobalState::WEAK;
+        }
         // A thunked function keeps its address, which the thunk holds.
         let thunk = mini.thunks.iter().find(|thunk| thunk.name == name);
         if thunk.is_some() {

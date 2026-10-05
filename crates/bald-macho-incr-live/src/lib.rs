@@ -2,6 +2,7 @@
 //! found them, and the keys that match an atom to its recorded self.
 
 pub mod match_atoms;
+pub mod weak;
 
 use bald_macho::ARM64_RELOC_ADDEND;
 use bald_macho_core::Def;
@@ -26,16 +27,33 @@ pub fn atom_symbols(object: &MachoObject) -> Vec<Vec<usize>> {
 }
 
 /// An atom's key: the first of its `symbols` naming its start, else its
-/// section and rank among that section's atoms.
+/// section and contents, else (zerofill) its rank among that section's
+/// atoms.
 pub fn atom_key(object: &MachoObject, atom: usize, rank: usize, symbols: &[usize]) -> u64 {
     let section = &object.sections[atom];
+    // The assembler's temporary labels (`ltmp3`, `Lfunc_end2`) are
+    // renumbered by any edit before them, so they name nothing.
     let named = (symbols.iter())
         .map(|&index| &object.symbols[index])
-        .find(|symbol| symbol.n_value == section.addr);
-    match named {
-        Some(symbol) => key(object.sym_name(symbol)),
-        None => key(format!("#{},{}#{rank}", section.segname, section.sectname).as_bytes()),
+        .find(|symbol| {
+            symbol.n_value == section.addr
+                && !object.sym_name(symbol).starts_with(b"l")
+                && !object.sym_name(symbol).starts_with(b"L")
+        });
+    if let Some(symbol) = named {
+        return key(object.sym_name(symbol));
     }
+    // Else its contents, which an edit elsewhere leaves alone, as it does
+    // not the atom's rank; identical atoms may share one old slot or another.
+    let bytes = object.section_bytes(section);
+    if bytes.is_empty() {
+        return key(format!("#{},{}#{rank}", section.segname, section.sectname).as_bytes());
+    }
+    let prefix = format!("#{},{}#", section.segname, section.sectname);
+    let mut contents = Vec::with_capacity(prefix.len() + bytes.len());
+    contents.extend_from_slice(prefix.as_bytes());
+    contents.extend_from_slice(bytes);
+    key(&contents)
 }
 
 /// Every atom's key, with `symbols_by_atom` from [`atom_symbols`].
@@ -62,13 +80,19 @@ pub fn live_atoms(
     object_names: &ObjectNames,
     symbols_by_atom: &[Vec<Vec<usize>>],
     keys: &[Vec<u64>],
+    dropped: &FxHashSet<(usize, usize)>,
     holds: &(dyn Fn(NameId) -> bool + Sync),
     state: &StateView<'_>,
     old: &[usize],
     dead_strip: bool,
 ) -> Vec<Vec<bool>> {
-    let mut live: Vec<Vec<bool>> = (objects.iter())
-        .map(|object| vec![!dead_strip; object.sections.len()])
+    // Weak copies that lost resolution are never placed.
+    let mut live: Vec<Vec<bool>> = (objects.iter().enumerate())
+        .map(|(object_index, object)| {
+            (0..object.sections.len())
+                .map(|atom| !dead_strip && !dropped.contains(&(object_index, atom)))
+                .collect()
+        })
         .collect();
     if !dead_strip {
         return live;
@@ -96,7 +120,9 @@ pub fn live_atoms(
                             ),
                         ))
                 });
-                if defines_held_name || old_keys.contains(&keys[object_index][atom_index]) {
+                if (defines_held_name || old_keys.contains(&keys[object_index][atom_index]))
+                    && !dropped.contains(&(object_index, atom_index))
+                {
                     live[atom_index] = true;
                     queue.push(atom_index);
                 }
@@ -115,6 +141,7 @@ pub fn live_atoms(
                 let reach = |atom_index: usize, live: &mut Vec<bool>, queue: &mut Vec<usize>| {
                     if let Some(flag) = live.get_mut(atom_index)
                         && !*flag
+                        && !dropped.contains(&(object_index, atom_index))
                     {
                         *flag = true;
                         queue.push(atom_index);
@@ -137,7 +164,8 @@ pub fn live_atoms(
                         let Some(symbol) = object.symbols.get(symbol_index) else {
                             continue;
                         };
-                        if symbol.is_defined_sect() {
+                        // A weak copy reaches the copy resolution chose.
+                        if symbol.is_defined_sect() && !(symbol.is_weak_def() && symbol.is_ext()) {
                             reach(object.sym_sect[symbol_index].index(), live, queue);
                             continue;
                         }
@@ -168,6 +196,7 @@ pub fn live_atoms(
                 .get_mut(object_index)
                 .and_then(|atoms| atoms.get_mut(atom_index))
                 && !*flag
+                && !dropped.contains(&(object_index, atom_index))
             {
                 *flag = true;
                 queues[object_index].push(atom_index);

@@ -149,8 +149,11 @@ fn link_inner(
                             output,
                             transaction: output_transaction,
                             split: bald_macho_incr_place::place::Split {
-                                all: macho_args.dead_strip || macho_args.order_file.is_some(),
+                                // An incremental link splits every symbol.
+                                all: true,
                                 dead_strip: macho_args.dead_strip,
+                                weak_exports: false,
+                                binds_to_weak: false,
                             },
                             symbols: bald_macho_incr_linkedit::linkedit::SymbolOptions {
                                 dylib: shared || macho_args.bundle,

@@ -157,7 +157,10 @@ pub fn rechain(
             .ok_or("a changed object's pointer is where the image has no fixups")?;
         let packed = match fixup {
             Fixup::Rebase { target } => {
-                if *target >> 36 != 0 {
+                // 36 bits of target, and the top byte a pointer may carry as
+                // a tag (libc++ marks non-unique type names so); nothing
+                // between.
+                if (*target >> 36) & 0xF_FFFF != 0 {
                     return Err("a rebase target is out of reach".into());
                 }
                 pack(PreparedFixupKind::Rebase { target: *target }, 0)
@@ -186,12 +189,18 @@ pub fn rechain(
     for ((segment_index, page), added) in pages {
         let segment = &segments[segment_index];
         let page_address = base + segment.offset + page * segment.page_size;
-        let file = image
-            .file_offset(page_address)
-            .ok_or("a fixup page lies outside the file")?;
+        // A zerofill page, which a freed range may reach, holds no pointers.
+        let Some(file) = image.file_offset(page_address) else {
+            if added.is_empty() {
+                continue;
+            }
+            return Err("a fixup page lies outside the file".into());
+        };
         let start_at = segment.starts + page as usize * 2;
         let start = u16_at(blob, start_at).ok_or("bad chained fixups")?;
         // The page's other pointers keep their value, without their link.
+        // The chain is walked as the file holds it: a new atom in a freed
+        // slot may already have overwritten a link.
         let mut entries: BTreeMap<u64, u64> = BTreeMap::new();
         if start != DYLD_CHAINED_PTR_START_NONE {
             if start & bald_macho_chain_encoding::DYLD_CHAINED_PTR_START_MULTI != 0 {
@@ -200,7 +209,7 @@ pub fn rechain(
             let mut offset = u64::from(start);
             loop {
                 let bytes = overlay
-                    .read(file + offset, 8)
+                    .read_original(file + offset, 8)
                     .ok_or("a fixup lies outside the file")?;
                 let value = u64::from_le_bytes(bytes.try_into().unwrap_or_default());
                 if !freed_contains(page_address + offset) {

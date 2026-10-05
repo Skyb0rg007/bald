@@ -1,6 +1,5 @@
 //! Build an [`IncrState`] from a finished `--incremental` link.
 
-use bald_macho::S_ATTR_PURE_INSTRUCTIONS;
 use bald_macho_core::Def;
 use bald_macho_ids::{AtomId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_incr_live::{atom_key, atom_symbols};
@@ -12,13 +11,9 @@ use bald_macho_names::NameId;
 use bald_macho_patch_snapshot::record::{IncrementalSource, PatchSource};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// The room a placed atom may fill: a code atom's slot, else its size.
-pub fn slot(flags: u32, size: u64) -> u64 {
-    if flags & S_ATTR_PURE_INSTRUCTIONS != 0 {
-        bald_input_types::incremental_slot_of(size)
-    } else {
-        size
-    }
+/// The room a placed atom may fill, as the full link's layout gave it.
+pub fn slot(atom: &bald_macho_input::MachoSection) -> u64 {
+    bald_macho_core::incremental_atom_slot(&atom.segname, &atom.sectname, atom.flags, atom.size)
 }
 
 /// Whether an atom, with its defined `symbols`, defines a name another
@@ -57,7 +52,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
                 continue;
             }
             let section = link.sections.get(placement.out_sec.index())?;
-            let slot = slot(section.flags, atom.size);
+            let slot = slot(atom);
             let end = &mut cursor[placement.out_sec.index()];
             *end = (*end).max(placement.offset + slot);
             atoms.push(AtomState {

@@ -104,9 +104,9 @@ pub fn merge(
         out.size = checked_align_up(out.size, alignment)?;
         let offset = out.size;
         out.parts.push((atom, offset));
-        // An incremental image gives each code atom a slot to grow into.
-        let slot = if incremental && flags & bald_macho::S_ATTR_PURE_INSTRUCTIONS != 0 {
-            bald_input_types::incremental_slot_of(size)
+        // An incremental image gives atoms a slot to grow into.
+        let slot = if incremental {
+            bald_macho_core::incremental_atom_slot(&out.segname, &out.sectname, flags, size)
         } else {
             size
         };
