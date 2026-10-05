@@ -563,27 +563,39 @@ fn large_line_patch_crosses_pdb_pages_and_rejects_corrupt_predecessor() {
 }
 
 #[test]
-fn archive_members_keep_guid_identity_without_per_member_patch_records() {
+fn archive_member_edits_patch_while_selection_is_unchanged() {
     if !tools() {
         return;
     }
     let t = P::new();
-    let member = t.cc("peer.c", "int peer(void){return 39;}");
-    let archive = t.llvm_ar("peer.lib", &[&member]);
+    let peer = |value: u32| t.cc("peer.c", &format!("int peer(void){{return {value};}}"));
+    let unused = |value: u32| t.cc("unused.c", &format!("int unused(void){{return {value};}}"));
+    let archive = t.llvm_ar("peer.lib", &[&peer(39), &unused(1)]);
     let compile = |src: &str| t.cc_flags(X64, "entry(member).c", src, &["-g", "-gcodeview"]);
     let object = compile("int peer(void);int entry(void){return peer()+3;}");
     let extra = [archive.to_str().unwrap()];
     link(&t, &object, &extra);
+    assert_exit(&t, 42);
     // Keep code and all resolution metadata identical; only source checksum changes.
     compile("int peer(void);int entry(void){return peer()+3;} /* edit */");
     assert_patched(&link(&t, &object, &extra), "checksum edit");
     equal_to_scratch(&t, &object, &extra);
-    t.cc("peer.c", "int peer(void){return 40;}");
-    t.llvm_ar("peer.lib", &[&member]);
+    // A linked member changes: only it is patched.
+    t.llvm_ar("peer.lib", &[&peer(40)]);
+    assert_patched(&link(&t, &object, &extra), "linked member edit");
+    assert_exit(&t, 43);
+    equal_to_scratch(&t, &object, &extra);
+    // A member the link left out changes without changing the index.
+    t.llvm_ar("peer.lib", &[&unused(2)]);
+    assert_patched(&link(&t, &object, &extra), "unlinked member edit");
+    equal_to_scratch(&t, &object, &extra);
+    // A new member could now be selected.
+    let extra_member = t.cc("extra.c", "int extra(void){return 5;}");
+    t.llvm_ar("peer.lib", &[&extra_member]);
     let out = link(&t, &object, &extra);
-    assert_full(&out, "archive member edit");
+    assert_full(&out, "new archive member");
     assert!(
-        stderr(&out).contains("peer.lib is not a loose object of the last link"),
+        stderr(&out).contains("may now select different members"),
         "{}",
         stderr(&out)
     );

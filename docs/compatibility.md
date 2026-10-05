@@ -584,7 +584,11 @@ explicit `BALD_CACHE` path sets the cache location.
   changes, library-search misses), plus PDB and import-library outputs,
   compiler PDB dependencies, the working directory and `LIB`.
 - Compatible AMD64 and ARM64 object edits patch contributions in place and
-  update the PE/PDB GUID together. `.text`, `.data`, `.rdata` and `.xdata`
+  update the PE/PDB GUID together. A rebuilt static library patches its
+  changed linked members, named `library(member)`, when its symbol index
+  (by member name), import records and bitcode are unchanged; native members
+  the link left out may change freely. Members that share a name keep an
+  offset-based name and link in full when their library changes. `.text`, `.data`, `.rdata` and `.xdata`
   use ELF's growth-slot ladder; function and unwind data may grow within a
   slot, and existing `.pdata` records are matched to their sorted positions.
 - PDB: fixed-size CodeView line/checksum edits update pages directly. Broader
@@ -603,7 +607,8 @@ explicit `BALD_CACHE` path sets the cache location.
 - Full link required for: slot overflow; changed symbol/section identities or
   addresses; unavailable call bindings; removed original call edges; other
   new relocation bindings; moved base relocations; new unwind records;
-  shared-type changes; new source names; embedded archive edits; ICF;
+  shared-type changes; new source names; a library that may select
+  different members; ICF;
   renumbering when a baseline type disappears or several modules change type
   graphs; input-path renames; links running external resource converters.
   After renumbering, other modules keep code-only patching but lose type-edit

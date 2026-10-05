@@ -173,11 +173,13 @@ fn patch(
         if id.size == note.size && id.mtime_ns == note.mtime_ns {
             continue;
         }
+        // Rebuilt Debug static libraries run to hundreds of MiB each.
+        const BUDGET: u64 = 4 << 30;
         budget = budget.saturating_add(id.size);
-        if budget > 256 << 20 {
-            return Err("more than 256 MiB of inputs changed".into());
+        if budget > BUDGET {
+            return Err("more than 4 GiB of inputs changed".into());
         }
-        let (data, mtime) = read_stable_patch_candidate(note.path, id, 256 << 20)
+        let (data, mtime) = read_stable_patch_candidate(note.path, id, BUDGET)
             .ok_or_else(|| format!("{} changed while it was read", note.path))?;
         let digest = probe_hash(&data);
         repairs.push((note.size_field_offset, data.len() as u64));

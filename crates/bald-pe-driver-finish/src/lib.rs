@@ -50,7 +50,8 @@ pub fn finish<'link>(
         imports,
         entry,
         paths,
-        thin_paths,
+        datas,
+        thin_paths: _,
         resource_paths,
         module_definition,
         explicit_exports,
@@ -133,13 +134,22 @@ pub fn finish<'link>(
         auto_import_symbols: auto_import_names,
         incremental,
         incremental_record: input_context.cache_read().is_enabled() && !pe_args.auto_import,
-        incremental_inputs: (incremental && input_context.cache_read().is_enabled()).then(|| {
+        incremental_inputs: (incremental && input_context.cache_read().is_enabled())
+            .then(|| objects.iter().map(|object| object.name.clone()).collect()),
+        incremental_archives: if incremental && input_context.cache_read().is_enabled() {
+            use rayon::prelude::*;
             paths
-                .iter()
-                .chain(thin_paths.iter())
-                .map(|path| path.display().to_string())
+                .par_iter()
+                .zip(&datas)
+                .filter(|(_, data)| bald_coff_archive::is_archive(data))
+                .map(|(path, data)| {
+                    let digest = bald_pe_incremental::incremental::archive_digest(data);
+                    (path.display().to_string(), digest.unwrap_or([0; 16]))
+                })
                 .collect()
-        }),
+        } else {
+            Vec::new()
+        },
         entry,
         dll,
         dll_name,

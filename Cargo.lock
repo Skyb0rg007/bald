@@ -5022,6 +5022,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-coff",
+ "bald-coff-archive",
  "bald-coff-types",
  "bald-input-load",
  "bald-input-probe",
@@ -5030,6 +5031,7 @@ dependencies = [
  "bald-pe-driver-relink",
  "bald-pe-driver-types",
  "bald-pe-implib",
+ "bald-pe-incremental",
  "bald-pe-pdb",
  "bald-pe-resources",
  "bald-pe-write-link",
@@ -5332,6 +5334,7 @@ dependencies = [
  "bald-pe-pdb",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
+ "rayon",
  "rustc-hash",
  "twox-hash",
 ]

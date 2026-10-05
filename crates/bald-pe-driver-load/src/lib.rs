@@ -426,6 +426,7 @@ pub fn load<'link>(
             imports,
             entry,
             paths,
+            datas,
             thin_paths,
             resource_paths,
             module_definition,

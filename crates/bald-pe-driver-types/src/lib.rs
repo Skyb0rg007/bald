@@ -8,6 +8,8 @@ pub struct LoadedInputs<'link> {
     pub imports: Vec<ShortImport>,
     pub entry: String,
     pub paths: Vec<PathBuf>,
+    /// The bytes of each of `paths`.
+    pub datas: Vec<&'link [u8]>,
     pub thin_paths: Vec<PathBuf>,
     pub resource_paths: Vec<PathBuf>,
     pub module_definition: Option<ModuleDefinition>,

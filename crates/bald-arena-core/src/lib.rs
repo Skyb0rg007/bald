@@ -315,12 +315,11 @@ impl AlignArena {
     /// single worker uses each page it faults and small pages cost it 1,800
     /// extra faults on a 20 ms link.
     #[cfg(unix)]
-    const WIDE_WORKERS: usize = 4;
-    #[cfg(unix)]
     fn huge_advice_min() -> usize {
+        const WIDE_WORKERS: usize = 4;
         // Off a pool there is no index, so this never starts the global pool.
         let wide = rayon::current_thread_index().is_some()
-            && rayon::current_num_threads() >= Self::WIDE_WORKERS;
+            && rayon::current_num_threads() >= WIDE_WORKERS;
         if wide { 16 << 20 } else { 2 << 20 }
     }
     pub const fn new() -> Self {

@@ -172,8 +172,12 @@ pub struct PeOptions {
     pub auto_import_symbols: Vec<String>,
     pub incremental: bool,
     pub incremental_record: bool,
-    /// Real file inputs eligible for changed-object patches; archive members have no such path.
+    /// Objects eligible for changed-object patches, by name: loose inputs
+    /// and archive members (`archive(member)`).
     pub incremental_inputs: Option<FxHashSet<String>>,
+    /// Each input archive's path and selection digest, so a patch can tell
+    /// whether a rebuilt archive still selects the same members.
+    pub incremental_archives: Vec<(String, [u8; 16])>,
     pub cet_compat: bool,
     pub fixed: bool,
     pub dynamic_base: bool,
@@ -235,6 +239,7 @@ impl Default for PeOptions {
             incremental: false,
             incremental_record: false,
             incremental_inputs: None,
+            incremental_archives: Vec::new(),
             cet_compat: false,
             fixed: false,
             dynamic_base: true,

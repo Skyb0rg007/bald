@@ -338,6 +338,7 @@ fn link_output<'a>(
             protected,
             &pdb.patches,
             opts.incremental_inputs.as_ref(),
+            &opts.incremental_archives,
             &symbols,
             &import_addresses,
             &section_numbers,

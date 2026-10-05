@@ -120,6 +120,50 @@ fn write_slot(out: &mut Vec<u8>, slot: &Slot) {
         put(out, b);
     }
 }
+/// What decides which of an archive's members a link selects, and what it
+/// reads from members it has no object for: its symbol index (by member
+/// name, which survives a rebuild that moves members), its short-import
+/// records and its bitcode. Native members the link left out may change
+/// freely as long as this does not.
+pub fn archive_digest(data: &[u8]) -> Option<[u8; 16]> {
+    let archive = bald_coff_archive::Archive::parse(data).ok()?;
+    let has_objects = archive
+        .members
+        .iter()
+        .any(|(_, member)| matches!(member, bald_coff_archive::Member::Coff(_)));
+    if archive.index.is_empty() && has_objects {
+        return None;
+    }
+    let mut proof = Vec::new();
+    for &(symbol, offset) in &archive.index {
+        blob(&mut proof, symbol);
+        let at = archive
+            .members
+            .binary_search_by_key(&offset, |(offset, _)| *offset)
+            .ok()?;
+        match archive.names[at] {
+            // Members sharing a name are known only by their offset.
+            "" => {
+                put(&mut proof, usize::MAX);
+                put(&mut proof, offset as usize);
+            }
+            name => blob(&mut proof, name.as_bytes()),
+        }
+    }
+    // A link reads every import record, and LTO consumes bitcode members
+    // without leaving an object a patch could compare.
+    for (_, member) in &archive.members {
+        match member {
+            bald_coff_archive::Member::Import(body) => blob(&mut proof, body),
+            bald_coff_archive::Member::Coff(body) if !bald_coff::is_coff(body) => {
+                blob(&mut proof, body);
+            }
+            _ => {}
+        }
+    }
+    Some(hash(&proof).to_le_bytes())
+}
+
 #[expect(clippy::too_many_arguments)]
 pub fn record(
     objects: &[CoffObject<'_>],
@@ -129,12 +173,14 @@ pub fn record(
     protected: Option<usize>,
     debug_ranges: &[Vec<bald_pdb_model::C13Patch>],
     inputs: Option<&rustc_hash::FxHashSet<String>>,
+    archives: &[(String, [u8; 16])],
     symbols: &crate::symbols::Symbols<'_>,
     imports_at: &crate::symbols::ImportAddresses,
     numbers: &[u16],
     options: &bald_pe_write_plan::PeOptions,
     states: &[Vec<u8>],
 ) -> Vec<u8> {
+    use rayon::prelude::*;
     let mut out = MAGIC.to_vec();
     out.extend_from_slice(&[0; 16]);
     let guid_offset = prepared
@@ -149,113 +195,38 @@ pub fn record(
         out.extend_from_slice(&[0; 16]);
     }
     out.extend_from_slice(&hash(image).to_le_bytes());
+    put(&mut out, archives.len());
+    for (path, digest) in archives {
+        blob(&mut out, path.as_bytes());
+        out.extend_from_slice(digest);
+    }
     put(&mut out, objects.len());
-    for (oi, object) in objects.iter().enumerate() {
-        blob(&mut out, object.name.as_bytes());
-        out.extend_from_slice(&coff_content_digest(object));
-        if inputs.is_some_and(|inputs| !inputs.contains(&object.name)) {
-            // Keep its GUID digest, but no contribution proof: changed-input
-            // notes identify the archive file, never this embedded member.
-            out.extend_from_slice(&[0; 16]);
-            put(&mut out, 0);
-            put(&mut out, 0);
-            blob(&mut out, &[]);
-            continue;
-        }
-        let mut slots = Vec::new();
-        for (si, sh) in object.sections.iter().enumerate() {
-            let placement = prepared.placements[oi][si];
-            if matches!(prepared.comdats[oi][si], Some(bald_pe_comdat::Comdat::Leader { selection, .. }) if selection != IMAGE_COMDAT_SELECT_ANY)
-            {
-                continue;
-            }
-            let name = object.section_name_at(si);
-            let editable = [b".text".as_slice(), b".data", b".rdata"]
-                .iter()
-                .any(|prefix| {
-                    name == *prefix
-                        || name
-                            .strip_prefix(*prefix)
-                            .is_some_and(|tail| tail.starts_with(b"$"))
-                });
-            if !editable
-                || placement.dropped
-                || placement.folded
-                || sh.size_of_raw_data == 0
-                || sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0
-            {
-                continue;
-            }
-            let len = sh.size_of_raw_data as usize;
-            let mut windows: Vec<_> = object
-                .relocs(si)
-                .map(|r| {
-                    let at = r.virtual_address as usize;
-                    (
-                        at.saturating_sub(8).min(len),
-                        at.saturating_add(16).min(len),
-                    )
-                })
-                .collect();
-            let output =
-                (prepared.outsecs[placement.out.index()].file_off + placement.off) as usize;
-            if output.checked_add(len).is_none_or(|end| end > image.len()) {
-                continue;
-            }
-            if let Some(at) = protected {
-                let end = at.saturating_add(4);
-                if at < output + len && end > output {
-                    windows.push((at.saturating_sub(output), end.min(output + len) - output));
-                }
-            }
-            slots.push(Slot {
-                section: si,
-                output,
-                len,
-                capacity: bald_pe_write_plan::incremental_slot(object, si) as usize,
-                fill: if prepared.outsecs[placement.out.index()].chars & IMAGE_SCN_CNT_CODE == 0 {
-                    0
-                } else if prepared.arm64 {
-                    0xd420_0020
-                } else {
-                    0xcccc_cccc
-                },
-                windows,
-            });
-        }
-        let debug: Vec<_> = debug_ranges
-            .get(oi)
-            .into_iter()
-            .flatten()
-            .map(|range| {
-                let data = object.section_data(&object.sections[range.section]);
-                DebugSlot {
-                    range: range.clone(),
-                    digest: hash(&data[range.input..range.input + range.len]).to_le_bytes(),
-                }
-            })
-            .collect();
-        let fingerprint = shape(object, &slots, &debug).unwrap_or([0; 16]);
-        out.extend_from_slice(&fingerprint);
-        put(&mut out, slots.len());
-        for slot in slots {
-            write_slot(&mut out, &slot);
-        }
-        write_debug(&mut out, &debug);
-        let broad = advanced::record(
-            oi,
-            object,
-            prepared,
-            symbols,
-            imports_at,
-            numbers,
-            options,
-            image,
-            protected,
-            states.get(oi).map_or(&[], Vec::as_slice),
-        )
-        .unwrap_or_default();
-        blob(&mut out, &broad);
+    let records: Vec<Vec<u8>> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(oi, object)| {
+            let mut out = Vec::new();
+            record_object(
+                &mut out,
+                oi,
+                object,
+                prepared,
+                image,
+                protected,
+                debug_ranges,
+                inputs,
+                symbols,
+                imports_at,
+                numbers,
+                options,
+                states,
+            );
+            out
+        })
+        .collect();
+    out.reserve(records.iter().map(Vec::len).sum::<usize>());
+    for record in records {
+        out.extend_from_slice(&record);
     }
     put(&mut out, imports.len() * 7);
     for import in imports {
@@ -272,6 +243,128 @@ pub fn record(
         }
     }
     seal(out)
+}
+
+#[expect(clippy::too_many_arguments)]
+fn record_object(
+    out: &mut Vec<u8>,
+    oi: usize,
+    object: &CoffObject<'_>,
+    prepared: &Prepared<'_>,
+    image: &[u8],
+    protected: Option<usize>,
+    debug_ranges: &[Vec<bald_pdb_model::C13Patch>],
+    inputs: Option<&rustc_hash::FxHashSet<String>>,
+    symbols: &crate::symbols::Symbols<'_>,
+    imports_at: &crate::symbols::ImportAddresses,
+    numbers: &[u16],
+    options: &bald_pe_write_plan::PeOptions,
+    states: &[Vec<u8>],
+) {
+    blob(out, object.name.as_bytes());
+    out.extend_from_slice(&coff_content_digest(object));
+    if inputs.is_some_and(|inputs| !inputs.contains(&object.name)) {
+        // Keep its GUID digest, but no contribution proof: no changed input
+        // can name this object.
+        out.extend_from_slice(&[0; 16]);
+        put(out, 0);
+        put(out, 0);
+        blob(out, &[]);
+        return;
+    }
+    let mut slots = Vec::new();
+    for (si, sh) in object.sections.iter().enumerate() {
+        let placement = prepared.placements[oi][si];
+        if matches!(prepared.comdats[oi][si], Some(bald_pe_comdat::Comdat::Leader { selection, .. }) if selection != IMAGE_COMDAT_SELECT_ANY)
+        {
+            continue;
+        }
+        let name = object.section_name_at(si);
+        let editable = [b".text".as_slice(), b".data", b".rdata"]
+            .iter()
+            .any(|prefix| {
+                name == *prefix
+                    || name
+                        .strip_prefix(*prefix)
+                        .is_some_and(|tail| tail.starts_with(b"$"))
+            });
+        if !editable
+            || placement.dropped
+            || placement.folded
+            || sh.size_of_raw_data == 0
+            || sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0
+        {
+            continue;
+        }
+        let len = sh.size_of_raw_data as usize;
+        let mut windows: Vec<_> = object
+            .relocs(si)
+            .map(|r| {
+                let at = r.virtual_address as usize;
+                (
+                    at.saturating_sub(8).min(len),
+                    at.saturating_add(16).min(len),
+                )
+            })
+            .collect();
+        let output = (prepared.outsecs[placement.out.index()].file_off + placement.off) as usize;
+        if output.checked_add(len).is_none_or(|end| end > image.len()) {
+            continue;
+        }
+        if let Some(at) = protected {
+            let end = at.saturating_add(4);
+            if at < output + len && end > output {
+                windows.push((at.saturating_sub(output), end.min(output + len) - output));
+            }
+        }
+        slots.push(Slot {
+            section: si,
+            output,
+            len,
+            capacity: bald_pe_write_plan::incremental_slot(object, si) as usize,
+            fill: if prepared.outsecs[placement.out.index()].chars & IMAGE_SCN_CNT_CODE == 0 {
+                0
+            } else if prepared.arm64 {
+                0xd420_0020
+            } else {
+                0xcccc_cccc
+            },
+            windows,
+        });
+    }
+    let debug: Vec<_> = debug_ranges
+        .get(oi)
+        .into_iter()
+        .flatten()
+        .map(|range| {
+            let data = object.section_data(&object.sections[range.section]);
+            DebugSlot {
+                range: range.clone(),
+                digest: hash(&data[range.input..range.input + range.len]).to_le_bytes(),
+            }
+        })
+        .collect();
+    let fingerprint = shape(object, &slots, &debug).unwrap_or([0; 16]);
+    out.extend_from_slice(&fingerprint);
+    put(out, slots.len());
+    for slot in slots {
+        write_slot(out, &slot);
+    }
+    write_debug(out, &debug);
+    let broad = advanced::record(
+        oi,
+        object,
+        prepared,
+        symbols,
+        imports_at,
+        numbers,
+        options,
+        image,
+        protected,
+        states.get(oi).map_or(&[], Vec::as_slice),
+    )
+    .unwrap_or_default();
+    blob(out, &broad);
 }
 fn write_debug(out: &mut Vec<u8>, slots: &[DebugSlot]) {
     put(out, slots.len());
@@ -330,19 +423,53 @@ pub fn prepare(
     if image_hash != hash(image).to_le_bytes() {
         return Err("the output changed since the last link".into());
     }
-    let count = cur.count(48).ok_or(CORRUPT)?;
     let mut snapshot = MAGIC.to_vec();
     snapshot.extend_from_slice(&[0; 16]);
     put(&mut snapshot, guid_offset);
     snapshot.extend_from_slice(&old_guid);
     snapshot.extend_from_slice(&image_hash);
+    // A changed archive contributes its changed members, by object name, if
+    // it still selects the same members.
+    let archive_count = cur.count(24).ok_or(CORRUPT)?;
+    put(&mut snapshot, archive_count);
+    let mut objects: BTreeMap<String, &[u8]> = BTreeMap::new();
+    let mut rebuilt = Vec::new();
+    for _ in 0..archive_count {
+        let path = cur
+            .blob()
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .ok_or(CORRUPT)?;
+        let digest = cur.array::<16>().ok_or(CORRUPT)?;
+        blob(&mut snapshot, path.as_bytes());
+        snapshot.extend_from_slice(&digest);
+        let Some(data) = changed.get(path) else {
+            continue;
+        };
+        if digest == [0; 16] || archive_digest(data) != Some(digest) {
+            return Err(format!("{path} may now select different members"));
+        }
+        let archive = bald_coff_archive::Archive::parse(data).map_err(|_| CORRUPT)?;
+        for ((_, member), name) in archive.members.iter().zip(&archive.names) {
+            if let bald_coff_archive::Member::Coff(body) = member
+                && !name.is_empty()
+            {
+                objects.insert(format!("{path}({name})"), body);
+            }
+        }
+        rebuilt.push(path);
+    }
+    for (path, data) in changed {
+        if !rebuilt.contains(&path.as_str()) {
+            objects.insert(path.clone(), data);
+        }
+    }
+    let count = cur.count(48).ok_or(CORRUPT)?;
     put(&mut snapshot, count);
     let mut guid = GuidHash::new();
     let mut writes = Vec::new();
     let mut pdb_patches = Vec::new();
     let mut advanced = Vec::new();
     let mut state_ranges = Vec::new();
-    let mut found = 0;
     let mut seen = rustc_hash::FxHashSet::default();
     for oi in 0..count {
         let name = cur
@@ -399,10 +526,26 @@ pub fn prepare(
             });
         }
         let mut broad = cur.blob().ok_or(CORRUPT)?.to_vec();
-        if let Some(data) = changed.get(name) {
-            found += 1;
-            let object = CoffObject::parse(name, data)
-                .map_err(|_| format!("{name} no longer parses as a COFF object"))?;
+        let member_of = rebuilt.iter().find(|archive| {
+            name.strip_prefix(**archive)
+                .is_some_and(|member| member.starts_with('('))
+        });
+        let data = objects.get(name);
+        if let Some(archive) = member_of
+            && data.is_none()
+        {
+            return Err(format!(
+                "{name} is no longer a uniquely named member of {archive}"
+            ));
+        }
+        let object = data
+            .map(|data| {
+                CoffObject::parse(name, data)
+                    .map_err(|_| format!("{name} no longer parses as a COFF object"))
+            })
+            .transpose()?
+            .filter(|object| coff_content_digest(object) != digest);
+        if let Some(object) = object {
             digest = coff_content_digest(&object);
             if fingerprint == [0; 16]
                 || shape(&object, &slots, &debug) != Some(fingerprint)
@@ -481,12 +624,13 @@ pub fn prepare(
         }
         blob(&mut snapshot, &broad);
     }
-    if found != changed.len() || found == 0 {
-        let unknown = changed.keys().find(|path| !seen.contains(path.as_str()));
-        return Err(match unknown {
-            Some(path) => format!("{path} is not a loose object of the last link"),
-            None => "no changed input is a loose object of the last link".into(),
-        });
+    if let Some(path) = changed
+        .keys()
+        .find(|path| !seen.contains(path.as_str()) && !rebuilt.contains(&path.as_str()))
+    {
+        return Err(format!(
+            "{path} is not an object or archive of the last link"
+        ));
     }
     let count = cur.count(8).ok_or(CORRUPT)?;
     put(&mut snapshot, count);
