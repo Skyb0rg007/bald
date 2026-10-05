@@ -309,8 +309,8 @@ pub fn prepare(
     changes: &[Change<'_>],
     page_size: Option<u32>,
     phase: &mut dyn FnMut(&str),
-) -> Option<Update> {
-    prepare_checked(bytes, guid, changes, page_size, phase).ok()
+) -> Result<Update, String> {
+    prepare_checked(bytes, guid, changes, page_size, phase).map_err(|error| format!("{error:#}"))
 }
 fn prepare_checked(
     bytes: &[u8],

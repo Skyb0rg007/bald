@@ -262,8 +262,7 @@ fn patch(
             &bytes,
             request.options.pdb_page_size,
             &mut |name| timer.phase(name),
-        )
-        .ok_or("the PDB update is outside the recorded proof")?;
+        )?;
         timer.phase("pe-patch-pdb-prepare");
         Some((path, id, writes))
     } else {

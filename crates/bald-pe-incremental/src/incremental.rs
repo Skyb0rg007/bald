@@ -726,11 +726,28 @@ pub struct PdbPlan {
     pub writes: Vec<(usize, Vec<u8>)>,
     pub len: usize,
 }
+/// Plan the PDB's update, or say why it must be rebuilt.
 pub fn prepare_pdb(
     plan: &mut Plan,
     bytes: &[u8],
     page_size: Option<u32>,
     phase: &mut dyn FnMut(&str),
+) -> Result<PdbPlan, String> {
+    let mut why = None;
+    prepare_pdb_recorded(plan, bytes, page_size, phase, &mut why).ok_or_else(|| {
+        why.map_or_else(
+            || "the PDB does not match the patch snapshot".into(),
+            |why| format!("the PDB update is outside the recorded proof: {why}"),
+        )
+    })
+}
+
+fn prepare_pdb_recorded(
+    plan: &mut Plan,
+    bytes: &[u8],
+    page_size: Option<u32>,
+    phase: &mut dyn FnMut(&str),
+    why: &mut Option<String>,
 ) -> Option<PdbPlan> {
     let reader = bald_pe_pdb::PatchReader::new(bytes)?;
     let guid = reader.guid_offset()?;
@@ -782,7 +799,9 @@ pub fn prepare_pdb(
             .map(|(c, o)| c.module(o))
             .collect::<Option<_>>()?;
         let mut update =
-            bald_pdb_incremental::incremental::prepare(old, plan.guid, &changes, page_size, phase)?;
+            bald_pdb_incremental::incremental::prepare(old, plan.guid, &changes, page_size, phase)
+                .map_err(|error| *why = Some(error))
+                .ok()?;
         let mut replacements = Vec::new();
         let mut new_states: BTreeMap<_, _> = update.states.into_iter().collect();
         let graph_changed = !new_states.is_empty();
