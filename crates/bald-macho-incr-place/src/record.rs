@@ -138,6 +138,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
         .collect();
     Some(IncrState {
         uuid,
+        strings_used: 0,
         sections,
         globals: globals(source, link),
         imports: imports(link),

@@ -108,41 +108,39 @@ pub fn sign(
         .ok_or("the UUID cannot be written")?;
     let page_bytes = |overlay: &mut Overlay<'_>, index: u64| -> Option<Vec<u8>> {
         let start = index * PAGE;
-        let len = (code_limit - start).min(PAGE) as usize;
-        if start >= tail.start {
-            let at = (start - tail.start) as usize;
-            Some(tail.bytes.get(at..at + len)?.to_vec())
-        } else {
-            overlay.read(start, len)
-        }
+        overlay.read(start, (code_limit - start).min(PAGE) as usize)
     };
+    // A page keeps its old hash if the patch left it as it was and the old
+    // signature covered as much of it.
     let touched: std::collections::HashSet<u64> =
         overlay.changed().map(|(index, _)| index).collect();
-    // The rebuilt tail's pages, many megabytes on a large image, in parallel.
-    let tail_first = tail.start / PAGE;
-    let tail_hashes: Vec<[u8; 32]> = {
+    let old_limit = u64::from(image.signature.offset);
+    let reusable = |index: u64| -> Option<[u8; 32]> {
+        let start = index * PAGE;
+        let same_extent =
+            (old_limit.saturating_sub(start)).min(PAGE) == (code_limit - start).min(PAGE);
+        (same_extent && !touched.contains(&index) && index != uuid_page)
+            .then(|| old.hashes.get(index as usize).copied())
+            .flatten()
+    };
+    let mut hashes: Vec<Option<[u8; 32]>> = (0..slots as u64).map(reusable).collect();
+    let mut fresh: Vec<(usize, Vec<u8>)> = Vec::new();
+    for (index, hash) in hashes.iter().enumerate() {
+        if hash.is_none() {
+            let bytes = page_bytes(overlay, index as u64).ok_or("a page cannot be read")?;
+            fresh.push((index, bytes));
+        }
+    }
+    let fresh: Vec<(usize, [u8; 32])> = {
         use rayon::prelude::*;
-        (tail_first..slots as u64)
-            .into_par_iter()
-            .map(|index| {
-                let start = ((index - tail_first) * PAGE) as usize;
-                let end = (start + PAGE as usize).min((code_limit - tail.start) as usize);
-                bald_sha256::sha256(&tail.bytes[start..end])
-            })
+        (fresh.par_iter())
+            .map(|(index, bytes)| (*index, bald_sha256::sha256(bytes)))
             .collect()
     };
-    let mut hashes = Vec::with_capacity(slots);
-    for index in 0..tail_first.min(slots as u64) {
-        let fresh = touched.contains(&index) || index == uuid_page;
-        hashes.push(if fresh {
-            bald_sha256::sha256(&page_bytes(overlay, index).ok_or("a page cannot be read")?)
-        } else {
-            *old.hashes
-                .get(index as usize)
-                .ok_or("the old signature misses a page")?
-        });
+    for (index, hash) in fresh {
+        hashes[index] = Some(hash);
     }
-    hashes.extend(tail_hashes);
+    let mut hashes: Vec<[u8; 32]> = hashes.into_iter().map(Option::unwrap_or_default).collect();
     let uuid = bald_macho_finish_emit::uuid_from_page_hashes(&hashes);
     overlay
         .write(image.uuid_field as u64, &uuid)

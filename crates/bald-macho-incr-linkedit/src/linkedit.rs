@@ -1,7 +1,10 @@
 //! Rebuild the link-edit data. The string table leads it in an incremental
-//! image and is only appended to; everything after it is rewritten: the
-//! chained fixups, export trie, function starts, data in code, the symbol
-//! table with the changed objects' entries replaced, and the indirect table.
+//! image and is only appended to, into zero padding it keeps; the export
+//! trie, which a patch never changes, and the padded function starts follow
+//! it, then the symbol table with the changed objects' entries replaced, and
+//! the small tables. While the names and starts fit their padding, the trie
+//! and the symbol table keep their offsets, and the overlay writes only the
+//! pages that change.
 
 use bald_macho::{N_STAB, N_TYPE, Nlist64};
 use bald_macho_ids::{ObjectId, OutputSectionId};
@@ -35,13 +38,44 @@ pub struct SymbolOptions<'a> {
     pub unexported: Option<&'a [String]>,
 }
 
-/// The new link-edit data from `start`, a page boundary inside the old
-/// string table, to the end of the file but for the signature.
+/// Where the rebuilt link-edit data ends, 16-aligned: the signature
+/// goes there.
 pub struct Tail {
-    pub start: u64,
-    pub bytes: Vec<u8>,
-    /// Where the signature goes: the end of `bytes`, 16-aligned.
     pub code_limit: u64,
+    /// How much of the string table now holds names.
+    pub strings_used: u64,
+}
+
+/// Put `piece` at file offset `at`, zeroing the gap from `cursor`, which
+/// then follows the piece.
+fn put(overlay: &mut Overlay<'_>, cursor: &mut u64, at: u64, piece: &[u8]) -> Result<u32, String> {
+    if at > *cursor {
+        overlay
+            .zero(*cursor, at - *cursor)
+            .ok_or("the link-edit data cannot be written")?;
+    }
+    overlay
+        .write(at, piece)
+        .ok_or("the link-edit data cannot be written")?;
+    *cursor = at + piece.len() as u64;
+    u32::try_from(at).map_err(|_| "the link-edit data outgrows 4 GiB".to_owned())
+}
+
+/// How much of the string table from `stroff` to `end` holds names: up to
+/// its last nonzero byte and the NUL after it, before its zero padding.
+fn used_strings(file: &File, stroff: u64, end: u64) -> Option<u32> {
+    const CHUNK: u64 = 1 << 16;
+    let mut to = end;
+    while to > stroff {
+        let from = to.saturating_sub(CHUNK).max(stroff);
+        let chunk = OutputImage::read_at(file, from, (to - from) as usize)?;
+        if let Some(last) = chunk.iter().rposition(|&byte| byte != 0) {
+            let used = (from + last as u64 + 2).min(end) - stroff;
+            return u32::try_from(used).ok();
+        }
+        to = from;
+    }
+    Some(u32::from(end > stroff))
 }
 
 /// What a debug map spells an object as: `N_OSO` by its absolute path.
@@ -130,7 +164,13 @@ pub fn rebuild(
         return Err("the image's string table does not lead its link-edit data".into());
     }
     let string_end = u64::from(symtab.stroff) + u64::from(symtab.strsize);
-    let start = string_end / PAGE * PAGE;
+    let used = match u32::try_from(state.strings_used) {
+        Ok(used) if used != 0 && used <= symtab.strsize => used,
+        _ => used_strings(file, u64::from(symtab.stroff), string_end)
+            .ok_or("the string table cannot be read")?,
+    };
+    // The body is written: the link-edit data may be rewritten from here.
+    overlay.set_limit(u64::MAX);
     let old_ranges = &mini.old_ranges;
     let freed = bald_macho_incr_image::ranges::Ranges::new(old_ranges);
     let in_old = |address: u64| freed.contains(address);
@@ -208,7 +248,6 @@ pub fn rebuild(
                     overlay,
                     u64::from(symtab.stroff) + u64::from(next.n_strx),
                     new.as_bytes(),
-                    start,
                 )?;
                 let name =
                     string(overlay, symbol.n_strx).ok_or("a debug-map name cannot be read")?;
@@ -216,7 +255,6 @@ pub fn rebuild(
                     file,
                     overlay,
                     &mut Vec::new(),
-                    start,
                     &symbol,
                     &name,
                     &raw_names,
@@ -277,7 +315,7 @@ pub fn rebuild(
             return 0;
         }
         *offsets.entry(name).or_insert_with_key(|name| {
-            let offset = symtab.strsize + appended.len() as u32;
+            let offset = used + appended.len() as u32;
             appended.extend_from_slice(name);
             appended.push(0);
             offset
@@ -458,30 +496,16 @@ pub fn rebuild(
         .flatten()
         .copied()
         .collect();
-    let exports = match image.dyld_info {
-        Some(info) => OutputImage::read_at(file, u64::from(info.export.0), info.export.1 as usize)
-            .ok_or("the export trie cannot be read")?,
-        None => blob(image.exports),
+    // The export trie never changes; it is read only to move it.
+    let (exports_old, exports_len) = match image.dyld_info {
+        Some(info) => (u64::from(info.export.0), info.export.1 as usize),
+        None => (u64::from(image.exports.offset), image.exports.size as usize),
     };
 
-    // Lay the tail out: the old string table's last page, the new names,
-    // then every other table.
-    let mut bytes = OutputImage::read_at(file, start, (string_end - start) as usize)
-        .ok_or("the string table cannot be read")?;
-    bytes.extend_from_slice(&appended);
-    let align8 = |bytes: &mut Vec<u8>| bytes.resize(bytes.len().next_multiple_of(8), 0);
-    align8(&mut bytes);
-    let place = |bytes: &mut Vec<u8>, piece: &[u8]| -> u32 {
-        let offset = (start + bytes.len() as u64) as u32;
-        bytes.extend_from_slice(piece);
-        offset
-    };
     let (rebase, bind, chained): (&[u8], &[u8], &[u8]) = match dyld {
         Dyld::Chained(chained) => (&[], &[], chained),
         Dyld::Classic { rebase, bind } => (rebase, bind, &[]),
     };
-    let rebase_at = place(&mut bytes, rebase);
-    let bind_at = place(&mut bytes, bind);
     let weak_bind = match image.dyld_info {
         Some(info) => {
             OutputImage::read_at(file, u64::from(info.weak_bind.0), info.weak_bind.1 as usize)
@@ -489,15 +513,100 @@ pub fn rebuild(
         }
         None => Vec::new(),
     };
-    let weak_bind_at = place(&mut bytes, &weak_bind);
-    let chained_at = place(&mut bytes, chained);
-    let exports_at = place(&mut bytes, &exports);
-    let starts_at = place(&mut bytes, &function_starts);
-    let dic_at = place(&mut bytes, &data_in_code);
-    let symtab_at = place(&mut bytes, &table);
-    let indirect_at = place(&mut bytes, &indirect);
-    bytes.resize(bytes.len().next_multiple_of(16), 0);
-    let code_limit = start + bytes.len() as u64;
+
+    // Lay the tables out after the string table: the export trie, which a
+    // patch never changes, then the function starts, then the symbol table
+    // and the small tables. The string table and function starts keep zero
+    // padding for later patches. While the new names and starts fit in it,
+    // the trie and the symbol table stay where they are, and the overlay
+    // writes only the pages that differ.
+    let stroff = u64::from(symtab.stroff);
+    let names_end = stroff + u64::from(used) + appended.len() as u64;
+    let has_starts = image.function_starts.command != 0;
+    let starts_old = u64::from(image.function_starts.offset);
+    let symoff = u64::from(symtab.symoff);
+    let after_exports = (string_end.next_multiple_of(8) + exports_len as u64).next_multiple_of(8);
+    let in_place = names_end <= string_end
+        && (exports_len == 0 || exports_old == string_end.next_multiple_of(8))
+        && if has_starts {
+            starts_old == after_exports && symoff >= starts_old + function_starts.len() as u64
+        } else {
+            symoff == after_exports
+        };
+    let mut cursor = names_end;
+    overlay
+        .write(stroff + u64::from(used), &appended)
+        .ok_or("the string table cannot be written")?;
+    let (strsize, exports_at, starts_at, starts_size, symtab_at) = if in_place {
+        // Only the new names and the starts are written before the table.
+        let starts_size = if has_starts { symoff - starts_old } else { 0 };
+        let mut starts = function_starts.clone();
+        starts.resize(starts_size as usize, 0);
+        cursor = starts_old;
+        let starts_at = put(overlay, &mut cursor, starts_old, &starts)?;
+        (
+            u64::from(symtab.strsize),
+            exports_old,
+            starts_at,
+            starts_size,
+            symoff,
+        )
+    } else {
+        let used_size = names_end - stroff;
+        let strsize = (used_size + (used_size / 8).max(1 << 20)).next_multiple_of(8);
+        let exports = OutputImage::read_at(file, exports_old, exports_len)
+            .ok_or("the export trie cannot be read")?;
+        let exports_at = u64::from(put(overlay, &mut cursor, stroff + strsize, &exports)?);
+        let starts_size = if has_starts {
+            let len = function_starts.len() as u64;
+            (len + len / 8 + 4096).next_multiple_of(8)
+        } else {
+            0
+        };
+        let mut starts = function_starts.clone();
+        starts.resize(starts_size as usize, 0);
+        let starts_at = (exports_at + exports_len as u64).next_multiple_of(8);
+        let starts_at = put(overlay, &mut cursor, starts_at, &starts)?;
+        let symtab_at = (u64::from(starts_at) + starts_size).next_multiple_of(8);
+        (strsize, exports_at, starts_at, starts_size, symtab_at)
+    };
+    // A symbol table that stays put changes from the first object whose
+    // entries changed: the pages before that are already in the file.
+    let skip = if symtab_at == symoff && cursor <= symtab_at {
+        let prefix = (table.iter().zip(&raw))
+            .position(|(new, old)| new != old)
+            .unwrap_or(table.len().min(raw.len())) as u64;
+        ((symtab_at + prefix) / PAGE * PAGE).saturating_sub(symtab_at)
+    } else {
+        0
+    };
+    if skip > 0 {
+        // Nothing lies between the starts and the table to zero.
+        cursor = symtab_at + skip;
+    }
+    put(
+        overlay,
+        &mut cursor,
+        symtab_at + skip,
+        &table[skip as usize..],
+    )?;
+    let symtab_at = u32::try_from(symtab_at).map_err(|_| "the symbol table lies past 4 GiB")?;
+    let next = |overlay: &mut Overlay<'_>, cursor: &mut u64, piece: &[u8]| {
+        let at = cursor.next_multiple_of(8);
+        put(overlay, cursor, at, piece)
+    };
+    let indirect_at = next(overlay, &mut cursor, &indirect)?;
+    let rebase_at = next(overlay, &mut cursor, rebase)?;
+    let bind_at = next(overlay, &mut cursor, bind)?;
+    let weak_bind_at = next(overlay, &mut cursor, &weak_bind)?;
+    let chained_at = next(overlay, &mut cursor, chained)?;
+    let dic_at = next(overlay, &mut cursor, &data_in_code)?;
+    let code_limit = cursor.next_multiple_of(16);
+    overlay
+        .zero(cursor, code_limit - cursor)
+        .ok_or("the link-edit data cannot be written")?;
+    let exports_at = exports_at as u32;
+    let function_starts_len = starts_size as usize;
 
     // The commands that point into it.
     let head = |overlay: &mut Overlay<'_>, at: usize, value: u32| -> Result<(), String> {
@@ -511,7 +620,7 @@ pub fn rebuild(
             (16, bind_at, bind.len()),
             (24, weak_bind_at, weak_bind.len()),
             (32, 0, 0),
-            (40, exports_at, exports.len()),
+            (40, exports_at, exports_len),
         ] {
             head(
                 overlay,
@@ -523,8 +632,8 @@ pub fn rebuild(
     }
     for (data, offset, size) in [
         (image.chained, chained_at, chained.len()),
-        (image.exports, exports_at, exports.len()),
-        (image.function_starts, starts_at, function_starts.len()),
+        (image.exports, exports_at, exports_len),
+        (image.function_starts, starts_at, function_starts_len),
         (image.data_in_code, dic_at, data_in_code.len()),
     ] {
         if data.command != 0 {
@@ -538,11 +647,7 @@ pub fn rebuild(
         symtab.command + 12,
         (locals.len() + defined.len() + undefined.len()) as u32,
     )?;
-    head(
-        overlay,
-        symtab.command + 20,
-        symtab.strsize + appended.len() as u32,
-    )?;
+    head(overlay, symtab.command + 20, strsize as u32)?;
     let dysymtab_at = dysymtab.command;
     head(overlay, dysymtab_at + 12, new_nlocal)?;
     head(overlay, dysymtab_at + 16, new_nlocal)?;
@@ -551,9 +656,8 @@ pub fn rebuild(
     head(overlay, dysymtab_at + 28, undefined.len() as u32)?;
     head(overlay, dysymtab_at + 56, indirect_at)?;
     Ok(Tail {
-        start,
-        bytes,
         code_limit,
+        strings_used: names_end - stroff,
     })
 }
 
@@ -574,7 +678,6 @@ fn rename(
     _file: &File,
     overlay: &mut Overlay<'_>,
     _scratch: &mut Vec<u8>,
-    start: u64,
     symbol: &Nlist64,
     name: &[u8],
     raw: &FxHashMap<&str, &str>,
@@ -593,22 +696,13 @@ fn rename(
             overlay,
             u64::from(stroff) + u64::from(symbol.n_strx),
             new.as_bytes(),
-            start,
         ),
         None => Ok(()),
     }
 }
 
 /// Rewrite a string of the old table in place, which must keep its length.
-fn write_string(
-    overlay: &mut Overlay<'_>,
-    at: u64,
-    bytes: &[u8],
-    start: u64,
-) -> Result<(), String> {
-    if at + bytes.len() as u64 > start {
-        return Err("a renamed debug-map path lies in the string table's last page".into());
-    }
+fn write_string(overlay: &mut Overlay<'_>, at: u64, bytes: &[u8]) -> Result<(), String> {
     overlay
         .write(at, bytes)
         .ok_or_else(|| "a debug-map path cannot be written".into())

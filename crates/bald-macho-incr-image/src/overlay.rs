@@ -13,6 +13,8 @@ pub struct Overlay<'a> {
     /// Writes must stay below this: the old file's link-edit data, which
     /// the patch rebuilds separately.
     limit: u64,
+    /// The old file's length: pages past it read as zeros.
+    file_len: u64,
     pages: BTreeMap<u64, (Vec<u8>, Vec<u8>)>,
 }
 
@@ -21,8 +23,14 @@ impl<'a> Overlay<'a> {
         Self {
             file,
             limit,
+            file_len: file.metadata().map_or(0, |metadata| metadata.len()),
             pages: BTreeMap::new(),
         }
+    }
+
+    /// Let writes reach `limit`: the link-edit data, once it is rebuilt.
+    pub fn set_limit(&mut self, limit: u64) {
+        self.limit = limit;
     }
 
     fn page(&mut self, index: u64) -> Option<&mut Vec<u8>> {
@@ -33,8 +41,16 @@ impl<'a> Overlay<'a> {
                 .checked_sub(start)
                 .filter(|&len| len > 0)?;
             let mut bytes = vec![0; len as usize];
-            self.file.read_exact_at(&mut bytes, start).ok()?;
-            self.pages.insert(index, (bytes.clone(), bytes));
+            let present = self.file_len.saturating_sub(start).min(len) as usize;
+            self.file.read_exact_at(&mut bytes[..present], start).ok()?;
+            // A page the old file does not wholly hold is always written,
+            // so that the file grows without holes.
+            let before = if present == bytes.len() {
+                bytes.clone()
+            } else {
+                Vec::new()
+            };
+            self.pages.insert(index, (before, bytes));
         }
         self.pages.get_mut(&index).map(|(_, current)| current)
     }

@@ -145,13 +145,15 @@ pub fn patch(
     let linkedit = image
         .segment("__LINKEDIT")
         .ok_or("the image has no __LINKEDIT")?;
-    let string_end = u64::from(image.symtab.stroff) + u64::from(image.symtab.strsize);
-    let tail_start =
-        string_end / bald_macho_incr_image::overlay::PAGE * bald_macho_incr_image::overlay::PAGE;
-    if tail_start < linkedit.fileoff {
-        return Err("the image's string table is too small to patch".into());
+    if !linkedit
+        .fileoff
+        .is_multiple_of(bald_macho_incr_image::overlay::PAGE)
+    {
+        return Err("the image's link-edit data does not start a page".into());
     }
-    let mut overlay = Overlay::new(&file, tail_start);
+    // The body's writes stay below the link-edit data, which is rebuilt
+    // after them.
+    let mut overlay = Overlay::new(&file, linkedit.fileoff);
     // Lay the new atoms down. Old ones keep their bytes: nothing reaches
     // them, and a literal may still serve another object's folded copy.
     for (at, bytes) in &relocated.writes {
@@ -222,7 +224,6 @@ pub fn patch(
     for (index, page) in overlay.changed() {
         io(file.write_all_at(page, index * bald_macho_incr_image::overlay::PAGE))?;
     }
-    io(file.write_all_at(&tail.bytes, tail.start))?;
     io(file.write_all_at(&signature, tail.code_limit))?;
     io(file.set_len(tail.code_limit + signature.len() as u64))?;
     bald_input_cache_io::touch_modified(request.output)
@@ -236,8 +237,17 @@ pub fn patch(
     update_snapshot(&mut snapshot, changes, &archives, &renamed);
     // The next state is built after the link: it copies every name.
     request.context.defer(move |_| {
-        let next = StateView::parse(&state_map)
-            .map(|state| next_state(&state, &mini, &changed, &renamed, &slots, new_uuid));
+        let next = StateView::parse(&state_map).map(|state| {
+            next_state(
+                &state,
+                &mini,
+                &changed,
+                &renamed,
+                &slots,
+                new_uuid,
+                tail.strings_used,
+            )
+        });
         if next.and_then(|next| next.save(&state_path)).is_none() {
             let _ = std::fs::remove_file(&state_path);
         }
@@ -257,6 +267,7 @@ fn next_state(
     renamed: &[(String, String)],
     slots: &[bald_macho_incr_tables::slots::NewSlots],
     uuid: [u8; 16],
+    strings_used: u64,
 ) -> IncrState {
     let changed_index: rustc_hash::FxHashMap<usize, usize> = changed
         .iter()
@@ -325,6 +336,7 @@ fn next_state(
     }
     IncrState {
         uuid,
+        strings_used,
         sections: (0..state.section_count())
             .map(|index| SectionState {
                 cursor: mini.cursors[index],
