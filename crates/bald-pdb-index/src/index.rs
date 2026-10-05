@@ -385,12 +385,21 @@ pub fn patch_procedures(
 ) -> Result<()> {
     let a = global_records(old, old_size)?;
     let b = global_records(new, new_size)?;
-    ensure!(a.len() == b.len(), "global record count changed");
+    ensure!(
+        a.len() == b.len(),
+        "global record count changed from {} to {}",
+        a.len(),
+        b.len()
+    );
     let mut patches = rustc_hash::FxHashMap::default();
     for (a, b) in a.iter().zip(&b) {
         ensure!(
             a.kind == b.kind && a.name == b.name,
-            "global identity changed"
+            "global identity changed: {:#x} `{}` became {:#x} `{}`",
+            a.kind,
+            String::from_utf8_lossy(a.name),
+            b.kind,
+            String::from_utf8_lossy(b.name)
         );
         if matches!(a.kind, 0x110f | 0x1110) {
             patches.insert(a.offset, (b.offset, a.name, a.kind, false));
