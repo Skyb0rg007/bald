@@ -405,8 +405,11 @@ pub fn record(
             ]
             .iter()
             .any(|prefix| is(name, prefix));
-        let debug =
-            has_pdb && !sensitive && matches!(name, b".debug$S" | b".debug$T" | b".debug$P");
+        // `.debug$H` holds the compiler's type-record hashes, which no link
+        // output reads; it changes whenever `.debug$T` does.
+        let debug = has_pdb
+            && !sensitive
+            && matches!(name, b".debug$S" | b".debug$T" | b".debug$P" | b".debug$H");
         let len = sh.size_of_raw_data as usize;
         let capacity = if editable && !is(name, b".pdata") {
             plan::incremental_slot(o, si) as usize
