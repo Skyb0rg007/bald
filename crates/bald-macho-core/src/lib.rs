@@ -357,7 +357,7 @@ pub struct SegOut {
 }
 
 /// Whether a later incremental link may place atoms in this output section:
-/// plain code, data, C strings and zerofill. Sections the runtime walks as
+/// plain code, data, C strings, literal pools and zerofill. Sections the runtime walks as
 /// arrays (initializers, Objective-C and Swift lists, thread variables),
 /// linker-built tables and unwind sections may not: a change there links
 /// in full.
@@ -365,14 +365,18 @@ pub fn incremental_section(segname: &str, sectname: &str, flags: u32) -> bool {
     const REGULAR: u32 = 0;
     const ZEROFILL: u32 = 1;
     const CSTRINGS: u32 = 2;
-    matches!(segname, "__TEXT" | "__DATA" | "__DATA_CONST")
-        && matches!(
-            flags & bald_macho::SECTION_TYPE,
-            REGULAR | ZEROFILL | CSTRINGS
-        )
-        && !(sectname.starts_with("__objc")
-            || sectname.starts_with("__swift")
-            || matches!(sectname, "__cfstring" | "__unwind_info" | "__eh_frame"))
+    // 4-, 8- and 16-byte literal pools.
+    const LITERALS: [u32; 3] = [3, 4, 0xe];
+    let kind = flags & bald_macho::SECTION_TYPE;
+    // DWARF unwind: a patch adds its changed objects' frames, which
+    // `__unwind_info` then names by offset.
+    let frames = segname == "__TEXT" && sectname == "__eh_frame";
+    frames
+        || matches!(segname, "__TEXT" | "__DATA" | "__DATA_CONST")
+            && (matches!(kind, REGULAR | ZEROFILL | CSTRINGS) || LITERALS.contains(&kind))
+            && !(sectname.starts_with("__objc")
+                || sectname.starts_with("__swift")
+                || matches!(sectname, "__cfstring" | "__unwind_info"))
 }
 
 /// The room an incremental image keeps at the end of an output section:

@@ -1,0 +1,10 @@
+[package]
+name = "bald-macho-incr-image"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-macho = { path = "../bald-macho" }
+
+[lints]
+workspace = true

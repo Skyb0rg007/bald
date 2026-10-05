@@ -90,6 +90,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
         states.push(ObjectState {
             name: object.name.clone(),
             atoms,
+            refs: refs(object_index, object, link),
         });
     }
     let sections = (link.sections.iter().zip(cursor))
@@ -113,6 +114,22 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             .collect(),
         objects: states,
     })
+}
+
+/// The globals an object refers to and does not itself define.
+fn refs(object_index: usize, object: &MachoObject, link: &IncrementalSource<'_>) -> Vec<String> {
+    let mut seen = FxHashSet::default();
+    (object.symbols.iter().enumerate())
+        .filter(|(_, symbol)| !symbol.is_stab() && symbol.is_ext() && !symbol.is_defined_sect())
+        .map(|(symbol_index, _)| {
+            link.object_names.get(InputSymbolId::new(
+                ObjectId::from_usize_unchecked(object_index),
+                SymbolId::from_usize_unchecked(symbol_index),
+            ))
+        })
+        .filter(|name| link.globals.contains_key(name) && seen.insert(*name))
+        .map(|name| name_string(link, name))
+        .collect()
 }
 
 fn name_string(link: &IncrementalSource<'_>, name: NameId) -> String {

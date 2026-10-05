@@ -25,7 +25,7 @@ pub fn record_after_link<'link>(
         // re-place changed objects; a stale one names another UUID.
         let state = read_head(&output)
             .and_then(|head| image_uuid(&head))
-            .and_then(|uuid| bald_macho_incr::record::record(uuid, &source));
+            .and_then(|uuid| bald_macho_incr_place::record::record(uuid, &source));
         if state.and_then(|state| state.save(&state_path)).is_none() {
             let _ = std::fs::remove_file(&state_path);
         }

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-macho-incr = { path = "../bald-macho-incr" }
+bald-macho-incr-place = { path = "../bald-macho-incr-place" }
 bald-macho-incr-state = { path = "../bald-macho-incr-state" }
 bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }

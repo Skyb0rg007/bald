@@ -4,8 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-incr-place = { path = "../bald-macho-incr-place" }
+bald-macho-incr-linkedit = { path = "../bald-macho-incr-linkedit" }
 bald-macho = { path = "../bald-macho" }
 bald-macho-dylib = { path = "../bald-macho-dylib" }
+bald-macho-incr = { path = "../bald-macho-incr" }
 bald-macho-patch = { path = "../bald-macho-patch" }
 rayon.workspace = true
 bald-macho-sign = { path = "../bald-macho-sign" }

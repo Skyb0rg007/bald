@@ -135,13 +135,39 @@ fn link_inner(
             }
             #[cfg(unix)]
             ForeignVerdict::Changed(changes) if map_file.is_none() => {
-                let request = bald_macho_patch::patch::PatchRequest {
-                    context: input_context,
-                    cache: cache_commit,
-                    output,
-                    transaction: output_transaction,
+                let patched = if incremental {
+                    bald_macho_incr::patch::patch(
+                        &bald_macho_incr::patch::PatchRequest {
+                            context: input_context,
+                            cache: cache_commit,
+                            output,
+                            transaction: output_transaction,
+                            split: bald_macho_incr_place::place::Split {
+                                all: macho_args.dead_strip || macho_args.order_file.is_some(),
+                                dead_strip: macho_args.dead_strip,
+                            },
+                            symbols: bald_macho_incr_linkedit::linkedit::SymbolOptions {
+                                dylib: shared || macho_args.bundle,
+                                discard_locals: discard_locals || strip_all,
+                                debug_map: !(strip_debug || strip_all),
+                                exported: macho_args.exported_symbols.as_deref(),
+                                unexported: macho_args.unexported_symbols.as_deref(),
+                            },
+                        },
+                        &changes,
+                    )
+                } else {
+                    bald_macho_patch::patch::patch(
+                        &bald_macho_patch::patch::PatchRequest {
+                            context: input_context,
+                            cache: cache_commit,
+                            output,
+                            transaction: output_transaction,
+                        },
+                        &changes,
+                    )
                 };
-                match bald_macho_patch::patch::patch(&request, &changes) {
+                match patched {
                     Ok(()) => {
                         ensure_executable(output)?;
                         timer.phase("patch-link");

@@ -1,0 +1,361 @@
+//! Patch an `--incremental` image: re-place the changed objects, rewrite
+//! the tables they appear in, re-sign, and record the new state.
+
+use bald_fast_relink_plan::ForeignChanges;
+use bald_input_cache_state::CacheCommit;
+use bald_input_load::InputContext;
+use bald_macho_incr_image::image::OutputImage;
+use bald_macho_incr_image::overlay::Overlay;
+use bald_macho_incr_linkedit::linkedit::SymbolOptions;
+use bald_macho_incr_place::changed::{Changes, changed_objects};
+use bald_macho_incr_place::place::{Mini, Split};
+use bald_macho_incr_state::{
+    AtomState, GlobalState, IncrState, ObjectState, SectionState, StateView,
+};
+use bald_macho_patch_snapshot::Snapshot;
+use bald_output_io::OutputTransaction;
+use std::os::unix::fs::FileExt as _;
+use std::path::Path;
+
+pub struct PatchRequest<'a, 'link, 'cache> {
+    pub context: &'a InputContext<'link>,
+    pub cache: CacheCommit<'cache>,
+    pub output: &'a Path,
+    pub transaction: &'a OutputTransaction,
+    pub split: Split,
+    pub symbols: SymbolOptions<'a>,
+}
+
+pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Result<(), String> {
+    let cache_path = request.cache.cache_path().ok_or("no relink cache")?;
+    let state_path = bald_macho_incr_state::path_beside(cache_path);
+    let snapshot_path = bald_macho_patch_snapshot::path_beside(cache_path);
+    let state_bytes = std::fs::read(&state_path).map_err(|_| "no incremental state")?;
+    let state = StateView::parse(&state_bytes).ok_or("the incremental state is unreadable")?;
+    let mut snapshot = std::fs::read(&snapshot_path)
+        .ok()
+        .and_then(|bytes| Snapshot::decode(&bytes))
+        .ok_or("no patch snapshot")?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(request.output)
+        .map_err(|_| "the output cannot be opened")?;
+    let loaded = request
+        .context
+        .cache_read()
+        .loaded()
+        .ok_or("no relink cache")?;
+    let identity = bald_input_cache_io::stat_file(&file).ok_or("the output cannot be read")?;
+    if (
+        identity.size,
+        identity.mtime_ns,
+        identity.inode,
+        identity.device,
+    ) != (
+        loaded.out_size,
+        loaded.out_mtime_ns,
+        loaded.out_ino,
+        loaded.out_dev,
+    ) {
+        return Err("the output changed".into());
+    }
+    let image =
+        OutputImage::read(&file).ok_or("the output is not an incremental image bald wrote")?;
+    let uuid = &image.head[image.uuid_field..image.uuid_field + 16];
+    if uuid != state.uuid {
+        return Err("the incremental state describes another image".into());
+    }
+    let Changes {
+        objects: mut changed,
+        archives,
+        renamed,
+    } = changed_objects(request.context, &state, &snapshot, changes)?;
+    let old_bytes = |address: u64, len: usize| {
+        image
+            .file_offset(address)
+            .and_then(|at| OutputImage::read_at(&file, at, len))
+    };
+    // Objects whose dropped definitions the changed ones need join them,
+    // a few rounds at most.
+    let mut rounds = 0;
+    let mini = loop {
+        match bald_macho_incr_place::place::prepare(&changed, &state, request.split, &old_bytes) {
+            Ok(mini) => break mini,
+            Err(bald_macho_incr_place::place::Refusal::Fail(reason)) => return Err(reason),
+            Err(bald_macho_incr_place::place::Refusal::Pull(pull)) => {
+                rounds += 1;
+                if rounds > 4 {
+                    return Err("the changed objects keep needing more dropped definitions".into());
+                }
+                for index in pull {
+                    if changed.iter().all(|object| object.index != index) {
+                        changed.push(bald_macho_incr_place::changed::load_object(
+                            request.context,
+                            &state,
+                            index,
+                            &renamed,
+                        )?);
+                    }
+                }
+            }
+        }
+    };
+    let relocated = bald_macho_incr_tables::relocate::relocate(&mini, &image)?;
+
+    let linkedit = image
+        .segment("__LINKEDIT")
+        .ok_or("the image has no __LINKEDIT")?;
+    let string_end = u64::from(image.symtab.stroff) + u64::from(image.symtab.strsize);
+    let tail_start =
+        string_end / bald_macho_incr_image::overlay::PAGE * bald_macho_incr_image::overlay::PAGE;
+    if tail_start < linkedit.fileoff {
+        return Err("the image's string table is too small to patch".into());
+    }
+    let mut overlay = Overlay::new(&file, tail_start);
+    // Lay the new atoms down. Old ones keep their bytes: nothing reaches
+    // them, and a literal may still serve another object's folded copy.
+    for (at, bytes) in &relocated.writes {
+        overlay
+            .write(*at, bytes)
+            .ok_or("a new atom lies outside the file")?;
+    }
+    let dyld = match image.dyld_info {
+        Some(info) => {
+            let read = |(offset, size): (u32, u32)| {
+                OutputImage::read_at(&file, u64::from(offset), size as usize)
+                    .ok_or("the dyld info cannot be read")
+            };
+            if info.lazy_bind.1 != 0 {
+                return Err("the image has lazy binds".into());
+            }
+            let (rebase, bind) = bald_macho_incr_tables::classic::restream(
+                &image,
+                &read(info.rebase)?,
+                &read(info.bind)?,
+                &mini.old_ranges,
+                &relocated.fixups,
+            )?;
+            bald_macho_incr_linkedit::linkedit::Dyld::Classic { rebase, bind }
+        }
+        None => {
+            let mut chained = OutputImage::read_at(
+                &file,
+                u64::from(image.chained.offset),
+                image.chained.size as usize,
+            )
+            .ok_or("the chained fixups cannot be read")?;
+            bald_macho_incr_tables::fixups::rechain(
+                &mut chained,
+                &image,
+                &mut overlay,
+                &mini.old_ranges,
+                &relocated.fixups,
+            )?;
+            bald_macho_incr_linkedit::linkedit::Dyld::Chained(chained)
+        }
+    };
+    bald_macho_incr_tables::unwind::rewrite(&mini, &image, &mut overlay, &relocated.frames)?;
+    let tail = bald_macho_incr_linkedit::linkedit::rebuild(
+        &file,
+        &image,
+        &mut overlay,
+        &mini,
+        &state,
+        &renamed,
+        &dyld,
+        request.symbols,
+    )?;
+    let signature = bald_macho_incr_linkedit::sign::sign(&file, &image, &mut overlay, &tail)?;
+
+    // Every change is proven: write it.
+    request
+        .transaction
+        .track_opened(request.output, &file)
+        .map_err(|_| "the output cannot join the transaction")?;
+    let io = |result: std::io::Result<()>| {
+        result.map_err(|error| format!("cannot write the output: {error}"))
+    };
+    for (index, page) in overlay.changed() {
+        io(file.write_all_at(page, index * bald_macho_incr_image::overlay::PAGE))?;
+    }
+    io(file.write_all_at(&tail.bytes, tail.start))?;
+    io(file.write_all_at(&signature, tail.code_limit))?;
+    io(file.set_len(tail.code_limit + signature.len() as u64))?;
+    bald_input_cache_io::touch_modified(request.output)
+        .map_err(|_| "the output cannot be touched")?;
+    bald_fast_relink_commit::commit_foreign(request.cache, changes);
+
+    // The state and snapshot the next patch reads, written after the link.
+    let new_uuid: [u8; 16] = OutputImage::read_at(&file, image.uuid_field as u64, 16)
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or("the new UUID cannot be read")?;
+    let next = next_state(&state, &mini, &changed, &renamed, new_uuid);
+    update_snapshot(&mut snapshot, changes, &archives, &renamed);
+    request.context.defer(move |_| {
+        if next.save(&state_path).is_none() {
+            let _ = std::fs::remove_file(&state_path);
+        }
+        if snapshot.save(&snapshot_path).is_none() {
+            let _ = std::fs::remove_file(&snapshot_path);
+        }
+    });
+    Ok(())
+}
+
+/// The state after the patch: the changed objects' atoms and names, their
+/// definitions, and the sections' new cursors.
+fn next_state(
+    state: &StateView<'_>,
+    mini: &Mini,
+    changed: &[bald_macho_incr_place::changed::Changed],
+    renamed: &[(String, String)],
+    uuid: [u8; 16],
+) -> IncrState {
+    let changed_index: rustc_hash::FxHashMap<usize, usize> = changed
+        .iter()
+        .enumerate()
+        .map(|(mini, object)| (object.index, mini))
+        .collect();
+    let renames: rustc_hash::FxHashMap<&str, &str> = renamed
+        .iter()
+        .map(|(old, new)| (old.as_str(), new.as_str()))
+        .collect();
+    let mut placed: Vec<Vec<AtomState>> = vec![Vec::new(); mini.objects.len()];
+    for &(object, _, atom) in &mini.placed {
+        placed[object].push(atom);
+    }
+    let objects = (0..state.object_count())
+        .map(|index| match changed_index.get(&index) {
+            Some(&mini_index) => ObjectState {
+                name: changed[mini_index].name.clone(),
+                atoms: std::mem::take(&mut placed[mini_index]),
+                refs: mini_refs(mini, mini_index),
+            },
+            None => {
+                let name = state.object_name(index);
+                ObjectState {
+                    name: renames.get(name).map_or(name, |new| new).to_owned(),
+                    atoms: state.atoms(index).collect(),
+                    refs: state
+                        .refs(index)
+                        .map(|global| state.global_at(global).name.to_owned())
+                        .collect(),
+                }
+            }
+        })
+        .collect();
+    let old_definers: rustc_hash::FxHashSet<u32> =
+        changed.iter().map(|object| object.index as u32).collect();
+    let mut globals: Vec<GlobalState> = (0..state.global_count())
+        .map(|index| state.global_at(index))
+        .filter(|global| !old_definers.contains(&global.definer))
+        .map(|global| GlobalState {
+            name: global.name.to_owned(),
+            addr: global.addr,
+            definer: global.definer,
+            flags: global.flags,
+        })
+        .collect();
+    for (&name, &def) in &mini.globals {
+        let bald_macho_core::Def::Section { obj, .. } = def else {
+            continue;
+        };
+        let spelled = String::from_utf8_lossy(mini.names.get(name)).into_owned();
+        let flags = state
+            .global(&spelled)
+            .map_or(GlobalState::SEEN_OUTSIDE, |global| global.flags);
+        globals.push(GlobalState {
+            addr: bald_macho_reloc_target::final_addr(
+                &mini.out_secs,
+                &mini.placements,
+                &mini.objects,
+                def,
+            ),
+            definer: changed[obj.index()].index as u32,
+            name: spelled,
+            flags,
+        });
+    }
+    IncrState {
+        uuid,
+        sections: (0..state.section_count())
+            .map(|index| SectionState {
+                cursor: mini.cursors[index],
+                ..state.section(index)
+            })
+            .collect(),
+        globals,
+        imports: (state.imports())
+            .map(|import| bald_macho_incr_state::ImportState {
+                name: import.name.to_owned(),
+                ordinal: import.ordinal,
+                weak: import.weak,
+                stub: import.stub,
+                got: import.got,
+                tlv: import.tlv,
+                objc_stub: import.objc_stub,
+            })
+            .collect(),
+        local_got: state
+            .local_got()
+            .map(|(name, slot)| (name.to_owned(), slot))
+            .collect(),
+        objects,
+    }
+}
+
+/// The names a changed object refers to without defining them.
+fn mini_refs(mini: &Mini, object: usize) -> Vec<String> {
+    let symbols = &mini.objects[object].symbols;
+    let mut names: Vec<String> = (symbols.iter().enumerate())
+        .filter(|(_, symbol)| !symbol.is_stab() && symbol.is_ext() && !symbol.is_defined_sect())
+        .map(|(index, _)| {
+            let name =
+                mini.object_names
+                    .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
+                        object, index,
+                    ));
+            String::from_utf8_lossy(mini.names.get(name)).into_owned()
+        })
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// The same-size snapshot's file paths and member hashes, which find the
+/// next patch's changed members, follow the inputs.
+fn update_snapshot(
+    snapshot: &mut Snapshot,
+    changes: &ForeignChanges,
+    archives: &[(String, Vec<(String, u64)>)],
+    renamed: &[(String, String)],
+) {
+    for changed in &changes.files {
+        let Some(file) = snapshot
+            .files
+            .iter_mut()
+            .find(|file| file.path == changed.cache_path)
+        else {
+            continue;
+        };
+        file.path.clone_from(&changed.path);
+        if let Some((_, members)) = archives
+            .iter()
+            .find(|(path, _)| *path == changed.cache_path)
+        {
+            for (member, (name, content)) in file.members.iter_mut().zip(members) {
+                member.name.clone_from(name);
+                member.content = *content;
+            }
+        } else if let Some(member) = file.members.first_mut() {
+            member.content = bald_input_fingerprint::probe_hash(&changed.data);
+        }
+    }
+    for (old, new) in renamed {
+        if let Some(file) = snapshot.files.iter_mut().find(|file| file.path == *old) {
+            file.path.clone_from(new);
+        }
+    }
+}

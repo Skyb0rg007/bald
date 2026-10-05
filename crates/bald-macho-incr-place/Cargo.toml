@@ -1,0 +1,26 @@
+[package]
+name = "bald-macho-incr-place"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-ar = { path = "../bald-ar" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-input-archive = { path = "../bald-input-archive" }
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-input-load = { path = "../bald-input-load" }
+bald-input-types = { path = "../bald-input-types" }
+bald-macho = { path = "../bald-macho" }
+bald-macho-atoms = { path = "../bald-macho-atoms" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-eh-prune = { path = "../bald-macho-eh-prune" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-incr-state = { path = "../bald-macho-incr-state" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-names = { path = "../bald-macho-names" }
+bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
+bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

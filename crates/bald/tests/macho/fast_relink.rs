@@ -302,3 +302,91 @@ fn incremental_links_record_where_every_name_is() {
             .is_some_and(|import| import.stub != 0)
     );
 }
+
+/// Link `inputs` incrementally to `dir/app`, with chained fixups (a macOS
+/// 14 target) or classic dyld opcodes (no platform version).
+fn link_incremental(p: &Project, inputs: &[&Path], chained: bool) -> (PathBuf, String) {
+    let out = p.t.path("inc/app");
+    std::fs::create_dir_all(p.t.path("inc")).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    command.args(["--incremental", "--no-fork", "--stats", "-arch", "arm64"]);
+    if chained {
+        command.args(["-platform_version", "macos", "14.0", "14.0"]);
+    }
+    let result = command
+        .arg("-syslibroot")
+        .arg(&p.sdk)
+        .args(["-lSystem", "-o"])
+        .arg(&out)
+        .args(inputs)
+        .env("BALD_CACHE", p.t.path("inc-cache"))
+        .output()
+        .unwrap();
+    assert_success(&result, "bald --incremental");
+    let verify = Command::new("codesign")
+        .args(["-v", "--strict"])
+        .arg(&out)
+        .output();
+    if let Ok(verify) = verify {
+        assert!(verify.status.success(), "{verify:?}");
+    }
+    (out, String::from_utf8_lossy(&result.stderr).into_owned())
+}
+
+fn incremental_edits_patch(chained: bool) {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let scale_o = p.object("scale.c", &scale(1));
+    let lib = p.archive("liboffset.a", &[&p.object("offset.c", &offset(2))]);
+    let check = |stats: &str, out: &Path, expect: &str, patch: bool| {
+        assert_eq!(patched(stats), patch, "{stats}");
+        if can_execute_macho() {
+            assert_eq!(String::from_utf8_lossy(&run(out).stdout), expect, "{stats}");
+        }
+    };
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
+    check(&stats, &out, "122\n", false);
+    // A function that grows past its old size, with a new local helper.
+    p.settle();
+    let scale_o = p.object(
+        "scale.c",
+        "static int helper(int x) { return x * x + 7; }\n\
+         int scale(int x) { return x * 3 + 1 + helper(x) + (x > 9 ? x / 7 : 0); }\n",
+    );
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
+    check(&stats, &out, "1815\n", true);
+    // A new string, and a new import to print it.
+    p.settle();
+    let scale_o = p.object(
+        "scale.c",
+        "#include <stdio.h>\nint scale(int x) { printf(\"scaling %d\\n\", x); return x * 3 + 1; }\n",
+    );
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
+    check(&stats, &out, "scaling 41\n122\n", true);
+    // An archive member, shrinking.
+    p.settle();
+    let lib = p.archive(
+        "liboffset.a",
+        &[&p.object("offset.c", "int offset(int x) { return x; }\n")],
+    );
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
+    check(&stats, &out, "scaling 41\n124\n", true);
+    // A new mutable static needs a section the image never had: link in full.
+    p.settle();
+    let scale_o = p.object(
+        "scale.c",
+        "static int calls; int scale(int x) { calls += 2; return x + calls; }\n",
+    );
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
+    check(&stats, &out, "43\n", false);
+}
+
+#[test]
+fn incremental_edits_patch_chained_images() {
+    incremental_edits_patch(true);
+}
+
+#[test]
+fn incremental_edits_patch_classic_images() {
+    incremental_edits_patch(false);
+}

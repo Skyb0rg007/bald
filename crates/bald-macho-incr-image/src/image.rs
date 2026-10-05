@@ -1,0 +1,253 @@
+//! The existing output's load commands: where its segments, sections and
+//! link-edit tables are, and where each command's fields live, so a patch
+//! can rewrite them.
+
+use std::fs::File;
+use std::os::unix::fs::FileExt as _;
+
+const LC_SEGMENT_64: u32 = 0x19;
+const LC_SYMTAB: u32 = 0x2;
+const LC_DYSYMTAB: u32 = 0xb;
+const LC_UUID: u32 = 0x1b;
+const LC_CODE_SIGNATURE: u32 = 0x1d;
+const LC_FUNCTION_STARTS: u32 = 0x26;
+const LC_DATA_IN_CODE: u32 = 0x29;
+const LC_DYLD_EXPORTS_TRIE: u32 = 0x8000_0033;
+const LC_DYLD_CHAINED_FIXUPS: u32 = 0x8000_0034;
+const LC_DYLD_INFO_ONLY: u32 = 0x8000_0022;
+
+/// `LC_DYLD_INFO_ONLY`: the classic opcode streams and the export trie.
+#[derive(Clone, Copy, Default)]
+pub struct DyldInfo {
+    pub command: usize,
+    pub rebase: (u32, u32),
+    pub bind: (u32, u32),
+    pub weak_bind: (u32, u32),
+    pub lazy_bind: (u32, u32),
+    pub export: (u32, u32),
+}
+
+pub struct Segment {
+    pub name: String,
+    /// File offset of its `segment_command_64`.
+    pub command: usize,
+    pub vmaddr: u64,
+    pub vmsize: u64,
+    pub fileoff: u64,
+    pub filesize: u64,
+}
+
+pub struct Section {
+    pub segname: String,
+    pub sectname: String,
+    pub addr: u64,
+    pub size: u64,
+    pub offset: u32,
+    pub flags: u32,
+    pub reserved1: u32,
+    /// Its 1-based number, as symbols' `n_sect` names it.
+    pub number: u8,
+}
+
+/// A `linkedit_data_command`: the file offset of the command, and its
+/// payload's offset and size.
+#[derive(Clone, Copy, Default)]
+pub struct LinkeditData {
+    pub command: usize,
+    pub offset: u32,
+    pub size: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Symtab {
+    pub command: usize,
+    pub symoff: u32,
+    pub nsyms: u32,
+    pub stroff: u32,
+    pub strsize: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Dysymtab {
+    pub command: usize,
+    pub nlocal: u32,
+    pub ndef: u32,
+    pub nundef: u32,
+    pub indirect_offset: u32,
+    pub indirect_count: u32,
+}
+
+pub struct OutputImage {
+    /// The header and load commands.
+    pub head: Vec<u8>,
+    pub uuid_field: usize,
+    pub segments: Vec<Segment>,
+    pub sections: Vec<Section>,
+    pub symtab: Symtab,
+    pub dysymtab: Dysymtab,
+    /// Chained fixups, or else the classic streams in `dyld_info`.
+    pub chained: LinkeditData,
+    pub dyld_info: Option<DyldInfo>,
+    pub exports: LinkeditData,
+    pub function_starts: LinkeditData,
+    pub data_in_code: LinkeditData,
+    pub signature: LinkeditData,
+    pub file_len: u64,
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+}
+
+fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
+}
+
+fn name16(bytes: &[u8], at: usize) -> Option<String> {
+    let field = bytes.get(at..at + 16)?;
+    let len = field.iter().position(|&byte| byte == 0).unwrap_or(16);
+    Some(String::from_utf8_lossy(&field[..len]).into_owned())
+}
+
+impl OutputImage {
+    /// The image's commands, if it is a 64-bit, chained-fixup, signed image
+    /// with a symbol table: what an incremental bald link writes.
+    pub fn read(file: &File) -> Option<Self> {
+        let mut head = vec![0; 32];
+        file.read_exact_at(&mut head, 0).ok()?;
+        if u32_at(&head, 0)? != bald_macho::MH_MAGIC_64 {
+            return None;
+        }
+        let commands = u32_at(&head, 16)? as usize;
+        head.resize(32 + u32_at(&head, 20)? as usize, 0);
+        file.read_exact_at(&mut head[32..], 32).ok()?;
+        let (mut uuid_field, mut symtab, mut dysymtab, mut dyld_info) = (None, None, None, None);
+        let mut segments = Vec::new();
+        let mut sections = Vec::new();
+        let mut linkedit = [LinkeditData::default(); 5];
+        let mut at = 32;
+        for _ in 0..commands {
+            let (command, size) = (u32_at(&head, at)?, u32_at(&head, at + 4)? as usize);
+            let data = |offset| -> Option<LinkeditData> {
+                Some(LinkeditData {
+                    command: offset,
+                    offset: u32_at(&head, offset + 8)?,
+                    size: u32_at(&head, offset + 12)?,
+                })
+            };
+            match command {
+                LC_SEGMENT_64 => {
+                    segments.push(Segment {
+                        name: name16(&head, at + 8)?,
+                        command: at,
+                        vmaddr: u64_at(&head, at + 24)?,
+                        vmsize: u64_at(&head, at + 32)?,
+                        fileoff: u64_at(&head, at + 40)?,
+                        filesize: u64_at(&head, at + 48)?,
+                    });
+                    for index in 0..u32_at(&head, at + 64)? as usize {
+                        let section = at + 72 + index * 80;
+                        sections.push(Section {
+                            sectname: name16(&head, section)?,
+                            segname: name16(&head, section + 16)?,
+                            addr: u64_at(&head, section + 32)?,
+                            size: u64_at(&head, section + 40)?,
+                            offset: u32_at(&head, section + 48)?,
+                            flags: u32_at(&head, section + 64)?,
+                            reserved1: u32_at(&head, section + 68)?,
+                            number: u8::try_from(sections.len() + 1).ok()?,
+                        });
+                    }
+                }
+                LC_UUID => uuid_field = Some(at + 8),
+                LC_SYMTAB => {
+                    symtab = Some(Symtab {
+                        command: at,
+                        symoff: u32_at(&head, at + 8)?,
+                        nsyms: u32_at(&head, at + 12)?,
+                        stroff: u32_at(&head, at + 16)?,
+                        strsize: u32_at(&head, at + 20)?,
+                    });
+                }
+                LC_DYSYMTAB => {
+                    dysymtab = Some(Dysymtab {
+                        command: at,
+                        nlocal: u32_at(&head, at + 12)?,
+                        ndef: u32_at(&head, at + 20)?,
+                        nundef: u32_at(&head, at + 28)?,
+                        indirect_offset: u32_at(&head, at + 56)?,
+                        indirect_count: u32_at(&head, at + 60)?,
+                    });
+                }
+                LC_DYLD_CHAINED_FIXUPS => linkedit[0] = data(at)?,
+                LC_DYLD_INFO_ONLY => {
+                    let pair = |offset| -> Option<(u32, u32)> {
+                        Some((u32_at(&head, at + offset)?, u32_at(&head, at + offset + 4)?))
+                    };
+                    dyld_info = Some(DyldInfo {
+                        command: at,
+                        rebase: pair(8)?,
+                        bind: pair(16)?,
+                        weak_bind: pair(24)?,
+                        lazy_bind: pair(32)?,
+                        export: pair(40)?,
+                    });
+                }
+                LC_DYLD_EXPORTS_TRIE => linkedit[1] = data(at)?,
+                LC_FUNCTION_STARTS => linkedit[2] = data(at)?,
+                LC_DATA_IN_CODE => linkedit[3] = data(at)?,
+                LC_CODE_SIGNATURE => linkedit[4] = data(at)?,
+                _ => {}
+            }
+            at = at.checked_add(size).filter(|_| size >= 8)?;
+        }
+        let [chained, exports, function_starts, data_in_code, signature] = linkedit;
+        if (chained.command == 0) == dyld_info.is_none() || signature.command == 0 {
+            return None;
+        }
+        Some(Self {
+            head,
+            uuid_field: uuid_field?,
+            segments,
+            sections,
+            symtab: symtab?,
+            dysymtab: dysymtab?,
+            chained,
+            dyld_info,
+            exports,
+            function_starts,
+            data_in_code,
+            signature,
+            file_len: file.metadata().ok()?.len(),
+        })
+    }
+
+    pub fn segment(&self, name: &str) -> Option<&Segment> {
+        self.segments.iter().find(|segment| segment.name == name)
+    }
+
+    /// The image's base address: `__TEXT`'s.
+    pub fn base(&self) -> u64 {
+        self.segment("__TEXT").map_or(0, |segment| segment.vmaddr)
+    }
+
+    pub fn section(&self, segname: &str, sectname: &str) -> Option<&Section> {
+        (self.sections.iter())
+            .find(|section| section.segname == segname && section.sectname == sectname)
+    }
+
+    /// The file offset of `address`, through the segment holding it.
+    pub fn file_offset(&self, address: u64) -> Option<u64> {
+        let segment = (self.segments.iter()).find(|segment| {
+            address >= segment.vmaddr && address < segment.vmaddr + segment.filesize
+        })?;
+        Some(segment.fileoff + (address - segment.vmaddr))
+    }
+
+    /// Read `len` bytes at file offset `at`.
+    pub fn read_at(file: &File, at: u64, len: usize) -> Option<Vec<u8>> {
+        let mut bytes = vec![0; len];
+        file.read_exact_at(&mut bytes, at).ok()?;
+        Some(bytes)
+    }
+}

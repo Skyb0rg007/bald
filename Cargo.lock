@@ -3014,6 +3014,9 @@ dependencies = [
  "bald-macho-driver-load",
  "bald-macho-dylib",
  "bald-macho-finish-emit",
+ "bald-macho-incr",
+ "bald-macho-incr-linkedit",
+ "bald-macho-incr-place",
  "bald-macho-link",
  "bald-macho-load-types",
  "bald-macho-patch",
@@ -3336,9 +3339,64 @@ dependencies = [
 name = "bald-macho-incr"
 version = "0.1.0"
 dependencies = [
+ "bald-fast-relink-commit",
+ "bald-fast-relink-plan",
+ "bald-input-cache-io",
+ "bald-input-cache-state",
+ "bald-input-fingerprint",
+ "bald-input-load",
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-incr-image",
+ "bald-macho-incr-linkedit",
+ "bald-macho-incr-place",
+ "bald-macho-incr-state",
+ "bald-macho-incr-tables",
+ "bald-macho-patch-snapshot",
+ "bald-macho-reloc-target",
+ "bald-output-io",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-incr-image"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+]
+
+[[package]]
+name = "bald-macho-incr-linkedit"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+ "bald-macho-debug",
+ "bald-macho-dyld",
+ "bald-macho-finish-emit",
+ "bald-macho-ids",
+ "bald-macho-incr-image",
+ "bald-macho-incr-place",
+ "bald-macho-incr-state",
+ "bald-macho-sign",
+ "bald-macho-write",
+ "bald-sha256",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-incr-place"
+version = "0.1.0"
+dependencies = [
+ "bald-ar",
+ "bald-fast-relink-plan",
+ "bald-input-archive",
+ "bald-input-fingerprint",
+ "bald-input-load",
  "bald-input-types",
  "bald-macho",
+ "bald-macho-atoms",
  "bald-macho-core",
+ "bald-macho-eh-prune",
  "bald-macho-ids",
  "bald-macho-incr-state",
  "bald-macho-input",
@@ -3353,6 +3411,25 @@ name = "bald-macho-incr-state"
 version = "0.1.0"
 dependencies = [
  "tempfile",
+]
+
+[[package]]
+name = "bald-macho-incr-tables"
+version = "0.1.0"
+dependencies = [
+ "bald-macho-chain-encoding",
+ "bald-macho-core",
+ "bald-macho-dyld",
+ "bald-macho-finish-relocate",
+ "bald-macho-ids",
+ "bald-macho-incr-image",
+ "bald-macho-incr-place",
+ "bald-macho-link-util",
+ "bald-macho-names",
+ "bald-macho-unwind",
+ "bald-macho-unwind-write",
+ "memmap2",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -3563,7 +3640,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-debug",
  "bald-macho-finish-emit",
- "bald-macho-incr",
+ "bald-macho-incr-place",
  "bald-macho-incr-state",
  "bald-macho-input",
  "bald-macho-patch-snapshot",

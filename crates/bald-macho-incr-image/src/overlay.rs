@@ -1,0 +1,94 @@
+//! The existing output's pages a patch changes, as they were and as they
+//! become, read from the file on first touch.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::os::unix::fs::FileExt as _;
+
+/// The code-signing page size, which the overlay's pages match.
+pub const PAGE: u64 = 1 << bald_macho::CS_PAGE_SIZE_LOG2;
+
+pub struct Overlay<'a> {
+    file: &'a File,
+    /// Writes must stay below this: the old file's link-edit data, which
+    /// the patch rebuilds separately.
+    limit: u64,
+    pages: BTreeMap<u64, (Vec<u8>, Vec<u8>)>,
+}
+
+impl<'a> Overlay<'a> {
+    pub fn new(file: &'a File, limit: u64) -> Self {
+        Self {
+            file,
+            limit,
+            pages: BTreeMap::new(),
+        }
+    }
+
+    fn page(&mut self, index: u64) -> Option<&mut Vec<u8>> {
+        if !self.pages.contains_key(&index) {
+            let start = index * PAGE;
+            let len = (start + PAGE)
+                .min(self.limit)
+                .checked_sub(start)
+                .filter(|&len| len > 0)?;
+            let mut bytes = vec![0; len as usize];
+            self.file.read_exact_at(&mut bytes, start).ok()?;
+            self.pages.insert(index, (bytes.clone(), bytes));
+        }
+        self.pages.get_mut(&index).map(|(_, current)| current)
+    }
+
+    /// Where writes must stop.
+    pub fn limit(&self) -> u64 {
+        self.limit
+    }
+
+    /// Put `bytes` at file offset `at`.
+    pub fn write(&mut self, at: u64, bytes: &[u8]) -> Option<()> {
+        if at.checked_add(bytes.len() as u64)? > self.limit {
+            return None;
+        }
+        let mut done = 0;
+        while done < bytes.len() {
+            let offset = at + done as u64;
+            let within = (offset % PAGE) as usize;
+            let page = self.page(offset / PAGE)?;
+            let count = (page.len() - within).min(bytes.len() - done);
+            page[within..within + count].copy_from_slice(&bytes[done..done + count]);
+            done += count;
+        }
+        Some(())
+    }
+
+    /// Zero `len` bytes at file offset `at`.
+    pub fn zero(&mut self, at: u64, len: u64) -> Option<()> {
+        let mut done = 0;
+        while done < len {
+            let count = (PAGE - (at + done) % PAGE).min(len - done);
+            self.write(at + done, &vec![0; count as usize])?;
+            done += count;
+        }
+        Some(())
+    }
+
+    /// `len` bytes at file offset `at`, as the patch leaves them.
+    pub fn read(&mut self, at: u64, len: usize) -> Option<Vec<u8>> {
+        let mut out = Vec::with_capacity(len);
+        while out.len() < len {
+            let offset = at + out.len() as u64;
+            let within = (offset % PAGE) as usize;
+            let page = self.page(offset / PAGE)?;
+            let count = (page.len() - within).min(len - out.len());
+            out.extend_from_slice(&page[within..within + count]);
+        }
+        Some(out)
+    }
+
+    /// Each changed page, by index, and its new bytes.
+    pub fn changed(&self) -> impl Iterator<Item = (u64, &[u8])> {
+        (self.pages.iter())
+            .filter(|(_, (before, after))| before != after)
+            .map(|(&index, (_, after))| (index, after.as_slice()))
+    }
+}

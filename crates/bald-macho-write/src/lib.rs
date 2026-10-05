@@ -474,6 +474,62 @@ fn translate_input_address(
     Ok(None)
 }
 
+/// One object's share of the symbol table, as `build_symtab` writes it, each
+/// entry with its name and `n_strx` unset. An incremental patch regenerates
+/// a changed object's entries with this.
+pub struct ObjectSymbols {
+    pub debug_map: Vec<(Vec<u8>, Nlist64)>,
+    pub locals: Vec<(Vec<u8>, Nlist64)>,
+    pub defined: Vec<(Vec<u8>, Nlist64)>,
+}
+
+pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<ObjectSymbols> {
+    let object = &input.objects[object_id.index()];
+    let entries = |events: Vec<records::Event<'_>>| -> Vec<(Vec<u8>, Nlist64)> {
+        (events.into_iter())
+            .filter_map(|event| match event {
+                records::Event::Symbol {
+                    name,
+                    n_type,
+                    n_sect,
+                    n_desc,
+                    n_value,
+                } => Some((
+                    match name {
+                        records::Name::Bytes(bytes) => bytes.to_vec(),
+                        records::Name::Owned(text) => text.into_bytes(),
+                        records::Name::Named(id) => input.names.get(id).to_vec(),
+                    },
+                    Nlist64 {
+                        n_strx: 0,
+                        n_type,
+                        n_sect,
+                        n_desc,
+                        n_value,
+                    },
+                )),
+                records::Event::Intern(_) | records::Event::Defined(..) => None,
+            })
+            .collect()
+    };
+    let debug_map = if input.debug_map && !input.discard_locals {
+        let mut paths = bald_macho_debug::OsoPathResolver::default();
+        entries(records::debug_map(input, &mut paths, object_id, object)?)
+    } else {
+        Vec::new()
+    };
+    let locals = if input.discard_locals {
+        Vec::new()
+    } else {
+        entries(records::local_symbols(input, object_id, object)?)
+    };
+    Ok(ObjectSymbols {
+        debug_map,
+        locals,
+        defined: entries(records::defined_symbols(input, object_id, object)?),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,21 @@
+[package]
+name = "bald-macho-incr-linkedit"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-macho = { path = "../bald-macho" }
+bald-macho-debug = { path = "../bald-macho-debug" }
+bald-macho-dyld = { path = "../bald-macho-dyld" }
+bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-incr-image = { path = "../bald-macho-incr-image" }
+bald-macho-incr-place = { path = "../bald-macho-incr-place" }
+bald-macho-incr-state = { path = "../bald-macho-incr-state" }
+bald-macho-sign = { path = "../bald-macho-sign" }
+bald-macho-write = { path = "../bald-macho-write" }
+bald-sha256 = { path = "../bald-sha256" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true
