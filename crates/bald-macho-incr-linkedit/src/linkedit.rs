@@ -341,13 +341,18 @@ pub fn rebuild(
     // New imports join the undefined symbols, at the end so that the
     // indirect table's entries keep naming theirs.
     let mut undefined_index: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
-    if slots.iter().any(|slot| slot.known && slot.local.is_none()) {
+    if slots.iter().any(|slot| slot.local.is_none()) {
         for (index, symbol) in undefined.iter().enumerate() {
             let name = string(overlay, symbol.n_strx).ok_or("an import's name cannot be read")?;
             undefined_index.insert(name, index as u32);
         }
     }
-    for slot in slots.iter().filter(|slot| !slot.known) {
+    // An import the image recorded may have no symbol yet, when nothing
+    // live referred to it: it gets one as a new import does.
+    let missing: Vec<&NewSlots> = (slots.iter())
+        .filter(|slot| slot.local.is_none() && !undefined_index.contains_key(&slot.name))
+        .collect();
+    for slot in missing {
         let ordinal = u16::try_from(slot.ordinal)
             .ok()
             .filter(|&ordinal| ordinal <= 0xff)
