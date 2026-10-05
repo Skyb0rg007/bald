@@ -14,7 +14,7 @@ pub fn plan_with_security_timed<'a>(
     gc: Option<GcOptions<'_>>,
     icf: IcfOptions<'_>,
     guard_cf: bool,
-    incremental: bool,
+    slotted: Option<&rustc_hash::FxHashSet<String>>,
     call_graph: CallGraphOptions<'_>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<SectionPlan<'a>> {
@@ -63,12 +63,5 @@ pub fn plan_with_security_timed<'a>(
         call_graph,
         phase,
     )?;
-    bald_pe_section_placement::place(
-        objects,
-        discovered,
-        comdat_info,
-        folds,
-        guard_cf,
-        incremental,
-    )
+    bald_pe_section_placement::place(objects, discovered, comdat_info, folds, guard_cf, slotted)
 }

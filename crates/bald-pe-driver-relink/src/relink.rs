@@ -68,10 +68,15 @@ pub fn try_relink(
     ) {
         match patch(context, cache, request, timer) {
             Ok(result) => return Some(result),
-            Err(why) if stats => {
-                eprintln!("bald: incremental patch fell back to full link: {why}");
+            Err(miss) => {
+                mark_hot(context, &miss.changed);
+                if stats {
+                    eprintln!(
+                        "bald: incremental patch fell back to full link: {}",
+                        miss.reason
+                    );
+                }
             }
-            Err(_) => {}
         }
     }
     if !matches!(verdict, bald_fast_relink_plan::FastVerdict::Full(_)) {
@@ -117,6 +122,45 @@ pub fn record_outputs<'a>(context: &InputContext<'a>, cache: CacheCommit<'a>, pa
     }
 }
 
+fn hot_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
+    let mut path = cache.cache_path()?.as_os_str().to_owned();
+    path.push(".pe-hot");
+    Some(path.into())
+}
+
+/// At most this many archive members keep patch records between links.
+const HOT_LIMIT: usize = 512;
+
+/// The objects a full incremental link records in detail beyond its loose
+/// inputs: archive members that recent patches found changed, newest first.
+pub fn hot_objects(context: &InputContext<'_>) -> rustc_hash::FxHashSet<String> {
+    hot_path(context.cache_read())
+        .and_then(|path| read_bounded(&path, 1 << 20))
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .map(|text| text.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// Put `names` at the front of the hot list, so the full link that follows
+/// a missed patch records them and their next edit can patch.
+fn mark_hot(context: &InputContext<'_>, names: &[String]) {
+    let Some(path) = hot_path(context.cache_read()) else {
+        return;
+    };
+    let old = read_bounded(&path, 1 << 20)
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .unwrap_or_default();
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut text = String::new();
+    for name in names.iter().map(String::as_str).chain(old.lines()) {
+        if seen.len() < HOT_LIMIT && !name.contains('\n') && seen.insert(name) {
+            text.push_str(name);
+            text.push('\n');
+        }
+    }
+    let _ = save_bytes(&path, text.as_bytes());
+}
+
 fn patch_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
     let mut path = cache.cache_path()?.as_os_str().to_owned();
     path.push(".pe-patch");
@@ -144,7 +188,7 @@ fn patch(
     cache: CacheCommit<'_>,
     request: &LinkRequest<'_, '_>,
     timer: &mut bald_timing::Timer,
-) -> Result<bald_error::Result<()>, String> {
+) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
     use bald_input_cache_format::{CacheHeader, DecodedCacheNotes};
     use bald_input_cache_io::{read_stable_patch_candidate, stat_file, write_at};
     use bald_input_fingerprint::probe_hash;

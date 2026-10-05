@@ -134,8 +134,20 @@ pub fn finish<'link>(
         auto_import_symbols: auto_import_names,
         incremental,
         incremental_record: input_context.cache_read().is_enabled() && !pe_args.auto_import,
-        incremental_inputs: (incremental && input_context.cache_read().is_enabled())
-            .then(|| objects.iter().map(|object| object.name.clone()).collect()),
+        // Loose objects, and the archive members recent patches found
+        // changed, get growth slots and patch records.
+        incremental_inputs: incremental.then(|| {
+            let loose: rustc_hash::FxHashSet<_> = paths
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect();
+            let hot = relink::hot_objects(input_context);
+            objects
+                .iter()
+                .filter(|object| loose.contains(&object.name) || hot.contains(&object.name))
+                .map(|object| object.name.clone())
+                .collect()
+        }),
         incremental_archives: if incremental && input_context.cache_read().is_enabled() {
             use rayon::prelude::*;
             paths

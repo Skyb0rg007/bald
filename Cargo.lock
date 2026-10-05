@@ -5038,6 +5038,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-timing",
  "rayon",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -5123,6 +5124,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pool-policy",
  "bald-timing",
+ "rustc-hash",
  "tempfile",
 ]
 

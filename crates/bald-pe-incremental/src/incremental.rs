@@ -392,11 +392,46 @@ pub struct Plan {
     guid: [u8; 16],
     pub snapshot: Vec<u8>,
 }
+/// Why a patch cannot apply, and the objects it found changed: the full
+/// link that follows should record those in detail.
+pub struct Miss {
+    pub reason: String,
+    pub changed: Vec<String>,
+}
+
+impl From<String> for Miss {
+    fn from(reason: String) -> Self {
+        Miss {
+            reason,
+            changed: Vec::new(),
+        }
+    }
+}
+
+impl From<&str> for Miss {
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
+    }
+}
+
 /// Plan a patch of `image` for the `changed` inputs, or say why it must link in full.
 pub fn prepare(
     encoded: &[u8],
     changed: &BTreeMap<String, Vec<u8>>,
     image: &[u8],
+) -> Result<Plan, Miss> {
+    let mut touched = Vec::new();
+    prepare_recorded(encoded, changed, image, &mut touched).map_err(|reason| Miss {
+        reason,
+        changed: touched,
+    })
+}
+
+fn prepare_recorded(
+    encoded: &[u8],
+    changed: &BTreeMap<String, Vec<u8>>,
+    image: &[u8],
+    touched: &mut Vec<String>,
 ) -> Result<Plan, String> {
     const CORRUPT: &str = "the patch snapshot is unreadable";
     if encoded.get(..8) != Some(MAGIC)
@@ -471,6 +506,8 @@ pub fn prepare(
     let mut advanced = Vec::new();
     let mut state_ranges = Vec::new();
     let mut seen = rustc_hash::FxHashSet::default();
+    // A changed object the last link did not record in detail.
+    let mut cold = None;
     for oi in 0..count {
         let name = cur
             .blob()
@@ -547,7 +584,10 @@ pub fn prepare(
             .filter(|object| coff_content_digest(object) != digest);
         if let Some(object) = object {
             digest = coff_content_digest(&object);
-            if fingerprint == [0; 16]
+            touched.push(name.to_owned());
+            if fingerprint == [0; 16] && broad.is_empty() {
+                cold.get_or_insert(name);
+            } else if fingerprint == [0; 16]
                 || shape(&object, &slots, &debug) != Some(fingerprint)
                 || (guid_offset != usize::MAX
                     && slots.iter().any(|s| {
@@ -623,6 +663,11 @@ pub fn prepare(
             state_ranges.push((oi, snapshot.len(), broad.len() + 8));
         }
         blob(&mut snapshot, &broad);
+    }
+    if let Some(name) = cold {
+        return Err(format!(
+            "{name} has no patch record yet; this link records it"
+        ));
     }
     if let Some(path) = changed
         .keys()

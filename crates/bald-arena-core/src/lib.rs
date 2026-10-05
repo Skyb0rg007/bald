@@ -318,8 +318,8 @@ impl AlignArena {
     fn huge_advice_min() -> usize {
         const WIDE_WORKERS: usize = 4;
         // Off a pool there is no index, so this never starts the global pool.
-        let wide = rayon::current_thread_index().is_some()
-            && rayon::current_num_threads() >= WIDE_WORKERS;
+        let wide =
+            rayon::current_thread_index().is_some() && rayon::current_num_threads() >= WIDE_WORKERS;
         if wide { 16 << 20 } else { 2 << 20 }
     }
     pub const fn new() -> Self {

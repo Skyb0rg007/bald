@@ -580,10 +580,21 @@ fn archive_member_edits_patch_while_selection_is_unchanged() {
     compile("int peer(void);int entry(void){return peer()+3;} /* edit */");
     assert_patched(&link(&t, &object, &extra), "checksum edit");
     equal_to_scratch(&t, &object, &extra);
-    // A linked member changes: only it is patched.
+    // A linked member's first edit links in full and records it in detail;
+    // its next edit patches.
     t.llvm_ar("peer.lib", &[&peer(40)]);
-    assert_patched(&link(&t, &object, &extra), "linked member edit");
+    let out = link(&t, &object, &extra);
+    assert_full(&out, "first member edit");
+    assert!(
+        stderr(&out).contains("peer.lib(peer.obj) has no patch record yet"),
+        "{}",
+        stderr(&out)
+    );
     assert_exit(&t, 43);
+    equal_to_scratch(&t, &object, &extra);
+    t.llvm_ar("peer.lib", &[&peer(41)]);
+    assert_patched(&link(&t, &object, &extra), "linked member edit");
+    assert_exit(&t, 44);
     equal_to_scratch(&t, &object, &extra);
     // A member the link left out changes without changing the index.
     t.llvm_ar("peer.lib", &[&unused(2)]);

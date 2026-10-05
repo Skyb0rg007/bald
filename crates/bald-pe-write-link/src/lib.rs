@@ -98,7 +98,10 @@ fn link_output<'a>(
         "/FIXED and /DYNAMICBASE:NO are not compatible with ARM64"
     );
     let prepare_options = PrepareOptions {
-        incremental: opts.incremental,
+        slotted: opts
+            .incremental
+            .then_some(opts.incremental_inputs.as_ref())
+            .flatten(),
         gc_entry: opts.gc_sections.then_some(opts.entry.as_str()),
         icf: opts.icf,
         call_graph: bald_pe_section_plan::CallGraphOptions {

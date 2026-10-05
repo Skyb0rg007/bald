@@ -15,8 +15,12 @@ pub fn place<'a>(
     comdat_info: Vec<Vec<Option<bald_pe_comdat::Comdat<'a>>>>,
     folds: FxHashMap<InputSectionRef, InputSectionRef>,
     guard_cf: bool,
-    incremental: bool,
+    slotted: Option<&rustc_hash::FxHashSet<String>>,
 ) -> Result<SectionPlan<'a>> {
+    let slotted: Vec<bool> = objects
+        .iter()
+        .map(|object| slotted.is_some_and(|names| names.contains(&object.name)))
+        .collect();
     let Discovered {
         mut outsecs,
         out_index,
@@ -42,7 +46,7 @@ pub fn place<'a>(
             os.has_raw |= sh.size_of_raw_data > 0;
             sh.size_of_raw_data as u64
         };
-        let reserved = if incremental {
+        let reserved = if slotted[object] {
             bald_pe_write_plan::incremental_slot(&objects[object], section)
         } else {
             size

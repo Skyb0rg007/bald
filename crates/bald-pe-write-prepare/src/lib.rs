@@ -59,7 +59,9 @@ pub struct Prepared<'a> {
 
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
-    pub incremental: bool,
+    /// The objects an incremental layout gives growth slots, by name; `None`
+    /// outside incremental links.
+    pub slotted: Option<&'a rustc_hash::FxHashSet<String>>,
     pub gc_entry: Option<&'a str>,
     pub icf: bald_pe_write_plan::IcfMode,
     pub call_graph: bald_pe_section_plan::CallGraphOptions<'a>,
@@ -140,7 +142,7 @@ pub fn prepare_timed<'a>(
             filter: opts.exports.filter,
         },
         opts.guard_cf,
-        opts.incremental,
+        opts.slotted,
         opts.call_graph,
         phase,
     )?;
