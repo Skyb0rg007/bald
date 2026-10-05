@@ -4,15 +4,15 @@
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;
+use bald_macho_incr_changed::{Changes, changed_objects};
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::Overlay;
 use bald_macho_incr_linkedit::linkedit::SymbolOptions;
-use bald_macho_incr_place::changed::{Changes, changed_objects};
 use bald_macho_incr_place::place::{Mini, Split};
 use bald_macho_incr_state::{
     AtomState, GlobalState, IncrState, ObjectState, SectionState, StateView,
 };
-use bald_macho_patch_snapshot::Snapshot;
+use bald_macho_patch_snapshot::{MemberKind, MemberRecord, ObjectRecord, Snapshot};
 use bald_output_io::OutputTransaction;
 use std::os::unix::fs::FileExt as _;
 use std::path::Path;
@@ -72,6 +72,7 @@ pub fn patch(
     phase("patch-load");
     let Changes {
         objects: mut changed,
+        removed,
         archives,
         renamed,
         unlinked_defines,
@@ -152,6 +153,7 @@ pub fn patch(
             split,
             &old_bytes,
             &new_imports,
+            &removed,
         ) {
             Ok(mini) => break mini,
             Err(bald_macho_incr_place::place::Refusal::Fail(reason)) => return Err(reason),
@@ -391,7 +393,7 @@ pub fn patch(
 fn next_state(
     state: &StateView<'_>,
     mini: &Mini,
-    changed: &[bald_macho_incr_place::changed::Changed],
+    changed: &[bald_macho_incr_changed::Changed],
     renamed: &[(String, String)],
     slots: &[bald_macho_incr_slots::NewSlots],
     uuid: [u8; 16],
@@ -410,12 +412,23 @@ fn next_state(
     for &(object, _, atom) in &mini.placed {
         placed[object].push(atom);
     }
-    let objects = (0..state.object_count())
+    // The recorded objects, then those the patch adds; one an archive lost
+    // keeps its place, holding nothing.
+    let gone: rustc_hash::FxHashSet<usize> = mini.removed.iter().copied().collect();
+    let added = (changed.iter())
+        .filter(|object| object.index >= state.object_count())
+        .count();
+    let objects = (0..state.object_count() + added)
         .map(|index| match changed_index.get(&index) {
             Some(&mini_index) => ObjectState {
                 name: changed[mini_index].name.clone(),
                 atoms: std::mem::take(&mut placed[mini_index]),
                 refs: mini_refs(mini, mini_index),
+            },
+            None if gone.contains(&index) => ObjectState {
+                name: state.object_name(index).to_owned(),
+                atoms: Vec::new(),
+                refs: Vec::new(),
             },
             None => {
                 let name = state.object_name(index);
@@ -430,8 +443,10 @@ fn next_state(
             }
         })
         .collect();
-    let old_definers: rustc_hash::FxHashSet<u32> =
-        changed.iter().map(|object| object.index as u32).collect();
+    let old_definers: rustc_hash::FxHashSet<u32> = (changed.iter().map(|object| object.index))
+        .chain(mini.removed.iter().copied())
+        .map(|index| index as u32)
+        .collect();
     // A name a changed object now defines, whatever defined it before: a
     // weak one's dropped copy elsewhere loses its record.
     let redefined: rustc_hash::FxHashSet<&[u8]> = (mini.globals.iter())
@@ -571,7 +586,7 @@ fn mini_refs(mini: &Mini, object: usize) -> Vec<String> {
 fn update_snapshot(
     snapshot: &mut Snapshot,
     changes: &ForeignChanges,
-    archives: &[(String, Vec<(String, u64)>)],
+    archives: &[(String, Vec<bald_macho_incr_changed::ArchiveMember>)],
     renamed: &[(String, String)],
 ) {
     for changed in &changes.files {
@@ -587,10 +602,33 @@ fn update_snapshot(
             .iter()
             .find(|(path, _)| *path == changed.cache_path)
         {
-            for (member, (name, content)) in file.members.iter_mut().zip(members) {
-                member.name.clone_from(name);
-                member.content = *content;
-            }
+            // Members now, each keeping what was recorded of the member it
+            // was; a new one is linked, and no same-size patch's to take.
+            let mut was: Vec<Option<MemberRecord>> = std::mem::take(&mut file.members)
+                .into_iter()
+                .map(Some)
+                .collect();
+            file.members = (members.iter())
+                .map(|member| {
+                    let kind = member
+                        .recorded
+                        .and_then(|index| was.get_mut(index)?.take())
+                        .map_or_else(
+                            || {
+                                MemberKind::Linked(ObjectRecord {
+                                    structure: 0,
+                                    sections: Vec::new(),
+                                })
+                            },
+                            |member| member.kind,
+                        );
+                    MemberRecord {
+                        name: member.name.clone(),
+                        content: member.content,
+                        kind,
+                    }
+                })
+                .collect();
         } else if let Some(member) = file.members.first_mut() {
             member.content = changed.content_hash;
         }

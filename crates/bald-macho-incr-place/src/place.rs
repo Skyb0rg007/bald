@@ -2,10 +2,10 @@
 //! the full link split them, their names resolved against the recorded
 //! image, their live atoms found and placed in the room the image kept.
 
-use crate::changed::Changed;
 use crate::record::{defines_external, slot};
 use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, Placement};
 use bald_macho_ids::{AtomId, DylibOrdinal, OutputSectionId};
+use bald_macho_incr_changed::Changed;
 use bald_macho_incr_live::match_atoms::{
     ClaimInputs, anchor_atoms, claim_old_selves, literal, literal_index, resolve_names, skipped,
 };
@@ -33,8 +33,11 @@ pub struct Split {
 /// The changed objects, ready to relocate.
 pub struct Mini {
     pub objects: Vec<MachoObject<'static>>,
-    /// Which recorded object each replaces.
+    /// Which recorded object each replaces; one past the state's objects is
+    /// new.
     pub old: Vec<usize>,
+    /// Recorded objects that are gone, replaced by nothing.
+    pub removed: Vec<usize>,
     pub names: NameTable<'static>,
     pub object_names: ObjectNames,
     pub globals: FxHashMap<NameId, Def>,
@@ -122,6 +125,7 @@ pub fn prepare(
     split: Split,
     old_bytes: &dyn Fn(u64, usize) -> Option<Vec<u8>>,
     new_imports: &FxHashMap<String, i64>,
+    removed: &[usize],
 ) -> Result<Mini, Refusal> {
     let mut objects = parsed;
     if split.all {
@@ -130,12 +134,15 @@ pub fn prepare(
         bald_macho_atoms::split_weak_functions(&mut objects, false);
     }
     let old: Vec<usize> = changed.iter().map(|object| object.index).collect();
-    let old_set: FxHashSet<u32> = old.iter().map(|&index| index as u32).collect();
+    // The recorded objects this patch replaces: the changed ones, then the
+    // ones an archive lost, whose slots and names it takes over too.
+    let old_all: Vec<usize> = old.iter().chain(removed).copied().collect();
+    let old_set: FxHashSet<u32> = old_all.iter().map(|&index| index as u32).collect();
     // The globals some object that did not change refers to: those keep
     // their definition and address. Each global counts the objects that
     // refer to it, the changed ones' old selves among them.
     let mut changed_users: FxHashMap<usize, u32> = FxHashMap::default();
-    for &index in &old {
+    for &index in &old_all {
         for global in state.refs(index) {
             *changed_users.entry(global).or_default() += 1;
         }
@@ -220,7 +227,7 @@ pub fn prepare(
         .keys()
         .filter_map(|&name| global_index(name))
         .collect();
-    for index in old.iter().flat_map(|&object| state.defines(object)) {
+    for index in old_all.iter().flat_map(|&object| state.defines(object)) {
         let global = state.global_at(index);
         if !defined.contains(&index) && used(index) {
             return fail(format!(
@@ -366,7 +373,7 @@ pub fn prepare(
     let mut placed = Vec::new();
     let mut old_ranges = Vec::new();
     let mut literals: FxHashMap<usize, FxHashMap<Vec<u8>, u64>> = FxHashMap::default();
-    let old_atoms: Vec<Vec<AtomState>> = (old.iter())
+    let old_atoms: Vec<Vec<AtomState>> = (old_all.iter())
         .map(|&index| state.atoms(index).collect())
         .collect();
     for atoms in &old_atoms {
@@ -380,7 +387,7 @@ pub fn prepare(
         &symbols_by_atom,
         &|object, symbol| global_index(name_of(object, symbol)),
         &live,
-        &old,
+        &old_all,
         &old_atoms,
         &mut taken,
         state,
@@ -591,6 +598,7 @@ pub fn prepare(
     Ok(Mini {
         objects,
         old,
+        removed: removed.to_vec(),
         names,
         object_names,
         globals,

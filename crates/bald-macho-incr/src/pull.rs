@@ -3,7 +3,7 @@
 //! objects now need.
 
 use bald_input_load::InputContext;
-use bald_macho_incr_place::changed::Changed;
+use bald_macho_incr_changed::Changed;
 use bald_macho_incr_state::StateView;
 
 /// Recorded objects `indices`, as this link reads them: objects that did

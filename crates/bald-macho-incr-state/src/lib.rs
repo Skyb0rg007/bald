@@ -394,15 +394,13 @@ impl<'a> StateView<'a> {
 
     /// The globals object `index` defines, by index.
     pub fn defines(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
-        let record = self.record(4, OBJECT, index);
-        let (start, count) = (u32_at(record, 24) as usize, u32_at(record, 28) as usize);
+        let (start, count) = self.object_run(index, 24);
         (start..start + count).map(|at| u32_at(self.record(7, DEF, at), 0) as usize)
     }
 
     /// The globals object `index` refers to, by index.
     pub fn refs(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
-        let record = self.record(4, OBJECT, index);
-        let (start, count) = (u32_at(record, 16) as usize, u32_at(record, 20) as usize);
+        let (start, count) = self.object_run(index, 16);
         (start..start + count).map(|at| u32_at(self.record(6, REF, at), 0) as usize)
     }
 
@@ -451,14 +449,31 @@ impl<'a> StateView<'a> {
         self.tables[4].1
     }
 
+    /// Object `index`'s name; empty for one the state does not hold, an
+    /// object a patch adds.
     pub fn object_name(&self, index: usize) -> &'a str {
+        if index >= self.object_count() {
+            return "";
+        }
         self.name(self.record(4, OBJECT, index))
+    }
+
+    /// The (start, count) run at `field` of object `index`'s record: none
+    /// for an object the state does not hold.
+    fn object_run(&self, index: usize, field: usize) -> (usize, usize) {
+        if index >= self.object_count() {
+            return (0, 0);
+        }
+        let record = self.record(4, OBJECT, index);
+        (
+            u32_at(record, field) as usize,
+            u32_at(record, field + 4) as usize,
+        )
     }
 
     /// The live atoms of object `index`.
     pub fn atoms(&self, index: usize) -> impl Iterator<Item = AtomState> + '_ {
-        let record = self.record(4, OBJECT, index);
-        let (start, count) = (u32_at(record, 8) as usize, u32_at(record, 12) as usize);
+        let (start, count) = self.object_run(index, 8);
         (start..start + count).map(|atom| {
             let record = self.record(5, ATOM, atom);
             AtomState {

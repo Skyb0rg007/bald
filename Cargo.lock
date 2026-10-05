@@ -3361,6 +3361,7 @@ dependencies = [
  "bald-macho-driver-dylibs",
  "bald-macho-dylib",
  "bald-macho-ids",
+ "bald-macho-incr-changed",
  "bald-macho-incr-image",
  "bald-macho-incr-linkedit",
  "bald-macho-incr-place",
@@ -3374,6 +3375,22 @@ dependencies = [
  "bald-output-retain",
  "bald-performance-policy",
  "memmap2",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-incr-changed"
+version = "0.1.0"
+dependencies = [
+ "bald-ar",
+ "bald-fast-relink-plan",
+ "bald-input-archive",
+ "bald-input-fingerprint",
+ "bald-input-load",
+ "bald-macho-incr-state",
+ "bald-macho-input",
+ "bald-macho-patch-snapshot",
  "rayon",
  "rustc-hash",
 ]
@@ -3427,17 +3444,13 @@ dependencies = [
 name = "bald-macho-incr-place"
 version = "0.1.0"
 dependencies = [
- "bald-ar",
- "bald-fast-relink-plan",
- "bald-input-archive",
- "bald-input-fingerprint",
- "bald-input-load",
  "bald-input-types",
  "bald-macho",
  "bald-macho-atoms",
  "bald-macho-core",
  "bald-macho-eh-prune",
  "bald-macho-ids",
+ "bald-macho-incr-changed",
  "bald-macho-incr-live",
  "bald-macho-incr-state",
  "bald-macho-input",

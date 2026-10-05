@@ -7,6 +7,7 @@ use bald_input_load::InputContext;
 use bald_macho_incr_state::StateView;
 use bald_macho_patch_snapshot::record::{member_name, selection_symbols};
 use bald_macho_patch_snapshot::{MemberKind, Snapshot};
+use rustc_hash::FxHashMap;
 
 /// A changed object: which recorded object it replaces, and its new name
 /// and bytes, which live for the rest of the process.
@@ -16,17 +17,42 @@ pub struct Changed {
     pub data: &'static [u8],
 }
 
+/// A changed archive's member now.
+pub struct ArchiveMember {
+    pub name: String,
+    /// A hash of its bytes.
+    pub content: u64,
+    /// The recorded member it is, if any.
+    pub recorded: Option<usize>,
+}
+
 pub struct Changes {
+    /// The changed objects; one a patch adds has an index past the state's
+    /// objects.
     pub objects: Vec<Changed>,
-    /// Each changed archive's members now, by (cached path, member names
-    /// and content hashes), for the snapshot the next patch reads.
-    pub archives: Vec<(String, Vec<(String, u64)>)>,
+    /// Recorded objects that are gone: members an archive lost.
+    pub removed: Vec<usize>,
+    /// Each changed archive's members now, by (cached path, member names,
+    /// content hashes and the recorded member each was, if any), for the
+    /// snapshot the next patch reads.
+    pub archives: Vec<(String, Vec<ArchiveMember>)>,
     /// Objects renamed without changing, as (old name, new name), loose
     /// objects by path and archive members as `archive(member)`.
     pub renamed: Vec<(String, String)>,
     /// Names that archive members the link left out now define: one of
     /// them newly needed would select its member, so it is no import.
     pub unlinked_defines: rustc_hash::FxHashSet<String>,
+}
+
+/// What matches a member across builds: its codegen unit, for a rustc
+/// object, else its name.
+fn member_key(name: &str) -> &str {
+    let parts: Vec<&str> = name.split('.').collect();
+    if name.ends_with(".rcgu.o") && parts.len() >= 5 {
+        parts[1]
+    } else {
+        name
+    }
 }
 
 /// The objects `changes` changed. Every recorded object is found by name
@@ -42,6 +68,8 @@ pub fn changed_objects(
         (0..state.object_count()).find(|&index| state.object_name(index) == name)
     };
     let mut objects = Vec::new();
+    let mut removed = Vec::new();
+    let mut added = 0;
     let mut archives = Vec::new();
     let mut unlinked_defines = rustc_hash::FxHashSet::default();
     let mut renamed: Vec<(String, String)> = (changes.cache.rename.iter())
@@ -67,11 +95,13 @@ pub fn changed_objects(
         let name: &'static str = Box::leak(changed.path.clone().into_boxed_str());
         let members = bald_input_archive::parse_archive(context, name, data, false)
             .map_err(|_| "a changed archive does not parse")?;
-        if members.len() != file.members.len() {
-            return Err("a changed archive gained or lost members".into());
-        }
-        // Members match by position: rustc renames every codegen unit's
-        // object on every build, keeping its length.
+        // Members match by codegen unit: rustc names each
+        // `crate-hash.unit.tag.rcgu.o`, and a build renames only the tag.
+        // Others match by name. One no recorded member matches is new.
+        let recorded_by_key: FxHashMap<&str, usize> = (file.members.iter().enumerate())
+            .map(|(index, member)| (member_key(&member.name), index))
+            .collect();
+        let mut matched = vec![false; file.members.len()];
         let hashes: Vec<u64> = {
             use rayon::prelude::*;
             (members.par_iter())
@@ -79,17 +109,43 @@ pub fn changed_objects(
                 .collect()
         };
         let mut now_members = Vec::with_capacity(members.len());
-        for ((member, recorded), hash) in members.iter().zip(&file.members).zip(hashes) {
+        for (member, hash) in members.iter().zip(hashes) {
             let now = member_name(name, member.name);
-            now_members.push((now.clone(), hash));
-            if now.len() != recorded.name.len() {
-                return Err("a changed archive's members were renamed or reordered".into());
-            }
+            // The member's bytes, as a slice of the archive's, which live on.
+            let bytes = || -> Result<&'static [u8], String> {
+                let start = (member.data.as_ptr() as usize)
+                    .checked_sub(data.as_ptr() as usize)
+                    .ok_or("an archive member lies outside its archive")?;
+                data.get(start..start + member.data.len())
+                    .ok_or_else(|| "an archive member lies outside its archive".into())
+            };
+            let Some(&recorded_index) = recorded_by_key
+                .get(member_key(&now))
+                .filter(|&&index| !matched[index])
+            else {
+                // A new member, placed as a new object: a patch adds it.
+                now_members.push(ArchiveMember {
+                    name: now,
+                    content: hash,
+                    recorded: None,
+                });
+                objects.push(Changed {
+                    index: state.object_count() + added,
+                    name: member.name.to_owned(),
+                    data: bytes()?,
+                });
+                added += 1;
+                continue;
+            };
+            matched[recorded_index] = true;
+            let recorded = &file.members[recorded_index];
+            now_members.push(ArchiveMember {
+                name: now.clone(),
+                content: hash,
+                recorded: Some(recorded_index),
+            });
             let old = format!("{}({})", changed.cache_path, recorded.name);
-            if now_members
-                .last()
-                .is_some_and(|&(_, hash)| hash == recorded.content)
-            {
+            if hash == recorded.content {
                 if old != member.name {
                     renamed.push((old, member.name.to_owned()));
                 }
@@ -121,24 +177,26 @@ pub fn changed_objects(
                     }
                 }
                 MemberKind::Linked(_) => {
-                    // The member's bytes, as a slice of the archive's, which live on.
-                    let start = (member.data.as_ptr() as usize)
-                        .checked_sub(data.as_ptr() as usize)
-                        .ok_or("an archive member lies outside its archive")?;
                     objects.push(Changed {
                         index: index_of(&old).ok_or("a changed member was not linked")?,
                         name: member.name.to_owned(),
-                        data: data
-                            .get(start..start + member.data.len())
-                            .ok_or("an archive member lies outside its archive")?,
+                        data: bytes()?,
                     });
                 }
+            }
+        }
+        // Linked members no member matches are gone.
+        for (index, recorded) in file.members.iter().enumerate() {
+            if !matched[index] && matches!(recorded.kind, MemberKind::Linked(_)) {
+                let old = format!("{}({})", changed.cache_path, recorded.name);
+                removed.push(index_of(&old).ok_or("a lost member was not linked")?);
             }
         }
         archives.push((changed.cache_path.clone(), now_members));
     }
     Ok(Changes {
         objects,
+        removed,
         archives,
         renamed,
         unlinked_defines,

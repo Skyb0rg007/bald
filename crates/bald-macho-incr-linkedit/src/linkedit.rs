@@ -192,7 +192,8 @@ pub fn rebuild(
     };
 
     // The changed objects' debug-map groups go, by their object path.
-    let dropped: FxHashSet<String> = (mini.old.iter())
+    let dropped: FxHashSet<String> = (mini.old.iter().chain(&mini.removed))
+        .filter(|&&index| index < state.object_count())
         .map(|&index| resolved(state.object_name(index)))
         .collect();
     let paths: FxHashMap<String, String> = (renamed.iter())

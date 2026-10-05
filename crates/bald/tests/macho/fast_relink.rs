@@ -699,6 +699,58 @@ fn incremental_gives_a_new_got_load_its_entry() {
     }
 }
 
+/// An archive that gains a member places it as a new object, and one that
+/// loses a member nothing needs any more frees it, as rustc's codegen units
+/// come and go.
+#[test]
+fn incremental_patches_archives_gaining_and_losing_members() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let scale_o = p.object("scale.c", &scale(1));
+    let (_, stats) = link_incremental(
+        &p,
+        &[
+            &main,
+            &scale_o,
+            &p.archive("liboffset.a", &[&p.object("offset.c", &offset(2))]),
+        ],
+        true,
+    );
+    assert!(!patched(&stats), "{stats}");
+    // A new member, which the changed one now calls.
+    p.settle();
+    let helper = p.object("helper.c", "int helper(int x) { return x - 7; }\n");
+    let offset_o = p.object(
+        "offset.c",
+        "int helper(int x);\nint offset(int x) { return helper(x); }\n",
+    );
+    let (out, stats) = link_incremental(
+        &p,
+        &[
+            &main,
+            &scale_o,
+            &p.archive("liboffset.a", &[&offset_o, &helper]),
+        ],
+        true,
+    );
+    assert!(patched(&stats), "{stats}");
+    if can_execute_macho() {
+        assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "117\n");
+    }
+    // The member again gone, once nothing calls it.
+    p.settle();
+    let offset_o = p.object("offset.c", &offset(5));
+    let (out, stats) = link_incremental(
+        &p,
+        &[&main, &scale_o, &p.archive("liboffset.a", &[&offset_o])],
+        true,
+    );
+    assert!(patched(&stats), "{stats}");
+    if can_execute_macho() {
+        assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "119\n");
+    }
+}
+
 #[test]
 fn incremental_thread_locals_patch_chained_images() {
     incremental_thread_locals_patch(true);
