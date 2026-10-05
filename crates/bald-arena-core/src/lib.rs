@@ -159,16 +159,21 @@ impl StorageOwner {
     /// No thread may subsequently access arena contents. The owner and mapping
     /// metadata must remain retained outside the arenas until process exit.
     /// After `before_exit`, nothing but this exit may use the heap region.
+    /// `read_only` lists page-aligned ranges of read-only file mappings that
+    /// are never read again; they are discarded alongside the arenas.
     #[cfg(target_os = "linux")]
     pub unsafe fn exit_after_arena_cleanup(
         &self,
         workers: usize,
         heap: Option<(usize, usize)>,
+        read_only: &[(usize, usize)],
         before_exit: impl FnOnce(),
     ) -> ! {
         assert!(self.is_one_shot());
-        let mut chunks = Vec::new();
-        let mut bytes = 0usize;
+        let mut chunks = read_only.to_vec();
+        let mut bytes = read_only
+            .iter()
+            .fold(0usize, |n, &(_, len)| n.saturating_add(len));
         let mut next = self.inner.mappings.load(Ordering::Acquire);
         while !next.is_null() {
             // SAFETY: this owner's retained mapping records are stable and live.

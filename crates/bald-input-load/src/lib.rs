@@ -194,6 +194,48 @@ impl<'a> InputContext<'a> {
         pool
     }
 
+    /// The mapped inputs as page-discard ranges, or nothing when they are too
+    /// small for parallel discard to beat ordinary teardown.
+    #[cfg(target_os = "linux")]
+    fn input_page_chunks(&self) -> (Vec<(usize, usize)>, usize) {
+        let mappings: Vec<&Mmap> = self
+            .mapped_inputs
+            .iter()
+            .flat_map(|shard| shard.lock_ignoring_poison().clone())
+            .collect();
+        // Below this scale, extra madvise calls and worker startup can
+        // cost more than the ordinary teardown they replace.
+        let mapped_bytes = mappings
+            .iter()
+            .fold(0usize, |n, map| n.saturating_add(map.len()));
+        if mapped_bytes < 256 << 20 {
+            return (Vec::new(), mapped_bytes);
+        }
+        // Small enough that a few large archives do not leave one
+        // worker discarding their tail alone.
+        const CHUNK: usize = 32 << 20;
+        let chunks = mappings
+            .iter()
+            .flat_map(|map| {
+                (0..map.len()).step_by(CHUNK).map(move |offset| {
+                    (
+                        map.as_ptr() as usize + offset,
+                        (map.len() - offset).min(CHUNK),
+                    )
+                })
+            })
+            .collect();
+        (chunks, mapped_bytes)
+    }
+
+    /// Read-only input ranges for a one-shot process to discard in its exit
+    /// pass, together with its arenas, instead of in a pass of their own.
+    /// Callers must not read inputs after that exit pass begins.
+    #[cfg(target_os = "linux")]
+    pub fn exit_input_chunks(&self) -> Vec<(usize, usize)> {
+        self.input_page_chunks().0
+    }
+
     /// Drop read-only input PTEs after reports and cache persistence finish.
     /// File contents and mappings remain intact, so any later read can refault.
     /// This avoids reclaiming every large input serially during process exit.
@@ -202,33 +244,10 @@ impl<'a> InputContext<'a> {
         let _ = requested_workers;
         #[cfg(target_os = "linux")]
         {
-            let mappings: Vec<&Mmap> = self
-                .mapped_inputs
-                .iter()
-                .flat_map(|shard| shard.lock_ignoring_poison().clone())
-                .collect();
-            // Below this scale, extra madvise calls and worker startup can
-            // cost more than the ordinary teardown they replace.
-            let mapped_bytes = mappings
-                .iter()
-                .fold(0usize, |n, map| n.saturating_add(map.len()));
-            if mapped_bytes < 256 << 20 {
+            let (chunks, mapped_bytes) = self.input_page_chunks();
+            if chunks.is_empty() {
                 return;
             }
-            // Small enough that a few large archives do not leave one
-            // worker discarding their tail alone.
-            const CHUNK: usize = 32 << 20;
-            let chunks: Vec<_> = mappings
-                .iter()
-                .flat_map(|map| {
-                    (0..map.len()).step_by(CHUNK).map(move |offset| {
-                        (
-                            map.as_ptr() as usize + offset,
-                            (map.len() - offset).min(CHUNK),
-                        )
-                    })
-                })
-                .collect();
             let next = std::sync::atomic::AtomicUsize::new(0);
             let limit = if mapped_bytes < 2 << 30 { 4 } else { 16 };
             let workers = requested_workers.clamp(1, limit).min(chunks.len());

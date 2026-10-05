@@ -44,9 +44,13 @@ impl From<bald_error::Error> for CliFailure {
     }
 }
 
+/// What a quick exit discards: the link's storage, its worker count, and
+/// the read-only input ranges to discard with the arenas.
 #[cfg(target_os = "linux")]
-static EXIT_STORAGE: std::sync::OnceLock<(bald_input_storage::LinkStorage, usize)> =
-    std::sync::OnceLock::new();
+type ExitStorage = (bald_input_storage::LinkStorage, usize, Vec<(usize, usize)>);
+
+#[cfg(target_os = "linux")]
+static EXIT_STORAGE: std::sync::OnceLock<ExitStorage> = std::sync::OnceLock::new();
 
 fn main() {
     if let Err(failure) = run() {
@@ -54,14 +58,19 @@ fn main() {
         std::process::exit(failure.exit_code);
     }
     #[cfg(target_os = "linux")]
-    if let Some((storage, workers)) = EXIT_STORAGE.get() {
+    if let Some((storage, workers, inputs)) = EXIT_STORAGE.get() {
         // A loaded plugin may need exit handlers, which a heap discard skips.
         let plugin = bald_dynamic_library::library::any_opened();
         let heap = bald_bumpalloc::carved_range().filter(|_| !plugin);
         // SAFETY: all link jobs, reports and scoped drops are done; retained
         // pools and storage are never read again. Deferred teardown joins.
         unsafe {
-            storage.exit_after_arena_cleanup(*workers, heap, bald_output_unmap::join_deferred)
+            storage.exit_after_arena_cleanup(
+                *workers,
+                heap,
+                inputs,
+                bald_output_unmap::join_deferred,
+            )
         }
     }
 }
@@ -626,10 +635,22 @@ fn run() -> std::result::Result<(), CliFailure> {
             input_context.run_deferred();
             if elf_input {
                 let workers = pool::threads(worker_environment, parsed.common.threads);
-                input_context.discard_input_pages(workers);
+                // A quick exit discards the inputs' pages together with its
+                // arenas: one parallel pass instead of two in a row.
                 #[cfg(target_os = "linux")]
-                let _ = parsed.common.quick_exit
-                    && EXIT_STORAGE.set((link_storage.clone(), workers)).is_ok();
+                let handed_off = parsed.common.quick_exit
+                    && EXIT_STORAGE
+                        .set((
+                            link_storage.clone(),
+                            workers,
+                            input_context.exit_input_chunks(),
+                        ))
+                        .is_ok();
+                #[cfg(not(target_os = "linux"))]
+                let handed_off = false;
+                if !handed_off {
+                    input_context.discard_input_pages(workers);
+                }
             }
         }
         Err(error) => {

@@ -35,7 +35,7 @@ struct Discard {
 
 fn advise(address: usize, len: usize) {
     // SAFETY: callers pass page-aligned ranges of retained anonymous
-    // mappings whose contents are never read again.
+    // mappings, or of read-only file mappings, never read again.
     unsafe {
         libc::madvise(address as *mut _, len, libc::MADV_DONTNEED);
     }
