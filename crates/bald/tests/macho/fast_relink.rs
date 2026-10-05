@@ -371,14 +371,24 @@ fn incremental_edits_patch(chained: bool) {
     );
     let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
     check(&stats, &out, "scaling 41\n124\n", true);
-    // A new mutable static needs a section the image never had: link in full.
+    // A first mutable static, initialised data and a float constant, in
+    // sections the incremental image keeps even when no input had them.
     p.settle();
     let scale_o = p.object(
         "scale.c",
         "static int calls; int scale(int x) { calls += 2; return x + calls; }\n",
     );
     let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
-    check(&stats, &out, "43\n", false);
+    check(&stats, &out, "43\n", true);
+    p.settle();
+    let scale_o = p.object(
+        "scale.c",
+        "static int table[4] = {5, 6, 7, 8};\n\
+         static const double k = 2.5;\n\
+         int scale(int x) { return (int)(x * k) + table[x % 4]; }\n",
+    );
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
+    check(&stats, &out, "108\n", true);
 }
 
 #[test]

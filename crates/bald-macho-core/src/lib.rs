@@ -379,6 +379,42 @@ pub fn incremental_section(segname: &str, sectname: &str, flags: u32) -> bool {
                 || matches!(sectname, "__cfstring" | "__unwind_info"))
 }
 
+/// Add the sections an edit most often needs and an image may lack, empty,
+/// so that an incremental image keeps room in them: a first static, string
+/// or constant then patches instead of needing a new section.
+pub fn add_incremental_sections(sections: &mut Vec<OutSec>) {
+    const COMMON: [(&str, &str, u32, u32); 9] = [
+        ("__TEXT", "__const", 0x0, 4),
+        ("__TEXT", "__cstring", 0x2, 0),
+        ("__TEXT", "__literal4", 0x3, 2),
+        ("__TEXT", "__literal8", 0x4, 3),
+        ("__TEXT", "__literal16", 0xe, 4),
+        ("__TEXT", "__gcc_except_tab", 0x0, 2),
+        ("__DATA", "__data", 0x0, 3),
+        ("__DATA", "__const", 0x0, 3),
+        ("__DATA", "__bss", 0x1, 3),
+    ];
+    for (segname, sectname, flags, align_pow2) in COMMON {
+        if !(sections.iter())
+            .any(|section| section.segname == segname && section.sectname == sectname)
+        {
+            sections.push(OutSec {
+                segname: segname.into(),
+                sectname: sectname.into(),
+                flags,
+                align_pow2,
+                size: 0,
+                addr: 0,
+                offset: 0,
+                zerofill: flags == 0x1,
+                reserved1: 0,
+                reserved2: 0,
+                parts: Vec::new(),
+            });
+        }
+    }
+}
+
 /// The room an incremental image keeps at the end of an output section:
 /// a quarter of its size, at least 16 KiB, for atoms a patch moves or adds;
 /// and for `__unwind_info`, which a patch re-encodes whole, room for a
