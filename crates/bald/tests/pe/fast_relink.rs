@@ -1094,3 +1094,37 @@ fn new_inlinee_ids_repair_later_module_symbols_and_inlinee_lines() {
         assert_exit(&t, if call { 45 } else { 42 });
     }
 }
+
+/// The `/MANIFESTINPUT` merger's result is kept beside the cache, so an
+/// unchanged relink stays a null link, and a changed manifest reaches the image.
+#[test]
+fn merged_manifests_keep_null_links() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("entry.c", "int entry(void){return 42;}");
+    let manifest = t.path("app.manifest");
+    let write = |name: &str| {
+        std::fs::write(
+            &manifest,
+            format!(r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency><dependentAssembly><assemblyIdentity type="win32" name="{name}" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency></assembly>"#),
+        )
+        .unwrap();
+    };
+    write("Microsoft.Windows.Common-Controls");
+    let extra = [
+        "/MANIFEST:EMBED".to_owned(),
+        format!("/MANIFESTINPUT:{}", manifest.display()),
+    ];
+    let extra: Vec<_> = extra.iter().map(String::as_str).collect();
+    assert_full(&link(&t, &object, &extra), "first link");
+    assert!(null(&link(&t, &object, &extra)));
+    write("Example.Replacement");
+    assert_full(&link(&t, &object, &extra), "edited manifest");
+    let resource = pe_section_bytes(&t.path("app.exe"), b".rsrc");
+    let xml = String::from_utf8_lossy(&resource);
+    assert!(xml.contains("Example.Replacement"), "{xml}");
+    assert!(!xml.contains("Common-Controls"), "{xml}");
+    assert!(null(&link(&t, &object, &extra)));
+}

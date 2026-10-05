@@ -11,6 +11,7 @@ bald-error = { path = "../bald-error" }
 bald-args-pe = { path = "../bald-args-pe" }
 bald-coff = { path = "../bald-coff" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
+twox-hash.workspace = true
 
 [lints]
 workspace = true

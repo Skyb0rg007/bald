@@ -553,8 +553,10 @@ libraries and static archives.
   edge counts. Profile-driven links reuse unchanged outputs and rebuild after
   input edits.
 - `.res` inputs and embedded manifests are merged with `cvtres.exe` and
-  `mt.exe` on Windows, or `llvm-cvtres` and `llvm-mt` elsewhere, on every
-  full link.
+  `mt.exe` on Windows, or `llvm-cvtres` and `llvm-mt` elsewhere. The
+  `/MANIFESTINPUT` merge is kept beside the relink cache under a digest of
+  its inputs, so an unchanged relink neither reruns the merger nor loses its
+  null-link and patch proofs.
 - `/MANIFEST` writes the generated manifest (UAC settings and
   `/MANIFESTDEPENDENCY` values from the command line and objects) beside
   the image, or to `/MANIFESTFILE`, for a later `mt.exe` step, as CMake's

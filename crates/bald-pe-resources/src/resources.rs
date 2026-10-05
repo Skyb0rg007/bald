@@ -50,15 +50,7 @@ pub fn build(
         std::fs::write(&default, &xml)?;
         let mut manifest = xml.into_bytes();
         if !opts.manifest_inputs.is_empty() {
-            let mut command = Command::new(if cfg!(windows) { "mt.exe" } else { "llvm-mt" });
-            command.arg("/nologo").arg("/manifest").arg(&default);
-            for input in &opts.manifest_inputs {
-                command.arg("/manifest").arg(input);
-            }
-            command.arg(format!("/out:{}", merged.display()));
-            bald_input_cache_state::veto_null(cache);
-            run(&mut command)?;
-            manifest = std::fs::read(&merged)?;
+            manifest = merge_manifests(&manifest, &default, &merged, opts, cache)?;
         }
         if files.is_empty() {
             return Ok(Some(manifest_object(
@@ -108,6 +100,59 @@ pub fn build(
     object[4..8].copy_from_slice(&opts.timestamp.to_le_bytes());
     strip_converter_debug(&mut object)?;
     Ok(Some(object))
+}
+
+/// Merge the generated manifest with the `/MANIFESTINPUT` files with the
+/// SDK merger. Its result depends only on those bytes, which the relink
+/// cache records as inputs, so it is kept beside the cache under a digest of
+/// them: a relink with the same manifests neither runs the merger nor loses
+/// its null-link and patch proofs.
+fn merge_manifests(
+    generated: &[u8],
+    default: &std::path::Path,
+    merged: &std::path::Path,
+    opts: &PeArgs,
+    cache: bald_input_cache_state::CacheRecorder<'_>,
+) -> Result<Vec<u8>> {
+    let mut key = Vec::from(b"bald manifest merge 1\0".as_slice());
+    key.extend_from_slice(&(generated.len() as u64).to_le_bytes());
+    key.extend_from_slice(generated);
+    for input in &opts.manifest_inputs {
+        let bytes = std::fs::read(input)
+            .with_context(|| format!("cannot read manifest {}", input.display()))?;
+        key.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        key.extend_from_slice(&bytes);
+    }
+    let digest = twox_hash::XxHash3_128::oneshot(&key).to_le_bytes();
+    let memo = cache.read().cache_path().map(|path| {
+        let mut path = path.as_os_str().to_owned();
+        path.push(".manifest");
+        std::path::PathBuf::from(path)
+    });
+    if let Some(saved) = memo.as_ref().and_then(|path| std::fs::read(path).ok())
+        && let Some(manifest) = saved.strip_prefix(digest.as_slice())
+    {
+        return Ok(manifest.to_vec());
+    }
+    let mut command = Command::new(if cfg!(windows) { "mt.exe" } else { "llvm-mt" });
+    command.arg("/nologo").arg("/manifest").arg(default);
+    for input in &opts.manifest_inputs {
+        command.arg("/manifest").arg(input);
+    }
+    command.arg(format!("/out:{}", merged.display()));
+    run(&mut command)?;
+    let manifest = std::fs::read(merged)?;
+    match memo {
+        Some(path) => {
+            let mut saved = digest.to_vec();
+            saved.extend_from_slice(&manifest);
+            if std::fs::write(&path, saved).is_err() {
+                bald_input_cache_state::veto_null(cache);
+            }
+        }
+        None => bald_input_cache_state::veto_null(cache),
+    }
+    Ok(manifest)
 }
 
 /// The manifest the linker generates: UAC settings, then each

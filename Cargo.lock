@@ -5402,6 +5402,7 @@ dependencies = [
  "bald-error",
  "bald-input-cache-state",
  "tempfile",
+ "twox-hash",
 ]
 
 [[package]]
