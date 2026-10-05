@@ -1,0 +1,16 @@
+[package]
+name = "bald-macho-incr-slots"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-macho = { path = "../bald-macho" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-incr-place = { path = "../bald-macho-incr-place" }
+bald-macho-names = { path = "../bald-macho-names" }
+bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

@@ -11,8 +11,8 @@ use bald_macho_ids::{ObjectId, OutputSectionId};
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::{Overlay, PAGE};
 use bald_macho_incr_place::place::Mini;
+use bald_macho_incr_slots::NewSlots;
 use bald_macho_incr_state::StateView;
-use bald_macho_incr_tables::slots::NewSlots;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fs::File;
 
@@ -340,7 +340,7 @@ pub fn rebuild(
     // New imports join the undefined symbols, at the end so that the
     // indirect table's entries keep naming theirs.
     let mut undefined_index: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
-    if slots.iter().any(|slot| slot.known) {
+    if slots.iter().any(|slot| slot.known && slot.local.is_none()) {
         for (index, symbol) in undefined.iter().enumerate() {
             let name = string(overlay, symbol.n_strx).ok_or("an import's name cannot be read")?;
             undefined_index.insert(name, index as u32);
@@ -399,17 +399,13 @@ pub fn rebuild(
             .iter()
             .find(|section| section.sectname == name)
     };
-    for slot in slots {
+    for slot in slots.iter().filter(|slot| slot.local.is_none()) {
         let symbol = undefined_index
             .get(&slot.name)
             .ok_or("a new import's symbol is missing")?
             + new_undef;
         for (address, table, width) in [
-            (
-                slot.stub,
-                "__stubs",
-                bald_macho_incr_tables::slots::STUB_SIZE,
-            ),
+            (slot.stub, "__stubs", bald_macho_incr_slots::STUB_SIZE),
             (slot.new_got.then_some(slot.got), "__got", 8),
         ] {
             let (Some(address), Some(section)) = (address, table_of(table)) else {

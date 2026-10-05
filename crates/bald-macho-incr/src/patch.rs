@@ -203,7 +203,7 @@ pub fn patch(
             }
         }
     };
-    let slots = bald_macho_incr_tables::slots::allocate(&mut mini, &|name| {
+    let slots = bald_macho_incr_slots::allocate(&mut mini, &|name| {
         std::str::from_utf8(name).is_ok_and(|name| state.import(name).is_some())
     })?;
     phase("patch-place");
@@ -393,7 +393,7 @@ fn next_state(
     mini: &Mini,
     changed: &[bald_macho_incr_place::changed::Changed],
     renamed: &[(String, String)],
-    slots: &[bald_macho_incr_tables::slots::NewSlots],
+    slots: &[bald_macho_incr_slots::NewSlots],
     uuid: [u8; 16],
     strings_used: u64,
 ) -> IncrState {
@@ -495,9 +495,13 @@ fn next_state(
             .collect(),
         globals,
         imports: imports_after(state, slots),
-        local_got: state
-            .local_got()
+        local_got: (state.local_got())
             .map(|(name, slot)| (name.to_owned(), slot))
+            .chain(
+                (slots.iter())
+                    .filter(|slot| slot.local.is_some())
+                    .map(|slot| (String::from_utf8_lossy(&slot.name).into_owned(), slot.got)),
+            )
             .collect(),
         objects,
     }
@@ -507,9 +511,9 @@ fn next_state(
 /// they gained, then the new ones.
 fn imports_after(
     state: &StateView<'_>,
-    slots: &[bald_macho_incr_tables::slots::NewSlots],
+    slots: &[bald_macho_incr_slots::NewSlots],
 ) -> Vec<bald_macho_incr_state::ImportState> {
-    let gained: rustc_hash::FxHashMap<&[u8], &bald_macho_incr_tables::slots::NewSlots> = slots
+    let gained: rustc_hash::FxHashMap<&[u8], &bald_macho_incr_slots::NewSlots> = slots
         .iter()
         .map(|slot| (slot.name.as_slice(), slot))
         .collect();
@@ -527,17 +531,19 @@ fn imports_after(
             }
         })
         .collect();
-    imports.extend(slots.iter().filter(|slot| !slot.known).map(|slot| {
-        bald_macho_incr_state::ImportState {
-            name: String::from_utf8_lossy(&slot.name).into_owned(),
-            ordinal: slot.ordinal,
-            weak: slot.weak,
-            stub: slot.stub.unwrap_or(0),
-            got: slot.got,
-            tlv: 0,
-            objc_stub: 0,
-        }
-    }));
+    imports.extend(
+        (slots.iter())
+            .filter(|slot| !slot.known && slot.local.is_none())
+            .map(|slot| bald_macho_incr_state::ImportState {
+                name: String::from_utf8_lossy(&slot.name).into_owned(),
+                ordinal: slot.ordinal,
+                weak: slot.weak,
+                stub: slot.stub.unwrap_or(0),
+                got: slot.got,
+                tlv: 0,
+                objc_stub: 0,
+            }),
+    );
     imports
 }
 

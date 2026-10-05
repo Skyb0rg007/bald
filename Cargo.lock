@@ -3364,6 +3364,7 @@ dependencies = [
  "bald-macho-incr-image",
  "bald-macho-incr-linkedit",
  "bald-macho-incr-place",
+ "bald-macho-incr-slots",
  "bald-macho-incr-state",
  "bald-macho-incr-tables",
  "bald-macho-input",
@@ -3397,6 +3398,7 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-incr-image",
  "bald-macho-incr-place",
+ "bald-macho-incr-slots",
  "bald-macho-incr-state",
  "bald-macho-incr-tables",
  "bald-macho-linkedit",
@@ -3443,6 +3445,19 @@ dependencies = [
  "bald-macho-patch-snapshot",
  "bald-macho-reloc-target",
  "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-incr-slots"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-incr-place",
+ "bald-macho-names",
+ "bald-macho-reloc-target",
  "rustc-hash",
 ]
 

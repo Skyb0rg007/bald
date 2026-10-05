@@ -1,5 +1,7 @@
-//! Stub and GOT entries for imports the image did not reach that way yet:
-//! taken from the tables' reserves, as the full link would have made them.
+//! Stub and GOT entries a patch's changed objects need and the image lacks:
+//! for imports it did not reach that way yet, and for names it defines that
+//! are newly loaded through the GOT, taken from the tables' reserves as the
+//! full link would have made them.
 
 use bald_macho::{
     ARM64_RELOC_ADDEND, ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12,
@@ -24,12 +26,15 @@ pub struct NewSlots {
     pub new_got: bool,
     /// Whether the image imported it before this patch.
     pub known: bool,
+    /// For a GOT entry of a name this image defines, the address it holds:
+    /// rebased, not bound, and named LOCAL in the indirect table.
+    pub local: Option<u64>,
 }
 
 /// Give each import a placed atom calls or loads through the GOT the
 /// entries it lacks. `known(name)` says whether the image imports it.
 pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<NewSlots>, String> {
-    let (mut calls, mut loads) = (Vec::new(), Vec::new());
+    let (mut calls, mut loads, mut local_loads) = (Vec::new(), Vec::new(), Vec::new());
     let (mut seen_calls, mut seen_loads) = (FxHashSet::default(), FxHashSet::default());
     for (object_index, object) in mini.objects.iter().enumerate() {
         for (atom_index, atom) in object.sections.iter().enumerate() {
@@ -46,16 +51,31 @@ pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<Ne
                 let Some(symbol) = object.symbols.get(symbol_index) else {
                     continue;
                 };
-                if symbol.is_defined_sect() {
-                    continue;
-                }
+                let got_load = matches!(
+                    bald_macho_core::import_ref_kind(bald_macho_core::Arch::Arm64, r_type),
+                    Some(ImportRef::Got)
+                );
                 let name: NameId =
                     mini.object_names
                         .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
                             object_index,
                             symbol_index,
                         ));
-                if !mini.imports.names.contains(&name) {
+                // A name this image defines, loaded through a GOT entry it
+                // does not have yet (a C++ catch clause's type, say).
+                if got_load
+                    && !mini.imports.names.contains(&name)
+                    && !mini.imports.local_got.contains_key(&name)
+                {
+                    if symbol.is_defined_sect() && !symbol.is_ext() {
+                        return Err("a changed object loads a local symbol through the GOT".into());
+                    }
+                    if mini.globals.contains_key(&name) && seen_loads.insert(name) {
+                        local_loads.push(name);
+                    }
+                    continue;
+                }
+                if symbol.is_defined_sect() || !mini.imports.names.contains(&name) {
                     continue;
                 }
                 let imports = &mini.imports;
@@ -85,7 +105,7 @@ pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<Ne
             }
         }
     }
-    if calls.is_empty() && loads.is_empty() {
+    if calls.is_empty() && loads.is_empty() && local_loads.is_empty() {
         return Ok(Vec::new());
     }
     let section = |name: &str| {
@@ -127,6 +147,34 @@ pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<Ne
             stub: stub_slot,
             got: got_slot,
             new_got,
+            local: None,
+        });
+    }
+    for name in local_loads {
+        let slot = take(mini, got, 8)?;
+        mini.imports.local_got.insert(name, slot);
+        // What the entry holds: the definition, or the thunk standing for it.
+        let target = match mini.thunks.iter().find(|thunk| thunk.name == name) {
+            Some(thunk) => thunk.at,
+            None => {
+                let def = mini.globals[&name];
+                bald_macho_reloc_target::final_addr(
+                    &mini.out_secs,
+                    &mini.placements,
+                    &mini.objects,
+                    def,
+                )
+            }
+        };
+        added.push(NewSlots {
+            name: mini.names.get(name).to_vec(),
+            ordinal: 0,
+            weak: false,
+            stub: None,
+            got: slot,
+            new_got: true,
+            known: true,
+            local: Some(target),
         });
     }
     Ok(added)

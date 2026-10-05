@@ -667,6 +667,38 @@ fn incremental_patches_past_a_changed_unused_member() {
     }
 }
 
+/// A changed object that newly loads a global through the GOT gets a GOT
+/// entry holding its address. Without one, the load once read the global's
+/// value as its address.
+#[test]
+fn incremental_gives_a_new_got_load_its_entry() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object(
+        "main.c",
+        "#include <stdio.h>\nint b(void);\nint main(void) { printf(\"%d\\n\", b()); return 0; }\n",
+    );
+    let a = p.object(
+        "a.c",
+        "int counter = 5;\nint *counter_ptr(void) { return &counter; }\n",
+    );
+    let (_, stats) = link_incremental(
+        &p,
+        &[&main, &a, &p.object("b.c", "int b(void) { return 1; }\n")],
+        true,
+    );
+    assert!(!patched(&stats), "{stats}");
+    p.settle();
+    let b = p.object(
+        "b.c",
+        "extern int counter;\nint b(void) { return counter + 1; }\n",
+    );
+    let (out, stats) = link_incremental(&p, &[&main, &a, &b], true);
+    assert!(patched(&stats), "{stats}");
+    if can_execute_macho() {
+        assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "6\n");
+    }
+}
+
 #[test]
 fn incremental_thread_locals_patch_chained_images() {
     incremental_thread_locals_patch(true);

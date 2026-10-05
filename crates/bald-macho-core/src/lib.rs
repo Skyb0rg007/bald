@@ -387,13 +387,19 @@ pub fn incremental_section(segname: &str, sectname: &str, flags: u32) -> bool {
 
 /// The room an incremental image gives an atom of `size` bytes from a
 /// section with these names and `flags`, the input's: code gets half again
-/// and more; a large atom in a section a patch may write, as a C or C++
+/// and more; DWARF frames a quarter; a large atom in a section a patch may write, as a C or C++
 /// object's whole data or exception tables are, an eighth more; anything
 /// else just its size. Literals are shared, never rewritten, and
 /// thread-local values are copied per thread.
 pub fn incremental_atom_slot(segname: &str, sectname: &str, flags: u32, size: u64) -> u64 {
     if flags & bald_macho::S_ATTR_PURE_INSTRUCTIONS != 0 {
         return bald_input_types::incremental_slot_of(size);
+    }
+    // An object's pruned DWARF frames are one atom that grows and shrinks
+    // with its functions; `__unwind_info` finds each frame by offset, so
+    // the gaps slots leave are never walked.
+    if segname == "__TEXT" && sectname == "__eh_frame" {
+        return (size + size / 4 + 32).next_multiple_of(8);
     }
     let plain = matches!(flags & bald_macho::SECTION_TYPE, 0 | 1);
     if size >= 4096 && plain && incremental_section(segname, sectname, flags) {

@@ -95,14 +95,14 @@ pub fn resolve(
 /// The new entries' bytes by file offset, and the binds their GOT
 /// entries need.
 pub fn contents(
-    slots: &[bald_macho_incr_tables::slots::NewSlots],
+    slots: &[bald_macho_incr_slots::NewSlots],
     image: &bald_macho_incr_image::image::OutputImage,
 ) -> Result<Contents, String> {
     let (mut writes, mut fixups) = (Vec::new(), Vec::new());
     for slot in slots {
         let got = slot.got;
         if let Some(stub) = slot.stub {
-            let mut code = vec![0; bald_macho_incr_tables::slots::STUB_SIZE as usize];
+            let mut code = vec![0; bald_macho_incr_slots::STUB_SIZE as usize];
             bald_macho_core::write_stub(&mut code, bald_macho_core::Arch::Arm64, 0, stub, got);
             writes.push((
                 image
@@ -114,12 +114,21 @@ pub fn contents(
         if !slot.new_got {
             continue;
         }
-        writes.push((
-            image
-                .file_offset(got)
-                .ok_or("a GOT entry lies outside the file")?,
-            vec![0; 8],
-        ));
+        let at = image
+            .file_offset(got)
+            .ok_or("a GOT entry lies outside the file")?;
+        // An entry for a name this image defines holds its address.
+        if let Some(target) = slot.local {
+            writes.push((at, target.to_le_bytes().to_vec()));
+            fixups.push((
+                got,
+                Fixup::Rebase {
+                    target: target - image.base(),
+                },
+            ));
+            continue;
+        }
+        writes.push((at, vec![0; 8]));
         fixups.push((
             got,
             Fixup::Bind {
