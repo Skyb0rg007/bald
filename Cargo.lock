@@ -577,6 +577,7 @@ dependencies = [
  "bald-ar",
  "bald-binary-read",
  "bald-error",
+ "bald-input-name",
  "memchr",
  "rustc-hash",
 ]

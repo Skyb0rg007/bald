@@ -141,7 +141,7 @@ pub fn archive_digest(data: &[u8]) -> Option<[u8; 16]> {
             .members
             .binary_search_by_key(&offset, |(offset, _)| *offset)
             .ok()?;
-        match archive.names[at] {
+        match archive.names[at].as_ref() {
             // Members sharing a name are known only by their offset.
             "" => {
                 put(&mut proof, usize::MAX);
@@ -155,7 +155,11 @@ pub fn archive_digest(data: &[u8]) -> Option<[u8; 16]> {
     for (_, member) in &archive.members {
         match member {
             bald_coff_archive::Member::Import(body) => blob(&mut proof, body),
-            bald_coff_archive::Member::Coff(body) if !bald_coff::is_coff(body) => {
+            // Rust's lib.rmeta is neither: no link reads it.
+            bald_coff_archive::Member::Coff(body)
+                if body.starts_with(b"BC\xC0\xDE")
+                    || body.starts_with(&[0xDE, 0xC0, 0x17, 0x0B]) =>
+            {
                 blob(&mut proof, body);
             }
             _ => {}

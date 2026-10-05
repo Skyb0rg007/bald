@@ -39,7 +39,7 @@ pub fn coff_local_export_target(value: &[u8]) -> Option<&[u8]> {
 pub struct CachedArchive<'a> {
     pub members: Vec<(u64, coff_archive::Member<'a>)>,
     /// Stored member names, parallel to `members`.
-    pub names: Vec<&'a str>,
+    pub names: Vec<std::borrow::Cow<'a, str>>,
 }
 
 impl CachedArchive<'_> {

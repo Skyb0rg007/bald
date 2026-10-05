@@ -40,10 +40,11 @@ pub enum Member<'a> {
 
 pub struct Archive<'a> {
     pub members: Vec<(u64, Member<'a>)>,
-    /// Each member's stored name, long names resolved and the GNU `/`
-    /// terminator removed. Empty for linker and long-name members, and for
-    /// names more than one member shares.
-    pub names: Vec<&'a str>,
+    /// Each member's stored name, long names resolved, the GNU `/`
+    /// terminator removed, and made stable as `bald_input_name` does input
+    /// paths (rustc's per-invocation object names). Empty for linker and
+    /// long-name members, and for names more than one member shares.
+    pub names: Vec<std::borrow::Cow<'a, str>>,
     pub index: Vec<(&'a [u8], u64)>,
 }
 
@@ -125,9 +126,11 @@ impl<'a> Archive<'a> {
                 Member::Coff(body)
             };
             names.push(match member {
-                Member::Meta => "",
-                Member::Thin(path) => path,
-                _ => member_name(name, long_names).unwrap_or(name),
+                Member::Meta => "".into(),
+                Member::Thin(path) => path.into(),
+                _ => bald_input_name::stable_input_name(
+                    member_name(name, long_names).unwrap_or(name),
+                ),
             });
             members.push((off as u64, member));
             off = bald_ar::next_member(body_off, stored_size)
@@ -146,13 +149,13 @@ impl<'a> Archive<'a> {
         }
         let mut seen = rustc_hash::FxHashMap::default();
         let mut shared = Vec::new();
-        for (at, &name) in names.iter().enumerate() {
-            if let Some(first) = seen.insert(name, at) {
+        for (at, name) in names.iter().enumerate() {
+            if let Some(first) = seen.insert(name.clone(), at) {
                 shared.extend([first, at]);
             }
         }
         for at in shared {
-            names[at] = "";
+            names[at] = "".into();
         }
         Ok(Archive {
             members,

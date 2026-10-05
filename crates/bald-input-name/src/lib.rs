@@ -806,23 +806,50 @@ mod nul_search_tests {
     }
 }
 
-/// The name a link gives an input whose path changes on every link: rustc
-/// writes `symbols.o` into a fresh `rustcXXXXXX` directory each time, so
-/// that directory is named `rustc`. Other paths are their own names.
+/// The name a link gives an input whose path changes on every link. rustc
+/// writes `symbols.o` into a fresh `rustcXXXXXX` directory each time, which
+/// is named `rustc`; and since Rust 1.86 its object files carry a random
+/// per-invocation component, `crate.cgu.XXXXXXX.rcgu.o`, which is dropped.
+/// Other paths are their own names.
 pub fn stable_input_name(path: &str) -> std::borrow::Cow<'_, str> {
-    let Some(file) = path.rfind(['/', '\\']) else {
-        return path.into();
-    };
-    let parent = &path[..file];
+    let file_at = path.rfind(['/', '\\']).map_or(0, |at| at + 1);
+    let (directory, file) = path.split_at(file_at);
+    let file = stable_object_name(file);
+    let parent = directory.strip_suffix(['/', '\\']).unwrap_or(directory);
     let start = parent.rfind(['/', '\\']).map_or(0, |at| at + 1);
-    let directory = &parent[start..];
-    let random = directory
-        .strip_prefix("rustc")
-        .is_some_and(|tail| tail.len() == 6 && tail.bytes().all(|b| b.is_ascii_alphanumeric()));
+    let random = !parent.is_empty()
+        && parent[start..]
+            .strip_prefix("rustc")
+            .is_some_and(|tail| tail.len() == 6 && tail.bytes().all(|b| b.is_ascii_alphanumeric()));
+    match (random, file) {
+        (true, file) => format!(
+            "{}rustc{}{file}",
+            &path[..start],
+            &directory[parent.len()..]
+        )
+        .into(),
+        (false, std::borrow::Cow::Owned(file)) => format!("{directory}{file}").into(),
+        (false, std::borrow::Cow::Borrowed(_)) => path.into(),
+    }
+}
+
+/// `crate.cgu.XXXXXXX.rcgu.o` without rustc's per-invocation component.
+fn stable_object_name(file: &str) -> std::borrow::Cow<'_, str> {
+    let Some(stem) = file.strip_suffix(".rcgu.o") else {
+        return file.into();
+    };
+    let Some((head, session)) = stem.rsplit_once('.') else {
+        return file.into();
+    };
+    let random = session.len() == 7
+        && session
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
+        && head.contains('.');
     if random {
-        format!("{}rustc{}", &path[..start], &path[file..]).into()
+        format!("{head}.rcgu.o").into()
     } else {
-        path.into()
+        file.into()
     }
 }
 
@@ -840,11 +867,21 @@ mod stable_name_tests {
             stable_input_name("/t/deps/rustcAb12Cd/symbols.o"),
             "/t/deps/rustc/symbols.o"
         );
+        assert_eq!(
+            stable_input_name(r"C:\t\deps\rg.02d829b2u57j508eutiwnebzm.0ei4v51.rcgu.o"),
+            r"C:\t\deps\rg.02d829b2u57j508eutiwnebzm.rcgu.o"
+        );
+        assert_eq!(
+            stable_input_name("grep-1f2e.abc123.17lsz2s.rcgu.o"),
+            "grep-1f2e.abc123.rcgu.o"
+        );
         for path in [
             "/t/deps/rustc/symbols.o",
             "/t/deps/rustcX/symbols.o",
             "/t/deps/main.o",
             "symbols.o",
+            "/t/deps/rg.02d829b2u57j508eutiwnebzm.rcgu.o",
+            "/t/deps/rg.cgu.UPPERCA.rcgu.o",
         ] {
             assert_eq!(stable_input_name(path), path);
         }
