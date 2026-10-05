@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-retain = { path = "../bald-output-retain" }
 rustc-hash.workspace = true
 bald-pe-driver-types = { path = "../bald-pe-driver-types" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }

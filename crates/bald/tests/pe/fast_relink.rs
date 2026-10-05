@@ -1128,3 +1128,31 @@ fn merged_manifests_keep_null_links() {
     assert!(!xml.contains("Common-Controls"), "{xml}");
     assert!(null(&link(&t, &object, &extra)));
 }
+
+/// rustc deletes the image and its PDB before every link. On Windows the
+/// copies kept beside the cache take their place, so the relink still
+/// null-links or patches; elsewhere it links in full.
+#[test]
+fn deleted_outputs_are_restored_from_the_kept_copies() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let source = |value: u32| format!("int entry(void){{return {value};}}");
+    let object = cv(&t, "entry.c", &source(42));
+    link(&t, &object, &[]);
+    let remove = || {
+        fs::remove_file(t.path("app.exe")).unwrap();
+        fs::remove_file(t.path("app.pdb")).unwrap();
+    };
+    remove();
+    let out = link(&t, &object, &[]);
+    assert_eq!(null(&out), cfg!(windows), "{}", stderr(&out));
+    assert_exit(&t, 42);
+    cv(&t, "entry.c", &source(43));
+    remove();
+    let out = link(&t, &object, &[]);
+    assert_eq!(patched(&out), cfg!(windows), "{}", stderr(&out));
+    assert_exit(&t, 43);
+    equal_to_scratch(&t, &object, &[]);
+}

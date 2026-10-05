@@ -5119,6 +5119,7 @@ dependencies = [
  "bald-input-fingerprint",
  "bald-input-load",
  "bald-output-io",
+ "bald-output-retain",
  "bald-pe-driver-types",
  "bald-pe-incremental",
  "bald-pe-write-plan",

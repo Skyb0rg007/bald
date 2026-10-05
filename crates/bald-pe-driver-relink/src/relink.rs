@@ -8,6 +8,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const PDB_KEPT: &str = ".pdb-output";
+
+/// Keep the image and PDB beside the cache, so a relink can patch them after
+/// rustc deletes them. Run once the outputs are in place.
+pub fn retain_outputs(output: &Path, pdb: Option<&Path>, cache: &Path) {
+    bald_output_retain::retain(output, cache);
+    if let Some(pdb) = pdb {
+        bald_output_retain::retain_side(pdb, cache, PDB_KEPT);
+    }
+}
+
 fn proof_path(cache: CacheCommit<'_>) -> Option<PathBuf> {
     let mut path = cache.cache_path()?.as_os_str().to_owned();
     path.push(".pe-outputs");
@@ -46,6 +57,11 @@ pub fn try_relink(
 ) -> Option<bald_error::Result<()>> {
     if !context.cache_read().is_enabled() {
         return None;
+    }
+    // rustc deletes the image and its PDB before every link; the shared
+    // probe restores the image, and the side-output proof checks the PDB.
+    if let (Some(pdb), Some(cache_path)) = (&request.options.pdb, cache.cache_path()) {
+        bald_output_retain::restore_side(pdb, cache_path, PDB_KEPT);
     }
     let valid = proof_path(cache)
         .and_then(|path| read_bounded(&path, 1 << 20))
@@ -365,6 +381,9 @@ fn patch(
         }
         record_cached_dependencies(context);
         bald_input_cache_state::mark_fast_relink_committed(cache);
+        if let Some(cache_path) = cache.cache_path() {
+            retain_outputs(request.output, request.options.pdb.as_deref(), cache_path);
+        }
         timer.phase("patch-link");
         Ok(())
     })();

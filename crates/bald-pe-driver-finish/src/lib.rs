@@ -339,6 +339,15 @@ pub fn finish<'link>(
     }
     if let Some(bytes) = &linked.incremental {
         relink::save_patch(input_context, bytes);
+        // Once committed, keep the outputs for a relink after rustc deletes them.
+        if let Some(cache) = input_context.cache_read().cache_path() {
+            let (output, pdb, cache) = (
+                output.to_path_buf(),
+                pe_args.pdb.clone(),
+                cache.to_path_buf(),
+            );
+            input_context.defer(move |_| relink::retain_outputs(&output, pdb.as_deref(), &cache));
+        }
     }
     timer.phase("pe-write");
     Ok(())
