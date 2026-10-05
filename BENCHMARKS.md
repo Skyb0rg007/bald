@@ -148,6 +148,14 @@ the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
 
 ### Large C++ (Mold README corpus)
 
+**Mold 3.0.0 (released 2026-10-05) leaves the margin about where it was.**
+In the same rounds on the i9 ([check](scripts/results/mold-v3-check-2026-10-05-i9/README.md)),
+Bald won 63 of 72 cases against Mold 3.0.0 and lost none; the other 9 were
+inconclusive. Geometric-mean Mold/Bald is 1.341 against 1.358 for Mold 2.42.1.
+Mold 3.0.0's clear gain is Chrome release arm64 (5-7%). It links Chrome debug
+arm64, which 2.42.1 refused, and Bald wins those four cases at 1.15-1.42. The
+benchmark scripts' default Mold path on the i9 now holds 3.0.0.
+
 **On a second host Bald now loses no case.** On an Intel Core i9-14900K with
 Linux 6.17 ([2026-10-05](scripts/results/mold-qualification-2026-10-05-i9/README.md),
 PGO build of `02a6dd37`), Bald won 64 of 72 cases and lost none; the other 8
