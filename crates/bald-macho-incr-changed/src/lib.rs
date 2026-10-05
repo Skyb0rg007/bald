@@ -78,7 +78,12 @@ pub fn changed_objects(
     for changed in &changes.files {
         let file = (snapshot.files.iter())
             .find(|file| file.path == changed.cache_path)
-            .ok_or("a changed input is not an object or archive the link recorded")?;
+            .ok_or_else(|| {
+                format!(
+                    "{}, a changed input, is not an object or archive the link recorded",
+                    changed.cache_path
+                )
+            })?;
         let data: &'static [u8] = changed.data;
         if !file.archive {
             let index = index_of(&changed.cache_path).ok_or("a changed object was not linked")?;

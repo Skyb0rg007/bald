@@ -391,7 +391,13 @@ pub fn incremental_section(segname: &str, sectname: &str, flags: u32) -> bool {
 /// object's whole data or exception tables are, an eighth more; anything
 /// else just its size. Literals are shared, never rewritten, and
 /// thread-local values are copied per thread.
-pub fn incremental_atom_slot(segname: &str, sectname: &str, flags: u32, size: u64) -> u64 {
+pub fn incremental_atom_slot(
+    segname: &str,
+    sectname: &str,
+    flags: u32,
+    size: u64,
+    frames_slack: bool,
+) -> u64 {
     if flags & bald_macho::S_ATTR_PURE_INSTRUCTIONS != 0 {
         return bald_input_types::incremental_slot_of(size);
     }
@@ -399,7 +405,11 @@ pub fn incremental_atom_slot(segname: &str, sectname: &str, flags: u32, size: u6
     // with its functions; `__unwind_info` finds each frame by offset, so
     // the gaps slots leave are never walked.
     if segname == "__TEXT" && sectname == "__eh_frame" {
-        return (size + size / 4 + 32).next_multiple_of(8);
+        return if frames_slack {
+            (size + size / 4 + 32).next_multiple_of(8)
+        } else {
+            size
+        };
     }
     let plain = matches!(flags & bald_macho::SECTION_TYPE, 0 | 1);
     if size >= 4096 && plain && incremental_section(segname, sectname, flags) {
@@ -455,6 +465,12 @@ pub fn incremental_reserve(section: &OutSec) -> u64 {
     if section.segname == "__TEXT" && section.sectname == "__unwind_info" {
         return (section.size / 4 + 4096).next_multiple_of(4);
     }
+    // Frames past the offsets compact unwind can name would be no use.
+    if section.segname == "__TEXT" && section.sectname == "__eh_frame" {
+        let largest = largest_slot(section);
+        let wanted = (section.size / 4).max(16 << 10).max(largest + largest / 8);
+        return wanted.min(FRAMES_LIMIT.saturating_sub(section.size + (64 << 10))) / 16 * 16;
+    }
     if !incremental_section(&section.segname, &section.sectname, section.flags) {
         return 0;
     }
@@ -471,6 +487,17 @@ pub fn incremental_reserve(section: &OutSec) -> u64 {
                 .next_multiple_of(16)
         }
     }
+}
+
+/// Compact unwind names a function's DWARF frame by a 24-bit offset into
+/// `__eh_frame`, which the section must stay within.
+const FRAMES_LIMIT: u64 = 1 << 24;
+
+/// Whether `frames` bytes of DWARF frames get slack in an incremental
+/// image: only while, a quarter larger, they stay well within the offsets
+/// compact unwind can name.
+pub fn eh_frame_slack(frames: u64) -> bool {
+    frames + frames / 4 + (1 << 20) < FRAMES_LIMIT
 }
 
 /// The largest room any of a laid-out section's atoms takes.

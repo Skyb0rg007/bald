@@ -12,8 +12,16 @@ use bald_macho_patch_snapshot::record::{IncrementalSource, PatchSource};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The room a placed atom may fill, as the full link's layout gave it.
-pub fn slot(atom: &bald_macho_input::MachoSection) -> u64 {
-    bald_macho_core::incremental_atom_slot(&atom.segname, &atom.sectname, atom.flags, atom.size)
+/// `frames_slack` is [`bald_macho_core::eh_frame_slack`] of the image's
+/// frames, as the layout decided it.
+pub fn slot(atom: &bald_macho_input::MachoSection, frames_slack: bool) -> u64 {
+    bald_macho_core::incremental_atom_slot(
+        &atom.segname,
+        &atom.sectname,
+        atom.flags,
+        atom.size,
+        frames_slack,
+    )
 }
 
 /// Whether an atom, with its defined `symbols`, defines a name another
@@ -35,6 +43,19 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
     let folded: FxHashSet<AtomId> = source.folds.keys().copied().collect();
     let mut cursor = vec![0u64; link.sections.len()];
     let mut states = Vec::with_capacity(objects.len());
+    // The frames the layout weighed, to slot them as it did.
+    let frames: u64 = (objects.iter().enumerate())
+        .flat_map(|(object_index, object)| {
+            (object.sections.iter().enumerate()).filter_map(move |(atom_index, atom)| {
+                let id = AtomId::from_indices_unchecked(object_index, atom_index);
+                (atom.segname == "__TEXT" && atom.sectname == "__eh_frame")
+                    .then_some((id, atom.size))
+            })
+        })
+        .filter(|&(id, _)| source.placements.get(id).is_some() && !folded.contains(&id))
+        .map(|(_, size)| size)
+        .sum();
+    let frames_slack = bald_macho_core::eh_frame_slack(frames);
     for (object_index, object) in objects.iter().enumerate() {
         let mut atoms = Vec::new();
         let by_atom = atom_symbols(object);
@@ -52,7 +73,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
                 continue;
             }
             let section = link.sections.get(placement.out_sec.index())?;
-            let slot = slot(atom);
+            let slot = slot(atom, frames_slack);
             let end = &mut cursor[placement.out_sec.index()];
             *end = (*end).max(placement.offset + slot);
             atoms.push(AtomState {

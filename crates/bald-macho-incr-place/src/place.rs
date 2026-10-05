@@ -447,7 +447,9 @@ pub fn prepare(
             let symbols = &by_atom[atom_index];
             let key = keys[object_index][atom_index];
             let size = atom.size;
-            let need = slot(atom);
+            // New frames take slack while the section is far from the
+            // offsets compact unwind can name.
+            let need = slot(atom, bald_macho_core::eh_frame_slack(out_secs[out].size));
             let align = 1u64 << atom.align_pow2.min(16);
             let pinned = defines_external(object, symbols)
                 || (!local_got.is_empty()

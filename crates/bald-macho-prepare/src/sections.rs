@@ -66,6 +66,17 @@ pub fn merge(
             })
         })
         .collect();
+    // DWARF frames get slack only while they stay small enough for compact
+    // unwind to name, which the recorded state decides the same way.
+    let frames: u64 = (kept.iter())
+        .filter(|kept| {
+            let section =
+                &objects[kept.atom.object().index()].sections[kept.atom.section().index()];
+            section.segname == "__TEXT" && section.sectname == "__eh_frame"
+        })
+        .map(|kept| kept.size)
+        .sum();
+    let frames_slack = bald_macho_core::eh_frame_slack(frames);
     let mut output = Vec::new();
     let mut output_of_key: Vec<Option<usize>> = vec![None; keys.len()];
     let mut placements = MachoPlacements::new(objects.iter().map(|object| object.sections.len()));
@@ -106,7 +117,13 @@ pub fn merge(
         out.parts.push((atom, offset));
         // An incremental image gives atoms a slot to grow into.
         let slot = if incremental {
-            bald_macho_core::incremental_atom_slot(&out.segname, &out.sectname, flags, size)
+            bald_macho_core::incremental_atom_slot(
+                &out.segname,
+                &out.sectname,
+                flags,
+                size,
+                frames_slack,
+            )
         } else {
             size
         };
