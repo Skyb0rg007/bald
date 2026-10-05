@@ -193,7 +193,11 @@ impl StorageOwner {
             before_exit();
             std::process::exit(0)
         }
-        let workers = workers.clamp(1, if total < 2 << 30 { 4 } else { 16 });
+        // Four workers suffice for a small heap, but inputs handed over by
+        // the link took up to 32 pool workers before joining this pass;
+        // capping them at four cost small release links 2-4% on devbox.
+        let small = total < 2 << 30 && read_only.is_empty();
+        let workers = workers.clamp(1, if small { 4 } else { 16 });
         // SAFETY: forwarded from this function's contract.
         unsafe { exit::discard_and_exit(&chunks, workers, heap, before_exit) }
     }
