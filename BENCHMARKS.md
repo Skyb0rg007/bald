@@ -148,6 +148,16 @@ the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
 
 ### Large C++ (Mold README corpus)
 
+**Against Mold 3.0.0, all 84 cases on the i9: 77 wins, no losses.**
+([2026-10-06](scripts/results/mold-qualification-2026-10-06-i9/README.md),
+PGO build of `b2178154`; Blender's missing `libjack.so.0` supplied through
+`--runtime-library-dir`.) The other 7 are inconclusive. Geometric-mean
+Mold/Bald is 1.341. libmergedlo debug, previously the narrowest win, is now
+1.15-1.77. ClickHouse debug with a reused output and fork reads 0.777
+(inconclusive): Bald's links there are bimodal (1.5 or 2.2 s), slow only right
+after a Mold link inside the runner, with the merge dedup on the critical
+path; the README records the investigation so far.
+
 **Mold 3.0.0 (released 2026-10-05) leaves the margin about where it was.**
 In the same rounds on the i9 ([check](scripts/results/mold-v3-check-2026-10-05-i9/README.md)),
 Bald won 63 of 72 cases against Mold 3.0.0 and lost none; the other 9 were
