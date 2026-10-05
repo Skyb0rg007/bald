@@ -45,7 +45,6 @@ pub fn retain(output: &Path, cache: &Path) {
 /// Put the kept copy back at `output`, which must be gone, if it is the
 /// output the cache describes: `size` bytes, modified at `mtime_ns`.
 pub fn restore(output: &Path, cache: &Path, size: u64, mtime_ns: u64) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
     if std::fs::symlink_metadata(output).is_ok() {
         return false;
     }
@@ -53,8 +52,12 @@ pub fn restore(output: &Path, cache: &Path, size: u64, mtime_ns: u64) -> bool {
     let Ok(metadata) = std::fs::metadata(&kept) else {
         return false;
     };
-    let kept_mtime = metadata.mtime() as i128 * 1_000_000_000 + i128::from(metadata.mtime_nsec());
-    metadata.len() == size && kept_mtime == i128::from(mtime_ns) && clone(&kept, output)
+    let kept_mtime = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|since| since.as_nanos());
+    metadata.len() == size && kept_mtime == Some(u128::from(mtime_ns)) && clone(&kept, output)
 }
 
 /// Drop the kept copy, when the cache it belongs to is no longer good.
