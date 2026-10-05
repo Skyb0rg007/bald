@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+libc.workspace = true
+rayon.workspace = true
 bald-macho = { path = "../bald-macho" }
 
 [lints]

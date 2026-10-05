@@ -124,18 +124,33 @@ pub fn sign(
             .flatten()
     };
     let mut hashes: Vec<Option<[u8; 32]>> = (0..slots as u64).map(reusable).collect();
-    let mut fresh: Vec<(usize, Vec<u8>)> = Vec::new();
-    for (index, hash) in hashes.iter().enumerate() {
-        if hash.is_none() {
-            let bytes = page_bytes(overlay, index as u64).ok_or("a page cannot be read")?;
-            fresh.push((index, bytes));
-        }
+    // The pages to hash, loaded into the overlay, then hashed where they
+    // lie, in parallel.
+    let fresh: Vec<usize> = (hashes.iter().enumerate())
+        .filter(|(_, hash)| hash.is_none())
+        .map(|(index, _)| index)
+        .collect();
+    for &index in &fresh {
+        overlay
+            .read(index as u64 * PAGE, 1)
+            .ok_or("a page cannot be read")?;
     }
     let fresh: Vec<(usize, [u8; 32])> = {
         use rayon::prelude::*;
+        let overlay = &*overlay;
         (fresh.par_iter())
-            .map(|(index, bytes)| (*index, bald_sha256::sha256(bytes)))
-            .collect()
+            .map(|&index| {
+                let start = index as u64 * PAGE;
+                let len = (code_limit - start).min(PAGE) as usize;
+                let page = overlay
+                    .page_bytes(index as u64)
+                    .ok_or("a page cannot be read")?;
+                Ok((
+                    index,
+                    bald_sha256::sha256(page.get(..len).ok_or("a page is short")?),
+                ))
+            })
+            .collect::<Result<_, String>>()?
     };
     for (index, hash) in fresh {
         hashes[index] = Some(hash);

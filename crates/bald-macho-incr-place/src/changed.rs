@@ -183,3 +183,55 @@ pub fn load_objects(
     }
     Ok(loaded)
 }
+
+/// The recorded objects that define, in a part dead stripping dropped, a
+/// name `changed` refers to; and those such objects refer to in turn. A
+/// patch places them too, and knowing them up front spares placing the
+/// changed objects twice to find them.
+pub fn dropped_definers(
+    changed: &[Changed],
+    parsed: &[bald_macho_input::MachoObject<'static>],
+    state: &StateView<'_>,
+) -> Vec<usize> {
+    use rayon::prelude::*;
+    let mut present: rustc_hash::FxHashSet<usize> =
+        changed.iter().map(|object| object.index).collect();
+    let found: Vec<usize> = (parsed.par_iter())
+        .flat_map_iter(|parsed| {
+            let mut definers = Vec::new();
+            {
+                for symbol in &parsed.symbols {
+                    if symbol.is_stab() || !symbol.is_ext() || symbol.is_defined_sect() {
+                        continue;
+                    }
+                    if let Some(global) = state
+                        .global_index_bytes(parsed.sym_name(symbol))
+                        .map(|index| state.global_at(index))
+                        && global.addr == 0
+                        && global.definer != u32::MAX
+                    {
+                        definers.push(global.definer as usize);
+                    }
+                }
+            }
+            definers
+        })
+        .collect();
+    let mut queue: Vec<usize> = found
+        .into_iter()
+        .filter(|&index| present.insert(index))
+        .collect();
+    let mut pulled = Vec::new();
+    while let Some(index) = queue.pop() {
+        pulled.push(index);
+        for global in state.refs(index) {
+            let global = state.global_at(global);
+            let definer = global.definer as usize;
+            if global.addr == 0 && global.definer != u32::MAX && present.insert(definer) {
+                queue.push(definer);
+            }
+        }
+    }
+    pulled.sort_unstable();
+    pulled
+}

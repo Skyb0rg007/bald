@@ -62,7 +62,7 @@ pub fn live_atoms(
     object_names: &ObjectNames,
     symbols_by_atom: &[Vec<Vec<usize>>],
     keys: &[Vec<u64>],
-    holds: &dyn Fn(NameId) -> bool,
+    holds: &(dyn Fn(NameId) -> bool + Sync),
     state: &StateView<'_>,
     old: &[usize],
     dead_strip: bool,
@@ -73,110 +73,142 @@ pub fn live_atoms(
     if !dead_strip {
         return live;
     }
-    let mut queue = Vec::new();
-    for (object_index, object) in objects.iter().enumerate() {
-        let old_keys: FxHashSet<u64> = state
-            .atoms(old[object_index])
-            .map(|atom| atom.key)
+    use rayon::prelude::*;
+    // Roots, per object: atoms that were live before or define a name the
+    // image holds.
+    let mut queues: Vec<Vec<usize>> = (objects.par_iter().enumerate())
+        .zip(live.par_iter_mut())
+        .map(|((object_index, object), live)| {
+            let old_keys: FxHashSet<u64> = state
+                .atoms(old[object_index])
+                .map(|atom| atom.key)
+                .collect();
+            let mut queue = Vec::new();
+            for atom_index in 0..object.sections.len() {
+                let symbols = &symbols_by_atom[object_index][atom_index];
+                // `holds(name)`: the image holds the name, so the atom stays.
+                let defines_held_name = (symbols.iter()).any(|&index| {
+                    object.symbols[index].is_ext()
+                        && holds(object_names.get(
+                            bald_macho_ids::InputSymbolId::from_indices_unchecked(
+                                object_index,
+                                index,
+                            ),
+                        ))
+                });
+                if defines_held_name || old_keys.contains(&keys[object_index][atom_index]) {
+                    live[atom_index] = true;
+                    queue.push(atom_index);
+                }
+            }
+            queue
+        })
+        .collect();
+    let lsda: Vec<FxHashMap<usize, Vec<usize>>> = objects.par_iter().map(lsda_edges).collect();
+    // Each object's walk runs on its own; what it reaches in other objects
+    // seeds their next walk, until nothing new is reached.
+    loop {
+        let reached: Vec<Vec<(usize, usize)>> = (objects.par_iter().enumerate())
+            .zip(live.par_iter_mut().zip(queues.par_iter_mut()))
+            .map(|((object_index, object), (live, queue))| {
+                let mut elsewhere = Vec::new();
+                let reach = |atom_index: usize, live: &mut Vec<bool>, queue: &mut Vec<usize>| {
+                    if let Some(flag) = live.get_mut(atom_index)
+                        && !*flag
+                    {
+                        *flag = true;
+                        queue.push(atom_index);
+                    }
+                };
+                while let Some(atom_index) = queue.pop() {
+                    for relocation in &object.sections[atom_index].relocs {
+                        if relocation.r_type() == ARM64_RELOC_ADDEND {
+                            continue;
+                        }
+                        if !relocation.is_extern() {
+                            if let Some(target) =
+                                InputSectionId::from_macho_ordinal(relocation.symbolnum())
+                            {
+                                reach(target.index(), live, queue);
+                            }
+                            continue;
+                        }
+                        let symbol_index = relocation.symbolnum() as usize;
+                        let Some(symbol) = object.symbols.get(symbol_index) else {
+                            continue;
+                        };
+                        if symbol.is_defined_sect() {
+                            reach(object.sym_sect[symbol_index].index(), live, queue);
+                            continue;
+                        }
+                        let name = object_names.get(
+                            bald_macho_ids::InputSymbolId::from_indices_unchecked(
+                                object_index,
+                                symbol_index,
+                            ),
+                        );
+                        if let Some(Def::Section { obj, sect, .. }) = globals.get(&name) {
+                            if obj.index() == object_index {
+                                reach(sect.index(), live, queue);
+                            } else {
+                                elsewhere.push((obj.index(), sect.index()));
+                            }
+                        }
+                    }
+                    for &lsda_atom in lsda[object_index].get(&atom_index).into_iter().flatten() {
+                        reach(lsda_atom, live, queue);
+                    }
+                }
+                elsewhere
+            })
             .collect();
-        for atom_index in 0..object.sections.len() {
-            let symbols = &symbols_by_atom[object_index][atom_index];
-            // `holds(name)`: the image holds the name, so the atom stays.
-            let defines_held_name = (symbols.iter()).any(|&index| {
-                object.symbols[index].is_ext()
-                    && holds(object_names.get(
-                        bald_macho_ids::InputSymbolId::from_indices_unchecked(object_index, index),
-                    ))
-            });
-            if defines_held_name || old_keys.contains(&keys[object_index][atom_index]) {
-                live[object_index][atom_index] = true;
-                queue.push((object_index, atom_index));
+        let mut more = false;
+        for (object_index, atom_index) in reached.into_iter().flatten() {
+            if let Some(flag) = live
+                .get_mut(object_index)
+                .and_then(|atoms| atoms.get_mut(atom_index))
+                && !*flag
+            {
+                *flag = true;
+                queues[object_index].push(atom_index);
+                more = true;
             }
+        }
+        if !more {
+            return live;
         }
     }
-    let lsda = lsda_edges(objects);
-    while let Some((object_index, atom_index)) = queue.pop() {
-        let object = &objects[object_index];
-        let mut reach =
-            |object_index: usize, atom_index: usize, queue: &mut Vec<(usize, usize)>| {
-                if let Some(flag) = live
-                    .get_mut(object_index)
-                    .and_then(|atoms| atoms.get_mut(atom_index))
-                    && !*flag
-                {
-                    *flag = true;
-                    queue.push((object_index, atom_index));
-                }
-            };
-        for relocation in &object.sections[atom_index].relocs {
-            if relocation.r_type() == ARM64_RELOC_ADDEND {
-                continue;
-            }
-            if !relocation.is_extern() {
-                if let Some(target) = InputSectionId::from_macho_ordinal(relocation.symbolnum()) {
-                    reach(object_index, target.index(), &mut queue);
-                }
-                continue;
-            }
-            let symbol_index = relocation.symbolnum() as usize;
-            let Some(symbol) = object.symbols.get(symbol_index) else {
-                continue;
-            };
-            if symbol.is_defined_sect() {
-                reach(
-                    object_index,
-                    object.sym_sect[symbol_index].index(),
-                    &mut queue,
-                );
-            } else {
-                let name = object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
-                    object_index,
-                    symbol_index,
-                ));
-                if let Some(Def::Section { obj, sect, .. }) = globals.get(&name) {
-                    reach(obj.index(), sect.index(), &mut queue);
-                }
-            }
-        }
-        for &(lsda_object, lsda_atom) in lsda.get(&(object_index, atom_index)).into_iter().flatten()
-        {
-            reach(lsda_object, lsda_atom, &mut queue);
-        }
-    }
-    live
 }
 
-/// Each function atom's exception table, from its `__compact_unwind` record.
-fn lsda_edges(objects: &[MachoObject<'static>]) -> FxHashMap<(usize, usize), Vec<(usize, usize)>> {
-    let mut edges: FxHashMap<(usize, usize), Vec<(usize, usize)>> = FxHashMap::default();
-    for (object_index, object) in objects.iter().enumerate() {
-        for section in &object.sections {
-            if section.sectname != "__compact_unwind" {
-                continue;
+/// Each function atom's exception tables, from its `__compact_unwind`
+/// records.
+fn lsda_edges(object: &MachoObject<'static>) -> FxHashMap<usize, Vec<usize>> {
+    let mut edges: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
+    for section in &object.sections {
+        if section.sectname != "__compact_unwind" {
+            continue;
+        }
+        let by_field: FxHashMap<i32, &bald_macho::RelocationInfo> = (section.relocs.iter())
+            .rev()
+            .map(|relocation| (relocation.r_address, relocation))
+            .collect();
+        let target = |field: i32| -> Option<usize> {
+            let relocation = by_field.get(&field)?;
+            if relocation.is_extern() {
+                let index = relocation.symbolnum() as usize;
+                object
+                    .symbols
+                    .get(index)?
+                    .is_defined_sect()
+                    .then(|| object.sym_sect[index].index())
+            } else {
+                InputSectionId::from_macho_ordinal(relocation.symbolnum())
+                    .map(InputSectionId::index)
             }
-            let target = |field: i32| -> Option<usize> {
-                let relocation = section.relocs.iter().find(|r| r.r_address == field)?;
-                if relocation.is_extern() {
-                    let index = relocation.symbolnum() as usize;
-                    object
-                        .symbols
-                        .get(index)?
-                        .is_defined_sect()
-                        .then(|| object.sym_sect[index].index())
-                } else {
-                    InputSectionId::from_macho_ordinal(relocation.symbolnum())
-                        .map(InputSectionId::index)
-                }
-            };
-            for record in 0..(section.size / 32) as i32 {
-                if let (Some(function), Some(lsda)) =
-                    (target(record * 32), target(record * 32 + 24))
-                {
-                    edges
-                        .entry((object_index, function))
-                        .or_default()
-                        .push((object_index, lsda));
-                }
+        };
+        for record in 0..(section.size / 32) as i32 {
+            if let (Some(function), Some(lsda)) = (target(record * 32), target(record * 32 + 24)) {
+                edges.entry(function).or_default().push(lsda);
             }
         }
     }

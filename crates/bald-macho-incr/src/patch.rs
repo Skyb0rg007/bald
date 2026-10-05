@@ -93,6 +93,27 @@ pub fn patch(
             state.object_bytes
         ));
     }
+    // The changed objects' old atoms and the symbol table are read later:
+    // have the system fetch them meanwhile.
+    let mut ahead: Vec<(u64, u64)> = (changed.iter())
+        .flat_map(|object| state.atoms(object.index))
+        .filter_map(|atom| Some((image.file_offset(atom.addr)?, atom.slot.max(1))))
+        .collect();
+    ahead.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::new();
+    for (at, len) in ahead {
+        match merged.last_mut() {
+            Some((start, run)) if at <= *start + *run + (64 << 10) => {
+                *run = (*run).max(at + len - *start);
+            }
+            _ => merged.push((at, len)),
+        }
+    }
+    merged.push((
+        u64::from(image.symtab.symoff),
+        u64::from(image.symtab.nsyms) * 16,
+    ));
+    bald_macho_incr_image::image::read_ahead(&file, &merged);
     let old_bytes = |address: u64, len: usize| {
         image
             .file_offset(address)
@@ -100,11 +121,35 @@ pub fn patch(
     };
     // Objects whose dropped definitions the changed ones need join them,
     // a few rounds at most.
+    // Objects whose dropped definitions the changed ones need join them up
+    // front; another round finds any this misses.
+    let refusal = |refusal| match refusal {
+        bald_macho_incr_place::place::Refusal::Fail(reason) => reason,
+        _ => "the changed objects cannot be parsed".to_owned(),
+    };
+    let mut parsed = bald_macho_incr_place::place::parse(&changed).map_err(refusal)?;
+    let pulled = bald_macho_incr_place::changed::dropped_definers(&changed, &parsed, &state);
+    if !pulled.is_empty() {
+        let loaded = bald_macho_incr_place::changed::load_objects(
+            request.context,
+            &state,
+            &pulled,
+            &renamed,
+        )?;
+        parsed.extend(bald_macho_incr_place::place::parse(&loaded).map_err(refusal)?);
+        changed.extend(loaded);
+    }
+    let mut parsed = Some(parsed);
     let mut rounds = 0;
     let mut new_imports = rustc_hash::FxHashMap::default();
     let mut mini = loop {
+        let objects = match parsed.take() {
+            Some(objects) => objects,
+            None => bald_macho_incr_place::place::parse(&changed).map_err(refusal)?,
+        };
         match bald_macho_incr_place::place::prepare(
             &changed,
+            objects,
             &state,
             request.split,
             &old_bytes,
@@ -180,9 +225,48 @@ pub fn patch(
     let mut overlay = Overlay::new(&file, linkedit.fileoff);
     // Lay the new atoms down. Old ones keep their bytes: nothing reaches
     // them, and a literal may still serve another object's folded copy.
-    for (at, bytes) in &relocated.writes {
+    // Merged into runs first, so that whole pages need not be read: the
+    // reserve this patch fills, from each section's old cursor, held
+    // nothing, so the gaps between its atoms are zeroed; elsewhere only
+    // writes that touch merge.
+    let fresh: Vec<(u64, u64)> = (0..state.section_count())
+        .filter_map(|index| {
+            let section = state.section(index);
+            let from = image.file_offset(section.addr + section.cursor)?;
+            let to = from + mini.cursors[index].saturating_sub(section.cursor);
+            (section.offset != 0 && to > from).then_some((from, to))
+        })
+        .collect();
+    let in_fresh =
+        |from: u64, to: u64| fresh.iter().any(|&(start, end)| start <= from && to <= end);
+    let mut writes: Vec<&(u64, Vec<u8>)> = relocated.writes.iter().collect();
+    writes.sort_unstable_by_key(|(at, _)| *at);
+    let spans: Vec<(u64, u64)> = (writes.iter())
+        .map(|(at, bytes)| (*at, bytes.len() as u64))
+        .collect();
+    overlay.preload(&spans).ok_or("the output cannot be read")?;
+    let mut run: Vec<u8> = Vec::new();
+    let mut run_at = 0;
+    for (at, bytes) in writes {
+        let end = run_at + run.len() as u64;
+        let joins = !run.is_empty()
+            && (*at == end || (*at > end && *at - end <= 4096 && in_fresh(end, *at)));
+        if !joins && !run.is_empty() {
+            overlay
+                .write(run_at, &run)
+                .ok_or("a new atom lies outside the file")?;
+            run.clear();
+        }
+        if run.is_empty() {
+            run_at = *at;
+        }
+        // Writes never overlap; a gap within a run is fresh reserve.
+        run.resize((*at - run_at) as usize, 0);
+        run.extend_from_slice(bytes);
+    }
+    if !run.is_empty() {
         overlay
-            .write(*at, bytes)
+            .write(run_at, &run)
             .ok_or("a new atom lies outside the file")?;
     }
     let dyld = match image.dyld_info {

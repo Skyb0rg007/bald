@@ -316,10 +316,17 @@ pub fn rebuild(
         })
     };
     let (mut new_maps, mut new_locals) = (Vec::new(), Vec::new());
-    for object in 0..mini.objects.len() {
-        let built =
-            bald_macho_write::object_symbols(&input, ObjectId::from_usize_unchecked(object))
-                .map_err(|error| error.to_string())?;
+    let built: Vec<bald_macho_write::ObjectSymbols> = {
+        use rayon::prelude::*;
+        (0..mini.objects.len())
+            .into_par_iter()
+            .map(|object| {
+                bald_macho_write::object_symbols(&input, ObjectId::from_usize_unchecked(object))
+            })
+            .collect::<Result<_, _>>()
+            .map_err(|error| error.to_string())?
+    };
+    for built in built {
         for (target, entries) in [
             (&mut new_maps, built.debug_map),
             (&mut new_locals, built.locals),
@@ -367,7 +374,6 @@ pub fn rebuild(
         table.extend_from_slice(&symbol.n_desc.to_le_bytes());
         table.extend_from_slice(&symbol.n_value.to_le_bytes());
     }
-
     // The indirect table names undefined symbols by index, which moved.
     let old_undef = (nlocal + ndef) as u32;
     let new_undef = new_nlocal + new_ndef;
@@ -420,7 +426,6 @@ pub fn rebuild(
         .iter()
         .flat_map(|entry| entry.to_le_bytes())
         .collect();
-
     // Function starts: the changed objects' old functions out, new ones in.
     let blob = |data: bald_macho_incr_image::image::LinkeditData| {
         OutputImage::read_at(file, u64::from(data.offset), data.size as usize).unwrap_or_default()
@@ -600,7 +605,6 @@ pub fn rebuild(
         .ok_or("the link-edit data cannot be written")?;
     let exports_at = exports_at as u32;
     let function_starts_len = starts_size as usize;
-
     // The commands that point into it.
     let head = |overlay: &mut Overlay<'_>, at: usize, value: u32| -> Result<(), String> {
         overlay

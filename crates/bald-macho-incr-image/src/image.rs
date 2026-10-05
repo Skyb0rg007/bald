@@ -266,3 +266,37 @@ impl OutputImage {
         Some(bytes)
     }
 }
+
+/// Ask the system to read the file's `ranges` (offset, length) into its
+/// cache in the background. A large output's pages often leave the cache
+/// soon after the link that wrote them, and a patch reading them one by
+/// one would wait on each.
+pub fn read_ahead(file: &std::fs::File, ranges: &[(u64, u64)]) {
+    use std::os::fd::AsRawFd as _;
+    for &(offset, len) in ranges {
+        let (Ok(offset), Ok(len)) = (i64::try_from(offset), i32::try_from(len.min(1 << 30))) else {
+            continue;
+        };
+        #[cfg(target_vendor = "apple")]
+        {
+            let advice = libc::radvisory {
+                ra_offset: offset,
+                ra_count: len,
+            };
+            // SAFETY: an advisory read of an open file; it changes nothing.
+            unsafe { libc::fcntl(file.as_raw_fd(), libc::F_RDADVISE, &advice) };
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        {
+            // SAFETY: as above.
+            unsafe {
+                libc::posix_fadvise(
+                    file.as_raw_fd(),
+                    offset,
+                    i64::from(len),
+                    libc::POSIX_FADV_WILLNEED,
+                )
+            };
+        }
+    }
+}

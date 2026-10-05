@@ -87,28 +87,33 @@ fn fail<T>(message: impl Into<String>) -> Result<T, Refusal> {
     Err(Refusal::Fail(message.into()))
 }
 
-/// `old_bytes(address, len)` reads the image as it is; `new_imports` are
-/// the dylib ordinals of names the image does not import yet.
-pub fn prepare(
-    changed: &[Changed],
-    state: &StateView<'_>,
-    split: Split,
-    old_bytes: &dyn Fn(u64, usize) -> Option<Vec<u8>>,
-    new_imports: &FxHashMap<String, i64>,
-) -> Result<Mini, Refusal> {
-    let mut objects: Vec<MachoObject<'static>> = {
-        use rayon::prelude::*;
-        (changed.par_iter())
-            .map(|object| bald_macho_input::parse_bytes(object.name.clone(), object.data))
-            .collect::<Result<_, _>>()
-            .map_err(|error| Refusal::Fail(error.to_string()))?
-    };
+/// The changed objects, parsed, in parallel: [`prepare`] takes them.
+pub fn parse(changed: &[Changed]) -> Result<Vec<MachoObject<'static>>, Refusal> {
+    use rayon::prelude::*;
+    let objects: Vec<MachoObject<'static>> = (changed.par_iter())
+        .map(|object| bald_macho_input::parse_bytes(object.name.clone(), object.data))
+        .collect::<Result<_, _>>()
+        .map_err(|error| Refusal::Fail(error.to_string()))?;
     if objects
         .iter()
         .any(|object| object.cputype != bald_macho::CPU_TYPE_ARM64)
     {
         return fail("a changed object is not arm64");
     }
+    Ok(objects)
+}
+
+/// `old_bytes(address, len)` reads the image as it is; `new_imports` are
+/// the dylib ordinals of names the image does not import yet.
+pub fn prepare(
+    changed: &[Changed],
+    parsed: Vec<MachoObject<'static>>,
+    state: &StateView<'_>,
+    split: Split,
+    old_bytes: &dyn Fn(u64, usize) -> Option<Vec<u8>>,
+    new_imports: &FxHashMap<String, i64>,
+) -> Result<Mini, Refusal> {
+    let mut objects = parsed;
     if split.all {
         bald_macho_atoms::split_atoms(&mut objects);
     } else {
@@ -127,7 +132,6 @@ pub fn prepare(
     }
     let used =
         |global: usize| state.users(global) > changed_users.get(&global).copied().unwrap_or(0);
-
     let symbol_count = objects.iter().map(|object| object.symbols.len()).sum();
     let mut names = NameTable::with_capacity(symbol_count);
     let mut object_names = ObjectNames::with_capacity(objects.len(), symbol_count);
@@ -148,7 +152,6 @@ pub fn prepare(
     let resolved = resolve_names(&names, &objects, &name_of, state);
     let global_index = |name: NameId| resolved[name.index()].map(|index| index as usize);
     let global_of = |name: NameId| global_index(name).map(|index| state.global_at(index));
-
     // What the changed objects define, which must not take a name from an
     // object that did not change, nor give one up that such an object uses.
     let mut globals: FxHashMap<NameId, Def> = FxHashMap::default();
@@ -201,7 +204,6 @@ pub fn prepare(
             ));
         }
     }
-
     // What the changed objects use: a recorded definition or an import.
     let mut pull = Vec::new();
     let mut missing = Vec::new();
@@ -218,12 +220,11 @@ pub fn prepare(
             if globals.contains_key(&name) || imports.names.contains(&name) {
                 continue;
             }
-            let spelled = text(name);
             if let Some(global) = global_of(name) {
                 if old_set.contains(&global.definer) || global.definer == u32::MAX {
                     return fail(format!(
-                        "{} needs {spelled}, which the image does not hold",
-                        object.name
+                        "{} needs {}, which the image does not hold",
+                        object.name, global.name
                     ));
                 }
                 if global.addr == 0 {
@@ -232,7 +233,12 @@ pub fn prepare(
                     continue;
                 }
                 globals.insert(name, Def::Common { addr: global.addr });
-            } else if let Some(import) = state.import(&spelled) {
+                continue;
+            }
+            // Not a recorded global: an import, old or new. Rare enough to
+            // spell out.
+            let spelled = text(name);
+            if let Some(import) = state.import(&spelled) {
                 imports.names.insert(name);
                 for (slot, map) in [
                     (import.stub, &mut imports.stub),
@@ -275,7 +281,6 @@ pub fn prepare(
             imports.local_got.insert(name, slot);
         }
     }
-
     // Each atom's symbols and key, for liveness and placement alike.
     let (symbols_by_atom, keys): (Vec<Vec<Vec<usize>>>, Vec<Vec<u64>>) = {
         use rayon::prelude::*;

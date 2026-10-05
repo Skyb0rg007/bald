@@ -55,6 +55,50 @@ impl<'a> Overlay<'a> {
         self.pages.get_mut(&index).map(|(_, current)| current)
     }
 
+    /// Read the pages that `writes` (file offset, length) touch but do not
+    /// cover whole, in parallel, ahead of the writes themselves.
+    pub fn preload(&mut self, writes: &[(u64, u64)]) -> Option<()> {
+        use rayon::prelude::*;
+        let mut wanted = std::collections::BTreeSet::new();
+        for &(at, len) in writes {
+            let end = at + len;
+            for index in [at / PAGE, end.saturating_sub(1) / PAGE] {
+                let page_start = index * PAGE;
+                let whole = at <= page_start && page_start + PAGE <= end;
+                if !whole && !self.pages.contains_key(&index) && (index + 1) * PAGE <= self.limit {
+                    wanted.insert(index);
+                }
+            }
+        }
+        let (file, file_len) = (self.file, self.file_len);
+        let loaded: Vec<(u64, Vec<u8>)> = (wanted.into_iter().collect::<Vec<_>>().par_iter())
+            .map(|&index| {
+                let start = index * PAGE;
+                let mut bytes = vec![0; PAGE as usize];
+                let present = file_len.saturating_sub(start).min(PAGE) as usize;
+                file.read_exact_at(&mut bytes[..present], start).ok()?;
+                Some((index, bytes))
+            })
+            .collect::<Option<_>>()?;
+        for (index, bytes) in loaded {
+            let start = index * PAGE;
+            let before = if file_len >= start + PAGE {
+                bytes.clone()
+            } else {
+                Vec::new()
+            };
+            self.pages.insert(index, (before, bytes));
+        }
+        Some(())
+    }
+
+    /// Page `index` as the patch leaves it, if it is loaded.
+    pub fn page_bytes(&self, index: u64) -> Option<&[u8]> {
+        self.pages
+            .get(&index)
+            .map(|(_, current)| current.as_slice())
+    }
+
     /// Where writes must stop.
     pub fn limit(&self) -> u64 {
         self.limit

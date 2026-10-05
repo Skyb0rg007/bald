@@ -12,10 +12,10 @@ pub const PRODUCTION: MachoPolicy = MachoPolicy {
     definition_filter_min_stub_bytes: 512 << 10,
     lazy_archive_min_members: 64,
     // Calibrated on rust-analyzer (debug, 644 MB of objects): a patch costs
-    // ~45 ms plus ~2.9 ms per changed MB, a full link ~240 ms, so they meet
-    // near a tenth. A full link also restores the reserves a large patch
-    // drains, so patches stop a little short of that.
-    incremental_patch_max_permille: 80,
+    // ~49 ms plus ~1.7 ms per changed MB, a full link ~250 ms, so they meet
+    // near 18%. A full link also restores the reserves a large patch
+    // drains, so patches stop short of that.
+    incremental_patch_max_permille: 150,
     // Below this a patch is quick whatever share of the image it is: a
     // small link's fixed costs are small too.
     incremental_patch_always_bytes: 16 << 20,
@@ -51,13 +51,13 @@ mod tests {
     use super::PRODUCTION;
 
     #[test]
-    fn incremental_patches_stop_short_of_a_tenth_of_the_objects() {
+    fn incremental_patches_stop_short_of_the_break_even_share() {
         let total = 644 << 20;
         // A few codegen units, as most edits change.
         assert!(PRODUCTION.incremental_patch_pays(600 << 10, total));
-        assert!(PRODUCTION.incremental_patch_pays(total * 8 / 100, total));
-        // rust-analyzer's 231-unit edit: a full link is no slower.
-        assert!(!PRODUCTION.incremental_patch_pays(64_718_112, 643_644_504));
+        // rust-analyzer's 231-unit edit, a tenth of the objects.
+        assert!(PRODUCTION.incremental_patch_pays(64_718_112, 643_644_504));
+        assert!(!PRODUCTION.incremental_patch_pays(total / 5, total));
         // A small link patches even when one object is much of it.
         assert!(PRODUCTION.incremental_patch_pays(40 << 10, 100 << 10));
         // A state from before the total was recorded never refuses.
