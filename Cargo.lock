@@ -3348,6 +3348,7 @@ version = "0.1.0"
 dependencies = [
  "bald-fast-relink-commit",
  "bald-fast-relink-plan",
+ "bald-input-archive",
  "bald-input-cache-io",
  "bald-input-cache-state",
  "bald-input-fingerprint",
@@ -3362,11 +3363,13 @@ dependencies = [
  "bald-macho-incr-place",
  "bald-macho-incr-state",
  "bald-macho-incr-tables",
+ "bald-macho-input",
  "bald-macho-patch-snapshot",
  "bald-macho-reloc-target",
  "bald-output-io",
  "bald-performance-policy",
  "memmap2",
+ "rayon",
  "rustc-hash",
 ]
 
@@ -3435,7 +3438,6 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-patch-snapshot",
  "bald-macho-reloc-target",
- "memmap2",
  "rayon",
  "rustc-hash",
 ]

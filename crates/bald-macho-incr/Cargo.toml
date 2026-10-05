@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
+bald-input-archive = { path = "../bald-input-archive" }
+bald-macho-input = { path = "../bald-macho-input" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-macho = { path = "../bald-macho" }
 bald-macho-driver-dylibs = { path = "../bald-macho-driver-dylibs" }

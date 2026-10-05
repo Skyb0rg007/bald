@@ -128,14 +128,9 @@ pub fn patch(
         _ => "the changed objects cannot be parsed".to_owned(),
     };
     let mut parsed = bald_macho_incr_place::place::parse(&changed).map_err(refusal)?;
-    let pulled = bald_macho_incr_place::changed::dropped_definers(&changed, &parsed, &state);
+    let pulled = crate::pull::dropped_definers(&changed, &parsed, &state);
     if !pulled.is_empty() {
-        let loaded = bald_macho_incr_place::changed::load_objects(
-            request.context,
-            &state,
-            &pulled,
-            &renamed,
-        )?;
+        let loaded = crate::pull::load_objects(request.context, &state, &pulled, &renamed)?;
         parsed.extend(bald_macho_incr_place::place::parse(&loaded).map_err(refusal)?);
         changed.extend(loaded);
     }
@@ -191,7 +186,7 @@ pub fn patch(
                     }
                 }
                 pull.sort_unstable();
-                changed.extend(bald_macho_incr_place::changed::load_objects(
+                changed.extend(crate::pull::load_objects(
                     request.context,
                     &state,
                     &pull,
