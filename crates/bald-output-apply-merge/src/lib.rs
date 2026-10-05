@@ -3,8 +3,9 @@
 use anyhow::Result;
 
 use bald_input_types::{ObjectFile, SectionId, SymbolValue};
-use bald_layout_merge_types::{FragMap, OutputSection, PreparedOffsetMap};
+use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_placement::Placement;
+use bald_merge_radix::PreparedOffsetMap;
 use bald_output_apply_types::Job;
 
 #[derive(Clone, Copy)]

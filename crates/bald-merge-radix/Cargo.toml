@@ -1,0 +1,11 @@
+[package]
+name = "bald-merge-radix"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+bald-input-storage = { path = "../bald-input-storage" }
+
+[lints]
+workspace = true

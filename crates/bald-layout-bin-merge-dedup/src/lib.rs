@@ -3,6 +3,7 @@
 use anyhow::Result;
 use bald_layout_bin_merge_core::cardinality::Cardinality;
 use bald_layout_bin_merge_core::long_table::Table as LongTable;
+use bald_merge_radix::{OrderedRadix, PreparedOffsetMap};
 use hashbrown::HashTable;
 use rayon::prelude::*;
 
@@ -286,22 +287,26 @@ pub fn expand_results<'link, const SHARDS: usize, const OFFSETS: usize>(
 /// `expand_results` for a scan that recorded its fragment order: one pass
 /// in fragment order, reading each shard's results as a stream and the scan
 /// record only for a fragment too long for its order entry. The shard-order
-/// form re-read every 28-byte record and scattered its writes.
+/// form re-read every 28-byte record and scattered its writes. The same pass
+/// builds the table's lookup radix, which a later pass would reread it for.
 pub fn expand_ordered<'link, const SHARDS: usize, const OFFSETS: usize>(
     storage: &'link LinkStorage,
     (scan, offsets): ScanSec<'link, OFFSETS>,
     order: &[u16],
     results: &[u32],
     bases: [u32; SHARDS],
-) -> &'link mut [MergeFrag] {
+    compact_radix: bool,
+) -> (&'link [MergeFrag], PreparedOffsetMap<'link>) {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
     debug_assert!(SHARDS == 1 << ORDER_SHARD_BITS);
+    let mut radix = OrderedRadix::new(compact_radix, order.len());
     debug_assert_eq!(scan.len(), order.len());
     let slots = storage.with_arena(|arena| arena.slice_uninit::<MergeFrag>(order.len()));
     let mut cursor = [0u32; SHARDS];
     cursor.copy_from_slice(&offsets[..SHARDS]);
     let mut in_off = 0u32;
-    for (slot, &entry) in slots.iter_mut().zip(order) {
+    for (fragment, (slot, &entry)) in slots.iter_mut().zip(order).enumerate() {
+        radix.push(fragment as u32, in_off);
         let sh = usize::from(entry) & (SHARDS - 1);
         let pos = cursor[sh] as usize;
         cursor[sh] += 1;
@@ -322,7 +327,8 @@ pub fn expand_ordered<'link, const SHARDS: usize, const OFFSETS: usize>(
         in_off += len;
     }
     // SAFETY: the loop wrote every slot.
-    unsafe { assume_init_mut(slots) }
+    let frags = unsafe { assume_init_mut(slots) };
+    (frags, radix.finish(storage))
 }
 
 /// Fragment 0 of a table `expand_results` would build, without building it.
@@ -833,12 +839,13 @@ mod tests {
             in_off += len;
         }
         let results: Vec<u32> = (0..lens.len() as u32)
-            .map(|pos| pos * 11 | if pos % 3 == 0 { DEDUP_OWNED } else { 0 })
+            .map(|pos| (pos * 11) | if pos % 3 == 0 { DEDUP_OWNED } else { 0 })
             .collect();
         let bases: [u32; SHARDS] = std::array::from_fn(|sh| sh as u32 * 100_000);
         let sec = (&scan[..], &offsets);
         let want = expand_results::<SHARDS, OFFSETS>(&storage, sec, &results, bases);
-        let got = expand_ordered::<SHARDS, OFFSETS>(&storage, sec, &order, &results, bases);
+        let (got, _) =
+            expand_ordered::<SHARDS, OFFSETS>(&storage, sec, &order, &results, bases, true);
         assert_eq!(want.len(), got.len());
         for (w, g) in want.iter().zip(got.iter()) {
             assert_eq!(

@@ -5,6 +5,7 @@ use bald_elf::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS};
 use bald_error::InternalErrorExt as _;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, SectionId};
+use bald_merge_radix::{BLOCK_BUCKETS, FRAG_BUCKET_SHIFT, PreparedOffsetMap};
 use bald_parallel_write::SeededOnce;
 use std::mem::MaybeUninit;
 
@@ -363,22 +364,6 @@ impl<'link> MergeWritePlanBuilder<'link> {
     }
 }
 
-/// Bucket granularity for `FragMap`'s lookup accelerator (64-byte windows).
-/// Smaller windows shorten lookups but cost more to build. The multi-workload
-/// sweep behind this choice is retained in docs/performance-notes.md.
-const FRAG_BUCKET_SHIFT: u32 = 6;
-
-#[derive(Clone, Copy)]
-pub struct PreparedOffsetMap<'link> {
-    /// Wide `u32` slots or compact `u16` fine slots, retained as bytes so
-    /// both representations keep one equally-sized inline slice descriptor.
-    slots: &'link [u8],
-    /// Zero for wide slots; otherwise the address of the retained compact u32
-    /// block-base table. Keeping this as a sentinel pointer makes the hot
-    /// descriptor 24 bytes rather than adding another fat slice.
-    coarse: usize,
-}
-
 /// One-time radix storage without enlarging the relocation-hot `FragMap`.
 ///
 /// Before initialization the slot carries the link owner needed by the cold
@@ -402,17 +387,20 @@ pub struct LazyFrags<'link> {
     /// The table's fragment 0, known before the table is finished: section
     /// symbols name offset zero and must not force the whole table.
     first: Option<MergeFrag>,
-    frags: std::sync::OnceLock<&'link [MergeFrag]>,
+    frags: std::sync::OnceLock<FinishedFrags<'link>>,
     finish: std::sync::Mutex<Option<FinishFrags<'link>>>,
 }
 
-type FinishFrags<'link> = Box<dyn FnOnce() -> &'link [MergeFrag] + Send + 'link>;
+/// A finished table, and its radix when the pass that finished it built one.
+pub type FinishedFrags<'link> = (&'link [MergeFrag], Option<PreparedOffsetMap<'link>>);
+
+type FinishFrags<'link> = Box<dyn FnOnce() -> FinishedFrags<'link> + Send + 'link>;
 
 impl<'link> LazyFrags<'link> {
     pub fn new(
         len: usize,
         first: Option<MergeFrag>,
-        finish: impl FnOnce() -> &'link [MergeFrag] + Send + 'link,
+        finish: impl FnOnce() -> FinishedFrags<'link> + Send + 'link,
     ) -> Self {
         Self {
             len,
@@ -424,10 +412,14 @@ impl<'link> LazyFrags<'link> {
 
     #[inline]
     pub fn get(&self) -> &'link [MergeFrag] {
-        self.frags.get_or_init(|| {
+        self.finished().0
+    }
+
+    fn finished(&self) -> FinishedFrags<'link> {
+        *self.frags.get_or_init(|| {
             let finish = self.finish.lock().ok().and_then(|mut slot| slot.take());
             // `OnceLock` admits one initializer, which takes the only closure.
-            finish.map_or(&[], |finish| finish())
+            finish.map_or((&[], None), |finish| finish())
         })
     }
 }
@@ -613,11 +605,11 @@ impl<'link> FragMap<'link> {
         // small enough to inline into the relocation applier.
         // Clamp offsets past the last bucket onto it: the forward walk
         // still lands on the last fragment at or below the target.
-        let compact = bucket.coarse != 0;
+        let compact = bucket.coarse() != 0;
         let bucket_len = if compact {
-            bucket.slots.len() / size_of::<u16>()
+            bucket.slots().len() / size_of::<u16>()
         } else {
-            bucket.slots.len() / size_of::<u32>()
+            bucket.slots().len() / size_of::<u32>()
         };
         let b = ((in_off >> FRAG_BUCKET_SHIFT) as usize).min(bucket_len.wrapping_sub(1));
         // Every FragMap comes from a validated non-empty SHF_MERGE section;
@@ -632,11 +624,11 @@ impl<'link> FragMap<'link> {
         // one entry for every (possibly partial) group of 256 fine slots.
         let start = unsafe {
             if compact {
-                let fine = bucket.slots.as_ptr().cast::<u16>();
-                let coarse = bucket.coarse as *const u32;
+                let fine = bucket.slots().as_ptr().cast::<u16>();
+                let coarse = bucket.coarse() as *const u32;
                 *coarse.add(b >> 8) + *fine.add(b) as u32
             } else {
-                *bucket.slots.as_ptr().cast::<u32>().add(b)
+                *bucket.slots().as_ptr().cast::<u32>().add(b)
             }
         };
         // Walked as a slice iterator, not an index: the indexed form reloads
@@ -672,17 +664,20 @@ impl<'link> FragMap<'link> {
     #[inline(never)]
     fn build_bucket(&self) -> PreparedOffsetMap<'link> {
         self.bucket.get_or_init(|storage| {
-            let frags = self.fragments();
+            let (frags, built) = match self.lazy {
+                Some(lazy) => lazy.finished(),
+                None => (self.fragments(), None),
+            };
             if self.lazy.is_some() {
                 // SAFETY: the radix `Once` admits one initializer, and no
                 // lookup reads `frags` before that `Once` completes.
                 unsafe { *self.frags.get() = frags };
             }
+            if let Some(built) = built {
+                return built;
+            }
             let Some(last) = frags.last() else {
-                return PreparedOffsetMap {
-                    slots: &[],
-                    coarse: 0,
-                };
+                return PreparedOffsetMap::EMPTY;
             };
             let nb = (last.in_off as usize >> FRAG_BUCKET_SHIFT) + 1;
             // ClickHouse's largest map took 9 ms to index on the worker that
@@ -691,7 +686,6 @@ impl<'link> FragMap<'link> {
             const RANGE: usize = 1 << 14;
             let parallel = nb >= 4 * RANGE && rayon::current_num_threads() > 1;
             if self.compact_bucket {
-                const BLOCK_BUCKETS: usize = 256;
                 let nc = nb.div_ceil(BLOCK_BUCKETS);
                 let mut fine: Vec<u16> = Vec::with_capacity(nb);
                 let mut coarse: Vec<u32> = Vec::with_capacity(nc);
@@ -735,10 +729,7 @@ impl<'link> FragMap<'link> {
                 }
                 let fine = storage.retain(fine).as_slice();
                 let coarse = storage.retain(coarse).as_slice();
-                return PreparedOffsetMap {
-                    slots: bytemuck::cast_slice(fine),
-                    coarse: coarse.as_ptr() as usize,
-                };
+                return PreparedOffsetMap::compact(fine, coarse);
             }
             // Every slot is assigned below. Write through spare capacity so
             // the allocator does not zero the index immediately before this
@@ -763,10 +754,7 @@ impl<'link> FragMap<'link> {
             }
             // SAFETY: the fills write each of the `nb` spare slots exactly once.
             unsafe { bucket.set_len(nb) };
-            PreparedOffsetMap {
-                slots: bytemuck::cast_slice(storage.retain(bucket).as_slice()),
-                coarse: 0,
-            }
+            PreparedOffsetMap::wide(storage.retain(bucket).as_slice())
         })
     }
 }

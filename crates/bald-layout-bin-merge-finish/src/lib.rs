@@ -842,13 +842,22 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             let order = orders[si.index()];
             let results = &results[result_start[table]..result_start[table + 1]];
             let first = first_result::<SHARDS, OFFSETS>(scan, results, bases);
-            let finish = move || -> &'link [MergeFrag] {
-                match order {
-                    Some(order) => {
-                        expand_ordered::<SHARDS, OFFSETS>(storage, scan, order, results, bases)
-                    }
-                    None => expand_results::<SHARDS, OFFSETS>(storage, scan, results, bases),
+            let finish = move || match order {
+                Some(order) => {
+                    let (frags, radix) = expand_ordered::<SHARDS, OFFSETS>(
+                        storage,
+                        scan,
+                        order,
+                        results,
+                        bases,
+                        compact_merge_radix,
+                    );
+                    (frags, Some(radix))
                 }
+                None => (
+                    &*expand_results::<SHARDS, OFFSETS>(storage, scan, results, bases),
+                    None,
+                ),
             };
             FinishedTable::Lazy(storage.retain(LazyFrags::new(scan.0.len(), first, finish)))
         })
