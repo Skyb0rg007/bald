@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-section-class = { path = "../bald-section-class" }
 bald-input-relocations = { path = "../bald-input-relocations" }
 anyhow.workspace = true
 bytemuck.workspace = true

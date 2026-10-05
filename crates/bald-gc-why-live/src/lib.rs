@@ -4,9 +4,9 @@ use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::SHF_ALLOC;
-use bald_gc_pre::{SHF_GNU_RETAIN, is_pinned};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SymbolId};
 use bald_resolve_types::{Definition, Resolution};
+use bald_section_class::{SHF_GNU_RETAIN, is_pinned};
 use bald_version_script::Pattern;
 
 /// `--why-live=<glob>`: the chain of references that kept a symbol in the

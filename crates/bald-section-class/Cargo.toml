@@ -1,0 +1,14 @@
+[package]
+name = "bald-section-class"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+
+[dev-dependencies]
+bytemuck.workspace = true
+
+[lints]
+workspace = true

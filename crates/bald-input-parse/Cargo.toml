@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-section-class = { path = "../bald-section-class" }
 bald-input-relocations = { path = "../bald-input-relocations" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-input-decompress = { path = "../bald-input-decompress" }

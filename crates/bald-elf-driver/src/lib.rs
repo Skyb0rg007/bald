@@ -339,6 +339,7 @@ fn link_full<'arg: 'link, 'link>(
     // plugin is available (splicing the plugin's machine-code objects back
     // into the input list); then parse everything in parallel.
     timer.phase("startup");
+    bald_section_class::classify_gc_names(args.elf.layout.gc_sections);
     let _compact_arena = compact_wide_arena
         .then(|| bald_input_storage::CompactArena::install_current_pool(input_context.storage()))
         .flatten();

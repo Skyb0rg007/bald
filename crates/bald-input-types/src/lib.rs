@@ -7,6 +7,7 @@ use bald_elf_abi::{Rela, Shdr, Sym};
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 use bald_input_relocations::lazy::{LazyRelocations, ScratchRelocations};
 use bald_input_storage::LinkStorage;
+use bald_section_class::SectionClass;
 
 // Keep these foundational IDs defined at their call site. Nearly every ELF
 // hot path inlines their accessors, and an exported macro gives those methods
@@ -419,7 +420,7 @@ impl SectionNameLength {
     }
 
     #[inline]
-    const fn get(self) -> Option<usize> {
+    pub const fn get(self) -> Option<usize> {
         if self.0 == 0 {
             None
         } else {
@@ -429,51 +430,6 @@ impl SectionNameLength {
 }
 
 const _: [(); 4] = [(); std::mem::size_of::<SectionNameLength>()];
-
-/// Header facts section walks filter on, one byte per section, so a walk
-/// skips relocation and group sections without reading their headers.
-#[repr(transparent)]
-#[derive(Clone, Copy, Default)]
-pub struct SectionClass(u8);
-
-impl SectionClass {
-    const ALLOC: u8 = 1;
-    const COPIED: u8 = 2;
-    const NAMED: u8 = 4;
-
-    pub fn of(shdr: &Shdr) -> Self {
-        use bald_elf::*;
-        let metadata = matches!(
-            shdr.sh_type,
-            SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_REL | SHT_RELA | SHT_CREL | SHT_GROUP
-        ) || matches!(shdr.sh_type, SHT_SYMTAB_SHNDX | SHT_LLVM_ADDRSIG);
-        let mut class = 0;
-        if shdr.sh_flags & SHF_ALLOC != 0 {
-            class |= Self::ALLOC;
-        }
-        if !metadata && shdr.sh_type != SHT_NOBITS {
-            class |= Self::COPIED;
-        }
-        if !metadata {
-            class |= Self::NAMED;
-        }
-        Self(class)
-    }
-
-    pub fn alloc(self) -> bool {
-        self.0 & Self::ALLOC != 0
-    }
-
-    /// Contributes file bytes to an output: not NOBITS or linker metadata.
-    pub fn copied(self) -> bool {
-        self.0 & Self::COPIED != 0
-    }
-
-    /// Not a symbol, string, relocation, group or addrsig table.
-    pub fn named(self) -> bool {
-        self.0 & Self::NAMED != 0
-    }
-}
 
 /// Global-symbol facts needed by the extraction fixpoint, produced by a
 /// cheap unaligned scan without fully parsing (or realigning) the member.

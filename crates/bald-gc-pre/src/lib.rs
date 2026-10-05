@@ -10,39 +10,13 @@ use rayon::prelude::*;
 
 use bald_cache_gc_codec::GcPreParts;
 use bald_elf::{SHF_ALLOC, SHF_MERGE, STT_SECTION};
-use bald_elf_abi::{Shdr, Sym};
+use bald_elf_abi::Sym;
 use bald_gc_edges::*;
 use bald_input_cache_state::CacheRecorder;
 use bald_input_cache_store::{gcpre, record_gcpre};
 use bald_input_storage::{LinkArena, LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId, SymbolId};
-
-pub const SHF_GNU_RETAIN: u64 = 1 << 21;
-
-/// Sections that are always roots (or must never be collected).
-pub fn is_pinned(name: &[u8], shdr: &Shdr) -> bool {
-    if shdr.sh_flags & SHF_GNU_RETAIN != 0 {
-        return true;
-    }
-    // Nearly every name fails this check (function-sections links ask it
-    // for hundreds of thousands of .text.* / .rodata.* / .debug_* names),
-    // so dispatch on the second byte: the common names fall out after one
-    // or two byte compares instead of nine prefix scans.
-    let one = |p: &[u8]| name == p || (name.starts_with(p) && name.get(p.len()) == Some(&b'.'));
-    if name.first() != Some(&b'.') {
-        return false;
-    }
-    match name.get(1) {
-        Some(b'i') => one(b".init") || one(b".init_array"),
-        Some(b'f') => one(b".fini") || one(b".fini_array"),
-        Some(b'p') => one(b".preinit_array"),
-        Some(b'c') => one(b".ctors"),
-        Some(b'd') => one(b".dtors"),
-        Some(b'n') => one(b".note"),
-        Some(b't') => one(b".tm_clone_table"),
-        _ => false,
-    }
-}
+use bald_section_class::is_pinned;
 
 /// Reconstruct the sweep bitmap for a cached GC precompute. Cache misses build
 /// the same bitmap in their existing section walk, so only cache hits pay this
@@ -566,7 +540,7 @@ pub fn precompute<'link>(
                 let mut edge_writer = EdgeWriter::new(edges);
                 let mut collectable_bits = PackedBitmapMut::new(collectable, nsec);
                 let mut filter = EdgeFilter::new();
-                for (si, shdr) in obj.sections.iter().enumerate() {
+                for si in 0..nsec {
                     offset_writer.begin_section(edge_writer.len());
                     // Only SHF_ALLOC sections participate in the mark: roots are
                     // alloc-gated, and the sweep only ever discards alloc
@@ -576,12 +550,19 @@ pub fn precompute<'link>(
                     if !obj.sec_class[si].alloc() {
                         continue;
                     }
-                    let name = obj.section_name(shdr);
-                    if is_pinned(name, shdr) {
+                    // The parse records these name facts for GC links, so
+                    // most sections' headers and names stay unread here.
+                    let class = obj.sec_class[si];
+                    let (pinned_name, is_eh_frame) = class.gc_name().unwrap_or_else(|| {
+                        let shdr = &obj.sections[si];
+                        let name = obj.section_name(shdr);
+                        let eh = name == b".eh_frame" || name.starts_with(b".eh_frame.");
+                        (is_pinned(name, shdr), eh)
+                    });
+                    if pinned_name {
                         pinned.push(si as u32);
                     }
-                    let is_eh_frame = name == b".eh_frame" || name.starts_with(b".eh_frame.");
-                    if shdr.sh_flags & SHF_MERGE == 0 && !is_eh_frame {
+                    if !class.merge() && !is_eh_frame {
                         collectable_bits.mark(si);
                     }
                     if is_eh_frame {
@@ -608,7 +589,7 @@ pub fn precompute<'link>(
                             let Some(target_section) = obj.sym_real_section(sym_idx) else {
                                 continue;
                             };
-                            if obj.sections[target_section.index()].sh_flags & SHF_MERGE == 0 {
+                            if !obj.sec_class[target_section.index()].merge() {
                                 continue;
                             }
                             let Some(offset) = merge_offset(sym, rela.r_addend) else {
@@ -711,7 +692,7 @@ pub fn precompute<'link>(
                             // so direct edges carry only the section index. That
                             // also makes the per-file edge tables independent of
                             // file order, which the warm-relink cache requires.
-                            if obj.sections[x.index()].sh_flags & SHF_MERGE != 0 {
+                            if obj.sec_class[x.index()].merge() {
                                 // Fragment GC needs the offset as well as the
                                 // container section. Preserve it in this edge
                                 // while the relocation and local symbol are hot;

@@ -21,9 +21,10 @@ use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 use bald_input_scan::is_bitcode;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
-    COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile,
-    SectionClass, SectionId, SectionNameLength,
+    COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId,
+    SectionNameLength,
 };
+use bald_section_class::SectionClass;
 use rustc_hash::FxHashMap;
 
 fn aligned_slice<'link, T: bytemuck::Pod>(
@@ -771,8 +772,23 @@ fn object_parse_impl<'link>(
     let sec_class =
         storage.with_arena(|arena| arena.slice(headers.sections.len(), SectionClass::default()));
     let (mut copied_bytes, mut merge_bytes) = (0u64, 0u64);
-    for (class, shdr) in sec_class.iter_mut().zip(headers.sections) {
+    // Section GC needs each allocated section's name; its lengths were just
+    // measured, so slicing it here is cheaper than GC's cold reread later.
+    let gc_names = bald_section_class::gc_names_enabled();
+    for ((class, shdr), length) in sec_class
+        .iter_mut()
+        .zip(headers.sections)
+        .zip(sec_name_lens)
+    {
         *class = SectionClass::of(shdr);
+        if gc_names && class.alloc() {
+            let start = shdr.sh_name as usize;
+            let name = length
+                .get()
+                .and_then(|len| headers.shstrtab.get(start..start.checked_add(len)?))
+                .unwrap_or_else(|| c_str(headers.shstrtab, shdr.sh_name));
+            *class = class.with_gc_name(name, shdr);
+        }
         if class.copied() {
             copied_bytes = copied_bytes.saturating_add(shdr.sh_size);
             if shdr.sh_flags & bald_elf::SHF_MERGE != 0 {

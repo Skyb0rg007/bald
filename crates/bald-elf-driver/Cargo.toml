@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-section-class = { path = "../bald-section-class" }
 bald-output-policy = { path = "../bald-output-policy" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-elf-prepare = { path = "../bald-elf-prepare" }

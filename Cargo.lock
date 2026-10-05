@@ -804,6 +804,7 @@ dependencies = [
  "bald-ppc64-save-restore",
  "bald-process-lifetime",
  "bald-route",
+ "bald-section-class",
  "bald-timing",
  "rayon",
 ]
@@ -1260,6 +1261,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-script-sections",
+ "bald-section-class",
  "rayon",
 ]
 
@@ -1272,6 +1274,7 @@ dependencies = [
  "bald-gc-pre",
  "bald-input-types",
  "bald-resolve-types",
+ "bald-section-class",
  "bald-version-script",
  "rustc-hash",
 ]
@@ -1685,6 +1688,7 @@ dependencies = [
  "bald-input-scan",
  "bald-input-storage",
  "bald-input-types",
+ "bald-section-class",
  "bytemuck",
  "memchr",
  "rustc-hash",
@@ -1762,6 +1766,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-relocations",
  "bald-input-storage",
+ "bald-section-class",
  "bytemuck",
  "rustc-hash",
 ]
@@ -6063,6 +6068,15 @@ version = "0.1.0"
 dependencies = [
  "bald-error",
  "bald-script-sections",
+]
+
+[[package]]
+name = "bald-section-class"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-elf-abi",
+ "bytemuck",
 ]
 
 [[package]]

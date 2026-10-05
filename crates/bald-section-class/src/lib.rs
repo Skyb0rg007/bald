@@ -1,0 +1,166 @@
+//! One byte of header facts per input section, for section walks that would
+//! otherwise read each header (and often its name) only to skip it.
+
+use bald_elf_abi::Shdr;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether parsing records section GC's name facts (`with_gc_name`). Set
+/// once per link before its inputs are parsed: only `--gc-sections` reads
+/// them, and the name checks cost every other link.
+static GC_NAMES: AtomicBool = AtomicBool::new(false);
+
+pub fn classify_gc_names(enabled: bool) {
+    GC_NAMES.store(enabled, Ordering::Relaxed);
+}
+
+#[inline]
+pub fn gc_names_enabled() -> bool {
+    GC_NAMES.load(Ordering::Relaxed)
+}
+
+/// Header facts section walks filter on, one byte per section, so a walk
+/// skips relocation and group sections without reading their headers.
+#[repr(transparent)]
+#[derive(Clone, Copy, Default)]
+pub struct SectionClass(u8);
+
+impl SectionClass {
+    const ALLOC: u8 = 1;
+    const COPIED: u8 = 2;
+    const NAMED: u8 = 4;
+    const MERGE: u8 = 8;
+    const GC_NAMED: u8 = 16;
+    const GC_PINNED: u8 = 32;
+    const EH_FRAME: u8 = 64;
+
+    #[inline]
+    pub fn of(shdr: &Shdr) -> Self {
+        use bald_elf::*;
+        let metadata = matches!(
+            shdr.sh_type,
+            SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_REL | SHT_RELA | SHT_CREL | SHT_GROUP
+        ) || matches!(shdr.sh_type, SHT_SYMTAB_SHNDX | SHT_LLVM_ADDRSIG);
+        let mut class = 0;
+        if shdr.sh_flags & SHF_ALLOC != 0 {
+            class |= Self::ALLOC;
+        }
+        if !metadata && shdr.sh_type != SHT_NOBITS {
+            class |= Self::COPIED;
+        }
+        if !metadata {
+            class |= Self::NAMED;
+        }
+        if shdr.sh_flags & SHF_MERGE != 0 {
+            class |= Self::MERGE;
+        }
+        Self(class)
+    }
+
+    #[inline]
+    pub fn alloc(self) -> bool {
+        self.0 & Self::ALLOC != 0
+    }
+
+    /// Contributes file bytes to an output: not NOBITS or linker metadata.
+    #[inline]
+    pub fn copied(self) -> bool {
+        self.0 & Self::COPIED != 0
+    }
+
+    /// Not a symbol, string, relocation, group or addrsig table.
+    #[inline]
+    pub fn named(self) -> bool {
+        self.0 & Self::NAMED != 0
+    }
+
+    #[inline]
+    pub fn merge(self) -> bool {
+        self.0 & Self::MERGE != 0
+    }
+
+    /// Record section GC's name facts for an allocated section.
+    #[inline]
+    pub fn with_gc_name(self, name: &[u8], shdr: &Shdr) -> Self {
+        let mut class = self.0 | Self::GC_NAMED;
+        if is_pinned(name, shdr) {
+            class |= Self::GC_PINNED;
+        }
+        if name == b".eh_frame" || name.starts_with(b".eh_frame.") {
+            class |= Self::EH_FRAME;
+        }
+        Self(class)
+    }
+
+    /// (pinned, `.eh_frame`) when the parse recorded them (`with_gc_name`).
+    #[inline]
+    pub fn gc_name(self) -> Option<(bool, bool)> {
+        (self.0 & Self::GC_NAMED != 0)
+            .then_some((self.0 & Self::GC_PINNED != 0, self.0 & Self::EH_FRAME != 0))
+    }
+}
+
+pub const SHF_GNU_RETAIN: u64 = 1 << 21;
+
+/// Sections that are always roots (or must never be collected).
+#[inline]
+pub fn is_pinned(name: &[u8], shdr: &Shdr) -> bool {
+    if shdr.sh_flags & SHF_GNU_RETAIN != 0 {
+        return true;
+    }
+    // Nearly every name fails this check (function-sections links ask it
+    // for hundreds of thousands of .text.* / .rodata.* / .debug_* names),
+    // so dispatch on the second byte: the common names fall out after one
+    // or two byte compares instead of nine prefix scans.
+    let one = |p: &[u8]| name == p || (name.starts_with(p) && name.get(p.len()) == Some(&b'.'));
+    if name.first() != Some(&b'.') {
+        return false;
+    }
+    match name.get(1) {
+        Some(b'i') => one(b".init") || one(b".init_array"),
+        Some(b'f') => one(b".fini") || one(b".fini_array"),
+        Some(b'p') => one(b".preinit_array"),
+        Some(b'c') => one(b".ctors"),
+        Some(b'd') => one(b".dtors"),
+        Some(b'n') => one(b".note"),
+        Some(b't') => one(b".tm_clone_table"),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shdr(flags: u64) -> Shdr {
+        let mut shdr: Shdr = bytemuck::Zeroable::zeroed();
+        shdr.sh_type = bald_elf::SHT_PROGBITS;
+        shdr.sh_flags = flags;
+        shdr
+    }
+
+    #[test]
+    fn classes_record_merge_and_pinning() {
+        use bald_elf::{SHF_ALLOC, SHF_MERGE};
+        assert!(SectionClass::of(&shdr(SHF_ALLOC | SHF_MERGE)).merge());
+        assert!(SectionClass::of(&shdr(SHF_MERGE)).merge());
+        assert!(!SectionClass::of(&shdr(SHF_ALLOC)).merge());
+        let alloc = shdr(SHF_ALLOC);
+        assert!(is_pinned(b".init_array.00099", &alloc));
+        assert!(!is_pinned(b".init_arrayx", &alloc));
+        assert!(is_pinned(b".text.f", &shdr(SHF_ALLOC | SHF_GNU_RETAIN)));
+        let class = SectionClass::of(&alloc);
+        assert_eq!(class.gc_name(), None);
+        assert_eq!(
+            class.with_gc_name(b".init", &alloc).gc_name(),
+            Some((true, false))
+        );
+        assert_eq!(
+            class.with_gc_name(b".eh_frame.x", &alloc).gc_name(),
+            Some((false, true))
+        );
+        assert_eq!(
+            class.with_gc_name(b".eh_frame_hdr", &alloc).gc_name(),
+            Some((false, false))
+        );
+    }
+}
