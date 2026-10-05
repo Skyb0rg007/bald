@@ -165,6 +165,11 @@ fn link_output<'a>(
     phase("pe-sections");
     let mut security = security::reserve(objects, &mut prepared, opts)?;
     let pseudo_relocs = pseudo_reloc::reserve(objects, &mut prepared, opts)?;
+    if opts.incremental
+        && let Some(slotted) = &opts.incremental_inputs
+    {
+        bald_pe_incr_state::reserve::reserve(objects, &mut prepared, slotted);
+    }
     phase("pe-security-reserve");
     let image_layout = layout::place_sections(&mut prepared)?;
     let mut symbols = symbols::resolve(objects, opts.allow_multiple_definition, &prepared)?;

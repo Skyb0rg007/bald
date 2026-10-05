@@ -55,6 +55,9 @@ pub struct Prepared<'a> {
     pub debug_plan: Option<DebugPlan>,
     pub arm64_range_thunks: FxHashMap<RelocationSite, (OutputSectionId, u64)>,
     pub order: Vec<OutputSectionId>,
+    /// Per output section, the empty tail an incremental link leaves for a
+    /// re-placing patch: (offset in the section, length). Empty elsewhere.
+    pub reserves: Vec<(u64, u64)>,
 }
 
 #[derive(Clone, Copy)]
@@ -244,5 +247,6 @@ pub fn prepare_timed<'a>(
         debug_plan,
         arm64_range_thunks,
         order,
+        reserves: Vec::new(),
     })
 }

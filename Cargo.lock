@@ -5328,6 +5328,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-incr-state"
+version = "0.1.0"
+dependencies = [
+ "bald-cache-codec",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "rustc-hash",
+ "twox-hash",
+]
+
+[[package]]
 name = "bald-pe-incremental"
 version = "0.1.0"
 dependencies = [
@@ -5548,6 +5561,7 @@ dependencies = [
  "bald-pe-image-metadata",
  "bald-pe-image-relocations",
  "bald-pe-import",
+ "bald-pe-incr-state",
  "bald-pe-incremental",
  "bald-pe-pdb",
  "bald-pe-section-plan",

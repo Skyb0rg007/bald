@@ -1,0 +1,45 @@
+//! Tail reserves: room at the end of the output sections hot objects
+//! contribute to, where a patch places what no longer fits in its slot.
+use bald_coff::CoffObject;
+use bald_pe_write_prepare::Prepared;
+use rustc_hash::FxHashSet;
+
+/// Output sections a re-placing patch may add to.
+pub const RESERVED: [&[u8]; 5] = [b".text", b".rdata", b".data", b".xdata", b".pdata"];
+
+/// Room for moved and new contributions, beyond what the hot objects
+/// already occupy: as much again, plus a fixed amount for new ones.
+fn reserve_for(hot: u64) -> u64 {
+    (hot + (64 << 10)).next_multiple_of(4096)
+}
+
+/// Give each reservable output section a tail reserve sized from the
+/// slotted objects' contributions to it. Runs after every synthetic table
+/// is appended and before the sections get addresses.
+pub fn reserve(
+    objects: &[CoffObject<'_>],
+    prepared: &mut Prepared<'_>,
+    slotted: &FxHashSet<String>,
+) {
+    let mut hot = vec![0u64; prepared.outsecs.len()];
+    for (object, placements) in objects.iter().zip(&prepared.placements) {
+        if !slotted.contains(&object.name) {
+            continue;
+        }
+        for (section, placement) in placements.iter().enumerate() {
+            if !placement.dropped && !placement.folded {
+                hot[placement.out.index()] += bald_pe_write_plan::incremental_slot(object, section);
+            }
+        }
+    }
+    prepared.reserves = vec![(0, 0); prepared.outsecs.len()];
+    for (index, outsec) in prepared.outsecs.iter_mut().enumerate() {
+        if hot[index] == 0 || !outsec.has_raw || !RESERVED.contains(&outsec.name.as_slice()) {
+            continue;
+        }
+        let start = outsec.size.next_multiple_of(outsec.align.max(1));
+        let len = reserve_for(hot[index]);
+        prepared.reserves[index] = (start, len);
+        outsec.size = start + len;
+    }
+}

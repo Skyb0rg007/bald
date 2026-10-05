@@ -56,7 +56,13 @@ pub fn exception_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<[
         return Ok([0, 0]);
     };
     let section = &prepared.outsecs[index.index()];
-    let section_size = usize::try_from(section.size).context("PE .pdata size exceeds usize")?;
+    // An incremental link's reserve after the records is not part of the table.
+    let size = prepared
+        .reserves
+        .get(index.index())
+        .filter(|reserve| reserve.1 != 0)
+        .map_or(section.size, |reserve| reserve.0);
+    let section_size = usize::try_from(size).context("PE .pdata size exceeds usize")?;
     if section.rva == 0 || section_size < record_size {
         return Ok([0, 0]);
     }
@@ -77,7 +83,7 @@ pub fn exception_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<[
     } else {
         sort_exception_records::<12>(records);
     }
-    Ok([section.rva, section.size])
+    Ok([section.rva, size])
 }
 
 fn sort_exception_records<const N: usize>(bytes: &mut [u8]) {

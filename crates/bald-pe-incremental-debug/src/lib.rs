@@ -493,8 +493,14 @@ pub fn record(
         if !raw.len().is_multiple_of(width) {
             return None;
         }
-        let out = &c.outputs[c.sections[si].placement.out.index()];
-        let all = image.get(out.file_off as usize..(out.file_off + out.size) as usize)?;
+        let out_index = c.sections[si].placement.out.index();
+        let out = &c.outputs[out_index];
+        let size = p
+            .reserves
+            .get(out_index)
+            .filter(|reserve| reserve.1 != 0)
+            .map_or(out.size, |reserve| reserve.0);
+        let all = image.get(out.file_off as usize..(out.file_off + size) as usize)?;
         if !all.len().is_multiple_of(width) {
             return None;
         }
