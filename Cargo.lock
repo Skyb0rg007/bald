@@ -3365,6 +3365,7 @@ dependencies = [
  "bald-macho-patch-snapshot",
  "bald-macho-reloc-target",
  "bald-output-io",
+ "bald-performance-policy",
  "memmap2",
  "rustc-hash",
 ]

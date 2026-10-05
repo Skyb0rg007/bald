@@ -69,6 +69,19 @@ impl<'a> Overlay<'a> {
         while done < bytes.len() {
             let offset = at + done as u64;
             let within = (offset % PAGE) as usize;
+            // A page written whole need not be read first: it counts as
+            // changed, as a page past the old end of the file does.
+            let index = offset / PAGE;
+            if within == 0
+                && bytes.len() - done >= PAGE as usize
+                && (index + 1) * PAGE <= self.limit
+                && !self.pages.contains_key(&index)
+            {
+                let whole = bytes[done..done + PAGE as usize].to_vec();
+                self.pages.insert(index, (Vec::new(), whole));
+                done += PAGE as usize;
+                continue;
+            }
             let page = self.page(offset / PAGE)?;
             let count = (page.len() - within).min(bytes.len() - done);
             page[within..within + count].copy_from_slice(&bytes[done..done + count]);

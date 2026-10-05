@@ -121,6 +121,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
     Some(IncrState {
         uuid,
         strings_used: 0,
+        object_bytes: objects.iter().map(|object| object.data.len() as u64).sum(),
         sections,
         globals: globals(source, link),
         imports: imports(link),

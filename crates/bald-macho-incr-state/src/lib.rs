@@ -14,6 +14,9 @@ pub struct IncrState {
     /// How much of the string table holds names, before the zero padding
     /// a patch appends to; 0 when unknown.
     pub strings_used: u64,
+    /// The linked objects' bytes, as the full link read them: what a patch
+    /// weighs its changed objects against.
+    pub object_bytes: u64,
     pub sections: Vec<SectionState>,
     pub globals: Vec<GlobalState>,
     pub imports: Vec<ImportState>,
@@ -89,8 +92,8 @@ pub struct AtomState {
     pub pinned: bool,
 }
 
-const MAGIC: &[u8; 8] = b"BMOINC05";
-const HEADER: usize = 8 + 16 + 8 + 16 * 9;
+const MAGIC: &[u8; 8] = b"BMOINC06";
+const HEADER: usize = 8 + 16 + 16 + 16 * 9;
 const SECTION: usize = 72;
 const GLOBAL: usize = 32;
 const IMPORT: usize = 56;
@@ -207,6 +210,7 @@ impl IncrState {
         let mut out = MAGIC.to_vec();
         out.extend_from_slice(&self.uuid);
         out.extend_from_slice(&self.strings_used.to_le_bytes());
+        out.extend_from_slice(&self.object_bytes.to_le_bytes());
         let mut at = HEADER as u64;
         for (table, count) in tables {
             out.extend_from_slice(&at.to_le_bytes());
@@ -255,6 +259,7 @@ fn u32_at(bytes: &[u8], at: usize) -> u32 {
 pub struct StateView<'a> {
     pub uuid: [u8; 16],
     pub strings_used: u64,
+    pub object_bytes: u64,
     tables: [(&'a [u8], usize); 8],
     names: &'a [u8],
 }
@@ -288,17 +293,18 @@ impl<'a> StateView<'a> {
         let mut tables = [(&bytes[..0], 0); 8];
         let widths = [SECTION, GLOBAL, IMPORT, LOCAL_GOT, OBJECT, ATOM, REF, DEF];
         for (index, width) in widths.into_iter().enumerate() {
-            let at = usize::try_from(u64_at(bytes, 32 + index * 16)).ok()?;
-            let count = usize::try_from(u64_at(bytes, 40 + index * 16)).ok()?;
+            let at = usize::try_from(u64_at(bytes, 40 + index * 16)).ok()?;
+            let count = usize::try_from(u64_at(bytes, 48 + index * 16)).ok()?;
             let end = at.checked_add(count.checked_mul(width)?)?;
             tables[index] = (bytes.get(at..end)?, count);
         }
-        let at = usize::try_from(u64_at(bytes, 32 + 8 * 16)).ok()?;
-        let len = usize::try_from(u64_at(bytes, 40 + 8 * 16)).ok()?;
+        let at = usize::try_from(u64_at(bytes, 40 + 8 * 16)).ok()?;
+        let len = usize::try_from(u64_at(bytes, 48 + 8 * 16)).ok()?;
         let names = bytes.get(at..at.checked_add(len)?)?;
         (at + len == bytes.len()).then_some(Self {
             uuid,
             strings_used: u64_at(bytes, 24),
+            object_bytes: u64_at(bytes, 32),
             tables,
             names,
         })
@@ -491,6 +497,7 @@ mod tests {
         let state = IncrState {
             uuid: [3; 16],
             strings_used: 0,
+            object_bytes: 0,
             sections: vec![SectionState {
                 segname: "__TEXT".into(),
                 sectname: "__text".into(),

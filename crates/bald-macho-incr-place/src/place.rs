@@ -9,7 +9,7 @@ use bald_macho_ids::{AtomId, DylibOrdinal, OutputSectionId};
 use bald_macho_incr_live::match_atoms::{
     anchor_atoms, literal, literal_index, resolve_names, skipped,
 };
-use bald_macho_incr_live::{atom_key, atom_symbols, live_atoms};
+use bald_macho_incr_live::{atom_keys, atom_symbols, live_atoms};
 use bald_macho_incr_state::{AtomState, GlobalState, StateView};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
@@ -96,14 +96,18 @@ pub fn prepare(
     old_bytes: &dyn Fn(u64, usize) -> Option<Vec<u8>>,
     new_imports: &FxHashMap<String, i64>,
 ) -> Result<Mini, Refusal> {
-    let mut objects = Vec::with_capacity(changed.len());
-    for object in changed {
-        let parsed = bald_macho_input::parse_bytes(object.name.clone(), object.data)
-            .map_err(|error| Refusal::Fail(error.to_string()))?;
-        if parsed.cputype != bald_macho::CPU_TYPE_ARM64 {
-            return fail("a changed object is not arm64");
-        }
-        objects.push(parsed);
+    let mut objects: Vec<MachoObject<'static>> = {
+        use rayon::prelude::*;
+        (changed.par_iter())
+            .map(|object| bald_macho_input::parse_bytes(object.name.clone(), object.data))
+            .collect::<Result<_, _>>()
+            .map_err(|error| Refusal::Fail(error.to_string()))?
+    };
+    if objects
+        .iter()
+        .any(|object| object.cputype != bald_macho::CPU_TYPE_ARM64)
+    {
+        return fail("a changed object is not arm64");
     }
     if split.all {
         bald_macho_atoms::split_atoms(&mut objects);
@@ -272,10 +276,23 @@ pub fn prepare(
         }
     }
 
+    // Each atom's symbols and key, for liveness and placement alike.
+    let (symbols_by_atom, keys): (Vec<Vec<Vec<usize>>>, Vec<Vec<u64>>) = {
+        use rayon::prelude::*;
+        (objects.par_iter())
+            .map(|object| {
+                let symbols = atom_symbols(object);
+                let keys = atom_keys(object, &symbols);
+                (symbols, keys)
+            })
+            .unzip()
+    };
     let mut live = live_atoms(
         &objects,
         &globals,
         &object_names,
+        &symbols_by_atom,
+        &keys,
         &|name| global_of(name).is_some_and(|global| global.addr != 0),
         state,
         &old,
@@ -327,7 +344,6 @@ pub fn prepare(
     let mut taken: Vec<Vec<bool>> = (old_atoms.iter())
         .map(|atoms| vec![false; atoms.len()])
         .collect();
-    let symbols_by_atom: Vec<Vec<Vec<usize>>> = objects.iter().map(atom_symbols).collect();
     let anchors = anchor_atoms(
         &objects,
         &symbols_by_atom,
@@ -345,12 +361,7 @@ pub fn prepare(
         for (index, atom) in old_atoms[object_index].iter().enumerate() {
             by_key.entry(atom.key).or_insert(index);
         }
-        let mut ranks: FxHashMap<(&str, &str), usize> = FxHashMap::default();
         for (atom_index, atom) in object.sections.iter().enumerate() {
-            let rank = ranks
-                .entry((atom.segname.as_str(), atom.sectname.as_str()))
-                .or_default();
-            *rank += 1;
             if !live[object_index][atom_index] || skipped(atom) {
                 continue;
             }
@@ -367,7 +378,7 @@ pub fn prepare(
             let room =
                 bald_macho_core::incremental_section(&atom.segname, &atom.sectname, atom.flags);
             let symbols = &by_atom[atom_index];
-            let key = atom_key(object, atom_index, *rank - 1, symbols);
+            let key = keys[object_index][atom_index];
             let size = atom.size;
             let need = slot(out_secs[out].flags, size);
             let align = 1u64 << atom.align_pow2.min(16);

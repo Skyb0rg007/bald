@@ -38,13 +38,30 @@ pub fn atom_key(object: &MachoObject, atom: usize, rank: usize, symbols: &[usize
     }
 }
 
+/// Every atom's key, with `symbols_by_atom` from [`atom_symbols`].
+pub fn atom_keys(object: &MachoObject, symbols_by_atom: &[Vec<usize>]) -> Vec<u64> {
+    let mut ranks: FxHashMap<(&str, &str), usize> = FxHashMap::default();
+    (object.sections.iter().enumerate())
+        .map(|(atom_index, atom)| {
+            let rank = ranks
+                .entry((atom.segname.as_str(), atom.sectname.as_str()))
+                .or_default();
+            *rank += 1;
+            atom_key(object, atom_index, *rank - 1, &symbols_by_atom[atom_index])
+        })
+        .collect()
+}
+
 /// Which atoms of the changed objects are live: under dead stripping,
 /// those that were live before or define a name the image holds, and what
 /// they reach; else all of them.
+#[allow(clippy::too_many_arguments)]
 pub fn live_atoms(
     objects: &[MachoObject<'static>],
     globals: &FxHashMap<NameId, Def>,
     object_names: &ObjectNames,
+    symbols_by_atom: &[Vec<Vec<usize>>],
+    keys: &[Vec<u64>],
     holds: &dyn Fn(NameId) -> bool,
     state: &StateView<'_>,
     old: &[usize],
@@ -62,14 +79,8 @@ pub fn live_atoms(
             .atoms(old[object_index])
             .map(|atom| atom.key)
             .collect();
-        let by_atom = atom_symbols(object);
-        let mut ranks: FxHashMap<(&str, &str), usize> = FxHashMap::default();
-        for (atom_index, atom) in object.sections.iter().enumerate() {
-            let rank = ranks
-                .entry((atom.segname.as_str(), atom.sectname.as_str()))
-                .or_default();
-            *rank += 1;
-            let symbols = &by_atom[atom_index];
+        for atom_index in 0..object.sections.len() {
+            let symbols = &symbols_by_atom[object_index][atom_index];
             // `holds(name)`: the image holds the name, so the atom stays.
             let defines_held_name = (symbols.iter()).any(|&index| {
                 object.symbols[index].is_ext()
@@ -77,9 +88,7 @@ pub fn live_atoms(
                         bald_macho_ids::InputSymbolId::from_indices_unchecked(object_index, index),
                     ))
             });
-            if defines_held_name
-                || old_keys.contains(&atom_key(object, atom_index, *rank - 1, symbols))
-            {
+            if defines_held_name || old_keys.contains(&keys[object_index][atom_index]) {
                 live[object_index][atom_index] = true;
                 queue.push((object_index, atom_index));
             }

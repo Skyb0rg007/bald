@@ -82,6 +82,17 @@ pub fn patch(
         archives,
         renamed,
     } = changed_objects(request.context, &state, &snapshot, changes)?;
+    // An edit large enough that patching would not beat a full link links
+    // in full, which also restores the reserves.
+    let changed_bytes: u64 = changed.iter().map(|object| object.data.len() as u64).sum();
+    if !bald_performance_policy::macho::PRODUCTION
+        .incremental_patch_pays(changed_bytes, state.object_bytes)
+    {
+        return Err(format!(
+            "the edit changes {changed_bytes} of {} object bytes, more than a patch pays for",
+            state.object_bytes
+        ));
+    }
     let old_bytes = |address: u64, len: usize| {
         image
             .file_offset(address)
@@ -114,9 +125,27 @@ pub fn patch(
                         &imports,
                     )?);
                 }
-                let pull: Vec<usize> = (pull.into_iter())
-                    .filter(|&index| changed.iter().all(|object| object.index != index))
+                // What the pulled objects pull in turn, from the names each
+                // refers to, so that one more round places them all.
+                let mut present: rustc_hash::FxHashSet<usize> =
+                    changed.iter().map(|object| object.index).collect();
+                let mut queue: Vec<usize> = pull
+                    .into_iter()
+                    .filter(|&index| present.insert(index))
                     .collect();
+                let mut pull = Vec::new();
+                while let Some(index) = queue.pop() {
+                    pull.push(index);
+                    for global in state.refs(index) {
+                        let global = state.global_at(global);
+                        let definer = global.definer as usize;
+                        if global.addr == 0 && global.definer != u32::MAX && present.insert(definer)
+                        {
+                            queue.push(definer);
+                        }
+                    }
+                }
+                pull.sort_unstable();
                 changed.extend(bald_macho_incr_place::changed::load_objects(
                     request.context,
                     &state,
@@ -216,8 +245,22 @@ pub fn patch(
     let io = |result: std::io::Result<()>| {
         result.map_err(|error| format!("cannot write the output: {error}"))
     };
+    // Runs of adjacent pages go out in one write each.
+    let mut run: Vec<u8> = Vec::new();
+    let mut run_start = 0;
     for (index, page) in overlay.changed() {
-        io(file.write_all_at(page, index * bald_macho_incr_image::overlay::PAGE))?;
+        let at = index * bald_macho_incr_image::overlay::PAGE;
+        if run.is_empty() || run_start + run.len() as u64 != at || run.len() >= 8 << 20 {
+            if !run.is_empty() {
+                io(file.write_all_at(&run, run_start))?;
+            }
+            run.clear();
+            run_start = at;
+        }
+        run.extend_from_slice(page);
+    }
+    if !run.is_empty() {
+        io(file.write_all_at(&run, run_start))?;
     }
     io(file.write_all_at(&signature, tail.code_limit))?;
     io(file.set_len(tail.code_limit + signature.len() as u64))?;
@@ -342,6 +385,7 @@ fn next_state(
     IncrState {
         uuid,
         strings_used,
+        object_bytes: state.object_bytes,
         sections: (0..state.section_count())
             .map(|index| SectionState {
                 cursor: mini.cursors[index],
