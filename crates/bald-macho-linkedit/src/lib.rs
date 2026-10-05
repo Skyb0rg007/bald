@@ -74,13 +74,15 @@ impl LinkeditLayout {
                 .with_context(|| format!("Mach-O {name} payload exceeds 4 GiB"))
         };
         // `offset` past `len` bytes, 8-aligned when `align`.
-        let after = |offset: u32, len: u32, align: bool| -> Result<u32> {
+        // `offset` past `len` bytes of the `name` piece, 8-aligned when
+        // `align`.
+        let after = |offset: u32, len: u32, align: bool, name: &str| -> Result<u32> {
             let end = offset
                 .checked_add(len)
-                .context("Mach-O __LINKEDIT offset exceeds u32")?;
+                .with_context(|| format!("Mach-O {name} offset exceeds u32"))?;
             if align {
                 end.checked_next_multiple_of(8)
-                    .context("Mach-O __LINKEDIT offset exceeds u32")
+                    .with_context(|| format!("Mach-O {name} offset exceeds u32"))
             } else {
                 Ok(end)
             }
@@ -96,16 +98,46 @@ impl LinkeditLayout {
             strtab_size = padded(incremental_strtab_size(u64::from(strtab_size)))?;
             function_starts_size =
                 padded(incremental_starts_size(u64::from(function_starts_size)))?;
-            let export = after(start, strtab_size, true)?;
-            let function_starts = after(export, size(p.export, "export")?, true)?;
-            let symtab = after(function_starts, function_starts_size, true)?;
-            let indirect = after(symtab, size(p.symtab, "symbol-table")?, true)?;
-            let rebase = after(indirect, size(p.indirect, "indirect-symbol")?, true)?;
-            let bind = after(rebase, size(p.rebase, "rebase")?, true)?;
-            let weak_bind = after(bind, size(p.bind, "bind")?, true)?;
-            let chained = after(weak_bind, size(p.weak_bind, "weak-bind")?, true)?;
-            let data_in_code = after(chained, size(p.chained, "chained-fixup")?, true)?;
-            let end = after(data_in_code, size(p.data_in_code, "data-in-code")?, false)?;
+            let export = after(start, strtab_size, true, "string-table")?;
+            let function_starts = after(export, size(p.export, "export")?, true, "export")?;
+            let symtab = after(
+                function_starts,
+                function_starts_size,
+                true,
+                "function-starts",
+            )?;
+            let indirect = after(
+                symtab,
+                size(p.symtab, "symbol-table")?,
+                true,
+                "symbol-table",
+            )?;
+            let rebase = after(
+                indirect,
+                size(p.indirect, "indirect-symbol")?,
+                true,
+                "indirect-symbol",
+            )?;
+            let bind = after(rebase, size(p.rebase, "rebase")?, true, "rebase")?;
+            let weak_bind = after(bind, size(p.bind, "bind")?, true, "bind")?;
+            let chained = after(
+                weak_bind,
+                size(p.weak_bind, "weak-bind")?,
+                true,
+                "weak-bind",
+            )?;
+            let data_in_code = after(
+                chained,
+                size(p.chained, "chained-fixup")?,
+                true,
+                "chained-fixup",
+            )?;
+            let end = after(
+                data_in_code,
+                size(p.data_in_code, "data-in-code")?,
+                false,
+                "data-in-code",
+            )?;
             [
                 rebase,
                 bind,
@@ -120,16 +152,46 @@ impl LinkeditLayout {
                 end,
             ]
         } else {
-            let bind = after(start, size(p.rebase, "rebase")?, false)?;
-            let weak_bind = after(bind, size(p.bind, "bind")?, false)?;
-            let chained = after(weak_bind, size(p.weak_bind, "weak-bind")?, false)?;
-            let export = after(chained, size(p.chained, "chained-fixup")?, false)?;
-            let function_starts = after(export, size(p.export, "export")?, false)?;
-            let data_in_code = after(function_starts, function_starts_size, false)?;
-            let symtab = after(data_in_code, size(p.data_in_code, "data-in-code")?, false)?;
-            let indirect = after(symtab, size(p.symtab, "symbol-table")?, false)?;
-            let strtab = after(indirect, size(p.indirect, "indirect-symbol")?, false)?;
-            let end = after(strtab, strtab_size, false)?;
+            let bind = after(start, size(p.rebase, "rebase")?, false, "rebase")?;
+            let weak_bind = after(bind, size(p.bind, "bind")?, false, "bind")?;
+            let chained = after(
+                weak_bind,
+                size(p.weak_bind, "weak-bind")?,
+                false,
+                "weak-bind",
+            )?;
+            let export = after(
+                chained,
+                size(p.chained, "chained-fixup")?,
+                false,
+                "chained-fixup",
+            )?;
+            let function_starts = after(export, size(p.export, "export")?, false, "export")?;
+            let data_in_code = after(
+                function_starts,
+                function_starts_size,
+                false,
+                "function-starts",
+            )?;
+            let symtab = after(
+                data_in_code,
+                size(p.data_in_code, "data-in-code")?,
+                false,
+                "data-in-code",
+            )?;
+            let indirect = after(
+                symtab,
+                size(p.symtab, "symbol-table")?,
+                false,
+                "symbol-table",
+            )?;
+            let strtab = after(
+                indirect,
+                size(p.indirect, "indirect-symbol")?,
+                false,
+                "indirect-symbol",
+            )?;
+            let end = after(strtab, strtab_size, false, "string-table")?;
             [
                 start,
                 bind,
