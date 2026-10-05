@@ -409,9 +409,8 @@ impl RoutingPolicy {
         } else {
             return None;
         };
-        // Giant links take every core of a narrower host (ClickHouse debug
-        // 2-8% faster on a 24-core i9); 1-4 GiB release links lost there.
-        if capacity < workers && capacity >= 24 && bytes >= 4 << 30 {
+        // Giant and many-object links take every core of a narrower host (i9).
+        if capacity < workers && capacity >= 24 && (bytes >= 4 << 30 || inputs >= 16_384) {
             return Some(capacity);
         }
         (capacity >= workers).then_some(workers)
@@ -684,7 +683,8 @@ mod tests {
             PRODUCTION.full_input_single_pool(2 << 30, 16_383, 48),
             Some(32)
         );
-        assert_eq!(PRODUCTION.full_input_single_pool(2 << 30, 19_000, 39), None);
+        let narrow = [39, 23].map(|c| PRODUCTION.full_input_single_pool(2 << 30, 19_000, c));
+        assert_eq!(narrow, [Some(39), None]);
     }
 
     #[test]

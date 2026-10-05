@@ -108,6 +108,15 @@ impl TopologySnapshot {
         }
     }
 
+    /// On a hybrid host, run on every allowed core, efficiency cores included,
+    /// counting one worker per core. Other hosts are unaffected.
+    pub fn welcome_efficiency_cores() {
+        #[cfg(target_os = "linux")]
+        if performance_cpu_mask().is_some() {
+            EFFICIENCY_CORES_WELCOME.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     /// Narrow every thread to the placement the output write prefers, if
     /// [`Self::prefer_distinct_physical_cores_for_output`] deferred one.
     /// Threads created afterwards inherit it from their creator.

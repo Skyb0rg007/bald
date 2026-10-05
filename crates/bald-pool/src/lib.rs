@@ -173,7 +173,13 @@ pub fn threads(environment: bald_env::WorkerConfig, requested: Option<usize>) ->
 }
 
 /// Restrict eligible automatic non-GC links before any worker pools exist.
-pub fn prefer_output_placement(input_bytes: u64, output: &std::path::Path) {
+pub fn prefer_output_placement(input_bytes: u64, inputs: usize, output: &std::path::Path) {
+    // Tens of thousands of objects keep every core of a hybrid host busy:
+    // Chrome release (1.3 GB, 19k inputs) linked 8-15% faster on the i9's
+    // 24 cores than on its performance cores alone.
+    if inputs >= 16_384 && input_bytes >= 1 << 30 {
+        TopologySnapshot::welcome_efficiency_cores();
+    }
     let Some(route) = PRODUCTION.input_placement(input_bytes) else {
         return;
     };
