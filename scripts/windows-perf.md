@@ -331,6 +331,37 @@ tests. Over SSH, batch source transfers through one ControlMaster connection,
 wait for them to finish, then invoke the runner once; the benchmark host has
 shown intermittent pre-authentication resets.
 
+## Incremental edit replay
+
+`bench-incremental-windows.py` measures the edit loop rather than fresh
+links. It keeps its own Debug LLVM worktree and build (`llvm-replay-src`,
+`llvm-replay-build` under `--root`), captures the final `clang.exe` link,
+and then replays source edits: each step edits one function of a clang or
+LLVM library source (`--kinds`: a comment that moves later lines, a new
+local, a debug print, a new helper), rebuilds the objects and static
+libraries with ninja, and times each arm's relink in its own output
+directory:
+
+| Arm | Command |
+| --- | --- |
+| `bald-incremental` | `/INCREMENTAL` with the relink cache |
+| `bald-full` | `/INCREMENTAL:NO`, `BALD_CACHE=0` |
+| `link-incremental` | MSVC `link.exe /INCREMENTAL` |
+| `lld`, `rad` | full links |
+
+```powershell
+. .\scripts\windows-env.ps1 -Quiet
+uv run --python 3.13 scripts/bench-incremental-windows.py --prepare-only --root C:\bald-workloads
+uv run --python 3.13 scripts/bench-incremental-windows.py --root C:\bald-workloads --bald <bald.exe> --steps 12
+```
+
+Bald's `--stats` outcome (patched, null or full, with the fallback reason)
+is recorded per step, and every output runs `clang --version` and compiles
+a fixture outside the timer. `--edits-per-file` (default 3) revisits each
+file, as an edit loop does: a library member's first edit links in full
+and marks it hot, and its later edits can patch. Samples are single,
+unbalanced and diagnostic; they support no comparative claim.
+
 ## Profiling
 
 `--stats` reports PDB collection, type merging, names, module writing, symbol
