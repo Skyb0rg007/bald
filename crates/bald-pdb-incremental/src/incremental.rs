@@ -46,24 +46,50 @@ pub fn record(
     {
         return vec![Vec::new(); modules.len()];
     }
-    let mut owners = [
-        vec![usize::MAX; merged.types.len()],
-        vec![usize::MAX; merged.ids.len()],
-    ];
+    use rayon::prelude::*;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    if !modules.iter().any(|module| inputs.contains(&module.name)) {
+        return vec![Vec::new(); modules.len()];
+    }
+    // A record's owner is the one module that maps to it; SHARED marks
+    // records several modules map to. Debug links map hundreds of millions
+    // of records, so modules are scanned in parallel.
+    const SHARED: usize = usize::MAX - 1;
+    let owners: [Vec<AtomicUsize>; 2] = [merged.types.len(), merged.ids.len()]
+        .map(|len| (0..len).map(|_| AtomicUsize::new(usize::MAX)).collect());
+    let ends: Vec<[usize; 2]> = merged
+        .maps
+        .par_iter()
+        .enumerate()
+        .map(|(mi, map)| {
+            let mut end = [0usize; 2];
+            for index in map.records.iter() {
+                let (space, i) = position(index);
+                end[space] = end[space].max(i + 1);
+                let slot = &owners[space][i];
+                let mut seen = slot.load(Relaxed);
+                while seen != mi && seen != SHARED {
+                    let next = if seen == usize::MAX { mi } else { SHARED };
+                    match slot.compare_exchange_weak(seen, next, Relaxed, Relaxed) {
+                        Ok(_) => break,
+                        Err(actual) => seen = actual,
+                    }
+                }
+            }
+            end
+        })
+        .collect();
+    let owners = owners.map(|slots| {
+        slots
+            .into_iter()
+            .map(AtomicUsize::into_inner)
+            .collect::<Vec<_>>()
+    });
     let mut ranges = Vec::with_capacity(modules.len());
     let mut last = [0usize; 2];
-    for (mi, map) in merged.maps.iter().enumerate() {
+    for end in ends {
         let before = last;
-        for index in map.records.iter() {
-            let (space, i) = position(index);
-            last[space] = last[space].max(i + 1);
-            let slot = &mut owners[space][i];
-            if *slot == usize::MAX {
-                *slot = mi;
-            } else if *slot != mi {
-                *slot = usize::MAX - 1;
-            }
-        }
+        last = [last[0].max(end[0]), last[1].max(end[1])];
         ranges.push((before, last));
     }
     modules

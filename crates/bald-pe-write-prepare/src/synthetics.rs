@@ -9,7 +9,7 @@ use bald_coff_types::{
     IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
 };
 use bald_pe_section_plan::SectionPlan;
-use bald_pe_write_plan::{DebugPlan, OutSec, codeview_guid};
+use bald_pe_write_plan::{DebugPlan, OutSec, codeview_guid_and_digests};
 use bald_pe_write_reloc::arm64_branch_bits;
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
 
@@ -219,6 +219,7 @@ fn add_debug_section(
     output.align = output.align.max(4);
     output.size = cet_off.map_or(record_off + u64::from(record_size), |off| off + 4);
     output.has_raw = true;
+    let (guid, object_digests) = codeview_guid_and_digests(objects, imports);
     Ok(Some(DebugPlan {
         directory_size,
         cet_off,
@@ -227,7 +228,8 @@ fn add_debug_section(
         directory_off,
         record_off,
         record_size,
-        guid: codeview_guid(objects, imports),
+        guid,
+        object_digests,
         pdb_path: path.to_owned(),
     }))
 }

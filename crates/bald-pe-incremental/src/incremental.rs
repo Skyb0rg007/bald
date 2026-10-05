@@ -262,7 +262,11 @@ fn record_object(
     states: &[Vec<u8>],
 ) {
     blob(out, object.name.as_bytes());
-    out.extend_from_slice(&coff_content_digest(object));
+    let digest = prepared
+        .debug_plan
+        .as_ref()
+        .and_then(|plan| plan.object_digests.get(oi).copied());
+    out.extend_from_slice(&digest.unwrap_or_else(|| coff_content_digest(object)));
     if inputs.is_some_and(|inputs| !inputs.contains(&object.name)) {
         // Keep its GUID digest, but no contribution proof: no changed input
         // can name this object.

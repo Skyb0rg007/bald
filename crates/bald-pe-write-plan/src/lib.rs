@@ -286,6 +286,15 @@ impl Default for PeOptions {
 
 /// Deterministic identity shared by the PE CodeView record and PDB stream 1.
 pub fn codeview_guid(objects: &[CoffObject], imports: &[ShortImport]) -> [u8; 16] {
+    codeview_guid_and_digests(objects, imports).0
+}
+
+/// The CodeView identity and the per-object digests it mixes, which an
+/// incremental snapshot records too.
+pub fn codeview_guid_and_digests(
+    objects: &[CoffObject],
+    imports: &[ShortImport],
+) -> ([u8; 16], Vec<[u8; 16]>) {
     // Objects dominate the work and are independent. Hashing each one's
     // semantic content separately lets the linker use its worker pool without
     // making the final identity depend on scheduling: `collect` retains input
@@ -306,7 +315,7 @@ pub fn codeview_guid(objects: &[CoffObject], imports: &[ShortImport]) -> [u8; 16
         hash.mix(&import.name_type.to_le_bytes());
         hash.mix(&import.ordinal_or_hint.to_le_bytes());
     }
-    hash.finish()
+    (hash.finish(), object_digests)
 }
 
 pub fn coff_content_digest(object: &CoffObject<'_>) -> [u8; 16] {
@@ -666,6 +675,8 @@ pub struct DebugPlan {
     pub record_off: u64,
     pub record_size: u32,
     pub guid: [u8; 16],
+    /// Each object's `coff_content_digest`, in input order.
+    pub object_digests: Vec<[u8; 16]>,
     /// The CodeView path validated while the debug section was planned.
     pub pdb_path: String,
 }
