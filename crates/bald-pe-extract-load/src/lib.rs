@@ -84,6 +84,7 @@ pub fn prepare<'a>(
             i,
             CachedArchive {
                 members: ar.members,
+                names: ar.names,
             },
         );
     }

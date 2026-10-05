@@ -164,7 +164,7 @@ pub fn extract<'a>(
                             .filter(|&&key| !cached_objects.contains_key(&key))
                             .filter_map(|&key| {
                                 let object = coff::CoffObject::parse(
-                                    format!("{}(member at {:#x})", paths[key.0].display(), key.1),
+                                    archives.get(&key.0)?.object_name(&paths[key.0], key.1),
                                     coff_member(archives, key)?,
                                 )
                                 .ok()?;
@@ -234,10 +234,9 @@ pub fn extract<'a>(
                 let object = if let Some(object) = cached_objects.get(&loc) {
                     object.clone()
                 } else {
-                    let archive = paths[loc.0].display();
                     let name = match &thin_path {
-                        Some(path) => format!("{archive}({})", path.display()),
-                        None => format!("{archive}(member at {:#x})", loc.1),
+                        Some(path) => format!("{}({})", paths[loc.0].display(), path.display()),
+                        None => archives[&loc.0].object_name(&paths[loc.0], loc.1),
                     };
                     let object = lto.parse(name, bytes)?;
                     cached_objects.insert(loc, object.clone());

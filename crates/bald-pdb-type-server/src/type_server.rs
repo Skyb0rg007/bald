@@ -49,8 +49,10 @@ impl<'a> Dependency<'a> {
 
     pub fn search_paths(&self, module: &str, output_dir: Option<&Path>) -> Vec<PathBuf> {
         let file = self.name.rsplit(['/', '\\']).next().unwrap();
+        // An archive member is named `archive(member)`.
         let object = module
-            .split_once("(member at ")
+            .strip_suffix(')')
+            .and_then(|named| named.rsplit_once('('))
             .map_or(module, |(archive, _)| archive);
         let parent = object.rfind(['/', '\\']).map_or("", |at| &object[..=at]);
         let mut candidates = vec![

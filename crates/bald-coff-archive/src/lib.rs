@@ -40,6 +40,10 @@ pub enum Member<'a> {
 
 pub struct Archive<'a> {
     pub members: Vec<(u64, Member<'a>)>,
+    /// Each member's stored name, long names resolved and the GNU `/`
+    /// terminator removed. Empty for linker and long-name members, and for
+    /// names more than one member shares.
+    pub names: Vec<&'a str>,
     pub index: Vec<(&'a [u8], u64)>,
 }
 
@@ -49,6 +53,7 @@ impl<'a> Archive<'a> {
             bail!("not an archive");
         }
         let mut members = Vec::new();
+        let mut names = Vec::new();
         let mut index = Vec::new();
         let mut off = ARCHIVE_MAGIC.len();
         let mut linker_member_seen = false;
@@ -119,6 +124,11 @@ impl<'a> Archive<'a> {
             } else {
                 Member::Coff(body)
             };
+            names.push(match member {
+                Member::Meta => "",
+                Member::Thin(path) => path,
+                _ => member_name(name, long_names).unwrap_or(name),
+            });
             members.push((off as u64, member));
             off = bald_ar::next_member(body_off, stored_size)
                 .context("archive member alignment overflow")?;
@@ -134,8 +144,33 @@ impl<'a> Archive<'a> {
         {
             bail!("archive symbol index names missing member at {offset:#x}");
         }
-        Ok(Archive { members, index })
+        let mut seen = rustc_hash::FxHashMap::default();
+        let mut shared = Vec::new();
+        for (at, &name) in names.iter().enumerate() {
+            if let Some(first) = seen.insert(name, at) {
+                shared.extend([first, at]);
+            }
+        }
+        for at in shared {
+            names[at] = "";
+        }
+        Ok(Archive {
+            members,
+            names,
+            index,
+        })
     }
+}
+
+/// A member header's name: inline (`name/` in GNU archives) or, as `/N`, the
+/// entry at offset N of the long-name member.
+fn member_name<'a>(field: &'a str, long_names: &'a [u8]) -> Option<&'a str> {
+    let Some(offset) = field.strip_prefix('/') else {
+        return Some(field.strip_suffix('/').unwrap_or(field));
+    };
+    let entry = long_names.get(offset.trim().parse::<usize>().ok()?..)?;
+    let end = bald_ar::long_name_end(entry, 0).unwrap_or(entry.len());
+    std::str::from_utf8(&entry[..end]).ok()
 }
 
 fn parse_first_linker_member<'a>(body: &'a [u8], index: &mut Vec<(&'a [u8], u64)>) -> Result<()> {

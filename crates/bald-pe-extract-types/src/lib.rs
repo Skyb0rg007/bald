@@ -38,6 +38,25 @@ pub fn coff_local_export_target(value: &[u8]) -> Option<&[u8]> {
 
 pub struct CachedArchive<'a> {
     pub members: Vec<(u64, coff_archive::Member<'a>)>,
+    /// Stored member names, parallel to `members`.
+    pub names: Vec<&'a str>,
+}
+
+impl CachedArchive<'_> {
+    /// The name of the object member at header `offset`: `archive(member)`,
+    /// which stays the same when the archive is rebuilt around it.
+    pub fn object_name(&self, archive: &std::path::Path, offset: u64) -> String {
+        let name = self
+            .members
+            .binary_search_by_key(&offset, |(offset, _)| *offset)
+            .ok()
+            .and_then(|index| self.names.get(index))
+            .filter(|name| !name.is_empty());
+        match name {
+            Some(name) => format!("{}({name})", archive.display()),
+            None => format!("{}(member at {offset:#x})", archive.display()),
+        }
+    }
 }
 
 #[derive(Clone, Default)]
