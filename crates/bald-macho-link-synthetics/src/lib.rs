@@ -37,7 +37,9 @@ pub struct SyntheticRequest<'a> {
 /// The free entries an incremental image's stub or GOT table keeps beyond
 /// its `count` used ones.
 fn slot_reserve(incremental: bool, count: usize) -> usize {
-    if incremental { (count / 4).max(64) } else { 0 }
+    // Patches add entries for new imports and for names newly loaded
+    // through the GOT; an entry is 8 or 12 bytes, so room is cheap.
+    if incremental { (count / 2).max(256) } else { 0 }
 }
 
 pub struct SyntheticSections {

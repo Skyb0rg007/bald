@@ -14,7 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// The room a placed atom may fill, as the full link's layout gave it.
 /// `frames_slack` is [`bald_macho_core::eh_frame_slack`] of the image's
 /// frames, as the layout decided it.
-pub fn slot(atom: &bald_macho_input::MachoSection, frames_slack: bool) -> u64 {
+pub fn slot(atom: &bald_macho_input::MachoSection, frames_slack: u64) -> u64 {
     bald_macho_core::incremental_atom_slot(
         &atom.segname,
         &atom.sectname,

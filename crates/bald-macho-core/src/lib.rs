@@ -396,7 +396,7 @@ pub fn incremental_atom_slot(
     sectname: &str,
     flags: u32,
     size: u64,
-    frames_slack: bool,
+    frames_slack: u64,
 ) -> u64 {
     if flags & bald_macho::S_ATTR_PURE_INSTRUCTIONS != 0 {
         return bald_input_types::incremental_slot_of(size);
@@ -405,10 +405,10 @@ pub fn incremental_atom_slot(
     // with its functions; `__unwind_info` finds each frame by offset, so
     // the gaps slots leave are never walked.
     if segname == "__TEXT" && sectname == "__eh_frame" {
-        return if frames_slack {
-            (size + size / 4 + 32).next_multiple_of(8)
-        } else {
+        return if frames_slack == 0 {
             size
+        } else {
+            (size + size * frames_slack / 1000 + 32).next_multiple_of(8)
         };
     }
     let plain = matches!(flags & bald_macho::SECTION_TYPE, 0 | 1);
@@ -493,11 +493,16 @@ pub fn incremental_reserve(section: &OutSec) -> u64 {
 /// `__eh_frame`, which the section must stay within.
 const FRAMES_LIMIT: u64 = 1 << 24;
 
-/// Whether `frames` bytes of DWARF frames get slack in an incremental
-/// image: only while, a quarter larger, they stay well within the offsets
-/// compact unwind can name.
-pub fn eh_frame_slack(frames: u64) -> bool {
-    frames + frames / 4 + (1 << 20) < FRAMES_LIMIT
+/// The slack, in thousandths, `frames` bytes of DWARF frames get in an
+/// incremental image: half the room left under the offsets compact unwind
+/// can name, less a margin, and at most a quarter. The other half is the
+/// section's reserve.
+pub fn eh_frame_slack(frames: u64) -> u64 {
+    let room = FRAMES_LIMIT.saturating_sub(frames + (1 << 20));
+    if frames == 0 {
+        return 250;
+    }
+    (room / 2 * 1000 / frames).min(250)
 }
 
 /// The largest room any of a laid-out section's atoms takes.

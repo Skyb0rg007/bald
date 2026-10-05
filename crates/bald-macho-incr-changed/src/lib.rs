@@ -76,15 +76,28 @@ pub fn changed_objects(
         .flat_map(|rename| rename.renamed.iter().cloned())
         .collect();
     for changed in &changes.files {
-        let file = (snapshot.files.iter())
-            .find(|file| file.path == changed.cache_path)
-            .ok_or_else(|| {
-                format!(
-                    "{}, a changed input, is not an object or archive the link recorded",
-                    changed.cache_path
-                )
-            })?;
         let data: &'static [u8] = changed.data;
+        // rustc deletes the object it writes for each link (symbols.o) as
+        // soon as the link returns, before the snapshot is taken: a loose
+        // object the state holds is found by its name there.
+        let file = (snapshot.files.iter()).find(|file| file.path == changed.cache_path);
+        let Some(file) = file else {
+            let index = (!data.starts_with(bald_ar::ARCHIVE_MAGIC))
+                .then(|| index_of(&changed.cache_path))
+                .flatten()
+                .ok_or_else(|| {
+                    format!(
+                        "{}, a changed input, is not an object or archive the link recorded",
+                        changed.cache_path
+                    )
+                })?;
+            objects.push(Changed {
+                index,
+                name: changed.path.clone(),
+                data,
+            });
+            continue;
+        };
         if !file.archive {
             let index = index_of(&changed.cache_path).ok_or("a changed object was not linked")?;
             objects.push(Changed {
