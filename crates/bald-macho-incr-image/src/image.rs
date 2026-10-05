@@ -3,7 +3,6 @@
 //! can rewrite them.
 
 use std::fs::File;
-use std::os::unix::fs::FileExt as _;
 
 const LC_SEGMENT_64: u32 = 0x19;
 const LC_SYMTAB: u32 = 0x2;
@@ -118,13 +117,13 @@ impl OutputImage {
     /// with a symbol table: what an incremental bald link writes.
     pub fn read(file: &File) -> Option<Self> {
         let mut head = vec![0; 32];
-        file.read_exact_at(&mut head, 0).ok()?;
+        read_exact_at(file, &mut head, 0).ok()?;
         if u32_at(&head, 0)? != bald_macho::MH_MAGIC_64 {
             return None;
         }
         let commands = u32_at(&head, 16)? as usize;
         head.resize(32 + u32_at(&head, 20)? as usize, 0);
-        file.read_exact_at(&mut head[32..], 32).ok()?;
+        read_exact_at(file, &mut head[32..], 32).ok()?;
         let (mut uuid_field, mut symtab, mut dysymtab, mut dyld_info) = (None, None, None, None);
         let mut segments = Vec::new();
         let mut sections = Vec::new();
@@ -262,15 +261,44 @@ impl OutputImage {
     /// Read `len` bytes at file offset `at`.
     pub fn read_at(file: &File, at: u64, len: usize) -> Option<Vec<u8>> {
         let mut bytes = vec![0; len];
-        file.read_exact_at(&mut bytes, at).ok()?;
+        read_exact_at(file, &mut bytes, at).ok()?;
         Some(bytes)
     }
+}
+
+#[cfg(not(unix))]
+pub fn read_ahead(_file: &std::fs::File, _ranges: &[(u64, u64)]) {}
+
+/// Fill `bytes` from file offset `at`.
+#[cfg(unix)]
+pub fn read_exact_at(file: &File, bytes: &mut [u8], at: u64) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt as _;
+    file.read_exact_at(bytes, at)
+}
+
+/// Fill `bytes` from file offset `at`.
+#[cfg(windows)]
+pub fn read_exact_at(file: &File, mut bytes: &mut [u8], mut at: u64) -> std::io::Result<()> {
+    use std::os::windows::fs::FileExt as _;
+    while !bytes.is_empty() {
+        match file.seek_read(bytes, at) {
+            Ok(0) => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => {
+                bytes = &mut bytes[n..];
+                at += n as u64;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 /// Ask the system to read the file's `ranges` (offset, length) into its
 /// cache in the background. A large output's pages often leave the cache
 /// soon after the link that wrote them, and a patch reading them one by
 /// one would wait on each.
+#[cfg(unix)]
 pub fn read_ahead(file: &std::fs::File, ranges: &[(u64, u64)]) {
     use std::os::fd::AsRawFd as _;
     for &(offset, len) in ranges {

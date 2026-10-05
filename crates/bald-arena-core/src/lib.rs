@@ -314,7 +314,9 @@ impl AlignArena {
     /// the main thread, keeps huge pages for every 2 MiB block, since a
     /// single worker uses each page it faults and small pages cost it 1,800
     /// extra faults on a 20 ms link.
+    #[cfg(unix)]
     const WIDE_WORKERS: usize = 4;
+    #[cfg(unix)]
     fn huge_advice_min() -> usize {
         // Off a pool there is no index, so this never starts the global pool.
         let wide = rayon::current_thread_index().is_some()

@@ -1,9 +1,9 @@
 //! The existing output's pages a patch changes, as they were and as they
 //! become, read from the file on first touch.
 
+use crate::image::read_exact_at;
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::os::unix::fs::FileExt as _;
 
 /// The code-signing page size, which the overlay's pages match.
 pub const PAGE: u64 = 1 << bald_macho::CS_PAGE_SIZE_LOG2;
@@ -42,7 +42,7 @@ impl<'a> Overlay<'a> {
                 .filter(|&len| len > 0)?;
             let mut bytes = vec![0; len as usize];
             let present = self.file_len.saturating_sub(start).min(len) as usize;
-            self.file.read_exact_at(&mut bytes[..present], start).ok()?;
+            read_exact_at(self.file, &mut bytes[..present], start).ok()?;
             // A page the old file does not wholly hold is always written,
             // so that the file grows without holes.
             let before = if present == bytes.len() {
@@ -76,7 +76,7 @@ impl<'a> Overlay<'a> {
                 let start = index * PAGE;
                 let mut bytes = vec![0; PAGE as usize];
                 let present = file_len.saturating_sub(start).min(PAGE) as usize;
-                file.read_exact_at(&mut bytes[..present], start).ok()?;
+                read_exact_at(file, &mut bytes[..present], start).ok()?;
                 Some((index, bytes))
             })
             .collect::<Option<_>>()?;
@@ -149,7 +149,7 @@ impl<'a> Overlay<'a> {
     /// patch.
     pub fn read_original(&self, at: u64, len: usize) -> Option<Vec<u8>> {
         let mut bytes = vec![0; len];
-        self.file.read_exact_at(&mut bytes, at).ok()?;
+        read_exact_at(self.file, &mut bytes, at).ok()?;
         Some(bytes)
     }
 

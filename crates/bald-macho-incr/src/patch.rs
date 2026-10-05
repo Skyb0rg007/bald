@@ -2,6 +2,7 @@
 //! the tables they appear in, re-sign, and record the new state.
 
 use bald_fast_relink_plan::ForeignChanges;
+use bald_input_cache_io::write_all_at;
 use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;
 use bald_macho_incr_changed::{Changes, changed_objects};
@@ -14,7 +15,6 @@ use bald_macho_incr_state::{
 };
 use bald_macho_patch_snapshot::{MemberKind, MemberRecord, ObjectRecord, Snapshot};
 use bald_output_io::OutputTransaction;
-use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 
 pub struct PatchRequest<'a, 'link, 'cache> {
@@ -343,7 +343,7 @@ pub fn patch(
         let at = index * bald_macho_incr_image::overlay::PAGE;
         if run.is_empty() || run_start + run.len() as u64 != at || run.len() >= 8 << 20 {
             if !run.is_empty() {
-                io(file.write_all_at(&run, run_start))?;
+                io(write_all_at(&file, &run, run_start))?;
             }
             run.clear();
             run_start = at;
@@ -351,9 +351,9 @@ pub fn patch(
         run.extend_from_slice(page);
     }
     if !run.is_empty() {
-        io(file.write_all_at(&run, run_start))?;
+        io(write_all_at(&file, &run, run_start))?;
     }
-    io(file.write_all_at(&signature, tail.code_limit))?;
+    io(write_all_at(&file, &signature, tail.code_limit))?;
     io(file.set_len(tail.code_limit + signature.len() as u64))?;
     bald_input_cache_io::touch_modified(request.output)
         .map_err(|_| "the output cannot be touched")?;
