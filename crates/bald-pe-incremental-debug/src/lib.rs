@@ -38,6 +38,8 @@ struct Section {
     chunks: Vec<(usize, usize, usize)>,
     relocs: Vec<Reloc>,
     protected: Vec<(usize, usize)>,
+    /// What `shape` proves about this section, so a mismatch can name it.
+    proof: [u8; 16],
 }
 pub struct Context {
     sections: Vec<Section>,
@@ -164,7 +166,8 @@ pub fn prove_symbols(
     Some(())
 }
 /// The object's identity apart from editable bytes, or why it cannot patch.
-fn shape(o: &CoffObject<'_>, c: &Context) -> Result<[u8; 16], &'static str> {
+/// Returns the header-and-symbol proof and one proof per section.
+fn shape(o: &CoffObject<'_>, c: &Context) -> Result<([u8; 16], Vec<[u8; 16]>), &'static str> {
     const RANGE: &str = "a relocation or symbol is out of range";
     if o.sections.len() != c.sections.len() {
         return Err("its section count changed");
@@ -178,9 +181,15 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Result<[u8; 16], &'static str> {
         .flat_map(|s| &s.relocs)
         .map(|r| (r.symbol, r.kind))
         .collect();
+    let mut head = Vec::new();
+    prove_header(&mut head, o);
+    let mut proofs = Vec::with_capacity(o.sections.len());
     let mut out = Vec::new();
-    prove_header(&mut out, o);
     for (si, s) in o.sections.iter().enumerate() {
+        if si > 0 {
+            proofs.push(hash(&out).to_le_bytes());
+            out.clear();
+        }
         let cached = &c.sections[si];
         let bytes = o.section_data(s);
         blob(&mut out, o.section_name_at(si));
@@ -258,7 +267,10 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Result<[u8; 16], &'static str> {
             blob(&mut out, bytes.get(a..b).ok_or(RANGE)?);
         }
     }
-    prove_symbols(&mut out, o, |section, aux| {
+    if !o.sections.is_empty() {
+        proofs.push(hash(&out).to_le_bytes());
+    }
+    prove_symbols(&mut head, o, |section, aux| {
         let s = c.sections.get(section)?;
         if s.editable || s.debug {
             aux.get_mut(..4)?
@@ -271,7 +283,7 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Result<[u8; 16], &'static str> {
         Some(())
     })
     .ok_or(RANGE)?;
-    Ok(hash(&out).to_le_bytes())
+    Ok((hash(&head).to_le_bytes(), proofs))
 }
 fn apply(o: &CoffObject<'_>, si: usize, c: &Context) -> Option<Vec<u8>> {
     let section = &c.sections[si];
@@ -464,6 +476,7 @@ pub fn record(
             chunks,
             relocs,
             protected: windows,
+            proof: [0; 16],
         });
     }
     // .pdata is sorted after relocation. Match each original record by its
@@ -509,7 +522,11 @@ pub fn record(
         }
         c.sections[si].chunks = chunks;
     }
-    c.proof = shape(o, &c).ok()?;
+    let (proof, sections) = shape(o, &c).ok()?;
+    c.proof = proof;
+    for (section, proof) in c.sections.iter_mut().zip(sections) {
+        section.proof = proof;
+    }
     Some(encode(&c))
 }
 fn encode(c: &Context) -> Vec<u8> {
@@ -582,6 +599,7 @@ fn encode(c: &Context) -> Vec<u8> {
             put(&mut out, a);
             put(&mut out, b);
         }
+        out.extend_from_slice(&s.proof);
     }
     out
 }
@@ -698,6 +716,7 @@ fn decode(bytes: &[u8]) -> Option<Context> {
             });
         }
         let protected = c.ranges(len)?;
+        let proof = c.array::<16>()?;
         sections.push(Section {
             placement,
             len,
@@ -708,6 +727,7 @@ fn decode(bytes: &[u8]) -> Option<Context> {
             chunks,
             relocs,
             protected,
+            proof,
         });
     }
     if !c.is_done() {
@@ -744,11 +764,27 @@ pub fn prepare(
     o: &CoffObject<'_>,
     encoded: &[u8],
     image: &[u8],
-) -> Result<Patch, &'static str> {
+) -> Result<Patch, String> {
     const RANGE: &str = "a recorded contribution is out of range";
     let mut context = decode(encoded).ok_or("it has no recorded patch state")?;
-    if shape(o, &context)? != context.proof {
-        return Err("its headers, symbols, relocation targets or fixed data changed");
+    let (head, sections) = shape(o, &context)?;
+    if let Some(si) = (0..sections.len()).find(|&si| sections[si] != context.sections[si].proof) {
+        let s = &context.sections[si];
+        let what = if s.editable {
+            "relocation targets or protected bytes"
+        } else if s.debug {
+            "header"
+        } else {
+            "bytes or relocations"
+        };
+        return Err(format!(
+            "section {} ({}) changed its {what}",
+            si + 1,
+            String::from_utf8_lossy(o.section_name_at(si))
+        ));
+    }
+    if head != context.proof {
+        return Err("its header or symbols changed".into());
     }
     let mut writes = Vec::new();
     let mut sizes = Vec::new();
@@ -776,7 +812,7 @@ pub fn prepare(
                 .and_then(|end| bytes.get(input..end))
                 .ok_or(RANGE)?;
             if is(o.section_name_at(si), b".pdata") && before.get(..4) != replacement.get(..4) {
-                return Err("an unwind record's function moved");
+                return Err("an unwind record's function moved".into());
             }
             if before != replacement {
                 writes.push((output, replacement.to_vec()));
