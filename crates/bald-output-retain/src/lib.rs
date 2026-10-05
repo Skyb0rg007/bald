@@ -63,12 +63,9 @@ pub fn restore(output: &Path, cache: &Path, size: u64, mtime_ns: u64) -> bool {
     let Ok(metadata) = std::fs::metadata(&kept) else {
         return false;
     };
-    let kept_mtime = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|since| since.as_nanos());
-    metadata.len() == size && kept_mtime == Some(u128::from(mtime_ns)) && clone(&kept, output)
+    // The cache measures times as this helper does (from 1601 on Windows).
+    let kept_mtime = bald_input_name::metadata_identity(&metadata).mtime_ns;
+    metadata.len() == size && kept_mtime == mtime_ns && clone(&kept, output)
 }
 
 /// Drop the kept copy, when the cache it belongs to is no longer good.

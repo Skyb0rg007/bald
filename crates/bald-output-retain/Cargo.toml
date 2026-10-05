@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 libc.workspace = true
+bald-input-name = { path = "../bald-input-name" }
 
 [lints]
 workspace = true

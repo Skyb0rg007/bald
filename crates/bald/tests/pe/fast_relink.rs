@@ -144,7 +144,10 @@ fn null_touch_changed_input_and_side_output_recovery() {
         "app.exe.bald-cache.pe-outputs",
     ] {
         fs::remove_file(t.path(name)).unwrap();
-        assert!(!null(&link(&t, &o, &[])), "missing {name}");
+        // Windows restores a deleted image or PDB from the copy kept beside
+        // the cache (see deleted_outputs_are_restored_from_the_kept_copies).
+        let restored = cfg!(windows) && (name.ends_with(".exe") || name.ends_with(".pdb"));
+        assert_eq!(null(&link(&t, &o, &[])), restored, "missing {name}");
         assert_eq!(read(&t, "app.exe"), image);
         assert_eq!(read(&t, "app.pdb"), pdb);
         assert!(null(&link(&t, &o, &[])));
