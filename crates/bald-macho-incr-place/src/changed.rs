@@ -123,46 +123,63 @@ pub fn changed_objects(
     })
 }
 
-/// Recorded object `index`, as this link reads it: an object that did not
-/// change but that the changed ones now need more of, such as a definition
-/// dead stripping left out before.
-pub fn load_object(
+/// Recorded objects `indices`, as this link reads them: objects that did
+/// not change but that the changed ones now need more of, such as
+/// definitions dead stripping left out before. Each archive is mapped and
+/// parsed once.
+pub fn load_objects(
     context: &InputContext<'_>,
     state: &StateView<'_>,
-    index: usize,
+    indices: &[usize],
     renamed: &[(String, String)],
-) -> Result<Changed, String> {
-    let recorded = state.object_name(index);
-    let name = (renamed.iter())
-        .find(|(old, _)| old == recorded)
-        .map_or(recorded, |(_, new)| new.as_str())
-        .to_owned();
-    let member = name.strip_suffix(')').and_then(|rest| rest.split_once('('));
-    let Some((archive, _)) = member else {
-        let data = std::fs::read(&name).map_err(|_| format!("{name} cannot be read"))?;
-        return Ok(Changed {
-            index,
-            name,
-            data: Box::leak(data.into_boxed_slice()),
-        });
+) -> Result<Vec<Changed>, String> {
+    let map = |path: &str| -> Result<&'static [u8], String> {
+        let file = std::fs::File::open(path).map_err(|_| format!("{path} cannot be read"))?;
+        // SAFETY: a read-only view of an input, as every link takes.
+        let map =
+            unsafe { memmap2::Mmap::map(&file) }.map_err(|_| format!("{path} cannot be read"))?;
+        Ok(&Box::leak(Box::new(map))[..])
     };
-    let data: &'static [u8] = Box::leak(
-        std::fs::read(archive)
-            .map_err(|_| format!("{archive} cannot be read"))?
-            .into_boxed_slice(),
-    );
-    let path: &'static str = Box::leak(archive.to_owned().into_boxed_str());
-    let members = bald_input_archive::parse_archive(context, path, data, false)
-        .map_err(|_| format!("{archive} does not parse"))?;
-    let found = (members.iter())
-        .find(|member| member.name == name)
-        .ok_or_else(|| format!("{name} is no longer in its archive"))?;
-    let start = (found.data.as_ptr() as usize)
-        .checked_sub(data.as_ptr() as usize)
-        .ok_or("an archive member lies outside its archive")?;
-    Ok(Changed {
-        index,
-        name,
-        data: &data[start..start + found.data.len()],
-    })
+    let mut archives: rustc_hash::FxHashMap<String, rustc_hash::FxHashMap<String, &'static [u8]>> =
+        rustc_hash::FxHashMap::default();
+    let mut loaded = Vec::with_capacity(indices.len());
+    for &index in indices {
+        let recorded = state.object_name(index);
+        let name = (renamed.iter())
+            .find(|(old, _)| old == recorded)
+            .map_or(recorded, |(_, new)| new.as_str())
+            .to_owned();
+        let member = name.strip_suffix(')').and_then(|rest| rest.split_once('('));
+        let Some((archive, _)) = member else {
+            loaded.push(Changed {
+                index,
+                data: map(&name)?,
+                name,
+            });
+            continue;
+        };
+        if !archives.contains_key(archive) {
+            let data = map(archive)?;
+            let path: &'static str = Box::leak(archive.to_owned().into_boxed_str());
+            let members = bald_input_archive::parse_archive(context, path, data, false)
+                .map_err(|_| format!("{archive} does not parse"))?;
+            // Each member's bytes, as a slice of the mapping, which lives on.
+            let by_name = (members.iter())
+                .filter_map(|member| {
+                    let start =
+                        (member.data.as_ptr() as usize).checked_sub(data.as_ptr() as usize)?;
+                    Some((
+                        member.name.to_owned(),
+                        data.get(start..start + member.data.len())?,
+                    ))
+                })
+                .collect();
+            archives.insert(archive.to_owned(), by_name);
+        }
+        let data = *archives[archive]
+            .get(&name)
+            .ok_or_else(|| format!("{name} is no longer in its archive"))?;
+        loaded.push(Changed { index, name, data });
+    }
+    Ok(loaded)
 }

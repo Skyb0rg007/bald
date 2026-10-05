@@ -100,34 +100,29 @@ pub fn patch(
             &new_imports,
         ) {
             Ok(mini) => break mini,
-            Err(bald_macho_incr_place::place::Refusal::Imports(names)) => {
-                rounds += 1;
-                if rounds > 4 {
-                    return Err("the changed objects keep needing more imports".into());
-                }
-                new_imports.extend(crate::imports::resolve(
-                    request.context,
-                    &image,
-                    &request.dylibs,
-                    &names,
-                )?);
-            }
             Err(bald_macho_incr_place::place::Refusal::Fail(reason)) => return Err(reason),
-            Err(bald_macho_incr_place::place::Refusal::Pull(pull)) => {
+            Err(bald_macho_incr_place::place::Refusal::More { pull, imports }) => {
                 rounds += 1;
                 if rounds > 4 {
-                    return Err("the changed objects keep needing more dropped definitions".into());
+                    return Err("the changed objects keep needing more".into());
                 }
-                for index in pull {
-                    if changed.iter().all(|object| object.index != index) {
-                        changed.push(bald_macho_incr_place::changed::load_object(
-                            request.context,
-                            &state,
-                            index,
-                            &renamed,
-                        )?);
-                    }
+                if !imports.is_empty() {
+                    new_imports.extend(crate::imports::resolve(
+                        request.context,
+                        &image,
+                        &request.dylibs,
+                        &imports,
+                    )?);
                 }
+                let pull: Vec<usize> = (pull.into_iter())
+                    .filter(|&index| changed.iter().all(|object| object.index != index))
+                    .collect();
+                changed.extend(bald_macho_incr_place::changed::load_objects(
+                    request.context,
+                    &state,
+                    &pull,
+                    &renamed,
+                )?);
             }
         }
     };
@@ -319,15 +314,25 @@ fn next_state(
             continue;
         };
         let spelled = String::from_utf8_lossy(mini.names.get(name)).into_owned();
-        let flags = state
+        let mut flags = state
             .global(&spelled)
             .map_or(GlobalState::SEEN_OUTSIDE, |global| global.flags);
+        // A thunked function keeps its address, which the thunk holds.
+        let thunk = mini.thunks.iter().find(|thunk| thunk.name == name);
+        if thunk.is_some() {
+            flags |= GlobalState::THUNK;
+        }
         globals.push(GlobalState {
-            addr: bald_macho_reloc_target::final_addr(
-                &mini.out_secs,
-                &mini.placements,
-                &mini.objects,
-                def,
+            addr: thunk.map_or_else(
+                || {
+                    bald_macho_reloc_target::final_addr(
+                        &mini.out_secs,
+                        &mini.placements,
+                        &mini.objects,
+                        def,
+                    )
+                },
+                |thunk| thunk.at,
             ),
             definer: changed[obj.index()].index as u32,
             name: spelled,

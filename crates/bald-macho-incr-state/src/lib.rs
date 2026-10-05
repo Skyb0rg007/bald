@@ -50,6 +50,9 @@ impl GlobalState {
     pub const SEEN_OUTSIDE: u8 = 1;
     /// A weak definition.
     pub const WEAK: u8 = 2;
+    /// Its address holds a thunk to its code, which a patch moved: a
+    /// 12-byte branch a later patch may point elsewhere.
+    pub const THUNK: u8 = 4;
 }
 
 /// A name bound to a dylib, with the image's slots for it (0 for none).
@@ -360,11 +363,16 @@ impl<'a> StateView<'a> {
 
     /// The index of the global named `name`.
     pub fn global_index(&self, name: &str) -> Option<usize> {
+        self.global_index_bytes(name.as_bytes())
+    }
+
+    /// The index of the global whose name is `name`.
+    pub fn global_index_bytes(&self, name: &[u8]) -> Option<usize> {
         let (mut low, mut high) = (0, self.global_count());
         while low < high {
             let middle = (low + high) / 2;
             let record = self.record(1, GLOBAL, middle);
-            match self.name_bytes(record).cmp(name.as_bytes()) {
+            match self.name_bytes(record).cmp(name) {
                 std::cmp::Ordering::Less => low = middle + 1,
                 std::cmp::Ordering::Greater => high = middle,
                 std::cmp::Ordering::Equal => return Some(middle),

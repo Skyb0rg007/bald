@@ -315,27 +315,38 @@ pub fn apply_relocs_arm64(
                 let off = (s & 0xfff) as u32;
                 let mut output = relocation_field32(out, field, &obj.name)?;
                 let insn = output.read_le();
-                // The imm12 of an unsigned-offset LDR/STR counts ACCESS UNITS,
-                // not bytes, so the byte offset has to be shifted down by the
-                // access size. An ADD immediate counts bytes and is left alone.
-                //
-                // For the integer forms the shift is the size field alone. The
-                // SIMD&FP forms (V, bit 26) extend it with opc<1> (bit 23): a
-                // 128-bit `ldr q` encodes size = 00 with opc<1> = 1.
-                let is_ldst = (insn & 0x3b00_0000) == 0x3900_0000;
-                let scaled = if is_ldst {
-                    let size = (insn >> 30) & 3;
-                    let simd = (insn >> 26) & 1 == 1;
-                    let shift = if simd {
-                        (((insn >> 23) & 1) << 2) | size
-                    } else {
-                        size
-                    };
-                    off >> shift
+                // A thread variable this image defines, with no __thread_ptrs
+                // slot (an incremental patch adds none), is addressed directly,
+                // as ld64 relaxes it: `ldr xT, [xN, slot]` becomes
+                // `add xT, xN, descriptor`.
+                if rtype == ARM64_RELOC_TLVP_LOAD_PAGEOFF12
+                    && tlv_target.is_none()
+                    && insn & 0xffc0_0000 == 0xf940_0000
+                {
+                    output.write_le(0x9100_0000 | (off << 10) | (insn & 0x3ff));
                 } else {
-                    off
-                };
-                output.write_le(bald_aarch64_encoding::patch_field(insn, 10, 12, scaled));
+                    // The imm12 of an unsigned-offset LDR/STR counts ACCESS UNITS,
+                    // not bytes, so the byte offset has to be shifted down by the
+                    // access size. An ADD immediate counts bytes and is left alone.
+                    //
+                    // For the integer forms the shift is the size field alone. The
+                    // SIMD&FP forms (V, bit 26) extend it with opc<1> (bit 23): a
+                    // 128-bit `ldr q` encodes size = 00 with opc<1> = 1.
+                    let is_ldst = (insn & 0x3b00_0000) == 0x3900_0000;
+                    let scaled = if is_ldst {
+                        let size = (insn >> 30) & 3;
+                        let simd = (insn >> 26) & 1 == 1;
+                        let shift = if simd {
+                            (((insn >> 23) & 1) << 2) | size
+                        } else {
+                            size
+                        };
+                        off >> shift
+                    } else {
+                        off
+                    };
+                    output.write_le(bald_aarch64_encoding::patch_field(insn, 10, 12, scaled));
+                }
             }
             ARM64_RELOC_POINTER_TO_GOT => {
                 // The value of the GOT slot itself: pc-relative 32-bit (used in

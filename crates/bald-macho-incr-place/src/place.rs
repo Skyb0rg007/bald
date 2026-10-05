@@ -3,11 +3,14 @@
 //! image, their live atoms found and placed in the room the image kept.
 
 use crate::changed::Changed;
-use crate::record::{atom_key, defines_external, slot};
-use bald_macho::ARM64_RELOC_ADDEND;
+use crate::record::{defines_external, slot};
 use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, Placement};
-use bald_macho_ids::{AtomId, DylibOrdinal, InputSectionId, OutputSectionId};
-use bald_macho_incr_state::{AtomState, StateView};
+use bald_macho_ids::{AtomId, DylibOrdinal, OutputSectionId};
+use bald_macho_incr_live::match_atoms::{
+    anchor_atoms, literal, literal_index, resolve_names, skipped,
+};
+use bald_macho_incr_live::{atom_key, atom_symbols, live_atoms};
+use bald_macho_incr_state::{AtomState, GlobalState, StateView};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -32,6 +35,8 @@ pub struct Mini {
     pub imports: Imports,
     pub import_ordinal: FxHashMap<NameId, DylibOrdinal>,
     pub weak_imports: FxHashSet<NameId>,
+    /// Functions other objects reach at an address their code left.
+    pub thunks: Vec<Thunk>,
     pub placements: MachoPlacements,
     pub out_secs: Vec<OutSec>,
     /// Each placed atom's new state, by (object, atom).
@@ -42,16 +47,28 @@ pub struct Mini {
     pub cursors: Vec<u64>,
 }
 
+/// The room a thunk takes: `adrp`, `add` and `br`, or a `b` padded out.
+pub const THUNK_SIZE: u64 = 12;
+
+/// A branch at `at`, the address `name` keeps, to its code at `target`.
+#[derive(Clone, Copy)]
+pub struct Thunk {
+    pub name: NameId,
+    pub at: u64,
+    pub target: u64,
+}
+
 /// Why the changed objects cannot be placed as they are.
 pub enum Refusal {
     /// The link must run in full, for this reason.
     Fail(String),
-    /// These recorded objects define names the changed ones need but the
-    /// image dropped: place them too, and try again.
-    Pull(Vec<usize>),
-    /// The changed objects import these names, which the image does not:
-    /// find their dylibs, and try again.
-    Imports(Vec<String>),
+    /// The changed objects need more: `pull`, recorded objects that define
+    /// names the image dropped, to place too; and `imports`, names the image
+    /// does not import, whose dylibs to find. Then try again.
+    More {
+        pull: Vec<usize>,
+        imports: Vec<String>,
+    },
 }
 
 impl From<String> for Refusal {
@@ -68,12 +85,6 @@ impl From<&str> for Refusal {
 
 fn fail<T>(message: impl Into<String>) -> Result<T, Refusal> {
     Err(Refusal::Fail(message.into()))
-}
-
-/// Whether a section's atoms are literals another object's may be folded
-/// into, so that a pinned one keeps its bytes.
-fn literal(flags: u32) -> bool {
-    matches!(flags & bald_macho::SECTION_TYPE, 2 | 3 | 4 | 0xe)
 }
 
 /// `old_bytes(address, len)` reads the image as it is; `new_imports` are
@@ -112,7 +123,6 @@ pub fn prepare(
     }
     let used =
         |global: usize| state.users(global) > changed_users.get(&global).copied().unwrap_or(0);
-    let used_outside = |name: &str| state.global_index(name).is_some_and(used);
 
     let symbol_count = objects.iter().map(|object| object.symbols.len()).sum();
     let mut names = NameTable::with_capacity(symbol_count);
@@ -130,6 +140,10 @@ pub fn prepare(
         ))
     };
     let text = |name: NameId| String::from_utf8_lossy(names.get(name)).into_owned();
+    // Each name's recorded global, looked up once: every pass below asks.
+    let resolved = resolve_names(&names, &objects, &name_of, state);
+    let global_index = |name: NameId| resolved[name.index()].map(|index| index as usize);
+    let global_of = |name: NameId| global_index(name).map(|index| state.global_at(index));
 
     // What the changed objects define, which must not take a name from an
     // object that did not change, nor give one up that such an object uses.
@@ -143,7 +157,7 @@ pub fn prepare(
             if symbol.is_weak_def() {
                 return fail(format!("{} defines weak {}", object.name, text(name)));
             }
-            match state.global(&text(name)) {
+            match global_of(name) {
                 Some(global) if !old_set.contains(&global.definer) => {
                     return fail(format!(
                         "{} defines {}, defined elsewhere",
@@ -170,10 +184,13 @@ pub fn prepare(
             }
         }
     }
-    let defined: FxHashSet<String> = globals.keys().map(|&name| text(name)).collect();
+    let defined: FxHashSet<usize> = globals
+        .keys()
+        .filter_map(|&name| global_index(name))
+        .collect();
     for index in old.iter().flat_map(|&object| state.defines(object)) {
         let global = state.global_at(index);
-        if !defined.contains(global.name) && used(index) {
+        if !defined.contains(&index) && used(index) {
             return fail(format!(
                 "{} is no longer defined, and other objects use it",
                 global.name
@@ -198,7 +215,7 @@ pub fn prepare(
                 continue;
             }
             let spelled = text(name);
-            if let Some(global) = state.global(&spelled) {
+            if let Some(global) = global_of(name) {
                 if old_set.contains(&global.definer) || global.definer == u32::MAX {
                     return fail(format!(
                         "{} needs {spelled}, which the image does not hold",
@@ -238,15 +255,15 @@ pub fn prepare(
             }
         }
     }
-    if !pull.is_empty() {
+    if !(pull.is_empty() && missing.is_empty()) {
         pull.sort_unstable();
         pull.dedup();
-        return Err(Refusal::Pull(pull));
-    }
-    if !missing.is_empty() {
         missing.sort_unstable();
         missing.dedup();
-        return Err(Refusal::Imports(missing));
+        return Err(Refusal::More {
+            pull,
+            imports: missing,
+        });
     }
     // A defined name loaded through the GOT needs the slot the image has.
     for &name in globals.keys() {
@@ -255,7 +272,15 @@ pub fn prepare(
         }
     }
 
-    let mut live = live_atoms(&objects, &globals, &object_names, state, &old, split)?;
+    let mut live = live_atoms(
+        &objects,
+        &globals,
+        &object_names,
+        &|name| global_of(name).is_some_and(|global| global.addr != 0),
+        state,
+        &old,
+        split.dead_strip,
+    );
     // Each object keeps the frames of its live functions, as the full link
     // keeps them; its pruned `__eh_frame` is then live if anything is left.
     bald_macho_eh_prune::prune_eh_frame(&mut objects, |atom| {
@@ -272,7 +297,7 @@ pub fn prepare(
         .map(|index| {
             let section = state.section(index);
             OutSec {
-                zerofill: matches!(section.flags & bald_macho::SECTION_TYPE, 0x1 | 0xc),
+                zerofill: matches!(section.flags & bald_macho::SECTION_TYPE, 0x1 | 0xc | 0x12),
                 segname: section.segname,
                 sectname: section.sectname,
                 flags: section.flags,
@@ -292,18 +317,34 @@ pub fn prepare(
     let mut placements = MachoPlacements::new(objects.iter().map(|object| object.sections.len()));
     let mut placed = Vec::new();
     let mut old_ranges = Vec::new();
+    let mut literals: FxHashMap<usize, FxHashMap<Vec<u8>, u64>> = FxHashMap::default();
+    let old_atoms: Vec<Vec<AtomState>> = (old.iter())
+        .map(|&index| state.atoms(index).collect())
+        .collect();
+    for atoms in &old_atoms {
+        old_ranges.extend(atoms.iter().map(|atom| (atom.addr, atom.addr + atom.slot)));
+    }
+    let mut taken: Vec<Vec<bool>> = (old_atoms.iter())
+        .map(|atoms| vec![false; atoms.len()])
+        .collect();
+    let symbols_by_atom: Vec<Vec<Vec<usize>>> = objects.iter().map(atom_symbols).collect();
+    let anchors = anchor_atoms(
+        &objects,
+        &symbols_by_atom,
+        &|object, symbol| global_index(name_of(object, symbol)),
+        &live,
+        &old,
+        &old_atoms,
+        &mut taken,
+        state,
+        &out_secs,
+    );
     for (object_index, object) in objects.iter().enumerate() {
-        let old_atoms: Vec<AtomState> = state.atoms(old[object_index]).collect();
-        old_ranges.extend(
-            old_atoms
-                .iter()
-                .map(|atom| (atom.addr, atom.addr + atom.slot)),
-        );
+        let by_atom = &symbols_by_atom[object_index];
         let mut by_key: FxHashMap<u64, usize> = FxHashMap::default();
-        for (index, atom) in old_atoms.iter().enumerate() {
+        for (index, atom) in old_atoms[object_index].iter().enumerate() {
             by_key.entry(atom.key).or_insert(index);
         }
-        let mut taken = vec![false; old_atoms.len()];
         let mut ranks: FxHashMap<(&str, &str), usize> = FxHashMap::default();
         for (atom_index, atom) in object.sections.iter().enumerate() {
             let rank = ranks
@@ -325,36 +366,65 @@ pub fn prepare(
             // keep no room, and the runtime reads some of them as arrays.
             let room =
                 bald_macho_core::incremental_section(&atom.segname, &atom.sectname, atom.flags);
-            let key = atom_key(object, atom_index, *rank - 1);
+            let symbols = &by_atom[atom_index];
+            let key = atom_key(object, atom_index, *rank - 1, symbols);
             let size = atom.size;
             let need = slot(out_secs[out].flags, size);
             let align = 1u64 << atom.align_pow2.min(16);
-            let pinned = defines_external(object, atom_index)
-                || (object.symbols.iter().enumerate()).any(|(index, symbol)| {
-                    object.sym_sect[index].index() == atom_index
-                        && symbol.is_defined_sect()
-                        && local_got
-                            .contains_key(String::from_utf8_lossy(object.sym_name(symbol)).as_ref())
-                });
+            let pinned = defines_external(object, symbols)
+                || (!local_got.is_empty()
+                    && (symbols.iter()).any(|&index| {
+                        let name = object.sym_name(&object.symbols[index]);
+                        local_got.contains_key(String::from_utf8_lossy(name).as_ref())
+                    }));
             // Its old place, if it fits there, else room past the cursor. A
             // pinned literal may hold another object's folded copy: it is
             // reused only unchanged, and else left as it is.
             let is_literal = literal(atom.flags);
-            let reuse = (by_key.get(&key).copied())
-                .filter(|&old| !taken[old] && old_atoms[old].out_sec as usize == out)
-                .filter(|&old| {
-                    old_atoms[old].slot >= size && old_atoms[old].addr.is_multiple_of(align)
-                })
-                .filter(|&old| {
-                    !(is_literal && old_atoms[old].pinned)
-                        || old_bytes(old_atoms[old].addr, size as usize).as_deref()
-                            == Some(object.section_bytes(atom))
+            // Its old self: the atom where a name it defines was, claimed
+            // up front, else the one of its object with its key.
+            let reuse = anchors
+                .get(&(object_index, atom_index))
+                .copied()
+                .or_else(|| {
+                    (by_key.get(&key).copied())
+                        .map(|index| (object_index, index))
+                        .filter(|&(changed, index)| {
+                            let old_atom = &old_atoms[changed][index];
+                            !taken[changed][index]
+                                && old_atom.out_sec as usize == out
+                                && old_atom.slot >= size
+                                && old_atom.addr.is_multiple_of(align)
+                        })
+                        // A literal may be shared with other objects': it is
+                        // reused only unchanged, and else left as it is.
+                        .filter(|&(changed, index)| {
+                            !is_literal
+                                || old_bytes(old_atoms[changed][index].addr, size as usize)
+                                    .as_deref()
+                                    == Some(object.section_bytes(atom))
+                        })
                 });
+            // A new literal shares an identical one the image holds, as the
+            // full link merges them.
+            let shared = if reuse.is_none() && is_literal {
+                literals
+                    .entry(out)
+                    .or_insert_with(|| {
+                        literal_index(&out_secs[out], state.section(out).cursor, old_bytes)
+                    })
+                    .get(object.section_bytes(atom))
+                    .copied()
+                    .filter(|addr| addr.is_multiple_of(align))
+            } else {
+                None
+            };
             let addr = match reuse {
-                Some(old) => {
-                    taken[old] = true;
-                    old_atoms[old].addr
+                Some((changed, index)) => {
+                    taken[changed][index] = true;
+                    old_atoms[changed][index].addr
                 }
+                None if shared.is_some() => shared.unwrap_or_default(),
                 None if !room => {
                     return fail(format!(
                         "{} changes {},{}",
@@ -371,6 +441,9 @@ pub fn prepare(
                         ));
                     }
                     cursors[out] = addr + need - section.addr;
+                    if is_literal && let Some(index) = literals.get_mut(&out) {
+                        index.insert(object.section_bytes(atom).to_vec(), addr);
+                    }
                     addr
                 }
             };
@@ -383,7 +456,7 @@ pub fn prepare(
                 AtomId::from_indices_unchecked(object_index, atom_index),
                 Some(placement),
             );
-            let slot = reuse.map_or(need, |old| old_atoms[old].slot);
+            let slot = reuse.map_or(need, |(changed, index)| old_atoms[changed][index].slot);
             placed.push((
                 object_index,
                 atom_index,
@@ -399,18 +472,56 @@ pub fn prepare(
         }
     }
     // A name an unchanged object uses, or that a GOT slot holds, keeps its
-    // address: those references are not revisited.
+    // address: those references are not revisited. A function that must
+    // move leaves a thunk there, which every reference but a direct call
+    // from its own object then takes, so that its address stays one.
+    let mut thunks = Vec::new();
     for (&name, &def) in &globals {
-        let Def::Section { .. } = def else { continue };
-        let spelled = text(name);
-        let Some(global) = state.global(&spelled) else {
+        let Def::Section { obj, sect, .. } = def else {
             continue;
         };
-        let held = used_outside(&spelled) || local_got.contains_key(spelled.as_str());
+        let Some(index) = global_index(name) else {
+            continue;
+        };
+        let global = state.global_at(index);
+        let held = used(index) || local_got.contains_key(global.name);
         let addr = bald_macho_reloc_target::final_addr(&out_secs, &placements, &objects, def);
-        if held && addr != global.addr {
-            return fail(format!("{spelled}, which other objects use, would move"));
+        // A name dead stripping dropped had no live reference to keep.
+        if !held || addr == global.addr || global.addr == 0 {
+            continue;
         }
+        let code = placements
+            .get(AtomId::new(obj, sect))
+            .is_some_and(|placement| {
+                out_secs[placement.out_sec.index()].flags & bald_macho::S_ATTR_PURE_INSTRUCTIONS
+                    != 0
+            });
+        let room = if global.flags & GlobalState::THUNK != 0 {
+            THUNK_SIZE
+        } else {
+            (state.atoms(global.definer as usize))
+                .find(|atom| atom.addr <= global.addr && global.addr < atom.addr + atom.slot)
+                .map_or(0, |atom| atom.addr + atom.slot - global.addr)
+        };
+        if !code || room < THUNK_SIZE {
+            return fail(format!(
+                "{}, which other objects use, would move",
+                global.name
+            ));
+        }
+        thunks.push(Thunk {
+            name,
+            at: global.addr,
+            target: addr,
+        });
+    }
+    // Functions closer than a thunk apart cannot both keep theirs.
+    thunks.sort_unstable_by_key(|thunk| thunk.at);
+    if thunks
+        .windows(2)
+        .any(|pair| pair[0].at + THUNK_SIZE > pair[1].at)
+    {
+        return fail("two moved functions are too close for their thunks");
     }
     Ok(Mini {
         objects,
@@ -421,148 +532,11 @@ pub fn prepare(
         imports,
         import_ordinal,
         weak_imports,
+        thunks,
         placements,
         out_secs,
         placed,
         old_ranges,
         cursors,
     })
-}
-
-/// Sections a link never places: they feed the linker's own tables.
-fn skipped(section: &bald_macho_input::MachoSection) -> bool {
-    matches!(section.segname.as_str(), "__LD" | "__DWARF" | "__LLVM")
-        || section.sectname == "__compact_unwind"
-}
-
-/// Which atoms of the changed objects are live: under dead stripping,
-/// those that were live before or define a name the image holds, and what
-/// they reach; else all of them.
-fn live_atoms(
-    objects: &[MachoObject<'static>],
-    globals: &FxHashMap<NameId, Def>,
-    object_names: &ObjectNames,
-    state: &StateView<'_>,
-    old: &[usize],
-    split: Split,
-) -> Result<Vec<Vec<bool>>, Refusal> {
-    let mut live: Vec<Vec<bool>> = (objects.iter())
-        .map(|object| vec![!split.dead_strip; object.sections.len()])
-        .collect();
-    if !split.dead_strip {
-        return Ok(live);
-    }
-    let mut queue = Vec::new();
-    for (object_index, object) in objects.iter().enumerate() {
-        let old_keys: FxHashSet<u64> = state
-            .atoms(old[object_index])
-            .map(|atom| atom.key)
-            .collect();
-        let mut ranks: FxHashMap<(&str, &str), usize> = FxHashMap::default();
-        for (atom_index, atom) in object.sections.iter().enumerate() {
-            let rank = ranks
-                .entry((atom.segname.as_str(), atom.sectname.as_str()))
-                .or_default();
-            *rank += 1;
-            let defines_held_name = (object.symbols.iter().enumerate()).any(|(index, symbol)| {
-                symbol.is_ext()
-                    && symbol.is_defined_sect()
-                    && object.sym_sect[index].index() == atom_index
-                    && state
-                        .global(&String::from_utf8_lossy(object.sym_name(symbol)))
-                        .is_some_and(|global| global.addr != 0)
-            });
-            if defines_held_name || old_keys.contains(&atom_key(object, atom_index, *rank - 1)) {
-                live[object_index][atom_index] = true;
-                queue.push((object_index, atom_index));
-            }
-        }
-    }
-    let lsda = lsda_edges(objects);
-    while let Some((object_index, atom_index)) = queue.pop() {
-        let object = &objects[object_index];
-        let mut reach =
-            |object_index: usize, atom_index: usize, queue: &mut Vec<(usize, usize)>| {
-                if let Some(flag) = live
-                    .get_mut(object_index)
-                    .and_then(|atoms| atoms.get_mut(atom_index))
-                    && !*flag
-                {
-                    *flag = true;
-                    queue.push((object_index, atom_index));
-                }
-            };
-        for relocation in &object.sections[atom_index].relocs {
-            if relocation.r_type() == ARM64_RELOC_ADDEND {
-                continue;
-            }
-            if !relocation.is_extern() {
-                if let Some(target) = InputSectionId::from_macho_ordinal(relocation.symbolnum()) {
-                    reach(object_index, target.index(), &mut queue);
-                }
-                continue;
-            }
-            let symbol_index = relocation.symbolnum() as usize;
-            let Some(symbol) = object.symbols.get(symbol_index) else {
-                continue;
-            };
-            if symbol.is_defined_sect() {
-                reach(
-                    object_index,
-                    object.sym_sect[symbol_index].index(),
-                    &mut queue,
-                );
-            } else {
-                let name = object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
-                    object_index,
-                    symbol_index,
-                ));
-                if let Some(Def::Section { obj, sect, .. }) = globals.get(&name) {
-                    reach(obj.index(), sect.index(), &mut queue);
-                }
-            }
-        }
-        for &(lsda_object, lsda_atom) in lsda.get(&(object_index, atom_index)).into_iter().flatten()
-        {
-            reach(lsda_object, lsda_atom, &mut queue);
-        }
-    }
-    Ok(live)
-}
-
-/// Each function atom's exception table, from its `__compact_unwind` record.
-fn lsda_edges(objects: &[MachoObject<'static>]) -> FxHashMap<(usize, usize), Vec<(usize, usize)>> {
-    let mut edges: FxHashMap<(usize, usize), Vec<(usize, usize)>> = FxHashMap::default();
-    for (object_index, object) in objects.iter().enumerate() {
-        for section in &object.sections {
-            if section.sectname != "__compact_unwind" {
-                continue;
-            }
-            let target = |field: i32| -> Option<usize> {
-                let relocation = section.relocs.iter().find(|r| r.r_address == field)?;
-                if relocation.is_extern() {
-                    let index = relocation.symbolnum() as usize;
-                    object
-                        .symbols
-                        .get(index)?
-                        .is_defined_sect()
-                        .then(|| object.sym_sect[index].index())
-                } else {
-                    InputSectionId::from_macho_ordinal(relocation.symbolnum())
-                        .map(InputSectionId::index)
-                }
-            };
-            for record in 0..(section.size / 32) as i32 {
-                if let (Some(function), Some(lsda)) =
-                    (target(record * 32), target(record * 32 + 24))
-                {
-                    edges
-                        .entry((object_index, function))
-                        .or_default()
-                        .push((object_index, lsda));
-                }
-            }
-        }
-    }
-    edges
 }

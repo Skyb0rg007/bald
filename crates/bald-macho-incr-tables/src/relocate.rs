@@ -56,6 +56,13 @@ pub fn relocate(mini: &Mini, image: &OutputImage) -> Result<Relocated, String> {
     }
     let no_folds = FxHashMap::default();
     let no_weak = FxHashSet::default();
+    // Other objects reach a thunked function at its thunk.
+    let mut globals = std::borrow::Cow::Borrowed(&mini.globals);
+    for thunk in &mini.thunks {
+        globals
+            .to_mut()
+            .insert(thunk.name, bald_macho_core::Def::Common { addr: thunk.at });
+    }
     bald_macho_finish_relocate::relocate(bald_macho_finish_relocate::RelocateInput {
         output: &mut buffer,
         sections: &mini.out_secs,
@@ -63,15 +70,26 @@ pub fn relocate(mini: &Mini, image: &OutputImage) -> Result<Relocated, String> {
         objects: &mini.objects,
         folds: &no_folds,
         object_names: &mini.object_names,
-        globals: &mini.globals,
+        globals: &globals,
         imports: &mini.imports,
         arch: Arch::Arm64,
-        optimize_hints: true,
+        // The hints may rewrite the instructions the thunks' references
+        // are patched in afterwards.
+        optimize_hints: mini.thunks.is_empty(),
         demangle: false,
         weak_defs: &no_weak,
     })
     .map_err(|error| error.to_string())?;
-    let mut writes = Vec::with_capacity(mini.placed.len());
+    if !mini.thunks.is_empty() {
+        bald_macho_incr_thunks::redirect(mini, &mut buffer, &file_offset)?;
+    }
+    let mut writes = Vec::with_capacity(mini.placed.len() + mini.thunks.len());
+    for thunk in &mini.thunks {
+        let at = image
+            .file_offset(thunk.at)
+            .ok_or("a thunk lies outside the file")?;
+        writes.push((at, bald_macho_incr_thunks::code(thunk.at, thunk.target)));
+    }
     let mut frames = Vec::new();
     for &(object, atom, state) in &mini.placed {
         if let Some(at) = file_offset(object, atom) {

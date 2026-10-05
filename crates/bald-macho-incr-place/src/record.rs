@@ -3,8 +3,9 @@
 use bald_macho::S_ATTR_PURE_INSTRUCTIONS;
 use bald_macho_core::Def;
 use bald_macho_ids::{AtomId, InputSymbolId, ObjectId, SymbolId};
+use bald_macho_incr_live::{atom_key, atom_symbols};
 use bald_macho_incr_state::{
-    AtomState, GlobalState, ImportState, IncrState, ObjectState, SectionState, key,
+    AtomState, GlobalState, ImportState, IncrState, ObjectState, SectionState,
 };
 use bald_macho_input::MachoObject;
 use bald_macho_names::NameId;
@@ -20,30 +21,10 @@ pub fn slot(flags: u32, size: u64) -> u64 {
     }
 }
 
-/// An atom's key: the first symbol naming its start, else its section and
-/// rank among that section's atoms.
-pub fn atom_key(object: &MachoObject, atom: usize, rank: usize) -> u64 {
-    let section = &object.sections[atom];
-    let named = (object.symbols.iter().enumerate()).find(|(index, symbol)| {
-        !symbol.is_stab()
-            && symbol.is_defined_sect()
-            && object.sym_sect[*index].index() == atom
-            && symbol.n_value == section.addr
-    });
-    match named {
-        Some((_, symbol)) => key(object.sym_name(symbol)),
-        None => key(format!("#{},{}#{rank}", section.segname, section.sectname).as_bytes()),
-    }
-}
-
-/// Whether an atom defines a name another object may refer to.
-pub fn defines_external(object: &MachoObject, atom: usize) -> bool {
-    (object.symbols.iter().enumerate()).any(|(index, symbol)| {
-        symbol.is_ext()
-            && symbol.is_defined_sect()
-            && !symbol.is_stab()
-            && object.sym_sect[index].index() == atom
-    })
+/// Whether an atom, with its defined `symbols`, defines a name another
+/// object may refer to.
+pub fn defines_external(object: &MachoObject, symbols: &[usize]) -> bool {
+    (symbols.iter()).any(|&index| object.symbols[index].is_ext())
 }
 
 /// The state of the image with `uuid`, or `None` if the link was not
@@ -61,6 +42,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
     let mut states = Vec::with_capacity(objects.len());
     for (object_index, object) in objects.iter().enumerate() {
         let mut atoms = Vec::new();
+        let by_atom = atom_symbols(object);
         let mut ranks: FxHashMap<(&str, &str), usize> = FxHashMap::default();
         for (atom_index, atom) in object.sections.iter().enumerate() {
             let rank = ranks
@@ -79,12 +61,12 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             let end = &mut cursor[placement.out_sec.index()];
             *end = (*end).max(placement.offset + slot);
             atoms.push(AtomState {
-                key: atom_key(object, atom_index, *rank - 1),
+                key: atom_key(object, atom_index, *rank - 1, &by_atom[atom_index]),
                 addr: section.addr + placement.offset,
                 size: atom.size,
                 slot,
                 out_sec: u32::try_from(placement.out_sec.index()).ok()?,
-                pinned: defines_external(object, atom_index) || shared.contains(&id),
+                pinned: defines_external(object, &by_atom[atom_index]) || shared.contains(&id),
             });
         }
         states.push(ObjectState {

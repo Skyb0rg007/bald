@@ -3398,6 +3398,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-incr-live"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-incr-state",
+ "bald-macho-input",
+ "bald-macho-names",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-macho-incr-place"
 version = "0.1.0"
 dependencies = [
@@ -3412,11 +3426,13 @@ dependencies = [
  "bald-macho-core",
  "bald-macho-eh-prune",
  "bald-macho-ids",
+ "bald-macho-incr-live",
  "bald-macho-incr-state",
  "bald-macho-input",
  "bald-macho-names",
  "bald-macho-patch-snapshot",
  "bald-macho-reloc-target",
+ "memmap2",
  "rayon",
  "rustc-hash",
 ]
@@ -3432,6 +3448,7 @@ dependencies = [
 name = "bald-macho-incr-tables"
 version = "0.1.0"
 dependencies = [
+ "bald-aarch64-encoding",
  "bald-macho",
  "bald-macho-chain-encoding",
  "bald-macho-core",
@@ -3440,11 +3457,23 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-incr-image",
  "bald-macho-incr-place",
+ "bald-macho-incr-thunks",
  "bald-macho-link-util",
  "bald-macho-names",
  "bald-macho-unwind",
  "bald-macho-unwind-write",
  "memmap2",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-incr-thunks"
+version = "0.1.0"
+dependencies = [
+ "bald-aarch64-encoding",
+ "bald-macho",
+ "bald-macho-ids",
+ "bald-macho-incr-place",
  "rustc-hash",
 ]
 

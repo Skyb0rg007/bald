@@ -79,8 +79,21 @@ By name bytes, since name IDs are per link:
 3. Liveness within the changed objects: roots are their atoms that were
    live, plus atoms an unchanged object references; follow their
    relocations. A reference to an atom the image does not hold falls back.
-4. Place: a pinned atom in its slot; an unpinned one in its old slot if it
-   fits, else at its section's reserve cursor.
+4. Place each atom in its old slot if it fits, else at its section's
+   reserve cursor. An atom's old slot is the one where a name it defines
+   was, even in another changed object when the compiler moved the name
+   between codegen units; else the one with its key. A literal (C string or
+   fixed-size constant) reuses its slot only unchanged, and otherwise shares
+   an identical literal the image already holds before taking new room.
+   Thread-local values and descriptors have small reserves of their own: a
+   reference to a new thread variable is relaxed to address its descriptor
+   directly, as ld64 does, since a patch adds no `__thread_ptrs` slots.
+   A function that unchanged code reaches but that no longer fits moves,
+   and its old address becomes a 12-byte thunk (`b`, or `adrp`/`add`/`br
+   x16`) to it. That address stays the function's: other objects and the
+   changed objects' own address-taking references use it, and only direct
+   calls from its own object go straight to the moved code. Data that would
+   move still falls back.
 5. Copy each placed atom's input bytes, apply its relocations with a
    relocation context built from the recorded state, run its optimization
    hints. Fill freed space with traps.

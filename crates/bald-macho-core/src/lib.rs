@@ -357,14 +357,18 @@ pub struct SegOut {
 }
 
 /// Whether a later incremental link may place atoms in this output section:
-/// plain code, data, C strings, literal pools and zerofill. Sections the runtime walks as
-/// arrays (initializers, Objective-C and Swift lists, thread variables),
-/// linker-built tables and unwind sections may not: a change there links
-/// in full.
+/// plain code, data, C strings, literal pools, zerofill, and thread-local
+/// variables with their initial values. dyld sets every thread variable
+/// descriptor it finds, so spare zeroed ones are harmless. Sections the runtime
+/// walks as arrays of other things (initializers, Objective-C and Swift
+/// lists), linker-built tables and unwind sections may not: a change there
+/// links in full.
 pub fn incremental_section(segname: &str, sectname: &str, flags: u32) -> bool {
     const REGULAR: u32 = 0;
     const ZEROFILL: u32 = 1;
     const CSTRINGS: u32 = 2;
+    // Thread-local initial values, zerofill and variable descriptors.
+    const THREAD_LOCAL: [u32; 3] = [0x11, 0x12, 0x13];
     // 4-, 8- and 16-byte literal pools.
     const LITERALS: [u32; 3] = [3, 4, 0xe];
     let kind = flags & bald_macho::SECTION_TYPE;
@@ -373,7 +377,9 @@ pub fn incremental_section(segname: &str, sectname: &str, flags: u32) -> bool {
     let frames = segname == "__TEXT" && sectname == "__eh_frame";
     frames
         || matches!(segname, "__TEXT" | "__DATA" | "__DATA_CONST")
-            && (matches!(kind, REGULAR | ZEROFILL | CSTRINGS) || LITERALS.contains(&kind))
+            && (matches!(kind, REGULAR | ZEROFILL | CSTRINGS)
+                || LITERALS.contains(&kind)
+                || THREAD_LOCAL.contains(&kind))
             && !(sectname.starts_with("__objc")
                 || sectname.starts_with("__swift")
                 || matches!(sectname, "__cfstring" | "__unwind_info"))
@@ -418,7 +424,9 @@ pub fn add_incremental_sections(sections: &mut Vec<OutSec>) {
 /// The room an incremental image keeps at the end of an output section:
 /// a quarter of its size, at least 16 KiB, for atoms a patch moves or adds;
 /// and for `__unwind_info`, which a patch re-encodes whole, room for a
-/// quarter more entries.
+/// quarter more entries. Every thread gets a copy of the thread-local
+/// values, so those keep less: a quarter, at least 1 KiB; and descriptors
+/// stay whole, 24 bytes each.
 pub fn incremental_reserve(section: &OutSec) -> u64 {
     if section.segname == "__TEXT" && section.sectname == "__unwind_info" {
         return (section.size / 4 + 4096).next_multiple_of(4);
@@ -426,7 +434,11 @@ pub fn incremental_reserve(section: &OutSec) -> u64 {
     if !incremental_section(&section.segname, &section.sectname, section.flags) {
         return 0;
     }
-    (section.size / 4).max(16 << 10).next_multiple_of(16)
+    match section.flags & bald_macho::SECTION_TYPE {
+        0x11 | 0x12 => (section.size / 4).max(1 << 10).next_multiple_of(16),
+        0x13 => (section.size / 4 / 24 + 32) * 24,
+        _ => (section.size / 4).max(16 << 10).next_multiple_of(16),
+    }
 }
 
 /// A merged output section (all input sections sharing a seg/sect name).

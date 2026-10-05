@@ -407,6 +407,113 @@ fn incremental_edits_patch(chained: bool) {
     check(&stats, &out, "108\n", true);
 }
 
+/// Thread-local variables a patch adds, zero-initialised and not, beside one
+/// the image already has.
+fn incremental_thread_locals_patch(chained: bool) {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let lib = p.archive(
+        "liboffset.a",
+        &[&p.object("offset.c", "int offset(int x) { return x; }\n")],
+    );
+    let check = |stats: &str, out: &Path, expect: &str, patch: bool| {
+        assert_eq!(patched(stats), patch, "{stats}");
+        if can_execute_macho() {
+            assert_eq!(String::from_utf8_lossy(&run(out).stdout), expect, "{stats}");
+        }
+    };
+    let scale_o = p.object(
+        "scale.c",
+        "static __thread int calls;\nint scale(int x) { calls += 1; return x + calls; }\n",
+    );
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
+    check(&stats, &out, "42\n", false);
+    p.settle();
+    let scale_o = p.object(
+        "scale.c",
+        "static __thread int calls;\n\
+         static __thread long total;\n\
+         int scale(int x) { calls += 1; total += x; return (int)total * 3 + calls; }\n",
+    );
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
+    check(&stats, &out, "124\n", true);
+    p.settle();
+    let scale_o = p.object(
+        "scale.c",
+        "static __thread int calls;\n\
+         static __thread int base = 7;\n\
+         int scale(int x) { calls += 1; return x + base + calls; }\n",
+    );
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
+    check(&stats, &out, "49\n", true);
+}
+
+/// A function unchanged code calls and points at, grown past its slot: it
+/// moves, and its old address becomes a thunk that every reference to it
+/// shares, so its address stays one.
+fn incremental_moved_function_patch(chained: bool) {
+    const MAIN: &str = "#include <stdio.h>\n\
+        int scale(int x);\n\
+        int same(void);\n\
+        int (*volatile kept)(int) = scale;\n\
+        int main(int argc, char **argv) {\n\
+            printf(\"%d %d %d\\n\", scale(argc + 40), kept(argc + 40), same());\n\
+            return 0;\n\
+        }\n";
+    // `steps` volatile additions of zero make the function as large as asked.
+    let scale = |steps: usize| {
+        let mut source = String::from(
+            "extern int (*volatile kept)(int);\n\
+             int scale(int x) { volatile int a = x * 3 + 1;\n",
+        );
+        for _ in 0..steps {
+            source.push_str("a = a + 0;\n");
+        }
+        source.push_str("return a; }\nint same(void) { return kept == scale; }\n");
+        source
+    };
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let check = |stats: &str, out: &Path, patch: bool| {
+        assert_eq!(patched(stats), patch, "{stats}");
+        if can_execute_macho() {
+            assert_eq!(
+                String::from_utf8_lossy(&run(out).stdout),
+                "124 124 1\n",
+                "{stats}"
+            );
+        }
+    };
+    let (out, stats) = link_incremental(&p, &[&main, &p.object("scale.c", &scale(0))], chained);
+    check(&stats, &out, false);
+    for steps in [80, 200, 1] {
+        p.settle();
+        let scale_o = p.object("scale.c", &scale(steps));
+        let (out, stats) = link_incremental(&p, &[&main, &scale_o], chained);
+        check(&stats, &out, true);
+    }
+}
+
+#[test]
+fn incremental_moved_function_patch_chained_images() {
+    incremental_moved_function_patch(true);
+}
+
+#[test]
+fn incremental_moved_function_patch_classic_images() {
+    incremental_moved_function_patch(false);
+}
+
+#[test]
+fn incremental_thread_locals_patch_chained_images() {
+    incremental_thread_locals_patch(true);
+}
+
+#[test]
+fn incremental_thread_locals_patch_classic_images() {
+    incremental_thread_locals_patch(false);
+}
+
 #[test]
 fn incremental_edits_patch_chained_images() {
     incremental_edits_patch(true);
