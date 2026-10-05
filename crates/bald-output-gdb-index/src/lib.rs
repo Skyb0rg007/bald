@@ -434,6 +434,89 @@ pub fn build(
     sections: &DebugSections<'_>,
     input_pubs: Option<&InputPubs<'_>>,
 ) -> Result<Option<Vec<u8>>> {
+    Ok(prepare(sections, input_pubs, &|_| {})?.map(Index::into_vec))
+}
+
+/// A planned `.gdb_index`: its exact size is known, and [`Index::write`]
+/// serializes it into any buffer of that size.
+pub struct Index<'a> {
+    /// The header and the unit tables, already serialized.
+    units: Vec<u8>,
+    address_batches: Vec<Vec<(u64, u64, u32)>>,
+    symbols: Vec<(&'a [u8], bald_output_gdb_symbols::cu_vector::CuVector)>,
+    plan: table::Plan,
+    sym_offset: usize,
+    pool_offset: usize,
+    size: usize,
+}
+
+impl Index<'_> {
+    pub fn len(&self) -> usize {
+        self.size
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.size == 0
+    }
+
+    pub fn into_vec(self) -> Vec<u8> {
+        let mut out = vec![0u8; self.size];
+        self.write(&mut out);
+        out
+    }
+
+    /// Serialize into `out`, exactly [`Self::len`] bytes, whatever it held.
+    pub fn write(self, out: &mut [u8]) {
+        let Index {
+            units,
+            address_batches,
+            symbols,
+            plan,
+            sym_offset,
+            pool_offset,
+            size,
+        } = self;
+        assert_eq!(out.len(), size, ".gdb_index buffer has the wrong size");
+        let (units_out, rest) = out.split_at_mut(units.len());
+        units_out.copy_from_slice(&units);
+        let (addresses_out, rest) = rest.split_at_mut(sym_offset - units.len());
+        let (table_out, pool_out) = rest.split_at_mut(pool_offset - sym_offset);
+        let mut address_parts = Vec::with_capacity(address_batches.len());
+        let mut remaining = addresses_out;
+        for batch in &address_batches {
+            let (part, rest) = std::mem::take(&mut remaining).split_at_mut(batch.len() * 20);
+            address_parts.push((part, batch));
+            remaining = rest;
+        }
+        rayon::join(
+            || {
+                address_parts.into_par_iter().for_each(|(part, batch)| {
+                    for (entry, (low, high, cu)) in
+                        part.as_chunks_mut::<20>().0.iter_mut().zip(batch)
+                    {
+                        entry[..8].copy_from_slice(&low.to_le_bytes());
+                        entry[8..16].copy_from_slice(&high.to_le_bytes());
+                        entry[16..].copy_from_slice(&cu.to_le_bytes());
+                    }
+                })
+            },
+            || table::write(&plan, &symbols, table_out, pool_out),
+        );
+        // Long CU vectors live on the heap; freeing a few million of them on
+        // the returning thread took 5 ms of libmergedlo debug's serial tail.
+        symbols.into_par_iter().with_min_len(4096).for_each(drop);
+    }
+}
+
+/// Plan the `.gdb_index`, or `None` when there is no DWARF to index.
+/// `size_hint` learns lower bounds of the index size as they become known,
+/// ending with the exact size, so the caller can prepare the output pages
+/// the index will be written to.
+pub fn prepare<'a>(
+    sections: &DebugSections<'a>,
+    input_pubs: Option<&InputPubs<'a>>,
+    size_hint: &(dyn Fn(usize) + Sync),
+) -> Result<Option<Index<'a>>> {
     if sections.info.is_empty() {
         return Ok(None);
     }
@@ -534,6 +617,9 @@ pub fn build(
             };
             let mut symbols =
                 bald_output_gdb_symbols::collect(pubs.as_slice(), &unit_index, &type_index)?;
+            // Names and slots are now fixed; the CU vectors still shrink.
+            let names: usize = symbols.par_iter().map(|(name, _)| name.len() + 1).sum();
+            size_hint(names + table::table_size(symbols.len())? * 8);
             let plan = table::plan(&mut symbols)?;
             anyhow::Ok((symbols, plan))
         },
@@ -557,19 +643,13 @@ pub fn build(
     let total_size = pool_offset
         .checked_add(plan.pool_size())
         .context(".gdb_index size overflows usize")?;
+    size_hint(total_size);
     let offset_u32 = |offset, what| {
         u32::try_from(offset).with_context(|| format!(".gdb_index {what} offset exceeds u32"))
     };
 
-    let mut out = vec![0u8; total_size];
-    let (units_out, rest) = out.split_at_mut(addr_offset);
-    let (addresses_out, rest) = rest.split_at_mut(sym_offset - addr_offset);
-    let (table_out, pool_out) = rest.split_at_mut(pool_offset - sym_offset);
-    let mut at = 0;
-    let mut put = |bytes: &[u8]| {
-        units_out[at..at + bytes.len()].copy_from_slice(bytes);
-        at += bytes.len();
-    };
+    let mut units = Vec::with_capacity(addr_offset);
+    let mut put = |bytes: &[u8]| units.extend_from_slice(bytes);
     for value in [
         7u32,
         offset_u32(cu_offset, "compilation-unit table")?,
@@ -589,29 +669,16 @@ pub fn build(
         put(&unit.type_offset.to_le_bytes());
         put(&unit.type_signature.unwrap_or(0).to_le_bytes());
     }
-    let mut address_parts = Vec::with_capacity(address_batches.len());
-    let mut remaining = addresses_out;
-    for batch in &address_batches {
-        let (part, rest) = std::mem::take(&mut remaining).split_at_mut(batch.len() * 20);
-        address_parts.push((part, batch));
-        remaining = rest;
-    }
-    rayon::join(
-        || {
-            address_parts.into_par_iter().for_each(|(part, batch)| {
-                for (entry, (low, high, cu)) in part.as_chunks_mut::<20>().0.iter_mut().zip(batch) {
-                    entry[..8].copy_from_slice(&low.to_le_bytes());
-                    entry[8..16].copy_from_slice(&high.to_le_bytes());
-                    entry[16..].copy_from_slice(&cu.to_le_bytes());
-                }
-            })
-        },
-        || table::write(&plan, &symbols, table_out, pool_out),
-    );
-    // Long CU vectors live on the heap; freeing a few million of them on
-    // the returning thread took 5 ms of libmergedlo debug's serial tail.
-    symbols.into_par_iter().with_min_len(4096).for_each(drop);
-    Ok(Some(out))
+    debug_assert_eq!(units.len(), addr_offset);
+    Ok(Some(Index {
+        units,
+        address_batches,
+        symbols,
+        plan,
+        sym_offset,
+        pool_offset,
+        size: total_size,
+    }))
 }
 
 #[cfg(test)]
@@ -730,6 +797,11 @@ mod tests {
             build(&without_sections, Some(&input)).unwrap().unwrap(),
             index
         );
+        // A reused output's pages hold old bytes: every byte must be written.
+        let planned = prepare(&sections, None, &|_| {}).unwrap().unwrap();
+        let mut stale = vec![0xff; planned.len()];
+        planned.write(&mut stale);
+        assert_eq!(stale, index);
         let word = |at| u32::from_le_bytes(index[at..at + 4].try_into().unwrap()) as usize;
         let pool = word(20);
         let slot = word(16) + (symbol_hash(b"shared") as usize & 1023) * 8;

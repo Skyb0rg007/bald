@@ -30,6 +30,9 @@ pub struct Control {
     reserve: AtomicUsize,
     failed: AtomicBool,
     grow: Option<std::sync::Mutex<std::fs::File>>,
+    /// The file offset the mapping starts at; [`Self::extend`] sizes the
+    /// file past it.
+    base: u64,
 }
 
 impl Control {
@@ -44,15 +47,23 @@ impl Control {
             reserve: AtomicUsize::new(0),
             failed: AtomicBool::new(false),
             grow: None,
+            base: 0,
         }
     }
 
     /// For a mapping longer than its file, which is `file_len` bytes long:
     /// [`Self::grow_to`] extends the file, and with it the prepared range.
     pub fn growable(limit: usize, file_len: usize, file: std::fs::File) -> Self {
+        Self::growable_at(0, limit, file_len, file)
+    }
+
+    /// [`Self::growable`] for a mapping that starts `base` bytes into its
+    /// file: `file_len` and every size are then counted from `base`.
+    pub fn growable_at(base: u64, limit: usize, file_len: usize, file: std::fs::File) -> Self {
         Self {
             end: AtomicUsize::new(file_len),
             grow: Some(std::sync::Mutex::new(file)),
+            base,
             ..Self::new(limit)
         }
     }
@@ -90,7 +101,7 @@ impl Control {
         if bytes <= end || self.stopped() {
             return;
         }
-        if file.set_len(bytes as u64).is_err() {
+        if file.set_len(self.base + bytes as u64).is_err() {
             // Stop asking; preparation keeps the range it has.
             self.requested.store(end, Ordering::Release);
             return;
@@ -102,7 +113,7 @@ impl Control {
             libc::fallocate(
                 file.as_raw_fd(),
                 0,
-                end as libc::off_t,
+                (self.base + end as u64) as libc::off_t,
                 (bytes - end) as libc::off_t,
             );
         }

@@ -13,11 +13,12 @@ const GDB_INDEX_REPLACES: &[&[u8]] = &[
     b".gdb_index",
 ];
 
-fn build_gdb_index(
+fn build_gdb_index<'a>(
     diagnostics: &Diagnostics,
-    image: &[u8],
-    input_pubs: Option<&InputPubs<'_>>,
-) -> Result<Option<Vec<u8>>> {
+    image: &'a [u8],
+    input_pubs: Option<&InputPubs<'a>>,
+    size_hint: &(dyn Fn(usize) + Sync),
+) -> Result<Option<gdb_index::Index<'a>>> {
     let section =
         |name: &[u8]| -> Result<&[u8]> { Ok(debug_split::section(image, name)?.unwrap_or(&[])) };
     let sections = gdb_index::DebugSections {
@@ -46,7 +47,7 @@ fn build_gdb_index(
              (compile with -ggnu-pubnames); the index has no symbol table"
         ));
     }
-    gdb_index::build(&sections, input_pubs)
+    gdb_index::prepare(&sections, input_pubs, size_hint)
 }
 
 /// The end of an ELF64 image whose section-header table is its last part.
@@ -82,19 +83,35 @@ fn add_gdb_index_in_place(
         .write(true)
         .open(output)
         .with_context(|| format!("cannot open {} to add .gdb_index", output.display()))?;
-    // SAFETY: this read-only mapping is kept immutable and dropped before the
-    // file is changed. The linker owns the output, so no other writer can
+    // SAFETY: this read-only mapping is never written through, and the index
+    // is written only past every section body it reads (see
+    // `add_section_tail`). The linker owns the output, so no other writer can
     // concurrently resize it.
     let image = unsafe { memmap2::MmapOptions::new().map(&file) }
         .with_context(|| format!("cannot map {} to build .gdb_index", output.display()))?;
     let prepared = prepare_index_pages(&file, &image, input_pubs)?;
-    let built = build_gdb_index(diagnostics, &image, input_pubs);
-    // The prepared pages are already mapped here: the index's start is copied
-    // through this mapping rather than faulted in again through a new one.
-    let prepared = prepared.and_then(|(control, start, preparing)| {
+    // Extend the prepared range as the builder learns how large the index
+    // is, never past it: pages beyond the final size would be truncated.
+    let prepared_limit =
+        std::sync::atomic::AtomicUsize::new(prepared.as_ref().map_or(0, |prepared| prepared.3));
+    let size_hint = |index_bytes: usize| {
+        if let Some((control, at, start, _, _)) = &prepared {
+            let end = at.saturating_add(index_bytes as u64).saturating_sub(*start);
+            let end = usize::try_from(end).unwrap_or(usize::MAX);
+            let limit = prepared_limit.fetch_max(end, std::sync::atomic::Ordering::AcqRel);
+            if end > limit {
+                control.settle_at(end);
+                control.grow_to(|| end);
+            }
+        }
+    };
+    let built = build_gdb_index(diagnostics, &image, input_pubs, &size_hint);
+    // The prepared pages stay in the page cache; the index is written to
+    // them through the tail mapping below.
+    if let Some((control, _, _, _, preparing)) = prepared {
         control.stop();
-        preparing.join().ok().map(|(_, map)| (start, map))
-    });
+        let _ = preparing.join();
+    }
     let Some(index) = built? else {
         // The writer may have kept a longer reused file for this step.
         let end = elf64_end(&image)?;
@@ -107,7 +124,6 @@ fn add_gdb_index_in_place(
     };
     let tail =
         debug_split::add_section_tail(&image, GDB_INDEX_REPLACES, b".gdb_index", index.len())?;
-    drop(image);
 
     let tail_len = tail.head.len() + tail.body_len + tail.rest.len();
     let length = tail
@@ -116,12 +132,15 @@ fn add_gdb_index_in_place(
         .context("rewritten ELF size overflows u64")?;
     file.set_len(length)
         .with_context(|| format!("cannot resize {} after .gdb_index", output.display()))?;
-    // Map just the new tail and copy the index into it.
+    // Map just the new tail and serialize the index straight into it: a
+    // separate buffer cost Chrome debug 415 MB of zeroed pages and a 68 ms
+    // copy.
     let page = 4096u64;
     let map_start = tail.at / page * page;
     let skip = usize::try_from(tail.at - map_start).context("ELF tail offset exceeds usize")?;
-    // SAFETY: the linker owns the output; the range lies within the file
-    // just resized and no other mapping of it is live.
+    // SAFETY: the linker owns the output and the range lies within the file
+    // just resized. The read-only image overlaps it only in the old ELF
+    // metadata the index does not reference.
     let mut map = unsafe {
         memmap2::MmapOptions::new()
             .offset(map_start)
@@ -133,18 +152,9 @@ fn add_gdb_index_in_place(
     head.copy_from_slice(&tail.head);
     let (body, trailer) = rest.split_at_mut(tail.body_len);
     trailer.copy_from_slice(&tail.rest);
-    let body_at = tail.at + tail.head.len() as u64;
-    match prepared {
-        Some((start, mut prepared)) if start >= body_at && start < body_at + index.len() as u64 => {
-            let lo = usize::try_from(start - body_at).context(".gdb_index offset exceeds usize")?;
-            let hi = (lo + prepared.len()).min(index.len());
-            copy_parallel(&mut prepared[..hi - lo], &index[lo..hi]);
-            copy_parallel(&mut body[..lo], &index[..lo]);
-            copy_parallel(&mut body[hi..], &index[hi..]);
-        }
-        _ => copy_parallel(body, &index),
-    }
+    index.write(body);
     drop(map);
+    drop(image);
     for (offset, bytes) in [
         (40, tail.section_headers.to_le_bytes().to_vec()),
         (60, tail.section_count.to_le_bytes().to_vec()),
@@ -208,37 +218,43 @@ fn prepare_index_pages(
         file.set_len(end)?;
     }
     let len = usize::try_from(end - start).context(".gdb_index estimate exceeds usize")?;
-    // SAFETY: the linker owns the output and has just sized it to cover this
-    // range; MADV_POPULATE_WRITE leaves the bytes the builder reads intact.
+    // The builder's size hints grow the range later, up to the input
+    // pubnames' size: indexes measured 13-27% of it.
+    let room = len.max(pubs_bytes);
+    // SAFETY: the linker owns the output and has just sized it to cover
+    // `len` bytes of this range; the workers never touch pages past the
+    // file's end, and MADV_POPULATE_WRITE leaves the bytes the builder reads
+    // intact.
     let map = unsafe {
         memmap2::MmapOptions::new()
             .offset(start)
-            .len(len)
+            .len(room)
             .map_mut(file)
     }?;
-    let control = std::sync::Arc::new(bald_output_populate::Control::new(usize::MAX));
-    let prepared_at = start;
+    // A reused output can already back more than the estimate; growth only
+    // ever lengthens the file past that.
+    let backed = usize::try_from(file.metadata()?.len().saturating_sub(start))
+        .context("output size exceeds usize")?
+        .clamp(len, room);
+    let control = std::sync::Arc::new(bald_output_populate::Control::growable_at(
+        start,
+        len,
+        backed,
+        file.try_clone()?,
+    ));
     let preparing = bald_output_populate::start(file.try_clone()?, map, control.clone(), 8, true);
-    Ok(Some((control, prepared_at, preparing)))
+    Ok(Some((control, at, start, len, preparing)))
 }
 
+/// The preparation, the index tail's offset, the prepared range's start and
+/// its initial length.
 type IndexPages = (
     std::sync::Arc<bald_output_populate::Control>,
     u64,
+    u64,
+    usize,
     std::thread::JoinHandle<(std::fs::File, memmap2::MmapMut)>,
 );
-
-/// Copy from a few threads: one buffered write serializes the whole copy,
-/// while many writers only contend on the file's page-cache lock.
-fn copy_parallel(out: &mut [u8], bytes: &[u8]) {
-    const WRITERS: usize = 8;
-    let chunk = bytes.len().div_ceil(WRITERS).max(1 << 20);
-    std::thread::scope(|scope| {
-        for (out, bytes) in out.chunks_mut(chunk).zip(bytes.chunks(chunk)) {
-            scope.spawn(move || out.copy_from_slice(bytes));
-        }
-    });
-}
 
 /// Apply debug transformations which need the completed output image.
 pub fn post_process_debug(
@@ -256,7 +272,10 @@ pub fn post_process_debug(
     let mut image = std::fs::read(output)
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
     let mut rewritten = false;
-    if add_gdb_index && let Some(index) = build_gdb_index(diagnostics, &image, None)? {
+    if add_gdb_index
+        && let Some(index) =
+            build_gdb_index(diagnostics, &image, None, &|_| {})?.map(gdb_index::Index::into_vec)
+    {
         image = debug_split::add_section(&image, GDB_INDEX_REPLACES, b".gdb_index", &index)?;
         rewritten = true;
     }

@@ -43,20 +43,7 @@ impl Plan {
 /// symbols, deduplicate each CU vector, and assign every pool offset.
 pub fn plan(symbols: &mut [(&[u8], CuVector)]) -> Result<Plan> {
     let count = u32::try_from(symbols.len()).context(".gdb_index has too many symbols")?;
-    let mut table_size = 1024usize;
-    let required_load = symbols
-        .len()
-        .checked_mul(4)
-        .context(".gdb_index symbol-table load factor overflows usize")?;
-    while table_size
-        .checked_mul(3)
-        .context(".gdb_index hash-table size overflows usize")?
-        < required_load
-    {
-        table_size = table_size
-            .checked_mul(2)
-            .context(".gdb_index hash-table size overflows usize")?;
-    }
+    let table_size = table_size(symbols.len())?;
     let mask = u32::try_from(table_size - 1).context(".gdb_index hash table exceeds u32 slots")?;
     let hashes: Vec<u32> = symbols
         .par_iter()
@@ -109,6 +96,25 @@ pub fn plan(symbols: &mut [(&[u8], CuVector)]) -> Result<Plan> {
         name_starts,
         canonical,
     })
+}
+
+/// The slot count lld gives `count` symbols: a power of two at least 1024,
+/// filled to at most three quarters.
+pub fn table_size(count: usize) -> Result<usize> {
+    let mut table_size = 1024usize;
+    let required_load = count
+        .checked_mul(4)
+        .context(".gdb_index symbol-table load factor overflows usize")?;
+    while table_size
+        .checked_mul(3)
+        .context(".gdb_index hash-table size overflows usize")?
+        < required_load
+    {
+        table_size = table_size
+            .checked_mul(2)
+            .context(".gdb_index hash-table size overflows usize")?;
+    }
+    Ok(table_size)
 }
 
 fn place(hashes: &[u32], table_size: usize, mask: u32) -> Vec<u32> {
@@ -215,8 +221,8 @@ fn prefix_sums(len: usize, size: impl Fn(usize) -> u64 + Sync) -> Result<Vec<u32
     Ok(starts)
 }
 
-/// Serialize the slot table into `table` and the constant pool into `pool`.
-/// Both must be zeroed and exactly sized by the plan.
+/// Serialize the slot table into `table` and the constant pool into `pool`,
+/// both exactly sized by the plan, overwriting every byte.
 pub fn write(plan: &Plan, symbols: &[(&[u8], CuVector)], table: &mut [u8], pool: &mut [u8]) {
     let Plan {
         slots,
@@ -235,6 +241,8 @@ pub fn write(plan: &Plan, symbols: &[(&[u8], CuVector)], table: &mut [u8], pool:
                 if let Some(i) = (slot as usize).checked_sub(1) {
                     entry[..4].copy_from_slice(&name_offset(i).to_le_bytes());
                     entry[4..].copy_from_slice(&vector_offsets[i].to_le_bytes());
+                } else {
+                    *entry = [0; 8];
                 }
             }
         });
@@ -268,6 +276,7 @@ pub fn write(plan: &Plan, symbols: &[(&[u8], CuVector)], table: &mut [u8], pool:
                         let name = symbols[i].0;
                         let (entry, rest) = out.split_at_mut(name.len() + 1);
                         entry[..name.len()].copy_from_slice(name);
+                        entry[name.len()] = 0;
                         out = rest;
                     }
                 })
