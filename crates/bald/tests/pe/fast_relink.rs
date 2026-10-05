@@ -580,7 +580,13 @@ fn archive_members_keep_guid_identity_without_per_member_patch_records() {
     equal_to_scratch(&t, &object, &extra);
     t.cc("peer.c", "int peer(void){return 40;}");
     t.llvm_ar("peer.lib", &[&member]);
-    assert_full(&link(&t, &object, &extra), "archive member edit");
+    let out = link(&t, &object, &extra);
+    assert_full(&out, "archive member edit");
+    assert!(
+        stderr(&out).contains("peer.lib is not a loose object of the last link"),
+        "{}",
+        stderr(&out)
+    );
     equal_to_scratch(&t, &object, &extra);
 }
 

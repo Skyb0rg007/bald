@@ -65,9 +65,14 @@ pub fn try_relink(
         bald_fast_relink_plan::FastVerdict::Full(
             bald_fast_relink_plan::FastRelinkMiss::PatchProofFailed
         )
-    ) && let Some(result) = patch(context, cache, request, timer)
-    {
-        return Some(result);
+    ) {
+        match patch(context, cache, request, timer) {
+            Ok(result) => return Some(result),
+            Err(why) if stats => {
+                eprintln!("bald: incremental patch fell back to full link: {why}");
+            }
+            Err(_) => {}
+        }
     }
     if !matches!(verdict, bald_fast_relink_plan::FastVerdict::Full(_)) {
         record_cached_dependencies(context);
@@ -133,38 +138,47 @@ pub fn save_patch(context: &InputContext<'_>, bytes: &[u8]) {
         let _ = save_bytes(&path, bytes);
     }
 }
+/// Patch the output in place, or say why the link must run in full.
 fn patch(
     context: &InputContext<'_>,
     cache: CacheCommit<'_>,
     request: &LinkRequest<'_, '_>,
     timer: &mut bald_timing::Timer,
-) -> Option<bald_error::Result<()>> {
+) -> Result<bald_error::Result<()>, String> {
     use bald_input_cache_format::{CacheHeader, DecodedCacheNotes};
     use bald_input_cache_io::{read_stable_patch_candidate, stat_file, write_at};
     use bald_input_fingerprint::probe_hash;
     use bald_pe_incremental::incremental;
     use std::collections::BTreeMap;
-    let loaded = context.cache_read().loaded()?;
-    let args = bald_input_cache_state::args_identity(context.cache_read())?;
-    if loaded.args_hash != args.args_hash() || request.icf.enabled() || request.options.auto_import
-    {
-        return None;
+    const CACHE: &str = "the relink cache is unreadable";
+    let loaded = context.cache_read().loaded().ok_or(CACHE)?;
+    let args = bald_input_cache_state::args_identity(context.cache_read()).ok_or(CACHE)?;
+    if loaded.args_hash != args.args_hash() {
+        return Err("the link's arguments changed".into());
     }
-    let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)?;
+    if request.icf.enabled() {
+        return Err("/OPT:ICF links do not patch".into());
+    }
+    if request.options.auto_import {
+        return Err("auto-import links do not patch".into());
+    }
+    let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off).ok_or(CACHE)?;
     let mut changed = BTreeMap::new();
     let mut repairs = Vec::new();
     let mut budget = 0u64;
     for _ in 0..notes.counts.notes {
-        let note = notes.cursor.next_note()?;
-        let (_, id) = stat_path(Path::new(note.path))?;
+        let note = notes.cursor.next_note().ok_or(CACHE)?;
+        let (_, id) =
+            stat_path(Path::new(note.path)).ok_or_else(|| format!("{} is gone", note.path))?;
         if id.size == note.size && id.mtime_ns == note.mtime_ns {
             continue;
         }
-        budget = budget.checked_add(id.size)?;
+        budget = budget.saturating_add(id.size);
         if budget > 256 << 20 {
-            return None;
+            return Err("more than 256 MiB of inputs changed".into());
         }
-        let (data, mtime) = read_stable_patch_candidate(note.path, id, 256 << 20)?;
+        let (data, mtime) = read_stable_patch_candidate(note.path, id, 256 << 20)
+            .ok_or_else(|| format!("{} changed while it was read", note.path))?;
         let digest = probe_hash(&data);
         repairs.push((note.size_field_offset, data.len() as u64));
         repairs.push((note.mtime_field_offset, mtime));
@@ -174,29 +188,36 @@ fn patch(
         }
     }
     if changed.is_empty() {
-        return None;
+        return Err("no input's contents changed".into());
     }
-    let snapshot_path = patch_path(context.cache_read())?;
-    let encoded = read_bounded(&snapshot_path, 128 << 20)?;
-    if encoded.len() > 128 << 20 {
-        return None;
-    }
-    let (_, identity) = stat_path(request.output)?;
-    let (mut image, _) =
-        read_stable_patch_candidate(request.output.to_str()?, identity, 4u64 << 30)?;
+    let snapshot_path = patch_path(context.cache_read()).ok_or(CACHE)?;
+    let encoded = read_bounded(&snapshot_path, 128 << 20)
+        .ok_or("the patch snapshot is missing or larger than 128 MiB")?;
+    let unreadable = "the output is missing, larger than 4 GiB or changing";
+    let (_, identity) = stat_path(request.output).ok_or(unreadable)?;
+    let (mut image, _) = request
+        .output
+        .to_str()
+        .and_then(|path| read_stable_patch_candidate(path, identity, 4u64 << 30))
+        .ok_or(unreadable)?;
     timer.phase("pe-patch-load");
     let mut plan = incremental::prepare(&encoded, &changed, &image)?;
     timer.phase("pe-patch-image");
     let pdb = if let Some(path) = &request.options.pdb {
-        let (_, id) = stat_path(path)?;
-        let (bytes, _) = read_stable_patch_candidate(path.to_str()?, id, 4u64 << 30)?;
+        let unreadable = "the PDB is missing, larger than 4 GiB or changing";
+        let (_, id) = stat_path(path).ok_or(unreadable)?;
+        let (bytes, _) = path
+            .to_str()
+            .and_then(|path| read_stable_patch_candidate(path, id, 4u64 << 30))
+            .ok_or(unreadable)?;
         timer.phase("pe-patch-pdb-load");
         let writes = incremental::prepare_pdb(
             &mut plan,
             &bytes,
             request.options.pdb_page_size,
             &mut |name| timer.phase(name),
-        )?;
+        )
+        .ok_or("the PDB update is outside the recorded proof")?;
         timer.phase("pe-patch-pdb-prepare");
         Some((path, id, writes))
     } else {
@@ -204,36 +225,38 @@ fn patch(
     };
     for (at, bytes) in &plan.writes {
         image
-            .get_mut(*at..at.checked_add(bytes.len())?)?
+            .get_mut(*at..at.saturating_add(bytes.len()))
+            .ok_or("a patch write is outside the output")?
             .copy_from_slice(bytes);
     }
     let snapshot = incremental::finish_snapshot(plan.snapshot, &image);
     // Open all destinations and recheck identities before modifying anything.
+    let raced = "the output or PDB changed during the patch";
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open(request.output)
-        .ok()?;
-    if stat_file(&file)? != identity {
-        return None;
+        .map_err(|e| format!("cannot open the output: {e}"))?;
+    if stat_file(&file) != Some(identity) {
+        return Err(raced.into());
     }
     let pdb_file = if let Some((path, id, writes)) = pdb {
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .open(path)
-            .ok()?;
-        if stat_file(&file)? != id {
-            return None;
+            .map_err(|e| format!("cannot open the PDB: {e}"))?;
+        if stat_file(&file) != Some(id) {
+            return Err(raced.into());
         }
         Some((path, file, writes))
     } else {
         None
     };
-    let cache_file = std::fs::OpenOptions::new()
-        .write(true)
-        .open(cache.cache_path()?)
-        .ok()?;
+    let cache_file = cache
+        .cache_path()
+        .and_then(|path| std::fs::OpenOptions::new().write(true).open(path).ok())
+        .ok_or(CACHE)?;
     let write_all = |file: &std::fs::File, mut bytes: &[u8], mut at: u64| -> std::io::Result<()> {
         while !bytes.is_empty() {
             let n = write_at(file, bytes, at)?;
@@ -300,7 +323,7 @@ fn patch(
         timer.phase("patch-link");
         Ok(())
     })();
-    Some(result.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
+    Ok(result.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
 }
 
 fn read_bounded(path: &Path, maximum: usize) -> Option<Vec<u8>> {

@@ -163,9 +163,14 @@ pub fn prove_symbols(
     }
     Some(())
 }
-fn shape(o: &CoffObject<'_>, c: &Context) -> Option<[u8; 16]> {
-    if o.sections.len() != c.sections.len() || o.symbols.len() != c.locals.len() {
-        return None;
+/// The object's identity apart from editable bytes, or why it cannot patch.
+fn shape(o: &CoffObject<'_>, c: &Context) -> Result<[u8; 16], &'static str> {
+    const RANGE: &str = "a relocation or symbol is out of range";
+    if o.sections.len() != c.sections.len() {
+        return Err("its section count changed");
+    }
+    if o.symbols.len() != c.locals.len() {
+        return Err("its symbol count changed");
     }
     let known: FxHashSet<_> = c
         .sections
@@ -187,8 +192,11 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Option<[u8; 16]> {
             } else {
                 plan::incremental_slot(o, si) as usize
             };
-            if capacity != cached.capacity || bytes.is_empty() {
-                return None;
+            if bytes.is_empty() {
+                return Err("an editable section became empty");
+            }
+            if capacity != cached.capacity {
+                return Err("a section outgrew its slot");
             }
             capacity
         } else {
@@ -205,7 +213,7 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Option<[u8; 16]> {
             if cached.editable && call(o.header.machine, bytes, r.virtual_address as usize, r.rtype)
             {
                 if !known.contains(&(r.symbol.index(), r.rtype)) {
-                    return None;
+                    return Err("it calls a symbol the last link did not bind");
                 }
                 calls.insert((r.symbol.index(), r.rtype));
                 continue;
@@ -217,7 +225,9 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Option<[u8; 16]> {
                     let at = r.virtual_address as usize;
                     blob(
                         &mut out,
-                        bytes.get(at.saturating_sub(8)..at.saturating_add(16).min(bytes.len()))?,
+                        bytes
+                            .get(at.saturating_sub(8)..at.saturating_add(16).min(bytes.len()))
+                            .ok_or(RANGE)?,
                     );
                 }
             }
@@ -231,7 +241,7 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Option<[u8; 16]> {
         required.sort_unstable();
         required.dedup();
         if required.iter().any(|r| !calls.contains(r)) {
-            return None;
+            return Err("it no longer makes a call the last link bound");
         }
         put(&mut out, required.len());
         for (sym, kind) in required {
@@ -245,7 +255,7 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Option<[u8; 16]> {
             put(&mut out, kind as usize);
         }
         for &(a, b) in &cached.protected {
-            blob(&mut out, bytes.get(a..b)?);
+            blob(&mut out, bytes.get(a..b).ok_or(RANGE)?);
         }
     }
     prove_symbols(&mut out, o, |section, aux| {
@@ -259,8 +269,9 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Option<[u8; 16]> {
             }
         }
         Some(())
-    })?;
-    Some(hash(&out).to_le_bytes())
+    })
+    .ok_or(RANGE)?;
+    Ok(hash(&out).to_le_bytes())
 }
 fn apply(o: &CoffObject<'_>, si: usize, c: &Context) -> Option<Vec<u8>> {
     let section = &c.sections[si];
@@ -498,7 +509,7 @@ pub fn record(
         }
         c.sections[si].chunks = chunks;
     }
-    c.proof = shape(o, &c)?;
+    c.proof = shape(o, &c).ok()?;
     Some(encode(&c))
 }
 fn encode(c: &Context) -> Vec<u8> {
@@ -727,10 +738,17 @@ pub struct Patch {
     pub encoded: Vec<u8>,
     pub change: Change,
 }
-pub fn prepare(module: usize, o: &CoffObject<'_>, encoded: &[u8], image: &[u8]) -> Option<Patch> {
-    let mut context = decode(encoded)?;
+/// Plan a patch of one changed object, or say why it must link in full.
+pub fn prepare(
+    module: usize,
+    o: &CoffObject<'_>,
+    encoded: &[u8],
+    image: &[u8],
+) -> Result<Patch, &'static str> {
+    const RANGE: &str = "a recorded contribution is out of range";
+    let mut context = decode(encoded).ok_or("it has no recorded patch state")?;
     if shape(o, &context)? != context.proof {
-        return None;
+        return Err("its headers, symbols, relocation targets or fixed data changed");
     }
     let mut writes = Vec::new();
     let mut sizes = Vec::new();
@@ -739,7 +757,7 @@ pub fn prepare(module: usize, o: &CoffObject<'_>, encoded: &[u8], image: &[u8]) 
         if !s.editable {
             continue;
         }
-        let mut bytes = apply(o, si, &context)?;
+        let mut bytes = apply(o, si, &context).ok_or("a relocation has no recorded binding")?;
         let len = bytes.len();
         bytes.resize(s.capacity, 0);
         for (i, byte) in bytes.iter_mut().enumerate().skip(len) {
@@ -749,10 +767,16 @@ pub fn prepare(module: usize, o: &CoffObject<'_>, encoded: &[u8], image: &[u8]) 
                 % 4];
         }
         for &(input, output, length) in &s.chunks {
-            let before = image.get(output..output.checked_add(length)?)?;
-            let replacement = bytes.get(input..input.checked_add(length)?)?;
-            if is(o.section_name_at(si), b".pdata") && before.get(..4)? != replacement.get(..4)? {
-                return None;
+            let before = output
+                .checked_add(length)
+                .and_then(|end| image.get(output..end))
+                .ok_or(RANGE)?;
+            let replacement = input
+                .checked_add(length)
+                .and_then(|end| bytes.get(input..end))
+                .ok_or(RANGE)?;
+            if is(o.section_name_at(si), b".pdata") && before.get(..4) != replacement.get(..4) {
+                return Err("an unwind record's function moved");
             }
             if before != replacement {
                 writes.push((output, replacement.to_vec()));
@@ -761,9 +785,9 @@ pub fn prepare(module: usize, o: &CoffObject<'_>, encoded: &[u8], image: &[u8]) 
         if s.len != len {
             sizes.push((
                 context.numbers[s.placement.out.index()],
-                u32::try_from(s.placement.off).ok()?,
-                u32::try_from(s.len).ok()?,
-                u32::try_from(len).ok()?,
+                u32::try_from(s.placement.off).map_err(|_| RANGE)?,
+                u32::try_from(s.len).map_err(|_| RANGE)?,
+                u32::try_from(len).map_err(|_| RANGE)?,
             ));
         }
         context.sections[si].len = len;
@@ -776,11 +800,12 @@ pub fn prepare(module: usize, o: &CoffObject<'_>, encoded: &[u8], image: &[u8]) 
         .find(|(i, _)| bald_coff_types::is_codeview_type_section(o.section_name_at(*i)))
         .map_or(&[][..], |(_, s)| o.section_data(s));
     if !old_state.is_empty() {
-        context.state = incremental::advance_state(&old_state, types)?;
+        context.state = incremental::advance_state(&old_state, types)
+            .ok_or("its type records changed beyond the recorded proof")?;
     }
     let encoded = encode(&context);
     context.state = old_state;
-    Some(Patch {
+    Ok(Patch {
         writes,
         encoded,
         change: Change {

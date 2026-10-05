@@ -299,23 +299,38 @@ pub struct Plan {
     guid: [u8; 16],
     pub snapshot: Vec<u8>,
 }
-pub fn prepare(encoded: &[u8], changed: &BTreeMap<String, Vec<u8>>, image: &[u8]) -> Option<Plan> {
-    if encoded.get(..8)? != MAGIC || encoded.get(8..24)? != hash(encoded.get(24..)?).to_le_bytes() {
-        return None;
+/// Plan a patch of `image` for the `changed` inputs, or say why it must link in full.
+pub fn prepare(
+    encoded: &[u8],
+    changed: &BTreeMap<String, Vec<u8>>,
+    image: &[u8],
+) -> Result<Plan, String> {
+    const CORRUPT: &str = "the patch snapshot is unreadable";
+    if encoded.get(..8) != Some(MAGIC)
+        || encoded.get(8..24)
+            != encoded
+                .get(24..)
+                .map(|b| hash(b).to_le_bytes().to_vec())
+                .as_deref()
+    {
+        return Err(CORRUPT.into());
     }
     let mut cur = Cursor::new(&encoded[24..]);
-    let guid_offset = cur.num()?;
-    let old_guid = cur.array::<16>()?;
+    let guid_offset = cur.num().ok_or(CORRUPT)?;
+    let old_guid = cur.array::<16>().ok_or(CORRUPT)?;
     if guid_offset != usize::MAX
-        && image.get(guid_offset..guid_offset.checked_add(16)?)? != old_guid
+        && guid_offset
+            .checked_add(16)
+            .and_then(|end| image.get(guid_offset..end))
+            != Some(&old_guid[..])
     {
-        return None;
+        return Err("the output's debug GUID differs from the snapshot".into());
     }
-    let image_hash = cur.array::<16>()?;
+    let image_hash = cur.array::<16>().ok_or(CORRUPT)?;
     if image_hash != hash(image).to_le_bytes() {
-        return None;
+        return Err("the output changed since the last link".into());
     }
-    let count = cur.count(48)?;
+    let count = cur.count(48).ok_or(CORRUPT)?;
     let mut snapshot = MAGIC.to_vec();
     snapshot.extend_from_slice(&[0; 16]);
     put(&mut snapshot, guid_offset);
@@ -328,23 +343,35 @@ pub fn prepare(encoded: &[u8], changed: &BTreeMap<String, Vec<u8>>, image: &[u8]
     let mut advanced = Vec::new();
     let mut state_ranges = Vec::new();
     let mut found = 0;
+    let mut seen = rustc_hash::FxHashSet::default();
     for oi in 0..count {
-        let name = std::str::from_utf8(cur.blob()?).ok()?;
-        let mut digest = cur.array::<16>()?;
-        let mut fingerprint = cur.array::<16>()?;
-        let n = cur.count(48)?;
+        let name = cur
+            .blob()
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .ok_or(CORRUPT)?;
+        seen.insert(name);
+        let mut digest = cur.array::<16>().ok_or(CORRUPT)?;
+        let mut fingerprint = cur.array::<16>().ok_or(CORRUPT)?;
+        let n = cur.count(48).ok_or(CORRUPT)?;
         let mut slots = Vec::with_capacity(n);
         for _ in 0..n {
-            let section = cur.num()?;
-            let output = cur.num()?;
-            let len = cur.num()?;
-            let capacity = cur.num()?;
-            let fill = u32::try_from(cur.num()?).ok()?;
-            if len > capacity || !matches!(fill, 0 | 0xcccc_cccc | 0xd420_0020) {
-                return None;
+            let section = cur.num().ok_or(CORRUPT)?;
+            let output = cur.num().ok_or(CORRUPT)?;
+            let len = cur.num().ok_or(CORRUPT)?;
+            let capacity = cur.num().ok_or(CORRUPT)?;
+            let fill = cur
+                .num()
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or(CORRUPT)?;
+            if len > capacity
+                || !matches!(fill, 0 | 0xcccc_cccc | 0xd420_0020)
+                || output
+                    .checked_add(capacity)
+                    .is_none_or(|end| end > image.len())
+            {
+                return Err(CORRUPT.into());
             }
-            image.get(output..output.checked_add(capacity)?)?;
-            let windows = cur.ranges(len)?;
+            let windows = cur.ranges(len).ok_or(CORRUPT)?;
             slots.push(Slot {
                 section,
                 output,
@@ -354,27 +381,28 @@ pub fn prepare(encoded: &[u8], changed: &BTreeMap<String, Vec<u8>>, image: &[u8]
                 windows,
             });
         }
-        let nd = cur.count(48)?;
+        let nd = cur.count(48).ok_or(CORRUPT)?;
         let mut debug = Vec::with_capacity(nd);
         for _ in 0..nd {
             let range = bald_pdb_model::C13Patch {
-                section: cur.num()?,
-                input: cur.num()?,
-                c13: cur.num()?,
-                len: cur.num()?,
+                section: cur.num().ok_or(CORRUPT)?,
+                input: cur.num().ok_or(CORRUPT)?,
+                c13: cur.num().ok_or(CORRUPT)?,
+                len: cur.num().ok_or(CORRUPT)?,
             };
-            if range.len == 0 || range.c13 < range.len.checked_add(4)? {
-                return None;
+            if range.len == 0 || range.len.checked_add(4).is_none_or(|n| range.c13 < n) {
+                return Err(CORRUPT.into());
             }
             debug.push(DebugSlot {
                 range,
-                digest: cur.array::<16>()?,
+                digest: cur.array::<16>().ok_or(CORRUPT)?,
             });
         }
-        let mut broad = cur.blob()?.to_vec();
+        let mut broad = cur.blob().ok_or(CORRUPT)?.to_vec();
         if let Some(data) = changed.get(name) {
             found += 1;
-            let object = CoffObject::parse(name, data).ok()?;
+            let object = CoffObject::parse(name, data)
+                .map_err(|_| format!("{name} no longer parses as a COFF object"))?;
             digest = coff_content_digest(&object);
             if fingerprint == [0; 16]
                 || shape(&object, &slots, &debug) != Some(fingerprint)
@@ -386,17 +414,24 @@ pub fn prepare(encoded: &[u8], changed: &BTreeMap<String, Vec<u8>>, image: &[u8]
                             .is_none_or(|h| h.size_of_raw_data as usize != s.len)
                     }))
             {
-                let patch = advanced::prepare(oi, &object, &broad, image)?;
+                let patch = advanced::prepare(oi, &object, &broad, image)
+                    .map_err(|why| format!("{name}: {why}"))?;
                 writes.extend(patch.writes);
                 broad = patch.encoded;
                 advanced.push(patch.change);
                 // The old direct C13 mapping no longer describes this module.
                 fingerprint = [0; 16];
             } else {
+                let unreadable = || format!("{name}: a recorded section is out of range");
                 for slot in &mut debug {
                     let range = &slot.range;
-                    let data = object.section_data(object.sections.get(range.section)?);
-                    let bytes = data.get(range.input..range.input.checked_add(range.len)?)?;
+                    let data = object
+                        .section_data(object.sections.get(range.section).ok_or_else(unreadable)?);
+                    let bytes = range
+                        .input
+                        .checked_add(range.len)
+                        .and_then(|end| data.get(range.input..end))
+                        .ok_or_else(unreadable)?;
                     let next = hash(bytes).to_le_bytes();
                     if next != slot.digest {
                         pdb_patches.push(PdbPatch {
@@ -410,10 +445,10 @@ pub fn prepare(encoded: &[u8], changed: &BTreeMap<String, Vec<u8>>, image: &[u8]
                 }
                 for slot in &mut slots {
                     let mut bytes = object
-                        .section_data(object.sections.get(slot.section)?)
+                        .section_data(object.sections.get(slot.section).ok_or_else(unreadable)?)
                         .to_vec();
                     if guid_offset != usize::MAX && bytes.len() != slot.len {
-                        return None;
+                        return Err(format!("{name}: a section changed size"));
                     }
                     slot.len = bytes.len();
                     let length = bytes.len();
@@ -423,8 +458,10 @@ pub fn prepare(encoded: &[u8], changed: &BTreeMap<String, Vec<u8>>, image: &[u8]
                     }
                     for &(a, b) in &slot.windows {
                         bytes
-                            .get_mut(a..b)?
-                            .copy_from_slice(image.get(slot.output + a..slot.output + b)?);
+                            .get_mut(a..b)
+                            .zip(image.get(slot.output + a..slot.output + b))
+                            .ok_or_else(unreadable)
+                            .map(|(to, from)| to.copy_from_slice(from))?;
                     }
                     writes.push((slot.output, bytes));
                 }
@@ -445,25 +482,29 @@ pub fn prepare(encoded: &[u8], changed: &BTreeMap<String, Vec<u8>>, image: &[u8]
         blob(&mut snapshot, &broad);
     }
     if found != changed.len() || found == 0 {
-        return None;
+        let unknown = changed.keys().find(|path| !seen.contains(path.as_str()));
+        return Err(match unknown {
+            Some(path) => format!("{path} is not a loose object of the last link"),
+            None => "no changed input is a loose object of the last link".into(),
+        });
     }
-    let count = cur.count(8)?;
+    let count = cur.count(8).ok_or(CORRUPT)?;
     put(&mut snapshot, count);
     for _ in 0..count {
-        let bytes = cur.blob()?;
+        let bytes = cur.blob().ok_or(CORRUPT)?;
         guid.mix(bytes);
         blob(&mut snapshot, bytes);
     }
     if !cur.is_done() {
-        return None;
+        return Err(CORRUPT.into());
     }
     let guid = guid.finish();
     if guid_offset != usize::MAX {
         writes.push((guid_offset, guid.to_vec()));
         snapshot[32..48].copy_from_slice(&guid);
     }
-    sort_disjoint(&mut writes)?;
-    Some(Plan {
+    sort_disjoint(&mut writes).ok_or("two patched contributions overlap")?;
+    Ok(Plan {
         writes,
         pdb_patches,
         advanced,
