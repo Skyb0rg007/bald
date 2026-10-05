@@ -805,3 +805,48 @@ mod nul_search_tests {
         }
     }
 }
+
+/// The name a link gives an input whose path changes on every link: rustc
+/// writes `symbols.o` into a fresh `rustcXXXXXX` directory each time, so
+/// that directory is named `rustc`. Other paths are their own names.
+pub fn stable_input_name(path: &str) -> std::borrow::Cow<'_, str> {
+    let Some(file) = path.rfind(['/', '\\']) else {
+        return path.into();
+    };
+    let parent = &path[..file];
+    let start = parent.rfind(['/', '\\']).map_or(0, |at| at + 1);
+    let directory = &parent[start..];
+    let random = directory
+        .strip_prefix("rustc")
+        .is_some_and(|tail| tail.len() == 6 && tail.bytes().all(|b| b.is_ascii_alphanumeric()));
+    if random {
+        format!("{}rustc{}", &path[..start], &path[file..]).into()
+    } else {
+        path.into()
+    }
+}
+
+#[cfg(test)]
+mod stable_name_tests {
+    use super::stable_input_name;
+
+    #[test]
+    fn rustc_temporary_directories_get_one_name() {
+        assert_eq!(
+            stable_input_name(r"C:\t\deps\rustcf95p8X\symbols.o"),
+            r"C:\t\deps\rustc\symbols.o"
+        );
+        assert_eq!(
+            stable_input_name("/t/deps/rustcAb12Cd/symbols.o"),
+            "/t/deps/rustc/symbols.o"
+        );
+        for path in [
+            "/t/deps/rustc/symbols.o",
+            "/t/deps/rustcX/symbols.o",
+            "/t/deps/main.o",
+            "symbols.o",
+        ] {
+            assert_eq!(stable_input_name(path), path);
+        }
+    }
+}

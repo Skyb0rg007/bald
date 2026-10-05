@@ -139,7 +139,9 @@ pub fn finish<'link>(
         incremental_inputs: incremental.then(|| {
             let loose: rustc_hash::FxHashSet<_> = paths
                 .iter()
-                .map(|path| path.display().to_string())
+                .map(|path| {
+                    bald_input_name::stable_input_name(&path.display().to_string()).into_owned()
+                })
                 .collect();
             let hot = relink::hot_objects(input_context);
             objects

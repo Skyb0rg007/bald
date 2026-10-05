@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-name = { path = "../bald-input-name" }
 rustc-hash.workspace = true
 bald-input-probe = { path = "../bald-input-probe" }
 bald-coff = { path = "../bald-coff" }

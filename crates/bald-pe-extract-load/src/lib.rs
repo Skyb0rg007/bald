@@ -114,7 +114,10 @@ pub fn prepare<'a>(
         if let Some(object) = cached_objects.get(&(i, u64::MAX)) {
             return Ok(object.clone());
         }
-        coff::CoffObject::parse(paths[i].display().to_string(), datas[i])
+        // rustc's per-link symbols object keeps one name (and PDB module).
+        let name = paths[i].display().to_string();
+        let name = bald_input_name::stable_input_name(&name).into_owned();
+        coff::CoffObject::parse(name, datas[i])
             .map(Arc::new)
             .map_err(bald_error::Error::into_anyhow)
     }))?;

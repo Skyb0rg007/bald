@@ -1159,3 +1159,42 @@ fn deleted_outputs_are_restored_from_the_kept_copies() {
     assert_exit(&t, 43);
     equal_to_scratch(&t, &object, &[]);
 }
+
+/// rustc passes `symbols.o` from a fresh `rustcXXXXXX` directory on every
+/// link. It keeps one stable name, so relinks still null-link and patch.
+#[test]
+fn rustc_temporary_symbols_object_keeps_relinks_incremental() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let entry = |value: u32| {
+        cv(
+            &t,
+            "entry.c",
+            &format!("int peer(void);int entry(void){{return peer()+{value};}}"),
+        )
+    };
+    let object = entry(3);
+    let symbols = |dir: &str| {
+        fs::create_dir_all(t.path(dir)).unwrap();
+        let built = t.cc("symbols.c", "int peer(void){return 39;}");
+        let moved = t.path(&format!("{dir}/symbols.o"));
+        fs::rename(&built, &moved).unwrap();
+        moved
+    };
+    let first = symbols("rustcAb12Cd");
+    link(&t, &object, &[first.to_str().unwrap()]);
+    fs::remove_dir_all(t.path("rustcAb12Cd")).unwrap();
+    let second = symbols("rustcZz98Yx");
+    let out = link(&t, &object, &[second.to_str().unwrap()]);
+    assert!(null(&out), "{}", stderr(&out));
+    assert_exit(&t, 42);
+    fs::remove_dir_all(t.path("rustcZz98Yx")).unwrap();
+    let third = symbols("rustcQq11Ww");
+    entry(4);
+    let out = link(&t, &object, &[third.to_str().unwrap()]);
+    assert_patched(&out, "edit beside a moved symbols object");
+    assert_exit(&t, 43);
+    equal_to_scratch(&t, &object, &[third.to_str().unwrap()]);
+}

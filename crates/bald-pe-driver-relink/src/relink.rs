@@ -213,7 +213,10 @@ fn patch(
     const CACHE: &str = "the relink cache is unreadable";
     let loaded = context.cache_read().loaded().ok_or(CACHE)?;
     let args = bald_input_cache_state::args_identity(context.cache_read()).ok_or(CACHE)?;
-    if loaded.args_hash != args.args_hash() {
+    // A PE link's rename hash names direct inputs by their stable names.
+    if loaded.args_hash != args.args_hash()
+        && (args.rename_args_hash() == 0 || loaded.rename_args_hash != args.rename_args_hash())
+    {
         return Err("the link's arguments changed".into());
     }
     if request.icf.enabled() {
@@ -223,13 +226,30 @@ fn patch(
         return Err("auto-import links do not patch".into());
     }
     let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off).ok_or(CACHE)?;
+    // Whether a note names an input by an old temporary path: the cache
+    // then keeps its old strict hash, so the next link matches by stable
+    // names and maps each note to its current path.
+    let mut renamed = false;
+    // A recorded input from rustc's last temporary directory is this link's
+    // input of the same stable name.
+    let current: rustc_hash::FxHashMap<String, &str> = request
+        .inputs
+        .iter()
+        .filter_map(|input| match &input.kind {
+            bald_args_common::InputKind::File(path) => Some(path.as_ref()),
+            _ => None,
+        })
+        .map(|path| (bald_input_name::stable_input_name(path).into_owned(), path))
+        .collect();
     let mut changed = BTreeMap::new();
     let mut repairs = Vec::new();
     let mut budget = 0u64;
     for _ in 0..notes.counts.notes {
         let note = notes.cursor.next_note().ok_or(CACHE)?;
-        let (_, id) =
-            stat_path(Path::new(note.path)).ok_or_else(|| format!("{} is gone", note.path))?;
+        let name = bald_input_name::stable_input_name(note.path);
+        let path = current.get(name.as_ref()).copied().unwrap_or(note.path);
+        renamed |= path != note.path;
+        let (_, id) = stat_path(Path::new(path)).ok_or_else(|| format!("{path} is gone"))?;
         if id.size == note.size && id.mtime_ns == note.mtime_ns {
             continue;
         }
@@ -239,14 +259,14 @@ fn patch(
         if budget > BUDGET {
             return Err("more than 4 GiB of inputs changed".into());
         }
-        let (data, mtime) = read_stable_patch_candidate(note.path, id, BUDGET)
-            .ok_or_else(|| format!("{} changed while it was read", note.path))?;
+        let (data, mtime) = read_stable_patch_candidate(path, id, BUDGET)
+            .ok_or_else(|| format!("{path} changed while it was read"))?;
         let digest = probe_hash(&data);
         repairs.push((note.size_field_offset, data.len() as u64));
         repairs.push((note.mtime_field_offset, mtime));
         repairs.push((note.content_hash_field_offset, digest));
         if digest != note.content_hash {
-            changed.insert(note.path.to_owned(), data);
+            changed.insert(name.into_owned(), data);
         }
     }
     if changed.is_empty() {
@@ -374,7 +394,11 @@ fn patch(
             )?;
             for patch in [
                 CacheHeader::rename_args_hash_patch(args.rename_args_hash()),
-                CacheHeader::args_hash_patch(args.args_hash()),
+                CacheHeader::args_hash_patch(if renamed {
+                    loaded.args_hash
+                } else {
+                    args.args_hash()
+                }),
             ] {
                 write_all(&cache_file, patch.bytes(), patch.offset() as u64)?;
             }
