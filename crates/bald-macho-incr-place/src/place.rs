@@ -7,7 +7,7 @@ use crate::record::{defines_external, slot};
 use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, Placement};
 use bald_macho_ids::{AtomId, DylibOrdinal, OutputSectionId};
 use bald_macho_incr_live::match_atoms::{
-    anchor_atoms, literal, literal_index, resolve_names, skipped,
+    ClaimInputs, anchor_atoms, claim_old_selves, literal, literal_index, resolve_names, skipped,
 };
 use bald_macho_incr_live::{atom_keys, atom_symbols, live_atoms};
 use bald_macho_incr_state::{AtomState, GlobalState, StateView};
@@ -393,44 +393,20 @@ pub fn prepare(
         for (index, atom) in old_atoms[object_index].iter().enumerate() {
             by_key.entry(atom.key).or_default().push(index);
         }
-        // Each atom's old self, claimed before any atom takes a free slot:
-        // the atom where a name it defines was, else one with its key.
-        let mut claims: Vec<Option<(usize, usize)>> = vec![None; object.sections.len()];
-        for (atom_index, atom) in object.sections.iter().enumerate() {
-            let out = (out_secs.iter()).position(|section| {
-                section.segname == atom.segname && section.sectname == atom.sectname
-            });
-            let (Some(out), true) = (out, live[object_index][atom_index] && !skipped(atom)) else {
-                continue;
-            };
-            let (size, align) = (atom.size, 1u64 << atom.align_pow2.min(16));
-            let claim = anchors
-                .get(&(object_index, atom_index))
-                .copied()
-                .or_else(|| {
-                    (by_key
-                        .get(&keys[object_index][atom_index])
-                        .into_iter()
-                        .flatten())
-                    .map(|&index| (object_index, index))
-                    .find(|&(changed, index)| {
-                        let old_atom = &old_atoms[changed][index];
-                        !taken[changed][index]
-                            && old_atom.out_sec as usize == out
-                            && old_atom.slot >= size
-                            && old_atom.addr.is_multiple_of(align)
-                            // A literal may be shared with other objects': it
-                            // is reused only unchanged, and else left as it is.
-                            && (!literal(atom.flags)
-                                || old_bytes(old_atom.addr, size as usize).as_deref()
-                                    == Some(object.section_bytes(atom)))
-                    })
-                });
-            if let Some((changed, index)) = claim {
-                taken[changed][index] = true;
-                claims[atom_index] = claim;
-            }
-        }
+        let claims = claim_old_selves(
+            ClaimInputs {
+                object,
+                object_index,
+                out_secs: &out_secs,
+                live: &live[object_index],
+                keys: &keys[object_index],
+                anchors: &anchors,
+                by_key: &by_key,
+                old_atoms: &old_atoms,
+                old_bytes,
+            },
+            &mut taken,
+        );
         // The object's other old slots, by section and size: freed, they
         // take its atoms that found no old self, but for those a name
         // others reach or a shared literal pinned.

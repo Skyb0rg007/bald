@@ -24,6 +24,9 @@ pub struct Changes {
     /// Objects renamed without changing, as (old name, new name), loose
     /// objects by path and archive members as `archive(member)`.
     pub renamed: Vec<(String, String)>,
+    /// Names that archive members the link left out now define: one of
+    /// them newly needed would select its member, so it is no import.
+    pub unlinked_defines: rustc_hash::FxHashSet<String>,
 }
 
 /// The objects `changes` changed. Every recorded object is found by name
@@ -40,6 +43,7 @@ pub fn changed_objects(
     };
     let mut objects = Vec::new();
     let mut archives = Vec::new();
+    let mut unlinked_defines = rustc_hash::FxHashSet::default();
     let mut renamed: Vec<(String, String)> = (changes.cache.rename.iter())
         .flat_map(|rename| rename.renamed.iter().cloned())
         .collect();
@@ -93,10 +97,27 @@ pub fn changed_objects(
             }
             match &recorded.kind {
                 MemberKind::Unlinked { symbols } => {
-                    // Selection reads only external names: the member stays out.
+                    // Selection reads only external names: the member stays
+                    // out while it defines nothing the image still lacks.
                     let now = selection_symbols(member.name, member.data);
-                    if now == u64::MAX || now != *symbols {
-                        return Err("an archive member the link left out now defines or needs other symbols".into());
+                    if now != *symbols {
+                        let defined = bald_macho_input::archive::scan_archive_symbols(
+                            member.name,
+                            member.data,
+                        )
+                        .ok()
+                        .flatten()
+                        .ok_or("an archive member the link left out cannot be read")?
+                        .defined;
+                        for name in defined {
+                            let name = String::from_utf8_lossy(name);
+                            if state.import(&name).is_some() {
+                                return Err(format!(
+                                    "an archive member the link left out now defines {name}, which the image imports"
+                                ));
+                            }
+                            unlinked_defines.insert(name.into_owned());
+                        }
                     }
                 }
                 MemberKind::Linked(_) => {
@@ -120,5 +141,6 @@ pub fn changed_objects(
         objects,
         archives,
         renamed,
+        unlinked_defines,
     })
 }

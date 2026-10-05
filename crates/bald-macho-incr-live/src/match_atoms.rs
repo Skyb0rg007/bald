@@ -161,3 +161,70 @@ pub fn skipped(section: &bald_macho_input::MachoSection) -> bool {
     matches!(section.segname.as_str(), "__LD" | "__DWARF" | "__LLVM")
         || section.sectname == "__compact_unwind"
 }
+
+/// What [`claim_old_selves`] reads of one changed object.
+pub struct ClaimInputs<'a> {
+    pub object: &'a MachoObject<'static>,
+    pub object_index: usize,
+    pub out_secs: &'a [OutSec],
+    pub live: &'a [bool],
+    pub keys: &'a [u64],
+    pub anchors: &'a FxHashMap<(usize, usize), (usize, usize)>,
+    /// The object's old atoms by key; content keys may repeat.
+    pub by_key: &'a FxHashMap<u64, Vec<usize>>,
+    pub old_atoms: &'a [Vec<AtomState>],
+    pub old_bytes: &'a dyn Fn(u64, usize) -> Option<Vec<u8>>,
+}
+
+/// Each live atom's old self, claimed before any atom takes a free slot:
+/// the atom where a name it defines was, else one with its key that it
+/// fits. A literal may be shared with other objects': it is reused only
+/// unchanged, and else left as it is. Claimed old atoms are marked `taken`.
+pub fn claim_old_selves(
+    inputs: ClaimInputs<'_>,
+    taken: &mut [Vec<bool>],
+) -> Vec<Option<(usize, usize)>> {
+    let ClaimInputs {
+        object,
+        object_index,
+        out_secs,
+        live,
+        keys,
+        anchors,
+        by_key,
+        old_atoms,
+        old_bytes,
+    } = inputs;
+    let mut claims = vec![None; object.sections.len()];
+    for (atom_index, atom) in object.sections.iter().enumerate() {
+        let out = (out_secs.iter()).position(|section| {
+            section.segname == atom.segname && section.sectname == atom.sectname
+        });
+        let (Some(out), true) = (out, live[atom_index] && !skipped(atom)) else {
+            continue;
+        };
+        let (size, align) = (atom.size, 1u64 << atom.align_pow2.min(16));
+        let claim = anchors
+            .get(&(object_index, atom_index))
+            .copied()
+            .or_else(|| {
+                (by_key.get(&keys[atom_index]).into_iter().flatten())
+                    .map(|&index| (object_index, index))
+                    .find(|&(changed, index)| {
+                        let old_atom = &old_atoms[changed][index];
+                        !taken[changed][index]
+                            && old_atom.out_sec as usize == out
+                            && old_atom.slot >= size
+                            && old_atom.addr.is_multiple_of(align)
+                            && (!literal(atom.flags)
+                                || old_bytes(old_atom.addr, size as usize).as_deref()
+                                    == Some(object.section_bytes(atom)))
+                    })
+            });
+        if let Some((changed, index)) = claim {
+            taken[changed][index] = true;
+            claims[atom_index] = claim;
+        }
+    }
+    claims
+}

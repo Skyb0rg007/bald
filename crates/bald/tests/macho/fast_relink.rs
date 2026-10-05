@@ -635,6 +635,38 @@ fn incremental_patches_weak_definitions() {
     }
 }
 
+/// An archive member the link left out may change what it defines and
+/// needs without a full link, while nothing needs what it defines.
+#[test]
+fn incremental_patches_past_a_changed_unused_member() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let scale_o = p.object("scale.c", &scale(1));
+    let offset_o = p.object("offset.c", &offset(2));
+    let lib = |extra: &str| {
+        let unused = p.object("unused.c", extra);
+        p.archive("liboffset.a", &[&offset_o, &unused])
+    };
+    let (_, stats) = link_incremental(
+        &p,
+        &[
+            &main,
+            &scale_o,
+            &lib("int unused_one(void) { return 1; }\n"),
+        ],
+        true,
+    );
+    assert!(!patched(&stats), "{stats}");
+    p.settle();
+    let lib = lib("int unused_one(void) { return 1; }\nint unused_two(void) { return 2; }\n");
+    let scale_o = p.object("scale.c", &scale(3));
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], true);
+    assert!(patched(&stats), "{stats}");
+    if can_execute_macho() {
+        assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "124\n");
+    }
+}
+
 #[test]
 fn incremental_thread_locals_patch_chained_images() {
     incremental_thread_locals_patch(true);

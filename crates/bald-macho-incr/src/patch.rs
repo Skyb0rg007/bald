@@ -74,6 +74,7 @@ pub fn patch(
         objects: mut changed,
         archives,
         renamed,
+        unlinked_defines,
     } = changed_objects(request.context, &state, &snapshot, changes)?;
     // An edit large enough that patching would not beat a full link links
     // in full, which also restores the reserves.
@@ -158,6 +159,11 @@ pub fn patch(
                 rounds += 1;
                 if rounds > 4 {
                     return Err("the changed objects keep needing more".into());
+                }
+                if let Some(name) = imports.iter().find(|name| unlinked_defines.contains(*name)) {
+                    return Err(format!(
+                        "{name} is newly needed, and a member the link left out defines it"
+                    ));
                 }
                 if !imports.is_empty() {
                     new_imports.extend(crate::imports::resolve(
