@@ -15,6 +15,10 @@ pub struct LinkeditLayout {
     pub symtab: u32,
     pub indirect: u32,
     pub strtab: u32,
+    /// The string table's and function starts' sizes, with the zero padding
+    /// an incremental image keeps after them.
+    pub strtab_size: u32,
+    pub function_starts_size: u32,
     pub code_signature: u32,
     pub code_signature_size: u32,
     pub linkedit_size: u64,
@@ -35,12 +39,29 @@ pub struct LinkeditPayload<'a> {
     pub strtab: &'a [u8],
 }
 
+/// The size an incremental image gives a string table of `len` bytes:
+/// room for the names later patches append.
+pub fn incremental_strtab_size(len: u64) -> u64 {
+    (len + (len / 8).max(1 << 20)).next_multiple_of(8)
+}
+
+/// The size an incremental image gives `len` bytes of function starts.
+pub fn incremental_starts_size(len: u64) -> u64 {
+    if len == 0 {
+        0
+    } else {
+        (len + len / 8 + 4096).next_multiple_of(8)
+    }
+}
+
 impl LinkeditLayout {
     /// Unless `signed`, the file ends with the string table, as Apple
     /// `ld -no_adhoc_codesign` ends it, and the signature is empty. With
     /// `strings_first`, for an incremental image, the string table leads,
-    /// so that a patch can append to it without moving it, and the indirect
-    /// symbol table ends the data instead.
+    /// padded so that a patch can append to it without moving it. The export
+    /// trie, which a patch keeps, and the padded function starts follow, so
+    /// that the symbol table after them keeps its offset too; the small
+    /// tables a patch rewrites end the data.
     pub fn new(
         fileoff: u64,
         payload: &LinkeditPayload<'_>,
@@ -48,56 +69,99 @@ impl LinkeditLayout {
         signed: bool,
         strings_first: bool,
     ) -> Result<Self> {
-        let LinkeditPayload {
-            rebase,
-            bind,
-            weak_bind,
-            chained,
-            export,
-            function_starts,
-            data_in_code,
-            symtab,
-            indirect,
-            strtab,
-        } = payload;
-        let add_payload = |offset: u32, bytes: &[u8], name: &str| -> Result<u32> {
-            offset
-                .checked_add(
-                    u32::try_from(bytes.len())
-                        .with_context(|| format!("Mach-O {name} payload exceeds 4 GiB"))?,
-                )
-                .with_context(|| format!("Mach-O {name} offset exceeds u32"))
+        let size = |bytes: &[u8], name: &str| -> Result<u32> {
+            u32::try_from(bytes.len())
+                .with_context(|| format!("Mach-O {name} payload exceeds 4 GiB"))
+        };
+        // `offset` past `len` bytes, 8-aligned when `align`.
+        let after = |offset: u32, len: u32, align: bool| -> Result<u32> {
+            let end = offset
+                .checked_add(len)
+                .context("Mach-O __LINKEDIT offset exceeds u32")?;
+            if align {
+                end.checked_next_multiple_of(8)
+                    .context("Mach-O __LINKEDIT offset exceeds u32")
+            } else {
+                Ok(end)
+            }
         };
         let start = u32::try_from(fileoff).context("Mach-O __LINKEDIT offset exceeds u32")?;
-        // The pieces after a leading string table keep their 8-byte alignment.
-        let rebase_offset = if strings_first {
-            add_payload(start, strtab, "string-table")?
-                .checked_next_multiple_of(8)
-                .context("Mach-O __LINKEDIT offset exceeds u32")?
+        let p = payload;
+        let mut strtab_size = size(p.strtab, "string-table")?;
+        let mut function_starts_size = size(p.function_starts, "function-starts")?;
+        // (rebase, bind, weak bind, chained, export, function starts, data in
+        // code, symbol table, indirect, string table, end)
+        let offsets: [u32; 11] = if strings_first {
+            let padded = |len: u64| u32::try_from(len).context("Mach-O __LINKEDIT exceeds 4 GiB");
+            strtab_size = padded(incremental_strtab_size(u64::from(strtab_size)))?;
+            function_starts_size =
+                padded(incremental_starts_size(u64::from(function_starts_size)))?;
+            let export = after(start, strtab_size, true)?;
+            let function_starts = after(export, size(p.export, "export")?, true)?;
+            let symtab = after(function_starts, function_starts_size, true)?;
+            let indirect = after(symtab, size(p.symtab, "symbol-table")?, true)?;
+            let rebase = after(indirect, size(p.indirect, "indirect-symbol")?, true)?;
+            let bind = after(rebase, size(p.rebase, "rebase")?, true)?;
+            let weak_bind = after(bind, size(p.bind, "bind")?, true)?;
+            let chained = after(weak_bind, size(p.weak_bind, "weak-bind")?, true)?;
+            let data_in_code = after(chained, size(p.chained, "chained-fixup")?, true)?;
+            let end = after(data_in_code, size(p.data_in_code, "data-in-code")?, false)?;
+            [
+                rebase,
+                bind,
+                weak_bind,
+                chained,
+                export,
+                function_starts,
+                data_in_code,
+                symtab,
+                indirect,
+                start,
+                end,
+            ]
         } else {
-            start
+            let bind = after(start, size(p.rebase, "rebase")?, false)?;
+            let weak_bind = after(bind, size(p.bind, "bind")?, false)?;
+            let chained = after(weak_bind, size(p.weak_bind, "weak-bind")?, false)?;
+            let export = after(chained, size(p.chained, "chained-fixup")?, false)?;
+            let function_starts = after(export, size(p.export, "export")?, false)?;
+            let data_in_code = after(function_starts, function_starts_size, false)?;
+            let symtab = after(data_in_code, size(p.data_in_code, "data-in-code")?, false)?;
+            let indirect = after(symtab, size(p.symtab, "symbol-table")?, false)?;
+            let strtab = after(indirect, size(p.indirect, "indirect-symbol")?, false)?;
+            let end = after(strtab, strtab_size, false)?;
+            [
+                start,
+                bind,
+                weak_bind,
+                chained,
+                export,
+                function_starts,
+                data_in_code,
+                symtab,
+                indirect,
+                strtab,
+                end,
+            ]
         };
-        let bind_offset = add_payload(rebase_offset, rebase, "rebase")?;
-        let weak_bind_offset = add_payload(bind_offset, bind, "bind")?;
-        let chained_offset = add_payload(weak_bind_offset, weak_bind, "weak-bind")?;
-        let export_offset = add_payload(chained_offset, chained, "chained-fixup")?;
-        let function_starts_offset = add_payload(export_offset, export, "export")?;
-        let data_in_code_offset =
-            add_payload(function_starts_offset, function_starts, "function-starts")?;
-        let symtab_offset = add_payload(data_in_code_offset, data_in_code, "data-in-code")?;
-        let indirect_offset = add_payload(symtab_offset, symtab, "symbol-table")?;
-        let after_indirect = add_payload(indirect_offset, indirect, "indirect-symbol")?;
-        let strtab_offset = if strings_first { start } else { after_indirect };
+        let [
+            rebase_offset,
+            bind_offset,
+            weak_bind_offset,
+            chained_offset,
+            export_offset,
+            function_starts_offset,
+            data_in_code_offset,
+            symtab_offset,
+            indirect_offset,
+            strtab_offset,
+            string_end,
+        ] = offsets;
         let signature_identifier = output
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("a.out")
             .to_string();
-        let string_end = if strings_first {
-            after_indirect
-        } else {
-            add_payload(strtab_offset, strtab, "string-table")?
-        };
         let (code_signature, code_signature_size) = if signed {
             let code_signature = string_end
                 .checked_add(15)
@@ -126,6 +190,8 @@ impl LinkeditLayout {
             symtab: symtab_offset,
             indirect: indirect_offset,
             strtab: strtab_offset,
+            strtab_size,
+            function_starts_size,
             code_signature,
             code_signature_size,
             linkedit_size: file_end

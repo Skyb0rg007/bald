@@ -544,16 +544,14 @@ fn emit_parts(
         let export_size = u32::try_from(export.len()).context("Mach-O exports exceed 4 GiB")?;
         let chained_size =
             u32::try_from(chained_fixups.len()).context("Mach-O chained fixups exceed 4 GiB")?;
-        let function_starts_size =
-            u32::try_from(function_starts.len()).context("Mach-O function starts exceed 4 GiB")?;
+        let function_starts_size = layout.function_starts_size;
         let symbol_count =
             u32::try_from(nlists.len()).context("Mach-O symbol count exceeds u32")?;
         let undefined_count = u32::try_from(import_symbols.len())
             .context("Mach-O undefined-symbol count exceeds u32")?;
         let indirect_count =
             u32::try_from(indirect.len()).context("Mach-O indirect-symbol count exceeds u32")?;
-        let string_table_size =
-            u32::try_from(strtab.len()).context("Mach-O string table exceeds 4 GiB")?;
+        let string_table_size = layout.strtab_size;
         let (indirect_at, strtab_at) = (layout.indirect as usize, layout.strtab as usize);
         let rest = early_file.zip(boundary).map(|(file, boundary)| {
             linkedit_start = code_signature;

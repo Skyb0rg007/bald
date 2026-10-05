@@ -3387,6 +3387,7 @@ dependencies = [
  "bald-macho-incr-place",
  "bald-macho-incr-state",
  "bald-macho-incr-tables",
+ "bald-macho-linkedit",
  "bald-macho-sign",
  "bald-macho-write",
  "bald-sha256",

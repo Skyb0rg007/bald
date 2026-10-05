@@ -41,9 +41,14 @@ fresh room.
 * `__unwind_info` is reserved for more entries than it holds.
 * `__stubs` and `__got` always exist and keep a quarter of their entries
   (at least 64) free, named `INDIRECT_SYMBOL_LOCAL` in the indirect table.
-* LINKEDIT puts the string table first, so a patch can append the changed
-  objects' names to it and rewrite only what follows (the small blobs and
-  the symbol table), never the large table itself.
+* LINKEDIT puts the string table first, padded with zeros (an eighth of
+  its size, at least 1 MiB), then the export trie, the function starts
+  (padded too), the symbol table and the small tables. A patch appends the
+  changed objects' names into the padding, so the trie and the symbol table
+  keep their offsets. It writes and re-hashes only the pages that change:
+  the symbol table from the first changed object's entries, and the small
+  tables after it. When the padding runs out, a patch lays the tables out
+  afresh, padded again.
 * The fork child records the state a patch needs (below).
 
 ## State recorded

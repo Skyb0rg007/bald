@@ -61,23 +61,6 @@ fn put(overlay: &mut Overlay<'_>, cursor: &mut u64, at: u64, piece: &[u8]) -> Re
     u32::try_from(at).map_err(|_| "the link-edit data outgrows 4 GiB".to_owned())
 }
 
-/// How much of the string table from `stroff` to `end` holds names: up to
-/// its last nonzero byte and the NUL after it, before its zero padding.
-fn used_strings(file: &File, stroff: u64, end: u64) -> Option<u32> {
-    const CHUNK: u64 = 1 << 16;
-    let mut to = end;
-    while to > stroff {
-        let from = to.saturating_sub(CHUNK).max(stroff);
-        let chunk = OutputImage::read_at(file, from, (to - from) as usize)?;
-        if let Some(last) = chunk.iter().rposition(|&byte| byte != 0) {
-            let used = (from + last as u64 + 2).min(end) - stroff;
-            return u32::try_from(used).ok();
-        }
-        to = from;
-    }
-    Some(u32::from(end > stroff))
-}
-
 /// What a debug map spells an object as: `N_OSO` by its absolute path.
 fn resolved(name: &str) -> String {
     bald_macho_debug::OsoPathResolver::default()
@@ -164,11 +147,6 @@ pub fn rebuild(
         return Err("the image's string table does not lead its link-edit data".into());
     }
     let string_end = u64::from(symtab.stroff) + u64::from(symtab.strsize);
-    let used = match u32::try_from(state.strings_used) {
-        Ok(used) if used != 0 && used <= symtab.strsize => used,
-        _ => used_strings(file, u64::from(symtab.stroff), string_end)
-            .ok_or("the string table cannot be read")?,
-    };
     // The body is written: the link-edit data may be rewritten from here.
     overlay.set_limit(u64::MAX);
     let old_ranges = &mini.old_ranges;
@@ -186,6 +164,22 @@ pub fn rebuild(
             n_value: u64::from_le_bytes(bytes[8..].try_into().unwrap_or_default()),
         })
         .collect();
+    // The names end after the last one a symbol uses: what follows is
+    // padding, or names nothing uses, and later names may go there.
+    let used = match u32::try_from(state.strings_used) {
+        Ok(used) if used != 0 && used <= symtab.strsize => used,
+        _ => {
+            let last = symbols
+                .iter()
+                .map(|symbol| symbol.n_strx)
+                .max()
+                .unwrap_or(0);
+            let at = u64::from(symtab.stroff) + u64::from(last);
+            let name =
+                read_string(file, at, string_end).ok_or("the string table cannot be read")?;
+            (last + name.len() as u32 + 1).min(symtab.strsize)
+        }
+    };
     let dysymtab = image.dysymtab;
     let (nlocal, ndef) = (dysymtab.nlocal as usize, dysymtab.ndef as usize);
     let string = |overlay: &mut Overlay<'_>, strx: u32| -> Option<Vec<u8>> {
@@ -553,13 +547,12 @@ pub fn rebuild(
         )
     } else {
         let used_size = names_end - stroff;
-        let strsize = (used_size + (used_size / 8).max(1 << 20)).next_multiple_of(8);
+        let strsize = bald_macho_linkedit::incremental_strtab_size(used_size);
         let exports = OutputImage::read_at(file, exports_old, exports_len)
             .ok_or("the export trie cannot be read")?;
         let exports_at = u64::from(put(overlay, &mut cursor, stroff + strsize, &exports)?);
         let starts_size = if has_starts {
-            let len = function_starts.len() as u64;
-            (len + len / 8 + 4096).next_multiple_of(8)
+            bald_macho_linkedit::incremental_starts_size(function_starts.len() as u64)
         } else {
             0
         };
