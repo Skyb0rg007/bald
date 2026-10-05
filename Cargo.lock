@@ -4538,6 +4538,10 @@ name = "bald-output-field"
 version = "0.1.0"
 
 [[package]]
+name = "bald-output-gdb-hash"
+version = "0.1.0"
+
+[[package]]
 name = "bald-output-gdb-index"
 version = "0.1.0"
 dependencies = [
@@ -4545,6 +4549,7 @@ dependencies = [
  "bald-binary-read",
  "bald-dwarf-read",
  "bald-error",
+ "bald-output-gdb-hash",
  "bald-output-gdb-inputs",
  "bald-output-gdb-symbols",
  "rayon",
@@ -4571,6 +4576,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-dwarf-read",
+ "bald-output-gdb-hash",
  "bald-parallel-write",
  "hashbrown 0.15.5",
  "rayon",

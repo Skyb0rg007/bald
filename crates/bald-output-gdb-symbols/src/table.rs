@@ -4,6 +4,7 @@
 
 use crate::cu_vector::CuVector;
 use anyhow::{Context, Result};
+use bald_output_gdb_hash::symbol_hash;
 use hashbrown::HashTable;
 use rayon::prelude::*;
 use rustc_hash::FxHasher;
@@ -12,18 +13,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 const CHUNK: usize = 1 << 14;
 const SHARDS: usize = 64;
-
-/// gdb's index hash: `r = r * 67 + tolower(c) - 113`, over the whole name.
-pub fn symbol_hash(name: &[u8]) -> u32 {
-    let mut r = 0u32;
-    for &c in name {
-        r = r
-            .wrapping_mul(67)
-            .wrapping_add(u32::from(c.to_ascii_lowercase()))
-            .wrapping_sub(113);
-    }
-    r
-}
 
 /// Slot table and pool offsets for symbols in first-occurrence order.
 pub struct Plan {
@@ -51,8 +40,8 @@ impl Plan {
 }
 
 /// Size the table as lld does, so both produce the same slots for the same
-/// symbols, and assign every pool offset.
-pub fn plan(symbols: &[(&[u8], CuVector)]) -> Result<Plan> {
+/// symbols, deduplicate each CU vector, and assign every pool offset.
+pub fn plan(symbols: &mut [(&[u8], CuVector)]) -> Result<Plan> {
     let count = u32::try_from(symbols.len()).context(".gdb_index has too many symbols")?;
     let mut table_size = 1024usize;
     let required_load = symbols
@@ -69,16 +58,27 @@ pub fn plan(symbols: &[(&[u8], CuVector)]) -> Result<Plan> {
             .context(".gdb_index hash-table size overflows usize")?;
     }
     let mask = u32::try_from(table_size - 1).context(".gdb_index hash table exceeds u32 slots")?;
+    let hashes: Vec<u32> = symbols
+        .par_iter()
+        .map(|(name, _)| symbol_hash(name))
+        .collect();
+    // Slot placement is serial and needs only the name hashes, so the CU
+    // vectors are deduplicated beside it rather than before it. Names
+    // occurring in most units cluster, so short runs let idle workers take
+    // the long vectors (libmergedlo debug: 9 -> 3 ms).
     let (slots, (canonical, (vector_starts, name_starts))) = rayon::join(
+        || place(&hashes, table_size, mask),
         || {
-            let hashes: Vec<u32> = symbols
-                .par_iter()
-                .map(|(name, _)| symbol_hash(name))
+            let vector_hashes: Vec<u64> = symbols
+                .par_iter_mut()
+                .with_max_len(64)
+                .map_init(rustc_hash::FxHashSet::default, |seen, (_, vector)| {
+                    vector.dedup(seen);
+                    vector_hash(vector.as_slice())
+                })
                 .collect();
-            place(&hashes, table_size, mask)
-        },
-        || {
-            let canonical = canonical_vectors(symbols, count);
+            let symbols = &*symbols;
+            let canonical = canonical_vectors(symbols, &vector_hashes, count);
             let starts = rayon::join(
                 || {
                     prefix_sums(symbols.len(), |i| {
@@ -137,23 +137,25 @@ fn place(hashes: &[u32], table_size: usize, mask: u32) -> Vec<u32> {
     slots
 }
 
-/// For each symbol, the first symbol with an identical CU vector.
-fn canonical_vectors(symbols: &[(&[u8], CuVector)], count: u32) -> Vec<u32> {
-    let hash = |values: &[u32]| {
-        let mut hash = FxHasher::default();
-        for &value in values {
-            hash.write_u32(value);
-        }
-        hash.write_usize(values.len());
-        hash.finish()
-    };
-    let buckets: Vec<[Vec<(u64, u32)>; SHARDS]> = (0..symbols.len())
-        .into_par_iter()
-        .step_by(CHUNK)
-        .map(|start| {
+fn vector_hash(values: &[u32]) -> u64 {
+    let mut hash = FxHasher::default();
+    for &value in values {
+        hash.write_u32(value);
+    }
+    hash.write_usize(values.len());
+    hash.finish()
+}
+
+/// For each symbol, the first symbol with an identical CU vector, given each
+/// vector's `vector_hash`.
+fn canonical_vectors(symbols: &[(&[u8], CuVector)], hashes: &[u64], count: u32) -> Vec<u32> {
+    let buckets: Vec<[Vec<(u64, u32)>; SHARDS]> = hashes
+        .par_chunks(CHUNK)
+        .enumerate()
+        .map(|(chunk, hashes)| {
             let mut buckets: [Vec<(u64, u32)>; SHARDS] = std::array::from_fn(|_| Vec::new());
-            for (i, (_, vector)) in symbols.iter().enumerate().skip(start).take(CHUNK) {
-                let hash = hash(vector.as_slice());
+            for (offset, &hash) in hashes.iter().enumerate() {
+                let i = chunk * CHUNK + offset;
                 buckets[(hash >> 32) as usize % SHARDS].push((hash, i as u32));
             }
             buckets

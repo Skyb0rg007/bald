@@ -534,13 +534,7 @@ pub fn build(
             };
             let mut symbols =
                 bald_output_gdb_symbols::collect(pubs.as_slice(), &unit_index, &type_index)?;
-            symbols.par_iter_mut().for_each_init(
-                rustc_hash::FxHashSet::default,
-                |seen, (_, vector)| {
-                    vector.dedup(seen);
-                },
-            );
-            let plan = table::plan(&symbols)?;
+            let plan = table::plan(&mut symbols)?;
             anyhow::Ok((symbols, plan))
         },
     );
@@ -614,15 +608,18 @@ pub fn build(
         },
         || table::write(&plan, &symbols, table_out, pool_out),
     );
+    // Long CU vectors live on the heap; freeing a few million of them on
+    // the returning thread took 5 ms of libmergedlo debug's serial tail.
+    symbols.into_par_iter().with_min_len(4096).for_each(drop);
     Ok(Some(out))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_output_gdb_hash::symbol_hash;
     use bald_output_gdb_inputs::PubUnit;
     use bald_output_gdb_symbols::cu_vector::dedup_cu_vector;
-    use bald_output_gdb_symbols::table::symbol_hash;
 
     fn decode_pubs(section: &[u8]) -> Result<()> {
         let units = read_pubs(section)?;
