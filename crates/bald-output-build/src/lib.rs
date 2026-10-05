@@ -9,7 +9,7 @@ use bald_elf_abi::Chdr;
 use bald_input_cache_state as cache;
 use bald_input_cache_types::SectionCopyRecord;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileRef, InputSectionId, SectionId};
+use bald_input_types::{FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Deletions;
 use bald_layout_placement::Placement;
@@ -318,12 +318,12 @@ pub fn build_jobs<'link>(
     in_place_cursors: bool,
 ) -> Result<(Vec<Job>, Vec<JobSpan>)> {
     let nsec = layout.outsecs.len();
-    let validated = validate_job_inputs(files, layout)?;
-    let starts_len = validated.starts_len;
+    let starts_len = check_job_tables(files, layout)?;
     let record = record && cache_session.is_enabled();
     // With split DWARF/orphan sections the file-by-output matrix can require
     // hundreds of gigabytes while almost every entry is zero.
     if nsec > 256 && starts_len > 1 << 20 {
+        let validated = validate_job_inputs(files, layout)?;
         return build_sparse_jobs(cache_session, files, layout, validated, record);
     }
     #[repr(transparent)]
@@ -358,10 +358,12 @@ pub fn build_jobs<'link>(
     const _: [(); 16] = [(); std::mem::size_of::<StagedJob>()];
 
     // Stage 1: per-file job lists (section order) + per-output-section counts.
+    // Stage 1 also proves each job's ranges (`check_job`) on this same walk
+    // instead of a separate pass over every section header.
     let per_file: Vec<(&[StagedJob], &[u32])> = files
         .par_iter()
         .enumerate()
-        .map(|(file_idx, obj)| {
+        .map(|(file_idx, obj)| -> Result<_> {
             // Most input sections do not become copy jobs. Leave the backing
             // table uninitialized and write the compact prefix once instead
             // of filling a slot per section before overwriting it.
@@ -389,7 +391,12 @@ pub fn build_jobs<'link>(
                 {
                     continue;
                 }
-                let osec = &layout.outsecs[output_section.index()];
+                let osec = layout
+                    .outsecs
+                    .get(output_section.index())
+                    .internal_context(
+                        "internal error: copy-job placement references missing output section",
+                    )?;
                 if osec.is_nobits() {
                     continue;
                 }
@@ -399,6 +406,8 @@ pub fn build_jobs<'link>(
                 if osec.flags & SHF_COMPRESSED != 0 {
                     continue;
                 }
+                let section_id = InputSectionId::from_usize_unchecked(file_idx, shndx);
+                check_job(obj, section_id, p, osec, layout.deletions)?;
                 let out_off = osec.offset + p.offset;
                 // riscv relaxation shrinks the copied span (0 elsewhere).
                 let size = obj.section_geometry(shndx).0
@@ -433,9 +442,10 @@ pub fn build_jobs<'link>(
             // SAFETY: slots 0..n were each initialized exactly once above;
             // slots n.. are never exposed.
             let out = unsafe { assume_init_prefix(out, n) };
-            (out, &counts[..])
+            Ok((out, &counts[..]))
         })
-        .collect();
+        .collect::<Result<_>>()?;
+    let validated = ValidatedJobInputs;
     // Stage 2: totals per output section, group order, and each file's start
     // slot within each group.
     // Chunks of files sum their counts in parallel; Chrome's matrix has
@@ -642,9 +652,8 @@ fn build_sparse_jobs(
 }
 
 #[derive(Clone, Copy)]
-struct ValidatedJobInputs {
-    starts_len: usize,
-}
+/// Proof that every job built under it passed `check_job`.
+struct ValidatedJobInputs;
 
 impl ValidatedJobInputs {
     #[inline]
@@ -652,16 +661,16 @@ impl ValidatedJobInputs {
         let end = start + len;
         debug_assert!(usize::try_from(start).is_ok());
         debug_assert!(usize::try_from(end).is_ok());
-        // SAFETY: `validate_job_inputs` walked the same placements and proved
-        // every materialized job's ordered end fits the native address space.
+        // SAFETY: every materialized job passed `check_job` (in
+        // `validate_job_inputs` or `build_jobs`' stage 1) before this value
+        // was built, proving its ordered end fits the native address space.
         unsafe { OutputRange::new_unchecked(start as usize, len as usize) }
     }
 }
 
-fn validate_job_inputs(
-    files: &[FileRef<'_>],
-    layout: JobLayout<'_, '_>,
-) -> Result<ValidatedJobInputs> {
+/// The whole-link checks behind `ValidatedJobInputs`; each materialized job
+/// must also pass `check_job`. Returns the prefix-table length.
+fn check_job_tables(files: &[FileRef<'_>], layout: JobLayout<'_, '_>) -> Result<usize> {
     if files.len() > u32::MAX as usize {
         bail!("too many input files for copy jobs");
     }
@@ -688,6 +697,56 @@ fn validate_job_inputs(
     if total_sections > u32::MAX as usize {
         bail!("too many input sections for copy jobs");
     }
+    let starts_len = files
+        .len()
+        .checked_mul(layout.outsecs.len())
+        .context("copy-job prefix table size overflows address space")?;
+    Ok(starts_len)
+}
+
+/// Prove one materialized job's input and output ranges fit, so its output
+/// range can be built unchecked.
+#[inline]
+fn check_job(
+    object: &ObjectFile<'_>,
+    section_id: InputSectionId,
+    placement: &Placement,
+    output: &OutputSection,
+    deletions: &Deletions,
+) -> Result<()> {
+    let size = object
+        .section_geometry(section_id.section().index())
+        .0
+        .checked_sub(deletions.total(section_id))
+        .internal_context("internal error: relaxed bytes exceed input section size")?;
+    let relative_end = placement
+        .offset
+        .checked_add(size)
+        .internal_context("internal error: copy-job placement range overflows")?;
+    if relative_end > output.size {
+        return Err(bald_error::internal(
+            "internal error: copy job extends outside its output section",
+        ));
+    }
+    let output_end = output
+        .offset
+        .checked_add(relative_end)
+        .internal_context("internal error: copy-job output range overflows")?;
+    usize::try_from(output.offset).context("copy-job output offset exceeds address space")?;
+    usize::try_from(output_end).context("copy-job output end exceeds address space")?;
+    output
+        .addr
+        .checked_add(placement.offset)
+        .internal_context("internal error: copy-job address overflows")?;
+    Ok(())
+}
+
+/// `check_job_tables` and `check_job` for every job, before building any.
+fn validate_job_inputs(
+    files: &[FileRef<'_>],
+    layout: JobLayout<'_, '_>,
+) -> Result<ValidatedJobInputs> {
+    check_job_tables(files, layout)?;
     files
         .par_iter()
         .enumerate()
@@ -717,37 +776,9 @@ fn validate_job_inputs(
                     continue;
                 }
                 let section_id = InputSectionId::from_usize_unchecked(file_index, section_index);
-                let size = object
-                    .section_geometry(section_index)
-                    .0
-                    .checked_sub(layout.deletions.total(section_id))
-                    .internal_context("internal error: relaxed bytes exceed input section size")?;
-                let relative_end = placement
-                    .offset
-                    .checked_add(size)
-                    .internal_context("internal error: copy-job placement range overflows")?;
-                if relative_end > output.size {
-                    return Err(bald_error::internal(
-                        "internal error: copy job extends outside its output section",
-                    ));
-                }
-                let output_end = output
-                    .offset
-                    .checked_add(relative_end)
-                    .internal_context("internal error: copy-job output range overflows")?;
-                usize::try_from(output.offset)
-                    .context("copy-job output offset exceeds address space")?;
-                usize::try_from(output_end).context("copy-job output end exceeds address space")?;
-                output
-                    .addr
-                    .checked_add(placement.offset)
-                    .internal_context("internal error: copy-job address overflows")?;
+                check_job(object, section_id, placement, output, layout.deletions)?;
             }
             Ok(())
         })?;
-    let starts_len = files
-        .len()
-        .checked_mul(layout.outsecs.len())
-        .context("copy-job prefix table size overflows address space")?;
-    Ok(ValidatedJobInputs { starts_len })
+    Ok(ValidatedJobInputs)
 }
