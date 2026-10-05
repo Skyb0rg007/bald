@@ -1198,3 +1198,100 @@ fn rustc_temporary_symbols_object_keeps_relinks_incremental() {
     assert_exit(&t, 43);
     equal_to_scratch(&t, &object, &[third.to_str().unwrap()]);
 }
+
+/// An incremental link without a PDB, so the re-placing patch may apply.
+fn link_nopdb(t: &P, objects: &[&Path]) -> Output {
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args([
+            "--no-fork",
+            "--stats",
+            "/incremental",
+            "/entry:entry",
+            "/nodefaultlib",
+        ])
+        .arg(format!("/out:{}", t.path("app.exe").display()))
+        .args(objects)
+        .env_remove("BALD_CACHE")
+        .output()
+        .unwrap();
+    assert_ok(&out);
+    out
+}
+
+/// A function that outgrows its slot moves to the reserve, and its old
+/// address becomes a jump, so callers in unchanged objects still reach it.
+#[test]
+fn re_placed_functions_keep_their_old_address_through_a_jump() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    // The unchanged object takes helper's address: the pointer must still
+    // reach it after it moves.
+    let entry = t.cc_flags(
+        X64,
+        "entry.c",
+        "int helper(void);static int (*volatile const p)(void)=helper;int entry(void){return p()+1;}",
+        &["-O0"],
+    );
+    let helper = |body: &str| t.cc_flags(X64, "helper.c", body, &["-O0"]);
+    // Read-only data from the start, so the image has an .rdata to grow.
+    let small = helper("static const char*const s0=\"x\";int helper(void){return 41+(s0[0]-'x');}");
+    link_nopdb(&t, &[&entry, &small]);
+    assert_exit(&t, 42);
+    let grown = helper(
+        "int helper(void){volatile int x=0;for(int i=0;i<10;i++){x+=i;x^=i*3;x-=i/2;}return 41+(x&0);}",
+    );
+    let out = link_nopdb(&t, &[&entry, &grown]);
+    assert_patched(&out, "grown function");
+    assert!(
+        stderr(&out).contains("re-placing") || patched(&out),
+        "{}",
+        stderr(&out)
+    );
+    assert_exit(&t, 42);
+    // New code, new string data and a new function: all only the changed
+    // object references.
+    let more = helper(
+        "static const char*const s=\"a string literal the old object lacked\";\
+         static int extra(int v){return v+(s[0]=='a');}\
+         static int (*volatile const table[])(int)={extra};\
+         int helper(void){return table[0](40)+1;}",
+    );
+    assert_patched(&link_nopdb(&t, &[&entry, &more]), "new sections");
+    assert_exit(&t, 43);
+    // The new pointer table is relocated at load time, and every function
+    // keeps an unwind record in the sorted exception table.
+    let relocs = readobj(&["--coff-basereloc"], &t.path("app.exe"));
+    assert!(relocs.contains("DIR64"), "{relocs}");
+    let unwind = readobj(&["--unwind"], &t.path("app.exe"));
+    let starts: Vec<u64> = unwind
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("StartAddress: "))
+        .filter_map(|v| {
+            u64::from_str_radix(
+                v.split_whitespace()
+                    .last()?
+                    .trim_start_matches('(')
+                    .trim_start_matches("0x")
+                    .trim_end_matches(')'),
+                16,
+            )
+            .ok()
+        })
+        .collect();
+    // The exception directory, not the section, bounds the table: its
+    // reserve follows the records.
+    let headers = readobj(&["--file-headers"], &t.path("app.exe"));
+    let size = headers
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("ExceptionTableSize: 0x"))
+        .and_then(|v| usize::from_str_radix(v, 16).ok())
+        .unwrap();
+    let starts = &starts[..size / 12];
+    assert!(starts.len() >= 2 && starts.is_sorted(), "{starts:x?}");
+    // Shrinking back fits the old slot again.
+    let small = helper("static const char*const s0=\"x\";int helper(void){return 41+(s0[0]-'x');}");
+    assert_patched(&link_nopdb(&t, &[&entry, &small]), "shrunk");
+    assert_exit(&t, 42);
+}

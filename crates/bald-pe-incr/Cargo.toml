@@ -1,0 +1,21 @@
+[package]
+name = "bald-pe-incr"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-coff = { path = "../bald-coff" }
+bald-coff-archive = { path = "../bald-coff-archive" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-pe-comdat = { path = "../bald-pe-comdat" }
+bald-pe-incr-state = { path = "../bald-pe-incr-state" }
+bald-pe-incr-tables = { path = "../bald-pe-incr-tables" }
+bald-pe-incremental = { path = "../bald-pe-incremental" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
+rustc-hash.workspace = true
+twox-hash.workspace = true
+
+[lints]
+workspace = true

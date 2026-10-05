@@ -36,7 +36,9 @@ reference keeps its address:
 * `.text`, `.rdata`, `.data`, `.xdata` and `.pdata` each get a **tail
   reserve** after their input contributions, sized from the hot objects'
   contributions to them. `.pdata`'s reserve lies outside the exception
-  directory. `.reloc` stays the last section, so it can grow.
+  directory, which alone bounds the table: the section keeps its full
+  size, since the loader rejects gaps between sections. `.reloc` stays the
+  last section, so it can grow.
 * The re-placing state (`<cache>.pe-incr`) records:
   * per output section: RVA, file offset, size, reserve start and end;
   * every external definition, absolute and import slot/thunk, by a
@@ -72,7 +74,9 @@ reference keeps its address:
 
 ## Milestones
 
-1. Tail reserves and the recorded state in full links.
-2. The patch without a PDB, for code and read-only data.
+1. Tail reserves and the recorded state in full links. (Done.)
+2. The patch without a PDB, for code and read-only data. (Done: x64,
+   without /GUARD:CF; a COMDAT a changed object stops providing keeps its
+   old copy in place.)
 3. PDB modules, contributions and globals.
 4. Writable data, new imports, ARM64.

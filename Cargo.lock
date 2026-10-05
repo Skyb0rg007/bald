@@ -5126,6 +5126,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-retain",
  "bald-pe-driver-types",
+ "bald-pe-incr",
  "bald-pe-incremental",
  "bald-pe-write-plan",
  "bald-pool-policy",
@@ -5328,6 +5329,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-incr"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-archive",
+ "bald-coff-types",
+ "bald-input-types",
+ "bald-pe-comdat",
+ "bald-pe-incr-state",
+ "bald-pe-incr-tables",
+ "bald-pe-incremental",
+ "bald-pe-write-plan",
+ "bald-pe-write-reloc",
+ "rustc-hash",
+ "twox-hash",
+]
+
+[[package]]
 name = "bald-pe-incr-state"
 version = "0.1.0"
 dependencies = [
@@ -5341,6 +5360,13 @@ dependencies = [
  "rayon",
  "rustc-hash",
  "twox-hash",
+]
+
+[[package]]
+name = "bald-pe-incr-tables"
+version = "0.1.0"
+dependencies = [
+ "bald-pe-write-reloc",
 ]
 
 [[package]]

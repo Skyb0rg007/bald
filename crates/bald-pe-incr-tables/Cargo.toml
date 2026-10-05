@@ -1,0 +1,10 @@
+[package]
+name = "bald-pe-incr-tables"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
+
+[lints]
+workspace = true

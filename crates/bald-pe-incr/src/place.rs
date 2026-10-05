@@ -1,0 +1,371 @@
+//! Lay a changed object out again: each section in its old slot if it
+//! fits, else at its output section's reserve, with every external
+//! definition other objects may reference kept at its old address.
+use bald_coff::CoffObject;
+use bald_coff_types::{
+    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_EXTERNAL,
+    align_of_characteristics,
+};
+use bald_pe_comdat::Comdat;
+use bald_pe_incr_state::state::{ObjectDetail, Pinned, SectionState, State};
+use bald_pe_write_plan::NO_RVA;
+use rustc_hash::FxHashMap;
+
+/// A placed section of the changed object.
+pub struct Placed {
+    pub section: usize,
+    pub out: u32,
+    pub off: u64,
+    pub capacity: u64,
+    pub code: bool,
+}
+
+pub struct Layout {
+    pub placed: Vec<Placed>,
+    /// `.pdata` sections, relocated into the image's sorted table.
+    pub pdata: Vec<usize>,
+    /// Each symbol's address in the new layout, or NO_RVA.
+    pub actual: Vec<u64>,
+    /// The address other code uses: a pinned definition's old one.
+    pub public: Vec<u64>,
+    /// A jump at each moved pinned function's old address: (old, new).
+    pub thunks: Vec<(u64, u64)>,
+    /// Old slots no section reuses: (output, offset, capacity, code).
+    pub freed: Vec<(u32, u64, u64, bool)>,
+    /// Every old slot, as sorted RVA ranges.
+    pub old_ranges: Vec<(u64, u64)>,
+    pub detail: ObjectDetail,
+    /// External definitions new to the image: (name, RVA, output).
+    pub new_names: Vec<(Vec<u8>, u64, u32)>,
+}
+
+fn skipped(object: &CoffObject<'_>, si: usize) -> bool {
+    let name = object.section_name_at(si);
+    object.is_droppable_section(si)
+        || name.starts_with(b".debug$")
+        || name == b".drectve"
+        || name.starts_with(b".llvm")
+}
+
+/// The output section a new section joins: the one named like it, `$`
+/// suffix removed.
+fn output_named(state: &State, name: &[u8]) -> Option<u32> {
+    let base = name.split(|&b| b == b'$').next().unwrap_or(name);
+    let index = state.outputs.iter().position(|o| o.name == base)?;
+    u32::try_from(index).ok()
+}
+
+/// Whether the section at `si` goes in this link: `Some(true)` placed,
+/// `Some(false)` a COMDAT another object provides, `None` not linked.
+fn selection(
+    object: &CoffObject<'_>,
+    roles: &[Option<Comdat<'_>>],
+    keys: &[Vec<u8>],
+    old: &FxHashMap<&[u8], &SectionState>,
+    state: &State,
+) -> Vec<Option<bool>> {
+    let n = object.sections.len();
+    let mut keep = vec![None; n];
+    for si in 0..n {
+        if skipped(object, si) {
+            continue;
+        }
+        keep[si] = match roles[si] {
+            Some(Comdat::Discarded) => None,
+            Some(Comdat::Associative { .. }) => continue,
+            Some(Comdat::Leader { key, .. }) => {
+                Some(old.contains_key(keys[si].as_slice()) || state.resolve(key).is_none())
+            }
+            _ => Some(true),
+        };
+    }
+    for _ in 0..n {
+        let mut progress = false;
+        for si in 0..n {
+            if let Some(Comdat::Associative { parent }) = roles[si]
+                && keep[si].is_none()
+                && !skipped(object, si)
+                && let Some(parent) = keep[parent.index()]
+            {
+                keep[si] = Some(parent);
+                progress = true;
+            }
+        }
+        if !progress {
+            break;
+        }
+    }
+    keep
+}
+
+pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<Layout, String> {
+    let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
+    let keys = bald_pe_incr_state::record::section_keys(object, &roles);
+    let detail = state.objects[oi]
+        .detail
+        .as_ref()
+        .ok_or_else(|| format!("{} has no patch record yet", object.name))?;
+    let old: FxHashMap<&[u8], &SectionState> = detail
+        .sections
+        .iter()
+        .map(|s| (s.key.as_slice(), s))
+        .collect();
+    let pinned: FxHashMap<&[u8], &Pinned> = detail
+        .pinned
+        .iter()
+        .map(|p| (p.name.as_slice(), p))
+        .collect();
+    let keep = selection(object, &roles, &keys, &old, state);
+
+    let mut placed = Vec::new();
+    let mut pdata = Vec::new();
+    let mut reused = rustc_hash::FxHashSet::default();
+    let mut sections = Vec::new();
+    let mut cursors: Vec<u64> = state.outputs.iter().map(|o| o.cursor).collect();
+    for si in 0..object.sections.len() {
+        if keep[si] != Some(true) {
+            continue;
+        }
+        let header = &object.sections[si];
+        let name = object.section_name_at(si);
+        if name == b".pdata" || name.starts_with(b".pdata$") {
+            pdata.push(si);
+            continue;
+        }
+        let len = u64::from(header.size_of_raw_data);
+        let align = align_of_characteristics(header.characteristics);
+        let bss = header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0;
+        let previous = old.get(keys[si].as_slice()).copied();
+        let out = match previous {
+            Some(previous) => previous.out,
+            None => output_named(state, name).ok_or_else(|| {
+                format!(
+                    "{} has no output section for {}",
+                    object.name,
+                    String::from_utf8_lossy(name)
+                )
+            })?,
+        };
+        let size = if bss {
+            u64::from(header.virtual_size).max(len)
+        } else {
+            len
+        };
+        // A section stays put only if its pinned definitions do: a jump at an
+        // old address cannot share a slot with the code that replaced it.
+        let pins_hold = |p: &SectionState| {
+            let start = state.outputs[p.out as usize].rva + p.off;
+            object.symbols.iter().all(|symbol| {
+                symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
+                    || symbol.section_number as usize != si + 1
+                    || pinned
+                        .get(object.symbol_name(symbol))
+                        .is_none_or(|pin| pin.rva == start + u64::from(symbol.value))
+            })
+        };
+        let (off, capacity) = match previous {
+            // An empty section needs only an address.
+            _ if size == 0 => (0, 0),
+            Some(p)
+                if p.out == out
+                    && size <= p.capacity
+                    && p.off.is_multiple_of(align)
+                    && pins_hold(p) =>
+            {
+                reused.insert(keys[si].clone());
+                (p.off, p.capacity)
+            }
+            _ => {
+                let output = &state.outputs[out as usize];
+                if bss || output.reserve.1 == 0 {
+                    return Err(format!(
+                        "{} outgrew its place in {}, which has no reserve",
+                        object.name,
+                        String::from_utf8_lossy(&output.name)
+                    ));
+                }
+                let at = cursors[out as usize].next_multiple_of(align);
+                let capacity = if len == 0 {
+                    0
+                } else {
+                    bald_input_types::incremental_slot_of(len)
+                };
+                if at + capacity > output.reserve.1 {
+                    return Err(format!(
+                        "the reserve of {} is full",
+                        String::from_utf8_lossy(&output.name)
+                    ));
+                }
+                cursors[out as usize] = at + capacity;
+                (at, capacity)
+            }
+        };
+        sections.push(SectionState {
+            key: keys[si].clone(),
+            out,
+            off,
+            len,
+            capacity,
+        });
+        placed.push(Placed {
+            section: si,
+            out,
+            off,
+            capacity,
+            code: header.characteristics & IMAGE_SCN_CNT_CODE != 0,
+        });
+    }
+    for (output, cursor) in state.outputs.iter_mut().zip(cursors) {
+        output.cursor = cursor;
+    }
+
+    let at: FxHashMap<usize, &Placed> = placed.iter().map(|p| (p.section, p)).collect();
+    let mut actual = vec![NO_RVA; object.symbols.len()];
+    for (i, symbol) in object.symbols.iter().enumerate() {
+        if symbol.section_number > 0
+            && let Some(p) = at.get(&(symbol.section_number as usize - 1))
+        {
+            actual[i] = state.outputs[p.out as usize].rva + p.off + u64::from(symbol.value);
+        }
+    }
+    let mut public = actual.clone();
+    let mut thunks = Vec::new();
+    let mut new_names = Vec::new();
+    let mut defined = rustc_hash::FxHashSet::default();
+    // (section, actual, symbol, old pin if any)
+    let mut externals = Vec::new();
+    for (i, symbol) in object.symbols.iter().enumerate() {
+        if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || actual[i] == NO_RVA {
+            continue;
+        }
+        let name = object.symbol_name(symbol);
+        let si = symbol.section_number as usize - 1;
+        defined.insert(name);
+        match pinned.get(name) {
+            Some(pin) => {
+                if pin.rva != actual[i] {
+                    if !at[&si].code || pin.thunk_room < 5 {
+                        return Err(format!(
+                            "{} would move `{}`, which other objects may reference",
+                            object.name,
+                            String::from_utf8_lossy(name)
+                        ));
+                    }
+                    thunks.push((pin.rva, actual[i]));
+                }
+                public[i] = pin.rva;
+            }
+            None => {
+                if state.resolve(name).is_some() {
+                    return Err(format!(
+                        "{} now defines `{}`, which another object defines",
+                        object.name,
+                        String::from_utf8_lossy(name)
+                    ));
+                }
+                new_names.push((name.to_vec(), actual[i], at[&si].out));
+            }
+        }
+        externals.push((si, actual[i], i, pinned.get(name).copied()));
+    }
+    // A COMDAT the object no longer provides stays where it is: another
+    // object may share it. Anything else it stops defining links in full.
+    let slot_of = |rva: u64| {
+        detail.sections.iter().find(|s| {
+            let start = state.outputs[s.out as usize].rva + s.off;
+            rva >= start && rva < start + s.capacity.max(1)
+        })
+    };
+    let mut retained: Vec<SectionState> = Vec::new();
+    let mut kept_pins = Vec::new();
+    for gone in detail
+        .pinned
+        .iter()
+        .filter(|p| !defined.contains(p.name.as_slice()))
+    {
+        match slot_of(gone.rva) {
+            Some(s) if s.key.windows(3).any(|w| w == b"\0c\0") && !reused.contains(&s.key) => {
+                if !retained.contains(s) {
+                    retained.push(s.clone());
+                }
+                kept_pins.push(gone.clone());
+            }
+            _ => {
+                return Err(format!(
+                    "{} no longer defines `{}`",
+                    object.name,
+                    String::from_utf8_lossy(&gone.name)
+                ));
+            }
+        }
+    }
+    externals.sort_unstable_by_key(|e| (e.0, e.1));
+    let mut new_pinned: Vec<Pinned> = externals
+        .iter()
+        .enumerate()
+        .map(|(n, &(si, rva, i, pin))| {
+            let p = at[&si];
+            let thunk_room = match pin {
+                Some(pin) if pin.rva != rva => pin.thunk_room,
+                _ if !p.code => 0,
+                _ => {
+                    let end = state.outputs[p.out as usize].rva + p.off + p.capacity;
+                    let next = externals
+                        .get(n + 1)
+                        .filter(|next| next.0 == si)
+                        .map_or(end, |next| next.1);
+                    next.min(end).saturating_sub(rva)
+                }
+            };
+            Pinned {
+                name: object.symbol_name(&object.symbols[i]).to_vec(),
+                rva: public[i],
+                thunk_room,
+            }
+        })
+        .collect();
+    new_pinned.extend(kept_pins);
+
+    let mut freed = Vec::new();
+    let mut old_ranges = Vec::new();
+    for s in detail.sections.iter().filter(|s| !retained.contains(s)) {
+        let output = &state.outputs[s.out as usize];
+        old_ranges.push((output.rva + s.off, output.rva + s.off + s.capacity));
+        if !reused.contains(&s.key) {
+            let code = output.chars & IMAGE_SCN_CNT_CODE != 0;
+            freed.push((s.out, s.off, s.capacity, code));
+        }
+    }
+    old_ranges.sort_unstable();
+    let freed_ranges: Vec<(u64, u64)> = freed
+        .iter()
+        .map(|&(out, off, capacity, _)| {
+            let rva = state.outputs[out as usize].rva + off;
+            (rva, rva + capacity)
+        })
+        .collect();
+    // A jump goes in a freed slot, or where an earlier patch left one.
+    let within = |ranges: &[(u64, u64)], old: u64| ranges.iter().any(|r| r.0 <= old && old < r.1);
+    if let Some(&(old, _)) = thunks.iter().find(|&&(old, _)| {
+        within(&old_ranges, old) && !freed_ranges.iter().any(|r| r.0 <= old && old + 5 <= r.1)
+    }) {
+        return Err(format!(
+            "{} has no room for a jump at {old:#x}",
+            object.name
+        ));
+    }
+    Ok(Layout {
+        placed,
+        pdata,
+        actual,
+        public,
+        thunks,
+        freed,
+        old_ranges,
+        detail: ObjectDetail {
+            sections: sections.into_iter().chain(retained).collect(),
+            pinned: new_pinned,
+        },
+        new_names,
+    })
+}

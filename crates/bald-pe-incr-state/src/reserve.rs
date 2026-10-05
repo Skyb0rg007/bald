@@ -34,7 +34,8 @@ pub fn reserve(
     }
     prepared.reserves = vec![(0, 0); prepared.outsecs.len()];
     for (index, outsec) in prepared.outsecs.iter_mut().enumerate() {
-        if hot[index] == 0 || !outsec.has_raw || !RESERVED.contains(&outsec.name.as_slice()) {
+        // Every reservable section gets room: a new section may need it.
+        if slotted.is_empty() || !outsec.has_raw || !RESERVED.contains(&outsec.name.as_slice()) {
             continue;
         }
         let start = outsec.size.next_multiple_of(outsec.align.max(1));

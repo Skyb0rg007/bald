@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr = { path = "../bald-pe-incr" }
 bald-input-name = { path = "../bald-input-name" }
 bald-output-retain = { path = "../bald-output-retain" }
 rustc-hash.workspace = true
