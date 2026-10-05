@@ -152,8 +152,8 @@ the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
 Linux 6.17 ([2026-10-05](scripts/results/mold-qualification-2026-10-05-i9/README.md),
 PGO build of `02a6dd37`), Bald won 64 of 72 cases and lost none; the other 8
 are inconclusive, all with Mold/Bald above 1 (1.08-1.28). Quiet reruns turned
-6 of them into wins; TensorFlow debug with a fresh output stays inconclusive
-(1.08-1.09). Geometric-mean
+6 of them into wins, and TensorFlow debug with a fresh output won (1.18-1.21)
+after fixes to its output reservation and huge-page advice. Geometric-mean
 Mold/Bald is 1.359. The [10-04 run](scripts/results/mold-qualification-2026-10-04-i9/README.md)
 had 51 wins and 5 losses (1.171): Clang debug fresh (0.95-0.96, now 1.55-1.59)
 and ClickHouse debug reused (0.70-0.72, now 1.08-1.17). The
