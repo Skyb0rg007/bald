@@ -3345,7 +3345,10 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-fingerprint",
  "bald-input-load",
+ "bald-macho",
  "bald-macho-core",
+ "bald-macho-driver-dylibs",
+ "bald-macho-dylib",
  "bald-macho-ids",
  "bald-macho-incr-image",
  "bald-macho-incr-linkedit",
@@ -3378,6 +3381,7 @@ dependencies = [
  "bald-macho-incr-image",
  "bald-macho-incr-place",
  "bald-macho-incr-state",
+ "bald-macho-incr-tables",
  "bald-macho-sign",
  "bald-macho-write",
  "bald-sha256",
@@ -3419,6 +3423,7 @@ dependencies = [
 name = "bald-macho-incr-tables"
 version = "0.1.0"
 dependencies = [
+ "bald-macho",
  "bald-macho-chain-encoding",
  "bald-macho-core",
  "bald-macho-dyld",

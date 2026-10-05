@@ -28,7 +28,7 @@ pub struct DylibRequest<'a, 'link> {
 /// dyld shared cache — and the stub sits at the framework's top level rather
 /// than under `Versions/A`, so the install name needs rewriting rather than
 /// just rooting.
-fn tbd_for_install_name(syslibroot: &Option<PathBuf>, install: &str) -> Option<PathBuf> {
+pub fn tbd_for_install_name(syslibroot: &Option<PathBuf>, install: &str) -> Option<PathBuf> {
     let root = syslibroot.clone().unwrap_or_else(|| PathBuf::from("/"));
     let rel = install.trim_start_matches('/');
     let joined = root.join(rel);

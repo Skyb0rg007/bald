@@ -39,6 +39,8 @@ fresh room.
   lists, Swift records, interposing, thread variables, literal pools) get
   none: a change there links in full.
 * `__unwind_info` is reserved for more entries than it holds.
+* `__stubs` and `__got` always exist and keep a quarter of their entries
+  (at least 64) free, named `INDIRECT_SYMBOL_LOCAL` in the indirect table.
 * LINKEDIT puts the string table first, so a patch can append the changed
   objects' names to it and rewrite only what follows (the small blobs and
   the symbol table), never the large table itself.
@@ -62,8 +64,13 @@ By name bytes, since name IDs are per link:
 
 1. The shared relink proof (`foreign_relink`) names the changed inputs.
 2. Parse and split the changed objects; resolve their names against the
-   recorded globals and import slots. New import slots, new personalities,
-   archive selection changes and new output sections fall back.
+   recorded globals and import slots. A name found in neither is looked
+   up in the image's dylibs, as the full link orders them: the first that
+   exports it as its own, else the first that re-exports it. A call or
+   GOT load to an import without the entry it needs takes one from the
+   table's reserve, and the stub is written there. New thread-local or
+   Objective-C stub imports, new personalities, archive selection changes
+   and new output sections fall back.
 3. Liveness within the changed objects: roots are their atoms that were
    live, plus atoms an unchanged object references; follow their
    relocations. A reference to an atom the image does not hold falls back.
@@ -73,13 +80,15 @@ By name bytes, since name IDs are per link:
    relocation context built from the recorded state, run its optimization
    hints. Fill freed space with traps.
 6. Fixups: re-encode the chained-fixup chain of every page that held or
-   now holds a changed object's pointer. Binds must reuse an existing
-   import record.
+   now holds a changed object's pointer. A bind to a new import appends
+   its import record and name; classic images re-encode the bind stream.
 7. Re-encode `__unwind_info` from the recorded entries, the changed
    objects' entries replaced.
 8. Rebuild LINKEDIT: the string table grows by the changed objects' new
    names; the symbol table splices unchanged objects' runs with the
-   changed objects' regenerated ones; function starts, data in code, the
+   changed objects' regenerated ones, and new imports join the end of the
+   undefined symbols, where the new stub and GOT entries' indirect
+   entries name them; function starts, data in code, the
    export trie, the indirect table and chained-fixup page starts follow.
 9. Re-sign: page hashes are reused up to the first changed page; the UUID
    is derived from them as a full link derives it.

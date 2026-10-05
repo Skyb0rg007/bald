@@ -29,6 +29,15 @@ pub struct SyntheticRequest<'a> {
     pub personality_count: usize,
     /// `-no_compact_unwind`: no __unwind_info; unwinding uses __eh_frame.
     pub no_unwind_info: bool,
+    /// An `--incremental` image: `__stubs` and `__got` keep free entries
+    /// for imports a later patch adds.
+    pub incremental: bool,
+}
+
+/// The free entries an incremental image's stub or GOT table keeps beyond
+/// its `count` used ones.
+fn slot_reserve(incremental: bool, count: usize) -> usize {
+    if incremental { (count / 4).max(64) } else { 0 }
 }
 
 pub struct SyntheticSections {
@@ -114,6 +123,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         cu_lsda_count,
         personality_count,
         no_unwind_info,
+        incremental,
     } = request;
     // Each conditional below adds at most one output section, except
     // -sectcreate which adds exactly one per request. Establish the aggregate
@@ -213,7 +223,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
     };
     let stubs = add_section_if(
         out_secs,
-        !stub_names.is_empty(),
+        !stub_names.is_empty() || incremental,
         OutSec {
             reserved2: u32::try_from(stub_size).context("Mach-O stub size exceeds u32")?,
             ..section(
@@ -221,7 +231,11 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
                 "__stubs",
                 S_SYMBOL_STUBS | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS,
                 2,
-                table_size(stub_names.len(), stub_size, "stub section")?,
+                table_size(
+                    stub_names.len() + slot_reserve(incremental, stub_names.len()),
+                    stub_size,
+                    "stub section",
+                )?,
             )
         },
     );
@@ -231,13 +245,17 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         .context("Mach-O GOT slot count exceeds usize")?;
     let got = add_section_if(
         out_secs,
-        got_slots != 0,
+        got_slots != 0 || incremental,
         section(
             "__DATA",
             "__got",
             S_NON_LAZY_SYMBOL_POINTERS,
             3,
-            table_size(got_slots, 8, "GOT section")?,
+            table_size(
+                got_slots + slot_reserve(incremental, got_slots),
+                8,
+                "GOT section",
+            )?,
         ),
     );
     let (common, common_layout) = add_common(out_secs, commons, names)?;

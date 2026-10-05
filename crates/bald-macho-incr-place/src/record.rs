@@ -93,6 +93,38 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             refs: refs(object_index, object, link),
         });
     }
+    // The stub and GOT tables are the linker's own: their used slots end
+    // at the last one assigned.
+    for (index, section) in link.sections.iter().enumerate() {
+        let (slots, width): (Vec<u64>, u64) = match section.sectname.as_str() {
+            "__stubs" => (
+                (link
+                    .imports
+                    .stub
+                    .values()
+                    .chain(link.imports.weak_stub.values())
+                    .copied())
+                .collect(),
+                u64::from(section.reserved2.max(1)),
+            ),
+            "__got" => (
+                (link
+                    .imports
+                    .got
+                    .values()
+                    .chain(link.imports.local_got.values())
+                    .copied())
+                .collect(),
+                8,
+            ),
+            _ => continue,
+        };
+        cursor[index] = slots
+            .iter()
+            .map(|&slot| slot - section.addr + width)
+            .max()
+            .unwrap_or(0);
+    }
     let sections = (link.sections.iter().zip(cursor))
         .map(|(section, cursor)| SectionState {
             segname: section.segname.clone(),
@@ -197,7 +229,10 @@ fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<Global
 
 fn imports(link: &IncrementalSource<'_>) -> Vec<ImportState> {
     let slots = &link.imports;
+    // Every name a linked dylib exports, used or not: a patch that needs a
+    // new import finds its dylib here.
     let names: FxHashSet<NameId> = (slots.names.iter().copied())
+        .chain(link.import_ordinal.keys().copied())
         .chain(slots.stub.keys().copied())
         .chain(slots.got.keys().copied())
         .chain(slots.tlv.keys().copied())

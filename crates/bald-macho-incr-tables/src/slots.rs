@@ -1,0 +1,144 @@
+//! Stub and GOT entries for imports the image did not reach that way yet:
+//! taken from the tables' reserves, as the full link would have made them.
+
+use bald_macho::{
+    ARM64_RELOC_ADDEND, ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12,
+};
+use bald_macho_core::ImportRef;
+use bald_macho_incr_place::place::Mini;
+use bald_macho_names::NameId;
+use rustc_hash::FxHashSet;
+
+/// The arm64 stub: `adrp`, `ldr`, `br`.
+pub const STUB_SIZE: u64 = 12;
+
+/// An import that gained a stub or GOT entry in this patch.
+pub struct NewSlots {
+    pub name: Vec<u8>,
+    pub ordinal: i64,
+    pub weak: bool,
+    /// Its new stub's address, if it gained one.
+    pub stub: Option<u64>,
+    /// Its GOT entry's address, and whether it is new.
+    pub got: u64,
+    pub new_got: bool,
+    /// Whether the image imported it before this patch.
+    pub known: bool,
+}
+
+/// Give each import a placed atom calls or loads through the GOT the
+/// entries it lacks. `known(name)` says whether the image imports it.
+pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<NewSlots>, String> {
+    let (mut calls, mut loads) = (Vec::new(), Vec::new());
+    let (mut seen_calls, mut seen_loads) = (FxHashSet::default(), FxHashSet::default());
+    for (object_index, object) in mini.objects.iter().enumerate() {
+        for (atom_index, atom) in object.sections.iter().enumerate() {
+            let id = bald_macho_ids::AtomId::from_indices_unchecked(object_index, atom_index);
+            if mini.placements.get(id).is_none() {
+                continue;
+            }
+            for relocation in &atom.relocs {
+                let r_type = relocation.r_type();
+                if !relocation.is_extern() || r_type == ARM64_RELOC_ADDEND {
+                    continue;
+                }
+                let symbol_index = relocation.symbolnum() as usize;
+                let Some(symbol) = object.symbols.get(symbol_index) else {
+                    continue;
+                };
+                if symbol.is_defined_sect() {
+                    continue;
+                }
+                let name: NameId =
+                    mini.object_names
+                        .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
+                            object_index,
+                            symbol_index,
+                        ));
+                if !mini.imports.names.contains(&name) {
+                    continue;
+                }
+                let imports = &mini.imports;
+                if matches!(
+                    r_type,
+                    ARM64_RELOC_TLVP_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGEOFF12
+                ) && !imports.tlv.contains_key(&name)
+                {
+                    return Err("a changed object reaches a new thread-local import".into());
+                }
+                match bald_macho_core::import_ref_kind(bald_macho_core::Arch::Arm64, r_type) {
+                    Some(ImportRef::Call) if !imports.stub.contains_key(&name) => {
+                        if mini.names.get(name).starts_with(b"_objc_msgSend$") {
+                            return Err("a changed object needs a new Objective-C stub".into());
+                        }
+                        if seen_calls.insert(name) {
+                            calls.push(name);
+                        }
+                    }
+                    Some(ImportRef::Got)
+                        if !imports.got.contains_key(&name) && seen_loads.insert(name) =>
+                    {
+                        loads.push(name);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if calls.is_empty() && loads.is_empty() {
+        return Ok(Vec::new());
+    }
+    let section = |name: &str| {
+        (mini.out_secs.iter())
+            .position(|section| section.sectname == name)
+            .ok_or_else(|| format!("the image has no {name}"))
+    };
+    let (stubs, got) = (section("__stubs")?, section("__got")?);
+    let mut added: Vec<NewSlots> = Vec::new();
+    for (name, wants_stub) in
+        (calls.iter().map(|&name| (name, true))).chain(loads.iter().map(|&name| (name, false)))
+    {
+        if !wants_stub && mini.imports.got.contains_key(&name) {
+            // A call above already gave it one.
+            continue;
+        }
+        let (got_slot, new_got) = match mini.imports.got.get(&name) {
+            Some(&slot) => (slot, false),
+            None => (take(mini, got, 8)?, true),
+        };
+        let stub_slot = if wants_stub {
+            Some(take(mini, stubs, STUB_SIZE)?)
+        } else {
+            None
+        };
+        mini.imports.got.insert(name, got_slot);
+        if let Some(slot) = stub_slot {
+            mini.imports.stub.insert(name, slot);
+        }
+        let spelled = mini.names.get(name).to_vec();
+        added.push(NewSlots {
+            known: known(&spelled),
+            name: spelled,
+            ordinal: mini
+                .import_ordinal
+                .get(&name)
+                .map_or(0, |ordinal| ordinal.raw()),
+            weak: mini.weak_imports.contains(&name),
+            stub: stub_slot,
+            got: got_slot,
+            new_got,
+        });
+    }
+    Ok(added)
+}
+
+/// The next free `width`-byte entry of output section `index`.
+fn take(mini: &mut Mini, index: usize, width: u64) -> Result<u64, String> {
+    let section = &mini.out_secs[index];
+    let at = mini.cursors[index].next_multiple_of(width);
+    if at + width > section.size {
+        return Err(format!("{} has no room left", section.sectname));
+    }
+    mini.cursors[index] = at + width;
+    Ok(section.addr + at)
+}

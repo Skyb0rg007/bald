@@ -363,6 +363,22 @@ fn incremental_edits_patch(chained: bool) {
     );
     let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
     check(&stats, &out, "scaling 41\n122\n", true);
+    // Imports the image never had: a call through a new stub, and a
+    // function's address loaded through a new GOT entry.
+    p.settle();
+    let scale_o = p.object(
+        "scale.c",
+        "#include <stdio.h>\n\
+         int scale(int x) {\n\
+             int (*volatile put)(int) = putchar;\n\
+             puts(\"new import\");\n\
+             put('!');\n\
+             put('\\n');\n\
+             return x * 3 + 1;\n\
+         }\n",
+    );
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
+    check(&stats, &out, "new import\n!\n122\n", true);
     // An archive member, shrinking.
     p.settle();
     let lib = p.archive(
@@ -370,7 +386,7 @@ fn incremental_edits_patch(chained: bool) {
         &[&p.object("offset.c", "int offset(int x) { return x; }\n")],
     );
     let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
-    check(&stats, &out, "scaling 41\n124\n", true);
+    check(&stats, &out, "new import\n!\n124\n", true);
     // A first mutable static, initialised data and a float constant, in
     // sections the incremental image keeps even when no input had them.
     p.settle();

@@ -471,7 +471,23 @@ fn emit_parts(
         });
         phase("macho-symtab");
 
+        // An incremental image's stub and GOT tables keep free slots past
+        // their used ones, which the indirect table covers as local.
+        let slots = |section: Option<OutputSectionId>, width: u64, used: usize| {
+            section
+                .and_then(|section| sections.get(section.index()))
+                .map_or(used, |section| (section.size / width.max(1)) as usize)
+                .max(used)
+        };
+        let stub_slots = slots(
+            stubs_section,
+            stubs_section.map_or(1, |section| u64::from(sections[section.index()].reserved2)),
+            stub_names.len(),
+        );
+        let got_slots = slots(got_section, 8, got_names.len() + local_got_names.len());
         let indirect = build_indirect_symbols(IndirectInputs {
+            stub_slots,
+            got_slots,
             import_index: &import_index,
             stub_names,
             got_names,
@@ -487,8 +503,8 @@ fn emit_parts(
             stubs_section,
             got_section,
             tlvp_section,
-            stub_names.len(),
-            got_names.len() + local_got_names.len(),
+            stub_slots,
+            got_slots,
         )?;
 
         let symbol_bytes: &[u8] = bytemuck::cast_slice(&nlists);
@@ -673,6 +689,9 @@ struct Parts {
 }
 
 struct IndirectInputs<'a> {
+    /// The stub and GOT tables' slots, used and free.
+    stub_slots: usize,
+    got_slots: usize,
     import_index: &'a FxHashMap<NameId, OutputSymbolId>,
     stub_names: &'a [NameId],
     got_names: &'a [NameId],
@@ -686,6 +705,8 @@ struct IndirectInputs<'a> {
 
 fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
     let IndirectInputs {
+        stub_slots,
+        got_slots,
         import_index,
         stub_names,
         got_names,
@@ -707,6 +728,8 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
                 None => anyhow::bail!("Mach-O stub has no symbol-table import index"),
             });
         }
+        let free = stub_slots.saturating_sub(stub_names.len());
+        indirect.extend(std::iter::repeat_n(INDIRECT_SYMBOL_LOCAL, free));
     }
     if got_section.is_some() {
         for name in got_names {
@@ -719,7 +742,7 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
         }
         indirect.extend(std::iter::repeat_n(
             INDIRECT_SYMBOL_LOCAL,
-            local_got_names.len(),
+            got_slots.saturating_sub(got_names.len()),
         ));
     }
     if tlvp_section.is_some() {

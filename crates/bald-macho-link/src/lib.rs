@@ -173,6 +173,7 @@ pub fn link<'link>(
         cu_lsda_count,
         personality_count: pers_names.len(),
         no_unwind_info: opts.no_compact_unwind,
+        incremental: opts.header.incremental,
     })?;
     if opts.header.incremental {
         bald_macho_core::add_incremental_sections(&mut out_secs);

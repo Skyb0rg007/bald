@@ -153,6 +153,10 @@ fn link_inner(
                                 exported: macho_args.exported_symbols.as_deref(),
                                 unexported: macho_args.unexported_symbols.as_deref(),
                             },
+                            dylibs: bald_macho_incr::imports::DylibSearch {
+                                syslibroot: &macho_args.syslibroot,
+                                overrides: &macho_args.dylib_files,
+                            },
                         },
                         &changes,
                         &mut |name| timer.phase(name),

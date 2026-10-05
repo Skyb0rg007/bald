@@ -3,4 +3,5 @@
 pub mod classic;
 pub mod fixups;
 pub mod relocate;
+pub mod slots;
 pub mod unwind;

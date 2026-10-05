@@ -15,6 +15,8 @@ const LC_DATA_IN_CODE: u32 = 0x29;
 const LC_DYLD_EXPORTS_TRIE: u32 = 0x8000_0033;
 const LC_DYLD_CHAINED_FIXUPS: u32 = 0x8000_0034;
 const LC_DYLD_INFO_ONLY: u32 = 0x8000_0022;
+/// The commands that load a dylib, each taking the next ordinal.
+const DYLIB_LOADS: [u32; 4] = [0xc, 0x8000_0018, 0x8000_001f, 0x8000_0023];
 
 /// `LC_DYLD_INFO_ONLY`: the classic opcode streams and the export trie.
 #[derive(Clone, Copy, Default)]
@@ -93,6 +95,8 @@ pub struct OutputImage {
     pub data_in_code: LinkeditData,
     pub signature: LinkeditData,
     pub file_len: u64,
+    /// The install name of each dylib the image loads, by ordinal less one.
+    pub dylibs: Vec<String>,
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
@@ -125,6 +129,7 @@ impl OutputImage {
         let mut segments = Vec::new();
         let mut sections = Vec::new();
         let mut linkedit = [LinkeditData::default(); 5];
+        let mut dylibs = Vec::new();
         let mut at = 32;
         for _ in 0..commands {
             let (command, size) = (u32_at(&head, at)?, u32_at(&head, at + 4)? as usize);
@@ -158,6 +163,15 @@ impl OutputImage {
                             number: u8::try_from(sections.len() + 1).ok()?,
                         });
                     }
+                }
+                command if DYLIB_LOADS.contains(&command) => {
+                    let name = at + u32_at(&head, at + 8)? as usize;
+                    let bytes = head.get(name..at + size)?;
+                    let end = bytes
+                        .iter()
+                        .position(|&byte| byte == 0)
+                        .unwrap_or(bytes.len());
+                    dylibs.push(String::from_utf8_lossy(&bytes[..end]).into_owned());
                 }
                 LC_UUID => uuid_field = Some(at + 8),
                 LC_SYMTAB => {
@@ -219,6 +233,7 @@ impl OutputImage {
             data_in_code,
             signature,
             file_len: file.metadata().ok()?.len(),
+            dylibs,
         })
     }
 

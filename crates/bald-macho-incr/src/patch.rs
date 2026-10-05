@@ -24,6 +24,7 @@ pub struct PatchRequest<'a, 'link, 'cache> {
     pub transaction: &'a OutputTransaction,
     pub split: Split,
     pub symbols: SymbolOptions<'a>,
+    pub dylibs: crate::imports::DylibSearch<'a>,
 }
 
 /// `phase` names each finished stage, for `--stats`.
@@ -89,9 +90,28 @@ pub fn patch(
     // Objects whose dropped definitions the changed ones need join them,
     // a few rounds at most.
     let mut rounds = 0;
-    let mini = loop {
-        match bald_macho_incr_place::place::prepare(&changed, &state, request.split, &old_bytes) {
+    let mut new_imports = rustc_hash::FxHashMap::default();
+    let mut mini = loop {
+        match bald_macho_incr_place::place::prepare(
+            &changed,
+            &state,
+            request.split,
+            &old_bytes,
+            &new_imports,
+        ) {
             Ok(mini) => break mini,
+            Err(bald_macho_incr_place::place::Refusal::Imports(names)) => {
+                rounds += 1;
+                if rounds > 4 {
+                    return Err("the changed objects keep needing more imports".into());
+                }
+                new_imports.extend(crate::imports::resolve(
+                    request.context,
+                    &image,
+                    &request.dylibs,
+                    &names,
+                )?);
+            }
             Err(bald_macho_incr_place::place::Refusal::Fail(reason)) => return Err(reason),
             Err(bald_macho_incr_place::place::Refusal::Pull(pull)) => {
                 rounds += 1;
@@ -111,8 +131,15 @@ pub fn patch(
             }
         }
     };
+    let slots = bald_macho_incr_tables::slots::allocate(&mut mini, &|name| {
+        std::str::from_utf8(name).is_ok_and(|name| state.import(name).is_some())
+    })?;
     phase("patch-place");
-    let relocated = bald_macho_incr_tables::relocate::relocate(&mini, &image)?;
+    let mut relocated = bald_macho_incr_tables::relocate::relocate(&mini, &image)?;
+    let (writes, fixups) = crate::imports::contents(&slots, &image)?;
+    relocated.writes.extend(writes);
+    relocated.fixups.extend(fixups);
+    relocated.fixups.sort_unstable_by_key(|&(at, _)| at);
     phase("patch-relocate");
 
     let linkedit = image
@@ -178,6 +205,7 @@ pub fn patch(
         &renamed,
         &dyld,
         request.symbols,
+        &slots,
     )?;
     phase("patch-linkedit");
     let signature = bald_macho_incr_linkedit::sign::sign(&file, &image, &mut overlay, &tail)?;
@@ -209,7 +237,7 @@ pub fn patch(
     // The next state is built after the link: it copies every name.
     request.context.defer(move |_| {
         let next = StateView::parse(&state_map)
-            .map(|state| next_state(&state, &mini, &changed, &renamed, new_uuid));
+            .map(|state| next_state(&state, &mini, &changed, &renamed, &slots, new_uuid));
         if next.and_then(|next| next.save(&state_path)).is_none() {
             let _ = std::fs::remove_file(&state_path);
         }
@@ -227,6 +255,7 @@ fn next_state(
     mini: &Mini,
     changed: &[bald_macho_incr_place::changed::Changed],
     renamed: &[(String, String)],
+    slots: &[bald_macho_incr_tables::slots::NewSlots],
     uuid: [u8; 16],
 ) -> IncrState {
     let changed_index: rustc_hash::FxHashMap<usize, usize> = changed
@@ -303,23 +332,51 @@ fn next_state(
             })
             .collect(),
         globals,
-        imports: (state.imports())
-            .map(|import| bald_macho_incr_state::ImportState {
-                name: import.name.to_owned(),
-                ordinal: import.ordinal,
-                weak: import.weak,
-                stub: import.stub,
-                got: import.got,
-                tlv: import.tlv,
-                objc_stub: import.objc_stub,
-            })
-            .collect(),
+        imports: imports_after(state, slots),
         local_got: state
             .local_got()
             .map(|(name, slot)| (name.to_owned(), slot))
             .collect(),
         objects,
     }
+}
+
+/// The image's imports after the patch: its old ones, with any entries
+/// they gained, then the new ones.
+fn imports_after(
+    state: &StateView<'_>,
+    slots: &[bald_macho_incr_tables::slots::NewSlots],
+) -> Vec<bald_macho_incr_state::ImportState> {
+    let gained: rustc_hash::FxHashMap<&[u8], &bald_macho_incr_tables::slots::NewSlots> = slots
+        .iter()
+        .map(|slot| (slot.name.as_slice(), slot))
+        .collect();
+    let mut imports: Vec<bald_macho_incr_state::ImportState> = (state.imports())
+        .map(|import| {
+            let slot = gained.get(import.name.as_bytes());
+            bald_macho_incr_state::ImportState {
+                name: import.name.to_owned(),
+                ordinal: import.ordinal,
+                weak: import.weak,
+                stub: slot.and_then(|slot| slot.stub).unwrap_or(import.stub),
+                got: slot.map_or(import.got, |slot| slot.got),
+                tlv: import.tlv,
+                objc_stub: import.objc_stub,
+            }
+        })
+        .collect();
+    imports.extend(slots.iter().filter(|slot| !slot.known).map(|slot| {
+        bald_macho_incr_state::ImportState {
+            name: String::from_utf8_lossy(&slot.name).into_owned(),
+            ordinal: slot.ordinal,
+            weak: slot.weak,
+            stub: slot.stub.unwrap_or(0),
+            got: slot.got,
+            tlv: 0,
+            objc_stub: 0,
+        }
+    }));
+    imports
 }
 
 /// The names a changed object refers to without defining them.

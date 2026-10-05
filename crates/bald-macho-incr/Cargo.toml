@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho = { path = "../bald-macho" }
+bald-macho-driver-dylibs = { path = "../bald-macho-driver-dylibs" }
+bald-macho-dylib = { path = "../bald-macho-dylib" }
 memmap2.workspace = true
 bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }

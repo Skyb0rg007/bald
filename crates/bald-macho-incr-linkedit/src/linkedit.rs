@@ -9,6 +9,7 @@ use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::{Overlay, PAGE};
 use bald_macho_incr_place::place::Mini;
 use bald_macho_incr_state::StateView;
+use bald_macho_incr_tables::slots::NewSlots;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fs::File;
 
@@ -118,6 +119,7 @@ pub fn rebuild(
     renamed: &[(String, String)],
     dyld: &Dyld,
     options: SymbolOptions<'_>,
+    slots: &[NewSlots],
 ) -> Result<Tail, String> {
     let base = image.base();
     let symtab = image.symtab;
@@ -234,7 +236,7 @@ pub fn rebuild(
         .filter(|symbol| !(symbol.n_type & N_TYPE == N_SECT && in_old(symbol.n_value)))
         .copied()
         .collect();
-    let undefined = &symbols[nlocal + ndef..];
+    let mut undefined = symbols[nlocal + ndef..].to_vec();
 
     // The changed objects' entries, as the full link writes them, with
     // their names appended to the string table.
@@ -297,13 +299,36 @@ pub fn rebuild(
             }
         }
     }
+    // New imports join the undefined symbols, at the end so that the
+    // indirect table's entries keep naming theirs.
+    let mut undefined_index: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
+    if slots.iter().any(|slot| slot.known) {
+        for (index, symbol) in undefined.iter().enumerate() {
+            let name = string(overlay, symbol.n_strx).ok_or("an import's name cannot be read")?;
+            undefined_index.insert(name, index as u32);
+        }
+    }
+    for slot in slots.iter().filter(|slot| !slot.known) {
+        let ordinal = u16::try_from(slot.ordinal)
+            .ok()
+            .filter(|&ordinal| ordinal <= 0xff)
+            .ok_or("a new import's dylib ordinal does not fit")?;
+        undefined_index.insert(slot.name.clone(), undefined.len() as u32);
+        undefined.push(Nlist64 {
+            n_strx: intern(slot.name.clone()),
+            n_type: bald_macho::N_EXT,
+            n_sect: 0,
+            n_desc: (ordinal << 8) | if slot.weak { bald_macho::N_WEAK_REF } else { 0 },
+            n_value: 0,
+        });
+    }
     locals.extend(new_maps);
     locals.extend(new_locals);
     let new_nlocal = locals.len() as u32;
     let new_ndef = defined.len() as u32;
     let mut table: Vec<u8> =
         Vec::with_capacity((locals.len() + defined.len() + undefined.len()) * 16);
-    for symbol in locals.iter().chain(&defined).chain(undefined) {
+    for symbol in locals.iter().chain(&defined).chain(&undefined) {
         table.extend_from_slice(&symbol.n_strx.to_le_bytes());
         table.push(symbol.n_type);
         table.push(symbol.n_sect);
@@ -320,16 +345,48 @@ pub fn rebuild(
         dysymtab.indirect_count as usize * 4,
     )
     .ok_or("the indirect symbol table cannot be read")?;
-    let indirect: Vec<u8> = (indirect.as_chunks::<4>().0.iter())
-        .flat_map(|bytes| {
+    let mut indirect: Vec<u32> = (indirect.as_chunks::<4>().0.iter())
+        .map(|bytes| {
             let entry = u32::from_le_bytes(*bytes);
-            let moved = if entry & INDIRECT_FLAGS != 0 {
+            if entry & INDIRECT_FLAGS != 0 {
                 entry
             } else {
                 entry - old_undef + new_undef
-            };
-            moved.to_le_bytes()
+            }
         })
+        .collect();
+    // The new stub and GOT entries name their imports.
+    let table_of = |name: &str| {
+        image
+            .sections
+            .iter()
+            .find(|section| section.sectname == name)
+    };
+    for slot in slots {
+        let symbol = undefined_index
+            .get(&slot.name)
+            .ok_or("a new import's symbol is missing")?
+            + new_undef;
+        for (address, table, width) in [
+            (
+                slot.stub,
+                "__stubs",
+                bald_macho_incr_tables::slots::STUB_SIZE,
+            ),
+            (slot.new_got.then_some(slot.got), "__got", 8),
+        ] {
+            let (Some(address), Some(section)) = (address, table_of(table)) else {
+                continue;
+            };
+            let entry = section.reserved1 as usize + ((address - section.addr) / width) as usize;
+            *indirect
+                .get_mut(entry)
+                .ok_or("a new entry lies past the indirect symbol table")? = symbol;
+        }
+    }
+    let indirect: Vec<u8> = indirect
+        .iter()
+        .flat_map(|entry| entry.to_le_bytes())
         .collect();
 
     // Function starts: the changed objects' old functions out, new ones in.
@@ -491,6 +548,7 @@ pub fn rebuild(
     head(overlay, dysymtab_at + 16, new_nlocal)?;
     head(overlay, dysymtab_at + 20, new_ndef)?;
     head(overlay, dysymtab_at + 24, new_undef)?;
+    head(overlay, dysymtab_at + 28, undefined.len() as u32)?;
     head(overlay, dysymtab_at + 56, indirect_at)?;
     Ok(Tail {
         start,

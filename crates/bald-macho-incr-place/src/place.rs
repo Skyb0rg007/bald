@@ -49,6 +49,9 @@ pub enum Refusal {
     /// These recorded objects define names the changed ones need but the
     /// image dropped: place them too, and try again.
     Pull(Vec<usize>),
+    /// The changed objects import these names, which the image does not:
+    /// find their dylibs, and try again.
+    Imports(Vec<String>),
 }
 
 impl From<String> for Refusal {
@@ -73,12 +76,14 @@ fn literal(flags: u32) -> bool {
     matches!(flags & bald_macho::SECTION_TYPE, 2 | 3 | 4 | 0xe)
 }
 
-/// `old_bytes(address, len)` reads the image as it is.
+/// `old_bytes(address, len)` reads the image as it is; `new_imports` are
+/// the dylib ordinals of names the image does not import yet.
 pub fn prepare(
     changed: &[Changed],
     state: &StateView<'_>,
     split: Split,
     old_bytes: &dyn Fn(u64, usize) -> Option<Vec<u8>>,
+    new_imports: &FxHashMap<String, i64>,
 ) -> Result<Mini, Refusal> {
     let mut objects = Vec::with_capacity(changed.len());
     for object in changed {
@@ -180,6 +185,7 @@ pub fn prepare(
 
     // What the changed objects use: a recorded definition or an import.
     let mut pull = Vec::new();
+    let mut missing = Vec::new();
     let mut imports = Imports::default();
     let mut import_ordinal = FxHashMap::default();
     let mut weak_imports = FxHashSet::default();
@@ -223,11 +229,14 @@ pub fn prepare(
                 if import.weak {
                     weak_imports.insert(name);
                 }
+            } else if let Some(&ordinal) = new_imports.get(&spelled) {
+                imports.names.insert(name);
+                import_ordinal.insert(name, DylibOrdinal::from_raw(ordinal));
+                if symbol.n_desc & bald_macho::N_WEAK_REF != 0 {
+                    weak_imports.insert(name);
+                }
             } else {
-                return fail(format!(
-                    "{} needs {spelled}, which the image does not have",
-                    object.name
-                ));
+                missing.push(spelled);
             }
         }
     }
@@ -235,6 +244,11 @@ pub fn prepare(
         pull.sort_unstable();
         pull.dedup();
         return Err(Refusal::Pull(pull));
+    }
+    if !missing.is_empty() {
+        missing.sort_unstable();
+        missing.dedup();
+        return Err(Refusal::Imports(missing));
     }
     // A defined name loaded through the GOT needs the slot the image has.
     for &name in globals.keys() {

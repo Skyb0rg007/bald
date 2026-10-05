@@ -42,7 +42,7 @@ struct SegmentStarts {
 /// in `freed` (address ranges the changed objects held) leaves its page's
 /// chain and every one of `fixups` joins it.
 pub fn rechain(
-    blob: &mut [u8],
+    blob: &mut Vec<u8>,
     image: &OutputImage,
     overlay: &mut Overlay<'_>,
     freed: &[(u64, u64)],
@@ -88,10 +88,51 @@ pub fn rechain(
             .unwrap_or(name.len())];
         records.entry(name).or_insert(index as u32);
     }
-    let records: FxHashMap<Vec<u8>, u32> = records
+    let mut records: FxHashMap<Vec<u8>, u32> = records
         .into_iter()
         .map(|(name, index)| (name.to_vec(), index))
         .collect();
+    if !(starts_offset < imports_offset && imports_offset <= symbols_offset) {
+        return Err("the chained fixups are laid out unusually".into());
+    }
+    // A new import gets a record and a name.
+    let mut added: Vec<u32> = Vec::new();
+    let mut names: Vec<u8> = Vec::new();
+    let names_at = blob.len() - symbols_offset;
+    for (_, fixup) in fixups {
+        if let Fixup::Bind {
+            name,
+            ordinal,
+            weak,
+            ..
+        } = fixup
+            && !records.contains_key(name)
+        {
+            let offset = names_at + names.len();
+            if offset >= 1 << 23 || !(1..=0xff).contains(ordinal) {
+                return Err("a new import cannot be recorded".into());
+            }
+            records.insert(name.clone(), (import_count + added.len()) as u32);
+            added.push(*ordinal as u32 | (u32::from(*weak) << 8) | ((offset as u32) << 9));
+            names.extend_from_slice(name);
+            names.push(0);
+        }
+    }
+    if !added.is_empty() {
+        let records_end = imports_offset + import_count * 4;
+        let grown = added.len() * 4;
+        let bytes: Vec<u8> = added
+            .iter()
+            .flat_map(|record| record.to_le_bytes())
+            .collect();
+        blob.splice(records_end..records_end, bytes);
+        blob.extend_from_slice(&names);
+        blob.resize(blob.len().next_multiple_of(8), 0);
+        let symbols = (symbols_offset + grown) as u32;
+        blob[12..16].copy_from_slice(&symbols.to_le_bytes());
+        let count = (import_count + added.len()) as u32;
+        blob[16..20].copy_from_slice(&count.to_le_bytes());
+    }
 
     // The pages to re-chain, by (segment, page).
     let page_of = |address: u64| -> Option<(usize, u64)> {
@@ -125,9 +166,7 @@ pub fn rechain(
                 return Err("a changed object weakly imports a symbol".into());
             }
             Fixup::Bind { name, addend, .. } => {
-                let record = *records
-                    .get(name)
-                    .ok_or("a changed object binds a new import")?;
+                let record = *records.get(name).ok_or("an import has no record")?;
                 if !(0..=0xff).contains(addend) {
                     return Err("a changed object binds with a large addend".into());
                 }
