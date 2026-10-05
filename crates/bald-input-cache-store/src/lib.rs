@@ -231,12 +231,19 @@ pub fn record<'link>(
 }
 
 /// Write the cache if anything changed. Runs in the teardown child, after
-/// the parent has been released — never on a link's critical path. The cache
-/// is an accelerator rather than linker state, so persistence failure is
+/// the parent has been released, where there is one. The cache is an
+/// accelerator rather than linker state, so persistence failure is
 /// deliberately non-fatal and a stale commit marker forces a future miss.
-pub fn persist_best_effort(cache: FinalizedCache<'_>) {
-    let _ = try_persist(cache);
+///
+/// In the `foreground` (Windows, or no fork), the build waits for this, so
+/// inputs larger than `FOREGROUND_HASH_LIMIT` are recorded unhashed: a later
+/// timestamp change then counts as a content change, which the patch paths
+/// check for themselves. A Debug clang.exe link reads 6 GB of libraries.
+pub fn persist_best_effort(cache: FinalizedCache<'_>, foreground: bool) {
+    let _ = try_persist(cache, foreground);
 }
+
+const FOREGROUND_HASH_LIMIT: usize = 4 << 20;
 
 /// Where one record's variable-length tables go in the cache file.
 struct EntryPlan<'r, 'link> {
@@ -253,7 +260,7 @@ struct EntryPlan<'r, 'link> {
     patch_len: usize,
 }
 
-fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
+fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Result<()> {
     let (cache, pending) = finalized.into_parts();
     let (Some(path), Some(output_path), Some(name_hash_keys)) = (
         cache.cache_path(),
@@ -376,7 +383,15 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
     let note_hashes = parallel_map(
         &notes,
         |note| note.data.len(),
-        |note| note.content_hash.unwrap_or_else(|| probe_hash(note.data)),
+        |note| {
+            note.content_hash.unwrap_or_else(|| {
+                if foreground && note.data.len() > FOREGROUND_HASH_LIMIT {
+                    bald_input_fingerprint::UNKNOWN_CONTENT_HASH
+                } else {
+                    probe_hash(note.data)
+                }
+            })
+        },
     );
     let mut plans = Vec::with_capacity(count);
     for (r, blob) in records.iter().zip(&blobs) {

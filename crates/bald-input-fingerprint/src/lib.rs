@@ -14,6 +14,10 @@ use bald_input_types::SectionId;
 
 const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
 
+/// A recorded content hash meaning the bytes were not hashed: `probe_hash`
+/// never returns it, so it matches no file.
+pub const UNKNOWN_CONTENT_HASH: u64 = 0;
+
 pub fn probe_hash(bytes: &[u8]) -> u64 {
     const PRIME: u64 = 0x0000_0100_0000_01B3;
     let rd = |w: &[u8]| rd_u64(w, 0).unwrap();
@@ -45,7 +49,7 @@ pub fn probe_hash(bytes: &[u8]) -> u64 {
         acc = (acc ^ lane).wrapping_mul(PRIME);
         acc ^= acc >> 32;
     }
-    acc
+    if acc == UNKNOWN_CONTENT_HASH { 1 } else { acc }
 }
 
 /// Window a relocation may have rewritten: relaxations touch a few bytes
