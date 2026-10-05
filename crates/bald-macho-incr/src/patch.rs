@@ -424,7 +424,7 @@ fn update_snapshot(
                 member.content = *content;
             }
         } else if let Some(member) = file.members.first_mut() {
-            member.content = bald_input_fingerprint::probe_hash(&changed.data);
+            member.content = changed.content_hash;
         }
     }
     for (old, new) in renamed {

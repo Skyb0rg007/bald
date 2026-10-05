@@ -102,16 +102,17 @@ pub fn prepare(
     let old: Vec<usize> = changed.iter().map(|object| object.index).collect();
     let old_set: FxHashSet<u32> = old.iter().map(|&index| index as u32).collect();
     // The globals some object that did not change refers to: those keep
-    // their definition and address.
-    let used: FxHashSet<usize> = (0..state.object_count())
-        .filter(|index| !old_set.contains(&(*index as u32)))
-        .flat_map(|index| state.refs(index).collect::<Vec<_>>())
-        .collect();
-    let used_outside = |name: &str| {
-        state
-            .global_index(name)
-            .is_some_and(|index| used.contains(&index))
-    };
+    // their definition and address. Each global counts the objects that
+    // refer to it, the changed ones' old selves among them.
+    let mut changed_users: FxHashMap<usize, u32> = FxHashMap::default();
+    for &index in &old {
+        for global in state.refs(index) {
+            *changed_users.entry(global).or_default() += 1;
+        }
+    }
+    let used =
+        |global: usize| state.users(global) > changed_users.get(&global).copied().unwrap_or(0);
+    let used_outside = |name: &str| state.global_index(name).is_some_and(used);
 
     let symbol_count = objects.iter().map(|object| object.symbols.len()).sum();
     let mut names = NameTable::with_capacity(symbol_count);
@@ -170,12 +171,9 @@ pub fn prepare(
         }
     }
     let defined: FxHashSet<String> = globals.keys().map(|&name| text(name)).collect();
-    for index in 0..state.global_count() {
+    for index in old.iter().flat_map(|&object| state.defines(object)) {
         let global = state.global_at(index);
-        if old_set.contains(&global.definer)
-            && !defined.contains(global.name)
-            && used.contains(&index)
-        {
+        if !defined.contains(global.name) && used(index) {
             return fail(format!(
                 "{} is no longer defined, and other objects use it",
                 global.name

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
 bald-ar = { path = "../bald-ar" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-archive = { path = "../bald-input-archive" }

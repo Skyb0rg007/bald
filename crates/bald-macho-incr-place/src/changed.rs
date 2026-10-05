@@ -47,7 +47,7 @@ pub fn changed_objects(
         let file = (snapshot.files.iter())
             .find(|file| file.path == changed.cache_path)
             .ok_or("a changed input is not an object or archive the link recorded")?;
-        let data: &'static [u8] = Box::leak(changed.data.clone().into_boxed_slice());
+        let data: &'static [u8] = changed.data;
         if !file.archive {
             let index = index_of(&changed.cache_path).ok_or("a changed object was not linked")?;
             objects.push(Changed {
@@ -68,10 +68,16 @@ pub fn changed_objects(
         }
         // Members match by position: rustc renames every codegen unit's
         // object on every build, keeping its length.
+        let hashes: Vec<u64> = {
+            use rayon::prelude::*;
+            (members.par_iter())
+                .map(|member| bald_input_fingerprint::probe_hash(member.data))
+                .collect()
+        };
         let mut now_members = Vec::with_capacity(members.len());
-        for (member, recorded) in members.iter().zip(&file.members) {
+        for ((member, recorded), hash) in members.iter().zip(&file.members).zip(hashes) {
             let now = member_name(name, member.name);
-            now_members.push((now.clone(), bald_input_fingerprint::probe_hash(member.data)));
+            now_members.push((now.clone(), hash));
             if now.len() != recorded.name.len() {
                 return Err("a changed archive's members were renamed or reordered".into());
             }

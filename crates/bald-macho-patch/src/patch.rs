@@ -131,14 +131,14 @@ fn patch_file(
         let [member] = record.members.as_mut_slice() else {
             return Err("a changed object has no record".into());
         };
-        return patch_member(member, &changed.path, &changed.data, pages);
+        return patch_member(member, &changed.path, changed.data, pages);
     }
     if !changed.data.starts_with(bald_ar::ARCHIVE_MAGIC) {
         return Err("a changed archive is no longer an archive".into());
     }
     // The archive parser names members for the life of the link.
     let name: &'static str = Box::leak(changed.path.clone().into_boxed_str());
-    let data: &'static [u8] = Box::leak(changed.data.clone().into_boxed_slice());
+    let data: &'static [u8] = changed.data;
     let members = bald_input_archive::parse_archive(context, name, data, false)
         .map_err(|_| String::from("a changed archive does not parse"))?;
     if members.len() != record.members.len() {

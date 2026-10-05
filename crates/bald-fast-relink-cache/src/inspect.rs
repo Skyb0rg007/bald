@@ -25,7 +25,49 @@ impl<P> Default for Inspection<P> {
 /// What a changed input becomes: its cache check, new bytes, new content
 /// hash and proven timestamp in; a patch, or `None` to refuse, out.
 pub(crate) type Build<'a, P> =
-    dyn Fn(&FileCheck<'_>, Vec<u8>, u64, Option<u64>) -> Option<P> + Sync + 'a;
+    dyn Fn(&FileCheck<'_>, InputBytes, u64, Option<u64>) -> Option<P> + Sync + 'a;
+
+/// How a proof reads changed inputs: at most `limit` bytes in all, and
+/// mapped rather than copied when `map`.
+#[derive(Clone, Copy)]
+pub(crate) struct Reads {
+    pub limit: u64,
+    pub map: bool,
+}
+
+/// A changed input's bytes: read into memory, or mapped.
+pub enum InputBytes {
+    Read(Vec<u8>),
+    Mapped(memmap2::Mmap),
+}
+
+impl std::ops::Deref for InputBytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Read(bytes) => bytes,
+            Self::Mapped(map) => map,
+        }
+    }
+}
+
+impl InputBytes {
+    /// The bytes as a vector, copying a mapping.
+    pub fn into_vec(self) -> Vec<u8> {
+        match self {
+            Self::Read(bytes) => bytes,
+            Self::Mapped(map) => map.to_vec(),
+        }
+    }
+
+    /// The bytes for the rest of the process.
+    pub fn leak(self) -> &'static [u8] {
+        match self {
+            Self::Read(bytes) => bytes.leak(),
+            Self::Mapped(map) => Box::leak(Box::new(map)),
+        }
+    }
+}
 
 enum Inspected<P> {
     Repair(CacheMtimeRepair),
@@ -46,14 +88,40 @@ impl<P> Inspection<P> {
 fn read_candidate(
     check: &FileCheck<'_>,
     observed: Option<MetadataIdentity>,
-    limit: u64,
-) -> Option<(Vec<u8>, Option<u64>)> {
-    if let Some(observed) = observed {
-        let (data, mtime_ns) = read_stable_patch_candidate(check.path, observed, limit)?;
-        Some((data, Some(mtime_ns)))
-    } else {
-        Some((std::fs::read(check.path).ok()?, None))
+    reads: Reads,
+) -> Option<(InputBytes, Option<u64>)> {
+    if reads.map {
+        return map_candidate(check.path, observed, reads.limit);
     }
+    if let Some(observed) = observed {
+        let (data, mtime_ns) = read_stable_patch_candidate(check.path, observed, reads.limit)?;
+        Some((InputBytes::Read(data), Some(mtime_ns)))
+    } else {
+        Some((InputBytes::Read(std::fs::read(check.path).ok()?), None))
+    }
+}
+
+/// Map a candidate as a full link maps its inputs. Its identity must be the
+/// observed one, before and after mapping, which proves its timestamp as a
+/// stable read does.
+fn map_candidate(
+    path: &str,
+    observed: Option<MetadataIdentity>,
+    limit: u64,
+) -> Option<(InputBytes, Option<u64>)> {
+    let file = std::fs::File::open(path).ok()?;
+    let before = bald_input_cache_io::stat_file(&file)?;
+    if before.size > limit || observed.is_some_and(|observed| observed != before) {
+        return None;
+    }
+    // SAFETY: a read-only view of an input, as every link takes; a later
+    // change to the file is a change to the link's inputs.
+    let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+    let after = bald_input_cache_io::stat_file(&file)?;
+    if map.len() as u64 != before.size || after != before {
+        return None;
+    }
+    Some((InputBytes::Mapped(map), observed.map(|_| after.mtime_ns)))
 }
 
 pub(crate) fn inspect<P: Send>(
@@ -61,7 +129,7 @@ pub(crate) fn inspect<P: Send>(
     candidates: &[Candidate<'_, '_>],
     file_count: usize,
     positional_rename: bool,
-    limit: u64,
+    limit: Reads,
     build: &Build<'_, P>,
 ) -> Option<Inspection<P>> {
     if candidates.is_empty() {
@@ -71,7 +139,7 @@ pub(crate) fn inspect<P: Send>(
         .iter()
         .map(|candidate| candidate.check.size)
         .sum();
-    if bytes > limit {
+    if bytes > limit.limit {
         return None;
     }
     match FAST_RELINK_POLICY.inspection_route(positional_rename, file_count, candidates.len()) {
@@ -86,7 +154,7 @@ fn inspect_candidate<P>(
     candidate: &Candidate<'_, '_>,
     can_patch: bool,
     observed: Option<MetadataIdentity>,
-    limit: u64,
+    limit: Reads,
     build: &Build<'_, P>,
 ) -> Option<Inspected<P>> {
     let check = candidate.check;
@@ -114,7 +182,7 @@ fn inspect_candidate<P>(
 fn inspect_serial<P>(
     loaded: &Loaded<'_>,
     candidates: &[Candidate<'_, '_>],
-    limit: u64,
+    limit: Reads,
     build: &Build<'_, P>,
 ) -> Option<Inspection<P>> {
     let mut result = Inspection::default();
@@ -133,7 +201,7 @@ fn inspect_serial<P>(
 fn inspect_parallel<P: Send>(
     loaded: &Loaded<'_>,
     candidates: &[Candidate<'_, '_>],
-    limit: u64,
+    limit: Reads,
     build: &Build<'_, P>,
 ) -> Option<Inspection<P>> {
     // Indexed collection preserves command-line order in the combined patch
@@ -163,7 +231,7 @@ fn inspect_parallel<P: Send>(
 fn inspect_bulk_rename<P: Send>(
     loaded: &Loaded<'_>,
     candidates: &[Candidate<'_, '_>],
-    limit: u64,
+    limit: Reads,
     build: &Build<'_, P>,
 ) -> Option<Inspection<P>> {
     // Rust-style path churn is the inverse of a bulk edit: hundreds of
@@ -173,7 +241,7 @@ fn inspect_bulk_rename<P: Send>(
     use rayon::prelude::*;
     enum RenameProbe {
         Repair(CacheMtimeRepair),
-        Changed(usize, Vec<u8>, u64, Option<u64>),
+        Changed(usize, InputBytes, u64, Option<u64>),
     }
     let probed: Option<Vec<RenameProbe>> = candidates
         .par_iter()
@@ -244,7 +312,7 @@ pub(crate) fn build_patch_file(
     loaded: &Loaded<'_>,
     output: &[u8],
     candidate: &FileCheck<'_>,
-    data: Vec<u8>,
+    data: InputBytes,
     new_content_hash: u64,
     verified_mtime_ns: Option<u64>,
 ) -> Option<PatchFile> {
@@ -273,7 +341,7 @@ pub(crate) fn build_patch_file(
             chash_field_off: candidate.chash_field_off,
             path_field_off: candidate.path_field_off,
         },
-        data,
+        data.into_vec(),
         new_content_hash,
         verified_mtime_ns,
         output,

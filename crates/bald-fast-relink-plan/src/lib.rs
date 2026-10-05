@@ -106,7 +106,9 @@ pub struct ChangedInput {
     pub path: String,
     /// Where the cached link read it.
     pub cache_path: String,
-    pub data: Vec<u8>,
+    /// Its bytes, which live for the rest of the process: a patch's
+    /// parsed objects borrow them past the link.
+    pub data: &'static [u8],
     pub content_hash: u64,
     /// Present when a stable file-handle read proved the timestamp.
     pub verified_mtime_ns: Option<u64>,

@@ -40,11 +40,14 @@ pub fn fast_relink<'arg>(
             file.and_then(|file| unsafe { memmap2::Mmap::map(&file) }.ok())
         })
     };
-    let limit = FAST_RELINK_POLICY.max_rehash_bytes();
+    let reads = inspect::Reads {
+        limit: FAST_RELINK_POLICY.max_rehash_bytes(),
+        map: false,
+    };
     let proved = prove(
         cache,
         current_direct_inputs,
-        limit,
+        reads,
         &|check, data, hash, mtime| {
             let loaded = cache.loaded()?;
             let output = map_output().as_deref().unwrap_or_default();
@@ -80,16 +83,21 @@ pub fn foreign_relink<'arg>(
     cache: CacheRead<'_>,
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
 ) -> ForeignVerdict {
-    let limit = FAST_RELINK_POLICY.max_foreign_rehash_bytes();
+    // The patch keeps the changed inputs' bytes for the rest of the
+    // process, so they are mapped rather than copied.
+    let reads = inspect::Reads {
+        limit: FAST_RELINK_POLICY.max_foreign_rehash_bytes(),
+        map: true,
+    };
     let proved = prove(
         cache,
         current_direct_inputs,
-        limit,
+        reads,
         &|check, data, hash, mtime| {
             Some(ChangedInput {
                 path: check.path.to_owned(),
                 cache_path: check.cache_path.to_owned(),
-                data,
+                data: data.leak(),
                 content_hash: hash,
                 verified_mtime_ns: mtime,
                 note_size_off: check.size_field_off,
@@ -110,7 +118,7 @@ pub fn foreign_relink<'arg>(
 fn prove<'arg, P: Send>(
     cache: CacheRead<'_>,
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
-    limit: u64,
+    reads: inspect::Reads,
     build: &inspect::Build<'_, P>,
 ) -> Result<(CacheUpdatePlan, Vec<P>), FastRelinkMiss> {
     let Some(loaded) = cache.loaded() else {
@@ -157,7 +165,7 @@ fn prove<'arg, P: Send>(
         &candidates,
         manifest.files.len(),
         manifest.rename.is_some(),
-        limit,
+        reads,
         build,
     )
     .ok_or(FastRelinkMiss::PatchProofFailed)?;

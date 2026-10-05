@@ -3414,6 +3414,7 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-patch-snapshot",
  "bald-macho-reloc-target",
+ "rayon",
  "rustc-hash",
 ]
 
