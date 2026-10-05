@@ -85,13 +85,8 @@ pub fn rewrite(
         decode(&bytes).ok_or("__unwind_info is not one bald wrote")?;
     let base = image.base();
     // Drop the changed objects' old functions.
-    entries.retain(|entry| {
-        let address = base + u64::from(entry.func_off);
-        !mini
-            .old_ranges
-            .iter()
-            .any(|&(start, end)| address >= start && address < end)
-    });
+    let freed = bald_macho_incr_image::ranges::Ranges::new(&mini.old_ranges);
+    entries.retain(|entry| !freed.contains(base + u64::from(entry.func_off)));
     // The changed objects' personalities, by the GOT slot the array names.
     let mut personality_indices: FxHashMap<NameId, PersonalityId> = FxHashMap::default();
     for (object_index, object) in mini.objects.iter().enumerate() {

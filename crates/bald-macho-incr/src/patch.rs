@@ -26,12 +26,21 @@ pub struct PatchRequest<'a, 'link, 'cache> {
     pub symbols: SymbolOptions<'a>,
 }
 
-pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Result<(), String> {
+/// `phase` names each finished stage, for `--stats`.
+pub fn patch(
+    request: &PatchRequest<'_, '_, '_>,
+    changes: &ForeignChanges,
+    phase: &mut dyn FnMut(&str),
+) -> Result<(), String> {
     let cache_path = request.cache.cache_path().ok_or("no relink cache")?;
     let state_path = bald_macho_incr_state::path_beside(cache_path);
     let snapshot_path = bald_macho_patch_snapshot::path_beside(cache_path);
-    let state_bytes = std::fs::read(&state_path).map_err(|_| "no incremental state")?;
-    let state = StateView::parse(&state_bytes).ok_or("the incremental state is unreadable")?;
+    let state_file = std::fs::File::open(&state_path).map_err(|_| "no incremental state")?;
+    // SAFETY: a read-only view of a state file that is only ever replaced
+    // by renaming a new one over it, which leaves this mapping intact.
+    let state_map =
+        unsafe { memmap2::Mmap::map(&state_file) }.map_err(|_| "no incremental state")?;
+    let state = StateView::parse(&state_map).ok_or("the incremental state is unreadable")?;
     let mut snapshot = std::fs::read(&snapshot_path)
         .ok()
         .and_then(|bytes| Snapshot::decode(&bytes))
@@ -66,6 +75,7 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
     if uuid != state.uuid {
         return Err("the incremental state describes another image".into());
     }
+    phase("patch-load");
     let Changes {
         objects: mut changed,
         archives,
@@ -101,7 +111,9 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
             }
         }
     };
+    phase("patch-place");
     let relocated = bald_macho_incr_tables::relocate::relocate(&mini, &image)?;
+    phase("patch-relocate");
 
     let linkedit = image
         .segment("__LINKEDIT")
@@ -156,6 +168,7 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
         }
     };
     bald_macho_incr_tables::unwind::rewrite(&mini, &image, &mut overlay, &relocated.frames)?;
+    phase("patch-tables");
     let tail = bald_macho_incr_linkedit::linkedit::rebuild(
         &file,
         &image,
@@ -166,7 +179,9 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
         &dyld,
         request.symbols,
     )?;
+    phase("patch-linkedit");
     let signature = bald_macho_incr_linkedit::sign::sign(&file, &image, &mut overlay, &tail)?;
+    phase("patch-sign");
 
     // Every change is proven: write it.
     request
@@ -190,10 +205,12 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
     let new_uuid: [u8; 16] = OutputImage::read_at(&file, image.uuid_field as u64, 16)
         .and_then(|bytes| bytes.try_into().ok())
         .ok_or("the new UUID cannot be read")?;
-    let next = next_state(&state, &mini, &changed, &renamed, new_uuid);
     update_snapshot(&mut snapshot, changes, &archives, &renamed);
+    // The next state is built after the link: it copies every name.
     request.context.defer(move |_| {
-        if next.save(&state_path).is_none() {
+        let next = StateView::parse(&state_map)
+            .map(|state| next_state(&state, &mini, &changed, &renamed, new_uuid));
+        if next.and_then(|next| next.save(&state_path)).is_none() {
             let _ = std::fs::remove_file(&state_path);
         }
         if snapshot.save(&snapshot_path).is_none() {

@@ -155,6 +155,7 @@ fn link_inner(
                             },
                         },
                         &changes,
+                        &mut |name| timer.phase(name),
                     )
                 } else {
                     bald_macho_patch::patch::patch(

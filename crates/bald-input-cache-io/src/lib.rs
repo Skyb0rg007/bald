@@ -32,7 +32,25 @@ pub fn mtime_moves_at_writeback(file: &std::fs::File) -> bool {
         // Every magic fits in 32 bits; `f_type`'s width varies by target.
         REMOTE.contains(&(stat.f_type as u32))
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        // APFS and HFS+ set a file's mtime when it is written, so only a
+        // network or user-space filesystem can move it later.
+        const LOCAL: [&[u8]; 2] = [b"apfs", b"hfs"];
+        // SAFETY: `stat` is a plain C struct the kernel fills on success.
+        let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+        // SAFETY: the descriptor is open for the call and `stat` is writable.
+        if unsafe { libc::fstatfs(file.as_raw_fd(), &mut stat) } != 0 {
+            return true;
+        }
+        let name: Vec<u8> = (stat.f_fstypename.iter())
+            .take_while(|&&byte| byte != 0)
+            .map(|&byte| byte as u8)
+            .collect();
+        !LOCAL.contains(&name.as_slice())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = file;
         true

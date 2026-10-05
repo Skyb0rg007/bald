@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
 bald-macho = { path = "../bald-macho" }
 bald-macho-debug = { path = "../bald-macho-debug" }
 bald-macho-dyld = { path = "../bald-macho-dyld" }

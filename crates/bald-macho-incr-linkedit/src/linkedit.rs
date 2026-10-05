@@ -73,6 +73,23 @@ fn string_at(file: &File, overlay: &mut Overlay<'_>, limit: u64, at: u64) -> Opt
     }
 }
 
+/// The NUL-terminated string at file offset `at`, read from the file.
+fn read_string(file: &File, at: u64, limit: u64) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut offset = at;
+    while offset < limit {
+        let len = 256u64.min(limit - offset) as usize;
+        let chunk = OutputImage::read_at(file, offset, len)?;
+        if let Some(end) = chunk.iter().position(|&byte| byte == 0) {
+            out.extend_from_slice(&chunk[..end]);
+            return Some(out);
+        }
+        out.extend_from_slice(&chunk);
+        offset += len as u64;
+    }
+    Some(out)
+}
+
 fn overlay_limit(overlay: &Overlay<'_>) -> u64 {
     overlay.limit()
 }
@@ -113,11 +130,8 @@ pub fn rebuild(
     let string_end = u64::from(symtab.stroff) + u64::from(symtab.strsize);
     let start = string_end / PAGE * PAGE;
     let old_ranges = &mini.old_ranges;
-    let in_old = |address: u64| {
-        old_ranges
-            .iter()
-            .any(|&(from, to)| address >= from && address < to)
-    };
+    let freed = bald_macho_incr_image::ranges::Ranges::new(old_ranges);
+    let in_old = |address: u64| freed.contains(address);
 
     let raw = OutputImage::read_at(file, u64::from(symtab.symoff), symtab.nsyms as usize * 16)
         .ok_or("the symbol table cannot be read")?;
@@ -152,49 +166,60 @@ pub fn rebuild(
         .iter()
         .map(|(old, new)| (old.as_str(), new.as_str()))
         .collect();
+    // Each debug-map group's object path, read up front and in parallel:
+    // there is one per object, and each is a separate read of the file.
+    let oso: Vec<usize> = (1..nlocal)
+        .filter(|&index| symbols[index].n_type == N_OSO && symbols[index - 1].n_type == N_SO)
+        .collect();
+    let oso_paths: FxHashMap<usize, String> = {
+        use rayon::prelude::*;
+        (oso.par_iter())
+            .map(|&index| {
+                let at = u64::from(symtab.stroff) + u64::from(symbols[index].n_strx);
+                let path =
+                    read_string(file, at, string_end).ok_or("a debug-map path cannot be read")?;
+                Ok((index, String::from_utf8_lossy(&path).into_owned()))
+            })
+            .collect::<Result<_, String>>()?
+    };
     let mut locals = Vec::with_capacity(nlocal);
     let mut dropping = false;
-    let mut index = 0;
-    while index < nlocal {
+    for index in 0..nlocal {
         let symbol = symbols[index];
-        if symbol.n_type == N_SO {
-            let name = string(overlay, symbol.n_strx).ok_or("a debug-map name cannot be read")?;
-            if name.is_empty() {
-                // A group's closing N_SO.
-                let close = dropping;
-                dropping = false;
-                if !close {
-                    locals.push(symbol);
-                }
-                index += 1;
-                continue;
+        if symbol.n_type == N_SO && symbol.n_strx == 0 {
+            // A group's closing N_SO, whose name is empty.
+            if !std::mem::take(&mut dropping) {
+                locals.push(symbol);
             }
-            if let Some(next) = symbols.get(index + 1).filter(|next| next.n_type == N_OSO) {
-                let path = string(overlay, next.n_strx).ok_or("a debug-map path cannot be read")?;
-                let path = String::from_utf8_lossy(&path).into_owned();
-                dropping = dropped.contains(&path);
-                // An unchanged object that was renamed keeps its group,
-                // which now names it so.
-                if !dropping {
-                    rename(
-                        file,
-                        overlay,
-                        &mut Vec::new(),
-                        start,
-                        &symbol,
-                        &name,
-                        &raw_names,
-                        symtab.stroff,
-                    )?;
-                    if let Some(new) = rename_path(&path, &paths) {
-                        write_string(
-                            overlay,
-                            u64::from(symtab.stroff) + u64::from(next.n_strx),
-                            new.as_bytes(),
-                            start,
-                        )?;
-                    }
-                }
+            continue;
+        }
+        if symbol.n_type == N_SO
+            && let Some(path) = oso_paths.get(&(index + 1))
+        {
+            dropping = dropped.contains(path);
+            // An unchanged object that was renamed keeps its group, which
+            // now names it so: its N_OSO by path, and an N_SO naming the
+            // object itself when its DWARF names no source.
+            if !dropping && let Some(new) = rename_path(path, &paths) {
+                let next = symbols[index + 1];
+                write_string(
+                    overlay,
+                    u64::from(symtab.stroff) + u64::from(next.n_strx),
+                    new.as_bytes(),
+                    start,
+                )?;
+                let name =
+                    string(overlay, symbol.n_strx).ok_or("a debug-map name cannot be read")?;
+                rename(
+                    file,
+                    overlay,
+                    &mut Vec::new(),
+                    start,
+                    &symbol,
+                    &name,
+                    &raw_names,
+                    symtab.stroff,
+                )?;
             }
         }
         if !dropping
@@ -204,7 +229,6 @@ pub fn rebuild(
         {
             locals.push(symbol);
         }
-        index += 1;
     }
     let mut defined: Vec<Nlist64> = (symbols[nlocal..nlocal + ndef].iter())
         .filter(|symbol| !(symbol.n_type & N_TYPE == N_SECT && in_old(symbol.n_value)))

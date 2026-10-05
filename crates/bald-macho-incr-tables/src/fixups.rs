@@ -142,11 +142,8 @@ pub fn rechain(
         };
         pages.entry(page).or_default().push((*address, packed));
     }
-    let freed_contains = |address: u64| {
-        freed
-            .iter()
-            .any(|&(start, end)| address >= start && address < end)
-    };
+    let freed = bald_macho_incr_image::ranges::Ranges::new(freed);
+    let freed_contains = |address: u64| freed.contains(address);
     for ((segment_index, page), added) in pages {
         let segment = &segments[segment_index];
         let page_address = base + segment.offset + page * segment.page_size;

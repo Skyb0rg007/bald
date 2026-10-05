@@ -116,10 +116,24 @@ pub fn sign(
             overlay.read(start, len)
         }
     };
-    let touched: Vec<u64> = overlay.changed().map(|(index, _)| index).collect();
+    let touched: std::collections::HashSet<u64> =
+        overlay.changed().map(|(index, _)| index).collect();
+    // The rebuilt tail's pages, many megabytes on a large image, in parallel.
+    let tail_first = tail.start / PAGE;
+    let tail_hashes: Vec<[u8; 32]> = {
+        use rayon::prelude::*;
+        (tail_first..slots as u64)
+            .into_par_iter()
+            .map(|index| {
+                let start = ((index - tail_first) * PAGE) as usize;
+                let end = (start + PAGE as usize).min((code_limit - tail.start) as usize);
+                bald_sha256::sha256(&tail.bytes[start..end])
+            })
+            .collect()
+    };
     let mut hashes = Vec::with_capacity(slots);
-    for index in 0..slots as u64 {
-        let fresh = index * PAGE >= tail.start || touched.contains(&index) || index == uuid_page;
+    for index in 0..tail_first.min(slots as u64) {
+        let fresh = touched.contains(&index) || index == uuid_page;
         hashes.push(if fresh {
             bald_sha256::sha256(&page_bytes(overlay, index).ok_or("a page cannot be read")?)
         } else {
@@ -128,6 +142,7 @@ pub fn sign(
                 .ok_or("the old signature misses a page")?
         });
     }
+    hashes.extend(tail_hashes);
     let uuid = bald_macho_finish_emit::uuid_from_page_hashes(&hashes);
     overlay
         .write(image.uuid_field as u64, &uuid)

@@ -3355,6 +3355,7 @@ dependencies = [
  "bald-macho-patch-snapshot",
  "bald-macho-reloc-target",
  "bald-output-io",
+ "memmap2",
  "rustc-hash",
 ]
 
@@ -3380,6 +3381,7 @@ dependencies = [
  "bald-macho-sign",
  "bald-macho-write",
  "bald-sha256",
+ "rayon",
  "rustc-hash",
 ]
 

@@ -163,9 +163,9 @@ pub fn restream(
 ) -> Result<(Vec<u8>, Vec<u8>), String> {
     let address =
         |segment: usize, offset: u64| image.segments.get(segment).map(|s| s.vmaddr + offset);
+    let freed = bald_macho_incr_image::ranges::Ranges::new(freed);
     let kept = |segment: usize, offset: u64| {
-        address(segment, offset)
-            .is_some_and(|at| !freed.iter().any(|&(from, to)| at >= from && at < to))
+        address(segment, offset).is_some_and(|at| !freed.contains(at))
     };
     let locate = |at: u64| -> Result<(OutputSegmentId, u64), String> {
         let (index, segment) = (image.segments.iter().enumerate())
