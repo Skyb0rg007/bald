@@ -32,8 +32,17 @@ fresh room.
 
 ## Full link (`--incremental`)
 
+* Every symbol starts an atom, as under `-dead_strip`, so that one
+  growing function or vtable moves alone.
 * Code atoms get slots: `incremental_slot_of(size)` (the ELF ladder,
-  ~1.5x + 48 bytes), the slack filled with trapping instructions.
+  ~1.5x + 48 bytes), the slack filled with trapping instructions. Data
+  atoms of 4 KiB or more in sections a patch may write get an eighth more.
+  Reserves fit at least the section's largest atom, plus an eighth.
+* The output is cloned beside the relink cache (`<cache>.output`, a
+  `clonefile` copy sharing its blocks). rustc deletes its output before
+  every link; when the next link finds it gone, and the copy has the
+  size and timestamp the cache recorded, the copy is put back and
+  patched.
 * Each output section a patch may write to gets a tail reserve for moved
   and new atoms. Runtime-iterated sections (init/term pointers, Objective-C
   lists, Swift records, interposing, thread variables, literal pools) get
@@ -82,7 +91,12 @@ By name bytes, since name IDs are per link:
 4. Place each atom in its old slot if it fits, else at its section's
    reserve cursor. An atom's old slot is the one where a name it defines
    was, even in another changed object when the compiler moved the name
-   between codegen units; else the one with its key. A literal (C string or
+   between codegen units; else the one with its key. Keys are the first
+   symbol at the atom's start, skipping assembler temporaries (`ltmp3`),
+   else the section and contents. An atom with no old self takes the
+   smallest free old slot of its own object it fits, unless what was
+   there was pinned (it defined an external name, a GOT-loaded name or a
+   shared literal), and only then reserve. A literal (C string or
    fixed-size constant) reuses its slot only unchanged, and otherwise shares
    an identical literal the image already holds before taking new room.
    Thread-local values and descriptors have small reserves of their own: a
@@ -94,11 +108,18 @@ By name bytes, since name IDs are per link:
    changed objects' own address-taking references use it, and only direct
    calls from its own object go straight to the moved code. Data that would
    move still falls back.
+   Weak definitions resolve as in the full link: the first strong copy,
+   else the first weak one, in link order. A changed object's copy that
+   lost is not placed, and its object's references reach the winner.
+   Exported weak names keep their address (another image may have
+   coalesced with them); only images whose own references to weak names
+   go through dyld (`MH_BINDS_TO_WEAK`) link in full.
 5. Copy each placed atom's input bytes, apply its relocations with a
    relocation context built from the recorded state, run its optimization
    hints. Fill freed space with traps.
 6. Fixups: re-encode the chained-fixup chain of every page that held or
-   now holds a changed object's pointer. A bind to a new import appends
+   now holds a changed object's pointer, walking each old chain as the file
+   holds it (new atoms may already cover freed links). A bind to a new import appends
    its import record and name; classic images re-encode the bind stream.
 7. Re-encode `__unwind_info` from the recorded entries, the changed
    objects' entries replaced.
