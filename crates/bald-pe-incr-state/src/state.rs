@@ -1,0 +1,327 @@
+//! The re-placing patch's state, recorded by a full incremental link and
+//! rewritten by each patch: `<cache>.pe-incr`.
+use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
+
+const MAGIC: &[u8; 8] = b"BPEINCR1";
+
+/// A 128-bit hash of a symbol name: names are not stored, only looked up.
+pub fn name_key(name: &[u8]) -> u128 {
+    twox_hash::XxHash3_128::oneshot_with_seed(0x5045_494e, name)
+}
+
+/// How a name resolves, as the full link resolved it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resolved {
+    /// A definition at `rva`, in output section `out`.
+    Defined { rva: u64, out: u32 },
+    /// An absolute value.
+    Absolute(u64),
+    /// An address outside any input section: an import slot or thunk, or a
+    /// linker-made table.
+    Address(u64),
+}
+
+pub struct OutputState {
+    pub name: Vec<u8>,
+    pub chars: u32,
+    pub rva: u64,
+    pub file_off: u64,
+    pub size: u64,
+    /// The tail reserve, as offsets in the section: [start, end).
+    pub reserve: (u64, u64),
+    /// The next free offset in the reserve.
+    pub cursor: u64,
+}
+
+/// One placed input section of a hot object.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SectionState {
+    /// The section's name and its COMDAT key or ordinal, stable across edits.
+    pub key: Vec<u8>,
+    pub out: u32,
+    pub off: u64,
+    pub len: u64,
+    pub capacity: u64,
+}
+
+/// An external definition other objects may reference, so it keeps its address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pinned {
+    pub name: Vec<u8>,
+    pub rva: u64,
+    /// Whether a moved definition may leave a jump at `rva`, and how many
+    /// bytes it has there (0 for data).
+    pub thunk_room: u64,
+}
+
+pub struct ObjectState {
+    pub name: String,
+    pub digest: [u8; 16],
+    /// Only for hot objects: a patch may lay these out again.
+    pub detail: Option<ObjectDetail>,
+}
+
+pub struct ObjectDetail {
+    pub sections: Vec<SectionState>,
+    pub pinned: Vec<Pinned>,
+}
+
+pub struct State {
+    pub machine: u16,
+    pub image_base: u64,
+    pub image_hash: [u8; 16],
+    pub outputs: Vec<OutputState>,
+    /// Sorted by key.
+    pub names: Vec<(u128, Resolved)>,
+    pub archives: Vec<(String, [u8; 16])>,
+    pub objects: Vec<ObjectState>,
+    /// The `.pdata` output section and the bytes of records it holds.
+    pub pdata: Option<(u32, u64)>,
+}
+
+impl State {
+    pub fn resolve(&self, name: &[u8]) -> Option<Resolved> {
+        let key = name_key(name);
+        self.names
+            .binary_search_by_key(&key, |entry| entry.0)
+            .ok()
+            .map(|at| self.names[at].1)
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = MAGIC.to_vec();
+        put(&mut out, usize::from(self.machine));
+        put(&mut out, self.image_base as usize);
+        out.extend_from_slice(&self.image_hash);
+        put(&mut out, self.outputs.len());
+        for o in &self.outputs {
+            blob(&mut out, &o.name);
+            for n in [
+                o.chars as u64,
+                o.rva,
+                o.file_off,
+                o.size,
+                o.reserve.0,
+                o.reserve.1,
+                o.cursor,
+            ] {
+                put(&mut out, n as usize);
+            }
+        }
+        put(&mut out, self.names.len());
+        for &(key, resolved) in &self.names {
+            out.extend_from_slice(&key.to_le_bytes());
+            let (kind, value, section) = match resolved {
+                Resolved::Defined { rva, out } => (0u64, rva, u64::from(out)),
+                Resolved::Absolute(value) => (1, value, 0),
+                Resolved::Address(rva) => (2, rva, 0),
+            };
+            out.extend_from_slice(&(kind | section << 8).to_le_bytes());
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        put(&mut out, self.archives.len());
+        for (path, digest) in &self.archives {
+            blob(&mut out, path.as_bytes());
+            out.extend_from_slice(digest);
+        }
+        put(&mut out, self.objects.len());
+        for object in &self.objects {
+            blob(&mut out, object.name.as_bytes());
+            out.extend_from_slice(&object.digest);
+            let Some(detail) = &object.detail else {
+                put(&mut out, 0);
+                continue;
+            };
+            put(&mut out, 1);
+            put(&mut out, detail.sections.len());
+            for s in &detail.sections {
+                blob(&mut out, &s.key);
+                for n in [u64::from(s.out), s.off, s.len, s.capacity] {
+                    put(&mut out, n as usize);
+                }
+            }
+            put(&mut out, detail.pinned.len());
+            for p in &detail.pinned {
+                blob(&mut out, &p.name);
+                put(&mut out, p.rva as usize);
+                put(&mut out, p.thunk_room as usize);
+            }
+        }
+        match self.pdata {
+            Some((out_index, used)) => {
+                put(&mut out, 1);
+                put(&mut out, out_index as usize);
+                put(&mut out, used as usize);
+            }
+            None => put(&mut out, 0),
+        }
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Option<State> {
+        let mut c = Cursor::new(bytes.strip_prefix(MAGIC)?);
+        let num = |c: &mut Cursor<'_>| c.num().map(|n| n as u64);
+        let machine = u16::try_from(c.num()?).ok()?;
+        let image_base = num(&mut c)?;
+        let image_hash = c.array::<16>()?;
+        let count = c.count(64)?;
+        let mut outputs = Vec::with_capacity(count);
+        for _ in 0..count {
+            let name = c.blob()?.to_vec();
+            let mut v = [0u64; 7];
+            for slot in &mut v {
+                *slot = num(&mut c)?;
+            }
+            outputs.push(OutputState {
+                name,
+                chars: u32::try_from(v[0]).ok()?,
+                rva: v[1],
+                file_off: v[2],
+                size: v[3],
+                reserve: (v[4], v[5]),
+                cursor: v[6],
+            });
+        }
+        let count = c.count(32)?;
+        let mut names = Vec::with_capacity(count);
+        for _ in 0..count {
+            let key = u128::from_le_bytes(c.array::<16>()?);
+            let tag = u64::from_le_bytes(c.array::<8>()?);
+            let value = u64::from_le_bytes(c.array::<8>()?);
+            names.push((
+                key,
+                match tag & 0xff {
+                    0 => Resolved::Defined {
+                        rva: value,
+                        out: u32::try_from(tag >> 8).ok()?,
+                    },
+                    1 => Resolved::Absolute(value),
+                    2 => Resolved::Address(value),
+                    _ => return None,
+                },
+            ));
+        }
+        let count = c.count(24)?;
+        let mut archives = Vec::with_capacity(count);
+        for _ in 0..count {
+            let path = std::str::from_utf8(c.blob()?).ok()?.to_owned();
+            archives.push((path, c.array::<16>()?));
+        }
+        let count = c.count(32)?;
+        let mut objects = Vec::with_capacity(count);
+        for _ in 0..count {
+            let name = std::str::from_utf8(c.blob()?).ok()?.to_owned();
+            let digest = c.array::<16>()?;
+            let detail = if c.flag()? {
+                let n = c.count(40)?;
+                let mut sections = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let key = c.blob()?.to_vec();
+                    sections.push(SectionState {
+                        key,
+                        out: u32::try_from(c.num()?).ok()?,
+                        off: num(&mut c)?,
+                        len: num(&mut c)?,
+                        capacity: num(&mut c)?,
+                    });
+                }
+                let n = c.count(24)?;
+                let mut pinned = Vec::with_capacity(n);
+                for _ in 0..n {
+                    pinned.push(Pinned {
+                        name: c.blob()?.to_vec(),
+                        rva: num(&mut c)?,
+                        thunk_room: num(&mut c)?,
+                    });
+                }
+                Some(ObjectDetail { sections, pinned })
+            } else {
+                None
+            };
+            objects.push(ObjectState {
+                name,
+                digest,
+                detail,
+            });
+        }
+        let pdata = if c.flag()? {
+            Some((u32::try_from(c.num()?).ok()?, num(&mut c)?))
+        } else {
+            None
+        };
+        c.is_done().then_some(State {
+            machine,
+            image_base,
+            image_hash,
+            outputs,
+            names,
+            archives,
+            objects,
+            pdata,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_round_trips() {
+        let state = State {
+            machine: 0x8664,
+            image_base: 0x1_4000_0000,
+            image_hash: [7; 16],
+            outputs: vec![OutputState {
+                name: b".text".to_vec(),
+                chars: 0x6000_0020,
+                rva: 0x1000,
+                file_off: 0x400,
+                size: 0x3000,
+                reserve: (0x2000, 0x3000),
+                cursor: 0x2010,
+            }],
+            names: vec![
+                (
+                    1,
+                    Resolved::Defined {
+                        rva: 0x1010,
+                        out: 0,
+                    },
+                ),
+                (2, Resolved::Absolute(5)),
+                (3, Resolved::Address(0x5000)),
+            ],
+            archives: vec![("a.lib".into(), [1; 16])],
+            objects: vec![
+                ObjectState {
+                    name: "a.lib(m.obj)".into(),
+                    digest: [2; 16],
+                    detail: Some(ObjectDetail {
+                        sections: vec![SectionState {
+                            key: b".text\0#0".to_vec(),
+                            out: 0,
+                            off: 0x10,
+                            len: 5,
+                            capacity: 64,
+                        }],
+                        pinned: vec![Pinned {
+                            name: b"f".to_vec(),
+                            rva: 0x1010,
+                            thunk_room: 64,
+                        }],
+                    }),
+                },
+                ObjectState {
+                    name: "b.obj".into(),
+                    digest: [3; 16],
+                    detail: None,
+                },
+            ],
+            pdata: Some((0, 24)),
+        };
+        let decoded = State::decode(&state.encode()).unwrap();
+        assert_eq!(decoded.encode(), state.encode());
+        assert_eq!(decoded.resolve(b"missing"), None,);
+    }
+}

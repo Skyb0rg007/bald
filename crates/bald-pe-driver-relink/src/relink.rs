@@ -193,6 +193,19 @@ fn save_bytes(path: &Path, bytes: &[u8]) -> Option<()> {
     file.persist(path).ok()?;
     Some(())
 }
+/// Where the re-placing patch's state (`bald_pe_incr_state`) is kept.
+pub fn state_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
+    let mut path = cache.cache_path()?.as_os_str().to_owned();
+    path.push(".pe-incr");
+    Some(path.into())
+}
+
+pub fn save_state(context: &InputContext<'_>, bytes: &[u8]) {
+    if let Some(path) = state_path(context.cache_read()) {
+        let _ = save_bytes(&path, bytes);
+    }
+}
+
 pub fn save_patch(context: &InputContext<'_>, bytes: &[u8]) {
     if let Some(path) = patch_path(context.cache_read()) {
         let _ = save_bytes(&path, bytes);

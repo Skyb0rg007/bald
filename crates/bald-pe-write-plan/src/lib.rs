@@ -695,6 +695,8 @@ pub struct TraditionalImportPlan {
 
 pub struct LinkOutput {
     pub incremental: Option<Vec<u8>>,
+    /// The re-placing patch's state (`bald_pe_incr_state`), with `incremental`.
+    pub incremental_state: Option<Vec<u8>>,
     pub image: Vec<u8>,
     pub pdb: Option<Vec<u8>>,
     pub exports: Vec<ExportSymbol>,

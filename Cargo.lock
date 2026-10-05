@@ -5334,8 +5334,11 @@ dependencies = [
  "bald-cache-codec",
  "bald-coff",
  "bald-coff-types",
+ "bald-pe-comdat",
+ "bald-pe-names",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
+ "rayon",
  "rustc-hash",
  "twox-hash",
 ]
@@ -5572,6 +5575,7 @@ dependencies = [
  "bald-pe-write-types",
  "bald-timing",
  "rayon",
+ "rustc-hash",
 ]
 
 [[package]]

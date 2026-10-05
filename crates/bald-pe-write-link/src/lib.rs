@@ -338,24 +338,58 @@ fn link_output<'a>(
                         .any(|si| o.section_name_at(si) == b".llvm.call-graph-profile")
                 }))))
     .then(|| {
-        incremental::record(
-            objects,
-            imports,
-            &prepared,
-            &file,
-            protected,
-            &pdb.patches,
-            opts.incremental_inputs.as_ref(),
-            &opts.incremental_archives,
-            &symbols,
-            &import_addresses,
-            &section_numbers,
-            opts,
-            &pdb.states,
+        rayon::join(
+            || {
+                incremental::record(
+                    objects,
+                    imports,
+                    &prepared,
+                    &file,
+                    protected,
+                    &pdb.patches,
+                    opts.incremental_inputs.as_ref(),
+                    &opts.incremental_archives,
+                    &symbols,
+                    &import_addresses,
+                    &section_numbers,
+                    opts,
+                    &pdb.states,
+                )
+            },
+            || {
+                let digests = prepared.debug_plan.as_ref().map_or_else(
+                    || {
+                        objects
+                            .iter()
+                            .map(bald_pe_write_plan::coff_content_digest)
+                            .collect()
+                    },
+                    |plan| plan.object_digests.clone(),
+                );
+                let empty = rustc_hash::FxHashSet::default();
+                bald_pe_incr_state::record::record(&bald_pe_incr_state::record::Inputs {
+                    objects,
+                    prepared: &prepared,
+                    definitions: &symbols.definitions,
+                    absolutes: &symbols.absolutes,
+                    local_rvas: &symbols.local_rvas,
+                    import_slots: &import_addresses.slots,
+                    import_thunks: &import_addresses.thunks,
+                    hot: opts.incremental_inputs.as_ref().unwrap_or(&empty),
+                    archives: &opts.incremental_archives,
+                    digests: &digests,
+                    machine: opts.machine,
+                    image_base: opts.image_base,
+                    image: &file,
+                })
+                .encode()
+            },
         )
     });
+    let (incremental, incremental_state) = incremental.unzip();
     Ok(LinkOutput {
         incremental,
+        incremental_state,
         image: file,
         pdb: pdb.bytes,
         exports,

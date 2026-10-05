@@ -153,6 +153,12 @@ impl<'a, V: Copy + Send + Sync> NameMap<'a, V> {
             .par_iter()
             .flat_map_iter(|shard| shard.iter().map(|entry| &entry.value))
     }
+    /// Every name with its value, in no particular order.
+    pub fn par_iter(&self) -> impl ParallelIterator<Item = (&'a [u8], &V)> {
+        self.shards
+            .par_iter()
+            .flat_map_iter(|shard| shard.iter().map(|entry| (entry.name, &entry.value)))
+    }
     pub fn values(&self) -> impl Iterator<Item = &V> {
         self.shards
             .iter()

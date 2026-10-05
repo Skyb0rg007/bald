@@ -339,6 +339,9 @@ pub fn finish<'link>(
             bald_output_io::OutputMode::Regular,
         )?;
     }
+    if let Some(bytes) = &linked.incremental_state {
+        relink::save_state(input_context, bytes);
+    }
     if let Some(bytes) = &linked.incremental {
         relink::save_patch(input_context, bytes);
         // Once committed, keep the outputs for a relink after rustc deletes them.
