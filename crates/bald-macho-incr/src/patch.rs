@@ -132,7 +132,7 @@ pub fn patch(
         ..request.split
     };
     let mut parsed = bald_macho_incr_place::place::parse(&changed).map_err(refusal)?;
-    let pulled = crate::pull::dropped_definers(&changed, &parsed, &state);
+    let pulled = crate::pull::dropped_definers(&changed, &parsed, &state, &removed);
     if !pulled.is_empty() {
         let loaded = crate::pull::load_objects(request.context, &state, &pulled, &renamed)?;
         parsed.extend(bald_macho_incr_place::place::parse(&loaded).map_err(refusal)?);
@@ -177,8 +177,10 @@ pub fn patch(
                 }
                 // What the pulled objects pull in turn, from the names each
                 // refers to, so that one more round places them all.
-                let mut present: rustc_hash::FxHashSet<usize> =
-                    changed.iter().map(|object| object.index).collect();
+                let mut present: rustc_hash::FxHashSet<usize> = (changed.iter())
+                    .map(|object| object.index)
+                    .chain(removed.iter().copied())
+                    .collect();
                 let mut queue: Vec<usize> = pull
                     .into_iter()
                     .filter(|&index| present.insert(index))

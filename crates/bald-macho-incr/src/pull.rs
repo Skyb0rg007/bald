@@ -75,10 +75,14 @@ pub fn dropped_definers(
     changed: &[Changed],
     parsed: &[bald_macho_input::MachoObject<'static>],
     state: &StateView<'_>,
+    removed: &[usize],
 ) -> Vec<usize> {
     use rayon::prelude::*;
-    let mut present: rustc_hash::FxHashSet<usize> =
-        changed.iter().map(|object| object.index).collect();
+    // The changed objects, and those an archive lost: what a lost one
+    // defined comes from the members that replaced it, or nowhere.
+    let mut present: rustc_hash::FxHashSet<usize> = (changed.iter().map(|object| object.index))
+        .chain(removed.iter().copied())
+        .collect();
     let found: Vec<usize> = (parsed.par_iter())
         .flat_map_iter(|parsed| {
             let mut definers = Vec::new();
