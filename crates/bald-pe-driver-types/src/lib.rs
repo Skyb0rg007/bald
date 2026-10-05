@@ -43,7 +43,8 @@ pub struct LinkRequest<'view, 'arg> {
 }
 
 impl LinkRequest<'_, '_> {
-    /// The PDB, import library, and .def outputs written beside the image.
+    /// The PDB, import library, .def and manifest outputs written beside
+    /// the image.
     pub fn side_outputs(&self) -> Vec<std::path::PathBuf> {
         [
             &self.options.pdb,
@@ -53,6 +54,18 @@ impl LinkRequest<'_, '_> {
         .into_iter()
         .flatten()
         .cloned()
+        .chain(manifest_path(self.options, self.output))
         .collect()
     }
+}
+
+/// Where `/MANIFEST` writes the manifest: `/MANIFESTFILE`, else beside the image.
+pub fn manifest_path(options: &PeArgs, output: &std::path::Path) -> Option<PathBuf> {
+    options.manifest_side_by_side.then(|| {
+        options.manifest_file.clone().unwrap_or_else(|| {
+            let mut path = output.as_os_str().to_owned();
+            path.push(".manifest");
+            path.into()
+        })
+    })
 }

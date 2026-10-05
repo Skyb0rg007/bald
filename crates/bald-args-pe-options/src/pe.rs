@@ -139,19 +139,30 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
         }
         "delayload" => state.pe.delay_load.push(required()?.into()),
         "natvis" => state.pe.natvis.push(required()?.into()),
-        "manifest" => match value.unwrap_or("yes").to_ascii_lowercase().as_str() {
-            "embed" => {
+        "manifest" => match value.map(str::to_ascii_lowercase).as_deref() {
+            None => {
+                state.pe.manifest_side_by_side = true;
+                state.pe.manifest_embed = false;
+            }
+            Some("embed") => {
                 state.pe.manifest_embed = true;
+                state.pe.manifest_side_by_side = false;
                 state.pe.manifest_id = None;
             }
-            "no" => state.pe.manifest_embed = false,
-            mode if mode.starts_with("embed,id=") => {
+            Some("no") => {
+                state.pe.manifest_embed = false;
+                state.pe.manifest_side_by_side = false;
+            }
+            Some(mode) if mode.starts_with("embed,id=") => {
                 let id = mode[9..].parse::<u16>()?;
                 state.pe.manifest_embed = true;
+                state.pe.manifest_side_by_side = false;
                 state.pe.manifest_id = Some(id);
             }
             _ => bail!("unsupported manifest output mode: {arg}"),
         },
+        "manifestfile" => state.pe.manifest_file = Some(required()?.into()),
+        "manifestdependency" => state.pe.manifest_dependencies.push(required()?.to_owned()),
         "manifestinput" => state.pe.manifest_inputs.push(required()?.into()),
         "manifestuac" => {
             if !required()?.eq_ignore_ascii_case("no") {

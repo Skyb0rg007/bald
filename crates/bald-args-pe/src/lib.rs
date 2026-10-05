@@ -32,6 +32,12 @@ pub struct PeArgs {
     pub manifest_id: Option<u16>,
     pub manifest_uac: bool,
     pub manifest_inputs: Vec<PathBuf>,
+    /// `/MANIFEST`: write the manifest beside the image, to `manifest_file`
+    /// or `<output>.manifest`, for a later `mt.exe` step.
+    pub manifest_side_by_side: bool,
+    pub manifest_file: Option<PathBuf>,
+    /// `/MANIFESTDEPENDENCY` values from the command line.
+    pub manifest_dependencies: Vec<String>,
     pub directives: Vec<String>,
     pub ignore_env: bool,
     pub profile: bool,
@@ -94,6 +100,9 @@ impl Default for PeArgs {
             manifest_id: None,
             manifest_uac: true,
             manifest_inputs: Vec::new(),
+            manifest_side_by_side: false,
+            manifest_file: None,
+            manifest_dependencies: Vec::new(),
             directives: Vec::new(),
             ignore_env: false,
             profile: false,

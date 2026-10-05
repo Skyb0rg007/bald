@@ -33,22 +33,7 @@ pub fn build(
     let mut inputs = files.to_vec();
     if opts.manifest_embed {
         let id = opts.manifest_id.unwrap_or(if dll { 2 } else { 1 });
-        let mut xml = String::from(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">",
-        );
-        if opts.manifest_uac {
-            xml.push_str("<trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges><requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\"/></requestedPrivileges></security></trustInfo>");
-        }
-        for object in objects {
-            for dependency in object.directive_values(b"manifestdependency") {
-                xml.push_str("<dependency><dependentAssembly><assemblyIdentity ");
-                xml.push_str(
-                    std::str::from_utf8(dependency).context("manifest dependency is not UTF-8")?,
-                );
-                xml.push_str("/></dependentAssembly></dependency>");
-            }
-        }
-        xml.push_str("</assembly>");
+        let xml = default_manifest(objects, opts)?;
         if files.is_empty() && opts.manifest_inputs.is_empty() {
             return Ok(Some(manifest_object(
                 xml.as_bytes(),
@@ -123,6 +108,34 @@ pub fn build(
     object[4..8].copy_from_slice(&opts.timestamp.to_le_bytes());
     strip_converter_debug(&mut object)?;
     Ok(Some(object))
+}
+
+/// The manifest the linker generates: UAC settings, then each
+/// `/MANIFESTDEPENDENCY` from the command line and the objects' directives.
+pub fn default_manifest(objects: &[CoffObject<'_>], opts: &PeArgs) -> Result<String> {
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">",
+    );
+    if opts.manifest_uac {
+        xml.push_str("<trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges><requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\"/></requestedPrivileges></security></trustInfo>");
+    }
+    let directives = objects
+        .iter()
+        .flat_map(|object| object.directive_values(b"manifestdependency"));
+    for dependency in
+        opts.manifest_dependencies
+            .iter()
+            .map(|value| Ok(value.as_str()))
+            .chain(directives.map(|value| {
+                std::str::from_utf8(value).context("manifest dependency is not UTF-8")
+            }))
+    {
+        xml.push_str("<dependency><dependentAssembly><assemblyIdentity ");
+        xml.push_str(dependency?);
+        xml.push_str("/></dependentAssembly></dependency>");
+    }
+    xml.push_str("</assembly>");
+    Ok(xml)
 }
 
 /// MSVC cvtres adds CodeView records describing its invocation, including

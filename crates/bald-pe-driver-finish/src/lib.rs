@@ -282,6 +282,11 @@ pub fn finish<'link>(
         link_with_pdb_timed(&objects, &imports, &opts, timer)?
     };
     timer.phase("pe-link");
+    if let Some(path) = bald_pe_driver_types::manifest_path(pe_args, output) {
+        let manifest = resources::default_manifest(&objects, pe_args)?;
+        bald_output_io::write_artifact(&path, manifest.as_bytes(), output_transaction)
+            .with_context(|| format!("cannot create manifest {}", path.display()))?;
+    }
     if let Some(path) = &pe_args.output_def {
         bald_output_io::write_artifact(
             path,

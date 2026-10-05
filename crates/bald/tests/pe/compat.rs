@@ -572,6 +572,49 @@ fn executable_import_library_is_optional_without_exports() {
     }
 }
 
+/// CMake's Windows executable links pass `/MANIFEST /MANIFESTFILE:...` and
+/// merge the file with `mt.exe` afterwards; nothing is embedded.
+#[test]
+fn side_by_side_manifest_is_written_beside_or_at_manifestfile() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let obj = t.cc("manifest-entry.c", "int entry(void) { return 42; }");
+    let link = |extra: &[String]| {
+        run(Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args([
+                "/ENTRY:entry",
+                "/SUBSYSTEM:CONSOLE",
+                "/NODEFAULTLIB",
+                "/MANIFEST",
+            ])
+            .args(extra)
+            .arg(format!("/OUT:{}", t.path("app.exe").display()))
+            .arg(&obj));
+    };
+    link(&["/MANIFESTDEPENDENCY:type='win32' name='Example.Assembly'".into()]);
+    let beside = std::fs::read_to_string(t.path("app.exe.manifest")).unwrap();
+    assert!(
+        beside.contains("requestedExecutionLevel level=\"asInvoker\""),
+        "{beside}"
+    );
+    assert!(
+        beside.contains("<assemblyIdentity type='win32' name='Example.Assembly'/>"),
+        "{beside}"
+    );
+    let dump = readobj(&["--coff-resources"], &t.path("app.exe"));
+    assert!(!dump.contains("MANIFEST"), "{dump}");
+    let named = t.path("intermediate.manifest");
+    link(&[
+        format!("/MANIFESTFILE:{}", named.display()),
+        "/MANIFESTUAC:NO".into(),
+    ]);
+    let written = std::fs::read_to_string(&named).unwrap();
+    assert!(!written.contains("trustInfo"), "{written}");
+    link(&["/MANIFEST:NO".into()]);
+}
+
 #[test]
 fn explicit_manifest_resource_id_overrides_exe_and_dll_defaults() {
     if !tools() {

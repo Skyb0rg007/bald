@@ -555,6 +555,11 @@ libraries and static archives.
 - `.res` inputs and embedded manifests are merged with `cvtres.exe` and
   `mt.exe` on Windows, or `llvm-cvtres` and `llvm-mt` elsewhere, on every
   full link.
+- `/MANIFEST` writes the generated manifest (UAC settings and
+  `/MANIFESTDEPENDENCY` values from the command line and objects) beside
+  the image, or to `/MANIFESTFILE`, for a later `mt.exe` step, as CMake's
+  Windows executable links expect. `/MANIFEST:EMBED[,ID=n]` embeds it
+  instead; `/MANIFEST:NO` writes none.
 
 ### PDB
 
