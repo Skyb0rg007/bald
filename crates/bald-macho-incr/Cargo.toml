@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-retain = { path = "../bald-output-retain" }
 rayon.workspace = true
 bald-input-archive = { path = "../bald-input-archive" }
 bald-macho-input = { path = "../bald-macho-input" }

@@ -69,6 +69,9 @@ pub struct FastPatchPlan {
 pub struct CacheUpdatePlan {
     pub repairs: Vec<CacheMtimeRepair>,
     pub rename: Option<CacheRenamePlan>,
+    /// The output was gone and the copy kept beside the cache was put back:
+    /// it is the cached output, though a new file.
+    pub output_restored: bool,
 }
 
 /// A content-proven input whose cached timestamp can be refreshed.

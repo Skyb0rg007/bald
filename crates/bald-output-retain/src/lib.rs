@@ -1,0 +1,63 @@
+//! A copy of an incremental link's output, kept beside its relink cache.
+//!
+//! rustc deletes its output before every link, so that a hard link cargo
+//! made of it is not written through; a linker that patches its last
+//! output then finds nothing to patch. The copy is a clone where the file
+//! system has them, sharing the output's blocks, and the next link restores
+//! it when the output is gone.
+
+use std::path::{Path, PathBuf};
+
+/// Where the copy of the output a cache describes is kept.
+pub fn path_beside(cache: &Path) -> PathBuf {
+    let mut path = cache.as_os_str().to_owned();
+    path.push(".output");
+    PathBuf::from(path)
+}
+
+#[cfg(target_vendor = "apple")]
+fn clone(from: &Path, to: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+    let (Ok(from), Ok(to)) = (
+        std::ffi::CString::new(from.as_os_str().as_bytes()),
+        std::ffi::CString::new(to.as_os_str().as_bytes()),
+    ) else {
+        return false;
+    };
+    // SAFETY: two NUL-terminated paths; clonefile reads them and copies
+    // the file, its attributes included, sharing its blocks.
+    unsafe { libc::clonefile(from.as_ptr(), to.as_ptr(), 0) == 0 }
+}
+
+#[cfg(not(target_vendor = "apple"))]
+fn clone(_from: &Path, _to: &Path) -> bool {
+    false
+}
+
+/// Keep a copy of `output` beside `cache`, replacing any older one. Where
+/// a copy would cost a full write, there is none.
+pub fn retain(output: &Path, cache: &Path) {
+    let kept = path_beside(cache);
+    let _ = std::fs::remove_file(&kept);
+    clone(output, &kept);
+}
+
+/// Put the kept copy back at `output`, which must be gone, if it is the
+/// output the cache describes: `size` bytes, modified at `mtime_ns`.
+pub fn restore(output: &Path, cache: &Path, size: u64, mtime_ns: u64) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    if std::fs::symlink_metadata(output).is_ok() {
+        return false;
+    }
+    let kept = path_beside(cache);
+    let Ok(metadata) = std::fs::metadata(&kept) else {
+        return false;
+    };
+    let kept_mtime = metadata.mtime() as i128 * 1_000_000_000 + i128::from(metadata.mtime_nsec());
+    metadata.len() == size && kept_mtime == i128::from(mtime_ns) && clone(&kept, output)
+}
+
+/// Drop the kept copy, when the cache it belongs to is no longer good.
+pub fn forget(cache: &Path) {
+    let _ = std::fs::remove_file(path_beside(cache));
+}

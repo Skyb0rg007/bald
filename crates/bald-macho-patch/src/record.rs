@@ -26,8 +26,16 @@ pub fn record_after_link<'link>(
         let state = read_head(&output)
             .and_then(|head| image_uuid(&head))
             .and_then(|uuid| bald_macho_incr_place::record::record(uuid, &source));
-        if state.and_then(|state| state.save(&state_path)).is_none() {
+        let saved = state.and_then(|state| state.save(&state_path));
+        if saved.is_none() {
             let _ = std::fs::remove_file(&state_path);
+        }
+        // The copy of an incremental output the next link restores if the
+        // output is deleted, as rustc deletes it.
+        match (saved, context.cache_read().cache_path()) {
+            (Some(()), Some(cache)) => bald_output_retain::retain(&output, cache),
+            (None, Some(cache)) => bald_output_retain::forget(cache),
+            _ => {}
         }
     });
 }

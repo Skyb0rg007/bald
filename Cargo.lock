@@ -1174,6 +1174,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-output-retain",
  "bald-performance-policy",
  "memmap2",
  "rayon",
@@ -3030,6 +3031,7 @@ dependencies = [
  "bald-macho-rel",
  "bald-macho-sign",
  "bald-output-io",
+ "bald-output-retain",
  "bald-timing",
  "rayon",
  "rustc-hash",
@@ -3367,6 +3369,7 @@ dependencies = [
  "bald-macho-patch-snapshot",
  "bald-macho-reloc-target",
  "bald-output-io",
+ "bald-output-retain",
  "bald-performance-policy",
  "memmap2",
  "rayon",
@@ -3695,6 +3698,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-patch-snapshot",
  "bald-output-io",
+ "bald-output-retain",
  "bald-sha256",
  "rustc-hash",
 ]
@@ -4725,6 +4729,13 @@ dependencies = [
  "bald-resolve-types",
  "bytemuck",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-retain"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

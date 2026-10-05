@@ -57,17 +57,10 @@ pub fn patch(
         .loaded()
         .ok_or("no relink cache")?;
     let identity = bald_input_cache_io::stat_file(&file).ok_or("the output cannot be read")?;
-    if (
-        identity.size,
-        identity.mtime_ns,
-        identity.inode,
-        identity.device,
-    ) != (
-        loaded.out_size,
-        loaded.out_mtime_ns,
-        loaded.out_ino,
-        loaded.out_dev,
-    ) {
+    // A restored copy of the output is a new file with the old contents.
+    let same_file = changes.cache.output_restored
+        || (identity.inode, identity.device) == (loaded.out_ino, loaded.out_dev);
+    if !same_file || (identity.size, identity.mtime_ns) != (loaded.out_size, loaded.out_mtime_ns) {
         return Err("the output changed".into());
     }
     let image =
@@ -353,7 +346,10 @@ pub fn patch(
         .ok_or("the new UUID cannot be read")?;
     update_snapshot(&mut snapshot, changes, &archives, &renamed);
     // The next state is built after the link: it copies every name.
+    let (retained_output, retained_cache) = (request.output.to_owned(), cache_path.to_owned());
     request.context.defer(move |_| {
+        // The copy the next link restores if the output is deleted.
+        bald_output_retain::retain(&retained_output, &retained_cache);
         let next = StateView::parse(&state_map).map(|state| {
             next_state(
                 &state,

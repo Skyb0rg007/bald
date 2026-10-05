@@ -504,6 +504,31 @@ fn incremental_moved_function_patch_classic_images() {
     incremental_moved_function_patch(false);
 }
 
+/// rustc deletes its output before every link. The copy bald keeps beside
+/// its cache takes the output's place, so the edit still patches, and a
+/// relink with nothing changed still skips the link.
+#[test]
+fn incremental_patches_an_output_the_build_deleted() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let lib = p.archive("liboffset.a", &[&p.object("offset.c", &offset(2))]);
+    let scale_o = p.object("scale.c", &scale(1));
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], true);
+    assert!(!patched(&stats), "{stats}");
+    p.settle();
+    std::fs::remove_file(&out).unwrap();
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], true);
+    assert!(stats.contains("null-link"), "{stats}");
+    p.settle();
+    std::fs::remove_file(&out).unwrap();
+    let scale_o = p.object("scale.c", &scale(2));
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], true);
+    assert!(patched(&stats), "{stats}");
+    if can_execute_macho() {
+        assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "123\n");
+    }
+}
+
 #[test]
 fn incremental_thread_locals_patch_chained_images() {
     incremental_thread_locals_patch(true);

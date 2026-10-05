@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-retain = { path = "../bald-output-retain" }
 memmap2.workspace = true
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 rayon.workspace = true

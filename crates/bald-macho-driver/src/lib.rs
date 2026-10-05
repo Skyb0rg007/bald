@@ -130,6 +130,12 @@ fn link_inner(
                 #[cfg(unix)]
                 ensure_executable(output)?;
                 commit_null(cache_commit, &plan)?;
+                // The commit may move the output's timestamp: the kept copy
+                // of an incremental output follows it.
+                if incremental && let Some(cache) = input_context.cache_read().cache_path() {
+                    let (output, cache) = (output.to_owned(), cache.to_owned());
+                    input_context.defer(move |_| bald_output_retain::retain(&output, &cache));
+                }
                 timer.phase("null-link");
                 return Ok(());
             }
