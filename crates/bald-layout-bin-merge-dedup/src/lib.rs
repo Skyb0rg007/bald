@@ -1,7 +1,7 @@
 //! SHF_MERGE prescanning and initial fragment deduplication.
 
 use anyhow::Result;
-use bald_layout_bin_merge_core::cardinality::Cardinality;
+use bald_cardinality::Cardinality;
 use bald_layout_bin_merge_core::long_table::Table as LongTable;
 use bald_merge_radix::{OrderedRadix, PreparedOffsetMap};
 use hashbrown::HashTable;

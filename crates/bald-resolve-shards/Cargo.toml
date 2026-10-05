@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-performance-policy = { path = "../bald-performance-policy" }
+bald-cardinality = { path = "../bald-cardinality" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 anyhow.workspace = true
 rayon.workspace = true

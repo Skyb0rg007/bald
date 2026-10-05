@@ -524,6 +524,13 @@ name = "bald-call-graph-types"
 version = "0.1.0"
 
 [[package]]
+name = "bald-cardinality"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-chroot"
 version = "0.1.0"
 
@@ -2103,6 +2110,7 @@ name = "bald-layout-bin-merge-core"
 version = "0.1.0"
 dependencies = [
  "bald-arithmetic",
+ "bald-cardinality",
  "bald-layout-merge-types",
  "bald-parallel-write",
  "bytemuck",
@@ -2115,6 +2123,7 @@ name = "bald-layout-bin-merge-dedup"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-cardinality",
  "bald-elf",
  "bald-input-cache-format",
  "bald-input-cache-state",
@@ -6014,11 +6023,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-cardinality",
  "bald-elf",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
  "bald-parallel-write",
+ "bald-performance-policy",
  "bald-resolve-types",
  "bytemuck",
  "hashbrown 0.15.5",

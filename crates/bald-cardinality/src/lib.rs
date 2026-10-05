@@ -1,4 +1,5 @@
-//! Distinct-fragment estimate for reserving large merge tables.
+//! Distinct-key estimate for reserving large hash tables (merge fragments,
+//! symbol names).
 //! Inspired by Mold's HyperLogLog sizing; estimates never determine identity.
 #[derive(Clone)]
 pub struct Cardinality {
@@ -84,7 +85,7 @@ mod tests {
             let mut h = rustc_hash::FxHasher::default();
             h.write(format!("debug::Type<{value}>::method").as_bytes());
             let hash = h.finish();
-            let shard = super::super::shard_of::<32>(hash);
+            let shard = (hash >> 32) as usize & 31;
             counts[shard] += 1;
             sketches[shard].insert(hash);
             sketches[shard].insert(hash);

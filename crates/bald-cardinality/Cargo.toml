@@ -1,0 +1,10 @@
+[package]
+name = "bald-cardinality"
+version.workspace = true
+edition.workspace = true
+
+[dev-dependencies]
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

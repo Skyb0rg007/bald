@@ -1,7 +1,11 @@
 //! Parallel final ELF symbol resolution.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
+
+use bald_cardinality::Cardinality;
 
 use bald_elf::{STB_WEAK, STT_NOTYPE};
 use bald_input_name::NameHashKeys;
@@ -24,6 +28,45 @@ pub struct Phase1<'link> {
     /// counting and scatter passes share the one rename lookup. Empty on
     /// links without --wrap.
     wrapped: Vec<Vec<WrappedOccurrence<'link>>>,
+    /// Per shard, the estimated distinct names on links large enough to
+    /// sketch them.
+    distinct: Option<[usize; NSHARDS]>,
+}
+
+const SKETCH_REGISTERS: usize = 512;
+
+/// One HyperLogLog register set per resolution shard, shared by the phase-1
+/// workers. Registers saturate after a few hundred names, so nearly every
+/// update is a shared read.
+struct NameSketches(Box<[AtomicU8]>);
+
+impl NameSketches {
+    fn new() -> Self {
+        Self(
+            (0..NSHARDS * SKETCH_REGISTERS)
+                .map(|_| AtomicU8::new(0))
+                .collect(),
+        )
+    }
+
+    #[inline]
+    fn insert(&self, shard: usize, confirm: u64) {
+        let (index, value) = Cardinality::register_of(confirm);
+        let register = &self.0[shard * SKETCH_REGISTERS + index];
+        if register.load(Ordering::Relaxed) < value {
+            register.fetch_max(value, Ordering::Relaxed);
+        }
+    }
+
+    fn estimates(&self) -> [usize; NSHARDS] {
+        std::array::from_fn(|shard| {
+            let registers = &self.0[shard * SKETCH_REGISTERS..][..SKETCH_REGISTERS];
+            Cardinality::from_registers(std::array::from_fn(|i| {
+                registers[i].load(Ordering::Relaxed)
+            }))
+            .capacity()
+        })
+    }
 }
 
 /// Phase 1 (parallel per file): resolve each global symbol's final name
@@ -49,6 +92,7 @@ pub fn resolve_phase1<'link>(
 
     // Establish representation bounds before the parallel counting/scatter.
     u32::try_from(files.len()).context("regular input-file count exceeds u32")?;
+    let mut occurrences = 0usize;
     for obj in files {
         u32::try_from(obj.symbols.len())
             .with_context(|| format!("{}: symbol count exceeds u32", obj.name))?;
@@ -56,7 +100,12 @@ pub fn resolve_phase1<'link>(
         if obj.gsym_meta_all().len() != global_count {
             bail!("{}: global-symbol metadata count is inconsistent", obj.name);
         }
+        occurrences += global_count;
     }
+    let sketches = bald_performance_policy::symbols::PRODUCTION
+        .sketch_shard_names(occurrences)
+        .then(NameSketches::new);
+    let sketches = sketches.as_ref();
 
     let per_file = files
         .par_iter()
@@ -67,8 +116,16 @@ pub fn resolve_phase1<'link>(
                 let metas = obj.gsym_meta_all();
                 if wrap_rename.is_empty() {
                     let mut counts = [0u32; NSHARDS];
-                    for m in metas {
-                        counts[shard_of_hash(m.h)] += 1;
+                    if let Some(sketches) = sketches {
+                        for m in metas {
+                            let shard = shard_of_hash(m.h);
+                            counts[shard] += 1;
+                            sketches.insert(shard, m.c);
+                        }
+                    } else {
+                        for m in metas {
+                            counts[shard_of_hash(m.h)] += 1;
+                        }
                     }
                     let offsets = shard_offsets(&counts);
                     let mut cursor = offsets;
@@ -93,6 +150,7 @@ pub fn resolve_phase1<'link>(
                     let sym_idx = fg + i;
                     let sym = &obj.symbols[sym_idx];
                     let mut hash = m.h;
+                    let mut confirm = m.c;
                     if sym.is_undef() && m.len != 0 {
                         // SAFETY: a non-zero `m.len` means parse reached the
                         // scanning path in `c_str_hash2`, so `st_name` is inside
@@ -109,7 +167,7 @@ pub fn resolve_phase1<'link>(
                         };
                         if let Some(&renamed) = wrap_rename.get(name) {
                             hash = name_hash(renamed);
-                            let confirm = name_confirm(name_hash_keys, renamed);
+                            confirm = name_confirm(name_hash_keys, renamed);
                             wrapped.push(WrappedOccurrence {
                                 sym: sym_idx as u32,
                                 name: renamed,
@@ -119,6 +177,9 @@ pub fn resolve_phase1<'link>(
                         }
                     }
                     counts[shard_of_hash(hash)] += 1;
+                    if let Some(sketches) = sketches {
+                        sketches.insert(shard_of_hash(hash), confirm);
+                    }
                 }
                 let offsets = shard_offsets(&counts);
                 let mut cursor = offsets;
@@ -146,7 +207,12 @@ pub fn resolve_phase1<'link>(
         })
         .collect::<Vec<_>>();
     let (per_file, wrapped) = per_file.into_iter().unzip();
-    Ok(Phase1 { per_file, wrapped })
+    let distinct = sketches.map(NameSketches::estimates);
+    Ok(Phase1 {
+        per_file,
+        wrapped,
+        distinct,
+    })
 }
 
 /// Prefix sums of per-shard counts: shard `s` owns `offsets[s]..offsets[s + 1]`.
@@ -359,7 +425,11 @@ pub fn resolve_mid<'link>(
     demangle: bool,
 ) -> ResolveMid<'link> {
     let name_hash_keys = storage.name_hash().keys();
-    let Phase1 { per_file, wrapped } = phase1;
+    let Phase1 {
+        per_file,
+        wrapped,
+        distinct,
+    } = phase1;
 
     // Phase 2 (parallel per shard): resolve every name whose route lands in the
     // shard. Every occurrence of a name shares one shard, and each shard walks
@@ -410,12 +480,14 @@ pub fn resolve_mid<'link>(
             );
             // Distinct names run well under the occurrence count (a name
             // repeats across the objects that reference it — ~50% distinct
-            // on mold-scale C++, less with more files), and hashbrown
+            // on mold-scale C++, 22-38% on big debug links), and hashbrown
             // rounds buckets up to a power of two, so full-cap sizing built
-            // tables ~2x larger than needed — real pages, real faults. Size
-            // for 9/16 of the occurrences: still generous for typical
-            // links, and the rare denser shard just grows once.
-            let mut map: Shard = Shard::with_capacity_in(cap * 9 / 16, ArenaAlloc::new(storage));
+            // tables ~2x larger than needed — real pages, real faults. Large
+            // links size from phase 1's distinct-name estimate; the rest
+            // reserve 9/16 of the occurrences, and the rare denser shard
+            // just grows once.
+            let reserve = distinct.map_or(cap * 9 / 16, |distinct| distinct[s].min(cap));
+            let mut map: Shard = Shard::with_capacity_in(reserve, ArenaAlloc::new(storage));
             let mut globals: Vec<Global<'link>> = Vec::with_capacity(cap);
             let mut errors: Vec<String> = Vec::new();
             let mut saw_common = false;

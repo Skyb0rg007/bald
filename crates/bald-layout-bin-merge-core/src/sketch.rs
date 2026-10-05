@@ -4,8 +4,8 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::cardinality::Cardinality;
 use crate::{LARGE_MERGE_SHARDS, shard_of};
+use bald_cardinality::Cardinality;
 
 const NAMES: usize = 8;
 const REGISTERS: usize = 512;
@@ -107,8 +107,8 @@ impl<'link> ScanSketches<'link> {
 #[cfg(test)]
 mod tests {
     use super::ScanSketches;
-    use crate::cardinality::Cardinality;
     use crate::{LARGE_MERGE_SHARDS, shard_of};
+    use bald_cardinality::Cardinality;
     #[test]
     fn sketches_match_per_shard_estimates() {
         let sketches = ScanSketches::default();
