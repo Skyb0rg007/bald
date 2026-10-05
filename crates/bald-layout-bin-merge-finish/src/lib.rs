@@ -12,10 +12,12 @@ use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile, Symbo
 use bald_layout_bin_merge_core::{
     LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, MergeInputId, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS,
 };
-use bald_layout_bin_merge_dedup::{MergeNameId, PreDedup, PreDedupN, expand_results};
+use bald_layout_bin_merge_dedup::{
+    MergeNameId, PreDedup, PreDedupN, expand_ordered, expand_results, first_result,
+};
 use bald_layout_merge_types::{
-    FragMap, MergeFrag, MergeMapId, MergeRoot, MergeWrite, MergeWritePlan, MergeWritePlanBuilder,
-    OutputSectionId,
+    FragMap, LazyFrags, MergeFrag, MergeMapId, MergeRoot, MergeWrite, MergeWritePlan,
+    MergeWritePlanBuilder, OutputSectionId,
 };
 use bald_layout_placement::{DROPPED, Placement};
 use bald_layout_script_types::OutSecs;
@@ -673,6 +675,12 @@ pub fn gc_prescanned<'link>(
 }
 
 /// `gc_done` carries `gc_prescanned`'s result when it already ran.
+#[derive(Clone, Copy)]
+enum FinishedTable<'link> {
+    Eager(&'link [MergeFrag]),
+    Lazy(&'link LazyFrags<'link>),
+}
+
 pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     mut pd: PreDedupN<'link, OFFSETS>,
     context: MergeDedupContext<'_, '_, 'link>,
@@ -726,6 +734,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     };
     let PreDedupN {
         scanned,
+        orders,
         names,
         name_meta,
         name_align,
@@ -800,26 +809,50 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         }
     }
 
-    // Rebase each fragment's shard-local offset, then record the per-section
-    // maps. Each fragment names its shard, so one ordered pass suffices.
-    // Deferred tables are built in order and rebased in this same pass.
+    // Rebase each ordinary table's shard-local offsets in place. A giant
+    // link's deferred (debug-string) tables are instead expanded from their
+    // scan-order results on first use: relocation apply, in the parallel
+    // write, rather than this barrier. Deferred names are unallocated, so
+    // fragment GC never compacts them.
     frag_tables
         .par_iter_mut()
         .zip(&frag_table_sections)
         .enumerate()
         .for_each(|(table, (frags, &si))| {
-            let bases = shard_base[sec_out[si.index()].index()].map(|base| base as u32);
             if deferred[table] {
-                let results = &results[result_start[table]..result_start[table + 1]];
-                *frags =
-                    expand_results::<SHARDS, OFFSETS>(storage, scanned[si.index()], results, bases);
                 return;
             }
+            let bases = shard_base[sec_out[si.index()].index()].map(|base| base as u32);
             for f in frags.iter_mut() {
                 f.out_off += bases[usize::from(f.shard)];
             }
         });
-    drop(results);
+    let results: Option<&'link [u32]> =
+        (deferred.iter().any(|&d| d)).then(|| &storage.retain(results)[..]);
+    let tables: Vec<FinishedTable<'link>> = frag_tables
+        .into_iter()
+        .zip(&frag_table_sections)
+        .enumerate()
+        .map(|(table, (frags, &si))| {
+            let Some(results) = results.filter(|_| deferred[table]) else {
+                return FinishedTable::Eager(frags);
+            };
+            let bases = shard_base[sec_out[si.index()].index()].map(|base| base as u32);
+            let scan = scanned[si.index()];
+            let order = orders[si.index()];
+            let results = &results[result_start[table]..result_start[table + 1]];
+            let first = first_result::<SHARDS, OFFSETS>(scan, results, bases);
+            let finish = move || -> &'link [MergeFrag] {
+                match order {
+                    Some(order) => {
+                        expand_ordered::<SHARDS, OFFSETS>(storage, scan, order, results, bases)
+                    }
+                    None => expand_results::<SHARDS, OFFSETS>(storage, scan, results, bases),
+                }
+            };
+            FinishedTable::Lazy(storage.retain(LazyFrags::new(scan.0.len(), first, finish)))
+        })
+        .collect();
 
     // GC compaction invalidates the deduplicator's possibly-coalesced stream
     // only for the names it remapped. Rebuild those from their compact owner
@@ -842,7 +875,9 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                         if representatives[si].index() != si || sec_ni[si].index() != ni {
                             continue;
                         }
-                        let frags = &frag_tables[frag_table_of[si].index()];
+                        let FinishedTable::Eager(frags) = tables[frag_table_of[si].index()] else {
+                            unreachable!("compacted names finish their tables eagerly");
+                        };
                         let (scan, offsets) = scanned[si];
                         let data = files[section.file().index()]
                             .section_bytes(section.section().index())?;
@@ -871,18 +906,22 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
         }
     }
-    let frag_tables: Vec<&'link [MergeFrag]> =
-        frag_tables.into_iter().map(|frags| &*frags).collect();
     for (si, &rep) in representatives.iter().enumerate() {
         let section = merge_inputs[si];
         placements[section.file().index()][section.section().index()]
             .set_merge_map(MergeMapId::from_usize_unchecked(merge.len()));
-        let frags = frag_tables[frag_table_of[si].index()];
-        merge.push(if rep.index() == si {
-            FragMap::new(storage, sec_out[si], frags, compact_merge_radix)
-        } else {
-            debug_assert_eq!(sec_out[si], sec_out[rep.index()]);
-            FragMap::alias(storage, sec_out[si], frags, compact_merge_radix)
+        debug_assert_eq!(sec_out[si], sec_out[rep.index()]);
+        let owner = rep.index() == si;
+        merge.push(match tables[frag_table_of[si].index()] {
+            FinishedTable::Eager(frags) if owner => {
+                FragMap::new(storage, sec_out[si], frags, compact_merge_radix)
+            }
+            FinishedTable::Eager(frags) => {
+                FragMap::alias(storage, sec_out[si], frags, compact_merge_radix)
+            }
+            FinishedTable::Lazy(frags) => {
+                FragMap::lazy(storage, sec_out[si], frags, compact_merge_radix, owner)
+            }
         });
     }
     Ok((many_merge_frags, merge_writes.finish()))

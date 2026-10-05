@@ -392,11 +392,53 @@ const _: [(); std::mem::size_of::<std::sync::OnceLock<PreparedOffsetMap<'static>
 const _: [(); std::mem::align_of::<std::sync::OnceLock<PreparedOffsetMap<'static>>>()] =
     [(); std::mem::align_of::<LinkBucket<'static>>()];
 
+/// A fragment table whose final pass (expanding scan-order dedup results, or
+/// adding shard bases) runs on first use. Most tables are first needed by
+/// relocation apply, inside the parallel write, rather than on the layout's
+/// critical path (Clang debug: 120 ms of 12-core expansion at that barrier).
+/// Whole-section duplicates share one, so the pass runs once.
+pub struct LazyFrags<'link> {
+    len: usize,
+    /// The table's fragment 0, known before the table is finished: section
+    /// symbols name offset zero and must not force the whole table.
+    first: Option<MergeFrag>,
+    frags: std::sync::OnceLock<&'link [MergeFrag]>,
+    finish: std::sync::Mutex<Option<FinishFrags<'link>>>,
+}
+
+type FinishFrags<'link> = Box<dyn FnOnce() -> &'link [MergeFrag] + Send + 'link>;
+
+impl<'link> LazyFrags<'link> {
+    pub fn new(
+        len: usize,
+        first: Option<MergeFrag>,
+        finish: impl FnOnce() -> &'link [MergeFrag] + Send + 'link,
+    ) -> Self {
+        Self {
+            len,
+            first,
+            frags: std::sync::OnceLock::new(),
+            finish: std::sync::Mutex::new(Some(Box::new(finish))),
+        }
+    }
+
+    #[inline]
+    pub fn get(&self) -> &'link [MergeFrag] {
+        self.frags.get_or_init(|| {
+            let finish = self.finish.lock().ok().and_then(|mut slot| slot.take());
+            // `OnceLock` admits one initializer, which takes the only closure.
+            finish.map_or(&[], |finish| finish())
+        })
+    }
+}
+
 pub struct FragMap<'link> {
     pub outsec: OutputSectionId,
     /// Fragments in input order, arena-backed (one table per mergeable
-    /// input section, alive for the rest of the link).
-    frags: &'link [MergeFrag],
+    /// input section, alive for the rest of the link). A lazy map stores
+    /// its table here while building the radix, before any lookup reads it.
+    frags: std::cell::UnsafeCell<&'link [MergeFrag]>,
+    lazy: Option<&'link LazyFrags<'link>>,
     /// False when this input is an exact whole-section duplicate sharing the
     /// first occurrence's fragment table. Offset mapping is identical, but
     /// only the representative may emit bytes.
@@ -418,6 +460,11 @@ pub struct FragMap<'link> {
     /// value table) would pay the build for nothing.
     bucket: LinkBucket<'link>,
 }
+
+// SAFETY: a lazy map's `frags` is written once, inside the radix `Once`
+// initializer, and read by lookups only after that `Once` completed; eager
+// maps never write it. `fragments` reads lazy tables through `LazyFrags`.
+unsafe impl Sync for FragMap<'_> {}
 
 impl<'link> FragMap<'link> {
     pub fn new(
@@ -448,7 +495,27 @@ impl<'link> FragMap<'link> {
         assert!(!frags.is_empty(), "fragment maps require a fragment");
         FragMap {
             outsec,
-            frags,
+            frags: std::cell::UnsafeCell::new(frags),
+            lazy: None,
+            whole_owner,
+            compact_bucket,
+            bucket: LinkBucket::new(storage),
+        }
+    }
+
+    /// A map over a table finished on first use. `whole_owner` is false for
+    /// a whole-section duplicate sharing the first occurrence's table.
+    pub fn lazy(
+        storage: &'link LinkStorage,
+        outsec: OutputSectionId,
+        frags: &'link LazyFrags<'link>,
+        compact_bucket: bool,
+        whole_owner: bool,
+    ) -> Self {
+        FragMap {
+            outsec,
+            frags: std::cell::UnsafeCell::new(&[]),
+            lazy: Some(frags),
             whole_owner,
             compact_bucket,
             bucket: LinkBucket::new(storage),
@@ -459,7 +526,11 @@ impl<'link> FragMap<'link> {
     pub fn duplicate(&self, storage: &'link LinkStorage) -> Self {
         FragMap {
             outsec: self.outsec,
-            frags: self.frags,
+            frags: std::cell::UnsafeCell::new(match self.lazy {
+                Some(_) => &[],
+                None => self.fragments(),
+            }),
+            lazy: self.lazy,
             whole_owner: self.whole_owner,
             compact_bucket: self.compact_bucket,
             bucket: LinkBucket::new(storage),
@@ -471,9 +542,29 @@ impl<'link> FragMap<'link> {
         self.whole_owner
     }
 
+    /// The number of fragments, without finishing a lazy table.
+    #[inline]
+    pub fn fragment_count(&self) -> usize {
+        self.lazy
+            .map_or_else(|| self.fragments().len(), |lazy| lazy.len)
+    }
+
+    /// The first fragment, without finishing a lazy table.
+    #[inline]
+    pub fn first_fragment(&self) -> Option<MergeFrag> {
+        match self.lazy {
+            Some(lazy) => lazy.first,
+            None => self.fragments().first().copied(),
+        }
+    }
+
     #[inline]
     pub fn fragments(&self) -> &'link [MergeFrag] {
-        self.frags
+        match self.lazy {
+            Some(lazy) => lazy.get(),
+            // SAFETY: an eager map's table is never written after `new`.
+            None => unsafe { *self.frags.get() },
+        }
     }
 
     /// Map an input-section offset to its absolute output address.
@@ -532,7 +623,10 @@ impl<'link> FragMap<'link> {
         // Every FragMap comes from a validated non-empty SHF_MERGE section;
         // its prepared radix therefore has at least one bucket, and every
         // bucket entry is a fragment index written by `build_bucket`.
-        debug_assert!(bucket_len != 0 && !self.frags.is_empty());
+        // SAFETY: the prepared radix proves the radix `Once` completed,
+        // publishing a lazy map's table.
+        let frags = unsafe { *self.frags.get() };
+        debug_assert!(bucket_len != 0 && !frags.is_empty());
         // SAFETY: `b` is clamped to the non-empty slot table. A compact map
         // retains both allocations when it is built, and its coarse table has
         // one entry for every (possibly partial) group of 256 fine slots.
@@ -555,7 +649,7 @@ impl<'link> FragMap<'link> {
         // Use the same range once the radix invariant proves its start.
         // SAFETY: `start` came from the radix and therefore indexes `frags`,
         // so the suffix beginning one past it is in bounds (possibly empty).
-        let rest = unsafe { self.frags.get_unchecked(start + 1..) };
+        let rest = unsafe { frags.get_unchecked(start + 1..) };
         for f in rest {
             if (f.in_off as u64) > in_off {
                 break;
@@ -563,8 +657,8 @@ impl<'link> FragMap<'link> {
             i += 1;
         }
         // SAFETY: the radix supplied an in-range starting index and the loop
-        // advances `i` only while visiting another element of `self.frags`.
-        let f = unsafe { *self.frags.get_unchecked(i) };
+        // advances `i` only while visiting another element of `frags`.
+        let f = unsafe { *frags.get_unchecked(i) };
         // A target before the first fragment wraps the subtraction and
         // fails the length test.
         let delta = in_off.wrapping_sub(f.in_off as u64);
@@ -578,14 +672,19 @@ impl<'link> FragMap<'link> {
     #[inline(never)]
     fn build_bucket(&self) -> PreparedOffsetMap<'link> {
         self.bucket.get_or_init(|storage| {
-            let Some(last) = self.frags.last() else {
+            let frags = self.fragments();
+            if self.lazy.is_some() {
+                // SAFETY: the radix `Once` admits one initializer, and no
+                // lookup reads `frags` before that `Once` completes.
+                unsafe { *self.frags.get() = frags };
+            }
+            let Some(last) = frags.last() else {
                 return PreparedOffsetMap {
                     slots: &[],
                     coarse: 0,
                 };
             };
             let nb = (last.in_off as usize >> FRAG_BUCKET_SHIFT) + 1;
-            let frags = self.frags;
             // ClickHouse's largest map took 9 ms to index on the worker that
             // first needed it, while the others waited: a large index is
             // built in parallel ranges, each starting from a binary search.

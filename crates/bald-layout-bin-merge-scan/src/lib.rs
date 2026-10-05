@@ -17,9 +17,9 @@ use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_merge_core::sketch::ScanSketches;
 use bald_layout_bin_merge_core::{
-    FragScan, FragStage, FragmentId, LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, LargeScan,
-    MergeInputId, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS, ScanSec, ScannedSections,
-    ScannedSectionsAny, merge_hash2, shard_of,
+    FragOrder, FragScan, FragStage, FragmentId, LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, LargeScan,
+    MergeInputId, ORDER_LONG, ORDER_SHARD_BITS, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS,
+    ScanResult, ScanSec, ScannedSections, ScannedSectionsAny, merge_hash2, shard_of,
 };
 #[cfg(target_pointer_width = "64")]
 use bald_layout_bin_merge_core::{HASH2_SEED1, HASH2_SEED2, hash2_block, hash2_finish};
@@ -136,7 +136,8 @@ fn bucket_by_shard<'link, const SHARDS: usize, const OFFSETS: usize>(
     storage: &'link LinkStorage,
     v: &[FragStage],
     counts: [u32; SHARDS],
-) -> ScanSec<'link, OFFSETS> {
+    record_order: bool,
+) -> (ScanSec<'link, OFFSETS>, FragOrder<'link>) {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
     let mut offsets = [0u32; OFFSETS];
     for sh in 0..SHARDS {
@@ -147,10 +148,16 @@ fn bucket_by_shard<'link, const SHARDS: usize, const OFFSETS: usize>(
     // allocation sequentially instead, without memsetting records that are
     // overwritten below.
     let sorted = storage.with_arena(|arena| arena.slice_sparse_prefault::<FragScan>(v.len()));
+    let mut order = (record_order && SHARDS == 1 << ORDER_SHARD_BITS)
+        .then(|| storage.with_arena(|arena| arena.slice_uninit::<u16>(v.len())));
     let mut cursor = offsets;
     let mut in_off = 0u32;
     for (fi, &FragStage { h, h2, len }) in v.iter().enumerate() {
         let sh = shard_of::<SHARDS>(h);
+        if let Some(order) = order.as_mut() {
+            let len = len.min(u32::from(ORDER_LONG)) as u16;
+            order[fi].write(len << ORDER_SHARD_BITS | sh as u16);
+        }
         let pos = cursor[sh] as usize;
         debug_assert!(pos < sorted.len());
         // SAFETY: `counts` was accumulated from exactly the entries in `v`.
@@ -173,7 +180,10 @@ fn bucket_by_shard<'link, const SHARDS: usize, const OFFSETS: usize>(
     }
     // SAFETY: the counting scatter above initializes every slot exactly once.
     let sorted = unsafe { assume_init_prefix(sorted, sorted.len()) };
-    (sorted, storage.with_arena(|arena| &*arena.boxed(offsets)))
+    // SAFETY: the loop above wrote every fragment's order entry.
+    let order = order.map(|order| unsafe { assume_init_prefix(order, v.len()) });
+    let offsets = storage.with_arena(|arena| &*arena.boxed(offsets));
+    ((sorted, offsets), order)
 }
 
 /// Serve one merge section's scan from the warm-relink cache: walk the
@@ -464,7 +474,7 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
     section: SectionId,
     sketch: Option<Sketch<'_, 'link>>,
     hash2: bool,
-) -> Result<(ScanSec<'link, OFFSETS>, bool, bool)> {
+) -> Result<ScanResult<'link, OFFSETS>> {
     // Warm path: the fragment boundaries, hashes (FxHasher — unkeyed,
     // deterministic), and shard sort are pure functions of the section
     // bytes, all pinned by the file's validated cache entry.
@@ -472,7 +482,7 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
         if let Some((sketches, _)) = sketch {
             sketches.mark_incomplete();
         }
-        return Ok((sec, true, hashed2));
+        return Ok((sec, true, hashed2, None));
     }
     let second = |b: &[u8]| if hash2 { merge_hash2(b) } else { 0 };
     let estimate = |h| {
@@ -541,8 +551,8 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
                 start += len;
             }
         }
-        let sec = bucket_by_shard::<SHARDS, OFFSETS>(storage, &v, counts);
-        Ok((sec, false, hash2))
+        let (sec, order) = bucket_by_shard::<SHARDS, OFFSETS>(storage, &v, counts, hash2);
+        Ok((sec, false, hash2, order))
     } else {
         let entsize = (shdr.sh_entsize as usize).max(1);
         let count = data.len() / entsize;
@@ -559,8 +569,8 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
             counts[shard_of::<SHARDS>(h)] += 1;
             estimate(h);
         }
-        let sec = bucket_by_shard::<SHARDS, OFFSETS>(storage, v, counts);
-        Ok((sec, false, hash2))
+        let (sec, order) = bucket_by_shard::<SHARDS, OFFSETS>(storage, v, counts, hash2);
+        Ok((sec, false, hash2, order))
     }
 }
 
@@ -708,7 +718,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
         }
         (representatives, scan_indices, unique)
     };
-    let unique_scans: Vec<(ScanSec<'link, OFFSETS>, bool, bool)> =
+    let unique_scans: Vec<ScanResult<'link, OFFSETS>> =
         par_collect_ok(unique.par_iter().map(|&si| {
             let section = merge_inputs[si.index()];
             scan_merge_section_obj::<SHARDS, OFFSETS>(
@@ -732,7 +742,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
                     files[section.file().index()],
                     section.section(),
                 ) {
-                    return (sec, true, hashed2);
+                    return (sec, true, hashed2, None);
                 }
             }
             unique_scans[scan.index()]

@@ -185,7 +185,7 @@ pub fn section_sym_value(
         // common zero value directly and keep the fragment radix lazy until a
         // caller actually needs an arbitrary offset.
         if sym.st_value == 0
-            && let Some(f) = fm.fragments().first()
+            && let Some(f) = fm.first_fragment()
             && f.in_off == 0
             && f.len != 0
         {
@@ -194,7 +194,7 @@ pub fn section_sym_value(
         // A named symbol can point inside a tiny merge section. A direct walk
         // is cheaper than allocating a radix solely to choose between one or
         // a handful of fragments.
-        if bald_performance_policy::merge::PRODUCTION.direct_fragment_search(fm.fragments().len())
+        if bald_performance_policy::merge::PRODUCTION.direct_fragment_search(fm.fragment_count())
             && let Some(f) = fm
                 .fragments()
                 .iter()

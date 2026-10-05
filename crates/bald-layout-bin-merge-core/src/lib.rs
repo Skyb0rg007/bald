@@ -406,10 +406,21 @@ pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool, const SCAN_H2: 
 /// (stable), plus the shard boundary offsets.
 pub type ScanSec<'link, const OFFSETS: usize> = (&'link [FragScan], &'link [u32; OFFSETS]);
 
+/// Each fragment's shard (low `ORDER_SHARD_BITS`) and length (high bits, or
+/// `ORDER_LONG` when the scan record must supply it), in fragment order.
+/// Giant links record it so a table expands in one sequential pass instead
+/// of re-reading the shard-sorted scan records.
+pub type FragOrder<'link> = Option<&'link [u16]>;
+pub const ORDER_SHARD_BITS: u32 = 5;
+pub const ORDER_LONG: u16 = u16::MAX >> ORDER_SHARD_BITS;
+
+/// A scan, whether it came from the warm-relink cache, whether it recorded
+/// its fragments' second hash (`FragScan::h2`), and its fragment order.
+pub type ScanResult<'link, const OFFSETS: usize> =
+    (ScanSec<'link, OFFSETS>, bool, bool, FragOrder<'link>);
+
 pub struct ScannedSections<'link, const OFFSETS: usize> {
-    /// Each scan, whether it came from the warm-relink cache, and whether it
-    /// recorded its fragments' second hash (`FragScan::h2`).
-    pub sections: Vec<(ScanSec<'link, OFFSETS>, bool, bool)>,
+    pub sections: Vec<ScanResult<'link, OFFSETS>>,
     /// First byte-identical section with the same output name and fragment
     /// grammar. A representative points to itself.
     pub representatives: Vec<MergeInputId>,
@@ -419,6 +430,7 @@ pub struct ScannedSections<'link, const OFFSETS: usize> {
 
 pub struct DedupScans<'link, const OFFSETS: usize> {
     pub sections: Vec<ScanSec<'link, OFFSETS>>,
+    pub orders: Vec<FragOrder<'link>>,
     pub representatives: Vec<MergeInputId>,
     pub estimates: Option<sketch::NameEstimates<'link>>,
     /// Every scan recorded its fragments' second hash (`FragScan::h2`).
@@ -430,4 +442,4 @@ pub enum ScannedSectionsAny<'link> {
     Large(ScannedSections<'link, LARGE_MERGE_OFFSETS>),
 }
 
-pub type LargeScan<'link> = (ScanSec<'link, LARGE_MERGE_OFFSETS>, bool, bool);
+pub type LargeScan<'link> = ScanResult<'link, LARGE_MERGE_OFFSETS>;
