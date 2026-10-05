@@ -124,6 +124,10 @@ def main():
     parser.add_argument("--workload", action="append", metavar="NAME",
                         help="run only this workload (repeatable); a subset run is a quick "
                         "check, and its report lists just the workloads it ran")
+    parser.add_argument("--runtime-library-dir", action="append", type=Path, default=[],
+                        metavar="DIR",
+                        help="extra library directory for executing outputs (repeatable); "
+                        "for a host without a system library the corpus does not bundle")
     parser.add_argument("--reference", type=Path,
                         help="export reference linker (default: ld.lld for full suite, GNU ld for article)")
     args = parser.parse_args()
@@ -181,6 +185,11 @@ def main():
         "filesystem": args.filesystem,
         "cache": "off",
         "reuse_semantics": "output path exists; each linker's normal inode policy is recorded",
+        "runtime_library_dirs": [
+            {"path": str(d.resolve()),
+             "files": {f.name: sha256(f) for f in sorted(d.resolve().iterdir()) if f.is_file()}}
+            for d in args.runtime_library_dir
+        ],
         "binaries": {
             k: {"path": v, "sha256": sha256(Path(v))} for k, v in bins.items()
         },
@@ -256,7 +265,8 @@ def main():
                 root = suite_root / workload
                 root.mkdir()
                 cwd = inputs / workload
-                runtime_env = runtime_environment(workload, cwd, root)
+                runtime_env = runtime_environment(
+                    workload, cwd, root, [d.resolve() for d in args.runtime_library_dir])
                 # Provenance tracing and the stale-output check need links of
                 # their own only for arms without a cached result, and even
                 # then reuse untimed cell links: the first warm-up runs under
