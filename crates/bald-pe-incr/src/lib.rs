@@ -12,7 +12,7 @@ use bald_pe_incr_place::{cold, place};
 use bald_pe_incr_pull as pull;
 
 use bald_pe_incr_state::state::{Resolved, State, name_key};
-use bald_pe_incr_tables::headers::{DIRECTORY_BASERELOC, DIRECTORY_EXCEPTION, Headers};
+use bald_pe_incr_tables::headers::{DIRECTORY_EXCEPTION, Headers};
 use bald_pe_incr_tables::tables;
 use std::collections::BTreeMap;
 
@@ -250,7 +250,8 @@ pub fn patch<D: AsRef<[u8]>>(
         phase("pe-replace-pull");
     }
     // A given-up name some object defines now keeps its old address, as a
-    // jump to its new place.
+    // jump to its new place or, for data, its new place in the old slot.
+    state.vacated = pull::vacated(&state, &objects, &given_up);
     for (key, pin) in given_up {
         let owner = objects.iter().find(|(_, object)| {
             object.symbols.iter().any(|s| {
@@ -346,6 +347,11 @@ fn finish(
     let mut bases = Vec::new();
     let mut pdata = Vec::new();
     let mut removed = Vec::new();
+    // Clear every freed slot before writing any: one object's data may take
+    // another's.
+    for layout in &layouts {
+        emit::clear(&state, layout, &mut image)?;
+    }
     for ((_, object), layout) in objects.iter().zip(&layouts) {
         let emitted = emit::emit(&state, &numbers, object, layout, &mut image)?;
         bases.extend(emitted.bases);
@@ -367,7 +373,7 @@ fn finish(
         )?;
     }
     rewrite_pdata(&mut state, headers, &mut image, &removed, &pdata)?;
-    rewrite_relocs(headers, &mut image, &removed, &bases)?;
+    bald_pe_incr_directories::relocs::rewrite(headers, &mut image, &removed, &bases)?;
     phase("pe-replace-tables");
     for (index, object) in &objects {
         state.objects[*index].digest = bald_pe_write_plan::coff_content_digest(object);
@@ -443,57 +449,5 @@ fn rewrite_pdata(
     let at = headers.directory_at(DIRECTORY_EXCEPTION);
     put32(image, at + 4, table.len() as u32)?;
     state.pdata = Some((out, table.len() as u64));
-    Ok(())
-}
-
-/// Rebuild `.reloc`, the image's last section, which may grow or shrink.
-fn rewrite_relocs(
-    headers: &Headers,
-    image: &mut image::Image<'_>,
-    removed: &[(u64, u64)],
-    added: &[(u64, u16)],
-) -> Result<(), Miss> {
-    let (rva, size) = headers
-        .directory(image.base(), DIRECTORY_BASERELOC)
-        .ok_or("unreadable headers")?;
-    if size == 0 {
-        return if added.is_empty() {
-            Ok(())
-        } else {
-            Err("the image has no base relocations".into())
-        };
-    }
-    let section = headers
-        .sections
-        .iter()
-        .find(|s| s.rva == rva)
-        .ok_or("the base relocations are not a section of their own")?;
-    let last = headers
-        .sections
-        .iter()
-        .all(|s| s.rva <= section.rva && s.raw_offset <= section.raw_offset);
-    if !last {
-        return Err("the base relocations are not the image's last section".into());
-    }
-    let start = section.raw_offset as usize;
-    let old = image
-        .read(start, size as usize)
-        .ok_or("the base relocations are outside the image")?;
-    let sites = tables::parse_relocs(&old).ok_or("the base relocations are malformed")?;
-    let table =
-        tables::rebuild_relocs(&sites, removed, added).ok_or("cannot encode base relocations")?;
-    let raw = (table.len() as u32).next_multiple_of(headers.file_alignment.max(1));
-    image.resize(start + raw as usize);
-    image.write(start, &table)?;
-    image.fill(start + table.len(), raw as usize - table.len(), 0)?;
-    put32(image, section.at + 8, table.len() as u32)?;
-    put32(image, section.at + 16, raw)?;
-    put32(
-        image,
-        headers.directory_at(DIRECTORY_BASERELOC) + 4,
-        table.len() as u32,
-    )?;
-    let end = (rva + table.len() as u32).next_multiple_of(headers.section_alignment.max(1));
-    put32(image, headers.size_of_image_at(), end)?;
     Ok(())
 }

@@ -240,6 +240,28 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 })
             })
         };
+        // Data holding a name another object gave up keeps the name's
+        // address in that object's old slot, if it fits there.
+        let code = header.characteristics & IMAGE_SCN_CNT_CODE != 0;
+        let adopted = section_pins
+            .get(&si)
+            .into_iter()
+            .flatten()
+            .find_map(|&(value, rva)| {
+                let &(_, slot_out, slot_off, slot_capacity) =
+                    state.vacated.iter().find(|v| v.0 == rva)?;
+                let off = (rva - state.outputs[out as usize].rva).checked_sub(value)?;
+                let fits = slot_out == out
+                    && off >= slot_off
+                    && off + size <= slot_off + slot_capacity
+                    && off.is_multiple_of(align);
+                let capacity = slot_off + slot_capacity - off;
+                let start = state.outputs[out as usize].rva + off;
+                let holds = section_pins[&si].iter().all(|&(value, rva)| {
+                    rva == start + value || !(start..start + capacity).contains(&rva)
+                });
+                (!code && fits && holds).then_some((off, capacity))
+            });
         let (off, capacity) = match previous {
             // An empty section needs only an address.
             _ if size == 0 => (0, 0),
@@ -252,6 +274,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 reused.insert(keys[si].clone());
                 (p.off, p.capacity)
             }
+            _ if adopted.is_some() => adopted.unwrap(),
             // A new static initializer takes a spare entry.
             _ if name.starts_with(b".CRT$XCU")
                 && spare.is_some_and(|(spare_out, _, len)| {

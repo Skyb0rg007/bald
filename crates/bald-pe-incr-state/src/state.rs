@@ -164,6 +164,9 @@ pub struct State {
     /// Names a patch moves from one object to another (not recorded): the
     /// object that gave them up keeps no definition there.
     pub moved: rustc_hash::FxHashMap<u128, Pinned>,
+    /// The slot each name a patch moves had, in the object that gave it up
+    /// (not recorded): (old address, output, offset, capacity).
+    pub vacated: Vec<(u64, u32, u64, u64)>,
     /// Where `tail` starts in the encoded state (set by `decode`).
     pub rest_at: usize,
 }
@@ -695,6 +698,7 @@ impl State {
             modules,
             spare_used,
             moved: Default::default(),
+            vacated: Vec::new(),
             rest_at,
         })
     }
@@ -776,6 +780,7 @@ mod tests {
             modules: 2,
             spare_used: 8,
             moved: Default::default(),
+            vacated: Vec::new(),
             added: Vec::new(),
             used: vec![0b10],
             referenced: vec![(5, 1)],

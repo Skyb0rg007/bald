@@ -205,15 +205,12 @@ fn relocate(
     Ok(bytes)
 }
 
-/// Write the re-placed object into `image`, recording what it changed in
-/// `dirty`, and return what it adds to the image's tables.
-pub fn emit(
+/// Fill the slots the re-placed object freed: traps in code, zeros in data.
+pub fn clear(
     state: &State,
-    numbers: &[u16],
-    object: &CoffObject<'_>,
     layout: &Layout,
     image: &mut bald_pe_incr_image::image::Image<'_>,
-) -> Result<Emitted, String> {
+) -> Result<(), String> {
     for &(out, off, capacity, code) in &layout.freed {
         let o = &state.outputs[out as usize];
         if o.chars & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 && capacity > 0 {
@@ -224,6 +221,18 @@ pub fn emit(
             )?;
         }
     }
+    Ok(())
+}
+
+/// Write the re-placed object into `image`, after every object's `clear`,
+/// and return what it adds to the image's tables.
+pub fn emit(
+    state: &State,
+    numbers: &[u16],
+    object: &CoffObject<'_>,
+    layout: &Layout,
+    image: &mut bald_pe_incr_image::image::Image<'_>,
+) -> Result<Emitted, String> {
     let mut emitted = Emitted::default();
     for p in &layout.placed {
         let o = &state.outputs[p.out as usize];

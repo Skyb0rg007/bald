@@ -2243,6 +2243,36 @@ fn function_section_comdats_move_to_new_members() {
     assert_exit(&t, 6);
 }
 
+/// Data moving between objects, as rustc's codegen units trade statics,
+/// keeps its address in the slot the object that gave it up left, so
+/// unchanged objects using it need no change.
+#[test]
+fn used_data_moving_between_objects_keeps_its_address() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let a = |body: &str| t.cc("a.c", body);
+    let b = |body: &str| t.cc("b.c", body);
+    let objects = [
+        t.cc(
+            "entry.c",
+            "extern int value;int fa(void);int fb(void);\
+             int entry(void){return value+fa()+fb();}",
+        ),
+        a("int value=40;int fa(void){return 1;}"),
+        b("int fb(void){return 1;}"),
+    ];
+    let refs: Vec<&Path> = objects.iter().map(PathBuf::as_path).collect();
+    link_nopdb(&t, &refs);
+    assert_exit(&t, 42);
+    a("int fa(void){return 1;}");
+    b("int value=41;int fb(void){return 1;}");
+    let out = link_nopdb(&t, &refs);
+    assert_patched(&out, "used data moving between objects");
+    assert_exit(&t, 43);
+}
+
 /// With a PDB, a member pulled in gets a module of its own: its symbols,
 /// lines and source files.
 #[test]

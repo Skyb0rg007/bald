@@ -31,6 +31,28 @@ pub fn given_up(state: &State, objects: &[(usize, CoffObject<'_>)]) -> FxHashMap
     out
 }
 
+/// The slot each given-up name had in the object that gave it up: (old
+/// address, output, offset, capacity). Data its new owner places there
+/// keeps its address.
+pub fn vacated(
+    state: &State,
+    objects: &[(usize, CoffObject<'_>)],
+    given_up: &FxHashMap<u128, Pinned>,
+) -> Vec<(u64, u32, u64, u64)> {
+    let mut out = Vec::new();
+    for (key, pin) in given_up {
+        let slot = objects.iter().find_map(|(index, _)| {
+            let detail = state.objects[*index].detail.as_ref()?;
+            detail.pinned.iter().any(|p| p.key == *key).then_some(())?;
+            state.slot_of(detail, pin.rva)
+        });
+        if let Some(s) = slot {
+            out.push((pin.rva, s.out, s.off, s.capacity));
+        }
+    }
+    out
+}
+
 fn defined_keys(object: &CoffObject<'_>) -> FxHashSet<u128> {
     object
         .symbols

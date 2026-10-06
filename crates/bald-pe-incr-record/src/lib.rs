@@ -277,6 +277,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         modules: inputs.objects.len(),
         spare_used: 0,
         moved: Default::default(),
+        vacated: Vec::new(),
         rest_at: 0,
     }
 }
