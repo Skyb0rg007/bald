@@ -1485,12 +1485,21 @@ fn re_placed_archive_members_may_change_their_own_index_entries() {
     let extra = [archive.to_str().unwrap()];
     link_replacing(&t, &entry, &extra);
     assert_exit(&t, 42);
-    // The first edit records the member in detail.
-    lib(&peer("int peer(void){return 41;}"), &[&unused]);
-    assert_full(&link_replacing(&t, &entry, &extra), "first member edit");
+    // The first edit, which also changes the index, records the member in
+    // detail and the index with it.
+    let literal = |text: &str, add: u32| {
+        format!("int peer(void){{const char*volatile s=\"{text}\";return {add}+(s[0]=='a');}}")
+    };
+    lib(&peer(&literal("a first literal", 40)), &[&unused]);
+    let out = link_replacing(&t, &entry, &extra);
+    assert_full(&out, "first member edit");
+    assert!(
+        stderr(&out).contains("may now select different members"),
+        "{}",
+        stderr(&out)
+    );
     assert_exit(&t, 43);
-    let literal = "int peer(void){const char*volatile s=\"a new literal\";return 40+(s[0]=='a');}";
-    lib(&peer(literal), &[&unused]);
+    lib(&peer(&literal("a new literal", 40)), &[&unused]);
     assert_patched(&link_replacing(&t, &entry, &extra), "new literal");
     assert_exit(&t, 43);
     assert_pdb_matches(&t);
@@ -1511,4 +1520,47 @@ fn re_placed_archive_members_may_change_their_own_index_entries() {
         stderr(&out)
     );
     assert_exit(&t, 43);
+}
+
+/// Re-placed modules may change or drop types, shared ones included: the
+/// patch appends their new records and no other module's indices move.
+#[test]
+fn re_placed_modules_append_changed_types() {
+    if !tools() || !has("llvm-pdbutil") {
+        return;
+    }
+    let t = P::new();
+    let shared = "struct Shared{int a;};";
+    let entry = cv(
+        &t,
+        "entry.c",
+        &format!(
+            "{shared}int helper(struct Shared*);int entry(void){{struct Shared s={{40}};return helper(&s);}}"
+        ),
+    );
+    let helper = |body: &str| cv(&t, "helper.c", &format!("{shared}{body}"));
+    let extra = [entry.to_str().unwrap()];
+    let link = link_replacing;
+    link(
+        &t,
+        &helper(
+            "struct Own{int x;};int helper(struct Shared*s){struct Own o={2};return s->a+o.x;}",
+        ),
+        &extra,
+    );
+    assert_exit(&t, 42);
+    let grown = helper(
+        "struct Own{int x;long long fresh_field;};\
+         int helper(struct Shared*s){struct Own o={3,0};return s->a+o.x+(int)o.fresh_field;}",
+    );
+    assert_patched(&link(&t, &grown, &extra), "changed type");
+    assert_exit(&t, 43);
+    assert_pdb_matches(&t);
+    let types = pdbutil(&["dump", "-types"], &t.path("app.pdb"));
+    assert!(types.contains("fresh_field"), "{types}");
+    // Drop the module's own type and its use of the shared one.
+    let dropped = helper("int helper(struct Shared*s){(void)s;return 44;}");
+    assert_patched(&link(&t, &dropped, &extra), "removed types");
+    assert_exit(&t, 44);
+    assert_pdb_matches(&t);
 }

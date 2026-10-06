@@ -29,6 +29,15 @@ impl From<String> for Miss {
     }
 }
 
+impl From<expand::Refusal> for Miss {
+    fn from(refusal: expand::Refusal) -> Self {
+        Miss {
+            reason: refusal.reason,
+            cold: refusal.cold,
+        }
+    }
+}
+
 impl From<&str> for Miss {
     fn from(reason: &str) -> Self {
         reason.to_owned().into()
@@ -203,12 +212,6 @@ pub fn patch<D: AsRef<[u8]>>(
             layout.detail.pdb_state = next;
         }
         state.objects[index].detail = Some(layout.detail);
-    }
-    // Unchanged modules whose type proofs the PDB step renumbered or retired.
-    for (index, next) in next_states {
-        if let Some(detail) = &mut state.objects[index].detail {
-            detail.pdb_state = next;
-        }
     }
     let (writes, len) = image.into_writes();
     Ok(Patched {

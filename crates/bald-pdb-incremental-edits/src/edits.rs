@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use bald_codeview_types as types;
 use bald_pdb_model::Contribution;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 
 /// Replace re-placed modules' section contributions in the DBI stream's
@@ -114,4 +114,36 @@ pub fn replace_records(
         "PDB type stream exceeds 4 GiB"
     );
     Ok(updated)
+}
+
+/// The names stream's strings by offset.
+pub fn name_ids(bytes: &[u8]) -> Result<FxHashMap<&str, u32>> {
+    ensure!(
+        types::u32_at(bytes, 0)? == 0xeffe_effe && types::u32_at(bytes, 4)? == 1,
+        "unsupported names stream"
+    );
+    let len = types::u32_at(bytes, 8)? as usize;
+    let names = bytes.get(12..12 + len).context("truncated names")?;
+    let mut out = FxHashMap::default();
+    let mut at = 1;
+    while at < names.len() {
+        let end = types::cstring_end(names, at)?;
+        out.insert(
+            std::str::from_utf8(&names[at..end - 1])?,
+            u32::try_from(at)?,
+        );
+        at = end;
+    }
+    Ok(out)
+}
+
+/// The offset of a module's record in the DBI stream.
+pub fn module_record(dbi: &[u8], module: usize) -> Result<usize> {
+    let mut at = 64;
+    for _ in 0..module {
+        let a = types::cstring_end(dbi, at + 64)?;
+        let b = types::cstring_end(dbi, a)?;
+        at = (b + 3) & !3;
+    }
+    Ok(at)
 }

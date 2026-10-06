@@ -444,6 +444,27 @@ impl Table {
         let hash = hash.finish();
         self.insert_hashed(bytes, hash)
     }
+    /// A table over existing `records` that deduplicates only against the
+    /// `seeds` (0-based); anything else inserted is appended.
+    pub fn seeded(records: Records, seeds: impl IntoIterator<Item = usize>) -> Result<Self> {
+        let mut table = Self {
+            next: vec![u32::MAX; records.len()],
+            records,
+            heads: FxHashMap::default(),
+        };
+        let mut seeds: Vec<usize> = seeds.into_iter().collect();
+        seeds.sort_unstable();
+        seeds.dedup();
+        for i in seeds {
+            let record = table.records.get(i).context("invalid type seed")?;
+            let mut hash = FxHasher::default();
+            record.hash(&mut hash);
+            let head = table.heads.entry(hash.finish()).or_insert(u32::MAX);
+            table.next[i] = *head;
+            *head = i as u32;
+        }
+        Ok(table)
+    }
     pub fn insert_hashed(&mut self, bytes: &[u8], hash: u64) -> Result<u32> {
         let entry = self.heads.entry(hash).or_insert(u32::MAX);
         let head = *entry;
@@ -801,6 +822,28 @@ pub fn embedded_map(raw: &[u8], tpi: &mut Table, ipi: &mut Table) -> Result<Map>
         tpi,
         ipi,
     )?))
+}
+
+/// Append an object's edited type graph to the type streams, reusing only
+/// the records its previous graph mapped to (`previous`); no existing index
+/// changes.
+pub fn append_graph(
+    raw: &[u8],
+    records: [Records; 2],
+    previous: &Map,
+) -> Result<(Map, [Records; 2])> {
+    let [tpi, ipi] = records;
+    let seeds = |space: Space| {
+        previous
+            .records
+            .iter()
+            .filter(move |index| index.space == space && index.value != u32::MAX)
+            .map(|index| (index.value - FIRST) as usize)
+    };
+    let mut tpi = Table::seeded(tpi, seeds(Space::Type))?;
+    let mut ipi = Table::seeded(ipi, seeds(Space::Id))?;
+    let map = embedded_map(raw, &mut tpi, &mut ipi)?;
+    Ok((map, [tpi.records, ipi.records]))
 }
 
 /// Preserve the existing DFS/dedup order only when the input graph is unchanged.

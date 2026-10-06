@@ -179,30 +179,9 @@ pub fn update(
         .collect();
     let update = bald_pdb_incremental::incremental::prepare(pdb, guid, &changes, page_size, phase)
         .map_err(|e| format!("the PDB update is outside the recorded proof: {e}"))?;
-    // When a type graph changed, other recorded modules' type proofs follow:
-    // renumbered with it, or retired.
-    let graph_changed = !update.states.is_empty();
+    // Changed type graphs only append records, so no other module's type
+    // proof moves.
     let mut new_states: rustc_hash::FxHashMap<usize, Vec<u8>> = update.states.into_iter().collect();
-    let mut others = Vec::new();
-    if graph_changed {
-        for (index, object) in state.objects.iter().enumerate() {
-            let Some(detail) = &object.detail else {
-                continue;
-            };
-            if detail.pdb_state.is_empty() || objects.iter().any(|(changed, _)| *changed == index) {
-                continue;
-            }
-            let next = match &update.reindex {
-                Some(repair) => bald_pdb_incremental::incremental::reindex::rewrite_state(
-                    &detail.pdb_state,
-                    repair,
-                ),
-                None => bald_pdb_incremental::incremental::retire_ownership(&detail.pdb_state),
-            }
-            .ok_or("unreadable PDB type state")?;
-            others.push((index, next));
-        }
-    }
     let advanced: Vec<(usize, Vec<u8>)> = objects
         .iter()
         .map(|(index, object)| {
@@ -219,8 +198,6 @@ pub fn update(
             Ok((*index, next))
         })
         .collect::<Result<_, String>>()?;
-    let mut advanced = advanced;
-    advanced.extend(others);
     image.write(guid_at, &guid)?;
     Ok(PdbWrites {
         writes: update.writes,

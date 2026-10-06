@@ -9,7 +9,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
 
 /// `index`'s (space, ordinal) slot in the per-space record tables.
@@ -304,25 +304,6 @@ pub struct Change<'a> {
     /// old ones, and its procedure references may change.
     pub contributions: Option<Vec<bald_pdb_model::Contribution>>,
 }
-fn name_ids(bytes: &[u8]) -> Result<FxHashMap<&str, u32>> {
-    ensure!(
-        u32_at(bytes, 0)? == 0xeffe_effe && u32_at(bytes, 4)? == 1,
-        "unsupported names stream"
-    );
-    let len = u32_at(bytes, 8)? as usize;
-    let names = bytes.get(12..12 + len).context("truncated names")?;
-    let mut out = FxHashMap::default();
-    let mut at = 1;
-    while at < names.len() {
-        let end = types::cstring_end(names, at)?;
-        out.insert(
-            std::str::from_utf8(&names[at..end - 1])?,
-            u32::try_from(at)?,
-        );
-        at = end;
-    }
-    Ok(out)
-}
 /// Reuses module streams and indexes, repairing type indices when needed.
 /// Global record identities, source tables and public RVAs must remain stable.
 pub struct Update {
@@ -374,13 +355,14 @@ fn prepare_checked(
     let mut new_states = Vec::new();
     let mut reindexed = None;
     let mut changed_spaces = [false; 2];
+    let replacing = changes.iter().any(|c| c.contributions.is_some());
     let graphs: Vec<_> = changes
         .iter()
         .zip(&states)
         .map(|(c, s)| {
             ensure!(names(&c.input) == s.names, "module names changed");
             ensure!(
-                c.input.types == s.types || s.can_change_types,
+                c.input.types == s.types || s.can_change_types || replacing,
                 "type allocation proof retired"
             );
             Ok(if c.input.types == s.types {
@@ -390,7 +372,27 @@ fn prepare_checked(
             })
         })
         .collect::<Result<_>>()?;
-    if graphs.iter().flatten().any(Result::is_err)
+    if replacing && graphs.iter().any(Option::is_some) {
+        // A re-placing patch need not match a full link's bytes: changed
+        // graphs append what they no longer share with their old records,
+        // and no existing index moves or changes.
+        for (i, change) in changes.iter().enumerate() {
+            if graphs[i].is_none() {
+                continue;
+            }
+            let state = &mut states[i];
+            let (map, next) = types::append_graph(change.input.types, types, &state.map)?;
+            types = next;
+            state.owned = vec![false; map.records.len()];
+            state.map = map;
+            state.total = [types[0].len(), types[1].len()];
+            (state.before, state.after) = (state.total, state.total);
+            state.history = None;
+            new_states.push((change.module, serialize_state(change.input.types, state)));
+        }
+        phase("pe-patch-type-append");
+        changed_spaces = [true; 2];
+    } else if graphs.iter().flatten().any(Result::is_err)
         || graphs
             .iter()
             .zip(&states)
@@ -465,7 +467,7 @@ fn prepare_checked(
     }
     phase("pe-patch-type-maps");
     let name_stream = stream(6)?;
-    let names = name_ids(&name_stream)?;
+    let names = bald_pdb_incremental_edits::edits::name_ids(&name_stream)?;
     let mut updates = Vec::new();
     for (change, state) in changes.iter().zip(&states) {
         let built = crate::build_module_stream(&change.input, &names, &state.map, &types[1])?;
@@ -493,14 +495,7 @@ fn prepare_checked(
     }
     phase("pe-patch-module-symbols");
     for (change, built) in &mut updates {
-        let mut at = 64;
-        let mut index = 0;
-        while index < change.module {
-            let a = types::cstring_end(&dbi, at + 64)?;
-            let b = types::cstring_end(&dbi, a)?;
-            at = (b + 3) & !3;
-            index += 1;
-        }
+        let at = bald_pdb_incremental_edits::edits::module_record(&dbi, change.module)?;
         ensure!(
             at + 64 <= module_end && u16_at(&dbi, at + 34)? as usize == 7 + change.module,
             "wrong DBI module"
@@ -658,7 +653,6 @@ fn prepare_checked(
     }
     // A re-placing patch matches a full link in behaviour, not bytes, so it
     // may grow streams in place rather than repack the whole file.
-    let replacing = changes.iter().any(|c| c.contributions.is_some());
     if replacing && let Some((patch, len)) = reader.grow_streams(&streams, page_size)? {
         phase("pe-patch-pdb-grow");
         return Ok(Update {

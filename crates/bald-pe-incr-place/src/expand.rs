@@ -4,6 +4,22 @@ use bald_pe_incr_state::archive::Selection;
 use bald_pe_incr_state::state::State;
 use std::collections::BTreeMap;
 
+/// Why the changed objects cannot be found, and changed archive members
+/// the next full link should record in detail.
+pub struct Refusal {
+    pub reason: String,
+    pub cold: Vec<String>,
+}
+
+impl From<String> for Refusal {
+    fn from(reason: String) -> Self {
+        Refusal {
+            reason,
+            cold: Vec::new(),
+        }
+    }
+}
+
 /// A rebuilt archive's new records: its index in `state.archives`, digest,
 /// and (rest digest, symbol index) when its index changed.
 pub type ArchiveUpdate = (usize, [u8; 16], Option<Selection>);
@@ -16,26 +32,30 @@ pub type Found<'d> = Vec<(usize, &'d [u8])>;
 pub fn changed_objects<'d, D: AsRef<[u8]>>(
     state: &State,
     changed: &'d BTreeMap<String, D>,
-) -> Result<(Found<'d>, Vec<ArchiveUpdate>), String> {
+) -> Result<(Found<'d>, Vec<ArchiveUpdate>), Refusal> {
     let mut bytes: BTreeMap<String, &'d [u8]> = BTreeMap::new();
     let mut rebuilt = Vec::new();
     // Rebuilt archives whose index changed: the members the changes name.
     let mut reindexed: Vec<(&str, rustc_hash::FxHashSet<u64>)> = Vec::new();
     let mut updates = Vec::new();
+    let mut unindexed = Vec::new();
     for (at, (path, digest)) in state.archives.iter().enumerate() {
         let Some(data) = changed.get(path).map(AsRef::as_ref) else {
             continue;
         };
         let new_digest = bald_pe_incremental::incremental::archive_digest(data);
         if new_digest != Some(*digest) {
-            let (members, selection) = state
-                .indexes
-                .iter()
-                .find(|(recorded, ..)| recorded == path)
-                .and_then(|(_, rest, index)| index_changes(data, rest, index))
-                .ok_or_else(|| format!("{path} may now select different members"))?;
-            reindexed.push((path.as_str(), members));
-            updates.push((at, new_digest.unwrap_or([0; 16]), Some(selection)));
+            match state.indexes.iter().find(|(recorded, ..)| recorded == path) {
+                Some((_, rest, index)) => {
+                    let (members, selection) = index_changes(data, rest, index)
+                        .ok_or_else(|| format!("{path} may now select different members"))?;
+                    reindexed.push((path.as_str(), members));
+                    updates.push((at, new_digest.unwrap_or([0; 16]), Some(selection)));
+                }
+                // No member was hot: name the changed ones so the full link
+                // records them, and the index with them.
+                None => unindexed.push(path.as_str()),
+            }
         }
         let archive = bald_coff_archive::Archive::parse(data)
             .map_err(|_| format!("{path} is no longer a readable archive"))?;
@@ -56,17 +76,15 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             Some(data) => Some(data.as_ref()),
             None => bytes.get(&object.name).copied(),
         };
-        let member_of = rebuilt.iter().find(|archive| {
-            object
-                .name
-                .strip_prefix(**archive)
-                .is_some_and(|member| member.starts_with('('))
-        });
+        let member_of = rebuilt
+            .iter()
+            .find(|archive| is_member(&object.name, archive));
         if let (Some(archive), None) = (member_of, data) {
             return Err(format!(
                 "{} is no longer a uniquely named member of {archive}",
                 object.name
-            ));
+            )
+            .into());
         }
         if let Some(data) = data {
             candidates.push((index, data));
@@ -88,6 +106,17 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             }
         })
         .collect::<Result<Vec<_>, String>>()?;
+    if let Some(path) = unindexed.first() {
+        let cold = found
+            .iter()
+            .map(|(index, _)| state.objects[*index].name.clone())
+            .filter(|name| unindexed.iter().any(|p| is_member(name, p)))
+            .collect();
+        return Err(Refusal {
+            reason: format!("{path} may now select different members"),
+            cold,
+        });
+    }
     // An index change is only the changed members' own symbols coming and
     // going; placement then refuses any that another object defines or
     // still uses.
@@ -101,18 +130,21 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             })
             .collect();
         if !members.is_subset(&changed_members) {
-            return Err(format!("{path} may now select different members"));
+            return Err(format!("{path} may now select different members").into());
         }
     }
     if let Some(path) = changed
         .keys()
         .find(|path| !known.contains(path.as_str()) && !rebuilt.contains(&path.as_str()))
     {
-        return Err(format!(
-            "{path} is not an object or archive of the last link"
-        ));
+        return Err(format!("{path} is not an object or archive of the last link").into());
     }
     Ok((found, updates))
+}
+
+fn is_member(name: &str, archive: &str) -> bool {
+    name.strip_prefix(archive)
+        .is_some_and(|member| member.starts_with('('))
 }
 
 /// The members whose index entries differ from the recorded index, if the
