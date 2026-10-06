@@ -35,7 +35,7 @@ pub fn open<'link>(
     let mode = caching(opts)?;
     let hash = args_hash(argv);
     // No rename proof: the rename key is the strict one.
-    bald_input_cache_state::open_for_output(storage, &mode, &opts.output, hash, hash, false)
+    bald_input_cache_state::open_for_output(storage, &mode, &opts.output, hash, hash, hash, false)
 }
 
 /// FNV-1a over the arguments and the linker executable's identity, so an
