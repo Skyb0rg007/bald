@@ -20,11 +20,9 @@ pub fn given_up(state: &State, objects: &[(usize, CoffObject<'_>)]) -> FxHashMap
             if defined.contains(&pin.key) || state.movable(pin.key) {
                 continue;
             }
-            let comdat = detail.sections.iter().any(|s| {
-                let start = state.outputs[s.out as usize].rva + s.off;
-                (start..start + s.capacity.max(1)).contains(&pin.rva)
-                    && s.key.windows(3).any(|w| w == b"\0c\0")
-            });
+            let comdat = state
+                .slot_of(detail, pin.rva)
+                .is_some_and(|s| s.key.windows(3).any(|w| w == b"\0c\0"));
             if !comdat {
                 out.insert(pin.key, pin.clone());
             }

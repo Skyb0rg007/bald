@@ -378,12 +378,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
     }
     // A COMDAT the object no longer provides stays where it is: another
     // object may share it. Anything else it stops defining links in full.
-    let slot_of = |rva: u64| {
-        detail.sections.iter().find(|s| {
-            let start = state.outputs[s.out as usize].rva + s.off;
-            rva >= start && rva < start + s.capacity.max(1)
-        })
-    };
+    let slot_of = |rva: u64| state.slot_of(detail, rva);
     let mut retained: Vec<SectionState> = Vec::new();
     let mut kept_pins = Vec::new();
     let mut gone_names = Vec::new();

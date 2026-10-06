@@ -2,11 +2,32 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCR9";
+const MAGIC: &[u8; 8] = b"BPEINCRA";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
 pub const FIXED_RUN: u32 = 1 << 31;
+
+/// Whether an object's symbol refers to a name another object may define:
+/// an undefined one, or a COMDAT definition, which may select another
+/// object's copy.
+pub fn refers(object: &bald_coff::CoffObject<'_>, symbol: &bald_coff_types::Symbol) -> bool {
+    use bald_coff_types::{IMAGE_SCN_LNK_COMDAT, IMAGE_SYM_CLASS_EXTERNAL};
+    match symbol.section_number {
+        0 => matches!(
+            symbol.storage_class,
+            IMAGE_SYM_CLASS_EXTERNAL | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+        ),
+        n if n > 0 => {
+            symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                && object
+                    .sections
+                    .get(n as usize - 1)
+                    .is_some_and(|h| h.characteristics & IMAGE_SCN_LNK_COMDAT != 0)
+        }
+        _ => false,
+    }
+}
 
 /// Sections that may never move: their order between bracketing symbols
 /// is their meaning (initializer tables, RTC tables, TLS templates).
@@ -261,6 +282,17 @@ fn read_importable(c: &mut Cursor<'_>) -> Option<bald_pe_write_plan::Importable>
 }
 
 impl State {
+    /// The slot of an object's that holds `rva`: one reaching over it, else
+    /// an empty one at it (an empty section and the next share an address).
+    pub fn slot_of<'a>(&self, detail: &'a ObjectDetail, rva: u64) -> Option<&'a SectionState> {
+        let start = |s: &SectionState| self.outputs[s.out as usize].rva + s.off;
+        let sections = &detail.sections;
+        sections
+            .iter()
+            .find(|s| (start(s)..start(s) + s.capacity).contains(&rva))
+            .or_else(|| sections.iter().find(|s| s.capacity == 0 && start(s) == rva))
+    }
+
     pub fn arm64(&self) -> bool {
         self.machine == bald_coff_types::IMAGE_FILE_MACHINE_ARM64
     }

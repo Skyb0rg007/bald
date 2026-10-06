@@ -2217,6 +2217,32 @@ fn definitions_becoming_comdats_patch() {
     assert_exit(&t, 43);
 }
 
+/// With function sections, an object's empty `.text` shares its address
+/// with the first function's COMDAT; one that never has duplicates moves
+/// like a plain definition when an archive member takes the name over.
+#[test]
+fn function_section_comdats_move_to_new_members() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let unit = |body: &str| t.cc_flags(X64, "unit.c", body, &["-O1", "-ffunction-sections"]);
+    let object = unit("int g(void){return 2;}int k(void){return 1;}");
+    let member = t.cc("member.c", "int g(void){return 5;}");
+    let archive = t.llvm_ar("lib.lib", &[&member]);
+    let entry = t.cc(
+        "entry.c",
+        "int g(void);int k(void);static int (*volatile const p)(void)=g;\
+         int entry(void){return p()+k();}",
+    );
+    link_nopdb(&t, &[&entry, &object, &archive]);
+    assert_exit(&t, 3);
+    unit("int k(void){return 1;}");
+    let out = link_nopdb(&t, &[&entry, &object, &archive]);
+    assert_patched(&out, "a function-section COMDAT moving to a member");
+    assert_exit(&t, 6);
+}
+
 /// With a PDB, a member pulled in gets a module of its own: its symbols,
 /// lines and source files.
 #[test]

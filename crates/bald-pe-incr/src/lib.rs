@@ -303,8 +303,9 @@ fn finish(
                 .symbols
                 .iter()
                 .filter(|s| {
-                    s.section_number == 0
-                        && s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_STATIC
+                    (s.section_number == 0
+                        && s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_STATIC)
+                        || bald_pe_incr_state::state::refers(object, s)
                 })
                 .map(|s| name_key(object.symbol_name(s))),
         );

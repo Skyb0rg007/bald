@@ -26,8 +26,17 @@ pub fn section_keys(
             let name = object.section_name_at(si);
             let mut key = name.to_vec();
             match comdats.get(si).copied().flatten() {
-                Some(Comdat::Leader { key: leader, .. }) => {
-                    key.extend_from_slice(b"\0c\0");
+                // Only a COMDAT another object may share is marked one; one
+                // with no duplicates is a plain definition by another name.
+                Some(Comdat::Leader {
+                    key: leader,
+                    selection,
+                }) => {
+                    if selection == bald_coff_types::IMAGE_COMDAT_SELECT_NODUPLICATES {
+                        key.extend_from_slice(b"\0u\0");
+                    } else {
+                        key.extend_from_slice(b"\0c\0");
+                    }
                     key.extend_from_slice(leader);
                 }
                 Some(Comdat::Associative { .. }) => {}
@@ -50,9 +59,12 @@ pub fn section_keys(
     // A COMDAT's key holds its long leader name: keep a hash of it, with
     // the mark that says it is one.
     for key in &mut keys {
-        if key.windows(3).any(|w| w == b"\0c\0") {
-            let hash = twox_hash::XxHash3_128::oneshot(key).to_le_bytes();
-            *key = [b"\0c\0".as_slice(), &hash].concat();
+        for mark in [b"\0c\0", b"\0u\0"] {
+            if key.windows(3).any(|w| w == mark) {
+                let hash = twox_hash::XxHash3_128::oneshot(key).to_le_bytes();
+                *key = [mark.as_slice(), &hash].concat();
+                break;
+            }
         }
     }
     keys
@@ -298,14 +310,7 @@ fn referenced(inputs: &Inputs<'_, '_>) -> Vec<(u64, u32)> {
             let mut keys: Vec<(u64, u32)> = object
                 .symbols
                 .iter()
-                .filter(|s| {
-                    s.section_number == 0
-                        && matches!(
-                            s.storage_class,
-                            IMAGE_SYM_CLASS_EXTERNAL
-                                | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
-                        )
-                })
+                .filter(|s| bald_pe_incr_state::state::refers(object, s))
                 .map(|s| (fx(object.symbol_name(s)), oi as u32))
                 .collect();
             keys.sort_unstable();
