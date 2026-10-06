@@ -497,6 +497,50 @@ pub fn note_time(md: &std::fs::Metadata) -> NoteTime {
     }
 }
 
+/// A file's size and the times a relink cache records, by path. Windows
+/// opens a file to stat it, which links of tens of thousands of inputs
+/// feel; its attributes by path need no handle. None for what that cannot
+/// read as the file itself (a directory, a reparse point): the caller stats
+/// it instead.
+#[cfg(windows)]
+pub fn path_note_time(path: &std::path::Path) -> Option<(u64, NoteTime)> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, GetFileAttributesExW,
+        GetFileExInfoStandard, WIN32_FILE_ATTRIBUTE_DATA,
+    };
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: an all-zero WIN32_FILE_ATTRIBUTE_DATA is valid plain data.
+    let mut data: WIN32_FILE_ATTRIBUTE_DATA = unsafe { std::mem::zeroed() };
+    // SAFETY: `wide` is NUL-terminated and `data` is the standard level's
+    // output structure.
+    let read = unsafe {
+        GetFileAttributesExW(wide.as_ptr(), GetFileExInfoStandard, (&raw mut data).cast())
+    };
+    if read == 0
+        || data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    {
+        return None;
+    }
+    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    let size = (u64::from(data.nFileSizeHigh) << 32) | u64::from(data.nFileSizeLow);
+    // As `metadata_identity` and `note_time` read the same times.
+    Some((
+        size,
+        NoteTime {
+            mtime_ns: ticks(data.ftLastWriteTime).wrapping_mul(100),
+            stamp: fold_stamp(ticks(data.ftCreationTime), 0),
+        },
+    ))
+}
+
+#[cfg(not(windows))]
+pub fn path_note_time(path: &std::path::Path) -> Option<(u64, NoteTime)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.len(), note_time(&metadata)))
+}
+
 /// Whether a file stat-ed just now changed within a timestamp tick of the
 /// stat: it could change again, at the same size, without moving its times
 /// (git's "racily clean" index entries). A relink cache records its stamp as

@@ -378,7 +378,15 @@ fn patch(
                     return (name, None);
                 }
                 let path = current.get(name.as_ref()).copied().unwrap_or(note.path);
-                let stat = stat_path(Path::new(path));
+                // An input whose attributes by path match its note is
+                // unchanged; only the others are opened and stat-ed.
+                let unchanged =
+                    bald_input_name::path_note_time(Path::new(path)).is_some_and(|(size, time)| {
+                        size == note.size
+                            && time.mtime_ns == note.mtime_ns
+                            && time.stamp == note.stamp
+                    });
+                let stat = (!unchanged).then(|| stat_path(Path::new(path)));
                 (name, Some((path, stat)))
             })
             .collect()
@@ -390,6 +398,9 @@ fn patch(
             continue;
         };
         renamed |= path != note.path;
+        let Some(stat) = stat else {
+            continue;
+        };
         let (metadata, id) = stat.ok_or_else(|| format!("{path} is gone"))?;
         let stat_time = bald_input_name::note_time(&metadata);
         if id.size == note.size

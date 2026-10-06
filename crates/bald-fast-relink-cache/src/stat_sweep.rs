@@ -79,6 +79,15 @@ pub(crate) fn sweep<'a, 'link>(
 }
 
 fn file_verdict(check: &FileCheck<'_>) -> (FileVerdict, Option<MetadataIdentity>) {
+    // Windows opens a file to stat it; an unchanged input needs only its
+    // attributes by path.
+    #[cfg(windows)]
+    if !check.renamed
+        && bald_input_name::path_note_time(std::path::Path::new(check.path))
+            .is_some_and(|(size, time)| size == check.size && time == check.time())
+    {
+        return (FileVerdict::Unchanged, None);
+    }
     let Ok(metadata) = std::fs::metadata(check.path) else {
         return (FileVerdict::Error, None);
     };
