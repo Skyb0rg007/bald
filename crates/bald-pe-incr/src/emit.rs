@@ -1,8 +1,8 @@
 //! Relocate a re-placed object and write it into the image.
-use crate::place::Layout;
 use bald_coff::CoffObject;
 use bald_coff_types::SymbolId;
 use bald_coff_types::{IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION, IMAGE_SYM_ABSOLUTE};
+use bald_pe_incr_place::place::Layout;
 use bald_pe_incr_state::state::{Resolved, State};
 use bald_pe_write_plan::NO_RVA;
 use bald_pe_write_reloc::{RelocInput, apply_reloc};
@@ -48,11 +48,7 @@ fn resolve(
         };
         if rva != NO_RVA {
             let si = symbol.section_number as usize - 1;
-            let out = layout
-                .placed
-                .iter()
-                .find(|p| p.section == si)
-                .map(|p| p.out);
+            let out = layout.outs.get(si).copied().flatten();
             return Ok(Target {
                 absolute: false,
                 rva,
@@ -132,6 +128,7 @@ fn resolve(
 /// Section `si`'s bytes with its relocations applied for address `rva`.
 fn relocate(
     state: &State,
+    numbers: &[u16],
     object: &CoffObject<'_>,
     layout: &Layout,
     si: usize,
@@ -146,13 +143,17 @@ fn relocate(
             .is_some_and(|tail| tail.is_empty() || tail[0] == b'$')
     });
     for r in object.relocs(si) {
-        if matches!(r.rtype, IMAGE_REL_AMD64_SECTION | IMAGE_REL_AMD64_SECREL) {
+        let target = resolve(state, object, layout, r.symbol.index(), unwind)?;
+        let number = target
+            .out
+            .and_then(|out| numbers.get(out as usize).copied())
+            .filter(|&n| n != 0);
+        if matches!(r.rtype, IMAGE_REL_AMD64_SECTION | IMAGE_REL_AMD64_SECREL) && number.is_none() {
             return Err(format!(
-                "{} has a section-relative relocation outside debug data",
+                "{} has a section-relative relocation to a symbol outside any section",
                 object.name
             ));
         }
-        let target = resolve(state, object, layout, r.symbol.index(), unwind)?;
         let section_offset = target
             .out
             .and_then(|out| state.outputs.get(out as usize))
@@ -166,7 +167,7 @@ fn relocate(
                 rtype: r.rtype,
                 target_rva: target.rva,
                 target_section_offset: section_offset,
-                target_section_number: None,
+                target_section_number: number,
                 site_rva: rva + u64::from(r.virtual_address),
                 image_base: state.image_base,
             },
@@ -181,25 +182,18 @@ fn relocate(
 /// `dirty`, and return what it adds to the image's tables.
 pub fn emit(
     state: &State,
+    numbers: &[u16],
     object: &CoffObject<'_>,
     layout: &Layout,
-    image: &mut [u8],
-    dirty: &mut Vec<(usize, usize)>,
+    image: &mut bald_pe_incr_image::image::Image<'_>,
 ) -> Result<Emitted, String> {
-    let mut write = |at: usize, bytes: &[u8]| -> Result<(), String> {
-        image
-            .get_mut(at..at + bytes.len())
-            .ok_or("a patch write is outside the image")?
-            .copy_from_slice(bytes);
-        dirty.push((at, at + bytes.len()));
-        Ok(())
-    };
     for &(out, off, capacity, code) in &layout.freed {
         let o = &state.outputs[out as usize];
         if o.chars & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 && capacity > 0 {
-            write(
+            image.fill(
                 (o.file_off + off) as usize,
-                &vec![if code { 0xcc } else { 0 }; capacity as usize],
+                capacity as usize,
+                if code { 0xcc } else { 0 },
             )?;
         }
     }
@@ -214,6 +208,7 @@ pub fn emit(
         }
         let mut bytes = relocate(
             state,
+            numbers,
             object,
             layout,
             p.section,
@@ -221,12 +216,18 @@ pub fn emit(
             &mut emitted.bases,
         )?;
         bytes.resize(p.capacity as usize, if p.code { 0xcc } else { 0 });
-        write((o.file_off + p.off) as usize, &bytes)?;
+        image.write((o.file_off + p.off) as usize, &bytes)?;
     }
     for &si in &layout.pdata {
-        emitted
-            .pdata
-            .extend(relocate(state, object, layout, si, 0, &mut Vec::new())?);
+        emitted.pdata.extend(relocate(
+            state,
+            numbers,
+            object,
+            layout,
+            si,
+            0,
+            &mut Vec::new(),
+        )?);
     }
     for &(old, new) in &layout.thunks {
         let at = file_offset(state, old).ok_or("a jump's address is outside the image")?;
@@ -234,7 +235,7 @@ pub fn emit(
             i32::try_from(new as i64 - (old as i64 + 5)).map_err(|_| "a jump is out of range")?;
         let mut jump = vec![0xe9];
         jump.extend_from_slice(&rel.to_le_bytes());
-        write(at, &jump)?;
+        image.write(at, &jump)?;
     }
     Ok(emitted)
 }

@@ -4,14 +4,14 @@ use bald_pe_incr_state::state::State;
 use std::collections::BTreeMap;
 
 /// The changed objects, by index in `state.objects`, with their new bytes.
-pub fn changed_objects<'d>(
+pub fn changed_objects<'d, D: AsRef<[u8]>>(
     state: &State,
-    changed: &'d BTreeMap<String, Vec<u8>>,
+    changed: &'d BTreeMap<String, D>,
 ) -> Result<Vec<(usize, &'d [u8])>, String> {
     let mut bytes: BTreeMap<String, &'d [u8]> = BTreeMap::new();
     let mut rebuilt = Vec::new();
     for (path, digest) in &state.archives {
-        let Some(data) = changed.get(path) else {
+        let Some(data) = changed.get(path).map(AsRef::as_ref) else {
             continue;
         };
         if bald_pe_incremental::incremental::archive_digest(data) != Some(*digest) {
@@ -29,11 +29,11 @@ pub fn changed_objects<'d>(
         rebuilt.push(path.as_str());
     }
     let mut known = rustc_hash::FxHashSet::default();
-    let mut found = Vec::new();
+    let mut candidates = Vec::new();
     for (index, object) in state.objects.iter().enumerate() {
         known.insert(object.name.as_str());
         let data = match changed.get(&object.name) {
-            Some(data) => Some(data.as_slice()),
+            Some(data) => Some(data.as_ref()),
             None => bytes.get(&object.name).copied(),
         };
         let member_of = rebuilt.iter().find(|archive| {
@@ -49,13 +49,25 @@ pub fn changed_objects<'d>(
             ));
         }
         if let Some(data) = data {
-            let parsed = bald_coff::CoffObject::parse(object.name.clone(), data)
-                .map_err(|_| format!("{} no longer parses as a COFF object", object.name))?;
-            if bald_pe_write_plan::coff_content_digest(&parsed) != object.digest {
-                found.push((index, data));
-            }
+            candidates.push((index, data));
         }
     }
+    // A rebuilt Debug library holds hundreds of MiB of members to compare.
+    use rayon::prelude::*;
+    let found = candidates
+        .into_par_iter()
+        .filter_map(|(index, data)| {
+            let object = &state.objects[index];
+            match bald_coff::CoffObject::parse(object.name.clone(), data) {
+                Ok(parsed) => (bald_pe_write_plan::coff_content_digest(&parsed) != object.digest)
+                    .then_some(Ok((index, data))),
+                Err(_) => Some(Err(format!(
+                    "{} no longer parses as a COFF object",
+                    object.name
+                ))),
+            }
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     if let Some(path) = changed
         .keys()
         .find(|path| !known.contains(path.as_str()) && !rebuilt.contains(&path.as_str()))

@@ -33,6 +33,21 @@ fn link(t: &P, object: &Path, extra: &[&str]) -> Output {
         .arg(object)
         .args(extra)
         .env_remove("BALD_CACHE")
+        // These tests prove the in-place patch; re-placing has its own below.
+        .env("BALD_PE_REPLACE", "0")
+        .output()
+        .unwrap();
+    assert_ok(&out);
+    out
+}
+
+/// Like `link`, with re-placing patches allowed.
+fn link_replacing(t: &P, object: &Path, extra: &[&str]) -> Output {
+    let out = incremental(t, "app")
+        .arg("--stats")
+        .arg(object)
+        .args(extra)
+        .env_remove("BALD_CACHE")
         .output()
         .unwrap();
     assert_ok(&out);
@@ -1188,7 +1203,8 @@ fn rustc_temporary_symbols_object_keeps_relinks_incremental() {
     fs::remove_dir_all(t.path("rustcAb12Cd")).unwrap();
     let second = symbols("rustcZz98Yx");
     let out = link(&t, &object, &[second.to_str().unwrap()]);
-    assert!(null(&out), "{}", stderr(&out));
+    // A rebuilt symbols.o may differ in its timestamp only; it then patches.
+    assert!(null(&out) || patched(&out), "{}", stderr(&out));
     assert_exit(&t, 42);
     fs::remove_dir_all(t.path("rustcZz98Yx")).unwrap();
     let third = symbols("rustcQq11Ww");
@@ -1294,4 +1310,152 @@ fn re_placed_functions_keep_their_old_address_through_a_jump() {
     let small = helper("static const char*const s0=\"x\";int helper(void){return 41+(s0[0]-'x');}");
     assert_patched(&link_nopdb(&t, &[&entry, &small]), "shrunk");
     assert_exit(&t, 42);
+}
+
+fn pdbutil(args: &[&str], pdb: &Path) -> String {
+    let out = Command::new("llvm-pdbutil")
+        .args(args)
+        .arg(pdb)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// The image's and PDB's GUIDs agree, and the whole PDB reads back.
+fn assert_pdb_matches(t: &P) {
+    let pdb = t.path("app.pdb");
+    pdbutil(&["dump", "-all"], &pdb);
+    let summary = pdbutil(&["dump", "-summary"], &pdb);
+    let guid = summary
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("GUID: "))
+        .unwrap()
+        .trim_matches(['{', '}'])
+        .to_ascii_lowercase()
+        .replace('-', "");
+    let directory = readobj(&["--coff-debug-directory"], &t.path("app.exe"));
+    let image_guid = directory
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("PDBGUID: "))
+        .unwrap()
+        .trim_matches(['(', ')', '{', '}'])
+        .to_ascii_lowercase();
+    // Older readobj prints the bytes, where a GUID's first three fields are
+    // little-endian; newer readobj prints the GUID itself.
+    let b: Vec<&str> = image_guid.split_whitespace().collect();
+    let image_guid = if b.len() == 16 {
+        let order = [3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15];
+        order.iter().map(|&i| b[i]).collect::<String>()
+    } else {
+        image_guid.replace('-', "")
+    };
+    assert_eq!(guid, image_guid, "{summary}\n{directory}");
+}
+
+/// Re-placed objects bring their PDB modules, contributions and procedure
+/// references along, and the image and PDB stay paired.
+#[test]
+fn re_placed_objects_update_the_pdb() {
+    if !tools() || !has("llvm-pdbutil") {
+        return;
+    }
+    let t = P::new();
+    let entry = cv(
+        &t,
+        "entry.c",
+        "int helper(void);static int (*volatile const p)(void)=helper;int entry(void){return p()+1;}",
+    );
+    let helper = |body: &str| cv(&t, "helper.c", body);
+    let small = helper("static const char*const s0=\"x\";int helper(void){return 41+(s0[0]-'x');}");
+    let extra = [entry.to_str().unwrap()];
+    let link = link_replacing;
+    link(&t, &small, &extra);
+    assert_exit(&t, 42);
+    let grown = helper(
+        "static const char*const s0=\"x\";\
+         int helper(void){volatile int x=0;for(int i=0;i<10;i++){x+=i;x^=i*3;x-=i/2;}return 41+(x&0)+(s0[0]-'x');}",
+    );
+    assert_patched(&link(&t, &grown, &extra), "grown function");
+    assert_exit(&t, 42);
+    assert_pdb_matches(&t);
+    let more = helper(
+        "static const char*const s0=\"x\";\
+         static int extra_value(int v){return v+(s0[0]=='x');}\
+         int helper(void){return extra_value(41);}",
+    );
+    let out = link(&t, &more, &extra);
+    assert_patched(&out, "new function");
+    assert_exit(&t, 43);
+    assert_pdb_matches(&t);
+    let globals = pdbutil(&["dump", "-globals"], &t.path("app.pdb"));
+    assert!(
+        globals.contains("extra_value") && globals.contains("helper"),
+        "{globals}"
+    );
+}
+
+/// Re-placing refuses what it cannot keep consistent: data the headers
+/// describe, COMDATs selected by contents, and a damaged state.
+#[test]
+fn re_placing_refuses_header_data_content_comdats_and_damaged_state() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let config = |size: u32, value: u32| {
+        format!(
+            "struct Config {{ unsigned size; unsigned bytes[7]; }}; struct Config _load_config_used = {{ {size}, {{0}} }};\
+             int entry(void){{return {value};}} int pad{value}(void){{return {value};}}"
+        )
+    };
+    let o = t.cc("entry.c", &config(16, 1));
+    link_replacing(&t, &o, &[]);
+    t.cc("entry.c", &config(24, 2));
+    let out = link_replacing(&t, &o, &[]);
+    assert_full(&out, "load config");
+    assert!(
+        stderr(&out).contains("_load_config_used"),
+        "{}",
+        stderr(&out)
+    );
+
+    let t = P::new();
+    let exact = |value: u32| {
+        t.cc(
+            "entry.s",
+            &format!(
+                ".text\n.globl entry\nentry: movl ${value},%eax\nretq\n.fill {value},1,0x90\n\
+                 .section .rdata,\"dr\",same_contents,key\n.globl key\nkey: .long {value}\n"
+            ),
+        )
+    };
+    let o = exact(1);
+    link_replacing(&t, &o, &[]);
+    exact(70);
+    let out = link_replacing(&t, &o, &[]);
+    assert_full(&out, "exact-match COMDAT");
+    assert!(
+        stderr(&out).contains("selected by its contents"),
+        "{}",
+        stderr(&out)
+    );
+
+    let t = P::new();
+    let o = cv(&t, "entry.c", "int entry(void){return 42;}");
+    link_replacing(&t, &o, &[]);
+    for name in ["app.exe.bald-cache.pe-patch", "app.exe.bald-cache.pe-incr"] {
+        fs::write(t.path(name), [0xff; 64]).unwrap();
+    }
+    cv(
+        &t,
+        "entry.c",
+        "int entry(void){static const char s[]=\"new\";return 40+sizeof s;}",
+    );
+    assert_full(&link_replacing(&t, &o, &[]), "damaged state");
+    assert_exit(&t, 44);
 }

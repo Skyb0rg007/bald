@@ -24,6 +24,8 @@ pub struct Layout {
     pub placed: Vec<Placed>,
     /// `.pdata` sections, relocated into the image's sorted table.
     pub pdata: Vec<usize>,
+    /// Each input section's output section, if placed.
+    pub outs: Vec<Option<u32>>,
     /// Each symbol's address in the new layout, or NO_RVA.
     pub actual: Vec<u64>,
     /// The address other code uses: a pinned definition's old one.
@@ -115,8 +117,42 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
         .iter()
         .map(|p| (p.name.as_slice(), p))
         .collect();
+    // The image's headers point at these; their data cannot move or change.
+    for name in [b"_load_config_used".as_slice(), b"_tls_used"] {
+        if object
+            .symbols
+            .iter()
+            .any(|s| s.section_number > 0 && object.symbol_name(s) == name)
+        {
+            return Err(format!(
+                "{} defines {}, which the image's headers describe",
+                object.name,
+                String::from_utf8_lossy(name)
+            ));
+        }
+    }
+    // A COMDAT kept by comparing contents might now select another copy.
+    if roles.iter().any(|role| {
+        matches!(role, Some(Comdat::Leader { selection, .. })
+            if !matches!(*selection, bald_coff_types::IMAGE_COMDAT_SELECT_ANY | bald_coff_types::IMAGE_COMDAT_SELECT_NODUPLICATES))
+    }) {
+        return Err(format!("{} has a COMDAT selected by its contents", object.name));
+    }
     let keep = selection(object, &roles, &keys, &old, state);
 
+    // Each section's pinned definitions: (offset in the section, old address).
+    let mut section_pins: FxHashMap<usize, Vec<(u64, u64)>> = FxHashMap::default();
+    for symbol in &object.symbols {
+        if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+            && symbol.section_number > 0
+            && let Some(pin) = pinned.get(object.symbol_name(symbol))
+        {
+            section_pins
+                .entry(symbol.section_number as usize - 1)
+                .or_default()
+                .push((u64::from(symbol.value), pin.rva));
+        }
+    }
     let mut placed = Vec::new();
     let mut pdata = Vec::new();
     let mut reused = rustc_hash::FxHashSet::default();
@@ -155,13 +191,9 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
         // old address cannot share a slot with the code that replaced it.
         let pins_hold = |p: &SectionState| {
             let start = state.outputs[p.out as usize].rva + p.off;
-            object.symbols.iter().all(|symbol| {
-                symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
-                    || symbol.section_number as usize != si + 1
-                    || pinned
-                        .get(object.symbol_name(symbol))
-                        .is_none_or(|pin| pin.rva == start + u64::from(symbol.value))
-            })
+            section_pins
+                .get(&si)
+                .is_none_or(|pins| pins.iter().all(|&(value, rva)| rva == start + value))
         };
         let (off, capacity) = match previous {
             // An empty section needs only an address.
@@ -177,7 +209,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
             }
             _ => {
                 let output = &state.outputs[out as usize];
-                if bss || output.reserve.1 == 0 {
+                if output.reserve.1 == 0 {
                     return Err(format!(
                         "{} outgrew its place in {}, which has no reserve",
                         object.name,
@@ -185,10 +217,10 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                     ));
                 }
                 let at = cursors[out as usize].next_multiple_of(align);
-                let capacity = if len == 0 {
+                let capacity = if size == 0 {
                     0
                 } else {
-                    bald_input_types::incremental_slot_of(len)
+                    bald_input_types::incremental_slot_of(size)
                 };
                 if at + capacity > output.reserve.1 {
                     return Err(format!(
@@ -354,7 +386,12 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
             object.name
         ));
     }
+    let mut outs = vec![None; object.sections.len()];
+    for p in &placed {
+        outs[p.section] = Some(p.out);
+    }
     Ok(Layout {
+        outs,
         placed,
         pdata,
         actual,
@@ -365,6 +402,8 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
         detail: ObjectDetail {
             sections: sections.into_iter().chain(retained).collect(),
             pinned: new_pinned,
+            // The PDB step advances it when the module is rebuilt.
+            pdb_state: detail.pdb_state.clone(),
         },
         new_names,
     })

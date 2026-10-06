@@ -58,6 +58,8 @@ pub struct Inputs<'r, 'a> {
     pub hot: &'r FxHashSet<String>,
     pub archives: &'r [(String, [u8; 16])],
     pub digests: &'r [[u8; 16]],
+    /// Per object, its PDB type-merge state, if recorded.
+    pub pdb_states: &'r [Vec<u8>],
     pub machine: u16,
     pub image_base: u64,
     pub image: &'r [u8],
@@ -108,17 +110,41 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
             .iter()
             .map(|(name, &rva)| (name_key(name.as_bytes()), Resolved::Address(rva))),
     );
-    // Aliases resolve as the full link resolved them, ahead of time.
+    // Aliases resolve as the full link resolved them, ahead of time: each
+    // step tries definitions, absolutes, then import slots and thunks.
+    let direct = |name: &[u8]| -> Option<Resolved> {
+        if let Some(def) = inputs.definitions.get(name) {
+            let out = u32::try_from(def.out.index()).unwrap_or(u32::MAX);
+            return Some(Resolved::Defined { rva: def.rva, out });
+        }
+        if let Some(&value) = inputs.absolutes.get(name) {
+            return Some(Resolved::Absolute(value));
+        }
+        let text = std::str::from_utf8(name).ok()?;
+        match text.strip_prefix("__imp_") {
+            Some(import) => inputs
+                .import_slots
+                .get(import)
+                .map(|&rva| Resolved::Address(rva)),
+            None => inputs
+                .import_thunks
+                .get(text)
+                .map(|&rva| Resolved::Address(rva)),
+        }
+    };
     for map in [&p.coff_weak_by_source, &p.alternate_by_source] {
         for (&from, &to) in map {
             let mut name = to;
-            for _ in 0..=map.len() {
-                if let Some(def) = inputs.definitions.get(name) {
-                    let out = u32::try_from(def.out.index()).unwrap_or(u32::MAX);
-                    names.push((name_key(from), Resolved::Defined { rva: def.rva, out }));
+            for _ in 0..=p.coff_weak_by_source.len() + p.alternate_by_source.len() {
+                if let Some(resolved) = direct(name) {
+                    names.push((name_key(from), resolved));
                     break;
                 }
-                match map.get(name) {
+                match p
+                    .coff_weak_by_source
+                    .get(name)
+                    .or_else(|| p.alternate_by_source.get(name))
+                {
                     Some(&next) => name = next,
                     None => break,
                 }
@@ -152,7 +178,8 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
     State {
         machine: inputs.machine,
         image_base: inputs.image_base,
-        image_hash: twox_hash::XxHash3_128::oneshot(inputs.image).to_le_bytes(),
+        // The relink cache proves the output's identity; no hash is needed.
+        image_hash: [0; 16],
         outputs,
         names,
         archives: inputs.archives.to_vec(),
@@ -166,7 +193,7 @@ fn detail(inputs: &Inputs<'_, '_>, oi: usize, object: &CoffObject<'_>) -> Object
     let keys = section_keys(object, &p.comdats[oi]);
     let mut sections = Vec::new();
     for (si, placement) in p.placements[oi].iter().enumerate() {
-        if placement.dropped || placement.folded || !p.outsecs[placement.out.index()].has_raw {
+        if placement.dropped || placement.folded {
             continue;
         }
         let header = &object.sections[si];
@@ -223,5 +250,9 @@ fn detail(inputs: &Inputs<'_, '_>, oi: usize, object: &CoffObject<'_>) -> Object
             }
         })
         .collect();
-    ObjectDetail { sections, pinned }
+    ObjectDetail {
+        sections,
+        pinned,
+        pdb_state: inputs.pdb_states.get(oi).cloned().unwrap_or_default(),
+    }
 }

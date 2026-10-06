@@ -3,8 +3,10 @@
 //! base relocations and exception table are rebuilt around them. See
 //! docs/pe-incremental.md.
 pub mod emit;
-pub mod expand;
-pub mod place;
+pub mod pdb;
+
+use bald_pe_incr_image::image;
+use bald_pe_incr_place::{expand, place};
 
 use bald_pe_incr_state::state::{Resolved, State, name_key};
 use bald_pe_incr_tables::headers::{DIRECTORY_BASERELOC, DIRECTORY_EXCEPTION, Headers};
@@ -34,19 +36,16 @@ impl From<&str> for Miss {
 }
 
 pub struct Patched {
-    pub image: Vec<u8>,
-    /// File ranges of `image` that differ from the old output.
-    pub dirty: Vec<(usize, usize)>,
+    /// The image's changed ranges, and its new length.
+    pub writes: Vec<(usize, Vec<u8>)>,
+    pub len: usize,
+    /// The PDB's writes and new length, when the link has one.
+    pub pdb: Option<pdb::PdbWrites>,
     pub state: Vec<u8>,
 }
 
-fn hash(bytes: &[u8]) -> [u8; 16] {
-    twox_hash::XxHash3_128::oneshot(bytes).to_le_bytes()
-}
-
-fn put32(image: &mut [u8], at: usize, value: u32, dirty: &mut Vec<(usize, usize)>) {
-    image[at..at + 4].copy_from_slice(&value.to_le_bytes());
-    dirty.push((at, at + 4));
+fn put32(image: &mut image::Image<'_>, at: usize, value: u32) -> Result<(), String> {
+    image.write(at, &value.to_le_bytes())
 }
 
 /// Merge overlapping or touching sorted ranges.
@@ -62,27 +61,41 @@ fn merged(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     out
 }
 
-pub fn patch(
+/// The PDB a patch updates with the image: its bytes and page size.
+pub struct PdbInput<'p> {
+    pub bytes: &'p [u8],
+    pub page_size: Option<u32>,
+}
+
+pub fn patch<D: AsRef<[u8]>>(
     encoded: &[u8],
-    changed: &BTreeMap<String, Vec<u8>>,
-    mut image: Vec<u8>,
-    has_pdb: bool,
+    changed: &BTreeMap<String, D>,
+    output: &[u8],
+    pdb: Option<PdbInput<'_>>,
+    phase: &mut dyn FnMut(&str),
 ) -> Result<Patched, Miss> {
+    // The relink cache has proven the output is the one this state describes.
     let mut state = State::decode(encoded).ok_or("the re-placing state is unreadable")?;
-    if hash(&image) != state.image_hash {
-        return Err("the output changed since the last link".into());
-    }
-    let headers = Headers::parse(&image).ok_or("the output's headers are unreadable")?;
+    let mut image = image::Image::new(output);
+    let headers = Headers::parse(output).ok_or("the output's headers are unreadable")?;
     if state.machine != bald_coff_types::IMAGE_FILE_MACHINE_AMD64 {
         return Err("re-placing patches support x64 images only".into());
     }
     if headers.dll_characteristics & 0x4000 != 0 {
         return Err("/GUARD:CF images do not re-place objects".into());
     }
-    if has_pdb {
-        return Err("re-placing patches do not update PDBs yet".into());
-    }
+    phase("pe-replace-state");
     let found = expand::changed_objects(&state, changed)?;
+    phase("pe-replace-expand");
+    if found.is_empty() {
+        // Rebuilt inputs whose objects are all unchanged: nothing to write.
+        return Ok(Patched {
+            writes: Vec::new(),
+            len: output.len(),
+            pdb: None,
+            state: encoded.to_vec(),
+        });
+    }
     let cold: Vec<String> = found
         .iter()
         .filter(|(index, _)| state.objects[*index].detail.is_none())
@@ -123,12 +136,24 @@ pub fn patch(
         }
         layouts.push(layout);
     }
-    let mut dirty = Vec::new();
+    // Each output section's 1-based header number, for SECTION relocations.
+    let numbers: Vec<u16> = state
+        .outputs
+        .iter()
+        .map(|o| {
+            headers
+                .sections
+                .iter()
+                .position(|s| u64::from(s.rva) == o.rva)
+                .map_or(0, |i| i as u16 + 1)
+        })
+        .collect();
+    phase("pe-replace-place");
     let mut bases = Vec::new();
     let mut pdata = Vec::new();
     let mut removed = Vec::new();
     for ((_, object), layout) in objects.iter().zip(&layouts) {
-        let emitted = emit::emit(&state, object, layout, &mut image, &mut dirty)?;
+        let emitted = emit::emit(&state, &numbers, object, layout, &mut image)?;
         bases.extend(emitted.bases);
         pdata.extend(emitted.pdata);
         removed.extend(layout.old_ranges.iter().copied());
@@ -137,20 +162,49 @@ pub fn patch(
             removed.push((o.rva + p.off, o.rva + p.off + p.capacity));
         }
     }
+    phase("pe-replace-emit");
     let removed = merged(removed);
-    rewrite_pdata(
-        &mut state, &headers, &mut image, &removed, &pdata, &mut dirty,
-    )?;
-    image = rewrite_relocs(&headers, image, &removed, &bases, &mut dirty)?;
-    for ((index, object), layout) in objects.into_iter().zip(layouts) {
-        let entry = &mut state.objects[index];
-        entry.digest = bald_pe_write_plan::coff_content_digest(&object);
-        entry.detail = Some(layout.detail);
+    rewrite_pdata(&mut state, &headers, &mut image, &removed, &pdata)?;
+    rewrite_relocs(&headers, &mut image, &removed, &bases)?;
+    phase("pe-replace-tables");
+    for (index, object) in &objects {
+        state.objects[*index].digest = bald_pe_write_plan::coff_content_digest(object);
     }
-    state.image_hash = hash(&image);
+    let pdb = pdb
+        .map(|pdb| {
+            pdb::update(
+                &state,
+                &headers,
+                &objects,
+                &layouts,
+                &mut image,
+                pdb.bytes,
+                pdb.page_size,
+                phase,
+            )
+        })
+        .transpose()?;
+    let mut next_states: rustc_hash::FxHashMap<usize, Vec<u8>> = pdb
+        .as_ref()
+        .map(|p| p.states.iter().cloned().collect())
+        .unwrap_or_default();
+    for ((index, _), mut layout) in objects.into_iter().zip(layouts) {
+        if let Some(next) = next_states.remove(&index) {
+            layout.detail.pdb_state = next;
+        }
+        state.objects[index].detail = Some(layout.detail);
+    }
+    // Unchanged modules whose type proofs the PDB step renumbered or retired.
+    for (index, next) in next_states {
+        if let Some(detail) = &mut state.objects[index].detail {
+            detail.pdb_state = next;
+        }
+    }
+    let (writes, len) = image.into_writes();
     Ok(Patched {
-        image,
-        dirty,
+        writes,
+        len,
+        pdb,
         state: state.encode(),
     })
 }
@@ -159,10 +213,9 @@ pub fn patch(
 fn rewrite_pdata(
     state: &mut State,
     headers: &Headers,
-    image: &mut [u8],
+    image: &mut image::Image<'_>,
     removed: &[(u64, u64)],
     added: &[u8],
-    dirty: &mut Vec<(usize, usize)>,
 ) -> Result<(), Miss> {
     let Some((out, used)) = state.pdata else {
         return if added.is_empty() {
@@ -174,10 +227,10 @@ fn rewrite_pdata(
     let o = &state.outputs[out as usize];
     let start = o.file_off as usize;
     let old = image
-        .get(start..start + used as usize)
+        .read(start, used as usize)
         .ok_or("the exception table is outside the image")?;
-    let table =
-        tables::rebuild_pdata(old, 12, removed, added).ok_or("the exception table is malformed")?;
+    let table = tables::rebuild_pdata(&old, 12, removed, added)
+        .ok_or("the exception table is malformed")?;
     let capacity = if o.reserve.1 == 0 {
         o.size
     } else {
@@ -186,12 +239,12 @@ fn rewrite_pdata(
     if table.len() as u64 > capacity {
         return Err("the exception table's reserve is full".into());
     }
-    let end = start + table.len().max(used as usize);
-    image[start..start + table.len()].copy_from_slice(&table);
-    image[start + table.len()..end].fill(0);
-    dirty.push((start, end));
+    image.write(start, &table)?;
+    if table.len() < used as usize {
+        image.fill(start + table.len(), used as usize - table.len(), 0)?;
+    }
     let at = headers.directory_at(DIRECTORY_EXCEPTION);
-    put32(image, at + 4, table.len() as u32, dirty);
+    put32(image, at + 4, table.len() as u32)?;
     state.pdata = Some((out, table.len() as u64));
     Ok(())
 }
@@ -199,17 +252,16 @@ fn rewrite_pdata(
 /// Rebuild `.reloc`, the image's last section, which may grow or shrink.
 fn rewrite_relocs(
     headers: &Headers,
-    mut image: Vec<u8>,
+    image: &mut image::Image<'_>,
     removed: &[(u64, u64)],
     added: &[(u64, u16)],
-    dirty: &mut Vec<(usize, usize)>,
-) -> Result<Vec<u8>, Miss> {
+) -> Result<(), Miss> {
     let (rva, size) = headers
-        .directory(&image, DIRECTORY_BASERELOC)
+        .directory(image.base(), DIRECTORY_BASERELOC)
         .ok_or("unreadable headers")?;
     if size == 0 {
         return if added.is_empty() {
-            Ok(image)
+            Ok(())
         } else {
             Err("the image has no base relocations".into())
         };
@@ -228,25 +280,23 @@ fn rewrite_relocs(
     }
     let start = section.raw_offset as usize;
     let old = image
-        .get(start..start + size as usize)
+        .read(start, size as usize)
         .ok_or("the base relocations are outside the image")?;
-    let sites = tables::parse_relocs(old).ok_or("the base relocations are malformed")?;
+    let sites = tables::parse_relocs(&old).ok_or("the base relocations are malformed")?;
     let table =
         tables::rebuild_relocs(&sites, removed, added).ok_or("cannot encode base relocations")?;
     let raw = (table.len() as u32).next_multiple_of(headers.file_alignment.max(1));
-    image.resize(start + raw as usize, 0);
-    image[start..start + table.len()].copy_from_slice(&table);
-    image[start + table.len()..].fill(0);
-    dirty.push((start, image.len()));
-    put32(&mut image, section.at + 8, table.len() as u32, dirty);
-    put32(&mut image, section.at + 16, raw, dirty);
+    image.resize(start + raw as usize);
+    image.write(start, &table)?;
+    image.fill(start + table.len(), raw as usize - table.len(), 0)?;
+    put32(image, section.at + 8, table.len() as u32)?;
+    put32(image, section.at + 16, raw)?;
     put32(
-        &mut image,
+        image,
         headers.directory_at(DIRECTORY_BASERELOC) + 4,
         table.len() as u32,
-        dirty,
-    );
+    )?;
     let end = (rva + table.len() as u32).next_multiple_of(headers.section_alignment.max(1));
-    put32(&mut image, headers.size_of_image_at(), end, dirty);
-    Ok(image)
+    put32(image, headers.size_of_image_at(), end)?;
+    Ok(())
 }

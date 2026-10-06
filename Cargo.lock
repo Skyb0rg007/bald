@@ -4854,10 +4854,24 @@ dependencies = [
  "bald-cache-codec",
  "bald-codeview-reindex",
  "bald-codeview-types",
+ "bald-pdb-incremental-edits",
  "bald-pdb-index",
  "bald-pdb-model",
  "bald-pdb-msf",
+ "bald-pdb-sections",
  "bald-pdb-symbols",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pdb-incremental-edits"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-codeview-types",
+ "bald-pdb-model",
+ "bald-pdb-sections",
  "rayon",
  "rustc-hash",
 ]
@@ -5131,6 +5145,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pool-policy",
  "bald-timing",
+ "memmap2",
  "rustc-hash",
  "tempfile",
 ]
@@ -5333,17 +5348,41 @@ name = "bald-pe-incr"
 version = "0.1.0"
 dependencies = [
  "bald-coff",
+ "bald-coff-types",
+ "bald-pdb-incremental",
+ "bald-pdb-model",
+ "bald-pe-incr-image",
+ "bald-pe-incr-place",
+ "bald-pe-incr-state",
+ "bald-pe-incr-tables",
+ "bald-pe-names",
+ "bald-pe-pdb",
+ "bald-pe-write-debug",
+ "bald-pe-write-plan",
+ "bald-pe-write-reloc",
+ "bald-pe-write-types",
+ "rustc-hash",
+ "twox-hash",
+]
+
+[[package]]
+name = "bald-pe-incr-image"
+version = "0.1.0"
+
+[[package]]
+name = "bald-pe-incr-place"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
  "bald-input-types",
  "bald-pe-comdat",
  "bald-pe-incr-state",
- "bald-pe-incr-tables",
  "bald-pe-incremental",
  "bald-pe-write-plan",
- "bald-pe-write-reloc",
+ "rayon",
  "rustc-hash",
- "twox-hash",
 ]
 
 [[package]]

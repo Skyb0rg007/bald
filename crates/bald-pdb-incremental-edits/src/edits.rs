@@ -1,0 +1,117 @@
+//! Edits a PDB patch makes to whole tables: a module's DBI section
+//! contributions, and records of a type stream.
+use anyhow::{Context, Result, ensure};
+use bald_codeview_types as types;
+use bald_pdb_model::Contribution;
+use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
+
+/// Replace re-placed modules' section contributions in the DBI stream's
+/// sorted contribution array, which may change length.
+pub fn replace_contributions(
+    dbi: &mut Vec<u8>,
+    module_end: usize,
+    contribution_end: usize,
+    modules: &[(usize, &[Contribution])],
+) -> Result<()> {
+    let replaced: FxHashSet<usize> = modules.iter().map(|m| m.0).collect();
+    let old = dbi
+        .get(module_end + 4..contribution_end)
+        .context("truncated DBI contributions")?;
+    ensure!(
+        old.len().is_multiple_of(28),
+        "unsupported DBI contribution version"
+    );
+    let mut entries: Vec<[u8; 28]> = old
+        .as_chunks::<28>()
+        .0
+        .iter()
+        .filter(|e| !replaced.contains(&usize::from(u16::from_le_bytes([e[16], e[17]]))))
+        .copied()
+        .collect();
+    for (_, list) in modules {
+        entries.extend(list.iter().map(bald_pdb_sections::sections::contribution));
+    }
+    let key = |e: &[u8; 28]| {
+        (
+            u16::from_le_bytes([e[0], e[1]]),
+            u32::from_le_bytes([e[4], e[5], e[6], e[7]]),
+            u16::from_le_bytes([e[16], e[17]]),
+        )
+    };
+    entries.sort_by_key(key);
+    let bytes = entries.concat();
+    let size = u32::try_from(bytes.len() + 4).context("DBI contributions overflow")?;
+    dbi.splice(module_end + 4..contribution_end, bytes);
+    dbi[28..32].copy_from_slice(&size.to_le_bytes());
+    Ok(())
+}
+
+/// `current` with `space`'s replacements applied. Records are deduplicated,
+/// so a replacement may equal no other record: only records of a
+/// replacement's length can, and those are compared in parallel. Unchanged
+/// ranges are copied whole.
+pub fn replace_records(
+    current: &types::Records,
+    space: usize,
+    replacements: &BTreeMap<(usize, usize), Vec<u8>>,
+) -> Result<types::Records> {
+    use rayon::prelude::*;
+    let replaced: BTreeMap<usize, &[u8]> = replacements
+        .range((space, 0)..(space + 1, 0))
+        .map(|(&(_, i), bytes)| (i, bytes.as_slice()))
+        .collect();
+    let values: FxHashSet<&[u8]> = replaced.values().copied().collect();
+    ensure!(
+        values.len() == replaced.len(),
+        "type edit changes deduplication"
+    );
+    let lengths: FxHashSet<usize> = values.iter().map(|v| v.len()).collect();
+    let collides = (0..current.len()).into_par_iter().any(|i| {
+        let record = current.get(i).unwrap();
+        lengths.contains(&record.len()) && !replaced.contains_key(&i) && values.contains(record)
+    });
+    ensure!(!collides, "type edit changes deduplication");
+    let mut updated = types::Records {
+        bytes: Vec::with_capacity(current.bytes.len()),
+        offsets: Vec::with_capacity(current.len()),
+    };
+    // Keep the stream header the records follow.
+    let header = current
+        .offsets
+        .first()
+        .map_or(current.bytes.len(), |&o| o as usize);
+    updated.bytes.extend_from_slice(&current.bytes[..header]);
+    let mut next = 0usize;
+    for (&index, &bytes) in &replaced {
+        ensure!(index < current.len(), "type replacement out of range");
+        if index > next {
+            let start = current.offsets[next] as usize;
+            let end = current.offsets[index] as usize;
+            let delta = updated.bytes.len() as i64 - start as i64;
+            updated.offsets.extend(
+                current.offsets[next..index]
+                    .iter()
+                    .map(|&o| (o as i64 + delta) as u32),
+            );
+            updated.bytes.extend_from_slice(&current.bytes[start..end]);
+        }
+        updated.push(bytes)?;
+        next = index + 1;
+    }
+    if next < current.len() {
+        let start = current.offsets[next] as usize;
+        let delta = updated.bytes.len() as i64 - start as i64;
+        updated.offsets.extend(
+            current.offsets[next..]
+                .iter()
+                .map(|&o| (o as i64 + delta) as u32),
+        );
+        updated.bytes.extend_from_slice(&current.bytes[start..]);
+    }
+    ensure!(
+        updated.bytes.len() <= u32::MAX as usize,
+        "PDB type stream exceeds 4 GiB"
+    );
+    Ok(updated)
+}

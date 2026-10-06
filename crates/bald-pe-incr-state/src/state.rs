@@ -64,6 +64,9 @@ pub struct ObjectState {
 pub struct ObjectDetail {
     pub sections: Vec<SectionState>,
     pub pinned: Vec<Pinned>,
+    /// The PDB type-merge state of its module (`bald_pdb_incremental`),
+    /// empty without a PDB.
+    pub pdb_state: Vec<u8>,
 }
 
 pub struct State {
@@ -146,6 +149,7 @@ impl State {
                 put(&mut out, p.rva as usize);
                 put(&mut out, p.thunk_room as usize);
             }
+            blob(&mut out, &detail.pdb_state);
         }
         match self.pdata {
             Some((out_index, used)) => {
@@ -234,7 +238,12 @@ impl State {
                         thunk_room: num(&mut c)?,
                     });
                 }
-                Some(ObjectDetail { sections, pinned })
+                let pdb_state = c.blob()?.to_vec();
+                Some(ObjectDetail {
+                    sections,
+                    pinned,
+                    pdb_state,
+                })
             } else {
                 None
             };
@@ -310,6 +319,7 @@ mod tests {
                             rva: 0x1010,
                             thunk_room: 64,
                         }],
+                        pdb_state: vec![9; 3],
                     }),
                 },
                 ObjectState {

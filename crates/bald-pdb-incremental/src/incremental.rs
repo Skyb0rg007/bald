@@ -300,6 +300,9 @@ pub struct Change<'a> {
     pub state: &'a [u8],
     /// (section, offset, old size, new size), for retained image contributions.
     pub sizes: Vec<(u16, u32, u32, u32)>,
+    /// For a module laid out again: all its contributions, which replace its
+    /// old ones, and its procedure references may change.
+    pub contributions: Option<Vec<bald_pdb_model::Contribution>>,
 }
 fn name_ids(bytes: &[u8]) -> Result<FxHashMap<&str, u32>> {
     ensure!(
@@ -353,18 +356,20 @@ fn prepare_checked(
         .iter()
         .map(|c| state(c.state).context("bad module cache"))
         .collect::<Result<Vec<_>>>()?;
+    phase("pe-patch-type-state");
     let types_changed = changes
         .iter()
         .zip(&states)
         .any(|(c, s)| c.input.types != s.types);
-    let mut types = [
-        if types_changed {
-            types::Records::from_stream(stream(2)?)?
-        } else {
-            types::Records::default()
-        },
-        types::Records::from_stream(stream(4)?)?,
-    ];
+    let tpi = if types_changed {
+        let bytes = stream(2)?;
+        phase("pe-patch-tpi-gather");
+        types::Records::from_stream(bytes)?
+    } else {
+        types::Records::default()
+    };
+    phase("pe-patch-tpi-index");
+    let mut types = [tpi, types::Records::from_stream(stream(4)?)?];
     phase("pe-patch-type-read");
     let mut new_states = Vec::new();
     let mut reindexed = None;
@@ -451,17 +456,8 @@ fn prepare_checked(
             if !replacements.keys().any(|(s, _)| *s == space) {
                 continue;
             }
-            let mut updated = types::Records::default();
-            let mut seen = FxHashSet::default();
-            for i in 0..current.len() {
-                let record = replacements
-                    .get(&(space, i))
-                    .map(Vec::as_slice)
-                    .unwrap_or(current.get(i).unwrap());
-                ensure!(seen.insert(record), "type edit changes deduplication");
-                updated.push(record)?;
-            }
-            *current = updated;
+            *current =
+                bald_pdb_incremental_edits::edits::replace_records(current, space, &replacements)?;
         }
         for (space, _) in replacements.keys() {
             changed_spaces[*space] = true;
@@ -484,6 +480,8 @@ fn prepare_checked(
         .context("DBI overflow")?;
     let records_stream = u16_at(&dbi, 20)? as usize;
     let mut global = stream(records_stream)?;
+    let globals_hash_stream = u16_at(&dbi, 12)? as usize;
+    let mut globals_hash: Option<crate::index::GlobalsHash> = None;
     if let Some(repair) = &reindexed {
         streams.extend(reindex::modules(
             &reader,
@@ -518,20 +516,63 @@ fn prepare_checked(
             previous = stream(7 + change.module)?;
             &previous
         };
-        crate::index::patch_procedures(
+        let patched = crate::index::patch_procedures(
             old_module,
             old_size,
             &built.bytes,
             built.symbols_size,
             change.module,
             &mut global,
-        )?;
-        let references = crate::index::carry_global_references(
+        );
+        match patched {
+            Ok(()) => {}
+            Err(_) if change.contributions.is_some() => {
+                if globals_hash.is_none() {
+                    globals_hash = Some(crate::index::GlobalsHash::parse(&stream(
+                        globals_hash_stream,
+                    )?)?);
+                }
+                phase("pe-patch-globals-parse");
+                crate::index::replace_procedures(
+                    old_module,
+                    old_size,
+                    &built.bytes,
+                    built.symbols_size,
+                    change.module,
+                    &mut global,
+                    globals_hash.as_mut().unwrap(),
+                )?;
+            }
+            Err(error) => return Err(error),
+        }
+        if let Some(first) = change.contributions.as_ref().and_then(|c| c.first()) {
+            dbi.get_mut(at + 4..at + 32)
+                .context("truncated DBI module")?
+                .copy_from_slice(&bald_pdb_sections::sections::contribution(first));
+        }
+        let carried = crate::index::carry_global_references(
             old_module,
             old_lines_end,
             &built.globals,
             &global,
-        )?;
+        );
+        let references = match carried {
+            Ok(references) => references,
+            Err(_) if change.contributions.is_some() => {
+                phase("pe-patch-procedures");
+                if globals_hash.is_none() {
+                    globals_hash = Some(crate::index::GlobalsHash::parse(&stream(
+                        globals_hash_stream,
+                    )?)?);
+                }
+                crate::index::replace_global_references(
+                    &built.globals,
+                    &mut global,
+                    globals_hash.as_mut().unwrap(),
+                )?
+            }
+            Err(error) => return Err(error),
+        };
         built.bytes.truncate(built.bytes.len() - 4);
         built.bytes.extend_from_slice(&references);
         crate::put32(&mut dbi, at + 36, built.symbols_size);
@@ -560,6 +601,23 @@ fn prepare_checked(
                 crate::put32(&mut dbi, at + 12, new);
             }
         }
+    }
+    if changes.iter().any(|c| c.contributions.is_some()) {
+        let replaced: Vec<(usize, &[bald_pdb_model::Contribution])> = changes
+            .iter()
+            .filter_map(|c| c.contributions.as_deref().map(|list| (c.module, list)))
+            .collect();
+        bald_pdb_incremental_edits::edits::replace_contributions(
+            &mut dbi,
+            module_end,
+            contribution_end,
+            &replaced,
+        )?;
+    }
+    phase("pe-patch-global-references");
+    if let Some(hash) = globals_hash {
+        streams.insert(globals_hash_stream, hash.encode()?);
+        phase("pe-patch-globals-hash");
     }
     streams.insert(records_stream, global);
     streams.insert(3, dbi);
@@ -596,6 +654,19 @@ fn prepare_checked(
             repacked: false,
             writes: patch.writes,
             len: bytes.len(),
+        });
+    }
+    // A re-placing patch matches a full link in behaviour, not bytes, so it
+    // may grow streams in place rather than repack the whole file.
+    let replacing = changes.iter().any(|c| c.contributions.is_some());
+    if replacing && let Some((patch, len)) = reader.grow_streams(&streams, page_size)? {
+        phase("pe-patch-pdb-grow");
+        return Ok(Update {
+            reindex: reindexed,
+            states: new_states,
+            repacked: false,
+            writes: patch.writes,
+            len,
         });
     }
     let all = reader.replace_streams(streams)?;

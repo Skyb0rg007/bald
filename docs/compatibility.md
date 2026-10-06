@@ -617,6 +617,18 @@ explicit `BALD_CACHE` path sets the cache location.
   proofs until a full link. Type-server PDBs use the narrower patch path.
 - Supported cases are tested against scratch links with the same incremental
   layout.
+- When the in-place patch cannot apply, a **re-placing patch** lays the
+  changed objects out again within the image: sections that outgrow their
+  slots, and new sections, go to tail reserves; external definitions keep
+  their addresses (a moved function leaves a jump behind); the exception
+  table, base relocations and the changed PDB modules, contributions and
+  global references are rebuilt. It handles added code, string literals and
+  helper functions, and function growth in objects without `/Gy`; its output
+  matches a full link in behaviour, not bytes. It needs x64 without
+  `/GUARD:CF`, and falls back when data other objects may reference would
+  move, a library could select different members, a COMDAT is selected by
+  contents, or a type edit is outside the PDB's type proofs. See
+  [pe-incremental.md](pe-incremental.md).
 
 ### ARM64 and validation
 

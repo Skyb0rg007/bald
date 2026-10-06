@@ -33,8 +33,8 @@ reference keeps its address:
 
 * Hot objects get growth slots: loose inputs, and archive members a
   recent patch found changed (`<cache>.pe-hot`).
-* `.text`, `.rdata`, `.data`, `.xdata` and `.pdata` each get a **tail
-  reserve** after their input contributions, sized from the hot objects'
+* `.text`, `.rdata`, `.data`, `.xdata`, `.pdata` and `.bss` each get a
+  **tail reserve** after their input contributions, sized from the hot objects'
   contributions to them. `.pdata`'s reserve lies outside the exception
   directory, which alone bounds the table: the section keeps its full
   size, since the loader rejects gaps between sections. `.reloc` stays the
@@ -69,8 +69,23 @@ reference keeps its address:
 6. `.reloc`: rebuild from the image's own blocks less the changed
    objects' old ranges, plus their new sites; the section and
    `SizeOfImage` grow as needed.
-7. PDB: rebuild the changed modules' streams and section contributions,
-   add their new globals, and update the GUID with the image.
+7. PDB: rebuild the changed modules' streams from their new layout and
+   replace their section contributions in the DBI stream. Procedure
+   references that no longer match one-for-one are dropped from the
+   globals hash, which is edited by bucket, and new ones appended to the
+   global record stream, so no public record moves. File-scope S_UDT and
+   S_CONSTANT references reuse identical records or append new ones. Type
+   edits go through the in-place patch's type proofs. Streams that grow
+   take new pages at the end of the MSF file, under a new directory,
+   rather than a repack. The image and PDB move to a new GUID together.
+
+A link tries the re-placing patch first and the in-place patch second;
+whichever commits removes the other's state, since its proofs no longer
+hold. `BALD_PE_REPLACE=0` keeps patches in place. Neither patch fsyncs:
+full links do not either, and the next link proves the outputs by
+identity. The output, the PDB and large changed inputs are mapped, not
+read, and the image is patched through a page overlay, so a patch reads
+and writes what it changes.
 
 ## Milestones
 
@@ -78,5 +93,5 @@ reference keeps its address:
 2. The patch without a PDB, for code and read-only data. (Done: x64,
    without /GUARD:CF; a COMDAT a changed object stops providing keeps its
    old copy in place.)
-3. PDB modules, contributions and globals.
+3. PDB modules, contributions and globals. (Done.)
 4. Writable data, new imports, ARM64.

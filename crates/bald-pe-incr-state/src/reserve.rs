@@ -5,7 +5,7 @@ use bald_pe_write_prepare::Prepared;
 use rustc_hash::FxHashSet;
 
 /// Output sections a re-placing patch may add to.
-pub const RESERVED: [&[u8]; 5] = [b".text", b".rdata", b".data", b".xdata", b".pdata"];
+pub const RESERVED: [&[u8]; 6] = [b".text", b".rdata", b".data", b".xdata", b".pdata", b".bss"];
 
 /// Room for moved and new contributions, beyond what the hot objects
 /// already occupy: as much again, plus a fixed amount for new ones.
@@ -35,7 +35,8 @@ pub fn reserve(
     prepared.reserves = vec![(0, 0); prepared.outsecs.len()];
     for (index, outsec) in prepared.outsecs.iter_mut().enumerate() {
         // Every reservable section gets room: a new section may need it.
-        if slotted.is_empty() || !outsec.has_raw || !RESERVED.contains(&outsec.name.as_slice()) {
+        // Uninitialized data reserves address space only.
+        if slotted.is_empty() || !RESERVED.contains(&outsec.name.as_slice()) {
             continue;
         }
         let start = outsec.size.next_multiple_of(outsec.align.max(1));

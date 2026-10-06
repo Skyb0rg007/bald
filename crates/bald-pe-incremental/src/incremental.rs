@@ -423,9 +423,9 @@ impl From<&str> for Miss {
 }
 
 /// Plan a patch of `image` for the `changed` inputs, or say why it must link in full.
-pub fn prepare(
+pub fn prepare<D: AsRef<[u8]>>(
     encoded: &[u8],
-    changed: &BTreeMap<String, Vec<u8>>,
+    changed: &BTreeMap<String, D>,
     image: &[u8],
 ) -> Result<Plan, Miss> {
     let mut touched = Vec::new();
@@ -435,9 +435,9 @@ pub fn prepare(
     })
 }
 
-fn prepare_recorded(
+fn prepare_recorded<D: AsRef<[u8]>>(
     encoded: &[u8],
-    changed: &BTreeMap<String, Vec<u8>>,
+    changed: &BTreeMap<String, D>,
     image: &[u8],
     touched: &mut Vec<String>,
 ) -> Result<Plan, String> {
@@ -488,6 +488,7 @@ fn prepare_recorded(
         let Some(data) = changed.get(path) else {
             continue;
         };
+        let data = data.as_ref();
         if digest == [0; 16] || archive_digest(data) != Some(digest) {
             return Err(format!("{path} may now select different members"));
         }
@@ -503,7 +504,7 @@ fn prepare_recorded(
     }
     for (path, data) in changed {
         if !rebuilt.contains(&path.as_str()) {
-            objects.insert(path.clone(), data);
+            objects.insert(path.clone(), data.as_ref());
         }
     }
     let count = cur.count(48).ok_or(CORRUPT)?;

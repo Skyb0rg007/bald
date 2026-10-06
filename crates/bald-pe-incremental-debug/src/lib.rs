@@ -907,6 +907,7 @@ impl Change {
             input,
             state: &c.state,
             sizes: self.sizes.clone(),
+            contributions: None,
         })
     }
 }

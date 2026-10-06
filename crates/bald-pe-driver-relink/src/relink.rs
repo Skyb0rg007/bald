@@ -82,7 +82,7 @@ pub fn try_relink(
             bald_fast_relink_plan::FastRelinkMiss::PatchProofFailed
         )
     ) {
-        match patch(context, cache, request, timer) {
+        match patch(context, cache, request, timer, stats) {
             Ok(result) => return Some(result),
             Err(miss) => {
                 mark_hot(context, &miss.changed);
@@ -217,6 +217,7 @@ fn patch(
     cache: CacheCommit<'_>,
     request: &LinkRequest<'_, '_>,
     timer: &mut bald_timing::Timer,
+    stats: bool,
 ) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
     use bald_input_cache_format::DecodedCacheNotes;
     use bald_input_cache_io::read_stable_patch_candidate;
@@ -272,13 +273,32 @@ fn patch(
         if budget > BUDGET {
             return Err("more than 4 GiB of inputs changed".into());
         }
-        let (data, mtime) = read_stable_patch_candidate(path, id, BUDGET)
-            .ok_or_else(|| format!("{path} changed while it was read"))?;
-        let digest = probe_hash(&data);
-        repairs.push((note.size_field_offset, data.len() as u64));
+        // Map large inputs (rebuilt Debug libraries): the patches compare
+        // their objects' digests, so their whole-file hash is not needed.
+        let (data, mtime, digest) = if id.size >= 4 << 20 {
+            let map = std::fs::File::open(path)
+                .ok()
+                .filter(|file| bald_input_cache_io::stat_file(file) == Some(id))
+                // SAFETY: a read-only map of an input whose identity was just
+                // checked; the patch only reads it.
+                .and_then(|file| unsafe { memmap2::Mmap::map(&file) }.ok())
+                .ok_or_else(|| format!("{path} changed while it was read"))?;
+            (
+                InputBytes::Mapped(map),
+                id.mtime_ns,
+                bald_input_fingerprint::UNKNOWN_CONTENT_HASH,
+            )
+        } else {
+            let (data, mtime) = read_stable_patch_candidate(path, id, BUDGET)
+                .ok_or_else(|| format!("{path} changed while it was read"))?;
+            let digest = probe_hash(&data);
+            (InputBytes::Owned(data), mtime, digest)
+        };
+        repairs.push((note.size_field_offset, data.as_ref().len() as u64));
         repairs.push((note.mtime_field_offset, mtime));
         repairs.push((note.content_hash_field_offset, digest));
-        if digest != note.content_hash {
+        // An unknown hash (an unhashed large input) proves nothing.
+        if digest == bald_input_fingerprint::UNKNOWN_CONTENT_HASH || digest != note.content_hash {
             changed.insert(name.into_owned(), data);
         }
     }
@@ -289,42 +309,58 @@ fn patch(
     let encoded = read_bounded(&snapshot_path, 128 << 20);
     let unreadable = "the output is missing, larger than 4 GiB or changing";
     let (_, identity) = stat_path(request.output).ok_or(unreadable)?;
+    // Re-placing first: it covers nearly every edit the in-place patch
+    // does, and more. The in-place patch, with its own snapshot, is the
+    // fallback; whichever commits retires the other's state.
+    let replacing = replace(
+        Commit {
+            context,
+            cache,
+            request,
+            identity,
+            pdb: None,
+            writes: Vec::new(),
+            len: None,
+            saves: Vec::new(),
+            removes: vec![snapshot_path.clone()],
+            repairs: repairs.clone(),
+            renamed,
+            old_args_hash: loaded.args_hash,
+            args,
+        },
+        &changed,
+        timer,
+    );
+    let replace_miss = match replacing {
+        Ok(result) => return Ok(result),
+        Err(miss) => miss,
+    };
+    if stats {
+        eprintln!(
+            "bald: incremental patch tries in place: {}",
+            replace_miss.reason
+        );
+    }
+    let both = |miss: incremental::Miss| {
+        let mut changed = miss.changed;
+        changed.extend(replace_miss.changed.iter().cloned());
+        incremental::Miss {
+            reason: format!("{}; in place: {}", replace_miss.reason, miss.reason),
+            changed,
+        }
+    };
+    let Some(encoded) = &encoded else {
+        return Err(both(
+            "the patch snapshot is missing or larger than 128 MiB".into(),
+        ));
+    };
     let (mut image, _) = request
         .output
         .to_str()
         .and_then(|path| read_stable_patch_candidate(path, identity, 4u64 << 30))
-        .ok_or(unreadable)?;
+        .ok_or_else(|| both(unreadable.into()))?;
     timer.phase("pe-patch-load");
-    let in_place = match &encoded {
-        Some(encoded) => incremental::prepare(encoded, &changed, &image),
-        None => Err("the patch snapshot is missing or larger than 128 MiB".into()),
-    };
-    let mut plan = match in_place {
-        Ok(plan) => plan,
-        Err(miss) => {
-            return replace(
-                Commit {
-                    context,
-                    cache,
-                    request,
-                    identity,
-                    pdb: None,
-                    writes: Vec::new(),
-                    len: None,
-                    saves: Vec::new(),
-                    removes: vec![snapshot_path],
-                    repairs,
-                    renamed,
-                    old_args_hash: loaded.args_hash,
-                    args,
-                },
-                &changed,
-                image,
-                miss,
-                timer,
-            );
-        }
-    };
+    let mut plan = incremental::prepare(encoded, &changed, &image).map_err(both)?;
     timer.phase("pe-patch-image");
     let pdb = if let Some(path) = &request.options.pdb {
         let unreadable = "the PDB is missing, larger than 4 GiB or changing";
@@ -339,7 +375,8 @@ fn patch(
             &bytes,
             request.options.pdb_page_size,
             &mut |name| timer.phase(name),
-        )?;
+        )
+        .map_err(|why| both(why.into()))?;
         timer.phase("pe-patch-pdb-prepare");
         Some((path, id, writes))
     } else {
@@ -362,7 +399,7 @@ fn patch(
             writes: plan.writes,
             len: None,
             saves: vec![(snapshot_path, snapshot)],
-            removes: Vec::new(),
+            removes: state_path(context.cache_read()).into_iter().collect(),
             repairs,
             renamed,
             old_args_hash: loaded.args_hash,
@@ -376,45 +413,82 @@ fn patch(
 /// patch cannot apply, and commit the result.
 fn replace(
     mut c: Commit<'_, '_, '_, '_, '_>,
-    changed: &std::collections::BTreeMap<String, Vec<u8>>,
-    image: Vec<u8>,
-    in_place: bald_pe_incremental::incremental::Miss,
+    changed: &std::collections::BTreeMap<String, InputBytes>,
     timer: &mut bald_timing::Timer,
 ) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
+    // BALD_PE_REPLACE=0 keeps patches in place (diagnostics and tests).
+    if std::env::var_os("BALD_PE_REPLACE").is_some_and(|v| v == "0") {
+        return Err("re-placing is off (BALD_PE_REPLACE=0)".into());
+    }
     let Some((state_path, state)) = state_path(c.context.cache_read())
         .and_then(|path| read_bounded(&path, 1 << 30).map(|state| (path, state)))
     else {
-        return Err(in_place);
+        return Err("the re-placing state is missing".into());
     };
-    let old_len = image.len();
-    let patched = bald_pe_incr::patch(&state, changed, image, c.request.options.pdb.is_some())
-        .map_err(|miss| {
-            let mut names = in_place.changed;
-            names.extend(miss.cold);
-            bald_pe_incremental::incremental::Miss {
-                reason: format!("{}; re-placing: {}", in_place.reason, miss.reason),
-                changed: names,
-            }
-        })?;
-    timer.phase("pe-replace");
-    let mut dirty = patched.dirty;
-    dirty.sort_unstable();
-    let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(dirty.len());
-    for (start, end) in dirty {
-        let end = end.min(patched.image.len());
-        match ranges.last_mut() {
-            Some(last) if start <= last.1 => last.1 = last.1.max(end),
-            _ if start < end => ranges.push((start, end)),
-            _ => {}
+    // Map the output and PDB: a patch reads only what it changes. The maps
+    // close before the commit, which may resize the files.
+    let map = |path: &Path, id: bald_input_name::MetadataIdentity| -> Option<memmap2::Mmap> {
+        let file = std::fs::File::open(path).ok()?;
+        if bald_input_cache_io::stat_file(&file) != Some(id) {
+            return None;
         }
+        // SAFETY: a read-only map of a file whose identity was just checked;
+        // the commit rechecks it before writing.
+        unsafe { memmap2::Mmap::map(&file) }.ok()
+    };
+    let output = map(c.request.output, c.identity).ok_or("the output is missing or changing")?;
+    let pdb = match &c.request.options.pdb {
+        Some(path) => {
+            let unreadable = "the PDB is missing or changing";
+            let (_, id) = stat_path(path).ok_or(unreadable)?;
+            Some((path, id, map(path, id).ok_or(unreadable)?))
+        }
+        None => None,
+    };
+    timer.phase("pe-replace-map");
+    let input = pdb.as_ref().map(|(_, _, bytes)| bald_pe_incr::PdbInput {
+        bytes,
+        page_size: c.request.options.pdb_page_size,
+    });
+    let patched = bald_pe_incr::patch(&state, changed, &output, input, &mut |name| {
+        timer.phase(name)
+    })
+    .map_err(|miss| bald_pe_incremental::incremental::Miss {
+        reason: format!("re-placing: {}", miss.reason),
+        changed: miss.cold,
+    })?;
+    timer.phase("pe-replace");
+    c.len = (patched.len != output.len()).then_some(patched.len as u64);
+    drop(output);
+    c.writes = patched.writes;
+    if let (Some((path, id, map)), Some(writes)) = (pdb, patched.pdb) {
+        drop(map);
+        c.pdb = Some((
+            path,
+            id,
+            bald_pe_incremental::incremental::PdbPlan {
+                writes: writes.writes,
+                len: writes.len,
+            },
+        ));
     }
-    c.writes = ranges
-        .iter()
-        .map(|&(start, end)| (start, patched.image[start..end].to_vec()))
-        .collect();
-    c.len = (patched.image.len() != old_len).then_some(patched.image.len() as u64);
     c.saves = vec![(state_path, patched.state)];
     commit(&c, timer)
+}
+
+/// A changed input: read whole, or mapped when large.
+enum InputBytes {
+    Owned(Vec<u8>),
+    Mapped(memmap2::Mmap),
+}
+
+impl AsRef<[u8]> for InputBytes {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            InputBytes::Owned(bytes) => bytes,
+            InputBytes::Mapped(map) => map,
+        }
+    }
 }
 
 /// Everything a patch writes, prepared before any of it is.
@@ -498,14 +572,24 @@ fn commit(
         if let Some(len) = c.len {
             file.set_len(len)?;
         }
+        if std::env::var_os("BALD_PE_PATCH_WRITES").is_some() {
+            let image: usize = c.writes.iter().map(|w| w.1.len()).sum();
+            let pdb: usize = pdb_file
+                .iter()
+                .flat_map(|p| &p.2.writes)
+                .map(|w| w.1.len())
+                .sum();
+            eprintln!("bald: patch writes {image} image bytes and {pdb} PDB bytes");
+        }
         if let Some((_, pdb, writes)) = &pdb_file {
             for (at, bytes) in &writes.writes {
                 write_all_at(pdb, bytes, *at as u64)?;
             }
             pdb.set_len(writes.len as u64)?;
-            pdb.sync_data()?;
         }
-        file.sync_data()?;
+        // No fsync, as full links write without one: the next link proves the
+        // outputs by identity and hash. Syncing flushed every page a recent
+        // full link left dirty, over a second for a 1 GiB PDB.
         bald_input_cache_io::touch_modified(request.output)?;
         timer.phase("pe-patch-write");
         // Commit the new patch state before restoring the reusable cache header.

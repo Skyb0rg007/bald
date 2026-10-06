@@ -1,0 +1,179 @@
+//! The output image as a patch sees it: the old file, mapped, under the
+//! pages the patch has written. Only those pages are copied, so a patch of
+//! a 200 MB image reads and writes what it changes.
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+const PAGE: usize = 4096;
+
+pub struct Image<'a> {
+    base: &'a [u8],
+    len: usize,
+    pages: BTreeMap<usize, Vec<u8>>,
+}
+
+impl<'a> Image<'a> {
+    pub fn new(base: &'a [u8]) -> Self {
+        Image {
+            base,
+            len: base.len(),
+            pages: BTreeMap::new(),
+        }
+    }
+
+    /// The unpatched file.
+    pub fn base(&self) -> &'a [u8] {
+        self.base
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn page(&mut self, index: usize) -> &mut Vec<u8> {
+        let (base, len) = (self.base, self.len);
+        self.pages.entry(index).or_insert_with(|| {
+            let start = index * PAGE;
+            let mut page = vec![0; PAGE];
+            if start < base.len().min(len) {
+                let end = (start + PAGE).min(base.len()).min(len);
+                page[..end - start].copy_from_slice(&base[start..end]);
+            }
+            page
+        })
+    }
+
+    /// `len` bytes at `at`, as patched so far.
+    pub fn read(&self, at: usize, len: usize) -> Option<Cow<'a, [u8]>> {
+        let end = at.checked_add(len)?;
+        if end > self.len {
+            return None;
+        }
+        let first = at / PAGE;
+        let last = end.div_ceil(PAGE);
+        if (first..last).all(|p| !self.pages.contains_key(&p)) && end <= self.base.len() {
+            return Some(Cow::Borrowed(&self.base[at..end]));
+        }
+        let mut out = Vec::with_capacity(len);
+        let mut pos = at;
+        while pos < end {
+            let index = pos / PAGE;
+            let within = pos % PAGE;
+            let take = (PAGE - within).min(end - pos);
+            match self.pages.get(&index) {
+                Some(page) => out.extend_from_slice(&page[within..within + take]),
+                None if pos + take <= self.base.len() => {
+                    out.extend_from_slice(&self.base[pos..pos + take])
+                }
+                None => out.resize(out.len() + take, 0),
+            }
+            pos += take;
+        }
+        Some(Cow::Owned(out))
+    }
+
+    pub fn write(&mut self, at: usize, bytes: &[u8]) -> Result<(), String> {
+        let end = at
+            .checked_add(bytes.len())
+            .filter(|&end| end <= self.len)
+            .ok_or("a patch write is outside the image")?;
+        let mut pos = at;
+        while pos < end {
+            let within = pos % PAGE;
+            let take = (PAGE - within).min(end - pos);
+            let from = pos - at;
+            self.page(pos / PAGE)[within..within + take].copy_from_slice(&bytes[from..from + take]);
+            pos += take;
+        }
+        Ok(())
+    }
+
+    pub fn fill(&mut self, at: usize, len: usize, byte: u8) -> Result<(), String> {
+        let end = at
+            .checked_add(len)
+            .filter(|&end| end <= self.len)
+            .ok_or("a patch write is outside the image")?;
+        let mut pos = at;
+        while pos < end {
+            let within = pos % PAGE;
+            let take = (PAGE - within).min(end - pos);
+            self.page(pos / PAGE)[within..within + take].fill(byte);
+            pos += take;
+        }
+        Ok(())
+    }
+
+    /// Grow with zeros or shrink the file.
+    pub fn resize(&mut self, len: usize) {
+        if len < self.len {
+            self.pages.retain(|&index, _| index * PAGE < len);
+            if let Some(page) = self.pages.get_mut(&(len / PAGE)) {
+                page[len % PAGE..].fill(0);
+            }
+        } else if len > self.len {
+            // Bytes past the old end read as zero, and get written below.
+            let old = self.len;
+            self.len = len;
+            let _ = self.fill(old, len - old, 0);
+            return;
+        }
+        self.len = len;
+    }
+
+    /// The changed pages as writes, adjacent pages merged, and the length.
+    pub fn into_writes(self) -> (Vec<(usize, Vec<u8>)>, usize) {
+        let mut writes: Vec<(usize, Vec<u8>)> = Vec::new();
+        for (index, page) in self.pages {
+            let start = index * PAGE;
+            if start >= self.len {
+                continue;
+            }
+            let bytes = &page[..(self.len - start).min(PAGE)];
+            match writes.last_mut() {
+                Some((at, data)) if *at + data.len() == start && data.len() < 8 << 20 => {
+                    data.extend_from_slice(bytes)
+                }
+                _ => writes.push((start, bytes.to_vec())),
+            }
+        }
+        (writes, self.len)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlay_reads_writes_and_resizes() {
+        let base: Vec<u8> = (0..20_000u32).map(|i| i as u8).collect();
+        let mut image = Image::new(&base);
+        image.write(4090, &[0xaa; 10]).unwrap();
+        image.fill(10_000, 3, 0xbb).unwrap();
+        assert_eq!(
+            &image.read(4088, 14).unwrap()[..],
+            &[
+                248, 249, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 4, 5
+            ][..]
+        );
+        image.resize(25_000);
+        image.write(24_990, &[1; 10]).unwrap();
+        assert!(image.write(24_995, &[1; 10]).is_err());
+        image.resize(12_000);
+        let (writes, len) = image.into_writes();
+        assert_eq!(len, 12_000);
+        let mut out = base.clone();
+        out.truncate(len);
+        for (at, bytes) in writes {
+            out[at..at + bytes.len()].copy_from_slice(&bytes);
+        }
+        let mut expected = base[..12_000].to_vec();
+        expected[4090..4100].fill(0xaa);
+        expected[10_000..10_003].fill(0xbb);
+        assert_eq!(out, expected);
+    }
+}
