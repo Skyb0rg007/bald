@@ -22,16 +22,6 @@ pub fn replace_contributions(
         old.len().is_multiple_of(28),
         "unsupported DBI contribution version"
     );
-    let mut entries: Vec<[u8; 28]> = old
-        .as_chunks::<28>()
-        .0
-        .iter()
-        .filter(|e| !replaced.contains(&usize::from(u16::from_le_bytes([e[16], e[17]]))))
-        .copied()
-        .collect();
-    for (_, list) in modules {
-        entries.extend(list.iter().map(bald_pdb_sections::sections::contribution));
-    }
     let key = |e: &[u8; 28]| {
         (
             u16::from_le_bytes([e[0], e[1]]),
@@ -39,8 +29,33 @@ pub fn replace_contributions(
             u16::from_le_bytes([e[16], e[17]]),
         )
     };
-    entries.sort_by_key(key);
-    let bytes = entries.concat();
+    let mut kept: Vec<&[u8; 28]> = old
+        .as_chunks::<28>()
+        .0
+        .iter()
+        .filter(|e| !replaced.contains(&usize::from(u16::from_le_bytes([e[16], e[17]]))))
+        .collect();
+    let mut added: Vec<[u8; 28]> = modules
+        .iter()
+        .flat_map(|(_, list)| list.iter().map(bald_pdb_sections::sections::contribution))
+        .collect();
+    added.sort_by_key(key);
+    // The kept entries are in order already, unless a writer sorted them
+    // otherwise: merge the new ones in.
+    if !kept.is_sorted_by_key(|e| key(e)) {
+        kept.sort_by_key(|e| key(e));
+    }
+    let mut bytes = Vec::with_capacity((kept.len() + added.len()) * 28);
+    let mut next = added.iter().peekable();
+    for entry in kept {
+        while let Some(new) = next.next_if(|new| key(new) < key(entry)) {
+            bytes.extend_from_slice(new);
+        }
+        bytes.extend_from_slice(entry);
+    }
+    for new in next {
+        bytes.extend_from_slice(new);
+    }
     let size = u32::try_from(bytes.len() + 4).context("DBI contributions overflow")?;
     dbi.splice(module_end + 4..contribution_end, bytes);
     dbi[28..32].copy_from_slice(&size.to_le_bytes());
