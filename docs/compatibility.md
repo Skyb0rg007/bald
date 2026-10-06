@@ -409,6 +409,30 @@ their own sections below.
 plugin and splices in the result. `--plugin-opt` passes plugin options. IR
 inputs without an available plugin are an error.
 
+**GCC compiler processes.** GCC's LTO runs its whole-program and LTRANS
+stages as compiler processes the plugin starts through `lto-wrapper`. Bald
+substitutes a per-link proxy for `lto-wrapper`, and for executables and PIEs on
+Linux it adjusts those processes; Bald's own environment is unchanged.
+
+- At 16 MiB or more of claimed IR, the compilers run with
+  `GLIBC_TUNABLES=glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=67108864`
+  (appended to any existing value), which backs their heaps with transparent
+  huge pages. This made four GCC LTO application links 1.7-5% faster in our
+  measurements (geomean 3%); huge pages can raise the compilers' peak RSS. A
+  `GLIBC_TUNABLES` that already sets either tunable is left alone, so
+  `GLIBC_TUNABLES=glibc.malloc.hugetlb=0` opts out.
+- On hosts with more than 48 CPUs, a link with at least 128 IR inputs and
+  128 MiB of IR, compiled with `-flto=auto` and no partitioning options, gets
+  `-flto=48`, bounding how many memory-heavy LTRANS compilers run at once. An
+  explicit `-flto=N` opts out.
+- When that limit applies, `MAKE` is unset, `/usr/bin/make` and
+  `/usr/bin/taskset` exist and the CPUs span several L3 caches, Bald rewrites
+  GCC's LTRANS makefile to use `taskset`. The first job (GCC's costliest
+  partition, usually the critical path), when its IR has at least two
+  sections of 384 KiB or more, runs on one CPU whose L3 cache it has to
+  itself. The other jobs run on CPUs outside that cache. Setting `MAKE` opts
+  out.
+
 ### 32-bit x86
 
 `-m elf_i386` is a full ELFCLASS32 target: static and dynamic executables
