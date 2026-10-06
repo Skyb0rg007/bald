@@ -322,10 +322,26 @@ their own sections below.
 
 - **Threads.** Worker counts are chosen from input sizes and counts.
   `--threads=N`, `--no-threads` and `RAYON_NUM_THREADS` override the
-  post-expansion pool; input loading may use a narrower pool. See
-  [architecture](../DESIGN.md) for scheduling.
+  post-expansion pool; input loading may use a narrower pool. Automatic
+  counts stay within a cgroup CPU quota. See [architecture](../DESIGN.md)
+  for scheduling.
+- **CPU placement.** With automatic worker counts on Linux, bald narrows its
+  own CPU affinity: on hybrid Intel parts to the performance cores (links of
+  16,384 or more inputs and 1 GiB use every core), and on SMT hosts, for
+  links of 512 MiB or more, to one CPU per physical core. An affinity mask
+  bald inherits is only ever narrowed. Explicit `--threads`, `--no-threads`
+  or `RAYON_NUM_THREADS` leave affinity alone. Compilers started for GCC LTO
+  run on the CPUs bald was given, not on its narrowed set.
 - **`--fork`/`--no-fork`.** Forking is the default: the parent returns when
-  the output is complete and the child tears down.
+  the output is complete and the child tears down. If the child dies to a
+  signal, or the parent is interrupted (it then kills the child), the parent
+  removes a half-written output and restores the previous one when the child
+  had moved it aside.
+- **Existing outputs.** An existing executable is overwritten in place, which
+  keeps its page-cache storage (a running one cannot be written and gets a
+  new file). Shared libraries, Mach-O dylibs and bundles always get a new
+  file, as processes that loaded the old one would otherwise see its bytes
+  change.
 - **`--quick-exit`** (default) exits without running exit handlers, freeing
   arenas in parallel on large links. `--no-quick-exit` returns through
   `exit(3)` so `atexit` handlers and destructors run (profilers, coverage,
