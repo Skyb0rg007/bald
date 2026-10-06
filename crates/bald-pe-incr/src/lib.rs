@@ -80,9 +80,20 @@ pub struct PdbInput<'p> {
     pub page_size: Option<u32>,
 }
 
+/// A COFF object with nothing in it: what a removed input becomes.
+fn empty_object(machine: u16) -> Vec<u8> {
+    let mut out = machine.to_le_bytes().to_vec();
+    out.extend_from_slice(&[0; 6]);
+    out.extend_from_slice(&20u32.to_le_bytes());
+    out.extend_from_slice(&[0; 8]);
+    out.extend_from_slice(&4u32.to_le_bytes());
+    out
+}
+
 pub fn patch<D: AsRef<[u8]>>(
     encoded: &[u8],
     changed: &BTreeMap<String, D>,
+    removed: &[String],
     output: &[u8],
     pdb: Option<PdbInput<'_>>,
     phase: &mut dyn FnMut(&str),
@@ -101,6 +112,26 @@ pub fn patch<D: AsRef<[u8]>>(
         return Err("re-placing patches support x64 images only".into());
     }
     phase("pe-replace-state");
+    let empty = empty_object(state.machine);
+    // rustc's new codegen-unit objects: objects the patch adds.
+    for name in changed.keys() {
+        if name.ends_with(".rcgu.o")
+            && !state.objects.iter().any(|o| &o.name == name)
+            && !state.archives.iter().any(|(path, _)| path == name)
+        {
+            state.objects.push(bald_pe_incr_state::state::ObjectState {
+                name: name.clone(),
+                digest: [0; 16],
+                raw: 0,
+                detail: Some(bald_pe_incr_state::state::ObjectDetail {
+                    sections: Vec::new(),
+                    pinned: Vec::new(),
+                    pdb_state: Vec::new(),
+                }),
+                ranges: Vec::new(),
+            });
+        }
+    }
     let (found, archives) = expand::changed_objects(&state, changed)?;
     phase("pe-replace-expand");
     for (at, digest, selection) in archives {
@@ -112,7 +143,7 @@ pub fn patch<D: AsRef<[u8]>>(
             }
         }
     }
-    if found.is_empty() {
+    if found.is_empty() && removed.is_empty() {
         // Rebuilt inputs whose objects are all unchanged: nothing to write.
         return Ok(Patched {
             writes: Vec::new(),
@@ -129,6 +160,15 @@ pub fn patch<D: AsRef<[u8]>>(
                 .map_err(|_| Miss::from("a changed object no longer parses"))
         })
         .collect::<Result<_, _>>()?;
+    // Removed codegen units: objects that now define nothing.
+    for name in removed {
+        if let Some(index) = state.objects.iter().position(|o| &o.name == name) {
+            let object = bald_coff::CoffObject::parse(name.clone(), &empty)
+                .map_err(|_| Miss::from("cannot make an empty object"))?;
+            objects.push((index, object));
+            state.objects[index].name = "<removed>".into();
+        }
+    }
     state.in_patch = objects.iter().map(|(index, _)| *index).collect();
     // An object's first edit: rebuild its detail from where it lies. If
     // that fails, the full link records it in detail.

@@ -76,10 +76,13 @@ pub fn try_relink(
         return None;
     }
     let verdict = bald_fast_relink_probe::cached_fast_relink(context.cache_read(), request.inputs);
+    // A changed command line may differ only in rustc's codegen units,
+    // which the patch can add and remove.
     if matches!(
         verdict,
         bald_fast_relink_plan::FastVerdict::Full(
             bald_fast_relink_plan::FastRelinkMiss::PatchProofFailed
+                | bald_fast_relink_plan::FastRelinkMiss::CommandChanged
         )
     ) {
         match patch(context, cache, request, timer, stats) {
@@ -252,6 +255,20 @@ pub fn save_state(context: &InputContext<'_>, bytes: &[u8]) {
     if let Some(path) = state_path(context.cache_read()) {
         let _ = save_bytes(&path, bytes);
     }
+    if let Some(path) = churn_path(context.cache_read())
+        && let Some(args) = bald_input_cache_state::args_identity(context.cache_read())
+    {
+        let _ = save_bytes(&path, &args.churn_args_hash().to_le_bytes());
+    }
+}
+
+/// Where the arguments' hash without rustc's codegen-unit objects is kept
+/// (`ArgumentIdentity::churn_args_hash`), for links whose set of those
+/// objects changed.
+fn churn_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
+    let mut path = cache.cache_path()?.as_os_str().to_owned();
+    path.push(".pe-churn");
+    Some(path.into())
 }
 
 pub fn save_patch(context: &InputContext<'_>, bytes: &[u8]) {
@@ -276,9 +293,16 @@ fn patch(
     let loaded = context.cache_read().loaded().ok_or(CACHE)?;
     let args = bald_input_cache_state::args_identity(context.cache_read()).ok_or(CACHE)?;
     // A PE link's rename hash names direct inputs by their stable names.
-    if loaded.args_hash != args.args_hash()
-        && (args.rename_args_hash() == 0 || loaded.rename_args_hash != args.rename_args_hash())
-    {
+    // Failing both, the arguments may differ only in rustc's codegen-unit
+    // objects, which a re-placing patch adds and removes.
+    let mismatched = loaded.args_hash != args.args_hash()
+        && (args.rename_args_hash() == 0 || loaded.rename_args_hash != args.rename_args_hash());
+    // Whether the arguments are the full link's but for codegen units.
+    let churn_matches = args.churn_args_hash() != 0
+        && churn_path(context.cache_read())
+            .and_then(|path| read_bounded(&path, 8))
+            .is_some_and(|bytes| bytes == args.churn_args_hash().to_le_bytes());
+    if mismatched && !churn_matches {
         return Err("the link's arguments changed".into());
     }
     if request.icf.enabled() {
@@ -306,9 +330,16 @@ fn patch(
     let mut changed = BTreeMap::new();
     let mut repairs = Vec::new();
     let mut budget = 0u64;
+    let mut noted = rustc_hash::FxHashSet::default();
+    let mut removed = Vec::new();
     for _ in 0..notes.counts.notes {
         let note = notes.cursor.next_note().ok_or(CACHE)?;
         let name = bald_input_name::stable_input_name(note.path);
+        noted.insert(name.clone().into_owned());
+        if churn_matches && name.ends_with(".rcgu.o") && !current.contains_key(name.as_ref()) {
+            removed.push(name.into_owned());
+            continue;
+        }
         let path = current.get(name.as_ref()).copied().unwrap_or(note.path);
         renamed |= path != note.path;
         let (_, id) = stat_path(Path::new(path)).ok_or_else(|| format!("{path} is gone"))?;
@@ -350,7 +381,20 @@ fn patch(
             changed.insert(name.into_owned(), data);
         }
     }
-    if changed.is_empty() {
+    // Codegen-unit objects the cache has no record of: whole, as objects
+    // the patch adds (or added before, and proves by their bytes).
+    let mut added = false;
+    for (name, path) in &current {
+        if churn_matches && name.ends_with(".rcgu.o") && !noted.contains(name) {
+            added = true;
+            let data = std::fs::read(path).map_err(|_| format!("{path} is unreadable"))?;
+            changed.insert(name.clone(), InputBytes::Owned(data));
+        }
+    }
+    // The cache keeps naming the full link's units: its strict hash stays.
+    let churned = added || !removed.is_empty();
+    renamed |= churned;
+    if changed.is_empty() && removed.is_empty() {
         return Err("no input's contents changed".into());
     }
     let snapshot_path = patch_path(context.cache_read()).ok_or(CACHE)?;
@@ -378,12 +422,16 @@ fn patch(
             args,
         },
         &changed,
+        &removed,
         timer,
     );
     let replace_miss = match replacing {
         Ok(result) => return Ok(result),
         Err(miss) => miss,
     };
+    if churned {
+        return Err(replace_miss);
+    }
     if stats {
         eprintln!(
             "bald: incremental patch tries in place: {}",
@@ -464,6 +512,7 @@ fn patch(
 fn replace(
     mut c: Commit<'_, '_, '_, '_, '_>,
     changed: &std::collections::BTreeMap<String, InputBytes>,
+    removed: &[String],
     timer: &mut bald_timing::Timer,
 ) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
     // BALD_PE_REPLACE=0 keeps patches in place (diagnostics and tests).
@@ -500,7 +549,7 @@ fn replace(
         bytes,
         page_size: c.request.options.pdb_page_size,
     });
-    let patched = bald_pe_incr::patch(&state, changed, &output, input, &mut |name| {
+    let patched = bald_pe_incr::patch(&state, changed, removed, &output, input, &mut |name| {
         timer.phase(name)
     })
     .map_err(|miss| bald_pe_incremental::incremental::Miss {

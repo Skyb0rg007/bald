@@ -202,14 +202,18 @@ fn run() -> std::result::Result<(), CliFailure> {
                 [m.file_size(), m.last_write_time() * 100, m.creation_time()]
             }
         });
-    let (args_hash, rename_args_hash, stable_args_hash) = if !hash_arguments {
-        (0, 0, 0)
+    let (args_hash, rename_args_hash, stable_args_hash, churn_args_hash) = if !hash_arguments {
+        (0, 0, 0, 0)
     } else {
         let mut strict = 0xCBF2_9CE4_8422_2325u64;
         let mut rename = strict;
         // Direct inputs by their stable names: renames only rustc's
         // per-link temporary directory, which a PE link names stably.
         let mut stable = strict;
+        // The stable names without rustc's codegen-unit objects, whose set
+        // changes as it repartitions a crate: a PE patch adds and removes
+        // those objects itself.
+        let mut churn = strict;
         let mut direct_inputs = direct_input_paths(&parsed.common.inputs);
         let mut next_direct = direct_inputs.next();
         for a in &argv {
@@ -238,6 +242,12 @@ fn run() -> std::result::Result<(), CliFailure> {
                 hash_byte(&mut stable, b);
             }
             hash_byte(&mut stable, 0);
+            if !(is_direct && named.ends_with(".rcgu.o")) {
+                for &b in named.as_bytes() {
+                    hash_byte(&mut churn, b);
+                }
+                hash_byte(&mut churn, 0);
+            }
             if is_direct {
                 // 0xff cannot occur in a UTF-8 command argument, so this is
                 // unambiguous with a literal path. Input count and position
@@ -260,6 +270,7 @@ fn run() -> std::result::Result<(), CliFailure> {
                     hash_byte(&mut strict, b);
                     hash_byte(&mut rename, b);
                     hash_byte(&mut stable, b);
+                    hash_byte(&mut churn, b);
                 }
             }
         }
@@ -267,6 +278,7 @@ fn run() -> std::result::Result<(), CliFailure> {
             strict ^ parsed.elf.dynamic.aux_hash,
             rename ^ parsed.elf.dynamic.aux_hash,
             stable ^ parsed.elf.dynamic.aux_hash,
+            churn ^ parsed.elf.dynamic.aux_hash,
         )
     };
     // RUSAGE_SELF resets in a forked child while the phase wall clock starts
@@ -502,13 +514,14 @@ fn run() -> std::result::Result<(), CliFailure> {
             1,
         )
     })?;
-    let (args_hash, rename_args_hash) =
+    let (args_hash, rename_args_hash, churn_args_hash) =
         if matches!(input_format, InputFormat::Coff | InputFormat::Macho) {
             let (mut strict, mut rename) = if input_format == InputFormat::Coff {
                 (args_hash, stable_args_hash)
             } else {
                 (args_hash, rename_args_hash)
             };
+            let mut churn = churn_args_hash;
             // Native worker discovery depends on the search environment even
             // with an explicit libLTO. File probes cover installation/replacement.
             for value in [
@@ -531,16 +544,18 @@ fn run() -> std::result::Result<(), CliFailure> {
                     for &b in value.as_encoded_bytes() {
                         hash_byte(&mut strict, b);
                         hash_byte(&mut rename, b);
+                        hash_byte(&mut churn, b);
                     }
                 }
                 hash_byte(&mut strict, 0);
                 hash_byte(&mut rename, 0);
+                hash_byte(&mut churn, 0);
             }
             // PE PDB module names include input paths, so the only renames a
             // PE relink accepts are those its stable input names hide.
-            (strict, rename)
+            (strict, rename, churn)
         } else {
-            (args_hash, rename_args_hash)
+            (args_hash, rename_args_hash, 0)
         };
     let cache_session = if input_format != InputFormat::Coff || parsed.elf.linking.incremental {
         bald_input_cache_state::open_for_output(
@@ -549,6 +564,7 @@ fn run() -> std::result::Result<(), CliFailure> {
             &parsed.common.output,
             args_hash,
             rename_args_hash,
+            churn_args_hash,
             input_format == InputFormat::Elf
                 && parsed.elf.linking.incremental
                 && !parsed.common.relocatable

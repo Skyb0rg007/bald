@@ -148,6 +148,7 @@ const _: [(); std::mem::size_of::<Option<&CacheSession<'_>>>()] =
 pub struct ArgumentIdentity {
     args_hash: u64,
     rename_args_hash: u64,
+    churn_args_hash: u64,
 }
 
 impl ArgumentIdentity {
@@ -157,6 +158,12 @@ impl ArgumentIdentity {
 
     pub fn rename_args_hash(self) -> u64 {
         self.rename_args_hash
+    }
+
+    /// The arguments without rustc's codegen-unit objects (PE only): a PE
+    /// patch keeps its own record of it, to add and remove those objects.
+    pub fn churn_args_hash(self) -> u64 {
+        self.churn_args_hash
     }
 }
 
@@ -352,8 +359,7 @@ impl<'link> CacheSession<'link> {
         output_path: PathBuf,
         name_hash_keys: &'link NameHashKeys,
         loaded: Option<Loaded<'link>>,
-        args_hash: u64,
-        rename_args_hash: u64,
+        arguments: ArgumentIdentity,
         incremental: bool,
     ) -> Self {
         Self {
@@ -362,10 +368,7 @@ impl<'link> CacheSession<'link> {
                 output_path,
                 name_hash_keys,
                 loaded,
-                arguments: ArgumentIdentity {
-                    args_hash,
-                    rename_args_hash,
-                },
+                arguments,
                 incremental,
             },
             recording: CacheRecording {
@@ -791,6 +794,7 @@ pub fn open_for_output<'link>(
     output: &Path,
     args_hash: u64,
     rename_args_hash: u64,
+    churn_args_hash: u64,
     incremental: bool,
 ) -> Option<CacheSession<'link>> {
     let path = match mode {
@@ -812,8 +816,11 @@ pub fn open_for_output<'link>(
         output.to_path_buf(),
         name_hash_keys,
         loaded,
-        args_hash.max(1),
-        rename_args_hash.max(1),
+        ArgumentIdentity {
+            args_hash: args_hash.max(1),
+            rename_args_hash: rename_args_hash.max(1),
+            churn_args_hash,
+        },
         incremental,
     ))
 }
@@ -936,8 +943,11 @@ mod tests {
             PathBuf::from("output"),
             names.keys(),
             None,
-            1,
-            1,
+            ArgumentIdentity {
+                args_hash: 1,
+                rename_args_hash: 1,
+                churn_args_hash: 0,
+            },
             false,
         );
         let handles = CacheHandles::new(Some(&session));

@@ -2311,3 +2311,75 @@ fn data_moves_when_all_its_users_are_re_placed() {
     let out = link_replacing(&t, &e, &[h.to_str().unwrap()]);
     assert_full(&out, "data an unchanged object uses");
 }
+
+/// rustc repartitioning a crate replaces codegen-unit objects with others
+/// of new names: the patch removes the old ones and adds the new, and a
+/// function that moved between them keeps its old address.
+#[test]
+fn codegen_units_coming_and_going_patch() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let unit = |name: &str, body: &str| {
+        let object = t.cc(&format!("{name}.c"), body);
+        let path = t.path(&format!("{name}.rcgu.o"));
+        fs::copy(&object, &path).unwrap();
+        path
+    };
+    let entry = t.cc(
+        "entry.c",
+        "int f(void);int g(void);static int (*volatile const p)(void)=g;int entry(void){return f()+p();}",
+    );
+    let first = unit("app.aaaa.1234567", "int f(void){return 40;}");
+    let second = unit("app.bbbb.1234567", "int g(void){return 2;}");
+    let link = |units: &[&Path]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args([
+                "--no-fork",
+                "--stats",
+                "/incremental",
+                "/entry:entry",
+                "/nodefaultlib",
+                "/debug:full",
+            ])
+            .arg(format!("/out:{}", t.path("app.exe").display()))
+            .arg(format!("/pdb:{}", t.path("app.pdb").display()))
+            .arg(&entry)
+            .args(units)
+            .env_remove("BALD_CACHE")
+            .output()
+            .unwrap();
+        assert_ok(&out);
+        out
+    };
+    link(&[&first, &second]);
+    assert_exit(&t, 42);
+    fs::remove_file(&second).unwrap();
+    let third = unit(
+        "app.cccc.7654321",
+        "int h(void){return 1;}int g(void){return 2+h();}",
+    );
+    let out = link(&[&first, &third]);
+    assert_patched(&out, "codegen units replaced");
+    assert_exit(&t, 43);
+    if has("llvm-pdbutil") {
+        assert_pdb_matches(&t);
+    }
+    // Later edits patch too, with the cache still naming the old units.
+    unit(
+        "app.cccc.7654321",
+        "int h(void){return 2;}int g(void){return 2+h();}",
+    );
+    assert_patched(&link(&[&first, &third]), "the new unit edited");
+    assert_exit(&t, 44);
+    t.cc(
+        "entry.c",
+        "int f(void);int g(void);static int (*volatile const p)(void)=g;int entry(void){return f()+p()+1;}",
+    );
+    assert_patched(&link(&[&first, &third]), "another object edited");
+    assert_exit(&t, 45);
+    if has("llvm-pdbutil") {
+        assert_pdb_matches(&t);
+    }
+}

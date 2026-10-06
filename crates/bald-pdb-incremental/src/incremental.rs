@@ -105,8 +105,9 @@ fn prepare_checked(
         .iter()
         .zip(&states)
         .map(|(c, s)| {
+            // A re-placing patch extends /names with what modules need.
             ensure!(
-                s.fresh || names(&c.input) == *s.names,
+                s.fresh || replacing || names(&c.input) == *s.names,
                 "module names changed"
             );
             let same = same_types(s.types, c.input.types);
@@ -131,10 +132,10 @@ fn prepare_checked(
                 continue;
             }
             let state = &mut states[i];
-            if state.fresh {
-                state.names = std::borrow::Cow::Owned(names(&change.input));
-                state.fresh = false;
-            }
+            // Names as they are now: a re-placing patch's modules may name
+            // new sources.
+            state.names = std::borrow::Cow::Owned(names(&change.input));
+            state.fresh = false;
             let (map, next) = types::append_graph(change.input.types, types, &state.map)?;
             types = next;
             state.owned = vec![false; map.records.len()];
@@ -233,12 +234,8 @@ fn prepare_checked(
         known += 1;
     }
     let added: Vec<&Change<'_>> = changes.iter().filter(|c| c.module >= known).collect();
-    if !added.is_empty() {
-        ensure!(
-            added.iter().enumerate().all(|(k, c)| c.module == known + k),
-            "new PDB modules out of order"
-        );
-        let strings = added.iter().flat_map(|c| {
+    if replacing {
+        let strings = changes.iter().flat_map(|c| {
             c.input
                 .sources
                 .iter()
@@ -251,6 +248,12 @@ fn prepare_checked(
             name_stream = extended;
             streams.insert(6, name_stream.clone());
         }
+    }
+    if !added.is_empty() {
+        ensure!(
+            added.iter().enumerate().all(|(k, c)| c.module == known + k),
+            "new PDB modules out of order"
+        );
         let first = reader.stream_count();
         let records: Vec<(&str, u16, u16)> = added
             .iter()
