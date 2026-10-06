@@ -3,7 +3,7 @@ use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_input_name::file_identity;
 #[cfg(unix)]
 use bald_input_name::metadata_identity;
-use bald_input_name::{MetadataIdentity, NH_KEY_WORDS, NameHashKeys};
+use bald_input_name::{MetadataIdentity, NH_KEY_WORDS, NameHashKeys, NoteTime};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, SectionId, SectionNameLength};
 use rustc_hash::FxHashMap;
@@ -374,8 +374,14 @@ fn align8(value: usize) -> Option<usize> {
 pub struct CacheNoteRecord<'a> {
     pub path: &'a str,
     pub size: u64,
-    pub mtime_ns: u64,
+    pub time: NoteTime,
     pub content_hash: u64,
+}
+
+/// A note's stamp field, from its mtime field: the stamp sits in the four
+/// bytes after the path length, twelve before the mtime.
+pub fn note_stamp_field_offset(mtime_field_offset: usize) -> usize {
+    mtime_field_offset - 12
 }
 
 pub fn cache_notes_encoded_len<N, M, D, NP, MP, DP>(
@@ -455,8 +461,9 @@ where
         let record_end = offset.checked_add(NOTE_RECORD_HEADER_LEN)?;
         data.get(offset..record_end)?;
         put_u32(data, offset, path_len);
+        put_u32(data, offset + 4, note.time.stamp);
         put_u64(data, offset + 8, note.size);
-        put_u64(data, offset + 16, note.mtime_ns);
+        put_u64(data, offset + 16, note.time.mtime_ns);
         put_u64(data, offset + 24, note.content_hash);
         let path_end = record_end.checked_add(note.path.len())?;
         data.get_mut(record_end..path_end)?
@@ -479,6 +486,7 @@ pub struct CacheNoteView<'a> {
     pub path: &'a str,
     pub size: u64,
     pub mtime_ns: u64,
+    pub stamp: u32,
     pub content_hash: u64,
     pub size_field_offset: usize,
     pub mtime_field_offset: usize,
@@ -563,6 +571,7 @@ impl<'a> CacheNotesCursor<'a> {
             path,
             size: rd_u64(self.data, record_offset + 8)?,
             mtime_ns: rd_u64(self.data, record_offset + 16)?,
+            stamp: rd_u32(self.data, record_offset + 4)?,
             content_hash: rd_u64(self.data, record_offset + 24)?,
             size_field_offset: field_offset(8)?,
             mtime_field_offset: field_offset(16)?,
@@ -915,7 +924,10 @@ mod wire_format_tests {
             [CacheNoteRecord {
                 path: "object.o",
                 size: 10,
-                mtime_ns: 20,
+                time: NoteTime {
+                    mtime_ns: 20,
+                    stamp: 40,
+                },
                 content_hash: 30,
             }]
             .into_iter(),
@@ -936,6 +948,12 @@ mod wire_format_tests {
         assert_eq!(note.path, "object.o");
         assert_eq!(note.size_field_offset, file_offset + 24);
         assert_eq!(note.mtime_field_offset, file_offset + 32);
+        assert_eq!(note.stamp, 40);
+        assert_eq!(
+            note_stamp_field_offset(note.mtime_field_offset),
+            file_offset + 20
+        );
+        assert_eq!(rd_u32(&data, 20), Some(40));
         assert_eq!(note.content_hash_field_offset, file_offset + 40);
         assert_eq!(note.path_field_offset, file_offset + 48);
         assert_eq!(cursor.next_path().unwrap().path, "missing.a");

@@ -371,9 +371,11 @@ their own sections below.
 - **Parse cache.** `<output>.bald-cache` stores validated parse-derived
   tables. `BALD_CACHE=0` disables reuse; `BALD_CACHE=/path/shared.cache`
   shares tables across outputs and concurrent links. Stale or corrupt data
-  triggers a full link. File identity uses size, nanosecond mtime and a
-  content check when timestamps change. A file rewritten with different bytes
-  but identical size and mtime is treated as unchanged.
+  triggers a full link. An input counts as unchanged when its size,
+  nanosecond mtime, inode and ctime all match what the cache recorded. When
+  only the times or inode moved, an XXH3 content check decides. Inputs
+  changed within a timestamp tick of being read are always content-checked
+  on the next link.
 - Fast paths are taken only when the result is byte-identical to a full
   relink.
 - **Null links.** When nothing changed (including byte-identical inputs with

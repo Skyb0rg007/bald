@@ -5,7 +5,7 @@ use bald_input_cache_format::{CacheEntryRecord, Loaded};
 use bald_input_cache_io::read_stable_patch_candidate;
 use bald_input_cache_patch::PatchFile;
 use bald_input_fingerprint::probe_hash;
-use bald_input_name::MetadataIdentity;
+use bald_input_name::{MetadataIdentity, NoteTime};
 use bald_performance_policy::fast_relink::{InspectionRoute, PRODUCTION as FAST_RELINK_POLICY};
 
 pub(crate) struct Inspection<P> {
@@ -25,7 +25,7 @@ impl<P> Default for Inspection<P> {
 /// What a changed input becomes: its cache check, new bytes, new content
 /// hash and proven timestamp in; a patch, or `None` to refuse, out.
 pub(crate) type Build<'a, P> =
-    dyn Fn(&FileCheck<'_>, InputBytes, u64, Option<u64>) -> Option<P> + Sync + 'a;
+    dyn Fn(&FileCheck<'_>, InputBytes, u64, Option<NoteTime>) -> Option<P> + Sync + 'a;
 
 /// How a proof reads changed inputs: at most `limit` bytes in all, and
 /// mapped rather than copied when `map`.
@@ -91,13 +91,13 @@ fn read_candidate(
     check: &FileCheck<'_>,
     observed: Option<MetadataIdentity>,
     reads: Reads,
-) -> Option<(InputBytes, Option<u64>)> {
+) -> Option<(InputBytes, Option<NoteTime>)> {
     if reads.map {
         return map_candidate(check.path, observed, reads.limit);
     }
     if let Some(observed) = observed {
-        let (data, mtime_ns) = read_stable_patch_candidate(check.path, observed, reads.limit)?;
-        Some((InputBytes::Read(data), Some(mtime_ns)))
+        let (data, time) = read_stable_patch_candidate(check.path, observed, reads.limit)?;
+        Some((InputBytes::Read(data), Some(time)))
     } else {
         Some((InputBytes::Read(std::fs::read(check.path).ok()?), None))
     }
@@ -110,7 +110,7 @@ fn map_candidate(
     path: &str,
     observed: Option<MetadataIdentity>,
     limit: u64,
-) -> Option<(InputBytes, Option<u64>)> {
+) -> Option<(InputBytes, Option<NoteTime>)> {
     let file = std::fs::File::open(path).ok()?;
     let before = bald_input_cache_io::stat_file(&file)?;
     if before.size > limit || observed.is_some_and(|observed| observed != before) {
@@ -119,11 +119,11 @@ fn map_candidate(
     // SAFETY: a read-only view of an input, as every link takes; a later
     // change to the file is a change to the link's inputs.
     let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
-    let after = bald_input_cache_io::stat_file(&file)?;
+    let (after, time) = bald_input_cache_io::stat_file_timed(&file)?;
     if map.len() as u64 != before.size || after != before {
         return None;
     }
-    Some((InputBytes::Mapped(map), observed.map(|_| after.mtime_ns)))
+    Some((InputBytes::Mapped(map), observed.map(|_| time)))
 }
 
 pub(crate) fn inspect<P: Send>(
@@ -160,7 +160,7 @@ fn inspect_candidate<P>(
     build: &Build<'_, P>,
 ) -> Option<Inspected<P>> {
     let check = candidate.check;
-    let (data, verified_mtime_ns) = read_candidate(check, observed, limit)?;
+    let (data, verified_time) = read_candidate(check, observed, limit)?;
     let new_content_hash = probe_hash(&data);
     if candidate.kind == CandidateKind::SameSize {
         if data.len() as u64 != check.size {
@@ -170,14 +170,14 @@ fn inspect_candidate<P>(
             return Some(Inspected::Repair(cache_repair(
                 loaded,
                 check,
-                verified_mtime_ns,
+                verified_time,
             )));
         }
     }
     if !can_patch {
         return None;
     }
-    let patch_file = build(check, data, new_content_hash, verified_mtime_ns)?;
+    let patch_file = build(check, data, new_content_hash, verified_time)?;
     Some(Inspected::Patch(patch_file))
 }
 
@@ -247,14 +247,14 @@ fn inspect_bulk_rename<P: Send>(
     use rayon::prelude::*;
     enum RenameProbe {
         Repair(CacheMtimeRepair),
-        Changed(usize, InputBytes, u64, Option<u64>),
+        Changed(usize, InputBytes, u64, Option<NoteTime>),
     }
     let probed: Option<Vec<RenameProbe>> = candidates
         .par_iter()
         .enumerate()
         .map(|(index, candidate)| {
             let check = candidate.check;
-            let (data, verified_mtime_ns) = read_candidate(check, candidate.observed, limit)?;
+            let (data, verified_time) = read_candidate(check, candidate.observed, limit)?;
             let content_hash = probe_hash(&data);
             if candidate.kind == CandidateKind::SameSize
                 && data.len() as u64 == check.size
@@ -263,14 +263,14 @@ fn inspect_bulk_rename<P: Send>(
                 Some(RenameProbe::Repair(cache_repair(
                     loaded,
                     check,
-                    verified_mtime_ns,
+                    verified_time,
                 )))
             } else {
                 Some(RenameProbe::Changed(
                     index,
                     data,
                     content_hash,
-                    verified_mtime_ns,
+                    verified_time,
                 ))
             }
         })
@@ -300,7 +300,7 @@ fn inspect_bulk_rename<P: Send>(
 fn cache_repair(
     loaded: &Loaded<'_>,
     candidate: &FileCheck<'_>,
-    verified_mtime_ns: Option<u64>,
+    verified_time: Option<NoteTime>,
 ) -> CacheMtimeRepair {
     CacheMtimeRepair {
         path: candidate.path.to_owned(),
@@ -310,7 +310,7 @@ fn cache_repair(
             .then(|| loaded.index.get(candidate.cache_path.as_bytes()))
             .flatten()
             .and_then(|entry| CacheEntryRecord::mtime_field_offset(entry.entry_off)),
-        verified_mtime_ns,
+        verified_time,
     }
 }
 
@@ -320,7 +320,7 @@ pub(crate) fn build_patch_file(
     candidate: &FileCheck<'_>,
     data: InputBytes,
     new_content_hash: u64,
-    verified_mtime_ns: Option<u64>,
+    verified_time: Option<NoteTime>,
 ) -> Option<PatchFile> {
     let cached = loaded
         .index
@@ -349,7 +349,7 @@ pub(crate) fn build_patch_file(
         },
         data.into_vec(),
         new_content_hash,
-        verified_mtime_ns,
+        verified_time,
         output,
     )
 }

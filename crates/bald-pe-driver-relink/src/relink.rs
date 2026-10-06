@@ -284,7 +284,7 @@ fn patch(
     timer: &mut bald_timing::Timer,
     stats: bool,
 ) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
-    use bald_input_cache_format::DecodedCacheNotes;
+    use bald_input_cache_format::{DecodedCacheNotes, note_stamp_field_offset};
     use bald_input_cache_io::read_stable_patch_candidate;
     use bald_input_fingerprint::probe_hash;
     use bald_pe_incremental::incremental;
@@ -352,8 +352,12 @@ fn patch(
         }
         let path = current.get(name.as_ref()).copied().unwrap_or(note.path);
         renamed |= path != note.path;
-        let (_, id) = stat_path(Path::new(path)).ok_or_else(|| format!("{path} is gone"))?;
-        if id.size == note.size && id.mtime_ns == note.mtime_ns {
+        let (metadata, id) = stat_path(Path::new(path)).ok_or_else(|| format!("{path} is gone"))?;
+        let stat_time = bald_input_name::note_time(&metadata);
+        if id.size == note.size
+            && stat_time.mtime_ns == note.mtime_ns
+            && stat_time.stamp == note.stamp
+        {
             continue;
         }
         // Rebuilt Debug static libraries run to hundreds of MiB each.
@@ -364,7 +368,7 @@ fn patch(
         }
         // Map large inputs (rebuilt Debug libraries): the patches compare
         // their objects' digests, so their whole-file hash is not needed.
-        let (data, mtime, digest) = if id.size >= 4 << 20 {
+        let (data, time, digest) = if id.size >= 4 << 20 {
             let map = std::fs::File::open(path)
                 .ok()
                 .filter(|file| bald_input_cache_io::stat_file(file) == Some(id))
@@ -374,18 +378,29 @@ fn patch(
                 .ok_or_else(|| format!("{path} changed while it was read"))?;
             (
                 InputBytes::Mapped(map),
-                id.mtime_ns,
+                stat_time,
                 bald_input_fingerprint::UNKNOWN_CONTENT_HASH,
             )
         } else {
-            let (data, mtime) = read_stable_patch_candidate(path, id, BUDGET)
+            let (data, time) = read_stable_patch_candidate(path, id, BUDGET)
                 .ok_or_else(|| format!("{path} changed while it was read"))?;
             let digest = probe_hash(&data);
-            (InputBytes::Owned(data), mtime, digest)
+            (InputBytes::Owned(data), time, digest)
         };
-        repairs.push((note.size_field_offset, data.as_ref().len() as u64));
-        repairs.push((note.mtime_field_offset, mtime));
-        repairs.push((note.content_hash_field_offset, digest));
+        let size = data.as_ref().len() as u64;
+        repairs.push((note.size_field_offset, size.to_le_bytes().to_vec()));
+        repairs.push((
+            note.mtime_field_offset,
+            time.mtime_ns.to_le_bytes().to_vec(),
+        ));
+        repairs.push((
+            note_stamp_field_offset(note.mtime_field_offset),
+            time.stamp.to_le_bytes().to_vec(),
+        ));
+        repairs.push((
+            note.content_hash_field_offset,
+            digest.to_le_bytes().to_vec(),
+        ));
         // An unknown hash (an unhashed large input) proves nothing.
         if digest == bald_input_fingerprint::UNKNOWN_CONTENT_HASH || digest != note.content_hash {
             changed.insert(name.into_owned(), data);
@@ -621,7 +636,8 @@ struct Commit<'r, 'c, 'k, 'v, 'a> {
     /// State files to rewrite in place from an offset to their new end.
     tails: Vec<(PathBuf, u64, Vec<u8>)>,
     removes: Vec<PathBuf>,
-    repairs: Vec<(usize, u64)>,
+    /// Cache note fields to rewrite: an offset and its little-endian bytes.
+    repairs: Vec<(usize, Vec<u8>)>,
     renamed: bool,
     old_args_hash: u64,
     args: bald_input_cache_state::ArgumentIdentity,
@@ -710,8 +726,8 @@ fn commit(
             let _ = std::fs::remove_file(path);
         }
         timer.phase("pe-patch-state");
-        for &(at, value) in &c.repairs {
-            valid &= write_all_at(&cache_file, &value.to_le_bytes(), at as u64).is_ok();
+        for (at, bytes) in &c.repairs {
+            valid &= write_all_at(&cache_file, bytes, *at as u64).is_ok();
         }
         valid &= proof_path(c.cache)
             .zip(output_proof(&request.side_outputs()))

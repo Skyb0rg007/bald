@@ -1193,6 +1193,7 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-cache-patch",
  "bald-input-cache-state",
+ "bald-input-name",
  "bald-performance-policy",
  "memmap2",
 ]
@@ -1202,6 +1203,7 @@ name = "bald-fast-relink-plan"
 version = "0.1.0"
 dependencies = [
  "bald-input-cache-patch",
+ "bald-input-name",
 ]
 
 [[package]]
@@ -1496,6 +1498,7 @@ dependencies = [
  "bald-elf64-view",
  "bald-input-cache-fingerprint",
  "bald-input-fingerprint",
+ "bald-input-name",
  "bald-input-types",
 ]
 

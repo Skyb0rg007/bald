@@ -1,5 +1,6 @@
 use bald_fast_relink_plan::CacheRenamePlan;
 use bald_input_cache_format::{CacheNotesCursor, DecodedCacheNotes, Loaded};
+use bald_input_name::NoteTime;
 
 pub(crate) struct InputManifest<'link> {
     pub files: Vec<FileCheck<'link>>,
@@ -15,11 +16,21 @@ pub(crate) struct FileCheck<'link> {
     pub renamed: bool,
     pub size: u64,
     pub mtime_ns: u64,
+    pub stamp: u32,
     pub chash: u64,
     pub size_field_off: usize,
     pub mtime_field_off: usize,
     pub chash_field_off: usize,
     pub path_field_off: usize,
+}
+
+impl FileCheck<'_> {
+    pub fn time(&self) -> NoteTime {
+        NoteTime {
+            mtime_ns: self.mtime_ns,
+            stamp: self.stamp,
+        }
+    }
 }
 
 pub(crate) fn decode<'arg: 'link, 'link>(
@@ -44,6 +55,7 @@ pub(crate) fn decode<'arg: 'link, 'link>(
             renamed: false,
             size: note.size,
             mtime_ns: note.mtime_ns,
+            stamp: note.stamp,
             chash: note.content_hash,
             size_field_off: note.size_field_offset,
             mtime_field_off: note.mtime_field_offset,

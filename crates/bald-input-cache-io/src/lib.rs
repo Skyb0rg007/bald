@@ -1,6 +1,6 @@
 #[cfg(windows)]
 use bald_input_name::file_identity;
-use bald_input_name::{MetadataIdentity, metadata_identity};
+use bald_input_name::{MetadataIdentity, NoteTime, metadata_identity, note_time};
 
 /// Whether the file's mtime can still move when its dirty pages are written
 /// back. Local Linux filesystems stamp mtime at the write fault, so a
@@ -62,15 +62,17 @@ pub fn stat_id(md: &std::fs::Metadata) -> MetadataIdentity {
 }
 
 pub fn stat_file(file: &std::fs::File) -> Option<MetadataIdentity> {
+    stat_file_timed(file).map(|(identity, _)| identity)
+}
+
+/// `stat_file`, with the timestamps a relink cache records from the same stat.
+pub fn stat_file_timed(file: &std::fs::File) -> Option<(MetadataIdentity, NoteTime)> {
     let metadata = file.metadata().ok()?;
     #[cfg(unix)]
-    {
-        Some(stat_id(&metadata))
-    }
+    let identity = stat_id(&metadata);
     #[cfg(windows)]
-    {
-        file_identity(file, &metadata)
-    }
+    let identity = file_identity(file, &metadata)?;
+    Some((identity, note_time(&metadata)))
 }
 
 pub fn stat_path(path: &std::path::Path) -> Option<(std::fs::Metadata, MetadataIdentity)> {
@@ -162,7 +164,7 @@ pub fn touch_modified(path: &std::path::Path) -> std::io::Result<()> {
 }
 
 /// Read one large-batch patch candidate while proving that the opened file did
-/// not change under us. The verified mtime can then be committed directly;
+/// not change under us. The verified times can then be committed directly;
 /// re-statting every patched path after the parallel proof would serialize the
 /// batch again and could accidentally record a replacement we never read.
 #[inline(never)]
@@ -170,7 +172,7 @@ pub fn read_stable_patch_candidate(
     path: &str,
     before: MetadataIdentity,
     max_bytes: u64,
-) -> Option<(Vec<u8>, u64)> {
+) -> Option<(Vec<u8>, NoteTime)> {
     use std::io::Read;
     let mut file = std::fs::File::open(path).ok()?;
     if before.size > max_bytes {
@@ -189,11 +191,11 @@ pub fn read_stable_patch_candidate(
     if file.read(&mut extra).ok()? != 0 {
         return None;
     }
-    let after = stat_file(&file)?;
+    let (after, time) = stat_file_timed(&file)?;
     if before != after {
         return None;
     }
-    Some((data, after.mtime_ns))
+    Some((data, time))
 }
 
 #[cfg(test)]
@@ -249,9 +251,9 @@ mod stable_read_tests {
         let replacement = std::env::temp_dir().join(format!("{stem}-replacement"));
         std::fs::write(&path, b"old").unwrap();
         let before = stat_file(&std::fs::File::open(&path).unwrap()).unwrap();
-        let (data, mtime) = read_stable_patch_candidate(path.to_str().unwrap(), before, 3).unwrap();
+        let (data, time) = read_stable_patch_candidate(path.to_str().unwrap(), before, 3).unwrap();
         assert_eq!(data, b"old");
-        assert_eq!(mtime, before.mtime_ns);
+        assert_eq!(time.mtime_ns, before.mtime_ns);
 
         // Same path and length, different inode: the stat sweep's proof no
         // longer describes the descriptor that would be read.

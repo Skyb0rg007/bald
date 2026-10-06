@@ -310,7 +310,7 @@ pub struct PatchFile {
     pub new_chash: u64,
     /// Metadata proven stable across the parallel object read. Large mapped
     /// commits use it directly instead of re-statting every path serially.
-    pub verified_mtime_ns: Option<u64>,
+    pub verified_time: Option<bald_input_name::NoteTime>,
 }
 
 #[repr(C)]
@@ -447,7 +447,7 @@ pub fn build_patch_file(
     c: &PatchCandidate,
     data: Vec<u8>,
     new_chash: u64,
-    verified_mtime_ns: Option<u64>,
+    verified_time: Option<bald_input_name::NoteTime>,
     output: &[u8],
 ) -> Option<PatchFile> {
     let cached = cached?;
@@ -945,7 +945,7 @@ pub fn build_patch_file(
         note_chash_off: c.chash_field_off,
         entry_mtime_off: cached.entry_mtime_off,
         new_chash,
-        verified_mtime_ns,
+        verified_time,
     })
 }
 

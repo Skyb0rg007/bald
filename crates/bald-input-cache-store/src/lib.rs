@@ -474,7 +474,7 @@ fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Resu
             .map(|(note, &content_hash)| CacheNoteRecord {
                 path: note.path.as_str(),
                 size: note.size,
-                mtime_ns: note.mtime_ns,
+                time: note.time,
                 content_hash,
             }),
         misses.iter().map(String::as_str),

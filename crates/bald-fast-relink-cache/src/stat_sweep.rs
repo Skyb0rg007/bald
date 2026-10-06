@@ -1,6 +1,6 @@
 use crate::manifest::{FileCheck, InputManifest};
 use bald_input_cache_io::stat_id;
-use bald_input_name::MetadataIdentity;
+use bald_input_name::{MetadataIdentity, note_time};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum CandidateKind {
@@ -83,9 +83,10 @@ fn file_verdict(check: &FileCheck<'_>) -> (FileVerdict, Option<MetadataIdentity>
         return (FileVerdict::Error, None);
     };
     let identity = stat_id(&metadata);
+    let time = note_time(&metadata);
     let verdict = if identity.size != check.size {
         FileVerdict::Candidate(CandidateKind::SizeChanged)
-    } else if !check.renamed && identity.mtime_ns == check.mtime_ns {
+    } else if !check.renamed && time == check.time() {
         FileVerdict::Unchanged
     } else {
         FileVerdict::Candidate(CandidateKind::SameSize)

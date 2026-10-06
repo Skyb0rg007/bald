@@ -81,7 +81,7 @@ pub struct CacheMtimeRepair {
     pub entry_mtime_off: Option<usize>,
     /// Present when a stable file-handle read already proved the timestamp.
     /// Small serial probes deliberately defer the final stat to commit time.
-    pub verified_mtime_ns: Option<u64>,
+    pub verified_time: Option<bald_input_name::NoteTime>,
 }
 
 /// Same-length cache-file path replacements for a positional rename hit.
@@ -114,7 +114,7 @@ pub struct ChangedInput {
     pub data: &'static [u8],
     pub content_hash: u64,
     /// Present when a stable file-handle read proved the timestamp.
-    pub verified_mtime_ns: Option<u64>,
+    pub verified_time: Option<bald_input_name::NoteTime>,
     pub note_size_off: usize,
     pub note_mtime_off: usize,
     pub note_chash_off: usize,

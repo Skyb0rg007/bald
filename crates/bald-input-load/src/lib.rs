@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use memmap2::Mmap;
 
 use bald_input_cache_state as cache;
-use bald_input_name::metadata_identity;
+use bald_input_name::{NoteTime, note_time_now};
 use bald_input_storage::LinkStorage;
 #[cfg(target_os = "linux")]
 use rustc_hash::FxHashMap;
@@ -375,13 +375,16 @@ fn mmap_input_meta_impl<'link>(
     let meta = (context.cache_recorder().is_enabled() || prefer_known_len)
         .then(|| file.metadata().ok())
         .flatten();
-    let mtime_ns = if context.cache_recorder().is_enabled() {
-        meta.as_ref()
-            .map(|metadata| metadata_identity(metadata).mtime_ns)
-            .unwrap_or(0)
+    let time = if context.cache_recorder().is_enabled() {
+        meta.as_ref().map(note_time_now)
     } else {
-        0
+        None
     };
+    let time = time.unwrap_or(NoteTime {
+        mtime_ns: 0,
+        stamp: 0,
+    });
+    let mtime_ns = time.mtime_ns;
     let known_len = meta.as_ref().and_then(|m| usize::try_from(m.len()).ok());
     let (data, content_hash) =
         mmap_opened_hinted(context, path, &file, known_len, meta.as_ref(), size_hint)?;
@@ -391,7 +394,7 @@ fn mmap_input_meta_impl<'link>(
         context.cache_recorder(),
         &path.to_string_lossy(),
         data,
-        mtime_ns,
+        time,
         content_hash,
     );
     Ok((data, mtime_ns))

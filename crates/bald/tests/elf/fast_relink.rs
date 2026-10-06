@@ -98,6 +98,60 @@ fn fast_relink_null_and_touch() {
 }
 
 #[test]
+fn same_size_edits_that_keep_the_mtime_still_relink() {
+    if !x86_64_host() {
+        return;
+    }
+    // `cp -p` rewrites a file in place and restores its mtime; `rsync -a`
+    // renames a new file into place with the old mtime. Size and mtime alone
+    // would call either input unchanged and null-link a stale output.
+    for rename in [false, true] {
+        let mut t = TestDir::new();
+        t.compile("a.s", FAST_A_ASM, &[]);
+        t.compile("start.s", FAST_START_ASM, &[]);
+        let (exe, out) = t.link(&["--no-fork", "--stats"]);
+        assert_verdict(&out, "full");
+        assert_eq!(run(&exe).status.code(), Some(0x2a));
+
+        let object = t.path("a.o");
+        let mtime = std::fs::metadata(&object).unwrap().modified().unwrap();
+        let mut bytes = std::fs::read(&object).unwrap();
+        let imm = bytes
+            .windows(5)
+            .position(|w| w == [0xb8, 0x2a, 0, 0, 0])
+            .expect("movl $0x2a, %eax");
+        bytes[imm + 1] = 0x2b;
+        let written = if rename {
+            t.path("a.o.new")
+        } else {
+            object.clone()
+        };
+        std::fs::write(&written, &bytes).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&written)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        if rename {
+            std::fs::rename(&written, &object).unwrap();
+        }
+        assert_eq!(
+            std::fs::metadata(&object).unwrap().modified().unwrap(),
+            mtime
+        );
+
+        let (exe, out) = t.link(&["--no-fork", "--stats"]);
+        assert_eq!(
+            run(&exe).status.code(),
+            Some(0x2b),
+            "rename={rename}: stale output\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
 fn fast_relink_patch_matches_scratch_link() {
     if !x86_64_host() {
         return;

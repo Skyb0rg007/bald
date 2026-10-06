@@ -464,6 +464,72 @@ pub fn metadata_identity(md: &std::fs::Metadata) -> MetadataIdentity {
     }
 }
 
+/// The timestamps a relink cache records for an input: its mtime, and a
+/// stamp of what replacing it at the same size and mtime still changes (a
+/// file renamed into place has a new inode; any write, even one restoring
+/// the mtime as `cp -p` does, moves the ctime). A differing stamp sends the
+/// input to the content check rather than counting it unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoteTime {
+    pub mtime_ns: u64,
+    pub stamp: u32,
+}
+
+#[cfg(unix)]
+pub fn note_time(md: &std::fs::Metadata) -> NoteTime {
+    use std::os::unix::fs::MetadataExt;
+    let ctime_ns = (md.ctime() as u64)
+        .wrapping_mul(1_000_000_000)
+        .wrapping_add(md.ctime_nsec() as u64);
+    NoteTime {
+        mtime_ns: metadata_identity(md).mtime_ns,
+        stamp: fold_stamp(md.ino(), ctime_ns),
+    }
+}
+
+/// Windows has no ctime: a replacement shows as a new creation time.
+#[cfg(windows)]
+pub fn note_time(md: &std::fs::Metadata) -> NoteTime {
+    use std::os::windows::fs::MetadataExt;
+    NoteTime {
+        mtime_ns: metadata_identity(md).mtime_ns,
+        stamp: fold_stamp(md.creation_time(), 0),
+    }
+}
+
+/// `note_time`, for a file stat-ed just now. A file changed within a
+/// timestamp tick of the stat could change again, at the same size, without
+/// moving its times (git's "racily clean" index entries): its stamp is
+/// recorded as zero, which sends it to the content check next time.
+pub fn note_time_now(md: &std::fs::Metadata) -> NoteTime {
+    /// Wider than a kernel timestamp tick (a jiffy, up to 10 ms).
+    const RACY: std::time::Duration = std::time::Duration::from_millis(25);
+    let mut time = note_time(md);
+    let changed = changed_at(md);
+    if changed.is_none_or(|changed| changed.elapsed().map_or(true, |age| age < RACY)) {
+        time.stamp = 0;
+    }
+    time
+}
+
+#[cfg(unix)]
+fn changed_at(md: &std::fs::Metadata) -> Option<std::time::SystemTime> {
+    use std::os::unix::fs::MetadataExt;
+    let seconds = u64::try_from(md.ctime()).ok()?;
+    let nanos = u32::try_from(md.ctime_nsec()).ok()?;
+    std::time::UNIX_EPOCH.checked_add(std::time::Duration::new(seconds, nanos))
+}
+
+#[cfg(windows)]
+fn changed_at(md: &std::fs::Metadata) -> Option<std::time::SystemTime> {
+    md.modified().ok()
+}
+
+fn fold_stamp(a: u64, b: u64) -> u32 {
+    let mixed = (a ^ b.rotate_left(29)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    (mixed >> 32) as u32
+}
+
 /// Strong by-handle identity for race-sensitive cache proofs. The ordinary
 /// metadata helper above stays cheap for mtime-only input bookkeeping.
 #[cfg(windows)]

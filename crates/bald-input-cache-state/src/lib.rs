@@ -448,7 +448,7 @@ impl<'link> CacheSession<'link> {
 pub struct Note<'link> {
     pub path: String,
     pub size: u64,
-    pub mtime_ns: u64,
+    pub time: bald_input_name::NoteTime,
     pub data: &'link [u8],
     /// The file's hash, when `data` is a big-endian object transcoded in place.
     pub content_hash: Option<u64>,
@@ -458,14 +458,14 @@ pub fn note_input<'link>(
     cache: CacheRecorder<'link>,
     path: &str,
     data: &'link [u8],
-    mtime_ns: u64,
+    time: bald_input_name::NoteTime,
     content_hash: Option<u64>,
 ) {
     if let Some(session) = cache.0 {
         session.recording.notes.lock_ignoring_poison().push(Note {
             path: path.to_owned(),
             size: data.len() as u64,
-            mtime_ns,
+            time,
             data,
             content_hash,
         });

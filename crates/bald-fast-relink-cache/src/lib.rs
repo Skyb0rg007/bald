@@ -101,7 +101,7 @@ pub fn foreign_relink<'arg>(
                 cache_path: check.cache_path.to_owned(),
                 data: data.leak(),
                 content_hash: hash,
-                verified_mtime_ns: mtime,
+                verified_time: mtime,
                 note_size_off: check.size_field_off,
                 note_mtime_off: check.mtime_field_off,
                 note_chash_off: check.chash_field_off,

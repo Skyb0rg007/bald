@@ -1,10 +1,11 @@
 //! Cache and output bookkeeping committed after a fast-relink proof is accepted.
 
 use bald_fast_relink_plan::{CacheRenamePlan, CacheUpdatePlan, FastPatchPlan, ForeignChanges};
-use bald_input_cache_format::{CacheHeader, CacheHeaderPatch};
+use bald_input_cache_format::{CacheHeader, CacheHeaderPatch, note_stamp_field_offset};
 use bald_input_cache_io::{stat_id, stat_path, touch_modified, write_at};
 use bald_input_cache_patch::{PatchMode, PatchPlan};
 use bald_input_cache_state::{CacheCommit, mark_fast_relink_committed, settle_output_best_effort};
+use bald_input_name::{NoteTime, note_time};
 
 /// Accept a null-relink proof, apply its cache bookkeeping, and make the link
 /// observable by bumping the output timestamp.
@@ -87,8 +88,8 @@ pub fn commit_foreign(cache: CacheCommit<'_>, plan: &ForeignChanges) {
     let mut write = |offset, bytes: &[u8]| write_exact_at(&file, bytes, offset);
     let mut fields_valid = write_repair_fields(&plan.cache, &mut write);
     for input in &plan.files {
-        if let Some(mtime_ns) = current_mtime_ns(input.verified_mtime_ns, &input.path) {
-            fields_valid &= write(input.note_mtime_off, &mtime_ns.to_le_bytes());
+        if let Some(time) = current_time(input.verified_time, &input.path) {
+            fields_valid &= write_note_time(&mut write, input.note_mtime_off, time);
         }
         fields_valid &= write(input.note_chash_off, &input.content_hash.to_le_bytes());
         fields_valid &= write(
@@ -110,14 +111,27 @@ pub fn commit_foreign(cache: CacheCommit<'_>, plan: &ForeignChanges) {
     }
 }
 
-/// The timestamp to record for an input: the one a stable read already
-/// proved, or else the file's current one.
-fn current_mtime_ns(verified: Option<u64>, path: &str) -> Option<u64> {
+/// The times to record for an input: the ones a stable read already proved,
+/// or else the file's current ones.
+fn current_time(verified: Option<NoteTime>, path: &str) -> Option<NoteTime> {
     verified.or_else(|| {
         std::fs::metadata(path)
             .ok()
-            .map(|metadata| stat_id(&metadata).mtime_ns)
+            .map(|metadata| note_time(&metadata))
     })
+}
+
+/// Write a note's mtime and the stamp beside it.
+fn write_note_time(
+    write: &mut impl FnMut(usize, &[u8]) -> bool,
+    note_mtime_off: usize,
+    time: NoteTime,
+) -> bool {
+    write(note_mtime_off, &time.mtime_ns.to_le_bytes())
+        & write(
+            note_stamp_field_offset(note_mtime_off),
+            &time.stamp.to_le_bytes(),
+        )
 }
 
 /// Write each repaired input timestamp through `write(offset, bytes)`.
@@ -129,13 +143,12 @@ fn write_repair_fields(
     // proof on the next invocation; it cannot produce an incorrect fast hit.
     let mut valid = true;
     for repair in &plan.repairs {
-        let Some(mtime_ns) = current_mtime_ns(repair.verified_mtime_ns, &repair.path) else {
+        let Some(time) = current_time(repair.verified_time, &repair.path) else {
             continue;
         };
-        let bytes = mtime_ns.to_le_bytes();
-        valid &= write(repair.note_mtime_off, &bytes);
+        valid &= write_note_time(write, repair.note_mtime_off, time);
         if let Some(offset) = repair.entry_mtime_off {
-            valid &= write(offset, &bytes);
+            valid &= write(offset, &time.mtime_ns.to_le_bytes());
         }
     }
     valid
@@ -166,10 +179,9 @@ fn write_cache_rename_fields(file: &std::fs::File, plan: &CacheRenamePlan) -> bo
 fn write_patch_fields(plan: &PatchPlan, write: &mut impl FnMut(usize, &[u8]) -> bool) -> bool {
     let mut valid = true;
     for patch_file in &plan.files {
-        if let Some(mtime_ns) = current_mtime_ns(patch_file.verified_mtime_ns, &patch_file.path) {
-            let bytes = mtime_ns.to_le_bytes();
-            valid &= write(patch_file.note_mtime_off, &bytes);
-            valid &= write(patch_file.entry_mtime_off, &bytes);
+        if let Some(time) = current_time(patch_file.verified_time, &patch_file.path) {
+            valid &= write_note_time(write, patch_file.note_mtime_off, time);
+            valid &= write(patch_file.entry_mtime_off, &time.mtime_ns.to_le_bytes());
         }
         valid &= write(
             patch_file.note_chash_off,
