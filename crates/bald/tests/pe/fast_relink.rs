@@ -2273,6 +2273,37 @@ fn used_data_moving_between_objects_keeps_its_address() {
     assert_exit(&t, 43);
 }
 
+/// A name a patch added may go again when every object using it, all laid
+/// out by patches, changes with it.
+#[test]
+fn names_patches_added_can_go() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let a = |body: &str| t.cc("a.c", body);
+    let b = |body: &str| t.cc("b.c", body);
+    let objects = [
+        t.cc(
+            "entry.c",
+            "int fa(void);int fb(void);int entry(void){return fa()+fb();}",
+        ),
+        a("int fa(void){return 1;}"),
+        b("int fb(void){return 1;}"),
+    ];
+    let refs: Vec<&Path> = objects.iter().map(PathBuf::as_path).collect();
+    link_nopdb(&t, &refs);
+    assert_exit(&t, 2);
+    a("int fresh(void){return 40;}int fa(void){return 1;}");
+    b("int fresh(void);int fb(void){return fresh()+1;}");
+    assert_patched(&link_nopdb(&t, &refs), "a new name");
+    assert_exit(&t, 42);
+    a("int fa(void){return 2;}");
+    b("int fb(void){return 1;}");
+    assert_patched(&link_nopdb(&t, &refs), "a new name going again");
+    assert_exit(&t, 3);
+}
+
 /// With a PDB, a member pulled in gets a module of its own: its symbols,
 /// lines and source files.
 #[test]

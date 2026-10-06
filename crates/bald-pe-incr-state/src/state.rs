@@ -373,21 +373,23 @@ impl State {
         if !self.is_used(key) {
             return true;
         }
-        if self
+        let added = self
             .added
             .binary_search_by_key(&key, |entry| entry.0)
-            .is_ok()
-        {
-            return false;
-        }
+            .is_ok();
         let start = self.referenced.partition_point(|r| r.0 < key);
         let patched = self.referenced[start..]
             .iter()
             .take_while(|r| r.0 == key)
             .all(|r| self.in_patch.contains(&(r.1 as usize)));
         let Ok(at) = self.names.binary_search_by_key(&key, |entry| entry.0) else {
-            return false;
+            // A name new since the full link: only objects patches laid out
+            // refer to it, and each patch records what its objects use.
+            return added && patched;
         };
+        if added {
+            return false;
+        }
         let at = at as u32;
         patched
             && self
