@@ -52,10 +52,25 @@ pub fn fork_early_exit() -> Option<i32> {
             if libc::WIFEXITED(status) {
                 libc::_exit(libc::WEXITSTATUS(status));
             }
-            // Killed by signal: re-raise semantics are overkill; report failure.
-            libc::_exit(1);
+            // The child died to a signal (SIGBUS on a full filesystem, the OOM
+            // killer): say so, rather than fail silently, and exit as a shell
+            // reports a signal death.
+            let signal = libc::WTERMSIG(status);
+            let message = format!("bald: link process killed by signal {signal}\n");
+            libc::write(libc::STDERR_FILENO, message.as_ptr().cast(), message.len());
+            libc::_exit(128 + signal);
         }
-        // Child: do the real work.
+        // Child: do the real work, but not past a parent that was killed
+        // (a build system cancelling the link) before the output was done.
+        // `notify_parent` lifts this before releasing the parent.
+        #[cfg(target_os = "linux")]
+        {
+            let parent = libc::getppid();
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            if libc::getppid() != parent {
+                libc::_exit(1);
+            }
+        }
         libc::close(fds[0]);
         Some(fds[1])
     }
@@ -82,6 +97,11 @@ pub fn notify_parent(fd: i32) -> std::io::Result<()> {
     let result = (|| {
         std::io::stdout().flush()?;
         std::io::stderr().flush()?;
+        // The parent exits on the success byte; teardown must outlive it.
+        #[cfg(target_os = "linux")]
+        unsafe {
+            libc::prctl(libc::PR_SET_PDEATHSIG, 0);
+        }
         let byte = 1u8;
         loop {
             let written = unsafe { libc::write(fd, (&raw const byte).cast(), 1) };
@@ -105,9 +125,19 @@ pub fn notify_parent(fd: i32) -> std::io::Result<()> {
         libc::close(fd);
     }
     result?;
+    // Point stdout and stderr at /dev/null rather than closing them: a closed
+    // descriptor 1 or 2 is reused by the next file opened (the link cache),
+    // and any later print or panic message would then land in that file.
     unsafe {
-        libc::close(libc::STDOUT_FILENO);
-        libc::close(libc::STDERR_FILENO);
+        let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR | libc::O_CLOEXEC);
+        for stream in [libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+            if null < 0 || libc::dup2(null, stream) < 0 {
+                libc::close(stream);
+            }
+        }
+        if null > libc::STDERR_FILENO {
+            libc::close(null);
+        }
     }
     Ok(())
 }

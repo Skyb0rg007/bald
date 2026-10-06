@@ -320,3 +320,32 @@ fn outputs_that_are_not_regular_files_are_written_through() {
     assert_eq!(received.len(), expected.len());
     assert_eq!(received, expected);
 }
+
+#[test]
+fn fork_reports_a_link_process_killed_by_a_signal() {
+    // A 4 MiB output under a 100 KiB file-size limit: the forked link process
+    // dies to SIGXFSZ. The parent once turned that into a silent exit 1.
+    let mut t = TestDir::new();
+    let obj = t.compile("big.c", "int big[1 << 20] = {1};\n", &["-fPIC"]);
+    let mut command = Command::new(BALD);
+    command
+        .args(["--fork", "-shared", "-o"])
+        .arg(t.path("big.so"))
+        .arg(&obj);
+    // SAFETY: setrlimit is async-signal-safe.
+    unsafe {
+        use std::os::unix::process::CommandExt as _;
+        command.pre_exec(|| {
+            let limit = libc::rlimit {
+                rlim_cur: 100 << 10,
+                rlim_max: 100 << 10,
+            };
+            libc::setrlimit(libc::RLIMIT_FSIZE, &limit);
+            Ok(())
+        });
+    }
+    let out = command.output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(128 + libc::SIGXFSZ), "stderr={stderr}");
+    assert!(stderr.contains("killed by signal"), "stderr={stderr}");
+}
