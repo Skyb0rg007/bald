@@ -226,7 +226,10 @@ pub fn finish<'link>(
         exports: explicit_exports,
         large_address_aware: pe_args.large_address_aware,
         allow_multiple_definition,
-        gc_sections,
+        // An incremental link keeps what /OPT:REF would drop, so a later
+        // edit may call anything its linked members define and patch.
+        // (link.exe instead gives up /INCREMENTAL for /OPT:REF.)
+        gc_sections: gc_sections && !incremental,
         icf,
         ..Default::default()
     };

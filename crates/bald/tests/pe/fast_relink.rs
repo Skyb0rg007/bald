@@ -2168,3 +2168,49 @@ fn pulled_members_keep_the_pdb_valid() {
     assert_exit(&t, 42);
     assert_pdb_matches(&t);
 }
+
+/// An incremental link keeps what /OPT:REF would drop, so an edit may call
+/// a function a linked member defines that nothing called before.
+#[test]
+fn incremental_links_keep_unreferenced_sections() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let peer = t.cc_flags(
+        X64,
+        "peer.c",
+        "int used(void){return 40;}int unused(void){return 3;}",
+        &["-ffunction-sections"],
+    );
+    let archive = t.llvm_ar("peer.lib", &[&peer]);
+    let entry = |body: &str| t.cc("entry.c", body);
+    let object = entry("int used(void);int entry(void){return used()+2;}");
+    let link = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args([
+                "--no-fork",
+                "--stats",
+                "/incremental",
+                "/opt:ref",
+                "/entry:entry",
+                "/nodefaultlib",
+            ])
+            .arg(format!("/out:{}", t.path("app.exe").display()))
+            .arg(&object)
+            .arg(&archive)
+            .env_remove("BALD_CACHE")
+            .output()
+            .unwrap();
+        assert_ok(&out);
+        out
+    };
+    link();
+    assert_exit(&t, 42);
+    entry("int used(void);int unused(void);int entry(void){return used()+unused();}");
+    assert_patched(
+        &link(),
+        "a call to a function only /OPT:REF would have dropped",
+    );
+    assert_exit(&t, 43);
+}
