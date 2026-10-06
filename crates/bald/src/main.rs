@@ -293,7 +293,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     // Fork before any threads exist: the parent returns to the build system
     // the moment the output is written; teardown happens in the child.
     let done_fd = if parsed.common.fork {
-        subprocess::fork_early_exit()
+        subprocess::fork_early_exit(&parsed.common.output)
     } else {
         None
     };

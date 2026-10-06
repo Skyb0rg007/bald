@@ -324,32 +324,49 @@ fn outputs_that_are_not_regular_files_are_written_through() {
 #[test]
 fn fork_reports_a_link_process_killed_by_a_signal() {
     // A 4 MiB output under a 100 KiB file-size limit: the forked link process
-    // dies to SIGXFSZ. The parent once turned that into a silent exit 1.
+    // dies to SIGXFSZ. The parent once turned that into a silent exit 1 and
+    // left the half-written output where make takes it for an up-to-date one.
     let mut t = TestDir::new();
     let obj = t.compile("big.c", "int big[1 << 20] = {1};\n", &["-fPIC"]);
-    let mut command = Command::new(BALD);
-    command
-        .args(["--fork", "-shared", "-o"])
-        .arg(t.path("big.so"))
-        .arg(&obj);
-    // SAFETY: setrlimit is async-signal-safe.
-    unsafe {
-        use std::os::unix::process::CommandExt as _;
-        command.pre_exec(|| {
-            let limit = libc::rlimit {
-                rlim_cur: 100 << 10,
-                rlim_max: 100 << 10,
-            };
-            libc::setrlimit(libc::RLIMIT_FSIZE, &limit);
-            Ok(())
-        });
-    }
-    let out = command.output().unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(
-        out.status.code(),
-        Some(128 + libc::SIGXFSZ),
-        "stderr={stderr}"
-    );
-    assert!(stderr.contains("killed by signal"), "stderr={stderr}");
+    let link = |limit: Option<libc::rlim_t>| {
+        let mut command = Command::new(BALD);
+        command
+            .env("BALD_CACHE", "0")
+            .args(["--fork", "-shared", "-o"])
+            .arg(t.path("big.so"))
+            .arg(&obj);
+        if let Some(limit) = limit {
+            // SAFETY: setrlimit is async-signal-safe.
+            unsafe {
+                use std::os::unix::process::CommandExt as _;
+                command.pre_exec(move || {
+                    let limit = libc::rlimit {
+                        rlim_cur: limit,
+                        rlim_max: limit,
+                    };
+                    libc::setrlimit(libc::RLIMIT_FSIZE, &limit);
+                    Ok(())
+                });
+            }
+        }
+        command.output().unwrap()
+    };
+    let killed = |out: &Output| {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(128 + libc::SIGXFSZ),
+            "stderr={stderr}"
+        );
+        assert!(stderr.contains("killed by signal"), "stderr={stderr}");
+    };
+
+    killed(&link(Some(100 << 10)));
+    assert!(!t.path("big.so").exists(), "partial output left behind");
+
+    // With an earlier output in place, the killed link puts it back.
+    assert!(link(None).status.success());
+    let good = std::fs::read(t.path("big.so")).unwrap();
+    killed(&link(Some(100 << 10)));
+    assert_eq!(std::fs::read(t.path("big.so")).unwrap(), good);
 }
