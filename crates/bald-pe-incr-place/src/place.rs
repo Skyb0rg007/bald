@@ -128,7 +128,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
     let unused_names: rustc_hash::FxHashSet<u128> = detail
         .pinned
         .iter()
-        .filter(|p| !state.is_used(p.key))
+        .filter(|p| state.movable(p.key))
         .map(|p| p.key)
         .collect();
     let unused = |key: u128| unused_names.contains(&key);

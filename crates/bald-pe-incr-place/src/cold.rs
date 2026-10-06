@@ -73,7 +73,7 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     // become jumps there, so no slot may cover them.
     type Named = Vec<(u128, u64)>;
     let (given_up, gone): (Named, Named) =
-        gone.into_iter().partition(|&(key, _)| state.is_used(key));
+        gone.into_iter().partition(|&(key, _)| !state.movable(key));
     // A COMDAT this object provided must keep its place to stay its own.
     for (si, role) in roles.iter().enumerate() {
         if let Some(Comdat::Leader { key, .. }) = role

@@ -99,10 +99,23 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
             }
         })
         .collect();
-    // Each name with whether anything but its definer uses it.
+    // Each name with what uses it other than its definer: the objects that
+    // refer to it, up to four, or many (roots count as many).
     let refs = referenced(inputs);
-    let used = |name: &[u8]| refs.binary_search(&fx(name)).is_ok();
-    let mut names: Vec<(u128, Resolved, bool)> = inputs
+    let used = |name: &[u8]| -> Users {
+        let hash = fx(name);
+        let start = refs.partition_point(|r| r.0 < hash);
+        let mut users = (0, [0; 4]);
+        for &(_, object) in refs[start..].iter().take_while(|r| r.0 == hash) {
+            if object == u32::MAX || users.0 == 4 {
+                return (MANY, users.1);
+            }
+            users.1[usize::from(users.0)] = object;
+            users.0 += 1;
+        }
+        users
+    };
+    let mut names: Vec<(u128, Resolved, Users)> = inputs
         .definitions
         .par_iter()
         .map(|(name, def)| {
@@ -162,7 +175,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
             let mut name = to;
             for _ in 0..=p.coff_weak_by_source.len() + p.alternate_by_source.len() {
                 if let Some(resolved) = direct(name) {
-                    names.push((name_key(from), resolved, true));
+                    names.push((name_key(from), resolved, (MANY, [0; 4])));
                     break;
                 }
                 match p
@@ -180,9 +193,13 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
     names.par_sort_by_key(|entry| entry.0);
     names.dedup_by_key(|entry| entry.0);
     let mut used = vec![0u64; names.len().div_ceil(64)];
+    let mut referencers = Vec::new();
     for (at, entry) in names.iter().enumerate() {
-        if entry.2 {
+        if entry.2.0 != 0 {
             used[at / 64] |= 1 << (at % 64);
+        }
+        if (1..=4).contains(&entry.2.0) {
+            referencers.push((at as u32, entry.2.1, entry.2.0));
         }
     }
     let names: Vec<(u128, Resolved)> = names
@@ -229,6 +246,8 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         names,
         added: Vec::new(),
         used,
+        referencers,
+        in_patch: Default::default(),
         referenced: Vec::new(),
         archives: inputs.archives.to_vec(),
         indexes: inputs.indexes.to_vec(),
@@ -251,15 +270,22 @@ fn fx(name: &[u8]) -> u64 {
     rustc_hash::FxBuildHasher.hash_one(name)
 }
 
-/// Hashes (`fx`) of the names something refers to, sorted: a collision
-/// only makes a name look used.
-fn referenced(inputs: &Inputs<'_, '_>) -> Vec<u64> {
+/// What uses a name besides its definer: how many objects refer to it (or
+/// `MANY`), and the first four.
+type Users = (u8, [u32; 4]);
+const MANY: u8 = u8::MAX;
+
+/// (hash (`fx`) of a name something refers to, referring object), sorted;
+/// roots (entry point, exports, forced symbols, aliases) refer as object
+/// `u32::MAX`. A collision only makes a name look more used.
+fn referenced(inputs: &Inputs<'_, '_>) -> Vec<(u64, u32)> {
     let p = inputs.prepared;
-    let mut keys: Vec<u64> = inputs
+    let mut keys: Vec<(u64, u32)> = inputs
         .objects
         .par_iter()
-        .flat_map_iter(|object| {
-            let mut keys: Vec<u64> = object
+        .enumerate()
+        .flat_map_iter(|(oi, object)| {
+            let mut keys: Vec<(u64, u32)> = object
                 .symbols
                 .iter()
                 .filter(|s| {
@@ -270,7 +296,7 @@ fn referenced(inputs: &Inputs<'_, '_>) -> Vec<u64> {
                                 | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
                         )
                 })
-                .map(|s| fx(object.symbol_name(s)))
+                .map(|s| (fx(object.symbol_name(s)), oi as u32))
                 .collect();
             keys.sort_unstable();
             keys.dedup();
@@ -299,7 +325,7 @@ fn referenced(inputs: &Inputs<'_, '_>) -> Vec<u64> {
                 .flat_map(|(&a, &b)| [a, b]),
         )
         .chain([inputs.entry.as_bytes()]);
-    keys.extend(roots.map(fx));
+    keys.extend(roots.map(|name| (fx(name), u32::MAX)));
     keys.par_sort_unstable();
     keys.dedup();
     keys

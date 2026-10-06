@@ -17,7 +17,7 @@ pub fn given_up(state: &State, objects: &[(usize, CoffObject<'_>)]) -> FxHashMap
         };
         let defined = defined_keys(object);
         for pin in &detail.pinned {
-            if defined.contains(&pin.key) || !state.is_used(pin.key) {
+            if defined.contains(&pin.key) || state.movable(pin.key) {
                 continue;
             }
             let comdat = detail.sections.iter().any(|s| {

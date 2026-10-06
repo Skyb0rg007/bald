@@ -2,7 +2,7 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCR6";
+const MAGIC: &[u8; 8] = b"BPEINCR7";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
@@ -110,7 +110,13 @@ pub struct State {
     /// object refers to it, or it is an entry point, export or alias.
     pub used: Vec<u64>,
     /// Sorted: names patched objects have referred to since the full link.
-    pub referenced: Vec<u128>,
+    pub referenced: Vec<(u128, u32)>,
+    /// For names (`names[i]`) up to four objects refer to: (i, the objects,
+    /// how many). Names more objects or the entry point, an export or an
+    /// alias use are not here.
+    pub referencers: Vec<(u32, [u32; 4], u8)>,
+    /// The objects the patch under way lays out (not recorded).
+    pub in_patch: rustc_hash::FxHashSet<usize>,
     pub archives: Vec<(String, [u8; 16])>,
     /// For archives holding hot members: their imports-and-bitcode digest
     /// and symbol index (`bald_pe_incr_archive::selection`).
@@ -287,7 +293,7 @@ impl State {
     /// Whether anything but its definer may use the name: conservatively
     /// true for names patches defined.
     pub fn is_used(&self, key: u128) -> bool {
-        if self.referenced.binary_search(&key).is_ok()
+        if self.referenced.binary_search_by_key(&key, |r| r.0).is_ok()
             || self
                 .added
                 .binary_search_by_key(&key, |entry| entry.0)
@@ -305,10 +311,45 @@ impl State {
     }
 
     /// Record names a patched object refers to.
-    pub fn refer(&mut self, keys: impl IntoIterator<Item = u128>) {
-        self.referenced.extend(keys);
+    pub fn refer(&mut self, object: usize, keys: impl IntoIterator<Item = u128>) {
+        self.referenced
+            .extend(keys.into_iter().map(|key| (key, object as u32)));
         self.referenced.sort_unstable();
         self.referenced.dedup();
+    }
+
+    /// Whether every object that refers to the name is one the patch under
+    /// way lays out again: then it need not keep its address.
+    pub fn movable(&self, key: u128) -> bool {
+        if !self.is_used(key) {
+            return true;
+        }
+        if self
+            .added
+            .binary_search_by_key(&key, |entry| entry.0)
+            .is_ok()
+        {
+            return false;
+        }
+        let start = self.referenced.partition_point(|r| r.0 < key);
+        let patched = self.referenced[start..]
+            .iter()
+            .take_while(|r| r.0 == key)
+            .all(|r| self.in_patch.contains(&(r.1 as usize)));
+        let Ok(at) = self.names.binary_search_by_key(&key, |entry| entry.0) else {
+            return false;
+        };
+        let at = at as u32;
+        patched
+            && self
+                .referencers
+                .binary_search_by_key(&at, |r| r.0)
+                .is_ok_and(|i| {
+                    let (_, objects, count) = &self.referencers[i];
+                    objects[..usize::from(*count)]
+                        .iter()
+                        .all(|&o| self.in_patch.contains(&(o as usize)))
+                })
     }
 
     /// Record an archive's new index.
@@ -336,6 +377,14 @@ impl State {
         put(&mut fixed, self.used.len());
         for word in &self.used {
             fixed.extend_from_slice(&word.to_le_bytes());
+        }
+        put(&mut fixed, self.referencers.len());
+        for (at, objects, count) in &self.referencers {
+            fixed.extend_from_slice(&at.to_le_bytes());
+            fixed.push(*count);
+            for object in &objects[..usize::from(*count)] {
+                fixed.extend_from_slice(&object.to_le_bytes());
+            }
         }
         put_importable(&mut fixed, &self.importable);
         put_indexes(&mut fixed, self.indexes.iter());
@@ -375,8 +424,9 @@ impl State {
         }
         put_names(&mut out, &self.added);
         put(&mut out, self.referenced.len());
-        for key in &self.referenced {
+        for (key, object) in &self.referenced {
             out.extend_from_slice(&key.to_le_bytes());
+            out.extend_from_slice(&object.to_le_bytes());
         }
         put(&mut out, self.archives.len());
         for (path, digest) in &self.archives {
@@ -444,6 +494,19 @@ impl State {
         for _ in 0..fixed.count(8)? {
             used.push(u64::from_le_bytes(fixed.array::<8>()?));
         }
+        let mut referencers = Vec::new();
+        for _ in 0..fixed.count(9)? {
+            let at = u32::from_le_bytes(fixed.array::<4>()?);
+            let count = fixed.array::<1>()?[0];
+            if count > 4 {
+                return None;
+            }
+            let mut objects = [0; 4];
+            for slot in &mut objects[..usize::from(count)] {
+                *slot = u32::from_le_bytes(fixed.array::<4>()?);
+            }
+            referencers.push((at, objects, count));
+        }
         let importable = read_importable(&mut fixed)?;
         let mut indexes = read_indexes(&mut fixed)?;
         if !fixed.is_done() {
@@ -475,8 +538,11 @@ impl State {
         }
         let added = read_names(&mut c)?;
         let mut referenced = Vec::new();
-        for _ in 0..c.count(16)? {
-            referenced.push(u128::from_le_bytes(c.array::<16>()?));
+        for _ in 0..c.count(20)? {
+            referenced.push((
+                u128::from_le_bytes(c.array::<16>()?),
+                u32::from_le_bytes(c.array::<4>()?),
+            ));
         }
         let count = c.count(24)?;
         let mut archives = Vec::with_capacity(count);
@@ -563,6 +629,8 @@ impl State {
             added,
             used,
             referenced,
+            referencers,
+            in_patch: Default::default(),
             archives,
             indexes,
             updated_indexes,
@@ -654,7 +722,9 @@ mod tests {
             moved: Default::default(),
             added: Vec::new(),
             used: vec![0b10],
-            referenced: vec![5],
+            referenced: vec![(5, 1)],
+            referencers: vec![(1, [3, 0, 0, 0], 1)],
+            in_patch: Default::default(),
             rest_at: 0,
         };
         let encoded = state.encode();

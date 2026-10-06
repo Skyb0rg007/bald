@@ -129,6 +129,7 @@ pub fn patch<D: AsRef<[u8]>>(
                 .map_err(|_| Miss::from("a changed object no longer parses"))
         })
         .collect::<Result<_, _>>()?;
+    state.in_patch = objects.iter().map(|(index, _)| *index).collect();
     // An object's first edit: rebuild its detail from where it lies. If
     // that fails, the full link records it in detail.
     let cold: Vec<String> = objects
@@ -248,10 +249,12 @@ fn finish(
     pdb: Option<PdbInput<'_>>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Patched, Miss> {
-    // What the changed objects refer to is used from now on: a definition
-    // another of them refers to keeps its address.
-    for (_, object) in &objects {
+    // What the changed objects refer to is used from now on, by them. A
+    // definition only objects of this patch refer to may move freely.
+    state.in_patch = objects.iter().map(|(index, _)| *index).collect();
+    for (index, object) in &objects {
         state.refer(
+            *index,
             object
                 .symbols
                 .iter()

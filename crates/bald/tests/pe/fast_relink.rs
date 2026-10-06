@@ -2214,3 +2214,44 @@ fn incremental_links_keep_unreferenced_sections() {
     );
     assert_exit(&t, 43);
 }
+
+/// Data that only objects of the same patch use may move: they are all
+/// relocated against its new place.
+#[test]
+fn data_moves_when_all_its_users_are_re_placed() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let entry = |n: usize| {
+        cv(
+            &t,
+            "entry.c",
+            &format!(
+                "extern int table[{n}];int helper(void);int entry(void){{return helper()+table[0];}}"
+            ),
+        )
+    };
+    let helper = |n: usize| {
+        cv(
+            &t,
+            "helper.c",
+            &format!("int table[{n}]={{2,3}};int helper(void){{return 40+table[{n}-1];}}"),
+        )
+    };
+    let e = entry(4);
+    let h = helper(4);
+    link_replacing(&t, &e, &[h.to_str().unwrap()]);
+    assert_exit(&t, 42);
+    // Both users change together with the array, which outgrows its place.
+    entry(8192);
+    helper(8192);
+    let out = link_replacing(&t, &e, &[h.to_str().unwrap()]);
+    assert_patched(&out, "data whose users all re-place");
+    assert_exit(&t, 42);
+    assert_pdb_matches(&t);
+    // Only its definer changes now: the other user keeps its address.
+    helper(65536);
+    let out = link_replacing(&t, &e, &[h.to_str().unwrap()]);
+    assert_full(&out, "data an unchanged object uses");
+}
