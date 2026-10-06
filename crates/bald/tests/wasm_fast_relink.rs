@@ -73,13 +73,15 @@ impl Relink {
     }
 
     /// Link to `output`; a scratch output never uses the cache. Scratch
-    /// links keep the file name, which names the module.
+    /// links keep the file name, which names the module. Others name a
+    /// cache, which turns caching on without `--incremental`.
     fn link(&self, output: &str, extra: &[&str]) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-        command.env_remove("BALD_CACHE");
         if output.starts_with("scratch/") {
             std::fs::create_dir_all(self.path("scratch")).unwrap();
             command.env("BALD_CACHE", "0");
+        } else {
+            command.env("BALD_CACHE", self.path(&format!("{output}.cache")));
         }
         command
             .args(["--wasm", "--stats", "--no-entry", "-o"])
@@ -381,4 +383,51 @@ fn incremental_bodies_grow_and_shrink_in_place() {
     relink(&t, &[], "full");
     grow(&t, "a += x;");
     relink(&t, &[], "full");
+}
+
+/// Without `--incremental` or a named cache, a link keeps no cache: a
+/// one-off link pays nothing and leaves nothing beside its output.
+#[test]
+fn plain_links_keep_no_cache() {
+    if skip() {
+        return;
+    }
+    let t = two_objects(&[]);
+    for _ in 0..2 {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .env_remove("BALD_CACHE")
+            .args(["--wasm", "--stats", "--no-entry", "-o"])
+            .arg(t.path("plain.wasm"))
+            .args(&t.inputs)
+            .output()
+            .unwrap();
+        assert_eq!(verdict(&out), "full");
+    }
+    let mut names: Vec<_> = std::fs::read_dir(t.dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("plain"))
+        .collect();
+    names.sort();
+    assert_eq!(names, ["plain.wasm"]);
+}
+
+/// A patch writes the output in place; another name for the same file
+/// would see it change, so such outputs relink in full and are replaced.
+#[cfg(unix)]
+#[test]
+fn shared_outputs_relink_in_full() {
+    if skip() {
+        return;
+    }
+    let t = two_objects(&[]);
+    relink(&t, &[], "full");
+    std::fs::hard_link(t.path("out.wasm"), t.path("deployed.wasm")).unwrap();
+    let deployed = std::fs::read(t.path("deployed.wasm")).unwrap();
+    t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=43"]);
+    relink(&t, &[], "full");
+    assert_eq!(std::fs::read(t.path("deployed.wasm")).unwrap(), deployed);
+    // The full link replaced the file, so it is no longer shared.
+    t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=44"]);
+    relink(&t, &[], "patch");
 }

@@ -261,8 +261,11 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   `--why-extract=FILE` and `--print-gc-sections` report layout and input
   selection. `--error-limit`, `--color-diagnostics` and `--no-shlib-sigcheck`
   adjust diagnostics.
-- **Relinks.** A link records the files it read and the `-l` candidates it
-  passed over in `<output>.bald-cache` (`BALD_CACHE` as for ELF). When the
+- **Relinks.** Under `--incremental`, or when `BALD_CACHE` names a cache
+  file, a link records the files it read and the `-l` candidates it passed
+  over in `<output>.bald-cache` (or the named file); `BALD_CACHE=0` turns it
+  off. Other links keep no cache, as recording costs a full link several
+  percent and leaves files beside the output. When the
   next link has the same command line and linker binary and none of those
   changed (bytes are compared when only timestamps moved), the output is left
   as it is. Links that write a report or side file (`--Map`, `--print-map`,
@@ -270,15 +273,18 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   `--verbose`, `--time-trace`, `--reproduce`, `--lto-obj-path`,
   `--build-id=uuid`), links that warned, and links with bitcode inputs always
   run. `--stats` says which way a relink went and why.
-- **Patches.** A full link also records, in `<output>.bald-cache.wasm-patch`,
-  where each live function body and data payload landed. When changed
+- **Patches.** A caching full link also records, in
+  `<cache>.wasm-patch`, where each live function body and data payload
+  landed. When changed
   objects (loose or archive members) keep everything else — types, imports,
   symbols, each function's relocations (kind, symbol, addend), data
   relocations, custom and debug sections, and every payload's size — their
   bodies and payloads are copied into the output; each relocated field keeps
   the bytes the link wrote, moved with the field (Wasm code relocations do
   not depend on their position). The result is the output a full link
-  writes. A body must keep its size, or under `--incremental` its slot:
+  writes. Unlike a full link, which replaces the output, a patch writes it
+  in place, so an output that is a symlink or has other hard links relinks
+  in full. A body must keep its size, or under `--incremental` its slot:
   `--incremental` pads each body with `nop`s before its `end` to its length
   plus half plus 24 bytes, rounded up a 1-1.5-2 ladder from 32, and a body
   may grow or shrink while its new length rounds to the same slot (the code

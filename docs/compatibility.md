@@ -1341,8 +1341,9 @@ links, full LTO and ThinLTO, shared memory, per-thread TLS, relocatable
 output, shared libraries and PIE main executables, with WASI and Emscripten
 acceptance programs. `scripts/package-wasm-toolchain.py` builds an
 installation including the SDK's WebAssembly LTO runtime, usable through
-Clang's linker-path selection and relocatable as a unit. An unchanged relink
-leaves the output alone (the null link above, keyed the same way), and
+Clang's linker-path selection and relocatable as a unit. With
+`--incremental` or a named `BALD_CACHE`, an unchanged relink leaves the
+output alone (the null link above, keyed the same way), and
 objects whose function bodies and data changed without changing size are
 patched into the output in place; under `--incremental`, bodies are padded
 so they can also grow or shrink in place. See "Relinks" and "Patches" in the

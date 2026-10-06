@@ -1,4 +1,5 @@
-//! The relink cache for WebAssembly links: a link records every file it
+//! The relink cache for WebAssembly links, kept under `--incremental` or a
+//! named `BALD_CACHE`: a link records every file it
 //! read and every library candidate it missed, and the next link with the
 //! same command line proves from those whether the output can stand as it
 //! is, or which objects to patch into it (`crates/bald-wasm/README.md`,
@@ -11,6 +12,19 @@ use bald_input_name::MetadataIdentity;
 use bald_input_storage::LinkStorage;
 use bald_wasm_options::Options;
 
+/// Whether this link keeps a relink cache: under `--incremental`, or when
+/// `BALD_CACHE` names one. Recording costs a full link several percent and
+/// leaves files beside the output, which a one-off link has no use for.
+fn caching(opts: &Options) -> Option<bald_env::CacheMode> {
+    let mode = bald_env::cache();
+    let wanted = match mode {
+        bald_env::CacheMode::Disabled => false,
+        bald_env::CacheMode::Default => opts.incremental,
+        bald_env::CacheMode::Path(_) => true,
+    };
+    (wanted && !opts.lto_adapter.index_only).then_some(mode)
+}
+
 /// The session that keys this link's cache by its command line and the
 /// linker binary, or `None` when caching is off.
 pub fn open<'link>(
@@ -18,10 +32,7 @@ pub fn open<'link>(
     opts: &Options,
     argv: &[&str],
 ) -> Option<CacheSession<'link>> {
-    let mode = bald_env::cache();
-    if matches!(mode, bald_env::CacheMode::Disabled) || opts.lto_adapter.index_only {
-        return None;
-    }
+    let mode = caching(opts)?;
     let hash = args_hash(argv);
     // No rename proof: the rename key is the strict one.
     bald_input_cache_state::open_for_output(storage, &mode, &opts.output, hash, hash, false)
@@ -76,11 +87,10 @@ fn side_effects(opts: &Options) -> bool {
 /// Whether a full link records where it put each object's chunks, for a
 /// later patch: not when the output depends on more than those bytes.
 pub fn records_patches(opts: &Options) -> bool {
-    !matches!(bald_env::cache(), bald_env::CacheMode::Disabled)
+    caching(opts).is_some()
         && !side_effects(opts)
         && !opts.relocatable
         && !opts.compress_relocations
-        && !opts.lto_adapter.index_only
         // A content-derived identifier would need rehashing.
         && matches!(
             opts.build_id,

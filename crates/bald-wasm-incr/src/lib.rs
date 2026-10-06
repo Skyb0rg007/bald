@@ -35,6 +35,7 @@ pub fn patch(
         .ok()
         .and_then(|bytes| Snapshot::decode(&bytes))
         .ok_or_else(|| String::from("no patch snapshot"))?;
+    shared_output(&opts.output)?;
     let mut file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -332,4 +333,21 @@ pub fn follow_null(cache: CacheCommit<'_>, output: &std::path::Path, before: Met
             let _ = std::fs::remove_file(&path);
         }
     }
+}
+
+/// A patch writes the output in place, where a full link replaces it. Where
+/// the file is also reachable some other way — a symlink to it, or other
+/// hard links — writing in place would change those too, so the link runs
+/// in full.
+fn shared_output(output: &std::path::Path) -> Result<(), String> {
+    let metadata =
+        std::fs::symlink_metadata(output).map_err(|_| String::from("the output cannot be read"))?;
+    if metadata.file_type().is_symlink() {
+        return Err("the output is a symlink".into());
+    }
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::nlink(&metadata) > 1 {
+        return Err("the output has other hard links".into());
+    }
+    Ok(())
 }
