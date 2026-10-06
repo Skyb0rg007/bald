@@ -127,6 +127,14 @@ pub fn apply_section<'link>(
             .map_or((rela.r_offset, false), |r| r.remap_deleted(rela.r_offset));
         let rebased = dels.and_then(|d| d.rebased(rela.r_offset));
         let off = mapped as usize;
+        if off > dst.len() {
+            bail!(
+                "{}: relocation offset {:#x} is outside its {}-byte section",
+                obj.name,
+                { rela.r_offset },
+                dst.len()
+            );
+        }
         let p = job.addr.wrapping_add(mapped);
         let esym = &obj.symbols[sym];
         let weak_undef = esym.is_undef() && esym.binding() == STB_WEAK;

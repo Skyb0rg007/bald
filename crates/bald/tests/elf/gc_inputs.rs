@@ -660,6 +660,86 @@ fn malformed_objects_are_rejected_without_crashing() {
     }
 }
 
+/// The section-header offset of the section named `name`.
+fn section_header_at(data: &[u8], name: &str) -> usize {
+    let shoff = u64_at(data, 0x28) as usize;
+    let shentsize = u16_at(data, 0x3a) as usize;
+    let shnum = u16_at(data, 0x3c) as usize;
+    let shstrtab = shoff + u16_at(data, 0x3e) as usize * shentsize;
+    let names = u64_at(data, shstrtab + 0x18) as usize;
+    (0..shnum)
+        .map(|i| shoff + i * shentsize)
+        .find(|&at| {
+            let start = names + u32_at(data, at) as usize;
+            let end = start + data[start..].iter().position(|&b| b == 0).unwrap();
+            &data[start..end] == name.as_bytes()
+        })
+        .unwrap_or_else(|| panic!("no section {name}"))
+}
+
+#[test]
+fn bad_relocation_offsets_targets_and_alignments_are_rejected() {
+    if !x86_64_host() {
+        return;
+    }
+    // Each of these once linked "successfully": a wrapped offset check let
+    // r_offset = 2^64-1 write before the section, a relocation table naming
+    // a missing or impossible target was dropped, and a 2^40 alignment
+    // padded the output toward a terabyte.
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "victim.c",
+        "int data[4];\nint g(int x){ return x; }\nint f(int x){ return g(x) + data[x&3]; }\n",
+        &["-O0", "-fPIC", "-g"],
+    );
+    let good = std::fs::read(&obj).unwrap();
+    let link = |input: &Path, out: &str| {
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-shared", "-o"])
+            .arg(t.path(out))
+            .arg(input)
+            .output()
+            .unwrap()
+    };
+    let baseline = link(&obj, "good.so");
+    assert!(
+        baseline.status.success(),
+        "{}",
+        String::from_utf8_lossy(&baseline.stderr)
+    );
+    let rela_text = section_header_at(&good, ".rela.text");
+    let rela_debug = section_header_at(&good, ".rela.debug_info");
+    let data = section_header_at(&good, ".bss");
+    let entries = |header: usize| u64_at(&good, header + 0x18) as usize;
+    let rela_text_index = (rela_text - u64_at(&good, 0x28) as usize) / 64;
+    // (what, file offset, value, value width, expected diagnostic)
+    let cases = [
+        ("text offset", entries(rela_text), u64::MAX, 8, "is outside its"),
+        ("text offset past the end", entries(rela_text), 1 << 20, 8, "is outside its"),
+        ("debug offset", entries(rela_debug), u64::MAX, 8, "is outside its"),
+        ("missing target", rela_text + 0x2c, 500, 4, "invalid target section"),
+        ("self target", rela_text + 0x2c, rela_text_index as u64, 4, "invalid target section"),
+        ("huge alignment", data + 0x30, 1 << 40, 8, "is too large"),
+    ];
+    for (i, &(label, at, value, width, diagnostic)) in cases.iter().enumerate() {
+        let mut bad = good.clone();
+        if width == 8 {
+            put_u64(&mut bad, at, value);
+        } else {
+            put_u32(&mut bad, at, value as u32);
+        }
+        let input = t.path(&format!("bad{i}.o"));
+        std::fs::write(&input, &bad).unwrap();
+        let out = link(&input, &format!("bad{i}.so"));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && out.status.code() != Some(101) && stderr.contains(diagnostic),
+            "{label} was not cleanly rejected: status={:?}\nstderr={stderr}",
+            out.status
+        );
+    }
+}
+
 #[test]
 fn huge_section_size_is_rejected_without_crashing() {
     if !x86_64_host() {

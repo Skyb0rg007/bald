@@ -3,7 +3,7 @@
 pub mod lazy;
 
 use anyhow::{Context, Result, bail};
-use bald_elf::{SHF_ALLOC, SHT_CREL, SHT_RELA};
+use bald_elf::{SHF_ALLOC, SHT_CREL, SHT_REL, SHT_RELA};
 use bald_elf_abi::{Rela, Shdr};
 use bald_input_storage::LinkStorage;
 use lazy::LazyRelocations;
@@ -75,6 +75,10 @@ impl<'link> TableBuilder<'link> {
                 as *const [&'link [Rela]])
         }
     }
+}
+
+fn is_relocation_table(sh_type: u32) -> bool {
+    matches!(sh_type, SHT_RELA | SHT_CREL | SHT_REL)
 }
 
 pub fn parse<'link>(
@@ -168,11 +172,25 @@ pub fn parse<'link>(
             };
             let target = shdr.sh_info as usize;
             lazy.retain(|table| table.target as usize != target);
-            let Some(target_header) = sections.get(target) else {
-                continue;
+            let Some(target_header) = sections.get(target).filter(|header| {
+                target != 0 && !std::ptr::eq(*header, shdr) && !is_relocation_table(header.sh_type)
+            }) else {
+                bail!("{name}: relocation section names invalid target section {target}");
             };
             if target_header.sh_flags & SHF_ALLOC != 0 {
-                if !symbols_checked && let Some(bad) = secrelas.iter().find(|r| r.sym() >= nsyms) {
+                // Allocated targets' offsets are proved here, once, so the
+                // relocation scans and appliers can index by them unchecked.
+                let size = target_header.sh_size;
+                if let Some(bad) = secrelas
+                    .iter()
+                    .find(|r| (!symbols_checked && r.sym() >= nsyms) || r.r_offset > size)
+                {
+                    let offset = bad.r_offset;
+                    if offset > size {
+                        bail!(
+                            "{name}: relocation offset {offset:#x} is outside its {size}-byte section"
+                        );
+                    }
                     bail!(
                         "{name}: relocation references symbol {} but the table has {}",
                         bad.sym(),

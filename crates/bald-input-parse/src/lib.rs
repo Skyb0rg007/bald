@@ -235,6 +235,12 @@ fn scan_sections<'link>(
                 "{name}: section {i} name offset {offset} is outside the section-name string table"
             );
         }
+        // Like lld, refuse alignments above 4 GiB: legal, but padding to one
+        // would make a terabyte-scale output out of a tiny object.
+        if shdr.sh_addralign > u64::from(u32::MAX) {
+            let align = shdr.sh_addralign;
+            bail!("{name}: section {i} alignment {align} is too large");
+        }
         // `.gnu.lto_*` marks LTO intermediate representation. When the
         // caller asked for the probe (the expansion path, where a plugin
         // may claim the file), stop immediately — the bits are the

@@ -377,6 +377,14 @@ pub fn apply_section<'link, const BE: bool>(
                 cursor.relocation(rela.r_offset)
             });
         let off = mapped as usize;
+        if off > dst.len() {
+            bail!(
+                "{}: relocation offset {:#x} is outside its {}-byte section",
+                obj.name,
+                { rela.r_offset },
+                dst.len()
+            );
+        }
         let p = (job.addr + mapped) as i64;
         let err = |what: &str| {
             anyhow::anyhow!(

@@ -323,6 +323,16 @@ fn apply_relocations_arch<
         }
         let off = rela.r_offset as usize;
         let rtype = rela.rtype();
+        // Parsing bounds allocated targets' offsets; this bounds the rest, so
+        // the width checks below (`off + 8 > len`) cannot wrap.
+        if off > dst.len() {
+            anyhow::bail!(
+                "{}: relocation offset {:#x} is outside its {}-byte section",
+                obj.name,
+                { rela.r_offset },
+                dst.len()
+            );
+        }
         // R_X86_64_NONE and R_386_NONE are both zero.
         if rtype == R_X86_64_NONE {
             continue;
