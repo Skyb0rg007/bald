@@ -30,12 +30,22 @@ pub struct TopologySnapshot {
 impl TopologySnapshot {
     /// Inspect the current affinity without changing it.
     pub fn current() -> Self {
-        current_topology()
+        current_topology().capped(cpu_budget())
     }
 
     /// Prefer performance cores, then report the affinity the kernel applied.
     pub fn place_on_performance_cores() -> Self {
-        placed_topology()
+        placed_topology().capped(cpu_budget())
+    }
+
+    /// At most `cpus` workers' worth of CPUs, whatever the affinity mask
+    /// allows: a cgroup quota (`docker --cpus=2`, systemd `CPUQuota=`) grants
+    /// less CPU time than the mask has CPUs, and the extra workers would only
+    /// be throttled.
+    fn capped(mut self, cpus: usize) -> Self {
+        self.logical_cpus = self.logical_cpus.min(cpus).max(1);
+        self.performance_cores = self.performance_cores.map(|cores| cores.min(cpus).max(1));
+        self
     }
 
     /// Prefer the requested budget of 16–32 physical cores on homogeneous SMT hosts.
@@ -188,6 +198,13 @@ impl TopologySnapshot {
 
 fn available_parallelism() -> usize {
     std::thread::available_parallelism().map_or(1, |value| value.get())
+}
+
+/// The CPUs this process may use, cgroup CPU quota included, read once: std
+/// reads the quota from the cgroup files on every call.
+fn cpu_budget() -> usize {
+    static BUDGET: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BUDGET.get_or_init(available_parallelism)
 }
 
 #[cfg(target_os = "macos")]
@@ -571,6 +588,15 @@ pub fn topology() -> (usize, Option<usize>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cpu_quota_caps_the_worker_counts() {
+        let snapshot = TopologySnapshot::new(32, 2, Some(16), PerformancePlacement::NotAttempted);
+        let capped = snapshot.capped(2);
+        assert_eq!(capped.logical_cpus(), 2);
+        assert_eq!(capped.performance_cores(), Some(2));
+        assert_eq!(snapshot.capped(64).logical_cpus(), 32);
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
