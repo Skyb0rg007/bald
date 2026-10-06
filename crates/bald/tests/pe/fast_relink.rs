@@ -2304,6 +2304,33 @@ fn names_patches_added_can_go() {
     assert_exit(&t, 3);
 }
 
+/// A definition nothing uses that a patch moved may go in a later one.
+#[test]
+fn moved_unused_definitions_can_go_later() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let a = |body: &str| t.cc("a.c", body);
+    let objects = [
+        t.cc("entry.c", "int g(void);int entry(void){return g();}"),
+        a("int f(int x){return x+1;}int g(void){return 2;}"),
+    ];
+    let refs: Vec<&Path> = objects.iter().map(PathBuf::as_path).collect();
+    link_nopdb(&t, &refs);
+    assert_exit(&t, 2);
+    // `f` outgrows its slot and moves.
+    let grown: String = (0..40)
+        .map(|i| format!("x=x*{}+{};", i + 3, i))
+        .collect();
+    a(&format!("int f(int x){{{grown}return x;}}int g(void){{return 3;}}"));
+    assert_patched(&link_nopdb(&t, &refs), "an unused definition moving");
+    assert_exit(&t, 3);
+    a("int g(void){return 4;}");
+    assert_patched(&link_nopdb(&t, &refs), "a moved unused definition going");
+    assert_exit(&t, 4);
+}
+
 /// With a PDB, a member pulled in gets a module of its own: its symbols,
 /// lines and source files.
 #[test]

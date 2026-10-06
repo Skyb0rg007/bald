@@ -379,8 +379,15 @@ impl State {
             // refer to it, and each patch records what its objects use.
             return added && patched;
         };
-        if added {
-            return false;
+        // A name the full link knew, even one a patch since moved (added
+        // again), has its users in the full link's record and the patches'.
+        // One nothing used then has only the patches'.
+        let used_then = self
+            .used
+            .get(at / 64)
+            .is_none_or(|word| word >> (at % 64) & 1 == 1);
+        if !used_then {
+            return patched;
         }
         let at = at as u32;
         patched
