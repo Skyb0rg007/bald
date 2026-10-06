@@ -327,11 +327,11 @@ their own sections below.
   for scheduling.
 - **CPU placement.** With automatic worker counts on Linux, bald narrows its
   own CPU affinity: on hybrid Intel parts to the performance cores (links of
-  16,384 or more inputs and 1 GiB use every core), and on SMT hosts, for
-  links of 512 MiB or more, to one CPU per physical core. An affinity mask
-  bald inherits is only ever narrowed. Explicit `--threads`, `--no-threads`
-  or `RAYON_NUM_THREADS` leave affinity alone. Compilers started for GCC LTO
-  run on the CPUs bald was given, not on its narrowed set.
+  16,384 or more inputs and 1 GiB use every core), and on SMT hosts, for links
+  of 512 MiB or more, to one CPU on each of 16 to 32 physical cores. An
+  affinity mask bald inherits is only ever narrowed. Explicit `--threads`,
+  `--no-threads` or `RAYON_NUM_THREADS` leave affinity alone. Compilers
+  started for GCC LTO run on the CPUs bald was given, not on its narrowed set.
 - **`--fork`/`--no-fork`.** Forking is the default: the parent returns when
   the output is complete and the child tears down. If the child dies to a
   signal, or the parent is interrupted (it then kills the child), the parent
