@@ -67,19 +67,16 @@ ratios are candidate/current.
 | 32 name shards (`NAME_SHARDS`, `SHARD_SHIFT` 27) instead of 16 | Chrome release x86-64 0.972-0.977 (resolve 102 to 87 ms), arm64 1.003; Chrome debug 1.068 (resolve about 470 to 650 ms); seven other release links 1.004-1.025 | Keep 16 |
 
 With `--stats` and Mold's `--perf` on Chrome release with a reused output,
-the totals match (about 660 ms). Mold spends about 211 ms reading, parsing
-and resolving, against about 310 ms for Bald's expand, extract and resolve;
-Bald recovers that in GC, ICF and layout (242 against about 306 ms) and in
-writing (90 against 139 ms). ICF is about 115 ms, of which the dependency
-graph build is 15 ms and the refinement rounds 12 ms.
+Bald's work up to GC is 301 ms against Mold's 311 ms for reading through GC
+(excluding ICF), and Bald is ahead there on Blender and Clang release too.
+The remaining input-phase gap is Godot debug (169 against 148 ms), almost all
+debug-string deduplication. Bald writes the output in 90 ms against Mold's
+139 ms. ICF is about 115 ms, of which the dependency graph build is 15 ms and
+the refinement rounds 12 ms.
 
-Correction (2026-10-02): `--stats`, `--time-trace` and route recording made
-every arena allocation update one shared atomic until `b390a628`, which
-inflated allocation-heavy input phases (relocation parsing about 5x on
-Chrome). Measured with the fix, Bald's work up to GC on Chrome release is
-301 ms against Mold's 311 ms for reading through GC (excluding ICF), and Bald
-is ahead on Blender and Clang release. The remaining input-phase gap is
-Godot debug (169 against 148 ms), almost all debug-string deduplication.
+Phase timings from before `b390a628` overstate allocation-heavy input phases
+(relocation parsing about 5x on Chrome): `--stats`, `--time-trace` and route
+recording made every arena allocation update one shared atomic.
 
 Chrome debug's resolve phase allocates 2.9 GB. With the page cache holding
 most of this host's memory, `/proc/buddyinfo` showed only about 4 GiB free in

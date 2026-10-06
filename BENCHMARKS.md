@@ -148,65 +148,56 @@ the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
 
 ### Large C++ (Mold README corpus)
 
-**Against Mold 3.0.0 on devbox: 84 of 84 won, geometric mean 1.706.**
-([2026-10-06](scripts/results/mold-qualification-2026-10-06-devbox/README.md),
-AMD EPYC 9454P, PGO build of `b2178154`; the first complete 84-case run on
-devbox, as Mold 3.0.0 links Chrome debug arm64.) The same source and Mold give
-1.341 on the i9 below: devbox's 96 threads favour Bald's scaling, while on the
-i9's 24 hybrid cores both linkers saturate the same cores.
+Against Mold 3.0.0 (released 2026-10-05), with a PGO build of `b2178154`,
+over all 84 cases:
 
-**Against Mold 3.0.0, all 84 cases on the i9: 77 wins, no losses.**
-([2026-10-06](scripts/results/mold-qualification-2026-10-06-i9/README.md),
-PGO build of `b2178154`; Blender's missing `libjack.so.0` supplied through
-`--runtime-library-dir`.) The other 7 are inconclusive. Geometric-mean
-Mold/Bald is 1.341. libmergedlo debug, previously the narrowest win, is now
-1.15-1.77. ClickHouse debug with a reused output and fork reads 0.777
-(inconclusive): Bald's links there are bimodal (1.5 or 2.2 s), slow only right
-after a Mold link inside the runner, with the merge dedup on the critical
-path; the README records the investigation so far.
+| Host | Won | Lost | Inconclusive | `Mold/Bald` | Record |
+|---|---:|---:|---:|---:|---|
+| AMD EPYC 9454P, Linux 6.8, 96 threads | 84 | 0 | 0 | 1.706 | [2026-10-06](scripts/results/mold-qualification-2026-10-06-devbox/README.md) |
+| Intel Core i9-14900K, Linux 6.17 | 77 | 0 | 7 | 1.341 | [2026-10-06](scripts/results/mold-qualification-2026-10-06-i9/README.md) |
 
-**Mold 3.0.0 (released 2026-10-05) leaves the margin about where it was.**
-In the same rounds on the i9 ([check](scripts/results/mold-v3-check-2026-10-05-i9/README.md)),
-Bald won 63 of 72 cases against Mold 3.0.0 and lost none; the other 9 were
-inconclusive. Geometric-mean Mold/Bald is 1.341 against 1.358 for Mold 2.42.1.
-Mold 3.0.0's clear gain is Chrome release arm64 (5-7%). It links Chrome debug
-arm64, which 2.42.1 refused, and Bald wins those four cases at 1.15-1.42. The
-benchmark scripts' default Mold path on the i9 now holds 3.0.0.
+The same source and Mold differ by host because the EPYC's 96 threads favour
+Bald's scaling, while on the i9's 24 hybrid cores both linkers saturate the
+same cores. On the i9, Blender's missing `libjack.so.0` is supplied through
+`--runtime-library-dir`. Its weakest case is ClickHouse debug with a reused
+output and fork (0.777, inconclusive): Bald's links there are bimodal (1.5 or
+2.2 s), slow only right after a Mold link inside the runner, with the merge
+dedup on the critical path; the run's README records the investigation so
+far. Reused-output debug cases vary by 10-20% between runs on a loaded host.
 
-**On a second host Bald now loses no case.** On an Intel Core i9-14900K with
-Linux 6.17 ([2026-10-05](scripts/results/mold-qualification-2026-10-05-i9/README.md),
-PGO build of `02a6dd37`), Bald won 64 of 72 cases and lost none; the other 8
-are inconclusive, all with Mold/Bald above 1 (1.08-1.28). Quiet reruns turned
-6 of them into wins, and TensorFlow debug with a fresh output won (1.18-1.21)
-after fixes to its output reservation and huge-page advice. Geometric-mean
-Mold/Bald is 1.359. The [10-04 run](scripts/results/mold-qualification-2026-10-04-i9/README.md)
-had 51 wins and 5 losses (1.171): Clang debug fresh (0.95-0.96, now 1.55-1.59)
-and ClickHouse debug reused (0.70-0.72, now 1.08-1.17). The
-[first run on 10-03](scripts/results/mold-qualification-2026-10-03-i9/README.md),
-before the hybrid-CPU fixes, had 37 wins and 31 losses (1.043). The figures
-below are from the AMD EPYC devbox on Linux 6.8.
+Mold 3.0.0 leaves the margin about where 2.42.1 had it: in the same i9 rounds
+([check](scripts/results/mold-v3-check-2026-10-05-i9/README.md)), Bald won 63
+of 72 cases against 3.0.0 and lost none, at 1.341 against 1.358 for 2.42.1.
+Mold 3.0.0's clear gain is Chrome release arm64 (5-7%). It also links
+`chrome-debug-arm64`, a valid input whose call to a static function needs a
+thunk to a section offset; Bald wins those four cases at 1.15-1.42. The Mold
+pinned from 10-01 refused that input, and the one used before it silently put
+one branch at the wrong address
+([2026-10-03](scripts/results/mold-qualification-2026-10-03/README.md) shows
+Bald and `ld.lld` linking it correctly), so the earlier 84-case runs compared
+Bald against one wrong branch in that workload.
 
-[2026-10-03](scripts/results/mold-qualification-2026-10-03/README.md),
-shipped PGO build of `796654ae` against a PGO build of Mold `b7d67b02`: 80 of 80
-completed cases won, geometric-mean Mold/Bald 1.676, lowest interval bound
-1.106 (Chrome release x86-64, reused output, no fork). Godot release rose from
-1.16-1.18 to 1.80-1.83 with a fresh output, and no case's Bald median is more
-than 3% above 10-02's. Reused-output debug cases vary by 10-20% between runs on
-a loaded host; the README records an earlier loaded run (1.650). This is not a full 84-case
-qualification: current Mold refuses to link
-`chrome-debug-arm64` (a valid input whose call to a static function needs a
-thunk to a section offset), so those four cases have no result. The run's
-README shows that Bald and `ld.lld` link it correctly and that the Mold used
-before silently put one branch at the wrong address, which means the earlier
-84-case runs compared Bald against one wrong branch in that workload. Earlier
-runs: [2026-10-02](scripts/results/mold-qualification-2026-10-02/README.md) 80 of 80, 1.525;
-[2026-10-01, current Mold](scripts/results/mold-qualification-2026-10-01-newpins/README.md)
-80 of 80, 1.491; [2026-10-01, previous Mold](scripts/results/mold-qualification-2026-10-01-final/README.md)
-84 of 84, 1.467 (1.476 over the same 80 cases);
-[2026-10-01](scripts/results/mold-qualification-2026-10-01/README.md) 1.475;
-[2026-09-30](scripts/results/mold-qualification-2026-09-30/README.md) 1.487; and
-[2026-09-27 evening](scripts/results/mold-qualification-2026-09-27-evening/README.md)
-1.470 against Mold 2.42.1 `99d79c42`.
+Earlier runs:
+
+- [2026-10-05, i9](scripts/results/mold-qualification-2026-10-05-i9/README.md),
+  PGO build of `02a6dd37`: 64 of 72 won, none lost, 1.359.
+- [2026-10-04, i9](scripts/results/mold-qualification-2026-10-04-i9/README.md):
+  51 won, 5 lost, 1.171.
+- [2026-10-03, i9](scripts/results/mold-qualification-2026-10-03-i9/README.md),
+  before the hybrid-CPU fixes: 37 won, 31 lost, 1.043.
+- [2026-10-03](scripts/results/mold-qualification-2026-10-03/README.md), PGO
+  build of `796654ae` against Mold `b7d67b02`: 80 of 80 completed cases won,
+  1.676, lowest interval bound 1.106 (Chrome release x86-64, reused output, no
+  fork).
+- [2026-10-02](scripts/results/mold-qualification-2026-10-02/README.md): 80 of 80, 1.525.
+- [2026-10-01, current Mold](scripts/results/mold-qualification-2026-10-01-newpins/README.md):
+  80 of 80, 1.491.
+- [2026-10-01, previous Mold](scripts/results/mold-qualification-2026-10-01-final/README.md):
+  84 of 84, 1.467 (1.476 over the same 80 cases).
+- [2026-10-01](scripts/results/mold-qualification-2026-10-01/README.md): 1.475.
+- [2026-09-30](scripts/results/mold-qualification-2026-09-30/README.md): 1.487.
+- [2026-09-27 evening](scripts/results/mold-qualification-2026-09-27-evening/README.md):
+  1.470 against Mold 2.42.1 `99d79c42`.
 
 ### PE/COFF (Windows)
 
