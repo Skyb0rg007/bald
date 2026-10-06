@@ -3,7 +3,7 @@ use bald_env::CacheMode;
 use bald_input_cache_format::{CacheHeader, Loaded, MergeScanSec, load};
 use bald_input_cache_io::{mtime_moves_at_writeback, touch_modified, write_at};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SectionDeletion, SymbolSlot};
-use bald_input_name::NameHashKeys;
+use bald_input_name::{MetadataIdentity, NameHashKeys};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
     CacheRecordId, DynamicSymbolId, GsymMeta, SectionNameLength, SymbolTableId,
@@ -257,11 +257,28 @@ struct CacheRecording<'link> {
     finished: AtomicBool,
 }
 
+/// Record the settled output's identity (see `settled_output`).
+pub fn record_settled_output(cache: CacheCommit<'_>, identity: MetadataIdentity) {
+    if let Some(session) = cache.0 {
+        let _ = session.status.settled_output.set(identity);
+    }
+}
+
+/// The output's identity as settled before the build system was released,
+/// if it was: teardown records this one, not whatever the output is by then.
+pub fn settled_output(cache: CacheRead<'_>) -> Option<MetadataIdentity> {
+    cache
+        .0
+        .and_then(|session| session.status.settled_output.get().copied())
+}
+
 /// Flags that really can change from multiple link workers.
 struct CacheStatus {
     null_allowed: AtomicBool,
     fast_relink_committed: AtomicBool,
     stale: AtomicBool,
+    /// The output's identity, recorded before the build system was released.
+    settled_output: std::sync::OnceLock<MetadataIdentity>,
 }
 
 /// Output facts published by independent write tasks. They share one small
@@ -383,6 +400,7 @@ impl<'link> CacheSession<'link> {
                 null_allowed: AtomicBool::new(true),
                 fast_relink_committed: AtomicBool::new(false),
                 stale: AtomicBool::new(false),
+                settled_output: std::sync::OnceLock::new(),
             },
         }
     }
@@ -448,7 +466,10 @@ impl<'link> CacheSession<'link> {
 pub struct Note<'link> {
     pub path: String,
     pub size: u64,
+    /// The times the link read the file with.
     pub time: bald_input_name::NoteTime,
+    /// Changed just before the link read it: record a zero stamp.
+    pub racy: bool,
     pub data: &'link [u8],
     /// The file's hash, when `data` is a big-endian object transcoded in place.
     pub content_hash: Option<u64>,
@@ -459,6 +480,7 @@ pub fn note_input<'link>(
     path: &str,
     data: &'link [u8],
     time: bald_input_name::NoteTime,
+    racy: bool,
     content_hash: Option<u64>,
 ) {
     if let Some(session) = cache.0 {
@@ -466,6 +488,7 @@ pub fn note_input<'link>(
             path: path.to_owned(),
             size: data.len() as u64,
             time,
+            racy,
             data,
             content_hash,
         });
@@ -850,6 +873,9 @@ pub fn set_recent_fast_relink_best_effort(cache: CacheCommit<'_>, value: bool) {
 /// tick. Errors are ignored: a moved mtime just means the fast path re-arms
 /// on the next link.
 pub fn settle_output_best_effort(cache: CacheCommit<'_>) {
+    if settled_output(cache.read()).is_some() {
+        return;
+    }
     if let Some(out) = cache.0.map(CacheSession::output_path)
         && let Ok(file) = std::fs::File::open(out)
     {

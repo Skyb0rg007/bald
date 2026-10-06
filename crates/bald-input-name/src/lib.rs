@@ -497,19 +497,14 @@ pub fn note_time(md: &std::fs::Metadata) -> NoteTime {
     }
 }
 
-/// `note_time`, for a file stat-ed just now. A file changed within a
-/// timestamp tick of the stat could change again, at the same size, without
-/// moving its times (git's "racily clean" index entries): its stamp is
-/// recorded as zero, which sends it to the content check next time.
-pub fn note_time_now(md: &std::fs::Metadata) -> NoteTime {
+/// Whether a file stat-ed just now changed within a timestamp tick of the
+/// stat: it could change again, at the same size, without moving its times
+/// (git's "racily clean" index entries). A relink cache records its stamp as
+/// zero, which sends it to the content check next time.
+pub fn changed_recently(md: &std::fs::Metadata) -> bool {
     /// Wider than a kernel timestamp tick (a jiffy, up to 10 ms).
     const RACY: std::time::Duration = std::time::Duration::from_millis(25);
-    let mut time = note_time(md);
-    let changed = changed_at(md);
-    if changed.is_none_or(|changed| changed.elapsed().map_or(true, |age| age < RACY)) {
-        time.stamp = 0;
-    }
-    time
+    changed_at(md).is_none_or(|changed| changed.elapsed().map_or(true, |age| age < RACY))
 }
 
 #[cfg(unix)]

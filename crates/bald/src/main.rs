@@ -768,6 +768,7 @@ fn complete_link(
         ));
     }
     bald_special_output::finish().with_kind(ErrorKind::Environment)?;
+    bald_input_cache_store::settle_output_before_release(cache_commit);
     if let Some(fd) = done_fd {
         subprocess::notify_parent(fd)
             .map_err(|error| anyhow::Error::new(error).context("cannot signal completed link"))

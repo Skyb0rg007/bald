@@ -152,6 +152,73 @@ fn same_size_edits_that_keep_the_mtime_still_relink() {
 }
 
 #[test]
+fn an_input_rewritten_while_the_cache_is_written_still_relinks() {
+    if !x86_64_host() {
+        return;
+    }
+    // The fork parent returns before its child hashes the inputs for the
+    // cache. A mapped input rewritten in that window (same size, new mtime)
+    // once had its new bytes hashed beside its old times, so the next link
+    // took the new mtime for a touch and null-linked a stale output.
+    let mut t = TestDir::new();
+    const DATA: usize = 60 << 20; // mapped, and under the 64 MiB rehash cap
+    t.compile(
+        "start.s",
+        ".globl _start\n.text\n_start: movzbl marker(%rip), %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let big = t.compile(
+        "big.s",
+        &format!(
+            ".data\n.fill {}, 1, 0\n.globl marker\nmarker: .byte 1\n",
+            DATA - 1
+        ),
+        &[],
+    );
+    // The marker is the last byte of the one section DATA bytes long.
+    let bytes = std::fs::read(&big).unwrap();
+    let field = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
+    let shoff = field(0x28);
+    let shnum = u16::from_le_bytes([bytes[0x3c], bytes[0x3d]]) as usize;
+    let marker = (0..shnum)
+        .map(|i| shoff + i * 64)
+        .find(|&header| field(header + 0x20) == DATA)
+        .map(|header| field(header + 0x18) + DATA - 1)
+        .unwrap();
+    assert_eq!(bytes[marker], 1);
+    let set_marker = |value: u8| {
+        use std::os::unix::fs::FileExt as _;
+        let file = std::fs::File::options().write(true).open(&big).unwrap();
+        file.write_all_at(&[value], marker as u64).unwrap();
+    };
+    let link = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .current_dir(t.path(""))
+            .args(["start.o", "big.o", "-o", "out"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    link();
+    set_marker(2);
+    // Let the teardown child finish writing the cache.
+    let cache = t.path("out.bald-cache");
+    for _ in 0..100 {
+        if cache.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    link();
+    assert_eq!(run(&t.path("out")).status.code(), Some(2), "stale output");
+}
+
+#[test]
 fn fast_relink_patch_matches_scratch_link() {
     if !x86_64_host() {
         return;

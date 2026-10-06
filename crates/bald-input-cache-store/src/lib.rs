@@ -7,14 +7,16 @@ use bald_input_cache_format::{
     CacheEntryRecord, CacheHeader, CacheNoteRecord, CacheOutputIdentity, Key, MergeScanSec,
     cache_notes_encoded_len, encode_cache_notes,
 };
-use bald_input_cache_io::{stat_path, write_at};
+use bald_input_cache_io::{mtime_moves_at_writeback, stat_path, touch_modified, write_at};
 use bald_input_cache_state::{
     CacheCommit, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData, Record,
     append_record_merge_scans, args_identity, cache_stale, fast_relink_committed,
-    incremental_enabled, mark_cache_stale, null_allowed, push_record,
+    incremental_enabled, mark_cache_stale, null_allowed, push_record, record_settled_output,
     set_recent_fast_relink_best_effort, set_record_gcpre, settle_output_best_effort,
+    settled_output,
 };
-use bald_input_fingerprint::{eh_records, fingerprint_for_cache, probe_hash};
+use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, eh_records, fingerprint_for_cache, probe_hash};
+use bald_input_name::{MetadataIdentity, NoteTime, note_time};
 use bald_input_types::{CacheRecordId, GsymMeta, SectionNameLength};
 
 struct CacheLayout(usize);
@@ -56,6 +58,43 @@ fn cache_range_mut(data: &mut [u8], offset: usize, len: usize) -> std::io::Resul
         .ok_or_else(|| std::io::Error::other("cache write range exceeds planned buffer"))
 }
 
+/// Settle a full link's output and note its identity while the build system
+/// still waits on the link. Once released, the build may rewrite the output
+/// in place (patchelf, strip): teardown must then record the output this
+/// link wrote, which the next link will see has changed, not the rewrite.
+/// Filesystems whose mtime moves at writeback settle in teardown instead,
+/// after the sync they need there.
+pub fn settle_output_before_release(cache: CacheCommit<'_>) {
+    if fast_relink_committed(cache.read()) {
+        return;
+    }
+    let Some(out) = cache.output_path() else {
+        return;
+    };
+    let Ok(file) = std::fs::File::open(out) else {
+        return;
+    };
+    if mtime_moves_at_writeback(&file) || touch_modified(out).is_err() {
+        return;
+    }
+    if let Some((md, identity)) = stat_path(out)
+        && md.is_file()
+    {
+        record_settled_output(cache, identity);
+    }
+}
+
+/// The output identity to record: the one settled before release, or else
+/// the output's identity after settling it now.
+fn output_identity(cache: CacheCommit<'_>, out: &Path) -> Option<MetadataIdentity> {
+    settled_output(cache.read()).or_else(|| {
+        settle_output_best_effort(cache);
+        stat_path(out)
+            .filter(|(md, _)| md.is_file())
+            .map(|(_, identity)| identity)
+    })
+}
+
 /// Record the freshly written output's identity in the cache header. Runs
 /// in the teardown child after every successful full link; when persistence
 /// is about to rewrite the whole cache this is redundant but harmless.
@@ -66,13 +105,9 @@ pub fn finalize_output_best_effort(cache: CacheCommit<'_>) {
     let (Some(cache_path), Some(out)) = (cache.cache_path(), cache.output_path()) else {
         return;
     };
-    settle_output_best_effort(cache);
-    let Some((md, identity)) = stat_path(out) else {
+    let Some(identity) = output_identity(cache, out) else {
         return;
     };
-    if !md.is_file() {
-        return;
-    }
     if let Ok(file) = std::fs::OpenOptions::new().write(true).open(cache_path) {
         let patch = CacheHeader::output_identity_patch(identity);
         let _ = write_at(&file, patch.bytes(), patch.offset() as u64);
@@ -280,10 +315,7 @@ fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Resu
     // whose cache remains structurally reusable and therefore is not
     // rewritten below.
     set_recent_fast_relink_best_effort(cache, false);
-    settle_output_best_effort(cache);
-    let out_stat = stat_path(output_path)
-        .filter(|(metadata, _)| metadata.is_file())
-        .map(|(_, identity)| identity);
+    let out_stat = output_identity(cache, output_path);
     let Some(arguments) = args_identity(read) else {
         return Ok(());
     };
@@ -381,17 +413,21 @@ fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Resu
     .into_iter()
     .collect::<std::io::Result<Vec<_>>>()?;
     // Hashing every input here is the point of writing the cache in the
-    // lingering child: the parent/build system is already free.
+    // lingering child: the parent/build system is already free. So is the
+    // build, though, to rewrite an input while it is hashed: a mapped input
+    // shows the new bytes, which must not be recorded beside the old times.
     let note_hashes = parallel_map(
         &notes,
         |note| note.data.len(),
         |note| {
             note.content_hash.unwrap_or_else(|| {
                 if foreground && note.data.len() > FOREGROUND_HASH_LIMIT {
-                    bald_input_fingerprint::UNKNOWN_CONTENT_HASH
-                } else {
-                    probe_hash(note.data)
+                    return UNKNOWN_CONTENT_HASH;
                 }
+                let hash = probe_hash(note.data);
+                let unmoved = std::fs::metadata(&note.path)
+                    .is_ok_and(|md| md.len() == note.size && note_time(&md) == note.time);
+                if unmoved { hash } else { UNKNOWN_CONTENT_HASH }
             })
         },
     );
@@ -474,7 +510,10 @@ fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Resu
             .map(|(note, &content_hash)| CacheNoteRecord {
                 path: note.path.as_str(),
                 size: note.size,
-                time: note.time,
+                time: NoteTime {
+                    stamp: if note.racy { 0 } else { note.time.stamp },
+                    ..note.time
+                },
                 content_hash,
             }),
         misses.iter().map(String::as_str),
