@@ -32,6 +32,7 @@ paths, and the filename prefixes are the catalog (see [Families](#families)).
 | Measure section-ordering effects | `uv run --script scripts/bench-section-ordering.py --help` | Compare SQLite/Lua startup, runtime, compressed size and full-link time; [recorded results](results/section-ordering-2026-09-19/README.md). |
 | Check real linked programs | `scripts/corpus-check.sh` | Self-host, sqlite, ICF, and loader/runtime checks when their corpora are available. |
 | Full differential fuzzing | `scripts/difftest.py` | Randomized ELF comparison with the reference linker. |
+| Check relinks against full links | `python3 scripts/test-riscv-relink.py BALD`, `python3 scripts/test-wasm-relink.py BALD` | Seeded edit-and-relink cases; every null, patch or full relink must equal a scratch link byte for byte. Each catches the patch-path bugs it was checked against within its default 8 seeds. |
 
 ## PGO profiles
 
@@ -246,6 +247,9 @@ or with `gh workflow run`. Pushes, pull requests and schedules run nothing.
 
 - `test-wasm.py [binary]`: Clang/LLD differential links, Node/WASI execution,
   malformed-input checks and output preservation. Requires all test tools.
+- `test-wasm-relink.py BALD`: seeded relinks (null, patch, `--incremental`
+  growth) across static, PIE, shared and shared-memory modules, archives,
+  `--start-lib` and duplicate inputs, each compared with a scratch link.
 - `test-wasm-gc.py [binary]`: GC types and typed-reference objects across
   direct, partial and compressed links, imports, archives, shared interfaces
   and passive data/element-backed arrays. Requires Node 22+ via `NODE`;

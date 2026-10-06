@@ -791,14 +791,15 @@ relocations, canonical PLTs), with mold's RV32 differences:
 - Not done: RV32 `c.jal` call relaxation (calls are not relaxed to
   compressed jumps on riscv64 either).
 
-**Tests.** riscv64 tests link and run real glibc programs (static and
-dynamic) under qemu-user and compare against GNU ld: static relocations and
-call relaxation, PIE function/data/TLS imports, lazy binding and
-interposition, IFUNC, C++ exceptions across a DSO, and normalized dynamic
-metadata. riscv32 has no glibc here: freestanding self-relocating programs
-(RELA, RELR, IRELATIVE, TLS, every TLS model, IFUNC, relaxation) run under
-`qemu-riscv32-static` for ilp32, ilp32f and ilp32d; shared libraries and
-dynamic executables are compared with ld.lld's.
+**Tests.** `scripts/test-riscv-relink.py` checks seeded relinks (null, patch,
+`--incremental`) of relaxed code against scratch links. riscv64 tests link and
+run real glibc programs (static and dynamic) under qemu-user and compare
+against GNU ld: static relocations and call relaxation, PIE function/data/TLS
+imports, lazy binding and interposition, IFUNC, C++ exceptions across a DSO,
+and normalized dynamic metadata. riscv32 has no glibc here: freestanding
+self-relocating programs (RELA, RELR, IRELATIVE, TLS, every TLS model, IFUNC,
+relaxation) run under `qemu-riscv32-static` for ilp32, ilp32f and ilp32d;
+shared libraries and dynamic executables are compared with ld.lld's.
 
 ## 32-bit ARM ELF
 

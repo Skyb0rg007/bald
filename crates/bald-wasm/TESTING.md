@@ -25,6 +25,11 @@ preservation of existing output. LTO tests need the helper beside the binary
 `BALD_LTO_ADAPTER`; they skip otherwise. `BALD_WASM_ARGS` exercises the
 `bald --wasm` dispatch path.
 
+`scripts/test-wasm-relink.py target/ci-test/bald` edits generated objects
+and relinks them with a relink cache: every null, patch or `--incremental`
+growth relink must equal a scratch link byte for byte (`--seeds`, `--cases`,
+`--directory` to keep the cases).
+
 `scripts/test-wasm-link-contract.py target/ci-test/bald-wasm` checks final,
 partial, shared, PIE, stripped, build-ID and compressed output against Node's
 validator; see [VALIDATION.md](VALIDATION.md).

@@ -89,6 +89,7 @@ jobs:
             --test aarch64_tls_ifunc \
             --test aarch64_veneers \
             --test riscv64 \
+            --test riscv64_fast_relink \
             --test elf_cross_arch \
             --test pe_arm64 \
             --test pe_imports \
@@ -98,6 +99,8 @@ jobs:
             grep "skipping:" cross-tests.log >&2
             exit 1
           fi
+      - name: riscv64 relink differential checks
+        run: python3 scripts/test-riscv-relink.py target/ci-test/bald --seeds 8
       - name: ARMv8 SHA-256 implementation
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc

@@ -120,7 +120,7 @@ impl Relink {
 
 fn skip() -> bool {
     if !tools() {
-        eprintln!("skip: clang without the RISC-V backend");
+        eprintln!("skipping: clang without the RISC-V backend");
         return true;
     }
     false

@@ -21,7 +21,7 @@ fn clang_wasm() -> bool {
 
 fn skip() -> bool {
     if !clang_wasm() {
-        eprintln!("skip: clang without the WebAssembly backend");
+        eprintln!("skipping: clang without the WebAssembly backend");
         return true;
     }
     false
@@ -202,7 +202,7 @@ fn a_library_found_earlier_on_the_search_path_relinks() {
         .arg(&main)
         .status();
     if !ar.is_ok_and(|status| status.success()) {
-        eprintln!("skip: llvm-ar unavailable");
+        eprintln!("skipping: llvm-ar unavailable");
         return;
     }
     let search = [
@@ -284,7 +284,7 @@ fn archive_members_patch() {
             .is_ok_and(|status| status.success())
     };
     if !pack() {
-        eprintln!("skip: llvm-ar unavailable");
+        eprintln!("skipping: llvm-ar unavailable");
         return;
     }
     t.inputs.push(archive.to_string_lossy().into_owned());

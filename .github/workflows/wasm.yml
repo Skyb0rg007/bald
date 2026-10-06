@@ -50,6 +50,7 @@ jobs:
         run: |
           python3 scripts/test-wasm.py target/ci-test/bald-wasm
           BALD_WASM_ARGS=--wasm python3 scripts/test-wasm.py target/ci-test/bald
+          python3 scripts/test-wasm-relink.py target/ci-test/bald --seeds 8
       - name: Package and relocate WebAssembly LTO toolchain
         run: |
           python3 scripts/package-wasm-toolchain.py --profile ci-test --output "$RUNNER_TEMP/bald-wasm-package"
