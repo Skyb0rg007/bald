@@ -1816,21 +1816,68 @@ fn cold_members_keep_initializer_entries_in_place() {
     t.llvm_ar("peer.lib", &[&peer(3)]);
     assert_patched(&link(), "cold member with an initializer");
     assert_exit(&t, 43);
-    // A second initializer cannot fit the table: it links in full.
-    t.llvm_ar(
-        "peer.lib",
-        &[&t.cc(
-            "peer.c",
-            "static int ready;static void init(void){ready=3;}static void init2(void){}\n\
-             #pragma section(\".CRT$XCU\",read)\n\
-             __declspec(allocate(\".CRT$XCU\")) __attribute__((used)) static void (*a)(void)=init;\n\
-             __declspec(allocate(\".CRT$XCU\")) __attribute__((used)) static void (*b)(void)=init2;\n\
-             int peer(void){init();return 40+ready;}",
-        )],
+}
+
+/// A new static initializer takes one of the spare null entries a full
+/// link leaves at the end of the initializer table, and runs.
+#[test]
+fn new_static_initializers_take_spare_entries() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    // A stand-in for the CRT: the table between .CRT$XCA and .CRT$XCZ,
+    // walked as _initterm walks it, null entries skipped.
+    let entry = t.cc(
+        "entry.c",
+        "typedef void (*init)(void);int total;\n\
+         #pragma section(\".CRT$XCA\",read)\n\
+         #pragma section(\".CRT$XCZ\",read)\n\
+         __declspec(allocate(\".CRT$XCA\")) init first_init=0;\n\
+         __declspec(allocate(\".CRT$XCZ\")) init last_init=0;\n\
+         int entry(void){for(init*i=&first_init+1;i<&last_init;i++)if(*i)(*i)();return total;}",
     );
-    let out = link();
-    assert_full(&out, "a new initializer");
-    assert!(stderr(&out).contains(".CRT$XCU"), "{}", stderr(&out));
+    let peer = |inits: &[u32]| {
+        let mut body = String::from("extern int total;\n#pragma section(\".CRT$XCU\",read)\n");
+        for (n, value) in inits.iter().enumerate() {
+            body.push_str(&format!(
+                "static void init{n}(void){{total+={value};}}\n\
+                 __declspec(allocate(\".CRT$XCU\")) __attribute__((used)) static void (*entry{n})(void)=init{n};\n"
+            ));
+        }
+        body.push_str("int peer(void){return 0;}");
+        t.cc("peer.c", &body)
+    };
+    let user = t.cc(
+        "user.c",
+        "int peer(void);int use_peer(void){return peer();}",
+    );
+    let link = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args([
+                "--no-fork",
+                "--stats",
+                "/incremental",
+                "/entry:entry",
+                "/nodefaultlib",
+                "/include:use_peer",
+            ])
+            .arg(format!("/out:{}", t.path("app.exe").display()))
+            .arg(&entry)
+            .arg(&user)
+            .arg(t.path("peer.obj"))
+            .env_remove("BALD_CACHE")
+            .output()
+            .unwrap();
+        assert_ok(&out);
+        out
+    };
+    peer(&[40]);
+    link();
+    assert_exit(&t, 40);
+    peer(&[40, 2]);
+    assert_patched(&link(), "a second initializer");
+    assert_exit(&t, 42);
 }
 
 /// /GUARD:CF images re-place too: the valid call targets follow the

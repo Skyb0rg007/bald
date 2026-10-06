@@ -2,7 +2,7 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCR7";
+const MAGIC: &[u8; 8] = b"BPEINCR8";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
@@ -134,6 +134,9 @@ pub struct State {
     /// How many of `objects` have PDB modules: those the full link linked.
     /// Objects patches pulled in after them have none.
     pub modules: usize,
+    /// How much of the spare initializer entries (`<incremental>`'s
+    /// `.CRT$XCV`) patches have given to new static initializers.
+    pub spare_used: u64,
     /// Names a patch moves from one object to another (not recorded): the
     /// object that gave them up keeps no definition there.
     pub moved: rustc_hash::FxHashMap<u128, Pinned>,
@@ -272,6 +275,14 @@ impl State {
     /// The size of an exception-table record.
     pub fn pdata_record(&self) -> usize {
         if self.arm64() { 8 } else { 12 }
+    }
+
+    /// The spare initializer entries (`<incremental>`'s `.CRT$XCV`), if
+    /// the full link left some: (output, offset, length).
+    pub fn spare_initializers(&self) -> Option<(u32, u64, u64)> {
+        let spare = self.objects.iter().find(|o| o.name == "<incremental>")?;
+        let &(out, off, len) = spare.ranges.iter().find(|r| r.0 & FIXED_RUN != 0)?;
+        Some((out & !FIXED_RUN, off, len))
     }
 
     pub fn resolve(&self, name: &[u8]) -> Option<Resolved> {
@@ -477,6 +488,7 @@ impl State {
             None => put(&mut out, 0),
         }
         put(&mut out, self.modules);
+        put(&mut out, self.spare_used as usize);
         put(&mut out, self.merges.len());
         for (name, o) in &self.merges {
             blob(&mut out, name);
@@ -616,6 +628,7 @@ impl State {
             None
         };
         let modules = c.num()?;
+        let spare_used = num(&mut c)?;
         let mut merges = Vec::new();
         for _ in 0..c.count(2)? {
             merges.push((c.blob()?.to_vec(), u32::try_from(c.num()?).ok()?));
@@ -639,6 +652,7 @@ impl State {
             pdata,
             merges,
             modules,
+            spare_used,
             moved: Default::default(),
             rest_at,
         })
@@ -719,6 +733,7 @@ mod tests {
             pdata: Some((0, 24)),
             merges: vec![(b".CRT".to_vec(), 1)],
             modules: 2,
+            spare_used: 8,
             moved: Default::default(),
             added: Vec::new(),
             used: vec![0b10],

@@ -104,6 +104,16 @@ pub fn finish<'link>(
         );
         objects.push(coff::CoffObject::parse("<resources>", data)?);
     }
+    // Spare initializer-table entries a patch may give a new static
+    // initializer: null entries, which the CRT's table walk skips.
+    let spare_data = (incremental
+        && objects.iter().any(|object| {
+            (0..object.sections.len()).any(|si| object.section_name_at(si).starts_with(b".CRT$XC"))
+        }))
+    .then(|| spare_initializers(machine));
+    if let Some(data) = &spare_data {
+        objects.push(coff::CoffObject::parse("<incremental>", data)?);
+    }
     // lld-link parses ordinary PE header options before `/DEF`, then applies
     // each nonzero definition-file field independently. Thus a definition
     // reserve can replace `--stack` while an omitted commit keeps the command
@@ -365,4 +375,29 @@ pub fn finish<'link>(
     }
     timer.phase("pe-write");
     Ok(())
+}
+
+/// A COFF object of one section, `.CRT$XCV` (after the C++ initializers'
+/// `.CRT$XCU`, before the table's end), of 32 null entries.
+fn spare_initializers(machine: u16) -> Vec<u8> {
+    const ENTRIES: u32 = 32;
+    let raw = ENTRIES * 8;
+    let mut out = Vec::new();
+    out.extend_from_slice(&machine.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(60 + raw).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(b".CRT$XCV");
+    for value in [0, 0, raw, 60, 0, 0] {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out.extend_from_slice(&0u32.to_le_bytes());
+    // Initialized read-only data, 8-byte aligned.
+    out.extend_from_slice(&0x4040_0040u32.to_le_bytes());
+    out.resize(out.len() + raw as usize, 0);
+    out.extend_from_slice(&4u32.to_le_bytes());
+    out
 }

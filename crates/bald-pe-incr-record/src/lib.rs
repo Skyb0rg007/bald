@@ -257,6 +257,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         pdata,
         merges: merges(inputs),
         modules: inputs.objects.len(),
+        spare_used: 0,
         moved: Default::default(),
         rest_at: 0,
     }

@@ -162,6 +162,8 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
     }
     let keep = selection(object, &roles, &keys, &old, state);
     let jump_len = state.jump_len();
+    let spare = state.spare_initializers();
+    let mut spare_used = state.spare_used;
     let guard = matches!(
         state.resolve(b"__guard_flags"),
         Some(bald_pe_incr_state::state::Resolved::Absolute(flags)) if flags & 0x400 != 0
@@ -245,6 +247,17 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 reused.insert(keys[si].clone());
                 (p.off, p.capacity)
             }
+            // A new static initializer takes a spare entry.
+            _ if name.starts_with(b".CRT$XCU")
+                && spare.is_some_and(|(spare_out, _, len)| {
+                    spare_out == out && spare_used.next_multiple_of(8) + size <= len
+                }) =>
+            {
+                let (_, off, _) = spare.unwrap();
+                let at = spare_used.next_multiple_of(8);
+                spare_used = at + size;
+                (off + at, size)
+            }
             _ if bald_pe_incr_state::state::fixed_position(name) => {
                 return Err(format!(
                     "{} would move its {} entry, which must keep its place in its table",
@@ -306,6 +319,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
     for (output, cursor) in state.outputs.iter_mut().zip(cursors) {
         output.cursor = cursor;
     }
+    state.spare_used = spare_used;
 
     let at: FxHashMap<usize, &Placed> = placed.iter().map(|p| (p.section, p)).collect();
     let mut actual = vec![NO_RVA; object.symbols.len()];
