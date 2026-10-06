@@ -292,6 +292,16 @@ fn patch(
     const CACHE: &str = "the relink cache is unreadable";
     let loaded = context.cache_read().loaded().ok_or(CACHE)?;
     let args = bald_input_cache_state::args_identity(context.cache_read()).ok_or(CACHE)?;
+    // rustc deletes the image before every link. The shared proof puts the
+    // kept copy back, unless the command line changed first.
+    if let Some(cache_path) = cache.cache_path() {
+        bald_output_retain::restore(
+            request.output,
+            cache_path,
+            loaded.out_size,
+            loaded.out_mtime_ns,
+        );
+    }
     // A PE link's rename hash names direct inputs by their stable names.
     // Failing both, the arguments may differ only in rustc's codegen-unit
     // objects, which a re-placing patch adds and removes.

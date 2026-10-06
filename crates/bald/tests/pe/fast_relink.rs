@@ -2356,6 +2356,11 @@ fn codegen_units_coming_and_going_patch() {
     link(&[&first, &second]);
     assert_exit(&t, 42);
     fs::remove_file(&second).unwrap();
+    // rustc deletes the image before each link; Windows keeps a hard link
+    // of it beside the cache to put back.
+    if cfg!(windows) {
+        fs::remove_file(t.path("app.exe")).unwrap();
+    }
     let third = unit(
         "app.cccc.7654321",
         "int h(void){return 1;}int g(void){return 2+h();}",
@@ -2382,4 +2387,34 @@ fn codegen_units_coming_and_going_patch() {
     if has("llvm-pdbutil") {
         assert_pdb_matches(&t);
     }
+}
+
+/// A library member that leaves its rebuilt archive (rustc dropping one
+/// of a crate's codegen units) is removed, and what it defined moves to
+/// the members that define it now.
+#[test]
+fn members_leaving_their_archive_are_removed() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let first = |body: &str| t.cc("first.c", body);
+    let second = t.cc("second.c", "int g(void){return 2;}");
+    let entry = t.cc(
+        "entry.c",
+        "int f(void);int g(void);static int (*volatile const p)(void)=g;int entry(void){return f()+p();}",
+    );
+    let archive = t.llvm_ar("lib.lib", &[&first("int f(void){return 40;}"), &second]);
+    link_nopdb(&t, &[&entry, &archive]);
+    assert_exit(&t, 42);
+    fs::remove_file(&archive).unwrap();
+    t.llvm_ar(
+        "lib.lib",
+        &[&first("int f(void){return 41;}int g(void){return 2;}")],
+    );
+    assert_patched(
+        &link_nopdb(&t, &[&entry, &archive]),
+        "a member left its archive",
+    );
+    assert_exit(&t, 43);
 }

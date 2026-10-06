@@ -32,7 +32,7 @@ pub type Found<'d> = Vec<(usize, &'d [u8])>;
 pub fn changed_objects<'d, D: AsRef<[u8]>>(
     state: &State,
     changed: &'d BTreeMap<String, D>,
-) -> Result<(Found<'d>, Vec<ArchiveUpdate>), Refusal> {
+) -> Result<(Found<'d>, Vec<ArchiveUpdate>, Vec<usize>), Refusal> {
     let mut bytes: BTreeMap<String, &'d [u8]> = BTreeMap::new();
     let mut rebuilt = Vec::new();
     // Rebuilt archives whose index changed: the members the changes name.
@@ -70,6 +70,7 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
     }
     let mut known = rustc_hash::FxHashSet::default();
     let mut candidates = Vec::new();
+    let mut gone = Vec::new();
     for (index, object) in state.objects.iter().enumerate() {
         known.insert(object.name.as_str());
         let data = match changed.get(&object.name) {
@@ -79,12 +80,11 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
         let member_of = rebuilt
             .iter()
             .find(|archive| is_member(&object.name, archive));
-        if let (Some(archive), None) = (member_of, data) {
-            return Err(format!(
-                "{} is no longer a uniquely named member of {archive}",
-                object.name
-            )
-            .into());
+        // A linked member that left its rebuilt archive (rustc dropping a
+        // codegen unit): the patch removes it.
+        if let (Some(_), None) = (member_of, data) {
+            gone.push(index);
+            continue;
         }
         if let Some(data) = data {
             candidates.push((index, data));
@@ -178,7 +178,7 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
     {
         return Err(format!("{path} is not an object or archive of the last link").into());
     }
-    Ok((found, updates))
+    Ok((found, updates, gone))
 }
 
 fn is_member(name: &str, archive: &str) -> bool {

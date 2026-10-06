@@ -132,7 +132,7 @@ pub fn patch<D: AsRef<[u8]>>(
             });
         }
     }
-    let (found, archives) = expand::changed_objects(&state, changed)?;
+    let (found, archives, gone) = expand::changed_objects(&state, changed)?;
     phase("pe-replace-expand");
     for (at, digest, selection) in archives {
         state.archives[at].1 = digest;
@@ -143,7 +143,7 @@ pub fn patch<D: AsRef<[u8]>>(
             }
         }
     }
-    if found.is_empty() && removed.is_empty() {
+    if found.is_empty() && removed.is_empty() && gone.is_empty() {
         // Rebuilt inputs whose objects are all unchanged: nothing to write.
         return Ok(Patched {
             writes: Vec::new(),
@@ -160,14 +160,18 @@ pub fn patch<D: AsRef<[u8]>>(
                 .map_err(|_| Miss::from("a changed object no longer parses"))
         })
         .collect::<Result<_, _>>()?;
-    // Removed codegen units: objects that now define nothing.
-    for name in removed {
-        if let Some(index) = state.objects.iter().position(|o| &o.name == name) {
-            let object = bald_coff::CoffObject::parse(name.clone(), &empty)
-                .map_err(|_| Miss::from("cannot make an empty object"))?;
-            objects.push((index, object));
-            state.objects[index].name = "<removed>".into();
-        }
+    // Removed codegen units and archive members: objects that now define
+    // nothing.
+    let removed: Vec<usize> = removed
+        .iter()
+        .filter_map(|name| state.objects.iter().position(|o| &o.name == name))
+        .chain(gone)
+        .collect();
+    for index in removed {
+        let object = bald_coff::CoffObject::parse(state.objects[index].name.clone(), &empty)
+            .map_err(|_| Miss::from("cannot make an empty object"))?;
+        objects.push((index, object));
+        state.objects[index].name = "<removed>".into();
     }
     state.in_patch = objects.iter().map(|(index, _)| *index).collect();
     // An object's first edit: rebuild its detail from where it lies. If
