@@ -540,3 +540,36 @@ fn discard_section_drops_named_input_sections() {
         "{stderr}"
     );
 }
+
+#[test]
+fn relinked_shared_libraries_get_a_new_file() {
+    use std::os::unix::fs::MetadataExt as _;
+    if !elf_x86_64_host() {
+        return;
+    }
+    // Overwriting an output in place keeps its page-cache storage, but every
+    // process with the old file mapped sees the new bytes. A running
+    // executable is protected by ETXTBSY; a loaded shared library is not.
+    let mut t = TestDir::new();
+    let object = t.compile("lib.c", "int f(void) { return 42; }\n", &["-fPIC"]);
+    let start = t.compile(
+        "start.s",
+        ".globl _start\n.text\n_start: mov $60, %eax\n xor %edi, %edi\n syscall\n",
+        &[],
+    );
+    let inode = |args: &[&str], out: &str| {
+        let status = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .env("BALD_CACHE", "0")
+            .args(args)
+            .arg("-o")
+            .arg(t.path(out))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        std::fs::metadata(t.path(out)).unwrap().ino()
+    };
+    let shared = [&["-shared"][..], &[object.to_str().unwrap()]].concat();
+    assert_ne!(inode(&shared, "lib.so"), inode(&shared, "lib.so"));
+    let executable = [start.to_str().unwrap()];
+    assert_eq!(inode(&executable, "exe"), inode(&executable, "exe"));
+}

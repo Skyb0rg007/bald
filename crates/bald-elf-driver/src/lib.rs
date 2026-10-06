@@ -81,6 +81,10 @@ pub fn link<'arg: 'link, 'link>(
     execution: LinkExecution,
     cache_commit: input_cache::CacheCommit<'link>,
 ) -> bald_error::Result<()> {
+    // A loaded shared library must not change under its process.
+    if args.elf.output_kind.is_shared() {
+        bald_output_io::forbid_reuse_in_place();
+    }
     link_inner(
         input_context,
         diagnostics,

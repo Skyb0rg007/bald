@@ -13,6 +13,22 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct FileIdentity(u64, u64);
 
+/// Whether this link may overwrite an existing output file in place.
+static REUSE_IN_PLACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Forbid writing over an existing output in place; call before the output
+/// is opened. Overwriting keeps its page-cache storage, but every process
+/// that has the old file mapped sees the new bytes: a running executable is
+/// protected (writing to it fails with ETXTBSY), a loaded shared library is
+/// not. So shared-library outputs always get a new file, as mold does.
+pub fn forbid_reuse_in_place() {
+    REUSE_IN_PLACE.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn reuse_in_place() -> bool {
+    REUSE_IN_PLACE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 struct TrackedOutput {
     path: PathBuf,
     key: PathBuf,
@@ -484,7 +500,8 @@ impl LayoutPrepopulate {
             Ok(file) => (file, false),
             Err(_) => {
                 #[cfg(target_os = "linux")]
-                if let Ok(metadata) = std::fs::symlink_metadata(path)
+                if reuse_in_place()
+                    && let Ok(metadata) = std::fs::symlink_metadata(path)
                     && reusable_metadata(&metadata, OutputMode::Executable)
                     && metadata.len() > 0
                     && let Ok(file) = OpenOptions::new().read(true).write(true).open(path)
@@ -758,6 +775,7 @@ fn open_output_mode(
     // file; the transaction owns restoration and displaced-file cleanup.
     if let Ok(metadata) = std::fs::symlink_metadata(path) {
         if reuse
+            && reuse_in_place()
             && reusable_metadata(&metadata, mode)
             && let Ok(file) = OpenOptions::new().read(true).write(true).open(path)
             && reusable_handle(&file)

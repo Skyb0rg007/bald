@@ -354,6 +354,10 @@ fn link_inner(
     // transaction back, which removes it.
     #[cfg(unix)]
     let output_file = {
+        // A loaded dylib or bundle must not change under its process.
+        if shared || macho_args.bundle {
+            bald_output_io::forbid_reuse_in_place();
+        }
         let (file, _) = bald_output_io::open_output(output, output_transaction)?;
         file.set_len(0)
             .with_context(|| format!("cannot truncate output file {}", output.display()))?;
