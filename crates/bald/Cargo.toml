@@ -233,6 +233,10 @@ name = "elf_route"
 path = "tests/elf/route.rs"
 
 [[test]]
+name = "elf_sframe"
+path = "tests/elf/sframe.rs"
+
+[[test]]
 name = "elf_shared"
 path = "tests/elf/shared/mod.rs"
 

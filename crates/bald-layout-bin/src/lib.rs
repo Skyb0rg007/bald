@@ -6,6 +6,7 @@
 use bald_layout_bin_ordering as ordering;
 mod properties;
 pub mod rebin;
+mod sframe;
 
 use anyhow::Result;
 
@@ -60,6 +61,9 @@ pub struct BinFinishOptions<'a> {
     pub x86: bool,
     /// The AArch64 property space applies (`-z force-bti`, `pac-plt`, `gcs`).
     pub aarch64: bool,
+    /// The relocation of an SFrame FDE's start on the target; `None` where
+    /// `.sframe` inputs are not merged (no SFrame, `-r`, a script).
+    pub sframe_relocation: Option<u32>,
     pub elf32: bool,
 }
 
@@ -395,6 +399,14 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         Some(MetadataSection::new(s, gnu_properties))
     };
 
+    let sframe = sframe::merge(
+        diagnostics,
+        files,
+        &mut placements,
+        &mut outsecs,
+        opts.sframe_relocation,
+    )?;
+
     // --- Build-ID note: fixed-size synthetic note whose descriptor is
     // filled with a content hash after the output is written.
     let build_id = if let Some(bid) = build_id {
@@ -457,6 +469,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         }),
         gnu_property,
         riscv_attributes,
+        sframe,
     };
 
     // Replay every script section once here, at offset zero: an INSERT

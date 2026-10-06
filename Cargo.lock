@@ -2028,6 +2028,7 @@ dependencies = [
  "bald-ppc32-attributes",
  "bald-resolve-types",
  "bald-script-sections",
+ "bald-sframe",
  "rayon",
  "rustc-hash",
 ]
@@ -2292,6 +2293,7 @@ dependencies = [
  "bald-layout-dyn-scan",
  "bald-layout-dyn-select",
  "bald-layout-options",
+ "bald-sframe",
 ]
 
 [[package]]
@@ -2736,6 +2738,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-performance-policy",
+ "bald-sframe",
  "bald-veneer-routes",
  "rustc-hash",
 ]
@@ -4410,6 +4413,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-performance-policy",
  "bald-resolve-types",
+ "bald-sframe",
  "rayon",
  "rustc-hash",
 ]
@@ -6412,6 +6416,18 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bytemuck",
+]
+
+[[package]]
+name = "bald-sframe"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "rayon",
 ]
 
 [[package]]

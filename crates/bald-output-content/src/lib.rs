@@ -4,7 +4,7 @@ use bald_output_content_tables::{digest, got, merge};
 use anyhow::Result;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{MergeWritePlan, OutputSectionId};
-use bald_layout_types::Layout;
+use bald_layout_types::{Layout, MetadataSection};
 use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout, UnappliedPlaces};
 use bald_output_build::DebugBlob;
 use bald_output_patch::DigestPartial;
@@ -46,6 +46,7 @@ pub struct ContentLayout<'a, 'link> {
     got_sec: Option<OutputSectionId>,
     iplt: Option<IpltLayout<'a>>,
     notes: NoteLayout<'a>,
+    sframe: Option<&'a MetadataSection<bald_sframe::Plan>>,
 }
 
 impl<'a, 'link> ContentLayout<'a, 'link> {
@@ -112,6 +113,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                     .as_ref()
                     .map(|metadata| SectionValue::new(metadata.section, metadata.value.len())),
             },
+            sframe: layout.metadata.sframe.as_ref(),
         }
     }
 
@@ -200,6 +202,11 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 layout.stubs,
                 layout.notes,
             )?;
+            if let Some(sframe) = layout.sframe {
+                let section = &layout.relocation.outsecs[sframe.section.index()];
+                let (files, values) = (copy.inputs.files, layout.relocation.values);
+                bald_sframe::write(output, &sframe.value, section, files, values)?;
+            }
             Ok(())
         },
     );

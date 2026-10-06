@@ -32,6 +32,7 @@ impl SectionClass {
     const GC_NAMED: u8 = 16;
     const GC_PINNED: u8 = 32;
     const EH_FRAME: u8 = 64;
+    const SFRAME: u8 = 128;
 
     #[inline]
     pub fn of(shdr: &Shdr) -> Self {
@@ -88,14 +89,21 @@ impl SectionClass {
         if name == b".eh_frame" || name.starts_with(b".eh_frame.") {
             class |= Self::EH_FRAME;
         }
+        if name == b".sframe" {
+            class |= Self::SFRAME;
+        }
         Self(class)
     }
 
-    /// (pinned, `.eh_frame`) when the parse recorded them (`with_gc_name`).
+    /// (pinned, `.eh_frame`, `.sframe`) when the parse recorded them
+    /// (`with_gc_name`).
     #[inline]
-    pub fn gc_name(self) -> Option<(bool, bool)> {
-        (self.0 & Self::GC_NAMED != 0)
-            .then_some((self.0 & Self::GC_PINNED != 0, self.0 & Self::EH_FRAME != 0))
+    pub fn gc_name(self) -> Option<(bool, bool, bool)> {
+        (self.0 & Self::GC_NAMED != 0).then_some((
+            self.0 & Self::GC_PINNED != 0,
+            self.0 & Self::EH_FRAME != 0,
+            self.0 & Self::SFRAME != 0,
+        ))
     }
 }
 
@@ -152,15 +160,19 @@ mod tests {
         assert_eq!(class.gc_name(), None);
         assert_eq!(
             class.with_gc_name(b".init", &alloc).gc_name(),
-            Some((true, false))
+            Some((true, false, false))
         );
         assert_eq!(
             class.with_gc_name(b".eh_frame.x", &alloc).gc_name(),
-            Some((false, true))
+            Some((false, true, false))
         );
         assert_eq!(
             class.with_gc_name(b".eh_frame_hdr", &alloc).gc_name(),
-            Some((false, false))
+            Some((false, false, false))
+        );
+        assert_eq!(
+            class.with_gc_name(b".sframe", &alloc).gc_name(),
+            Some((false, false, true))
         );
     }
 }

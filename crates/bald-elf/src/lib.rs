@@ -726,6 +726,7 @@ pub const PT_GNU_EH_FRAME: u32 = 0x6474_e550;
 pub const PT_GNU_STACK: u32 = 0x6474_e551;
 pub const PT_GNU_RELRO: u32 = 0x6474_e552;
 pub const PT_GNU_PROPERTY: u32 = 0x6474_e553;
+pub const PT_GNU_SFRAME: u32 = 0x6474_e554;
 
 // .note.gnu.property program properties.
 pub const NT_GNU_PROPERTY_TYPE_0: u32 = 5;

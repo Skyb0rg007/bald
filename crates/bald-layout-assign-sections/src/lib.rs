@@ -714,7 +714,8 @@ pub fn prepare<'link>(
     let relro_enabled =
         relro && dyn_info.is_some() && replacing_script.is_none_or(|sc| sc.marks_relro_end());
     // Program headers that are not LOAD segments: PT_GNU_STACK [+ PT_TLS]
-    // [+ PT_GNU_EH_FRAME] [+ PT_NOTE] [+ PT_GNU_PROPERTY] [+ PT_GNU_RELRO],
+    // [+ PT_GNU_EH_FRAME] [+ PT_NOTE] [+ PT_GNU_PROPERTY] [+ PT_GNU_SFRAME]
+    // [+ PT_GNU_RELRO],
     // and for a dynamic image PT_PHDR + PT_DYNAMIC [+ PT_INTERP].
     // Allocated notes are only reachable through a PT_NOTE: that is how a
     // crash handler finds `.note.package`, how the loader reads the ABI tag,
@@ -725,6 +726,7 @@ pub fn prepare<'link>(
         + eh_hdr_sec.is_some() as u64
         + note_groups.len() as u64
         + metadata.gnu_property.is_some() as u64
+        + metadata.sframe.is_some() as u64
         + relro_enabled as u64
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
         + match &dyn_info {

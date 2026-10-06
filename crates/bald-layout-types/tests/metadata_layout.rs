@@ -17,6 +17,8 @@ struct SplitMetadataLayout {
     riscv_attributes_sec: Option<OutputSectionId>,
     riscv_attributes: Option<Vec<u8>>,
     landing_pads: bool,
+    sframe_sec: Option<OutputSectionId>,
+    sframe: Option<bald_sframe::Plan>,
 }
 
 #[test]

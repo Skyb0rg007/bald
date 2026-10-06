@@ -553,14 +553,21 @@ pub fn precompute<'link>(
                     // The parse records these name facts for GC links, so
                     // most sections' headers and names stay unread here.
                     let class = obj.sec_class[si];
-                    let (pinned_name, is_eh_frame) = class.gc_name().unwrap_or_else(|| {
-                        let shdr = &obj.sections[si];
-                        let name = obj.section_name(shdr);
-                        let eh = name == b".eh_frame" || name.starts_with(b".eh_frame.");
-                        (is_pinned(name, shdr), eh)
-                    });
+                    let (pinned_name, is_eh_frame, is_sframe) =
+                        class.gc_name().unwrap_or_else(|| {
+                            let shdr = &obj.sections[si];
+                            let name = obj.section_name(shdr);
+                            let eh = name == b".eh_frame" || name.starts_with(b".eh_frame.");
+                            (is_pinned(name, shdr), eh, name == b".sframe")
+                        });
                     if pinned_name {
                         pinned.push(si as u32);
+                    }
+                    // Like `.eh_frame`, `.sframe` describes functions without
+                    // keeping them: never swept, and no edges. The merged
+                    // table (`bald-sframe`) drops the dead functions' FDEs.
+                    if is_sframe {
+                        continue;
                     }
                     if !class.merge() && !is_eh_frame {
                         collectable_bits.mark(si);

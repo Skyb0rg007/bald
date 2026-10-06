@@ -37,6 +37,13 @@ their own sections below.
   diagnostics.
 - SHF_MERGE deduplication, `--gc-sections`, IFUNC/IRELATIVE, `.eh_frame`
   rebuild and `.eh_frame_hdr`.
+- `.sframe` (SFrame v2, from `as --gsframe`; x86-64, AArch64, s390x) is
+  merged as in GNU ld: one table whose FDEs, those of the functions the link
+  keeps (after `--gc-sections` and ICF), are sorted by address and relative
+  to the section, with `PT_GNU_SFRAME`. `-r` and linker-script links keep
+  the input tables concatenated; a final link merges a `-r` output's tables.
+  Inputs that do not parse stay concatenated with a warning. An edit that
+  changes an object's table relinks in full rather than patching.
 - SHF_LINK_ORDER sections are ordered after the sections they point at (the
   `-fpatchable-function-entry` contract); the output keeps the flag and
   `sh_link`.

@@ -904,6 +904,8 @@ pub struct MetadataLayout {
     pub gnu_property: Option<MetadataSection<Vec<GnuProperty>>>,
     /// Merged RISC-V file attributes and their synthetic output section.
     pub riscv_attributes: Option<MetadataSection<Vec<u8>>>,
+    /// The merged `.sframe` table, written once addresses are known.
+    pub sframe: Option<MetadataSection<bald_sframe::Plan>>,
     /// The merged output promises IBT (x86) or BTI (AArch64), so every stub
     /// needs a landing pad.
     pub landing_pads: bool,
@@ -942,6 +944,7 @@ mod placement_target_tests {
             + std::mem::size_of::<FxHashMap<InputSectionId, X86JumpFlip>>()
             + std::mem::size_of::<(Vec<bald_aarch64_errata::Patch>, usize)>() // stubs, scalars
             + std::mem::size_of::<bald_folded_sections::FoldedSections>()
+            + std::mem::size_of::<Option<MetadataSection<bald_sframe::Plan>>>() // sframe
             - std::mem::size_of::<rustc_hash::FxHashSet<InputSectionId>>(); // icf_folded
         assert!(
             std::mem::size_of::<Layout<'static>>()

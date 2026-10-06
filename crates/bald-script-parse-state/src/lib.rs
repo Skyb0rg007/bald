@@ -115,6 +115,7 @@ pub fn phdr_type(name: &str) -> Option<u32> {
         "PT_GNU_STACK" => 0x6474_e551,
         "PT_GNU_RELRO" => 0x6474_e552,
         "PT_GNU_PROPERTY" => 0x6474_e553,
+        "PT_GNU_SFRAME" => 0x6474_e554,
         n => {
             let (text, radix) = match n.strip_prefix("0x").or_else(|| n.strip_prefix("0X")) {
                 Some(hex) => (hex, 16),

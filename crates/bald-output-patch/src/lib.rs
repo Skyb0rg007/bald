@@ -6,8 +6,8 @@ use rayon::prelude::*;
 
 use bald_elf::{
     Arch, EI_OSABI, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFOSABI_GNU, ET_EXEC, EV_CURRENT, PF_R,
-    PF_W, PF_X, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_GNU_PROPERTY, PT_GNU_RELRO, PT_GNU_STACK,
-    PT_INTERP, PT_LOAD, PT_NOTE, PT_NULL, PT_PHDR, PT_TLS, SHN_LORESERVE, SHN_XINDEX,
+    PF_W, PF_X, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_GNU_PROPERTY, PT_GNU_RELRO, PT_GNU_SFRAME,
+    PT_GNU_STACK, PT_INTERP, PT_LOAD, PT_NOTE, PT_NULL, PT_PHDR, PT_TLS, SHN_LORESERVE, SHN_XINDEX,
 };
 use bald_elf_abi::{Ehdr, Ehdr32, Phdr, Phdr32};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -53,6 +53,7 @@ pub struct ElfHeaderLayout<'a> {
     pub gnu_property_sec: Option<OutputSectionId>,
     pub note_segments: &'a [NoteSegment],
     pub eh_hdr_sec: Option<OutputSectionId>,
+    pub sframe_sec: Option<OutputSectionId>,
     pub tls: Option<TlsInfo>,
     pub stack_exec: bool,
     pub stack_size: u64,
@@ -220,6 +221,15 @@ pub fn write_elf_headers(
             "EH-frame header",
             PT_GNU_EH_FRAME,
             4,
+        )?);
+    }
+    if let Some(sframe) = layout.sframe_sec {
+        phdrs.push(section_phdr(
+            layout.outsecs,
+            sframe,
+            "SFrame",
+            PT_GNU_SFRAME,
+            8,
         )?);
     }
     if let Some(tls) = layout.tls {
