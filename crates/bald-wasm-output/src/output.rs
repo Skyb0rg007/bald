@@ -33,11 +33,23 @@ impl Staged {
             self.0.flush()?;
             return bald_special_output::copy_into(self.0.path(), path);
         }
-        self.0
-            .persist(path)
-            .with_context(|| format!("writing {}", path.display()))?;
-        Ok(())
+        publish(self.0, path)
     }
+}
+
+/// Rename a finished temporary output to `path` without renaming over the
+/// previous one, which on ext4 would write the whole new file to disk inside
+/// the rename (see `bald_output_stage`); the previous output is then removed.
+pub fn publish(temporary: tempfile::NamedTempFile, path: &Path) -> Result<()> {
+    let temporary = temporary.into_temp_path();
+    let previous = bald_output_stage::publish(&temporary, path)
+        .with_context(|| format!("writing {}", path.display()))?;
+    // Published: the temporary name now holds the previous output, if any.
+    let _ = temporary.keep();
+    if let Some(previous) = previous {
+        let _ = std::fs::remove_file(previous);
+    }
+    Ok(())
 }
 
 pub struct Linked {

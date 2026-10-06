@@ -97,7 +97,5 @@ fn publish(
         std::io::Write::flush(&mut tmp)?;
         return bald_special_output::copy_into(tmp.path(), &opts.output);
     }
-    tmp.persist(&opts.output)
-        .with_context(|| format!("writing {}", opts.output.display()))?;
-    Ok(())
+    bald_wasm_output::output::publish(tmp, &opts.output)
 }

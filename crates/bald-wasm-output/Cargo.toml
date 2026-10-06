@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-stage = { path = "../bald-output-stage" }
 bald-special-output = { path = "../bald-special-output" }
 bald-output-bytes = { path = "../bald-output-bytes" }
 bald-wasm-segments = { path = "../bald-wasm-segments" }
