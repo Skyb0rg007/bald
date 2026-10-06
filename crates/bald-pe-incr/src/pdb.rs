@@ -73,6 +73,10 @@ pub fn update(
         .collect();
     let mut modules = Vec::with_capacity(objects.len());
     for ((index, object), layout) in objects.iter().zip(layouts) {
+        // Members a patch pulled in have no module.
+        if *index >= state.modules {
+            continue;
+        }
         let mut placements = vec![
             Placement {
                 dropped: true,

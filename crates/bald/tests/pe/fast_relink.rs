@@ -1499,14 +1499,41 @@ fn re_placed_archive_members_may_change_their_own_index_entries() {
     lib(&peer("int peer(void){return 42;}"), &[&unused]);
     assert_patched(&link_replacing(&t, &entry, &extra), "literal dropped");
     assert_exit(&t, 44);
-    // Another member's new symbol could change what the link selects.
+    // Another member's new symbol nothing uses selects nothing new.
     let other = t.cc(
         "unused.c",
         "int unused(void){return 1;}int unused2(void){return 2;}",
     );
     lib(&peer("int peer(void){return 41;}"), &[&other]);
-    let out = link_replacing(&t, &entry, &extra);
-    assert_full(&out, "another member's symbols");
+    assert_patched(
+        &link_replacing(&t, &entry, &extra),
+        "another member's new symbol",
+    );
+    assert_exit(&t, 43);
+}
+
+/// An unlinked member that starts defining a name a later archive provides
+/// would take it over in a full link: that links in full.
+#[test]
+fn unlinked_members_taking_over_names_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let peer = t.cc("peer.c", "int peer(void){return 40;}");
+    let later = t.cc("later.c", "int later(void){return 2;}");
+    let first = t.llvm_ar("first.lib", &[&peer]);
+    let second = t.llvm_ar("second.lib", &[&later]);
+    let entry = t.cc(
+        "entry.c",
+        "int peer(void);int later(void);int entry(void){return peer()+later();}",
+    );
+    link_nopdb(&t, &[&entry, &first, &second]);
+    assert_exit(&t, 42);
+    let taker = t.cc("taker.c", "int later(void){return 3;}");
+    t.llvm_ar("first.lib", &[&peer, &taker]);
+    let out = link_nopdb(&t, &[&entry, &first, &second]);
+    assert_full(&out, "an earlier archive taking a name over");
     assert!(
         stderr(&out).contains("may now select different members"),
         "{}",
@@ -2059,4 +2086,85 @@ fn reserves_that_run_out_grow() {
         grown >= text_size(&t.path("scratch.exe")) + (256 << 10),
         "{grown:#x}"
     );
+}
+
+/// A patch pulls in archive members a full link would now add: a new
+/// call's definer, and what that member needs in turn.
+#[test]
+fn patches_pull_in_new_members() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let linked = t.cc("linked.c", "int linked(void){return 40;}");
+    let far = t.cc("far.c", "int far_helper(void){return 1;}");
+    let near = t.cc(
+        "near.c",
+        "int far_helper(void);int near(void){return 1+far_helper();}",
+    );
+    let archive = t.llvm_ar("lib.lib", &[&linked, &near, &far]);
+    let entry = |body: &str| t.cc("entry.c", body);
+    let object = entry("int linked(void);int entry(void){return linked()+2;}");
+    link_nopdb(&t, &[&object, &archive]);
+    assert_exit(&t, 42);
+    entry("int linked(void);int near(void);int entry(void){return linked()+near()+1;}");
+    let out = link_nopdb(&t, &[&object, &archive]);
+    assert_patched(&out, "new member and its dependency");
+    assert_exit(&t, 43);
+}
+
+/// A name moving from one member to a new one (as rustc's codegen units
+/// do) keeps its old address, as a jump to its new place.
+#[test]
+fn names_moving_to_new_members_keep_their_address() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let first = |body: &str| t.cc("first.c", body);
+    let second = t.cc("second.c", "int moved(void){return 41;}");
+    let entry = t.cc(
+        "entry.c",
+        "int moved(void);int stays(void);static int (*volatile const p)(void)=moved;\
+         int entry(void){return p()+stays();}",
+    );
+    let archive = t.llvm_ar(
+        "lib.lib",
+        &[&first(
+            "int moved(void){return 40;}int stays(void){return 2;}",
+        )],
+    );
+    link_nopdb(&t, &[&entry, &archive]);
+    assert_exit(&t, 42);
+    // `moved` leaves first.c for a new member.
+    std::fs::remove_file(&archive).unwrap();
+    t.llvm_ar("lib.lib", &[&first("int stays(void){return 2;}"), &second]);
+    let out = link_nopdb(&t, &[&entry, &archive]);
+    assert_patched(&out, "a name moving to a new member");
+    assert_exit(&t, 43);
+}
+
+/// With a PDB, a member pulled in has no module yet, and the PDB stays
+/// valid and paired with the image.
+#[test]
+fn pulled_members_keep_the_pdb_valid() {
+    if !tools() || !has("llvm-pdbutil") {
+        return;
+    }
+    let t = P::new();
+    let linked = cv(&t, "linked.c", "int linked(void){return 40;}");
+    let near = cv(&t, "near.c", "int near(void){return 1;}");
+    let archive = t.llvm_ar("lib.lib", &[&linked, &near]);
+    let extra = [archive.to_str().unwrap()];
+    let entry = |body: &str| cv(&t, "entry.c", body);
+    let object = entry("int linked(void);int entry(void){return linked()+2;}");
+    link_replacing(&t, &object, &extra);
+    assert_exit(&t, 42);
+    entry("int linked(void);int near(void);int entry(void){return linked()+near()+1;}");
+    assert_patched(
+        &link_replacing(&t, &object, &extra),
+        "pulled member with a PDB",
+    );
+    assert_exit(&t, 42);
+    assert_pdb_matches(&t);
 }

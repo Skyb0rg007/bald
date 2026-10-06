@@ -133,7 +133,11 @@ def main():
                      if 'tests' not in p.parts and functions(p.read_text(encoding='utf-8')))
     rng = random.Random(args.seed)
     exe = project / 'target/debug' / f'{args.binary}.exe'
-    search = [str(exe), '--count-matches', '--sort', 'path', 'fn ', str(project / 'crates/searcher')]
+    # Search a snapshot of the sources as they were: the edits change them.
+    corpus = directory / 'corpus'
+    import shutil
+    shutil.copytree(project / 'crates/searcher', corpus)
+    search = [str(exe), '--count-matches', '--sort', 'path', 'fn ', str(corpus)]
     report = {'steps': []}
     expected = None
     previous_args = None

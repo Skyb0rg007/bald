@@ -373,6 +373,17 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
             gone_names.push(gone.key);
             continue;
         }
+        // Another object defines it now; its old address will be a jump
+        // there, so the slot must not be reused.
+        if state.moved.contains_key(&gone.key) {
+            if slot_of(gone.rva).is_some_and(|s| reused.contains(&s.key)) {
+                return Err(format!(
+                    "{} reuses the place a name it gave up had, at {:#x}",
+                    object.name, gone.rva
+                ));
+            }
+            continue;
+        }
         match slot_of(gone.rva) {
             Some(s) if s.key.windows(3).any(|w| w == b"\0c\0") && !reused.contains(&s.key) => {
                 if !retained.contains(s) {

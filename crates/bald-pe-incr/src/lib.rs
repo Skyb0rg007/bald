@@ -6,8 +6,10 @@ pub mod emit;
 pub mod pdb;
 
 use bald_pe_incr_directories::{guard, imports};
+use bald_pe_incr_expand as expand;
 use bald_pe_incr_image::image;
-use bald_pe_incr_place::{cold, expand, place};
+use bald_pe_incr_place::{cold, place};
+use bald_pe_incr_pull as pull;
 
 use bald_pe_incr_state::state::{Resolved, State, name_key};
 use bald_pe_incr_tables::headers::{DIRECTORY_BASERELOC, DIRECTORY_EXCEPTION, Headers};
@@ -85,6 +87,9 @@ pub fn patch<D: AsRef<[u8]>>(
     pdb: Option<PdbInput<'_>>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Patched, Miss> {
+    // Archives a patch reads to pull in new members, mapped once when it
+    // needs them; they outlive the objects that borrow them.
+    let mut maps: Vec<Option<memmap2::Mmap>> = Vec::new();
     // The relink cache has proven the output is the one this state describes.
     let mut state = State::decode(encoded).ok_or("the re-placing state is unreadable")?;
     let image = image::Image::new(output);
@@ -116,7 +121,7 @@ pub fn patch<D: AsRef<[u8]>>(
             state: state.tail(),
         });
     }
-    let objects: Vec<_> = found
+    let mut objects: Vec<_> = found
         .iter()
         .map(|&(index, data)| {
             bald_coff::CoffObject::parse(state.objects[index].name.clone(), data)
@@ -131,17 +136,98 @@ pub fn patch<D: AsRef<[u8]>>(
         .filter(|(index, _)| state.objects[*index].detail.is_none())
         .map(|(index, _)| state.objects[*index].name.clone())
         .collect();
+    let mut cold_given_up = Vec::new();
     for (index, object) in &objects {
         if state.objects[*index].detail.is_none() {
-            let (detail, gone) = cold::detail(&state, *index, object).map_err(|reason| Miss {
+            let rebuilt = cold::detail(&state, *index, object).map_err(|reason| Miss {
                 reason,
                 cold: cold.clone(),
             })?;
-            for key in gone {
+            for key in rebuilt.gone {
                 state.add(key, Resolved::Gone);
             }
-            state.objects[*index].detail = Some(detail);
+            cold_given_up.extend(rebuilt.given_up);
+            state.objects[*index].detail = Some(rebuilt.detail);
             state.objects[*index].ranges.clear();
+        }
+    }
+    // Members a full link would add now: the changed objects' new needs, and
+    // names they gave up that something else still uses.
+    let mut given_up = pull::given_up(&state, &objects);
+    given_up.extend(cold_given_up.into_iter().map(|pin| (pin.key, pin)));
+    if pull::needed(&state, &objects, &given_up) {
+        maps.extend(state.archives.iter().map(|(path, _)| {
+            if changed.contains_key(path) {
+                return None;
+            }
+            let file = std::fs::File::open(path).ok()?;
+            // SAFETY: a read-only map of an input the relink cache proved
+            // unchanged; the patch only reads it.
+            unsafe { memmap2::Mmap::map(&file) }.ok()
+        }));
+        let archives: Vec<(&str, bald_coff_archive::Archive<'_>)> = state
+            .archives
+            .iter()
+            .zip(&maps)
+            .filter_map(|((path, _), map)| {
+                let data: &[u8] = match changed.get(path) {
+                    Some(data) => data.as_ref(),
+                    None => map.as_deref()?,
+                };
+                Some((path.as_str(), bald_coff_archive::Archive::parse(data).ok()?))
+            })
+            .collect();
+        loop {
+            let pulls = pull::next(&state, &archives, &objects, &given_up)?;
+            if pulls.is_empty() {
+                break;
+            }
+            for (name, body) in pulls {
+                let object = bald_coff::CoffObject::parse(name.clone(), body)
+                    .map_err(|_| Miss::from("a member to pull in does not parse"))?;
+                if pull::has_directives(&object) {
+                    return Err(format!("{name} would be pulled in with directives").into());
+                }
+                state.objects.push(bald_pe_incr_state::state::ObjectState {
+                    name,
+                    digest: bald_pe_write_plan::coff_content_digest(&object),
+                    raw: bald_pe_incr_state::state::raw_hash(body),
+                    detail: Some(bald_pe_incr_state::state::ObjectDetail {
+                        sections: Vec::new(),
+                        pinned: Vec::new(),
+                        pdb_state: Vec::new(),
+                    }),
+                    ranges: Vec::new(),
+                });
+                objects.push((state.objects.len() - 1, object));
+            }
+        }
+        phase("pe-replace-pull");
+    }
+    // A given-up name some object defines now keeps its old address, as a
+    // jump to its new place.
+    for (key, pin) in given_up {
+        let owner = objects.iter().find(|(_, object)| {
+            object.symbols.iter().any(|s| {
+                s.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                    && s.section_number > 0
+                    && name_key(object.symbol_name(s)) == key
+            })
+        });
+        let Some(&(index, _)) = owner else {
+            return Err(Miss {
+                reason: format!(
+                    "a changed object no longer defines the name it had at {:#x}, which something else uses",
+                    pin.rva
+                ),
+                cold: cold.clone(),
+            });
+        };
+        if let Some(detail) = &mut state.objects[index].detail
+            && !detail.pinned.iter().any(|p| p.key == key)
+        {
+            detail.pinned.push(pin.clone());
+            state.moved.insert(key, pin);
         }
     }
     finish(state, objects, &headers, image, pdb, phase).map_err(|mut miss| {
@@ -221,6 +307,9 @@ fn finish(
             let o = &state.outputs[p.out as usize];
             removed.push((o.rva + p.off, o.rva + p.off + p.capacity));
         }
+    }
+    for layout in &layouts {
+        emit::jumps(&state, layout, &mut image)?;
     }
     phase("pe-replace-emit");
     let removed = merged(removed);

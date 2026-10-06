@@ -2,7 +2,7 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCR5";
+const MAGIC: &[u8; 8] = b"BPEINCR6";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
@@ -125,6 +125,12 @@ pub struct State {
     /// Section names (before any `$`) a merge sent to an output section of
     /// another name, such as `.CRT` into `.rdata`.
     pub merges: Vec<(Vec<u8>, u32)>,
+    /// How many of `objects` have PDB modules: those the full link linked.
+    /// Objects patches pulled in after them have none.
+    pub modules: usize,
+    /// Names a patch moves from one object to another (not recorded): the
+    /// object that gave them up keeps no definition there.
+    pub moved: rustc_hash::FxHashMap<u128, Pinned>,
     /// Where `tail` starts in the encoded state (set by `decode`).
     pub rest_at: usize,
 }
@@ -420,6 +426,7 @@ impl State {
             }
             None => put(&mut out, 0),
         }
+        put(&mut out, self.modules);
         put(&mut out, self.merges.len());
         for (name, o) in &self.merges {
             blob(&mut out, name);
@@ -542,6 +549,7 @@ impl State {
         } else {
             None
         };
+        let modules = c.num()?;
         let mut merges = Vec::new();
         for _ in 0..c.count(2)? {
             merges.push((c.blob()?.to_vec(), u32::try_from(c.num()?).ok()?));
@@ -562,6 +570,8 @@ impl State {
             objects,
             pdata,
             merges,
+            modules,
+            moved: Default::default(),
             rest_at,
         })
     }
@@ -640,6 +650,8 @@ mod tests {
             ],
             pdata: Some((0, 24)),
             merges: vec![(b".CRT".to_vec(), 1)],
+            modules: 2,
+            moved: Default::default(),
             added: Vec::new(),
             used: vec![0b10],
             referenced: vec![5],

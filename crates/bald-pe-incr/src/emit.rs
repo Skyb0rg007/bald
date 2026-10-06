@@ -256,9 +256,20 @@ pub fn emit(
             &mut Vec::new(),
         )?);
     }
+    Ok(emitted)
+}
+
+/// Write the layout's jumps at moved functions' old addresses. Run after
+/// every object is emitted: a name another object gave up has its jump in
+/// that object's freed space, which its emission fills with traps.
+pub fn jumps(
+    state: &State,
+    layout: &Layout,
+    image: &mut bald_pe_incr_image::image::Image<'_>,
+) -> Result<(), String> {
     for &(old, new) in &layout.thunks {
         let at = file_offset(state, old).ok_or("a jump's address is outside the image")?;
         image.write(at, &jump(state.arm64(), old, new)?)?;
     }
-    Ok(emitted)
+    Ok(())
 }

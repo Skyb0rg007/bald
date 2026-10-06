@@ -12,13 +12,7 @@ use bald_pe_incr_state::state::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// The detail, and the names in the object's ranges it no longer defines
-/// that nothing else used (they stop resolving).
-pub fn detail(
-    state: &State,
-    oi: usize,
-    object: &CoffObject<'_>,
-) -> Result<(ObjectDetail, Vec<u128>), String> {
+pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold, String> {
     let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
     let keys = bald_pe_incr_record::section_keys(object, &roles);
     // Runs as (output, start RVA, end RVA), sorted, and which of them hold
@@ -74,12 +68,12 @@ pub fn detail(
             gone.push((key, rva));
         }
     }
-    if let Some(&(_, rva)) = gone.iter().find(|&&(key, _)| state.is_used(key)) {
-        return Err(format!(
-            "{} no longer defines the name it had at {rva:#x}, which something else uses",
-            object.name
-        ));
-    }
+    // Names it gave up that something else uses: another object must
+    // define them now (a patch may pull one in), and their old addresses
+    // become jumps there, so no slot may cover them.
+    type Named = Vec<(u128, u64)>;
+    let (given_up, gone): (Named, Named) =
+        gone.into_iter().partition(|&(key, _)| state.is_used(key));
     // A COMDAT this object provided must keep its place to stay its own.
     for (si, role) in roles.iter().enumerate() {
         if let Some(Comdat::Leader { key, .. }) = role
@@ -105,6 +99,7 @@ pub fn detail(
         .collect();
     let mut bounds: Vec<(u64, usize)> = anchored.iter().map(|&(si, start)| (start, si)).collect();
     bounds.extend(pinned.iter().map(|&(si, rva, _)| (rva, si)));
+    bounds.extend(given_up.iter().map(|&(_, rva)| (rva, usize::MAX)));
     bounds.sort_unstable();
     let next_bound = |after: u64, own: usize, run_end: u64| {
         let at = bounds.partition_point(|b| b.0 <= after);
@@ -198,12 +193,38 @@ pub fn detail(
             }
         })
         .collect();
-    Ok((
-        ObjectDetail {
+    let given_up = given_up
+        .iter()
+        .map(|&(key, rva)| {
+            let run = runs[run_of(rva).unwrap()];
+            let code = state.outputs[run.0 as usize].chars & IMAGE_SCN_CNT_CODE != 0;
+            Pinned {
+                key,
+                rva,
+                thunk_room: if code {
+                    next_bound(rva, usize::MAX, run.2) - rva
+                } else {
+                    0
+                },
+            }
+        })
+        .collect();
+    Ok(Cold {
+        detail: ObjectDetail {
             sections,
             pinned,
             pdb_state: Vec::new(),
         },
-        gone.into_iter().map(|(key, _)| key).collect(),
-    ))
+        gone: gone.into_iter().map(|(key, _)| key).collect(),
+        given_up,
+    })
+}
+
+/// A cold object's rebuilt detail, the names it no longer defines that
+/// nothing else used (they stop resolving), and those it gave up that
+/// something else uses.
+pub struct Cold {
+    pub detail: ObjectDetail,
+    pub gone: Vec<u128>,
+    pub given_up: Vec<Pinned>,
 }

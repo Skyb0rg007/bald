@@ -133,7 +133,16 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
                 Some(bald_pe_incr_archive::member_key(member))
             })
             .collect();
-        if !members.is_subset(&changed_members) {
+        if !members.is_subset(&changed_members)
+            && !unlinked_changes_select_alike(
+                state,
+                path,
+                changed,
+                &found,
+                members,
+                &changed_members,
+            )
+        {
             // Name the members, as far as the new archive has them.
             let names: Vec<String> = changed
                 .get(*path)
@@ -154,7 +163,11 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             return Err(format!(
                 "{path} may now select different members ({} unpatched, such as {})",
                 members.difference(&changed_members).count(),
-                if names.is_empty() { "removed ones".into() } else { names.join(", ") }
+                if names.is_empty() {
+                    "removed ones".into()
+                } else {
+                    names.join(", ")
+                }
             )
             .into());
         }
@@ -213,4 +226,101 @@ fn index_changes(
         }
     }
     Some((members, (new_rest, new_index)))
+}
+
+/// Whether index changes of members the link left out (new ones included)
+/// leave what a full link selects alike: each name such a member defines
+/// resolves nowhere yet, was given up by a re-placed member of the same
+/// archive (a patch moves it), or is a COMDAT, whose copies are alike.
+fn unlinked_changes_select_alike<D: AsRef<[u8]>>(
+    state: &State,
+    path: &str,
+    changed: &BTreeMap<String, D>,
+    found: &[(usize, &[u8])],
+    members: &rustc_hash::FxHashSet<u64>,
+    changed_members: &rustc_hash::FxHashSet<u64>,
+) -> bool {
+    let Some(archive) = changed
+        .get(path)
+        .and_then(|data| bald_coff_archive::Archive::parse(data.as_ref()).ok())
+    else {
+        return false;
+    };
+    // Where the archive's re-placed members lie: a name resolving there is
+    // one they may give up, which a patch moves.
+    let mut released: Vec<(u64, u64)> = Vec::new();
+    for (index, _) in found {
+        let object = &state.objects[*index];
+        if !object
+            .name
+            .strip_prefix(path)
+            .is_some_and(|rest| rest.starts_with('('))
+        {
+            continue;
+        }
+        let place = |out: u32, off: u64, len: u64| {
+            let rva =
+                state.outputs[(out & !bald_pe_incr_state::state::FIXED_RUN) as usize].rva + off;
+            (rva, rva + len.max(1))
+        };
+        match &object.detail {
+            Some(detail) => released.extend(
+                detail
+                    .sections
+                    .iter()
+                    .map(|s| place(s.out, s.off, s.capacity)),
+            ),
+            None => released.extend(
+                object
+                    .ranges
+                    .iter()
+                    .map(|&(out, off, len)| place(out, off, len)),
+            ),
+        }
+    }
+    let released = |key: u128| match state.resolve_key(key) {
+        Some(bald_pe_incr_state::state::Resolved::Defined { rva, .. }) => released
+            .iter()
+            .any(|&(start, end)| (start..end).contains(&rva)),
+        _ => false,
+    };
+    let linked: rustc_hash::FxHashSet<&str> =
+        state.objects.iter().map(|o| o.name.as_str()).collect();
+    for ((_, member), name) in archive.members.iter().zip(&archive.names) {
+        let key = bald_pe_incr_archive::member_key(name);
+        if !members.contains(&key) || changed_members.contains(&key) {
+            continue;
+        }
+        if linked.contains(format!("{path}({name})").as_str()) {
+            return false;
+        }
+        let bald_coff_archive::Member::Coff(body) = member else {
+            return false;
+        };
+        let Ok(object) = bald_coff::CoffObject::parse(name.to_string(), body) else {
+            return false;
+        };
+        let Ok(roles) = bald_pe_comdat::comdat_info(&object) else {
+            return false;
+        };
+        for symbol in &object.symbols {
+            if symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                || symbol.section_number <= 0
+            {
+                continue;
+            }
+            let key = bald_pe_incr_state::state::name_key(object.symbol_name(symbol));
+            let comdat = roles
+                .get(symbol.section_number as usize - 1)
+                .copied()
+                .flatten()
+                .is_some();
+            if state.resolve_key(key).is_some() && !released(key) && !comdat {
+                return false;
+            }
+        }
+    }
+    // Members that are gone altogether were not linked: a linked one is
+    // named missing earlier.
+    true
 }

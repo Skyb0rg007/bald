@@ -1,0 +1,14 @@
+[package]
+name = "bald-pe-incr-pull"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-coff = { path = "../bald-coff" }
+bald-coff-archive = { path = "../bald-coff-archive" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-pe-incr-state = { path = "../bald-pe-incr-state" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

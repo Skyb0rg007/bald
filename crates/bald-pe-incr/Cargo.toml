@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+memmap2.workspace = true
+bald-coff-archive = { path = "../bald-coff-archive" }
+bald-pe-incr-pull = { path = "../bald-pe-incr-pull" }
 bald-pdb-incremental-state = { path = "../bald-pdb-incremental-state" }
 bald-pdb-incremental-edits = { path = "../bald-pdb-incremental-edits" }
 bald-coff = { path = "../bald-coff" }
@@ -12,6 +15,7 @@ bald-pe-incr-state = { path = "../bald-pe-incr-state" }
 bald-pe-incr-directories = { path = "../bald-pe-incr-directories" }
 bald-pe-incr-image = { path = "../bald-pe-incr-image" }
 bald-pe-incr-place = { path = "../bald-pe-incr-place" }
+bald-pe-incr-expand = { path = "../bald-pe-incr-expand" }
 bald-pe-incr-tables = { path = "../bald-pe-incr-tables" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
