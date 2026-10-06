@@ -17,7 +17,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 #[cfg(test)]
-use msf::build_msf;
+use bald_pdb_msf_write::write::build_msf;
 #[cfg(test)]
 const BLOCK: usize = 4096;
 
@@ -216,7 +216,7 @@ pub fn write_pdb_with_prepared_types_timed(
     let named = injected::add(options.injected_sources, &name_ids, &mut streams)?;
     streams[1] = info_stream(guid, &named)?;
     phase("pe-pdb-streams");
-    msf::write_msf(
+    bald_pdb_msf_write::write::write_msf(
         &streams,
         options.page_size.map(|size| size as usize),
         writer,

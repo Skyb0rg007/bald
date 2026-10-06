@@ -27,7 +27,7 @@ mod tests {
         let ids = type_stream(&[record(0x1601, &function)], 6);
         let mut info = bald_pdb_model::info_stream([0xab; 16], &[]).unwrap();
         put32(&mut info, 8, 7);
-        msf::build_msf(&[vec![], info, types, vec![], ids]).unwrap()
+        bald_pdb_msf_write::write::build_msf(&[vec![], info, types, vec![], ids]).unwrap()
     }
 
     fn type_stream(records: &[Vec<u8>], hash: u16) -> Vec<u8> {
@@ -143,7 +143,8 @@ mod tests {
         put32(&mut names, 8, strings.len() as u32);
         names.extend_from_slice(strings);
         streams.push(names);
-        let server = Server::read(&msf::build_msf(&streams).unwrap()).unwrap();
+        let server =
+            Server::read(&bald_pdb_msf_write::write::build_msf(&streams).unwrap()).unwrap();
         assert_eq!(u16_at(&server.ids[0], 2).unwrap(), 0x1606);
         assert_eq!(u32_at(&server.ids[0], 8).unwrap(), FIRST + 1);
         assert_eq!(u32_at(&server.ids[0], 12).unwrap(), 42);

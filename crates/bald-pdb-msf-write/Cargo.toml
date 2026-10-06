@@ -1,0 +1,13 @@
+[package]
+name = "bald-pdb-msf-write"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-parallel-write = { path = "../bald-parallel-write" }
+bald-pdb-model = { path = "../bald-pdb-model" }
+rayon.workspace = true
+
+[lints]
+workspace = true

@@ -4932,6 +4932,17 @@ dependencies = [
  "bald-codeview-types",
  "bald-parallel-write",
  "bald-pdb-model",
+ "bald-pdb-msf-write",
+ "rayon",
+]
+
+[[package]]
+name = "bald-pdb-msf-write"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-parallel-write",
+ "bald-pdb-model",
  "rayon",
 ]
 
@@ -4965,6 +4976,7 @@ dependencies = [
  "bald-pdb-incremental-state",
  "bald-pdb-model",
  "bald-pdb-msf",
+ "bald-pdb-msf-write",
  "bald-pdb-type-parallel",
  "bald-pdb-type-server",
  "rayon",
@@ -5579,6 +5591,7 @@ dependencies = [
  "bald-pdb-index",
  "bald-pdb-model",
  "bald-pdb-msf",
+ "bald-pdb-msf-write",
  "bald-pdb-sections",
  "bald-pdb-symbols",
  "bald-pdb-type-merge",
