@@ -9,7 +9,6 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
-bald-gc-pre = { path = "../bald-gc-pre" }
 bald-input-types = { path = "../bald-input-types" }
 bald-version-script = { path = "../bald-version-script" }
 

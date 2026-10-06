@@ -7,7 +7,6 @@ edition.workspace = true
 bald-macho-incr-slots = { path = "../bald-macho-incr-slots" }
 rayon.workspace = true
 bald-macho = { path = "../bald-macho" }
-bald-macho-incr-tables = { path = "../bald-macho-incr-tables" }
 bald-macho-linkedit = { path = "../bald-macho-linkedit" }
 bald-macho-debug = { path = "../bald-macho-debug" }
 bald-macho-dyld = { path = "../bald-macho-dyld" }

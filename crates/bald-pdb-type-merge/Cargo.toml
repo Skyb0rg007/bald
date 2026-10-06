@@ -7,7 +7,6 @@ edition.workspace = true
 bald-pdb-type-parallel = { path = "../bald-pdb-type-parallel" }
 bald-pdb-type-server = { path = "../bald-pdb-type-server" }
 bald-pdb-msf = { path = "../bald-pdb-msf" }
-bald-codeview-reindex = { path = "../bald-codeview-reindex" }
 bald-codeview-types = { path = "../bald-codeview-types" }
 bald-pdb-model = { path = "../bald-pdb-model" }
 anyhow.workspace = true

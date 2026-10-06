@@ -269,7 +269,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-macho",
- "bald-args-script",
  "bald-args-state",
  "bald-args-values",
 ]
@@ -1281,7 +1280,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-gc-pre",
  "bald-input-types",
  "bald-resolve-types",
  "bald-section-class",
@@ -3430,7 +3428,6 @@ dependencies = [
  "bald-macho-incr-place",
  "bald-macho-incr-slots",
  "bald-macho-incr-state",
- "bald-macho-incr-tables",
  "bald-macho-linkedit",
  "bald-macho-sign",
  "bald-macho-write",
@@ -4981,7 +4978,6 @@ name = "bald-pdb-type-merge"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-codeview-reindex",
  "bald-codeview-types",
  "bald-pdb-incremental-state",
  "bald-pdb-model",
@@ -5219,7 +5215,6 @@ dependencies = [
 name = "bald-pe-export"
 version = "0.1.0"
 dependencies = [
- "bald-arithmetic",
  "bald-error",
  "rustc-hash",
 ]
@@ -5597,7 +5592,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-codeview-types",
- "bald-pdb-incremental",
  "bald-pdb-incremental-state",
  "bald-pdb-index",
  "bald-pdb-model",
