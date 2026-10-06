@@ -596,6 +596,37 @@ void _start(void){ pad[0]=1; far+=get_far(); for(;;); }
 
 /// A symbol within 2 KB of `__global_pointer$` is reached from gp alone: the
 /// `lui`/`auipc` that computed its page goes away and the access names x3.
+/// Shortened `R_RISCV_ALIGN` padding is rewritten as whole NOPs. The kept
+/// prefix of the input's run starts with a `c.nop`, so copying it verbatim
+/// would end inside a four-byte `nop`.
+#[test]
+fn shortened_align_padding_is_whole_nops() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let o = t.clang(
+        "pad.s",
+        ".globl _start\n_start:\n call far\n .balign 32\n li a0, 42\n li a7, 93\n ecall\n\
+         far: ret\n",
+        &["-march=rv64gc"],
+    );
+    let exe = t.link_ok("pad.elf", "_start", &[&o], &[]);
+    let dis = objdump(&exe, "_start");
+    assert!(dis.contains("\tjal\t"), "call did not relax:\n{dis}");
+    let padding: Vec<&str> = dis
+        .lines()
+        .skip_while(|line| !line.contains("\tjal\t"))
+        .skip(1)
+        .take_while(|line| !line.contains("li\ta0"))
+        .collect();
+    assert!(
+        !padding.is_empty() && padding.iter().all(|line| line.contains("\tnop")),
+        "padding is not whole NOPs:\n{dis}"
+    );
+}
+
 /// The relaxation is conditional on the link defining `__global_pointer$` —
 /// nothing else puts a value in that register — so the same source linked
 /// without a reference to it must keep the full pair.

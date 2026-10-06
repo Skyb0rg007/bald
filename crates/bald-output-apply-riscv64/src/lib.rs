@@ -353,6 +353,22 @@ pub fn apply_section<'link, const BE: bool>(
                     { rela.r_offset }
                 );
             }
+            // The input's NOP run may mix `c.nop` and `nop`, so the prefix
+            // relaxation kept can end inside an instruction. Write fresh
+            // ones, as lld and mold do.
+            if let Some(d) = sec_dels {
+                let (start, end) = (d.remap(rela.r_offset) as usize, end as usize);
+                if end - start < n as usize {
+                    let mut at = start;
+                    while at + 4 <= end {
+                        write32(dst, at, NOP);
+                        at += 4;
+                    }
+                    if at + 2 == end {
+                        write16(dst, at, 0x0001); // c.nop
+                    }
+                }
+            }
         }
         if matches!(
             rtype,
