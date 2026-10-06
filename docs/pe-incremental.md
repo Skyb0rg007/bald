@@ -50,7 +50,11 @@ reference keeps its address:
 ## Full link (`/INCREMENTAL`)
 
 * Hot objects get growth slots: loose inputs, and archive members a
-  recent patch found changed (`<cache>.pe-hot`).
+  recent patch found changed (`<cache>.pe-hot`). A link of more than
+  4,096 loose objects (Chromium's `chrome.dll` has 21,000) treats only
+  the recently changed ones as hot: recording every one in detail would
+  cost gigabytes of state and a third more image, and a first edit
+  rebuilds an object's detail from its runs anyway.
 * Sections `/OPT:REF` would drop are kept, so an edit may call anything a
   linked member defines. (`link.exe` makes the other choice and ignores
   `/INCREMENTAL` when `/OPT:REF` is given.)
@@ -82,6 +86,9 @@ reference keeps its address:
     member, with its DLL and name or ordinal: what a full link would bind
     it to.
 
+  A patch reads at most 1 GiB of state and the in-place patch's
+  snapshot at most 128 MiB; a full link writes neither when bigger.
+
   The name tables and archive indexes come first and patches leave them
   alone: names a patch defines or stops defining, names patched objects
   refer to, and indexes patches change go in small tables after them, and
@@ -89,7 +96,9 @@ reference keeps its address:
 
 ## Patch
 
-1. The shared relink proof names the changed inputs; changed archives are
+1. The shared relink proof names the changed inputs (on Windows, an
+   input whose size and times read by path match its note is unchanged
+   without being opened); changed archives are
    expanded to their changed members as the in-place patch does. A
    rebuilt archive's index may change only in entries naming the members
    being re-placed: a new string literal's COMDAT, say. The first edit of
@@ -144,7 +153,9 @@ reference keeps its address:
    changed global data records are retired and appended like procedure
    references. A changed type graph is appended to TPI/IPI, deduplicated
    only against the records its previous graph used, so no type index
-   moves and no other module's type proof changes. Streams that grow
+   moves and no other module's type proof changes. The type streams'
+   hash streams keep a block offset at every 8 KiB of records, which
+   index the existing records in parallel. Streams that grow
    take new pages at the end of the MSF file, under a new directory,
    rather than a repack. The image and PDB move to a new GUID together.
 
@@ -173,3 +184,6 @@ and writes what it changes.
    argument hash kept in `<cache>.pe-churn`) patches, a unit that is gone
    is re-placed as an object that defines nothing, and a new one is added
    with its own PDB module. (Done.)
+7. Chromium scale: `chrome.dll` (21,000 loose objects, a 7.5 GB PDB)
+   patches in 0.9 s (a changed function body) to 1.6 s (a changed type
+   graph) against a 12.5 s full link, on a Ryzen 9 9950X. (Done.)
