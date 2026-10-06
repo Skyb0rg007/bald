@@ -33,8 +33,8 @@ reference keeps its address:
 
 * Hot objects get growth slots: loose inputs, and archive members a
   recent patch found changed (`<cache>.pe-hot`).
-* `.text`, `.rdata`, `.data`, `.xdata`, `.pdata` and `.bss` each get a
-  **tail reserve** after their input contributions, sized from the hot objects'
+* `.text`, `.rdata`, `.data`, `.xdata`, `.pdata`, `.bss` and `.idata`
+  each get a **tail reserve** after their input contributions, sized from the hot objects'
   contributions to them. `.pdata`'s reserve lies outside the exception
   directory, which alone bounds the table: the section keeps its full
   size, since the loader rejects gaps between sections. `.reloc` stays the
@@ -45,12 +45,26 @@ reference keeps its address:
     128-bit hash of its name;
   * per hot object: its content digest; its sections (key, output
     section, offset, length, slot); its pinned definitions (name, RVA,
-    whether code); the extent of its old ranges.
+    whether code); the extent of its old ranges;
+  * per archive, its selection digest; for an archive holding hot
+    members, also its symbol index as (name, member) pairs and a digest
+    of its import records and bitcode;
+  * every name whose first definer among the archives is an import
+    member, with its DLL and name or ordinal: what a full link would bind
+    it to.
+
+  The name tables come first and patches leave them alone: names a patch
+  defines go in a small table after them, and a patch rewrites the state
+  from there, in place.
 
 ## Patch
 
 1. The shared relink proof names the changed inputs; changed archives are
-   expanded to their changed members as the in-place patch does.
+   expanded to their changed members as the in-place patch does. A
+   rebuilt archive's index may change only in entries naming the members
+   being re-placed: a new string literal's COMDAT, say. The first edit of
+   a member of an archive with no hot members links in full and records
+   the member and the index.
 2. Each changed object must be hot. Parse it; drop debug and directive
    sections (the PDB step reads them); classify COMDATs: one this object
    provided before stays its own, one another object provides resolves
@@ -62,8 +76,12 @@ reference keeps its address:
 4. Relocate the placed sections with the existing resolver: own symbols
    from the new placement (pinned ones at their old address except from
    `.pdata`/`.xdata`), others from the recorded tables. A name in none of
-   them, a new import, or a TLS, CRT-initializer or guard-table section
-   links in full.
+   them, or a TLS, CRT-initializer or guard-table section, links in full.
+   A name whose first definer is an import member binds as a full link
+   would bind it: the patch writes a new import directory into `.idata`'s
+   reserve (the image's descriptors, then one per DLL of the new imports
+   with its own lookup and address tables) and gives each code reference
+   a `jmp` through its address slot in `.text`'s reserve.
 5. `.pdata`: drop the records in the changed objects' old code ranges,
    add theirs, sort, and set the exception directory's size.
 6. `.reloc`: rebuild from the image's own blocks less the changed
@@ -74,8 +92,11 @@ reference keeps its address:
    references that no longer match one-for-one are dropped from the
    globals hash, which is edited by bucket, and new ones appended to the
    global record stream, so no public record moves. File-scope S_UDT and
-   S_CONSTANT references reuse identical records or append new ones. Type
-   edits go through the in-place patch's type proofs. Streams that grow
+   S_CONSTANT references reuse identical records or append new ones, and
+   changed global data records are retired and appended like procedure
+   references. A changed type graph is appended to TPI/IPI, deduplicated
+   only against the records its previous graph used, so no type index
+   moves and no other module's type proof changes. Streams that grow
    take new pages at the end of the MSF file, under a new directory,
    rather than a repack. The image and PDB move to a new GUID together.
 
@@ -94,4 +115,4 @@ and writes what it changes.
    without /GUARD:CF; a COMDAT a changed object stops providing keeps its
    old copy in place.)
 3. PDB modules, contributions and globals. (Done.)
-4. Writable data, new imports, ARM64.
+4. New imports (done), writable data, ARM64.

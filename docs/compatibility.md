@@ -623,11 +623,14 @@ explicit `BALD_CACHE` path sets the cache location.
   their addresses (a moved function leaves a jump behind); the exception
   table, base relocations and the changed PDB modules, contributions and
   global references are rebuilt. It handles added code, string literals and
-  helper functions, and function growth in objects without `/Gy`; its output
-  matches a full link in behaviour, not bytes. It needs x64 without
+  helper functions, function growth in objects without `/Gy`, changed or
+  removed types (appended to the type streams, renumbering nothing), and
+  new imports (a new import directory in `.idata`'s reserve). A rebuilt
+  library's index may change in entries naming the re-placed members. Its
+  output matches a full link in behaviour, not bytes. It needs x64 without
   `/GUARD:CF`, and falls back when data other objects may reference would
   move, a library could select different members, a COMDAT is selected by
-  contents, or a type edit is outside the PDB's type proofs. See
+  contents, or an object stops defining a name. See
   [pe-incremental.md](pe-incremental.md).
 
 ### ARM64 and validation
