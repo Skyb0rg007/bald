@@ -908,6 +908,7 @@ impl Change {
             state: &c.state,
             sizes: self.sizes.clone(),
             contributions: None,
+            publics: Vec::new(),
         })
     }
 }

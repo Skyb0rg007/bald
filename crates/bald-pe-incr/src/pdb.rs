@@ -73,10 +73,6 @@ pub fn update(
         .collect();
     let mut modules = Vec::with_capacity(objects.len());
     for ((index, object), layout) in objects.iter().zip(layouts) {
-        // Members a patch pulled in have no module.
-        if *index >= state.modules {
-            continue;
-        }
         let mut placements = vec![
             Placement {
                 dropped: true,
@@ -149,7 +145,22 @@ pub fn update(
         .map_err(|e| format!("{}: {e:#}", object.name))?
         .pop()
         .ok_or("no PDB module was built")?;
-        modules.push((*index, input, contributions));
+        // Names the patch defines anew get public symbols.
+        let publics: Vec<bald_pdb_model::PublicSymbol<'_>> = layout
+            .new_names
+            .iter()
+            .filter_map(|(name, rva, out)| {
+                let number = *numbers.get(*out as usize)?;
+                let o = &state.outputs[*out as usize];
+                (number != 0).then(|| bald_pdb_model::PublicSymbol {
+                    name: name.as_slice(),
+                    section: number,
+                    offset: (rva - o.rva) as u32,
+                    function: o.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0,
+                })
+            })
+            .collect();
+        modules.push((*index, input, contributions, publics));
     }
     phase("pe-replace-pdb-modules");
     let detail_state = |index: usize| -> &[u8] {
@@ -166,12 +177,13 @@ pub fn update(
     let changes: Vec<_> = modules
         .into_iter()
         .map(
-            |(index, input, contributions)| bald_pdb_incremental::incremental::Change {
+            |(index, input, contributions, publics)| bald_pdb_incremental::incremental::Change {
                 module: index,
                 input,
                 state: detail_state(index),
                 sizes: Vec::new(),
                 contributions: Some(contributions),
+                publics,
             },
         )
         .collect();

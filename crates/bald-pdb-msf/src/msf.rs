@@ -88,12 +88,17 @@ impl<'a> Reader<'a> {
         &self,
         mut updates: std::collections::BTreeMap<usize, Vec<u8>>,
     ) -> Result<Vec<Vec<u8>>> {
-        ensure!(
-            updates.keys().all(|&i| i < self.streams.len()),
-            "missing replacement stream"
-        );
-        (0..self.streams.len())
+        // Updates past the last stream add streams; any gap is empty.
+        let count = updates
+            .keys()
+            .next_back()
+            .map_or(0, |&last| last + 1)
+            .max(self.streams.len());
+        (0..count)
             .map(|i| {
+                if i >= self.streams.len() {
+                    return Ok(updates.remove(&i).unwrap_or_default());
+                }
                 if let Some(data) = updates.remove(&i) {
                     Ok(data)
                 } else {
@@ -123,6 +128,10 @@ impl<'a> Reader<'a> {
             .iter()
             .map(|s| s.as_ref().map(|s| s.0).context("absent PDB stream"))
             .collect::<Result<Vec<_>>>()?;
+        // New streams need a new directory: the growing path writes one.
+        if updates.keys().any(|&i| i >= sizes.len()) {
+            return Ok(None);
+        }
         for (&i, data) in updates {
             let old = sizes.get_mut(i).context("missing replacement stream")?;
             if old.div_ceil(self.block_size) != data.len().div_ceil(self.block_size) {
@@ -202,6 +211,12 @@ impl<'a> Reader<'a> {
         let old_blocks = self.bytes.len() / bs;
         let mut next = u32::try_from(old_blocks).context("PDB block count exceeds u32")?;
         let mut streams = self.streams.clone();
+        // Updates past the last stream add streams; any gap is empty.
+        if let Some(&last) = updates.keys().next_back()
+            && last >= streams.len()
+        {
+            streams.resize(last + 1, Some((0, Vec::new())));
+        }
         let mut pages: std::collections::BTreeMap<usize, Vec<u8>> =
             std::collections::BTreeMap::new();
         for (&i, data) in updates {
@@ -377,6 +392,11 @@ impl<'a> Reader<'a> {
             block_size,
             streams,
         })
+    }
+
+    /// How many streams the file has.
+    pub fn stream_count(&self) -> usize {
+        self.streams.len()
     }
 
     pub fn info_guid_offset(&self) -> Option<usize> {
@@ -629,5 +649,34 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn growing_adds_streams_past_the_last() {
+        let streams: Vec<Vec<u8>> = (0..3u8)
+            .map(|i| vec![i + 1; 700 * usize::from(i + 1)])
+            .collect();
+        let file = bald_pdb_msf_write::write::build_msf_with_block_size(&streams, 512).unwrap();
+        let reader = super::Reader::new(&file).unwrap();
+        let mut updates = std::collections::BTreeMap::new();
+        updates.insert(4usize, vec![9; 1500]);
+        let (patch, len) = reader.grow_streams(&updates, None).unwrap().unwrap();
+        let mut next = file.clone();
+        next.resize(len, 0);
+        for (at, bytes) in patch.writes {
+            next[at..at + bytes.len()].copy_from_slice(&bytes);
+        }
+        let reader = super::Reader::new(&next).unwrap();
+        for (i, stream) in streams.iter().enumerate() {
+            assert_eq!(&reader.stream(i).unwrap().unwrap(), stream);
+        }
+        assert_eq!(reader.stream(3).unwrap().unwrap(), Vec::<u8>::new());
+        assert_eq!(reader.stream(4).unwrap().unwrap(), vec![9; 1500]);
+        // The repacking path adds them too.
+        let all = super::Reader::new(&file)
+            .unwrap()
+            .replace_streams(updates)
+            .unwrap();
+        assert_eq!(all.len(), 5);
     }
 }

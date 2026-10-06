@@ -23,6 +23,9 @@ pub struct Change<'a> {
     /// For a module laid out again: all its contributions, which replace its
     /// old ones, and its procedure references may change.
     pub contributions: Option<Vec<bald_pdb_model::Contribution>>,
+    /// Public symbols the patch defines anew, replacing any of the same
+    /// name.
+    pub publics: Vec<bald_pdb_model::PublicSymbol<'a>>,
 }
 /// Reuses module streams and indexes, repairing type indices when needed.
 /// Global record identities, source tables and public RVAs must remain stable.
@@ -219,14 +222,61 @@ fn prepare_checked(
         }
     }
     phase("pe-patch-type-maps");
-    let name_stream = stream(6)?;
+    let mut dbi = stream(3)?;
+    let mut name_stream = stream(6)?;
+    // Modules the patch adds (objects it pulled in) come after the DBI's
+    // last, each with a new module stream.
+    let mut known = 0;
+    while bald_pdb_incremental_edits::edits::module_record(&dbi, known)?
+        < 64 + u32_at(&dbi, 24)? as usize
+    {
+        known += 1;
+    }
+    let added: Vec<&Change<'_>> = changes.iter().filter(|c| c.module >= known).collect();
+    if !added.is_empty() {
+        ensure!(
+            added.iter().enumerate().all(|(k, c)| c.module == known + k),
+            "new PDB modules out of order"
+        );
+        let strings = added.iter().flat_map(|c| {
+            c.input
+                .sources
+                .iter()
+                .chain(c.input.symbol_names.iter().map(|(_, _, name)| name))
+                .map(String::as_str)
+        });
+        if let Some(extended) =
+            bald_pdb_incremental_edits::modules::extend_names(&name_stream, strings)?
+        {
+            name_stream = extended;
+            streams.insert(6, name_stream.clone());
+        }
+        let first = reader.stream_count();
+        let records: Vec<(&str, u16, u16)> = added
+            .iter()
+            .enumerate()
+            .map(|(k, c)| {
+                Ok((
+                    c.input.name.as_str(),
+                    u16::try_from(first + k).context("too many PDB streams")?,
+                    u16::try_from(c.input.sources.len()).context("too many source files")?,
+                ))
+            })
+            .collect::<Result<_>>()?;
+        bald_pdb_incremental_edits::modules::add_modules(&mut dbi, &records)?;
+        let sources: Vec<&[String]> = added.iter().map(|c| c.input.sources.as_slice()).collect();
+        bald_pdb_incremental_edits::modules::add_file_info(&mut dbi, &sources)?;
+        // A module stream of its signature and no global references.
+        for k in 0..added.len() {
+            streams.insert(first + k, vec![4, 0, 0, 0, 0, 0, 0, 0]);
+        }
+    }
     let names = bald_pdb_incremental_edits::edits::name_ids(&name_stream)?;
     let mut updates = Vec::new();
     for (change, state) in changes.iter().zip(&states) {
         let built = crate::build_module_stream(&change.input, &names, &state.map, &types[1])?;
         updates.push((change, built));
     }
-    let mut dbi = stream(3)?;
     let module_end = 64usize
         .checked_add(u32_at(&dbi, 24)? as usize)
         .context("DBI overflow")?;
@@ -247,21 +297,21 @@ fn prepare_checked(
         )?);
     }
     phase("pe-patch-module-symbols");
+    let mut module_streams = Vec::with_capacity(updates.len());
     for (change, built) in &mut updates {
         let at = bald_pdb_incremental_edits::edits::module_record(&dbi, change.module)?;
-        ensure!(
-            at + 64 <= module_end && u16_at(&dbi, at + 34)? as usize == 7 + change.module,
-            "wrong DBI module"
-        );
+        ensure!(at + 64 <= module_end, "wrong DBI module");
+        let module_stream = usize::from(u16_at(&dbi, at + 34)?);
+        module_streams.push(module_stream);
         let old_size = u32_at(&dbi, at + 36)?;
         let old_lines_end = (old_size as usize)
             .checked_add(u32_at(&dbi, at + 44)? as usize)
             .context("module size overflow")?;
         let previous;
-        let old_module = if let Some(data) = streams.get(&(7 + change.module)) {
+        let old_module = if let Some(data) = streams.get(&module_stream) {
             data.as_slice()
         } else {
-            previous = stream(7 + change.module)?;
+            previous = stream(module_stream)?;
             &previous
         };
         let patched = crate::index::patch_procedures(
@@ -376,10 +426,24 @@ fn prepare_checked(
         streams.insert(globals_hash_stream, hash.encode()?);
         phase("pe-patch-globals-hash");
     }
+    let publics: Vec<bald_pdb_model::PublicSymbol<'_>> = changes
+        .iter()
+        .flat_map(|c| c.publics.iter().cloned())
+        .collect();
+    if !publics.is_empty() {
+        let psi_stream = usize::from(u16_at(&dbi, 16)?);
+        let psi = bald_pdb_globals::globals::replace_publics(
+            &stream(psi_stream)?,
+            &mut global,
+            &publics,
+        )?;
+        streams.insert(psi_stream, psi);
+        phase("pe-patch-publics");
+    }
     streams.insert(records_stream, global);
     streams.insert(3, dbi);
-    for (change, built) in updates {
-        streams.insert(7 + change.module, built.bytes);
+    for ((_, built), module_stream) in updates.into_iter().zip(module_streams) {
+        streams.insert(module_stream, built.bytes);
     }
     phase("pe-patch-global-records");
     // Appended type streams keep every old record where it was.

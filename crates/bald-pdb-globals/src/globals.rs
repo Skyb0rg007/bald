@@ -296,6 +296,79 @@ pub fn replace_global_references(
     Ok(out)
 }
 
+/// The publics stream (PSI) with these names' public records replaced:
+/// any old S_PUB32 of the same name leaves its hash and address map, and a
+/// new record, appended to the symbol records, takes its place in both.
+pub fn replace_publics(
+    psi: &[u8],
+    global: &mut Vec<u8>,
+    publics: &[bald_pdb_model::PublicSymbol<'_>],
+) -> Result<Vec<u8>> {
+    if publics.is_empty() {
+        return Ok(psi.to_vec());
+    }
+    let hash_len = u32_at(psi, 0)? as usize;
+    let map_len = u32_at(psi, 4)? as usize;
+    let mut hash = GlobalsHash::parse(psi.get(28..28 + hash_len).context("truncated PSI")?)?;
+    let mut map: Vec<u32> = psi
+        .get(28 + hash_len..28 + hash_len + map_len)
+        .context("truncated PSI address map")?
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| u32::from_le_bytes(*b))
+        .collect();
+    let names: Vec<&[u8]> = publics.iter().map(|p| p.name).collect();
+    let wanted: FxHashSet<&[u8]> = names.iter().copied().collect();
+    let is_public = |record: &[u8]| u16_at(record, 2).is_ok_and(|kind| kind == 0x110e);
+    hash.remove_all(&names, global, is_public);
+    map.retain(|&offset| {
+        !record_at(global, offset)
+            .is_ok_and(|r| is_public(r) && name(r, 14).is_ok_and(|n| wanted.contains(n)))
+    });
+    let mut added = Vec::with_capacity(publics.len());
+    for public in publics {
+        let size = named_record_size(public.name)?;
+        let offset = u32::try_from(global.len()).context("PDB symbols size overflow")?;
+        let mut record = vec![0; size];
+        record[..2].copy_from_slice(&((size - 2) as u16).to_le_bytes());
+        record[2..4].copy_from_slice(&0x110eu16.to_le_bytes());
+        record[4..8]
+            .copy_from_slice(&u32::from(if public.function { 2u8 } else { 0 }).to_le_bytes());
+        record[8..12].copy_from_slice(&public.offset.to_le_bytes());
+        record[12..14].copy_from_slice(&public.section.to_le_bytes());
+        record[14..14 + public.name.len()].copy_from_slice(public.name);
+        global.extend_from_slice(&record);
+        added.push((public.name, offset));
+    }
+    hash.insert_all(&added, global)?;
+    // The address map is sorted by (section, offset, name, record offset).
+    let key = |offset: u32| -> Result<(u16, u32, Vec<u8>, u32)> {
+        let record = record_at(global, offset)?;
+        Ok((
+            u16_at(record, 12)?,
+            u32_at(record, 8)?,
+            name(record, 14)?.to_vec(),
+            offset,
+        ))
+    };
+    let mut keyed: Vec<(u16, u32, Vec<u8>, u32)> = map
+        .iter()
+        .chain(added.iter().map(|(_, offset)| offset))
+        .map(|&offset| key(offset))
+        .collect::<Result<_>>()?;
+    keyed.sort_unstable();
+    let hash = hash.encode()?;
+    let mut out = vec![0u8; 28];
+    out[..4].copy_from_slice(&u32::try_from(hash.len())?.to_le_bytes());
+    out[4..8].copy_from_slice(&u32::try_from(keyed.len() * 4)?.to_le_bytes());
+    out.extend_from_slice(&hash);
+    for (.., offset) in keyed {
+        push32(&mut out, offset);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod globals_hash_tests {
     use super::*;

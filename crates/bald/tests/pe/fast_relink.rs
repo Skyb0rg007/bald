@@ -2191,8 +2191,8 @@ fn names_moving_to_new_members_keep_their_address() {
     assert_exit(&t, 43);
 }
 
-/// With a PDB, a member pulled in has no module yet, and the PDB stays
-/// valid and paired with the image.
+/// With a PDB, a member pulled in gets a module of its own: its symbols,
+/// lines and source files.
 #[test]
 fn pulled_members_keep_the_pdb_valid() {
     if !tools() || !has("llvm-pdbutil") {
@@ -2214,6 +2214,15 @@ fn pulled_members_keep_the_pdb_valid() {
     );
     assert_exit(&t, 42);
     assert_pdb_matches(&t);
+    let modules = pdbutil(&["dump", "-modules", "-files"], &t.path("app.pdb"));
+    assert!(
+        modules.contains("near.obj") && modules.contains("near.c"),
+        "{modules}"
+    );
+    let symbols = pdbutil(&["dump", "-symbols", "-globals"], &t.path("app.pdb"));
+    assert!(symbols.contains("`near`"), "{symbols}");
+    let publics = pdbutil(&["dump", "-publics"], &t.path("app.pdb"));
+    assert_eq!(publics.matches("`near`").count(), 1, "{publics}");
 }
 
 /// An incremental link keeps what /OPT:REF would drop, so an edit may call
