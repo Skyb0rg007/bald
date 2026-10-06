@@ -575,13 +575,8 @@ mod tests {
         );
         assert!(carry_global_references(&module, 12, &udt, &global).is_err());
         assert!(
-            carry_global_references(
-                &module,
-                12,
-                &[udt.clone(), other, udt].concat(),
-                &global
-            )
-            .is_err()
+            carry_global_references(&module, 12, &[udt.clone(), other, udt].concat(), &global)
+                .is_err()
         );
     }
 

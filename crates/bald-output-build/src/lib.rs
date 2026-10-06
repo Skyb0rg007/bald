@@ -324,7 +324,13 @@ pub fn build_jobs<'link>(
     // hundreds of gigabytes while almost every entry is zero.
     if nsec > 256 && starts_len > 1 << 20 {
         let validated = validate_job_inputs(files, layout)?;
-        return build_sparse_jobs(cache_session, files, layout, validated, record);
+        return Ok(build_sparse_jobs(
+            cache_session,
+            files,
+            layout,
+            validated,
+            record,
+        ));
     }
     #[repr(transparent)]
     #[derive(Clone, Copy)]
@@ -582,7 +588,7 @@ fn build_sparse_jobs(
     layout: JobLayout<'_, '_>,
     validated: ValidatedJobInputs,
     record: bool,
-) -> Result<(Vec<Job>, Vec<JobSpan>)> {
+) -> (Vec<Job>, Vec<JobSpan>) {
     let per_file: Vec<Vec<(OutputSectionId, Job)>> = files
         .par_iter()
         .enumerate()
@@ -659,7 +665,7 @@ fn build_sparse_jobs(
         spans.push(JobSpan::new(output, begin as u32, (end - begin) as u32));
         begin = end;
     }
-    Ok((grouped.into_iter().map(|(_, job)| job).collect(), spans))
+    (grouped.into_iter().map(|(_, job)| job).collect(), spans)
 }
 
 #[derive(Clone, Copy)]

@@ -18,7 +18,7 @@ pub fn literal(flags: u32) -> bool {
 /// was there: in its own object's old self, or in another changed object's
 /// when the compiler moved the definition between them. Those claimed are
 /// marked `taken`. Literals are left to their own rules.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub fn anchor_atoms(
     objects: &[MachoObject<'static>],
     symbols_by_atom: &[Vec<Vec<usize>>],

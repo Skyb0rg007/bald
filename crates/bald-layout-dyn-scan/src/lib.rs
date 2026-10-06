@@ -312,18 +312,15 @@ pub fn scan_prepare(
     // Preemptibility. An exported definition in a shared library can be
     // interposed at load time (LD_PRELOAD, link order), so references to it
     // must stay loader-mediated: calls through a PLT, GOT slots as GLOB_DAT,
-    // 64-bit data references as symbolic dynamic relocations. -Bsymbolic
-    // (everything) and -Bsymbolic-functions (functions) opt back into direct
-    // binding; IFUNCs always bind directly (their canonical-stub protocol is
-    // module-internal).
-    // A --dynamic-list* option binds every unlisted export directly, which is
-    // -Bsymbolic carrying an exception list. --export-dynamic-symbol* names
-    // exceptions without switching that binding on, so a library given only
-    // those keeps ordinary interposable exports.
-    // Every form of symbolic binding is the same rule with a different
-    // exception list: -Bsymbolic has none, -Bsymbolic-functions exempts data,
-    // a --dynamic-list* names its own, and the explicit list replaces the
-    // implicit data one rather than adding to it (settled in `dynamic_data`).
+    // 64-bit data references as symbolic dynamic relocations. IFUNCs always
+    // bind directly (their canonical-stub protocol is module-internal).
+    //
+    // Symbolic binding opts back into direct binding for every export except
+    // an exception list: -Bsymbolic has none, -Bsymbolic-functions exempts
+    // data, and a --dynamic-list* names its own, which replaces the data
+    // exemption rather than adding to it (settled in `dynamic_data`).
+    // --export-dynamic-symbol* names exceptions without switching symbolic
+    // binding on, so a library given only those keeps interposable exports.
     let symbolic_all = bsymbolic != bald_args_elf::Bsymbolic::Off || dynamic_list_symbolic;
     let listed = |gidx: GlobalId, is_data: bool| {
         (dynamic_data && is_data)

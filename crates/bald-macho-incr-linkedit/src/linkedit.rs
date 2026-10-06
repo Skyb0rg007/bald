@@ -126,7 +126,7 @@ fn decode_uleb(bytes: &[u8], at: &mut usize) -> Option<u64> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub fn rebuild(
     file: &File,
     image: &OutputImage,
@@ -671,7 +671,6 @@ fn rename_path(path: &str, renamed: &FxHashMap<String, String>) -> Option<String
 
 /// An `N_SO` naming an object by its raw name, when its DWARF names no
 /// source, follows the object's rename.
-#[allow(clippy::too_many_arguments)]
 fn rename(
     _file: &File,
     overlay: &mut Overlay<'_>,

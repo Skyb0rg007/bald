@@ -241,7 +241,7 @@ fn scan_sections<'link>(
         // plugin's problem, not ours.
         let nm = name_at(headers.shstrtab, shdr.sh_name);
         // Extracted archive members arrive with parser-native global
-        // metadata from `scan_member`. That same header walk already
+        // metadata from `bald_input_scan`'s member scan. That header walk already
         // proved the member has no `.gnu.lto_*` section (members that do
         // are routed to the plugin instead), so do not repeat the prefix
         // probe over every section during their full materialization.

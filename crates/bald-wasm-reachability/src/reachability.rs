@@ -212,7 +212,7 @@ fn chase<'sc, 'input: 'sc>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub fn mark(
     objects: &[Object<'_>],
     active: &[bool],

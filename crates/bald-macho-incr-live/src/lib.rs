@@ -73,7 +73,7 @@ pub fn atom_keys(object: &MachoObject, symbols_by_atom: &[Vec<usize>]) -> Vec<u6
 /// Which atoms of the changed objects are live: under dead stripping,
 /// those that were live before or define a name the image holds, and what
 /// they reach; else all of them.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub fn live_atoms(
     objects: &[MachoObject<'static>],
     globals: &FxHashMap<NameId, Def>,

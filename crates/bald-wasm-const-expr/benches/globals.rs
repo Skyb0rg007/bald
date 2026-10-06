@@ -1,5 +1,5 @@
 #[path = "../tests/support/global.rs"]
-#[allow(dead_code)]
+#[expect(dead_code)]
 mod previous;
 use bald_wasm_binary::binary::Reader;
 use bald_wasm_const_expr::global;

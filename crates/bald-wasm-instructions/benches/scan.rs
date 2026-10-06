@@ -1,5 +1,4 @@
 #[path = "../tests/support/mod.rs"]
-#[allow(dead_code)]
 mod previous;
 use std::{hint::black_box, time::Instant};
 fn main() {

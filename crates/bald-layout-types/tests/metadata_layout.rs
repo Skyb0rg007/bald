@@ -4,7 +4,7 @@
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_types::{GnuProperty, MetadataLayout};
 
-#[allow(dead_code)]
+#[expect(dead_code)]
 struct SplitMetadataLayout {
     build_id_sec: Option<OutputSectionId>,
     package_note_sec: Option<OutputSectionId>,

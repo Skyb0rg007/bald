@@ -113,19 +113,17 @@ pub fn plan(
             .map(|(j, symbol)| {
                 let winner = winners.get(symbol.name.as_ref());
                 let prevailing = !symbol.undefined() && winner == Some(&(i, j));
+                let in_native = native.contains(symbol.name.as_ref());
                 let visible = probe
                     || visible.contains(symbol.name.as_ref())
                     || symbol.flags & 8 != 0
-                    || native.contains(symbol.name.as_ref());
-                let mut collision = native.contains(symbol.name.as_ref());
+                    || in_native;
                 // The COFF selector only compared native contributions for groups
                 // whose leader collides. Unrelated associates remain interposable.
-                if !probe
-                    && symbol.comdat >= 0
-                    && native.contains(file.groups[symbol.comdat as usize].name.as_ref())
-                {
-                    collision = false;
-                }
+                let collision = in_native
+                    && (probe
+                        || symbol.comdat < 0
+                        || !native.contains(file.groups[symbol.comdat as usize].name.as_ref()));
                 let redefined = probe || collision || interposable.contains(symbol.name.as_ref());
                 let final_definition = !redefined && winner.is_some();
                 u8::from(prevailing)

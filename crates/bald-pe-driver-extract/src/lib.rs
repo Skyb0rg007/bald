@@ -5,7 +5,7 @@ use bald_pe_extract_types::{ExtractionCache, ParsedCoff};
 pub mod auto_import;
 
 /// Parse eager COFF objects and lazily extract the live members of every
-/// archive currently in the PE input list. Kept separate from `link_pe` so
+/// archive currently in the PE input list. Kept separate from `bald_pe_driver::link` so
 /// `/DEFAULTLIB:` discovery can append another archive and either reuse the
 /// ordered result or restart against the enlarged stable byte store.
 pub fn extract_coff_inputs<'a>(

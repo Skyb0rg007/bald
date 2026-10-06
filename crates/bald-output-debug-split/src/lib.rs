@@ -174,7 +174,7 @@ fn parse(data: &[u8]) -> Result<Image> {
 }
 
 /// Append one little-endian `Elf64_Shdr`.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn write_shdr(
     out: &mut Vec<u8>,
     name: u32,

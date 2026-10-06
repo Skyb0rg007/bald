@@ -20,7 +20,10 @@ pub fn dedup_comdats<'link>(
 ) -> Result<Vec<Option<Vec<bool>>>> {
     // Plain-C links have no COMDAT groups; skip all three passes.
     if files.iter().all(|o| o.comdat_groups.is_empty()) {
-        return dedup_linkonce(files, (0..files.len()).map(|_| None).collect());
+        return Ok(dedup_linkonce(
+            files,
+            (0..files.len()).map(|_| None).collect(),
+        ));
     }
 
     // A C++ link carries tens of thousands of COMDAT groups (66k on a mold
@@ -103,7 +106,7 @@ pub fn dedup_comdats<'link>(
                 Ok(mask)
             }),
     )
-    .and_then(|masks| dedup_linkonce(files, masks))
+    .map(|masks| dedup_linkonce(files, masks))
 }
 
 #[derive(Clone, Copy)]
@@ -132,13 +135,13 @@ struct FileLinkonceSections<'link> {
 fn dedup_linkonce<'link>(
     files: &[FileRef<'link>],
     mut masks: Vec<Option<Vec<bool>>>,
-) -> Result<Vec<Option<Vec<bool>>>> {
+) -> Vec<Option<Vec<bool>>> {
     const PREFIX: &[u8] = b".gnu.linkonce.";
     // Parse already looked at every section's name (it has to, for
     // `.gnu.lto_`) and recorded the answer; rescanning here is measurable on
     // large links for a construction no current compiler emits.
     if files.iter().all(|obj| !obj.has_linkonce) {
-        return Ok(masks);
+        return masks;
     }
     let found: Vec<FileLinkonceSections<'link>> = files
         .par_iter()
@@ -179,5 +182,5 @@ fn dedup_linkonce<'link>(
             }
         }
     }
-    Ok(masks)
+    masks
 }

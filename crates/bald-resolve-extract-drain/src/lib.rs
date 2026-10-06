@@ -159,7 +159,7 @@ where
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn serial_step<'a, 'link, 'table, M, R, E>(
     members: &M,
     rename: &R,
@@ -298,7 +298,7 @@ fn on_drain_pool<R: Send>(pool: Option<&rayon::ThreadPool>, work: impl FnOnce() 
 }
 
 /// Drain a prefix of `range` in parallel and return the next queue position.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn speculate<'a, 'link, 'table, M, R, E>(
     pool: Option<&rayon::ThreadPool>,
     members: &M,
