@@ -103,7 +103,10 @@ def main() -> None:
     parser.add_argument('--repo', type=Path, default=Path(r'C:\src\bald'))
     parser.add_argument('--steps', type=int, default=20)
     parser.add_argument('--seed', type=int, default=1)
-    parser.add_argument('--kinds', nargs='+', choices=replay.KINDS, default=replay.KINDS)
+    # Chromium's -Wunsafe-buffer-usage-in-libc-call rejects the print edit's
+    # fputs.
+    parser.add_argument('--kinds', nargs='+', choices=replay.KINDS,
+                        default=[kind for kind in replay.KINDS if kind != 'print'])
     parser.add_argument('--edits-per-file', type=int, default=3)
     parser.add_argument('--runtime-every', type=int, default=5)
     parser.add_argument('--debug-every', type=int, default=10)
@@ -136,16 +139,15 @@ def main() -> None:
                     kind = 'restore'
                     current = None
                 if not restore:
-                    current = rng.choice(pool)
+                    # A source with a function the edits recognize.
+                    while not replay.functions(read(args.src / (current := rng.choice(pool))[1])):
+                        pass
                     edits = 0
             if not restore:
                 obj, source = current
                 path = args.src / source
                 text = read(path)
                 originals.setdefault(source, text)
-                if not replay.functions(text):
-                    current = None
-                    continue
                 kind = args.kinds[(step - 1) % len(args.kinds)]
                 write(path, replay.edit(text, kind, step, rng))
                 edits += 1
