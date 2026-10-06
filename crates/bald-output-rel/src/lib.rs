@@ -364,7 +364,12 @@ pub struct RelocatableOutput<'a> {
 }
 
 fn create_output(output: RelocatableOutput<'_>, size: u64) -> Result<memmap2::MmapMut> {
-    let (file, _) = bald_output_io::open_regular_output(output.path, output.transaction)?;
+    let (file, reused) = bald_output_io::open_regular_output(output.path, output.transaction)?;
+    // The writer fills only section contents and tables; the alignment gaps
+    // between them must read as zeros, not as an earlier file's bytes.
+    if reused {
+        file.set_len(0)?;
+    }
     file.set_len(size)?;
     unsafe { memmap2::MmapMut::map_mut(&file) }
         .with_context(|| format!("cannot mmap output file {}", output.path.display()))

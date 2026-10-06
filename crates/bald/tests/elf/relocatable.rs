@@ -951,3 +951,32 @@ int main(void) {
         "the library did not resolve &taken_fn to the executable's canonical PLT"
     );
 }
+
+#[test]
+fn relocatable_output_over_an_old_file_is_deterministic() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // `-r` into an existing file once left that file's bytes in the padding
+    // between sections, so the same link wrote different objects.
+    let mut t = TestDir::new();
+    let object = t.compile(
+        "a.c",
+        "char text[3] = \"ab\";\nint f(int x) { return x + 1; }\nlong g = 5;\n",
+        &["-O1", "-g"],
+    );
+    let link = |out: &str| {
+        let status = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .env("BALD_CACHE", "0")
+            .args(["--no-fork", "-r", "-o"])
+            .arg(t.path(out))
+            .arg(&object)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        std::fs::read(t.path(out)).unwrap()
+    };
+    let fresh = link("fresh.o");
+    std::fs::write(t.path("reused.o"), vec![0xa5; fresh.len() + 4096]).unwrap();
+    assert_eq!(link("reused.o"), fresh);
+}
