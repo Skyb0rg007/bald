@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-macho = { path = "../bald-macho" }
 bald-macho-atoms = { path = "../bald-macho-atoms" }

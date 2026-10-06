@@ -16,23 +16,15 @@ use bald_elf_ppc32::*;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
+use bald_output_apply_util::{read32_be, write16_be, write32_be};
 use bald_reloc_scan::symbol_name;
 use bald_reloc_scan_ppc32::calls::{Calls, branch_addend};
 use bald_reloc_scan_ppc32::name;
 use bald_resolve_types::Resolution;
 
-fn read32(b: &[u8], o: usize) -> u32 {
-    u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
-}
-fn write32(b: &mut [u8], o: usize, v: u32) {
-    b[o..o + 4].copy_from_slice(&v.to_be_bytes());
-}
-fn write16(b: &mut [u8], o: usize, v: u16) {
-    b[o..o + 2].copy_from_slice(&v.to_be_bytes());
-}
 /// Replace the bits of the instruction at `o` that `mask` selects.
 fn patch(b: &mut [u8], o: usize, mask: u32, v: u32) {
-    write32(b, o, (read32(b, o) & !mask) | (v & mask));
+    write32_be(b, o, (read32_be(b, o) & !mask) | (v & mask));
 }
 
 /// How many bytes a relocation touches at its offset, for the bounds check.
@@ -147,21 +139,21 @@ pub fn apply_section<'link>(
             // Debug information holds addresses and DTP-relative offsets
             // only, as mold's `apply_reloc_nonalloc` allows.
             match rtype {
-                R_PPC_ADDR32 | R_PPC_UADDR32 => write32(dst, off, (s + a) as u32),
-                R_PPC_DTPREL32 => write32(dst, off, (s + a - dtp) as u32),
+                R_PPC_ADDR32 | R_PPC_UADDR32 => write32_be(dst, off, (s + a) as u32),
+                R_PPC_DTPREL32 => write32_be(dst, off, (s + a - dtp) as u32),
                 _ => return Err(err("is not allowed in a non-allocated section")),
             }
             continue;
         }
         let fits16 = |v: i64| (-0x8000..0x8000).contains(&v);
         match rtype {
-            R_PPC_ADDR32 | R_PPC_UADDR32 => write32(dst, off, (s + a) as u32),
-            R_PPC_REL32 => write32(dst, off, (s + a - p) as u32),
+            R_PPC_ADDR32 | R_PPC_UADDR32 => write32_be(dst, off, (s + a) as u32),
+            R_PPC_REL32 => write32_be(dst, off, (s + a - p) as u32),
             R_PPC_PLTREL32 => {
                 let callee = calls.callee(file.index(), obj, rela, sym, s as u64);
-                write32(dst, off, (callee.unwrap_or(0) as i64 + a - p) as u32);
+                write32_be(dst, off, (callee.unwrap_or(0) as i64 + a - p) as u32);
             }
-            R_PPC_DTPREL32 => write32(dst, off, (s + a - dtp) as u32),
+            R_PPC_DTPREL32 => write32_be(dst, off, (s + a - dtp) as u32),
             R_PPC_ADDR30 => patch(dst, off, !3, (s + a) as u32),
             R_PPC_ADDR24 => {
                 let v = s + a;
@@ -231,7 +223,7 @@ pub fn apply_section<'link>(
                     | R_PPC_GOT_TPREL16_HA => slot(sym, GotEntry::TpOff)? + a - got,
                     R_PPC_PLT32 => {
                         let v = slot(sym, GotEntry::Addr)? - inline_plt_base(a, &mut got2);
-                        write32(dst, off, v as u32);
+                        write32_be(dst, off, v as u32);
                         continue;
                     }
                     other => {
@@ -249,22 +241,22 @@ pub fn apply_section<'link>(
                         if !(-0x8000..0x1_0000).contains(&v) {
                             return Err(err(&format!("is out of range: {v:#x}")));
                         }
-                        write16(dst, off, lo(u));
+                        write16_be(dst, off, lo(u));
                     }
                     R_PPC_REL16 | R_PPC_GOT16 | R_PPC_TPREL16 | R_PPC_DTPREL16
                     | R_PPC_GOT_TLSGD16 | R_PPC_GOT_TLSLD16 | R_PPC_GOT_TPREL16 => {
                         if !fits16(v) {
                             return Err(err(&format!("is out of range: {v:#x}")));
                         }
-                        write16(dst, off, lo(u));
+                        write16_be(dst, off, lo(u));
                     }
                     R_PPC_ADDR16_HI | R_PPC_REL16_HI | R_PPC_GOT16_HI | R_PPC_PLT16_HI
                     | R_PPC_TPREL16_HI | R_PPC_DTPREL16_HI | R_PPC_GOT_TLSGD16_HI
-                    | R_PPC_GOT_TLSLD16_HI | R_PPC_GOT_TPREL16_HI => write16(dst, off, hi(u)),
+                    | R_PPC_GOT_TLSLD16_HI | R_PPC_GOT_TPREL16_HI => write16_be(dst, off, hi(u)),
                     R_PPC_ADDR16_HA | R_PPC_REL16_HA | R_PPC_GOT16_HA | R_PPC_PLT16_HA
                     | R_PPC_TPREL16_HA | R_PPC_DTPREL16_HA | R_PPC_GOT_TLSGD16_HA
-                    | R_PPC_GOT_TLSLD16_HA | R_PPC_GOT_TPREL16_HA => write16(dst, off, ha(u)),
-                    _ => write16(dst, off, lo(u)),
+                    | R_PPC_GOT_TLSLD16_HA | R_PPC_GOT_TPREL16_HA => write16_be(dst, off, ha(u)),
+                    _ => write16_be(dst, off, lo(u)),
                 }
             }
         }

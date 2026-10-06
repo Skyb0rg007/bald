@@ -15,15 +15,10 @@ use bald_elf_loongarch::*;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
+use bald_output_apply_util::{read32, write32};
 use bald_reloc_scan_loongarch64::{REBASE_GOT_TO_ADDI, TlsDescForm, tlsdesc_form};
 use bald_resolve_types::Resolution;
 
-fn read32(b: &[u8], o: usize) -> u32 {
-    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
-}
-fn write32(b: &mut [u8], o: usize, v: u32) {
-    b[o..o + 4].copy_from_slice(&v.to_le_bytes());
-}
 fn patch32(b: &mut [u8], o: usize, f: impl FnOnce(u32) -> u32) {
     let v = f(read32(b, o));
     write32(b, o, v);

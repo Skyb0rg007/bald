@@ -38,8 +38,28 @@ pub fn reloc_width(rtype: u32) -> usize {
 }
 
 #[inline]
+pub fn read32(src: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes([src[off], src[off + 1], src[off + 2], src[off + 3]])
+}
+
+#[inline]
 pub fn write32(dst: &mut [u8], off: usize, v: u32) {
     dst[off..off + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+#[inline]
+pub fn read32_be(src: &[u8], off: usize) -> u32 {
+    u32::from_be_bytes([src[off], src[off + 1], src[off + 2], src[off + 3]])
+}
+
+#[inline]
+pub fn write32_be(dst: &mut [u8], off: usize, v: u32) {
+    dst[off..off + 4].copy_from_slice(&v.to_be_bytes());
+}
+
+#[inline]
+pub fn write16_be(dst: &mut [u8], off: usize, v: u16) {
+    dst[off..off + 2].copy_from_slice(&v.to_be_bytes());
 }
 
 /// Unchecked store for `apply_relocations`' match arms that write exactly at

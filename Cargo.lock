@@ -3410,6 +3410,7 @@ dependencies = [
 name = "bald-macho-incr-image"
 version = "0.1.0"
 dependencies = [
+ "bald-binary-read",
  "bald-macho",
  "libc",
  "rayon",
@@ -3497,6 +3498,7 @@ name = "bald-macho-incr-tables"
 version = "0.1.0"
 dependencies = [
  "bald-aarch64-encoding",
+ "bald-binary-read",
  "bald-macho",
  "bald-macho-chain-encoding",
  "bald-macho-core",
@@ -3747,6 +3749,7 @@ dependencies = [
 name = "bald-macho-patch-snapshot"
 version = "0.1.0"
 dependencies = [
+ "bald-binary-read",
  "bald-input-fingerprint",
  "bald-macho",
  "bald-macho-atoms",
@@ -4058,6 +4061,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-byteorder",
  "bald-error",
+ "bald-output-apply-util",
 ]
 
 [[package]]
@@ -4107,6 +4111,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-error",
+ "bald-output-apply-util",
 ]
 
 [[package]]
@@ -4122,6 +4127,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-types",
+ "bald-output-apply-util",
  "bald-reloc",
  "bald-reloc-scan-loongarch64",
  "bald-resolve-types",
@@ -4161,6 +4167,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-types",
+ "bald-output-apply-util",
  "bald-reloc-scan",
  "bald-reloc-scan-ppc32",
  "bald-resolve-types",
@@ -4198,6 +4205,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-types",
+ "bald-output-apply-util",
  "bald-ragged-table",
  "bald-reloc",
  "bald-resolve-types",
@@ -4260,6 +4268,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-types",
+ "bald-output-apply-util",
  "bald-reloc-scan",
  "bald-reloc-scan-sparc64",
  "bald-resolve-types",
@@ -5523,6 +5532,7 @@ dependencies = [
 name = "bald-pe-incr-tables"
 version = "0.1.0"
 dependencies = [
+ "bald-binary-read",
  "bald-pe-write-reloc",
 ]
 

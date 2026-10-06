@@ -3,6 +3,7 @@
 //! old ones go, and their new ones join the page's chain.
 
 use crate::relocate::Fixup;
+use bald_binary_read::{read_u16_le, read_u32_le, read_u64_le};
 use bald_macho_chain_encoding::{
     DYLD_CHAINED_PTR_64_OFFSET, DYLD_CHAINED_PTR_START_NONE, ImportRecordId, PreparedFixupKind,
     pack,
@@ -15,18 +16,6 @@ use std::collections::BTreeMap;
 const NEXT_SHIFT: u32 = 51;
 const NEXT_MASK: u64 = 0xFFF << NEXT_SHIFT;
 const STRIDE: u64 = 4;
-
-fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
-}
-
-fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
-}
-
-fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
-}
 
 /// One segment's chain starts: where its `page_start` array is in the blob.
 struct SegmentStarts {
@@ -49,27 +38,27 @@ pub fn rechain(
     fixups: &[(u64, Fixup)],
 ) -> Result<(), String> {
     let base = image.base();
-    let starts_offset = u32_at(blob, 4).ok_or("bad chained fixups")? as usize;
-    let imports_offset = u32_at(blob, 8).ok_or("bad chained fixups")? as usize;
-    let symbols_offset = u32_at(blob, 12).ok_or("bad chained fixups")? as usize;
-    let import_count = u32_at(blob, 16).ok_or("bad chained fixups")? as usize;
-    let import_format = u32_at(blob, 20).ok_or("bad chained fixups")?;
-    let segment_count = u32_at(blob, starts_offset).ok_or("bad chained fixups")? as usize;
+    let starts_offset = read_u32_le(blob, 4).ok_or("bad chained fixups")? as usize;
+    let imports_offset = read_u32_le(blob, 8).ok_or("bad chained fixups")? as usize;
+    let symbols_offset = read_u32_le(blob, 12).ok_or("bad chained fixups")? as usize;
+    let import_count = read_u32_le(blob, 16).ok_or("bad chained fixups")? as usize;
+    let import_format = read_u32_le(blob, 20).ok_or("bad chained fixups")?;
+    let segment_count = read_u32_le(blob, starts_offset).ok_or("bad chained fixups")? as usize;
     let mut segments = Vec::new();
     for index in 0..segment_count {
         let info =
-            u32_at(blob, starts_offset + 4 + index * 4).ok_or("bad chained fixups")? as usize;
+            read_u32_le(blob, starts_offset + 4 + index * 4).ok_or("bad chained fixups")? as usize;
         if info == 0 {
             continue;
         }
         let at = starts_offset + info;
-        if u16_at(blob, at + 6) != Some(DYLD_CHAINED_PTR_64_OFFSET) {
+        if read_u16_le(blob, at + 6) != Some(DYLD_CHAINED_PTR_64_OFFSET) {
             return Err("the image's fixups are not 64-bit offset chains".into());
         }
         segments.push(SegmentStarts {
-            page_size: u64::from(u16_at(blob, at + 4).ok_or("bad chained fixups")?),
-            offset: u64_at(blob, at + 8).ok_or("bad chained fixups")?,
-            page_count: usize::from(u16_at(blob, at + 20).ok_or("bad chained fixups")?),
+            page_size: u64::from(read_u16_le(blob, at + 4).ok_or("bad chained fixups")?),
+            offset: read_u64_le(blob, at + 8).ok_or("bad chained fixups")?,
+            page_count: usize::from(read_u16_le(blob, at + 20).ok_or("bad chained fixups")?),
             starts: at + 22,
         });
     }
@@ -79,7 +68,7 @@ pub fn rechain(
     }
     let mut records: FxHashMap<&[u8], u32> = FxHashMap::default();
     for index in 0..import_count {
-        let record = u32_at(blob, imports_offset + index * 4).ok_or("bad chained imports")?;
+        let record = read_u32_le(blob, imports_offset + index * 4).ok_or("bad chained imports")?;
         let name_at = symbols_offset + (record >> 9) as usize;
         let name = blob.get(name_at..).ok_or("bad chained imports")?;
         let name = &name[..name
@@ -197,7 +186,7 @@ pub fn rechain(
             return Err("a fixup page lies outside the file".into());
         };
         let start_at = segment.starts + page as usize * 2;
-        let start = u16_at(blob, start_at).ok_or("bad chained fixups")?;
+        let start = read_u16_le(blob, start_at).ok_or("bad chained fixups")?;
         // The page's other pointers keep their value, without their link.
         // The chain is walked as the file holds it: a new atom in a freed
         // slot may already have overwritten a link.

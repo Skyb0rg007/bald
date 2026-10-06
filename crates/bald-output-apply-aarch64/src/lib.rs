@@ -26,13 +26,8 @@ use bald_elf::{
     R_AARCH64_TLSLE_ADD_TPREL_LO12, R_AARCH64_TLSLE_ADD_TPREL_LO12_NC, R_AARCH64_TSTBR14,
 };
 use bald_elf_byteorder::{put16, put32, put64};
+use bald_output_apply_util::{read32, write32};
 
-fn read32(dst: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes(dst[off..off + 4].try_into().unwrap())
-}
-fn write32(dst: &mut [u8], off: usize, v: u32) {
-    dst[off..off + 4].copy_from_slice(&v.to_le_bytes());
-}
 /// Set bits `lsb..lsb + width` of the instruction at `off` to `value`.
 fn patch_at(dst: &mut [u8], off: usize, lsb: u32, width: u32, value: u32) {
     write32(dst, off, patch(read32(dst, off), lsb, width, value));

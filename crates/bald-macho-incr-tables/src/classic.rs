@@ -3,37 +3,17 @@
 //! added, and re-encoded as the full link encodes them.
 
 use crate::relocate::Fixup;
+use bald_binary_read::leb128::{read_sleb128, read_uleb128};
 use bald_macho_dyld::{Bind, Rebase};
 use bald_macho_ids::{DylibOrdinal, OutputSegmentId};
 use bald_macho_incr_image::image::OutputImage;
 
 fn uleb(bytes: &[u8], at: &mut usize) -> Option<u64> {
-    let (mut value, mut shift) = (0u64, 0);
-    loop {
-        let byte = *bytes.get(*at)?;
-        *at += 1;
-        value |= u64::from(byte & 0x7f).checked_shl(shift)?;
-        if byte & 0x80 == 0 {
-            return Some(value);
-        }
-        shift += 7;
-    }
+    read_uleb128(bytes, at).ok()
 }
 
 fn sleb(bytes: &[u8], at: &mut usize) -> Option<i64> {
-    let (mut value, mut shift) = (0i64, 0);
-    loop {
-        let byte = *bytes.get(*at)?;
-        *at += 1;
-        value |= i64::from(byte & 0x7f).checked_shl(shift)?;
-        shift += 7;
-        if byte & 0x80 == 0 {
-            if shift < 64 && byte & 0x40 != 0 {
-                value |= -1i64 << shift;
-            }
-            return Some(value);
-        }
-    }
+    read_sleb128(bytes, at).ok()
 }
 
 /// Every rebased location, as (segment, offset).

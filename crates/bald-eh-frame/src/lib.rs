@@ -16,7 +16,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 
-use bald_binary_read::leb128::{self, Leb128Error};
+use bald_binary_read::leb128::Leb128Error;
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, Placement};
 use bald_layout_script_types::{EhFrameFragmentId, EhFrames, Frag, FragKind};
@@ -44,42 +44,39 @@ struct CieKey<'link> {
     relocs: Vec<(u32, GotTarget, i64)>,
 }
 
-struct Reader<'a> {
-    data: &'a [u8],
-    pos: usize,
-}
+struct Reader<'a>(bald_binary_read::Cursor<'a>);
 
 impl<'a> Reader<'a> {
     fn new(data: &'a [u8]) -> Self {
-        Reader { data, pos: 0 }
+        Reader(bald_binary_read::Cursor::new(data))
     }
     fn u8(&mut self) -> Result<u8> {
-        let v = *self.data.get(self.pos).context("eh_frame: truncated")?;
-        self.pos += 1;
-        Ok(v)
+        self.0.read_u8().context("eh_frame: truncated")
     }
     fn uleb(&mut self) -> Result<u64> {
-        leb128::read_uleb128(self.data, &mut self.pos)
+        self.0
+            .read_uleb128()
             .map_err(|error| leb_error(error, "unsigned", "u64"))
     }
     fn sleb(&mut self) -> Result<i64> {
-        leb128::read_sleb128(self.data, &mut self.pos)
+        self.0
+            .read_sleb128()
             .map_err(|error| leb_error(error, "signed", "i64"))
     }
     fn skip(&mut self, n: usize) -> Result<()> {
-        self.pos =
-            bald_binary_read::range_end(self.data, self.pos, n).context("eh_frame: truncated")?;
-        Ok(())
+        self.0.skip(n).context("eh_frame: truncated")
     }
     fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
-        let start = self.pos;
-        self.skip(n)?;
-        Ok(&self.data[start..self.pos])
+        self.0.take(n).context("eh_frame: truncated")
     }
     fn skip_cstr(&mut self) -> Result<&'a [u8]> {
-        let start = self.pos;
-        while self.u8()? != 0 {}
-        Ok(&self.data[start..self.pos - 1])
+        let rest = self.0.remaining();
+        let len = rest
+            .iter()
+            .position(|&b| b == 0)
+            .context("eh_frame: truncated")?;
+        self.skip(len + 1)?;
+        Ok(&rest[..len])
     }
     /// `absptr` is the width of DW_EH_PE_absptr: the target's word.
     fn skip_encoded_ptr(&mut self, enc: u8, absptr: usize) -> Result<()> {

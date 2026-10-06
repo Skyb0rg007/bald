@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
 bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
 
 [lints]

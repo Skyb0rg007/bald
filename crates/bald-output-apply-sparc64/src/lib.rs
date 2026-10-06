@@ -21,6 +21,7 @@ use bald_elf_sparc64::*;
 use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
+use bald_output_apply_util::{read32_be, write32_be};
 use bald_reloc_scan::{GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, TlsForm, tls_form};
 use bald_reloc_scan_sparc64::{GotData, gotdata_form, tls_get_addr_symbol};
 use bald_resolve_types::{Definition, Resolution};
@@ -33,16 +34,8 @@ const ADD_G7_O0_O0: u32 = 0x9001_c008;
 const LOX_SIGN: u32 = 0x1c00;
 
 #[inline]
-fn read32(b: &[u8], o: usize) -> u32 {
-    u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
-}
-#[inline]
-fn write32(b: &mut [u8], o: usize, v: u32) {
-    b[o..o + 4].copy_from_slice(&v.to_be_bytes());
-}
-#[inline]
 fn or32(b: &mut [u8], o: usize, v: u32) {
-    write32(b, o, read32(b, o) | v);
+    write32_be(b, o, read32_be(b, o) | v);
 }
 /// Bits `hi..=lo` of `v`, shifted down.
 #[inline]
@@ -253,7 +246,7 @@ pub fn apply_section<'link>(
         let field = |v: i64, n: u32| check(v, fits_field(v, n));
         let signed = |v: i64, n: u32| check(v, fits_signed(v, n));
         let insn = if width(rtype) >= 4 {
-            read32(dst, off)
+            read32_be(dst, off)
         } else {
             0
         };
@@ -264,9 +257,9 @@ pub fn apply_section<'link>(
             R_SPARC_PLT64 => dst[off..off + 8].copy_from_slice(&via_plt().to_be_bytes()),
             R_SPARC_PLT32 => {
                 let v = via_plt() as i64;
-                write32(dst, off, field(v, 32)? as u32);
+                write32_be(dst, off, field(v, 32)? as u32);
             }
-            R_SPARC_32 | R_SPARC_UA32 => write32(dst, off, field(sa as i64, 32)? as u32),
+            R_SPARC_32 | R_SPARC_UA32 => write32_be(dst, off, field(sa as i64, 32)? as u32),
             R_SPARC_16 | R_SPARC_UA16 => {
                 let v = field(sa as i64, 16)?;
                 dst[off..off + 2].copy_from_slice(&(v as u16).to_be_bytes());
@@ -293,9 +286,9 @@ pub fn apply_section<'link>(
             }
             R_SPARC_PCPLT32 => {
                 let v = via_plt().wrapping_sub(p) as i64;
-                write32(dst, off, signed(v, 32)? as u32);
+                write32_be(dst, off, signed(v, 32)? as u32);
             }
-            R_SPARC_DISP32 => write32(dst, off, signed(pc as i64, 32)? as u32),
+            R_SPARC_DISP32 => write32_be(dst, off, signed(pc as i64, 32)? as u32),
             R_SPARC_DISP64 => dst[off..off + 8].copy_from_slice(&pc.to_be_bytes()),
             // A 16-bit word displacement split around the register fields
             // (bits 21:20 and 13:0), as GNU ld places it.
@@ -375,10 +368,12 @@ pub fn apply_section<'link>(
                     (R_SPARC_GOTDATA_OP_LOX10, _) => or32(dst, off, lox10(value)),
                     (_, GotData::Slot) => {}
                     // ldx [%rs1 + %rs2], %rd  ->  mov %rs2, %rd
-                    (_, GotData::Absolute) => write32(dst, off, 0x8010_0000 | rs2(insn) | rd(insn)),
+                    (_, GotData::Absolute) => {
+                        write32_be(dst, off, 0x8010_0000 | rs2(insn) | rd(insn))
+                    }
                     // ldx [%rs1 + %rs2], %rd  ->  add %rs1, %rs2, %rd
                     (_, GotData::GotRelative) => {
-                        write32(dst, off, 0x8000_0000 | rs1(insn) | rs2(insn) | rd(insn))
+                        write32_be(dst, off, 0x8000_0000 | rs1(insn) | rs2(insn) | rd(insn))
                     }
                 }
             }
@@ -403,14 +398,14 @@ pub fn apply_section<'link>(
             // add %rs1, %rs2, %rd  ->  sub %g7, %rs2, %rd: the block's start
             // is TP minus its size, which the HI22/LO10 pair now loads.
             R_SPARC_TLS_LDM_ADD if !layout.shared => {
-                write32(dst, off, 0x8021_c000 | rs2(insn) | rd(insn))
+                write32_be(dst, off, 0x8021_c000 | rs2(insn) | rd(insn))
             }
             R_SPARC_TLS_LDM_CALL => {
                 if layout.shared {
                     let v = s.tls_get_addr()?.wrapping_add_signed(a).wrapping_sub(p);
                     or32(dst, off, bits(v, 31, 2));
                 } else {
-                    write32(dst, off, NOP);
+                    write32_be(dst, off, NOP);
                 }
             }
             R_SPARC_TLS_LDO_HIX22 => or32(dst, off, bits(sa.wrapping_sub(dtp), 31, 10)),
@@ -428,11 +423,13 @@ pub fn apply_section<'link>(
             }
             R_SPARC_TLS_LE_HIX22 => or32(dst, off, bits(!sa.wrapping_sub(tp), 31, 10)),
             R_SPARC_TLS_LE_LOX10 => or32(dst, off, lox10_tp(sa.wrapping_sub(tp))),
-            R_SPARC_TLS_DTPOFF32 => write32(dst, off, sa.wrapping_sub(dtp) as u32),
+            R_SPARC_TLS_DTPOFF32 => write32_be(dst, off, sa.wrapping_sub(dtp) as u32),
             R_SPARC_TLS_DTPOFF64 => {
                 dst[off..off + 8].copy_from_slice(&sa.wrapping_sub(dtp).to_be_bytes())
             }
-            R_SPARC_SIZE32 => write32(dst, off, symbol_size(&s, sym).wrapping_add_signed(a) as u32),
+            R_SPARC_SIZE32 => {
+                write32_be(dst, off, symbol_size(&s, sym).wrapping_add_signed(a) as u32)
+            }
             // Markers of sequences whose other members do the work.
             R_SPARC_TLS_LDM_ADD | R_SPARC_TLS_LDO_ADD | R_SPARC_TLS_IE_LD | R_SPARC_TLS_IE_LDX
             | R_SPARC_TLS_IE_ADD => {}
@@ -514,13 +511,13 @@ fn general_dynamic(
             or32(dst, off, bits(slot(GotEntry::TlsIndex)?, 9, 0))
         }
         // add %rs1, %rs2, %rd  ->  or %rs1, slot, %rd
-        (R_SPARC_TLS_GD_LO10, TlsForm::InitialExec) => write32(
+        (R_SPARC_TLS_GD_LO10, TlsForm::InitialExec) => write32_be(
             dst,
             off,
             0x8010_2000 | rs1(insn) | rd(insn) | bits(slot(GotEntry::TpOff)?, 9, 0),
         ),
         // add %rs1, %rs2, %rd  ->  xor %rs1, %lox(offset), %rd
-        (R_SPARC_TLS_GD_LO10, TlsForm::LocalExec) => write32(
+        (R_SPARC_TLS_GD_LO10, TlsForm::LocalExec) => write32_be(
             dst,
             off,
             0x8018_2000 | rs1(insn) | rd(insn) | lox10_tp(tpoff),
@@ -528,11 +525,11 @@ fn general_dynamic(
         (R_SPARC_TLS_GD_ADD, TlsForm::GeneralDynamic) => {}
         // add %rs1, %rs2, %rd  ->  ldx [%rs1 + %rs2], %rd
         (R_SPARC_TLS_GD_ADD, TlsForm::InitialExec) => {
-            write32(dst, off, 0xc058_0000 | rs1(insn) | rs2(insn) | rd(insn))
+            write32_be(dst, off, 0xc058_0000 | rs1(insn) | rs2(insn) | rd(insn))
         }
         // add %rs1, %rs2, %rd  ->  add %g7, %rs2, %rd
         (R_SPARC_TLS_GD_ADD, TlsForm::LocalExec) => {
-            write32(dst, off, 0x8001_c000 | rs2(insn) | rd(insn))
+            write32_be(dst, off, 0x8001_c000 | rs2(insn) | rd(insn))
         }
         (R_SPARC_TLS_GD_CALL, TlsForm::GeneralDynamic) => {
             let v = s.tls_get_addr()?.wrapping_add_signed(a).wrapping_sub(p);
@@ -542,11 +539,11 @@ fn general_dynamic(
         // already rewritten: relocations apply backwards), and the delay
         // slot adds TP, keeping the order the branch's delay gave them.
         (R_SPARC_TLS_GD_CALL, TlsForm::InitialExec) => {
-            let delayed = read32(dst, off + 4);
-            write32(dst, off, delayed);
-            write32(dst, off + 4, ADD_G7_O0_O0);
+            let delayed = read32_be(dst, off + 4);
+            write32_be(dst, off, delayed);
+            write32_be(dst, off + 4, ADD_G7_O0_O0);
         }
-        (R_SPARC_TLS_GD_CALL, TlsForm::LocalExec) => write32(dst, off, NOP),
+        (R_SPARC_TLS_GD_CALL, TlsForm::LocalExec) => write32_be(dst, off, NOP),
         _ => unreachable!("not a general-dynamic relocation"),
     }
     Ok(())

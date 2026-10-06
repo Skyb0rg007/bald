@@ -1,13 +1,6 @@
 //! A PE32+ image's headers, as the fields a patch reads and rewrites.
 
-fn u16_at(image: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(image.get(at..at + 2)?.try_into().ok()?))
-}
-
-fn u32_at(image: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(image.get(at..at + 4)?.try_into().ok()?))
-}
-
+use bald_binary_read::{read_u16_le, read_u32_le};
 pub const DIRECTORY_EXCEPTION: usize = 3;
 pub const DIRECTORY_BASERELOC: usize = 5;
 pub const DIRECTORY_DEBUG: usize = 6;
@@ -36,16 +29,16 @@ pub struct Headers {
 
 impl Headers {
     pub fn parse(image: &[u8]) -> Option<Headers> {
-        let pe = u32_at(image, 0x3c)? as usize;
+        let pe = read_u32_le(image, 0x3c)? as usize;
         if image.get(pe..pe + 4)? != b"PE\0\0" {
             return None;
         }
         let coff = pe + 4;
-        let machine = u16_at(image, coff)?;
-        let count = usize::from(u16_at(image, coff + 2)?);
+        let machine = read_u16_le(image, coff)?;
+        let count = usize::from(read_u16_le(image, coff + 2)?);
         let optional = coff + 20;
-        let size = usize::from(u16_at(image, coff + 16)?);
-        if u16_at(image, optional)? != 0x20b || size < 240 {
+        let size = usize::from(read_u16_le(image, coff + 16)?);
+        if read_u16_le(image, optional)? != 0x20b || size < 240 {
             return None;
         }
         let mut sections = Vec::with_capacity(count);
@@ -54,18 +47,18 @@ impl Headers {
             sections.push(SectionHeader {
                 at,
                 name: image.get(at..at + 8)?.try_into().ok()?,
-                virtual_size: u32_at(image, at + 8)?,
-                rva: u32_at(image, at + 12)?,
-                raw_size: u32_at(image, at + 16)?,
-                raw_offset: u32_at(image, at + 20)?,
+                virtual_size: read_u32_le(image, at + 8)?,
+                rva: read_u32_le(image, at + 12)?,
+                raw_size: read_u32_le(image, at + 16)?,
+                raw_offset: read_u32_le(image, at + 20)?,
             });
         }
         Some(Headers {
             machine,
             optional,
-            section_alignment: u32_at(image, optional + 32)?,
-            file_alignment: u32_at(image, optional + 36)?,
-            dll_characteristics: u16_at(image, optional + 70)?,
+            section_alignment: read_u32_le(image, optional + 32)?,
+            file_alignment: read_u32_le(image, optional + 36)?,
+            dll_characteristics: read_u16_le(image, optional + 70)?,
             sections,
         })
     }
@@ -77,7 +70,7 @@ impl Headers {
 
     pub fn directory(&self, image: &[u8], index: usize) -> Option<(u32, u32)> {
         let at = self.directory_at(index);
-        Some((u32_at(image, at)?, u32_at(image, at + 4)?))
+        Some((read_u32_le(image, at)?, read_u32_le(image, at + 4)?))
     }
 
     pub fn size_of_image_at(&self) -> usize {

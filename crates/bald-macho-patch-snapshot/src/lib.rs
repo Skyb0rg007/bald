@@ -190,9 +190,7 @@ pub fn path_beside(cache: &std::path::Path) -> std::path::PathBuf {
 /// The `LC_UUID` of a Mach-O image, from its load commands.
 pub fn image_uuid(image: &[u8]) -> Option<[u8; 16]> {
     const LC_UUID: u32 = 0x1b;
-    let read = |at: usize| -> Option<u32> {
-        Some(u32::from_le_bytes(image.get(at..at + 4)?.try_into().ok()?))
-    };
+    let read = |at: usize| bald_binary_read::read_u32_le(image, at);
     let commands = read(16)? as usize;
     let mut at = 32;
     for _ in 0..commands {

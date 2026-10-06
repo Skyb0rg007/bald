@@ -2,6 +2,7 @@
 //! link-edit tables are, and where each command's fields live, so a patch
 //! can rewrite them.
 
+use bald_binary_read::{read_u32_le, read_u64_le};
 use std::fs::File;
 
 const LC_SEGMENT_64: u32 = 0x19;
@@ -98,14 +99,6 @@ pub struct OutputImage {
     pub dylibs: Vec<String>,
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
-}
-
-fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
-}
-
 fn name16(bytes: &[u8], at: usize) -> Option<String> {
     let field = bytes.get(at..at + 16)?;
     let len = field.iter().position(|&byte| byte == 0).unwrap_or(16);
@@ -118,11 +111,11 @@ impl OutputImage {
     pub fn read(file: &File) -> Option<Self> {
         let mut head = vec![0; 32];
         read_exact_at(file, &mut head, 0).ok()?;
-        if u32_at(&head, 0)? != bald_macho::MH_MAGIC_64 {
+        if read_u32_le(&head, 0)? != bald_macho::MH_MAGIC_64 {
             return None;
         }
-        let commands = u32_at(&head, 16)? as usize;
-        head.resize(32 + u32_at(&head, 20)? as usize, 0);
+        let commands = read_u32_le(&head, 16)? as usize;
+        head.resize(32 + read_u32_le(&head, 20)? as usize, 0);
         read_exact_at(file, &mut head[32..], 32).ok()?;
         let (mut uuid_field, mut symtab, mut dysymtab, mut dyld_info) = (None, None, None, None);
         let mut segments = Vec::new();
@@ -131,12 +124,15 @@ impl OutputImage {
         let mut dylibs = Vec::new();
         let mut at = 32;
         for _ in 0..commands {
-            let (command, size) = (u32_at(&head, at)?, u32_at(&head, at + 4)? as usize);
+            let (command, size) = (
+                read_u32_le(&head, at)?,
+                read_u32_le(&head, at + 4)? as usize,
+            );
             let data = |offset| -> Option<LinkeditData> {
                 Some(LinkeditData {
                     command: offset,
-                    offset: u32_at(&head, offset + 8)?,
-                    size: u32_at(&head, offset + 12)?,
+                    offset: read_u32_le(&head, offset + 8)?,
+                    size: read_u32_le(&head, offset + 12)?,
                 })
             };
             match command {
@@ -144,27 +140,27 @@ impl OutputImage {
                     segments.push(Segment {
                         name: name16(&head, at + 8)?,
                         command: at,
-                        vmaddr: u64_at(&head, at + 24)?,
-                        vmsize: u64_at(&head, at + 32)?,
-                        fileoff: u64_at(&head, at + 40)?,
-                        filesize: u64_at(&head, at + 48)?,
+                        vmaddr: read_u64_le(&head, at + 24)?,
+                        vmsize: read_u64_le(&head, at + 32)?,
+                        fileoff: read_u64_le(&head, at + 40)?,
+                        filesize: read_u64_le(&head, at + 48)?,
                     });
-                    for index in 0..u32_at(&head, at + 64)? as usize {
+                    for index in 0..read_u32_le(&head, at + 64)? as usize {
                         let section = at + 72 + index * 80;
                         sections.push(Section {
                             sectname: name16(&head, section)?,
                             segname: name16(&head, section + 16)?,
-                            addr: u64_at(&head, section + 32)?,
-                            size: u64_at(&head, section + 40)?,
-                            offset: u32_at(&head, section + 48)?,
-                            flags: u32_at(&head, section + 64)?,
-                            reserved1: u32_at(&head, section + 68)?,
+                            addr: read_u64_le(&head, section + 32)?,
+                            size: read_u64_le(&head, section + 40)?,
+                            offset: read_u32_le(&head, section + 48)?,
+                            flags: read_u32_le(&head, section + 64)?,
+                            reserved1: read_u32_le(&head, section + 68)?,
                             number: u8::try_from(sections.len() + 1).ok()?,
                         });
                     }
                 }
                 command if DYLIB_LOADS.contains(&command) => {
-                    let name = at + u32_at(&head, at + 8)? as usize;
+                    let name = at + read_u32_le(&head, at + 8)? as usize;
                     let bytes = head.get(name..at + size)?;
                     let end = bytes
                         .iter()
@@ -176,26 +172,29 @@ impl OutputImage {
                 LC_SYMTAB => {
                     symtab = Some(Symtab {
                         command: at,
-                        symoff: u32_at(&head, at + 8)?,
-                        nsyms: u32_at(&head, at + 12)?,
-                        stroff: u32_at(&head, at + 16)?,
-                        strsize: u32_at(&head, at + 20)?,
+                        symoff: read_u32_le(&head, at + 8)?,
+                        nsyms: read_u32_le(&head, at + 12)?,
+                        stroff: read_u32_le(&head, at + 16)?,
+                        strsize: read_u32_le(&head, at + 20)?,
                     });
                 }
                 LC_DYSYMTAB => {
                     dysymtab = Some(Dysymtab {
                         command: at,
-                        nlocal: u32_at(&head, at + 12)?,
-                        ndef: u32_at(&head, at + 20)?,
-                        nundef: u32_at(&head, at + 28)?,
-                        indirect_offset: u32_at(&head, at + 56)?,
-                        indirect_count: u32_at(&head, at + 60)?,
+                        nlocal: read_u32_le(&head, at + 12)?,
+                        ndef: read_u32_le(&head, at + 20)?,
+                        nundef: read_u32_le(&head, at + 28)?,
+                        indirect_offset: read_u32_le(&head, at + 56)?,
+                        indirect_count: read_u32_le(&head, at + 60)?,
                     });
                 }
                 LC_DYLD_CHAINED_FIXUPS => linkedit[0] = data(at)?,
                 LC_DYLD_INFO_ONLY => {
                     let pair = |offset| -> Option<(u32, u32)> {
-                        Some((u32_at(&head, at + offset)?, u32_at(&head, at + offset + 4)?))
+                        Some((
+                            read_u32_le(&head, at + offset)?,
+                            read_u32_le(&head, at + offset + 4)?,
+                        ))
                     };
                     dyld_info = Some(DyldInfo {
                         command: at,

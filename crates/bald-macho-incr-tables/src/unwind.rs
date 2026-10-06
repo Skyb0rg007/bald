@@ -2,6 +2,7 @@
 //! the changed objects' old functions' entries dropped and their new ones
 //! added, in the room the incremental layout kept.
 
+use bald_binary_read::{read_u16_le, read_u32_le};
 use bald_macho_ids::{InputSymbolId, ObjectId, OutputSectionId, PersonalityId, SymbolId};
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::Overlay;
@@ -13,46 +14,38 @@ use rustc_hash::FxHashMap;
 const REGULAR_PAGE: u32 = 2;
 const HAS_LSDA: u32 = 0x4000_0000;
 
-fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
-}
-
-fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
-}
-
 /// The entries, personality array and end offset of an `__unwind_info`
 /// section bald wrote: regular second-level pages, no common encodings.
 fn decode(section: &[u8]) -> Option<(Vec<UnwindEntry>, Vec<u32>, u32)> {
-    if u32_at(section, 0)? != 1 || u32_at(section, 8)? != 0 {
+    if read_u32_le(section, 0)? != 1 || read_u32_le(section, 8)? != 0 {
         return None;
     }
-    let personality_at = u32_at(section, 12)? as usize;
-    let personalities = (0..u32_at(section, 16)? as usize)
-        .map(|index| u32_at(section, personality_at + index * 4))
+    let personality_at = read_u32_le(section, 12)? as usize;
+    let personalities = (0..read_u32_le(section, 16)? as usize)
+        .map(|index| read_u32_le(section, personality_at + index * 4))
         .collect::<Option<Vec<u32>>>()?;
-    let index_at = u32_at(section, 20)? as usize;
-    let index_count = u32_at(section, 24)? as usize;
+    let index_at = read_u32_le(section, 20)? as usize;
+    let index_count = read_u32_le(section, 24)? as usize;
     let sentinel = index_at + (index_count.checked_sub(1)?) * 12;
-    let end_off = u32_at(section, sentinel)?;
+    let end_off = read_u32_le(section, sentinel)?;
     let (lsda_start, lsda_end) = (
-        u32_at(section, index_at + 8)? as usize,
-        u32_at(section, sentinel + 8)? as usize,
+        read_u32_le(section, index_at + 8)? as usize,
+        read_u32_le(section, sentinel + 8)? as usize,
     );
     let lsdas: FxHashMap<u32, u32> = (lsda_start..lsda_end)
         .step_by(8)
-        .map(|at| Some((u32_at(section, at)?, u32_at(section, at + 4)?)))
+        .map(|at| Some((read_u32_le(section, at)?, read_u32_le(section, at + 4)?)))
         .collect::<Option<_>>()?;
     let mut entries = Vec::new();
     for page in 0..index_count - 1 {
-        let at = u32_at(section, index_at + page * 12 + 4)? as usize;
-        if u32_at(section, at)? != REGULAR_PAGE {
+        let at = read_u32_le(section, index_at + page * 12 + 4)? as usize;
+        if read_u32_le(section, at)? != REGULAR_PAGE {
             return None;
         }
-        let first = at + usize::from(u16_at(section, at + 4)?);
-        for entry in 0..usize::from(u16_at(section, at + 6)?) {
-            let func_off = u32_at(section, first + entry * 8)?;
-            let encoding = u32_at(section, first + entry * 8 + 4)?;
+        let first = at + usize::from(read_u16_le(section, at + 4)?);
+        for entry in 0..usize::from(read_u16_le(section, at + 6)?) {
+            let func_off = read_u32_le(section, first + entry * 8)?;
+            let encoding = read_u32_le(section, first + entry * 8 + 4)?;
             let lsda_off = (encoding & HAS_LSDA != 0)
                 .then(|| lsdas.get(&func_off).copied())
                 .flatten();
