@@ -13,10 +13,16 @@ pub const RESERVED: [&[u8]; 7] = [
 /// Room for moved and new contributions, beyond what the hot objects
 /// already occupy: as much again, plus a fixed amount for new ones, plus
 /// room for other objects' first edits to move contributions there whole
-/// (they have no growth slots): a thirty-second of the section, from 256
-/// KiB to 16 MiB.
-fn reserve_for(hot: u64, section: u64) -> u64 {
-    (hot + (64 << 10) + (section / 32).clamp(256 << 10, 16 << 20)).next_multiple_of(4096)
+/// (they have no growth slots): a thirty-second of `.text`, an eighth of
+/// the smaller sections (unwind data moves with any changed code), from
+/// 256 KiB to 16 MiB.
+fn reserve_for(name: &[u8], hot: u64, section: u64) -> u64 {
+    let share = if name == b".text" {
+        section / 32
+    } else {
+        section / 8
+    };
+    (hot + (64 << 10) + share.clamp(256 << 10, 16 << 20)).next_multiple_of(4096)
 }
 
 /// Give each reservable output section a tail reserve sized from the
@@ -46,7 +52,7 @@ pub fn reserve(
             continue;
         }
         let start = outsec.size.next_multiple_of(outsec.align.max(1));
-        let len = reserve_for(hot[index], outsec.size);
+        let len = reserve_for(&outsec.name, hot[index], outsec.size);
         prepared.reserves[index] = (start, len);
         outsec.size = start + len;
     }

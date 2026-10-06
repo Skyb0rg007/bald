@@ -1968,3 +1968,37 @@ fn cold_cpp_members_keep_dynamic_initializers() {
     let out = link_nopdb(&t, &[&entry, &archive]);
     assert_patched(&out, "cold C++ member with a dynamic initializer");
 }
+
+/// A moved function stays in its new slot while it fits: its jump follows
+/// it, and later edits do not use up the reserve.
+#[test]
+fn moved_sections_keep_their_new_slot() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let entry = t.cc_flags(
+        X64,
+        "entry.c",
+        "int helper(void);static int (*volatile const p)(void)=helper;int entry(void){return p();}",
+        &["-O0"],
+    );
+    // About 100 KiB of code: past the reserve's minimum share several times
+    // over if every edit moved it again.
+    let helper = |extra: usize| {
+        let mut body = String::from("int helper(void){volatile int x=0;");
+        for i in 0..(6000 + extra) {
+            body.push_str(&format!("x+={};", i % 7));
+        }
+        body.push_str("return 42+(x&0);}");
+        t.cc_flags(X64, "helper.c", &body, &["-O0"])
+    };
+    link_nopdb(&t, &[&entry, &helper(0)]);
+    assert_exit(&t, 42);
+    // The first edit outgrows the slot and moves it; small ones follow.
+    for extra in [6000, 6020, 6040, 6060, 6080, 6100, 6120, 6140, 6160, 6180] {
+        let out = link_nopdb(&t, &[&entry, &helper(extra)]);
+        assert_patched(&out, &format!("edit +{extra}"));
+        assert_exit(&t, 42);
+    }
+}

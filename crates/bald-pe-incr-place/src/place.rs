@@ -223,11 +223,15 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
         };
         // A section stays put only if its pinned definitions do: a jump at an
         // old address cannot share a slot with the code that replaced it.
+        // Pinned addresses outside the slot are jumps an earlier patch left,
+        // which follow the code wherever it goes.
         let pins_hold = |p: &SectionState| {
             let start = state.outputs[p.out as usize].rva + p.off;
-            section_pins
-                .get(&si)
-                .is_none_or(|pins| pins.iter().all(|&(value, rva)| rva == start + value))
+            section_pins.get(&si).is_none_or(|pins| {
+                pins.iter().all(|&(value, rva)| {
+                    rva == start + value || !(start..start + p.capacity.max(1)).contains(&rva)
+                })
+            })
         };
         let (off, capacity) = match previous {
             // An empty section needs only an address.
