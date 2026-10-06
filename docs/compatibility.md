@@ -633,11 +633,13 @@ explicit `BALD_CACHE` path sets the cache location.
   ARM64, `/GUARD:CF` tables, and an object's first edit (from where the
   full link recorded its contributions); a definition nothing else uses
   may move or go away. A new call into a library member the image lacks
-  pulls that member in (without a PDB module), and a name moving between
-  objects keeps its old address. Incremental links keep what `/OPT:REF`
-  would drop. It falls back when data other objects use would move, an
-  initializer-table entry would move, a library could select different
-  members, or a COMDAT is selected by contents. See
+  pulls that member in, with a PDB module, and a name moving between
+  objects keeps its old address; so do rustc's codegen units coming and
+  going. Data may move when every object using it re-places too, and a new
+  static initializer takes a spare table entry. Incremental links keep
+  what `/OPT:REF` would drop. It falls back when data an unchanged object
+  uses would move, a library could select different members, or a COMDAT
+  is selected by contents. See
   [pe-incremental.md](pe-incremental.md).
 
 ### ARM64 and validation

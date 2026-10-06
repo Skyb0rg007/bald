@@ -23,7 +23,9 @@ reference keeps its address:
   jump to it (`jmp rel32`, or `b` on ARM64); every reference except the
   unwind table's keeps using the old address, so function identity holds.
   Pinned data that would move links in full. A definition nothing else
-  uses may move like a static one, or go away.
+  uses, or only objects the same patch lays out again (the full link
+  records which objects refer to each name, up to four), may move like a
+  static one, or go away.
 * Everything else of a changed object (static functions, string
   literals, unwind data, new COMDATs nobody else defines) may move
   anywhere: only its own object refers to it, and that object is
@@ -33,7 +35,9 @@ reference keeps its address:
   COMDAT another object now provides is that object's, not placed again.
 * Sections whose place in their output section is their meaning
   (`.CRT$*` initializer tables, `.rtc$*`, `.tls$*`) never move: an edit
-  that would move one links in full.
+  that would move one links in full. A new C++ initializer takes one of
+  the 32 null entries a full link leaves in `.CRT$XCV`, which sorts after
+  the initializers and before the table's end; the CRT skips null ones.
 
 ## Full link (`/INCREMENTAL`)
 
@@ -105,7 +109,7 @@ reference keeps its address:
    reserves, and what it needs in turn; so does a name a changed object
    gave up that something else uses (rustc moves functions between
    codegen units), which keeps its old address as a jump to its new
-   place. Members pulled in have no PDB module.
+   place. Members pulled in get PDB modules of their own (see 7).
    A name whose first definer is an import member binds as a full link
    would bind it: the patch writes a new import directory into `.idata`'s
    reserve (the image's descriptors, then one per DLL of the new imports
@@ -119,7 +123,11 @@ reference keeps its address:
 6. `.reloc`: rebuild from the image's own blocks less the changed
    objects' old ranges, plus their new sites; the section and
    `SizeOfImage` grow as needed.
-7. PDB: rebuild the changed modules' streams from their new layout and
+7. PDB: an added object gets a DBI module record after the others and a
+   new module stream, its source files in the DBI file information and
+   any new strings in `/names`. Names the patch defines anew get public
+   symbols, replacing any of the same name. Then, as for every module:
+   rebuild the changed modules' streams from their new layout and
    replace their section contributions in the DBI stream. Procedure
    references that no longer match one-for-one are dropped from the
    globals hash, which is edited by bucket, and new ones appended to the
@@ -150,5 +158,10 @@ and writes what it changes.
 4. New imports, first edits of objects without growth slots, definitions
    nothing else uses, /GUARD:CF and ARM64. (Done.)
 5. New archive members, names moving between objects, and adaptive
-   reserves. (Done; PDB modules for members pulled in are not yet
-   written.)
+   reserves. (Done.)
+6. Data whose users all re-place, spare initializer entries, PDB modules
+   for added objects, and rustc's codegen units coming and going: a link
+   whose arguments differ only in `*.rcgu.o` objects (by a third
+   argument hash kept in `<cache>.pe-churn`) patches, a unit that is gone
+   is re-placed as an object that defines nothing, and a new one is added
+   with its own PDB module. (Done.)
