@@ -272,8 +272,11 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 };
                 if at + capacity > output.reserve.1 {
                     return Err(format!(
-                        "the reserve of {} is full",
-                        String::from_utf8_lossy(&output.name)
+                        "the reserve of {} is full ({:#x} of {:#x} used, {} needs {capacity:#x})",
+                        String::from_utf8_lossy(&output.name),
+                        at - output.reserve.0,
+                        output.reserve.1 - output.reserve.0,
+                        String::from_utf8_lossy(&keys[si]).replace('\0', "/"),
                     ));
                 }
                 cursors[out as usize] = at + capacity;

@@ -2,7 +2,7 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCR3";
+const MAGIC: &[u8; 8] = b"BPEINCR4";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
@@ -14,6 +14,11 @@ pub fn fixed_position(name: &[u8]) -> bool {
     [b".CRT$".as_slice(), b".rtc$", b".tls$"]
         .iter()
         .any(|prefix| name.starts_with(prefix))
+}
+
+/// A hash of an object's bytes.
+pub fn raw_hash(data: &[u8]) -> u64 {
+    twox_hash::XxHash3_128::oneshot(data) as u64
 }
 
 /// A 128-bit hash of a symbol name: names are not stored, only looked up.
@@ -72,6 +77,9 @@ pub struct Pinned {
 pub struct ObjectState {
     pub name: String,
     pub digest: [u8; 16],
+    /// A hash of the object's bytes (`raw_hash`): equal bytes need no
+    /// closer look.
+    pub raw: u64,
     /// Only for hot objects: a patch may lay these out again.
     pub detail: Option<ObjectDetail>,
     /// For other objects: where their contributions lie, as runs of
@@ -376,6 +384,7 @@ impl State {
         for object in &self.objects {
             blob(&mut out, object.name.as_bytes());
             out.extend_from_slice(&object.digest);
+            out.extend_from_slice(&object.raw.to_le_bytes());
             let Some(detail) = &object.detail else {
                 put(&mut out, 0);
                 put(&mut out, object.ranges.len());
@@ -481,6 +490,7 @@ impl State {
         for _ in 0..count {
             let name = std::str::from_utf8(c.blob()?).ok()?.to_owned();
             let digest = c.array::<16>()?;
+            let raw = u64::from_le_bytes(c.array::<8>()?);
             let detail = if c.flag()? {
                 let n = c.count(40)?;
                 let mut sections = Vec::with_capacity(n);
@@ -521,6 +531,7 @@ impl State {
             objects.push(ObjectState {
                 name,
                 digest,
+                raw,
                 detail,
                 ranges,
             });
@@ -600,6 +611,7 @@ mod tests {
                 ObjectState {
                     name: "a.lib(m.obj)".into(),
                     digest: [2; 16],
+                    raw: 0,
                     detail: Some(ObjectDetail {
                         sections: vec![SectionState {
                             key: b".text\0#0".to_vec(),
@@ -620,6 +632,7 @@ mod tests {
                 ObjectState {
                     name: "b.obj".into(),
                     digest: [3; 16],
+                    raw: 0,
                     detail: None,
                     ranges: vec![(0, 0x100, 0x40), (1, 8, 16)],
                 },

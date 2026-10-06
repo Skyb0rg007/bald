@@ -96,6 +96,10 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
         .into_par_iter()
         .filter_map(|(index, data)| {
             let object = &state.objects[index];
+            // The same bytes are the same object.
+            if bald_pe_incr_state::state::raw_hash(data) == object.raw {
+                return None;
+            }
             match bald_coff::CoffObject::parse(object.name.clone(), data) {
                 Ok(parsed) => (bald_pe_write_plan::coff_content_digest(&parsed) != object.digest)
                     .then_some(Ok((index, data))),

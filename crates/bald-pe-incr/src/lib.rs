@@ -234,6 +234,7 @@ fn finish(
     phase("pe-replace-tables");
     for (index, object) in &objects {
         state.objects[*index].digest = bald_pe_write_plan::coff_content_digest(object);
+        state.objects[*index].raw = bald_pe_incr_state::state::raw_hash(object.data);
     }
     let pdb = pdb
         .map(|pdb| {
