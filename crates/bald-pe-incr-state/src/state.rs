@@ -80,6 +80,8 @@ pub struct State {
     /// For archives holding hot members: their imports-and-bitcode digest
     /// and symbol index (`crate::archive::selection`).
     pub indexes: Vec<bald_pe_write_plan::ArchiveIndex>,
+    /// Names a patch may bind to new imports (`crate::archive::importable`).
+    pub importable: bald_pe_write_plan::Importable,
     pub objects: Vec<ObjectState>,
     /// The `.pdata` output section and the bytes of records it holds.
     pub pdata: Option<(u32, u64)>,
@@ -139,6 +141,18 @@ impl State {
                 out.extend_from_slice(&name.to_le_bytes());
                 out.extend_from_slice(&member.to_le_bytes());
             }
+        }
+        put(&mut out, self.importable.specs.len());
+        for spec in &self.importable.specs {
+            blob(&mut out, spec.dll.as_bytes());
+            put(&mut out, usize::from(spec.name.is_some()));
+            blob(&mut out, spec.name.as_deref().unwrap_or("").as_bytes());
+            put(&mut out, usize::from(spec.hint));
+        }
+        put(&mut out, self.importable.names.len());
+        for &(key, spec) in &self.importable.names {
+            out.extend_from_slice(&key.to_le_bytes());
+            out.extend_from_slice(&spec.to_le_bytes());
         }
         put(&mut out, self.objects.len());
         for object in &self.objects {
@@ -239,6 +253,26 @@ impl State {
             }
             indexes.push((path, rest, index));
         }
+        let mut importable = bald_pe_write_plan::Importable::default();
+        for _ in 0..c.count(4)? {
+            let dll = std::str::from_utf8(c.blob()?).ok()?.to_owned();
+            let named = c.flag()?;
+            let name = std::str::from_utf8(c.blob()?).ok()?.to_owned();
+            let hint = u16::try_from(c.num()?).ok()?;
+            importable.specs.push(bald_pe_write_plan::ImportSpec {
+                dll,
+                name: named.then_some(name),
+                hint,
+            });
+        }
+        for _ in 0..c.count(20)? {
+            let key = u128::from_le_bytes(c.array::<16>()?);
+            let spec = u32::from_le_bytes(c.array::<4>()?);
+            if (spec >> 1) as usize >= importable.specs.len() {
+                return None;
+            }
+            importable.names.push((key, spec));
+        }
         let count = c.count(32)?;
         let mut objects = Vec::with_capacity(count);
         for _ in 0..count {
@@ -294,6 +328,7 @@ impl State {
             names,
             archives,
             indexes,
+            importable,
             objects,
             pdata,
         })
@@ -332,6 +367,14 @@ mod tests {
             ],
             archives: vec![("a.lib".into(), [1; 16])],
             indexes: vec![("a.lib".into(), [4; 16], vec![(5, 6), (7, 8)])],
+            importable: bald_pe_write_plan::Importable {
+                specs: vec![bald_pe_write_plan::ImportSpec {
+                    dll: "k.dll".into(),
+                    name: Some("F".into()),
+                    hint: 3,
+                }],
+                names: vec![(9, 1)],
+            },
             objects: vec![
                 ObjectState {
                     name: "a.lib(m.obj)".into(),

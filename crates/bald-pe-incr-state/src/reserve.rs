@@ -5,7 +5,10 @@ use bald_pe_write_prepare::Prepared;
 use rustc_hash::FxHashSet;
 
 /// Output sections a re-placing patch may add to.
-pub const RESERVED: [&[u8]; 6] = [b".text", b".rdata", b".data", b".xdata", b".pdata", b".bss"];
+/// `.idata` takes the import directories of patches that add imports.
+pub const RESERVED: [&[u8]; 7] = [
+    b".text", b".rdata", b".data", b".xdata", b".pdata", b".bss", b".idata",
+];
 
 /// Room for moved and new contributions, beyond what the hot objects
 /// already occupy: as much again, plus a fixed amount for new ones.

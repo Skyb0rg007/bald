@@ -170,6 +170,24 @@ impl IcfMode {
 /// (name key, member key), as a re-placing patch records it.
 pub type ArchiveIndex = (String, [u8; 16], Vec<(u128, u64)>);
 
+/// An import a re-placing patch may add: the DLL, the name to import (by
+/// ordinal when `None`), and the hint or ordinal.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ImportSpec {
+    pub dll: String,
+    pub name: Option<String>,
+    pub hint: u16,
+}
+
+/// Names a full link would bind to an import it has not made yet.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct Importable {
+    pub specs: Vec<ImportSpec>,
+    /// Sorted (name key, spec index << 1 | 1 for a code thunk, 0 for the
+    /// `__imp_` address slot).
+    pub names: Vec<(u128, u32)>,
+}
+
 pub struct PeOptions {
     pub auto_import: bool,
     pub runtime_pseudo_reloc: bool,
@@ -185,6 +203,7 @@ pub struct PeOptions {
     /// Archives holding hot members: path, imports-and-bitcode digest, and
     /// symbol index as (name key, member key).
     pub incremental_archive_indexes: Vec<ArchiveIndex>,
+    pub incremental_importable: Importable,
     pub cet_compat: bool,
     pub fixed: bool,
     pub dynamic_base: bool,
@@ -248,6 +267,7 @@ impl Default for PeOptions {
             incremental_inputs: None,
             incremental_archives: Vec::new(),
             incremental_archive_indexes: Vec::new(),
+            incremental_importable: Importable::default(),
             cet_compat: false,
             fixed: false,
             dynamic_base: true,

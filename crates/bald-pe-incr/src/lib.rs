@@ -3,6 +3,7 @@
 //! base relocations and exception table are rebuilt around them. See
 //! docs/pe-incremental.md.
 pub mod emit;
+pub mod imports;
 pub mod pdb;
 
 use bald_pe_incr_image::image;
@@ -155,6 +156,7 @@ pub fn patch<D: AsRef<[u8]>>(
         }
         layouts.push(layout);
     }
+    imports::bind(&mut state, &headers, &objects, &layouts, &mut image)?;
     // Each output section's 1-based header number, for SECTION relocations.
     let numbers: Vec<u16> = state
         .outputs

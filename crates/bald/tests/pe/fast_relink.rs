@@ -1568,3 +1568,63 @@ fn re_placed_modules_append_changed_types() {
     assert_exit(&t, 44);
     assert_pdb_matches(&t);
 }
+
+/// New calls into DLLs bind as a full link would bind them: a new import
+/// directory adds their address slots, and a code reference goes through
+/// a jump.
+#[test]
+fn re_placed_objects_may_add_imports() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let kernel32 = t.import_lib(
+        "kernel32",
+        &["GetTickCount", "GetCurrentProcessId", "GetCurrentThreadId"],
+    );
+    let (Some(kernel32), Some(ntdll)) = (
+        kernel32,
+        t.import_lib("ntdll", &["RtlGetCurrentProcessorNumber"]),
+    ) else {
+        return;
+    };
+    let entry = cv(
+        &t,
+        "entry.c",
+        "unsigned long GetTickCount(void);int helper(void);\
+         int entry(void){return helper()+(int)(GetTickCount()&0);}",
+    );
+    let helper = |body: &str| cv(&t, "helper.c", body);
+    let extra = [
+        entry.to_str().unwrap(),
+        kernel32.to_str().unwrap(),
+        ntdll.to_str().unwrap(),
+    ];
+    let link = link_replacing;
+    let object = helper("int helper(void){return 42;}");
+    link(&t, &object, &extra);
+    assert_exit(&t, 42);
+    helper(
+        "unsigned long GetCurrentProcessId(void);int helper(void){return 42+(GetCurrentProcessId()!=0);}",
+    );
+    assert_patched(&link(&t, &object, &extra), "new code import");
+    assert_exit(&t, 43);
+    helper(
+        "__declspec(dllimport) unsigned long GetCurrentThreadId(void);\
+         __declspec(dllimport) unsigned long RtlGetCurrentProcessorNumber(void);\
+         int helper(void){return 42+(GetCurrentThreadId()!=0)+(RtlGetCurrentProcessorNumber()<4096);}",
+    );
+    assert_patched(&link(&t, &object, &extra), "new slot imports and DLL");
+    assert_exit(&t, 44);
+    assert_pdb_matches(&t);
+    let imports = readobj(&["--coff-imports"], &t.path("app.exe"));
+    for name in [
+        "GetTickCount",
+        "GetCurrentProcessId",
+        "GetCurrentThreadId",
+        "RtlGetCurrentProcessorNumber",
+        "ntdll.dll",
+    ] {
+        assert!(imports.contains(name), "{name}: {imports}");
+    }
+}

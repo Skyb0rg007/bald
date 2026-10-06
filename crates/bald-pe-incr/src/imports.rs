@@ -1,0 +1,152 @@
+//! Bind names the changed objects newly refer to that a full link would
+//! import: a new import directory in `.idata`'s reserve, and a jump through
+//! the address slot in `.text`'s for each code reference.
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_pe_incr_image::image::Image;
+use bald_pe_incr_place::place::Layout;
+use bald_pe_incr_state::state::{Resolved, State, name_key};
+use bald_pe_incr_tables::headers::Headers;
+use bald_pe_incr_tables::imports;
+
+const DIRECTORY_IMPORT: usize = 1;
+
+/// Room at the end of output section `name`'s reserve: (output, offset).
+fn take(state: &mut State, name: &[u8], len: u64, align: u64) -> Result<(usize, u64), String> {
+    let out = state
+        .outputs
+        .iter()
+        .position(|o| o.name == name && o.reserve.1 != 0)
+        .ok_or_else(|| {
+            format!(
+                "{} has no reserve for new imports",
+                String::from_utf8_lossy(name)
+            )
+        })?;
+    let o = &mut state.outputs[out];
+    let at = o.cursor.next_multiple_of(align);
+    if at + len > o.reserve.1 {
+        return Err(format!(
+            "the reserve of {} is full",
+            String::from_utf8_lossy(name)
+        ));
+    }
+    o.cursor = at + len;
+    Ok((out, at))
+}
+
+fn insert(state: &mut State, name: &[u8], rva: u64) {
+    let key = name_key(name);
+    let at = state.names.partition_point(|entry| entry.0 < key);
+    state.names.insert(at, (key, Resolved::Address(rva)));
+}
+
+pub fn bind(
+    state: &mut State,
+    headers: &Headers,
+    objects: &[(usize, CoffObject<'_>)],
+    layouts: &[Layout],
+    image: &mut Image<'_>,
+) -> Result<(), String> {
+    // (name, importable entry) for each name nothing resolves yet.
+    let mut wanted: Vec<(Vec<u8>, u32)> = Vec::new();
+    for ((_, object), layout) in objects.iter().zip(layouts) {
+        let sections = layout.placed.iter().map(|p| p.section);
+        for si in sections.chain(layout.pdata.iter().copied()) {
+            for r in object.relocs(si) {
+                let Some(symbol) = object.symbols.get(r.symbol.index()) else {
+                    continue;
+                };
+                if symbol.section_number != 0 || symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
+                    continue;
+                }
+                let name = object.symbol_name(symbol);
+                if state.resolve(name).is_some() || wanted.iter().any(|(n, _)| n == name) {
+                    continue;
+                }
+                let names = &state.importable.names;
+                if let Ok(at) = names.binary_search_by_key(&name_key(name), |entry| entry.0) {
+                    wanted.push((name.to_vec(), names[at].1));
+                }
+            }
+        }
+    }
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    // Address slots: the image's own where it has one, else new ones.
+    let slot_name = |name: &[u8], entry: u32| {
+        if entry & 1 == 0 {
+            name.to_vec()
+        } else {
+            [b"__imp_".as_slice(), name].concat()
+        }
+    };
+    let mut added: Vec<(u32, Vec<u8>)> = Vec::new();
+    for (name, entry) in &wanted {
+        let slot = slot_name(name, *entry);
+        if state.resolve(&slot).is_none() && !added.iter().any(|(spec, _)| *spec == entry >> 1) {
+            added.push((entry >> 1, slot));
+        }
+    }
+    if !added.is_empty() {
+        let (rva, size) = headers
+            .directory(image.base(), DIRECTORY_IMPORT)
+            .ok_or("unreadable headers")?;
+        let existing = match headers.file_offset(u64::from(rva)) {
+            Some(at) if size != 0 => image
+                .read(at as usize, size as usize)
+                .ok_or("the import directory is outside the image")?
+                .to_vec(),
+            _ => Vec::new(),
+        };
+        let owned: Vec<_> = added
+            .iter()
+            .map(|(spec, _)| state.importable.specs[*spec as usize].clone())
+            .collect();
+        let specs: Vec<imports::Added<'_>> = owned
+            .iter()
+            .map(|spec| imports::Added {
+                dll: &spec.dll,
+                name: spec.name.as_deref(),
+                hint: spec.hint,
+            })
+            .collect();
+        // Size the directory first, then lay it out where it lands.
+        let existing = imports::descriptors(&existing).to_vec();
+        let len = imports::directory(&existing, &specs, 0)
+            .ok_or("cannot lay out the import directory")?
+            .bytes
+            .len() as u64;
+        let (out, at) = take(state, b".idata", len, 8)?;
+        let o = &state.outputs[out];
+        let (base, file) = (o.rva + at, o.file_off + at);
+        let directory = imports::directory(&existing, &specs, base)
+            .ok_or("cannot lay out the import directory")?;
+        image.write(file as usize, &directory.bytes)?;
+        let at = headers.directory_at(DIRECTORY_IMPORT);
+        let rva = u32::try_from(base).map_err(|_| "the import directory is past 4 GiB")?;
+        image.write(at, &rva.to_le_bytes())?;
+        image.write(at + 4, &directory.size.to_le_bytes())?;
+        for ((_, slot), rva) in added.iter().zip(directory.slots) {
+            insert(state, slot, rva);
+        }
+    }
+    // A jump through the slot for each code reference.
+    for (name, entry) in wanted.iter().filter(|(_, entry)| entry & 1 == 1) {
+        let Some(Resolved::Address(slot)) = state.resolve(&slot_name(name, *entry)) else {
+            return Err("an import has no address slot".into());
+        };
+        let (out, at) = take(state, b".text", 8, 8)?;
+        let o = &state.outputs[out];
+        let rva = o.rva + at;
+        let rel = i32::try_from(slot as i64 - (rva as i64 + 6))
+            .map_err(|_| "an import slot is out of a jump's range")?;
+        let mut jump = vec![0xff, 0x25];
+        jump.extend_from_slice(&rel.to_le_bytes());
+        jump.extend_from_slice(&[0xcc, 0xcc]);
+        image.write((o.file_off + at) as usize, &jump)?;
+        insert(state, name, rva);
+    }
+    Ok(())
+}

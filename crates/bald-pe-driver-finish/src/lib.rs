@@ -164,6 +164,11 @@ pub fn finish<'link>(
         } else {
             Vec::new()
         },
+        incremental_importable: if incremental && input_context.cache_read().is_enabled() {
+            bald_pe_incr_state::archive::importable(&datas, &pe_args.delay_load)
+        } else {
+            Default::default()
+        },
         // Archives holding hot members also record their symbol index, so
         // a patch may let those members add or drop symbols.
         incremental_archive_indexes: if incremental && input_context.cache_read().is_enabled() {

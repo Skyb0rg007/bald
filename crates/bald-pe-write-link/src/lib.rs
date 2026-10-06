@@ -378,6 +378,7 @@ fn link_output<'a>(
                     hot: opts.incremental_inputs.as_ref().unwrap_or(&empty),
                     archives: &opts.incremental_archives,
                     indexes: &opts.incremental_archive_indexes,
+                    importable: &opts.incremental_importable,
                     digests: &digests,
                     pdb_states: &pdb.states,
                     machine: opts.machine,
