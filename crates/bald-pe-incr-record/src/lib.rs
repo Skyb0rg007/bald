@@ -507,16 +507,32 @@ fn detail(inputs: &Inputs<'_, '_>, oi: usize, object: &CoffObject<'_>) -> Object
     ObjectDetail {
         sections,
         pinned,
-        // A re-placing patch only compares the module's type records: keep
-        // their digest.
         pdb_state: inputs
             .pdb_states
             .get(oi)
-            .and_then(|state| {
-                let raw = bald_cache_codec::Cursor::new(state).blob()?;
-                let digest = bald_pdb_incremental_edits::edits::type_digest(raw);
-                bald_pdb_incremental_state::state::advance_state(state, &digest)
-            })
+            .map(|state| pdb_state(state))
             .unwrap_or_default(),
+    }
+}
+
+/// A re-placing patch only compares a module's type records: keep their
+/// digest.
+fn pdb_state(state: &[u8]) -> Vec<u8> {
+    bald_cache_codec::Cursor::new(state)
+        .blob()
+        .and_then(|raw| {
+            let digest = bald_pdb_incremental_edits::edits::type_digest(raw);
+            bald_pdb_incremental_state::state::advance_state(state, &digest)
+        })
+        .unwrap_or_default()
+}
+
+/// Give the objects recorded in detail their PDB modules' states, for a
+/// state recorded alongside the PDB (with no `pdb_states`).
+pub fn add_pdb_states(state: &mut State, pdb_states: &[Vec<u8>]) {
+    for (object, pdb) in state.objects.iter_mut().zip(pdb_states) {
+        if let Some(detail) = &mut object.detail {
+            detail.pdb_state = pdb_state(pdb);
+        }
     }
 }

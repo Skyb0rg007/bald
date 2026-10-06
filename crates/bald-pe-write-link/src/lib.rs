@@ -299,29 +299,89 @@ fn link_output<'a>(
     let image_writer = image_writer
         .filter(|(_, maximum)| file.len() <= *maximum)
         .map(|(writer, _)| writer);
-    let build_pdb = || {
-        let pdb = metadata::pdb(
-            objects,
-            opts,
-            &prepared,
-            &symbols,
-            &section_numbers,
-            &file,
-            &mut phase,
-            pdb_writer,
-            prepared_types,
-        );
-        phase("pe-pdb");
-        pdb
-    };
-    let pdb = if let Some(writer) = image_writer {
-        alongside_image(|| writer(&file), build_pdb)?
-    } else {
-        build_pdb()?
-    };
-    if image_writer.is_some() {
-        phase("pe-image-write-wait");
-    }
+    let record = opts.incremental
+        && opts.incremental_record
+        && !opts.icf.enabled()
+        && !opts.fixed
+        && !(opts.call_graph_profile_sort
+            && (!opts.call_graph_order.is_empty()
+                || objects.iter().any(|o| {
+                    (0..o.sections.len())
+                        .any(|si| o.section_name_at(si) == b".llvm.call-graph-profile")
+                })));
+    let (pdb, recorded) = std::thread::scope(|scope| -> Result<_> {
+        // The re-placing state needs the PDB only for its modules' type
+        // states: record the rest while the PDB is written.
+        let recorded = record.then(|| {
+            scope.spawn(|| {
+                // The archives' record, worked out alongside the link.
+                let archives: bald_pe_write_plan::ArchiveRecord = opts
+                    .incremental_archives
+                    .as_ref()
+                    .and_then(|receiver| receiver.lock().ok()?.recv().ok())
+                    .unwrap_or_default();
+                let digests: Vec<[u8; 16]> = prepared.debug_plan.as_ref().map_or_else(
+                    || {
+                        objects
+                            .iter()
+                            .map(bald_pe_write_plan::coff_content_digest)
+                            .collect()
+                    },
+                    |plan| plan.object_digests.clone(),
+                );
+                let empty = rustc_hash::FxHashSet::default();
+                let state = bald_pe_incr_record::record(&bald_pe_incr_record::Inputs {
+                    objects,
+                    prepared: &prepared,
+                    definitions: &symbols.definitions,
+                    absolutes: &symbols.absolutes,
+                    local_rvas: &symbols.local_rvas,
+                    import_slots: &import_addresses.slots,
+                    import_thunks: &import_addresses.thunks,
+                    hot: opts.incremental_inputs.as_ref().unwrap_or(&empty),
+                    archives: &archives.digests,
+                    indexes: &archives.indexes,
+                    importable: &archives.importable,
+                    digests: &digests,
+                    pdb_states: &[],
+                    machine: opts.machine,
+                    image_base: opts.image_base,
+                    image: &file,
+                    entry: &opts.entry,
+                });
+                (archives, state)
+            })
+        });
+        let build_pdb = || {
+            let pdb = metadata::pdb(
+                objects,
+                opts,
+                &prepared,
+                &symbols,
+                &section_numbers,
+                &file,
+                &mut phase,
+                pdb_writer,
+                prepared_types,
+            );
+            phase("pe-pdb");
+            pdb
+        };
+        let pdb = if let Some(writer) = image_writer {
+            alongside_image(|| writer(&file), build_pdb)?
+        } else {
+            build_pdb()?
+        };
+        if image_writer.is_some() {
+            phase("pe-image-write-wait");
+        }
+        let recorded = recorded.map(|handle| {
+            handle
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        });
+        Ok((pdb, recorded))
+    })?;
     // Load-config Size feeds the optional header, even without /GUARD:CF.
     // Protect the resolved field, including weak/directive aliases, so changing
     // it cannot bypass header generation on a data-only patch.
@@ -332,23 +392,7 @@ fn link_output<'a>(
             let section = &prepared.outsecs[def.out.index()];
             (section.file_off + def.rva - section.rva) as usize
         });
-    let incremental = (opts.incremental
-        && opts.incremental_record
-        && !opts.icf.enabled()
-        && !opts.fixed
-        && !(opts.call_graph_profile_sort
-            && (!opts.call_graph_order.is_empty()
-                || objects.iter().any(|o| {
-                    (0..o.sections.len())
-                        .any(|si| o.section_name_at(si) == b".llvm.call-graph-profile")
-                }))))
-    .then(|| {
-        // The archives' record, worked out alongside the link.
-        let archives: bald_pe_write_plan::ArchiveRecord = opts
-            .incremental_archives
-            .as_ref()
-            .and_then(|receiver| receiver.lock().ok()?.recv().ok())
-            .unwrap_or_default();
+    let incremental = recorded.map(|(archives, mut state)| {
         rayon::join(
             || {
                 incremental::record(
@@ -368,36 +412,8 @@ fn link_output<'a>(
                 )
             },
             || {
-                let digests = prepared.debug_plan.as_ref().map_or_else(
-                    || {
-                        objects
-                            .iter()
-                            .map(bald_pe_write_plan::coff_content_digest)
-                            .collect()
-                    },
-                    |plan| plan.object_digests.clone(),
-                );
-                let empty = rustc_hash::FxHashSet::default();
-                bald_pe_incr_record::record(&bald_pe_incr_record::Inputs {
-                    objects,
-                    prepared: &prepared,
-                    definitions: &symbols.definitions,
-                    absolutes: &symbols.absolutes,
-                    local_rvas: &symbols.local_rvas,
-                    import_slots: &import_addresses.slots,
-                    import_thunks: &import_addresses.thunks,
-                    hot: opts.incremental_inputs.as_ref().unwrap_or(&empty),
-                    archives: &archives.digests,
-                    indexes: &archives.indexes,
-                    importable: &archives.importable,
-                    digests: &digests,
-                    pdb_states: &pdb.states,
-                    machine: opts.machine,
-                    image_base: opts.image_base,
-                    image: &file,
-                    entry: &opts.entry,
-                })
-                .encode()
+                bald_pe_incr_record::add_pdb_states(&mut state, &pdb.states);
+                state.encode()
             },
         )
     });
