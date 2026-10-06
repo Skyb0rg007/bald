@@ -78,7 +78,7 @@ impl LayoutPrepopulate {
         let _ = reserve;
         // Prepared at the working file, as `open_staged` opens it: an output
         // that may be reused is renamed there, else a fresh file is created.
-        let Some(working) = bald_output_stage::working_path(path).filter(|_| cfg!(unix)) else {
+        let Some(working) = bald_output_stage::working_path(path) else {
             return Ok(None);
         };
         bald_output_stage::clear_leftovers(path, std::process::id());

@@ -241,3 +241,21 @@ fn symlinks_and_nonexecutable_modes_are_replaced() {
     assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
     assert_eq!(std::fs::read(&path).unwrap(), b"original");
 }
+
+#[cfg(unix)]
+#[test]
+fn an_unwritable_directory_falls_back_to_writing_in_place() {
+    use std::os::unix::fs::PermissionsExt;
+    // No working file can be created beside the output: write it in place,
+    // as before outputs were staged, rather than fail the link.
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("output");
+    std::fs::write(&path, b"original").unwrap();
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    let transaction = OutputTransaction::default();
+    let written = write_file(&path, b"replacement", &transaction, OutputMode::Regular);
+    let committed = written.and_then(|()| transaction.commit());
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    committed.unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
+}

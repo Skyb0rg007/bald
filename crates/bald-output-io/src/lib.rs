@@ -429,7 +429,8 @@ fn windows_local_mapping(path: &Path, file: &std::fs::File) -> bool {
     use windows_sys::Win32::Storage::FileSystem::{
         GetDriveTypeW, GetVolumeInformationByHandleW, GetVolumePathNameW,
     };
-    let Ok(path) = std::fs::canonicalize(path) else {
+    // The output is at its working file until published.
+    let Ok(path) = std::fs::canonicalize(bald_output_stage::resolve(path)) else {
         return false;
     };
     let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -518,11 +519,13 @@ fn open_output_mode(
     mode: OutputMode,
     reuse: bool,
 ) -> Result<(std::fs::File, bool)> {
-    #[cfg(unix)]
-    if let Some(working) = bald_output_stage::working_path(path) {
-        return open_staged(path, working, transaction, mode, reuse);
+    if let Some(working) = bald_output_stage::working_path(path)
+        && let Some(opened) = open_staged(path, working, transaction, mode, reuse)?
+    {
+        return Ok(opened);
     }
-    // Reusing the existing file preserves allocated page-cache storage. The
+    // Where no working file can be made (an unwritable directory), write in
+    // place. Reusing the existing file preserves allocated page-cache storage. The
     // caller restores the zero contract for bytes not covered by copy jobs.
     // Files that cannot be reused are renamed aside before creating a new
     // file; the transaction owns restoration and displaced-file cleanup.
@@ -563,7 +566,6 @@ fn open_output_mode(
 
 /// After renaming `path` to `working`: the file moved must be `file`, the one
 /// opened and probed; else the rename is undone.
-#[cfg(unix)]
 fn check_moved(path: &Path, working: &Path, file: &std::fs::File) -> Result<()> {
     let identity = |md: std::io::Result<std::fs::Metadata>| {
         md.ok()
@@ -592,11 +594,12 @@ pub fn stage_for_patch(
     if cfg!(target_os = "linux") && !bald_output_stage::may_overwrite(file) {
         bail!("{} is loaded by another process", path.display());
     }
-    #[cfg(unix)]
-    if let Some(working) = bald_output_stage::working_path(path) {
-        transaction.ensure_path_untracked(path)?;
-        std::fs::rename(path, &working)
-            .with_context(|| format!("cannot stage {} to patch it", path.display()))?;
+    // A rename refused (a PDB a debugger holds without delete sharing, an
+    // unwritable directory) leaves the patch writing in place, as before.
+    transaction.ensure_path_untracked(path)?;
+    if let Some(working) = bald_output_stage::working_path(path)
+        && std::fs::rename(path, &working).is_ok()
+    {
         check_moved(path, &working, file)?;
         bald_output_stage::stage(path, &working);
         return transaction.track(path, Some(working), file);
@@ -607,15 +610,15 @@ pub fn stage_for_patch(
 /// Open `path` for writing at its working file (see `bald_output_stage`).
 /// An existing output that may be reused is renamed there, keeping its
 /// page-cache storage; else a fresh working file is created and the old
-/// output stays in place until `publish` swaps the two.
-#[cfg(unix)]
+/// output stays in place until `publish` swaps the two. `None` when no
+/// working file can be created: the caller writes in place.
 fn open_staged(
     path: &Path,
     working: PathBuf,
     transaction: &OutputTransaction,
     mode: OutputMode,
     reuse: bool,
-) -> Result<(std::fs::File, bool)> {
+) -> Result<Option<(std::fs::File, bool)>> {
     transaction.ensure_path_untracked(path)?;
     bald_output_stage::clear_leftovers(path, std::process::id());
     let existing = std::fs::symlink_metadata(path).ok();
@@ -636,23 +639,22 @@ fn open_staged(
         check_moved(path, &working, &file)?;
         bald_output_stage::stage(path, &working);
         transaction.track(path, Some(working), &file)?;
-        return Ok((file, true));
+        return Ok(Some((file, true)));
     }
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(if mode == OutputMode::Executable {
-            0o755
-        } else {
-            0o666
-        })
-        .open(&working)
-        .with_context(|| format!("cannot create output file {}", working.display()))?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(if mode == OutputMode::Executable {
+        0o755
+    } else {
+        0o666
+    });
+    let Ok(file) = options.open(&working) else {
+        return Ok(None);
+    };
     bald_output_stage::stage(path, &working);
     transaction.track(path, Some(working), &file)?;
-    Ok((file, false))
+    Ok(Some((file, false)))
 }
 
 #[cfg(all(test, windows))]
