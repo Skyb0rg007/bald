@@ -86,6 +86,7 @@ pub fn try_relink(
             Ok(result) => return Some(result),
             Err(miss) => {
                 mark_hot(context, &miss.changed);
+                grow_reserve(context, &miss.reason);
                 if stats {
                     eprintln!(
                         "bald: incremental patch fell back to full link: {}",
@@ -142,6 +143,53 @@ fn hot_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
     let mut path = cache.cache_path()?.as_os_str().to_owned();
     path.push(".pe-hot");
     Some(path.into())
+}
+
+fn reserve_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
+    let mut path = cache.cache_path()?.as_os_str().to_owned();
+    path.push(".pe-reserve");
+    Some(path.into())
+}
+
+/// How much more room than its default each output section's reserve gets
+/// (`<cache>.pe-reserve`, a section name and a factor per line): a reserve
+/// that ran out gets twice as much at the next full link, up to 16 times.
+pub fn reserve_scales(context: &InputContext<'_>) -> Vec<(Vec<u8>, u32)> {
+    reserve_path(context.cache_read())
+        .and_then(|path| read_bounded(&path, 1 << 16))
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .map(|text| {
+            text.lines()
+                .filter_map(|line| {
+                    let (name, scale) = line.rsplit_once(' ')?;
+                    Some((name.as_bytes().to_vec(), scale.parse().ok()?))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn grow_reserve(context: &InputContext<'_>, reason: &str) {
+    let Some(name) = reason
+        .split("the reserve of ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+    else {
+        return;
+    };
+    let Some(path) = reserve_path(context.cache_read()) else {
+        return;
+    };
+    let mut scales = reserve_scales(context);
+    match scales.iter_mut().find(|(n, _)| n == name.as_bytes()) {
+        Some((_, scale)) => *scale = (*scale * 2).min(16),
+        None => scales.push((name.as_bytes().to_vec(), 2)),
+    }
+    let text: String = scales
+        .iter()
+        .map(|(n, s)| format!("{} {s}\n", String::from_utf8_lossy(n)))
+        .collect();
+    let _ = save_bytes(&path, text.as_bytes());
 }
 
 /// At most this many archive members keep patch records between links.

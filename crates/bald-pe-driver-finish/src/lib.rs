@@ -157,6 +157,11 @@ pub fn finish<'link>(
                 .collect()
         }),
         incremental_archives: archive_receiver.map(std::sync::Mutex::new),
+        incremental_reserve_scales: if incremental {
+            relink::reserve_scales(input_context)
+        } else {
+            Vec::new()
+        },
         entry,
         dll,
         dll_name,

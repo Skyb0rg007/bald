@@ -212,6 +212,9 @@ pub struct PeOptions {
     /// What incremental patches record of the input archives, computed
     /// alongside the link and received when the link records its state.
     pub incremental_archives: Option<std::sync::Mutex<std::sync::mpsc::Receiver<ArchiveRecord>>>,
+    /// Per output section, how many times its default reserve to leave,
+    /// grown where patches ran out of room.
+    pub incremental_reserve_scales: Vec<(Vec<u8>, u32)>,
     pub cet_compat: bool,
     pub fixed: bool,
     pub dynamic_base: bool,
@@ -274,6 +277,7 @@ impl Default for PeOptions {
             incremental_record: false,
             incremental_inputs: None,
             incremental_archives: None,
+            incremental_reserve_scales: Vec::new(),
             cet_compat: false,
             fixed: false,
             dynamic_base: true,

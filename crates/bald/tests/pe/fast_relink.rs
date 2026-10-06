@@ -2002,3 +2002,61 @@ fn moved_sections_keep_their_new_slot() {
         assert_exit(&t, 42);
     }
 }
+
+/// A reserve that runs out is twice as large at the next full link.
+#[test]
+fn reserves_that_run_out_grow() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let entry = t.cc_flags(
+        X64,
+        "entry.c",
+        "int helper(void);static int (*volatile const p)(void)=helper;int entry(void){return p();}",
+        &["-O0"],
+    );
+    let helper = |statements: usize| {
+        let mut body = String::from("int helper(void){volatile int x=0;");
+        for i in 0..statements {
+            body.push_str(&format!("x+={};", i % 7));
+        }
+        body.push_str("return 42+(x&0);}");
+        t.cc_flags(X64, "helper.c", &body, &["-O0"])
+    };
+    link_nopdb(&t, &[&entry, &helper(100)]);
+    // Far past its slot and the reserve.
+    let out = link_nopdb(&t, &[&entry, &helper(60000)]);
+    assert_full(&out, "reserve run out");
+    assert!(
+        stderr(&out).contains("the reserve of .text is full"),
+        "{}",
+        stderr(&out)
+    );
+    let scales = fs::read_to_string(t.path("app.exe.bald-cache.pe-reserve")).unwrap();
+    assert!(scales.contains(".text 2"), "{scales}");
+    let text_size = |exe: &Path| {
+        let sections = readobj(&["--sections"], exe);
+        let at = sections.find("Name: .text").unwrap();
+        let line = sections[at..]
+            .lines()
+            .find(|l| l.trim().starts_with("VirtualSize:"))
+            .unwrap();
+        u64::from_str_radix(line.trim().trim_start_matches("VirtualSize: 0x"), 16).unwrap()
+    };
+    let grown = text_size(&t.path("app.exe"));
+    // The same inputs linked afresh have the default reserve.
+    let scratch = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "/incremental", "/entry:entry", "/nodefaultlib"])
+        .arg(format!("/out:{}", t.path("scratch.exe").display()))
+        .arg(&entry)
+        .arg(t.path("helper.obj"))
+        .env("BALD_CACHE", t.path("scratch-cache"))
+        .output()
+        .unwrap();
+    assert_ok(&scratch);
+    assert!(
+        grown >= text_size(&t.path("scratch.exe")) + (256 << 10),
+        "{grown:#x}"
+    );
+}

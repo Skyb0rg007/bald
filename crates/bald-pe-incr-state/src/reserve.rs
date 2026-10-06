@@ -15,14 +15,15 @@ pub const RESERVED: [&[u8]; 7] = [
 /// room for other objects' first edits to move contributions there whole
 /// (they have no growth slots): a thirty-second of `.text`, an eighth of
 /// the smaller sections (unwind data moves with any changed code), from
-/// 256 KiB to 16 MiB.
-fn reserve_for(name: &[u8], hot: u64, section: u64) -> u64 {
+/// 256 KiB to 16 MiB, times the section's scale where patches ran out of
+/// room before.
+fn reserve_for(name: &[u8], hot: u64, section: u64, scale: u64) -> u64 {
     let share = if name == b".text" {
         section / 32
     } else {
         section / 8
     };
-    (hot + (64 << 10) + share.clamp(256 << 10, 16 << 20)).next_multiple_of(4096)
+    (hot + (64 << 10) + share.clamp(256 << 10, 16 << 20) * scale).next_multiple_of(4096)
 }
 
 /// Give each reservable output section a tail reserve sized from the
@@ -32,6 +33,7 @@ pub fn reserve(
     objects: &[CoffObject<'_>],
     prepared: &mut Prepared<'_>,
     slotted: &FxHashSet<String>,
+    scales: &[(Vec<u8>, u32)],
 ) {
     let mut hot = vec![0u64; prepared.outsecs.len()];
     for (object, placements) in objects.iter().zip(&prepared.placements) {
@@ -52,7 +54,11 @@ pub fn reserve(
             continue;
         }
         let start = outsec.size.next_multiple_of(outsec.align.max(1));
-        let len = reserve_for(&outsec.name, hot[index], outsec.size);
+        let scale = scales
+            .iter()
+            .find(|(name, _)| *name == outsec.name)
+            .map_or(1, |&(_, scale)| u64::from(scale));
+        let len = reserve_for(&outsec.name, hot[index], outsec.size, scale);
         prepared.reserves[index] = (start, len);
         outsec.size = start + len;
     }

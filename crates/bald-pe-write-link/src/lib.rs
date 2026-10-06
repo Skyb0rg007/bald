@@ -168,7 +168,12 @@ fn link_output<'a>(
     if opts.incremental
         && let Some(slotted) = &opts.incremental_inputs
     {
-        bald_pe_incr_state::reserve::reserve(objects, &mut prepared, slotted);
+        bald_pe_incr_state::reserve::reserve(
+            objects,
+            &mut prepared,
+            slotted,
+            &opts.incremental_reserve_scales,
+        );
     }
     phase("pe-security-reserve");
     let image_layout = layout::place_sections(&mut prepared)?;
