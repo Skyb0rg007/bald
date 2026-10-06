@@ -2331,6 +2331,29 @@ fn moved_unused_definitions_can_go_later() {
     assert_exit(&t, 4);
 }
 
+/// Asking for --stats (or running without fork) does not count as a new
+/// command line: the next link still patches.
+#[test]
+fn stats_and_no_fork_leave_the_link_patchable() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let entry = |body: &str| t.cc("entry.c", body);
+    let object = entry("int entry(void){return 1;}");
+    let plain = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["/incremental", "/entry:entry", "/nodefaultlib"])
+        .arg(format!("/out:{}", t.path("app.exe").display()))
+        .arg(&object)
+        .env_remove("BALD_CACHE")
+        .output()
+        .unwrap();
+    assert_ok(&plain);
+    entry("int entry(void){return 2;}");
+    assert_patched(&link_nopdb(&t, &[&object]), "--stats after a plain link");
+    assert_exit(&t, 2);
+}
+
 /// With a PDB, a member pulled in gets a module of its own: its symbols,
 /// lines and source files.
 #[test]

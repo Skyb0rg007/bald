@@ -223,6 +223,10 @@ fn run() -> std::result::Result<(), CliFailure> {
             if a.starts_with("-plugin-opt=-fresolution=") {
                 continue;
             }
+            // Neither changes the output: --stats must not make a relink full.
+            if matches!(&a[..], "--stats" | "--no-fork") {
+                continue;
+            }
             let is_direct = next_direct
                 .is_some_and(|input| input.as_ptr() == a.as_ptr() && input.len() == a.len());
             if is_direct {
