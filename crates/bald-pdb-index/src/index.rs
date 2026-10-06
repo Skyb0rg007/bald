@@ -8,7 +8,7 @@ use anyhow::{Context, Result, ensure};
 use bald_parallel_write::SharedMut;
 use hashbrown::HashTable;
 use rayon::prelude::*;
-use rustc_hash::FxHasher;
+use rustc_hash::{FxHashSet, FxHasher};
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
@@ -840,8 +840,8 @@ fn record_at(global: &[u8], offset: u32) -> Result<&[u8]> {
 /// When a re-placed module's procedures changed, drop its old procedure
 /// references from the globals hash, and append references to its new
 /// procedures to `global`. The retired records stay as unreachable bytes,
-/// so every other record, publics included, keeps its offset. Its global
-/// data records must not change.
+/// so every other record, publics included, keeps its offset. Its changed
+/// global data records are retired and appended the same way.
 pub fn replace_procedures(
     old: &[u8],
     old_size: u32,
@@ -854,14 +854,21 @@ pub fn replace_procedures(
     let procedure = |kind: u16| matches!(kind, 0x110f | 0x1110);
     let a = global_records(old, old_size)?;
     let b = global_records(new, new_size)?;
-    let data = |records: &[GlobalRecord<'_>]| -> Vec<Vec<u8>> {
+    fn data<'r>(records: &[GlobalRecord<'r>]) -> FxHashSet<&'r [u8]> {
         records
             .iter()
-            .filter(|r| !procedure(r.kind) && !matches!(r.kind, 0x1107 | 0x1108))
-            .map(|r| r.record.to_vec())
+            .filter(|r| !matches!(r.kind, 0x110f | 0x1110 | 0x1107 | 0x1108))
+            .map(|r| r.record)
             .collect()
-    };
-    ensure!(data(&a) == data(&b), "global data records changed");
+    }
+    let (old_data, new_data) = (data(&a), data(&b));
+    let gone: FxHashSet<&[u8]> = old_data.difference(&new_data).copied().collect();
+    let gone_names: Vec<&[u8]> = a
+        .iter()
+        .filter(|r| gone.contains(r.record))
+        .map(|r| r.name)
+        .collect();
+    hash.remove_all(&gone_names, global, |record| gone.contains(record));
     let imod = u16::try_from(module + 1).context("PDB module index exceeds u16")?;
     let retired = |record: &[u8]| {
         u16_at(record, 2).is_ok_and(|kind| matches!(kind, 0x1125 | 0x1127))
@@ -885,6 +892,14 @@ pub fn replace_procedures(
         record[12..14].copy_from_slice(&imod.to_le_bytes());
         record[14..14 + r.name.len()].copy_from_slice(r.name);
         global.extend_from_slice(&record);
+        added.push((r.name, offset));
+    }
+    for r in b
+        .iter()
+        .filter(|r| new_data.contains(r.record) && !old_data.contains(r.record))
+    {
+        let offset = u32::try_from(global.len()).context("PDB symbols size overflow")?;
+        global.extend_from_slice(r.record);
         added.push((r.name, offset));
     }
     hash.insert_all(&added, global)?;

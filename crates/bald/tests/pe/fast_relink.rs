@@ -1544,22 +1544,26 @@ fn re_placed_modules_append_changed_types() {
     link(
         &t,
         &helper(
-            "struct Own{int x;};int helper(struct Shared*s){struct Own o={2};return s->a+o.x;}",
+            "struct Own{int x;};struct Own own_global={2};int helper(struct Shared*s){return s->a+own_global.x;}",
         ),
         &extra,
     );
     assert_exit(&t, 42);
     let grown = helper(
-        "struct Own{int x;long long fresh_field;};\
-         int helper(struct Shared*s){struct Own o={3,0};return s->a+o.x+(int)o.fresh_field;}",
+        "struct Own{int x;long long fresh_field;};struct Own own_global={3,0};\
+         int helper(struct Shared*s){return s->a+own_global.x+(int)own_global.fresh_field;}",
     );
     assert_patched(&link(&t, &grown, &extra), "changed type");
     assert_exit(&t, 43);
     assert_pdb_matches(&t);
     let types = pdbutil(&["dump", "-types"], &t.path("app.pdb"));
     assert!(types.contains("fresh_field"), "{types}");
+    // The global's data record follows its new type, once.
+    let globals = pdbutil(&["dump", "-globals"], &t.path("app.pdb"));
+    assert_eq!(globals.matches("`own_global`").count(), 1, "{globals}");
     // Drop the module's own type and its use of the shared one.
-    let dropped = helper("int helper(struct Shared*s){(void)s;return 44;}");
+    let dropped =
+        helper("int own_global=44;int helper(struct Shared*s){(void)s;return own_global;}");
     assert_patched(&link(&t, &dropped, &extra), "removed types");
     assert_exit(&t, 44);
     assert_pdb_matches(&t);
