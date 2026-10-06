@@ -12,6 +12,7 @@ bald-binary-read = { path = "../bald-binary-read" }
 bald-elf64-view = { path = "../bald-elf64-view" }
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }
 bald-input-types = { path = "../bald-input-types" }
+twox-hash.workspace = true
 
 [lints]
 workspace = true

@@ -27,38 +27,18 @@ const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
 /// never returns it, so it matches no file.
 pub const UNKNOWN_CONTENT_HASH: u64 = 0;
 
+/// A content hash for proving bytes unchanged: XXH3-128 folded to 64 bits.
+/// A same-size input whose timestamp moved counts as unchanged on this hash
+/// alone, so it must not collide on structured edits; the multiply-xor lanes
+/// it replaced cancelled two flips of one word's top bit.
 pub fn probe_hash(bytes: &[u8]) -> u64 {
-    const PRIME: u64 = 0x0000_0100_0000_01B3;
-    let rd = |w: &[u8]| rd_u64(w, 0).unwrap();
-    let mut h: [u64; 3] = [
-        0x243F_6A88_85A3_08D3,
-        0x1319_8A2E_0370_7344,
-        0xA409_3822_299F_31D0,
-    ];
-    let (triples, rem) = bytes.as_chunks::<24>();
-    for t in triples {
-        h[0] = (h[0] ^ rd(&t[0..8])).wrapping_mul(PRIME);
-        h[1] = (h[1] ^ rd(&t[8..16])).wrapping_mul(PRIME);
-        h[2] = (h[2] ^ rd(&t[16..24])).wrapping_mul(PRIME);
+    let wide = twox_hash::XxHash3_128::oneshot(bytes);
+    let folded = (wide as u64) ^ ((wide >> 64) as u64);
+    if folded == UNKNOWN_CONTENT_HASH {
+        1
+    } else {
+        folded
     }
-    let mut lane = 0;
-    let mut off = 0;
-    while off + 8 <= rem.len() {
-        h[lane] = (h[lane] ^ rd(&rem[off..off + 8])).wrapping_mul(PRIME);
-        off += 8;
-        lane += 1;
-    }
-    if off < rem.len() {
-        let mut buf = [0u8; 8];
-        buf[..rem.len() - off].copy_from_slice(&rem[off..]);
-        h[lane] = (h[lane] ^ rd_u64(&buf, 0).unwrap()).wrapping_mul(PRIME);
-    }
-    let mut acc = bytes.len() as u64;
-    for lane in h {
-        acc = (acc ^ lane).wrapping_mul(PRIME);
-        acc ^= acc >> 32;
-    }
-    if acc == UNKNOWN_CONTENT_HASH { 1 } else { acc }
 }
 
 /// Window a relocation may have rewritten: relaxations touch a few bytes
@@ -673,6 +653,19 @@ fn fingerprint_keeping(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probe_hash_sees_paired_top_bit_flips() {
+        let original: Vec<u8> = (0..4080u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        let mut edited = original.clone();
+        // Bytes 7 and 31 are the top bytes of words 0 and 3: one lane of the
+        // old three-lane hash, whose two flips cancelled.
+        edited[7] ^= 0x80;
+        edited[31] ^= 0x80;
+        assert_ne!(probe_hash(&original), probe_hash(&edited));
+    }
 
     fn windows(
         arch: Arch,
