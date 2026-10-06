@@ -22,10 +22,14 @@ reference keeps its address:
   that no longer fits where it was moves, and its old address becomes a
   jump to it (`jmp rel32`, or `b` on ARM64); every reference except the
   unwind table's keeps using the old address, so function identity holds.
-  Pinned data that would move links in full. A definition nothing else
-  uses, or only objects the same patch lays out again (the full link
-  records which objects refer to each name, up to four), may move like a
-  static one, or go away.
+  Pinned data that would move links in full, unless it moves to another
+  object of the same patch and fits the slot the object that gave it up
+  left, where it keeps its address. A definition nothing else uses, or
+  only objects the same patch lays out again (the full link records which
+  objects refer to each name, up to sixteen; a COMDAT definition counts,
+  since its object may use another's copy), may move like a static one,
+  or go away. A name a patch added has only patched objects using it,
+  which each patch records.
 * Everything else of a changed object (static functions, string
   literals, unwind data, new COMDATs nobody else defines) may move
   anywhere: only its own object refers to it, and that object is
@@ -33,6 +37,10 @@ reference keeps its address:
 * A changed object may define new external names nobody else defines or
   references. It may not stop defining a name something else uses, and a
   COMDAT another object now provides is that object's, not placed again.
+  A COMDAT that may have no duplicates (every function section is one)
+  is a plain definition under another name: only one that may be shared
+  keeps its old copy when its object stops providing it, and a plain
+  definition that becomes a COMDAT stays its object's.
 * Sections whose place in their output section is their meaning
   (`.CRT$*` initializer tables, `.rtc$*`, `.tls$*`) never move: an edit
   that would move one links in full. A new C++ initializer takes one of
