@@ -143,10 +143,6 @@ impl DynamicList {
         }
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.exact.is_empty() && self.globs.is_empty() && !self.all_data
-    }
-
     pub fn matches(&self, name: &[u8], is_data: bool) -> bool {
         (self.all_data && is_data)
             || self.exact.contains(name)

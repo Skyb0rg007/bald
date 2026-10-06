@@ -68,12 +68,9 @@ impl FastRelinkPolicy {
         }
     }
 
-    #[inline]
-    pub fn can_patch(self, candidates: usize, patched: usize) -> bool {
-        self.can_patch_within(self.max_patch_files, candidates, patched)
-    }
-
-    /// [`Self::can_patch`] with at most `max` patched files.
+    /// Whether a patch that has taken `patched` of `candidates` changed files
+    /// may take another, up to `max`. Past `max` candidates it looks at only
+    /// the first `patch_sample_files`.
     #[inline]
     pub fn can_patch_within(self, max: usize, candidates: usize, patched: usize) -> bool {
         patched < max && (candidates <= max || patched < self.patch_sample_files)
@@ -88,11 +85,6 @@ impl FastRelinkPolicy {
     #[inline]
     pub fn stable_reads(self, candidates: usize) -> bool {
         candidates >= self.stable_read_files
-    }
-
-    #[inline]
-    pub fn patch_count_supported(self, changed: usize) -> bool {
-        changed <= self.max_patch_files
     }
 
     /// The most changed files an ELF patch takes.

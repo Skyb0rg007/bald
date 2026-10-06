@@ -425,17 +425,11 @@ pub struct LayoutPrepopulate {
     identity: FileIdentity,
     streaming_supported: bool,
     reused: bool,
-    held: bool,
 }
 
 impl LayoutPrepopulate {
     pub fn streaming_supported(&self) -> bool {
         self.streaming_supported
-    }
-
-    /// Fresh preparation stopped short of its reservation until `settle_at`.
-    pub fn held(&self) -> bool {
-        self.held
     }
 
     /// Existing regular outputs retain their bytes during background advice.
@@ -609,7 +603,6 @@ impl LayoutPrepopulate {
             cleanup_path: Some(path.to_owned()),
             identity,
             streaming_supported: streaming_supported && !reused,
-            held: limit < len,
             reused,
         }))
     }

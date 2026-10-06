@@ -322,13 +322,9 @@ impl Default for PeOptions {
     }
 }
 
-/// Deterministic identity shared by the PE CodeView record and PDB stream 1.
-pub fn codeview_guid(objects: &[CoffObject], imports: &[ShortImport]) -> [u8; 16] {
-    codeview_guid_and_digests(objects, imports).0
-}
-
-/// The CodeView identity and the per-object digests it mixes, which an
-/// incremental snapshot records too.
+/// Deterministic identity shared by the PE CodeView record and PDB stream 1,
+/// and the per-object digests it mixes, which an incremental snapshot records
+/// too.
 pub fn codeview_guid_and_digests(
     objects: &[CoffObject],
     imports: &[ShortImport],

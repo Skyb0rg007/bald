@@ -244,11 +244,6 @@ impl OutputImage {
         self.segment("__TEXT").map_or(0, |segment| segment.vmaddr)
     }
 
-    pub fn section(&self, segname: &str, sectname: &str) -> Option<&Section> {
-        (self.sections.iter())
-            .find(|section| section.segname == segname && section.sectname == sectname)
-    }
-
     /// The file offset of `address`, through the segment holding it.
     pub fn file_offset(&self, address: u64) -> Option<u64> {
         let segment = (self.segments.iter()).find(|segment| {

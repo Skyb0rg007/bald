@@ -28,11 +28,6 @@ pub struct RelaTables<'link> {
 }
 
 impl<'link> RelaTables<'link> {
-    pub const EMPTY: Self = Self {
-        slots: &[],
-        tables: &[],
-    };
-
     #[inline]
     pub fn get(self, section: usize) -> &'link [Rela] {
         match self.slots.get(section) {
