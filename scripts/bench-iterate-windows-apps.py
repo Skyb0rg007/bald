@@ -163,8 +163,8 @@ def run(args):
               'samples': [], 'started_utc': datetime.now(timezone.utc).isoformat()}
     save_json(report_path, report)
     print('REPORT', report_path, flush=True)
-    chromium = applications.module('chromium_iteration', 'bench-chromium-windows.py')
-    probe = applications.module('application_probe', 'probe-windows-app.py')
+    chromium = load_script('bench-chromium-windows.py', 'chromium_iteration')
+    probe = load_script('probe-windows-app.py', 'application_probe')
     try:
         with ExitStack() as locks:
             for root in dict.fromkeys([args.root.resolve(), state, Path(r'D:\chromium\src\out\BaldPerf')]):
