@@ -13,66 +13,94 @@ pub fn member_key(name: &str) -> u64 {
 /// (member key, digest of the names it defines), sorted by member.
 pub type Selection = ([u8; 16], Vec<(u64, u64)>);
 
-/// What a link reads from members it has no object for (import records
-/// and bitcode), and the symbol index by member: which members' symbols
-/// changed is all a patch needs to know. Members sharing a name have no
-/// key and make the index unusable.
-pub fn selection(data: &[u8]) -> Option<Selection> {
-    selection_of(&bald_coff_archive::Archive::parse(data).ok()?)
-}
-
-/// `selection` of an archive already parsed.
-pub fn selection_of(archive: &bald_coff_archive::Archive<'_>) -> Option<Selection> {
-    // An archive without an index (a Rust facade crate's rlib) offers a
-    // link nothing: its selection is empty.
-    let mut rest = Vec::new();
+/// An archive's digest (`bald_pe_incremental::incremental::archive_digest_of`)
+/// and its selection, in one walk of its index, hashing as it goes. The
+/// selection is what a link reads from members it has no object for
+/// (import records and bitcode), and the symbol index by member: which
+/// members' symbols changed is all a patch needs to know. Members sharing
+/// a name have no key and make the index unusable; a thin archive has none.
+pub fn digest_and_selection(
+    archive: &bald_coff_archive::Archive<'_>,
+) -> (Option<[u8; 16]>, Option<Selection>) {
+    use bald_coff_archive::Member;
+    use twox_hash::XxHash3_128;
+    let has_objects = archive
+        .members
+        .iter()
+        .any(|(_, member)| matches!(member, Member::Coff(_)));
+    let mut digest = (!(archive.index.is_empty() && has_objects)).then(XxHash3_128::new);
+    let mut by_member: Option<Vec<Option<XxHash3_128>>> = (!archive
+        .members
+        .iter()
+        .any(|(_, member)| matches!(member, Member::Thin(_))))
+    .then(|| (0..archive.members.len()).map(|_| None).collect());
+    let length = |len: usize| (len as u64).to_le_bytes();
+    for &(symbol, offset) in &archive.index {
+        let Ok(at) = archive
+            .members
+            .binary_search_by_key(&offset, |(offset, _)| *offset)
+        else {
+            return (None, None);
+        };
+        let name = archive.names.get(at).map_or("", |name| name.as_ref());
+        if let Some(digest) = &mut digest {
+            digest.write(&length(symbol.len()));
+            digest.write(symbol);
+            if name.is_empty() {
+                // Members sharing a name are known only by their offset.
+                digest.write(&length(usize::MAX));
+                digest.write(&length(offset as usize));
+            } else {
+                digest.write(&length(name.len()));
+                digest.write(name.as_bytes());
+            }
+        }
+        if name.is_empty() {
+            by_member = None;
+        }
+        if let Some(by_member) = &mut by_member {
+            let names = by_member[at].get_or_insert_with(XxHash3_128::new);
+            names.write(symbol);
+            names.write(&[0]);
+        }
+    }
+    // What a link reads of members it has no object for: import records
+    // and bitcode.
+    let mut rest = XxHash3_128::new();
     for (_, member) in &archive.members {
         let body = match member {
-            bald_coff_archive::Member::Import(body) => body,
-            bald_coff_archive::Member::Coff(body)
+            Member::Import(body) => body,
+            Member::Coff(body)
                 if body.starts_with(b"BC\xC0\xDE")
                     || body.starts_with(&[0xDE, 0xC0, 0x17, 0x0B]) =>
             {
                 body
             }
-            bald_coff_archive::Member::Thin(_) => return None,
             _ => continue,
         };
-        rest.extend_from_slice(&(body.len() as u64).to_le_bytes());
-        rest.extend_from_slice(body);
-    }
-    // Each member's names, in index order, hashed together.
-    let mut entries: Vec<(usize, &[u8])> = Vec::with_capacity(archive.index.len());
-    for &(symbol, offset) in &archive.index {
-        let at = archive
-            .members
-            .binary_search_by_key(&offset, |(offset, _)| *offset)
-            .ok()?;
-        if archive.names.get(at)?.is_empty() {
-            return None;
+        for hasher in digest.iter_mut().chain([&mut rest]) {
+            hasher.write(&length(body.len()));
+            hasher.write(body);
         }
-        entries.push((at, symbol));
     }
-    entries.sort_by_key(|entry| entry.0);
-    let mut members: Vec<(u64, u64)> = entries
-        .chunk_by(|a, b| a.0 == b.0)
-        .map(|group| {
-            let mut names = Vec::new();
-            for (_, name) in group {
-                names.extend_from_slice(name);
-                names.push(0);
-            }
-            (
-                member_key(&archive.names[group[0].0]),
-                twox_hash::XxHash3_128::oneshot(&names) as u64,
-            )
-        })
-        .collect();
-    members.sort_unstable();
-    Some((
-        twox_hash::XxHash3_128::oneshot(&rest).to_le_bytes(),
-        members,
-    ))
+    let selection = by_member.map(|by_member| {
+        let mut members: Vec<(u64, u64)> = by_member
+            .iter()
+            .enumerate()
+            .filter_map(|(at, names)| {
+                Some((
+                    member_key(&archive.names[at]),
+                    names.as_ref()?.finish_128() as u64,
+                ))
+            })
+            .collect();
+        members.sort_unstable();
+        (rest.finish_128().to_le_bytes(), members)
+    });
+    (
+        digest.map(|digest| digest.finish_128().to_le_bytes()),
+        selection,
+    )
 }
 
 /// What a full incremental link records about its archives, each parsed
@@ -95,24 +123,16 @@ pub fn record(
             )
         })
         .collect();
-    let digests: Vec<_> = parsed
+    let (digests, indexes): (Vec<_>, Vec<_>) = parsed
         .par_iter()
         .map(|(path, archive)| {
-            let digest = archive
-                .as_ref()
-                .and_then(bald_pe_incremental::incremental::archive_digest_of);
-            (path.clone(), digest.unwrap_or([0; 16]))
+            let (digest, selection) = archive.as_ref().map_or((None, None), digest_and_selection);
+            (
+                (path.clone(), digest.unwrap_or([0; 16])),
+                selection.map(|(rest, index)| (path.clone(), rest, index)),
+            )
         })
-        .collect();
-    let indexes: Vec<_> = parsed
-        .par_iter()
-        .map(|(path, archive)| {
-            archive
-                .as_ref()
-                .and_then(selection_of)
-                .map(|(rest, index)| (path.clone(), rest, index))
-        })
-        .collect();
+        .unzip();
     let archives: Vec<_> = parsed
         .into_iter()
         .filter_map(|(_, archive)| archive)
@@ -209,4 +229,93 @@ pub fn importable_of(
     }
     out.names.sort_unstable();
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The selection as defined: every name gathered, then hashed.
+    fn selection_of(archive: &bald_coff_archive::Archive<'_>) -> Option<Selection> {
+        // An archive without an index (a Rust facade crate's rlib) offers a
+        // link nothing: its selection is empty.
+        let mut rest = Vec::new();
+        for (_, member) in &archive.members {
+            let body = match member {
+                bald_coff_archive::Member::Import(body) => body,
+                bald_coff_archive::Member::Coff(body)
+                    if body.starts_with(b"BC\xC0\xDE")
+                        || body.starts_with(&[0xDE, 0xC0, 0x17, 0x0B]) =>
+                {
+                    body
+                }
+                bald_coff_archive::Member::Thin(_) => return None,
+                _ => continue,
+            };
+            rest.extend_from_slice(&(body.len() as u64).to_le_bytes());
+            rest.extend_from_slice(body);
+        }
+        // Each member's names, in index order, hashed together.
+        let mut entries: Vec<(usize, &[u8])> = Vec::with_capacity(archive.index.len());
+        for &(symbol, offset) in &archive.index {
+            let at = archive
+                .members
+                .binary_search_by_key(&offset, |(offset, _)| *offset)
+                .ok()?;
+            if archive.names.get(at)?.is_empty() {
+                return None;
+            }
+            entries.push((at, symbol));
+        }
+        entries.sort_by_key(|entry| entry.0);
+        let mut members: Vec<(u64, u64)> = entries
+            .chunk_by(|a, b| a.0 == b.0)
+            .map(|group| {
+                let mut names = Vec::new();
+                for (_, name) in group {
+                    names.extend_from_slice(name);
+                    names.push(0);
+                }
+                (
+                    member_key(&archive.names[group[0].0]),
+                    twox_hash::XxHash3_128::oneshot(&names) as u64,
+                )
+            })
+            .collect();
+        members.sort_unstable();
+        Some((
+            twox_hash::XxHash3_128::oneshot(&rest).to_le_bytes(),
+            members,
+        ))
+    }
+
+    #[test]
+    fn one_walk_matches_the_definitions() {
+        let exports: Vec<bald_pe_write_types::ExportSymbol> = (0..40)
+            .map(|i| bald_pe_write_types::ExportSymbol {
+                name: format!("function_{i}"),
+                ordinal: i + 1,
+                is_data: i % 7 == 0,
+                noname: false,
+                private: false,
+                forwarder: None,
+            })
+            .collect();
+        let data = bald_pe_implib::import_library(
+            bald_coff_types::IMAGE_FILE_MACHINE_AMD64,
+            "example.dll",
+            &exports,
+        )
+        .unwrap();
+        let archive = bald_coff_archive::Archive::parse(&data).unwrap();
+        assert!(!archive.index.is_empty());
+        let (digest, selection) = digest_and_selection(&archive);
+        assert_eq!(
+            digest,
+            bald_pe_incremental::incremental::archive_digest_of(&archive)
+        );
+        assert!(digest.is_some());
+        assert_eq!(selection, selection_of(&archive));
+        assert!(selection.is_some_and(|s| !s.1.is_empty()));
+    }
 }

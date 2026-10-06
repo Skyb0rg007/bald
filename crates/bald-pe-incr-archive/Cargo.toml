@@ -12,5 +12,10 @@ rayon.workspace = true
 rustc-hash.workspace = true
 twox-hash.workspace = true
 
+[dev-dependencies]
+bald-coff-types = { path = "../bald-coff-types" }
+bald-pe-implib = { path = "../bald-pe-implib" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+
 [lints]
 workspace = true

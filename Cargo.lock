@@ -5423,9 +5423,12 @@ name = "bald-pe-incr-archive"
 version = "0.1.0"
 dependencies = [
  "bald-coff-archive",
+ "bald-coff-types",
+ "bald-pe-implib",
  "bald-pe-incr-state",
  "bald-pe-incremental",
  "bald-pe-write-plan",
+ "bald-pe-write-types",
  "rayon",
  "rustc-hash",
  "twox-hash",

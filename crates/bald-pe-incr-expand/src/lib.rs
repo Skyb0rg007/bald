@@ -43,11 +43,14 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
         let Some(data) = changed.get(path).map(AsRef::as_ref) else {
             continue;
         };
-        let new_digest = bald_pe_incremental::incremental::archive_digest(data);
+        let archive = bald_coff_archive::Archive::parse(data)
+            .map_err(|_| format!("{path} is no longer a readable archive"))?;
+        let (new_digest, new_selection) = bald_pe_incr_archive::digest_and_selection(&archive);
         if new_digest != Some(*digest) {
             match state.indexes.iter().find(|(recorded, ..)| recorded == path) {
                 Some((_, rest, index)) => {
-                    let (members, selection) = index_changes(data, rest, index)
+                    let (members, selection) = new_selection
+                        .and_then(|new| index_changes(new, rest, index))
                         .ok_or_else(|| format!("{path} may now select different members"))?;
                     reindexed.push((path.as_str(), members));
                     updates.push((at, new_digest.unwrap_or([0; 16]), Some(selection)));
@@ -57,8 +60,6 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
                 None => unindexed.push(path.as_str()),
             }
         }
-        let archive = bald_coff_archive::Archive::parse(data)
-            .map_err(|_| format!("{path} is no longer a readable archive"))?;
         for ((_, member), name) in archive.members.iter().zip(&archive.names) {
             if let bald_coff_archive::Member::Coff(body) = member
                 && !name.is_empty()
@@ -189,11 +190,10 @@ fn is_member(name: &str, archive: &str) -> bool {
 /// The members whose index entries differ from the recorded ones, if the
 /// archive's import records and bitcode are as recorded.
 fn index_changes(
-    data: &[u8],
+    (new_rest, new_index): Selection,
     rest: &[u8; 16],
     index: &[(u64, u64)],
 ) -> Option<(rustc_hash::FxHashSet<u64>, Selection)> {
-    let (new_rest, new_index) = bald_pe_incr_archive::selection(data)?;
     if new_rest != *rest {
         return None;
     }

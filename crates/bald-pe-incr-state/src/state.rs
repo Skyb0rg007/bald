@@ -143,7 +143,7 @@ pub struct State {
     pub in_patch: rustc_hash::FxHashSet<usize>,
     pub archives: Vec<(String, [u8; 16])>,
     /// For archives holding hot members: their imports-and-bitcode digest
-    /// and symbol index (`bald_pe_incr_archive::selection`).
+    /// and symbol index (`bald_pe_incr_archive::digest_and_selection`).
     pub indexes: Vec<bald_pe_write_plan::ArchiveIndex>,
     /// Which of `indexes` patches have changed since the full link.
     pub updated_indexes: Vec<usize>,
