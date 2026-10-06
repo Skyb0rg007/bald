@@ -245,5 +245,6 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
     Ok(Linked {
         bytes: output,
         staged,
+        placed: None,
     })
 }

@@ -1,0 +1,12 @@
+[package]
+name = "bald-wasm-incr-fingerprint"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-wasm-archive = { path = "../bald-wasm-archive" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+
+[lints]
+workspace = true

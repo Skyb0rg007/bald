@@ -154,6 +154,8 @@ pub struct Custom<'a> {
 }
 #[derive(Default)]
 pub struct Object<'a> {
+    /// The object file's bytes as read; empty for synthesized objects.
+    pub file: &'a [u8],
     pub relocations: Relocations,
     pub direct_calls: std::sync::OnceLock<Vec<bool>>,
     pub initializer_symbols: std::sync::OnceLock<hashbrown::HashMap<(u8, u32), usize>>,

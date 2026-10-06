@@ -261,6 +261,39 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   `--why-extract=FILE` and `--print-gc-sections` report layout and input
   selection. `--error-limit`, `--color-diagnostics` and `--no-shlib-sigcheck`
   adjust diagnostics.
+- **Relinks.** A link records the files it read and the `-l` candidates it
+  passed over in `<output>.bald-cache` (`BALD_CACHE` as for ELF). When the
+  next link has the same command line and linker binary and none of those
+  changed (bytes are compared when only timestamps moved), the output is left
+  as it is. Links that write a report or side file (`--Map`, `--print-map`,
+  `--trace`, `--trace-symbol`, `--why-extract`, `--print-gc-sections`,
+  `--verbose`, `--time-trace`, `--reproduce`, `--lto-obj-path`,
+  `--build-id=uuid`), links that warned, and links with bitcode inputs always
+  run. `--stats` says which way a relink went and why.
+- **Patches.** A full link also records, in `<output>.bald-cache.wasm-patch`,
+  where each live function body and data payload landed. When changed
+  objects (loose or archive members) keep everything else — types, imports,
+  symbols, each function's relocations (kind, symbol, addend), data
+  relocations, custom and debug sections, and every payload's size — their
+  bodies and payloads are copied into the output; each relocated field keeps
+  the bytes the link wrote, moved with the field (Wasm code relocations do
+  not depend on their position). The result is the output a full link
+  writes. A body must keep its size, or under `--incremental` its slot:
+  `--incremental` pads each body with `nop`s before its `end` to its length
+  plus half plus 24 bytes, rounded up a 1-1.5-2 ladder from 32, and a body
+  may grow or shrink while its new length rounds to the same slot (the code
+  section grew 62% on the benchmark below). Edits that move DWARF, as most
+  size changes in `-g` builds do, relink in full. Data is patched where it
+  sits in an active segment (including a PIC module's segment at
+  `__memory_base`); TLS, passive and pooled-string data, bodies whose data or
+  element segment indices are renumbered, and GC/typed-reference objects
+  relink in full. An archive member the link left out may change if it
+  defines the same names. No patch is recorded for `-r`,
+  `--compress-relocations` or a content-derived `--build-id` (`fast`,
+  `sha1`). On a 300-object link (52 MB with `-g`), recording added 7% to a
+  73 ms full link, a same-size patch took 12 ms and a null link 3-7 ms;
+  without `-g`, `--incremental` growth patches took 6-9 ms against a 37 ms
+  full link.
 - **Replay.** `--reproduce=FILE` writes the consumed inputs and a replay
   response file to a tar archive, even when the link fails.
   `--rsp-quoting=posix|windows` selects response-file quoting.
@@ -382,6 +415,7 @@ relocation writes use an output-owned buffer. Index encodings keep their
 five-byte limit; 64-bit addresses use ten-byte encodings. Symbol precedence,
 reachability, index remapping and output sections are Wasm-specific.
 
-Input caching is disabled; the backend has no incremental linking. Wasm keeps
-its own atomic temporary-file publication because the native output writer can
-expose a partially written file.
+The relink cache is the native one (`bald-input-cache-state`, proved by
+`bald-fast-relink-cache`); parse results are not cached. Wasm keeps its own
+atomic temporary-file publication because the native output writer can expose
+a partially written file.

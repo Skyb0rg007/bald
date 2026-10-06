@@ -1,0 +1,335 @@
+//! Patch a WebAssembly output in place when only function bodies and data
+//! payloads changed (`crates/bald-wasm/README.md`, "Relinks").
+
+use bald_fast_relink_plan::{ChangedInput, ForeignChanges};
+use bald_input_cache_state::CacheCommit;
+use bald_input_load::InputContext;
+use bald_input_name::MetadataIdentity;
+use bald_wasm_incr_fingerprint::{
+    content, definitions, padded, plain_code, relocations, slot, structure_for, windows,
+};
+use bald_wasm_incr_snapshot::{
+    ChunkRecord, CodeRecord, FileKind, FileRecord, MemberKind, MemberRecord, ObjectRecord, Place,
+    Snapshot, path_beside,
+};
+use bald_wasm_object::object::{Chunk, Object, Reloc};
+use bald_wasm_options::Options;
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+
+/// Output bytes to write: (file offset, bytes).
+type Writes = Vec<(u64, Vec<u8>)>;
+
+/// Patch the output for `changes` and commit the cache, or say why the
+/// link must run in full. Nothing is written unless every change is proven.
+pub fn patch(
+    context: &InputContext<'_>,
+    cache: CacheCommit<'_>,
+    opts: &Options,
+    changes: &ForeignChanges,
+) -> Result<(), String> {
+    let cache_path = cache
+        .cache_path()
+        .ok_or_else(|| String::from("no relink cache"))?;
+    let snapshot_path = path_beside(cache_path);
+    let mut snapshot = std::fs::read(&snapshot_path)
+        .ok()
+        .and_then(|bytes| Snapshot::decode(&bytes))
+        .ok_or_else(|| String::from("no patch snapshot"))?;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&opts.output)
+        .map_err(|_| String::from("the output cannot be opened"))?;
+    let identity = bald_input_cache_io::stat_file(&file)
+        .ok_or_else(|| String::from("the output cannot be read"))?;
+    if identity != snapshot.output {
+        return Err("the patch snapshot describes another output".into());
+    }
+    let mut writes = Writes::new();
+    let mut patch = Patch {
+        opts,
+        output: &mut file,
+        size: identity.size,
+        writes: &mut writes,
+    };
+    for changed in &changes.files {
+        let mut found = false;
+        for record in (snapshot.files.iter_mut()).filter(|file| file.path == changed.cache_path) {
+            found = true;
+            patch_file(context, &mut patch, record, changed)?;
+        }
+        if !found {
+            return Err("a changed input is not one the snapshot recorded".into());
+        }
+    }
+    if writes
+        .iter()
+        .any(|(at, bytes)| at.saturating_add(bytes.len() as u64) > identity.size)
+    {
+        return Err("a patch lies outside the output".into());
+    }
+    for (at, bytes) in &writes {
+        file.seek(SeekFrom::Start(*at))
+            .and_then(|_| file.write_all(bytes))
+            .map_err(|_| String::from("the output cannot be written"))?;
+    }
+    drop(file);
+    bald_input_cache_io::touch_modified(&opts.output)
+        .map_err(|_| String::from("the output cannot be touched"))?;
+    bald_fast_relink_commit::commit_foreign(cache, changes);
+    // The snapshot names the output as the commit left it.
+    match bald_input_cache_io::stat_path(&opts.output) {
+        Some((_, identity)) => {
+            snapshot.output = identity;
+            if snapshot.save(&snapshot_path).is_none() {
+                let _ = std::fs::remove_file(&snapshot_path);
+            }
+        }
+        None => {
+            let _ = std::fs::remove_file(&snapshot_path);
+        }
+    }
+    Ok(())
+}
+
+/// What patching reads and accumulates: the old output, and the writes.
+struct Patch<'a> {
+    opts: &'a Options,
+    output: &'a mut std::fs::File,
+    size: u64,
+    writes: &'a mut Writes,
+}
+
+impl Patch<'_> {
+    /// `len` bytes of the old output at `at`.
+    fn read(&mut self, at: u64, len: usize) -> Result<Vec<u8>, String> {
+        if at.saturating_add(len as u64) > self.size {
+            return Err("a recorded field lies outside the output".into());
+        }
+        let mut bytes = vec![0; len];
+        self.output
+            .seek(SeekFrom::Start(at))
+            .and_then(|_| self.output.read_exact(&mut bytes))
+            .map_err(|_| String::from("the output cannot be read"))?;
+        Ok(bytes)
+    }
+}
+
+fn patch_file(
+    context: &InputContext<'_>,
+    patch: &mut Patch<'_>,
+    record: &mut FileRecord,
+    changed: &ChangedInput,
+) -> Result<(), String> {
+    match record.kind {
+        FileKind::Opaque => Err("a changed input is a library or stub list".into()),
+        FileKind::Object => {
+            let [member] = record.members.as_mut_slice() else {
+                return Err("a changed object has no record".into());
+            };
+            patch_member(patch, member, &changed.path, changed.data)
+        }
+        FileKind::Archive => {
+            if !changed.data.starts_with(bald_ar::ARCHIVE_MAGIC) {
+                return Err("a changed archive is no longer an archive".into());
+            }
+            // The link named members for its whole life; so does this.
+            let name: &'static str = Box::leak(changed.path.clone().into_boxed_str());
+            let members = bald_input_archive::parse_archive_with_unique_names_serial(
+                context,
+                name,
+                changed.data,
+                false,
+            )
+            .map_err(|_| String::from("a changed archive does not parse"))?;
+            if members.len() != record.members.len() {
+                return Err("a changed archive gained or lost members".into());
+            }
+            for (member, recorded) in members.iter().zip(&mut record.members) {
+                if member.name != recorded.name {
+                    return Err("a changed archive's members were renamed or reordered".into());
+                }
+                patch_member(patch, recorded, member.name, member.data)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn patch_member(
+    patch: &mut Patch<'_>,
+    record: &mut MemberRecord,
+    name: &str,
+    data: &[u8],
+) -> Result<(), String> {
+    // A loose object records no hash: the cache named it as changed.
+    let now = if record.content == 0 {
+        0
+    } else {
+        bald_input_fingerprint::probe_hash(data)
+    };
+    if now != 0 && now == record.content {
+        return Ok(());
+    }
+    match &mut record.kind {
+        MemberKind::Unlinked {
+            definitions: recorded,
+        } => {
+            if definitions(name, data) != *recorded || *recorded == u64::MAX {
+                return Err("an input the link left out now defines other symbols".into());
+            }
+        }
+        MemberKind::Linked(object) => {
+            let parsed = bald_wasm_parse::parse::parse_for_link(patch.opts, name.to_owned(), data)
+                .map_err(|_| String::from("a changed object does not parse"))?;
+            patch_object(patch, object, &parsed)?;
+        }
+    }
+    record.content = now;
+    Ok(())
+}
+
+fn patch_object(
+    patch: &mut Patch<'_>,
+    record: &mut ObjectRecord,
+    object: &Object<'_>,
+) -> Result<(), String> {
+    if record.structure == 0 {
+        return Err("a changed object is of a kind a patch cannot rewrite".into());
+    }
+    if structure_for(object, patch.opts.incremental) != record.structure
+        || object.code.len() != record.code.len()
+        || object.data.len() != record.data.len()
+    {
+        return Err("a changed object's symbols, relocations or data sizes changed".into());
+    }
+    for (index, (chunk, recorded)) in object.code.iter().zip(&mut record.code).enumerate() {
+        patch_code(patch, object, index, chunk, recorded)?;
+    }
+    for (chunk, recorded) in object.data.iter().zip(&mut record.data) {
+        patch_chunk(object, chunk, recorded, patch.writes)?;
+    }
+    Ok(())
+}
+
+/// Rewrite a function's span in the output: its new bytes, `nop`s up to
+/// its span before the closing `end`, and each relocated field's old output
+/// bytes moved to where the field now is. Wasm code relocations do not
+/// depend on their position, so what the link wrote for one still holds.
+fn patch_code(
+    patch: &mut Patch<'_>,
+    object: &Object<'_>,
+    index: usize,
+    chunk: &Chunk<'_>,
+    recorded: &mut CodeRecord,
+) -> Result<(), String> {
+    let output = match recorded.chunk.place {
+        Place::Dead => return Ok(()),
+        Place::Fixed if content(object, chunk) == recorded.chunk.content => return Ok(()),
+        Place::Fixed => {
+            return Err(format!(
+                "changed code in {} is rewritten by the link, not copied",
+                object.name
+            ));
+        }
+        Place::At(output) => output,
+    };
+    let bytes = chunk.bytes;
+    let len = bytes.len() as u64;
+    let fits = if padded(object, patch.opts.incremental) {
+        slot(len) == recorded.span
+    } else {
+        len == recorded.span
+    };
+    if !fits {
+        return Err(format!(
+            "a function in {} no longer fits its {}-byte place ({len} bytes)",
+            object.name, recorded.span
+        ));
+    }
+    if !plain_code(object, index) {
+        return Err(format!(
+            "{} has code whose segment indices the link renumbers",
+            object.name
+        ));
+    }
+    let moved: Vec<_> = object.relocs(chunk).iter().collect();
+    if relocations(object, chunk) != recorded.relocations || moved.len() != recorded.offsets.len() {
+        return Err(format!(
+            "a function's relocations in {} changed",
+            object.name
+        ));
+    }
+    let span = usize::try_from(recorded.span).map_err(|_| String::from("a span is too large"))?;
+    let mut body = vec![0x01; span];
+    let (head, end) = bytes.split_at(bytes.len().saturating_sub(1));
+    if end != [0x0b] {
+        return Err(format!("a function in {} does not end", object.name));
+    }
+    body[..head.len()].copy_from_slice(head);
+    body[span - 1] = 0x0b;
+    for (relocation, &old) in moved.iter().zip(&recorded.offsets) {
+        let width = Reloc::width_for(relocation.kind);
+        let field = patch.read(output + u64::from(old), width)?;
+        body.get_mut(relocation.offset..relocation.offset + width)
+            .ok_or_else(|| String::from("a relocation lies outside its function"))?
+            .copy_from_slice(&field);
+    }
+    recorded.offsets = moved
+        .iter()
+        .map(|relocation| relocation.offset as u32)
+        .collect();
+    patch.writes.push((output, body));
+    Ok(())
+}
+
+/// Copy a changed chunk's bytes into place, leaving each relocated field's
+/// output bytes: those hold what the link made of the relocation, which is
+/// unchanged.
+fn patch_chunk(
+    object: &Object<'_>,
+    chunk: &bald_wasm_object::object::Chunk<'_>,
+    recorded: &mut ChunkRecord,
+    writes: &mut Writes,
+) -> Result<(), String> {
+    match recorded.place {
+        Place::Dead => {}
+        Place::Fixed => {
+            if content(object, chunk) != recorded.content {
+                return Err(format!(
+                    "changed bytes in {} are in a chunk a patch cannot rewrite",
+                    object.name
+                ));
+            }
+        }
+        Place::At(output) => {
+            let bytes = chunk.bytes;
+            let mut at = 0;
+            for (start, end) in windows(object, chunk) {
+                if start > at {
+                    writes.push((output + at as u64, bytes[at..start].to_vec()));
+                }
+                at = at.max(end);
+            }
+            if at < bytes.len() {
+                writes.push((output + at as u64, bytes[at..].to_vec()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// After a null link moved the output's timestamp: the snapshot follows it,
+/// if it described the output as it was (`before`).
+pub fn follow_null(cache: CacheCommit<'_>, output: &std::path::Path, before: MetadataIdentity) {
+    let Some(cache_path) = cache.cache_path() else {
+        return;
+    };
+    let path = path_beside(cache_path);
+    match bald_input_cache_io::stat_path(output) {
+        Some((_, after)) => bald_wasm_incr_snapshot::follow(&path, before, after),
+        None => {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}

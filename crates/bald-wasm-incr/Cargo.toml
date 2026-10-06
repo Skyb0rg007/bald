@@ -1,0 +1,23 @@
+[package]
+name = "bald-wasm-incr"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-input-archive = { path = "../bald-input-archive" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-input-load = { path = "../bald-input-load" }
+bald-input-name = { path = "../bald-input-name" }
+bald-ar = { path = "../bald-ar" }
+bald-wasm-incr-fingerprint = { path = "../bald-wasm-incr-fingerprint" }
+bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+bald-wasm-parse = { path = "../bald-wasm-parse" }
+
+[lints]
+workspace = true

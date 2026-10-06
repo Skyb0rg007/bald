@@ -104,7 +104,14 @@ fn feature_list(text: &str) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-fn library(name: &str, search: &[PathBuf], shared: bool) -> Result<PathBuf> {
+/// The first candidate for `-l name` that exists. Those tried before it go
+/// to `misses`.
+fn library(
+    name: &str,
+    search: &[PathBuf],
+    shared: bool,
+    misses: &mut Vec<PathBuf>,
+) -> Result<PathBuf> {
     let filenames = if let Some(exact) = name.strip_prefix(':') {
         vec![exact.to_owned()]
     } else if shared {
@@ -112,11 +119,16 @@ fn library(name: &str, search: &[PathBuf], shared: bool) -> Result<PathBuf> {
     } else {
         vec![format!("lib{name}.a")]
     };
-    search
+    for candidate in search
         .iter()
         .flat_map(|dir| filenames.iter().map(move |name| dir.join(name)))
-        .find(|p| p.is_file())
-        .with_context(|| format!("cannot find library {name}"))
+    {
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+        misses.push(candidate);
+    }
+    bail!("cannot find library {name}")
 }
 
 pub fn parse(
@@ -176,6 +188,9 @@ pub fn parse(
             }
             "--trace" | "-t" => opts.trace = true,
             "--time" => opts.time = true,
+            "--stats" => opts.stats = true,
+            "--incremental" => opts.incremental = true,
+            "--no-incremental" => opts.incremental = false,
             "--time-trace" => {
                 opts.time_trace = Some(inline.map_or_else(PathBuf::new, PathBuf::from))
             }
@@ -296,7 +311,7 @@ pub fn parse(
             }
             "--help" | "-h" => {
                 println!(
-                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared  --pie  -Bsymbolic\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --warn-unresolved-symbols  --error-unresolved-symbols\n  --fatal-warnings  --no-fatal-warnings  --no-warnings\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --[no-]stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-backend=DIR  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\n  --start-lib  --end-lib  --[no-]allow-multiple-definition\n  --soname=NAME  --[no-]demangle  --keep-section=NAME\n  --[no-]merge-data-segments  --page-size=1|65536\n  --build-id[=fast|sha1|uuid|0xHEX|none]\n  --features=LIST  --extra-features=LIST  --[no-]check-features\n  --lto-O0..3  --thinlto-jobs=N  --lto-obj-path=PATH  --disable-verify\n  --wrap=NAME  --emit-relocs  --Map=FILE  --print-map\n  --time  --time-trace[=FILE]\n  --trace  --trace-symbol=NAME  --why-extract=FILE  --print-gc-sections\n  --error-limit=N  --color-diagnostics=auto|always|never\n  --noinhibit-exec  --no-shlib-sigcheck  --reproduce=FILE\n  --rsp-quoting=posix|windows  --verbose\n  --lto-adapter=PATH  --lto-CGO0..3  --lto-partitions=N  --save-temps\n  --thinlto-cache-policy=POLICY  --thinlto-emit-index-files\n  --thinlto-emit-imports-files  --thinlto-index-only[=FILE]\n  --thinlto-prefix-replace=OLD;NEW[;NATIVE]\n  --thinlto-object-suffix-replace=OLD;NEW  --lto-debug-pass-manager\nShared-library inputs require --shared or --pie; dynamic TLS requires --shared-memory."
+                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared  --pie  -Bsymbolic\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --warn-unresolved-symbols  --error-unresolved-symbols\n  --fatal-warnings  --no-fatal-warnings  --no-warnings\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --[no-]stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-backend=DIR  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\n  --start-lib  --end-lib  --[no-]allow-multiple-definition\n  --soname=NAME  --[no-]demangle  --keep-section=NAME\n  --[no-]merge-data-segments  --page-size=1|65536\n  --build-id[=fast|sha1|uuid|0xHEX|none]\n  --features=LIST  --extra-features=LIST  --[no-]check-features\n  --lto-O0..3  --thinlto-jobs=N  --lto-obj-path=PATH  --disable-verify\n  --wrap=NAME  --emit-relocs  --Map=FILE  --print-map\n  --time  --time-trace[=FILE]  --stats  --[no-]incremental\n  --trace  --trace-symbol=NAME  --why-extract=FILE  --print-gc-sections\n  --error-limit=N  --color-diagnostics=auto|always|never\n  --noinhibit-exec  --no-shlib-sigcheck  --reproduce=FILE\n  --rsp-quoting=posix|windows  --verbose\n  --lto-adapter=PATH  --lto-CGO0..3  --lto-partitions=N  --save-temps\n  --thinlto-cache-policy=POLICY  --thinlto-emit-index-files\n  --thinlto-emit-imports-files  --thinlto-index-only[=FILE]\n  --thinlto-prefix-replace=OLD;NEW[;NATIVE]\n  --thinlto-object-suffix-replace=OLD;NEW  --lto-debug-pass-manager\nShared-library inputs require --shared or --pie; dynamic TLS requires --shared-memory."
                 );
                 return Ok(None);
             }
@@ -559,7 +574,8 @@ pub fn parse(
         opts.table_base = opts.table_base.max(1);
     }
     for (index, n, is_static) in libraries {
-        opts.inputs[index].0 = library(&n, &search, !is_static.unwrap_or(!opts.pic()))?;
+        let shared = !is_static.unwrap_or(!opts.pic());
+        opts.inputs[index].0 = library(&n, &search, shared, &mut opts.library_misses)?;
     }
     ensure!(
         !opts.compress_relocations || opts.strip_debug,

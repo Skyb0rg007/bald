@@ -300,6 +300,18 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     for group in functions.chunk_by(|a, b| a.0 == b.0) {
         let oi = group[0].0;
         let object = &objects[oi];
+        // --incremental: room for each body to grow in place (nops before
+        // its end), so a later patch need not move anything.
+        let padded = bald_wasm_incr_fingerprint::padded(object, opts.incremental);
+        let span = |len: usize| -> Result<u32> {
+            let len = len as u64;
+            let span = if padded {
+                bald_wasm_incr_fingerprint::slot(len)
+            } else {
+                len
+            };
+            Ok(span.try_into()?)
+        };
         // Relocation-only bodies keep their input length, so their starts
         // follow directly from the input sizes without rewriting.
         if object.code_data_refs.iter().all(Vec::is_empty)
@@ -307,7 +319,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             && let Some(starts) = code_offsets.unchanged_row(oi)
         {
             for &(_, ci) in group {
-                let body_len: u32 = object.code[ci].bytes.len().try_into()?;
+                let body_len = span(object.code[ci].bytes.len())?;
                 code_offset += uint_len(body_len) as u32;
                 starts[ci] = code_offset;
                 code_offset = code_offset
@@ -324,7 +336,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 |di| passive_ids[&(oi, di)],
                 |ei| element_ids[&(oi, ei)],
             )?;
-            let body_len: u32 = body.len().try_into()?;
+            let body_len = span(body.len())?;
             code_offset += uint_len(body_len) as u32;
             location.start = code_offset;
             code_offsets.insert((oi, ci), location);

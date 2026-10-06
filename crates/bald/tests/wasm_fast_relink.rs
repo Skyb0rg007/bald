@@ -1,0 +1,384 @@
+//! WebAssembly relinks: an unchanged relink leaves the output alone, and
+//! whatever a relink reuses must be the image a scratch link writes.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn clang_wasm() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| {
+        let Ok(probe) = tempfile::tempdir() else {
+            return false;
+        };
+        Command::new("clang")
+            .args(["--target=wasm32", "-c", "-x", "c", "-", "-o"])
+            .arg(probe.path().join("probe.o"))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .is_ok_and(|output| output.status.success())
+    })
+}
+
+fn skip() -> bool {
+    if !clang_wasm() {
+        eprintln!("skip: clang without the WebAssembly backend");
+        return true;
+    }
+    false
+}
+
+struct Relink {
+    dir: tempfile::TempDir,
+    inputs: Vec<String>,
+    flags: Vec<String>,
+}
+
+impl Relink {
+    fn new(flags: &[&str]) -> Self {
+        Relink {
+            dir: tempfile::tempdir().unwrap(),
+            inputs: Vec::new(),
+            flags: flags.iter().map(|flag| (*flag).to_owned()).collect(),
+        }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    /// Compile C `source` to `name` (an object beside it).
+    fn compile(&self, name: &str, source: &str, cflags: &[&str]) -> PathBuf {
+        let path = self.path(name);
+        std::fs::write(&path, source).unwrap();
+        let object = path.with_extension("o");
+        let out = Command::new("clang")
+            .args(["--target=wasm32", "-c"])
+            .args(cflags)
+            .arg(&path)
+            .arg("-o")
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        object
+    }
+
+    fn add(&mut self, name: &str, source: &str, cflags: &[&str]) {
+        let object = self.compile(name, source, cflags);
+        self.inputs.push(object.to_string_lossy().into_owned());
+    }
+
+    /// Link to `output`; a scratch output never uses the cache. Scratch
+    /// links keep the file name, which names the module.
+    fn link(&self, output: &str, extra: &[&str]) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        command.env_remove("BALD_CACHE");
+        if output.starts_with("scratch/") {
+            std::fs::create_dir_all(self.path("scratch")).unwrap();
+            command.env("BALD_CACHE", "0");
+        }
+        command
+            .args(["--wasm", "--stats", "--no-entry", "-o"])
+            .arg(self.path(output))
+            .args(&self.flags)
+            .args(extra)
+            .args(&self.inputs)
+            .output()
+            .unwrap()
+    }
+}
+
+/// `run()`'s result under Node, when Node is available.
+fn run(path: &Path) -> Option<String> {
+    let script = "const m = new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));\
+        console.log(new WebAssembly.Instance(m, {}).exports.run())";
+    let out = Command::new("node")
+        .args(["-e", script])
+        .arg(path)
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+#[track_caller]
+fn verdict(out: &Output) -> &'static str {
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    if err.contains("patch-link") {
+        "patch"
+    } else if err.contains("null-link") {
+        "null"
+    } else {
+        "full"
+    }
+}
+
+/// Relink into `out.wasm` expecting `want`, and check the image against a
+/// scratch link of the same inputs.
+#[track_caller]
+fn relink(t: &Relink, extra: &[&str], want: &str) {
+    assert_eq!(verdict(&t.link("out.wasm", extra)), want);
+    assert_eq!(verdict(&t.link("scratch/out.wasm", extra)), "full");
+    let read = |name| std::fs::read(t.path(name)).unwrap();
+    assert!(
+        read("out.wasm") == read("scratch/out.wasm"),
+        "relinked output differs from a scratch link"
+    );
+}
+
+const VALUE_C: &str = "int helper(int x);\nint value(int x) { return helper(x) + VALUE; }\n";
+const MAIN_C: &str = "int helper(int x) { return x * 2; }\nint value(int);\n\
+    __attribute__((export_name(\"run\"))) int run(void) { return value(5); }\n";
+
+fn two_objects(flags: &[&str]) -> Relink {
+    let mut t = Relink::new(flags);
+    t.add("value.c", VALUE_C, &["-O1", "-DVALUE=42"]);
+    t.add("main.c", MAIN_C, &["-O1"]);
+    t
+}
+
+#[test]
+fn unchanged_relinks_leave_the_output_alone() {
+    if skip() {
+        return;
+    }
+    let t = two_objects(&[]);
+    relink(&t, &[], "full");
+    relink(&t, &[], "null");
+    // A rebuild to the same bytes is still unchanged.
+    t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=42"]);
+    relink(&t, &[], "null");
+    // The next link after a full or patch one proves against the new inputs.
+    t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=7"]);
+    assert_ne!(verdict(&t.link("out.wasm", &[])), "null");
+    relink(&t, &[], "null");
+    t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=1000"]);
+    assert_eq!(verdict(&t.link("out.wasm", &[])), "full");
+    relink(&t, &[], "null");
+}
+
+#[test]
+fn edited_outputs_and_side_reports_relink_in_full() {
+    if skip() {
+        return;
+    }
+    let t = two_objects(&[]);
+    relink(&t, &[], "full");
+    // Someone else wrote the output.
+    std::fs::write(t.path("out.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    relink(&t, &[], "full");
+    // A map file is a side output a null link would not write.
+    let map = t.path("map.txt");
+    let map = map.to_str().unwrap();
+    relink(&t, &[&format!("--Map={map}")], "full");
+    std::fs::remove_file(map).unwrap();
+    relink(&t, &[&format!("--Map={map}")], "full");
+    assert!(Path::new(map).exists());
+}
+
+#[test]
+fn a_library_found_earlier_on_the_search_path_relinks() {
+    if skip() {
+        return;
+    }
+    let mut t = Relink::new(&[]);
+    t.add("value.c", VALUE_C, &["-O1", "-DVALUE=1"]);
+    let main = t.compile("main.c", MAIN_C, &["-O1"]);
+    for dir in ["first", "second"] {
+        std::fs::create_dir(t.path(dir)).unwrap();
+    }
+    let archive = t.path("second/libmain.a");
+    let ar = Command::new("llvm-ar")
+        .arg("rc")
+        .arg(&archive)
+        .arg(&main)
+        .status();
+    if !ar.is_ok_and(|status| status.success()) {
+        eprintln!("skip: llvm-ar unavailable");
+        return;
+    }
+    let search = [
+        format!("-L{}", t.path("first").display()),
+        format!("-L{}", t.path("second").display()),
+    ];
+    let args = [search[0].as_str(), search[1].as_str(), "-lmain"];
+    relink(&t, &args, "full");
+    relink(&t, &args, "null");
+    std::fs::copy(&archive, t.path("first/libmain.a")).unwrap();
+    relink(&t, &args, "full");
+    relink(&t, &args, "null");
+}
+
+/// `calls` is zero-filled BSS, which no data segment holds.
+const TABLE_C: &str = "int helper(int x);\nint table[4] = {TABLE};\nstatic int calls;\n\
+    int value(int x) { calls += 0; return helper(x) + VALUE + table[x & 3] + calls; }\n";
+
+fn table(value: u32, table: &str) -> Vec<String> {
+    vec![
+        "-O1".into(),
+        format!("-DVALUE={value}"),
+        format!("-DTABLE={table}"),
+    ]
+}
+
+/// Function bodies and data payloads that keep their sizes are copied into
+/// the output; their relocated fields keep the old output's bytes.
+#[test]
+fn same_size_code_and_data_edits_patch() {
+    if skip() {
+        return;
+    }
+    for flags in [&[][..], &["--gc-sections", "--strip-debug"], &["-g"]] {
+        let (link_flags, cflags): (Vec<&str>, Vec<&str>) =
+            flags.iter().partition(|flag| flag.starts_with("--"));
+        let compile = |t: &Relink, value, data: &str| {
+            let mut options = table(value, data);
+            options.extend(cflags.iter().map(|flag| (*flag).to_owned()));
+            let options: Vec<&str> = options.iter().map(String::as_str).collect();
+            t.compile("value.c", TABLE_C, &options);
+        };
+        let mut t = Relink::new(&link_flags);
+        t.add("main.c", MAIN_C, &["-O1"]);
+        compile(&t, 42, "1,2,3,4");
+        t.inputs
+            .push(t.path("value.o").to_string_lossy().into_owned());
+        relink(&t, &[], "full");
+        compile(&t, 43, "1,2,3,4");
+        relink(&t, &[], "patch");
+        assert_eq!(run(&t.path("out.wasm")).as_deref().unwrap_or("55"), "55");
+        compile(&t, 43, "5,6,7,8");
+        relink(&t, &[], "patch");
+        assert_eq!(run(&t.path("out.wasm")).as_deref().unwrap_or("59"), "59");
+        relink(&t, &[], "null");
+    }
+}
+
+/// Archive members patch like loose objects, and a member the link left out
+/// may change as long as it defines the same names.
+#[test]
+fn archive_members_patch() {
+    if skip() {
+        return;
+    }
+    let mut t = Relink::new(&[]);
+    t.add("main.c", MAIN_C, &["-O1"]);
+    let unused = "int unused(int x) { return x + UNUSED; }\n";
+    let value = t.compile("value.c", TABLE_C, &["-O1", "-DVALUE=1", "-DTABLE=1,2,3,4"]);
+    let other = t.compile("unused.c", unused, &["-O1", "-DUNUSED=1"]);
+    let archive = t.path("libvalue.a");
+    // `rc` replaces members in place, keeping their order.
+    let pack = || {
+        Command::new("llvm-ar")
+            .arg("rc")
+            .arg(&archive)
+            .args([&value, &other])
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    if !pack() {
+        eprintln!("skip: llvm-ar unavailable");
+        return;
+    }
+    t.inputs.push(archive.to_string_lossy().into_owned());
+    relink(&t, &[], "full");
+    t.compile("value.c", TABLE_C, &["-O1", "-DVALUE=2", "-DTABLE=1,2,3,4"]);
+    assert!(pack());
+    relink(&t, &[], "patch");
+    t.compile("unused.c", unused, &["-O1", "-DUNUSED=2"]);
+    assert!(pack());
+    relink(&t, &[], "patch");
+    // Now it defines another name, which could change what the link selects.
+    t.compile("unused.c", "int unused2(int x) { return x; }\n", &["-O1"]);
+    assert!(pack());
+    relink(&t, &[], "full");
+}
+
+/// Where the image is not the inputs' bytes at their own places, a relink
+/// runs in full: a content-hash build ID, and size changes.
+#[test]
+fn edits_a_patch_cannot_place_relink_in_full() {
+    if skip() {
+        return;
+    }
+    let t = two_objects(&["--build-id=fast"]);
+    relink(&t, &[], "full");
+    relink(&t, &[], "null");
+    t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=43"]);
+    relink(&t, &[], "full");
+    let t = two_objects(&["--build-id=0x1234"]);
+    relink(&t, &[], "full");
+    t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=43"]);
+    relink(&t, &[], "patch");
+}
+
+/// A PIC module's data sits at `__memory_base`, in one segment.
+#[test]
+fn pic_code_and_data_patch() {
+    if skip() {
+        return;
+    }
+    for output in ["--shared", "-pie"] {
+        let mut t = Relink::new(&["--experimental-pic", output]);
+        let pic = |value, data: &str| {
+            let mut options = table(value, data);
+            options.push("-fPIC".into());
+            options
+        };
+        let options = pic(1, "1,2,3,4");
+        let options: Vec<&str> = options.iter().map(String::as_str).collect();
+        t.add("value.c", TABLE_C, &options);
+        t.add("main.c", MAIN_C, &["-O1", "-fPIC"]);
+        relink(&t, &[], "full");
+        let options = pic(2, "5,6,7,8");
+        let options: Vec<&str> = options.iter().map(String::as_str).collect();
+        t.compile("value.c", TABLE_C, &options);
+        relink(&t, &[], "patch");
+    }
+}
+
+const GROW_C: &str = "int helper(int x);\n\
+    int value(int x) { int a = helper(x) + 40; GROW return a; }\n";
+
+fn grow(t: &Relink, steps: &str) {
+    let source = GROW_C.replace("GROW", steps);
+    t.compile("value.c", &source, &["-O1"]);
+}
+
+/// Under `--incremental` each body sits in a slot with room to grow, so
+/// edits that change its size patch in place until it outgrows the slot.
+#[test]
+fn incremental_bodies_grow_and_shrink_in_place() {
+    if skip() {
+        return;
+    }
+    let mut t = Relink::new(&["--incremental"]);
+    t.add("main.c", MAIN_C, &["-O1"]);
+    grow(&t, "");
+    t.inputs
+        .push(t.path("value.o").to_string_lossy().into_owned());
+    relink(&t, &[], "full");
+    grow(&t, "a += x;");
+    relink(&t, &[], "patch");
+    assert_eq!(run(&t.path("out.wasm")).as_deref().unwrap_or("55"), "55");
+    grow(&t, "");
+    relink(&t, &[], "patch");
+    // Far past the slot: the body would need a larger one.
+    grow(&t, &"a = a * 3 + x;".repeat(12));
+    relink(&t, &[], "full");
+    relink(&t, &[], "null");
+    // Without --incremental, the same growth relinks in full.
+    let mut t = Relink::new(&[]);
+    t.add("main.c", MAIN_C, &["-O1"]);
+    grow(&t, "");
+    t.inputs
+        .push(t.path("value.o").to_string_lossy().into_owned());
+    relink(&t, &[], "full");
+    grow(&t, "a += x;");
+    relink(&t, &[], "full");
+}

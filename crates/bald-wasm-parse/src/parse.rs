@@ -33,6 +33,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
     );
     let mut o = Object {
         name,
+        file: bytes,
         ..Default::default()
     };
     let mut sections = Vec::new();

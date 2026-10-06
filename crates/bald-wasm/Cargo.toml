@@ -28,6 +28,11 @@ bald-wasm-features = { path = "../bald-wasm-features" }
 bald-wasm-dso = { path = "../bald-wasm-dso" }
 bald-wasm-archive = { path = "../bald-wasm-archive" }
 bald-wasm-options = { path = "../bald-wasm-options" }
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-incr = { path = "../bald-wasm-incr" }
+bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-name = { path = "../bald-input-name" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
@@ -35,6 +40,12 @@ hashbrown.workspace = true
 bald-input-load = { path = "../bald-input-load" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-cache-store = { path = "../bald-input-cache-store" }
+bald-env = { path = "../bald-env" }
+bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
+bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-response = { path = "../bald-response" }
 bald-reproduce = { path = "../bald-reproduce" }
 bald-output-io = { path = "../bald-output-io" }

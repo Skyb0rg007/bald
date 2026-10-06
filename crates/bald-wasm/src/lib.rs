@@ -1,6 +1,7 @@
 //! wasm32/wasm64 linker. Unsupported semantics fail before publishing output.
 #![forbid(unsafe_code)]
 mod link;
+mod relink;
 
 use anyhow::{Context, Result, ensure};
 
@@ -50,10 +51,24 @@ pub fn run_one_shot(args: &[&str]) -> Result<()> {
 }
 
 fn run_impl(args: &[&str]) -> Result<()> {
-    let Some((opts, diagnostics)) = bald_wasm_args::parse(args, true)? else {
+    let Some((mut opts, diagnostics)) = bald_wasm_args::parse(args, true)? else {
         return Ok(());
     };
-    let bald_wasm_output::output::Linked { mut bytes, staged } = link::link(&opts, &diagnostics)?;
+    opts.record_patch = relink::records_patches(&opts);
+    link::link(&opts, &diagnostics, args, |linked| {
+        publish(&opts, &diagnostics, linked)
+    })
+}
+
+/// Write a linked image to the output.
+fn publish(
+    opts: &bald_wasm_options::Options,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    linked: bald_wasm_output::output::Linked,
+) -> Result<()> {
+    let bald_wasm_output::output::Linked {
+        mut bytes, staged, ..
+    } = linked;
     if opts.lto_adapter.index_only {
         return Ok(());
     }

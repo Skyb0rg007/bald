@@ -6523,9 +6523,17 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-bumpalloc",
+ "bald-env",
+ "bald-fast-relink-cache",
+ "bald-fast-relink-commit",
+ "bald-fast-relink-plan",
+ "bald-input-cache-io",
  "bald-input-cache-state",
+ "bald-input-cache-store",
  "bald-input-load",
+ "bald-input-name",
  "bald-input-storage",
+ "bald-llvm-lto",
  "bald-output-io",
  "bald-reproduce",
  "bald-response",
@@ -6534,6 +6542,7 @@ dependencies = [
  "bald-wasm-archive",
  "bald-wasm-archive-resolve",
  "bald-wasm-args",
+ "bald-wasm-binary",
  "bald-wasm-dso",
  "bald-wasm-features",
  "bald-wasm-gc",
@@ -6541,6 +6550,8 @@ dependencies = [
  "bald-wasm-image",
  "bald-wasm-image-layout",
  "bald-wasm-imports",
+ "bald-wasm-incr",
+ "bald-wasm-incr-snapshot",
  "bald-wasm-load",
  "bald-wasm-memory",
  "bald-wasm-memory-types",
@@ -6882,11 +6893,13 @@ dependencies = [
  "bald-wasm-image-patch",
  "bald-wasm-image-prefix",
  "bald-wasm-image-sections",
+ "bald-wasm-incr-snapshot",
  "bald-wasm-object",
  "bald-wasm-output",
  "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-shared",
+ "rayon",
 ]
 
 [[package]]
@@ -6898,6 +6911,7 @@ dependencies = [
  "bald-wasm-compress",
  "bald-wasm-emit",
  "bald-wasm-image-patch",
+ "bald-wasm-incr-fingerprint",
  "bald-wasm-inputs",
  "bald-wasm-segments",
  "hashbrown 0.15.5",
@@ -6915,6 +6929,7 @@ dependencies = [
  "bald-wasm-const-expr",
  "bald-wasm-definitions",
  "bald-wasm-dso",
+ "bald-wasm-incr-fingerprint",
  "bald-wasm-inputs",
  "bald-wasm-object",
  "bald-wasm-options",
@@ -6997,6 +7012,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-incr"
+version = "0.1.0"
+dependencies = [
+ "bald-ar",
+ "bald-fast-relink-commit",
+ "bald-fast-relink-plan",
+ "bald-input-archive",
+ "bald-input-cache-io",
+ "bald-input-cache-state",
+ "bald-input-fingerprint",
+ "bald-input-load",
+ "bald-input-name",
+ "bald-wasm-incr-fingerprint",
+ "bald-wasm-incr-snapshot",
+ "bald-wasm-object",
+ "bald-wasm-options",
+ "bald-wasm-parse",
+]
+
+[[package]]
+name = "bald-wasm-incr-fingerprint"
+version = "0.1.0"
+dependencies = [
+ "bald-input-fingerprint",
+ "bald-wasm-archive",
+ "bald-wasm-object",
+]
+
+[[package]]
+name = "bald-wasm-incr-snapshot"
+version = "0.1.0"
+dependencies = [
+ "bald-input-cache-io",
+ "bald-input-fingerprint",
+ "bald-input-name",
+ "bald-wasm-incr-fingerprint",
+ "bald-wasm-object",
+ "memmap2",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-wasm-input-relocs"
 version = "0.1.0"
 dependencies = [
@@ -7051,6 +7108,7 @@ dependencies = [
  "bald-pool",
  "bald-wasm-archive",
  "bald-wasm-dso",
+ "bald-wasm-incr-snapshot",
  "bald-wasm-inputs",
  "bald-wasm-lto",
  "bald-wasm-object",
@@ -7171,6 +7229,7 @@ dependencies = [
  "anyhow",
  "bald-output-bytes",
  "bald-special-output",
+ "bald-wasm-incr-snapshot",
  "bald-wasm-segments",
  "tempfile",
 ]

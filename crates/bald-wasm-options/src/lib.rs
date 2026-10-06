@@ -8,9 +8,19 @@ pub struct Options {
     pub reproduce: Option<PathBuf>,
     pub command_line: Vec<String>,
     pub aux_files: Vec<PathBuf>,
+    /// Candidates a `-l` search tried before the one it found: creating one
+    /// would change the link.
+    pub library_misses: Vec<PathBuf>,
     pub verbose: bool,
     pub trace: bool,
     pub time: bool,
+    /// `--stats`: say how a relink reused the previous output, or why not.
+    pub stats: bool,
+    /// Record where each object's chunks went, for a later patch. Set by
+    /// the link, not by an option.
+    pub record_patch: bool,
+    /// `--incremental`: pad function bodies so a later patch can grow them.
+    pub incremental: bool,
     pub time_trace: Option<PathBuf>,
     pub map: Option<PathBuf>,
     pub print_map: bool,
@@ -102,9 +112,13 @@ impl Default for Options {
             reproduce: None,
             command_line: vec![],
             aux_files: vec![],
+            library_misses: vec![],
             verbose: false,
             trace: false,
             time: false,
+            stats: false,
+            record_patch: false,
+            incremental: false,
             time_trace: None,
             map: None,
             print_map: false,

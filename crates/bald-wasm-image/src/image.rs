@@ -573,7 +573,48 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         .append(&mut output)?;
     }
     timer.phase("wasm-emit");
-    bald_wasm_finish::finish::finish(bald_wasm_finish::finish::Finish {
+    let placed = opts.record_patch.then(|| {
+        use bald_wasm_incr_snapshot::record::{Spot, place};
+        use rayon::prelude::*;
+        let bodies: std::collections::HashMap<(usize, usize), u32> = (functions.iter().enumerate())
+            .map(|(position, &chunk)| (chunk, position as u32))
+            .collect();
+        let live: std::collections::HashSet<(usize, usize)> = data.iter().copied().collect();
+        let passive: std::collections::HashSet<(usize, usize)> =
+            passive_data.iter().copied().collect();
+        let linked: Vec<usize> = (0..objects.len())
+            .filter(|&oi| active[oi] && oi != synthetic_object)
+            .collect();
+        let placed = |oi: usize| {
+            let object = &objects[oi];
+            // TLS addresses are block offsets; pooled strings and passive
+            // payloads are not at their own address in an active segment.
+            let spot = |di: usize| {
+                if passive.contains(&(oi, di))
+                    || object.data[di].tls
+                    || (object.data_strings[di] && strings.pool((oi, di)).is_some())
+                {
+                    Spot::Fixed
+                } else if !live.contains(&(oi, di)) {
+                    Spot::Dead
+                } else {
+                    data_addrs[oi][di].map_or(Spot::Fixed, Spot::Address)
+                }
+            };
+            place(
+                object,
+                opts.incremental,
+                |ci| bodies.get(&(oi, ci)).copied(),
+                spot,
+            )
+        };
+        // Hashing every object's metadata is a pass over its bytes.
+        match archive_pool.as_deref() {
+            Some(pool) => pool.install(|| linked.par_iter().map(|&oi| placed(oi)).collect()),
+            None => linked.iter().map(|&oi| placed(oi)).collect::<Vec<_>>(),
+        }
+    });
+    let mut linked = bald_wasm_finish::finish::finish(bald_wasm_finish::finish::Finish {
         active,
         archive_pool,
         ctors_id,
@@ -608,5 +649,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         weak_functions,
         weak_start,
         wrapper_ids,
-    })
+    })?;
+    linked.placed = placed;
+    Ok(linked)
 }

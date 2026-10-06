@@ -1,5 +1,6 @@
 use crate::Options;
 use anyhow::{Context, Result, ensure};
+use bald_wasm_incr_snapshot::record::{InputFile, InputKind};
 use bald_wasm_inputs::inputs::{
     ArchivePool, EagerInputs, LazyInputs, PARSE_MIN_BYTES, parse_native_inputs,
 };
@@ -21,6 +22,8 @@ pub struct Loaded<'ctx, 'a> {
     pub objects: Vec<bald_wasm_object::object::Object<'a>>,
     pub shared_definitions: hashbrown::HashMap<String, usize>,
     pub stubs: hashbrown::HashMap<String, Vec<String>>,
+    /// Every input as the link read it, for a patch snapshot.
+    pub files: Vec<InputFile<'a>>,
 }
 
 pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> {
@@ -44,6 +47,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
     let mut archive_pool = None;
     let mut archive_work = 0usize;
     let mut input_names = Vec::new();
+    let mut files = Vec::new();
     // Parse queued native inputs before anything that depends on their order.
     macro_rules! flush {
         () => {
@@ -64,6 +68,13 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             flush!()?;
             Err(error)
         })?;
+        // Archives replace this with their members, and loose native
+        // objects keep it; anything else is opaque to a patch.
+        files.push(InputFile {
+            path: path.display().to_string(),
+            data: bytes,
+            kind: InputKind::Opaque,
+        });
         if bytes.starts_with(b"#STUB") {
             flush!()?;
             for line in std::str::from_utf8(bytes)?
@@ -167,6 +178,9 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                 Err(error)
             })?;
             input_names.extend(members.iter().map(|m| Cow::Borrowed(m.name)));
+            if !thin && let Some(file) = files.last_mut() {
+                file.kind = InputKind::Archive(members.iter().map(|m| (m.name, m.data)).collect());
+            }
             members.retain(|m| !m.name.ends_with(".rmeta)") && !m.name.ends_with(".rmeta"));
             if !whole && members.iter().all(|m| !bald_llvm_lto::is_bitcode(m.data)) {
                 // Consecutive native archives share one metadata scan. Rust
@@ -213,6 +227,9 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                 let metadata = lto.metadata(bytes, opts)?;
                 lazy.push(crate::archive::Lazy::bitcode(name, bytes, metadata)?);
             } else {
+                if let Some(file) = files.last_mut() {
+                    file.kind = InputKind::Object;
+                }
                 pending_lazy.0.push((name, bytes));
             }
         } else if bald_llvm_lto::is_bitcode(bytes) {
@@ -221,6 +238,9 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
         } else {
             if !pending_lazy.0.is_empty() {
                 flush!()?;
+            }
+            if let Some(file) = files.last_mut() {
+                file.kind = InputKind::Object;
             }
             eager.0.push((path.display().to_string(), bytes));
             if opts.trace || opts.verbose {
@@ -252,5 +272,6 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
         objects,
         shared_definitions,
         stubs,
+        files,
     })
 }

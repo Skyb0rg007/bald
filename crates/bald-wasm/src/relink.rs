@@ -1,0 +1,200 @@
+//! The relink cache for WebAssembly links: a link records every file it
+//! read and every library candidate it missed, and the next link with the
+//! same command line proves from those whether the output can stand as it
+//! is, or which objects to patch into it (`crates/bald-wasm/README.md`,
+//! "Relinks" and "Patches").
+
+use bald_fast_relink_plan::ForeignVerdict;
+use bald_input_cache_state::{CacheCommit, CacheSession};
+use bald_input_load::InputContext;
+use bald_input_name::MetadataIdentity;
+use bald_input_storage::LinkStorage;
+use bald_wasm_options::Options;
+
+/// The session that keys this link's cache by its command line and the
+/// linker binary, or `None` when caching is off.
+pub fn open<'link>(
+    storage: &'link LinkStorage,
+    opts: &Options,
+    argv: &[&str],
+) -> Option<CacheSession<'link>> {
+    let mode = bald_env::cache();
+    if matches!(mode, bald_env::CacheMode::Disabled) || opts.lto_adapter.index_only {
+        return None;
+    }
+    let hash = args_hash(argv);
+    // No rename proof: the rename key is the strict one.
+    bald_input_cache_state::open_for_output(storage, &mode, &opts.output, hash, hash, false)
+}
+
+/// FNV-1a over the arguments and the linker executable's identity, so an
+/// upgraded linker never reuses an older one's output.
+fn args_hash(argv: &[&str]) -> u64 {
+    let mut hash = 0xCBF2_9CE4_8422_2325u64;
+    let mut mix = |bytes: &[u8]| {
+        for &byte in bytes {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    };
+    mix(b"wasm\0");
+    for arg in argv {
+        mix(arg.as_bytes());
+        mix(&[0]);
+    }
+    if let Some(metadata) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| std::fs::metadata(exe).ok())
+    {
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |time| time.as_nanos());
+        mix(&metadata.len().to_le_bytes());
+        mix(&modified.to_le_bytes());
+    }
+    hash
+}
+
+/// Whether this invocation does something besides writing the output — a
+/// report, a trace, a side file — that leaving the output alone would not.
+fn side_effects(opts: &Options) -> bool {
+    opts.map.is_some()
+        || opts.print_map
+        || opts.why_extract.is_some()
+        || opts.print_gc
+        || opts.trace
+        || !opts.trace_symbols.is_empty()
+        || opts.verbose
+        || opts.time_trace.is_some()
+        || opts.reproduce.is_some()
+        || opts.lto_object.is_some()
+        // Each link draws a new random identifier.
+        || matches!(opts.build_id, Some(bald_wasm_binary::build_id::BuildId::Uuid))
+}
+
+/// Whether a full link records where it put each object's chunks, for a
+/// later patch: not when the output depends on more than those bytes.
+pub fn records_patches(opts: &Options) -> bool {
+    !matches!(bald_env::cache(), bald_env::CacheMode::Disabled)
+        && !side_effects(opts)
+        && !opts.relocatable
+        && !opts.compress_relocations
+        && !opts.lto_adapter.index_only
+        // A content-derived identifier would need rehashing.
+        && matches!(
+            opts.build_id,
+            None | Some(bald_wasm_binary::build_id::BuildId::Hex(_))
+        )
+}
+
+/// Leave the output as it is when the cache proves nothing it was linked
+/// from has changed, or patch in the bytes of objects whose function bodies
+/// and data alone changed. Returns whether it did either.
+pub fn try_fast(
+    opts: &Options,
+    context: &InputContext<'_>,
+    cache: CacheCommit<'_>,
+    timer: &mut bald_timing::Timer,
+) -> bool {
+    if side_effects(opts) {
+        if opts.stats {
+            eprintln!("bald: fast relink fell back to full link: the link writes side outputs");
+        }
+        return false;
+    }
+    let verdict = bald_fast_relink_cache::foreign_relink(cache.read(), &Vec::new);
+    match verdict {
+        ForeignVerdict::Null(plan) => {
+            let before = cache.read().loaded().map(|loaded| MetadataIdentity {
+                size: loaded.out_size,
+                mtime_ns: loaded.out_mtime_ns,
+                inode: loaded.out_ino,
+                device: loaded.out_dev,
+            });
+            if bald_fast_relink_commit::commit_null(cache, &plan).is_ok() {
+                if let Some(before) = before {
+                    bald_wasm_incr::follow_null(cache, &opts.output, before);
+                }
+                timer.phase("null-link");
+                return true;
+            }
+        }
+        ForeignVerdict::Changed(changes) if opts.record_patch => {
+            match bald_wasm_incr::patch(context, cache, opts, &changes) {
+                Ok(()) => {
+                    timer.phase("patch-link");
+                    return true;
+                }
+                Err(reason) if opts.stats => {
+                    eprintln!("bald: fast relink fell back to full link: {reason}");
+                }
+                Err(_) => {}
+            }
+        }
+        ForeignVerdict::Changed(_) if opts.stats => {
+            eprintln!("bald: fast relink fell back to full link: changed inputs are not patched");
+        }
+        ForeignVerdict::Full(miss) if opts.stats => {
+            eprintln!("bald: fast relink fell back to full link: {miss}");
+        }
+        _ => {}
+    }
+    false
+}
+
+/// Record what the link reads outside its inputs: files named by options,
+/// and the library candidates a `-l` search passed over.
+pub fn note_side_inputs(context: &InputContext<'_>, opts: &Options) -> anyhow::Result<()> {
+    if !context.cache_recorder().is_enabled() {
+        return Ok(());
+    }
+    if side_effects(opts) {
+        bald_input_cache_state::veto_null(context.cache_recorder());
+    }
+    for path in &opts.aux_files {
+        bald_input_load::mmap_input(context, path)?;
+    }
+    for path in &opts.library_misses {
+        bald_input_cache_state::note_miss(context.cache_recorder(), path);
+    }
+    Ok(())
+}
+
+/// After the output is published: store what a later null link proves.
+/// Best effort, like every cache write.
+pub fn finish(context: &InputContext<'_>, cache: CacheCommit<'_>, warned: bool) {
+    // A null link would not repeat the warnings.
+    if warned {
+        bald_input_cache_state::veto_null(context.cache_recorder());
+    }
+    // The stored notes describe the inputs of the link that wrote them; a
+    // full link re-records them all.
+    bald_input_cache_state::mark_cache_stale(context.cache_recorder());
+    if let Ok(finalized) = bald_input_cache_state::finish_recording(cache, Vec::new()) {
+        bald_input_cache_store::persist_best_effort(finalized, true);
+    }
+    bald_input_cache_store::finalize_output_best_effort(cache);
+}
+
+/// After the cache is stored: the snapshot a later link patches from, or
+/// none, since an old one describes another output.
+pub fn record(
+    opts: &Options,
+    cache: CacheCommit<'_>,
+    files: &[bald_wasm_incr_snapshot::record::InputFile<'_>],
+    placed: Option<Vec<bald_wasm_incr_snapshot::record::Placed>>,
+) {
+    let Some(cache_path) = cache.cache_path() else {
+        return;
+    };
+    let path = bald_wasm_incr_snapshot::path_beside(cache_path);
+    let saved = placed
+        .filter(|_| bald_input_cache_state::null_allowed(cache.read()))
+        .and_then(|placed| {
+            bald_wasm_incr_snapshot::record::record_output(&opts.output, files, placed)?.save(&path)
+        });
+    if saved.is_none() {
+        let _ = std::fs::remove_file(&path);
+    }
+}

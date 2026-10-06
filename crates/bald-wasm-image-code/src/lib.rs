@@ -102,11 +102,13 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
             code_base + code_offset as usize,
             |(oi, ci)| {
                 let location = code_offsets.get((oi, ci)).context("missing code layout")?;
-                Ok(code_base + location.start as usize
-                    ..code_base
-                        + usize::try_from(
-                            location.address(objects[oi].code[ci].bytes.len() as i64)?,
-                        )?)
+                let len = objects[oi].code[ci].bytes.len();
+                let start = code_base + location.start as usize;
+                if bald_wasm_incr_fingerprint::padded(&objects[oi], opts.incremental) {
+                    let slot = bald_wasm_incr_fingerprint::slot(len as u64);
+                    return Ok(start..start + usize::try_from(slot)?);
+                }
+                Ok(start..code_base + usize::try_from(location.address(len as i64)?)?)
             },
             |(oi, ci), output| {
                 let object = &objects[oi];
@@ -114,12 +116,19 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
                 if object.code_data_refs.get(ci).is_none_or(Vec::is_empty)
                     && object.code_element_refs.get(ci).is_none_or(Vec::is_empty)
                 {
-                    ensure!(
-                        output.len() == chunk.bytes.len(),
-                        "code size changed after layout"
-                    );
-                    output.copy_from_slice(chunk.bytes);
-                    patcher.in_place(oi, chunk, None, false, code_offsets, output)
+                    let len = chunk.bytes.len();
+                    ensure!(output.len() >= len, "code size changed after layout");
+                    let (body, padding) = output.split_at_mut(len);
+                    body.copy_from_slice(chunk.bytes);
+                    patcher.in_place(oi, chunk, None, false, code_offsets, body)?;
+                    // A padded body's end moves past nops filling its slot.
+                    if !padding.is_empty() {
+                        ensure!(body.last() == Some(&0x0b), "function body does not end");
+                        body[len - 1] = 0x01;
+                        padding.fill(0x01);
+                        padding[padding.len() - 1] = 0x0b;
+                    }
+                    Ok(())
                 } else {
                     // Rewriting segment or element indices may change their
                     // LEB widths, so these bodies cannot be patched in place.

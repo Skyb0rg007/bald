@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-incr-fingerprint = { path = "../bald-wasm-incr-fingerprint" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-compress = { path = "../bald-wasm-compress" }
 bald-wasm-emit = { path = "../bald-wasm-emit" }

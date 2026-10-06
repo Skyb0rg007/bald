@@ -43,6 +43,8 @@ impl Staged {
 pub struct Linked {
     pub bytes: Vec<u8>,
     pub staged: Option<Staged>,
+    /// Where each object's chunks went, when a later link may patch them.
+    pub placed: Option<Vec<bald_wasm_incr_snapshot::record::Placed>>,
 }
 
 impl Linked {
@@ -50,6 +52,7 @@ impl Linked {
         Self {
             bytes,
             staged: None,
+            placed: None,
         }
     }
 }

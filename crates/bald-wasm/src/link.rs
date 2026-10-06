@@ -13,29 +13,66 @@ use hashbrown::HashSet;
 // Input bytes and generated spellings are retained for the entire link.
 // The selection table and symbol records share those immutable names.
 
-pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) -> Result<Linked> {
+/// Link, and hand the image to `publish`; or leave the output alone when the
+/// relink cache proves it current.
+pub fn link(
+    opts: &Options,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    argv: &[&str],
+    publish: impl FnOnce(Linked) -> Result<()>,
+) -> Result<()> {
     let storage = bald_input_storage::LinkStorage::new();
     // Reuse the workers' compact first block on the calling thread too. Tiny
     // input probes need only ordinary pages; larger links retain arena refill.
     if let Some(seed) = bald_input_storage::CompactArenaSeed::reserve(storage.clone(), 1) {
         seed.install_worker(0);
     }
+    let session = crate::relink::open(&storage, opts, argv);
+    let cache = bald_input_cache_state::CacheHandles::new(session.as_ref());
+    // Inputs are opened one at a time, as a narrow pool would: map all but
+    // the smallest rather than copying each in turn.
     let context = bald_input_load::InputContext::new(
         &storage,
-        bald_input_cache_state::CacheRecorder::disabled(),
+        cache.recorder(),
         opts.reproduce.is_some(),
         opts.verbose,
         None,
-    );
+    )
+    .with_read_cutoff(None, Some(1));
     let mut timer = bald_timing::Timer::new(
-        opts.time,
+        opts.time || opts.stats,
         false,
         opts.time_trace.is_some(),
         std::time::Instant::now(),
         None,
         None,
     );
-    let result = link_impl(opts, diagnostics, &storage, &context, &mut timer);
+    if crate::relink::try_fast(opts, &context, cache.commit(), &mut timer) {
+        return Ok(());
+    }
+    let mut files = Vec::new();
+    let result = crate::relink::note_side_inputs(&context, opts)
+        .and_then(|()| {
+            link_impl(
+                opts,
+                diagnostics,
+                &storage,
+                &context,
+                &mut timer,
+                &mut files,
+            )
+        })
+        .and_then(|mut linked| {
+            let placed = linked.placed.take();
+            publish(linked).map(|()| placed)
+        });
+    let result = result.map(|placed| {
+        timer.phase("wasm-write");
+        crate::relink::finish(&context, cache.commit(), diagnostics.warnings() > 0);
+        timer.phase("wasm-cache");
+        crate::relink::record(opts, cache.commit(), &files, placed);
+        timer.phase("wasm-snapshot");
+    });
     timer.phase("wasm-finish");
     if let Some(path) = &opts.time_trace {
         let default_path = opts.output.with_extension("time-trace.json");
@@ -76,6 +113,7 @@ fn link_impl<'a>(
     storage: &'a bald_input_storage::LinkStorage,
     context: &bald_input_load::InputContext<'a>,
     timer: &mut bald_timing::Timer,
+    files: &mut Vec<bald_wasm_incr_snapshot::record::InputFile<'a>>,
 ) -> Result<Linked> {
     let bald_wasm_load::load::Loaded {
         archive_pool,
@@ -87,11 +125,21 @@ fn link_impl<'a>(
         objects,
         shared_definitions,
         stubs,
+        files: input_files,
     } = bald_wasm_load::load::run(bald_wasm_load::load::LoadedInputs {
         context,
         opts,
         storage,
     })?;
+    *files = input_files;
+    // Code generation from bitcode is not something a stat sweep proves.
+    if lto.input_count() > 0
+        || lazy
+            .iter()
+            .any(|member| bald_llvm_lto::is_bitcode(member.bytes))
+    {
+        bald_input_cache_state::veto_null(context.cache_recorder());
+    }
     let Some(bald_wasm_archive_resolve::archive_resolve::Resolved {
         stubs,
         mut active,
