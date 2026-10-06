@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
 memmap2.workspace = true
 bald-pe-incr = { path = "../bald-pe-incr" }
 bald-input-name = { path = "../bald-input-name" }

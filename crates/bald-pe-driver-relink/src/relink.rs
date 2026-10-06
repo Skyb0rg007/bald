@@ -358,17 +358,39 @@ fn patch(
     let mut budget = 0u64;
     let mut noted = rustc_hash::FxHashSet::default();
     let mut removed = Vec::new();
+    let mut recorded = Vec::with_capacity(notes.counts.notes);
     for _ in 0..notes.counts.notes {
-        let note = notes.cursor.next_note().ok_or(CACHE)?;
-        let name = bald_input_name::stable_input_name(note.path);
+        recorded.push(notes.cursor.next_note().ok_or(CACHE)?);
+    }
+    // Each input's current path and stat, in parallel: a big link has tens
+    // of thousands, and Windows opens each one to stat it. A codegen unit
+    // rustc no longer makes has neither.
+    let checks: Vec<_> = {
+        use rayon::prelude::*;
+        recorded
+            .par_iter()
+            .map(|note| {
+                let name = bald_input_name::stable_input_name(note.path);
+                if churn_matches
+                    && name.ends_with(".rcgu.o")
+                    && !current.contains_key(name.as_ref())
+                {
+                    return (name, None);
+                }
+                let path = current.get(name.as_ref()).copied().unwrap_or(note.path);
+                let stat = stat_path(Path::new(path));
+                (name, Some((path, stat)))
+            })
+            .collect()
+    };
+    for (note, (name, checked)) in recorded.iter().zip(checks) {
         noted.insert(name.clone().into_owned());
-        if churn_matches && name.ends_with(".rcgu.o") && !current.contains_key(name.as_ref()) {
+        let Some((path, stat)) = checked else {
             removed.push(name.into_owned());
             continue;
-        }
-        let path = current.get(name.as_ref()).copied().unwrap_or(note.path);
+        };
         renamed |= path != note.path;
-        let (metadata, id) = stat_path(Path::new(path)).ok_or_else(|| format!("{path} is gone"))?;
+        let (metadata, id) = stat.ok_or_else(|| format!("{path} is gone"))?;
         let stat_time = bald_input_name::note_time(&metadata);
         if id.size == note.size
             && stat_time.mtime_ns == note.mtime_ns
