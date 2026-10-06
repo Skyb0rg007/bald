@@ -2,7 +2,7 @@
 
 use bald_fast_relink_plan::{CacheRenamePlan, CacheUpdatePlan, FastPatchPlan, ForeignChanges};
 use bald_input_cache_format::{CacheHeader, CacheHeaderPatch, note_stamp_field_offset};
-use bald_input_cache_io::{stat_id, stat_path, touch_modified, write_at};
+use bald_input_cache_io::{open_loaded_cache, stat_id, stat_path, touch_modified, write_at};
 use bald_input_cache_patch::{PatchMode, PatchPlan};
 use bald_input_cache_state::{CacheCommit, mark_fast_relink_committed, settle_output_best_effort};
 use bald_input_name::{NoteTime, note_time};
@@ -10,9 +10,7 @@ use bald_input_name::{NoteTime, note_time};
 /// Accept a null-relink proof, apply its cache bookkeeping, and make the link
 /// observable by bumping the output timestamp.
 pub fn commit_null(cache: CacheCommit<'_>, plan: &CacheUpdatePlan) -> std::io::Result<()> {
-    let cache_file = cache
-        .cache_path()
-        .and_then(|path| std::fs::OpenOptions::new().write(true).open(path).ok());
+    let cache_file = loaded_cache_file(cache);
     let mut fields_valid = false;
     if let Some(file) = &cache_file {
         fields_valid = write_repair_fields(plan, &mut |offset, bytes| {
@@ -40,7 +38,7 @@ pub fn commit_null(cache: CacheCommit<'_>, plan: &CacheUpdatePlan) -> std::io::R
 /// Commit cache metadata after the caller successfully patched the output.
 pub fn commit_patch(cache: CacheCommit<'_>, plan: &FastPatchPlan) {
     mark_fast_relink_committed(cache);
-    let (Some(cache_path), Some(out)) = (cache.cache_path(), cache.output_path()) else {
+    let Some(out) = cache.output_path() else {
         return;
     };
     // A writable mapping wins once the commit contains hundreds of fields,
@@ -48,11 +46,11 @@ pub fn commit_patch(cache: CacheCommit<'_>, plan: &FastPatchPlan) {
     // small-batch loop intact; the paired crossover sweep starts the mapped
     // route at 64 patched files.
     if bald_performance_policy::fast_relink::PRODUCTION.mapped_commit(plan.output.files.len())
-        && commit_patch_mapped(cache, plan, cache_path, out)
+        && commit_patch_mapped(cache, plan, out)
     {
         return;
     }
-    let Ok(file) = std::fs::OpenOptions::new().write(true).open(cache_path) else {
+    let Some(file) = loaded_cache_file(cache) else {
         return;
     };
     let mut write = |offset, bytes: &[u8]| write_exact_at(&file, bytes, offset);
@@ -79,10 +77,10 @@ pub fn commit_patch(cache: CacheCommit<'_>, plan: &FastPatchPlan) {
 /// update can only force a later full link.
 pub fn commit_foreign(cache: CacheCommit<'_>, plan: &ForeignChanges) {
     mark_fast_relink_committed(cache);
-    let (Some(cache_path), Some(out)) = (cache.cache_path(), cache.output_path()) else {
+    let Some(out) = cache.output_path() else {
         return;
     };
-    let Ok(file) = std::fs::OpenOptions::new().write(true).open(cache_path) else {
+    let Some(file) = loaded_cache_file(cache) else {
         return;
     };
     let mut write = |offset, bytes: &[u8]| write_exact_at(&file, bytes, offset);
@@ -109,6 +107,13 @@ pub fn commit_foreign(cache: CacheCommit<'_>, plan: &ForeignChanges) {
     if let Some((_, identity)) = stat_path(out) {
         write_commit_marker_best_effort(&file, CacheHeader::output_identity_patch(identity));
     }
+}
+
+/// The cache this link loaded, opened for in-place updates while its path
+/// still names it (see `open_loaded_cache`).
+fn loaded_cache_file(cache: CacheCommit<'_>) -> Option<std::fs::File> {
+    let loaded = cache.read().loaded()?;
+    open_loaded_cache(cache.cache_path()?, loaded.file)
 }
 
 /// The times to record for an input: the ones a stable read already proved,
@@ -224,14 +229,9 @@ fn write_exact_at(file: &std::fs::File, bytes: &[u8], offset: usize) -> bool {
 fn commit_patch_mapped(
     cache_session: CacheCommit<'_>,
     plan: &FastPatchPlan,
-    cache_path: &std::path::Path,
     out: &std::path::Path,
 ) -> bool {
-    let Ok(file) = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(cache_path)
-    else {
+    let Some(file) = loaded_cache_file(cache_session) else {
         return false;
     };
     let Ok(mut cache) = (unsafe { memmap2::MmapMut::map_mut(&file) }) else {

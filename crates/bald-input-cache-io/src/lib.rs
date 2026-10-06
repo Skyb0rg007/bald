@@ -65,6 +65,25 @@ pub fn stat_file(file: &std::fs::File) -> Option<MetadataIdentity> {
     stat_file_timed(file).map(|(identity, _)| identity)
 }
 
+/// Open a loaded cache for in-place updates, but only while `path` still
+/// names the file that was loaded (`loaded`'s device and inode). A cache
+/// renamed over it since, by another link of this output or one sharing the
+/// cache, has its fields elsewhere: writing the old offsets would corrupt it.
+/// The check is on the opened descriptor, so a later rename cannot redirect
+/// the writes.
+pub fn open_loaded_cache(
+    path: &std::path::Path,
+    loaded: MetadataIdentity,
+) -> Option<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .ok()?;
+    let now = stat_file(&file)?;
+    (now.device == loaded.device && now.inode == loaded.inode).then_some(file)
+}
+
 /// `stat_file`, with the timestamps a relink cache records from the same stat.
 pub fn stat_file_timed(file: &std::fs::File) -> Option<(MetadataIdentity, NoteTime)> {
     let metadata = file.metadata().ok()?;
@@ -200,7 +219,25 @@ pub fn read_stable_patch_candidate(
 
 #[cfg(test)]
 mod stable_read_tests {
-    use super::{read_stable_patch_candidate, stat_file, touch_modified};
+    use super::{open_loaded_cache, read_stable_patch_candidate, stat_file, touch_modified};
+
+    #[test]
+    fn loaded_cache_opens_only_while_its_path_names_it() {
+        let path = std::env::temp_dir().join(format!(
+            "bald-loaded-cache-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let replacement = path.with_extension("new");
+        std::fs::write(&path, b"cache").unwrap();
+        let loaded = stat_file(&std::fs::File::open(&path).unwrap()).unwrap();
+        assert!(open_loaded_cache(&path, loaded).is_some());
+        // Another link renames its own cache over the path.
+        std::fs::write(&replacement, b"other").unwrap();
+        std::fs::rename(&replacement, &path).unwrap();
+        assert!(open_loaded_cache(&path, loaded).is_none());
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     #[cfg(target_os = "linux")]

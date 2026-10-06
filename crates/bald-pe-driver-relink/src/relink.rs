@@ -679,7 +679,8 @@ fn commit(
     let cache_file = c
         .cache
         .cache_path()
-        .and_then(|path| std::fs::OpenOptions::new().write(true).open(path).ok())
+        .zip(c.cache.read().loaded())
+        .and_then(|(path, loaded)| bald_input_cache_io::open_loaded_cache(path, loaded.file))
         .ok_or(CACHE)?;
     let result = (|| -> anyhow::Result<()> {
         // Invalidate both argument routes before mutation.

@@ -7,7 +7,9 @@ use bald_input_cache_format::{
     CacheEntryRecord, CacheHeader, CacheNoteRecord, CacheOutputIdentity, Key, MergeScanSec,
     cache_notes_encoded_len, encode_cache_notes,
 };
-use bald_input_cache_io::{mtime_moves_at_writeback, stat_path, touch_modified, write_at};
+use bald_input_cache_io::{
+    mtime_moves_at_writeback, open_loaded_cache, stat_path, touch_modified, write_at,
+};
 use bald_input_cache_state::{
     CacheCommit, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData, Record,
     append_record_merge_scans, args_identity, cache_stale, fast_relink_committed,
@@ -85,13 +87,16 @@ pub fn settle_output_before_release(cache: CacheCommit<'_>) {
 }
 
 /// The output identity to record: the one settled before release, or else
-/// the output's identity after settling it now.
+/// the output's identity after settling it now, which later callers reuse
+/// rather than settle (and so move) the output again.
 fn output_identity(cache: CacheCommit<'_>, out: &Path) -> Option<MetadataIdentity> {
     settled_output(cache.read()).or_else(|| {
         settle_output_best_effort(cache);
-        stat_path(out)
+        let identity = stat_path(out)
             .filter(|(md, _)| md.is_file())
-            .map(|(_, identity)| identity)
+            .map(|(_, identity)| identity)?;
+        record_settled_output(cache, identity);
+        Some(identity)
     })
 }
 
@@ -105,10 +110,16 @@ pub fn finalize_output_best_effort(cache: CacheCommit<'_>) {
     let (Some(cache_path), Some(out)) = (cache.cache_path(), cache.output_path()) else {
         return;
     };
-    let Some(identity) = output_identity(cache, out) else {
+    // A cache this link renamed into place already holds the identity; don't
+    // settle (touch) the output again for nothing then.
+    let Some(file) = cache
+        .read()
+        .loaded()
+        .and_then(|loaded| open_loaded_cache(cache_path, loaded.file))
+    else {
         return;
     };
-    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(cache_path) {
+    if let Some(identity) = output_identity(cache, out) {
         let patch = CacheHeader::output_identity_patch(identity);
         let _ = write_at(&file, patch.bytes(), patch.offset() as u64);
     }

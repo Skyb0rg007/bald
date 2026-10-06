@@ -8,7 +8,7 @@ option where one exists.
 
 | Variable | Values | Effect |
 |---|---|---|
-| `BALD_CACHE` | unset, `0`/`off`, or a path | Uses the default per-output cache, disables caching, or selects a shared cache. |
+| `BALD_CACHE` | unset, `0`/`off`, or a path | Uses the default per-output cache (`<output>.bald-cache`), disables caching, or keeps the cache at that path. Outputs sharing a path reuse parse tables only; see the [compatibility reference](docs/compatibility.md#parse-cache-and-incremental-relinking). |
 | `RAYON_NUM_THREADS` | positive integer | Overrides automatic worker-pool sizing when `--threads` is absent. |
 | `BALD_LTO_ADAPTER` | path | Selects the LLVM LTO adapter, like `--lto-adapter=PATH` (see [the adapter](crates/bald-llvm-lto-adapter/README.md)). |
 | `BALD_LARGE_PAGES` | `0` | Windows only: disables large-page allocation, which is otherwise used when the account may lock pages in memory (see the [README](README.md#usage)). |

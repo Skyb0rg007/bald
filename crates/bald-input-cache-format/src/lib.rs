@@ -651,6 +651,9 @@ pub struct Loaded<'link> {
     pub notes_off: usize,
     /// Base address of the cache mapping, for slice -> file-offset math.
     pub base: usize,
+    /// The mapped file's identity. In-place updates write only to this file:
+    /// another link may have renamed a new cache over the path since.
+    pub file: MetadataIdentity,
     pub bid_off: u64,
     pub bid_len: u32,
     pub bid_kind: u8,
@@ -710,6 +713,11 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
     // SAFETY: standard mmap caveat; a concurrently rewritten cache is
     // replaced by rename, so an open mapping stays consistent.
     let mmap = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+    let metadata = file.metadata().ok()?;
+    #[cfg(unix)]
+    let identity = metadata_identity(&metadata);
+    #[cfg(windows)]
+    let identity = file_identity(&file, &metadata)?;
     let data: &[u8] = &mmap;
     let header = CacheHeader::decode(data)?;
     // Install the cache's NH keys before any name is hashed; if keys were
@@ -784,6 +792,7 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
         );
     }
     Some(Loaded {
+        file: identity,
         index,
         args_hash: header.args_hash,
         rename_args_hash: header.rename_args_hash,

@@ -1,7 +1,7 @@
 use bald_cache_gc_codec::GcPreParts;
 use bald_env::CacheMode;
 use bald_input_cache_format::{CacheHeader, Loaded, MergeScanSec, load};
-use bald_input_cache_io::{mtime_moves_at_writeback, touch_modified, write_at};
+use bald_input_cache_io::{mtime_moves_at_writeback, open_loaded_cache, touch_modified, write_at};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SectionDeletion, SymbolSlot};
 use bald_input_name::{MetadataIdentity, NameHashKeys};
 use bald_input_storage::LinkStorage;
@@ -852,10 +852,13 @@ pub fn open_for_output<'link>(
 /// leaves the previous hint in place, so this operation is deliberately
 /// best-effort.
 pub fn set_recent_fast_relink_best_effort(cache: CacheCommit<'_>, value: bool) {
-    let Some(path) = cache.0.map(CacheSession::cache_path) else {
+    let Some(session) = cache.0 else {
         return;
     };
-    let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) else {
+    let Some(file) = session
+        .loaded()
+        .and_then(|loaded| open_loaded_cache(session.cache_path(), loaded.file))
+    else {
         return;
     };
     let patch = CacheHeader::recent_relink_patch(value);

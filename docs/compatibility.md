@@ -369,8 +369,12 @@ their own sections below.
 ### Parse cache and incremental relinking
 
 - **Parse cache.** `<output>.bald-cache` stores validated parse-derived
-  tables. `BALD_CACHE=0` disables reuse; `BALD_CACHE=/path/shared.cache`
-  shares tables across outputs and concurrent links. Stale or corrupt data
+  tables. `BALD_CACHE=0` disables reuse; `BALD_CACHE=/path/out.cache` keeps
+  the cache at that path instead. One cache describes one output: outputs
+  sharing a path reuse each other's parse tables but never null- or
+  patch-relink, and concurrent links of one output are not supported. A link
+  updates a cache in place only while its path still names the file the link
+  loaded, so a cache renamed over it meanwhile is left intact. Stale data
   triggers a full link. An input counts as unchanged when its size,
   nanosecond mtime, inode and ctime all match what the cache recorded. When
   only the times or inode moved, an XXH3 content check decides. Inputs
