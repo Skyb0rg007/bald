@@ -27,6 +27,9 @@ fn override_sizes(sizes: Option<(u64, Option<u64>)>, reserve: &mut u64, commit: 
     }
 }
 
+/// The most loose objects an incremental link records in detail.
+const MAX_DETAILED_LOOSE_OBJECTS: usize = 4096;
+
 pub fn finish<'link>(
     input_context: &InputContext<'link>,
     request: LinkRequest<'_, '_>,
@@ -160,9 +163,17 @@ pub fn finish<'link>(
                 })
                 .collect();
             let hot = relink::hot_objects(input_context);
+            // Every loose object recorded in detail, with growth slots, costs
+            // tens of KiB of state and image each: Chromium links 20,000.
+            // Past a few thousand only the objects recent patches changed
+            // are; the rest are recorded where they lie, which a first edit
+            // rebuilds from.
+            let loose_hot = loose.len() <= MAX_DETAILED_LOOSE_OBJECTS;
             objects
                 .iter()
-                .filter(|object| loose.contains(&object.name) || hot.contains(&object.name))
+                .filter(|object| {
+                    (loose_hot && loose.contains(&object.name)) || hot.contains(&object.name)
+                })
                 .map(|object| object.name.clone())
                 .collect()
         }),
