@@ -68,3 +68,26 @@ impl SectionCopyRecord {
 }
 
 const _: [(); 24] = [(); std::mem::size_of::<SectionCopyRecord>()];
+
+/// One byte range relaxation deleted from a copied input section: the patch
+/// path maps the input onto the output through these.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SectionDeletion {
+    pub section: SectionId,
+    pub start: u32,
+    pub len: u32,
+}
+
+impl SectionDeletion {
+    #[inline]
+    pub const fn new(section: SectionId, start: u32, len: u32) -> Self {
+        Self {
+            section,
+            start,
+            len,
+        }
+    }
+}
+
+const _: [(); 12] = [(); std::mem::size_of::<SectionDeletion>()];

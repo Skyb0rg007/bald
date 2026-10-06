@@ -223,6 +223,7 @@ pub fn record<'link>(
             mergescan: Vec::new(),
             data,
             jobs: Vec::new(),
+            deletions: Vec::new(),
             sym_slots: Vec::new(),
             fde_slots: Vec::new(),
             dynsym_slots: Vec::new(),
@@ -336,7 +337,7 @@ fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Resu
     layout.take(paths_len)?;
     layout.align(align_of::<GsymMeta>())?;
     // Patch blobs, one per record (None when the object is ineligible:
-    // riscv, malformed, or nothing was recorded for it). Fingerprinting
+    // LoongArch, malformed, or nothing was recorded for it). Fingerprinting
     // hashes the inputs again: cheap here, in the lingering child, and what
     // makes shape-preserving patches provable later. Each fingerprint is
     // encoded and dropped at once; holding all of a big link's at a time
@@ -360,6 +361,7 @@ fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Resu
             let plan = PatchBlobPlan::new(PatchBlobInputs {
                 fingerprint: &fingerprint,
                 jobs: &r.jobs,
+                deletions: &r.deletions,
                 symtab_slots: &r.sym_slots,
                 dynsym_slots: &r.dynsym_slots,
                 fde_slots: &r.fde_slots,

@@ -437,6 +437,12 @@ pub fn patch_output(
                 }
                 refill(&mut map, patch.output().end(), patch.slot().end());
             }
+            ValidatedPatchOperation::Gaps(patch) => {
+                for copy in patch.copies() {
+                    map[copy.output().as_range()].copy_from_slice(copy.input());
+                }
+                refill(&mut map, patch.output().end(), patch.slot().end());
+            }
             ValidatedPatchOperation::FieldWrite(write) => {
                 apply_validated_write(&mut map, write);
             }

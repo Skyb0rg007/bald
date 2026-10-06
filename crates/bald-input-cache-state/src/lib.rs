@@ -2,7 +2,7 @@ use bald_cache_gc_codec::GcPreParts;
 use bald_env::CacheMode;
 use bald_input_cache_format::{CacheHeader, Loaded, MergeScanSec, load};
 use bald_input_cache_io::{mtime_moves_at_writeback, touch_modified, write_at};
-use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SymbolSlot};
+use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SectionDeletion, SymbolSlot};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
@@ -213,6 +213,8 @@ pub struct Record<'link> {
     /// Output placements of this file's copied sections, recorded by the
     /// write phase.
     pub jobs: Vec<SectionCopyRecord>,
+    /// Relaxation deletions in those sections, recorded with them.
+    pub deletions: Vec<SectionDeletion>,
     /// (input symbol index, output symtab entry index), recorded by the
     /// write phase for the st_size drift repair.
     pub sym_slots: Vec<SymbolSlot<SymbolTableId>>,
@@ -563,9 +565,13 @@ pub fn record_jobs(
     cache: CacheRecorder<'_>,
     record: Option<CacheRecordId>,
     jobs: Vec<SectionCopyRecord>,
+    deletions: Vec<SectionDeletion>,
 ) {
     if let (Some(session), Some(record)) = (cache.0, record) {
-        session.with_record_mut(record, |record| record.jobs = jobs);
+        session.with_record_mut(record, |record| {
+            record.jobs = jobs;
+            record.deletions = deletions;
+        });
     }
 }
 

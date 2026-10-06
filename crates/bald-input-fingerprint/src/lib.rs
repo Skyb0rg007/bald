@@ -1,9 +1,18 @@
 use bald_elf::{
     Arch, ET_REL, GRP_COMDAT, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE,
-    R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
-    R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64, SHF_ALLOC,
-    SHF_COMPRESSED, SHF_EXECINSTR, SHF_MERGE, SHT_CREL, SHT_GROUP, SHT_NOBITS, SHT_NOTE,
-    SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
+    R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64,
+    R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_ALIGN, R_RISCV_BRANCH,
+    R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20, R_RISCV_HI20, R_RISCV_JAL, R_RISCV_LO12_I,
+    R_RISCV_LO12_S, R_RISCV_NONE, R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S,
+    R_RISCV_RELAX, R_RISCV_RVC_BRANCH, R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SET6,
+    R_RISCV_SET8, R_RISCV_SET16, R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8,
+    R_RISCV_SUB16, R_RISCV_SUB32, R_RISCV_SUB64, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20,
+    R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20,
+    R_RISCV_TLSDESC_LOAD_LO12, R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I,
+    R_RISCV_TPREL_LO12_S, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_DTPOFF32,
+    R_X86_64_DTPOFF64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64, SHF_ALLOC, SHF_COMPRESSED,
+    SHF_EXECINSTR, SHF_MERGE, SHT_CREL, SHT_GROUP, SHT_NOBITS, SHT_NOTE, SHT_PROGBITS, SHT_REL,
+    SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
 };
 
 use bald_binary_read::read_u64_le as rd_u64;
@@ -66,22 +75,74 @@ fn win_range(off: usize, len: usize) -> (usize, usize) {
 /// whose width this table does not know.
 fn field_width(arch: Arch, rtype: u32) -> Option<usize> {
     Some(match (arch, rtype) {
-        (Arch::X86_64, R_X86_64_NONE) | (Arch::Aarch64, R_AARCH64_NONE) => 0,
-        (Arch::Aarch64, R_AARCH64_ABS16 | R_AARCH64_PREL16) => 2,
+        (Arch::X86_64, R_X86_64_NONE)
+        | (Arch::Aarch64, R_AARCH64_NONE)
+        | (Arch::Riscv64, R_RISCV_NONE) => 0,
+        // SET6/SUB6 rewrite the low six bits of a byte whose top two the
+        // window then covers as input.
+        (
+            Arch::Riscv64,
+            R_RISCV_ADD8 | R_RISCV_SUB8 | R_RISCV_SET8 | R_RISCV_SET6 | R_RISCV_SUB6,
+        ) => 1,
+        (Arch::Aarch64, R_AARCH64_ABS16 | R_AARCH64_PREL16)
+        | (Arch::Riscv64, R_RISCV_ADD16 | R_RISCV_SUB16 | R_RISCV_SET16) => 2,
         (Arch::X86_64, R_X86_64_32 | R_X86_64_32S | R_X86_64_PC32 | R_X86_64_DTPOFF32)
-        | (Arch::Aarch64, R_AARCH64_ABS32 | R_AARCH64_PREL32) => 4,
+        | (Arch::Aarch64, R_AARCH64_ABS32 | R_AARCH64_PREL32)
+        | (
+            Arch::Riscv64,
+            R_RISCV_32 | R_RISCV_32_PCREL | R_RISCV_ADD32 | R_RISCV_SUB32 | R_RISCV_SET32,
+        ) => 4,
         (Arch::X86_64, R_X86_64_64 | R_X86_64_PC64 | R_X86_64_DTPOFF64)
-        | (Arch::Aarch64, R_AARCH64_ABS64 | R_AARCH64_PREL64) => 8,
+        | (Arch::Aarch64, R_AARCH64_ABS64 | R_AARCH64_PREL64)
+        | (Arch::Riscv64, R_RISCV_64 | R_RISCV_ADD64 | R_RISCV_SUB64) => 8,
         _ => return None,
+    })
+}
+
+/// Bytes from a riscv64 relocation's offset that linking reads or writes in
+/// an allocated section. Unlike x86-64, nothing reaches outside the
+/// relocated instruction (or, for a call, the `auipc+jalr` pair) — relaxing
+/// decides from relocations and addresses, and rewrites or deletes only
+/// those bytes — so the window is exact. ALIGN is sized by its addend.
+fn riscv_alloc_width(rtype: u32) -> Option<usize> {
+    Some(match rtype {
+        R_RISCV_RELAX => 0,
+        R_RISCV_CALL | R_RISCV_CALL_PLT => 8,
+        R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP => 2,
+        R_RISCV_BRANCH
+        | R_RISCV_JAL
+        | R_RISCV_HI20
+        | R_RISCV_LO12_I
+        | R_RISCV_LO12_S
+        | R_RISCV_PCREL_HI20
+        | R_RISCV_PCREL_LO12_I
+        | R_RISCV_PCREL_LO12_S
+        | R_RISCV_GOT_HI20
+        | R_RISCV_TLS_GOT_HI20
+        | R_RISCV_TLS_GD_HI20
+        | R_RISCV_TPREL_HI20
+        | R_RISCV_TPREL_ADD
+        | R_RISCV_TPREL_LO12_I
+        | R_RISCV_TPREL_LO12_S
+        | R_RISCV_TLSDESC_HI20
+        | R_RISCV_TLSDESC_LOAD_LO12
+        | R_RISCV_TLSDESC_ADD_LO12
+        | R_RISCV_TLSDESC_CALL => 4,
+        // The longest ULEB128 a 64-bit value takes; its own continuation
+        // bits, inside the window, say where it ends.
+        R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => 10,
+        _ => return field_width(Arch::Riscv64, rtype),
     })
 }
 
 /// The section bytes a patch restores from the old output rather than copies
 /// from the new input, sorted by start. In allocated sections relaxation may
 /// rewrite bytes around a relocated field, so each relocation gets
-/// `win_range`. Nothing relaxes non-allocated (debug) sections: there the
-/// linker writes only the field, so a source MD5 or line number next to it
-/// can still change without forcing a full link.
+/// `win_range`; a riscv64 `R_RISCV_ALIGN` covers its whole NOP run, which
+/// relaxation may shorten. Every byte riscv64 relaxation deletes or rewrites
+/// therefore lies in a window. Nothing relaxes non-allocated (debug)
+/// sections: there the linker writes only the field, so a source MD5 or line
+/// number next to it can still change without forcing a full link.
 pub fn relocation_windows(
     arch: Arch,
     records: &[u8],
@@ -91,28 +152,50 @@ pub fn relocation_windows(
     let records = records.as_chunks::<24>().0;
     windows_of(
         arch,
-        records
-            .iter()
-            .map(|record| Some((rd_u64(record, 0)?, rd_u64(record, 8)? as u32))),
+        records.iter().map(|record| {
+            Some((
+                rd_u64(record, 0)?,
+                rd_u64(record, 8)? as u32,
+                rd_u64(record, 16)?,
+            ))
+        }),
         section_len,
         alloc,
     )
 }
 
-/// `relocation_windows` over (offset, type) pairs.
+/// `relocation_windows` over (offset, type, addend) triples.
 fn windows_of(
     arch: Arch,
-    relocations: impl ExactSizeIterator<Item = Option<(u64, u32)>>,
+    relocations: impl ExactSizeIterator<Item = Option<(u64, u32, u64)>>,
     section_len: usize,
     alloc: bool,
 ) -> Option<Vec<(usize, usize)>> {
     let mut windows = Vec::with_capacity(relocations.len());
     for relocation in relocations {
-        let (offset, rtype) = relocation?;
+        let (offset, rtype, addend) = relocation?;
         let offset = usize::try_from(offset).ok()?;
-        let width = (!alloc).then(|| field_width(arch, rtype)).flatten();
+        if alloc && arch == Arch::Riscv64 && rtype == R_RISCV_ALIGN {
+            let end = usize::try_from(addend)
+                .ok()
+                .and_then(|padding| offset.checked_add(padding))
+                .filter(|&end| end <= section_len)?;
+            if end > offset {
+                windows.push((offset, end));
+            }
+            continue;
+        }
+        let riscv_alloc = alloc && arch == Arch::Riscv64;
+        let width = if riscv_alloc {
+            riscv_alloc_width(rtype)
+        } else {
+            (!alloc).then(|| field_width(arch, rtype)).flatten()
+        };
         windows.push(match width {
             Some(0) => continue,
+            Some(10) if riscv_alloc && offset < section_len => {
+                (offset, offset.saturating_add(10).min(section_len))
+            }
             Some(width) => {
                 let end = offset
                     .checked_add(width)
@@ -374,13 +457,13 @@ fn fingerprint_keeping(
     let view = Elf64View::parse(data).ok()?;
     let arch = Arch::from_machine(view.machine())?;
     // Not ET_REL, or an architecture the in-place patch path does not
-    // handle: riscv and LoongArch relaxation delete bytes, and ELFCLASS32
-    // inputs arrive widened, so their cached fingerprint would describe a
-    // file that is not on disk. ppc64 rewrites instructions around calls and
-    // TLS sequences depending on what they reach, which a fixed-slot patch
-    // cannot revisit.
+    // handle: LoongArch relaxation deletes bytes the cache does not record
+    // (riscv64's deletions are recorded and confined to windows), and
+    // ELFCLASS32 inputs arrive widened, so their cached fingerprint would
+    // describe a file that is not on disk. ppc64 rewrites instructions
+    // around calls and TLS sequences depending on what they reach, which a
+    // fixed-slot patch cannot revisit.
     if view.object_type() != ET_REL
-        || arch.is_riscv()
         || arch.is_loongarch()
         || arch.is_32bit()
         || arch == Arch::Ppc64
@@ -497,7 +580,9 @@ fn fingerprint_keeping(
             let windows = if table.sh_type == SHT_CREL {
                 // The cache keeps decoded records only when it snapshots them.
                 let relas = decode_crel(bytes_of(table.body))?;
-                let pairs = relas.iter().map(|r| Some((r.r_offset, r.r_info as u32)));
+                let pairs = relas
+                    .iter()
+                    .map(|r| Some((r.r_offset, r.r_info as u32, r.r_addend as u64)));
                 let windows = windows_of(arch, pairs, len, alloc)?;
                 rela = keep_decoded.then(|| RelaRecords::from_crel(&relas));
                 windows
@@ -580,4 +665,45 @@ fn fingerprint_keeping(
         secs,
         rela_target,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn windows(
+        arch: Arch,
+        relocations: &[(u64, u32, u64)],
+        alloc: bool,
+    ) -> Option<Vec<(usize, usize)>> {
+        let records: Vec<u8> = relocations
+            .iter()
+            .flat_map(|&(offset, rtype, addend)| {
+                [offset, u64::from(rtype), addend].map(u64::to_le_bytes)
+            })
+            .flatten()
+            .collect();
+        relocation_windows(arch, &records, 64, alloc)
+    }
+
+    #[test]
+    fn riscv64_windows_cover_exactly_what_linking_touches() {
+        let relocations = [
+            (8, R_RISCV_CALL_PLT, 0),
+            (8, R_RISCV_RELAX, 0),
+            (20, R_RISCV_ALIGN, 14),
+            (40, R_RISCV_RVC_JUMP, 0),
+            (44, R_RISCV_SET_ULEB128, 0),
+            (60, R_RISCV_SUB_ULEB128, 0),
+        ];
+        let exact = [(8, 16), (20, 34), (40, 42), (44, 54), (60, 64)];
+        assert_eq!(windows(Arch::Riscv64, &relocations, true).unwrap(), exact);
+        // x86-64 keeps the wide relaxation reach.
+        assert_eq!(
+            windows(Arch::X86_64, &[(8, 4, 0)], true).unwrap(),
+            [(0, 24)]
+        );
+        // ALIGN padding past the section end is malformed.
+        assert!(windows(Arch::Riscv64, &[(60, R_RISCV_ALIGN, 6)], true).is_none());
+    }
 }

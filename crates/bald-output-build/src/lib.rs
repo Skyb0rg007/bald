@@ -7,7 +7,7 @@ use rayon::prelude::*;
 use bald_elf::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
 use bald_elf_abi::Chdr;
 use bald_input_cache_state as cache;
-use bald_input_cache_types::SectionCopyRecord;
+use bald_input_cache_types::{SectionCopyRecord, SectionDeletion};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -375,6 +375,7 @@ pub fn build_jobs<'link>(
             });
             let mut n = 0usize;
             let mut file_jobs = Vec::new();
+            let mut file_dels = Vec::new();
             for (shndx, shdr) in obj.sections.iter().enumerate() {
                 let p = &layout.placements[file_idx][shndx];
                 let Some(output_section) = p.out_sec.output_section() else {
@@ -429,15 +430,20 @@ pub fn build_jobs<'link>(
                 counts[output_section.index()] += 1;
                 n += 1;
                 if record {
-                    file_jobs.push(SectionCopyRecord::new(
-                        SectionId::from_usize_unchecked(shndx),
-                        out_off,
-                        size,
-                    ));
+                    let section = SectionId::from_usize_unchecked(shndx);
+                    file_jobs.push(SectionCopyRecord::new(section, out_off, size));
+                    let input = InputSectionId::from_usize_unchecked(file_idx, shndx);
+                    file_dels.extend(
+                        layout
+                            .deletions
+                            .ranges(input)
+                            .iter()
+                            .map(|&(start, len)| SectionDeletion::new(section, start, len)),
+                    );
                 }
             }
             if record && !file_jobs.is_empty() {
-                cache::record_jobs(cache_session, obj.cache_record, file_jobs);
+                cache::record_jobs(cache_session, obj.cache_record, file_jobs, file_dels);
             }
             // SAFETY: slots 0..n were each initialized exactly once above;
             // slots n.. are never exposed.
@@ -583,6 +589,7 @@ fn build_sparse_jobs(
         .map(|(fi, object)| {
             let mut jobs = Vec::new();
             let mut records = Vec::new();
+            let mut deletions = Vec::new();
             for (si, section) in object.sections.iter().enumerate() {
                 let placement = &layout.placements[fi][si];
                 let Some(output_id) = placement.out_sec.output_section() else {
@@ -609,15 +616,19 @@ fn build_sparse_jobs(
                     },
                 ));
                 if record {
-                    records.push(SectionCopyRecord::new(
-                        SectionId::from_usize_unchecked(si),
-                        offset,
-                        size,
-                    ));
+                    let section = SectionId::from_usize_unchecked(si);
+                    records.push(SectionCopyRecord::new(section, offset, size));
+                    deletions.extend(
+                        layout
+                            .deletions
+                            .ranges(input)
+                            .iter()
+                            .map(|&(start, len)| SectionDeletion::new(section, start, len)),
+                    );
                 }
             }
             if record && !records.is_empty() {
-                cache::record_jobs(cache_session, object.cache_record, records);
+                cache::record_jobs(cache_session, object.cache_record, records, deletions);
             }
             jobs
         })

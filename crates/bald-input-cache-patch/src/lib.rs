@@ -13,8 +13,9 @@
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_elf::{
     Arch, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE, R_AARCH64_PREL16,
-    R_AARCH64_PREL32, R_AARCH64_PREL64, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_NONE,
-    R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
+    R_AARCH64_PREL32, R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_NONE,
+    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64,
+    R_X86_64_PLT32,
 };
 use bald_elf64_view::Elf64View;
 use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
@@ -34,6 +35,12 @@ pub enum PatchMode {
         windows: Vec<PatchWindow>,
         zero_to: u64,
     },
+    /// Same size in a section relaxation shrank: copy each span of new
+    /// bytes outside the windows to where the deletions put it. Every
+    /// deleted byte lies in a window, and the output's window bytes are
+    /// already the ones a full relink writes, so they stay. `zero_to` as for
+    /// `Window`.
+    Gaps { copies: Vec<GapCopy>, zero_to: u64 },
     /// Small in-place field repairs in the output — st_size in the symtab,
     /// pc_range in the rebuilt .eh_frame. Runs alongside the section patches.
     FieldWrites { writes: Vec<FieldWrite> },
@@ -69,6 +76,53 @@ impl PatchWindow {
 
 const _: [(); std::mem::size_of::<(usize, usize)>()] = [(); std::mem::size_of::<PatchWindow>()];
 
+/// New input bytes `input_start..input_end` (section-relative) belong at
+/// `output_start` in the section's relaxed output.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GapCopy {
+    pub input_start: usize,
+    pub input_end: usize,
+    pub output_start: usize,
+}
+
+/// The spans outside merged `windows` of a `len`-byte section, placed past
+/// the bytes `deletions` removed before them. `None` unless every deletion
+/// lies inside one window, which is what keeps the gaps verbatim.
+fn gap_copies(
+    windows: &[PatchWindow],
+    deletions: &[(u32, u32)],
+    len: usize,
+) -> Option<Vec<GapCopy>> {
+    let mut copies = Vec::with_capacity(windows.len() + 1);
+    let (mut at, mut removed, mut next) = (0usize, 0usize, 0usize);
+    for window in windows.iter().chain([&PatchWindow {
+        start: len,
+        end: len,
+    }]) {
+        if window.start > at {
+            copies.push(GapCopy {
+                input_start: at,
+                input_end: window.start,
+                output_start: at.checked_sub(removed)?,
+            });
+        }
+        while let Some(&(start, count)) = deletions.get(next) {
+            let (start, end) = (start as usize, start as usize + count as usize);
+            if start >= window.end && window.end < len {
+                break;
+            }
+            if start < window.start || end > window.end {
+                return None;
+            }
+            removed += count as usize;
+            next += 1;
+        }
+        at = at.max(window.end);
+    }
+    Some(copies)
+}
+
 /// Whether a placed section's new bytes equal the output's outside its
 /// relocation windows, whose input bytes the window hash covers. Anything
 /// unprovable counts as a change, which a window patch then rewrites.
@@ -77,9 +131,13 @@ fn matches_output(
     sec: &SecFp,
     data: &[u8],
     job: Option<&(u64, u64)>,
+    deletions: Option<&Vec<(u32, u32)>>,
     output: &[u8],
 ) -> bool {
     let len = sec.body.len;
+    if let Some(deletions) = deletions {
+        return matches_relaxed_output(arch, sec, data, job, deletions, output).unwrap_or(false);
+    }
     let Some(&(out_off, _)) = job.filter(|&&(_, size)| size == len as u64) else {
         return false;
     };
@@ -108,6 +166,38 @@ fn matches_output(
         at = at.max(end);
     }
     input[at..] == out[at..]
+}
+
+/// `matches_output` for a section relaxation shrank: each gap between
+/// windows is compared where the deletions moved it.
+fn matches_relaxed_output(
+    arch: bald_elf::Arch,
+    sec: &SecFp,
+    data: &[u8],
+    job: Option<&(u64, u64)>,
+    deletions: &[(u32, u32)],
+    output: &[u8],
+) -> Option<bool> {
+    let len = sec.body.len;
+    let &(out_off, size) = job?;
+    let input = data.get(sec.body.offset..sec.body.offset.checked_add(len)?)?;
+    let out = output.get(usize::try_from(out_off).ok()?..)?;
+    let windows = merged_windows(relocation_windows(
+        arch,
+        sec.rela.as_ref()?.bytes(data)?,
+        len,
+        sec.alloc,
+    )?);
+    let copies = gap_copies(&windows, deletions, len)?;
+    let removed: u64 = deletions.iter().map(|&(_, count)| u64::from(count)).sum();
+    if size != (len as u64).checked_sub(removed)? {
+        return Some(false);
+    }
+    Some(copies.iter().all(|copy| {
+        let span = copy.input_end - copy.input_start;
+        out.get(copy.output_start..copy.output_start + span)
+            == Some(&input[copy.input_start..copy.input_end])
+    }))
 }
 
 /// Merge sorted restore windows. Relocations closer than a window apart
@@ -402,7 +492,14 @@ pub fn build_patch_file(
             SectionCheck::Output => {
                 !size_drift
                     && sec.winhash == pb.winhash[i]
-                    && matches_output(fp.arch, sec, &data, pb.jobs.get(&section), output)
+                    && matches_output(
+                        fp.arch,
+                        sec,
+                        &data,
+                        pb.jobs.get(&section),
+                        pb.deletions.get(&section),
+                        output,
+                    )
             }
             SectionCheck::Hashed => sec.sechash == pb.sechash[i] && !size_drift,
         };
@@ -457,6 +554,42 @@ pub fn build_patch_file(
             // Same size AND untouched relocation windows: the stage-2
             // window-restore patch (valid for every relocation type —
             // restored windows carry the relaxation rewrites verbatim).
+            let zero_to = |size| {
+                if pb.incremental && cached.incremental && pb.flags[i] & 2 != 0 {
+                    incremental_slot_of(size)
+                } else {
+                    0
+                }
+            };
+            if let Some(deletions) = pb.deletions.get(&section) {
+                // Relaxation decides from relocations and addresses alone,
+                // both unchanged, so it deletes the same ranges again.
+                let windows = merged_windows(relocation_windows(
+                    fp.arch,
+                    sec.rela.as_ref()?.bytes(&data)?,
+                    sec.body.len,
+                    sec.alloc,
+                )?);
+                let removed: u64 = deletions.iter().map(|&(_, count)| u64::from(count)).sum();
+                if job_size != (sec.body.len as u64).checked_sub(removed)? {
+                    return None;
+                }
+                patched[i] = true;
+                secs.push(PatchSec {
+                    out_off: Some(out_off),
+                    size: job_size,
+                    src_off: sec.body.offset,
+                    mode: PatchMode::Gaps {
+                        copies: gap_copies(&windows, deletions, sec.body.len)?,
+                        zero_to: zero_to(job_size),
+                    },
+                    sechash_field_off,
+                    new_sechash: sec.sechash,
+                    winhash_field_off,
+                    new_winhash: sec.winhash,
+                });
+                continue;
+            }
             if job_size != sec.body.len as u64 {
                 return None;
             }
@@ -472,17 +605,15 @@ pub fn build_patch_file(
             // A padded section may hold longer content from an earlier
             // resize patch; the copy only covers the layout size, so the
             // slot tail must be re-zeroed to match a scratch link.
-            let zero_to = if pb.incremental && cached.incremental && pb.flags[i] & 2 != 0 {
-                incremental_slot_of(job_size)
-            } else {
-                0
-            };
             patched[i] = true;
             secs.push(PatchSec {
                 out_off: Some(out_off),
                 size: job_size,
                 src_off: sec.body.offset,
-                mode: PatchMode::Window { windows, zero_to },
+                mode: PatchMode::Window {
+                    windows,
+                    zero_to: zero_to(job_size),
+                },
                 sechash_field_off,
                 new_sechash: sec.sechash,
                 winhash_field_off,
@@ -541,8 +672,15 @@ pub fn build_patch_file(
                 return None;
             }
             let rtype = rd_u32(o, 8)?;
+            // riscv64 admits no R_RISCV_RELAX or R_RISCV_ALIGN here: moved,
+            // they could relax where the old content did not.
             let kind = match (fp.arch, rtype) {
-                (Arch::X86_64, R_X86_64_NONE) | (Arch::Aarch64, R_AARCH64_NONE) => continue,
+                (Arch::X86_64, R_X86_64_NONE)
+                | (Arch::Aarch64, R_AARCH64_NONE)
+                | (Arch::Riscv64, R_RISCV_NONE) => continue,
+                (Arch::Riscv64, R_RISCV_64) => PatchReloc::Abs(8),
+                (Arch::Riscv64, R_RISCV_32) => PatchReloc::Abs(4),
+                (Arch::Riscv64, R_RISCV_32_PCREL) => PatchReloc::Pc(4),
                 (Arch::X86_64, R_X86_64_64) => PatchReloc::Abs(8),
                 (Arch::X86_64, R_X86_64_32 | R_X86_64_32S) => PatchReloc::Abs(4),
                 (Arch::X86_64, R_X86_64_PC32 | R_X86_64_PLT32) => PatchReloc::Pc(4),
@@ -735,6 +873,8 @@ pub fn build_patch_file(
                     }
                     (Arch::Aarch64, R_AARCH64_ABS64 | R_AARCH64_PREL64) => 8,
                     (Arch::Aarch64, R_AARCH64_ABS32 | R_AARCH64_PREL32) => 4,
+                    (Arch::Riscv64, R_RISCV_64) => 8,
+                    (Arch::Riscv64, R_RISCV_32 | R_RISCV_32_PCREL) => 4,
                     _ => return None,
                 };
                 relas.push((rd_u64(r, 0)?, width));
@@ -807,4 +947,36 @@ pub fn build_patch_file(
         new_chash,
         verified_mtime_ns,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spans(copies: &[GapCopy]) -> Vec<(usize, usize, usize)> {
+        let span = |c: &GapCopy| (c.input_start, c.input_end, c.output_start);
+        copies.iter().map(span).collect()
+    }
+
+    #[test]
+    fn gaps_move_past_deletions_inside_windows() {
+        let windows = [
+            PatchWindow { start: 4, end: 12 },
+            PatchWindow { start: 20, end: 40 },
+        ];
+        // A relaxed call's jalr, then ALIGN padding cut to 6 bytes.
+        let copies = gap_copies(&windows, &[(8, 4), (26, 14)], 48).unwrap();
+        assert_eq!(spans(&copies), [(0, 4, 0), (12, 20, 8), (40, 48, 22)]);
+        assert_eq!(
+            spans(&gap_copies(&windows[..1], &[], 12).unwrap()),
+            [(0, 4, 0)]
+        );
+    }
+
+    #[test]
+    fn deletions_outside_a_window_refuse_the_patch() {
+        let windows = [PatchWindow { start: 4, end: 12 }];
+        assert!(gap_copies(&windows, &[(14, 2)], 32).is_none());
+        assert!(gap_copies(&windows, &[(10, 4)], 32).is_none());
+    }
 }

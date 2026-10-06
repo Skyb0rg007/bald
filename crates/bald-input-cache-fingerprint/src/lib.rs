@@ -1,7 +1,7 @@
 use bald_elf::Arch;
 
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
-use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SymbolSlot};
+use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SectionDeletion, SymbolSlot};
 use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolTableId};
 use rustc_hash::FxHashMap;
 
@@ -16,7 +16,9 @@ use bald_input_fingerprint::{Fingerprint, SectionCheck};
 /// rela_off u32[nsec] pad8 (blob-relative, 0 = no snapshot) and rela_len
 /// u32[nsec] pad8, symbol sizes u32[nsyms] pad8, symtab and dynsym slots (u32
 /// input, u32 output), FDEs (u32 in_off, u32 len, u64 out_off), jobs (u32
-/// shndx, u32 size, u64 out_off), then 8-aligned rela snapshots. Snapshots
+/// shndx, u32 size, u64 out_off), for riscv64 only the relaxation deletions
+/// (u32 count pad8, then u32 shndx, u32 start, u32 len each, pad8), then
+/// 8-aligned rela snapshots. Snapshots
 /// are recorded only for eligible sections under --incremental: the
 /// size-drift patcher needs the OLD relocation records (offsets, infos,
 /// addends) to transplant values, and the old object is gone by then.
@@ -56,6 +58,7 @@ impl PatchBlobHeader {
         let arch = match flags >> 1 {
             1 => Arch::X86_64,
             2 => Arch::Aarch64,
+            3 => Arch::Riscv64,
             _ => return None,
         };
         let symtab_idx = match cursor.read_u16_le()? {
@@ -117,7 +120,8 @@ impl PatchBlobHeader {
         let arch_tag = match self.arch {
             Arch::X86_64 => 1,
             Arch::Aarch64 => 2,
-            _ => unreachable!("only x86-64 and aarch64 fingerprints are written"),
+            Arch::Riscv64 => 3,
+            _ => unreachable!("only x86-64, aarch64 and riscv64 fingerprints are written"),
         };
         bytes[offset] = self.has_dynsym as u8 | arch_tag << 1;
         offset += 1;
@@ -145,6 +149,8 @@ impl PatchBlobHeader {
 pub struct PatchBlobInputs<'a> {
     pub fingerprint: &'a Fingerprint,
     pub jobs: &'a [SectionCopyRecord],
+    /// Relaxation deletions in the jobs' sections, sorted per section.
+    pub deletions: &'a [SectionDeletion],
     pub symtab_slots: &'a [SymbolSlot<SymbolTableId>],
     pub dynsym_slots: &'a [SymbolSlot<DynamicSymbolId>],
     pub fde_slots: &'a [FdeOutputSlot],
@@ -168,6 +174,7 @@ struct PatchBlobLayout {
     dynsym_slots: usize,
     fdes: usize,
     jobs: usize,
+    deletions: usize,
     snapshots: usize,
     encoded_len: usize,
 }
@@ -187,6 +194,7 @@ impl<'a> PatchBlobPlan<'a> {
         let PatchBlobInputs {
             fingerprint: fp,
             jobs,
+            deletions,
             symtab_slots,
             dynsym_slots,
             incremental,
@@ -211,7 +219,15 @@ impl<'a> PatchBlobPlan<'a> {
             u32::try_from(count).ok()?;
         }
         let relocated = fp.secs.iter().filter(|section| section.relocated).count();
-        if !matches!(fp.arch, Arch::X86_64 | Arch::Aarch64)
+        // Only riscv64 blobs carry deletions; elsewhere a section that lost
+        // bytes keeps its smaller job size, which no patch accepts.
+        let deletions = if fp.arch == Arch::Riscv64 {
+            deletions
+        } else {
+            &[]
+        };
+        if !matches!(fp.arch, Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64)
+            || u32::try_from(deletions.len()).is_err()
             || jobs.iter().any(|job| u32::try_from(job.size).is_err())
             || fp
                 .symtab_idx
@@ -275,6 +291,12 @@ impl<'a> PatchBlobPlan<'a> {
         let dynsym_slots_offset = take(&mut cursor, dynsym_slots.len().checked_mul(8)?)?;
         let fdes = take(&mut cursor, nfdes.checked_mul(16)?)?;
         let jobs_offset = take(&mut cursor, jobs.len().checked_mul(16)?)?;
+        let deletion_table = if fp.arch == Arch::Riscv64 {
+            deletions.len().checked_mul(12)?.checked_add(8)?
+        } else {
+            0
+        };
+        let deletions_offset = take(&mut cursor, deletion_table)?;
         cursor = cursor.checked_next_multiple_of(8)?;
         let snapshots = take(&mut cursor, snapshot_len)?;
         if cursor > u32::MAX as usize {
@@ -315,6 +337,7 @@ impl<'a> PatchBlobPlan<'a> {
                 dynsym_slots: dynsym_slots_offset,
                 fdes,
                 jobs: jobs_offset,
+                deletions: deletions_offset,
                 snapshots,
                 encoded_len: cursor,
             },
@@ -337,6 +360,7 @@ impl<'a> PatchBlobPlan<'a> {
         let PatchBlobInputs {
             fingerprint: fp,
             jobs,
+            deletions,
             symtab_slots,
             dynsym_slots,
             fde_slots,
@@ -433,6 +457,16 @@ impl<'a> PatchBlobPlan<'a> {
                 &job.output_offset.to_le_bytes(),
             )?;
         }
+        if fp.arch == Arch::Riscv64 {
+            let at = self.layout.deletions;
+            write(buf, at, &u32::try_from(deletions.len()).ok()?.to_le_bytes())?;
+            for (i, deletion) in deletions.iter().enumerate() {
+                let offset = at.checked_add(8)?.checked_add(i.checked_mul(12)?)?;
+                write(buf, offset, &deletion.section.get().to_le_bytes())?;
+                write(buf, offset.checked_add(4)?, &deletion.start.to_le_bytes())?;
+                write(buf, offset.checked_add(8)?, &deletion.len.to_le_bytes())?;
+            }
+        }
         let mut snapshot_offset = self.layout.snapshots;
         for (i, s) in fp.secs.iter().enumerate() {
             let (ro, rl) = match (incremental && s.eligible, &s.rela) {
@@ -517,6 +551,9 @@ pub struct PatchBlobView<'a> {
     rela_snap: Vec<(u32, u32)>,
     /// shndx -> (out_off, size)
     pub jobs: FxHashMap<SectionId, (u64, u64)>,
+    /// shndx -> the (start, len) ranges relaxation deleted, sorted and
+    /// disjoint. Absent for sections that lost nothing.
+    pub deletions: FxHashMap<SectionId, Vec<(u32, u32)>>,
     blob: &'a [u8],
 }
 
@@ -710,6 +747,27 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         );
         off += 16;
     }
+    let mut deletions: FxHashMap<SectionId, Vec<(u32, u32)>> = FxHashMap::default();
+    if header.arch == Arch::Riscv64 {
+        let count = rd_u32(blob, off)? as usize;
+        off = off.checked_add(8)?;
+        fits(off, count.checked_mul(12)?)?;
+        for _ in 0..count {
+            let section = SectionId::from_u32(rd_u32(blob, off)?);
+            let (start, len) = (rd_u32(blob, off + 4)?, rd_u32(blob, off + 8)?);
+            let ranges = deletions.entry(section).or_default();
+            // Sorted and disjoint, or the input-to-output map is not one.
+            if len == 0
+                || ranges
+                    .last()
+                    .is_some_and(|&(prev, plen)| u64::from(prev) + u64::from(plen) > start.into())
+            {
+                return None;
+            }
+            ranges.push((start, len));
+            off += 12;
+        }
+    }
     let snapshots = if header.incremental { nsec } else { 0 };
     let rela_snap: Vec<(u32, u32)> = (0..snapshots)
         .map(|i| {
@@ -755,6 +813,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         window_slot,
         rela_snap,
         jobs,
+        deletions,
         blob,
     })
 }
@@ -830,9 +889,9 @@ mod tests {
 
     #[test]
     fn patch_blob_plan_couples_validation_size_and_encoding() {
-        let fingerprint = Fingerprint {
+        let make = |arch| Fingerprint {
             aggregate_hash: 53,
-            arch: Arch::X86_64,
+            arch,
             shdr_hash: 11,
             strtab_hash: 13,
             masked_symtab_hash: 17,
@@ -852,6 +911,7 @@ mod tests {
             }],
             rela_target: vec![None],
         };
+        let (fingerprint, riscv) = (make(Arch::X86_64), make(Arch::Riscv64));
         let data = [0, 1, 2, 3, 4];
         let jobs = [SectionCopyRecord::new(SectionId::from_u32(0), 31, 37)];
         let symtab_slots = [SymbolSlot::new(
@@ -861,6 +921,7 @@ mod tests {
         let input = PatchBlobInputs {
             fingerprint: &fingerprint,
             jobs: &jobs,
+            deletions: &[],
             symtab_slots: &symtab_slots,
             dynsym_slots: &[],
             fde_slots: &[],
@@ -890,5 +951,23 @@ mod tests {
             ..input
         };
         assert!(PatchBlobPlan::new(out_of_bounds).is_none());
+
+        // riscv64 blobs carry the section's relaxation deletions.
+        let section = SectionId::from_u32(0);
+        let deletions = [(4, 4), (9, 2)].map(|(at, n)| SectionDeletion::new(section, at, n));
+        let plan = PatchBlobPlan::new(PatchBlobInputs {
+            fingerprint: &riscv,
+            deletions: &deletions,
+            ..input
+        })
+        .unwrap();
+        let mut blob = vec![0; plan.encoded_len()];
+        plan.encode_into(&mut blob).unwrap();
+        let decoded = decode_patch_blob(&blob).unwrap();
+        assert_eq!(decoded.deletions[&section], [(4, 4), (9, 2)]);
+        assert_eq!(
+            decoded.relocation_snapshot(section).unwrap().bytes,
+            &data[1..4]
+        );
     }
 }

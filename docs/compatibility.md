@@ -373,24 +373,26 @@ their own sections below.
   every opened file's identity, every failed library-search probe, the
   output's stat) and stops. Repeated warm invocations reuse the retained
   worker pool.
-- **Shape-preserving patches** (x86-64 and AArch64). A changed object with
-  identical section table, symbols, relocations and merge/eh_frame content is
-  patched in place: new bytes are copied to their slots, relocation windows
-  are re-applied, and the content-hash build-id is recomputed. Size drift,
-  symbol or relocation changes and merge-string edits fall back to a full
-  link, as does any case where a full link is cheaper. The cached
+- **Shape-preserving patches** (x86-64, AArch64 and riscv64). A changed object
+  with identical section table, symbols, relocations and merge/eh_frame
+  content is patched in place: new bytes are copied to their slots, relocation
+  windows are re-applied, and the content-hash build-id is recomputed. Size
+  drift, symbol or relocation changes and merge-string edits fall back to a
+  full link, as does any case where a full link is cheaper. The cached
   architecture is part of the proof.
 - **`--incremental`** lays out `.text`-class sections in growth slots (a
   1-1.5-2 ladder, about 22–33% headroom). A function that grows or shrinks
   within its slot and keeps its relocation set (type, symbol, addend) is
   patched in place, including chained edits; output stays byte-identical to a
   scratch incremental link. `st_size` and the function's `.eh_frame` FDE
-  (`pc_range` and CFI advance deltas) are repaired, in `.symtab` and
-  `.dynsym` (shared libraries and `--export-dynamic` executables patch too).
-  Full-link fallbacks: slot overflow, new relocations, GOT/TLS forms,
-  structural `.eh_frame` changes, moved AArch64 instruction relocations.
-  AArch64 resize transplants only raw ABS/PREL integer fields. Growth slots
-  enlarge the file.
+  (`pc_range` and CFI advance deltas) are repaired, in `.symtab` and `.dynsym`
+  (shared libraries and `--export-dynamic` executables patch too). Full-link
+  fallbacks: slot overflow, new relocations, GOT/TLS forms, structural
+  `.eh_frame` changes, moved AArch64 or riscv64 instruction relocations.
+  AArch64 and riscv64 resizes transplant only raw ABS/PREL integer fields; a
+  riscv64 section that relaxation shrank, or that carries
+  `R_RISCV_RELAX`/`R_RISCV_ALIGN`, is not resized. Growth slots enlarge the
+  file.
 
 ### LTO
 
@@ -756,6 +758,16 @@ BRANCH/JAL and compressed forms, RELATIVE, ADD/SUB/SET; TLS LE, IE, GD
   RISC-V; `--apply-dynamic-relocs` writes link-time values.
 - In static images and static PIEs a GD `tls_index` carries module ID 1 at
   link time instead of a `DTPMOD` relocation.
+- **Incremental relinks** follow the x86-64 rules (see "Parse cache and
+  incremental relinking"). Relaxation decides from relocations and addresses
+  alone and touches only the relocated instruction (the `auipc+jalr` pair
+  for a call, the whole NOP run for `R_RISCV_ALIGN`), so the patch windows
+  are exactly those bytes. The cache records each section's deletions, and a
+  same-size edit to a relaxed section copies the bytes between windows to
+  where the deletions moved them. An edit inside a relocated instruction
+  falls back to a full link. Under `--incremental`, a function grows in its
+  slot only if it has no relaxable relocations. riscv32 is not patched; an
+  unchanged relink takes the null-link path.
 
 **riscv32** (`-m elf32lriscv`, `elf32lriscv_ilp32f`, `elf32lriscv_ilp32`;
 recognized by ELF class) supports everything riscv64 does (static, PIE,

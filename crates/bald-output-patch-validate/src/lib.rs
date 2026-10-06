@@ -182,8 +182,50 @@ impl<'a> ValidatedResizePatch<'a> {
     }
 }
 
+/// New input bytes and the output range they are copied to.
+pub struct ValidatedCopy<'a> {
+    output: ValidatedRange,
+    input: &'a [u8],
+}
+
+impl<'a> ValidatedCopy<'a> {
+    #[inline]
+    pub const fn output(&self) -> ValidatedRange {
+        self.output
+    }
+
+    #[inline]
+    pub const fn input(&self) -> &'a [u8] {
+        self.input
+    }
+}
+
+pub struct ValidatedGapsPatch<'a> {
+    output: ValidatedRange,
+    copies: Vec<ValidatedCopy<'a>>,
+    slot: ValidatedRange,
+}
+
+impl<'a> ValidatedGapsPatch<'a> {
+    #[inline]
+    pub const fn output(&self) -> ValidatedRange {
+        self.output
+    }
+
+    #[inline]
+    pub fn copies(&self) -> &[ValidatedCopy<'a>] {
+        &self.copies
+    }
+
+    #[inline]
+    pub const fn slot(&self) -> ValidatedRange {
+        self.slot
+    }
+}
+
 pub enum ValidatedPatchOperation<'a> {
     Window(ValidatedWindowPatch<'a>),
+    Gaps(ValidatedGapsPatch<'a>),
     FieldWrite(ValidatedWrite),
     Resize(ValidatedResizePatch<'a>),
 }
@@ -260,6 +302,66 @@ pub fn validate_patch_plan<'a>(
                         },
                         input: &patch_file.data[section.src_off..input_end],
                         windows: validated_windows,
+                        slot: ValidatedRange {
+                            start: output_offset,
+                            end: owned_end,
+                        },
+                    }));
+                }
+                PatchMode::Gaps { copies, zero_to } => {
+                    let Some(output_offset) = section.out_off else {
+                        continue;
+                    };
+                    let output_offset = usize::try_from(output_offset)
+                        .context("patch output offset exceeds address space")?;
+                    let size = usize::try_from(section.size)
+                        .context("patch section size exceeds address space")?;
+                    let output_end =
+                        checked_end(output_offset, size, map.len(), "patch output range")?;
+                    let zero_to = usize::try_from(*zero_to)
+                        .context("patch slot size exceeds address space")?;
+                    let owned_end = checked_end(
+                        output_offset,
+                        size.max(zero_to),
+                        map.len(),
+                        "patch slot range",
+                    )?;
+                    if owned_end > output_offset {
+                        destinations.push(output_offset..owned_end);
+                    }
+                    let (mut previous_input, mut previous_output) = (0usize, 0usize);
+                    let mut validated_copies = Vec::with_capacity(copies.len());
+                    for copy in copies {
+                        let len = copy
+                            .input_end
+                            .checked_sub(copy.input_start)
+                            .context("patch gap copy has a reversed input range")?;
+                        let output_end = checked_end(copy.output_start, len, size, "gap copy")?;
+                        if copy.input_start < previous_input || copy.output_start < previous_output
+                        {
+                            anyhow::bail!("patch gap copies overlap or are out of order");
+                        }
+                        (previous_input, previous_output) = (copy.input_end, output_end);
+                        let input_start = section
+                            .src_off
+                            .checked_add(copy.input_start)
+                            .context("patch gap input offset overflows")?;
+                        let input_end =
+                            checked_end(input_start, len, patch_file.data.len(), "gap input")?;
+                        validated_copies.push(ValidatedCopy {
+                            output: ValidatedRange {
+                                start: output_offset + copy.output_start,
+                                end: output_offset + output_end,
+                            },
+                            input: &patch_file.data[input_start..input_end],
+                        });
+                    }
+                    operations.push(ValidatedPatchOperation::Gaps(ValidatedGapsPatch {
+                        output: ValidatedRange {
+                            start: output_offset,
+                            end: output_end,
+                        },
+                        copies: validated_copies,
                         slot: ValidatedRange {
                             start: output_offset,
                             end: owned_end,

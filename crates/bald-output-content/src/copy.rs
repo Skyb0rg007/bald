@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use bald_elf::{Arch, SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHT_NOBITS};
 use bald_error::InternalErrorExt as _;
 use bald_input_cache_state as cache;
-use bald_input_cache_types::SectionCopyRecord;
+use bald_input_cache_types::{SectionCopyRecord, SectionDeletion};
 use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::{MergeWrite, MergeWriteGroup, OutputSection};
 use bald_output_apply::apply_relocations;
@@ -623,6 +623,7 @@ fn run_fresh<'link>(
                 ));
             }
             let mut file_jobs = Vec::new();
+            let mut file_dels = Vec::new();
             for (section_index, (section, placement)) in
                 object.sections.iter().zip(&**placements).enumerate()
             {
@@ -672,11 +673,16 @@ fn run_fresh<'link>(
                         .internal_context("internal error: fresh copy-job address overflows")?,
                 };
                 if record {
-                    file_jobs.push(SectionCopyRecord::new(
-                        SectionId::from_usize_unchecked(section_index),
-                        output_offset,
-                        size,
-                    ));
+                    let section = SectionId::from_usize_unchecked(section_index);
+                    file_jobs.push(SectionCopyRecord::new(section, output_offset, size));
+                    file_dels.extend(
+                        writer
+                            .layout
+                            .deletions
+                            .ranges(section_id)
+                            .iter()
+                            .map(|&(start, len)| SectionDeletion::new(section, start, len)),
+                    );
                 }
                 // SAFETY: size came from the source byte slice minus checked
                 // deletion totals; range() checked bounds, and finalized live
@@ -684,7 +690,7 @@ fn run_fresh<'link>(
                 unsafe { writer.run(&job, None, Some(source)) };
             }
             if record && !file_jobs.is_empty() {
-                cache::record_jobs(cache_ref, object.cache_record, file_jobs);
+                cache::record_jobs(cache_ref, object.cache_record, file_jobs, file_dels);
             }
             Ok(())
         };

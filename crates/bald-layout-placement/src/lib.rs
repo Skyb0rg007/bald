@@ -490,6 +490,14 @@ impl Deletions {
     pub fn section(&self, section: InputSectionId) -> Option<&SectionDels> {
         self.map.get(&section)
     }
+    /// A section's deleted `(input offset, length)` ranges, sorted; empty
+    /// when it has none.
+    #[inline]
+    pub fn ranges(&self, section: InputSectionId) -> &[(u32, u32)] {
+        self.map
+            .get(&section)
+            .map_or(&[], |section| section.dels.as_slice())
+    }
     /// Total bytes removed from a section (its output size shrinks by this).
     pub fn total(&self, section: InputSectionId) -> u64 {
         if self.map.is_empty() {
