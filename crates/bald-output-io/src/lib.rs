@@ -16,17 +16,34 @@ struct FileIdentity(u64, u64);
 /// Whether this link may overwrite an existing output file in place.
 static REUSE_IN_PLACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Forbid writing over an existing output in place; call before the output
-/// is opened. Overwriting keeps its page-cache storage, but every process
-/// that has the old file mapped sees the new bytes: a running executable is
-/// protected (writing to it fails with ETXTBSY), a loaded shared library is
-/// not. So shared-library outputs always get a new file, as mold does.
-pub fn forbid_reuse_in_place() {
+/// Overwrite an existing output in place only while no other process has it
+/// open or mapped (shared libraries); call before the output is opened. Overwriting keeps its
+/// page-cache storage, but every process with the old file mapped sees the
+/// new bytes: a running executable is protected (writing to it fails with
+/// ETXTBSY), a loaded shared library is not.
+pub fn reuse_in_place_only_when_unused() {
     REUSE_IN_PLACE.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
-fn reuse_in_place() -> bool {
-    REUSE_IN_PLACE.load(std::sync::atomic::Ordering::Relaxed)
+/// Whether the opened existing output `file` may be overwritten in place.
+/// A write lease is refused while any other process has the file open, and
+/// a mapping (a loaded library, its descriptor long closed) keeps it open;
+/// the lease is released at once, so it is only this probe.
+fn may_overwrite(file: &std::fs::File) -> bool {
+    if REUSE_IN_PLACE.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    unsafe {
+        let fd = file.as_raw_fd();
+        libc::fcntl(fd, libc::F_SETLEASE, libc::F_WRLCK) == 0
+            && libc::fcntl(fd, libc::F_SETLEASE, libc::F_UNLCK) == 0
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = file;
+        false
+    }
 }
 
 struct TrackedOutput {
@@ -441,6 +458,9 @@ pub struct LayoutPrepopulate {
     identity: FileIdentity,
     streaming_supported: bool,
     reused: bool,
+    /// The previous output, renamed aside for a fresh file: put back if the
+    /// preparation is abandoned, else handed to the output transaction.
+    displaced: Option<PathBuf>,
 }
 
 impl LayoutPrepopulate {
@@ -496,20 +516,38 @@ impl LayoutPrepopulate {
         options.read(true).write(true).create_new(true);
         #[cfg(unix)]
         options.mode(0o755);
-        let (file, reused) = match options.open(path) {
-            Ok(file) => (file, false),
+        let (file, reused, displaced) = match options.open(path) {
+            Ok(file) => (file, false, None),
             Err(_) => {
                 #[cfg(target_os = "linux")]
-                if reuse_in_place()
-                    && let Ok(metadata) = std::fs::symlink_metadata(path)
-                    && reusable_metadata(&metadata, OutputMode::Executable)
-                    && metadata.len() > 0
-                    && let Ok(file) = OpenOptions::new().read(true).write(true).open(path)
-                    && reusable_handle(&file)
                 {
-                    (file, true)
-                } else {
-                    return Ok(None);
+                    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+                        return Ok(None);
+                    };
+                    if reusable_metadata(&metadata, OutputMode::Executable)
+                        && metadata.len() > 0
+                        && let Ok(file) = OpenOptions::new().read(true).write(true).open(path)
+                        && reusable_handle(&file)
+                        && may_overwrite(&file)
+                    {
+                        (file, true, None)
+                    } else if metadata.is_dir() {
+                        return Ok(None);
+                    } else {
+                        // Not to be reused (a shared library, say): prepare a
+                        // fresh file, as the plain open would, rather than none.
+                        let aside = displaced_path(path);
+                        if std::fs::rename(path, &aside).is_err() {
+                            return Ok(None);
+                        }
+                        match options.open(path) {
+                            Ok(file) => (file, false, Some(aside)),
+                            Err(_) => {
+                                let _ = std::fs::rename(&aside, path);
+                                return Ok(None);
+                            }
+                        }
+                    }
                 }
                 #[cfg(not(target_os = "linux"))]
                 return Ok(None);
@@ -518,12 +556,14 @@ impl LayoutPrepopulate {
         let metadata = file.metadata()?;
         let Some(identity) = file_identity(&file, &metadata) else {
             drop(file);
+            restore_displaced(path, displaced.as_deref());
             return Ok(None);
         };
         let cleanup = || {
             if !reused {
                 remove_if_same_file(path, identity);
             }
+            restore_displaced(path, displaced.as_deref());
         };
         // tmpfs reservation eagerly zeroes pages. Only large estimates have
         // enough subsequent layout work to hide sparse page population; keep
@@ -621,6 +661,7 @@ impl LayoutPrepopulate {
             identity,
             streaming_supported: streaming_supported && !reused,
             reused,
+            displaced,
         }))
     }
 
@@ -655,6 +696,9 @@ impl LayoutPrepopulate {
                 drop(map);
                 drop(file);
                 return Err(error);
+            }
+            if let Some(aside) = self.displaced.take() {
+                output_transaction.record_displaced(path, aside);
             }
             self.cleanup_path = None;
             return Ok(Some((file, map, self.reused)));
@@ -691,7 +735,17 @@ impl Drop for LayoutPrepopulate {
             && let Some(path) = self.cleanup_path.take()
         {
             remove_if_same_file(&path, self.identity);
+            restore_displaced(&path, self.displaced.take().as_deref());
         }
+    }
+}
+
+/// Put a previous output renamed aside back, if its path is free again.
+fn restore_displaced(path: &Path, aside: Option<&Path>) {
+    if let Some(aside) = aside
+        && std::fs::symlink_metadata(path).is_err()
+    {
+        let _ = std::fs::rename(aside, path);
     }
 }
 
@@ -775,10 +829,10 @@ fn open_output_mode(
     // file; the transaction owns restoration and displaced-file cleanup.
     if let Ok(metadata) = std::fs::symlink_metadata(path) {
         if reuse
-            && reuse_in_place()
             && reusable_metadata(&metadata, mode)
             && let Ok(file) = OpenOptions::new().read(true).write(true).open(path)
             && reusable_handle(&file)
+            && may_overwrite(&file)
         {
             transaction.track_opened(path, &file)?;
             return Ok((file, true));
@@ -906,11 +960,10 @@ mod windows_artifact_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod replacement_tests {
     use super::*;
 
-    #[cfg(windows)]
     #[test]
     fn input_and_output_identity_agree_for_hardlinks() {
         let directory = tempfile::tempdir().unwrap();
@@ -932,68 +985,5 @@ mod replacement_tests {
         drop(peer);
         std::fs::remove_file(directory.path().join("peer")).unwrap();
         assert!(windows_single_link(&file));
-    }
-
-    #[test]
-    fn regular_file_reuse_and_hardlink_replacement() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("output");
-        let peer = directory.path().join("peer");
-        std::fs::write(&path, b"original").unwrap();
-        let transaction = OutputTransaction::default();
-        let (file, reused) = open_regular_output(&path, &transaction).unwrap();
-        assert!(reused);
-        drop(file);
-        transaction.commit();
-
-        std::fs::hard_link(&path, &peer).unwrap();
-        let transaction = OutputTransaction::default();
-        write_file(&path, b"replacement", &transaction, OutputMode::Regular).unwrap();
-        assert_eq!(std::fs::read(&peer).unwrap(), b"original");
-        assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
-        transaction.rollback().unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"original");
-        assert_eq!(std::fs::read(&peer).unwrap(), b"original");
-        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
-    }
-
-    #[test]
-    fn directory_failure_preserves_existing_contents() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("output");
-        std::fs::create_dir(&path).unwrap();
-        std::fs::write(path.join("keep"), b"original").unwrap();
-        let transaction = OutputTransaction::default();
-        assert!(open_regular_output(&path, &transaction).is_err());
-        transaction.rollback().unwrap();
-        assert_eq!(std::fs::read(path.join("keep")).unwrap(), b"original");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn symlinks_and_nonexecutable_modes_are_replaced() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("output");
-        let peer = directory.path().join("peer");
-        std::fs::write(&peer, b"original").unwrap();
-        symlink(&peer, &path).unwrap();
-        let transaction = OutputTransaction::default();
-        write_file(&path, b"replacement", &transaction, OutputMode::Regular).unwrap();
-        assert!(!std::fs::symlink_metadata(&path).unwrap().is_symlink());
-        assert_eq!(std::fs::read(&peer).unwrap(), b"original");
-        transaction.rollback().unwrap();
-        assert!(std::fs::symlink_metadata(&path).unwrap().is_symlink());
-
-        std::fs::remove_file(&path).unwrap();
-        std::fs::write(&path, b"original").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let transaction = OutputTransaction::default();
-        let (file, reused) = open_output(&path, &transaction).unwrap();
-        assert!(!reused);
-        drop(file);
-        transaction.rollback().unwrap();
-        assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
-        assert_eq!(std::fs::read(&path).unwrap(), b"original");
     }
 }

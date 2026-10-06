@@ -85,6 +85,7 @@ dependencies = [
  "bald-version-script",
  "bald-wasm",
  "libc",
+ "memmap2",
  "rayon",
  "tempfile",
 ]

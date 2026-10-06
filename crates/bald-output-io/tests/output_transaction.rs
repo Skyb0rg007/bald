@@ -1,5 +1,5 @@
 use bald_output_io::{
-    OutputMode, OutputTransaction, open_regular_output, write_artifact, write_file,
+    OutputMode, OutputTransaction, open_output, open_regular_output, write_artifact, write_file,
 };
 use std::fs;
 use std::io::Write;
@@ -171,4 +171,67 @@ fn commit_exposes_the_superseded_output_for_deferred_cleanup() {
     assert_eq!(fs::read(&output).unwrap(), b"replacement");
     assert_eq!(fs::read(&superseded[0]).unwrap(), b"previous");
     fs::remove_file(&superseded[0]).unwrap();
+}
+
+#[test]
+fn regular_file_reuse_and_hardlink_replacement() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("output");
+    let peer = directory.path().join("peer");
+    std::fs::write(&path, b"original").unwrap();
+    let transaction = OutputTransaction::default();
+    let (file, reused) = open_regular_output(&path, &transaction).unwrap();
+    assert!(reused);
+    drop(file);
+    transaction.commit();
+
+    std::fs::hard_link(&path, &peer).unwrap();
+    let transaction = OutputTransaction::default();
+    write_file(&path, b"replacement", &transaction, OutputMode::Regular).unwrap();
+    assert_eq!(std::fs::read(&peer).unwrap(), b"original");
+    assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
+    transaction.rollback().unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"original");
+    assert_eq!(std::fs::read(&peer).unwrap(), b"original");
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn directory_failure_preserves_existing_contents() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("output");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("keep"), b"original").unwrap();
+    let transaction = OutputTransaction::default();
+    assert!(open_regular_output(&path, &transaction).is_err());
+    transaction.rollback().unwrap();
+    assert_eq!(std::fs::read(path.join("keep")).unwrap(), b"original");
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_and_nonexecutable_modes_are_replaced() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt, symlink};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("output");
+    let peer = directory.path().join("peer");
+    std::fs::write(&peer, b"original").unwrap();
+    symlink(&peer, &path).unwrap();
+    let transaction = OutputTransaction::default();
+    write_file(&path, b"replacement", &transaction, OutputMode::Regular).unwrap();
+    assert!(!std::fs::symlink_metadata(&path).unwrap().is_symlink());
+    assert_eq!(std::fs::read(&peer).unwrap(), b"original");
+    transaction.rollback().unwrap();
+    assert!(std::fs::symlink_metadata(&path).unwrap().is_symlink());
+
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, b"original").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let transaction = OutputTransaction::default();
+    let (file, reused) = open_output(&path, &transaction).unwrap();
+    assert!(!reused);
+    drop(file);
+    transaction.rollback().unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+    assert_eq!(std::fs::read(&path).unwrap(), b"original");
 }

@@ -64,6 +64,7 @@ libc.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]
+memmap2.workspace = true
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 bald-pe-driver-lto = { path = "../bald-pe-driver-lto" }
 bald-coff = { path = "../bald-coff" }
