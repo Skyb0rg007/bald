@@ -2,7 +2,7 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCR8";
+const MAGIC: &[u8; 8] = b"BPEINCR9";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
@@ -114,7 +114,10 @@ pub struct State {
     /// For names (`names[i]`) up to four objects refer to: (i, the objects,
     /// how many). Names more objects or the entry point, an export or an
     /// alias use are not here.
-    pub referencers: Vec<(u32, [u32; 4], u8)>,
+    pub referencers: Vec<(u32, u32)>,
+    /// The objects of `referencers`: entry `i`'s run from its start to the
+    /// next entry's.
+    pub referencer_objects: Vec<u32>,
     /// The objects the patch under way lays out (not recorded).
     pub in_patch: rustc_hash::FxHashSet<usize>,
     pub archives: Vec<(String, [u8; 16])>,
@@ -356,8 +359,12 @@ impl State {
                 .referencers
                 .binary_search_by_key(&at, |r| r.0)
                 .is_ok_and(|i| {
-                    let (_, objects, count) = &self.referencers[i];
-                    objects[..usize::from(*count)]
+                    let start = self.referencers[i].1 as usize;
+                    let end = self
+                        .referencers
+                        .get(i + 1)
+                        .map_or(self.referencer_objects.len(), |next| next.1 as usize);
+                    self.referencer_objects[start..end]
                         .iter()
                         .all(|&o| self.in_patch.contains(&(o as usize)))
                 })
@@ -390,10 +397,14 @@ impl State {
             fixed.extend_from_slice(&word.to_le_bytes());
         }
         put(&mut fixed, self.referencers.len());
-        for (at, objects, count) in &self.referencers {
+        for (i, (at, start)) in self.referencers.iter().enumerate() {
+            let end = self
+                .referencers
+                .get(i + 1)
+                .map_or(self.referencer_objects.len(), |next| next.1 as usize);
             fixed.extend_from_slice(&at.to_le_bytes());
-            fixed.push(*count);
-            for object in &objects[..usize::from(*count)] {
+            fixed.push((end - *start as usize) as u8);
+            for object in &self.referencer_objects[*start as usize..end] {
                 fixed.extend_from_slice(&object.to_le_bytes());
             }
         }
@@ -507,17 +518,14 @@ impl State {
             used.push(u64::from_le_bytes(fixed.array::<8>()?));
         }
         let mut referencers = Vec::new();
+        let mut referencer_objects = Vec::new();
         for _ in 0..fixed.count(9)? {
             let at = u32::from_le_bytes(fixed.array::<4>()?);
             let count = fixed.array::<1>()?[0];
-            if count > 4 {
-                return None;
+            referencers.push((at, u32::try_from(referencer_objects.len()).ok()?));
+            for _ in 0..count {
+                referencer_objects.push(u32::from_le_bytes(fixed.array::<4>()?));
             }
-            let mut objects = [0; 4];
-            for slot in &mut objects[..usize::from(count)] {
-                *slot = u32::from_le_bytes(fixed.array::<4>()?);
-            }
-            referencers.push((at, objects, count));
         }
         let importable = read_importable(&mut fixed)?;
         let mut indexes = read_indexes(&mut fixed)?;
@@ -643,6 +651,7 @@ impl State {
             used,
             referenced,
             referencers,
+            referencer_objects,
             in_patch: Default::default(),
             archives,
             indexes,
@@ -738,7 +747,8 @@ mod tests {
             added: Vec::new(),
             used: vec![0b10],
             referenced: vec![(5, 1)],
-            referencers: vec![(1, [3, 0, 0, 0], 1)],
+            referencers: vec![(1, 0)],
+            referencer_objects: vec![3],
             in_patch: Default::default(),
             rest_at: 0,
         };

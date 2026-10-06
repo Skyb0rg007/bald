@@ -100,20 +100,21 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         })
         .collect();
     // Each name with what uses it other than its definer: the objects that
-    // refer to it, up to four, or many (roots count as many).
+    // refer to it, up to sixteen, or many (roots count as many), as a range
+    // of `refs`.
     let refs = referenced(inputs);
     let used = |name: &[u8]| -> Users {
         let hash = fx(name);
         let start = refs.partition_point(|r| r.0 < hash);
-        let mut users = (0, [0; 4]);
-        for &(_, object) in refs[start..].iter().take_while(|r| r.0 == hash) {
-            if object == u32::MAX || users.0 == 4 {
-                return (MANY, users.1);
+        let users = refs[start..].iter().take_while(|r| r.0 == hash);
+        let mut count = 0u8;
+        for &(_, object) in users {
+            if object == u32::MAX || count == FEW {
+                return (start as u32, MANY);
             }
-            users.1[usize::from(users.0)] = object;
-            users.0 += 1;
+            count += 1;
         }
-        users
+        (start as u32, count)
     };
     let mut names: Vec<(u128, Resolved, Users)> = inputs
         .definitions
@@ -175,7 +176,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
             let mut name = to;
             for _ in 0..=p.coff_weak_by_source.len() + p.alternate_by_source.len() {
                 if let Some(resolved) = direct(name) {
-                    names.push((name_key(from), resolved, (MANY, [0; 4])));
+                    names.push((name_key(from), resolved, (0, MANY)));
                     break;
                 }
                 match p
@@ -194,12 +195,16 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
     names.dedup_by_key(|entry| entry.0);
     let mut used = vec![0u64; names.len().div_ceil(64)];
     let mut referencers = Vec::new();
+    let mut referencer_objects = Vec::new();
     for (at, entry) in names.iter().enumerate() {
-        if entry.2.0 != 0 {
+        let (start, count) = entry.2;
+        if count != 0 {
             used[at / 64] |= 1 << (at % 64);
         }
-        if (1..=4).contains(&entry.2.0) {
-            referencers.push((at as u32, entry.2.1, entry.2.0));
+        if (1..=FEW).contains(&count) {
+            referencers.push((at as u32, referencer_objects.len() as u32));
+            let start = start as usize;
+            referencer_objects.extend(refs[start..start + usize::from(count)].iter().map(|r| r.1));
         }
     }
     let names: Vec<(u128, Resolved)> = names
@@ -247,6 +252,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         added: Vec::new(),
         used,
         referencers,
+        referencer_objects,
         in_patch: Default::default(),
         referenced: Vec::new(),
         archives: inputs.archives.to_vec(),
@@ -273,7 +279,10 @@ fn fx(name: &[u8]) -> u64 {
 
 /// What uses a name besides its definer: how many objects refer to it (or
 /// `MANY`), and the first four.
-type Users = (u8, [u32; 4]);
+/// Where a name's users are in `referenced`'s list, and how many (or
+/// `MANY`).
+type Users = (u32, u8);
+const FEW: u8 = 16;
 const MANY: u8 = u8::MAX;
 
 /// (hash (`fx`) of a name something refers to, referring object), sorted;
