@@ -364,9 +364,14 @@ fn fork_reports_a_link_process_killed_by_a_signal() {
     killed(&link(Some(100 << 10)));
     assert!(!t.path("big.so").exists(), "partial output left behind");
 
-    // With an earlier output in place, the killed link puts it back.
+    // An earlier output a process has loaded is moved aside for a new file,
+    // and the killed link puts it back.
     assert!(link(None).status.success());
     let good = std::fs::read(t.path("big.so")).unwrap();
+    let file = std::fs::File::open(t.path("big.so")).unwrap();
+    // SAFETY: a read-only view of a file this test owns.
+    let _loaded = unsafe { memmap2::Mmap::map(&file) }.unwrap();
+    drop(file);
     killed(&link(Some(100 << 10)));
     assert_eq!(std::fs::read(t.path("big.so")).unwrap(), good);
 }
