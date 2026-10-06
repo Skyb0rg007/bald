@@ -2191,6 +2191,32 @@ fn names_moving_to_new_members_keep_their_address() {
     assert_exit(&t, 43);
 }
 
+/// rustc repartitioning a crate can turn an object's plain definition into
+/// a COMDAT of the same name; the object keeps it.
+#[test]
+fn definitions_becoming_comdats_patch() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let unit = |body: &str| t.cc_flags(X64, "unit.cpp", body, &["-O1"]);
+    let object = unit(r#"extern "C" int f(){return 40;} extern "C" int g(){return 2;}"#);
+    let entry = t.cc(
+        "entry.c",
+        "int f(void);int g(void);static int (*volatile const p)(void)=f;\
+         int entry(void){return p()+g();}",
+    );
+    link_nopdb(&t, &[&entry, &object]);
+    assert_exit(&t, 42);
+    unit(
+        r#"extern "C" inline int f(){return 41;}
+           extern "C" int g(){int (*volatile q)()=f;return q()-39;}"#,
+    );
+    let out = link_nopdb(&t, &[&entry, &object]);
+    assert_patched(&out, "a definition becoming a COMDAT");
+    assert_exit(&t, 43);
+}
+
 /// With a PDB, a member pulled in gets a module of its own: its symbols,
 /// lines and source files.
 #[test]

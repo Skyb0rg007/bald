@@ -74,6 +74,7 @@ fn selection(
     roles: &[Option<Comdat<'_>>],
     keys: &[Vec<u8>],
     old: &FxHashMap<&[u8], &SectionState>,
+    own: &rustc_hash::FxHashSet<u128>,
     state: &State,
 ) -> Vec<Option<bool>> {
     let n = object.sections.len();
@@ -85,9 +86,13 @@ fn selection(
         keep[si] = match roles[si] {
             Some(Comdat::Discarded) => None,
             Some(Comdat::Associative { .. }) => continue,
-            Some(Comdat::Leader { key, .. }) => {
-                Some(old.contains_key(keys[si].as_slice()) || state.resolve(key).is_none())
-            }
+            // A COMDAT stays its object's if it was before, under its own
+            // name or as a plain definition rustc has since made one.
+            Some(Comdat::Leader { key, .. }) => Some(
+                old.contains_key(keys[si].as_slice())
+                    || state.resolve(key).is_none()
+                    || own.contains(&bald_pe_incr_state::state::name_key(key)),
+            ),
             _ => Some(true),
         };
     }
@@ -160,7 +165,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
     }) {
         return Err(format!("{} has a COMDAT selected by its contents", object.name));
     }
-    let keep = selection(object, &roles, &keys, &old, state);
+    let keep = selection(object, &roles, &keys, &old, &own, state);
     let jump_len = state.jump_len();
     let spare = state.spare_initializers();
     let mut spare_used = state.spare_used;
