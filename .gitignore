@@ -18,3 +18,8 @@ __pycache__/
 
 # Materialized from the committed lossless PGO archive.
 /pgo/*.profdata
+
+# Scratch output from local sessions.
+/.codex-tmp/
+/*.o
+/*.s
