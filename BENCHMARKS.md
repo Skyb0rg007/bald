@@ -32,11 +32,14 @@ LLD.
   before every link and checks with `mincore` that they left the cache. Warm
   harnesses hid a 5.5x cold regression for six weeks
   ([record](scripts/results/cold-inputs-2026-09-27/README.md)).
-- Headline comparisons write to the build directory's disk-backed filesystem
-  (ext4 on the reference host). Record the filesystem type; `/tmp` is a path,
-  not a filesystem. tmpfs results are a separate diagnostic: switching the
-  output from ext4 to tmpfs alone reversed some rankings
-  ([record](scripts/results/loss-attribution-2026-09-19/README.md)).
+- Captured-application and large-C++ comparisons write to the build
+  directory's disk-backed filesystem (ext4 on the reference host). Record the
+  filesystem type; `/tmp` is a path, not a filesystem. tmpfs results are a
+  separate diagnostic: switching the output from ext4 to tmpfs alone reversed
+  some rankings
+  ([record](scripts/results/loss-attribution-2026-09-19/README.md)). The
+  canonical scorecard is the exception so far: it writes to tmpfs, and its
+  section says so.
 - State the fork mode. Match it across arms: both linkers use their
   fork-enabled defaults, or both get `--no-fork`.
 - Wall, CPU, completion and memory accounting start at the same pre-exec
@@ -86,8 +89,9 @@ The scorecard fixes every linker at four threads over 14 workloads: six
 PGO-trained and eight held out (C++ release with function sections, Rust
 release, shared-library, custom-output-section and archive-extraction cases).
 The custom-section row keeps 12,288 distinct allocated sections with GC
-disabled for every linker. Every row is a cold full link, fresh output,
-`BALD_CACHE=0`, warm inputs. Five representative workloads also record
+disabled for every linker. Every row is a cold full link, fresh output on
+tmpfs (`/dev/shm`, unlike the ext4 suites below), `BALD_CACHE=0`, warm
+inputs. Five representative workloads also record
 native-default thread policy and 1/4/all-CPU scaling as diagnostics. There is
 no incremental comparison because no rival has a compatible incremental mode.
 
