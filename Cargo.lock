@@ -5049,6 +5049,7 @@ dependencies = [
  "bald-pe-driver-relink",
  "bald-pe-driver-types",
  "bald-pe-implib",
+ "bald-pe-incr-state",
  "bald-pe-incremental",
  "bald-pe-pdb",
  "bald-pe-resources",
@@ -5391,6 +5392,7 @@ version = "0.1.0"
 dependencies = [
  "bald-cache-codec",
  "bald-coff",
+ "bald-coff-archive",
  "bald-coff-types",
  "bald-pe-comdat",
  "bald-pe-names",

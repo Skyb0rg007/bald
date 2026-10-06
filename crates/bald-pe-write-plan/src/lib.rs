@@ -166,6 +166,10 @@ impl IcfMode {
     }
 }
 
+/// An archive's path, imports-and-bitcode digest, and symbol index as
+/// (name key, member key), as a re-placing patch records it.
+pub type ArchiveIndex = (String, [u8; 16], Vec<(u128, u64)>);
+
 pub struct PeOptions {
     pub auto_import: bool,
     pub runtime_pseudo_reloc: bool,
@@ -178,6 +182,9 @@ pub struct PeOptions {
     /// Each input archive's path and selection digest, so a patch can tell
     /// whether a rebuilt archive still selects the same members.
     pub incremental_archives: Vec<(String, [u8; 16])>,
+    /// Archives holding hot members: path, imports-and-bitcode digest, and
+    /// symbol index as (name key, member key).
+    pub incremental_archive_indexes: Vec<ArchiveIndex>,
     pub cet_compat: bool,
     pub fixed: bool,
     pub dynamic_base: bool,
@@ -240,6 +247,7 @@ impl Default for PeOptions {
             incremental_record: false,
             incremental_inputs: None,
             incremental_archives: Vec::new(),
+            incremental_archive_indexes: Vec::new(),
             cet_compat: false,
             fixed: false,
             dynamic_base: true,

@@ -1459,3 +1459,56 @@ fn re_placing_refuses_header_data_content_comdats_and_damaged_state() {
     assert_full(&link_replacing(&t, &o, &[]), "damaged state");
     assert_exit(&t, 44);
 }
+
+/// A hot archive member may add and drop symbols of its own (a new string
+/// literal's COMDAT) without the library's changed index forcing a full
+/// link; an index change naming any other member still does.
+#[test]
+fn re_placed_archive_members_may_change_their_own_index_entries() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let peer = |body: &str| cv(&t, "peer.c", body);
+    let unused = t.cc("unused.c", "int unused(void){return 1;}");
+    let lib = |peer: &Path, others: &[&Path]| {
+        let mut members = vec![peer];
+        members.extend_from_slice(others);
+        t.llvm_ar("peer.lib", &members)
+    };
+    let entry = cv(
+        &t,
+        "entry.c",
+        "int peer(void);int entry(void){return peer()+2;}",
+    );
+    let archive = lib(&peer("int peer(void){return 40;}"), &[&unused]);
+    let extra = [archive.to_str().unwrap()];
+    link_replacing(&t, &entry, &extra);
+    assert_exit(&t, 42);
+    // The first edit records the member in detail.
+    lib(&peer("int peer(void){return 41;}"), &[&unused]);
+    assert_full(&link_replacing(&t, &entry, &extra), "first member edit");
+    assert_exit(&t, 43);
+    let literal = "int peer(void){const char*volatile s=\"a new literal\";return 40+(s[0]=='a');}";
+    lib(&peer(literal), &[&unused]);
+    assert_patched(&link_replacing(&t, &entry, &extra), "new literal");
+    assert_exit(&t, 43);
+    assert_pdb_matches(&t);
+    lib(&peer("int peer(void){return 42;}"), &[&unused]);
+    assert_patched(&link_replacing(&t, &entry, &extra), "literal dropped");
+    assert_exit(&t, 44);
+    // Another member's new symbol could change what the link selects.
+    let other = t.cc(
+        "unused.c",
+        "int unused(void){return 1;}int unused2(void){return 2;}",
+    );
+    lib(&peer("int peer(void){return 41;}"), &[&other]);
+    let out = link_replacing(&t, &entry, &extra);
+    assert_full(&out, "another member's symbols");
+    assert!(
+        stderr(&out).contains("may now select different members"),
+        "{}",
+        stderr(&out)
+    );
+    assert_exit(&t, 43);
+}

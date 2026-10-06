@@ -377,6 +377,7 @@ fn link_output<'a>(
                     import_thunks: &import_addresses.thunks,
                     hot: opts.incremental_inputs.as_ref().unwrap_or(&empty),
                     archives: &opts.incremental_archives,
+                    indexes: &opts.incremental_archive_indexes,
                     digests: &digests,
                     pdb_states: &pdb.states,
                     machine: opts.machine,

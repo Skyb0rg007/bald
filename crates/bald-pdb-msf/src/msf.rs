@@ -673,11 +673,8 @@ mod tests {
             }
             next.truncate(len);
             let reader = super::Reader::new(&next).unwrap();
-            for i in 0..6 {
-                let expected = updates
-                    .get(&i)
-                    .cloned()
-                    .unwrap_or_else(|| streams[i].clone());
+            for (i, stream) in streams.iter().enumerate().take(6) {
+                let expected = updates.get(&i).unwrap_or(stream).clone();
                 assert_eq!(
                     reader.stream(i).unwrap().unwrap(),
                     expected,

@@ -57,6 +57,7 @@ pub struct Inputs<'r, 'a> {
     pub import_thunks: &'r FxHashMap<String, u64>,
     pub hot: &'r FxHashSet<String>,
     pub archives: &'r [(String, [u8; 16])],
+    pub indexes: &'r [bald_pe_write_plan::ArchiveIndex],
     pub digests: &'r [[u8; 16]],
     /// Per object, its PDB type-merge state, if recorded.
     pub pdb_states: &'r [Vec<u8>],
@@ -183,6 +184,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         outputs,
         names,
         archives: inputs.archives.to_vec(),
+        indexes: inputs.indexes.to_vec(),
         objects,
         pdata,
     }

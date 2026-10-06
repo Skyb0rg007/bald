@@ -2,7 +2,7 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCR1";
+const MAGIC: &[u8; 8] = b"BPEINCR2";
 
 /// A 128-bit hash of a symbol name: names are not stored, only looked up.
 pub fn name_key(name: &[u8]) -> u128 {
@@ -77,6 +77,9 @@ pub struct State {
     /// Sorted by key.
     pub names: Vec<(u128, Resolved)>,
     pub archives: Vec<(String, [u8; 16])>,
+    /// For archives holding hot members: their imports-and-bitcode digest
+    /// and symbol index (`crate::archive::selection`).
+    pub indexes: Vec<bald_pe_write_plan::ArchiveIndex>,
     pub objects: Vec<ObjectState>,
     /// The `.pdata` output section and the bytes of records it holds.
     pub pdata: Option<(u32, u64)>,
@@ -126,6 +129,16 @@ impl State {
         for (path, digest) in &self.archives {
             blob(&mut out, path.as_bytes());
             out.extend_from_slice(digest);
+        }
+        put(&mut out, self.indexes.len());
+        for (path, rest, index) in &self.indexes {
+            blob(&mut out, path.as_bytes());
+            out.extend_from_slice(rest);
+            put(&mut out, index.len());
+            for &(name, member) in index {
+                out.extend_from_slice(&name.to_le_bytes());
+                out.extend_from_slice(&member.to_le_bytes());
+            }
         }
         put(&mut out, self.objects.len());
         for object in &self.objects {
@@ -211,6 +224,21 @@ impl State {
             let path = std::str::from_utf8(c.blob()?).ok()?.to_owned();
             archives.push((path, c.array::<16>()?));
         }
+        let count = c.count(24)?;
+        let mut indexes = Vec::with_capacity(count);
+        for _ in 0..count {
+            let path = std::str::from_utf8(c.blob()?).ok()?.to_owned();
+            let rest = c.array::<16>()?;
+            let n = c.count(24)?;
+            let mut index = Vec::with_capacity(n);
+            for _ in 0..n {
+                index.push((
+                    u128::from_le_bytes(c.array::<16>()?),
+                    u64::from_le_bytes(c.array::<8>()?),
+                ));
+            }
+            indexes.push((path, rest, index));
+        }
         let count = c.count(32)?;
         let mut objects = Vec::with_capacity(count);
         for _ in 0..count {
@@ -265,6 +293,7 @@ impl State {
             outputs,
             names,
             archives,
+            indexes,
             objects,
             pdata,
         })
@@ -302,6 +331,7 @@ mod tests {
                 (3, Resolved::Address(0x5000)),
             ],
             archives: vec![("a.lib".into(), [1; 16])],
+            indexes: vec![("a.lib".into(), [4; 16], vec![(5, 6), (7, 8)])],
             objects: vec![
                 ObjectState {
                     name: "a.lib(m.obj)".into(),

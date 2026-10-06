@@ -1,21 +1,41 @@
 //! Which recorded objects changed: loose inputs by name, and the members of
 //! rebuilt archives that still select what they did.
+use bald_pe_incr_state::archive::Selection;
 use bald_pe_incr_state::state::State;
 use std::collections::BTreeMap;
 
-/// The changed objects, by index in `state.objects`, with their new bytes.
+/// A rebuilt archive's new records: its index in `state.archives`, digest,
+/// and (rest digest, symbol index) when its index changed.
+pub type ArchiveUpdate = (usize, [u8; 16], Option<Selection>);
+
+/// Changed objects by index in `state.objects`, with their new bytes.
+pub type Found<'d> = Vec<(usize, &'d [u8])>;
+
+/// The changed objects, by index in `state.objects`, with their new bytes,
+/// and the records of rebuilt archives whose index changed.
 pub fn changed_objects<'d, D: AsRef<[u8]>>(
     state: &State,
     changed: &'d BTreeMap<String, D>,
-) -> Result<Vec<(usize, &'d [u8])>, String> {
+) -> Result<(Found<'d>, Vec<ArchiveUpdate>), String> {
     let mut bytes: BTreeMap<String, &'d [u8]> = BTreeMap::new();
     let mut rebuilt = Vec::new();
-    for (path, digest) in &state.archives {
+    // Rebuilt archives whose index changed: the members the changes name.
+    let mut reindexed: Vec<(&str, rustc_hash::FxHashSet<u64>)> = Vec::new();
+    let mut updates = Vec::new();
+    for (at, (path, digest)) in state.archives.iter().enumerate() {
         let Some(data) = changed.get(path).map(AsRef::as_ref) else {
             continue;
         };
-        if bald_pe_incremental::incremental::archive_digest(data) != Some(*digest) {
-            return Err(format!("{path} may now select different members"));
+        let new_digest = bald_pe_incremental::incremental::archive_digest(data);
+        if new_digest != Some(*digest) {
+            let (members, selection) = state
+                .indexes
+                .iter()
+                .find(|(recorded, ..)| recorded == path)
+                .and_then(|(_, rest, index)| index_changes(data, rest, index))
+                .ok_or_else(|| format!("{path} may now select different members"))?;
+            reindexed.push((path.as_str(), members));
+            updates.push((at, new_digest.unwrap_or([0; 16]), Some(selection)));
         }
         let archive = bald_coff_archive::Archive::parse(data)
             .map_err(|_| format!("{path} is no longer a readable archive"))?;
@@ -68,6 +88,22 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             }
         })
         .collect::<Result<Vec<_>, String>>()?;
+    // An index change is only the changed members' own symbols coming and
+    // going; placement then refuses any that another object defines or
+    // still uses.
+    for (path, members) in &reindexed {
+        let changed_members: rustc_hash::FxHashSet<u64> = found
+            .iter()
+            .filter_map(|(index, _)| {
+                let name = state.objects[*index].name.strip_prefix(path)?;
+                let member = name.strip_prefix('(')?.strip_suffix(')')?;
+                Some(bald_pe_incr_state::archive::member_key(member))
+            })
+            .collect();
+        if !members.is_subset(&changed_members) {
+            return Err(format!("{path} may now select different members"));
+        }
+    }
     if let Some(path) = changed
         .keys()
         .find(|path| !known.contains(path.as_str()) && !rebuilt.contains(&path.as_str()))
@@ -76,5 +112,42 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             "{path} is not an object or archive of the last link"
         ));
     }
-    Ok(found)
+    Ok((found, updates))
+}
+
+/// The members whose index entries differ from the recorded index, if the
+/// archive's import records and bitcode are as recorded.
+fn index_changes(
+    data: &[u8],
+    rest: &[u8; 16],
+    index: &[(u128, u64)],
+) -> Option<(rustc_hash::FxHashSet<u64>, Selection)> {
+    let (new_rest, new_index) = bald_pe_incr_state::archive::selection(data)?;
+    if new_rest != *rest {
+        return None;
+    }
+    let (mut old, mut new) = (index.iter().peekable(), new_index.iter().peekable());
+    let mut members = rustc_hash::FxHashSet::default();
+    loop {
+        match (old.peek(), new.peek()) {
+            (None, None) => break,
+            (Some(a), Some(b)) if a == b => {
+                old.next();
+                new.next();
+            }
+            (Some(a), Some(b)) if a < b => {
+                members.insert(a.1);
+                old.next();
+            }
+            (Some(a), None) => {
+                members.insert(a.1);
+                old.next();
+            }
+            (_, Some(b)) => {
+                members.insert(b.1);
+                new.next();
+            }
+        }
+    }
+    Some((members, (new_rest, new_index)))
 }

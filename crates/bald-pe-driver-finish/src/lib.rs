@@ -164,6 +164,29 @@ pub fn finish<'link>(
         } else {
             Vec::new()
         },
+        // Archives holding hot members also record their symbol index, so
+        // a patch may let those members add or drop symbols.
+        incremental_archive_indexes: if incremental && input_context.cache_read().is_enabled() {
+            use rayon::prelude::*;
+            let hot = relink::hot_objects(input_context);
+            paths
+                .par_iter()
+                .zip(&datas)
+                .filter_map(|(path, data)| {
+                    let path = path.display().to_string();
+                    let prefix = format!("{path}(");
+                    if !bald_coff_archive::is_archive(data)
+                        || !hot.iter().any(|name| name.starts_with(&prefix))
+                    {
+                        return None;
+                    }
+                    let (rest, index) = bald_pe_incr_state::archive::selection(data)?;
+                    Some((path, rest, index))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
         entry,
         dll,
         dll_name,

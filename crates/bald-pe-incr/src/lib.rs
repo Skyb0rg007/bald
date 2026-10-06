@@ -85,15 +85,25 @@ pub fn patch<D: AsRef<[u8]>>(
         return Err("/GUARD:CF images do not re-place objects".into());
     }
     phase("pe-replace-state");
-    let found = expand::changed_objects(&state, changed)?;
+    let (found, archives) = expand::changed_objects(&state, changed)?;
     phase("pe-replace-expand");
+    for (at, digest, selection) in archives {
+        state.archives[at].1 = digest;
+        if let Some((rest, index)) = selection {
+            let path = &state.archives[at].0;
+            if let Some(entry) = state.indexes.iter_mut().find(|entry| &entry.0 == path) {
+                entry.1 = rest;
+                entry.2 = index;
+            }
+        }
+    }
     if found.is_empty() {
         // Rebuilt inputs whose objects are all unchanged: nothing to write.
         return Ok(Patched {
             writes: Vec::new(),
             len: output.len(),
             pdb: None,
-            state: encoded.to_vec(),
+            state: state.encode(),
         });
     }
     let cold: Vec<String> = found
