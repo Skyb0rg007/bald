@@ -188,7 +188,7 @@ pub fn detail(
             let code = object.sections[si].characteristics & IMAGE_SCN_CNT_CODE != 0;
             let run = runs[run_of(rva).unwrap()];
             Pinned {
-                name: name.to_vec(),
+                key: bald_pe_incr_state::state::name_key(name),
                 rva,
                 thunk_room: if code {
                     next_bound(rva, usize::MAX, run.2) - rva

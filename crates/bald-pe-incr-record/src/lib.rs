@@ -47,6 +47,14 @@ pub fn section_keys(
             keys[si].extend_from_slice(&parent);
         }
     }
+    // A COMDAT's key holds its long leader name: keep a hash of it, with
+    // the mark that says it is one.
+    for key in &mut keys {
+        if key.windows(3).any(|w| w == b"\0c\0") {
+            let hash = twox_hash::XxHash3_128::oneshot(key).to_le_bytes();
+            *key = [b"\0c\0".as_slice(), &hash].concat();
+        }
+    }
     keys
 }
 
@@ -442,7 +450,7 @@ fn detail(inputs: &Inputs<'_, '_>, oi: usize, object: &CoffObject<'_>) -> Object
                 .filter(|next| next.0 == si)
                 .map_or(slot_end, |next| next.1);
             Pinned {
-                name: object.symbol_name(&object.symbols[i]).to_vec(),
+                key: name_key(object.symbol_name(&object.symbols[i])),
                 rva,
                 thunk_room: if code {
                     next.min(slot_end).saturating_sub(rva)

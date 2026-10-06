@@ -2,7 +2,7 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCR4";
+const MAGIC: &[u8; 8] = b"BPEINCR5";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
@@ -67,7 +67,8 @@ pub struct SectionState {
 /// An external definition other objects may reference, so it keeps its address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pinned {
-    pub name: Vec<u8>,
+    /// Its name's key (`name_key`).
+    pub key: u128,
     pub rva: u64,
     /// Whether a moved definition may leave a jump at `rva`, and how many
     /// bytes it has there (0 for data).
@@ -405,7 +406,7 @@ impl State {
             }
             put(&mut out, detail.pinned.len());
             for p in &detail.pinned {
-                blob(&mut out, &p.name);
+                out.extend_from_slice(&p.key.to_le_bytes());
                 put(&mut out, p.rva as usize);
                 put(&mut out, p.thunk_room as usize);
             }
@@ -508,7 +509,7 @@ impl State {
                 let mut pinned = Vec::with_capacity(n);
                 for _ in 0..n {
                     pinned.push(Pinned {
-                        name: c.blob()?.to_vec(),
+                        key: u128::from_le_bytes(c.array::<16>()?),
                         rva: num(&mut c)?,
                         thunk_room: num(&mut c)?,
                     });
@@ -621,7 +622,7 @@ mod tests {
                             capacity: 64,
                         }],
                         pinned: vec![Pinned {
-                            name: b"f".to_vec(),
+                            key: name_key(b"f"),
                             rva: 0x1010,
                             thunk_room: 64,
                         }],

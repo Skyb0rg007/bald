@@ -5464,6 +5464,7 @@ dependencies = [
  "bald-pe-write-prepare",
  "rayon",
  "rustc-hash",
+ "twox-hash",
 ]
 
 [[package]]

@@ -123,21 +123,22 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
         .map(|s| (s.key.as_slice(), s))
         .collect();
     // Only definitions something else uses keep their addresses.
-    let unused_names: rustc_hash::FxHashSet<&[u8]> = detail
+    // Pinned definitions by their names' keys.
+    let key = bald_pe_incr_state::state::name_key;
+    let unused_names: rustc_hash::FxHashSet<u128> = detail
         .pinned
         .iter()
-        .filter(|p| !state.is_used(bald_pe_incr_state::state::name_key(&p.name)))
-        .map(|p| p.name.as_slice())
+        .filter(|p| !state.is_used(p.key))
+        .map(|p| p.key)
         .collect();
-    let unused = |name: &[u8]| unused_names.contains(name);
-    let pinned: FxHashMap<&[u8], &Pinned> = detail
+    let unused = |key: u128| unused_names.contains(&key);
+    let pinned: FxHashMap<u128, &Pinned> = detail
         .pinned
         .iter()
-        .filter(|p| !unused(&p.name))
-        .map(|p| (p.name.as_slice(), p))
+        .filter(|p| !unused(p.key))
+        .map(|p| (p.key, p))
         .collect();
-    let own: rustc_hash::FxHashSet<&[u8]> =
-        detail.pinned.iter().map(|p| p.name.as_slice()).collect();
+    let own: rustc_hash::FxHashSet<u128> = detail.pinned.iter().map(|p| p.key).collect();
     // The image's headers point at these; their data cannot move or change.
     for name in [b"_load_config_used".as_slice(), b"_tls_used"] {
         if object
@@ -171,7 +172,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
     for symbol in &object.symbols {
         if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
             && symbol.section_number > 0
-            && let Some(pin) = pinned.get(object.symbol_name(symbol))
+            && let Some(pin) = pinned.get(&key(object.symbol_name(symbol)))
         {
             section_pins
                 .entry(symbol.section_number as usize - 1)
@@ -254,7 +255,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                         "{} outgrew its place in {}, which has no reserve ({}: {size} bytes, {})",
                         object.name,
                         String::from_utf8_lossy(&output.name),
-                        String::from_utf8_lossy(&keys[si]).replace('\0', "/"),
+                        String::from_utf8_lossy(name),
                         previous.map_or("no old slot".into(), |p| format!(
                             "{} before at {:#x}",
                             p.capacity, p.off
@@ -276,7 +277,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                         String::from_utf8_lossy(&output.name),
                         at - output.reserve.0,
                         output.reserve.1 - output.reserve.0,
-                        String::from_utf8_lossy(&keys[si]).replace('\0', "/"),
+                        String::from_utf8_lossy(name),
                     ));
                 }
                 cursors[out as usize] = at + capacity;
@@ -322,9 +323,10 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
             continue;
         }
         let name = object.symbol_name(symbol);
+        let name_key = key(name);
         let si = symbol.section_number as usize - 1;
-        defined.insert(name);
-        match pinned.get(name) {
+        defined.insert(name_key);
+        match pinned.get(&name_key) {
             Some(pin) => {
                 if pin.rva != actual[i] {
                     if !at[&si].code || pin.thunk_room < jump_len {
@@ -339,7 +341,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 public[i] = pin.rva;
             }
             None => {
-                if state.resolve(name).is_some() && !own.contains(name) {
+                if state.resolve_key(name_key).is_some() && !own.contains(&name_key) {
                     return Err(format!(
                         "{} now defines `{}`, which another object defines",
                         object.name,
@@ -349,7 +351,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 new_names.push((name.to_vec(), actual[i], at[&si].out));
             }
         }
-        externals.push((si, actual[i], i, pinned.get(name).copied()));
+        externals.push((si, actual[i], i, pinned.get(&name_key).copied()));
     }
     // A COMDAT the object no longer provides stays where it is: another
     // object may share it. Anything else it stops defining links in full.
@@ -362,13 +364,9 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
     let mut retained: Vec<SectionState> = Vec::new();
     let mut kept_pins = Vec::new();
     let mut gone_names = Vec::new();
-    for gone in detail
-        .pinned
-        .iter()
-        .filter(|p| !defined.contains(p.name.as_slice()))
-    {
-        if unused(&gone.name) {
-            gone_names.push(bald_pe_incr_state::state::name_key(&gone.name));
+    for gone in detail.pinned.iter().filter(|p| !defined.contains(&p.key)) {
+        if unused(gone.key) {
+            gone_names.push(gone.key);
             continue;
         }
         match slot_of(gone.rva) {
@@ -380,9 +378,8 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
             }
             _ => {
                 return Err(format!(
-                    "{} no longer defines `{}`",
-                    object.name,
-                    String::from_utf8_lossy(&gone.name)
+                    "{} no longer defines the name it had at {:#x}, which something else uses",
+                    object.name, gone.rva
                 ));
             }
         }
@@ -406,7 +403,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 }
             };
             Pinned {
-                name: object.symbol_name(&object.symbols[i]).to_vec(),
+                key: key(object.symbol_name(&object.symbols[i])),
                 rva: public[i],
                 thunk_room,
             }
