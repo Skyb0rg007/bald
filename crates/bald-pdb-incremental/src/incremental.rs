@@ -236,7 +236,7 @@ fn prepare_checked(
     let records_stream = u16_at(&dbi, 20)? as usize;
     let mut global = stream(records_stream)?;
     let globals_hash_stream = u16_at(&dbi, 12)? as usize;
-    let mut globals_hash: Option<crate::index::GlobalsHash> = None;
+    let mut globals_hash: Option<bald_pdb_globals::globals::GlobalsHash> = None;
     if let Some(repair) = &reindexed {
         streams.extend(reindex::modules(
             &reader,
@@ -276,12 +276,12 @@ fn prepare_checked(
             Ok(()) => {}
             Err(_) if change.contributions.is_some() => {
                 if globals_hash.is_none() {
-                    globals_hash = Some(crate::index::GlobalsHash::parse(&stream(
+                    globals_hash = Some(bald_pdb_globals::globals::GlobalsHash::parse(&stream(
                         globals_hash_stream,
                     )?)?);
                 }
                 phase("pe-patch-globals-parse");
-                crate::index::replace_procedures(
+                bald_pdb_globals::globals::replace_procedures(
                     old_module,
                     old_size,
                     &built.bytes,
@@ -309,12 +309,21 @@ fn prepare_checked(
             Err(_) if change.contributions.is_some() => {
                 phase("pe-patch-procedures");
                 if globals_hash.is_none() {
-                    globals_hash = Some(crate::index::GlobalsHash::parse(&stream(
+                    globals_hash = Some(bald_pdb_globals::globals::GlobalsHash::parse(&stream(
                         globals_hash_stream,
                     )?)?);
                 }
-                crate::index::replace_global_references(
+                let previous: Vec<u32> = old_module
+                    .get(old_lines_end + 4..)
+                    .unwrap_or_default()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| u32::from_le_bytes(*b))
+                    .collect();
+                bald_pdb_globals::globals::replace_global_references(
                     &built.globals,
+                    &previous,
                     &mut global,
                     globals_hash.as_mut().unwrap(),
                 )?

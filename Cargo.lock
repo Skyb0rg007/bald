@@ -4847,6 +4847,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pdb-globals"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-codeview-types",
+ "bald-pdb-index",
+ "bald-pdb-model",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pdb-incremental"
 version = "0.1.0"
 dependencies = [
@@ -4854,6 +4866,7 @@ dependencies = [
  "bald-cache-codec",
  "bald-codeview-reindex",
  "bald-codeview-types",
+ "bald-pdb-globals",
  "bald-pdb-incremental-edits",
  "bald-pdb-incremental-state",
  "bald-pdb-index",

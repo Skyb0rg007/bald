@@ -8,13 +8,13 @@ use anyhow::{Context, Result, ensure};
 use bald_parallel_write::SharedMut;
 use hashbrown::HashTable;
 use rayon::prelude::*;
-use rustc_hash::{FxHashSet, FxHasher};
+use rustc_hash::FxHasher;
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
-struct Entry<'a> {
-    name: &'a [u8],
-    offset: u32,
+pub struct Entry<'a> {
+    pub name: &'a [u8],
+    pub offset: u32,
 }
 pub struct Streams {
     pub records: Vec<u8>,
@@ -24,12 +24,12 @@ pub struct Streams {
     /// S_CONSTANT records, in the module's order: its global references.
     pub module_refs: Vec<Vec<u32>>,
 }
-fn name(record: &[u8], at: usize) -> Result<&[u8]> {
+pub fn name(record: &[u8], at: usize) -> Result<&[u8]> {
     Ok(&record[at..cstring_end(record, at)? - 1])
 }
 /// An S_PUB32 or S_PROCREF record: 14 fixed bytes, the name, and a NUL,
 /// padded to 4.
-fn named_record_size(name: &[u8]) -> Result<usize> {
+pub fn named_record_size(name: &[u8]) -> Result<usize> {
     let size = name
         .len()
         .checked_add(18)
@@ -38,7 +38,7 @@ fn named_record_size(name: &[u8]) -> Result<usize> {
     u16::try_from(size - 2).context("CodeView symbol record is too large")?;
     Ok(size)
 }
-fn compare(a: &[u8], b: &[u8], both_ascii: bool) -> Ordering {
+pub fn compare(a: &[u8], b: &[u8], both_ascii: bool) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| {
         if both_ascii {
             a.iter()
@@ -49,7 +49,7 @@ fn compare(a: &[u8], b: &[u8], both_ascii: bool) -> Ordering {
         }
     })
 }
-fn hash_stream(entries: &[Entry<'_>]) -> Result<Vec<u8>> {
+pub fn hash_stream(entries: &[Entry<'_>]) -> Result<Vec<u8>> {
     let mut order: Vec<_> = entries
         .par_iter()
         .map(|e| (hash_string_v1(e.name) % 4096, e, e.name.is_ascii()))
@@ -93,15 +93,15 @@ fn hash_stream(entries: &[Entry<'_>]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-struct GlobalRecord<'a> {
-    hash: u64,
-    record: &'a [u8],
-    name: &'a [u8],
-    kind: u16,
-    offset: u32,
+pub struct GlobalRecord<'a> {
+    pub hash: u64,
+    pub record: &'a [u8],
+    pub name: &'a [u8],
+    pub kind: u16,
+    pub offset: u32,
 }
 
-fn global_records(stream: &[u8], size: u32) -> Result<Vec<GlobalRecord<'_>>> {
+pub fn global_records(stream: &[u8], size: u32) -> Result<Vec<GlobalRecord<'_>>> {
     let mut selected = Vec::new();
     let mut depth = 0usize;
     let mut offset = 4usize;
@@ -143,7 +143,7 @@ fn global_records(stream: &[u8], size: u32) -> Result<Vec<GlobalRecord<'_>>> {
 
 /// A module's file-scope S_UDT and S_CONSTANT records, which its stream
 /// omits (see `bald_pdb_symbols::symbols::append`).
-fn scope_free_records(records: &[u8]) -> Result<Vec<GlobalRecord<'_>>> {
+pub fn scope_free_records(records: &[u8]) -> Result<Vec<GlobalRecord<'_>>> {
     let mut selected = Vec::new();
     for record in record_iter(records) {
         let record = record?;
@@ -665,332 +665,5 @@ mod tests {
             compare("\u{00c4}".as_bytes(), "\u{00e4}".as_bytes(), false),
             Ordering::Less
         );
-    }
-}
-
-/// The name of a record in the global record stream, for its hash entry.
-fn global_name(record: &[u8]) -> Result<&[u8]> {
-    match u16_at(record, 2)? {
-        0x1125 | 0x1127 | 0x110c | 0x110d | 0x1112 | 0x1113 | 0x110e => name(record, 14),
-        0x1108 => name(record, 8),
-        0x1107 => name(record, numeric_end(record, 8)?),
-        kind => anyhow::bail!("unexpected global CodeView record {kind:#x}"),
-    }
-}
-
-/// The globals hash (GSI) of a PDB being patched, by bucket, so a patch
-/// changes only the buckets of the names it drops and adds. Each bucket
-/// keeps the full writer's order: name, then record offset.
-pub struct GlobalsHash {
-    buckets: Vec<Vec<u32>>,
-}
-
-const GSI_BUCKETS: usize = 4096;
-
-fn bucket_of(name: &[u8]) -> usize {
-    hash_string_v1(name) as usize % GSI_BUCKETS
-}
-
-impl GlobalsHash {
-    pub fn parse(gsi: &[u8]) -> Result<Self> {
-        ensure!(u32_at(gsi, 0)? == u32::MAX, "unsupported globals hash");
-        let size = u32_at(gsi, 8)? as usize;
-        let records = gsi.get(16..16 + size).context("truncated globals hash")?;
-        let offsets: Vec<u32> = records
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .map(|entry| {
-                u32::from_le_bytes(entry[..4].try_into().unwrap())
-                    .checked_sub(1)
-                    .context("invalid globals hash entry")
-            })
-            .collect::<Result<_>>()?;
-        let bitmap = 16 + size;
-        let mut starts = bitmap + 516;
-        let mut buckets = vec![Vec::new(); GSI_BUCKETS];
-        let mut present = Vec::new();
-        for (b, bucket) in buckets.iter_mut().enumerate() {
-            if u32_at(gsi, bitmap + b / 32 * 4)? & (1 << (b % 32)) != 0 {
-                present.push((b, u32_at(gsi, starts)? as usize / 12));
-                starts += 4;
-            }
-            let _ = bucket;
-        }
-        for (i, &(b, first)) in present.iter().enumerate() {
-            let last = present.get(i + 1).map_or(offsets.len(), |next| next.1);
-            buckets[b] = offsets
-                .get(first..last)
-                .context("invalid globals hash bucket")?
-                .to_vec();
-        }
-        Ok(GlobalsHash { buckets })
-    }
-
-    /// Drop the entries of `names` whose records `drop` selects.
-    fn remove_all(&mut self, names: &[&[u8]], global: &[u8], drop: impl Fn(&[u8]) -> bool + Sync) {
-        let mut by_bucket: rustc_hash::FxHashMap<usize, rustc_hash::FxHashSet<&[u8]>> =
-            rustc_hash::FxHashMap::default();
-        for &name in names {
-            by_bucket.entry(bucket_of(name)).or_default().insert(name);
-        }
-        let mut touched: Vec<(usize, &mut Vec<u32>)> = self
-            .buckets
-            .iter_mut()
-            .enumerate()
-            .filter(|(b, _)| by_bucket.contains_key(b))
-            .collect();
-        touched.par_iter_mut().for_each(|(b, bucket)| {
-            let names = &by_bucket[b];
-            bucket.retain(|&offset| {
-                !record_at(global, offset)
-                    .is_ok_and(|r| global_name(r).is_ok_and(|n| names.contains(n)) && drop(r))
-            });
-        });
-    }
-
-    /// For each (name, record), an entry whose record is identical.
-    fn find_all(&self, wanted: &[(&[u8], &[u8])], global: &[u8]) -> Vec<Option<u32>> {
-        wanted
-            .par_iter()
-            .map(|&(name, record)| {
-                self.buckets[bucket_of(name)]
-                    .iter()
-                    .copied()
-                    .find(|&offset| record_at(global, offset).is_ok_and(|r| r == record))
-            })
-            .collect()
-    }
-
-    /// Add entries, each bucket sorted once as the full writer orders it.
-    fn insert_all(&mut self, entries: &[(&[u8], u32)], global: &[u8]) -> Result<()> {
-        let mut by_bucket: rustc_hash::FxHashMap<usize, Vec<u32>> =
-            rustc_hash::FxHashMap::default();
-        for &(name, offset) in entries {
-            by_bucket.entry(bucket_of(name)).or_default().push(offset);
-        }
-        let mut touched: Vec<(usize, &mut Vec<u32>)> = self
-            .buckets
-            .iter_mut()
-            .enumerate()
-            .filter(|(b, _)| by_bucket.contains_key(b))
-            .collect();
-        touched
-            .par_iter_mut()
-            .try_for_each(|(b, bucket)| -> Result<()> {
-                bucket.extend_from_slice(&by_bucket[b]);
-                let mut keyed = bucket
-                    .iter()
-                    .map(|&offset| Ok((global_name(record_at(global, offset)?)?, offset)))
-                    .collect::<Result<Vec<_>>>()?;
-                keyed.sort_by(|(a, ao), (b, bo)| {
-                    compare(a, b, a.is_ascii() && b.is_ascii()).then(ao.cmp(bo))
-                });
-                **bucket = keyed.into_iter().map(|(_, offset)| offset).collect();
-                Ok(())
-            })
-    }
-
-    pub fn encode(&self) -> Result<Vec<u8>> {
-        let mut bitmap = [0u32; 129];
-        let mut starts = Vec::new();
-        let mut out = vec![0; 16];
-        let mut count = 0usize;
-        for (b, bucket) in self.buckets.iter().enumerate() {
-            if bucket.is_empty() {
-                continue;
-            }
-            bitmap[b / 32] |= 1 << (b % 32);
-            push32(
-                &mut starts,
-                u32::try_from(count * 12).context("PDB hash bucket overflow")?,
-            );
-            for &offset in bucket {
-                push32(
-                    &mut out,
-                    offset
-                        .checked_add(1)
-                        .context("PDB symbol offset overflow")?,
-                );
-                push32(&mut out, 1);
-            }
-            count += bucket.len();
-        }
-        put32(&mut out, 0, u32::MAX);
-        put32(&mut out, 4, 0xeffe0000u32 + 19990810);
-        let record_size = u32::try_from(out.len() - 16)?;
-        put32(&mut out, 8, record_size);
-        put32(&mut out, 12, u32::try_from(516 + starts.len())?);
-        for word in bitmap {
-            push32(&mut out, word);
-        }
-        out.extend(starts);
-        Ok(out)
-    }
-}
-
-fn record_at(global: &[u8], offset: u32) -> Result<&[u8]> {
-    let at = offset as usize;
-    let len = usize::from(u16_at(global, at)?) + 2;
-    global
-        .get(at..at + len)
-        .context("global hash entry outside the records")
-}
-
-/// When a re-placed module's procedures changed, drop its old procedure
-/// references from the globals hash, and append references to its new
-/// procedures to `global`. The retired records stay as unreachable bytes,
-/// so every other record, publics included, keeps its offset. Its changed
-/// global data records are retired and appended the same way.
-pub fn replace_procedures(
-    old: &[u8],
-    old_size: u32,
-    new: &[u8],
-    new_size: u32,
-    module: usize,
-    global: &mut Vec<u8>,
-    hash: &mut GlobalsHash,
-) -> Result<()> {
-    let procedure = |kind: u16| matches!(kind, 0x110f | 0x1110);
-    let a = global_records(old, old_size)?;
-    let b = global_records(new, new_size)?;
-    fn data<'r>(records: &[GlobalRecord<'r>]) -> FxHashSet<&'r [u8]> {
-        records
-            .iter()
-            .filter(|r| !matches!(r.kind, 0x110f | 0x1110 | 0x1107 | 0x1108))
-            .map(|r| r.record)
-            .collect()
-    }
-    let (old_data, new_data) = (data(&a), data(&b));
-    let gone: FxHashSet<&[u8]> = old_data.difference(&new_data).copied().collect();
-    let gone_names: Vec<&[u8]> = a
-        .iter()
-        .filter(|r| gone.contains(r.record))
-        .map(|r| r.name)
-        .collect();
-    hash.remove_all(&gone_names, global, |record| gone.contains(record));
-    let imod = u16::try_from(module + 1).context("PDB module index exceeds u16")?;
-    let retired = |record: &[u8]| {
-        u16_at(record, 2).is_ok_and(|kind| matches!(kind, 0x1125 | 0x1127))
-            && u16_at(record, 12).is_ok_and(|m| m == imod)
-    };
-    let old_names: Vec<&[u8]> = a
-        .iter()
-        .filter(|r| procedure(r.kind))
-        .map(|r| r.name)
-        .collect();
-    hash.remove_all(&old_names, global, retired);
-    let mut added = Vec::new();
-    for r in b.iter().filter(|r| procedure(r.kind)) {
-        let size = named_record_size(r.name)?;
-        let offset = u32::try_from(global.len()).context("PDB symbols size overflow")?;
-        let mut record = vec![0; size];
-        record[..2].copy_from_slice(&((size - 2) as u16).to_le_bytes());
-        let kind: u16 = if r.kind == 0x110f { 0x1127 } else { 0x1125 };
-        record[2..4].copy_from_slice(&kind.to_le_bytes());
-        record[8..12].copy_from_slice(&r.offset.to_le_bytes());
-        record[12..14].copy_from_slice(&imod.to_le_bytes());
-        record[14..14 + r.name.len()].copy_from_slice(r.name);
-        global.extend_from_slice(&record);
-        added.push((r.name, offset));
-    }
-    for r in b
-        .iter()
-        .filter(|r| new_data.contains(r.record) && !old_data.contains(r.record))
-    {
-        let offset = u32::try_from(global.len()).context("PDB symbols size overflow")?;
-        global.extend_from_slice(r.record);
-        added.push((r.name, offset));
-    }
-    hash.insert_all(&added, global)?;
-    Ok(())
-}
-
-/// A re-placed module's global-reference list for its file-scope S_UDT and
-/// S_CONSTANT records (`records`): each refers to an identical record the
-/// stream already has, or to one appended to it and indexed.
-pub fn replace_global_references(
-    records: &[u8],
-    global: &mut Vec<u8>,
-    hash: &mut GlobalsHash,
-) -> Result<Vec<u8>> {
-    let wanted = scope_free_records(records)?;
-    let pairs: Vec<(&[u8], &[u8])> = wanted.iter().map(|r| (r.name, r.record)).collect();
-    let found = hash.find_all(&pairs, global);
-    let mut list = Vec::new();
-    let mut added: Vec<(&[u8], u32)> = Vec::new();
-    // New records identical to one another share one appended copy.
-    let mut appended: rustc_hash::FxHashMap<&[u8], u32> = rustc_hash::FxHashMap::default();
-    for (record, found) in wanted.iter().zip(found) {
-        let offset = match found.or_else(|| appended.get(record.record).copied()) {
-            Some(offset) => offset,
-            None => {
-                let offset = u32::try_from(global.len()).context("PDB symbols size overflow")?;
-                global.extend_from_slice(record.record);
-                appended.insert(record.record, offset);
-                added.push((record.name, offset));
-                offset
-            }
-        };
-        push32(&mut list, offset);
-    }
-    hash.insert_all(&added, global)?;
-    let mut out = Vec::with_capacity(list.len() + 4);
-    push32(&mut out, u32::try_from(list.len())?);
-    out.extend(list);
-    Ok(out)
-}
-
-#[cfg(test)]
-mod globals_hash_tests {
-    use super::*;
-
-    fn procref(name: &str, module: u16) -> Vec<u8> {
-        let size = named_record_size(name.as_bytes()).unwrap();
-        let mut record = vec![0; size];
-        record[..2].copy_from_slice(&((size - 2) as u16).to_le_bytes());
-        record[2..4].copy_from_slice(&0x1125u16.to_le_bytes());
-        record[12..14].copy_from_slice(&module.to_le_bytes());
-        record[14..14 + name.len()].copy_from_slice(name.as_bytes());
-        record
-    }
-
-    #[test]
-    fn bucket_edits_match_a_full_rebuild() {
-        let names: Vec<String> = (0..5000).map(|i| format!("function_{i}")).collect();
-        let mut global = Vec::new();
-        let mut entries = Vec::new();
-        for (i, name) in names.iter().enumerate() {
-            let offset = global.len() as u32;
-            global.extend(procref(name, 1 + (i % 3) as u16));
-            entries.push((name.clone(), offset));
-        }
-        let encode = |entries: &[(String, u32)]| {
-            hash_stream(
-                &entries
-                    .iter()
-                    .map(|(name, offset)| Entry {
-                        name: name.as_bytes(),
-                        offset: *offset,
-                    })
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap()
-        };
-        let original = encode(&entries);
-        let mut hash = GlobalsHash::parse(&original).unwrap();
-        assert_eq!(hash.encode().unwrap(), original);
-        // Drop one module's reference to function_7 and add a new name.
-        hash.remove_all(&[b"function_7"], &global, |r| u16_at(r, 12).unwrap() == 2);
-        let offset = global.len() as u32;
-        global.extend(procref("added_function", 2));
-        hash.insert_all(&[(b"added_function", offset)], &global)
-            .unwrap();
-        entries.retain(|(name, _)| name != "function_7");
-        entries.push(("added_function".into(), offset));
-        assert_eq!(hash.encode().unwrap(), encode(&entries));
-        let record = procref("added_function", 2);
-        let found = hash.find_all(&[(b"added_function", &record)], &global);
-        assert_eq!(found, [Some(offset)]);
     }
 }

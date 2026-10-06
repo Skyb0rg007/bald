@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-pdb-index = { path = "../bald-pdb-index" }
+bald-pdb-globals = { path = "../bald-pdb-globals" }
 bald-pdb-symbols = { path = "../bald-pdb-symbols" }
 bald-pdb-msf = { path = "../bald-pdb-msf" }
 bald-codeview-reindex = { path = "../bald-codeview-reindex" }
