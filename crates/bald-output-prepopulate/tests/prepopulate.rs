@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
-use bald_output_io::{LayoutPrepopulate, OutputTransaction, prepopulate_supported_on_file_system};
+use bald_output_io::OutputTransaction;
+use bald_output_prepopulate::{LayoutPrepopulate, prepopulate_supported_on_file_system};
 use std::fs;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
@@ -35,7 +36,7 @@ fn prepared_existing_output_survives_abort_and_retains_its_inode() {
     assert!(reused);
     assert_eq!(file.metadata().unwrap().ino(), inode);
     assert_eq!(&*map, bytes.as_slice());
-    transaction.commit();
+    transaction.commit().unwrap();
 }
 
 #[test]
@@ -47,8 +48,11 @@ fn preparation_rejects_replaced_output_without_deleting_replacement() {
     let prepared = LayoutPrepopulate::start(&path, (8192, 8192), 2, false)
         .unwrap()
         .unwrap();
-    fs::rename(&path, directory.path().join("old")).unwrap();
-    fs::write(&path, b"replacement").unwrap();
+    // Another process replaces the file being prepared.
+    let working = bald_output_stage::working_path(&path).unwrap();
+    fs::rename(&working, directory.path().join("old")).unwrap();
+    fs::write(&working, b"replacement").unwrap();
     assert!(prepared.finish(&OutputTransaction::default()).is_err());
-    assert_eq!(fs::read(path).unwrap(), b"replacement");
+    assert_eq!(fs::read(&working).unwrap(), b"replacement");
+    assert!(!path.exists(), "someone else's file was published");
 }

@@ -375,3 +375,61 @@ fn fork_reports_a_link_process_killed_by_a_signal() {
     killed(&link(Some(100 << 10)));
     assert_eq!(std::fs::read(t.path("big.so")).unwrap(), good);
 }
+
+#[test]
+fn a_link_killed_outright_never_leaves_a_torn_output() {
+    // SIGKILL to the whole process group (a CI timeout) leaves no chance to
+    // clean up. Outputs are written under a working name and renamed into
+    // place complete, so the path holds the old output, the new one, or
+    // (when the old file's storage was being reused) nothing; never a mix.
+    let mut t = TestDir::new();
+    t.compile(
+        "start.s",
+        ".globl _start\n.text\n_start: mov $60, %eax\n xor %edi, %edi\n syscall\n",
+        &[],
+    );
+    let mut data = |name: &str, fill: u8| {
+        t.compile(
+            &format!("{name}.s"),
+            &format!(".data\n.fill {}, 1, {fill}\n", 96 << 20),
+            &[],
+        )
+    };
+    let (old, new) = (data("old", 7), data("new", 9));
+    let link = |data: &Path| {
+        let mut command = Command::new(BALD);
+        command
+            .env("BALD_CACHE", "0")
+            .arg("-o")
+            .arg(t.path("out"))
+            .arg(t.path("start.o"))
+            .arg(data);
+        command
+    };
+    assert!(link(&new).status().unwrap().success());
+    let complete_new = std::fs::read(t.path("out")).unwrap();
+    for delay_ms in [2, 5, 10, 15, 20, 30, 40, 60, 80, 120, 160, 240, 320, 480] {
+        assert!(link(&old).status().unwrap().success());
+        let complete_old = std::fs::read(t.path("out")).unwrap();
+        let mut racing = link(&new);
+        // SAFETY: setpgid is async-signal-safe.
+        unsafe {
+            use std::os::unix::process::CommandExt as _;
+            racing.pre_exec(|| {
+                libc::setpgid(0, 0);
+                Ok(())
+            });
+        }
+        let mut child = racing.spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+        let _ = child.wait();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        if let Ok(bytes) = std::fs::read(t.path("out")) {
+            assert!(
+                bytes == complete_old || bytes == complete_new,
+                "a link killed after {delay_ms} ms left a torn output"
+            );
+        }
+    }
+}

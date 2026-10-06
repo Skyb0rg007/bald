@@ -30,7 +30,9 @@ fn output_proof(paths: &[PathBuf]) -> Option<Vec<u8>> {
         let name = path.to_str()?;
         bytes.extend_from_slice(&u32::try_from(name.len()).ok()?.to_le_bytes());
         bytes.extend_from_slice(name.as_bytes());
-        if let Some((metadata, id)) = stat_path(path) {
+        // A side output is at its working file until the link publishes it;
+        // the rename keeps every field the proof records.
+        if let Some((metadata, id)) = stat_path(&bald_output_stage::resolve(path)) {
             if !metadata.is_file() {
                 return None;
             }

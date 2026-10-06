@@ -20,6 +20,9 @@ fn fresh_image_preserves_live_input_mapping_and_rollback() {
     let image = vec![42; 32768];
     write_fresh_file(&path, &image, &transaction, OutputMode::Regular).unwrap();
     assert_eq!(&*mapping, original);
+    // Until published, the path still names the previous file.
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    transaction.publish().unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), image);
     transaction.rollback().unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), original);

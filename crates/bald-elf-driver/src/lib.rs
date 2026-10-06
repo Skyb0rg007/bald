@@ -83,7 +83,7 @@ pub fn link<'arg: 'link, 'link>(
 ) -> bald_error::Result<()> {
     // A loaded shared library must not change under its process.
     if args.elf.output_kind.is_shared() {
-        bald_output_io::reuse_in_place_only_when_unused();
+        bald_output_stage::reuse_in_place_only_when_unused();
     }
     link_inner(
         input_context,

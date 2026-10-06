@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-prepopulate = { path = "../bald-output-prepopulate" }
 bald-bucket-sort = { path = "../bald-bucket-sort" }
 bald-elf = { path = "../bald-elf" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

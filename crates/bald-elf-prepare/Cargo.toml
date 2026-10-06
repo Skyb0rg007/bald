@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-prepopulate = { path = "../bald-output-prepopulate" }
 bald-args-elf = { path = "../bald-args-elf" }
 anyhow.workspace = true
 bald-elf-archive-prepare = { path = "../bald-elf-archive-prepare" }

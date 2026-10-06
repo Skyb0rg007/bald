@@ -15,42 +15,15 @@ fn errno() -> i32 {
     std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
 }
 
-/// The output path as it was before the link: absent, or a regular file and
-/// its identity (device, inode, ctime). Anything else is never cleaned up.
+/// After the link process `child` died to a signal: remove the output it was
+/// writing at its working file, and put back a previous output it was
+/// moving aside (see `bald_output_stage`). The final path never held a
+/// torn file, so the build sees the old output or none and reruns the link.
 #[cfg(unix)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum OutputState {
-    Absent,
-    File(u64, u64, i64, i64),
-    Other,
-}
-
-#[cfg(unix)]
-fn output_state(path: &std::path::Path) -> OutputState {
-    use std::os::unix::fs::MetadataExt as _;
-    match std::fs::symlink_metadata(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => OutputState::Absent,
-        Ok(md) if md.is_file() => {
-            OutputState::File(md.dev(), md.ino(), md.ctime(), md.ctime_nsec())
-        }
-        _ => OutputState::Other,
+fn discard_partial_output(path: &std::path::Path, child: libc::pid_t) {
+    if let Ok(child) = u32::try_from(child) {
+        bald_output_stage::clear_leftovers(path, child);
     }
-}
-
-/// After the link process died to a signal: remove the output it left half
-/// written, and put back the previous output it had renamed aside (see
-/// `bald_output_io`'s displaced path), so the build reruns the link rather
-/// than taking a torn file for an up-to-date one.
-#[cfg(unix)]
-fn discard_partial_output(path: &std::path::Path, before: OutputState, child: libc::pid_t) {
-    let now = output_state(path);
-    if !matches!(now, OutputState::File(..)) || now == before || before == OutputState::Other {
-        return;
-    }
-    let _ = std::fs::remove_file(path);
-    let mut aside = path.as_os_str().to_owned();
-    aside.push(format!(".bald-old-{child}"));
-    let _ = std::fs::rename(&aside, path);
 }
 
 /// The signal that interrupted the waiting parent, or zero.
@@ -71,7 +44,6 @@ extern "C" fn on_interrupt(signal: libc::c_int) {
 /// or ninja forwarding Ctrl-C), after it has killed the child.
 #[cfg(unix)]
 pub fn fork_early_exit(output: &std::path::Path) -> Option<i32> {
-    let before = output_state(output);
     unsafe {
         let mut fds = [0i32; 2];
         if libc::pipe(fds.as_mut_ptr()) != 0 {
@@ -113,7 +85,7 @@ pub fn fork_early_exit(output: &std::path::Path) -> Option<i32> {
             while libc::waitpid(pid, &mut status, 0) < 0 && errno() == libc::EINTR {}
             let interrupted = INTERRUPTED.load(std::sync::atomic::Ordering::Relaxed);
             if interrupted != 0 {
-                discard_partial_output(output, before, pid);
+                discard_partial_output(output, pid);
                 libc::signal(interrupted, libc::SIG_DFL);
                 libc::raise(interrupted);
                 libc::_exit(128 + interrupted);
@@ -124,7 +96,7 @@ pub fn fork_early_exit(output: &std::path::Path) -> Option<i32> {
             // The child died to a signal (SIGBUS on a full filesystem, the OOM
             // killer): clean up after it, say so rather than fail silently,
             // and exit as a shell reports a signal death.
-            discard_partial_output(output, before, pid);
+            discard_partial_output(output, pid);
             let signal = libc::WTERMSIG(status);
             let message = format!("bald: link process killed by signal {signal}\n");
             libc::write(libc::STDERR_FILENO, message.as_ptr().cast(), message.len());

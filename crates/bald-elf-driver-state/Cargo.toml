@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-prepopulate = { path = "../bald-output-prepopulate" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-gc-pre = { path = "../bald-gc-pre" }
 bald-input-types = { path = "../bald-input-types" }

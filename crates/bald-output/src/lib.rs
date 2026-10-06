@@ -18,7 +18,7 @@ use bald_output_apply_types::{Job, JobGap, JobSpan};
 use bald_output_build::DebugBlob;
 use bald_output_dyn::{DynamicLayout, write_dynamic};
 use bald_output_image_edits::ImageEdits;
-use bald_output_io::{LayoutPrepopulate, OutputTransaction};
+use bald_output_io::OutputTransaction;
 use bald_output_patch::{
     DIGEST_CHUNK, DigestPartial, DynamicHeaderSections, ElfHeaderLayout, RelroSegment,
     digest_chunk_partial, digest_finish, digest_partials, write_elf_headers,
@@ -27,6 +27,7 @@ use bald_output_policy::output::{PRODUCTION as OUTPUT_POLICY, StreamingWriteRout
 use bald_output_prepare::{
     MapRequest, MappedOutput, OpenPlan, OpenPlanRequest, Population, map_output, open_and_plan,
 };
+use bald_output_prepopulate::LayoutPrepopulate;
 use bald_resolve_types::Resolution;
 
 fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {

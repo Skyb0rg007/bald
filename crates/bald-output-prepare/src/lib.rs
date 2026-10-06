@@ -12,7 +12,8 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_output_apply_types::{Job, JobGap, JobSpan};
 use bald_output_build::{JobLayout, build_jobs};
-use bald_output_io::{LayoutPrepopulate, OutputTransaction, open_output};
+use bald_output_io::{OutputTransaction, open_output};
+use bald_output_prepopulate::LayoutPrepopulate;
 
 const POPULATE_AVAILABLE: bool = cfg!(target_os = "linux");
 
@@ -310,7 +311,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         reused,
         prepared_covers_output,
         total_size,
-    ) && bald_output_io::prepopulate_supported_on_file_system(file)
+    ) && bald_output_prepopulate::prepopulate_supported_on_file_system(file)
     {
         let allocation_len = libc::off_t::try_from(total_size)
             .context("output file exceeds the platform file-offset limit")?;

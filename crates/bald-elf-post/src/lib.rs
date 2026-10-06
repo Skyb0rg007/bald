@@ -316,6 +316,8 @@ pub fn post_process_debug(
     input_pubs: Option<&InputPubs<'_>>,
     build_id: Option<RetainedBuildId>,
 ) -> Result<()> {
+    // The output is still at its working file until the link publishes it.
+    let output = &*bald_output_stage::resolve(output);
     if add_gdb_index && separate_debug_file.is_none() {
         return add_gdb_index_in_place(diagnostics, output, input_pubs, build_id);
     }

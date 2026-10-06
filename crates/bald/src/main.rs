@@ -638,7 +638,9 @@ fn run() -> std::result::Result<(), CliFailure> {
                 rollback_output_reporting(&output_transaction);
                 return Err(error.into());
             }
-            output_transaction.commit();
+            if let Err(error) = output_transaction.commit() {
+                report_boundary_error(ErrorKind::Environment, error);
+            }
             // Delete the renamed-aside previous output only after the parent
             // is released: freeing its pages is expensive on kernels with
             // init_on_free, and here it runs in the lingering child.
@@ -697,8 +699,9 @@ fn run() -> std::result::Result<(), CliFailure> {
             ) {
                 report_boundary_error(ErrorKind::Environment, side);
                 rollback_output_reporting(&report_transaction);
+            } else if let Err(error) = report_transaction.commit() {
+                report_boundary_error(ErrorKind::Environment, error);
             } else {
-                report_transaction.commit();
                 for path in report_transaction.take_superseded() {
                     remove_file_after_success(&path);
                 }
@@ -767,6 +770,11 @@ fn complete_link(
             format!("{warnings} warning(s) treated as errors (--fatal-warnings)"),
         ));
     }
+    // Rename the finished outputs into place before anything reads them by
+    // name, and before the build system is told the link is done.
+    output_transaction
+        .publish()
+        .with_kind(ErrorKind::Environment)?;
     bald_special_output::finish().with_kind(ErrorKind::Environment)?;
     bald_input_cache_store::settle_output_before_release(cache_commit);
     if let Some(fd) = done_fd {

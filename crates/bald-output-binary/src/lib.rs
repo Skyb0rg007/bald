@@ -3,6 +3,8 @@ use bald_elf::SHF_ALLOC;
 use bald_layout_merge_types::OutputSection;
 use std::path::Path;
 pub fn write_binary_image(path: &Path, outsecs: &[OutputSection]) -> Result<()> {
+    // Converted before the link publishes it, at its working file.
+    let path = &*bald_output_stage::resolve(path);
     let mut parts: Vec<(u64, u64, u64)> = outsecs
         .iter()
         .filter(|o| o.flags & SHF_ALLOC != 0 && !o.is_nobits() && o.size > 0)

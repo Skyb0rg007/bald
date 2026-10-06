@@ -1,6 +1,6 @@
 use bald_input_types as input;
 use bald_link_lto as lto;
-use bald_output_io::LayoutPrepopulate;
+use bald_output_prepopulate::LayoutPrepopulate;
 use bald_pool_policy::LatePostRoute;
 
 #[derive(Clone, Copy)]

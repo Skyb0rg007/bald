@@ -712,6 +712,7 @@ dependencies = [
  "bald-link-lto",
  "bald-lto",
  "bald-output-io",
+ "bald-output-prepopulate",
  "bald-resolve-extract",
  "bald-resolve-extract-types",
  "bald-timing",
@@ -805,6 +806,7 @@ dependencies = [
  "bald-layout-options",
  "bald-output-io",
  "bald-output-policy",
+ "bald-output-stage",
  "bald-performance-policy",
  "bald-pool",
  "bald-pool-policy",
@@ -849,6 +851,7 @@ dependencies = [
  "bald-link-lto",
  "bald-lto",
  "bald-output-io",
+ "bald-output-prepopulate",
  "bald-pool-policy",
 ]
 
@@ -897,6 +900,7 @@ dependencies = [
  "bald-output-image-edits",
  "bald-output-io",
  "bald-output-policy",
+ "bald-output-prepopulate",
  "bald-output-rel",
  "bald-output-unmap",
  "bald-performance-policy",
@@ -1004,6 +1008,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-policy",
  "bald-output-populate",
+ "bald-output-prepopulate",
  "bald-performance-policy",
  "bald-pool-policy",
  "rayon",
@@ -1024,6 +1029,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-patch",
  "bald-output-populate",
+ "bald-output-stage",
  "memmap2",
 ]
 
@@ -1050,6 +1056,7 @@ dependencies = [
  "bald-input-types",
  "bald-link-lto",
  "bald-output-io",
+ "bald-output-prepopulate",
  "bald-performance-policy",
  "bald-timing",
 ]
@@ -3050,6 +3057,7 @@ dependencies = [
  "bald-macho-sign",
  "bald-output-io",
  "bald-output-retain",
+ "bald-output-stage",
  "bald-timing",
  "rayon",
  "rustc-hash",
@@ -4011,6 +4019,7 @@ dependencies = [
  "bald-output-patch",
  "bald-output-policy",
  "bald-output-prepare",
+ "bald-output-prepopulate",
  "bald-output-synthetic",
  "bald-output-tail",
  "bald-output-unmap",
@@ -4330,6 +4339,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-layout-merge-types",
+ "bald-output-stage",
 ]
 
 [[package]]
@@ -4622,6 +4632,7 @@ dependencies = [
  "bald-error",
  "bald-input-name",
  "bald-output-populate",
+ "bald-output-stage",
  "libc",
  "memmap2",
  "rayon",
@@ -4730,11 +4741,25 @@ dependencies = [
  "bald-output-build",
  "bald-output-io",
  "bald-output-policy",
+ "bald-output-prepopulate",
  "bald-parallel-write",
  "bald-performance-policy",
  "libc",
  "memmap2",
  "rayon",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-output-prepopulate"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-output-io",
+ "bald-output-populate",
+ "bald-output-stage",
+ "libc",
+ "memmap2",
  "tempfile",
 ]
 
@@ -4799,6 +4824,16 @@ version = "0.1.0"
 dependencies = [
  "bald-input-name",
  "libc",
+]
+
+[[package]]
+name = "bald-output-stage"
+version = "0.1.0"
+dependencies = [
+ "bald-input-name",
+ "libc",
+ "tempfile",
+ "windows-sys",
 ]
 
 [[package]]
@@ -5197,6 +5232,7 @@ dependencies = [
  "bald-input-name",
  "bald-output-io",
  "bald-output-retain",
+ "bald-output-stage",
  "bald-pe-driver-types",
  "bald-pe-incr",
  "bald-pe-incremental",
@@ -6435,6 +6471,7 @@ dependencies = [
 name = "bald-subprocess"
 version = "0.1.0"
 dependencies = [
+ "bald-output-stage",
  "libc",
 ]
 
@@ -7273,6 +7310,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-output-bytes",
+ "bald-output-stage",
  "bald-special-output",
  "bald-wasm-incr-snapshot",
  "bald-wasm-segments",

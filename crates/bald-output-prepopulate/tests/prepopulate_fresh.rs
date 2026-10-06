@@ -3,10 +3,9 @@
 //! library another process has mapped. Its own test binary: the reuse policy
 //! is process-wide.
 
-use bald_output_io::{
-    LayoutPrepopulate, OutputTransaction, prepopulate_supported_on_file_system,
-    reuse_in_place_only_when_unused,
-};
+use bald_output_io::OutputTransaction;
+use bald_output_prepopulate::{LayoutPrepopulate, prepopulate_supported_on_file_system};
+use bald_output_stage::reuse_in_place_only_when_unused;
 use std::fs;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 

@@ -65,6 +65,7 @@ fn rollback_never_removes_a_replacement_inode() {
     let detached = directory.path("detached");
     let transaction = OutputTransaction::default();
     write_file(&output, b"partial", &transaction, OutputMode::Regular).unwrap();
+    transaction.publish().unwrap();
     fs::rename(&output, &detached).unwrap();
     fs::write(&output, b"someone else's file").unwrap();
 
@@ -81,7 +82,7 @@ fn commit_keeps_the_finished_output() {
     let transaction = OutputTransaction::default();
     write_file(&output, b"finished", &transaction, OutputMode::Regular).unwrap();
 
-    transaction.commit();
+    transaction.commit().unwrap();
     assert!(transaction.take_superseded().is_empty());
     assert_eq!(fs::read(output).unwrap(), b"finished");
 }
@@ -111,6 +112,9 @@ fn one_transaction_rejects_duplicate_artifact_paths_before_mutation() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("used more than once"), "{error}");
+    // Unpublished, the path still names the previous report.
+    assert_eq!(fs::read(&artifact).unwrap(), b"previous report");
+    transaction.publish().unwrap();
     assert_eq!(fs::read(&artifact).unwrap(), b"first report");
 
     transaction.rollback().unwrap();
@@ -165,7 +169,7 @@ fn commit_exposes_the_superseded_output_for_deferred_cleanup() {
     let output = directory.path("output");
     let transaction = replace_existing(&output, 0o644, b"replacement");
 
-    transaction.commit();
+    transaction.commit().unwrap();
     let superseded = transaction.take_superseded();
     assert_eq!(superseded.len(), 1);
     assert_eq!(fs::read(&output).unwrap(), b"replacement");
@@ -183,11 +187,12 @@ fn regular_file_reuse_and_hardlink_replacement() {
     let (file, reused) = open_regular_output(&path, &transaction).unwrap();
     assert!(reused);
     drop(file);
-    transaction.commit();
+    transaction.commit().unwrap();
 
     std::fs::hard_link(&path, &peer).unwrap();
     let transaction = OutputTransaction::default();
     write_file(&path, b"replacement", &transaction, OutputMode::Regular).unwrap();
+    transaction.publish().unwrap();
     assert_eq!(std::fs::read(&peer).unwrap(), b"original");
     assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
     transaction.rollback().unwrap();
@@ -219,6 +224,7 @@ fn symlinks_and_nonexecutable_modes_are_replaced() {
     symlink(&peer, &path).unwrap();
     let transaction = OutputTransaction::default();
     write_file(&path, b"replacement", &transaction, OutputMode::Regular).unwrap();
+    transaction.publish().unwrap();
     assert!(!std::fs::symlink_metadata(&path).unwrap().is_symlink());
     assert_eq!(std::fs::read(&peer).unwrap(), b"original");
     transaction.rollback().unwrap();

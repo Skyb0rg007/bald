@@ -1,0 +1,18 @@
+[package]
+name = "bald-output-prepopulate"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-output-io = { path = "../bald-output-io" }
+bald-output-populate = { path = "../bald-output-populate" }
+bald-output-stage = { path = "../bald-output-stage" }
+libc.workspace = true
+memmap2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

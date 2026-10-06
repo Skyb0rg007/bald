@@ -10,7 +10,8 @@ use bald_input_load::InputContext;
 use bald_input_materialize as input_materialize;
 use bald_input_types as input_types;
 use bald_link_lto as lto;
-use bald_output_io::{LayoutPrepopulate, OutputTransaction};
+use bald_output_io::OutputTransaction;
+use bald_output_prepopulate::LayoutPrepopulate;
 use bald_timing::Timer;
 
 pub fn prepare_link_expanded<'link>(

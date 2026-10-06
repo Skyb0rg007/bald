@@ -82,7 +82,7 @@ pub fn link(
         };
         let transaction = bald_output_io::OutputTransaction::default();
         bald_timing::write_time_trace(path, 0, timer.samples(), &transaction)?;
-        transaction.commit();
+        transaction.commit()?;
     }
     if let Some(path) = &opts.reproduce {
         let transaction = bald_output_io::OutputTransaction::default();
@@ -101,7 +101,7 @@ pub fn link(
                 diagnostics.warn(format_args!("cannot reproduce {}: {error}", path.display()))
             },
         )?;
-        transaction.commit();
+        transaction.commit()?;
     }
     result
 }

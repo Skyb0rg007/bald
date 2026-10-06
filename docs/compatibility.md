@@ -335,13 +335,22 @@ their own sections below.
 - **`--fork`/`--no-fork`.** Forking is the default: the parent returns when
   the output is complete and the child tears down. If the child dies to a
   signal, or the parent is interrupted (it then kills the child), the parent
-  removes a half-written output and restores the previous one when the child
-  had moved it aside.
-- **Existing outputs.** An existing executable is overwritten in place, which
-  keeps its page-cache storage (a running one cannot be written and gets a
-  new file). Shared libraries, Mach-O dylibs and bundles always get a new
-  file, as processes that loaded the old one would otherwise see its bytes
-  change.
+  removes the child's working file and restores a previous output the child
+  was moving aside.
+- **How outputs are written.** On Unix each output is written as
+  `.<name>.bald-<pid>` beside its path and renamed into place once complete,
+  so the path only ever names the previous output, the new one, or (when the
+  previous output's storage was being reused) nothing: never a torn file,
+  even after SIGKILL. An existing executable keeps its storage (it is renamed
+  to the working name and back; a running one cannot be written and gets a
+  new file). Shared libraries, Mach-O dylibs and bundles keep theirs only
+  while no process has them open or mapped. A new file is swapped in
+  atomically, never renamed over the old one (on ext4 that writes the whole
+  file to disk during the rename), and the old file is deleted after the link
+  is reported done. A link killed outright with its parent leaves its working
+  file behind, as mold does. Outputs are not synced to disk, so a power loss
+  right after a link can still leave a zero-filled file. Windows writes
+  outputs in place.
 - **`--quick-exit`** (default) exits without running exit handlers, freeing
   arenas in parallel on large links. `--no-quick-exit` returns through
   `exit(3)` so `atexit` handlers and destructors run (profilers, coverage,

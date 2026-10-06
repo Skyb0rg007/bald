@@ -1,55 +1,20 @@
 //! Output-file allocation, prepopulation, and byte-copy support.
 
 use anyhow::{Context, Result, bail};
+#[cfg(windows)]
 use memmap2::MmapMut;
 use std::fs::OpenOptions;
 use std::io::Write;
 #[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-#[cfg(target_os = "linux")]
-use std::os::unix::io::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct FileIdentity(u64, u64);
-
-/// Whether this link may overwrite an existing output file in place.
-static REUSE_IN_PLACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-
-/// Overwrite an existing output in place only while no other process has it
-/// open or mapped (shared libraries); call before the output is opened. Overwriting keeps its
-/// page-cache storage, but every process with the old file mapped sees the
-/// new bytes: a running executable is protected (writing to it fails with
-/// ETXTBSY), a loaded shared library is not.
-pub fn reuse_in_place_only_when_unused() {
-    REUSE_IN_PLACE.store(false, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Whether the opened existing output `file` may be overwritten in place.
-/// A write lease is refused while any other process has the file open, and
-/// a mapping (a loaded library, its descriptor long closed) keeps it open;
-/// the lease is released at once, so it is only this probe.
-fn may_overwrite(file: &std::fs::File) -> bool {
-    if REUSE_IN_PLACE.load(std::sync::atomic::Ordering::Relaxed) {
-        return true;
-    }
-    #[cfg(target_os = "linux")]
-    unsafe {
-        let fd = file.as_raw_fd();
-        libc::fcntl(fd, libc::F_SETLEASE, libc::F_WRLCK) == 0
-            && libc::fcntl(fd, libc::F_SETLEASE, libc::F_UNLCK) == 0
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = file;
-        false
-    }
-}
 
 struct TrackedOutput {
     path: PathBuf,
     key: PathBuf,
-    identity: FileIdentity,
+    identity: bald_output_stage::FileIdentity,
+    /// Where it is written until `publish` renames it to `path`.
+    working: Option<PathBuf>,
 }
 
 struct DisplacedOutput {
@@ -74,11 +39,11 @@ struct TransactionState {
 
 /// Exact output files owned by one link invocation.
 ///
-/// Successful links retain their established direct-write path: no copy and no mandatory temporary
-/// inode. On failure, only an inode recorded after a successful open is removed. An old output
-/// which had to be renamed aside is restored instead of discarded. Superseded files are kept until
-/// the parent has observed success because unlinking a large resident image can otherwise dominate
-/// the visible link time.
+/// On Unix each output is written at its working file and `publish` renames it into place
+/// complete (see `bald_output_stage`), reusing the previous output's storage where allowed. On
+/// failure, only an inode recorded after a successful open is removed, and a previous output
+/// swapped out is put back. Superseded files are kept until the parent has observed success
+/// because unlinking a large resident image can otherwise dominate the visible link time.
 #[derive(Default)]
 pub struct OutputTransaction(std::sync::Mutex<TransactionState>);
 
@@ -112,10 +77,20 @@ impl OutputTransaction {
 
     /// Record the exact inode before any output bytes are changed.
     pub fn track_opened(&self, path: &Path, file: &std::fs::File) -> Result<()> {
+        self.track(path, None, file)
+    }
+
+    /// `track_opened` for an output written at `working` until published
+    /// (see `bald_output_stage`).
+    pub fn track_staged(&self, path: &Path, working: &Path, file: &std::fs::File) -> Result<()> {
+        self.track(path, Some(working.to_owned()), file)
+    }
+
+    fn track(&self, path: &Path, working: Option<PathBuf>, file: &std::fs::File) -> Result<()> {
         let metadata = file
             .metadata()
             .with_context(|| format!("cannot inspect opened output file {}", path.display()))?;
-        let identity = file_identity(file, &metadata)
+        let identity = bald_output_stage::file_identity(file, &metadata)
             .with_context(|| format!("cannot identify opened output file {}", path.display()))?;
         let key = path_key(path)?;
         let mut state = self.state();
@@ -136,17 +111,51 @@ impl OutputTransaction {
             path: path.to_owned(),
             key,
             identity,
+            working,
         });
         Ok(())
     }
 
-    /// Make every tracked output durable from the transaction's perspective.
-    /// Superseded inodes remain available for deferred deletion.
-    pub fn commit(&self) {
+    /// Rename every staged output into place (see `bald_output_stage`). The
+    /// previous outputs are kept until commit, as superseded files, so a
+    /// rollback can still put them back.
+    pub fn publish(&self) -> Result<()> {
+        let mut state = self.state();
+        let TransactionState {
+            touched, displaced, ..
+        } = &mut *state;
+        for output in touched.iter_mut() {
+            let Some(working) = output.working.take() else {
+                continue;
+            };
+            let previous = bald_output_stage::publish(&working, &output.path)
+                .with_context(|| format!("cannot publish output file {}", output.path.display()));
+            bald_output_stage::unstage(&output.path);
+            match previous {
+                Ok(Some(aside)) => displaced.push(DisplacedOutput {
+                    original: output.path.clone(),
+                    aside,
+                }),
+                Ok(None) => {}
+                Err(error) => {
+                    output.working = Some(working);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Publish every tracked output and make it durable from the
+    /// transaction's perspective. Superseded inodes remain available for
+    /// deferred deletion.
+    pub fn commit(&self) -> Result<()> {
+        self.publish()?;
         let mut state = self.state();
         debug_assert_eq!(state.status, TransactionStatus::Open);
         state.status = TransactionStatus::Committed;
         state.touched.clear();
+        Ok(())
     }
 
     /// Remove outputs this link touched and restore any predecessor which was
@@ -227,6 +236,11 @@ impl Drop for OutputTransaction {
 }
 
 fn remove_tracked_output(output: &TrackedOutput) -> Result<()> {
+    if let Some(working) = &output.working {
+        bald_output_stage::unstage(&output.path);
+        bald_output_stage::remove_if_same_file(working, output.identity);
+        return Ok(());
+    }
     let file = match std::fs::File::open(&output.path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -239,7 +253,7 @@ fn remove_tracked_output(output: &TrackedOutput) -> Result<()> {
     let metadata = file
         .metadata()
         .with_context(|| format!("cannot inspect failed output {}", output.path.display()))?;
-    if file_identity(&file, &metadata) != Some(output.identity) {
+    if bald_output_stage::file_identity(&file, &metadata) != Some(output.identity) {
         bail!(
             "cannot remove failed output {}: the path now names a different file",
             output.path.display()
@@ -448,320 +462,10 @@ fn path_key(path: &Path) -> Result<PathBuf> {
         .map_or(parent.clone(), |name| parent.join(name)))
 }
 
-/// Reserve and fault an estimated fresh output while the link computes its
-/// exact layout. The same mapping is handed to `write`, so every page reached
-/// here removes a serialized shared-mapping write fault from the output path.
-pub struct LayoutPrepopulate {
-    control: std::sync::Arc<bald_output_populate::Control>,
-    handle: Option<std::thread::JoinHandle<(std::fs::File, MmapMut)>>,
-    cleanup_path: Option<PathBuf>,
-    identity: FileIdentity,
-    streaming_supported: bool,
-    reused: bool,
-    /// The previous output, renamed aside for a fresh file: put back if the
-    /// preparation is abandoned, else handed to the output transaction.
-    displaced: Option<PathBuf>,
-}
-
-impl LayoutPrepopulate {
-    pub fn streaming_supported(&self) -> bool {
-        self.streaming_supported
-    }
-
-    /// Existing regular outputs retain their bytes during background advice.
-    /// Unsupported paths and filesystems retain the ordinary late-open path.
-    /// A fresh output prepares no further than `limit` until `settle_at`.
-    pub fn start(
-        path: &Path,
-        (len, limit): (usize, usize),
-        workers: usize,
-        allow_tmpfs: bool,
-    ) -> Result<Option<Self>> {
-        Self::start_impl(path, (len, limit), workers, true, allow_tmpfs)
-    }
-
-    /// Let preparation continue to `bytes`, typically the size the live
-    /// input predicts, and stop there.
-    pub fn settle_at(&self, bytes: usize) {
-        self.control.settle_at(bytes);
-    }
-
-    pub fn hold_while_fast(&self, (bytes, bytes_per_second): (usize, usize)) {
-        self.control.hold_while_fast(bytes, bytes_per_second);
-    }
-
-    /// Extend a growable reservation to `bytes`, a lower bound of the image.
-    pub fn grow_to(&self, bytes: impl FnOnce() -> usize) {
-        self.control.grow_to(bytes);
-    }
-
-    /// Sparse preparation, guarded by a generous free-space check.
-    pub fn start_sparse(path: &Path, len: usize, workers: usize) -> Result<Option<Self>> {
-        if !cfg!(target_os = "linux") {
-            return Ok(None);
-        }
-        Self::start_impl(path, (len, len), workers, false, true)
-    }
-
-    fn start_impl(
-        path: &Path,
-        (len, limit): (usize, usize),
-        workers: usize,
-        reserve: bool,
-        allow_tmpfs: bool,
-    ) -> Result<Option<Self>> {
-        #[cfg(not(target_os = "linux"))]
-        let _ = reserve;
-        let mut options = OpenOptions::new();
-        options.read(true).write(true).create_new(true);
-        #[cfg(unix)]
-        options.mode(0o755);
-        let (file, reused, displaced) = match options.open(path) {
-            Ok(file) => (file, false, None),
-            Err(_) => {
-                #[cfg(target_os = "linux")]
-                {
-                    let Ok(metadata) = std::fs::symlink_metadata(path) else {
-                        return Ok(None);
-                    };
-                    if reusable_metadata(&metadata, OutputMode::Executable)
-                        && metadata.len() > 0
-                        && let Ok(file) = OpenOptions::new().read(true).write(true).open(path)
-                        && reusable_handle(&file)
-                        && may_overwrite(&file)
-                    {
-                        (file, true, None)
-                    } else if metadata.is_dir() {
-                        return Ok(None);
-                    } else {
-                        // Not to be reused (a shared library, say): prepare a
-                        // fresh file, as the plain open would, rather than none.
-                        let aside = displaced_path(path);
-                        if std::fs::rename(path, &aside).is_err() {
-                            return Ok(None);
-                        }
-                        match options.open(path) {
-                            Ok(file) => (file, false, Some(aside)),
-                            Err(_) => {
-                                let _ = std::fs::rename(&aside, path);
-                                return Ok(None);
-                            }
-                        }
-                    }
-                }
-                #[cfg(not(target_os = "linux"))]
-                return Ok(None);
-            }
-        };
-        let metadata = file.metadata()?;
-        let Some(identity) = file_identity(&file, &metadata) else {
-            drop(file);
-            restore_displaced(path, displaced.as_deref());
-            return Ok(None);
-        };
-        let cleanup = || {
-            if !reused {
-                remove_if_same_file(path, identity);
-            }
-            restore_displaced(path, displaced.as_deref());
-        };
-        // tmpfs reservation eagerly zeroes pages. Only large estimates have
-        // enough subsequent layout work to hide sparse page population; keep
-        // normal copy scheduling because these pages need no disk ordering.
-        #[cfg(target_os = "linux")]
-        let streaming_supported = prepopulate_supported_on_file_system(&file);
-        #[cfg(not(target_os = "linux"))]
-        let streaming_supported = true;
-        if !streaming_supported && (reused || !allow_tmpfs || len < 512 << 20) {
-            cleanup();
-            return Ok(None);
-        }
-        let len = if reused {
-            usize::try_from(metadata.len())
-                .context("existing output exceeds address space")?
-                .min(len)
-        } else if !streaming_supported && len < 1024 << 20 {
-            len / 2
-        } else {
-            len
-        };
-        #[cfg(target_os = "linux")]
-        let reserve = reserve && streaming_supported;
-        #[cfg(target_os = "linux")]
-        if !reserve && !reused {
-            let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-            let rc = unsafe { libc::fstatvfs(file.as_raw_fd(), stat.as_mut_ptr()) };
-            let available = if rc == 0 {
-                let stat = unsafe { stat.assume_init() };
-                stat.f_bavail.saturating_mul(stat.f_frsize)
-            } else {
-                0
-            };
-            if available < (len as u64).saturating_mul(4) {
-                cleanup();
-                return Ok(None);
-            }
-        }
-        if !reused && file.set_len(len as u64).is_err() {
-            cleanup();
-            return Ok(None);
-        }
-        // A giant fresh image may outgrow its first reservation: map far
-        // past it, and let GC's lower bound extend the file (`grow_to`).
-        #[cfg(target_os = "linux")]
-        let grow = (!reused && reserve && len >= bald_output_populate::GROWABLE_MIN)
-            .then(|| file.try_clone().ok())
-            .flatten();
-        #[cfg(not(target_os = "linux"))]
-        let grow: Option<std::fs::File> = None;
-        let mapped = match grow {
-            Some(_) => unsafe {
-                memmap2::MmapOptions::new()
-                    .len(bald_output_populate::GROWABLE_SPAN)
-                    .map_mut(&file)
-            },
-            None => unsafe { MmapMut::map_mut(&file) },
-        };
-        let Ok(map) = mapped else {
-            cleanup();
-            return Ok(None);
-        };
-        // Reused pages, and fresh ones past 1 GiB, dirty under one page-cache
-        // lock; more than eight workers only spin.
-        let cap = if reused || len >= 1 << 30 { 8 } else { 32 };
-        // Wide requests are sized for fresh outputs; one worker prepares a
-        // short reused output more completely than several.
-        let workers = if reused && len < 512 << 20 && workers > 4 {
-            1
-        } else {
-            workers.clamp(1, cap)
-        };
-        #[cfg(target_os = "linux")]
-        let workers = if streaming_supported {
-            workers
-        } else {
-            workers.min(if len >= 2 << 30 { 4 } else { 2 })
-        };
-        // A reused output's length is already the previous image's.
-        let limit = if reused { len } else { limit };
-        let control = std::sync::Arc::new(match grow {
-            Some(file) => bald_output_populate::Control::growable(limit, len, file),
-            None => bald_output_populate::Control::new(limit),
-        });
-        // Sparse preparation passed the free-space check; never reserve it.
-        #[cfg(target_os = "linux")]
-        if !reused && reserve {
-            control.reserve_first(len);
-        }
-        let handle = bald_output_populate::start(file, map, control.clone(), workers, reused);
-        Ok(Some(Self {
-            control,
-            handle: Some(handle),
-            cleanup_path: Some(path.to_owned()),
-            identity,
-            streaming_supported: streaming_supported && !reused,
-            reused,
-            displaced,
-        }))
-    }
-
-    pub fn finish(
-        mut self,
-        output_transaction: &OutputTransaction,
-    ) -> Result<Option<(std::fs::File, MmapMut, bool)>> {
-        self.control.stop();
-        if let Some(handle) = self.handle.take() {
-            let (file, map) = handle
-                .join()
-                .map_err(|_| anyhow::anyhow!("output prepopulate thread panicked"))?;
-            if self.control.failed() {
-                // Unreserved: dropping `self` removes the file for a plain open.
-                return Ok(None);
-            }
-            // Hand the writer a mapping no longer than the file it sizes.
-            let map = bald_output_populate::fit_to_file(&self.control, map);
-            let path = self
-                .cleanup_path
-                .as_deref()
-                .context("prepopulated output lost its cleanup path")?;
-            if self.reused {
-                let metadata = std::fs::symlink_metadata(path)?;
-                if !reusable_metadata(&metadata, OutputMode::Executable)
-                    || file_identity(&file, &metadata) != Some(self.identity)
-                {
-                    bail!("prepared reused output changed before writing");
-                }
-            }
-            if let Err(error) = output_transaction.track_opened(path, &file) {
-                drop(map);
-                drop(file);
-                return Err(error);
-            }
-            if let Some(aside) = self.displaced.take() {
-                output_transaction.record_displaced(path, aside);
-            }
-            self.cleanup_path = None;
-            return Ok(Some((file, map, self.reused)));
-        }
-        bail!("output prepopulate thread was already joined")
-    }
-}
-
-#[cfg(target_os = "linux")]
-const TMPFS_MAGIC: u64 = 0x0102_1994;
-
-#[cfg(target_os = "linux")]
-fn prepopulate_supported_for_type(file_system_type: u64) -> bool {
-    file_system_type != TMPFS_MAGIC
-}
-
-#[cfg(target_os = "linux")]
-/// Whether reserving output extents avoids eager RAM allocation and zeroing.
-pub fn prepopulate_supported_on_file_system(file: &std::fs::File) -> bool {
-    let mut information = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    let result = unsafe { libc::fstatfs(file.as_raw_fd(), information.as_mut_ptr()) };
-    // Only a filesystem known to be tmpfs is excluded.
-    result != 0
-        || prepopulate_supported_for_type(unsafe { information.assume_init() }.f_type as u64)
-}
-
-impl Drop for LayoutPrepopulate {
-    fn drop(&mut self) {
-        self.control.stop();
-        if let Some(handle) = self.handle.take() {
-            drop(handle.join());
-        }
-        if !self.reused
-            && let Some(path) = self.cleanup_path.take()
-        {
-            remove_if_same_file(&path, self.identity);
-            restore_displaced(&path, self.displaced.take().as_deref());
-        }
-    }
-}
-
-/// Put a previous output renamed aside back, if its path is free again.
-fn restore_displaced(path: &Path, aside: Option<&Path>) {
-    if let Some(aside) = aside
-        && std::fs::symlink_metadata(path).is_err()
-    {
-        let _ = std::fs::rename(aside, path);
-    }
-}
-
-fn remove_if_same_file(path: &Path, identity: FileIdentity) {
-    let same = std::fs::File::open(path).is_ok_and(|file| {
-        file.metadata()
-            .is_ok_and(|metadata| file_identity(&file, &metadata) == Some(identity))
-    });
-    if same {
-        drop(std::fs::remove_file(path));
-    }
-}
-
-/// Rename any existing output aside (an O_TRUNC open would stall while the kernel frees every
-/// resident page) and open a fresh inode; the aside file is deleted after the parent process has
-/// been released. See the caller's join: this runs concurrently with symbol collection.
+/// Open the output at its working file: the existing output when it may be reused, else a fresh
+/// inode (an O_TRUNC open would stall while the kernel frees every resident page); a previous
+/// output swapped out at publish is deleted after the parent process has been released. See the
+/// caller's join: this runs concurrently with symbol collection.
 pub fn open_output(path: &Path, transaction: &OutputTransaction) -> Result<(std::fs::File, bool)> {
     open_output_mode(path, transaction, OutputMode::Executable, true)
 }
@@ -792,30 +496,6 @@ fn displaced_path(path: &Path) -> PathBuf {
 }
 
 // Platform policy stays outside the shared replacement/transaction sequence.
-#[cfg(unix)]
-fn reusable_metadata(metadata: &std::fs::Metadata, mode: OutputMode) -> bool {
-    metadata.is_file()
-        && (mode == OutputMode::Regular || metadata.mode() & 0o7777 == 0o755)
-        && metadata.nlink() == 1
-}
-
-#[cfg(windows)]
-fn reusable_metadata(metadata: &std::fs::Metadata, _mode: OutputMode) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-    metadata.is_file() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
-}
-
-#[cfg(unix)]
-fn reusable_handle(_file: &std::fs::File) -> bool {
-    // Unix link count was checked in reusable_metadata.
-    true
-}
-
-#[cfg(windows)]
-fn reusable_handle(file: &std::fs::File) -> bool {
-    windows_single_link(file)
-}
 
 fn open_output_mode(
     path: &Path,
@@ -823,16 +503,20 @@ fn open_output_mode(
     mode: OutputMode,
     reuse: bool,
 ) -> Result<(std::fs::File, bool)> {
+    #[cfg(unix)]
+    if let Some(working) = bald_output_stage::working_path(path) {
+        return open_staged(path, working, transaction, mode, reuse);
+    }
     // Reusing the existing file preserves allocated page-cache storage. The
     // caller restores the zero contract for bytes not covered by copy jobs.
     // Files that cannot be reused are renamed aside before creating a new
     // file; the transaction owns restoration and displaced-file cleanup.
     if let Ok(metadata) = std::fs::symlink_metadata(path) {
         if reuse
-            && reusable_metadata(&metadata, mode)
+            && bald_output_stage::reusable_metadata(&metadata, mode == OutputMode::Executable)
             && let Ok(file) = OpenOptions::new().read(true).write(true).open(path)
-            && reusable_handle(&file)
-            && may_overwrite(&file)
+            && bald_output_stage::reusable_handle(&file)
+            && bald_output_stage::may_overwrite(&file)
         {
             transaction.track_opened(path, &file)?;
             return Ok((file, true));
@@ -862,32 +546,64 @@ fn open_output_mode(
     Ok((file, false))
 }
 
+/// Open `path` for writing at its working file (see `bald_output_stage`).
+/// An existing output that may be reused is renamed there, keeping its
+/// page-cache storage; else a fresh working file is created and the old
+/// output stays in place until `publish` swaps the two.
 #[cfg(unix)]
-fn file_identity(_file: &std::fs::File, metadata: &std::fs::Metadata) -> Option<FileIdentity> {
-    Some(FileIdentity(metadata.dev(), metadata.ino()))
-}
-
-#[cfg(windows)]
-fn file_identity(file: &std::fs::File, _metadata: &std::fs::Metadata) -> Option<FileIdentity> {
-    bald_input_name::windows_file_identity(file)
-        .map(|identity| FileIdentity(identity.device, identity.inode))
-}
-
-#[cfg(windows)]
-fn windows_single_link(file: &std::fs::File) -> bool {
-    bald_input_name::windows_file_identity(file).is_some_and(|identity| identity.links == 1)
-}
-
-#[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn extent_reservation_skips_tmpfs() {
-        assert!(!prepopulate_supported_for_type(TMPFS_MAGIC));
-        assert!(prepopulate_supported_for_type(0xef53)); // ext2/3/4
-        assert!(prepopulate_supported_for_type(0x5846_5342)); // XFS
+fn open_staged(
+    path: &Path,
+    working: PathBuf,
+    transaction: &OutputTransaction,
+    mode: OutputMode,
+    reuse: bool,
+) -> Result<(std::fs::File, bool)> {
+    transaction.ensure_path_untracked(path)?;
+    bald_output_stage::clear_leftovers(path, std::process::id());
+    let existing = std::fs::symlink_metadata(path).ok();
+    if existing.as_ref().is_some_and(std::fs::Metadata::is_dir) {
+        bail!(
+            "cannot replace output file {}: it is a directory",
+            path.display()
+        );
     }
+    if let Some(metadata) = &existing
+        && reuse
+        && bald_output_stage::reusable_metadata(metadata, mode == OutputMode::Executable)
+        && let Ok(file) = OpenOptions::new().read(true).write(true).open(path)
+        && bald_output_stage::reusable_handle(&file)
+        && bald_output_stage::may_overwrite(&file)
+        && std::fs::rename(path, &working).is_ok()
+    {
+        // The file renamed must be the one opened and probed.
+        let identity = |md: std::io::Result<std::fs::Metadata>| {
+            md.ok()
+                .and_then(|md| bald_output_stage::file_identity(&file, &md))
+        };
+        let moved = identity(std::fs::symlink_metadata(&working));
+        if moved.is_none() || moved != identity(file.metadata()) {
+            let _ = std::fs::rename(&working, path);
+            bail!("output file {} changed while it was opened", path.display());
+        }
+        bald_output_stage::stage(path, &working);
+        transaction.track(path, Some(working), &file)?;
+        return Ok((file, true));
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(if mode == OutputMode::Executable {
+            0o755
+        } else {
+            0o666
+        })
+        .open(&working)
+        .with_context(|| format!("cannot create output file {}", working.display()))?;
+    bald_output_stage::stage(path, &working);
+    transaction.track(path, Some(working), &file)?;
+    Ok((file, false))
 }
 
 #[cfg(all(test, windows))]
@@ -974,16 +690,19 @@ mod replacement_tests {
         let file = std::fs::File::open(&path).unwrap();
         let metadata = file.metadata().unwrap();
         let input = bald_input_name::file_identity(&file, &metadata).unwrap();
-        let output = file_identity(&file, &metadata).unwrap();
-        assert_eq!(output, FileIdentity(input.device, input.inode));
+        let output = bald_output_stage::file_identity(&file, &metadata).unwrap();
+        assert_eq!(
+            output,
+            bald_output_stage::FileIdentity(input.device, input.inode)
+        );
         let peer = std::fs::File::open(&peer).unwrap();
         assert_eq!(
-            file_identity(&peer, &peer.metadata().unwrap()),
+            bald_output_stage::file_identity(&peer, &peer.metadata().unwrap()),
             Some(output)
         );
-        assert!(!windows_single_link(&file));
+        assert!(!bald_output_stage::windows_single_link(&file));
         drop(peer);
         std::fs::remove_file(directory.path().join("peer")).unwrap();
-        assert!(windows_single_link(&file));
+        assert!(bald_output_stage::windows_single_link(&file));
     }
 }
