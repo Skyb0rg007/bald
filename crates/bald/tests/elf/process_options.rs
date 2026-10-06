@@ -346,6 +346,10 @@ fn fork_reports_a_link_process_killed_by_a_signal() {
     }
     let out = command.output().unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(128 + libc::SIGXFSZ), "stderr={stderr}");
+    assert_eq!(
+        out.status.code(),
+        Some(128 + libc::SIGXFSZ),
+        "stderr={stderr}"
+    );
     assert!(stderr.contains("killed by signal"), "stderr={stderr}");
 }

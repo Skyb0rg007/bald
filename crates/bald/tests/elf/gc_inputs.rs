@@ -714,11 +714,41 @@ fn bad_relocation_offsets_targets_and_alignments_are_rejected() {
     let rela_text_index = (rela_text - u64_at(&good, 0x28) as usize) / 64;
     // (what, file offset, value, value width, expected diagnostic)
     let cases = [
-        ("text offset", entries(rela_text), u64::MAX, 8, "is outside its"),
-        ("text offset past the end", entries(rela_text), 1 << 20, 8, "is outside its"),
-        ("debug offset", entries(rela_debug), u64::MAX, 8, "is outside its"),
-        ("missing target", rela_text + 0x2c, 500, 4, "invalid target section"),
-        ("self target", rela_text + 0x2c, rela_text_index as u64, 4, "invalid target section"),
+        (
+            "text offset",
+            entries(rela_text),
+            u64::MAX,
+            8,
+            "is outside its",
+        ),
+        (
+            "text offset past the end",
+            entries(rela_text),
+            1 << 20,
+            8,
+            "is outside its",
+        ),
+        (
+            "debug offset",
+            entries(rela_debug),
+            u64::MAX,
+            8,
+            "is outside its",
+        ),
+        (
+            "missing target",
+            rela_text + 0x2c,
+            500,
+            4,
+            "invalid target section",
+        ),
+        (
+            "self target",
+            rela_text + 0x2c,
+            rela_text_index as u64,
+            4,
+            "invalid target section",
+        ),
         ("huge alignment", data + 0x30, 1 << 40, 8, "is too large"),
     ];
     for (i, &(label, at, value, width, diagnostic)) in cases.iter().enumerate() {

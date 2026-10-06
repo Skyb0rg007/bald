@@ -564,9 +564,9 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     timer.phase("expand");
 
     let raw = expanded.units;
-    let (post_pool, refined) = if let Some(late) =
-        plan.late_post
-            .filter(|late| late.applies(args.common.inputs.len(), raw.len(), expanded.object_bytes))
+    let (post_pool, refined) = if let Some(late) = plan
+        .late_post
+        .filter(|late| late.applies(args.common.inputs.len(), raw.len(), expanded.object_bytes))
     {
         let Some(speculative_pool) = precreated_post_pool.take() else {
             anyhow::bail!("late post routing requires a precreated post pool")

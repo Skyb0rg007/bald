@@ -281,8 +281,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     };
     // RUSAGE_SELF resets in a forked child while the phase wall clock starts
     // at process entry, so capture pre-fork usage for the first phase.
-    let capture_resources =
-        parsed.common.stats || parsed.common.time_trace.is_some();
+    let capture_resources = parsed.common.stats || parsed.common.time_trace.is_some();
     #[cfg(unix)]
     let pre_fork_usage = (parsed.common.fork && capture_resources).then(bald_timing::own_usage);
     #[cfg(windows)]
