@@ -138,26 +138,7 @@ pub fn map(
             }
         } else if id == 11 {
             for _ in 0..body.u32()? {
-                let flags = body.u32()?;
-                if flags == 2 {
-                    body.u32()?;
-                }
-                if flags != 1 {
-                    match body.byte()? {
-                        0x41 => {
-                            body.i32()?;
-                        }
-                        0x42 => {
-                            body.i64()?;
-                        }
-                        0x23 => {
-                            body.u32()?;
-                        }
-                        _ => anyhow::bail!("unsupported map data offset"),
-                    }
-                    anyhow::ensure!(body.byte()? == 0x0b, "invalid map data offset");
-                }
-                let data = body.blob()?;
+                let data = body.data_segment()?;
                 segments.push((base + body.pos - data.len()) as u64);
             }
         }

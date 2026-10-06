@@ -1,5 +1,5 @@
 //! Checked WebAssembly binary primitives. All offsets refer to section payloads.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 
 pub struct Reader<'a> {
     pub bytes: &'a [u8],
@@ -140,6 +140,30 @@ impl<'a> Reader<'a> {
     pub fn blob(&mut self) -> Result<&'a [u8]> {
         let n = self.u32()?;
         self.take(n as usize)
+    }
+    /// One data segment's bytes, past its flags, memory index and offset
+    /// expression, which are not checked further.
+    pub fn data_segment(&mut self) -> Result<&'a [u8]> {
+        let flags = self.u32()?;
+        if flags == 2 {
+            self.u32()?;
+        }
+        if flags != 1 {
+            match self.byte()? {
+                0x41 => {
+                    self.i32()?;
+                }
+                0x42 => {
+                    self.i64()?;
+                }
+                0x23 => {
+                    self.u32()?;
+                }
+                _ => bail!("unsupported data segment offset"),
+            }
+            ensure!(self.byte()? == 0x0b, "invalid data segment offset");
+        }
+        self.blob()
     }
     pub fn name(&mut self) -> Result<String> {
         Ok(self.name_ref()?.to_owned())

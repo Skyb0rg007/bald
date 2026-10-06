@@ -154,26 +154,7 @@ impl Final<'_, '_> {
             }
             if id == 11 {
                 for _ in 0..body.u32()? {
-                    let flags = body.u32()?;
-                    if flags == 2 {
-                        body.u32()?;
-                    }
-                    if flags != 1 {
-                        match body.byte()? {
-                            0x41 => {
-                                body.i32()?;
-                            }
-                            0x42 => {
-                                body.i64()?;
-                            }
-                            0x23 => {
-                                body.u32()?;
-                            }
-                            _ => bail!("unsupported data offset in retained relocations"),
-                        }
-                        ensure!(body.byte()? == 0x0b, "invalid data offset");
-                    }
-                    let bytes = body.blob()?;
+                    let bytes = body.data_segment()?;
                     data_offsets.push(body.pos - bytes.len());
                 }
             }
