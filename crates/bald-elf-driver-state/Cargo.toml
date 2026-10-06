@@ -12,7 +12,6 @@ bald-link-lto = { path = "../bald-link-lto" }
 bald-lto = { path = "../bald-lto" }
 bald-output-io = { path = "../bald-output-io" }
 bald-pool-policy = { path = "../bald-pool-policy" }
-bald-route = { path = "../bald-route" }
 
 [lints]
 workspace = true

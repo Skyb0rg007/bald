@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
-"""Transparently record compiler-driver argv for routing experiments.
+"""Transparently record compiler-driver argv for the captured-application corpus.
 
 Set ``BALD_CAPTURE_COMPILER`` to the real compiler and
 ``BALD_CAPTURE_DIR`` to an external record directory, then use this script as
@@ -13,10 +13,9 @@ platform path separator (``:`` on Unix).  Globs match either the complete
 output path or its basename, so a multi-binary Rust package can preserve, for
 example, ``pueue-*:*pueued-*`` without depending on its target directory.
 
-The recorded compiler argv can be replayed by
-``route-production-sweep.py --compiler-driver`` after removing its original
-``-o`` output pair and placing Bald at the front of the compiler's linker
-search path.
+``route-replay-compiler.py`` replays the recorded argv after removing its
+original ``-o`` output pair and placing Bald at the front of the compiler's
+linker search path.
 """
 
 from __future__ import annotations

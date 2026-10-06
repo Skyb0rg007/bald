@@ -4,7 +4,7 @@
 //! through the linker.
 
 use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum CacheMode {
@@ -15,10 +15,6 @@ pub enum CacheMode {
 
 fn parse<T: std::str::FromStr>(name: &str) -> Option<T> {
     std::env::var(name).ok()?.parse().ok()
-}
-
-fn nonempty_string(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
 pub fn cache() -> CacheMode {
@@ -107,35 +103,6 @@ fn branch_range_value(value: Option<i64>) -> i64 {
 /// `BALD_INTERNAL_TEST_PE_REPLACE=0` to prove the in-place patch alone.
 pub fn pe_replace() -> bool {
     std::env::var_os("BALD_INTERNAL_TEST_PE_REPLACE").is_none_or(|value| value != "0")
-}
-
-#[derive(Debug, Default)]
-pub struct RouteConfig {
-    directory: Option<PathBuf>,
-    workload_id: Option<String>,
-}
-
-impl RouteConfig {
-    pub fn directory(&self) -> Option<&Path> {
-        self.directory.as_deref()
-    }
-
-    pub fn workload_id(&self) -> Option<&str> {
-        self.workload_id.as_deref()
-    }
-}
-
-pub fn route() -> RouteConfig {
-    let directory = std::env::var_os("BALD_ROUTE_DIR")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from);
-    if directory.is_none() {
-        return RouteConfig::default();
-    }
-    RouteConfig {
-        directory,
-        workload_id: nonempty_string("BALD_ROUTE_WORKLOAD_ID"),
-    }
 }
 
 #[cfg(test)]

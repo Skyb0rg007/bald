@@ -34,7 +34,6 @@ bald-pool = { path = "../bald-pool" }
 bald-pool-policy = { path = "../bald-pool-policy" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-process-lifetime = { path = "../bald-process-lifetime" }
-bald-route = { path = "../bald-route" }
 bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
 

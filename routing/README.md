@@ -1,7 +1,7 @@
 # ELF workload routing
 
 Bald sizes its ELF worker pools from cheap workload facts. This page covers
-the production policy, workload recording, and the validation tools. Exact
+the production policy and the decisions behind it. Exact
 constants and precedence live in
 [`crates/bald-pool-policy/src/lib.rs`](../crates/bald-pool-policy/src/lib.rs),
 whose boundary tests cover every branch; estimate bounds live in
@@ -110,101 +110,3 @@ Workload records name the discarded pool in `intermediate_workers` and set
 
 The regression corpus is the 144-link captured-application corpus (133
 projects, 15 capture populations, 135 non-LTO and nine full-LTO links).
-
-## Recording workload shapes
-
-Set `BALD_ROUTE_DIR` to write one JSON record per successful full ELF link;
-`BALD_ROUTE_WORKLOAD_ID` attaches an optional opaque label. Recording is off
-when the variable is unset or empty and does not change routing. The record
-format and privacy guarantees are in [`schema.md`](schema.md).
-
-For a direct linker invocation, sweep worker widths in interleaved order and
-execute every output:
-
-```sh
-uv run --script scripts/route-sweep.py \
-  --record-dir /home/user/reference/bald-routing/records \
-  --output-root /dev/shm \
-  --threads default,1,2,4,8,12,16 --runs 11 \
-  -- /absolute/path/to/bald @/absolute/path/to/link.rsp
-```
-
-- `--verify-arg` passes program arguments; `--verify-argv0` sets `argv[0]` for
-  multicall binaries.
-- `--compiler-driver` accepts a compiler-driver link. Do not include source
-  files: compilation would contaminate the timing and could change inputs
-  between arms.
-- `--verify exists` is only for artifacts that cannot run directly, such as
-  shared libraries. Validate those with an independent load or structural
-  check.
-- `--objective total` ranks the complete link instead of post-expansion work.
-
-The harness disables Bald's cache and fork path, uses fresh outputs, requires
-byte-identical outputs across widths, and ranks Bald's internal phase timings
-rather than compiler-driver wall time.
-
-## Auditing the production decision
-
-Compare automatic routing with explicit single-pool controls:
-
-```sh
-uv run --script scripts/route-production-sweep.py \
-  --record-dir /home/user/reference/bald-routing/audit \
-  --single-workers 8,12,16 \
-  --paired-single 8 \
-  --runs 21 \
-  -- /absolute/path/to/bald @/absolute/path/to/link.rsp
-```
-
-`--paired-single` is the predeclared primary control and must also appear in
-`--single-workers`. Automatic and that control run adjacently in balanced
-order; the median of their per-round ratios is the primary regression
-statistic. Other widths are shuffled exploratory probes.
-
-Freeze the workload, paired control, seeds, and acceptance rule before reading
-the exploratory columns. A favorable point estimate alone is not a policy
-result.
-
-## Packing and analysis
-
-Validate and pack a completed batch of records:
-
-```sh
-uv run --script scripts/route-pack.py \
-  /home/user/reference/bald-routing/records \
-  /home/user/reference/bald-routing/batch-001.jsonl.gz
-```
-
-The packer refuses to overwrite its output. `--remove-source` deletes the
-validated records only after the compressed batch is complete.
-
-Analyze one or more workloads:
-
-```sh
-uv run --script scripts/route-analyze.py \
-  --json /home/user/reference/bald-routing/analysis.json \
-  /home/user/reference/bald-routing/zlib.jsonl.gz \
-  /home/user/reference/bald-routing/lua.jsonl.gz
-```
-
-Each positional input (a record directory or packed file) is one workload, and
-workloads get equal weight, so a build with hundreds of similar links does not
-dominate. `--objective` selects `post-expand` (default), `post-pool`, or
-`total`, as defined in [`schema.md`](schema.md#measurement-and-phases).
-
-## Data and validation policy
-
-- Keep checkouts, compiler outputs, response files, raw records, and packed
-  datasets outside Git. `/.bald-routing/` is ignored for local scratch work.
-- Track only small manifests: upstream identity, immutable revision, license,
-  toolchain, build recipe, verifier, artifact size, and SHA-256. Start from
-  [`corpora.example.toml`](corpora.example.toml).
-- Run `uv run --script scripts/check-git-size.py` before committing; it rejects
-  tracked or non-ignored files above 10 MiB.
-- Treat a link invocation as one observation, but split training and holdout by
-  repository: repeated binaries from one build are not independent. Freeze the
-  decision and acceptance gate before timing the holdout.
-- Use real repositories for relevance and generated corpora for boundary and
-  adversarial coverage. Generated data cannot replace a required real holdout.
-- A record describes shape and timing, not correctness. Execute, load, or
-  structurally validate every linked artifact.

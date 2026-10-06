@@ -2,13 +2,14 @@ use bald_input_types as input;
 use bald_link_lto as lto;
 use bald_output_io::LayoutPrepopulate;
 use bald_pool_policy::LatePostRoute;
-use bald_route as route;
 
 #[derive(Clone, Copy)]
 pub struct TwoStagePlan {
     pub bootstrap_workers: usize,
     pub post_workers: usize,
-    pub lifecycle: route::PoolLifecycle,
+    /// Build the post-expansion pool before expanding, so it is ready (and
+    /// can serve the fast-relink proof) when expansion ends.
+    pub precreate_post: bool,
     pub late_post: Option<LatePostRoute>,
     /// The output write's width when narrower than the link's.
     pub write_workers: Option<usize>,
@@ -31,7 +32,6 @@ pub struct PreparedLink<'link> {
     /// Symbols an --exclude-libs archive contributed as IR; the plugin's
     /// objects no longer carry the archive name the ordinary check needs.
     pub excluded_lto_symbols: lto::ExcludedLtoSymbols,
-    pub route_record: Option<route::WorkloadRecord>,
     pub layout_prepopulate: Option<LayoutPrepopulate>,
     /// The output write's width when narrower than the link pool's.
     pub write_workers: Option<usize>,

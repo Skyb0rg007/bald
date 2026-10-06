@@ -69,9 +69,9 @@ results collected during compiler builds.
   sampling policies stay in each harness.
 - `pgo-*` and `build-*pgo*` train, key, select, and consume optimization
   profiles. Their `test-pgo-*` files test that tooling itself.
-- `route-*` capture, replay, analyze, and validate automatic
-  performance-routing data. Production decisions live in Rust; these scripts
-  only produce evidence.
+- `route-capture-compiler.py` and `route-replay-compiler.py` record compiler
+  driver invocations and replay them through Bald for the captured-application
+  corpus.
 - `difftest-*` compare Bald with a reference linker for ELF cross targets,
   Mach-O, PE, ICF, and scale cases.
 - `fuzz-*` are semantic or subprocess fuzzers. `fuzz_support.py` contains their

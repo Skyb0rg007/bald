@@ -15,7 +15,6 @@ use bald_lto::LtoPlugin;
 use bald_output_io::{LayoutPrepopulate, OutputTransaction};
 use bald_resolve_extract as resolve;
 use bald_resolve_extract_types::WhyExtract;
-use bald_route::WorkloadRecord;
 use bald_timing::Timer;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 
@@ -58,8 +57,6 @@ trait ArchivePopulation<'link>: Sized + Sync {
         on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
         why: Option<&mut Vec<WhyExtract<'link>>>,
     ) -> Result<Vec<bool>>;
-
-    fn observe_extraction(&self, record: &mut WorkloadRecord, live: &[bool]);
 
     fn materialize(
         self,
@@ -114,10 +111,6 @@ impl<'link> ArchivePopulation<'link> for RawArchivePopulation<'link> {
         why: Option<&mut Vec<WhyExtract<'link>>>,
     ) -> Result<Vec<bool>> {
         resolve::select_live_raw_pipelined(storage, &self.0, undefined, wrap, pre, on_parsed, why)
-    }
-
-    fn observe_extraction(&self, record: &mut WorkloadRecord, live: &[bool]) {
-        record.observe_raw_extraction(&self.0, live);
     }
 
     fn materialize(
@@ -176,10 +169,6 @@ impl<'link> ArchivePopulation<'link> for LoadedArchivePopulation<'link> {
         resolve::select_live_pipelined(storage, &self.0, undefined, wrap, pre, on_parsed, why)
     }
 
-    fn observe_extraction(&self, record: &mut WorkloadRecord, live: &[bool]) {
-        record.observe_extraction(&self.0, live);
-    }
-
     fn materialize(
         self,
         storage: &'link LinkStorage,
@@ -228,7 +217,6 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     population: P,
     lto: Option<LtoPlugin<'link>>,
     excluded_lto_symbols: ExcludedLtoSymbols,
-    mut route_record: Option<WorkloadRecord>,
     layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink<'link>> {
     let lazy_bytes = population.units().iter().map(P::lazy_bytes).sum();
@@ -285,9 +273,6 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     } else {
         select()?
     };
-    if let Some(record) = &mut route_record {
-        timer.exclude(|| population.observe_extraction(record, &live));
-    }
     let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
         let name_of =
             |index: bald_input_types::FileId| P::unit_name(&population.units()[index.index()]);
@@ -307,9 +292,6 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         file_indices,
         dso_indices,
     } = population.materialize(storage, &live, pre.as_ref())?;
-    if let Some(record) = &mut route_record {
-        timer.exclude(|| record.observe_live(&files, &dsos));
-    }
     Ok(PreparedLink {
         write_workers: None,
         undefined,
@@ -322,7 +304,6 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         merge_pipeline,
         gc_pipeline,
         lto,
-        route_record,
         layout_prepopulate,
     })
 }
@@ -340,7 +321,6 @@ pub fn prepare_raw<'link>(
     timer: &mut Timer,
     raw: Vec<RawInput<'link>>,
     lto: Option<LtoPlugin<'link>>,
-    route_record: Option<WorkloadRecord>,
     layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink<'link>> {
     prepare_population(
@@ -352,7 +332,6 @@ pub fn prepare_raw<'link>(
         RawArchivePopulation(raw),
         lto,
         Default::default(),
-        route_record,
         layout_prepopulate,
     )
 }
@@ -371,7 +350,6 @@ pub fn prepare_loaded<'link>(
     loaded: Vec<LoadedFile<'link>>,
     lto: Option<LtoPlugin<'link>>,
     excluded_lto_symbols: ExcludedLtoSymbols,
-    route_record: Option<WorkloadRecord>,
     layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink<'link>> {
     prepare_population(
@@ -383,7 +361,6 @@ pub fn prepare_loaded<'link>(
         LoadedArchivePopulation(loaded),
         lto,
         excluded_lto_symbols,
-        route_record,
         layout_prepopulate,
     )
 }

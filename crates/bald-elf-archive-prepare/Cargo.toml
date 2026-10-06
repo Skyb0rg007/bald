@@ -19,7 +19,6 @@ bald-link-lto = { path = "../bald-link-lto" }
 bald-lto = { path = "../bald-lto" }
 bald-output-io = { path = "../bald-output-io" }
 bald-resolve-extract = { path = "../bald-resolve-extract" }
-bald-route = { path = "../bald-route" }
 bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
 

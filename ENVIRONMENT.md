@@ -13,12 +13,6 @@ option where one exists.
 | `BALD_LTO_ADAPTER` | path | Selects the LLVM LTO adapter, like `--lto-adapter=PATH` (see [the adapter](crates/bald-llvm-lto-adapter/README.md)). |
 | `BALD_LARGE_PAGES` | `0` | Windows only: disables large-page allocation, which is otherwise used when the account may lock pages in memory (see the [README](README.md#usage)). |
 
-## Routing capture
-
-`BALD_ROUTE_DIR=directory` enables workload-record capture;
-`BALD_ROUTE_WORKLOAD_ID` attaches an opaque nonempty label. Capture does not
-change the routing policy. See [routing/README.md](routing/README.md).
-
 ## Private handshakes
 
 These are implementation details, listed so the inventory is complete. They

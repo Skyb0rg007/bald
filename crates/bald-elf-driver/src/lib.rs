@@ -11,7 +11,7 @@ use bald_elf_estimate::{InputEstimate, input_bytes_estimate};
 use bald_elf_estimate::{archive_rescue_estimate, is_small_dynamic_link};
 use bald_elf_finish::finish_link_expanded;
 use bald_elf_memory::{build_primed_route_pool, compact_wide_arena, start_layout_prepopulate};
-use bald_elf_prepare::{LinkRuntime, PrepareLinkPlan, prepare_link_expanded};
+use bald_elf_prepare::prepare_link_expanded;
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_fast_relink::complete_fast_relink;
 use bald_fast_relink_cache::recent_fast_relink;
@@ -30,7 +30,6 @@ use bald_performance_policy::estimate::PRODUCTION as ESTIMATE_POLICY;
 use bald_pool as pool;
 use bald_pool_policy::AutomaticRoute;
 use bald_process_lifetime::ProcessLifetime;
-use bald_route as route;
 use bald_timing::Timer;
 
 fn two_stage_plan(
@@ -49,21 +48,24 @@ fn two_stage_plan(
             // the link's width 7 ms, for 1 ms more pool construction.
             bootstrap_workers: fresh.map_or(plan.bootstrap_workers, |(link, _)| link),
             post_workers: fresh.map_or(plan.post_workers, |(link, _)| link),
-            lifecycle: if automatic {
-                route::PoolLifecycle::Precreated
-            } else {
-                route::PoolLifecycle::Fresh
-            },
+            precreate_post: automatic,
             late_post: plan.late_post,
             write_workers: fresh.map(|(_, write)| write),
         }
     })
 }
 
+/// Invocation-level values used by worker-sizing decisions.
+#[derive(Clone, Copy)]
+pub struct LinkRuntime {
+    pub workers: bald_env::WorkerConfig,
+    pub riscv64: bool,
+}
+
 /// Decisions made before the ELF driver takes ownership of execution.
 #[derive(Clone, Copy)]
-pub struct LinkExecution<'a> {
-    pub runtime: LinkRuntime<'a>,
+pub struct LinkExecution {
+    pub runtime: LinkRuntime,
     pub layout_tuning: bald_layout_options::Tuning,
     pub defer_pool: bool,
     pub input_estimate: Option<InputEstimate>,
@@ -76,7 +78,7 @@ pub fn link<'arg: 'link, 'link>(
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
     timer: &mut Timer,
-    execution: LinkExecution<'_>,
+    execution: LinkExecution,
     cache_commit: input_cache::CacheCommit<'link>,
 ) -> bald_error::Result<()> {
     link_inner(
@@ -97,7 +99,7 @@ fn link_inner<'arg: 'link, 'link>(
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
     timer: &mut Timer,
-    execution: LinkExecution<'_>,
+    execution: LinkExecution,
     cache_commit: input_cache::CacheCommit<'link>,
 ) -> Result<()> {
     let LinkExecution {
@@ -289,8 +291,8 @@ fn link_inner<'arg: 'link, 'link>(
 }
 
 #[derive(Clone, Copy)]
-struct FullLinkExecution<'a> {
-    runtime: LinkRuntime<'a>,
+struct FullLinkExecution {
+    runtime: LinkRuntime,
     input_estimate: InputEstimate,
     layout_tuning: bald_layout_options::Tuning,
     compact_wide_arena: bool,
@@ -301,7 +303,7 @@ fn link_full_scoped<'arg: 'link, 'link>(
     diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
-    execution: FullLinkExecution<'_>,
+    execution: FullLinkExecution,
     timer: &mut Timer,
 ) -> Result<()> {
     // Keep the full link in one pool execution context. No jobs are spawned
@@ -326,7 +328,7 @@ fn link_full<'arg: 'link, 'link>(
     diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
-    execution: FullLinkExecution<'_>,
+    execution: FullLinkExecution,
     timer: &mut Timer,
 ) -> Result<()> {
     let FullLinkExecution {
@@ -389,24 +391,14 @@ fn link_full<'arg: 'link, 'link>(
         let pool =
             input_context.retain_executor(build_primed_route_pool(post_workers, runtime.riscv64)?);
         pool.install(|| {
-            let mut prepared = prepare_link_expanded(
+            let prepared = prepare_link_expanded(
                 input_context,
                 output_transaction,
                 args,
                 timer,
                 raw,
-                PrepareLinkPlan {
-                    runtime,
-                    input_estimate,
-                    pool_lifecycle: route::PoolLifecycle::Fresh,
-                    bootstrap_workers: workers,
-                    workers: post_workers,
-                    layout_prepopulate,
-                },
+                layout_prepopulate,
             )?;
-            if let Some(record) = &mut prepared.route_record {
-                timer.exclude(|| record.observe_pool_refinement("expanded", Some(workers)));
-            }
             finish_link_expanded(
                 input_context,
                 diagnostics,
@@ -424,14 +416,7 @@ fn link_full<'arg: 'link, 'link>(
             args,
             timer,
             raw,
-            PrepareLinkPlan {
-                runtime,
-                input_estimate,
-                pool_lifecycle: route::PoolLifecycle::Single,
-                bootstrap_workers: workers,
-                workers,
-                layout_prepopulate,
-            },
+            layout_prepopulate,
         )?;
         finish_link_expanded(
             input_context,
@@ -454,8 +439,8 @@ enum FastRelinkCheck {
 }
 
 #[derive(Clone, Copy)]
-struct TwoStageExecution<'a> {
-    runtime: LinkRuntime<'a>,
+struct TwoStageExecution {
+    runtime: LinkRuntime,
     layout_tuning: bald_layout_options::Tuning,
     input_estimate: InputEstimate,
     compact_wide_arena: bool,
@@ -479,7 +464,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     args: &LinkArgs<'_, 'arg>,
     timer: &mut Timer,
     cache_commit: input_cache::CacheCommit<'link>,
-    execution: TwoStageExecution<'_>,
+    execution: TwoStageExecution,
 ) -> Result<()> {
     let TwoStageExecution {
         runtime,
@@ -493,14 +478,10 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     // left idle while the fixed bootstrap pool expands inputs. An automatic
     // repeated-warm link can first use this pool for its stat proof and delay
     // only bootstrap construction until full work is known to be needed.
-    let mut precreated_post_pool = match plan.lifecycle {
-        route::PoolLifecycle::Precreated => {
-            Some(build_primed_route_pool(plan.post_workers, runtime.riscv64)?)
-        }
-        route::PoolLifecycle::Fresh => None,
-        route::PoolLifecycle::Single => {
-            anyhow::bail!("two-stage execution cannot start with a single-pool lifecycle")
-        }
+    let mut precreated_post_pool = if plan.precreate_post {
+        Some(build_primed_route_pool(plan.post_workers, runtime.riscv64)?)
+    } else {
+        None
     };
     timer.phase("startup");
     if matches!(fast_relink_check, FastRelinkCheck::PrecreatedPostPool) {
@@ -524,7 +505,6 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         timer.phase("fast-relink");
     }
     let bootstrap_pool = build_primed_route_pool(plan.bootstrap_workers, runtime.riscv64)?;
-    let bootstrap_workers = bootstrap_pool.current_num_threads();
     // Keep bootstrap construction out of the expansion sample.
     timer.phase("bootstrap-pool");
     if matches!(fast_relink_check, FastRelinkCheck::BootstrapPool) {
@@ -584,14 +564,13 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     timer.phase("expand");
 
     let raw = expanded.units;
-    let (post_pool, pool_lifecycle, intermediate_workers, refinement_phase) = if let Some(late) =
+    let (post_pool, refined) = if let Some(late) =
         plan.late_post
             .filter(|late| late.applies(args.common.inputs.len(), raw.len(), expanded.object_bytes))
     {
         let Some(speculative_pool) = precreated_post_pool.take() else {
             anyhow::bail!("late post routing requires a precreated post pool")
         };
-        let speculative_workers = speculative_pool.current_num_threads();
         drop(speculative_pool);
         (
             build_primed_route_pool(
@@ -605,24 +584,18 @@ fn link_full_two_stage<'arg: 'link, 'link>(
                 .unwrap_or(late.workers),
                 runtime.riscv64,
             )?,
-            route::PoolLifecycle::Fresh,
-            Some(speculative_workers),
-            Some("expanded"),
+            true,
         )
     } else {
-        let (post_pool, pool_lifecycle) = match retained_bootstrap_pool {
-            Some(pool) => (pool, route::PoolLifecycle::Single),
-            None => {
-                let post_pool = match precreated_post_pool.take() {
-                    Some(pool) => pool,
-                    None => build_primed_route_pool(plan.post_workers, runtime.riscv64)?,
-                };
-                (post_pool, plan.lifecycle)
-            }
+        let post_pool = match retained_bootstrap_pool {
+            Some(pool) => pool,
+            None => match precreated_post_pool.take() {
+                Some(pool) => pool,
+                None => build_primed_route_pool(plan.post_workers, runtime.riscv64)?,
+            },
         };
-        (post_pool, pool_lifecycle, None, None)
+        (post_pool, false)
     };
-    let post_workers = post_pool.current_num_threads();
     timer.phase("route-pool");
     let post_pool = input_context.retain_executor(post_pool);
     post_pool.install(|| {
@@ -632,21 +605,9 @@ fn link_full_two_stage<'arg: 'link, 'link>(
             args,
             timer,
             raw,
-            PrepareLinkPlan {
-                runtime,
-                input_estimate,
-                pool_lifecycle,
-                bootstrap_workers,
-                workers: post_workers,
-                layout_prepopulate,
-            },
+            layout_prepopulate,
         )?;
-        if let Some(record) = &mut prepared.route_record
-            && let Some(phase) = refinement_phase
-        {
-            timer.exclude(|| record.observe_pool_refinement(phase, intermediate_workers));
-        }
-        if refinement_phase.is_none() {
+        if !refined {
             prepared.write_workers = plan.write_workers;
         }
         finish_link_expanded(

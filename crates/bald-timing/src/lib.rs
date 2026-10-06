@@ -24,7 +24,6 @@ pub struct PhaseSample {
 
 pub struct Timer {
     print: bool,
-    capture: bool,
     trace: bool,
     start: Instant,
     last: Instant,
@@ -146,7 +145,6 @@ fn resource_usage() -> ResourceUsage {
 impl Timer {
     pub fn new(
         print: bool,
-        capture: bool,
         trace: bool,
         start: Instant,
         pre_fork_usage: Option<Usage>,
@@ -156,11 +154,11 @@ impl Timer {
         // loader/pre-main work that `start`'s wall clock cannot observe). In a
         // forked link they restart in the child, so a negative baseline adds
         // coordinator work through the snapshot immediately before fork to
-        // phase one. The record explicitly excludes the coordinator after
+        // phase one. The samples exclude the coordinator after
         // that snapshot; recovering those few instructions would require a
         // second parent-to-child accounting pipe on a diagnostic-only path.
         let mut last_usage = ResourceUsage::default();
-        if (print || capture || trace)
+        if (print || trace)
             && let Some(startup) = pre_fork_usage
         {
             last_usage.own.cpu_secs = -startup.cpu_secs;
@@ -168,7 +166,6 @@ impl Timer {
         }
         Timer {
             print,
-            capture,
             trace,
             start,
             last: start,
@@ -179,16 +176,12 @@ impl Timer {
         }
     }
 
-    pub fn captures(&self) -> bool {
-        self.capture
-    }
-
     pub fn samples(&self) -> &[PhaseSample] {
         &self.samples
     }
 
     fn enabled(&self) -> bool {
-        self.print || self.capture || self.trace
+        self.print || self.trace
     }
 
     pub fn phase(&mut self, name: &str) {
@@ -226,7 +219,7 @@ impl Timer {
                     );
                 }
             }
-            if self.capture || self.trace {
+            if self.trace {
                 self.samples.push(PhaseSample {
                     name: name.to_owned(),
                     wall_ns: wall_duration_ns(now.duration_since(self.last)),

@@ -41,7 +41,6 @@ pub fn link(
     .with_read_cutoff(None, Some(1));
     let mut timer = bald_timing::Timer::new(
         opts.time || opts.stats,
-        false,
         opts.time_trace.is_some(),
         std::time::Instant::now(),
         None,

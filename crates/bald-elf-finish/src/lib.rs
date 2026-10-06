@@ -38,7 +38,6 @@ pub fn finish_link_expanded<'link>(
         merge_pipeline,
         gc_pipeline,
         mut lto,
-        route_record,
         mut layout_prepopulate,
         write_workers: link_write_workers,
     } = prepared;
@@ -360,9 +359,6 @@ pub fn finish_link_expanded<'link>(
             }
             timer.phase("lto-cleanup");
         }
-        if let Some(record) = &route_record {
-            record.write(&args.common.output, timer.samples());
-        }
         return Ok(());
     }
     // Moderate debug-heavy links are too small for the speculative reserved
@@ -645,9 +641,6 @@ pub fn finish_link_expanded<'link>(
     if let Some(plugin) = &mut lto {
         plugin.cleanup()?;
         timer.phase("lto-cleanup");
-    }
-    if let Some(record) = &route_record {
-        record.write(&args.common.output, timer.samples());
     }
 
     // The executable's one-link process uses exit as its bulk reclamation

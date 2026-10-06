@@ -9,7 +9,6 @@ use bald_output_io::OutputTransaction;
 use bald_pool as pool;
 use bald_process_lifetime::ProcessLifetime;
 use bald_response::Arguments;
-use bald_route as route;
 use bald_subprocess as subprocess;
 use bald_timing::Timer;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -142,7 +141,6 @@ fn run() -> std::result::Result<(), CliFailure> {
     if worker_environment.invalid() {
         return Err(invalid_worker_count());
     }
-    let route_config = route::Config::new(bald_env::route());
     // --verbose: the banner first, then every open the link attempts.
     if parsed.elf.linking.verbose {
         eprintln!("bald {}", env!("CARGO_PKG_VERSION"));
@@ -284,7 +282,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     // RUSAGE_SELF resets in a forked child while the phase wall clock starts
     // at process entry, so capture pre-fork usage for the first phase.
     let capture_resources =
-        parsed.common.stats || route_config.enabled() || parsed.common.time_trace.is_some();
+        parsed.common.stats || parsed.common.time_trace.is_some();
     #[cfg(unix)]
     let pre_fork_usage = (parsed.common.fork && capture_resources).then(bald_timing::own_usage);
     #[cfg(windows)]
@@ -303,7 +301,6 @@ fn run() -> std::result::Result<(), CliFailure> {
     let pre_fork_usage = done_fd.is_some().then_some(pre_fork_usage).flatten();
     let mut timer = Timer::new(
         parsed.common.stats,
-        route_config.enabled(),
         parsed.common.time_trace.is_some(),
         timing_start,
         pre_fork_usage,
@@ -590,9 +587,8 @@ fn run() -> std::result::Result<(), CliFailure> {
     );
     let output_transaction = OutputTransaction::default();
     let execution = bald_elf_driver::LinkExecution {
-        runtime: bald_elf_prepare::LinkRuntime {
+        runtime: bald_elf_driver::LinkRuntime {
             workers: worker_environment,
-            route: &route_config,
             riscv64: riscv64_input,
         },
         layout_tuning,
@@ -824,7 +820,7 @@ fn link<'arg: 'link, 'link>(
     timer: &mut Timer,
     input_format: InputFormat,
     pe_route: Option<bald_pool_policy::PeRoute>,
-    execution: bald_elf_driver::LinkExecution<'_>,
+    execution: bald_elf_driver::LinkExecution,
     cache_commit: bald_input_cache_state::CacheCommit<'link>,
 ) -> bald_error::Result<()> {
     let elf_args = bald_args_elf::LinkArgs {

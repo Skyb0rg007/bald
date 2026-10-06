@@ -2,10 +2,8 @@
 //! extraction.
 
 use anyhow::Result;
-use bald_args_common::{IcfArg, InputKind};
-use bald_args_elf::{DebugCompress, LinkArgs, OutputKind as ElfOutputKind};
+use bald_args_elf::{LinkArgs, OutputKind as ElfOutputKind};
 use bald_elf_driver_state::PreparedLink;
-use bald_elf_estimate::InputEstimate;
 use bald_elf_reports::ExtractionReports;
 use bald_input_cache_state as input_cache;
 use bald_input_load::InputContext;
@@ -13,25 +11,7 @@ use bald_input_materialize as input_materialize;
 use bald_input_types as input_types;
 use bald_link_lto as lto;
 use bald_output_io::{LayoutPrepopulate, OutputTransaction};
-use bald_route as route;
 use bald_timing::Timer;
-
-/// Invocation-level values used by worker and workload-routing decisions.
-#[derive(Clone, Copy)]
-pub struct LinkRuntime<'a> {
-    pub workers: bald_env::WorkerConfig,
-    pub route: &'a route::Config,
-    pub riscv64: bool,
-}
-
-pub struct PrepareLinkPlan<'a> {
-    pub runtime: LinkRuntime<'a>,
-    pub input_estimate: InputEstimate,
-    pub pool_lifecycle: route::PoolLifecycle,
-    pub bootstrap_workers: usize,
-    pub workers: usize,
-    pub layout_prepopulate: Option<LayoutPrepopulate>,
-}
 
 pub fn prepare_link_expanded<'link>(
     input_context: &InputContext<'link>,
@@ -39,67 +19,8 @@ pub fn prepare_link_expanded<'link>(
     args: &LinkArgs<'_, '_>,
     timer: &mut Timer,
     raw: Vec<input_types::RawInput<'link>>,
-    plan: PrepareLinkPlan<'_>,
+    layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink<'link>> {
-    let PrepareLinkPlan {
-        runtime,
-        input_estimate,
-        pool_lifecycle,
-        bootstrap_workers,
-        workers,
-        layout_prepopulate,
-    } = plan;
-    let mut route_record = if timer.captures() {
-        timer.exclude(|| {
-            let mut command = route::CommandShape::default();
-            for input in &args.common.inputs {
-                let kind = match input.kind {
-                    InputKind::File(_) => route::CommandInputKind::File,
-                    InputKind::Lib(_) => route::CommandInputKind::Library,
-                    InputKind::Framework(_) => route::CommandInputKind::Framework,
-                };
-                command.observe(kind, input.whole_archive);
-            }
-            route::WorkloadRecord::new(
-                runtime.route,
-                runtime.workers,
-                route::RecordOptions {
-                    requested_threads: args.common.threads,
-                    command,
-                    semantics: route::SemanticShape {
-                        gc_sections: args.elf.layout.gc_sections,
-                        icf: match args.common.icf {
-                            IcfArg::None => route::IcfMode::None,
-                            IcfArg::Safe => route::IcfMode::Safe,
-                            IcfArg::All => route::IcfMode::All,
-                        },
-                        static_mode: args.elf.linking.static_mode,
-                        pie: args.elf.output_kind.is_pie(),
-                        shared: args.elf.output_kind.is_shared(),
-                        relocatable: args.elf.output_kind.is_relocatable(),
-                        incremental: args.elf.linking.incremental,
-                        strip_all: args.common.strip_all,
-                        strip_debug: args.common.strip_debug,
-                        compress_debug: match args.elf.layout.compress_debug {
-                            DebugCompress::None => route::DebugCompression::None,
-                            DebugCompress::Zlib => route::DebugCompression::Zlib,
-                            DebugCompress::Zstd => route::DebugCompression::Zstd,
-                        },
-                        build_id: args.elf.layout.build_id.is_some(),
-                    },
-                },
-                input_estimate.bytes,
-                pool_lifecycle,
-                bootstrap_workers,
-                workers,
-            )
-        })
-    } else {
-        None
-    };
-    if let Some(record) = &mut route_record {
-        timer.exclude(|| record.observe_expanded(&raw));
-    }
     let lto_output_kind = match args.elf.output_kind {
         ElfOutputKind::Executable => lto::OutputKind::Executable,
         ElfOutputKind::Pie => lto::OutputKind::Pie,
@@ -144,9 +65,6 @@ pub fn prepare_link_expanded<'link>(
         // be reproduced by a stat sweep.
         input_cache::veto_null(input_context.cache_recorder());
     }
-    if let Some(record) = &mut route_record {
-        timer.exclude(|| record.observe_post_lto(&raw));
-    }
     timer.phase("lto");
     let archive_options = bald_elf_archive_prepare::PreparationOptions {
         pipelines: bald_elf_archive_prepare::PipelineOptions {
@@ -188,7 +106,6 @@ pub fn prepare_link_expanded<'link>(
             timer,
             raw,
             lto,
-            route_record,
             layout_prepopulate,
         );
     }
@@ -204,7 +121,6 @@ pub fn prepare_link_expanded<'link>(
         loaded,
         lto,
         excluded_lto_symbols,
-        route_record,
         layout_prepopulate,
     )
 }

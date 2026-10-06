@@ -185,13 +185,10 @@ fn repeated_large_lazy_members_keep_cycles_but_whole_archive_stays_eager() {
     let b = t.archive("cycle-b.a", &[&bar], "crsT");
     let mut prior = None;
     for workers in [1, 8] {
-        let route = t.path(&format!("route-{workers}"));
-        std::fs::create_dir(&route).unwrap();
         let exe = t.path(&format!("cycle-{workers}"));
         output_ok(
             Command::new(bald_executable())
                 .env("BALD_CACHE", "off")
-                .env("BALD_ROUTE_DIR", &route)
                 .arg("--no-fork")
                 .arg(format!("--threads={workers}"))
                 .arg("-o")
@@ -200,14 +197,6 @@ fn repeated_large_lazy_members_keep_cycles_but_whole_archive_stays_eager() {
             "bald",
         );
         assert_eq!(run(&exe).status.code(), Some(42));
-        let records: Vec<_> = std::fs::read_dir(&route).unwrap().collect();
-        assert_eq!(records.len(), 1);
-        let record: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(records[0].as_ref().unwrap().path()).unwrap())
-                .unwrap();
-        // The large foo member shares its mapping; tiny baz is independently
-        // read into two buffers and is conservatively kept twice.
-        assert_eq!(record["expanded"]["units"], 5);
         let bytes = std::fs::read(&exe).unwrap();
         if let Some(prior) = &prior {
             assert_eq!(prior, &bytes);

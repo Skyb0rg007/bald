@@ -73,7 +73,6 @@ dependencies = [
  "bald-process-lifetime",
  "bald-reproduce",
  "bald-response",
- "bald-route",
  "bald-run-wrapper",
  "bald-special-output",
  "bald-subprocess",
@@ -87,7 +86,6 @@ dependencies = [
  "bald-wasm",
  "libc",
  "rayon",
- "serde_json",
  "tempfile",
 ]
 
@@ -715,7 +713,6 @@ dependencies = [
  "bald-output-io",
  "bald-resolve-extract",
  "bald-resolve-extract-types",
- "bald-route",
  "bald-timing",
  "rayon",
 ]
@@ -812,7 +809,6 @@ dependencies = [
  "bald-pool-policy",
  "bald-ppc64-save-restore",
  "bald-process-lifetime",
- "bald-route",
  "bald-section-class",
  "bald-timing",
  "rayon",
@@ -853,7 +849,6 @@ dependencies = [
  "bald-lto",
  "bald-output-io",
  "bald-pool-policy",
- "bald-route",
 ]
 
 [[package]]
@@ -1041,13 +1036,10 @@ name = "bald-elf-prepare"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-common",
  "bald-args-elf",
  "bald-elf-archive-prepare",
  "bald-elf-driver-state",
- "bald-elf-estimate",
  "bald-elf-reports",
- "bald-env",
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-materialize",
@@ -1055,7 +1047,6 @@ dependencies = [
  "bald-link-lto",
  "bald-output-io",
  "bald-performance-policy",
- "bald-route",
  "bald-timing",
 ]
 
@@ -6304,19 +6295,6 @@ name = "bald-riscv-encoding"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
-]
-
-[[package]]
-name = "bald-route"
-version = "0.1.0"
-dependencies = [
- "bald-dynamic",
- "bald-elf",
- "bald-elf-abi",
- "bald-env",
- "bald-input-types",
- "bald-pool-topology",
- "bald-timing",
 ]
 
 [[package]]

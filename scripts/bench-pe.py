@@ -628,8 +628,6 @@ def main() -> int:
     environment = os.environ.copy()
     for name in (
         "RAYON_NUM_THREADS",
-        "BALD_ROUTE_DIR",
-        "BALD_ROUTE_WORKLOAD_ID",
         "BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE",
     ):
         environment.pop(name, None)

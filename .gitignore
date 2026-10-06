@@ -11,15 +11,11 @@ debug/
 **/mutants.out*/
 __pycache__/
 
-# Workload-routing experiments. Records and corpora can grow without bound;
-# Git carries only schemas, scripts, and small hand-audited fixtures.
-/.bald-routing/
-/.tmp/
-
 # Materialized from the committed lossless PGO archive.
 /pgo/*.profdata
 
 # Scratch output from local sessions.
+/.tmp/
 /.codex-tmp/
 /*.o
 /*.s

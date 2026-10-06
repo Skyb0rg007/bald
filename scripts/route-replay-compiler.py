@@ -5,8 +5,7 @@ This is the companion to ``route-capture-compiler.py``.  It removes the
 capture's original output and compiler-driver linker selection, supplies a
 GCC-compatible ``-B`` linker directory, appends caller-supplied arguments,
 changes to the captured working directory, and replaces itself with the
-recorded compiler.  It is designed to be the command passed to
-``route-production-sweep.py --compiler-driver``; that harness supplies Bald
+recorded compiler.  ``bench-captured-apps.py`` uses it and supplies Bald
 controls and a fresh output on every invocation.
 """
 

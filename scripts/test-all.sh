@@ -61,8 +61,6 @@ uv run --managed-python --script scripts/test-pgo-storage.py || exit 1
 uv run --managed-python --script scripts/test-pgo-retain-unchanged.py || exit 1
 uv run --managed-python --script scripts/test-route-capture-compiler.py || exit 1
 uv run --managed-python --script scripts/test-route-replay-compiler.py || exit 1
-uv run --managed-python --script scripts/test-route-production-sweep.py || exit 1
-uv run --managed-python --script scripts/test-route-prevalence.py || exit 1
 echo
 
 echo "== native fuzz harness check =="
