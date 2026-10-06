@@ -719,6 +719,28 @@ fn type_hash(bytes: &[u8]) -> Result<u32> {
 }
 
 pub fn stream(records: Records, hash_stream: u16) -> Result<(Vec<u8>, Vec<u8>)> {
+    stream_after(records, hash_stream, 0, &[])
+}
+
+/// `stream` for records that only appended to the first `kept` of a type
+/// stream whose hash stream (as `stream` writes it) was `old_hashes`: the
+/// kept records' hash values and offsets carry over, and only the appended
+/// ones are hashed.
+pub fn stream_after(
+    records: Records,
+    hash_stream: u16,
+    kept: usize,
+    old_hashes: &[u8],
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    let old_offsets = old_hashes.get(kept * 4..).unwrap_or(&[]);
+    let reusable =
+        kept <= records.len()
+            && old_hashes.len() >= kept * 4
+            && old_offsets.len().is_multiple_of(8)
+            && old_offsets.as_chunks::<8>().0.iter().all(|pair| {
+                u32::from_le_bytes(pair[..4].try_into().unwrap()) < FIRST + kept as u32
+            });
+    let kept = if reusable { kept } else { 0 };
     let mut hashes = vec![
         0;
         records
@@ -726,11 +748,13 @@ pub fn stream(records: Records, hash_stream: u16) -> Result<(Vec<u8>, Vec<u8>)> 
             .checked_mul(4)
             .context("PDB type hash stream overflow")?
     ];
+    hashes[..kept * 4].copy_from_slice(&old_hashes[..kept * 4]);
     // Hash values are independent once indices have been remapped. Write each
     // result to its fixed slot, preserving wire order and the earliest error.
-    if let Some((_, error)) = hashes
+    if let Some((_, error)) = hashes[kept * 4..]
         .par_chunks_mut(4)
         .enumerate()
+        .map(|(i, destination)| (i + kept, destination))
         .filter_map(
             |(i, destination)| match type_hash(records.get(i).unwrap()) {
                 Ok(hash) => {
@@ -744,8 +768,12 @@ pub fn stream(records: Records, hash_stream: u16) -> Result<(Vec<u8>, Vec<u8>)> 
     {
         return Err(error);
     }
-    let mut offsets = Vec::new();
-    for (i, record) in records.iter().enumerate() {
+    let mut offsets = if kept == 0 {
+        Vec::new()
+    } else {
+        old_offsets.to_vec()
+    };
+    for (i, record) in records.iter().enumerate().skip(kept) {
         let offset = records.offsets[i] - 56;
         if i == 0 || offset as usize / 8192 != (offset as usize + record.len()) / 8192 {
             push32(&mut offsets, FIRST + u32::try_from(i)?);
@@ -910,4 +938,38 @@ pub fn stable_graph_records(old: &[u8], new: &[u8], map: &Map) -> Result<Vec<Sta
 
 pub fn is_precompiled_end(record: &[u8]) -> bool {
     record.get(2..4) == Some(&0x0014u16.to_le_bytes())
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    /// `count` LF_POINTER records, enough to cross several 8 KiB blocks.
+    fn records(count: u32) -> Records {
+        let mut records = Records::default();
+        for i in 0..count {
+            let mut record = vec![0; 12];
+            put16(&mut record, 0, 10);
+            put16(&mut record, 2, 0x1002);
+            put32(&mut record, 4, 0x74 + i % 7);
+            put32(&mut record, 8, 0x1000c + i);
+            records.push(&record).unwrap();
+        }
+        records
+    }
+
+    #[test]
+    fn appended_streams_keep_old_hashes_and_match_a_full_rebuild() {
+        let (_, old_hashes) = stream(records(2000), 7).unwrap();
+        let full = stream(records(3500), 7).unwrap();
+        assert_eq!(
+            stream_after(records(3500), 7, 2000, &old_hashes).unwrap(),
+            full
+        );
+        // Hashes that do not belong to the kept records are recomputed.
+        assert_eq!(
+            stream_after(records(3500), 7, 2000, &old_hashes[..12]).unwrap(),
+            full
+        );
+    }
 }

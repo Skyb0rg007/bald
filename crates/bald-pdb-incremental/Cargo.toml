@@ -12,6 +12,7 @@ bald-codeview-types = { path = "../bald-codeview-types" }
 bald-pdb-model = { path = "../bald-pdb-model" }
 bald-pdb-sections = { path = "../bald-pdb-sections" }
 bald-pdb-incremental-edits = { path = "../bald-pdb-incremental-edits" }
+bald-pdb-incremental-state = { path = "../bald-pdb-incremental-state" }
 bald-cache-codec = { path = "../bald-cache-codec" }
 anyhow.workspace = true
 rayon.workspace = true

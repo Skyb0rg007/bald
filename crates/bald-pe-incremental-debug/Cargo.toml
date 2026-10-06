@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pdb-incremental-state = { path = "../bald-pdb-incremental-state" }
 bald-pe-names = { path = "../bald-pe-names" }
 bald-coff-types = { path = "../bald-coff-types" }
 bald-pdb-incremental = { path = "../bald-pdb-incremental" }

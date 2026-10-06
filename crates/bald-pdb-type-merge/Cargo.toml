@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-pdb-incremental = { path = "../bald-pdb-incremental" }
 bald-pdb-type-parallel = { path = "../bald-pdb-type-parallel" }
 bald-pdb-type-server = { path = "../bald-pdb-type-server" }
 bald-pdb-msf = { path = "../bald-pdb-msf" }
@@ -16,6 +15,7 @@ rayon.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
+bald-pdb-incremental-state = { path = "../bald-pdb-incremental-state" }
 tempfile.workspace = true
 
 [lints]

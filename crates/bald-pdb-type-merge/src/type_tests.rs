@@ -143,7 +143,8 @@ mod tests {
         assert_eq!(merged.maps[0].records[2], merged.maps[1].records[3]);
         assert!(merged.maps[1].remap(FIRST + 2, Space::Type).is_err());
         assert_eq!(u32_at(merged.ids.get(1).unwrap(), 4).unwrap(), FIRST);
-        let states = crate::incremental::record(&modules, &merged, &Default::default());
+        let states =
+            bald_pdb_incremental_state::state::record(&modules, &merged, &Default::default());
         assert!(states.iter().all(Vec::is_empty));
         // Filename fallback follows Windows spelling after relocation.
         let fallback = section(&[precomp(2, 99, "C:\\old\\PCH.OBJ"), pointer(FIRST)]);

@@ -462,7 +462,7 @@ fn detail(inputs: &Inputs<'_, '_>, oi: usize, object: &CoffObject<'_>) -> Object
             .and_then(|state| {
                 let raw = bald_cache_codec::Cursor::new(state).blob()?;
                 let digest = bald_pdb_incremental_edits::edits::type_digest(raw);
-                bald_pdb_incremental::incremental::advance_state(state, &digest)
+                bald_pdb_incremental_state::state::advance_state(state, &digest)
             })
             .unwrap_or_default(),
     }

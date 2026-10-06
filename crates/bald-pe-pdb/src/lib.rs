@@ -4,7 +4,6 @@
 //! symbols are remapped into those shared index spaces. The writer also emits
 //! C13 lines/checksums, DBI modules, and the global `/names` table.
 
-use bald_pdb_incremental::incremental;
 use bald_pdb_index::index;
 use bald_pdb_model::*;
 use bald_pdb_msf::msf;
@@ -118,7 +117,7 @@ pub fn write_pdb_with_prepared_types_timed(
         types::merge_timed(modules, options.type_server_dir, phase)?
     };
     let incremental = options.incremental_inputs.map_or_else(Vec::new, |inputs| {
-        incremental::record(modules, &merged, inputs)
+        bald_pdb_incremental_state::state::record(modules, &merged, inputs)
     });
     phase("pe-pdb-types");
     let extra_names: Vec<String> = options

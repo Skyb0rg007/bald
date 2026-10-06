@@ -4855,6 +4855,7 @@ dependencies = [
  "bald-codeview-reindex",
  "bald-codeview-types",
  "bald-pdb-incremental-edits",
+ "bald-pdb-incremental-state",
  "bald-pdb-index",
  "bald-pdb-model",
  "bald-pdb-msf",
@@ -4875,6 +4876,18 @@ dependencies = [
  "rayon",
  "rustc-hash",
  "twox-hash",
+]
+
+[[package]]
+name = "bald-pdb-incremental-state"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-cache-codec",
+ "bald-codeview-types",
+ "bald-pdb-model",
+ "rayon",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -4936,7 +4949,7 @@ dependencies = [
  "anyhow",
  "bald-codeview-reindex",
  "bald-codeview-types",
- "bald-pdb-incremental",
+ "bald-pdb-incremental-state",
  "bald-pdb-model",
  "bald-pdb-msf",
  "bald-pdb-type-parallel",
@@ -5354,6 +5367,7 @@ dependencies = [
  "bald-coff-types",
  "bald-pdb-incremental",
  "bald-pdb-incremental-edits",
+ "bald-pdb-incremental-state",
  "bald-pdb-model",
  "bald-pe-incr-directories",
  "bald-pe-incr-image",
@@ -5429,6 +5443,7 @@ dependencies = [
  "bald-coff-types",
  "bald-pdb-incremental",
  "bald-pdb-incremental-edits",
+ "bald-pdb-incremental-state",
  "bald-pe-comdat",
  "bald-pe-incr-state",
  "bald-pe-names",
@@ -5487,6 +5502,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-types",
  "bald-pdb-incremental",
+ "bald-pdb-incremental-state",
  "bald-pe-comdat",
  "bald-pe-image-layout",
  "bald-pe-image-metadata",
@@ -5518,6 +5534,7 @@ dependencies = [
  "anyhow",
  "bald-codeview-types",
  "bald-pdb-incremental",
+ "bald-pdb-incremental-state",
  "bald-pdb-index",
  "bald-pdb-model",
  "bald-pdb-msf",

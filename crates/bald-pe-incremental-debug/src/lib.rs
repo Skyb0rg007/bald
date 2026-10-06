@@ -845,7 +845,7 @@ pub fn prepare(
         .find(|(i, _)| bald_coff_types::is_codeview_type_section(o.section_name_at(*i)))
         .map_or(&[][..], |(_, s)| o.section_data(s));
     if !old_state.is_empty() {
-        context.state = incremental::advance_state(&old_state, types)
+        context.state = bald_pdb_incremental_state::state::advance_state(&old_state, types)
             .ok_or("its type records changed beyond the recorded proof")?;
     }
     let encoded = encode(&context);
@@ -924,7 +924,7 @@ pub fn retire_type_ownership(encoded: &[u8]) -> Option<Vec<u8>> {
     }
     let mut context = decode(encoded)?;
     if !context.state.is_empty() {
-        context.state = incremental::retire_ownership(&context.state)?;
+        context.state = bald_pdb_incremental_state::state::retire_ownership(&context.state)?;
     }
     Some(encode(&context))
 }
