@@ -138,7 +138,6 @@ pub fn patch<D: AsRef<[u8]>>(
             state.objects.push(bald_pe_incr_state::state::ObjectState {
                 name: name.clone(),
                 digest: [0; 16],
-                raw: 0,
                 detail: Some(bald_pe_incr_state::state::ObjectDetail {
                     sections: Vec::new(),
                     pinned: Vec::new(),
@@ -252,7 +251,6 @@ pub fn patch<D: AsRef<[u8]>>(
                 state.objects.push(bald_pe_incr_state::state::ObjectState {
                     name,
                     digest: bald_pe_write_plan::coff_content_digest(&object),
-                    raw: bald_pe_incr_state::state::raw_hash(body),
                     detail: Some(bald_pe_incr_state::state::ObjectDetail {
                         sections: Vec::new(),
                         pinned: Vec::new(),
@@ -383,7 +381,6 @@ fn finish(
     phase("pe-replace-tables");
     for (index, object) in &objects {
         state.objects[*index].digest = bald_pe_write_plan::coff_content_digest(object);
-        state.objects[*index].raw = bald_pe_incr_state::state::raw_hash(object.data);
     }
     let pdb = pdb
         .map(|pdb| {

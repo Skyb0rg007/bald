@@ -97,8 +97,8 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
         .into_par_iter()
         .filter_map(|(index, data)| {
             let object = &state.objects[index];
-            // The same bytes are the same object.
-            if bald_pe_incr_state::state::raw_hash(data) == object.raw {
+            // The same contents are the same object; no need to parse it.
+            if bald_pe_write_plan::coff_bytes_digest(data) == Some(object.digest) {
                 return None;
             }
             match bald_coff::CoffObject::parse(object.name.clone(), data) {

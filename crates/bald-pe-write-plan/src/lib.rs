@@ -353,23 +353,30 @@ pub fn codeview_guid_and_digests(
 }
 
 pub fn coff_content_digest(object: &CoffObject<'_>) -> [u8; 16] {
-    if bald_coff_archive::is_bigobj(object.data) {
-        let header_identity = u64::from_le_bytes(object.data[..8].try_into().unwrap());
-        return twox_hash::XxHash3_128::oneshot_with_seed(header_identity, &object.data[12..])
-            .to_le_bytes();
+    coff_bytes_digest(object.data).expect("a parsed COFF object has a complete file header")
+}
+
+/// `coff_content_digest` of an object's bytes, without parsing them: none
+/// if they are too short to hold a file header.
+pub fn coff_bytes_digest(data: &[u8]) -> Option<[u8; 16]> {
+    if bald_coff_archive::is_bigobj(data) {
+        let header_identity = u64::from_le_bytes(data.get(..8)?.try_into().ok()?);
+        return Some(
+            twox_hash::XxHash3_128::oneshot_with_seed(header_identity, data.get(12..)?)
+                .to_le_bytes(),
+        );
     }
-    // Parsing has already established that every COFF object has a complete
-    // 20-byte file header. Hash its validated representation directly instead
-    // of revisiting every parsed section and symbol. Besides avoiding many
-    // tiny hash calls, this covers relocation records and section attributes
-    // that also affect the linked image. TimeDateStamp occupies bytes 4..8 and
-    // is the one intentionally excluded input to a reproducible debug ID.
-    let header_identity = u32::from_le_bytes(
-        object.data[..4]
-            .try_into()
-            .expect("a parsed COFF object has a complete file header"),
-    ) as u64;
-    twox_hash::XxHash3_128::oneshot_with_seed(header_identity, &object.data[8..]).to_le_bytes()
+    // Hash the file's representation directly (past a complete 20-byte file
+    // header) instead of revisiting every parsed section and symbol. Besides
+    // avoiding many tiny hash calls, this covers relocation records and
+    // section attributes that also affect the linked image. TimeDateStamp
+    // occupies bytes 4..8 and is the one intentionally excluded input to a
+    // reproducible debug ID.
+    if data.len() < 20 {
+        return None;
+    }
+    let header_identity = u32::from_le_bytes(data[..4].try_into().ok()?) as u64;
+    Some(twox_hash::XxHash3_128::oneshot_with_seed(header_identity, &data[8..]).to_le_bytes())
 }
 
 pub struct GuidHash {
