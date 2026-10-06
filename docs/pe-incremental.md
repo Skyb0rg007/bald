@@ -39,10 +39,16 @@ reference keeps its address:
 
 * Hot objects get growth slots: loose inputs, and archive members a
   recent patch found changed (`<cache>.pe-hot`).
+* Sections `/OPT:REF` would drop are kept, so an edit may call anything a
+  linked member defines. (`link.exe` makes the other choice and ignores
+  `/INCREMENTAL` when `/OPT:REF` is given.)
 * `.text`, `.rdata`, `.data`, `.xdata`, `.pdata`, `.bss` and `.idata`
   each get a **tail reserve** after their input contributions, sized from
-  the hot objects' contributions to them plus room for a few other
-  objects' contributions to move there whole (up to 32 MiB). `.pdata`'s reserve lies outside the exception
+  the hot objects' contributions to them plus room for other objects'
+  contributions to move there whole (a thirty-second of `.text`, an
+  eighth of the others, 256 KiB to 16 MiB). A reserve a patch ran out of
+  gets twice that room at the next full link, up to sixteen times
+  (`<cache>.pe-reserve`). `.pdata`'s reserve lies outside the exception
   directory, which alone bounds the table: the section keeps its full
   size, since the loader rejects gaps between sections. `.reloc` stays the
   last section, so it can grow.
@@ -94,6 +100,12 @@ reference keeps its address:
    from the new placement (pinned ones at their old address except from
    `.pdata`/`.xdata`), others from the recorded tables. A name in none of
    them, or a TLS, CRT-initializer or guard-table section, links in full.
+   A name whose first definer, in link order, is an archive member the
+   image lacks pulls that member in as a new object, placed in the
+   reserves, and what it needs in turn; so does a name a changed object
+   gave up that something else uses (rustc moves functions between
+   codegen units), which keeps its old address as a jump to its new
+   place. Members pulled in have no PDB module.
    A name whose first definer is an import member binds as a full link
    would bind it: the patch writes a new import directory into `.idata`'s
    reserve (the image's descriptors, then one per DLL of the new imports
@@ -137,3 +149,6 @@ and writes what it changes.
 3. PDB modules, contributions and globals. (Done.)
 4. New imports, first edits of objects without growth slots, definitions
    nothing else uses, /GUARD:CF and ARM64. (Done.)
+5. New archive members, names moving between objects, and adaptive
+   reserves. (Done; PDB modules for members pulled in are not yet
+   written.)
