@@ -6,7 +6,7 @@ use bald_macho::{
 use bald_macho_core::{
     ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE, DYSYMTAB_CMD_SIZE,
     LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode, SYMTAB_CMD_SIZE, SegOut,
-    X86_THREAD_STATE64_COUNT, command_string_size, rpaths_size, seg_rank,
+    X86_THREAD_STATE64_COUNT, checked_align_up, command_string_size, rpaths_size, seg_rank,
 };
 use bald_macho_dylib::MachoDylib;
 use bald_macho_ids::OutputSectionId;
@@ -50,14 +50,6 @@ pub struct LayoutRequest<'a> {
     pub arch: Arch,
     pub page: u64,
     pub mode: OutputMode,
-}
-
-fn checked_align_up(value: u64, alignment: u64, field: &str) -> Result<u64> {
-    if alignment <= 1 {
-        return Ok(value);
-    }
-    bald_arithmetic::checked_align_up_pow2(value, alignment)
-        .with_context(|| format!("Mach-O {field} overflows while aligning"))
 }
 
 fn segment_command_size(section_count: usize) -> Result<u32> {
@@ -568,12 +560,6 @@ mod tests {
             error.to_string().contains("file offset exceeds u32"),
             "{error}"
         );
-    }
-
-    #[test]
-    fn checked_alignment_reports_overflow() {
-        let error = checked_align_up(u64::MAX, 0x4000, "test value").unwrap_err();
-        assert!(error.to_string().contains("overflows while aligning"));
     }
 
     #[test]

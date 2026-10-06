@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use bald_macho_atoms::Folds;
-use bald_macho_core::{MachoPlacements, OutSec, Placement};
+use bald_macho_core::{MachoPlacements, OutSec, Placement, checked_align_up};
 use bald_macho_ids::{AtomId, InputSectionId, OutputSectionId};
 use bald_macho_input::MachoObject;
 use bald_macho_live::LiveSections;
@@ -112,7 +112,7 @@ pub fn merge(
         let alignment = 1u64
             .checked_shl(align_pow2)
             .context("Mach-O input-section alignment exponent is too large")?;
-        out.size = checked_align_up(out.size, alignment)?;
+        out.size = checked_align_up(out.size, alignment, "merged output section")?;
         let offset = out.size;
         out.parts.push((atom, offset));
         // An incremental image gives atoms a slot to grow into.
@@ -143,11 +143,6 @@ pub fn merge(
         placements.set(atom, placements.get(representative));
     }
     Ok(Plan { output, placements })
-}
-
-fn checked_align_up(value: u64, alignment: u64) -> Result<u64> {
-    bald_arithmetic::checked_align_up_pow2(value, alignment)
-        .context("merged Mach-O output section overflows while aligning")
 }
 
 fn should_skip(
@@ -213,15 +208,4 @@ fn visit_order(order_file: Option<&[String]>, objects: &[MachoObject]) -> Vec<At
         .map(|(_, atom)| atom)
         .chain(rest)
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn merged_section_alignment_reports_overflow() {
-        assert_eq!(checked_align_up(0x1001, 0x1000).unwrap(), 0x2000);
-        assert!(checked_align_up(u64::MAX, 0x1000).is_err());
-    }
 }

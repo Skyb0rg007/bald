@@ -871,9 +871,19 @@ pub fn write_field(out: &mut [u8], off: usize, width: usize, v: u64) {
     }
 }
 
+/// Align a Mach-O offset, address or size; `what` names it in the overflow
+/// error. An alignment of 0 or 1 leaves `value` as it is.
+pub fn checked_align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
+    if alignment <= 1 {
+        return Ok(value);
+    }
+    bald_arithmetic::checked_align_up_pow2(value, alignment)
+        .with_context(|| format!("Mach-O {what} overflows while aligning"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{OutputKind, OutputMode, matches_symbol_pattern};
+    use super::{OutputKind, OutputMode, checked_align_up, matches_symbol_pattern};
 
     #[test]
     fn output_mode_resolves_executable_dependencies_without_invalid_states() {
@@ -910,5 +920,13 @@ mod tests {
         assert!(matches_symbol_pattern(b"_prefix\xff", &patterns));
         assert!(!matches_symbol_pattern(b"_exact_suffix", &patterns));
         assert!(!matches_symbol_pattern(b"\xff", &[String::new()]));
+    }
+
+    #[test]
+    fn checked_alignment_reports_overflow() {
+        assert_eq!(checked_align_up(0x1001, 0x1000, "test").unwrap(), 0x2000);
+        assert_eq!(checked_align_up(0x1001, 0, "test").unwrap(), 0x1001);
+        let error = checked_align_up(u64::MAX, 0x4000, "test value").unwrap_err();
+        assert!(error.to_string().contains("overflows while aligning"));
     }
 }

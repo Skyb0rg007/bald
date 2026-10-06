@@ -6,7 +6,7 @@ use bald_macho::{
     S_INIT_FUNC_OFFSETS, S_LITERAL_POINTERS, S_NON_LAZY_SYMBOL_POINTERS, S_REGULAR, S_SYMBOL_STUBS,
     S_THREAD_LOCAL_VARIABLE_POINTERS, S_ZEROFILL,
 };
-use bald_macho_core::OutSec;
+use bald_macho_core::{OutSec, checked_align_up};
 use bald_macho_ids::OutputSectionId;
 use bald_macho_names::{NameId, NameTable};
 
@@ -90,11 +90,6 @@ fn table_size(count: usize, entry_size: usize, name: &str) -> Result<u64> {
     count
         .checked_mul(entry_size)
         .with_context(|| format!("Mach-O {name} size exceeds u64"))
-}
-
-fn checked_align_up(value: u64, alignment: u64, name: &str) -> Result<u64> {
-    bald_arithmetic::checked_align_up_pow2(value, alignment)
-        .with_context(|| format!("Mach-O {name} size overflows while aligning"))
 }
 
 fn validate_output_section_capacity(current: usize, requested: usize) -> Result<()> {
@@ -334,7 +329,7 @@ fn add_common(
         let alignment = 1u64
             .checked_shl(align_pow2)
             .context("Mach-O common-symbol alignment exponent is too large")?;
-        size = checked_align_up(size, alignment, "common section")?;
+        size = checked_align_up(size, alignment, "common section size")?;
         layout.push((name, size));
         size = size
             .checked_add(symbol_size)
@@ -355,7 +350,6 @@ mod tests {
     fn synthetic_sizes_report_overflow() {
         assert_eq!(table_size(3, 8, "test").unwrap(), 24);
         assert!(table_size(usize::MAX, usize::MAX, "test").is_err());
-        assert!(checked_align_up(u64::MAX, 8, "test").is_err());
     }
 
     #[test]

@@ -12,7 +12,7 @@ use bald_macho::{
     X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_UNSIGNED,
     to_name16,
 };
-use bald_macho_core::{Arch, BUILD_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE};
+use bald_macho_core::{Arch, BUILD_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE, checked_align_up};
 use bald_macho_ids::{InputSectionId, OutputSectionId};
 use bald_macho_input::MachoObject;
 
@@ -243,11 +243,6 @@ pub struct OutputSpec<'a> {
     pub strtab: &'a Strtab,
 }
 
-fn checked_align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
-    bald_arithmetic::checked_align_up_pow2(value, alignment)
-        .with_context(|| format!("Mach-O -r {what} overflows while aligning"))
-}
-
 fn file_offset(offset: u64) -> Result<u32> {
     u32::try_from(offset)
         .map_err(|_| anyhow::anyhow!("-r output is too large for 32-bit Mach-O file offsets"))
@@ -330,7 +325,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
     let alignment = 1u64
         .checked_shl(max_align)
         .context("Mach-O -r maximum alignment exponent is too large")?;
-    let data_start = checked_align_up(header_end, alignment, "data start")?;
+    let data_start = checked_align_up(header_end, alignment, "-r data start")?;
     for &i in order {
         let section = out.get_mut(i.index()).with_context(|| {
             format!(
@@ -348,7 +343,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
     let mut cursor = data_start
         .checked_add(filesize)
         .context("Mach-O -r section data end exceeds u64")?;
-    cursor = checked_align_up(cursor, 8, "relocation table start")?;
+    cursor = checked_align_up(cursor, 8, "-r relocation table start")?;
     let mut reloff = vec![0u32; out.len()];
     let mut reloc_counts = vec![0u32; out.len()];
     for &i in order {
@@ -373,7 +368,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
             )
             .context("Mach-O -r relocation tables exceed u64")?;
     }
-    let symoff = checked_align_up(cursor, 8, "symbol table start")?;
+    let symoff = checked_align_up(cursor, 8, "-r symbol table start")?;
     let symbol_count = u32::try_from(syms.len()).context("Mach-O -r symbol count exceeds u32")?;
     let symbol_bytes = u64::from(symbol_count)
         .checked_mul(16)
@@ -555,9 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn relocatable_command_sizes_are_checked_and_aligned() {
+    fn relocatable_command_sizes_are_checked() {
         assert_eq!(linker_option_size(&["-lswiftCore".into()]).unwrap(), 24);
-        assert_eq!(checked_align_up(0x1001, 0x1000, "test").unwrap(), 0x2000);
-        assert!(checked_align_up(u64::MAX, 0x1000, "test").is_err());
     }
 }

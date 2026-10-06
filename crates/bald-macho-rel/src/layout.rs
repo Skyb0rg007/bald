@@ -3,7 +3,7 @@ use rustc_hash::FxHashMap;
 
 use bald_macho::SECTION_TYPE;
 use bald_macho_atoms::Folds;
-use bald_macho_core::{MachoPlacements, Placement};
+use bald_macho_core::{MachoPlacements, Placement, checked_align_up};
 use bald_macho_ids::{AtomId, OutputSectionId};
 use bald_macho_input::MachoObject;
 use bald_macho_rel_support::OutSect;
@@ -52,11 +52,6 @@ struct Binned {
     out: Vec<OutSect>,
     place: MachoPlacements,
     segment_order: FxHashMap<String, usize>,
-}
-
-fn checked_align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
-    bald_arithmetic::checked_align_up_pow2(value, alignment)
-        .with_context(|| format!("Mach-O -r {what} overflows while aligning"))
 }
 
 fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> Result<Binned> {
@@ -120,7 +115,7 @@ fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> 
                 place.set(atom, Some(representative));
                 continue;
             }
-            let offset = checked_align_up(output.size, alignment, "section size")?;
+            let offset = checked_align_up(output.size, alignment, "-r section size")?;
             output.size = offset
                 .checked_add(live.kept_size(objects, atom))
                 .context("merged Mach-O -r section exceeds u64")?;
@@ -182,7 +177,7 @@ fn assign_addresses(
         let alignment = 1u64
             .checked_shl(section.align_pow2)
             .context("Mach-O -r section alignment exponent is too large")?;
-        address = checked_align_up(address, alignment, "section address")?;
+        address = checked_align_up(address, alignment, "-r section address")?;
         section.addr = address;
         address = address
             .checked_add(section.size)
@@ -272,15 +267,4 @@ fn copy_contents(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn relocatable_alignment_reports_overflow() {
-        assert_eq!(checked_align_up(0x1001, 0x1000, "test").unwrap(), 0x2000);
-        assert!(checked_align_up(u64::MAX, 0x1000, "test").is_err());
-    }
 }

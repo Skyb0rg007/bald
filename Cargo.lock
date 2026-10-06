@@ -2980,6 +2980,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
+ "bald-arithmetic",
  "bald-error",
  "bald-input-types",
  "bald-macho",
