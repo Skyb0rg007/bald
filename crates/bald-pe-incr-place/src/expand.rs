@@ -1,6 +1,6 @@
 //! Which recorded objects changed: loose inputs by name, and the members of
 //! rebuilt archives that still select what they did.
-use bald_pe_incr_state::archive::Selection;
+use bald_pe_incr_archive::Selection;
 use bald_pe_incr_state::state::State;
 use std::collections::BTreeMap;
 
@@ -126,7 +126,7 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             .filter_map(|(index, _)| {
                 let name = state.objects[*index].name.strip_prefix(path)?;
                 let member = name.strip_prefix('(')?.strip_suffix(')')?;
-                Some(bald_pe_incr_state::archive::member_key(member))
+                Some(bald_pe_incr_archive::member_key(member))
             })
             .collect();
         if !members.is_subset(&changed_members) {
@@ -147,14 +147,14 @@ fn is_member(name: &str, archive: &str) -> bool {
         .is_some_and(|member| member.starts_with('('))
 }
 
-/// The members whose index entries differ from the recorded index, if the
+/// The members whose index entries differ from the recorded ones, if the
 /// archive's import records and bitcode are as recorded.
 fn index_changes(
     data: &[u8],
     rest: &[u8; 16],
-    index: &[(u128, u64)],
+    index: &[(u64, u64)],
 ) -> Option<(rustc_hash::FxHashSet<u64>, Selection)> {
-    let (new_rest, new_index) = bald_pe_incr_state::archive::selection(data)?;
+    let (new_rest, new_index) = bald_pe_incr_archive::selection(data)?;
     if new_rest != *rest {
         return None;
     }
@@ -167,16 +167,21 @@ fn index_changes(
                 old.next();
                 new.next();
             }
-            (Some(a), Some(b)) if a < b => {
-                members.insert(a.1);
+            (Some(a), Some(b)) if a.0 == b.0 => {
+                members.insert(a.0);
+                old.next();
+                new.next();
+            }
+            (Some(a), Some(b)) if a.0 < b.0 => {
+                members.insert(a.0);
                 old.next();
             }
             (Some(a), None) => {
-                members.insert(a.1);
+                members.insert(a.0);
                 old.next();
             }
             (_, Some(b)) => {
-                members.insert(b.1);
+                members.insert(b.0);
                 new.next();
             }
         }

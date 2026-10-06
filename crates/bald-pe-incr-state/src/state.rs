@@ -4,6 +4,18 @@ use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
 const MAGIC: &[u8; 8] = b"BPEINCR3";
 
+/// Set in a recorded run's output index when the run holds only sections
+/// whose place in their output section is their meaning (`fixed_position`).
+pub const FIXED_RUN: u32 = 1 << 31;
+
+/// Sections that may never move: their order between bracketing symbols
+/// is their meaning (initializer tables, RTC tables, TLS templates).
+pub fn fixed_position(name: &[u8]) -> bool {
+    [b".CRT$".as_slice(), b".rtc$", b".tls$"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
 /// A 128-bit hash of a symbol name: names are not stored, only looked up.
 pub fn name_key(name: &[u8]) -> u128 {
     twox_hash::XxHash3_128::oneshot_with_seed(0x5045_494e, name)
@@ -19,6 +31,9 @@ pub enum Resolved {
     /// An address outside any input section: an import slot or thunk, or a
     /// linker-made table.
     Address(u64),
+    /// A name a patch's object stopped defining, which nothing else used:
+    /// it no longer resolves.
+    Gone,
 }
 
 pub struct OutputState {
@@ -59,6 +74,10 @@ pub struct ObjectState {
     pub digest: [u8; 16],
     /// Only for hot objects: a patch may lay these out again.
     pub detail: Option<ObjectDetail>,
+    /// For other objects: where their contributions lie, as runs of
+    /// (output section, offset, length) no other object's contribution
+    /// interrupts. A patch rebuilds a detail from them (`cold`).
+    pub ranges: Vec<(u32, u64, u64)>,
 }
 
 pub struct ObjectDetail {
@@ -78,15 +97,25 @@ pub struct State {
     pub names: Vec<(u128, Resolved)>,
     /// Sorted by key: names patches have defined since.
     pub added: Vec<(u128, Resolved)>,
+    /// Bit `i` set when `names[i]` is used other than by its definer: an
+    /// object refers to it, or it is an entry point, export or alias.
+    pub used: Vec<u64>,
+    /// Sorted: names patched objects have referred to since the full link.
+    pub referenced: Vec<u128>,
     pub archives: Vec<(String, [u8; 16])>,
     /// For archives holding hot members: their imports-and-bitcode digest
-    /// and symbol index (`crate::archive::selection`).
+    /// and symbol index (`bald_pe_incr_archive::selection`).
     pub indexes: Vec<bald_pe_write_plan::ArchiveIndex>,
-    /// Names a patch may bind to new imports (`crate::archive::importable`).
+    /// Which of `indexes` patches have changed since the full link.
+    pub updated_indexes: Vec<usize>,
+    /// Names a patch may bind to new imports (`bald_pe_incr_archive::importable`).
     pub importable: bald_pe_write_plan::Importable,
     pub objects: Vec<ObjectState>,
     /// The `.pdata` output section and the bytes of records it holds.
     pub pdata: Option<(u32, u64)>,
+    /// Section names (before any `$`) a merge sent to an output section of
+    /// another name, such as `.CRT` into `.rdata`.
+    pub merges: Vec<(Vec<u8>, u32)>,
     /// Where `tail` starts in the encoded state (set by `decode`).
     pub rest_at: usize,
 }
@@ -99,6 +128,7 @@ fn put_names(out: &mut Vec<u8>, names: &[(u128, Resolved)]) {
             Resolved::Defined { rva, out } => (0u64, rva, u64::from(out)),
             Resolved::Absolute(value) => (1, value, 0),
             Resolved::Address(rva) => (2, rva, 0),
+            Resolved::Gone => (3, 0, 0),
         };
         out.extend_from_slice(&(kind | section << 8).to_le_bytes());
         out.extend_from_slice(&value.to_le_bytes());
@@ -121,11 +151,47 @@ fn read_names(c: &mut Cursor<'_>) -> Option<Vec<(u128, Resolved)>> {
                 },
                 1 => Resolved::Absolute(value),
                 2 => Resolved::Address(value),
+                3 => Resolved::Gone,
                 _ => return None,
             },
         ));
     }
     Some(names)
+}
+
+fn put_indexes<'a>(
+    out: &mut Vec<u8>,
+    indexes: impl ExactSizeIterator<Item = &'a bald_pe_write_plan::ArchiveIndex>,
+) {
+    put(out, indexes.len());
+    for (path, rest, index) in indexes {
+        blob(out, path.as_bytes());
+        out.extend_from_slice(rest);
+        put(out, index.len());
+        for &(member, digest) in index {
+            out.extend_from_slice(&member.to_le_bytes());
+            out.extend_from_slice(&digest.to_le_bytes());
+        }
+    }
+}
+
+fn read_indexes(c: &mut Cursor<'_>) -> Option<Vec<bald_pe_write_plan::ArchiveIndex>> {
+    let count = c.count(24)?;
+    let mut indexes = Vec::with_capacity(count);
+    for _ in 0..count {
+        let path = std::str::from_utf8(c.blob()?).ok()?.to_owned();
+        let rest = c.array::<16>()?;
+        let n = c.count(16)?;
+        let mut index = Vec::with_capacity(n);
+        for _ in 0..n {
+            index.push((
+                u64::from_le_bytes(c.array::<8>()?),
+                u64::from_le_bytes(c.array::<8>()?),
+            ));
+        }
+        indexes.push((path, rest, index));
+    }
+    Some(indexes)
 }
 
 fn put_importable(out: &mut Vec<u8>, importable: &bald_pe_write_plan::Importable) {
@@ -168,27 +234,96 @@ fn read_importable(c: &mut Cursor<'_>) -> Option<bald_pe_write_plan::Importable>
 }
 
 impl State {
-    pub fn resolve(&self, name: &[u8]) -> Option<Resolved> {
-        let key = name_key(name);
-        [&self.added, &self.names].into_iter().find_map(|names| {
-            names
-                .binary_search_by_key(&key, |entry| entry.0)
-                .ok()
-                .map(|at| names[at].1)
-        })
+    pub fn arm64(&self) -> bool {
+        self.machine == bald_coff_types::IMAGE_FILE_MACHINE_ARM64
     }
 
-    /// Record a name a patch defines.
+    /// The bytes a jump from a moved function's old address takes.
+    pub fn jump_len(&self) -> u64 {
+        if self.arm64() { 4 } else { 5 }
+    }
+
+    /// The byte that fills unused code: `int3`, or `udf #0` on ARM64.
+    pub fn trap(&self) -> u8 {
+        if self.arm64() { 0 } else { 0xcc }
+    }
+
+    /// The size of an exception-table record.
+    pub fn pdata_record(&self) -> usize {
+        if self.arm64() { 8 } else { 12 }
+    }
+
+    pub fn resolve(&self, name: &[u8]) -> Option<Resolved> {
+        self.resolve_key(name_key(name))
+    }
+
+    pub fn resolve_key(&self, key: u128) -> Option<Resolved> {
+        [&self.added, &self.names]
+            .into_iter()
+            .find_map(|names| {
+                names
+                    .binary_search_by_key(&key, |entry| entry.0)
+                    .ok()
+                    .map(|at| names[at].1)
+            })
+            .filter(|resolved| *resolved != Resolved::Gone)
+    }
+
+    /// Whether anything but its definer may use the name: conservatively
+    /// true for names patches defined.
+    pub fn is_used(&self, key: u128) -> bool {
+        if self.referenced.binary_search(&key).is_ok()
+            || self
+                .added
+                .binary_search_by_key(&key, |entry| entry.0)
+                .is_ok()
+        {
+            return true;
+        }
+        match self.names.binary_search_by_key(&key, |entry| entry.0) {
+            Ok(at) => self
+                .used
+                .get(at / 64)
+                .is_none_or(|word| word >> (at % 64) & 1 == 1),
+            Err(_) => true,
+        }
+    }
+
+    /// Record names a patched object refers to.
+    pub fn refer(&mut self, keys: impl IntoIterator<Item = u128>) {
+        self.referenced.extend(keys);
+        self.referenced.sort_unstable();
+        self.referenced.dedup();
+    }
+
+    /// Record an archive's new index.
+    pub fn update_index(&mut self, at: usize, rest: [u8; 16], index: Vec<(u64, u64)>) {
+        self.indexes[at].1 = rest;
+        self.indexes[at].2 = index;
+        if !self.updated_indexes.contains(&at) {
+            self.updated_indexes.push(at);
+        }
+    }
+
+    /// Record a name a patch defines, or (`Gone`) stops defining.
     pub fn add(&mut self, key: u128, resolved: Resolved) {
         let at = self.added.partition_point(|entry| entry.0 < key);
-        self.added.insert(at, (key, resolved));
+        match self.added.get(at) {
+            Some(entry) if entry.0 == key => self.added[at].1 = resolved,
+            _ => self.added.insert(at, (key, resolved)),
+        }
     }
 
     /// The whole state, as a full link records it.
     pub fn encode(&self) -> Vec<u8> {
         let mut fixed = Vec::new();
         put_names(&mut fixed, &self.names);
+        put(&mut fixed, self.used.len());
+        for word in &self.used {
+            fixed.extend_from_slice(&word.to_le_bytes());
+        }
         put_importable(&mut fixed, &self.importable);
+        put_indexes(&mut fixed, self.indexes.iter());
         let mut out = MAGIC.to_vec();
         out.extend_from_slice(&(fixed.len() as u64).to_le_bytes());
         out.extend_from_slice(&fixed);
@@ -224,27 +359,31 @@ impl State {
             }
         }
         put_names(&mut out, &self.added);
+        put(&mut out, self.referenced.len());
+        for key in &self.referenced {
+            out.extend_from_slice(&key.to_le_bytes());
+        }
         put(&mut out, self.archives.len());
         for (path, digest) in &self.archives {
             blob(&mut out, path.as_bytes());
             out.extend_from_slice(digest);
         }
-        put(&mut out, self.indexes.len());
-        for (path, rest, index) in &self.indexes {
-            blob(&mut out, path.as_bytes());
-            out.extend_from_slice(rest);
-            put(&mut out, index.len());
-            for &(name, member) in index {
-                out.extend_from_slice(&name.to_le_bytes());
-                out.extend_from_slice(&member.to_le_bytes());
-            }
-        }
+        put_indexes(
+            &mut out,
+            self.updated_indexes.iter().map(|&at| &self.indexes[at]),
+        );
         put(&mut out, self.objects.len());
         for object in &self.objects {
             blob(&mut out, object.name.as_bytes());
             out.extend_from_slice(&object.digest);
             let Some(detail) = &object.detail else {
                 put(&mut out, 0);
+                put(&mut out, object.ranges.len());
+                for &(o, off, len) in &object.ranges {
+                    put(&mut out, o as usize);
+                    put(&mut out, off as usize);
+                    put(&mut out, len as usize);
+                }
                 continue;
             };
             put(&mut out, 1);
@@ -271,6 +410,11 @@ impl State {
             }
             None => put(&mut out, 0),
         }
+        put(&mut out, self.merges.len());
+        for (name, o) in &self.merges {
+            blob(&mut out, name);
+            put(&mut out, *o as usize);
+        }
         out
     }
 
@@ -279,7 +423,12 @@ impl State {
         let len = usize::try_from(u64::from_le_bytes(body.get(..8)?.try_into().ok()?)).ok()?;
         let mut fixed = Cursor::new(body.get(8..8usize.checked_add(len)?)?);
         let names = read_names(&mut fixed)?;
+        let mut used = Vec::new();
+        for _ in 0..fixed.count(8)? {
+            used.push(u64::from_le_bytes(fixed.array::<8>()?));
+        }
         let importable = read_importable(&mut fixed)?;
+        let mut indexes = read_indexes(&mut fixed)?;
         if !fixed.is_done() {
             return None;
         }
@@ -308,26 +457,24 @@ impl State {
             });
         }
         let added = read_names(&mut c)?;
+        let mut referenced = Vec::new();
+        for _ in 0..c.count(16)? {
+            referenced.push(u128::from_le_bytes(c.array::<16>()?));
+        }
         let count = c.count(24)?;
         let mut archives = Vec::with_capacity(count);
         for _ in 0..count {
             let path = std::str::from_utf8(c.blob()?).ok()?.to_owned();
             archives.push((path, c.array::<16>()?));
         }
-        let count = c.count(24)?;
-        let mut indexes = Vec::with_capacity(count);
-        for _ in 0..count {
-            let path = std::str::from_utf8(c.blob()?).ok()?.to_owned();
-            let rest = c.array::<16>()?;
-            let n = c.count(24)?;
-            let mut index = Vec::with_capacity(n);
-            for _ in 0..n {
-                index.push((
-                    u128::from_le_bytes(c.array::<16>()?),
-                    u64::from_le_bytes(c.array::<8>()?),
-                ));
-            }
-            indexes.push((path, rest, index));
+        // Indexes patches changed replace the full link's.
+        let mut updated_indexes = Vec::new();
+        for entry in read_indexes(&mut c)? {
+            let at = indexes
+                .iter()
+                .position(|e: &bald_pe_write_plan::ArchiveIndex| e.0 == entry.0)?;
+            indexes[at] = entry;
+            updated_indexes.push(at);
         }
         let count = c.count(32)?;
         let mut objects = Vec::with_capacity(count);
@@ -365,10 +512,17 @@ impl State {
             } else {
                 None
             };
+            let mut ranges = Vec::new();
+            if detail.is_none() {
+                for _ in 0..c.count(3)? {
+                    ranges.push((u32::try_from(c.num()?).ok()?, num(&mut c)?, num(&mut c)?));
+                }
+            }
             objects.push(ObjectState {
                 name,
                 digest,
                 detail,
+                ranges,
             });
         }
         let pdata = if c.flag()? {
@@ -376,6 +530,10 @@ impl State {
         } else {
             None
         };
+        let mut merges = Vec::new();
+        for _ in 0..c.count(2)? {
+            merges.push((c.blob()?.to_vec(), u32::try_from(c.num()?).ok()?));
+        }
         c.is_done().then_some(State {
             machine,
             image_base,
@@ -383,11 +541,15 @@ impl State {
             outputs,
             names,
             added,
+            used,
+            referenced,
             archives,
             indexes,
+            updated_indexes,
             importable,
             objects,
             pdata,
+            merges,
             rest_at,
         })
     }
@@ -425,6 +587,7 @@ mod tests {
             ],
             archives: vec![("a.lib".into(), [1; 16])],
             indexes: vec![("a.lib".into(), [4; 16], vec![(5, 6), (7, 8)])],
+            updated_indexes: Vec::new(),
             importable: bald_pe_write_plan::Importable {
                 specs: vec![bald_pe_write_plan::ImportSpec {
                     dll: "k.dll".into(),
@@ -452,15 +615,20 @@ mod tests {
                         }],
                         pdb_state: vec![9; 3],
                     }),
+                    ranges: Vec::new(),
                 },
                 ObjectState {
                     name: "b.obj".into(),
                     digest: [3; 16],
                     detail: None,
+                    ranges: vec![(0, 0x100, 0x40), (1, 8, 16)],
                 },
             ],
             pdata: Some((0, 24)),
+            merges: vec![(b".CRT".to_vec(), 1)],
             added: Vec::new(),
+            used: vec![0b10],
+            referenced: vec![5],
             rest_at: 0,
         };
         let encoded = state.encode();

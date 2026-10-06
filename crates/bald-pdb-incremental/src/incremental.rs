@@ -133,7 +133,9 @@ struct History {
 }
 struct State<'a> {
     types: &'a [u8],
-    names: &'a [u8],
+    names: std::borrow::Cow<'a, [u8]>,
+    /// A module without a recorded state (a re-placed object's first edit).
+    fresh: bool,
     map: Map,
     owned: Vec<bool>,
     before: [usize; 2],
@@ -145,7 +147,7 @@ struct State<'a> {
 fn state(bytes: &[u8]) -> Option<State<'_>> {
     let mut c = Cursor::new(bytes);
     let types = c.blob()?;
-    let names = c.blob()?;
+    let names = std::borrow::Cow::Borrowed(c.blob()?);
     let before = [c.num()?, c.num()?];
     let after = [c.num()?, c.num()?];
     let total = [c.num()?, c.num()?];
@@ -189,6 +191,7 @@ fn state(bytes: &[u8]) -> Option<State<'_>> {
     Some(State {
         types,
         names,
+        fresh: false,
         map: Map::embedded(indices),
         owned,
         before,
@@ -201,7 +204,7 @@ fn state(bytes: &[u8]) -> Option<State<'_>> {
 fn serialize_state(raw: &[u8], s: &State<'_>) -> Vec<u8> {
     let mut out = Vec::new();
     blob(&mut out, raw);
-    blob(&mut out, s.names);
+    blob(&mut out, &s.names);
     for n in s.before.into_iter().chain(s.after).chain(s.total) {
         put(&mut out, n);
     }
@@ -335,7 +338,22 @@ fn prepare_checked(
     let mut streams = BTreeMap::new();
     let mut states = changes
         .iter()
-        .map(|c| state(c.state).context("bad module cache"))
+        .map(|c| match c.state {
+            // A re-placed module may start from nothing: its graph is appended.
+            [] if c.contributions.is_some() => Ok(State {
+                types: &[],
+                names: std::borrow::Cow::Borrowed(&[]),
+                fresh: true,
+                map: Map::default(),
+                owned: Vec::new(),
+                before: [0; 2],
+                after: [0; 2],
+                total: [0; 2],
+                can_change_types: true,
+                history: None,
+            }),
+            bytes => state(bytes).context("bad module cache"),
+        })
         .collect::<Result<Vec<_>>>()?;
     phase("pe-patch-type-state");
     let types_changed = changes
@@ -360,7 +378,10 @@ fn prepare_checked(
         .iter()
         .zip(&states)
         .map(|(c, s)| {
-            ensure!(names(&c.input) == s.names, "module names changed");
+            ensure!(
+                s.fresh || names(&c.input) == *s.names,
+                "module names changed"
+            );
             ensure!(
                 c.input.types == s.types || s.can_change_types || replacing,
                 "type allocation proof retired"
@@ -381,6 +402,10 @@ fn prepare_checked(
                 continue;
             }
             let state = &mut states[i];
+            if state.fresh {
+                state.names = std::borrow::Cow::Owned(names(&change.input));
+                state.fresh = false;
+            }
             let (map, next) = types::append_graph(change.input.types, types, &state.map)?;
             types = next;
             state.owned = vec![false; map.records.len()];
@@ -641,44 +666,19 @@ fn prepare_checked(
         .context("truncated GUID")?
         .copy_from_slice(&guid);
     streams.insert(1, info);
-    if let Some(patch) = reader.patch_streams(&streams, page_size)? {
-        phase("pe-patch-pdb-pages");
-        return Ok(Update {
-            reindex: reindexed,
-            states: new_states,
-            repacked: false,
-            writes: patch.writes,
-            len: bytes.len(),
-        });
-    }
     // A re-placing patch matches a full link in behaviour, not bytes, so it
     // may grow streams in place rather than repack the whole file.
-    if replacing && let Some((patch, len)) = reader.grow_streams(&streams, page_size)? {
-        phase("pe-patch-pdb-grow");
-        return Ok(Update {
-            reindex: reindexed,
-            states: new_states,
-            repacked: false,
-            writes: patch.writes,
-            len,
-        });
-    }
-    let all = reader.replace_streams(streams)?;
-    let mut output = Vec::new();
-    crate::msf::write_msf(
-        &all,
-        page_size.map(|n| n as usize),
-        &mut |size, populate| {
-            output.resize(size, 0);
-            populate(&mut output)
-        },
-    )?;
-    phase("pe-patch-pdb-repack");
+    let written = reader.write_back(streams, page_size, replacing)?;
+    phase(match written.how {
+        "pages" => "pe-patch-pdb-pages",
+        "grow" => "pe-patch-pdb-grow",
+        _ => "pe-patch-pdb-repack",
+    });
     Ok(Update {
         reindex: reindexed,
         states: new_states,
-        repacked: true,
-        len: output.len(),
-        writes: vec![(0, output)],
+        repacked: written.repacked,
+        writes: written.writes,
+        len: written.len,
     })
 }

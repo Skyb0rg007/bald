@@ -19,7 +19,59 @@ pub struct PagePatch {
     pub writes: Vec<(usize, Vec<u8>)>,
 }
 
+/// How `Reader::write_back` changed the file.
+pub struct WriteBack {
+    pub writes: Vec<(usize, Vec<u8>)>,
+    pub len: usize,
+    /// Whether the whole file was rewritten.
+    pub repacked: bool,
+    /// Which way: "pages", "grow" or "repack".
+    pub how: &'static str,
+}
+
 impl<'a> Reader<'a> {
+    /// Replace `updates` in the file: in their own pages if they fit, else
+    /// (with `grow`) in new pages at its end, else by repacking it.
+    pub fn write_back(
+        &self,
+        updates: std::collections::BTreeMap<usize, Vec<u8>>,
+        requested: Option<u32>,
+        grow: bool,
+    ) -> Result<WriteBack> {
+        if let Some(patch) = self.patch_streams(&updates, requested)? {
+            return Ok(WriteBack {
+                writes: patch.writes,
+                len: self.bytes.len(),
+                repacked: false,
+                how: "pages",
+            });
+        }
+        if grow && let Some((patch, len)) = self.grow_streams(&updates, requested)? {
+            return Ok(WriteBack {
+                writes: patch.writes,
+                len,
+                repacked: false,
+                how: "grow",
+            });
+        }
+        let all = self.replace_streams(updates)?;
+        let mut output = Vec::new();
+        write_msf(
+            &all,
+            requested.map(|n| n as usize),
+            &mut |size, populate| {
+                output.resize(size, 0);
+                populate(&mut output)
+            },
+        )?;
+        Ok(WriteBack {
+            len: output.len(),
+            writes: vec![(0, output)],
+            repacked: true,
+            how: "repack",
+        })
+    }
+
     pub fn replace_streams(
         &self,
         mut updates: std::collections::BTreeMap<usize, Vec<u8>>,

@@ -1,0 +1,209 @@
+//! A detail for an object the full link recorded only by where its
+//! contributions lie: its first edit. The image's name table says where
+//! each of its external definitions is, so a section with one keeps its
+//! old place as a slot reaching to the next definition; the rest of its
+//! ranges are freed. Every name the full link placed in its ranges must
+//! still be defined, at the address the name table has.
+use bald_coff::CoffObject;
+use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SYM_CLASS_EXTERNAL};
+use bald_pe_comdat::Comdat;
+use bald_pe_incr_state::state::{
+    FIXED_RUN, ObjectDetail, Pinned, Resolved, SectionState, State, fixed_position,
+};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// The detail, and the names in the object's ranges it no longer defines
+/// that nothing else used (they stop resolving).
+pub fn detail(
+    state: &State,
+    oi: usize,
+    object: &CoffObject<'_>,
+) -> Result<(ObjectDetail, Vec<u128>), String> {
+    let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
+    let keys = bald_pe_incr_record::section_keys(object, &roles);
+    // Runs as (output, start RVA, end RVA), sorted, and which of them hold
+    // only sections that may never move.
+    let mut runs: Vec<(u32, u64, u64)> = Vec::new();
+    let mut fixed_runs: Vec<(u32, u64, u64)> = Vec::new();
+    for &(out, off, len) in &state.objects[oi].ranges {
+        let index = out & !FIXED_RUN;
+        let rva = state.outputs[index as usize].rva + off;
+        runs.push((index, rva, rva + len));
+        if out & FIXED_RUN != 0 {
+            fixed_runs.push((index, rva, rva + len));
+        }
+    }
+    runs.sort_unstable_by_key(|run| run.1);
+    fixed_runs.sort_unstable_by_key(|run| run.1);
+    let run_of = |rva: u64| {
+        let at = runs.partition_point(|run| run.1 <= rva);
+        at.checked_sub(1).filter(|&at| rva < runs[at].2)
+    };
+    // The object's external definitions the image has in its runs: each
+    // section's old start, and its pinned definitions.
+    let mut starts: FxHashMap<usize, Option<u64>> = FxHashMap::default();
+    let mut pinned: Vec<(usize, u64, &[u8])> = Vec::new();
+    let mut claimed = FxHashSet::default();
+    for symbol in &object.symbols {
+        if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
+            continue;
+        }
+        let name = object.symbol_name(symbol);
+        let Some(Resolved::Defined { rva, .. }) = state.resolve(name) else {
+            continue;
+        };
+        if run_of(rva).is_none() {
+            continue;
+        }
+        let si = symbol.section_number as usize - 1;
+        let start = rva.checked_sub(u64::from(symbol.value));
+        let entry = starts.entry(si).or_insert(start);
+        if *entry != start {
+            *entry = None;
+        }
+        claimed.insert(rva);
+        pinned.push((si, rva, name));
+    }
+    let mut gone = Vec::new();
+    for &(key, resolved) in &state.names {
+        if let Resolved::Defined { rva, .. } = resolved
+            && run_of(rva).is_some()
+            && !claimed.contains(&rva)
+            && state.resolve_key(key).is_some()
+        {
+            gone.push((key, rva));
+        }
+    }
+    if let Some(&(_, rva)) = gone.iter().find(|&&(key, _)| state.is_used(key)) {
+        return Err(format!(
+            "{} no longer defines the name it had at {rva:#x}, which something else uses",
+            object.name
+        ));
+    }
+    // A COMDAT this object provided must keep its place to stay its own.
+    for (si, role) in roles.iter().enumerate() {
+        if let Some(Comdat::Leader { key, .. }) = role
+            && let Some(Resolved::Defined { rva, .. }) = state.resolve(key)
+            && run_of(rva).is_some()
+            && starts.get(&si).copied().flatten().is_none()
+        {
+            return Err(format!(
+                "{}: the COMDAT `{}` has no consistent old place",
+                object.name,
+                String::from_utf8_lossy(key)
+            ));
+        }
+    }
+    // Slots reach to the next section start or pinned definition of
+    // another section, or the end of the run.
+    let anchored: Vec<(usize, u64)> = starts
+        .iter()
+        .filter_map(|(&si, &start)| Some((si, start?)))
+        .filter(|&(si, start)| {
+            run_of(start).is_some() && !fixed_position(object.section_name_at(si))
+        })
+        .collect();
+    let mut bounds: Vec<(u64, usize)> = anchored.iter().map(|&(si, start)| (start, si)).collect();
+    bounds.extend(pinned.iter().map(|&(si, rva, _)| (rva, si)));
+    bounds.sort_unstable();
+    let next_bound = |after: u64, own: usize, run_end: u64| {
+        let at = bounds.partition_point(|b| b.0 <= after);
+        bounds[at..]
+            .iter()
+            .find(|b| b.1 != own)
+            .map_or(run_end, |b| b.0.min(run_end))
+    };
+    let mut sections = Vec::new();
+    let mut covered: Vec<(u64, u64)> = Vec::new();
+    for &(si, start) in &anchored {
+        let run = runs[run_of(start).unwrap()];
+        let end = next_bound(start, si, run.2);
+        let o = &state.outputs[run.0 as usize];
+        sections.push(SectionState {
+            key: keys[si].clone(),
+            out: run.0,
+            off: start - o.rva,
+            len: end - start,
+            capacity: end - start,
+        });
+        covered.push((start, end));
+    }
+    // Sections that may never move (initializer tables) are laid out again
+    // in the runs the full link gave them alone, in the order it placed
+    // them: by name, then input order. They must fill those runs exactly.
+    let mut fixed: Vec<(&[u8], usize)> = (0..object.sections.len())
+        .filter(|&si| fixed_position(object.section_name_at(si)) && roles[si].is_none())
+        .map(|si| (object.section_name_at(si), si))
+        .collect();
+    fixed.sort();
+    let mut next = fixed.iter().peekable();
+    for &(out, start, end) in &fixed_runs {
+        let o = &state.outputs[out as usize];
+        let mut at = start;
+        while let Some(&&(_, si)) = next.peek() {
+            let header = &object.sections[si];
+            let align = bald_coff_types::align_of_characteristics(header.characteristics);
+            let begin = at.next_multiple_of(align.max(1));
+            let stop = begin + u64::from(header.size_of_raw_data);
+            if stop > end {
+                break;
+            }
+            sections.push(SectionState {
+                key: keys[si].clone(),
+                out,
+                off: begin - o.rva,
+                len: stop - begin,
+                capacity: stop - begin,
+            });
+            covered.push((begin, stop));
+            at = stop;
+            next.next();
+        }
+    }
+    covered.sort_unstable();
+    // What no slot covers is freed: give it keys no section matches.
+    for &(out, start, end) in &runs {
+        let mut at = start;
+        let o = &state.outputs[out as usize];
+        let gap = |from: u64, to: u64, sections: &mut Vec<SectionState>| {
+            if from < to {
+                sections.push(SectionState {
+                    key: format!("\0cold\0{from:x}").into_bytes(),
+                    out,
+                    off: from - o.rva,
+                    len: to - from,
+                    capacity: to - from,
+                });
+            }
+        };
+        for &(s, e) in covered.iter().filter(|c| c.0 >= start && c.0 < end) {
+            gap(at, s, &mut sections);
+            at = at.max(e);
+        }
+        gap(at, end, &mut sections);
+    }
+    let pinned = pinned
+        .iter()
+        .map(|&(si, rva, name)| {
+            let code = object.sections[si].characteristics & IMAGE_SCN_CNT_CODE != 0;
+            let run = runs[run_of(rva).unwrap()];
+            Pinned {
+                name: name.to_vec(),
+                rva,
+                thunk_room: if code {
+                    next_bound(rva, usize::MAX, run.2) - rva
+                } else {
+                    0
+                },
+            }
+        })
+        .collect();
+    Ok((
+        ObjectDetail {
+            sections,
+            pinned,
+            pdb_state: Vec::new(),
+        },
+        gone.into_iter().map(|(key, _)| key).collect(),
+    ))
+}

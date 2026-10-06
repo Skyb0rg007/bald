@@ -16,46 +16,58 @@ tries the in-place patch first, then this one, then links in full.
 Objects that did not change are never touched, so every symbol they may
 reference keeps its address:
 
-* A changed object's external definitions that existed before are
-  **pinned**. A pinned function that no longer fits where it was moves,
-  and its old address becomes a 5-byte `jmp` to it; every reference
-  except the unwind table's keeps using the old address, so function
-  identity holds. Pinned data that would move links in full.
+* A changed object's external definitions that existed before and that
+  something else uses (another object refers to them, or they are the
+  entry point, an export or an alias) are **pinned**. A pinned function
+  that no longer fits where it was moves, and its old address becomes a
+  jump to it (`jmp rel32`, or `b` on ARM64); every reference except the
+  unwind table's keeps using the old address, so function identity holds.
+  Pinned data that would move links in full. A definition nothing else
+  uses may move like a static one, or go away.
 * Everything else of a changed object (static functions, string
   literals, unwind data, new COMDATs nobody else defines) may move
   anywhere: only its own object refers to it, and that object is
   relocated in full.
 * A changed object may define new external names nobody else defines or
-  references. It may not stop defining a name it defined before, and a
+  references. It may not stop defining a name something else uses, and a
   COMDAT another object now provides is that object's, not placed again.
+* Sections whose place in their output section is their meaning
+  (`.CRT$*` initializer tables, `.rtc$*`, `.tls$*`) never move: an edit
+  that would move one links in full.
 
 ## Full link (`/INCREMENTAL`)
 
 * Hot objects get growth slots: loose inputs, and archive members a
   recent patch found changed (`<cache>.pe-hot`).
 * `.text`, `.rdata`, `.data`, `.xdata`, `.pdata`, `.bss` and `.idata`
-  each get a **tail reserve** after their input contributions, sized from the hot objects'
-  contributions to them. `.pdata`'s reserve lies outside the exception
+  each get a **tail reserve** after their input contributions, sized from
+  the hot objects' contributions to them plus room for a few other
+  objects' contributions to move there whole (up to 32 MiB). `.pdata`'s reserve lies outside the exception
   directory, which alone bounds the table: the section keeps its full
   size, since the loader rejects gaps between sections. `.reloc` stays the
   last section, so it can grow.
 * The re-placing state (`<cache>.pe-incr`) records:
   * per output section: RVA, file offset, size, reserve start and end;
   * every external definition, absolute and import slot/thunk, by a
-    128-bit hash of its name;
+    128-bit hash of its name, with a bit saying whether anything but its
+    definer uses it;
   * per hot object: its content digest; its sections (key, output
     section, offset, length, slot); its pinned definitions (name, RVA,
     whether code); the extent of its old ranges;
-  * per archive, its selection digest; for an archive holding hot
-    members, also its symbol index as (name, member) pairs and a digest
-    of its import records and bitcode;
+  * per other object: its content digest and where its contributions lie,
+    as runs no other object's contribution interrupts (runs of sections
+    that never move are kept apart);
+  * section names a merge sent elsewhere (`.CRT` into `.rdata`);
+  * per archive, its selection digest, its symbol index as (name, member)
+    pairs and a digest of its import records and bitcode;
   * every name whose first definer among the archives is an import
     member, with its DLL and name or ordinal: what a full link would bind
     it to.
 
-  The name tables come first and patches leave them alone: names a patch
-  defines go in a small table after them, and a patch rewrites the state
-  from there, in place.
+  The name tables and archive indexes come first and patches leave them
+  alone: names a patch defines or stops defining, names patched objects
+  refer to, and indexes patches change go in small tables after them, and
+  a patch rewrites the state from there, in place.
 
 ## Patch
 
@@ -65,10 +77,15 @@ reference keeps its address:
    being re-placed: a new string literal's COMDAT, say. The first edit of
    a member of an archive with no hot members links in full and records
    the member and the index.
-2. Each changed object must be hot. Parse it; drop debug and directive
-   sections (the PDB step reads them); classify COMDATs: one this object
-   provided before stays its own, one another object provides resolves
-   there, a new one is placed.
+2. Parse each changed object; drop debug, directive and guard metadata
+   sections (the PDB and guard steps read them); classify COMDATs: one
+   this object provided before stays its own, one another object provides
+   resolves there, a new one is placed. An object that is not hot (its
+   first edit) gets a detail rebuilt from its runs: the name table says
+   where each of its external definitions is, so a section with one keeps
+   its old place as a slot reaching to the next definition, its
+   never-moving sections are laid out again in their runs, and the rest
+   of its runs is freed.
 3. Place each section in its old slot (same name and COMDAT key, or same
    name and ordinal) if it fits, else at its output section's reserve
    cursor. Pinned functions that moved get thunks in their old slots;
@@ -84,6 +101,9 @@ reference keeps its address:
    a `jmp` through its address slot in `.text`'s reserve.
 5. `.pdata`: drop the records in the changed objects' old code ranges,
    add theirs, sort, and set the exception directory's size.
+   With /GUARD:CF, the load configuration's guard tables drop entries in
+   those ranges (except addresses that stay pinned) and take the changed
+   objects' entries; a table that grows moves to `.rdata`'s reserve.
 6. `.reloc`: rebuild from the image's own blocks less the changed
    objects' old ranges, plus their new sites; the section and
    `SizeOfImage` grow as needed.
@@ -115,4 +135,5 @@ and writes what it changes.
    without /GUARD:CF; a COMDAT a changed object stops providing keeps its
    old copy in place.)
 3. PDB modules, contributions and globals. (Done.)
-4. New imports (done), writable data, ARM64.
+4. New imports, first edits of objects without growth slots, definitions
+   nothing else uses, /GUARD:CF and ARM64. (Done.)

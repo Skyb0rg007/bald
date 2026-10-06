@@ -627,10 +627,12 @@ explicit `BALD_CACHE` path sets the cache location.
   removed types (appended to the type streams, renumbering nothing), and
   new imports (a new import directory in `.idata`'s reserve). A rebuilt
   library's index may change in entries naming the re-placed members. Its
-  output matches a full link in behaviour, not bytes. It needs x64 without
-  `/GUARD:CF`, and falls back when data other objects may reference would
-  move, a library could select different members, a COMDAT is selected by
-  contents, or an object stops defining a name. See
+  output matches a full link in behaviour, not bytes. It handles x64 and
+  ARM64, `/GUARD:CF` tables, and an object's first edit (from where the
+  full link recorded its contributions); a definition nothing else uses
+  may move or go away. It falls back when data other objects use would
+  move, an initializer-table entry would move, a library could select
+  different members, or a COMDAT is selected by contents. See
   [pe-incremental.md](pe-incremental.md).
 
 ### ARM64 and validation

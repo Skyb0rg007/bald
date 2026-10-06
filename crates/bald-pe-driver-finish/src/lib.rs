@@ -128,6 +128,12 @@ pub fn finish<'link>(
             }
         }
     }
+    // What patches record of the archives is worked out alongside the link,
+    // which receives it when it records its state.
+    let (archive_sender, archive_receiver) = (incremental
+        && input_context.cache_read().is_enabled())
+    .then(std::sync::mpsc::channel)
+    .unzip();
     let mut opts = PeOptions {
         auto_import: pe_args.auto_import,
         runtime_pseudo_reloc: pe_args.runtime_pseudo_reloc,
@@ -150,48 +156,7 @@ pub fn finish<'link>(
                 .map(|object| object.name.clone())
                 .collect()
         }),
-        incremental_archives: if incremental && input_context.cache_read().is_enabled() {
-            use rayon::prelude::*;
-            paths
-                .par_iter()
-                .zip(&datas)
-                .filter(|(_, data)| bald_coff_archive::is_archive(data))
-                .map(|(path, data)| {
-                    let digest = bald_pe_incremental::incremental::archive_digest(data);
-                    (path.display().to_string(), digest.unwrap_or([0; 16]))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        },
-        incremental_importable: if incremental && input_context.cache_read().is_enabled() {
-            bald_pe_incr_state::archive::importable(&datas, &pe_args.delay_load)
-        } else {
-            Default::default()
-        },
-        // Archives holding hot members also record their symbol index, so
-        // a patch may let those members add or drop symbols.
-        incremental_archive_indexes: if incremental && input_context.cache_read().is_enabled() {
-            use rayon::prelude::*;
-            let hot = relink::hot_objects(input_context);
-            paths
-                .par_iter()
-                .zip(&datas)
-                .filter_map(|(path, data)| {
-                    let path = path.display().to_string();
-                    let prefix = format!("{path}(");
-                    if !bald_coff_archive::is_archive(data)
-                        || !hot.iter().any(|name| name.starts_with(&prefix))
-                    {
-                        return None;
-                    }
-                    let (rest, index) = bald_pe_incr_state::archive::selection(data)?;
-                    Some((path, rest, index))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        },
+        incremental_archives: archive_receiver.map(std::sync::Mutex::new),
         entry,
         dll,
         dll_name,
@@ -312,27 +277,35 @@ pub fn finish<'link>(
             }
         }
     }
-    let linked = if let Some(path) = &pe_args.pdb {
-        let mut write_pdb = |size, populate: &mut dyn FnMut(&mut [u8]) -> Result<()>| {
-            bald_output_io::write_pdb_artifact(path, size, output_transaction, populate)
-                .with_context(|| format!("cannot create PDB file {}", path.display()))
-        };
-        if overlap_image {
-            link_with_outputs_timed(
-                &objects,
-                &imports,
-                &opts,
-                timer,
-                &mut write_pdb,
-                &write_image,
-                MAX_PARALLEL_IMAGE_BYTES,
-            )?
-        } else {
-            link_with_pdb_output_timed(&objects, &imports, &opts, timer, &mut write_pdb)?
+    let linked = std::thread::scope(|scope| -> Result<_> {
+        if let Some(sender) = archive_sender {
+            let (paths, datas, delay_load) = (&paths, &datas, &pe_args.delay_load);
+            scope.spawn(move || {
+                let _ = sender.send(bald_pe_incr_archive::record(paths, datas, delay_load));
+            });
         }
-    } else {
-        link_with_pdb_timed(&objects, &imports, &opts, timer)?
-    };
+        Ok(if let Some(path) = &pe_args.pdb {
+            let mut write_pdb = |size, populate: &mut dyn FnMut(&mut [u8]) -> Result<()>| {
+                bald_output_io::write_pdb_artifact(path, size, output_transaction, populate)
+                    .with_context(|| format!("cannot create PDB file {}", path.display()))
+            };
+            if overlap_image {
+                link_with_outputs_timed(
+                    &objects,
+                    &imports,
+                    &opts,
+                    timer,
+                    &mut write_pdb,
+                    &write_image,
+                    MAX_PARALLEL_IMAGE_BYTES,
+                )?
+            } else {
+                link_with_pdb_output_timed(&objects, &imports, &opts, timer, &mut write_pdb)?
+            }
+        } else {
+            link_with_pdb_timed(&objects, &imports, &opts, timer)?
+        })
+    })?;
     timer.phase("pe-link");
     if let Some(path) = bald_pe_driver_types::manifest_path(pe_args, output) {
         let manifest = resources::default_manifest(&objects, pe_args)?;

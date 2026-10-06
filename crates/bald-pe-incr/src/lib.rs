@@ -3,11 +3,11 @@
 //! base relocations and exception table are rebuilt around them. See
 //! docs/pe-incremental.md.
 pub mod emit;
-pub mod imports;
 pub mod pdb;
 
+use bald_pe_incr_directories::{guard, imports};
 use bald_pe_incr_image::image;
-use bald_pe_incr_place::{expand, place};
+use bald_pe_incr_place::{cold, expand, place};
 
 use bald_pe_incr_state::state::{Resolved, State, name_key};
 use bald_pe_incr_tables::headers::{DIRECTORY_BASERELOC, DIRECTORY_EXCEPTION, Headers};
@@ -87,13 +87,13 @@ pub fn patch<D: AsRef<[u8]>>(
 ) -> Result<Patched, Miss> {
     // The relink cache has proven the output is the one this state describes.
     let mut state = State::decode(encoded).ok_or("the re-placing state is unreadable")?;
-    let mut image = image::Image::new(output);
+    let image = image::Image::new(output);
     let headers = Headers::parse(output).ok_or("the output's headers are unreadable")?;
-    if state.machine != bald_coff_types::IMAGE_FILE_MACHINE_AMD64 {
+    if !matches!(
+        state.machine,
+        bald_coff_types::IMAGE_FILE_MACHINE_AMD64 | bald_coff_types::IMAGE_FILE_MACHINE_ARM64
+    ) {
         return Err("re-placing patches support x64 images only".into());
-    }
-    if headers.dll_characteristics & 0x4000 != 0 {
-        return Err("/GUARD:CF images do not re-place objects".into());
     }
     phase("pe-replace-state");
     let (found, archives) = expand::changed_objects(&state, changed)?;
@@ -102,9 +102,8 @@ pub fn patch<D: AsRef<[u8]>>(
         state.archives[at].1 = digest;
         if let Some((rest, index)) = selection {
             let path = &state.archives[at].0;
-            if let Some(entry) = state.indexes.iter_mut().find(|entry| &entry.0 == path) {
-                entry.1 = rest;
-                entry.2 = index;
+            if let Some(at) = state.indexes.iter().position(|entry| &entry.0 == path) {
+                state.update_index(at, rest, index);
             }
         }
     }
@@ -117,17 +116,6 @@ pub fn patch<D: AsRef<[u8]>>(
             state: state.tail(),
         });
     }
-    let cold: Vec<String> = found
-        .iter()
-        .filter(|(index, _)| state.objects[*index].detail.is_none())
-        .map(|(index, _)| state.objects[*index].name.clone())
-        .collect();
-    if let Some(first) = cold.first() {
-        return Err(Miss {
-            reason: format!("{first} has no patch record yet; this link records it"),
-            cold,
-        });
-    }
     let objects: Vec<_> = found
         .iter()
         .map(|&(index, data)| {
@@ -136,11 +124,66 @@ pub fn patch<D: AsRef<[u8]>>(
                 .map_err(|_| Miss::from("a changed object no longer parses"))
         })
         .collect::<Result<_, _>>()?;
+    // An object's first edit: rebuild its detail from where it lies. If
+    // that fails, the full link records it in detail.
+    let cold: Vec<String> = objects
+        .iter()
+        .filter(|(index, _)| state.objects[*index].detail.is_none())
+        .map(|(index, _)| state.objects[*index].name.clone())
+        .collect();
+    for (index, object) in &objects {
+        if state.objects[*index].detail.is_none() {
+            let (detail, gone) = cold::detail(&state, *index, object).map_err(|reason| Miss {
+                reason,
+                cold: cold.clone(),
+            })?;
+            for key in gone {
+                state.add(key, Resolved::Gone);
+            }
+            state.objects[*index].detail = Some(detail);
+            state.objects[*index].ranges.clear();
+        }
+    }
+    finish(state, objects, &headers, image, pdb, phase).map_err(|mut miss| {
+        if miss.cold.is_empty() {
+            miss.cold = cold;
+        }
+        miss
+    })
+}
+
+/// Lay the changed objects out, emit them, and rebuild the image's tables
+/// and the PDB.
+fn finish(
+    mut state: State,
+    objects: Vec<(usize, bald_coff::CoffObject<'_>)>,
+    headers: &Headers,
+    mut image: image::Image<'_>,
+    pdb: Option<PdbInput<'_>>,
+    phase: &mut dyn FnMut(&str),
+) -> Result<Patched, Miss> {
+    // What the changed objects refer to is used from now on: a definition
+    // another of them refers to keeps its address.
+    for (_, object) in &objects {
+        state.refer(
+            object
+                .symbols
+                .iter()
+                .filter(|s| {
+                    s.section_number == 0
+                        && s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_STATIC
+                })
+                .map(|s| name_key(object.symbol_name(s))),
+        );
+    }
     // Lay every changed object out first, so each may refer to the others'
     // new definitions.
     let mut layouts = Vec::with_capacity(objects.len());
     for (index, object) in &objects {
         let layout = place::place(&mut state, *index, object)?;
+        for &key in &layout.gone_names {
+            state.add(key, Resolved::Gone);
+        }
         for (name, rva, out) in &layout.new_names {
             state.add(
                 name_key(name),
@@ -152,7 +195,7 @@ pub fn patch<D: AsRef<[u8]>>(
         }
         layouts.push(layout);
     }
-    imports::bind(&mut state, &headers, &objects, &layouts, &mut image)?;
+    imports::bind(&mut state, headers, &objects, &layouts, &mut image)?;
     // Each output section's 1-based header number, for SECTION relocations.
     let numbers: Vec<u16> = state
         .outputs
@@ -181,8 +224,13 @@ pub fn patch<D: AsRef<[u8]>>(
     }
     phase("pe-replace-emit");
     let removed = merged(removed);
-    rewrite_pdata(&mut state, &headers, &mut image, &removed, &pdata)?;
-    rewrite_relocs(&headers, &mut image, &removed, &bases)?;
+    if guard::enabled(&state) {
+        guard::rewrite(
+            &mut state, &objects, &layouts, &removed, &mut image, &mut bases,
+        )?;
+    }
+    rewrite_pdata(&mut state, headers, &mut image, &removed, &pdata)?;
+    rewrite_relocs(headers, &mut image, &removed, &bases)?;
     phase("pe-replace-tables");
     for (index, object) in &objects {
         state.objects[*index].digest = bald_pe_write_plan::coff_content_digest(object);
@@ -191,7 +239,7 @@ pub fn patch<D: AsRef<[u8]>>(
         .map(|pdb| {
             pdb::update(
                 &state,
-                &headers,
+                headers,
                 &objects,
                 &layouts,
                 &mut image,
@@ -240,7 +288,7 @@ fn rewrite_pdata(
     let old = image
         .read(start, used as usize)
         .ok_or("the exception table is outside the image")?;
-    let table = tables::rebuild_pdata(&old, 12, removed, added)
+    let table = tables::rebuild_pdata(&old, state.pdata_record(), removed, added)
         .ok_or("the exception table is malformed")?;
     let capacity = if o.reserve.1 == 0 {
         o.size

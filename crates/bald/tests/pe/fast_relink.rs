@@ -1485,19 +1485,12 @@ fn re_placed_archive_members_may_change_their_own_index_entries() {
     let extra = [archive.to_str().unwrap()];
     link_replacing(&t, &entry, &extra);
     assert_exit(&t, 42);
-    // The first edit, which also changes the index, records the member in
-    // detail and the index with it.
+    // The first edit, which also changes the index, patches as well.
     let literal = |text: &str, add: u32| {
         format!("int peer(void){{const char*volatile s=\"{text}\";return {add}+(s[0]=='a');}}")
     };
     lib(&peer(&literal("a first literal", 40)), &[&unused]);
-    let out = link_replacing(&t, &entry, &extra);
-    assert_full(&out, "first member edit");
-    assert!(
-        stderr(&out).contains("may now select different members"),
-        "{}",
-        stderr(&out)
-    );
+    assert_patched(&link_replacing(&t, &entry, &extra), "first member edit");
     assert_exit(&t, 43);
     lib(&peer(&literal("a new literal", 40)), &[&unused]);
     assert_patched(&link_replacing(&t, &entry, &extra), "new literal");
@@ -1627,4 +1620,351 @@ fn re_placed_objects_may_add_imports() {
     ] {
         assert!(imports.contains(name), "{name}: {imports}");
     }
+}
+
+/// An archive member's first edit patches too: the full link recorded only
+/// where it lies, and the image's name table says where its definitions are.
+#[test]
+fn first_edits_of_cold_members_re_place() {
+    if !tools() || !has("llvm-pdbutil") {
+        return;
+    }
+    let t = P::new();
+    let peer = |body: &str| cv(&t, "peer.c", body);
+    let other = t.cc("other.c", "int other(void){return 1;}");
+    let lib = |peer: &Path| t.llvm_ar("peer.lib", &[peer, &other]);
+    let entry = cv(
+        &t,
+        "entry.c",
+        "int peer(void);extern int peer_data;static int (*volatile const p)(void)=peer;\
+         int entry(void){return p()+peer_data;}",
+    );
+    let archive = lib(&peer("int peer_data=2;int peer(void){return 40;}"));
+    let extra = [archive.to_str().unwrap()];
+    link_replacing(&t, &entry, &extra);
+    assert_exit(&t, 42);
+    // The function grows past its place: it moves, and its old address jumps.
+    lib(&peer(
+        "int peer_data=2;int peer(void){volatile int x=0;for(int i=0;i<10;i++){x+=i;x^=i*3;}return 41+(x&0);}",
+    ));
+    let out = link_replacing(&t, &entry, &extra);
+    assert_patched(&out, "cold member's first edit");
+    assert_exit(&t, 43);
+    assert_pdb_matches(&t);
+    let globals = pdbutil(&["dump", "-globals"], &t.path("app.pdb"));
+    assert!(globals.contains("`peer`"), "{globals}");
+    // It is hot now, and edits again.
+    lib(&peer("int peer_data=2;int peer(void){return 42;}"));
+    assert_patched(&link_replacing(&t, &entry, &extra), "second edit");
+    assert_exit(&t, 44);
+}
+
+/// What nothing else uses need not keep its address or exist: a dropped
+/// function and a grown array only its own object uses re-place, while
+/// data another object uses keeps its address.
+#[test]
+fn unused_definitions_may_move_or_go() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let entry = cv(
+        &t,
+        "entry.c",
+        "int helper(void);int entry(void){return helper();}",
+    );
+    let helper = |body: &str| cv(&t, "helper.c", body);
+    let extra = [entry.to_str().unwrap()];
+    let link = link_replacing;
+    let object = helper(
+        "int table[4]={1,2,3,4};int spare(void){return 7;}\
+         int helper(void){return 32+table[3]+spare()-1;}",
+    );
+    link(&t, &object, &extra);
+    assert_exit(&t, 42);
+    // `table` grows past its place and `spare` goes: only helper.c used them.
+    helper(
+        "int table[64]={1,2,3,5};\
+         int helper(void){return 32+table[3]+5;}",
+    );
+    assert_patched(
+        &link(&t, &object, &extra),
+        "grown unused data, dropped unused function",
+    );
+    assert_exit(&t, 42);
+    // Now entry.c uses `table`, so it stays pinned from here on.
+    let entry2 = cv(
+        &t,
+        "entry.c",
+        "int helper(void);extern int table[];int entry(void){return helper()+table[0]-1;}",
+    );
+    assert_eq!(entry, entry2);
+    assert_patched(&link(&t, &object, &extra), "new user of table");
+    assert_exit(&t, 42);
+    // Growing far past its slot would move it under entry.c.
+    helper("int table[8192]={1,2,3,5};int helper(void){return 32+table[3]+5;}");
+    let out = link(&t, &object, &extra);
+    assert_full(&out, "grown data another object uses");
+    assert!(stderr(&out).contains("`table`"), "{}", stderr(&out));
+    assert_exit(&t, 42);
+}
+
+/// A cold member's first edit may drop a definition nothing else uses.
+#[test]
+fn cold_members_may_drop_unused_definitions() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let peer = |body: &str| t.cc("peer.c", body);
+    let entry = cv(
+        &t,
+        "entry.c",
+        "int peer(void);int entry(void){return peer();}",
+    );
+    let archive = t.llvm_ar(
+        "peer.lib",
+        &[&peer(
+            "int spare(void){return 1;}int peer(void){return 41+spare();}",
+        )],
+    );
+    link_nopdb(&t, &[&entry, &archive]);
+    assert_exit(&t, 42);
+    t.llvm_ar("peer.lib", &[&peer("int peer(void){return 43;}")]);
+    assert_patched(
+        &link_nopdb(&t, &[&entry, &archive]),
+        "dropped unused definition",
+    );
+    assert_exit(&t, 43);
+}
+
+/// A cold member's initializer-table entries stay in the table: they are
+/// laid out again in their old place.
+#[test]
+fn cold_members_keep_initializer_entries_in_place() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let peer = |value: u32| {
+        t.cc(
+            "peer.c",
+            &format!(
+                "static int ready;static void init(void){{ready={value};}}\n\
+                 #pragma section(\".CRT$XCU\",read)\n\
+                 __declspec(allocate(\".CRT$XCU\")) __attribute__((used)) static void (*peer_init)(void)=init;\n\
+                 int peer(void){{init();return 40+ready;}}"
+            ),
+        )
+    };
+    let entry = cv(
+        &t,
+        "entry.c",
+        "int peer(void);int entry(void){return peer();}",
+    );
+    let archive = t.llvm_ar("peer.lib", &[&peer(2)]);
+    // As MSVC's libraries ask, .CRT is merged into .rdata, which has a
+    // reserve the entry must still not move to.
+    let link = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args([
+                "--no-fork",
+                "--stats",
+                "/incremental",
+                "/entry:entry",
+                "/nodefaultlib",
+                "/merge:.CRT=.rdata",
+            ])
+            .arg(format!("/out:{}", t.path("app.exe").display()))
+            .arg(&entry)
+            .arg(&archive)
+            .env_remove("BALD_CACHE")
+            .output()
+            .unwrap();
+        assert_ok(&out);
+        out
+    };
+    link();
+    assert_exit(&t, 42);
+    t.llvm_ar("peer.lib", &[&peer(3)]);
+    assert_patched(&link(), "cold member with an initializer");
+    assert_exit(&t, 43);
+    // A second initializer cannot fit the table: it links in full.
+    t.llvm_ar(
+        "peer.lib",
+        &[&t.cc(
+            "peer.c",
+            "static int ready;static void init(void){ready=3;}static void init2(void){}\n\
+             #pragma section(\".CRT$XCU\",read)\n\
+             __declspec(allocate(\".CRT$XCU\")) __attribute__((used)) static void (*a)(void)=init;\n\
+             __declspec(allocate(\".CRT$XCU\")) __attribute__((used)) static void (*b)(void)=init2;\n\
+             int peer(void){init();return 40+ready;}",
+        )],
+    );
+    let out = link();
+    assert_full(&out, "a new initializer");
+    assert!(stderr(&out).contains(".CRT$XCU"), "{}", stderr(&out));
+}
+
+/// /GUARD:CF images re-place too: the valid call targets follow the
+/// changed object, and a table that grows moves to the reserve.
+#[test]
+fn guard_cf_tables_follow_re_placed_objects() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let config = t.cc(
+        "cfg-config.s",
+        r#"
+.text
+check: retq
+dispatch: jmpq *%rax
+.def @feat.00; .scl 3; .type 0; .endef
+.set @feat.00, 0x800
+.data
+.p2align 3
+.globl __guard_check_icall_fptr
+__guard_check_icall_fptr: .quad check
+.globl __guard_dispatch_icall_fptr
+__guard_dispatch_icall_fptr: .quad dispatch
+.section .rdata,"dr"
+.p2align 3
+.globl _load_config_used
+_load_config_used:
+.long 192
+.zero 108
+.quad __guard_check_icall_fptr
+.quad __guard_dispatch_icall_fptr
+.quad __guard_fids_table
+.quad __guard_fids_count
+.long __guard_flags
+.zero 12
+.quad __guard_iat_table
+.quad __guard_iat_count
+.quad __guard_longjmp_table
+.quad __guard_longjmp_count
+"#,
+    );
+    let code = |body: &str| t.cc_flags(X64, "code.c", body, &["-Xclang", "-cfguard", "-O0"]);
+    let link = |object: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args([
+                "--no-fork",
+                "--stats",
+                "/incremental",
+                "/entry:entry",
+                "/nodefaultlib",
+                "/guard:cf",
+            ])
+            .arg(format!("/out:{}", t.path("app.exe").display()))
+            .arg(object)
+            .arg(&config)
+            .env_remove("BALD_CACHE")
+            .output()
+            .unwrap();
+        assert_ok(&out);
+        out
+    };
+    let fids = || {
+        let directory = pe_data_directory(&t.path("app.exe"), 10);
+        let config = read_at_rva(&t.path("app.exe"), u64::from(directory.0), 192);
+        let u64_at = |at: usize| {
+            u64::from(read_u32(&config, at)) | u64::from(read_u32(&config, at + 4)) << 32
+        };
+        let count = u64_at(136) as usize;
+        let table = u64_at(128) - 0x140000000;
+        let bytes = read_at_rva(&t.path("app.exe"), table, count * 4);
+        (0..count)
+            .map(|i| read_u32(&bytes, i * 4))
+            .collect::<Vec<_>>()
+    };
+    let object = code(
+        "static int a(void){return 40;}int (*volatile fp)(void);\
+         int entry(void){fp=a;return fp()+2;}",
+    );
+    link(&object);
+    assert_exit(&t, 42);
+    let before = fids();
+    code(
+        "static int a(void){return 40;}static int b(void){return 41;}int (*volatile fp)(void);\
+         int (*volatile gp)(void);int entry(void){fp=a;gp=b;return fp()+gp()-39;}",
+    );
+    assert_patched(&link(&object), "new address-taken function");
+    assert_exit(&t, 42);
+    let after = fids();
+    assert_eq!(after.len(), before.len() + 1, "{before:x?} {after:x?}");
+    assert!(
+        after.windows(2).all(|w| w[0] < w[1]) && after.iter().all(|rva| rva % 16 == 0),
+        "{after:x?}"
+    );
+}
+
+/// ARM64 images re-place too: a moved function's old address becomes a
+/// `b`, and the patched image runs.
+#[test]
+fn arm64_functions_re_place_through_a_branch() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let entry = t.cc_arm64(
+        "entry.c",
+        "int helper(void);int (*volatile const p)(void)=helper;int entry(void){return p()+1;}",
+    );
+    let helper = |body: &str| t.cc_arm64("helper.c", body);
+    let small = helper("int helper(void){return 41;}");
+    link_nopdb(&t, &[&entry, &small]);
+    let Some(code) = run_arm64_pe_payload(&t, &t.path("app.exe"), false) else {
+        eprintln!("skipping: qemu-aarch64-static or cross-binutils unavailable");
+        return;
+    };
+    assert_eq!(code, 42);
+    let grown = helper(
+        "static const char*const s=\"a new literal\";\
+         int helper(void){volatile int x=0;for(int i=0;i<10;i++){x+=i;x^=i*3;}return 42+(x&0)+(s[0]!='a');}",
+    );
+    assert_patched(&link_nopdb(&t, &[&entry, &grown]), "grown ARM64 function");
+    assert_eq!(
+        run_arm64_pe_payload(&t, &t.path("app.exe"), false),
+        Some(43)
+    );
+}
+
+/// A C++ member's dynamic initializer keeps its table entry on a first edit.
+#[test]
+fn cold_cpp_members_keep_dynamic_initializers() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let peer = |value: u32| {
+        t.cc_flags(
+            X64,
+            "peer.cpp",
+            &format!(
+                "static int seed(){{return {value};}}static int ready=seed();\n\
+                 extern \"C\" int peer(void){{return 40+ready;}}"
+            ),
+            &["-O0"],
+        )
+    };
+    let entry = cv(
+        &t,
+        "entry.c",
+        "int peer(void);int entry(void){return peer();}",
+    );
+    let archive = t.llvm_ar("peer.lib", &[&peer(2)]);
+    link_nopdb(&t, &[&entry, &archive]);
+    // Another object's patch first: the state is rewritten before the
+    // member's first edit.
+    cv(
+        &t,
+        "entry.c",
+        "int peer(void);int entry(void){return peer()+0;}/* edit */",
+    );
+    assert_patched(&link_nopdb(&t, &[&entry, &archive]), "other object");
+    t.llvm_ar("peer.lib", &[&peer(3)]);
+    let out = link_nopdb(&t, &[&entry, &archive]);
+    assert_patched(&out, "cold C++ member with a dynamic initializer");
 }

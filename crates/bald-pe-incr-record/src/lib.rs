@@ -1,9 +1,12 @@
 //! Record the re-placing patch's state at the end of a full incremental link.
-use crate::state::{
-    ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState, State, name_key,
-};
 use bald_coff::CoffObject;
-use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SYM_CLASS_EXTERNAL};
+use bald_coff_types::{
+    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_EXTERNAL,
+};
+use bald_pe_incr_state::state::{
+    FIXED_RUN, ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState, State,
+    fixed_position, name_key,
+};
 use bald_pe_write_plan::{Def, NO_RVA};
 use bald_pe_write_prepare::Prepared;
 use rayon::prelude::*;
@@ -65,6 +68,8 @@ pub struct Inputs<'r, 'a> {
     pub machine: u16,
     pub image_base: u64,
     pub image: &'r [u8],
+    /// The entry point's name.
+    pub entry: &'r str,
 }
 
 pub fn record(inputs: &Inputs<'_, '_>) -> State {
@@ -86,32 +91,42 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
             }
         })
         .collect();
-    let mut names: Vec<(u128, Resolved)> = inputs
+    // Each name with whether anything but its definer uses it.
+    let refs = referenced(inputs);
+    let used = |name: &[u8]| refs.binary_search(&fx(name)).is_ok();
+    let mut names: Vec<(u128, Resolved, bool)> = inputs
         .definitions
         .par_iter()
         .map(|(name, def)| {
             let out = u32::try_from(def.out.index()).unwrap_or(u32::MAX);
-            (name_key(name), Resolved::Defined { rva: def.rva, out })
+            (
+                name_key(name),
+                Resolved::Defined { rva: def.rva, out },
+                used(name),
+            )
         })
         .collect();
     names.extend(
         inputs
             .absolutes
             .iter()
-            .map(|(name, &value)| (name_key(name), Resolved::Absolute(value))),
+            .map(|(name, &value)| (name_key(name), Resolved::Absolute(value), used(name))),
     );
     names.extend(inputs.import_slots.iter().map(|(name, &rva)| {
+        let name = format!("__imp_{name}");
         (
-            name_key(format!("__imp_{name}").as_bytes()),
+            name_key(name.as_bytes()),
             Resolved::Address(rva),
+            used(name.as_bytes()),
         )
     }));
-    names.extend(
-        inputs
-            .import_thunks
-            .iter()
-            .map(|(name, &rva)| (name_key(name.as_bytes()), Resolved::Address(rva))),
-    );
+    names.extend(inputs.import_thunks.iter().map(|(name, &rva)| {
+        (
+            name_key(name.as_bytes()),
+            Resolved::Address(rva),
+            used(name.as_bytes()),
+        )
+    }));
     // Aliases resolve as the full link resolved them, ahead of time: each
     // step tries definitions, absolutes, then import slots and thunks.
     let direct = |name: &[u8]| -> Option<Resolved> {
@@ -139,7 +154,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
             let mut name = to;
             for _ in 0..=p.coff_weak_by_source.len() + p.alternate_by_source.len() {
                 if let Some(resolved) = direct(name) {
-                    names.push((name_key(from), resolved));
+                    names.push((name_key(from), resolved, true));
                     break;
                 }
                 match p
@@ -156,17 +171,36 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
     // The first resolution of a name wins, in the full link's order.
     names.par_sort_by_key(|entry| entry.0);
     names.dedup_by_key(|entry| entry.0);
+    let mut used = vec![0u64; names.len().div_ceil(64)];
+    for (at, entry) in names.iter().enumerate() {
+        if entry.2 {
+            used[at / 64] |= 1 << (at % 64);
+        }
+    }
+    let names: Vec<(u128, Resolved)> = names
+        .into_iter()
+        .map(|(key, resolved, _)| (key, resolved))
+        .collect();
+    let hot: Vec<bool> = inputs
+        .objects
+        .iter()
+        .map(|object| inputs.hot.contains(&object.name))
+        .collect();
+    let mut ranges = runs(inputs, &hot);
     let objects = inputs
         .objects
         .par_iter()
+        .zip(ranges.par_iter_mut())
         .enumerate()
-        .map(|(oi, object)| ObjectState {
+        .map(|(oi, (object, ranges))| ObjectState {
             name: object.name.clone(),
             digest: inputs.digests[oi],
-            detail: inputs
-                .hot
-                .contains(&object.name)
-                .then(|| detail(inputs, oi, object)),
+            detail: hot[oi].then(|| detail(inputs, oi, object)),
+            ranges: if hot[oi] {
+                Vec::new()
+            } else {
+                std::mem::take(ranges)
+            },
         })
         .collect();
     let pdata = p.out_index.get(b".pdata".as_slice()).map(|out| {
@@ -185,13 +219,174 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         outputs,
         names,
         added: Vec::new(),
+        used,
+        referenced: Vec::new(),
         archives: inputs.archives.to_vec(),
         indexes: inputs.indexes.to_vec(),
+        updated_indexes: Vec::new(),
         importable: inputs.importable.clone(),
         objects,
         pdata,
+        merges: merges(inputs),
         rest_at: 0,
     }
+}
+
+/// Which names something other than their definer uses: any object's
+/// undefined or weak reference, the entry point, exports, forced symbols
+/// and aliases. Bit `i` is `names[i]`.
+fn fx(name: &[u8]) -> u64 {
+    use std::hash::BuildHasher;
+    rustc_hash::FxBuildHasher.hash_one(name)
+}
+
+/// Hashes (`fx`) of the names something refers to, sorted: a collision
+/// only makes a name look used.
+fn referenced(inputs: &Inputs<'_, '_>) -> Vec<u64> {
+    let p = inputs.prepared;
+    let mut keys: Vec<u64> = inputs
+        .objects
+        .par_iter()
+        .flat_map_iter(|object| {
+            let mut keys: Vec<u64> = object
+                .symbols
+                .iter()
+                .filter(|s| {
+                    s.section_number == 0
+                        && matches!(
+                            s.storage_class,
+                            IMAGE_SYM_CLASS_EXTERNAL
+                                | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                        )
+                })
+                .map(|s| fx(object.symbol_name(s)))
+                .collect();
+            keys.sort_unstable();
+            keys.dedup();
+            keys
+        })
+        .collect();
+    let roots = p
+        .forced_symbols
+        .iter()
+        .copied()
+        .chain(
+            p.export_requests
+                .iter()
+                .flat_map(|e| [e.name.as_bytes(), e.target.as_bytes()]),
+        )
+        .chain(
+            p.directive_aliases
+                .iter()
+                .chain(&p.weak_aliases)
+                .flat_map(|&(a, b)| [a, b]),
+        )
+        .chain(
+            p.alternate_by_source
+                .iter()
+                .chain(&p.coff_weak_by_source)
+                .flat_map(|(&a, &b)| [a, b]),
+        )
+        .chain([inputs.entry.as_bytes()]);
+    keys.extend(roots.map(fx));
+    keys.par_sort_unstable();
+    keys.dedup();
+    keys
+}
+
+/// Section names a merge sent to an output section of another name.
+fn merges(inputs: &Inputs<'_, '_>) -> Vec<(Vec<u8>, u32)> {
+    let p = inputs.prepared;
+    let merges: FxHashMap<&[u8], u32> = inputs
+        .objects
+        .par_iter()
+        .zip(&p.placements)
+        .fold(FxHashMap::default, |mut merges, (object, placements)| {
+            for (si, placement) in placements.iter().enumerate() {
+                if placement.dropped {
+                    continue;
+                }
+                let name = object.section_name_at(si);
+                let base = name.split(|&b| b == b'$').next().unwrap_or(name);
+                if p.outsecs[placement.out.index()].name != base {
+                    merges.entry(base).or_insert(placement.out.index() as u32);
+                }
+            }
+            merges
+        })
+        .reduce(FxHashMap::default, |mut a, b| {
+            for (name, out) in b {
+                a.entry(name).or_insert(out);
+            }
+            a
+        });
+    let mut merges: Vec<(Vec<u8>, u32)> =
+        merges.into_iter().map(|(n, o)| (n.to_vec(), o)).collect();
+    merges.sort_unstable();
+    merges
+}
+
+/// Each object's contributions as runs no other object's interrupts:
+/// (output section, offset, length).
+fn runs(inputs: &Inputs<'_, '_>, hot: &[bool]) -> Vec<Vec<(u32, u64, u64)>> {
+    let p = inputs.prepared;
+    // Every contribution as (output, offset, end, object, never moves),
+    // sorted by place.
+    let mut all: Vec<(u32, u64, u64, u32, bool)> = inputs
+        .objects
+        .par_iter()
+        .zip(&p.placements)
+        .enumerate()
+        .flat_map_iter(|(oi, (object, placements))| {
+            placements
+                .iter()
+                .enumerate()
+                .filter_map(move |(si, placement)| {
+                    if placement.dropped || placement.folded {
+                        return None;
+                    }
+                    let header = &object.sections[si];
+                    let size = if hot[oi] {
+                        bald_pe_write_plan::incremental_slot(object, si)
+                    } else if header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
+                        u64::from(header.size_of_raw_data.max(header.virtual_size))
+                    } else {
+                        u64::from(header.size_of_raw_data)
+                    };
+                    (size != 0).then(|| {
+                        (
+                            placement.out.index() as u32,
+                            placement.off,
+                            placement.off + size,
+                            oi as u32,
+                            fixed_position(object.section_name_at(si)),
+                        )
+                    })
+                })
+        })
+        .collect();
+    all.par_sort_unstable_by_key(|c| (c.0, c.1));
+    let mut runs = vec![Vec::new(); inputs.objects.len()];
+    let mut i = 0;
+    while i < all.len() {
+        let (out, start, mut end, oi, fixed) = all[i];
+        let mut j = i + 1;
+        // Alignment padding between one object's contributions is its own.
+        // Sections that may never move get runs of their own.
+        while j < all.len()
+            && all[j].0 == out
+            && all[j].3 == oi
+            && all[j].4 == fixed
+            && all[j].1 <= end + 64
+        {
+            end = end.max(all[j].2);
+            j += 1;
+        }
+        let out = out | if fixed { FIXED_RUN } else { 0 };
+        runs[oi as usize].push((out, start, end - start));
+        i = j;
+    }
+    runs
 }
 
 fn detail(inputs: &Inputs<'_, '_>, oi: usize, object: &CoffObject<'_>) -> ObjectDetail {

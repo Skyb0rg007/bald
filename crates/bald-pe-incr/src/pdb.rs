@@ -154,12 +154,6 @@ pub fn update(
             .as_ref()
             .map_or(&[], |d| d.pdb_state.as_slice())
     };
-    if modules
-        .iter()
-        .any(|(index, ..)| detail_state(*index).is_empty())
-    {
-        return Err("a changed module has no recorded PDB type state".into());
-    }
     let mut guid_input = old_guid.to_vec();
     for (index, _) in objects {
         guid_input.extend_from_slice(&state.objects[*index].digest);
@@ -190,6 +184,7 @@ pub fn update(
                 .map_or(&[][..], |i| object.section_data(&object.sections[i]));
             let next = match new_states.remove(index) {
                 Some(next) => next,
+                None if detail_state(*index).is_empty() => Vec::new(),
                 None => {
                     bald_pdb_incremental::incremental::advance_state(detail_state(*index), types)
                         .ok_or("unreadable PDB type state")?

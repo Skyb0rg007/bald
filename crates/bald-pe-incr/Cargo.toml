@@ -7,6 +7,7 @@ edition.workspace = true
 bald-coff = { path = "../bald-coff" }
 bald-coff-types = { path = "../bald-coff-types" }
 bald-pe-incr-state = { path = "../bald-pe-incr-state" }
+bald-pe-incr-directories = { path = "../bald-pe-incr-directories" }
 bald-pe-incr-image = { path = "../bald-pe-incr-image" }
 bald-pe-incr-place = { path = "../bald-pe-incr-place" }
 bald-pe-incr-tables = { path = "../bald-pe-incr-tables" }

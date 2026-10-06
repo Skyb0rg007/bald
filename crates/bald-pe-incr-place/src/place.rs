@@ -37,8 +37,11 @@ pub struct Layout {
     /// Every old slot, as sorted RVA ranges.
     pub old_ranges: Vec<(u64, u64)>,
     pub detail: ObjectDetail,
-    /// External definitions new to the image: (name, RVA, output).
+    /// External definitions new to the image, or moved because nothing
+    /// else used them: (name, RVA, output).
     pub new_names: Vec<(Vec<u8>, u64, u32)>,
+    /// Names the object stopped defining that nothing else used.
+    pub gone_names: Vec<u128>,
 }
 
 fn skipped(object: &CoffObject<'_>, si: usize) -> bool {
@@ -47,12 +50,19 @@ fn skipped(object: &CoffObject<'_>, si: usize) -> bool {
         || name.starts_with(b".debug$")
         || name == b".drectve"
         || name.starts_with(b".llvm")
+        // Guard metadata becomes the image's guard tables.
+        || [b".gfids$".as_slice(), b".giats$", b".gljmp$", b".gehcont$"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
 }
 
 /// The output section a new section joins: the one named like it, `$`
 /// suffix removed.
-fn output_named(state: &State, name: &[u8]) -> Option<u32> {
+pub fn output_named(state: &State, name: &[u8]) -> Option<u32> {
     let base = name.split(|&b| b == b'$').next().unwrap_or(name);
+    if let Some((_, out)) = state.merges.iter().find(|(merged, _)| merged == base) {
+        return Some(*out);
+    }
     let index = state.outputs.iter().position(|o| o.name == base)?;
     u32::try_from(index).ok()
 }
@@ -102,7 +112,7 @@ fn selection(
 
 pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<Layout, String> {
     let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
-    let keys = bald_pe_incr_state::record::section_keys(object, &roles);
+    let keys = bald_pe_incr_record::section_keys(object, &roles);
     let detail = state.objects[oi]
         .detail
         .as_ref()
@@ -112,11 +122,22 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
         .iter()
         .map(|s| (s.key.as_slice(), s))
         .collect();
+    // Only definitions something else uses keep their addresses.
+    let unused_names: rustc_hash::FxHashSet<&[u8]> = detail
+        .pinned
+        .iter()
+        .filter(|p| !state.is_used(bald_pe_incr_state::state::name_key(&p.name)))
+        .map(|p| p.name.as_slice())
+        .collect();
+    let unused = |name: &[u8]| unused_names.contains(name);
     let pinned: FxHashMap<&[u8], &Pinned> = detail
         .pinned
         .iter()
+        .filter(|p| !unused(&p.name))
         .map(|p| (p.name.as_slice(), p))
         .collect();
+    let own: rustc_hash::FxHashSet<&[u8]> =
+        detail.pinned.iter().map(|p| p.name.as_slice()).collect();
     // The image's headers point at these; their data cannot move or change.
     for name in [b"_load_config_used".as_slice(), b"_tls_used"] {
         if object
@@ -139,6 +160,11 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
         return Err(format!("{} has a COMDAT selected by its contents", object.name));
     }
     let keep = selection(object, &roles, &keys, &old, state);
+    let jump_len = state.jump_len();
+    let guard = matches!(
+        state.resolve(b"__guard_flags"),
+        Some(bald_pe_incr_state::state::Resolved::Absolute(flags)) if flags & 0x400 != 0
+    );
 
     // Each section's pinned definitions: (offset in the section, old address).
     let mut section_pins: FxHashMap<usize, Vec<(u64, u64)>> = FxHashMap::default();
@@ -169,7 +195,14 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
             continue;
         }
         let len = u64::from(header.size_of_raw_data);
-        let align = align_of_characteristics(header.characteristics);
+        // /GUARD:CF aligns code to 16 bytes, as a full link does.
+        let align = align_of_characteristics(header.characteristics).max(
+            if guard && header.characteristics & bald_coff_types::IMAGE_SCN_MEM_EXECUTE != 0 {
+                16
+            } else {
+                1
+            },
+        );
         let bss = header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0;
         let previous = old.get(keys[si].as_slice()).copied();
         let out = match previous {
@@ -207,13 +240,25 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 reused.insert(keys[si].clone());
                 (p.off, p.capacity)
             }
+            _ if bald_pe_incr_state::state::fixed_position(name) => {
+                return Err(format!(
+                    "{} would move its {} entry, which must keep its place in its table",
+                    object.name,
+                    String::from_utf8_lossy(name)
+                ));
+            }
             _ => {
                 let output = &state.outputs[out as usize];
                 if output.reserve.1 == 0 {
                     return Err(format!(
-                        "{} outgrew its place in {}, which has no reserve",
+                        "{} outgrew its place in {}, which has no reserve ({}: {size} bytes, {})",
                         object.name,
-                        String::from_utf8_lossy(&output.name)
+                        String::from_utf8_lossy(&output.name),
+                        String::from_utf8_lossy(&keys[si]).replace('\0', "/"),
+                        previous.map_or("no old slot".into(), |p| format!(
+                            "{} before at {:#x}",
+                            p.capacity, p.off
+                        )),
                     ));
                 }
                 let at = cursors[out as usize].next_multiple_of(align);
@@ -276,7 +321,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
         match pinned.get(name) {
             Some(pin) => {
                 if pin.rva != actual[i] {
-                    if !at[&si].code || pin.thunk_room < 5 {
+                    if !at[&si].code || pin.thunk_room < jump_len {
                         return Err(format!(
                             "{} would move `{}`, which other objects may reference",
                             object.name,
@@ -288,7 +333,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 public[i] = pin.rva;
             }
             None => {
-                if state.resolve(name).is_some() {
+                if state.resolve(name).is_some() && !own.contains(name) {
                     return Err(format!(
                         "{} now defines `{}`, which another object defines",
                         object.name,
@@ -310,11 +355,16 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
     };
     let mut retained: Vec<SectionState> = Vec::new();
     let mut kept_pins = Vec::new();
+    let mut gone_names = Vec::new();
     for gone in detail
         .pinned
         .iter()
         .filter(|p| !defined.contains(p.name.as_slice()))
     {
+        if unused(&gone.name) {
+            gone_names.push(bald_pe_incr_state::state::name_key(&gone.name));
+            continue;
+        }
         match slot_of(gone.rva) {
             Some(s) if s.key.windows(3).any(|w| w == b"\0c\0") && !reused.contains(&s.key) => {
                 if !retained.contains(s) {
@@ -379,7 +429,10 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
     // A jump goes in a freed slot, or where an earlier patch left one.
     let within = |ranges: &[(u64, u64)], old: u64| ranges.iter().any(|r| r.0 <= old && old < r.1);
     if let Some(&(old, _)) = thunks.iter().find(|&&(old, _)| {
-        within(&old_ranges, old) && !freed_ranges.iter().any(|r| r.0 <= old && old + 5 <= r.1)
+        within(&old_ranges, old)
+            && !freed_ranges
+                .iter()
+                .any(|r| r.0 <= old && old + jump_len <= r.1)
     }) {
         return Err(format!(
             "{} has no room for a jump at {old:#x}",
@@ -406,5 +459,6 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
             pdb_state: detail.pdb_state.clone(),
         },
         new_names,
+        gone_names,
     })
 }

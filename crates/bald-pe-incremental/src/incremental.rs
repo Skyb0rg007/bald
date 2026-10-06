@@ -126,7 +126,11 @@ fn write_slot(out: &mut Vec<u8>, slot: &Slot) {
 /// records and its bitcode. Native members the link left out may change
 /// freely as long as this does not.
 pub fn archive_digest(data: &[u8]) -> Option<[u8; 16]> {
-    let archive = bald_coff_archive::Archive::parse(data).ok()?;
+    archive_digest_of(&bald_coff_archive::Archive::parse(data).ok()?)
+}
+
+/// `archive_digest` of an archive already parsed.
+pub fn archive_digest_of(archive: &bald_coff_archive::Archive<'_>) -> Option<[u8; 16]> {
     let has_objects = archive
         .members
         .iter()

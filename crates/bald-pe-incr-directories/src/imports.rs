@@ -39,6 +39,22 @@ fn insert(state: &mut State, name: &[u8], rva: u64) {
     state.add(name_key(name), Resolved::Address(rva));
 }
 
+/// `adrp x16, slot; ldr x16, [x16, :lo12:slot]; br x16`.
+fn arm64_thunk(rva: u64, slot: u64) -> Result<Vec<u8>, String> {
+    let pages = (slot as i64 >> 12) - (rva as i64 >> 12);
+    if !(-(1 << 20)..(1 << 20)).contains(&pages) || !slot.is_multiple_of(8) {
+        return Err("an import slot is out of a thunk's range".into());
+    }
+    let pages = pages as u32;
+    let adrp = 0x9000_0010 | (pages & 3) << 29 | ((pages >> 2) & 0x7_ffff) << 5;
+    let ldr = 0xf940_0210 | ((slot as u32 & 0xfff) / 8) << 10;
+    let br = 0xd61f_0200u32;
+    Ok([adrp, ldr, br]
+        .iter()
+        .flat_map(|w| w.to_le_bytes())
+        .collect())
+}
+
 pub fn bind(
     state: &mut State,
     headers: &Headers,
@@ -135,16 +151,39 @@ pub fn bind(
         let Some(Resolved::Address(slot)) = state.resolve(&slot_name(name, *entry)) else {
             return Err("an import has no address slot".into());
         };
-        let (out, at) = take(state, b".text", 8, 8)?;
+        let len = if state.arm64() { 12 } else { 8 };
+        let (out, at) = take(state, b".text", len, 8)?;
         let o = &state.outputs[out];
         let rva = o.rva + at;
-        let rel = i32::try_from(slot as i64 - (rva as i64 + 6))
-            .map_err(|_| "an import slot is out of a jump's range")?;
-        let mut jump = vec![0xff, 0x25];
-        jump.extend_from_slice(&rel.to_le_bytes());
-        jump.extend_from_slice(&[0xcc, 0xcc]);
+        let jump = if state.arm64() {
+            arm64_thunk(rva, slot)?
+        } else {
+            let rel = i32::try_from(slot as i64 - (rva as i64 + 6))
+                .map_err(|_| "an import slot is out of a jump's range")?;
+            let mut jump = vec![0xff, 0x25];
+            jump.extend_from_slice(&rel.to_le_bytes());
+            jump.extend_from_slice(&[0xcc, 0xcc]);
+            jump
+        };
         image.write((o.file_off + at) as usize, &jump)?;
         insert(state, name, rva);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn arm64_thunks_load_their_slot_page_relative() {
+        let words: Vec<u32> = super::arm64_thunk(0x1000, 0x3008)
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|w| u32::from_le_bytes(*w))
+            .collect();
+        // adrp x16, #+2 pages; ldr x16, [x16, #8]; br x16
+        assert_eq!(words, [0xd000_0010, 0xf940_0610, 0xd61f_0200]);
+        assert!(super::arm64_thunk(0x1000, 0x3004).is_err());
+    }
 }

@@ -338,6 +338,12 @@ fn link_output<'a>(
                         .any(|si| o.section_name_at(si) == b".llvm.call-graph-profile")
                 }))))
     .then(|| {
+        // The archives' record, worked out alongside the link.
+        let archives: bald_pe_write_plan::ArchiveRecord = opts
+            .incremental_archives
+            .as_ref()
+            .and_then(|receiver| receiver.lock().ok()?.recv().ok())
+            .unwrap_or_default();
         rayon::join(
             || {
                 incremental::record(
@@ -348,7 +354,7 @@ fn link_output<'a>(
                     protected,
                     &pdb.patches,
                     opts.incremental_inputs.as_ref(),
-                    &opts.incremental_archives,
+                    &archives.digests,
                     &symbols,
                     &import_addresses,
                     &section_numbers,
@@ -367,7 +373,7 @@ fn link_output<'a>(
                     |plan| plan.object_digests.clone(),
                 );
                 let empty = rustc_hash::FxHashSet::default();
-                bald_pe_incr_state::record::record(&bald_pe_incr_state::record::Inputs {
+                bald_pe_incr_record::record(&bald_pe_incr_record::Inputs {
                     objects,
                     prepared: &prepared,
                     definitions: &symbols.definitions,
@@ -376,20 +382,22 @@ fn link_output<'a>(
                     import_slots: &import_addresses.slots,
                     import_thunks: &import_addresses.thunks,
                     hot: opts.incremental_inputs.as_ref().unwrap_or(&empty),
-                    archives: &opts.incremental_archives,
-                    indexes: &opts.incremental_archive_indexes,
-                    importable: &opts.incremental_importable,
+                    archives: &archives.digests,
+                    indexes: &archives.indexes,
+                    importable: &archives.importable,
                     digests: &digests,
                     pdb_states: &pdb.states,
                     machine: opts.machine,
                     image_base: opts.image_base,
                     image: &file,
+                    entry: &opts.entry,
                 })
                 .encode()
             },
         )
     });
     let (incremental, incremental_state) = incremental.unzip();
+    phase("pe-incremental-record");
     Ok(LinkOutput {
         incremental,
         incremental_state,

@@ -1,0 +1,16 @@
+[package]
+name = "bald-pe-incr-archive"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-coff-archive = { path = "../bald-coff-archive" }
+bald-pe-incr-state = { path = "../bald-pe-incr-state" }
+bald-pe-incremental = { path = "../bald-pe-incremental" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+rayon.workspace = true
+rustc-hash.workspace = true
+twox-hash.workspace = true
+
+[lints]
+workspace = true

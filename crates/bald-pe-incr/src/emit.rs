@@ -2,6 +2,33 @@
 use bald_coff::CoffObject;
 use bald_coff_types::SymbolId;
 use bald_coff_types::{IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION, IMAGE_SYM_ABSOLUTE};
+
+/// A jump from `old` to `new`: `b` on ARM64, `jmp rel32` on x86-64.
+pub fn jump(arm64: bool, old: u64, new: u64) -> Result<Vec<u8>, String> {
+    let delta = new as i64 - old as i64;
+    if arm64 {
+        if delta % 4 != 0 || !(-(1 << 27)..(1 << 27)).contains(&delta) {
+            return Err("a jump is out of range".into());
+        }
+        let imm = ((delta >> 2) as u32) & 0x03ff_ffff;
+        return Ok((0x1400_0000 | imm).to_le_bytes().to_vec());
+    }
+    let rel = i32::try_from(delta - 5).map_err(|_| "a jump is out of range")?;
+    let mut bytes = vec![0xe9];
+    bytes.extend_from_slice(&rel.to_le_bytes());
+    Ok(bytes)
+}
+
+/// Relocations to a section number or section offset: they need the
+/// target's output section.
+fn section_relative(arm64: bool, rtype: u16) -> bool {
+    if arm64 {
+        // SECREL, SECREL_LOW12A, SECREL_HIGH12A, SECREL_LOW12L, SECTION.
+        matches!(rtype, 0x8..=0xb | 0xd)
+    } else {
+        matches!(rtype, IMAGE_REL_AMD64_SECTION | IMAGE_REL_AMD64_SECREL)
+    }
+}
 use bald_pe_incr_place::place::Layout;
 use bald_pe_incr_state::state::{Resolved, State};
 use bald_pe_write_plan::NO_RVA;
@@ -100,7 +127,7 @@ fn resolve(
                     out: None,
                 });
             }
-            None => {}
+            Some(Resolved::Gone) | None => {}
         }
         match fallback.take() {
             Some(next) => {
@@ -148,7 +175,7 @@ fn relocate(
             .out
             .and_then(|out| numbers.get(out as usize).copied())
             .filter(|&n| n != 0);
-        if matches!(r.rtype, IMAGE_REL_AMD64_SECTION | IMAGE_REL_AMD64_SECREL) && number.is_none() {
+        if section_relative(state.arm64(), r.rtype) && number.is_none() {
             return Err(format!(
                 "{} has a section-relative relocation to a symbol outside any section",
                 object.name
@@ -193,7 +220,7 @@ pub fn emit(
             image.fill(
                 (o.file_off + off) as usize,
                 capacity as usize,
-                if code { 0xcc } else { 0 },
+                if code { state.trap() } else { 0 },
             )?;
         }
     }
@@ -215,7 +242,7 @@ pub fn emit(
             o.rva + p.off,
             &mut emitted.bases,
         )?;
-        bytes.resize(p.capacity as usize, if p.code { 0xcc } else { 0 });
+        bytes.resize(p.capacity as usize, if p.code { state.trap() } else { 0 });
         image.write((o.file_off + p.off) as usize, &bytes)?;
     }
     for &si in &layout.pdata {
@@ -231,11 +258,7 @@ pub fn emit(
     }
     for &(old, new) in &layout.thunks {
         let at = file_offset(state, old).ok_or("a jump's address is outside the image")?;
-        let rel =
-            i32::try_from(new as i64 - (old as i64 + 5)).map_err(|_| "a jump is out of range")?;
-        let mut jump = vec![0xe9];
-        jump.extend_from_slice(&rel.to_le_bytes());
-        image.write(at, &jump)?;
+        image.write(at, &jump(state.arm64(), old, new)?)?;
     }
     Ok(emitted)
 }
