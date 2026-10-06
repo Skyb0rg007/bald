@@ -69,7 +69,14 @@ impl GlobalsHash {
     }
 
     /// Drop the entries of `names` whose records `drop` selects.
-    fn remove_all(&mut self, names: &[&[u8]], global: &[u8], drop: impl Fn(&[u8]) -> bool + Sync) {
+    /// Drop the entries of `names` whose records `drop` picks; return their
+    /// record offsets.
+    fn remove_all(
+        &mut self,
+        names: &[&[u8]],
+        global: &[u8],
+        drop: impl Fn(&[u8]) -> bool + Sync,
+    ) -> Vec<u32> {
         let mut by_bucket: rustc_hash::FxHashMap<usize, rustc_hash::FxHashSet<&[u8]>> =
             rustc_hash::FxHashMap::default();
         for &name in names {
@@ -81,13 +88,22 @@ impl GlobalsHash {
             .enumerate()
             .filter(|(b, _)| by_bucket.contains_key(b))
             .collect();
-        touched.par_iter_mut().for_each(|(b, bucket)| {
-            let names = &by_bucket[b];
-            bucket.retain(|&offset| {
-                !record_at(global, offset)
-                    .is_ok_and(|r| global_name(r).is_ok_and(|n| names.contains(n)) && drop(r))
-            });
-        });
+        touched
+            .par_iter_mut()
+            .flat_map_iter(|(b, bucket)| {
+                let names = &by_bucket[b];
+                let mut removed = Vec::new();
+                bucket.retain(|&offset| {
+                    let gone = record_at(global, offset)
+                        .is_ok_and(|r| global_name(r).is_ok_and(|n| names.contains(n)) && drop(r));
+                    if gone {
+                        removed.push(offset);
+                    }
+                    !gone
+                });
+                removed
+            })
+            .collect()
     }
 
     /// For each (name, record), an entry whose record is identical.
@@ -209,7 +225,7 @@ pub fn replace_procedures(
         .filter(|r| gone.contains(r.record))
         .map(|r| r.name)
         .collect();
-    hash.remove_all(&gone_names, global, |record| gone.contains(record));
+    let _ = hash.remove_all(&gone_names, global, |record| gone.contains(record));
     let imod = u16::try_from(module + 1).context("PDB module index exceeds u16")?;
     let retired = |record: &[u8]| {
         u16_at(record, 2).is_ok_and(|kind| matches!(kind, 0x1125 | 0x1127))
@@ -220,7 +236,7 @@ pub fn replace_procedures(
         .filter(|r| procedure(r.kind))
         .map(|r| r.name)
         .collect();
-    hash.remove_all(&old_names, global, retired);
+    let _ = hash.remove_all(&old_names, global, retired);
     let mut added = Vec::new();
     for r in b.iter().filter(|r| procedure(r.kind)) {
         let size = named_record_size(r.name)?;
@@ -319,13 +335,12 @@ pub fn replace_publics(
         .map(|b| u32::from_le_bytes(*b))
         .collect();
     let names: Vec<&[u8]> = publics.iter().map(|p| p.name).collect();
-    let wanted: FxHashSet<&[u8]> = names.iter().copied().collect();
     let is_public = |record: &[u8]| u16_at(record, 2).is_ok_and(|kind| kind == 0x110e);
-    hash.remove_all(&names, global, is_public);
-    map.retain(|&offset| {
-        !record_at(global, offset)
-            .is_ok_and(|r| is_public(r) && name(r, 14).is_ok_and(|n| wanted.contains(n)))
-    });
+    let removed: FxHashSet<u32> = hash
+        .remove_all(&names, global, is_public)
+        .into_iter()
+        .collect();
+    map.retain(|offset| !removed.contains(offset));
     let mut added = Vec::with_capacity(publics.len());
     for public in publics {
         let size = named_record_size(public.name)?;
@@ -342,28 +357,39 @@ pub fn replace_publics(
         added.push((public.name, offset));
     }
     hash.insert_all(&added, global)?;
-    // The address map is sorted by (section, offset, name, record offset).
-    let key = |offset: u32| -> Result<(u16, u32, Vec<u8>, u32)> {
+    // The address map is sorted by (section, offset, name, record offset):
+    // merge the new entries into it.
+    let global: &[u8] = global;
+    let key = |offset: u32| -> Result<(u16, u32, &[u8], u32)> {
         let record = record_at(global, offset)?;
         Ok((
             u16_at(record, 12)?,
             u32_at(record, 8)?,
-            name(record, 14)?.to_vec(),
+            name(record, 14)?,
             offset,
         ))
     };
-    let mut keyed: Vec<(u16, u32, Vec<u8>, u32)> = map
+    let mut new_keys: Vec<_> = added
         .iter()
-        .chain(added.iter().map(|(_, offset)| offset))
-        .map(|&offset| key(offset))
+        .map(|&(_, offset)| key(offset))
         .collect::<Result<_>>()?;
-    keyed.sort_unstable();
+    new_keys.sort_unstable();
+    let mut keyed = Vec::with_capacity(map.len() + new_keys.len());
+    let mut next = new_keys.iter().peekable();
+    for &offset in &map {
+        let old = key(offset)?;
+        while let Some(new) = next.next_if(|new| **new < old) {
+            keyed.push(new.3);
+        }
+        keyed.push(offset);
+    }
+    keyed.extend(next.map(|new| new.3));
     let hash = hash.encode()?;
     let mut out = vec![0u8; 28];
     out[..4].copy_from_slice(&u32::try_from(hash.len())?.to_le_bytes());
     out[4..8].copy_from_slice(&u32::try_from(keyed.len() * 4)?.to_le_bytes());
     out.extend_from_slice(&hash);
-    for (.., offset) in keyed {
+    for offset in keyed {
         push32(&mut out, offset);
     }
     Ok(out)
@@ -410,7 +436,8 @@ mod globals_hash_tests {
         let mut hash = GlobalsHash::parse(&original).unwrap();
         assert_eq!(hash.encode().unwrap(), original);
         // Drop one module's reference to function_7 and add a new name.
-        hash.remove_all(&[b"function_7"], &global, |r| u16_at(r, 12).unwrap() == 2);
+        let removed = hash.remove_all(&[b"function_7"], &global, |r| u16_at(r, 12).unwrap() == 2);
+        assert_eq!(removed.len(), 1);
         let offset = global.len() as u32;
         global.extend(procref("added_function", 2));
         hash.insert_all(&[(b"added_function", offset)], &global)
@@ -421,5 +448,76 @@ mod globals_hash_tests {
         let record = procref("added_function", 2);
         let found = hash.find_all(&[(b"added_function", &record)], &global);
         assert_eq!(found, [Some(offset)]);
+    }
+    fn public(name: &str, section: u16, offset: u32) -> Vec<u8> {
+        let size = named_record_size(name.as_bytes()).unwrap();
+        let mut record = vec![0; size];
+        record[..2].copy_from_slice(&((size - 2) as u16).to_le_bytes());
+        record[2..4].copy_from_slice(&0x110eu16.to_le_bytes());
+        record[8..12].copy_from_slice(&offset.to_le_bytes());
+        record[12..14].copy_from_slice(&section.to_le_bytes());
+        record[14..14 + name.len()].copy_from_slice(name.as_bytes());
+        record
+    }
+
+    /// A publics stream as a full link writes it: the hash, then the
+    /// address map sorted by (section, offset, name, record).
+    fn publics_stream(entries: &[(String, u32)], global: &[u8]) -> Vec<u8> {
+        let list: Vec<Entry<'_>> = entries
+            .iter()
+            .map(|(name, offset)| Entry {
+                name: name.as_bytes(),
+                offset: *offset,
+            })
+            .collect();
+        let hash = hash_stream(&list).unwrap();
+        let mut map: Vec<u32> = entries.iter().map(|e| e.1).collect();
+        map.sort_by_key(|&offset| {
+            let record = record_at(global, offset).unwrap();
+            let at = (u16_at(record, 12).unwrap(), u32_at(record, 8).unwrap());
+            (at, name(record, 14).unwrap().to_vec(), offset)
+        });
+        let mut out = vec![0u8; 28];
+        out[..4].copy_from_slice(&(hash.len() as u32).to_le_bytes());
+        out[4..8].copy_from_slice(&(map.len() as u32 * 4).to_le_bytes());
+        out.extend_from_slice(&hash);
+        for offset in map {
+            push32(&mut out, offset);
+        }
+        out
+    }
+
+    #[test]
+    fn public_edits_match_a_full_rebuild() {
+        let mut global = Vec::new();
+        let mut entries = Vec::new();
+        for i in 0..3000u32 {
+            let name = format!("public_{i}");
+            let offset = global.len() as u32;
+            global.extend(public(&name, 1 + (i % 3) as u16, i * 7919 % 5000));
+            entries.push((name, offset));
+        }
+        let original = publics_stream(&entries, &global);
+        let end = global.len() as u32;
+        let changed = [
+            bald_pdb_model::PublicSymbol {
+                name: b"public_5",
+                section: 2,
+                offset: 17,
+                function: false,
+            },
+            bald_pdb_model::PublicSymbol {
+                name: b"fresh",
+                section: 1,
+                offset: 3,
+                function: false,
+            },
+        ];
+        let replaced = replace_publics(&original, &mut global, &changed).unwrap();
+        entries.retain(|(name, _)| name != "public_5");
+        entries.push(("public_5".into(), end));
+        let fresh = end + named_record_size(b"public_5").unwrap() as u32;
+        entries.push(("fresh".into(), fresh));
+        assert_eq!(replaced, publics_stream(&entries, &global));
     }
 }

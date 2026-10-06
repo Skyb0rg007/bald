@@ -138,6 +138,19 @@ pub fn name_ids(bytes: &[u8]) -> Result<FxHashMap<&str, u32>> {
 }
 
 /// The offset of a module's record in the DBI stream.
+/// The number of module records in the DBI stream.
+pub fn module_count(dbi: &[u8]) -> Result<usize> {
+    let end = 64 + types::u32_at(dbi, 24)? as usize;
+    let (mut at, mut count) = (64, 0);
+    while at < end {
+        let a = types::cstring_end(dbi, at + 64)?;
+        let b = types::cstring_end(dbi, a)?;
+        at = (b + 3) & !3;
+        count += 1;
+    }
+    Ok(count)
+}
+
 pub fn module_record(dbi: &[u8], module: usize) -> Result<usize> {
     let mut at = 64;
     for _ in 0..module {

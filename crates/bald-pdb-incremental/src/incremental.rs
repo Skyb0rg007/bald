@@ -227,12 +227,7 @@ fn prepare_checked(
     let mut name_stream = stream(6)?;
     // Modules the patch adds (objects it pulled in) come after the DBI's
     // last, each with a new module stream.
-    let mut known = 0;
-    while bald_pdb_incremental_edits::edits::module_record(&dbi, known)?
-        < 64 + u32_at(&dbi, 24)? as usize
-    {
-        known += 1;
-    }
+    let known = bald_pdb_incremental_edits::edits::module_count(&dbi)?;
     let added: Vec<&Change<'_>> = changes.iter().filter(|c| c.module >= known).collect();
     if replacing {
         let strings = changes.iter().flat_map(|c| {
