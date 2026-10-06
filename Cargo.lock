@@ -1298,6 +1298,7 @@ version = "0.1.0"
 dependencies = [
  "bald-binary-read",
  "bald-gcc-lto-policy",
+ "bald-pool-topology",
  "libc",
  "memmap2",
 ]

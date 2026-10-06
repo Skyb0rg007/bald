@@ -245,6 +245,16 @@ impl GccLtoWrapper {
             assign(&mut script, "MAKE", self.bald_executable.as_os_str());
         }
         script.extend_from_slice(b"exec ");
+        // The compilers belong on every CPU bald was given, not on the
+        // performance cores bald keeps for its own workers.
+        #[cfg(target_os = "linux")]
+        if let Some(cpus) = bald_pool_topology::inherited_cpus()
+            && Path::new("/usr/bin/taskset").is_file()
+        {
+            script.extend_from_slice(b"/usr/bin/taskset -c ");
+            script.extend_from_slice(format_cpu_list(cpus).as_bytes());
+            script.push(b' ');
+        }
         quoted(&mut script, self.real_wrapper.as_os_str());
         script.extend_from_slice(b" \"$@\"\n");
         std::fs::write(&self.proxy, script)
@@ -303,13 +313,20 @@ fn gcc_ltrans_route(
 
 #[cfg(target_os = "linux")]
 fn gcc_ltrans_cpu_sets() -> Option<(String, String)> {
-    let mut allowed: libc::cpu_set_t = unsafe { std::mem::zeroed() };
-    if unsafe { libc::sched_getaffinity(0, std::mem::size_of_val(&allowed), &mut allowed) } != 0 {
-        return None;
-    }
-    let allowed_cpus: Vec<usize> = (0..CPU_SET_CAPACITY)
-        .filter(|&cpu| unsafe { libc::CPU_ISSET(cpu, &allowed) })
-        .collect();
+    let allowed_cpus: Vec<usize> = match bald_pool_topology::inherited_cpus() {
+        Some(cpus) => cpus.to_vec(),
+        None => {
+            let mut allowed: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+            if unsafe { libc::sched_getaffinity(0, std::mem::size_of_val(&allowed), &mut allowed) }
+                != 0
+            {
+                return None;
+            }
+            (0..CPU_SET_CAPACITY)
+                .filter(|&cpu| unsafe { libc::CPU_ISSET(cpu, &allowed) })
+                .collect()
+        }
+    };
     let &first = allowed_cpus.first()?;
     let cache_root = format!("/sys/devices/system/cpu/cpu{first}/cache");
     let mut shared = None;

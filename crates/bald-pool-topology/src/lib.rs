@@ -265,6 +265,37 @@ fn placed_topology() -> TopologySnapshot {
 #[cfg(target_os = "linux")]
 struct CpuMask(libc::cpu_set_t);
 
+/// The CPUs this process was started with, captured before bald first
+/// narrows its own affinity.
+#[cfg(target_os = "linux")]
+static INHERITED: std::sync::OnceLock<Option<Vec<usize>>> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "linux")]
+fn remember_inherited() {
+    INHERITED.get_or_init(|| {
+        let mask = CpuMask::current()?;
+        Some(
+            (0..libc::CPU_SETSIZE as usize)
+                .filter(|&cpu| mask.contains(cpu))
+                .collect(),
+        )
+    });
+}
+
+/// The CPUs the process was started with, if bald has since narrowed its
+/// own affinity (to the performance cores, say). Compilers and other tools
+/// it starts should run on these, not inherit bald's own placement.
+pub fn inherited_cpus() -> Option<&'static [usize]> {
+    #[cfg(target_os = "linux")]
+    {
+        INHERITED.get()?.as_deref()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 #[cfg(target_os = "linux")]
 impl CpuMask {
     fn empty() -> Self {
@@ -282,6 +313,7 @@ impl CpuMask {
     }
 
     fn set_thread(&self, tid: libc::pid_t) -> bool {
+        remember_inherited();
         // SAFETY: `self.0` is a valid cpu_set_t of exactly the reported size.
         unsafe {
             libc::sched_setaffinity(tid, std::mem::size_of::<libc::cpu_set_t>(), &self.0) == 0
@@ -289,6 +321,7 @@ impl CpuMask {
     }
 
     fn set_current(&self) -> bool {
+        remember_inherited();
         // SAFETY: `self.0` is a valid cpu_set_t of exactly the reported size.
         unsafe { libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &self.0) == 0 }
     }
