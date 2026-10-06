@@ -19,7 +19,7 @@ use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{
     GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, ifunc_target, pic_error,
-    relocation_symbol, target_moves, target_of,
+    relocation_symbol, target_moves, target_of, with_flag,
 };
 
 /// A relocation's name for diagnostics.
@@ -93,8 +93,8 @@ pub fn scan_file_ppc32(
                 continue;
             }
             let (si, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
-            let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
-            let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
+            let dso = with_flag(gflags, gidx, GF_DYNAMIC);
+            let interposable = with_flag(gflags, gidx, GF_INTERPOSABLE);
             if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
                 itargets.push(t);
             }
@@ -241,12 +241,5 @@ pub fn scan_file_ppc32(
             }
         }
     }
-    Ok(ScanResult {
-        got: keys,
-        ifunc_targets: itargets,
-        imports,
-        absolute_sites: absolute,
-        notoc_plt: false,
-    }
-    .deduped())
+    Ok(ScanResult::deduped_from(keys, itargets, imports, absolute))
 }

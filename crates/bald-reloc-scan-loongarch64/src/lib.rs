@@ -12,7 +12,7 @@ use bald_layout_placement::Placement;
 use bald_layout_types::{GlobalSet, GotEntry, ImportKind};
 use bald_reloc_scan::{
     GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, ifunc_target,
-    relocation_symbol, scanned_sections, target_of,
+    relocation_symbol, scanned_sections, target_of, with_flag,
 };
 use bald_resolve_types::{Definition, Resolution};
 
@@ -229,8 +229,8 @@ pub fn scan_file_loongarch64(
             if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
                 itargets.push(t);
             }
-            let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
-            let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
+            let dso = with_flag(gflags, gidx, GF_DYNAMIC);
+            let interposable = with_flag(gflags, gidx, GF_INTERPOSABLE);
             match rtype {
                 // A data pointer to an import: a symbolic dynamic relocation.
                 t if t == word => {
@@ -339,12 +339,5 @@ pub fn scan_file_loongarch64(
             }
         }
     }
-    Ok(ScanResult {
-        got: keys,
-        ifunc_targets: itargets,
-        imports,
-        absolute_sites: abs64,
-        notoc_plt: false,
-    }
-    .deduped())
+    Ok(ScanResult::deduped_from(keys, itargets, imports, abs64))
 }

@@ -37,6 +37,12 @@ pub fn target_of(gidx: Option<GlobalId>, target: InputSymbolId) -> GotTarget {
     }
 }
 
+/// `gidx` if that global has `flag` set in `global_flags`.
+#[inline(always)]
+pub fn with_flag(global_flags: &[u8], gidx: Option<GlobalId>, flag: u8) -> Option<GlobalId> {
+    gidx.filter(|&g| global_flags[g.index()] & flag != 0)
+}
+
 /// Per-file demands discovered while streaming allocated relocations.
 pub struct ScanResult {
     pub got: Vec<GotEntry>,
@@ -53,6 +59,23 @@ pub struct ScanResult {
 }
 
 impl ScanResult {
+    /// One file's demands, `deduped`.
+    pub fn deduped_from(
+        got: Vec<GotEntry>,
+        ifunc_targets: Vec<GotTarget>,
+        imports: Vec<(GlobalId, ImportKind)>,
+        absolute_sites: Vec<SectionRelocationId>,
+    ) -> Self {
+        ScanResult {
+            got,
+            ifunc_targets,
+            imports,
+            absolute_sites,
+            notoc_plt: false,
+        }
+        .deduped()
+    }
+
     /// Drop repeated demands, keeping first occurrences so the link-wide slot
     /// assignment is unchanged. Every reference pushes a demand, so a file
     /// that calls one import ten times offers ten identical ones (a debug
@@ -555,8 +578,8 @@ pub fn scan_file_i386(
                 abs64.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
             }
             let (_, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
-            let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
-            let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
+            let dso = with_flag(gflags, gidx, GF_DYNAMIC);
+            let interposable = with_flag(gflags, gidx, GF_INTERPOSABLE);
             // A reference to an STT_GNU_IFUNC symbol resolves to a canonical
             // .iplt stub whose .igot slot the resolver fills.
             if has_ifuncs
@@ -640,14 +663,7 @@ pub fn scan_file_i386(
             }
         }
     }
-    Ok(ScanResult {
-        got: keys,
-        ifunc_targets: itargets,
-        imports,
-        absolute_sites: abs64,
-        notoc_plt: false,
-    }
-    .deduped())
+    Ok(ScanResult::deduped_from(keys, itargets, imports, abs64))
 }
 
 /// RISC-V relocation scan: collect GOT slots and imports, and validate that
@@ -726,7 +742,7 @@ pub fn scan_file_riscv64<const RV32: bool>(
             if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
                 itargets.push(t);
             }
-            let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
+            let dso = with_flag(gflags, gidx, GF_DYNAMIC);
             match rela.rtype() {
                 // A data pointer to a DSO import: a symbolic dynamic
                 // relocation (loader binds it; process-wide pointer equality).
@@ -746,7 +762,7 @@ pub fn scan_file_riscv64<const RV32: bool>(
                 // consistent. Keyed on interposable_gidx, not just DSO imports.
                 R_RISCV_GOT_HI20 if alloc => {
                     keys.push(GotEntry::Addr(target_of(gidx, target)));
-                    if let Some(g) = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0) {
+                    if let Some(g) = with_flag(gflags, gidx, GF_INTERPOSABLE) {
                         imports.push((g, ImportKind::Got));
                     }
                 }
@@ -757,7 +773,7 @@ pub fn scan_file_riscv64<const RV32: bool>(
                 // interposable_gidx so intra-DSO calls to exported functions
                 // stay interposable (LD_PRELOAD, operator-new replacement).
                 R_RISCV_CALL_PLT | R_RISCV_CALL if alloc => {
-                    if let Some(g) = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0) {
+                    if let Some(g) = with_flag(gflags, gidx, GF_INTERPOSABLE) {
                         imports.push((g, ImportKind::PltCall));
                     }
                 }
@@ -800,7 +816,7 @@ pub fn scan_file_riscv64<const RV32: bool>(
                 // thread-local and to local-exec otherwise, as for aarch64.
                 // The low parts name the auipc's label and need no slot.
                 R_RISCV_TLSDESC_HI20 if alloc => {
-                    let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
+                    let interposable = with_flag(gflags, gidx, GF_INTERPOSABLE);
                     if shared {
                         keys.push(GotEntry::TlsDesc(target_of(gidx, target)));
                     } else if interposable.is_some() {
@@ -835,14 +851,7 @@ pub fn scan_file_riscv64<const RV32: bool>(
             }
         }
     }
-    Ok(ScanResult {
-        got: keys,
-        ifunc_targets: itargets,
-        imports,
-        absolute_sites: abs64,
-        notoc_plt: false,
-    }
-    .deduped())
+    Ok(ScanResult::deduped_from(keys, itargets, imports, abs64))
 }
 
 /// Per-global flag bits, precomputed once after resolve so the per-relocation

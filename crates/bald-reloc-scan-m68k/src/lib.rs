@@ -177,12 +177,10 @@ pub fn scan_file_m68k(
             }
         }
     }
-    Ok(ScanResult {
-        got: keys,
-        ifunc_targets: Vec::new(),
+    Ok(ScanResult::deduped_from(
+        keys,
+        Vec::new(),
         imports,
-        absolute_sites: absolute,
-        notoc_plt: false,
-    }
-    .deduped())
+        absolute,
+    ))
 }

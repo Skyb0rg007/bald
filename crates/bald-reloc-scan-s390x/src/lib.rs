@@ -18,7 +18,7 @@ use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{
     GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, TlsForm,
     allocated_sections, ifunc_target, pic_error, relocation_symbol, target_moves, target_of,
-    tls_form,
+    tls_form, with_flag,
 };
 
 /// Scan one file's allocated relocations. `pie` matters only to refuse
@@ -53,8 +53,8 @@ pub fn scan_file_s390x(
                 continue;
             }
             let (si, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
-            let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
-            let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
+            let dso = with_flag(gflags, gidx, GF_DYNAMIC);
+            let interposable = with_flag(gflags, gidx, GF_INTERPOSABLE);
             if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
                 itargets.push(t);
             }
@@ -183,12 +183,5 @@ pub fn scan_file_s390x(
             }
         }
     }
-    Ok(ScanResult {
-        got: keys,
-        ifunc_targets: itargets,
-        imports,
-        absolute_sites: absolute,
-        notoc_plt: false,
-    }
-    .deduped())
+    Ok(ScanResult::deduped_from(keys, itargets, imports, absolute))
 }

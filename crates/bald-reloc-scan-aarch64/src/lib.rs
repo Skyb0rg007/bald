@@ -22,7 +22,7 @@ use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, ScanCommonInputs, ScanInputs,
-    ScanResult, allocated_sections, ifunc_target, relocation_symbol, target_of,
+    ScanResult, allocated_sections, ifunc_target, relocation_symbol, target_of, with_flag,
 };
 
 /// Scan one file's allocated relocations.
@@ -62,7 +62,7 @@ pub fn scan_file_aarch64(
             // A reference to a symbol defined in a shared object becomes an
             // import: a call routes through the PLT (JUMP_SLOT), a GOT load
             // through a GLOB_DAT slot.
-            let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
+            let dso = with_flag(gflags, gidx, GF_DYNAMIC);
             match rela.rtype() {
                 // ABS64 against a DSO import: a symbolic dynamic relocation
                 // (loader binds it; process-wide pointer equality).
@@ -130,7 +130,7 @@ pub fn scan_file_aarch64(
                 // Anchor the GOT need on ADR_PAGE21; the paired relocations
                 // reference the same slot and dedup to it.
                 R_AARCH64_TLSDESC_ADR_PAGE21 => {
-                    let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
+                    let interposable = with_flag(gflags, gidx, GF_INTERPOSABLE);
                     if shared {
                         keys.push(GotEntry::TlsDesc(target_of(gidx, target)));
                     } else if interposable.is_some() {
@@ -153,7 +153,7 @@ pub fn scan_file_aarch64(
                 // interposable_gidx so intra-DSO calls to exported functions
                 // stay interposable (LD_PRELOAD, operator-new replacement).
                 R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {
-                    if let Some(g) = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0) {
+                    if let Some(g) = with_flag(gflags, gidx, GF_INTERPOSABLE) {
                         imports.push((g, ImportKind::PltCall));
                     }
                 }
@@ -177,7 +177,7 @@ pub fn scan_file_aarch64(
                     {
                         keys.push(GotEntry::Addr(target_of(gidx, target)));
                     }
-                    if let Some(g) = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0) {
+                    if let Some(g) = with_flag(gflags, gidx, GF_INTERPOSABLE) {
                         imports.push((g, ImportKind::Got));
                     }
                 }
@@ -185,12 +185,5 @@ pub fn scan_file_aarch64(
             }
         }
     }
-    Ok(ScanResult {
-        got: keys,
-        ifunc_targets: itargets,
-        imports,
-        absolute_sites: abs64,
-        notoc_plt: false,
-    }
-    .deduped())
+    Ok(ScanResult::deduped_from(keys, itargets, imports, abs64))
 }

@@ -422,11 +422,7 @@ pub fn scan_file_ppc64<A: Abi>(
         }
     }
     Ok(ScanResult {
-        got: keys,
-        ifunc_targets: itargets,
-        imports,
-        absolute_sites: abs64,
         notoc_plt: ppc64_notoc_plt,
-    }
-    .deduped())
+        ..ScanResult::deduped_from(keys, itargets, imports, abs64)
+    })
 }
