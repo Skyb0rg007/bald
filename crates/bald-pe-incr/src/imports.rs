@@ -36,9 +36,7 @@ fn take(state: &mut State, name: &[u8], len: u64, align: u64) -> Result<(usize, 
 }
 
 fn insert(state: &mut State, name: &[u8], rva: u64) {
-    let key = name_key(name);
-    let at = state.names.partition_point(|entry| entry.0 < key);
-    state.names.insert(at, (key, Resolved::Address(rva)));
+    state.add(name_key(name), Resolved::Address(rva));
 }
 
 pub fn bind(

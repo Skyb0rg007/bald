@@ -184,11 +184,13 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         image_hash: [0; 16],
         outputs,
         names,
+        added: Vec::new(),
         archives: inputs.archives.to_vec(),
         indexes: inputs.indexes.to_vec(),
         importable: inputs.importable.clone(),
         objects,
         pdata,
+        rest_at: 0,
     }
 }
 

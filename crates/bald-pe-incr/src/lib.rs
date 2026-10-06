@@ -51,7 +51,8 @@ pub struct Patched {
     pub len: usize,
     /// The PDB's writes and new length, when the link has one.
     pub pdb: Option<pdb::PdbWrites>,
-    pub state: Vec<u8>,
+    /// The state's new tail and where it starts (`State::tail`).
+    pub state: (usize, Vec<u8>),
 }
 
 fn put32(image: &mut image::Image<'_>, at: usize, value: u32) -> Result<(), String> {
@@ -113,7 +114,7 @@ pub fn patch<D: AsRef<[u8]>>(
             writes: Vec::new(),
             len: output.len(),
             pdb: None,
-            state: state.encode(),
+            state: state.tail(),
         });
     }
     let cold: Vec<String> = found
@@ -141,17 +142,12 @@ pub fn patch<D: AsRef<[u8]>>(
     for (index, object) in &objects {
         let layout = place::place(&mut state, *index, object)?;
         for (name, rva, out) in &layout.new_names {
-            let key = name_key(name);
-            let at = state.names.partition_point(|entry| entry.0 < key);
-            state.names.insert(
-                at,
-                (
-                    key,
-                    Resolved::Defined {
-                        rva: *rva,
-                        out: *out,
-                    },
-                ),
+            state.add(
+                name_key(name),
+                Resolved::Defined {
+                    rva: *rva,
+                    out: *out,
+                },
             );
         }
         layouts.push(layout);
@@ -220,7 +216,7 @@ pub fn patch<D: AsRef<[u8]>>(
         writes,
         len,
         pdb,
-        state: state.encode(),
+        state: state.tail(),
     })
 }
 

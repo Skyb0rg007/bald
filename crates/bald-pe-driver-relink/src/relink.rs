@@ -322,6 +322,7 @@ fn patch(
             writes: Vec::new(),
             len: None,
             saves: Vec::new(),
+            tails: Vec::new(),
             removes: vec![snapshot_path.clone()],
             repairs: repairs.clone(),
             renamed,
@@ -399,6 +400,7 @@ fn patch(
             writes: plan.writes,
             len: None,
             saves: vec![(snapshot_path, snapshot)],
+            tails: Vec::new(),
             removes: state_path(context.cache_read()).into_iter().collect(),
             repairs,
             renamed,
@@ -472,7 +474,10 @@ fn replace(
             },
         ));
     }
-    c.saves = vec![(state_path, patched.state)];
+    // The state's name tables are the full link's; rewrite only the rest,
+    // in place, rather than a whole new file of tens of MiB.
+    let (at, tail) = patched.state;
+    c.tails = vec![(state_path, at as u64, tail)];
     commit(&c, timer)
 }
 
@@ -507,6 +512,8 @@ struct Commit<'r, 'c, 'k, 'v, 'a> {
     len: Option<u64>,
     /// Patch state files to write, and to remove, once the image is written.
     saves: Vec<(PathBuf, Vec<u8>)>,
+    /// State files to rewrite in place from an offset to their new end.
+    tails: Vec<(PathBuf, u64, Vec<u8>)>,
     removes: Vec<PathBuf>,
     repairs: Vec<(usize, u64)>,
     renamed: bool,
@@ -597,15 +604,30 @@ fn commit(
             .saves
             .iter()
             .all(|(path, bytes)| save_bytes(path, bytes).is_some());
+        for (path, at, bytes) in &c.tails {
+            let rewritten = std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .and_then(|file| {
+                    write_all_at(&file, bytes, *at)?;
+                    file.set_len(at + bytes.len() as u64)
+                });
+            if rewritten.is_err() {
+                let _ = std::fs::remove_file(path);
+                valid = false;
+            }
+        }
         for path in &c.removes {
             let _ = std::fs::remove_file(path);
         }
+        timer.phase("pe-patch-state");
         for &(at, value) in &c.repairs {
             valid &= write_all_at(&cache_file, &value.to_le_bytes(), at as u64).is_ok();
         }
         valid &= proof_path(c.cache)
             .zip(output_proof(&request.side_outputs()))
             .is_some_and(|(p, b)| save_bytes(&p, &b).is_some());
+        timer.phase("pe-patch-proof");
         if valid && let Some((_, id)) = stat_path(request.output) {
             let identity_patch = CacheHeader::output_identity_patch(id);
             write_all_at(
@@ -626,6 +648,7 @@ fn commit(
         }
         record_cached_dependencies(c.context);
         bald_input_cache_state::mark_fast_relink_committed(c.cache);
+        timer.phase("pe-patch-cache");
         if let Some(cache_path) = c.cache.cache_path() {
             retain_outputs(request.output, request.options.pdb.as_deref(), cache_path);
         }
