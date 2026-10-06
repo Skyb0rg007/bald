@@ -58,6 +58,8 @@ pub struct BinFinishOptions<'a> {
     pub cet: bald_args_elf::CetOptions,
     /// The GNU x86 property space applies (x86-64 or i386 output).
     pub x86: bool,
+    /// The AArch64 property space applies (`-z force-bti`, `pac-plt`, `gcs`).
+    pub aarch64: bool,
     pub elf32: bool,
 }
 
@@ -372,8 +374,14 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         Some(MetadataSection::new(sec, attributes))
     };
 
-    let gnu_properties =
-        properties::merge(diagnostics, files, &property_inputs, opts.cet, opts.x86)?;
+    let gnu_properties = properties::merge(
+        diagnostics,
+        files,
+        &property_inputs,
+        opts.cet,
+        opts.x86,
+        opts.aarch64,
+    )?;
     let gnu_property = if gnu_properties.is_empty() {
         None
     } else {
@@ -429,11 +437,23 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         build_id,
         package,
         memtag,
-        x86_ibt: gnu_property.as_ref().is_some_and(|note| {
-            note.value.iter().any(|property| {
-                property.kind == bald_elf::GNU_PROPERTY_X86_FEATURE_1_AND
-                    && property.value & bald_elf::GNU_PROPERTY_X86_FEATURE_1_IBT != 0
-            })
+        landing_pads: gnu_property.as_ref().is_some_and(|note| {
+            let (kind, bit) = if opts.aarch64 {
+                (
+                    bald_aarch64_encoding::GNU_PROPERTY_AARCH64_FEATURE_1_AND,
+                    bald_aarch64_encoding::GNU_PROPERTY_AARCH64_FEATURE_1_BTI,
+                )
+            } else if opts.x86 {
+                (
+                    bald_elf::GNU_PROPERTY_X86_FEATURE_1_AND,
+                    bald_elf::GNU_PROPERTY_X86_FEATURE_1_IBT,
+                )
+            } else {
+                return false;
+            };
+            note.value
+                .iter()
+                .any(|property| property.kind == kind && property.value & bit != 0)
         }),
         gnu_property,
         riscv_attributes,

@@ -616,9 +616,23 @@ pub enum CetReport {
     Error,
 }
 
-/// x86 control-flow enforcement and ISA-level requests.
+/// x86 control-flow enforcement and ISA-level requests, and AArch64 branch
+/// protection.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct CetOptions {
+    /// `-z force-bti`: mark the output BTI-compatible whatever the inputs
+    /// say (reporting inputs that lack it, as `-z bti-report=warning`).
+    pub force_bti: bool,
+    /// `-z pac-plt`: PLT entries authenticate their target, and the output
+    /// is marked PAC.
+    pub pac_plt: bool,
+    /// `-z bti-report=`; `None` when not given.
+    pub bti_report: Option<CetReport>,
+    /// `-z gcs=always` (`Some(true)`) or `never` (`Some(false)`); `implicit`
+    /// keeps what every input agrees on.
+    pub gcs: Option<bool>,
+    /// `-z gcs-report=`; `None` when not given.
+    pub gcs_report: Option<CetReport>,
     /// `-z ibt`: mark the output IBT-compatible whatever the inputs say.
     pub ibt: bool,
     /// `-z shstk`: mark the output shadow-stack compatible.

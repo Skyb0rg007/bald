@@ -205,6 +205,9 @@ pub fn write_dynamic<'link>(
             dt_flags_1: sections.dt_flags_1,
             dyn_count: sections.dyn_count,
             ppc64_multi_toc: metadata.ppc64_multi_toc,
+            plt_protection: sections
+                .plt
+                .map_or((false, false), |plt| (plt.ibt, plt.pac)),
         },
     )?;
     if layout.arch.big_endian() {

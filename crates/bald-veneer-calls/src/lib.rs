@@ -25,6 +25,9 @@ pub struct VeneerLayout<'view, 'link> {
     /// A shared library: its calls to preemptible exports branch to their
     /// PLT entries, which may be out of range when the definitions are not.
     pub shared_plt: Option<SharedPlt<'view, 'link>>,
+    /// An aarch64 BTI image: a veneer's `br x16` needs a landing pad at its
+    /// target (see `bald-veneer-pads`).
+    pub bti: bool,
 }
 
 #[derive(Clone, Copy)]

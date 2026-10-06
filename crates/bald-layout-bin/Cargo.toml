@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 rayon.workspace = true
 bald-ppc32-attributes = { path = "../bald-ppc32-attributes" }
+bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 bald-arm-attributes = { path = "../bald-arm-attributes" }
 bald-arm-exidx = { path = "../bald-arm-exidx" }
 bald-layout-bin-ordering = { path = "../bald-layout-bin-ordering" }

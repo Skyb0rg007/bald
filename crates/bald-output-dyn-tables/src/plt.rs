@@ -67,7 +67,8 @@ pub fn write(
         Arch::Aarch64 | Arch::Aarch64Be => {
             // .got.plt[0] = &.dynamic (loader convention); [1], [2] filled.
             write64(out, got_plt.offset as usize, dynamic_addr);
-            write_plt_aarch64(out, symbols, plt, got_plt, rela_plt);
+            let tables = [plt, got_plt, rela_plt];
+            write_plt_aarch64(out, symbols, tables, sections.ibt, sections.pac);
         }
         Arch::X86 => {
             // .got.plt[0] = &.dynamic, as on x86-64; [1] and [2] are the

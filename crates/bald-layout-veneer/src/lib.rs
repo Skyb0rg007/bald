@@ -15,6 +15,11 @@
 //! After the resulting layout is known, an exact scan drops entries that are
 //! no longer needed and layout is recomputed once. This grow-then-shrink
 //! scheme avoids the traditional whole-layout fixed point.
+//!
+//! In a BTI image, a veneer whose target lacks a landing pad goes through a
+//! pad placed before the target's input section (`bald-veneer-pads`). Pads
+//! are planned before the scan, so it sees their final sizes, and shrink
+//! with the thunk groups.
 
 use bald_elf::SHF_ALLOC;
 use bald_input_types::FileRef;
@@ -24,6 +29,7 @@ use bald_layout_types::Veneer;
 use bald_reloc_scan_ppc64::calls::{thunk_slots, thunk_slots_bound};
 use bald_veneer_bins::{Call, Origin, call_chunks};
 use bald_veneer_calls::{VeneerLayout, aarch64_target, file_calls, in_range};
+use bald_veneer_pads::{PAD_SIZE, PAD_TAG, Pads};
 use bald_veneer_routes::{VeneerRoutes, first_use_targets, merge_keys};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -80,6 +86,8 @@ pub struct Islands {
     /// ppc64, whose r2-saving thunks take two slots when their `b` cannot
     /// reach (`bald_reloc_scan_ppc64::calls::thunk_slots`).
     ppc64: bool,
+    /// BTI landing pads; at an input boundary they follow any thunk group.
+    pads: Pads,
 }
 
 impl Islands {
@@ -102,32 +110,77 @@ impl Islands {
         (offsets, slots as usize)
     }
 
-    /// Open each thunk group before the input section at its boundary, found
-    /// by binary search rather than by walking every placement.
+    /// Open each thunk group, then any pad group, before the input section at
+    /// its boundary, found by binary search rather than by walking every
+    /// placement.
     pub fn apply(&self, bin: &mut Bin) {
-        for section in &self.sections {
-            let mut prefix = Vec::with_capacity(section.counts.len() + 1);
-            prefix.push(0u64);
-            for &count in &section.counts {
+        let pad_outputs = self.pads.sections().iter().map(|pads| pads.output);
+        let mut outputs: Vec<OutputSectionId> = self
+            .sections
+            .iter()
+            .map(|s| s.output)
+            .chain(pad_outputs)
+            .collect();
+        outputs.sort_unstable();
+        outputs.dedup();
+        for output in outputs {
+            let thunks = self
+                .sections
+                .iter()
+                .find(|section| section.output == output);
+            let mut prefix = vec![0u64];
+            for &count in thunks.map_or(&[][..], |section| &section.counts) {
                 prefix.push(prefix.last().copied().unwrap() + count as u64 * self.stride);
             }
-            let total = prefix.last().copied().unwrap_or(0);
+            let pads = self.pads.section(output);
+            let total = prefix.last().copied().unwrap() + pads.map_or(0, |pads| pads.total());
             if total == 0 {
                 continue;
             }
             bin.placements.par_iter_mut().for_each(|placements| {
                 for placement in placements.iter_mut() {
-                    if placement.out_sec.output_section() != Some(section.output) {
+                    if placement.out_sec.output_section() != Some(output) {
                         continue;
                     }
-                    let groups = section
-                        .positions
-                        .partition_point(|&position| position <= placement.offset);
-                    placement.offset += prefix[groups];
+                    let offset = placement.offset;
+                    if let Some(section) = thunks {
+                        let groups = section.positions.partition_point(|&p| p <= offset);
+                        placement.offset += prefix[groups];
+                    }
+                    placement.offset += pads.map_or(0, |pads| pads.shift(offset, true));
                 }
             });
-            bin.outsecs.secs[section.output.index()].size += total;
+            bin.outsecs.secs[output.index()].size += total;
         }
+    }
+
+    /// Thunk bytes at or before island-free `offset` of `output`.
+    fn thunk_shift(&self, output: OutputSectionId, offset: u64) -> u64 {
+        (self
+            .sections
+            .iter()
+            .find(|section| section.output == output))
+        .map_or(0, |section| preceding_shift(section, offset, self.stride))
+    }
+
+    /// The address in `outsecs`, a layout these islands were applied to, of
+    /// island-free `offset` of `output` (the start of anything there).
+    fn address(&self, outsecs: &[OutputSection], output: OutputSectionId, offset: u64) -> u64 {
+        let pads = self.pads.shift(output, offset, true);
+        outsecs[output.index()].addr + offset + self.thunk_shift(output, offset) + pads
+    }
+
+    /// Each pad's target address and its own, in `outsecs`.
+    fn pad_addresses(&self, outsecs: &[OutputSection]) -> FxHashMap<u64, u64> {
+        let mut addresses = FxHashMap::default();
+        for section in self.pads.sections() {
+            let base = outsecs[section.output.index()].addr;
+            for (position, before, target) in section.pads() {
+                let pad = base + position + self.thunk_shift(section.output, position) + before;
+                addresses.insert(self.address(outsecs, section.output, target), pad);
+            }
+        }
+        addresses
     }
 
     fn group_addr(&self, outsecs: &[OutputSection], island: IslandRef) -> anyhow::Result<u64> {
@@ -142,7 +195,8 @@ impl Islands {
             .iter()
             .map(|&count| count as u64 * self.stride)
             .sum::<u64>();
-        Ok(outsecs[section.output.index()].addr + position + shift)
+        let pads = self.pads.shift(section.output, position, false);
+        Ok(outsecs[section.output.index()].addr + position + shift + pads)
     }
 
     /// Whether the entries the exact route leaves unused are too few to
@@ -151,7 +205,8 @@ impl Islands {
     pub fn slack_is_negligible(&self, route: &Route, outsecs: &[OutputSection]) -> bool {
         let reserved: usize = self.sections.iter().flat_map(|s| s.counts.iter()).sum();
         let needed: usize = route.counts.iter().flatten().sum();
-        let unused = reserved.saturating_sub(needed) as u64 * self.stride;
+        let unused = reserved.saturating_sub(needed) as u64 * self.stride
+            + (self.pads.count() - route.pads.count()) as u64 * PAD_SIZE;
         let sections: u64 = self
             .sections
             .iter()
@@ -169,7 +224,8 @@ impl Islands {
             ));
         }
         let mut shrunk = self.clone();
-        let mut changed = false;
+        let mut changed = route.pads != self.pads;
+        shrunk.pads = route.pads.clone();
         for (section, routed) in shrunk.sections.iter_mut().zip(&route.counts) {
             if section.counts.len() != routed.len() {
                 return Err(bald_error::internal(
@@ -361,6 +417,15 @@ pub fn plan(
         Some(_) => bald_elf_ppc32::THUNK_SIZE,
         None => VENEER_SIZE,
     };
+    // Every far branch's target may be reached by a veneer, so each one
+    // without a landing pad gets a pad up front.
+    let aarch64 = layout.arm.is_none() && layout.ppc32.is_none() && layout.ppc64.is_none();
+    let pads = if layout.bti && aarch64 {
+        let targets = by_file.iter().flatten().map(|call| call.target).collect();
+        Pads::plan(files, layout, targets)?
+    } else {
+        Pads::default()
+    };
     let allocated = bald_veneer_ranges::AllocatedRanges::new(layout.outsecs);
     outputs.sort_unstable_by_key(|output| output.get());
 
@@ -431,11 +496,13 @@ pub fn plan(
                         .local_target_offset(output, osec, call.target)
                         .filter(|&target_offset| target_offset < group_position)
                         .is_some_and(|target_offset| {
-                            let final_site =
-                                call.site + preceding_shift(&section, site_offset, stride);
+                            let final_site = call.site
+                                + preceding_shift(&section, site_offset, stride)
+                                + pads.shift(output, site_offset, true);
                             let final_target = osec.addr
                                 + target_offset
-                                + preceding_shift(&section, target_offset, stride);
+                                + preceding_shift(&section, target_offset, stride)
+                                + pads.shift(output, target_offset, true);
                             in_range(final_site, final_target, range as i64)
                         });
                     !known_direct
@@ -469,7 +536,12 @@ pub fn plan(
                     }
                     None => keys.len(),
                 };
-                let bytes = count as u64 * stride;
+                // Pads between the batch's first call and its group lengthen
+                // that branch as much as the group's own entries.
+                let pads_between = pads
+                    .shift(output, group_position, false)
+                    .saturating_sub(pads.shift(output, first_offset, true));
+                let bytes = count as u64 * stride + pads_between;
                 if bytes <= margin {
                     break (needed_calls, count);
                 }
@@ -516,6 +588,7 @@ pub fn plan(
             sections,
             stride,
             ppc64: layout.ppc64.is_some(),
+            pads,
         },
         bases,
         far: exact.then_some(by_file),
@@ -534,6 +607,8 @@ pub fn plan(
 pub struct Route {
     counts: Vec<Vec<usize>>,
     groups: Vec<RoutedGroup>,
+    /// The pads some veneer goes through.
+    pads: Pads,
 }
 
 /// One planned thunk group's out-of-range (site, target) branches, in
@@ -622,6 +697,9 @@ fn far_bases(
         for section in &islands.sections {
             let bytes = section.counts.iter().sum::<usize>() as u64 * islands.stride;
             grown[section.output.index()] += bytes;
+        }
+        for pads in islands.pads.sections() {
+            grown[pads.output.index()] += pads.total();
         }
         let mut moved = 0u64;
         for ((now, &(addr, size)), grown) in layout.outsecs.iter().zip(&plan.addresses).zip(grown) {
@@ -767,7 +845,18 @@ pub fn route(
             group.targets.len()
         };
     }
-    Ok(Some(Route { counts, groups }))
+    let addresses = islands.pad_addresses(layout.outsecs);
+    let used: FxHashSet<u64> = (groups.iter().flat_map(|group| &group.targets))
+        .copied()
+        .filter(|target| addresses.contains_key(target))
+        .collect();
+    let pads = (islands.pads)
+        .retain(|output, target| used.contains(&islands.address(layout.outsecs, output, target)));
+    Ok(Some(Route {
+        counts,
+        groups,
+        pads,
+    }))
 }
 
 /// One thunk group's (site, veneer) redirects and its veneers by target.
@@ -790,10 +879,11 @@ pub fn finalize(
         ));
     }
     // Groups are independent and already in (section, group) order.
+    let pads = islands.pad_addresses(outsecs);
     let groups = route
         .groups
         .par_iter()
-        .map(|group| group_routes(outsecs, islands, group, range))
+        .map(|group| group_routes(outsecs, islands, group, range, &pads))
         .collect::<Vec<_>>();
     let mut redirects = Vec::with_capacity(groups.len());
     for group in groups {
@@ -801,16 +891,30 @@ pub fn finalize(
         redirects.push(group_redirects);
         veneers.extend(group_veneers);
     }
+    // Each pad, `bti c; b target`, is a stub tagged in its target.
+    let mut pad_stubs: Vec<Veneer> = Vec::with_capacity(pads.len());
+    for (&target, &pad) in &pads {
+        if !in_range(pad + 4, target, range) {
+            return Err(bald_error::internal(format!(
+                "aarch64 landing pad at {pad:#x} is out of range of its target {target:#x}"
+            )));
+        }
+        pad_stubs.push(Veneer::new(pad, target | PAD_TAG));
+    }
+    pad_stubs.sort_unstable_by_key(|pad| pad.address);
+    veneers.extend(pad_stubs);
     *veneer_route = VeneerRoutes::from_parts(&redirects);
     Ok(())
 }
 
-/// A group's targets take slots in order of their first branch.
+/// A group's targets take slots in order of their first branch; a veneer to
+/// a target in `pads` branches to its pad instead.
 fn group_routes(
     outsecs: &[OutputSection],
     islands: &Islands,
     group: &RoutedGroup,
     range: i64,
+    pads: &FxHashMap<u64, u64>,
 ) -> anyhow::Result<GroupRoutes> {
     if group.targets.is_empty() {
         return Ok((Vec::new(), Vec::new()));
@@ -841,7 +945,7 @@ fn group_routes(
     }
     let mut group_veneers: Vec<Veneer> = slots
         .into_iter()
-        .map(|(target, address)| Veneer::new(address, target))
+        .map(|(target, address)| Veneer::new(address, *pads.get(&target).unwrap_or(&target)))
         .collect();
     group_veneers.sort_unstable_by_key(|veneer| veneer.target);
     Ok((redirects, group_veneers))

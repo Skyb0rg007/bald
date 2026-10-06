@@ -1,9 +1,14 @@
-//! `.note.gnu.property` merging and the CET requests that adjust it.
+//! `.note.gnu.property` merging and the CET and AArch64 branch-protection
+//! requests that adjust it.
 
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+use bald_aarch64_encoding::{
+    GNU_PROPERTY_AARCH64_FEATURE_1_AND, GNU_PROPERTY_AARCH64_FEATURE_1_BTI,
+    GNU_PROPERTY_AARCH64_FEATURE_1_GCS, GNU_PROPERTY_AARCH64_FEATURE_1_PAC,
+};
 use bald_args_elf::{CetOptions, CetReport};
 use bald_elf::{
     GNU_PROPERTY_X86_FEATURE_1_AND, GNU_PROPERTY_X86_FEATURE_1_IBT,
@@ -17,21 +22,25 @@ use bald_layout_types::GnuProperty;
 /// are guarantees about every byte of code in the image, so AND-class
 /// properties survive only when *every* input object supplies them; OR-class
 /// (ISA needed/used) accumulate. `-z ibt`/`-z shstk` and the ISA-level
-/// options then add their bits, as in ld and mold.
+/// options then add their bits, as in ld and mold; on AArch64 `-z force-bti`,
+/// `-z pac-plt` and `-z gcs=always|never` set or clear theirs, as in ld and
+/// lld.
 pub(crate) fn merge(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef<'_>],
     property_inputs: &[InputSectionId],
     cet: CetOptions,
     x86: bool,
+    aarch64: bool,
 ) -> Result<Vec<GnuProperty>> {
     // (value, distinct-file count, last file counted) per AND property.
     let mut and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>)> =
         FxHashMap::default();
     let mut or_props: FxHashMap<u32, u32> = FxHashMap::default();
-    // Per-file CET bits, only when -z cet-report asks who lacks them.
-    let report = x86 && cet.report != CetReport::None;
-    let mut cet_bits = if report {
+    // Per-file feature bits, only when a report asks who lacks them.
+    let (feature, reports) = feature_reports(cet, x86, aarch64);
+    let report = !reports.is_empty();
+    let mut feature_bits = if report {
         vec![0u32; files.len()]
     } else {
         Vec::new()
@@ -59,8 +68,8 @@ pub(crate) fn merge(
                     e.1 += 1;
                     e.2 = Some(fi);
                 }
-                if report && kind == GNU_PROPERTY_X86_FEATURE_1_AND {
-                    cet_bits[section.file().index()] |= value;
+                if report && kind == feature {
+                    feature_bits[section.file().index()] |= value;
                 }
             } else if is_or_property(kind) {
                 *or_props.entry(kind).or_insert(0) |= value;
@@ -85,8 +94,17 @@ pub(crate) fn merge(
             *props.entry(GNU_PROPERTY_X86_ISA_1_NEEDED).or_default() |= cet.isa_level;
         }
     }
+    if aarch64 {
+        let value = props.entry(GNU_PROPERTY_AARCH64_FEATURE_1_AND).or_default();
+        *value |= (u32::from(cet.force_bti) * GNU_PROPERTY_AARCH64_FEATURE_1_BTI)
+            | (u32::from(cet.pac_plt) * GNU_PROPERTY_AARCH64_FEATURE_1_PAC)
+            | (u32::from(cet.gcs == Some(true)) * GNU_PROPERTY_AARCH64_FEATURE_1_GCS);
+        if cet.gcs == Some(false) {
+            *value &= !GNU_PROPERTY_AARCH64_FEATURE_1_GCS;
+        }
+    }
     if report {
-        report_missing_cet(diagnostics, files, &cet_bits, cet.report)?;
+        report_missing(diagnostics, files, &feature_bits, &reports)?;
     }
     let mut props: Vec<GnuProperty> = props
         .into_iter()
@@ -97,27 +115,69 @@ pub(crate) fn merge(
     Ok(props)
 }
 
-/// `-z cet-report=warning|error`: name each input object that lacks the IBT
-/// or SHSTK marking, in input order.
-fn report_missing_cet(
+/// One requested report of inputs lacking a feature bit: the bit, its
+/// property name, the option asking, and how to report.
+type FeatureReport = (u32, &'static str, &'static str, CetReport);
+
+/// The feature word reports read (x86's or AArch64's `FEATURE_1_AND`) and
+/// the reports asked for: `-z cet-report` on x86; `-z bti-report` (or a
+/// warning under `-z force-bti`, as ld and lld give) and `-z gcs-report` on
+/// AArch64.
+fn feature_reports(cet: CetOptions, x86: bool, aarch64: bool) -> (u32, Vec<FeatureReport>) {
+    let mut reports = Vec::new();
+    if x86 {
+        if cet.report != CetReport::None {
+            reports.push((
+                GNU_PROPERTY_X86_FEATURE_1_IBT,
+                "GNU_PROPERTY_X86_FEATURE_1_IBT",
+                "cet-report",
+                cet.report,
+            ));
+            reports.push((
+                GNU_PROPERTY_X86_FEATURE_1_SHSTK,
+                "GNU_PROPERTY_X86_FEATURE_1_SHSTK",
+                "cet-report",
+                cet.report,
+            ));
+        }
+        return (GNU_PROPERTY_X86_FEATURE_1_AND, reports);
+    }
+    if aarch64 {
+        let bti = match cet.bti_report {
+            Some(report) => Some((report, "bti-report")),
+            None => cet.force_bti.then_some((CetReport::Warning, "force-bti")),
+        };
+        if let Some((report, option)) = bti.filter(|&(report, _)| report != CetReport::None) {
+            let name = "GNU_PROPERTY_AARCH64_FEATURE_1_BTI";
+            reports.push((GNU_PROPERTY_AARCH64_FEATURE_1_BTI, name, option, report));
+        }
+        if let Some(report) = cet.gcs_report.filter(|&report| report != CetReport::None) {
+            let name = "GNU_PROPERTY_AARCH64_FEATURE_1_GCS";
+            reports.push((
+                GNU_PROPERTY_AARCH64_FEATURE_1_GCS,
+                name,
+                "gcs-report",
+                report,
+            ));
+        }
+    }
+    (GNU_PROPERTY_AARCH64_FEATURE_1_AND, reports)
+}
+
+/// Name each input object that lacks a reported feature bit, in input order.
+fn report_missing(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef<'_>],
-    cet_bits: &[u32],
-    report: CetReport,
+    feature_bits: &[u32],
+    reports: &[FeatureReport],
 ) -> Result<()> {
     let mut errors = Vec::new();
-    for (file, &bits) in files.iter().zip(cet_bits) {
-        for (bit, name) in [
-            (GNU_PROPERTY_X86_FEATURE_1_IBT, "IBT"),
-            (GNU_PROPERTY_X86_FEATURE_1_SHSTK, "SHSTK"),
-        ] {
+    for (file, &bits) in files.iter().zip(feature_bits) {
+        for &(bit, name, option, report) in reports {
             if bits & bit != 0 {
                 continue;
             }
-            let message = format!(
-                "{}: -z cet-report: missing GNU_PROPERTY_X86_FEATURE_1_{name}",
-                file.name
-            );
+            let message = format!("{}: -z {option}: missing {name}", file.name);
             match report {
                 CetReport::Warning => diagnostics.warn(format_args!("{message}")),
                 CetReport::Error => errors.push(message),

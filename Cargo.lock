@@ -25,6 +25,7 @@ name = "bald"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-encoding",
  "bald-arena-counter",
  "bald-args",
  "bald-args-common",
@@ -1994,6 +1995,7 @@ name = "bald-layout-bin"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-encoding",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-arithmetic",
@@ -2768,6 +2770,7 @@ dependencies = [
  "bald-reloc-scan-ppc64",
  "bald-veneer-bins",
  "bald-veneer-calls",
+ "bald-veneer-pads",
  "bald-veneer-ranges",
  "bald-veneer-routes",
  "rayon",
@@ -4512,6 +4515,7 @@ name = "bald-output-dyn-tables"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-encoding",
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-ppc32",
@@ -4815,6 +4819,7 @@ dependencies = [
  "bald-output-build",
  "bald-output-bytes",
  "bald-output-plt-ppc64",
+ "bald-veneer-pads",
  "bytemuck",
 ]
 
@@ -6509,6 +6514,19 @@ dependencies = [
  "bald-ppc64-calls",
  "bald-reloc-scan-ppc32",
  "bald-veneer-bins",
+]
+
+[[package]]
+name = "bald-veneer-pads"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-encoding",
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-veneer-calls",
+ "rayon",
 ]
 
 [[package]]

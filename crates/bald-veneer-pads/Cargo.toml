@@ -1,0 +1,16 @@
+[package]
+name = "bald-veneer-pads"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
+bald-elf = { path = "../bald-elf" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-veneer-calls = { path = "../bald-veneer-calls" }
+rayon.workspace = true
+
+[lints]
+workspace = true

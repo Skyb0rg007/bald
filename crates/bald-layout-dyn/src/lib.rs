@@ -59,9 +59,11 @@ pub struct DynamicOutputOptions<'a> {
     pub text: bool,
     /// `-z rodynamic`: `.dynamic` is read-only and has no DT_DEBUG slot.
     pub rodynamic: bool,
-    /// Landing pads in the x86 PLT: the merged output claims IBT, or
+    /// Landing pads in the PLT: the merged output claims IBT or BTI, or
     /// `-z ibtplt` asked for them.
     pub ibt_plt: bool,
+    /// `-z pac-plt`: AArch64 PLT entries authenticate their target.
+    pub pac_plt: bool,
     pub spare_dynamic_tags: u64,
 }
 

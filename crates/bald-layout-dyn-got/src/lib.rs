@@ -116,11 +116,12 @@ pub fn configure_got_section(
 
 /// Dynamic tags a PLT brings beyond the common four: ppc64's
 /// `DT_PPC64_GLINK` (lazy binding needs it) and ELFv2's `DT_PPC64_OPT`,
-/// ppc32's `DT_PPC_GOT`.
-pub const fn plt_tags(arch: Arch) -> u64 {
+/// ppc32's `DT_PPC_GOT`, AArch64's `DT_AARCH64_BTI_PLT` and `_PAC_PLT`.
+pub const fn plt_tags(arch: Arch, pads: bool, pac: bool) -> u64 {
     match arch {
         Arch::Ppc64 => 2,
         Arch::Ppc64V1 | Arch::Ppc32 => 1,
+        Arch::Aarch64 | Arch::Aarch64Be => pads as u64 + pac as u64,
         _ => 0,
     }
 }

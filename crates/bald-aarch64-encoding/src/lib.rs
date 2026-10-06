@@ -1,5 +1,6 @@
-//! Instruction fields shared by ELF, Mach-O and COFF. Callers own relocation
-//! arithmetic, range checks, opcode selection and implicit-addend semantics.
+//! Instruction fields shared by ELF, Mach-O and COFF, and the ELF branch
+//! protection (BTI/PAC/GCS) markings. Callers own relocation arithmetic,
+//! range checks, opcode selection and implicit-addend semantics.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -26,6 +27,30 @@ pub const fn adr_immediate(instruction: u32) -> i64 {
     let encoded = (((instruction >> 5) & 0x7ffff) << 2) | ((instruction >> 29) & 3);
     ((encoded as i64) << 43) >> 43
 }
+
+/// `bti c`: a landing pad for calls and for `br x16`/`br x17`.
+pub const BTI_C: u32 = 0xd503_245f;
+/// `autia1716`: authenticate x17 with modifier x16 (a `-z pac-plt` entry).
+pub const AUTIA1716: u32 = 0xd503_219f;
+pub const NOP: u32 = 0xd503_201f;
+
+/// Whether a `br x16` may land on `instruction` in a BTI-guarded page:
+/// `bti c`, `bti j`, `bti jc`, or `paciasp`/`pacibsp`, which Linux runs as
+/// implicit `bti c` (SCTLR_EL1.BT0 clear).
+pub const fn is_landing_pad(instruction: u32) -> bool {
+    matches!(
+        instruction,
+        BTI_C | 0xd503_249f | 0xd503_24df | 0xd503_233f | 0xd503_237f
+    )
+}
+
+// AArch64 `.note.gnu.property` feature bits and the PLT's dynamic tags.
+pub const GNU_PROPERTY_AARCH64_FEATURE_1_AND: u32 = 0xc000_0000;
+pub const GNU_PROPERTY_AARCH64_FEATURE_1_BTI: u32 = 1;
+pub const GNU_PROPERTY_AARCH64_FEATURE_1_PAC: u32 = 2;
+pub const GNU_PROPERTY_AARCH64_FEATURE_1_GCS: u32 = 4;
+pub const DT_AARCH64_BTI_PLT: i64 = 0x7000_0001;
+pub const DT_AARCH64_PAC_PLT: i64 = 0x7000_0003;
 
 #[cfg(test)]
 mod tests {

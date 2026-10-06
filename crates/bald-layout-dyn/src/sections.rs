@@ -110,7 +110,10 @@ pub(super) fn configure_dynamic_sections(
         iplt,
         plan.ifunc,
         opts.arch,
-        opts.ibt_plt,
+        PltProtection {
+            pads: opts.ibt_plt,
+            pac: opts.pac_plt,
+        },
     );
     let init_fini = configure_init_fini(outsecs, resolution, opts.init, opts.fini, opts.arch);
     let (dt_flags, dt_flags_1) = configure_dynamic_flags(
@@ -139,7 +142,9 @@ pub(super) fn configure_dynamic_sections(
         opts.rodynamic,
         // Plus the target's own PLT tags (ppc64's GLINK and OPT, ppc32's GOT).
         opts.spare_dynamic_tags
-            + u64::from(plt.sections.is_some()) * bald_layout_dyn_got::plt_tags(opts.arch),
+            + plt.sections.map_or(0, |plt| {
+                bald_layout_dyn_got::plt_tags(opts.arch, plt.ibt, plt.pac)
+            }),
     );
 
     DynInfo {
@@ -343,14 +348,23 @@ fn configure_dynamic_relocations(
     RelocationSections { dynamic, relative }
 }
 
+/// What the PLT's entries guard against: landing pads (IBT, BTI) and
+/// AArch64 pointer authentication.
+#[derive(Clone, Copy)]
+struct PltProtection {
+    pads: bool,
+    pac: bool,
+}
+
 fn configure_plt_relocations(
     metadata: &DynamicMetadata,
     outsecs: &mut OutSecs,
     iplt: &IpltTable,
     routing: IfuncRouting,
     arch: Arch,
-    ibt: bool,
+    protection: PltProtection,
 ) -> PltLayout {
+    let ibt = protection.pads;
     let word = arch.word_size();
     let rel_bytes = arch.reloc_entry_size();
     let ifunc_count = if routing.in_jmprel {
@@ -397,7 +411,15 @@ fn configure_plt_relocations(
         Arch::Ppc64V1 => bald_elf_ppc64::v1_plt_header_size(plt_count),
         _ => arch.plt0_size() + stub,
     };
-    section.size = header_size - stub + plt_count * arch.plt_entry_size();
+    // AArch64's `bti c` and `autia1716` do not fit the 16-byte entry; like
+    // GNU ld, every entry then takes 24 bytes.
+    let aarch64 = arch.is_aarch64();
+    let entry_size = if aarch64 && (protection.pads || protection.pac) {
+        24
+    } else {
+        arch.plt_entry_size()
+    };
+    section.size = header_size - stub + plt_count * entry_size;
     section.size += u64::from(arch == Arch::Ppc64) * bald_elf_ppc64::plt_notoc_shift(plt_count);
     // It doubles as the `.got.plt` the other targets keep: DT_PLTGOT names it.
     if sparc {
@@ -409,8 +431,9 @@ fn configure_plt_relocations(
                 got: plt,
                 relocations: rela_plt,
                 header_size,
-                entry_size: arch.plt_entry_size(),
+                entry_size,
                 ibt: false,
+                pac: false,
             }),
         };
     }
@@ -429,8 +452,9 @@ fn configure_plt_relocations(
             got: got_plt,
             relocations: rela_plt,
             header_size,
-            entry_size: arch.plt_entry_size(),
-            ibt: ibt && matches!(arch, Arch::X86_64 | Arch::X86),
+            entry_size,
+            ibt: ibt && (aarch64 || matches!(arch, Arch::X86_64 | Arch::X86)),
+            pac: protection.pac && aarch64,
         }),
     }
 }

@@ -389,6 +389,17 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         "x86-64-v2" => z.flags.cet.isa_level |= bald_elf::GNU_PROPERTY_X86_ISA_1_V2,
         "x86-64-v3" => z.flags.cet.isa_level |= bald_elf::GNU_PROPERTY_X86_ISA_1_V3,
         "x86-64-v4" => z.flags.cet.isa_level |= bald_elf::GNU_PROPERTY_X86_ISA_1_V4,
+        "force-bti" => z.flags.cet.force_bti = true,
+        "pac-plt" => z.flags.cet.pac_plt = true,
+        "gcs=always" => z.flags.cet.gcs = Some(true),
+        "gcs=never" => z.flags.cet.gcs = Some(false),
+        "gcs=implicit" => z.flags.cet.gcs = None,
+        s if s.starts_with("bti-report") => {
+            z.flags.cet.bti_report = Some(feature_report(s, &s["bti-report".len()..])?);
+        }
+        s if s.starts_with("gcs-report") => {
+            z.flags.cet.gcs_report = Some(feature_report(s, &s["gcs-report".len()..])?);
+        }
         "rewrite-endbr" => z.flags.cet.rewrite_endbr = true,
         "norewrite-endbr" => z.flags.cet.rewrite_endbr = false,
         "text" => z.flags.text = true,
@@ -416,6 +427,18 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         other => bail!("unknown -z option: {other}"),
     }
     Ok(())
+}
+
+/// The `=none|warning|error` of `-z bti-report` or `-z gcs-report`; GNU ld
+/// reads the bare option as `=warning`.
+fn feature_report(option: &str, value: &str) -> Result<bald_args_elf::CetReport> {
+    use bald_args_elf::CetReport;
+    Ok(match value {
+        "" | "=warning" => CetReport::Warning,
+        "=none" => CetReport::None,
+        "=error" => CetReport::Error,
+        _ => bail!("unknown -z option: {option}"),
+    })
 }
 
 /// Parse a segment protection: some of `r`, `w`, `x`, or `-`/`none`.

@@ -233,7 +233,8 @@ pub fn referenced_in<'link>(
             .relocations
             .veneers
             .iter()
-            .map(|veneer| veneer.target),
+            // A BTI pad's target carries its tag in the low bits.
+            .map(|veneer| veneer.target & !3),
     );
     referenced(EndbrLayout {
         keep_globals: &keep_globals,

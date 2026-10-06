@@ -69,6 +69,9 @@ pub struct TableLayout<'a> {
     pub dyn_count: u64,
     /// `DT_PPC64_OPT`'s `PPC64_OPT_MULTI_TOC` (see `DynamicMetadata`).
     pub ppc64_multi_toc: bool,
+    /// The AArch64 PLT's landing pads and pointer authentication, announced
+    /// by `DT_AARCH64_BTI_PLT` and `DT_AARCH64_PAC_PLT` as GNU ld and lld do.
+    pub plt_protection: (bool, bool),
 }
 
 #[inline]
@@ -236,6 +239,15 @@ pub fn write(
             if arch == Arch::Ppc64 {
                 let opt = u64::from(layout.ppc64_multi_toc) * bald_elf_ppc64::PPC64_OPT_MULTI_TOC;
                 push(&mut entries, bald_elf_ppc64::DT_PPC64_OPT, opt);
+            }
+        }
+        if arch.is_aarch64() {
+            let (pads, pac) = layout.plt_protection;
+            if pads {
+                push(&mut entries, bald_aarch64_encoding::DT_AARCH64_BTI_PLT, 0);
+            }
+            if pac {
+                push(&mut entries, bald_aarch64_encoding::DT_AARCH64_PAC_PLT, 0);
             }
         }
     }

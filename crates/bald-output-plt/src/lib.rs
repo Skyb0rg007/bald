@@ -177,13 +177,20 @@ fn write_plt_i386_ibt(
 /// stub per import, each loading its function's address from a .got.plt slot
 /// and branching. The slots get JUMP_SLOT relocations; in lazy mode they
 /// start pointing at PLT0 so the first call resolves through the loader.
+///
+/// A BTI image (`pads`) starts PLT0 and every entry with `bti c`: entries
+/// `br x17` into PLT0, and an entry is an import's canonical address or a
+/// veneer's target. `-z pac-plt` (`pac`) authenticates the loaded address
+/// with `autia1716` before the branch. Either makes entries 24 bytes, laid
+/// out as GNU ld and lld do.
 pub fn write_plt_aarch64(
     out: &mut [u8],
     symbols: PltSymbols<'_>,
-    plt: &OutputSection,
-    gp: &OutputSection,
-    rp: &OutputSection,
+    [plt, gp, rp]: [&OutputSection; 3],
+    pads: bool,
+    pac: bool,
 ) {
+    use bald_aarch64_encoding::{AUTIA1716, BTI_C, NOP};
     // ADRP immediate: page delta >>12, split immlo(30:29)/immhi(23:5).
     let adrp = |rd: u32, from: u64, to: u64| -> u32 {
         let v = ((to as i64 & !0xfff) - (from as i64 & !0xfff)) >> 12;
@@ -198,27 +205,42 @@ pub fn write_plt_aarch64(
         0x9100_0000 | rd | (rn << 5) | (((off & 0xfff) as u32) << 10)
     };
 
-    // PLT0 targets .got.plt[2] (the loader-filled resolver).
-    let p0 = plt.offset as usize;
-    let got2 = gp.addr + 2 * 8;
-    let a0 = plt.addr;
-    write32(out, p0, 0xa9bf_7bf0); // stp x16, x30, [sp, #-16]!
-    write32(out, p0 + 4, adrp(16, a0 + 4, got2));
-    write32(out, p0 + 8, ldr(17, 16, got2));
-    write32(out, p0 + 12, add(16, 16, got2));
-    write32(out, p0 + 16, 0xd61f_0220); // br x17
-    for k in 0..3 {
-        write32(out, p0 + 20 + k * 4, 0xd503_201f); // nop
+    fn put(out: &mut [u8], at: usize, words: &[u32]) {
+        for (k, &word) in words.iter().enumerate() {
+            write32(out, at + k * 4, word);
+        }
     }
+    // `bti c` leads PLT0 and each entry; what follows shifts by its slot.
+    let lead = usize::from(pads);
 
+    // PLT0 targets .got.plt[2] (the loader-filled resolver).
+    let got2 = gp.addr + 2 * 8;
+    let mut plt0 = [BTI_C, NOP, NOP, NOP, NOP, NOP, NOP, NOP];
+    let stp_addr = plt.addr + 4 * lead as u64;
+    plt0[lead..lead + 5].copy_from_slice(&[
+        0xa9bf_7bf0, // stp x16, x30, [sp, #-16]!
+        adrp(16, stp_addr + 4, got2),
+        ldr(17, 16, got2),
+        add(16, 16, got2),
+        0xd61f_0220, // br x17
+    ]);
+    put(out, plt.offset as usize, &plt0);
+
+    let entry_size = if pads || pac { 24 } else { 16 };
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
-        let entry_addr = plt.addr + 32 + i as u64 * 16;
+        let entry_addr = plt.addr + 32 + i as u64 * entry_size;
         let slot_addr = gp.addr + (3 + i as u64) * 8;
-        let e = (plt.offset + 32 + i as u64 * 16) as usize;
-        write32(out, e, adrp(16, entry_addr, slot_addr));
-        write32(out, e + 4, ldr(17, 16, slot_addr));
-        write32(out, e + 8, add(16, 16, slot_addr));
-        write32(out, e + 12, 0xd61f_0220); // br x17
+        let e = (plt.offset + 32 + i as u64 * entry_size) as usize;
+        let mut entry = [BTI_C, NOP, NOP, NOP, NOP, NOP];
+        entry[lead..lead + 3].copy_from_slice(&[
+            adrp(16, entry_addr + 4 * lead as u64, slot_addr),
+            ldr(17, 16, slot_addr),
+            add(16, 16, slot_addr),
+        ]);
+        let branch = lead + 3 + usize::from(pac);
+        entry[lead + 3] = AUTIA1716; // replaced by the branch without PAC
+        entry[branch] = 0xd61f_0220; // br x17
+        put(out, e, &entry[..entry_size as usize / 4]);
         // Lazy slot: initially points at PLT0 so the first call resolves.
         write64(out, (gp.offset + (3 + i as u64) * 8) as usize, plt.addr);
         let r = symbols.jump_slot(Arch::Aarch64, gidx, slot_addr, 0);

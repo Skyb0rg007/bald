@@ -146,6 +146,7 @@ pub struct DynamicLayout<'a> {
     pub plt_map: &'a FxHashMap<GlobalId, PltSlotId>,
     pub plt_sec: Option<OutputSectionId>,
     pub plt_header_size: u64,
+    pub plt_entry_size: u64,
     /// A loader will run: a library, or an executable with an interpreter.
     pub loader: bool,
 }
@@ -159,8 +160,7 @@ impl DynamicLayout<'_> {
             // Past the small entries, SPARC's come in blocks.
             return Some(section.addr + bald_elf_sparc64::plt_entry_offset(entry.get() as u64));
         }
-        let size = self.arch.plt_entry_size();
-        Some(section.addr + self.plt_header_size + entry.byte_offset(size))
+        Some(section.addr + self.plt_header_size + entry.byte_offset(self.plt_entry_size))
     }
 
     /// The PLT entry of `global` when it is a preemptible export, which a
@@ -271,6 +271,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 plt_map: &dynamic.metadata.plt_map,
                 plt_sec: dynamic.layout.plt.map(|plt| plt.code),
                 plt_header_size: dynamic.layout.plt.map_or(0, |plt| plt.header_size),
+                plt_entry_size: dynamic.layout.plt.map_or(0, |plt| plt.entry_size),
                 loader: dynamic.metadata.shared || dynamic.layout.interp_sec.is_some(),
             }),
             deletions: &layout.relocations.deletions,

@@ -65,6 +65,7 @@ libc.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]
+bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 serde_json = "1"
 bald-pe-driver-lto = { path = "../bald-pe-driver-lto" }
 bald-coff = { path = "../bald-coff" }
@@ -102,6 +103,10 @@ path = "tests/sparc64.rs"
 [[test]]
 name = "aarch64"
 path = "tests/aarch64/core.rs"
+
+[[test]]
+name = "aarch64_branch_protection"
+path = "tests/aarch64/branch_protection.rs"
 
 [[test]]
 name = "aarch64_errata"

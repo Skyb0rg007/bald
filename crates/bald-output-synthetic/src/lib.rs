@@ -23,7 +23,8 @@ pub struct IpltLayout<'a> {
     pub resolvers: &'a [u64],
     pub pic: bool,
     pub got_base: u64,
-    /// The output claims IBT, so an address-taken stub needs a landing pad.
+    /// The output claims IBT or BTI, so an address-taken stub needs a
+    /// landing pad.
     pub ibt: bool,
     /// `--no-apply-dynamic-relocs`: the slots, which IRELATIVE fills, stay
     /// zero.
@@ -188,24 +189,23 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             }
         } else if layout.arch.is_aarch64() {
             // adrp x16, page(slot); ldr x17, [x16, #:lo12:slot];
-            // add x16, x16, #:lo12:slot; br x17.
-            let page = ((slot_addr as i64 & !0xfff) - (stub_addr as i64 & !0xfff)) >> 12;
-            write32(
-                out,
-                stub,
-                bald_aarch64_encoding::patch_adr(0x9000_0010, page),
-            ); // adrp x16
-            write32(
-                out,
-                stub + 4,
-                0xf940_0211 | ((((slot_addr & 0xfff) >> 3) as u32) << 10),
-            ); // ldr x17,[x16,#lo12]
-            write32(
-                out,
-                stub + 8,
-                0x9100_0210 | (((slot_addr & 0xfff) as u32) << 10),
-            ); // add x16,x16,#lo12
-            write32(out, stub + 12, 0xd61f_0220); // br x17
+            // add x16, x16, #:lo12:slot; br x17. A stub can be an IFUNC's
+            // canonical address, so a BTI image opens it with `bti c` and
+            // drops the `add` (no lazy resolver reads x16 here).
+            let page_addr = stub_addr + u64::from(layout.ibt) * 4;
+            let page = ((slot_addr as i64 & !0xfff) - (page_addr as i64 & !0xfff)) >> 12;
+            let adrp = bald_aarch64_encoding::patch_adr(0x9000_0010, page); // adrp x16
+            let ldr = 0xf940_0211 | ((((slot_addr & 0xfff) >> 3) as u32) << 10); // ldr x17,[x16,#lo12]
+            let add = 0x9100_0210 | (((slot_addr & 0xfff) as u32) << 10); // add x16,x16,#lo12
+            let br = 0xd61f_0220; // br x17
+            let words = if layout.ibt {
+                [bald_aarch64_encoding::BTI_C, adrp, ldr, br]
+            } else {
+                [adrp, ldr, add, br]
+            };
+            for (k, word) in words.into_iter().enumerate() {
+                write32(out, stub + k * 4, word);
+            }
         } else if layout.arch == Arch::S390x {
             // mold's PLT-GOT entry: larl %r1, slot; lg %r1, 0(%r1); br %r1.
             let larl = (slot_addr.wrapping_sub(stub_addr) as i64 >> 1) as u32;
@@ -340,6 +340,14 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
             let (to, kind) = (target & !(1 << 63 | 3), target & 3);
             let (code, len) = bald_output_plt_ppc64::thunk_code(addr, to, kind, toc);
             out[o..o + len].copy_from_slice(&code[..len]);
+            continue;
+        }
+        // A BTI landing pad for a target without one: `bti c; b target`.
+        if target & bald_veneer_pads::PAD_TAG != 0 {
+            let code = bald_veneer_pads::pad_code(addr, target & !bald_veneer_pads::PAD_TAG);
+            for (k, word) in code.into_iter().enumerate() {
+                write32(out, o + k * 4, word);
+            }
             continue;
         }
         let page = ((target as i64 & !0xfff) - (addr as i64 & !0xfff)) >> 12;

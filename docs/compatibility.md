@@ -126,7 +126,8 @@ their own sections below.
 - `-z execstack-if-needed` (mold): the stack is executable only if an input's
   `.note.GNU-stack` requests it, without a warning. A later `-z noexecstack`
   does not undo it; `-z execstack` still forces it.
-- `.note.gnu.property` merging (CET IBT/SHSTK AND-merged) with
+- `.note.gnu.property` merging (CET IBT/SHSTK AND-merged; AArch64 BTI, PAC
+  and GCS under [AArch64 ELF](#aarch64-elf)) with
   PT_GNU_PROPERTY, 12-byte entries on ELF32. An IBT output gets landing pads
   at every linker-made branch target: mold's x86-64 PLT (`endbr64; mov
   $n,%r11d; jmp *slot`, 32-byte PLT0, lazy slots enter through PLT0), the
@@ -733,6 +734,20 @@ thunk islands distributed through `.text`, so `.text` size is unbounded.
   a stub.
 - Both are off by default, turned off by `--no-fix-cortex-a53-843419` and
   `--no-fix-cortex-a53-835769`, ignored by `-r`, and cost nothing when unused.
+- **Branch protection.** `.note.gnu.property`'s
+  `GNU_PROPERTY_AARCH64_FEATURE_1_AND` (BTI, PAC, GCS) is AND-merged. A BTI
+  output gives every indirect-branch target the linker makes a `bti c`:
+  PLT0, every PLT entry (24 bytes, as in GNU ld), IFUNC stubs, and a pad
+  (`bti c; b target`) before the input section of any veneer target lacking
+  a landing pad (as lld; compilers omit them from functions only called
+  directly). It also writes `DT_AARCH64_BTI_PLT`. `-z pac-plt`
+  authenticates the loaded address with `autia1716` before each entry's
+  branch, writes `DT_AARCH64_PAC_PLT` and marks the output PAC. `-z
+  force-bti` marks the output BTI and warns for each input lacking it;
+  `-z bti-report[=none|warning|error]` reports those inputs (bare means
+  `warning`, as in GNU ld). `-z gcs=always|never|implicit` forces, clears
+  or merges the GCS bit; `-z gcs-report=` reports inputs lacking it.
+  `-z gcs-report-dynamic` is not supported.
 
 ## RISC-V ELF
 

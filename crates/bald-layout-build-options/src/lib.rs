@@ -54,6 +54,7 @@ pub fn bin_finish_options<'opts>(
             opts.target.arch,
             bald_elf::Arch::X86_64 | bald_elf::Arch::X86
         ),
+        aarch64: opts.target.arch.is_aarch64(),
         elf32: opts.target.arch.is_32bit(),
     }
 }
@@ -154,7 +155,13 @@ where
             dt_flags: opts.dynamic.dt_flags,
             text: opts.dynamic.text,
             rodynamic: opts.dynamic.rodynamic,
-            ibt_plt: opts.image.cet.ibt_plt,
+            // `-z ibtplt` is x86's; AArch64's pads follow the merged BTI bit.
+            ibt_plt: opts.image.cet.ibt_plt
+                && matches!(
+                    opts.target.arch,
+                    bald_elf::Arch::X86_64 | bald_elf::Arch::X86
+                ),
+            pac_plt: opts.image.cet.pac_plt && opts.target.arch.is_aarch64(),
             spare_dynamic_tags: opts.dynamic.spare_dynamic_tags,
         },
         script: opts.script.sections,

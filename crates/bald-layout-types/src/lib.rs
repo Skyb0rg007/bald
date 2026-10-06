@@ -258,10 +258,13 @@ pub struct PltSections {
     pub relocations: OutputSectionId,
     /// PLT0's size: an x86-64 IBT PLT grows it to 32 bytes.
     pub header_size: u64,
-    /// One entry's size: 16, but 20 on SH-4.
+    /// One entry's size: 16, but 20 on SH-4 and 24 for AArch64 `bti`/PAC.
     pub entry_size: u64,
-    /// Entries start with a landing pad and resolve lazily through PLT0.
+    /// Entries start with a landing pad (`endbr`, `bti c`); on x86 they
+    /// resolve lazily through PLT0.
     pub ibt: bool,
+    /// AArch64 entries authenticate their target (`-z pac-plt`).
+    pub pac: bool,
 }
 
 impl PltSections {
@@ -901,8 +904,9 @@ pub struct MetadataLayout {
     pub gnu_property: Option<MetadataSection<Vec<GnuProperty>>>,
     /// Merged RISC-V file attributes and their synthetic output section.
     pub riscv_attributes: Option<MetadataSection<Vec<u8>>>,
-    /// The merged output promises IBT, so every stub needs a landing pad.
-    pub x86_ibt: bool,
+    /// The merged output promises IBT (x86) or BTI (AArch64), so every stub
+    /// needs a landing pad.
+    pub landing_pads: bool,
 }
 
 pub struct Layout<'link> {

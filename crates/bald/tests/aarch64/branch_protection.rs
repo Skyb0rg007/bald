@@ -1,0 +1,500 @@
+//! AArch64 branch protection: BTI landing pads in linker-made code, `-z
+//! pac-plt`, and the options that force, clear or report the
+//! `.note.gnu.property` feature bits.
+//!
+//! A BTI image faults when an indirect branch lands anywhere but a landing
+//! pad, and the PLT is reached that way: each entry `br x17`s into PLT0 on a
+//! lazy call, and an entry is an import's canonical address in a non-PIE
+//! executable. Running needs a BTI-aware loader (glibc 2.32+) and a CPU or
+//! QEMU that enforces it, so these tests check the shapes GNU ld and lld
+//! produce.
+
+use bald_test_support_base::elf_tools::{
+    available, bald_ok, clang_object, readelf_stdout, sym_addr,
+};
+use bald_test_support_elf::aarch64::*;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const BTI: u32 = 1;
+const PAC: u32 = 2;
+const GCS: u32 = 4;
+const BTI_C: u32 = 0xd503_245f;
+const AUTIA1716: u32 = 0xd503_219f;
+const BR_X17: u32 = 0xd61f_0220;
+const STP_X16_X30: u32 = 0xa9bf_7bf0;
+
+/// An assembler `.note.gnu.property` carrying AArch64 feature bits.
+fn note(bits: u32) -> String {
+    format!(
+        r#"
+    .section .note.gnu.property,"a"
+    .p2align 3
+    .long 4, 16, 5
+    .asciz "GNU"
+    .long 0xc0000000, 4, {bits}, 0
+"#
+    )
+}
+
+fn object(t: &A, name: &str, bits: Option<u32>, body: &str) -> PathBuf {
+    let text = format!("{}\n{body}", bits.map(note).unwrap_or_default());
+    clang_object(&t.path(name), &text, &["-target", "aarch64-linux-gnu"])
+}
+
+/// A shared library exporting `ext` and `ext2`, and an executable calling
+/// both through the PLT and taking `ext`'s address (its canonical PLT entry).
+fn inputs(t: &A, bits: Option<u32>) -> (PathBuf, PathBuf) {
+    let lib = object(
+        t,
+        "lib.s",
+        Some(BTI | PAC | GCS),
+        r#"
+    .text
+    .globl ext, ext2
+    .type ext, %function
+    .type ext2, %function
+ext:
+    bti c
+    mov w0, #1
+    ret
+ext2:
+    bti c
+    mov w0, #2
+    ret
+"#,
+    );
+    let so = t.path("libx.so");
+    bald_ok(&so, &["-shared", "-soname", "libx.so"], &[&lib]);
+    let name = bits.map_or("plain.s".to_string(), |bits| format!("marked{bits}.s"));
+    let main = object(
+        t,
+        &name,
+        bits,
+        r#"
+    .text
+    .globl _start
+    .type _start, %function
+_start:
+    bti c
+    bl ext
+    bl ext2
+    adrp x0, ext_ptr
+    ldr x0, [x0, :lo12:ext_ptr]
+    blr x0
+    b .
+    .data
+    .p2align 3
+ext_ptr:
+    .xword ext
+"#,
+    );
+    (main, so)
+}
+
+fn link(t: &A, out: &str, args: &[&str], inputs: &[&Path]) -> PathBuf {
+    let exe = t.path(out);
+    let mut all = vec!["-no-pie", "--dynamic-linker", "/lib/ld-linux-aarch64.so.1"];
+    all.extend_from_slice(args);
+    bald_ok(&exe, &all, inputs);
+    exe
+}
+
+/// A section's address and bytes, found through `readelf -S`.
+fn section(image: &Path, name: &str) -> Option<(u64, Vec<u8>)> {
+    let text = readelf_stdout(&["-S", "-W"], image);
+    let line = text
+        .lines()
+        .find(|line| line.split_whitespace().any(|column| column == name))?;
+    let columns: Vec<&str> = line.split(']').nth(1)?.split_whitespace().collect();
+    let hex = |at: usize| u64::from_str_radix(columns[at], 16).unwrap();
+    let (address, offset, size) = (hex(2), hex(3) as usize, hex(4) as usize);
+    let file = std::fs::read(image).unwrap();
+    Some((address, file[offset..offset + size].to_vec()))
+}
+
+fn words(bytes: &[u8]) -> Vec<u32> {
+    let (words, _) = bytes.as_chunks::<4>();
+    words.iter().map(|&word| u32::from_le_bytes(word)).collect()
+}
+
+/// The output's GNU_PROPERTY_AARCH64_FEATURE_1_AND bits; zero without one.
+fn features(image: &Path) -> u32 {
+    let Some((_, note)) = section(image, ".note.gnu.property") else {
+        return 0;
+    };
+    let words = words(&note);
+    // namesz, descsz, type, "GNU\0", then (pr_type, pr_datasz, value, pad).
+    let mut at = 4;
+    while at + 2 < words.len() {
+        if words[at] == 0xc000_0000 {
+            return words[at + 2];
+        }
+        at += 2 + (words[at + 1] as usize).div_ceil(8) * 2;
+    }
+    0
+}
+
+fn dynamic_tags(image: &Path) -> String {
+    readelf_stdout(&["-d", "-W"], image)
+}
+
+fn plt(image: &Path) -> Vec<u32> {
+    words(&section(image, ".plt").expect("no .plt").1)
+}
+
+#[test]
+fn bti_images_pad_the_plt_and_announce_it() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let (main, so) = inputs(&t, Some(BTI | PAC | GCS));
+    let exe = link(&t, "bti", &[], &[&main, &so]);
+    assert_eq!(features(&exe), BTI | PAC | GCS);
+    let words = plt(&exe);
+    // PLT0 opens with the pad entries branch to, then GNU ld's trampoline;
+    // the two entries take 24 bytes each, each opening with a pad.
+    assert_eq!(words.len(), (32 + 2 * 24) / 4, "{words:08x?}");
+    assert_eq!(&words[..2], &[BTI_C, STP_X16_X30], "{words:08x?}");
+    assert_eq!(words[5], BR_X17, "{words:08x?}");
+    for entry in words[8..].chunks(6) {
+        assert_eq!(entry[0], BTI_C, "{words:08x?}");
+        assert_eq!(entry[4], BR_X17, "{words:08x?}");
+    }
+    let tags = dynamic_tags(&exe);
+    assert!(tags.contains("0x0000000070000001"), "{tags}");
+    assert!(!tags.contains("0x0000000070000003"), "{tags}");
+    // Calls and the address taken reach the entries' first byte (the pad).
+    let (plt_addr, _) = section(&exe, ".plt").unwrap();
+    let (_, data) = section(&exe, ".data").unwrap();
+    let ext_ptr = u64::from_le_bytes(data[..8].try_into().unwrap());
+    assert!(
+        [plt_addr + 32, plt_addr + 56].contains(&ext_ptr),
+        "canonical address {ext_ptr:#x} is not an entry of the PLT at {plt_addr:#x}"
+    );
+
+    // An input without BTI keeps GNU ld's unpadded 16-byte entries.
+    let (plain, _) = inputs(&t, None);
+    let exe = link(&t, "plain", &[], &[&plain, &so]);
+    assert_eq!(features(&exe), 0);
+    let words = plt(&exe);
+    assert_eq!(words.len(), (32 + 2 * 16) / 4, "{words:08x?}");
+    assert_eq!(words[0], STP_X16_X30, "{words:08x?}");
+    assert!(!dynamic_tags(&exe).contains("0x0000000070000001"));
+}
+
+#[test]
+fn pac_plt_authenticates_entries() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let (main, so) = inputs(&t, None);
+    let exe = link(&t, "pac", &["-z", "pac-plt"], &[&main, &so]);
+    assert_eq!(features(&exe), PAC);
+    let words = plt(&exe);
+    assert_eq!(words.len(), (32 + 2 * 24) / 4, "{words:08x?}");
+    assert_eq!(words[0], STP_X16_X30, "{words:08x?}");
+    for entry in words[8..].chunks(6) {
+        assert_eq!(&entry[3..5], &[AUTIA1716, BR_X17], "{words:08x?}");
+    }
+    let tags = dynamic_tags(&exe);
+    assert!(tags.contains("0x0000000070000003"), "{tags}");
+    assert!(!tags.contains("0x0000000070000001"), "{tags}");
+
+    // With BTI as well: pad, load, authenticate, branch, exactly 24 bytes.
+    let (main, _) = inputs(&t, Some(BTI));
+    let exe = link(&t, "bti_pac", &["-z", "pac-plt"], &[&main, &so]);
+    assert_eq!(features(&exe), BTI | PAC);
+    for entry in plt(&exe)[8..].chunks(6) {
+        assert_eq!(entry[0], BTI_C);
+        assert_eq!(&entry[4..6], &[AUTIA1716, BR_X17]);
+    }
+}
+
+#[test]
+fn force_bti_and_reports_name_unmarked_inputs() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let (plain, so) = inputs(&t, None);
+    let exe = t.path("forced");
+    let output = bald_ok(
+        &exe,
+        &[
+            "-no-pie",
+            "--dynamic-linker",
+            "/lib/ld-linux-aarch64.so.1",
+            "-z",
+            "force-bti",
+        ],
+        &[&plain, &so],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("plain.o: -z force-bti: missing GNU_PROPERTY_AARCH64_FEATURE_1_BTI"),
+        "{stderr}"
+    );
+    assert_eq!(features(&exe), BTI);
+    assert_eq!(plt(&exe)[0], BTI_C);
+
+    // `-z bti-report=none` silences it; `=error` fails the link.
+    let output = bald_ok(
+        &exe,
+        &["-no-pie", "-z", "force-bti", "-z", "bti-report=none"],
+        &[&plain, &so],
+    );
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("force-bti"));
+    let marked = object(
+        &t,
+        "helper.s",
+        Some(BTI),
+        ".text\nhelper:\n    bti c\n    ret\n",
+    );
+    let failed = Command::new(bald_test_support_base::bald_executable())
+        .args(["--no-fork", "-no-pie", "-z", "bti-report=error", "-o"])
+        .arg(t.path("refused"))
+        .args([&plain, &marked, &so])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(!failed.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("plain.o: -z bti-report: missing GNU_PROPERTY_AARCH64_FEATURE_1_BTI"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn gcs_options_set_clear_and_report_the_bit() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let (marked, so) = inputs(&t, Some(BTI | GCS));
+    let exe = link(&t, "never", &["-z", "gcs=never"], &[&marked, &so]);
+    assert_eq!(features(&exe), BTI);
+    let exe = link(&t, "implicit", &["-z", "gcs=implicit"], &[&marked, &so]);
+    assert_eq!(features(&exe), BTI | GCS);
+
+    let (plain, _) = inputs(&t, None);
+    let exe = link(&t, "always", &["-z", "gcs=always"], &[&plain, &so]);
+    assert_eq!(features(&exe), GCS);
+    // GCS needs no landing pads.
+    assert_eq!(plt(&exe)[0], STP_X16_X30);
+    let failed = Command::new(bald_test_support_base::bald_executable())
+        .args(["--no-fork", "-no-pie", "-z", "gcs-report=error", "-o"])
+        .arg(t.path("refused"))
+        .args([&plain, &so])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(!failed.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("-z gcs-report: missing GNU_PROPERTY_AARCH64_FEATURE_1_GCS"),
+        "{stderr}"
+    );
+    let bad = Command::new(bald_test_support_base::bald_executable())
+        .args(["--no-fork", "-z", "bti-report=loud", "-o"])
+        .arg(t.path("bad"))
+        .arg(&plain)
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("bti-report=loud"));
+}
+
+#[test]
+fn bti_ifunc_stubs_open_with_a_pad() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let main = object(
+        &t,
+        "ifunc.s",
+        Some(BTI),
+        r#"
+    .text
+    .globl _start
+    .type _start, %function
+_start:
+    bti c
+    bl pick
+    adrp x0, pick_ptr
+    b .
+impl:
+    bti c
+    ret
+resolver:
+    bti c
+    adr x0, impl
+    ret
+    .type pick, %gnu_indirect_function
+    .globl pick
+    .set pick, resolver
+    .data
+    .p2align 3
+pick_ptr:
+    .xword pick
+"#,
+    );
+    let exe = t.path("ifunc");
+    bald_ok(&exe, &["-static"], &[&main]);
+    let (iplt, stub) = section(&exe, ".iplt").expect("no .iplt");
+    let stub = words(&stub);
+    assert_eq!(stub[0], BTI_C, "{stub:08x?}");
+    assert_eq!(stub[3], 0xd61f_0220, "{stub:08x?}");
+    let (_, data) = section(&exe, ".data").unwrap();
+    assert_eq!(u64::from_le_bytes(data[..8].try_into().unwrap()), iplt);
+}
+
+/// `_start` calls a static function with no landing pad and a global one
+/// with `bti c`, both 2 MiB away: past the 1 MiB branch range the test knob
+/// sets, so both go through veneers. Exits with 42.
+fn far_calls(t: &A, bits: Option<u32>) -> PathBuf {
+    let name = bits.map_or("far_plain.s".to_string(), |bits| format!("far{bits}.s"));
+    object(
+        t,
+        &name,
+        bits,
+        r#"
+    .section .text.start,"ax"
+    .globl _start
+    .type _start, %function
+_start:
+    bti c
+    bl far_local
+    mov x19, x0
+    bl far_global
+    add x0, x0, x19
+    mov x8, #93
+    svc #0
+    .section .text.fill,"ax"
+    .space 0x200000
+    .section .text.far,"ax"
+    .type far_local, %function
+far_local:
+    mov x0, #40
+    ret
+    .globl far_global
+    .type far_global, %function
+far_global:
+    bti c
+    mov x0, #2
+    ret
+"#,
+    )
+}
+
+fn link_far(t: &A, out: &str, object: &Path) -> PathBuf {
+    let exe = t.path(out);
+    let output = Command::new(bald_test_support_base::bald_executable())
+        .args(["--no-fork", "-static", "-e", "_start", "-o"])
+        .arg(&exe)
+        .arg(object)
+        .env("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", "1048576")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    exe
+}
+
+/// The words at `address`, read through the section holding it.
+fn words_at(image: &Path, address: u64, count: usize) -> Vec<u32> {
+    let text = readelf_stdout(&["-S", "-W"], image);
+    let name = text
+        .lines()
+        .filter_map(|line| {
+            let columns: Vec<&str> = line.split(']').nth(1)?.split_whitespace().collect();
+            let start = u64::from_str_radix(columns.get(2)?, 16).ok()?;
+            let size = u64::from_str_radix(columns.get(4)?, 16).ok()?;
+            (start <= address && address < start + size).then(|| columns[0].to_string())
+        })
+        .next()
+        .expect("no section holds the address");
+    let (start, bytes) = section(image, &name).unwrap();
+    let at = (address - start) as usize;
+    words(&bytes[at..at + 4 * count])
+}
+
+/// Where the `b` or `bl` at `site` lands.
+fn branch_target(image: &Path, site: u64) -> u64 {
+    let word = words_at(image, site, 1)[0];
+    assert_eq!(
+        word & 0x7c00_0000,
+        0x1400_0000,
+        "not a b/bl at {site:#x}: {word:08x}"
+    );
+    site.wrapping_add_signed((((word << 6) as i32) >> 4) as i64)
+}
+
+/// A veneer's target: `adrp x16, page; add x16, x16, #lo12; br x16`.
+fn veneer_target(image: &Path, veneer: u64) -> u64 {
+    let code = words_at(image, veneer, 3);
+    assert_eq!(
+        code[2], 0xd61f_0200,
+        "not a veneer at {veneer:#x}: {code:08x?}"
+    );
+    let page = bald_aarch64_encoding::adr_immediate(code[0]);
+    (veneer & !0xfff).wrapping_add_signed(page << 12) + u64::from((code[1] >> 10) & 0xfff)
+}
+
+#[test]
+fn bti_veneers_reach_unpadded_targets_through_pads() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let exe = link_far(&t, "far_bti", &far_calls(&t, Some(BTI)));
+    let start = section(&exe, ".text").map_or(0, |(address, _)| address);
+    let local = sym_addr(&exe, "far_local");
+    let global = sym_addr(&exe, "far_global");
+    let calls = [start + 4, start + 12];
+    let [to_local, to_global] = calls.map(|site| veneer_target(&exe, branch_target(&exe, site)));
+    // A target with `bti c` is reached directly.
+    assert_eq!(to_global, global);
+    // One without goes through `bti c; b far_local`, beside it.
+    assert_ne!(to_local, local);
+    assert_eq!(words_at(&exe, to_local, 1), [BTI_C]);
+    assert_eq!(branch_target(&exe, to_local + 4), local);
+
+    // Without BTI the veneer branches straight to it, as before.
+    let exe = link_far(&t, "far_plain", &far_calls(&t, None));
+    let local = sym_addr(&exe, "far_local");
+    let start = section(&exe, ".text").map_or(0, |(address, _)| address);
+    assert_eq!(veneer_target(&exe, branch_target(&exe, start + 4)), local);
+}
+
+/// QEMU enforces BTI in the guarded pages of a static BTI executable: a
+/// veneer that `br x16`s to `far_local` itself would raise SIGILL.
+#[test]
+fn bti_veneers_run_under_qemu() {
+    let qemu = ["qemu-aarch64-static", "qemu-aarch64"]
+        .into_iter()
+        .find(|qemu| available(qemu));
+    let (true, Some(qemu)) = (tools(), qemu) else {
+        eprintln!("skipping: no qemu-aarch64 or clang");
+        return;
+    };
+    let t = A::new();
+    let exe = link_far(&t, "far_run", &far_calls(&t, Some(BTI)));
+    let status = Command::new(qemu)
+        .args(["-cpu", "max"])
+        .arg(&exe)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(42), "{status:?}");
+}
