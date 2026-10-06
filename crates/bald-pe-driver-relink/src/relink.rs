@@ -573,12 +573,7 @@ fn commit(
         if let Some((path, pdb, _)) = &pdb_file {
             request.output_transaction.track_opened(path, pdb)?;
         }
-        for (at, bytes) in &c.writes {
-            write_all_at(&file, bytes, *at as u64)?;
-        }
-        if let Some(len) = c.len {
-            file.set_len(len)?;
-        }
+        write_mapped(&file, &c.writes, c.len)?;
         if std::env::var_os("BALD_PE_PATCH_WRITES").is_some() {
             let image: usize = c.writes.iter().map(|w| w.1.len()).sum();
             let pdb: usize = pdb_file
@@ -589,10 +584,7 @@ fn commit(
             eprintln!("bald: patch writes {image} image bytes and {pdb} PDB bytes");
         }
         if let Some((_, pdb, writes)) = &pdb_file {
-            for (at, bytes) in &writes.writes {
-                write_all_at(pdb, bytes, *at as u64)?;
-            }
-            pdb.set_len(writes.len as u64)?;
+            write_mapped(pdb, &writes.writes, Some(writes.len as u64))?;
         }
         // No fsync, as full links write without one: the next link proves the
         // outputs by identity and hash. Syncing flushed every page a recent
@@ -656,6 +648,44 @@ fn commit(
         Ok(())
     })();
     Ok(result.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
+}
+
+/// Apply a patch's writes through a writable map, resizing the file to
+/// `len`. Right after a full link, the system cache holds a GiB or more of
+/// its dirty pages, and Windows throttles ordinary writes until they flush
+/// (over half a second for a Debug clang link); mapped writes are not.
+fn write_mapped(
+    file: &std::fs::File,
+    writes: &[(usize, Vec<u8>)],
+    len: Option<u64>,
+) -> std::io::Result<()> {
+    let old = file.metadata()?.len();
+    let new = len.unwrap_or(old);
+    if new > old {
+        file.set_len(new)?;
+    }
+    let end = writes
+        .iter()
+        .map(|(at, bytes)| at + bytes.len())
+        .max()
+        .unwrap_or(0);
+    if end as u64 > new {
+        return Err(std::io::Error::other(
+            "a patch write is past the file's end",
+        ));
+    }
+    if end > 0 {
+        // SAFETY: the commit holds the file open and has checked its
+        // identity; this process is its only writer for the commit.
+        let mut map = unsafe { memmap2::MmapOptions::new().len(end).map_mut(file) }?;
+        for (at, bytes) in writes {
+            map[*at..*at + bytes.len()].copy_from_slice(bytes);
+        }
+    }
+    if new < old {
+        file.set_len(new)?;
+    }
+    Ok(())
 }
 
 fn read_bounded(path: &Path, maximum: usize) -> Option<Vec<u8>> {
