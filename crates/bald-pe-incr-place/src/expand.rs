@@ -134,7 +134,29 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             })
             .collect();
         if !members.is_subset(&changed_members) {
-            return Err(format!("{path} may now select different members").into());
+            // Name the members, as far as the new archive has them.
+            let names: Vec<String> = changed
+                .get(*path)
+                .and_then(|data| bald_coff_archive::Archive::parse(data.as_ref()).ok())
+                .map(|archive| {
+                    archive
+                        .names
+                        .iter()
+                        .filter(|name| {
+                            let key = bald_pe_incr_archive::member_key(name);
+                            members.contains(&key) && !changed_members.contains(&key)
+                        })
+                        .take(3)
+                        .map(|name| name.to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            return Err(format!(
+                "{path} may now select different members ({} unpatched, such as {})",
+                members.difference(&changed_members).count(),
+                if names.is_empty() { "removed ones".into() } else { names.join(", ") }
+            )
+            .into());
         }
     }
     if let Some(path) = changed

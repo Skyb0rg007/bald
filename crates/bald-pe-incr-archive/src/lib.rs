@@ -23,9 +23,8 @@ pub fn selection(data: &[u8]) -> Option<Selection> {
 
 /// `selection` of an archive already parsed.
 pub fn selection_of(archive: &bald_coff_archive::Archive<'_>) -> Option<Selection> {
-    if archive.index.is_empty() {
-        return None;
-    }
+    // An archive without an index (a Rust facade crate's rlib) offers a
+    // link nothing: its selection is empty.
     let mut rest = Vec::new();
     for (_, member) in &archive.members {
         let body = match member {
