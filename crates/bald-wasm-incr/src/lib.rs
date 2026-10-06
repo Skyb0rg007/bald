@@ -69,14 +69,7 @@ pub fn patch(
     {
         return Err("a patch lies outside the output".into());
     }
-    for (at, bytes) in &writes {
-        file.seek(SeekFrom::Start(*at))
-            .and_then(|_| file.write_all(bytes))
-            .map_err(|_| String::from("the output cannot be written"))?;
-    }
-    drop(file);
-    bald_input_cache_io::touch_modified(&opts.output)
-        .map_err(|_| String::from("the output cannot be touched"))?;
+    write_or_discard(&opts.output, file, identity, &writes)?;
     bald_fast_relink_commit::commit_foreign(cache, changes);
     // The snapshot names the output as the commit left it.
     match bald_input_cache_io::stat_path(&opts.output) {
@@ -91,6 +84,36 @@ pub fn patch(
         }
     }
     Ok(())
+}
+
+/// Write the proven patch into the output, then stamp it. A failure partway
+/// leaves the output torn and freshly timestamped, which a build would take
+/// for up to date should the fallback full link fail too: remove it instead
+/// (if the path still names it), as a transaction rollback would.
+fn write_or_discard(
+    path: &std::path::Path,
+    mut file: std::fs::File,
+    identity: MetadataIdentity,
+    writes: &Writes,
+) -> Result<(), String> {
+    let written = writes.iter().try_for_each(|(at, bytes)| {
+        file.seek(SeekFrom::Start(*at))
+            .and_then(|_| file.write_all(bytes))
+    });
+    drop(file);
+    let result = written
+        .map_err(|_| String::from("the output cannot be written"))
+        .and_then(|()| {
+            bald_input_cache_io::touch_modified(path)
+                .map_err(|_| String::from("the output cannot be touched"))
+        });
+    if result.is_err()
+        && bald_input_cache_io::stat_path(path)
+            .is_some_and(|(_, now)| (now.device, now.inode) == (identity.device, identity.inode))
+    {
+        let _ = std::fs::remove_file(path);
+    }
+    result
 }
 
 /// What patching reads and accumulates: the old output, and the writes.
@@ -363,4 +386,37 @@ fn shared_output(output: &std::path::Path) -> Result<(), String> {
         return Err("the output has other hard links".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn output(name: &str) -> (std::path::PathBuf, MetadataIdentity) {
+        let path =
+            std::env::temp_dir().join(format!("bald-wasm-patch-{name}-{}", std::process::id()));
+        std::fs::write(&path, b"\0asm-old-bytes").unwrap();
+        let identity = bald_input_cache_io::stat_path(&path).unwrap().1;
+        (path, identity)
+    }
+
+    #[test]
+    fn a_patch_that_cannot_be_written_leaves_no_output() {
+        let (path, identity) = output("refused");
+        // A descriptor that refuses writes fails the patch partway.
+        let file = std::fs::File::open(&path).unwrap();
+        let writes = vec![(5, b"new".to_vec())];
+        assert!(write_or_discard(&path, file, identity, &writes).is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_written_patch_keeps_the_output() {
+        let (path, identity) = output("written");
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        let writes = vec![(5, b"new".to_vec())];
+        write_or_discard(&path, file, identity, &writes).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"\0asm-new-bytes");
+        std::fs::remove_file(&path).unwrap();
+    }
 }
