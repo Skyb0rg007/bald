@@ -35,6 +35,13 @@ pub fn decompress_section<'link>(
             &raw[12..],
         )
     };
+    let bytes = inflate(ch_type, size, stream)?;
+    Ok((storage.retain(bytes), align))
+}
+
+/// Decompress an `ELFCOMPRESS_*` stream that must inflate to exactly `size`
+/// bytes.
+pub fn inflate(ch_type: u32, size: u64, stream: &[u8]) -> Result<Vec<u8>> {
     if size > 1 << 32 {
         bail!("implausible decompressed size {size}");
     }
@@ -64,7 +71,7 @@ pub fn decompress_section<'link>(
             bytes.len()
         );
     }
-    Ok((storage.retain(bytes), align))
+    Ok(bytes)
 }
 
 pub fn section_data<'link>(

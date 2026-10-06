@@ -1014,6 +1014,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-binary-read",
+ "bald-elf",
+ "bald-input-decompress",
  "bald-output-debug-split",
  "bald-output-gdb-index",
  "bald-output-gdb-inputs",

@@ -437,6 +437,45 @@ fn gdb_index_says_so_when_the_inputs_have_no_pubnames() {
     assert!(dump.contains("[  0]"), "{dump}");
 }
 
+/// `--gdb-index` reads the DWARF that `--compress-debug-sections` compressed
+/// in the output: the index matches the uncompressed link's.
+#[test]
+fn gdb_index_reads_compressed_debug_sections() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    // Enough repetitive DWARF that compressing .debug_info pays, so the
+    // output keeps it compressed.
+    let source: String = (0..64)
+        .map(|i| {
+            format!("struct s{i} {{ int a; }};\nint f{i}(struct s{i} *p) {{ return p->a; }}\n")
+        })
+        .collect();
+    t.compile("gz.c", &source, &["-g", "-ggnu-pubnames", "-fPIC"]);
+    let dump = |path: &Path| readelf_stdout(&["--debug-dump=gdb_index"], path);
+    let plain = dump(&t.link_ok(&["-shared", "--gdb-index"]));
+    assert!(plain.contains("f63:"), "{plain}");
+    for scheme in ["zlib", "zstd"] {
+        let flag = format!("--compress-debug-sections={scheme}");
+        let lib = t.link_ok(&["-shared", "--gdb-index", &flag]);
+        let sections = readelf_stdout(&["-S", "-W"], &lib);
+        let info = sections.lines().find(|l| l.contains(" .debug_info "));
+        let flags = info.and_then(|l| l.split_whitespace().rev().nth(3));
+        assert_eq!(
+            flags,
+            Some("C"),
+            "{scheme}: .debug_info not compressed:\n{sections}"
+        );
+        assert_eq!(
+            dump(&lib),
+            plain,
+            "{scheme}: index differs from the uncompressed link's"
+        );
+    }
+}
+
 /// `--separate-debug-file` writes a debug file and a `.gnu_debuglink` that
 /// gdb can follow from the stripped program.
 #[test]

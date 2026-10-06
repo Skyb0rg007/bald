@@ -1,9 +1,12 @@
 use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;
+use bald_binary_read::FixedRecord;
+use bald_elf::SHF_COMPRESSED;
 use bald_output_debug_split as debug_split;
 use bald_output_gdb_index as gdb_index;
 use bald_output_gdb_inputs::InputPubs;
 use bald_output_patch::RetainedBuildId;
+use std::borrow::Cow;
 use std::io::{Seek, SeekFrom, Write};
 
 /// The sections `.gdb_index` supersedes in the output.
@@ -13,23 +16,69 @@ const GDB_INDEX_REPLACES: &[&[u8]] = &[
     b".gdb_index",
 ];
 
+/// The DWARF sections the index reads, in `DebugSections` field order.
+const INDEX_SOURCES: [&[u8]; 8] = [
+    b".debug_info",
+    b".debug_abbrev",
+    b".debug_ranges",
+    b".debug_rnglists",
+    b".debug_addr",
+    b".debug_types",
+    b".debug_gnu_pubnames",
+    b".debug_gnu_pubtypes",
+];
+
+/// The index's source sections as the output holds them, inflated where
+/// `--compress-debug-sections` compressed them: the builder parses DWARF,
+/// not an `Elf64_Chdr` and its stream.
+fn index_sources(image: &[u8]) -> Result<[Cow<'_, [u8]>; 8]> {
+    let mut sources: [Cow<'_, [u8]>; 8] = Default::default();
+    for (source, name) in sources.iter_mut().zip(INDEX_SOURCES) {
+        let Some((bytes, flags)) = debug_split::section(image, name)? else {
+            continue;
+        };
+        *source = if flags & SHF_COMPRESSED == 0 {
+            Cow::Borrowed(bytes)
+        } else {
+            // `debug_split` accepts only little-endian ELF64 images.
+            let header = FixedRecord::<24>::at(bytes, 0).with_context(|| {
+                format!("truncated compression header in {}", name.escape_ascii())
+            })?;
+            let (ch_type, size) = (header.u32_le::<0>(), header.u64_le::<8>());
+            Cow::Owned(
+                bald_input_decompress::inflate(ch_type, size, &bytes[24..])
+                    .with_context(|| format!("cannot inflate {}", name.escape_ascii()))?,
+            )
+        };
+    }
+    Ok(sources)
+}
+
 fn build_gdb_index<'a>(
     diagnostics: &Diagnostics,
-    image: &'a [u8],
+    sources: &'a [Cow<'a, [u8]>; 8],
     input_pubs: Option<&InputPubs<'a>>,
     size_hint: &(dyn Fn(usize) + Sync),
 ) -> Result<Option<gdb_index::Index<'a>>> {
-    let section =
-        |name: &[u8]| -> Result<&[u8]> { Ok(debug_split::section(image, name)?.unwrap_or(&[])) };
+    let [
+        info,
+        abbrev,
+        ranges,
+        rnglists,
+        addr,
+        types,
+        pubnames,
+        pubtypes,
+    ] = sources;
     let sections = gdb_index::DebugSections {
-        info: section(b".debug_info")?,
-        abbrev: section(b".debug_abbrev")?,
-        ranges: section(b".debug_ranges")?,
-        rnglists: section(b".debug_rnglists")?,
-        addr: section(b".debug_addr")?,
-        types: section(b".debug_types")?,
-        pubnames: section(b".debug_gnu_pubnames")?,
-        pubtypes: section(b".debug_gnu_pubtypes")?,
+        info,
+        abbrev,
+        ranges,
+        rnglists,
+        addr,
+        types,
+        pubnames,
+        pubtypes,
     };
     if sections.info.is_empty() {
         diagnostics.warn(format_args!(
@@ -105,7 +154,8 @@ fn add_gdb_index_in_place(
             }
         }
     };
-    let built = build_gdb_index(diagnostics, &image, input_pubs, &size_hint);
+    let sources = index_sources(&image)?;
+    let built = build_gdb_index(diagnostics, &sources, input_pubs, &size_hint);
     // The prepared pages stay in the page cache; the index is written to
     // them through the tail mapping below.
     if let Some((control, _, _, _, preparing)) = prepared {
@@ -273,8 +323,8 @@ pub fn post_process_debug(
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
     let mut rewritten = false;
     if add_gdb_index
-        && let Some(index) =
-            build_gdb_index(diagnostics, &image, None, &|_| {})?.map(gdb_index::Index::into_vec)
+        && let Some(index) = build_gdb_index(diagnostics, &index_sources(&image)?, None, &|_| {})?
+            .map(gdb_index::Index::into_vec)
     {
         image = debug_split::add_section(&image, GDB_INDEX_REPLACES, b".gdb_index", &index)?;
         rewritten = true;

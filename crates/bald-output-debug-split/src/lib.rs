@@ -559,15 +559,15 @@ fn crc32(data: &[u8]) -> u32 {
     crc ^ 0xFFFF_FFFF
 }
 
-/// One section's bytes in a written image, by name.
-pub fn section<'a>(data: &'a [u8], name: &[u8]) -> Result<Option<&'a [u8]>> {
+/// One section's bytes in a written image, by name, with its `sh_flags`
+/// (which say whether those bytes are compressed).
+pub fn section<'a>(data: &'a [u8], name: &[u8]) -> Result<Option<(&'a [u8], u64)>> {
     let image = parse(data)?;
     for sh in &image.shdrs {
         if sh.name == name && sh.sh_type != SHT_NOBITS {
-            return Ok(Some(
-                slice_u64(data, sh.sh_offset, sh.sh_size)
-                    .context("section contents are outside the image")?,
-            ));
+            let bytes = slice_u64(data, sh.sh_offset, sh.sh_size)
+                .context("section contents are outside the image")?;
+            return Ok(Some((bytes, sh.sh_flags)));
         }
     }
     Ok(None)
@@ -879,7 +879,9 @@ mod tests {
         let elf = minimal_elf(1, 0);
         let rewritten = add_section(&elf, &[], b".extra", b"payload").unwrap();
         assert_eq!(
-            section(&rewritten, b".extra").unwrap(),
+            section(&rewritten, b".extra")
+                .unwrap()
+                .map(|(bytes, _)| bytes),
             Some(&b"payload"[..])
         );
     }
@@ -910,7 +912,9 @@ mod tests {
         let rewritten = apply_tail(elf, tail, b"new body");
         assert_eq!(section(&rewritten, b".old").unwrap(), None);
         assert_eq!(
-            section(&rewritten, b".new").unwrap(),
+            section(&rewritten, b".new")
+                .unwrap()
+                .map(|(bytes, _)| bytes),
             Some(&b"new body"[..])
         );
     }
