@@ -45,19 +45,23 @@ pub fn replace_contributions(
     if !kept.is_sorted_by_key(|e| key(e)) {
         kept.sort_by_key(|e| key(e));
     }
-    let mut bytes = Vec::with_capacity((kept.len() + added.len()) * 28);
+    // Copied whole: a splice would write the list a byte at a time.
+    let size = (kept.len() + added.len()) * 28;
+    let mut out = Vec::with_capacity(dbi.len() - old.len() + size);
+    out.extend_from_slice(&dbi[..module_end + 4]);
     let mut next = added.iter().peekable();
     for entry in kept {
         while let Some(new) = next.next_if(|new| key(new) < key(entry)) {
-            bytes.extend_from_slice(new);
+            out.extend_from_slice(new);
         }
-        bytes.extend_from_slice(entry);
+        out.extend_from_slice(entry);
     }
     for new in next {
-        bytes.extend_from_slice(new);
+        out.extend_from_slice(new);
     }
-    let size = u32::try_from(bytes.len() + 4).context("DBI contributions overflow")?;
-    dbi.splice(module_end + 4..contribution_end, bytes);
+    out.extend_from_slice(&dbi[contribution_end..]);
+    *dbi = out;
+    let size = u32::try_from(size + 4).context("DBI contributions overflow")?;
     dbi[28..32].copy_from_slice(&size.to_le_bytes());
     Ok(())
 }
