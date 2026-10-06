@@ -222,6 +222,19 @@ fn dedup_result(out: u64, owned: bool) -> u32 {
     out as u32 | if owned { DEDUP_OWNED } else { 0 }
 }
 
+/// `align` as the dedup loops see it: a constant 1 when `CHECK_ALIGN` is
+/// off, so the alignment tests fold away.
+#[inline(always)]
+fn fragment_align<const CHECK_ALIGN: bool>(align: u64) -> u64 {
+    if CHECK_ALIGN {
+        debug_assert!(align > 1);
+        align
+    } else {
+        debug_assert_eq!(align, 1);
+        1
+    }
+}
+
 /// Deduplicate one content-shard slice. Alignment one is overwhelmingly
 /// common (`.debug_str` / `.debug_line_str`), so select that variant once per
 /// section rather than testing every hash-table candidate and every new
@@ -237,13 +250,7 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
     local: &mut u64,
     mut writes: Option<&mut Vec<MergeWrite<'link>>>,
 ) {
-    let align = if CHECK_ALIGN {
-        debug_assert!(align > 1);
-        align
-    } else {
-        debug_assert_eq!(align, 1);
-        1
-    };
+    let align = fragment_align::<CHECK_ALIGN>(align);
     // A name's write stream spans many input sections. Only combine records
     // produced by this call: those sources are proven to belong to the same
     // validated `data` mapping, whereas two unrelated mappings may happen to
@@ -351,13 +358,7 @@ pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool, const SCAN_H2: 
     local: &mut u64,
     mut writes: Option<&mut Vec<MergeWrite<'link>>>,
 ) {
-    let align = if CHECK_ALIGN {
-        debug_assert!(align > 1);
-        align
-    } else {
-        debug_assert_eq!(align, 1);
-        1
-    };
+    let align = fragment_align::<CHECK_ALIGN>(align);
     let first_write = writes.as_ref().map_or(0, |writes| writes.len());
     for (
         index,
