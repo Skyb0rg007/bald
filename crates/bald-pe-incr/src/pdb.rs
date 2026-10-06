@@ -47,17 +47,7 @@ pub fn update(
         return Err("the PDB does not match the image".into());
     }
     // Output sections in header order give the PDB's section numbers.
-    let numbers: Vec<u16> = state
-        .outputs
-        .iter()
-        .map(|o| {
-            headers
-                .sections
-                .iter()
-                .position(|s| u64::from(s.rva) == o.rva)
-                .map_or(0, |i| i as u16 + 1)
-        })
-        .collect();
+    let numbers = crate::section_numbers(state, headers);
     let outsecs: Vec<OutSec> = state
         .outputs
         .iter()

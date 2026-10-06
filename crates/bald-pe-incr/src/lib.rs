@@ -57,6 +57,22 @@ pub struct Patched {
     pub state: (usize, Vec<u8>),
 }
 
+/// Each output section's 1-based number in the section headers, or 0 if the
+/// headers no longer list it.
+fn section_numbers(state: &State, headers: &Headers) -> Vec<u16> {
+    state
+        .outputs
+        .iter()
+        .map(|o| {
+            headers
+                .sections
+                .iter()
+                .position(|s| u64::from(s.rva) == o.rva)
+                .map_or(0, |i| i as u16 + 1)
+        })
+        .collect()
+}
+
 fn put32(image: &mut image::Image<'_>, at: usize, value: u32) -> Result<(), String> {
     image.write(at, &value.to_le_bytes())
 }
@@ -332,17 +348,7 @@ fn finish(
     }
     imports::bind(&mut state, headers, &objects, &layouts, &mut image)?;
     // Each output section's 1-based header number, for SECTION relocations.
-    let numbers: Vec<u16> = state
-        .outputs
-        .iter()
-        .map(|o| {
-            headers
-                .sections
-                .iter()
-                .position(|s| u64::from(s.rva) == o.rva)
-                .map_or(0, |i| i as u16 + 1)
-        })
-        .collect();
+    let numbers = section_numbers(&state, headers);
     phase("pe-replace-place");
     let mut bases = Vec::new();
     let mut pdata = Vec::new();
