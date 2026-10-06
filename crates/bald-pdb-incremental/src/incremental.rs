@@ -1,5 +1,6 @@
 //! Rebuild changed modules while retaining type and public/global identities.
 //! Type indices may be repaired globally; MSF allocation follows the normal writer.
+pub mod indexed;
 pub mod reindex;
 use reindex::Reindex;
 
@@ -82,18 +83,26 @@ fn prepare_checked(
         .any(|(c, s)| !same_types(s.types, c.input.types));
     // Each type stream's hash stream, and its record count before the patch.
     let mut hash_streams = [0; 2];
+    // Each type stream's hash stream, read once: its block offsets index the
+    // records in parallel, and appended records keep its old hashes.
+    let mut old_hashes: [Option<Vec<u8>>; 2] = [None, None];
     let tpi = if types_changed {
         let bytes = stream(2)?;
         hash_streams[0] = u16_at(&bytes, 20)?;
+        let hashes = stream(usize::from(hash_streams[0]))?;
         phase("pe-patch-tpi-gather");
-        types::Records::from_stream(bytes)?
+        let records = indexed::records(bytes, &hashes)?;
+        old_hashes[0] = Some(hashes);
+        records
     } else {
         types::Records::default()
     };
     phase("pe-patch-tpi-index");
     let ipi = stream(4)?;
     hash_streams[1] = u16_at(&ipi, 20)?;
-    let mut types = [tpi, types::Records::from_stream(ipi)?];
+    let ipi_hashes = stream(usize::from(hash_streams[1]))?;
+    let mut types = [tpi, indexed::records(ipi, &ipi_hashes)?];
+    old_hashes[1] = Some(ipi_hashes);
     let before = [types[0].len(), types[1].len()];
     let mut appended = false;
     phase("pe-patch-type-read");
@@ -466,7 +475,11 @@ fn prepare_checked(
         );
         // Appended records leave the others' hashes as they were.
         let (data, hashes) = if appended {
-            types::stream_after(records, hash, before[space], &stream(usize::from(hash))?)?
+            let old = match old_hashes[space].take() {
+                Some(old) => old,
+                None => stream(usize::from(hash))?,
+            };
+            types::stream_after(records, hash, before[space], &old)?
         } else {
             types::stream(records, hash)?
         };
