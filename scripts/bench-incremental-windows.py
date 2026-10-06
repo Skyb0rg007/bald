@@ -182,6 +182,45 @@ def validate(executable: Path, fixture: Path, directory: Path) -> str | None:
     return None
 
 
+def deep_check(executable: Path, llvm: Path, source: Path, directory: Path) -> str | None:
+    """Read the whole PDB back, and stop a debugger in an edited file: the
+    line it reports must be at the function in today's source."""
+    pdb = executable.with_suffix('.pdb')
+    pdbutil = llvm / 'bin/llvm-pdbutil.exe'
+    dumps = [['-summary', '-modules', '-section-contribs', '-globals', '-publics'], ['-types', '-ids'], ['-symbols']]
+    running = [subprocess.Popen([str(pdbutil), 'dump', *flags, str(pdb)], stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, text=True) for flags in dumps]
+    for flags, process in zip(dumps, running):
+        _, errors = process.communicate(timeout=900)
+        if process.returncode or 'error' in errors.lower():
+            return f'llvm-pdbutil dump {" ".join(flags)}: {process.returncode} {errors[-300:]}'
+    python = subprocess.run(['uv', 'python', 'find', '3.11'], capture_output=True, text=True).stdout.strip()
+    env = dict(os.environ)
+    if python:
+        env['PYTHONHOME'] = str(Path(python).parent)
+        env['PATH'] = str(Path(python).parent) + os.pathsep + env['PATH']
+    lit = directory / 'lit.c'
+    lit.write_text('int main(void) { return 1234 + 5; }\n')
+    function = 'ActOnNumericConstant'
+    debug = subprocess.run([str(llvm / 'bin/lldb.exe'), '--batch', '-o', f'b clang::Sema::{function}', '-o', 'run',
+                            '-o', 'source info', '--', str(executable), '-cc1', '-fsyntax-only', str(lit)],
+                           capture_output=True, text=True, timeout=900, env=env, cwd=directory)
+    found = re.search(r'SemaExpr\.cpp:(\d+)', debug.stdout)
+    if 'stop reason = breakpoint' not in debug.stdout or not found:
+        return 'lldb did not stop in SemaExpr.cpp: ' + debug.stdout[-400:]
+    line = int(found.group(1))
+    text = (source / 'clang/lib/Sema/SemaExpr.cpp').read_text(errors='replace').split('\n')
+    if not any(function in text[i] for i in range(max(0, line - 6), min(len(text), line + 1))):
+        return f'lldb stopped at SemaExpr.cpp:{line}, which is not at {function}'
+    return None
+
+
+def sizes(executable: Path) -> dict:
+    files = {'image': executable, 'pdb': executable.with_suffix('.pdb'),
+             'state': Path(str(executable) + '.bald-cache.pe-incr')}
+    return {name: path.stat().st_size for name, path in files.items() if path.exists()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path(r'C:\bald-workloads'))
@@ -200,6 +239,8 @@ def main():
     parser.add_argument('--target', default='clang')
     parser.add_argument('--evidence', type=Path, default=Path(os.environ.get('USERPROFILE', '.')) / 'bald-results/incremental')
     parser.add_argument('--no-validate', action='store_true')
+    parser.add_argument('--deep-every', type=int, default=0,
+                        help='Every N steps, read the whole PDB back and check a debugger stop in an edited file')
     args = parser.parse_args()
     if os.name != 'nt':
         parser.error('Run on native Windows after loading windows-env.ps1')
@@ -291,12 +332,19 @@ def main():
                 shutil.rmtree(check_dir, ignore_errors=True)
                 check_dir.mkdir()
                 failure = validate(executable, fixture, check_dir)
+                if not failure and arm.startswith('bald') and args.deep_every and step % args.deep_every == 0:
+                    failure = deep_check(executable, args.llvm, source, check_dir)
+                    sample['deep_checked'] = True
                 if failure:
                     sample['validation_failure'] = failure
+            if arm.startswith('bald'):
+                sample['sizes'] = sizes(executable)
             record['links'][arm] = sample
             print(f'step {step} {arm}: {seconds:.3f}s {sample.get("outcome", "")} '
                   f'{"FAILED " + str(process.returncode) if process.returncode else ""}'
-                  f'{sample.get("validation_failure", "")}', flush=True)
+                  f'{sample.get("validation_failure", "")}'
+                  f'{" deep-checked" if sample.get("deep_checked") else ""}'
+                  f'{" sizes " + str(sample["sizes"]) if "sizes" in sample else ""}', flush=True)
         report['steps'].append(record)
         save_json(report_path, report)
     subprocess.run(['git', '-C', str(source), 'checkout', '--', '.'], check=True)

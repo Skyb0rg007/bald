@@ -10,6 +10,7 @@ bald-pdb-model = { path = "../bald-pdb-model" }
 bald-pdb-sections = { path = "../bald-pdb-sections" }
 rayon.workspace = true
 rustc-hash.workspace = true
+twox-hash.workspace = true
 
 [lints]
 workspace = true

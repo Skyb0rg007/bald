@@ -185,10 +185,11 @@ pub fn update(
             let next = match new_states.remove(index) {
                 Some(next) => next,
                 None if detail_state(*index).is_empty() => Vec::new(),
-                None => {
-                    bald_pdb_incremental::incremental::advance_state(detail_state(*index), types)
-                        .ok_or("unreadable PDB type state")?
-                }
+                None => bald_pdb_incremental::incremental::advance_state(
+                    detail_state(*index),
+                    &bald_pdb_incremental_edits::edits::type_digest(types),
+                )
+                .ok_or("unreadable PDB type state")?,
             };
             Ok((*index, next))
         })

@@ -147,3 +147,30 @@ pub fn module_record(dbi: &[u8], module: usize) -> Result<usize> {
     }
     Ok(at)
 }
+
+/// A re-placing patch's type state keeps a digest of a module's type
+/// records in their place: it compares them, never reads them.
+const DIGEST: &[u8; 2] = b"\xffD";
+
+/// The digest form of a module's type records.
+pub fn type_digest(raw: &[u8]) -> Vec<u8> {
+    if is_digest(raw) {
+        return raw.to_vec();
+    }
+    let mut out = DIGEST.to_vec();
+    out.extend_from_slice(&twox_hash::XxHash3_128::oneshot(raw).to_le_bytes());
+    out
+}
+
+fn is_digest(stored: &[u8]) -> bool {
+    stored.len() == 18 && stored.starts_with(DIGEST)
+}
+
+/// Whether recorded type records (raw, or their digest) are `input`.
+pub fn same_types(stored: &[u8], input: &[u8]) -> bool {
+    if is_digest(stored) {
+        stored == type_digest(input).as_slice()
+    } else {
+        stored == input
+    }
+}

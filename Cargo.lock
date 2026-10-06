@@ -4874,6 +4874,7 @@ dependencies = [
  "bald-pdb-sections",
  "rayon",
  "rustc-hash",
+ "twox-hash",
 ]
 
 [[package]]
@@ -5352,6 +5353,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-types",
  "bald-pdb-incremental",
+ "bald-pdb-incremental-edits",
  "bald-pdb-model",
  "bald-pe-incr-directories",
  "bald-pe-incr-image",
@@ -5422,8 +5424,11 @@ dependencies = [
 name = "bald-pe-incr-record"
 version = "0.1.0"
 dependencies = [
+ "bald-cache-codec",
  "bald-coff",
  "bald-coff-types",
+ "bald-pdb-incremental",
+ "bald-pdb-incremental-edits",
  "bald-pe-comdat",
  "bald-pe-incr-state",
  "bald-pe-names",

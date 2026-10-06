@@ -9,6 +9,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
+use bald_pdb_incremental_edits::edits::{same_types, type_digest};
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
 
@@ -359,7 +360,7 @@ fn prepare_checked(
     let types_changed = changes
         .iter()
         .zip(&states)
-        .any(|(c, s)| c.input.types != s.types);
+        .any(|(c, s)| !same_types(s.types, c.input.types));
     let tpi = if types_changed {
         let bytes = stream(2)?;
         phase("pe-patch-tpi-gather");
@@ -382,14 +383,16 @@ fn prepare_checked(
                 s.fresh || names(&c.input) == *s.names,
                 "module names changed"
             );
+            let same = same_types(s.types, c.input.types);
             ensure!(
-                c.input.types == s.types || s.can_change_types || replacing,
+                same || s.can_change_types || replacing,
                 "type allocation proof retired"
             );
-            Ok(if c.input.types == s.types {
-                None
-            } else {
-                Some(types::stable_graph_records(s.types, c.input.types, &s.map))
+            Ok(match (same, replacing) {
+                (true, _) => None,
+                // A re-placing patch appends the graph: no records to match.
+                (false, true) => Some(Ok(Vec::new())),
+                (false, false) => Some(types::stable_graph_records(s.types, c.input.types, &s.map)),
             })
         })
         .collect::<Result<_>>()?;
@@ -413,7 +416,8 @@ fn prepare_checked(
             state.total = [types[0].len(), types[1].len()];
             (state.before, state.after) = (state.total, state.total);
             state.history = None;
-            new_states.push((change.module, serialize_state(change.input.types, state)));
+            let digest = type_digest(change.input.types);
+            new_states.push((change.module, serialize_state(&digest, state)));
         }
         phase("pe-patch-type-append");
         changed_spaces = [true; 2];

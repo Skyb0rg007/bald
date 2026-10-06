@@ -262,10 +262,13 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                     ));
                 }
                 let at = cursors[out as usize].next_multiple_of(align);
-                let capacity = if size == 0 {
-                    0
-                } else {
-                    bald_input_types::incremental_slot_of(size)
+                // Room to grow in the reserve: the slot ladder's half again
+                // for small sections, a sixteenth for large ones, which a
+                // file's first edit moves whole.
+                let capacity = match size {
+                    0 => 0,
+                    65536.. => size + (size / 16).max(4096),
+                    _ => bald_input_types::incremental_slot_of(size),
                 };
                 if at + capacity > output.reserve.1 {
                     return Err(format!(
