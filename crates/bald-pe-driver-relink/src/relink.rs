@@ -233,6 +233,22 @@ fn patch_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
     path.push(".pe-patch");
     Some(path.into())
 }
+/// The largest re-placing state and in-place snapshot a patch reads. A
+/// full link writes neither when bigger: a stale one goes instead, since
+/// no patch could use it (a Chromium-sized link records gigabytes).
+const STATE_LIMIT: usize = 1 << 30;
+const SNAPSHOT_LIMIT: usize = 128 << 20;
+
+/// Save `bytes` at `path` if a patch could read them back, else drop any
+/// older copy.
+fn save_within(path: &Path, bytes: &[u8], limit: usize) {
+    if bytes.len() > limit {
+        let _ = std::fs::remove_file(path);
+    } else {
+        let _ = save_bytes(path, bytes);
+    }
+}
+
 fn save_bytes(path: &Path, bytes: &[u8]) -> Option<()> {
     let parent = path
         .parent()
@@ -253,7 +269,7 @@ pub fn state_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBu
 
 pub fn save_state(context: &InputContext<'_>, bytes: &[u8]) {
     if let Some(path) = state_path(context.cache_read()) {
-        let _ = save_bytes(&path, bytes);
+        save_within(&path, bytes, STATE_LIMIT);
     }
     if let Some(path) = churn_path(context.cache_read())
         && let Some(args) = bald_input_cache_state::args_identity(context.cache_read())
@@ -273,7 +289,7 @@ fn churn_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
 
 pub fn save_patch(context: &InputContext<'_>, bytes: &[u8]) {
     if let Some(path) = patch_path(context.cache_read()) {
-        let _ = save_bytes(&path, bytes);
+        save_within(&path, bytes, SNAPSHOT_LIMIT);
     }
 }
 /// Patch the output in place, or say why the link must run in full.
@@ -423,7 +439,7 @@ fn patch(
         return Err("no input's contents changed".into());
     }
     let snapshot_path = patch_path(context.cache_read()).ok_or(CACHE)?;
-    let encoded = read_bounded(&snapshot_path, 128 << 20);
+    let encoded = read_bounded(&snapshot_path, SNAPSHOT_LIMIT);
     let unreadable = "the output is missing, larger than 4 GiB or changing";
     let (_, identity) = stat_path(request.output).ok_or(unreadable)?;
     // Re-placing first: it covers nearly every edit the in-place patch
@@ -544,7 +560,7 @@ fn replace(
         return Err("re-placing is off (BALD_INTERNAL_TEST_PE_REPLACE=0)".into());
     }
     let Some((state_path, state)) = state_path(c.context.cache_read())
-        .and_then(|path| read_bounded(&path, 1 << 30).map(|state| (path, state)))
+        .and_then(|path| read_bounded(&path, STATE_LIMIT).map(|state| (path, state)))
     else {
         return Err("the re-placing state is missing".into());
     };
