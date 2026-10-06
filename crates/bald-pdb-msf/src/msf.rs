@@ -19,6 +19,16 @@ pub struct PagePatch {
     pub writes: Vec<(usize, Vec<u8>)>,
 }
 
+/// Per stream, a byte range its replacement is known to share with the
+/// stream as it was: pages wholly inside it are not compared.
+pub type Kept = std::collections::BTreeMap<usize, std::ops::Range<usize>>;
+
+fn is_kept(kept: &Kept, stream: usize, page: usize, block_size: usize) -> bool {
+    kept.get(&stream).is_some_and(|range| {
+        range.start <= page * block_size && (page + 1) * block_size <= range.end
+    })
+}
+
 /// How `Reader::write_back` changed the file.
 pub struct WriteBack {
     pub writes: Vec<(usize, Vec<u8>)>,
@@ -37,8 +47,9 @@ impl<'a> Reader<'a> {
         updates: std::collections::BTreeMap<usize, Vec<u8>>,
         requested: Option<u32>,
         grow: bool,
+        kept: &Kept,
     ) -> Result<WriteBack> {
-        if let Some(patch) = self.patch_streams(&updates, requested)? {
+        if let Some(patch) = self.patch_streams_kept(&updates, requested, kept)? {
             return Ok(WriteBack {
                 writes: patch.writes,
                 len: self.bytes.len(),
@@ -46,7 +57,7 @@ impl<'a> Reader<'a> {
                 how: "pages",
             });
         }
-        if grow && let Some((patch, len)) = self.grow_streams(&updates, requested)? {
+        if grow && let Some((patch, len)) = self.grow_streams_kept(&updates, requested, kept)? {
             return Ok(WriteBack {
                 writes: patch.writes,
                 len,
@@ -97,6 +108,15 @@ impl<'a> Reader<'a> {
         updates: &std::collections::BTreeMap<usize, Vec<u8>>,
         requested: Option<u32>,
     ) -> Result<Option<PagePatch>> {
+        self.patch_streams_kept(updates, requested, &Kept::new())
+    }
+
+    fn patch_streams_kept(
+        &self,
+        updates: &std::collections::BTreeMap<usize, Vec<u8>>,
+        requested: Option<u32>,
+        kept: &Kept,
+    ) -> Result<Option<PagePatch>> {
         let mut sizes = self
             .streams
             .iter()
@@ -120,7 +140,10 @@ impl<'a> Reader<'a> {
         let mut writes: Vec<(usize, Vec<u8>)> = Vec::new();
         for (&i, data) in updates {
             let (old_len, pages) = self.streams[i].as_ref().unwrap();
-            for (&page, chunk) in pages.iter().zip(data.chunks(self.block_size)) {
+            for (n, (&page, chunk)) in pages.iter().zip(data.chunks(self.block_size)).enumerate() {
+                if is_kept(kept, i, n, self.block_size) {
+                    continue;
+                }
                 let at = page as usize * self.block_size;
                 let old = &self.bytes[at..at + self.block_size];
                 if old[..chunk.len()] == *chunk && old[chunk.len()..].iter().all(|&b| b == 0) {
@@ -162,6 +185,15 @@ impl<'a> Reader<'a> {
         updates: &std::collections::BTreeMap<usize, Vec<u8>>,
         requested: Option<u32>,
     ) -> Result<Option<(PagePatch, usize)>> {
+        self.grow_streams_kept(updates, requested, &Kept::new())
+    }
+
+    fn grow_streams_kept(
+        &self,
+        updates: &std::collections::BTreeMap<usize, Vec<u8>>,
+        requested: Option<u32>,
+        kept: &Kept,
+    ) -> Result<Option<(PagePatch, usize)>> {
         let bs = self.block_size;
         if requested.is_some_and(|size| size as usize != bs) {
             return Ok(None);
@@ -183,7 +215,10 @@ impl<'a> Reader<'a> {
             }
             list.truncate(count);
             *size = data.len();
-            for (&page, chunk) in list.iter().zip(data.chunks(bs)) {
+            for (n, (&page, chunk)) in list.iter().zip(data.chunks(bs)).enumerate() {
+                if is_kept(kept, i, n, bs) {
+                    continue;
+                }
                 let at = page as usize * bs;
                 let old = self.bytes.get(at..at + bs);
                 if old.is_some_and(|old| {

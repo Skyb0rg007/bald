@@ -382,9 +382,18 @@ fn prepare_checked(
         streams.insert(7 + change.module, built.bytes);
     }
     phase("pe-patch-global-records");
+    // Appended type streams keep every old record where it was.
+    let mut kept = bald_pdb_msf::msf::Kept::new();
     for (space, records) in types.into_iter().enumerate() {
         if !changed_spaces[space] {
             continue;
+        }
+        if appended {
+            let end = records
+                .offsets
+                .get(before[space])
+                .map_or(records.bytes.len(), |&o| o as usize);
+            kept.insert(if space == 0 { 2 } else { 4 }, 56..end);
         }
         let index = if space == 0 { 2 } else { 4 };
         let hash = hash_streams[space];
@@ -410,7 +419,7 @@ fn prepare_checked(
     streams.insert(1, info);
     // A re-placing patch matches a full link in behaviour, not bytes, so it
     // may grow streams in place rather than repack the whole file.
-    let written = reader.write_back(streams, page_size, replacing)?;
+    let written = reader.write_back(streams, page_size, replacing, &kept)?;
     phase(match written.how {
         "pages" => "pe-patch-pdb-pages",
         "grow" => "pe-patch-pdb-grow",
