@@ -150,7 +150,7 @@ reference keeps its address:
 
 A link tries the re-placing patch first and the in-place patch second;
 whichever commits removes the other's state, since its proofs no longer
-hold. `BALD_PE_REPLACE=0` keeps patches in place. Neither patch fsyncs:
+hold. `BALD_INTERNAL_TEST_PE_REPLACE=0` keeps patches in place. Neither patch fsyncs:
 full links do not either, and the next link proves the outputs by
 identity. The output, the PDB and large changed inputs are mapped, not
 read, and the image is patched through a page overlay, so a patch reads

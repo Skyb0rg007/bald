@@ -34,7 +34,7 @@ fn link(t: &P, object: &Path, extra: &[&str]) -> Output {
         .args(extra)
         .env_remove("BALD_CACHE")
         // These tests prove the in-place patch; re-placing has its own below.
-        .env("BALD_PE_REPLACE", "0")
+        .env("BALD_INTERNAL_TEST_PE_REPLACE", "0")
         .output()
         .unwrap();
     assert_ok(&out);

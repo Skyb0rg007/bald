@@ -525,9 +525,8 @@ fn replace(
     removed: &[String],
     timer: &mut bald_timing::Timer,
 ) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
-    // BALD_PE_REPLACE=0 keeps patches in place (diagnostics and tests).
-    if std::env::var_os("BALD_PE_REPLACE").is_some_and(|v| v == "0") {
-        return Err("re-placing is off (BALD_PE_REPLACE=0)".into());
+    if !bald_env::pe_replace() {
+        return Err("re-placing is off (BALD_INTERNAL_TEST_PE_REPLACE=0)".into());
     }
     let Some((state_path, state)) = state_path(c.context.cache_read())
         .and_then(|path| read_bounded(&path, 1 << 30).map(|state| (path, state)))
@@ -681,15 +680,6 @@ fn commit(
             request.output_transaction.track_opened(path, pdb)?;
         }
         write_mapped(&file, &c.writes, c.len)?;
-        if std::env::var_os("BALD_PE_PATCH_WRITES").is_some() {
-            let image: usize = c.writes.iter().map(|w| w.1.len()).sum();
-            let pdb: usize = pdb_file
-                .iter()
-                .flat_map(|p| &p.2.writes)
-                .map(|w| w.1.len())
-                .sum();
-            eprintln!("bald: patch writes {image} image bytes and {pdb} PDB bytes");
-        }
         if let Some((_, pdb, writes)) = &pdb_file {
             write_mapped(pdb, &writes.writes, Some(writes.len as u64))?;
         }

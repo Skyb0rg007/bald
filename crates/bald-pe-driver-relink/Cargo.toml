@@ -22,6 +22,7 @@ bald-input-load = { path = "../bald-input-load" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-output-io = { path = "../bald-output-io" }
 bald-timing = { path = "../bald-timing" }
+bald-env = { path = "../bald-env" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-fast-relink = { path = "../bald-fast-relink" }

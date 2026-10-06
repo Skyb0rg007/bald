@@ -5182,6 +5182,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-pe",
+ "bald-env",
  "bald-error",
  "bald-fast-relink",
  "bald-fast-relink-plan",

@@ -27,8 +27,11 @@ are not user configuration.
 - `BALD_INTERNAL_GCC_MAKE_ROUTE`: passed from Bald to its GCC LTO make
   wrapper.
 - `BALD_PATH`: set by `bald -run` for its preloaded shim.
-- `BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE`: overrides the AArch64 branch range
-  in integration tests.
+- `BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE`: narrows the branch range (AArch64,
+  and ARM and PowerPC below their own limits) so integration tests can force
+  veneers and thunks. Values outside 1 to 2^27 are ignored.
+- `BALD_INTERNAL_TEST_PE_REPLACE=0`: keeps PE relinks to the in-place patch so
+  tests can prove it alone.
 
 ## Test-only variables
 

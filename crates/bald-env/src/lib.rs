@@ -88,8 +88,25 @@ fn worker_config_value(raw: Option<OsString>) -> WorkerConfig {
     }
 }
 
+/// The AArch64 `b`/`bl` reach. Tests may narrow it to force veneers and
+/// thunks; widening it would emit branches the hardware cannot take, so
+/// out-of-range values are ignored.
+const AARCH64_BRANCH_RANGE: i64 = 1 << 27;
+
 fn aarch64_branch_range() -> i64 {
-    parse("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE").unwrap_or(1 << 27)
+    branch_range_value(parse("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE"))
+}
+
+fn branch_range_value(value: Option<i64>) -> i64 {
+    value
+        .filter(|range| (1..=AARCH64_BRANCH_RANGE).contains(range))
+        .unwrap_or(AARCH64_BRANCH_RANGE)
+}
+
+/// Whether a PE relink may re-place changed objects. Tests set
+/// `BALD_INTERNAL_TEST_PE_REPLACE=0` to prove the in-place patch alone.
+pub fn pe_replace() -> bool {
+    std::env::var_os("BALD_INTERNAL_TEST_PE_REPLACE").is_none_or(|value| value != "0")
 }
 
 #[derive(Debug, Default)]
@@ -150,6 +167,15 @@ mod tests {
         );
         for invalid in ["", "not-a-number", "0", "-4"] {
             assert!(worker_config_value(Some(OsString::from(invalid))).invalid());
+        }
+    }
+
+    #[test]
+    fn branch_range_can_only_narrow() {
+        assert_eq!(branch_range_value(None), 1 << 27);
+        assert_eq!(branch_range_value(Some(1 << 20)), 1 << 20);
+        for ignored in [0, -1, (1 << 27) + 1, 1 << 40] {
+            assert_eq!(branch_range_value(Some(ignored)), 1 << 27);
         }
     }
 
