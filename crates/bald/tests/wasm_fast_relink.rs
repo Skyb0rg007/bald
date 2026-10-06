@@ -431,3 +431,46 @@ fn shared_outputs_relink_in_full() {
     t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=44"]);
     relink(&t, &[], "patch");
 }
+
+/// An object given twice links as two objects with one name; a placement
+/// cannot say which copy it belongs to, so a change relinks in full.
+#[test]
+fn inputs_given_twice_relink_in_full() {
+    if skip() {
+        return;
+    }
+    let mut t = Relink::new(&["--allow-multiple-definition"]);
+    t.add("main.c", MAIN_C, &["-O1"]);
+    t.add("value.c", VALUE_C, &["-O1", "-DVALUE=42"]);
+    let value = t.inputs[1].clone();
+    t.inputs.push(value);
+    relink(&t, &[], "full");
+    t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=43"]);
+    relink(&t, &[], "full");
+}
+
+/// `--emit-relocs` lists each relocation's output offset, so a body may
+/// change only where its relocations stay put.
+#[test]
+fn emitted_relocations_pin_their_offsets() {
+    if skip() {
+        return;
+    }
+    let mut t = Relink::new(&["--incremental", "--emit-relocs"]);
+    t.add("main.c", MAIN_C, &["-O1"]);
+    grow(&t, "");
+    t.inputs
+        .push(t.path("value.o").to_string_lossy().into_owned());
+    relink(&t, &[], "full");
+    // Growth before the call moves its relocation.
+    let moved = GROW_C.replace("helper(x) + 40", "helper(x * 3) + 40");
+    t.compile("value.c", &moved.replace("GROW", "a ^= 5;"), &["-O1"]);
+    relink(&t, &[], "full");
+    // Growth after it does not.
+    t.compile(
+        "value.c",
+        &moved.replace("GROW", "a ^= 5; a ^= 7;"),
+        &["-O1"],
+    );
+    relink(&t, &[], "patch");
+}

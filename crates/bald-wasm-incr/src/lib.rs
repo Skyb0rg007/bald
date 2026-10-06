@@ -123,7 +123,9 @@ fn patch_file(
     changed: &ChangedInput,
 ) -> Result<(), String> {
     match record.kind {
-        FileKind::Opaque => Err("a changed input is a library or stub list".into()),
+        FileKind::Opaque => Err(
+            "a changed input is a library, stub list or thin archive, or was given twice".into(),
+        ),
         FileKind::Object => {
             let [member] = record.members.as_mut_slice() else {
                 return Err("a changed object has no record".into());
@@ -258,6 +260,17 @@ fn patch_code(
     if relocations(object, chunk) != recorded.relocations || moved.len() != recorded.offsets.len() {
         return Err(format!(
             "a function's relocations in {} changed",
+            object.name
+        ));
+    }
+    // --emit-relocs writes each relocation's output offset, which a moved
+    // field would leave stale.
+    if patch.opts.emit_relocs
+        && (moved.iter().zip(&recorded.offsets))
+            .any(|(relocation, &old)| relocation.offset != old as usize)
+    {
+        return Err(format!(
+            "a function in {} moved relocations --emit-relocs lists",
             object.name
         ));
     }

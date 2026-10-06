@@ -127,6 +127,36 @@ pub fn record(
     placed: Vec<Placed>,
 ) -> Option<Snapshot> {
     let layout = Layout::read(image)?;
+    // Placements match inputs by name. An input given twice, or a name two
+    // objects share, cannot say which placement is whose: such inputs are
+    // left opaque, so a change to one relinks in full.
+    let mut seen = HashMap::new();
+    let names =
+        (placed.iter().map(|placed| placed.name.as_str())).chain(files.iter().flat_map(|file| {
+            match &file.kind {
+                InputKind::Archive(members) => members.iter().map(|&(name, _)| name).collect(),
+                _ => vec![file.path.as_str()],
+            }
+        }));
+    for name in names {
+        *seen.entry(name).or_insert(0usize) += 1;
+    }
+    let placed_names: HashMap<&str, usize> = placed.iter().fold(HashMap::new(), |mut names, p| {
+        *names.entry(p.name.as_str()).or_insert(0) += 1;
+        names
+    });
+    let ambiguous = |name: &str| {
+        let given =
+            seen.get(name).copied().unwrap_or(0) - placed_names.get(name).copied().unwrap_or(0);
+        given > 1 || placed_names.get(name).copied().unwrap_or(0) > 1
+    };
+    let opaque: Vec<bool> = (files.iter())
+        .map(|file| match &file.kind {
+            InputKind::Archive(members) => members.iter().any(|&(name, _)| ambiguous(name)),
+            InputKind::Object => ambiguous(&file.path),
+            InputKind::Opaque => true,
+        })
+        .collect();
     let mut by_name: HashMap<String, Placed> = (placed.into_iter())
         .map(|placed| (placed.name.clone(), placed))
         .collect();
@@ -152,8 +182,22 @@ pub fn record(
             kind,
         }
     };
-    let files = (files.iter())
-        .map(|file| match &file.kind {
+    let files = (files.iter().zip(opaque))
+        .map(|(file, opaque)| match &file.kind {
+            InputKind::Archive(members) if opaque => {
+                // Their hashes were taken in order with everyone else's.
+                hashes.by_ref().take(members.len()).for_each(drop);
+                FileRecord {
+                    path: file.path.clone(),
+                    kind: FileKind::Opaque,
+                    members: Vec::new(),
+                }
+            }
+            _ if opaque => FileRecord {
+                path: file.path.clone(),
+                kind: FileKind::Opaque,
+                members: Vec::new(),
+            },
             InputKind::Object => FileRecord {
                 path: file.path.clone(),
                 kind: FileKind::Object,
@@ -169,11 +213,7 @@ pub fn record(
                     })
                     .collect(),
             },
-            InputKind::Opaque => FileRecord {
-                path: file.path.clone(),
-                kind: FileKind::Opaque,
-                members: Vec::new(),
-            },
+            InputKind::Opaque => unreachable!("opaque inputs are matched above"),
         })
         .collect();
     Some(Snapshot {
