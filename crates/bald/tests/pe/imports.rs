@@ -146,10 +146,10 @@ fn imports_from_a_dll_build_an_import_table() {
     // __declspec(dllimport) → a direct `call [__imp_ExitProcess]` (IAT slot).
     let o = t.cc(
         "a.c",
-        r#"
+        r"
 __declspec(dllimport) void __stdcall ExitProcess(unsigned);
 void mainCRTStartup(void){ ExitProcess(42); }
-"#,
+",
     );
     let exe = t.link_bald("a.exe", "mainCRTStartup", &[&o, &lib]);
 
@@ -198,7 +198,7 @@ fn extended_coff_relocation_counts_are_supported_and_validated() {
     let t = P::new();
     let object = t.cc(
         "extended_relocations.s",
-        r#"
+        r"
 .data
 .globl target
 target:
@@ -214,7 +214,7 @@ mainCRTStartup:
 movq pointers(%rip), %rax
 movl (%rax), %eax
 retq
-"#,
+",
     );
     let bytes = std::fs::read(&object).unwrap();
     let section_count = u16::from_le_bytes(bytes[2..4].try_into().unwrap()) as usize;

@@ -109,10 +109,10 @@ fn lto_definition_is_not_preempted_by_unselected_native_archive() {
     let mut t = TestDir::new();
     let ir = t.compile(
         "ir.c",
-        r#"
+        r"
 int collision(void) { return 42; }
 int main(void) { return collision() - 42; }
-"#,
+",
         &["-O2", "-flto"],
     );
     let native = t.compile(

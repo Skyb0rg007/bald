@@ -526,7 +526,7 @@ int lib_get_tls(void) { return lib_tls + lib_tls_local + ext_tls; }
 int *lib_tls_addr(void) { return &lib_tls; }
 "#;
 
-const APP_C: &str = r#"
+const APP_C: &str = r"
 extern int lib_data;
 extern int lib_array[4];
 extern __thread int lib_tls;
@@ -538,7 +538,7 @@ int *data_ptr = &lib_data;
 int _start(void) {
   return lib_fn(1) + lib_data + lib_array[2] + lib_tls + lib_get_tls() + *data_ptr;
 }
-"#;
+";
 
 /// Dynamic symbols, relocation-type counts, dynamic tags and non-LOAD
 /// program headers (with alignment): what two linkers must agree on.
@@ -645,7 +645,7 @@ fn dynamic_executable_plt_and_tls() {
     let so = t.bald_ok(&["-shared", "-soname", "libt.so"], &[lib, libc], "libt.so");
     let interp = ["-dynamic-linker", "/lib/ld-linux-riscv32-ilp32d.so.1"];
     let app = t.cc("app", APP_C, target, &["-fno-pic"]);
-    let exe = t.bald_ok(&interp, &[app.clone(), so.clone()], "app");
+    let exe = t.bald_ok(&interp, &[app, so.clone()], "app");
     let app_pie = t.cc("app-pie", APP_C, target, &["-fPIE"]);
     let pie = t.bald_ok(
         &[&interp[..], &["-pie"]].concat(),

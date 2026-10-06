@@ -238,7 +238,7 @@ fn shared_library_built_by_bald() {
     let libsrc = write_file(
         &t,
         "mathlib.c",
-        r#"
+        r"
 #include <stdlib.h>
 static int base = 100;             /* base-relative data */
 int add(int a, int b) { return a + b + base; }
@@ -247,7 +247,7 @@ int callcount(void) { static int c; return ++c; }
 void *(*mallocp)(size_t) = malloc; /* address-taken import: symbolic R64 */
 void *get_malloc(void) { return (void *)mallocp; }
 char *dup3(const char *s) { return strdup(s); } /* PLT call into libc */
-"#,
+",
     );
     let so = t.path("libmath.so");
     output_ok(
@@ -530,10 +530,10 @@ fn start_stop_undefined_when_no_such_section() {
     let mut t = TestDir::new();
     t.compile(
         "main.c",
-        r#"
+        r"
 extern int __start_nosuchsec[];
 void _start(void) { __start_nosuchsec[0] = 1; }
-"#,
+",
         PLAIN,
     );
     let (_, out) = t.link(&[]);
@@ -1002,11 +1002,11 @@ int compressed_fn(void) { return 21; }
     );
     t.compile(
         "plain.c",
-        r#"
+        r"
 extern void exit(int);
 extern int compressed_fn(void);
 void _start(void) { exit(compressed_fn() * 2); }
-"#,
+",
         &plain_with(&["-g"]),
     );
     let exe = t.link_ok(&[]);
@@ -1039,7 +1039,7 @@ fn tlsdesc_relaxed_to_local_exec() {
     t.compile(
         "main.c",
         &format!(
-            r#"{TLS_SETUP}
+            r"{TLS_SETUP}
 extern int get_tls(void);
 extern void bump_tls(int);
 void _start(void) {{
@@ -1049,17 +1049,17 @@ void _start(void) {{
     exit(get_tls());  /* 42 */
 }}
 __thread int desc_var = 30;
-"#
+"
         ),
         PLAIN,
     );
     t.compile(
         "accessor.c",
-        r#"
+        r"
 extern __thread int desc_var;
 int get_tls(void) { return desc_var; }
 void bump_tls(int d) { desc_var += d; }
-"#,
+",
         &["-ffreestanding", "-fpic", "-mtls-dialect=gnu2"],
     );
     let exe = t.link_ok(&[]);
@@ -1091,13 +1091,13 @@ fn tlsdesc_import_relaxed_to_initial_exec() {
     let mainsrc = write_file(
         &t,
         "main.c",
-        r#"
+        r"
 extern __thread int lib_tls;
 int main(void) {
     lib_tls += 2;
     return lib_tls;   /* 42 */
 }
-"#,
+",
     );
     let dir = t.dir.path().to_str().unwrap().to_string();
     let exe = t.path("m.out");

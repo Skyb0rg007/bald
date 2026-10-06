@@ -188,10 +188,10 @@ fn windows_response_directives_and_natvis_reach_the_image_and_pdb() {
         "main.c",
         // Windows 6.3+ requires the CRT load configuration/security cookie.
         // Supply that runtime metadata explicitly in this freestanding fixture.
-        r#"int alias(void); int mainCRTStartup(void) { return alias(); }
+        r"int alias(void); int mainCRTStartup(void) { return alias(); }
 unsigned long long cookie = 0x2b992ddfa232;
 const struct { unsigned int size; char reserved[84]; unsigned long long *cookie; char rest[224]; }
-_load_config_used = {320, {0}, &cookie, {0}};"#,
+_load_config_used = {320, {0}, &cookie, {0}};",
         &[
             "-g",
             "-gcodeview",
@@ -432,13 +432,13 @@ fn cfg_and_cet_tables_describe_live_targets_and_absolute_counts() {
     let code = t.cc_flags(
         "x86_64-pc-windows-msvc",
         "cfg.c",
-        r#"
+        r"
 __declspec(noinline) int live(void) { return 42; }
 __declspec(noinline) int dead(void) { return 13; }
 int (*volatile callback)(void)=live;
 int (*unused_callback)(void)=dead;
 int mainCRTStartup(void) { return callback(); }
-"#,
+",
         &[
             "-Xclang",
             "-cfguard",

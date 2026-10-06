@@ -753,7 +753,7 @@ fn versioned_copy_relocation_keeps_provider_version() {
 
     std::fs::write(
         t.path("versioned-copy-main.c"),
-        r#"
+        r"
 extern long feature_data;
 extern int verify(long);
 int main(void) {
@@ -761,7 +761,7 @@ int main(void) {
     feature_data = 71;
     return verify(71);
 }
-"#,
+",
     )
     .unwrap();
     let exe = t.path("versioned-copy.out");
@@ -962,7 +962,7 @@ fn dso_without_soname_keeps_exact_input_path() {
 
     t.compile(
         "needed-path.s",
-        r#"
+        r"
 .text
 .globl _start
 .type _start,@function
@@ -973,7 +973,7 @@ _start:
     movzbl %dil, %edi
     mov $60, %eax
     syscall
-"#,
+",
         &[],
     );
 

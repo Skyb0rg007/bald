@@ -82,13 +82,13 @@ fn tls_local_exec_resolves() {
     let t = A::new();
     let o = t.cc(
         "le.c",
-        r#"
+        r"
 static __thread int a = 11;
 static __thread long b = 2200;
 int get_a(void){ return a; }
 long get_b(void){ return b; }
 void _start(void){ a += get_a(); b += (int)get_b(); for(;;); }
-"#,
+",
     );
     let (exe, out) = t.link_bald("le.elf", "_start", &[&o]);
     assert!(
@@ -124,11 +124,11 @@ fn tls_initial_exec_got_slot() {
     let user = cc_tls(
         &t,
         "ieu.c",
-        r#"
+        r"
 extern __thread int tv;
 int get_tv(void){ return tv; }
 void _start(void){ tv += get_tv(); for(;;); }
-"#,
+",
         "initial-exec",
         "-fno-pic",
     );
@@ -242,11 +242,11 @@ fn tls_general_dynamic_relaxes_to_local_exec() {
     let o = cc_tlsdesc(
         &t,
         "gdl.c",
-        r#"
+        r"
 static __thread int lv = 7;
 int get_lv(void){ return lv; }
 void _start(void){ lv += get_lv(); for(;;); }
-"#,
+",
     );
     let (exe, out) = t.link_bald("gdl.elf", "_start", &[&o]);
     assert!(
@@ -352,7 +352,7 @@ fn tls_general_dynamic_kept_in_shared_library() {
     let o = cc_tlsdesc(
         &t,
         "gdso.c",
-        r#"
+        r"
 static __thread long pad = 1;
 static __thread int lv = 7;
 extern __thread int ev;
@@ -361,7 +361,7 @@ int get_lv(void){ return lv; }
 int get_ev(void){ return ev; }
 void set_pad(long x){ pad = x; }
 void set_lv(int x){ lv = x; }
-"#,
+",
     );
     let so = t.path("gd.so");
     bald_ok(&so, &["-shared"], &[&o]);

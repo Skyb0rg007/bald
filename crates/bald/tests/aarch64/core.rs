@@ -127,7 +127,7 @@ fn relocations_resolve_to_correct_addresses() {
     // (cross-object call), CONDBR19 (loop branch), ABS64 (function pointer).
     let a = t.cc(
         "ra.c",
-        r#"
+        r"
 extern int add3(int);
 static long tbl[4] = {10,20,30,40};
 int (*fnptr)(int) = add3;
@@ -136,7 +136,7 @@ int use(int x) {
     for (int i=0;i<4;i++) acc += tbl[i] + x;
     return add3((int)acc) + fnptr(x);
 }
-"#,
+",
     );
     let b = t.cc("rb.c", "int add3(int x){ return x+3; }\n");
     let (exe, out) = t.link_bald("r.elf", "use", &[&a, &b]);
@@ -237,11 +237,11 @@ fn got_relative_relocations_resolve() {
     let cc_pic = |name: &str, src: &str| clang_object(&t.path(name), src, AARCH64_PIC);
     let a = cc_pic(
         "ga.c",
-        r#"
+        r"
 extern int shared_global;
 extern int shared_fn(int);
 int access(int x){ return shared_fn(x) + shared_global; }
-"#,
+",
     );
     let b = cc_pic(
         "gb.c",
@@ -289,13 +289,13 @@ fn pie_executable_emits_relative_relocs() {
     let t = A::new();
     let a = t.cc(
         "pa.c",
-        r#"
+        r"
 extern int target(int);
 int (*gptr)(int) = target;
 static long arr[4] = {1,2,3,4};
 long *arrptr = arr;
 int call_it(int x){ return gptr(x) + (int)*arrptr; }
-"#,
+",
     );
     let b = t.cc("pb.c", "int target(int x){ return x+1; }\n");
     let exe = t.path("pie.elf");

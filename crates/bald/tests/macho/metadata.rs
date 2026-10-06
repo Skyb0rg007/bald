@@ -129,12 +129,12 @@ fn function_starts_cover_statics_too() {
     let t = Md::new();
     let o = t.cc(
         "fs.c",
-        r#"
+        r"
 __attribute__((noinline)) static int hidden_one(int x){ return x + 1; }
 __attribute__((noinline)) static int hidden_two(int x){ return x + 2; }
 __attribute__((noinline)) int exported_one(int x){ return hidden_one(x) + hidden_two(x); }
 int main(void){ return exported_one(3); }
-"#,
+",
     );
     let exe = t.link_ok(&[&o], &sdk.libs());
     assert_eq!(exit_code(&exe), Some(9));

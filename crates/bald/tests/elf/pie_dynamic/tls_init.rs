@@ -177,11 +177,11 @@ fn imported_tls_from_shared_library() {
     let libsrc = t.path("tlslib.c");
     std::fs::write(
         &libsrc,
-        r#"
+        r"
 __thread int lib_tls = 100;
 int bump_lib_tls(int d) { lib_tls += d; return lib_tls; }
 int *lib_tls_addr(void) { return &lib_tls; }
-"#,
+",
     )
     .unwrap();
     let so = t.path("libtls.so");

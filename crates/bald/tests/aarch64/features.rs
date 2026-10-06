@@ -20,7 +20,7 @@ fn icf_folds_identical_aarch64_functions() {
     let t = A::new();
     let o = clang_object(
         &t.path("icf.c"),
-        r#"
+        r"
 extern int ext(int);
 extern int ext2(int);
 __attribute__((noinline)) int call_a(int x){ return ext(x) + 5; }
@@ -30,7 +30,7 @@ int leaf_a(int x){ return x*7+3; }
 int leaf_b(int x){ return x*7+3; }
 int leaf_d(int x){ return x*9+1; }
 int use(int x){ return call_a(x)+call_b(x)+call_c(x)+leaf_a(x)+leaf_b(x)+leaf_d(x); }
-"#,
+",
         &[
             "-target",
             "aarch64-linux-gnu",

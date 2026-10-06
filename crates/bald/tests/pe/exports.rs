@@ -62,12 +62,12 @@ fn dll_output_exports_declspec_symbols() {
     let t = P::new();
     let o = t.cc(
         "d.c",
-        r#"
+        r"
 __declspec(dllexport) int add(int a,int b){ return a+b; }
 __declspec(dllexport) int mul(int a,int b){ return a*b; }
 __declspec(dllexport) int counter = 0;
 int internal(int x){ return x; }
-"#,
+",
     );
     // bald DLL (no CRT, no entry).
     let dll = t.path("d.dll");

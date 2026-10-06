@@ -19,7 +19,7 @@ fn tls_local_exec() {
     t.compile(
         "tls_le.c",
         &format!(
-            r#"{TLS_SETUP}
+            r"{TLS_SETUP}
 __thread int t_init = 13;
 __thread int t_zero;
 __thread char t_arr[100];
@@ -34,7 +34,7 @@ void _start(void) {{
     t_arr[50] = 3;
     exit(t_init + t_arr[50] + t_arr[49]);  /* 23 */
 }}
-"#
+"
         ),
         PLAIN,
     );
@@ -54,7 +54,7 @@ fn tls_initial_exec_via_got() {
     t.compile(
         "main.c",
         &format!(
-            r#"{TLS_SETUP}
+            r"{TLS_SETUP}
 extern int get_tls(void);
 extern void set_tls(int);
 void _start(void) {{
@@ -64,17 +64,17 @@ void _start(void) {{
     exit(get_tls());  /* 19 */
 }}
 __thread int ie_var = 41;
-"#
+"
         ),
         PLAIN,
     );
     t.compile(
         "accessor.c",
-        r#"
+        r"
 extern __thread int ie_var;
 int get_tls(void) { return ie_var; }
 void set_tls(int v) { ie_var = v; }
-"#,
+",
         &["-ffreestanding", "-fpic", "-ftls-model=initial-exec"],
     );
     let exe = t.link_ok(&[]);
@@ -94,7 +94,7 @@ fn tls_general_and_local_dynamic_relaxed() {
     t.compile(
         "main.c",
         &format!(
-            r#"{TLS_SETUP}
+            r"{TLS_SETUP}
 extern int bump_shared(int);
 extern int bump_local(int);
 __thread int shared_tls = 11;
@@ -105,18 +105,18 @@ void _start(void) {{
     if (bump_local(2) != 7) exit(3);
     exit(bump_shared(0) + bump_local(0)); /* 16 + 7 = 23 */
 }}
-"#
+"
         ),
         PLAIN,
     );
     t.compile(
         "accessor.c",
-        r#"
+        r"
 extern __thread int shared_tls;
 static __thread int local_acc = 4;
 int bump_shared(int d) { shared_tls += d; return shared_tls; }
 int bump_local(int d) { local_acc += d; return local_acc; }
-"#,
+",
         &["-ffreestanding", "-fpic", "-mtls-dialect=gnu"],
     );
     let exe = t.link_ok(&[]);
@@ -170,13 +170,13 @@ fn comdat_duplicate_copies_are_dropped_not_just_tolerated() {
     }
     // x.cpp and y.cpp hold only the same COMDAT function, so adding y.cpp
     // must not grow .text.
-    const PURE_COMDAT: &str = r#"
+    const PURE_COMDAT: &str = r"
 inline long big_inline(long v) {
     long r = v;
     for (int i = 0; i < 100; i++) r = r * 3 + i;
     return r;
 }
-"#;
+";
     let main_src = format!(
         "{EXIT_HELPERS}
 extern long (*px)(long);

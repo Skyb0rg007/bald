@@ -43,7 +43,7 @@ void _start(void) {
 /// A script covering what a freestanding image actually asks for: a fixed
 /// load address, ordering, alignment inside a section, a KEEP'd table with
 /// symbols around it, commons, and a discard list.
-pub const SCRIPT_TEXT: &str = r#"
+pub const SCRIPT_TEXT: &str = r"
 ENTRY(_start)
 SECTIONS
 {
@@ -65,7 +65,7 @@ SECTIONS
   _end = ALIGN(16);
   /DISCARD/ : { *(.comment) *(.note.*) *(.eh_frame) }
 }
-"#;
+";
 
 /// Section (address, size) by name, from readelf's section table.
 pub fn section_table(exe: &Path) -> Vec<(String, u64, u64)> {
@@ -146,7 +146,7 @@ data_lo: .quad 0x2222
 bvar: .zero 32
 ";
 
-pub const FIRMWARE_SCRIPT: &str = r#"
+pub const FIRMWARE_SCRIPT: &str = r"
 MEMORY
 {
   flash (rx) : ORIGIN = 0x08000000, LENGTH = 512K
@@ -162,7 +162,7 @@ SECTIONS
   .data : { _data_start = .; *(.data*) _data_end = .; } > ram AT> flash
   .bss (NOLOAD) : { *(.bss*) } > ram
 }
-"#;
+";
 
 /// Every relocation `--emit-relocs` keeps must describe the bytes the
 /// linker actually wrote: for an absolute record the stored value is

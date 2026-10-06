@@ -54,7 +54,7 @@ fn auto_import_table_preserves_addends_and_relative_bias() {
     };
     let obj = t.cc(
         "auto.s",
-        r#"
+        r"
         .text
         .globl entry, _pei386_runtime_relocator
     entry:
@@ -67,7 +67,7 @@ fn auto_import_table_preserves_addends_and_relative_bias() {
         .long values-.-4
         .long 0
         .quad __imp_values
-    "#,
+    ",
     );
     run(&mut link(&t, &[&obj, &lib], &[]));
     let exe = t.path("auto.exe");
@@ -137,14 +137,14 @@ fn auto_import_requires_runtime_only_for_live_fixups() {
     };
     let obj = t.cc(
         "missing.s",
-        r#"
+        r"
         .text
         .globl entry
     entry:
         ret
         .data
         .quad values
-    "#,
+    ",
     );
     let missing = run_err(&mut link(&t, &[&obj, &lib], &[]));
     assert!(missing.contains("_pei386_runtime_relocator"), "{missing}");
@@ -198,13 +198,13 @@ fn mingw_compiler_refptr_and_folded_sites_are_fixed_once() {
     );
     let root = t.cc(
         "root.c",
-        r#"
+        r"
         extern int a(void), b(void);
         extern char __RUNTIME_PSEUDO_RELOC_LIST__[], __RUNTIME_PSEUDO_RELOC_LIST_END__[];
         void *bounds[] = {__RUNTIME_PSEUDO_RELOC_LIST__, __RUNTIME_PSEUDO_RELOC_LIST_END__};
         void _pei386_runtime_relocator(void) {}
         int entry(void) { _pei386_runtime_relocator(); return a() + b(); }
-    "#,
+    ",
     );
     run(&mut link(
         &t,
@@ -232,17 +232,17 @@ fn lazy_iat_provider_and_alias_chain_receive_runtime_fixups() {
     let t = P::new();
     let provider = t.cc(
         "iat.s",
-        r#"
+        r"
         .data
         .globl __imp_values
     __imp_values:
         .quad 0
-    "#,
+    ",
     );
     let archive = t.llvm_ar("iat.a", &[&provider]);
     let root = t.cc(
         "alias.s",
-        r#"
+        r"
         .text
         .globl entry, _pei386_runtime_relocator
     entry:
@@ -252,7 +252,7 @@ fn lazy_iat_provider_and_alias_chain_receive_runtime_fixups() {
         .quad __RUNTIME_PSEUDO_RELOC_LIST__
         .quad __RUNTIME_PSEUDO_RELOC_LIST_END__
         .quad alias+8
-    "#,
+    ",
     );
     run(&mut link(
         &t,
@@ -298,7 +298,7 @@ fn auto_imported_data_runs_after_v2_runtime_fixup() {
     // MinGW CRTs call their own implementation, which also handles protection.
     let root = t.cc(
         "runtime.c",
-        r#"
+        r"
         typedef unsigned long long uintptr;
         extern char __ImageBase;
         extern unsigned __RUNTIME_PSEUDO_RELOC_LIST__[], __RUNTIME_PSEUDO_RELOC_LIST_END__[];
@@ -315,7 +315,7 @@ fn auto_imported_data_runs_after_v2_runtime_fixup() {
             }
         }
         int entry(void) { _pei386_runtime_relocator(); return *pointer; }
-    "#,
+    ",
     );
     let incremental = || link(&t, &[&root, &lib], &["/incremental", "--stats"]);
     let exe = t.path("auto.exe");
@@ -350,7 +350,7 @@ fn arm64_auto_import_supports_pointer_fields_and_rejects_split_instructions() {
     // An ordinary COFF definition also models a traditional import library IAT.
     let root = t.cc_arm64(
         "arm.s",
-        r#"
+        r"
         .text
         .globl entry, _pei386_runtime_relocator
     entry:
@@ -363,7 +363,7 @@ fn arm64_auto_import_supports_pointer_fields_and_rejects_split_instructions() {
         .globl __imp_values
     __imp_values:
         .quad 0
-    "#,
+    ",
     );
     run(&mut link(&t, &[&root], &["/machine:arm64"]));
     let (_, entries) = table(&t.path("auto.exe"));
@@ -371,14 +371,14 @@ fn arm64_auto_import_supports_pointer_fields_and_rejects_split_instructions() {
     assert_eq!(entries[0][2], 64);
     let split = t.cc_arm64(
         "split.s",
-        r#"
+        r"
         .text
         .globl use
     use:
         adrp x0, values
         add x0, x0, :lo12:values
         ret
-    "#,
+    ",
     );
     let rejected = run_err(&mut link(&t, &[&root, &split], &["/machine:arm64"]));
     assert!(
@@ -398,11 +398,11 @@ fn explicit_imports_need_no_runtime_and_image_relative_auto_imports_are_rejected
     };
     let direct = t.cc(
         "explicit.c",
-        r#"
+        r"
         __declspec(dllimport) extern int values;
         int function(void);
         int entry(void) { return values + function(); }
-    "#,
+    ",
     );
     run(&mut link(
         &t,
@@ -411,11 +411,11 @@ fn explicit_imports_need_no_runtime_and_image_relative_auto_imports_are_rejected
     ));
     let bounds = t.cc(
         "bounds.s",
-        r#"
+        r"
         .data
         .quad __RUNTIME_PSEUDO_RELOC_LIST__
         .quad __RUNTIME_PSEUDO_RELOC_LIST_END__
-    "#,
+    ",
     );
     run(&mut link(
         &t,
@@ -430,14 +430,14 @@ fn explicit_imports_need_no_runtime_and_image_relative_auto_imports_are_rejected
     );
     let relative = t.cc(
         "relative.s",
-        r#"
+        r"
         .text
         .globl entry
     entry:
         ret
         .data
         .long values@IMGREL
-    "#,
+    ",
     );
     let rejected = run_err(&mut link(&t, &[&relative, &lib], &[]));
     assert!(

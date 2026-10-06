@@ -27,12 +27,12 @@ fn gc_removes_dead_code_data_unwind_and_debug_contributions() {
         return;
     }
     let t = P::new();
-    let obj = t.cc_flags("x86_64-pc-windows-msvc", "gc.c", r#"
+    let obj = t.cc_flags("x86_64-pc-windows-msvc", "gc.c", r"
 volatile unsigned char unused_blob[65536] = {171};
 __declspec(noinline) int unused_function(int n) { volatile int frame[4]; frame[0]=n; return frame[0]+unused_blob[n&65535]; }
 __declspec(noinline) int live_function(int n) { volatile int frame[4]; frame[0]=n; return frame[0]+1; }
 int mainCRTStartup(void) { return live_function(41); }
-"#, &["-O0", "-ffunction-sections", "-fdata-sections", "-g", "-gcodeview"]);
+", &["-O0", "-ffunction-sections", "-fdata-sections", "-g", "-gcodeview"]);
     link(&t, "all.exe", &[&obj], &["--no-gc-sections"]);
     let pdb = t.path("gc.pdb");
     link(
@@ -133,11 +133,11 @@ fn gc_does_not_follow_relocations_in_dead_functions() {
     let obj = t.cc_flags(
         "x86_64-pc-windows-msvc",
         "dead.c",
-        r#"
+        r"
 int unavailable(void);
 int unused_function(void) { return unavailable(); }
 int mainCRTStartup(void) { return 42; }
-"#,
+",
         &["-O0", "-ffunction-sections"],
     );
     link(&t, "dead.exe", &[&obj], &["--gc-sections"]);

@@ -151,13 +151,13 @@ fn rewrite_endbr_drops_landing_pads_only_from_directly_called_functions() {
         return;
     }
     let t = TestDir::new();
-    let source = r#"
+    let source = r"
 #include <stdio.h>
 __attribute__((noinline)) int direct_only(int x) { return x * 3; }
 __attribute__((noinline)) int taken(int x) { return x + 1; }
 int (*volatile pointer)(int) = taken;
 int main(void) { return direct_only(2) + pointer(3) == 10 ? 0 : 1; }
-"#;
+";
     let program = link_via_gcc(
         &t,
         "main.c",

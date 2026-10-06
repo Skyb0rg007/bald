@@ -73,7 +73,7 @@ fn compact_relocations_preserve_full_index_and_addend_widths() {
         addend: i64::MIN,
     };
     assert_eq!(reloc.index(), u32::MAX as usize);
-    assert_eq!(reloc.clone().addend, i64::MIN);
+    assert_eq!(reloc.addend, i64::MIN);
     #[cfg(target_pointer_width = "64")]
     assert_eq!(size_of::<Reloc>(), 24);
 }

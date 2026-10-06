@@ -53,13 +53,13 @@ int alen(void){ char b[16]; snprintf(b, sizeof b, "%s", msg); return (int)(b[0]-
     );
     let b = t.cc(
         "rb.c",
-        r#"
+        r"
 extern int afunc(int);
 extern int alen(void);
 int bvar = 11;
 static int table[4] = {1,2,3,4};
 int main(void){ return afunc(2) + table[2] + alen(); }   /* 24 + 3 + 0 = 27 */
-"#,
+",
     );
 
     let direct = t.link_ok(&[&a, &b], &sdk.libs());

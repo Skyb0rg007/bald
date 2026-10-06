@@ -257,10 +257,10 @@ void _start(void) {
 }
 "#;
 
-const HELPER: &str = r#"
+const HELPER: &str = r"
 extern int data_value;
 int helper(int x) { return x + data_value / 20; }
-"#;
+";
 
 #[test]
 fn i386_static_executable_runs() {

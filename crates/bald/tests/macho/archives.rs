@@ -145,27 +145,27 @@ fn weak_typeinfo_coalesces_across_translation_units() {
     // its own weak typeinfo for them.
     let lib1 = cpp(
         "lib1.cpp",
-        r#"
+        r"
 struct Err { int code; };
 __thread int tls_counter = 3;
 int bump(){ tls_counter += 4; return tls_counter; }
 void thrower(int n){ if (n > 2) throw Err{n * 2}; }
-"#,
+",
     );
     let lib2 = cpp(
         "lib2.cpp",
-        r#"
+        r"
 struct Base { virtual ~Base(){} int v = 6; };
 struct Sub : Base { };
 void deep_throw(){ throw Sub{}; }
-"#,
+",
     );
     let unused = cpp("unused.cpp", "int unused_member(){ return 999; }");
     let archive = t.archive("libmix.a", &[&lib1, &lib2, &unused]);
 
     let main_o = cpp(
         "mixmain.cpp",
-        r#"
+        r"
 struct Err { int code; };
 struct Base { virtual ~Base(){} int v = 6; };
 extern int bump();
@@ -180,7 +180,7 @@ int main(){
     score += (tls_counter == 7);                                  // +1
     return score;                                                 // 24
 }
-"#,
+",
     );
     let exe = t.link_ok(
         &[&main_o, &archive],

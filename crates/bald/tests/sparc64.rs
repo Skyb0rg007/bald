@@ -161,18 +161,18 @@ fn a_library_call_to_its_own_export_can_be_interposed() {
     assert_eq!((out.as_str(), code), ("r=10050\n", Some(0)));
 }
 
-const TLS: &str = r#"
+const TLS: &str = r"
 __thread int gd_var = 3;
 static __thread int ld_var = 4;
 static __thread int ld_var2 = 40;
 int bump_ext(void);
 int f(void) { return bump_ext() + gd_var + ld_var + ld_var2; }
-"#;
+";
 
-const TLS_EXT: &str = r#"
+const TLS_EXT: &str = r"
 extern __thread int ext;
 int bump_ext(void) { return ++ext; }
-"#;
+";
 
 const TLS_MAIN: &str = include_str!("fixtures/glibc/tls_threads.c");
 
@@ -421,13 +421,13 @@ fn cxx_flags() -> [&'static str; 3] {
     ]
 }
 
-const THROWER: &str = r#"
+const THROWER: &str = r"
 struct Boom { int code; };
 int thrower(int x) {
     if (x > 2) throw Boom{x * 7};
     return x;
 }
-"#;
+";
 
 const CATCHER: &str = r#"
 extern "C" int printf(const char *, ...);

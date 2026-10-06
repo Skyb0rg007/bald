@@ -283,7 +283,7 @@ mod tests {
             modified[at] ^= 1;
             assert!(object(&[modified], 0x8664, 0).is_none());
         }
-        let mut truncated = input.clone();
+        let mut truncated = input;
         put32(&mut truncated, 32, u32::MAX);
         assert!(object(&[truncated], 0x8664, 0).is_none());
     }

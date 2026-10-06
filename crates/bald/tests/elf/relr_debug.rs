@@ -155,11 +155,11 @@ fn relr_shared_library_loads_and_runs() {
     let src = t.path("lib.c");
     std::fs::write(
         &src,
-        r#"
+        r"
 static int a(void){return 10;} static int b(void){return 20;}
 static int (*fns[])(void) = {a,b,a,b,a,b};
 int total(void){int s=0; for(int i=0;i<6;i++) s+=fns[i](); return s;}
-"#,
+",
     )
     .unwrap();
     let so = t.path("librelr.so");

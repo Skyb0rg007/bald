@@ -98,11 +98,11 @@ fn lto_archive_member_dead_code_is_stripped() {
         |name: &str, src: &str| compile_with(&t, "gcc", &["-O2", "-g", "-flto"], name, src);
     let libo = mk_lto(
         "dead.c",
-        r#"
+        r"
 extern int never_defined(int);
 int live(int x) { return x * 3; }
 int dead(int x) { return never_defined(x) + 1; }
-"#,
+",
     );
     let arc = t.path("libdead.a");
     output_ok(Command::new("ar").arg("rcs").arg(&arc).arg(&libo), "ar");

@@ -712,7 +712,7 @@ fn relaxation_shrinks_text_like_mold() {
     }
 }
 
-const RELAX_S: &str = r#"
+const RELAX_S: &str = r"
 	.text
 	.globl	callee
 	.type	callee, @function
@@ -759,7 +759,7 @@ data_word:
 	.globl	far_word
 far_word:
 	.space	8
-"#;
+";
 
 const RELAX_MAIN_C: &str = r#"
 #include <stdio.h>

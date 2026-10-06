@@ -17,12 +17,12 @@ fn tls_inside_bald_built_shared_library() {
         &t,
         "libtl.so",
         "tl.c",
-        r#"
+        r"
 static __thread int counter = 30;    /* local-dynamic (module tls_index) */
 __thread int shared_counter = 5;     /* exported: general-dynamic        */
 int bump(int d) { counter += d; return counter; }
 int bump_shared(int d) { shared_counter += d; return shared_counter; }
-"#,
+",
         &[],
     );
     let text = readelf_stdout(&["-d", "-r", "-W"], &so);
@@ -38,7 +38,7 @@ int bump_shared(int d) { shared_counter += d; return shared_counter; }
     let mainsrc = t.path("main.c");
     std::fs::write(
         &mainsrc,
-        r#"
+        r"
 extern __thread int shared_counter;
 int bump(int); int bump_shared(int);
 int main(void) {
@@ -48,7 +48,7 @@ int main(void) {
     if (shared_counter != 7) return 4;   /* same block from the exe side */
     return 42;
 }
-"#,
+",
     )
     .unwrap();
     let res = run_against(&t, &mainsrc, "tl");
@@ -76,7 +76,7 @@ fn dlopened_library_with_dynamic_tls() {
         &t,
         "libdtls.so",
         "dtls.c",
-        r#"
+        r"
 #include <pthread.h>
 static __thread int per_thread = 7;
 __thread int exported_tls = 100;
@@ -93,7 +93,7 @@ long run_worker(void) {
     if (pthread_join(th, &ret)) return -2;
     return (long)ret;
 }
-"#,
+",
         &[],
     );
     let mainsrc = t.path("main.c");
@@ -149,12 +149,12 @@ fn tlsdesc_in_shared_library_stays_dynamic() {
         &t,
         "libtd.so",
         "td.c",
-        r#"
+        r"
 static __thread int counter = 30;
 __thread int exported_counter = 5;
 int td_bump(int d) { counter += d; return counter; }
 int td_bump_exported(int d) { exported_counter += d; return exported_counter; }
-"#,
+",
         &["-mtls-dialect=gnu2"],
     );
     let text = readelf_stdout(&["-d", "-r", "-W"], &so);
@@ -170,7 +170,7 @@ int td_bump_exported(int d) { exported_counter += d; return exported_counter; }
     let mainsrc = t.path("main.c");
     std::fs::write(
         &mainsrc,
-        r#"
+        r"
 extern __thread int exported_counter;
 int td_bump(int); int td_bump_exported(int);
 int main(void) {
@@ -179,7 +179,7 @@ int main(void) {
     if (exported_counter != 7) return 3;
     return td_bump(9);  /* 42 */
 }
-"#,
+",
     )
     .unwrap();
     let res = run_against(&t, &mainsrc, "td");

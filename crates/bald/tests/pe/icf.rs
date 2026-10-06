@@ -380,11 +380,11 @@ fn folded_clang_and_msvc_functions_keep_debug_aliases_and_execute() {
         return;
     }
     let t = P::new();
-    let source = r#"
+    let source = r"
 __declspec(noinline) int first(int n) { volatile int x=n; return x+1; }
 __declspec(noinline) int second(int n) { volatile int x=n; return x+1; }
 int mainCRTStartup(void) { return first(20)+second(20); }
-"#;
+";
     let clang = t.cc_flags(
         "x86_64-pc-windows-msvc",
         "functions.c",

@@ -282,7 +282,7 @@ pub fn patch<D: AsRef<[u8]>>(
                     "a changed object no longer defines the name it had at {:#x}, which something else uses",
                     pin.rva
                 ),
-                cold: cold.clone(),
+                cold,
             });
         };
         if let Some(detail) = &mut state.objects[index].detail

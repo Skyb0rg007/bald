@@ -118,17 +118,17 @@ fn alternatename_fallbacks_are_lazy_and_respect_precedence() {
     const UNUSED_MARKER: u64 = 0x0f1e_2d3c_4b5a_6978;
     let fallback = t.cc(
         "alternate_fallback.c",
-        r#"
+        r"
 unsigned long long fallback_marker = 0x13579bdf2468ace0ULL;
 int fallback(void){ return 42; }
-"#,
+",
     );
     let other = t.cc(
         "alternate_other.c",
-        r#"
+        r"
 unsigned long long other_marker = 0x8877665544332211ULL;
 int other(void){ return 7; }
-"#,
+",
     );
     let unused = t.cc(
         "alternate_unused.c",
@@ -405,10 +405,10 @@ fn default_library_directives_are_live_transitive_and_ordered() {
 
     let leaf = t.cc(
         "default_leaf.c",
-        r#"
+        r"
 unsigned long long default_leaf_marker = 0x1029384756abcdefULL;
 int default_leaf(void){ return 22; }
-"#,
+",
     );
     let leaf_library = t.llvm_lib("default_leaf.lib", &[&leaf]);
     let middle = t.cc(
@@ -575,10 +575,10 @@ fn malformed_archive_claim_cannot_repeat_across_fixpoint_rounds() {
     std::fs::write(&corrupt, bytes).unwrap();
     let root = t.cc(
         "corrupt_index_root.c",
-        r#"
+        r"
 __declspec(dllimport) void ExitProcess(unsigned);
 int mainCRTStartup(void){ ExitProcess(0); return 1; }
-"#,
+",
     );
     let mut command = bald("mainCRTStartup", &t.path("corrupt-index.exe"));
     command.args([&root, &corrupt]);

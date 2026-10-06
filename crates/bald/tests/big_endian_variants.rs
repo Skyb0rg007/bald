@@ -308,7 +308,7 @@ int main(void) {
 "#;
 
 /// Thread-locals and their accessors, compiled once per model with `-D`.
-const TLS_C: &str = r#"
+const TLS_C: &str = r"
 #ifdef DEFS
 __thread int tls_ie_var = 22;
 __thread int tls_gd_var = 33;
@@ -323,27 +323,27 @@ extern __thread int tls_gd_var;
 int get_gd(void) { return tls_gd_var; }
 int *addr_gd(void) { return &tls_gd_var; }
 #endif
-"#;
+";
 
 /// ARM TLS descriptors (GCC's `-mtls-dialect=gnu2`), in ARM and Thumb code:
 /// kept in a shared library, relaxed to local-exec in an executable.
-const DESC_C: &str = r#"
+const DESC_C: &str = r"
 extern __thread int tls_desc_var;
 #ifdef __thumb__
 int get_desc_thumb(void) { return tls_desc_var; }
 #else
 int get_desc_arm(void) { return tls_desc_var; }
 #endif
-"#;
+";
 
 /// Thumb code calling ARM code, and a Thumb tail call (`b.w`) into ARM code,
 /// which cannot change state and so goes through a thunk.
-const THUMB_C: &str = r#"
+const THUMB_C: &str = r"
 extern int arm_leaf(int);
 __attribute__((noinline)) int thumb_leaf(int x) { return x + 1000; }
 __attribute__((noinline)) int tail_to_arm(int x) { return arm_leaf(x + 1); }
 int thumb_calls(int x) { return arm_leaf(x) + thumb_leaf(x) + tail_to_arm(x); }
-"#;
+";
 
 const LIB_C: &str = r#"
 int lib_data = 5;
@@ -365,7 +365,7 @@ int call_ifunc(void) { return lib_ifunc(); }
 #endif
 "#;
 
-const APP_C: &str = r#"
+const APP_C: &str = r"
 extern int lib_data;
 extern __thread int lib_tls;
 extern int lib_fn(int);
@@ -376,7 +376,7 @@ int *data_ptr = &lib_data;
 int _start(void) {
   return lib_fn(1) + lib_data + lib_tls + lib_get_tls() + *data_ptr;
 }
-"#;
+";
 
 struct Variant {
     name: &'static str,

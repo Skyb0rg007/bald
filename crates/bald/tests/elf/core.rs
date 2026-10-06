@@ -34,14 +34,14 @@ fn minimal_exit_code() {
     let mut t = TestDir::new();
     t.compile(
         "start.s",
-        r#"
+        r"
     .globl _start
     .text
 _start:
     mov $60, %rax
     mov $42, %rdi
     syscall
-"#,
+",
         &[],
     );
     let exe = t.link_ok(&[]);
@@ -189,7 +189,7 @@ fn legacy_gotpcrel_local_relaxation() {
     let mut t = TestDir::new();
     let obj = t.compile(
         "legacy-got.s",
-        r#"
+        r"
     .globl _start
     .text
 _start:
@@ -209,7 +209,7 @@ local_fn:
     .globl local_data
 local_data:
     .long 24
-"#,
+",
         &["-Wa,-mrelax-relocations=no"],
     );
     assert!(
@@ -235,7 +235,7 @@ fn legacy_gotpcrel_weak_undefined_keeps_slot() {
     let mut t = TestDir::new();
     t.compile(
         "legacy-weak.s",
-        r#"
+        r"
     .weak missing
     .globl _start
     .text
@@ -250,7 +250,7 @@ _start:
 2:
     mov $60, %eax
     syscall
-"#,
+",
         &["-Wa,-mrelax-relocations=no"],
     );
     let exe = t.link_ok(&[]);
@@ -267,7 +267,7 @@ fn legacy_gotpcrel_data_bytes_keep_slot() {
     let mut t = TestDir::new();
     t.compile(
         "legacy-data.s",
-        r#"
+        r"
     .data
 probe:
     .byte 0xff, 0x15
@@ -283,7 +283,7 @@ _start:
     mov $60, %eax
     xor %edi, %edi
     syscall
-"#,
+",
         &[],
     );
     let exe = t.link_ok(&[]);
@@ -357,7 +357,7 @@ fn real_got_slot_non_relaxable() {
     let mut t = TestDir::new();
     t.compile(
         "got.s",
-        r#"
+        r"
     .globl _start
     .text
 _start:
@@ -371,7 +371,7 @@ _start:
     .globl target
 target:
     .long 33
-"#,
+",
         &[],
     );
     let exe = t.link_ok(&[]);
@@ -451,14 +451,14 @@ fn custom_entry_point() {
     let mut t = TestDir::new();
     t.compile(
         "entry.s",
-        r#"
+        r"
     .globl begin_here
     .text
 begin_here:
     mov $60, %rax
     mov $5, %rdi
     syscall
-"#,
+",
         &[],
     );
     let exe = t.link_ok(&["-e", "begin_here"]);

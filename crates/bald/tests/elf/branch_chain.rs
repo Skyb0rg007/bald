@@ -125,7 +125,7 @@ fn branch_chains_preserve_addresses_and_collapse_without_a_depth_limit() {
         }
         let retained = t.link_ok(&["--emit-relocs"]);
         python_check(
-            r#"
+            r"
 import struct, sys
 b = open(sys.argv[1], 'rb').read()
 u64 = lambda p: struct.unpack_from('<Q', b, p)[0]
@@ -148,7 +148,7 @@ for relsec in sections:
         assert actual & mask == expected & mask, (hex(place), hex(actual), hex(expected))
         checked += 1
 assert checked >= 65, checked
-"#,
+",
             &retained,
         );
         if aarch64 {
@@ -327,7 +327,7 @@ syscall
         .unwrap();
     assert!(body.contains("je\t") && !body.contains("jmp"), "{body}");
     python_check(
-        r#"
+        r"
 import struct, sys
 b = open(sys.argv[1], 'rb').read()
 u64 = lambda p: struct.unpack_from('<Q', b, p)[0]
@@ -370,7 +370,7 @@ for r in s:
         expected = u64(symbols[4]+(info>>32)*24+8) + addend - place
         actual = u32(target[4]+place-target[3])
         assert actual == expected & 0xffffffff, (hex(place),hex(actual),hex(expected))
-"#,
+",
         &optimized,
     );
     output_ok(
@@ -388,7 +388,7 @@ fn compiler_basic_blocks_preserve_exception_unwinding() {
     let source = write_file(
         &t,
         "exceptions.cpp",
-        r#"
+        r"
 volatile int input;
 __attribute__((noinline)) int choose(int x) {
     if (x == 7) throw 42;
@@ -402,7 +402,7 @@ int main() {
         catch (int x) { if (i != 7 || x != 42) return 2; }
     }
 }
-"#,
+",
     );
     let exe = t.path("exceptions");
     output_ok(

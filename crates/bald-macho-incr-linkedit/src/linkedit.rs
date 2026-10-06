@@ -540,7 +540,7 @@ pub fn rebuild(
     let (strsize, exports_at, starts_at, starts_size, symtab_at) = if in_place {
         // Only the new names and the starts are written before the table.
         let starts_size = if has_starts { symoff - starts_old } else { 0 };
-        let mut starts = function_starts.clone();
+        let mut starts = function_starts;
         starts.resize(starts_size as usize, 0);
         cursor = starts_old;
         let starts_at = put(overlay, &mut cursor, starts_old, &starts)?;
@@ -562,7 +562,7 @@ pub fn rebuild(
         } else {
             0
         };
-        let mut starts = function_starts.clone();
+        let mut starts = function_starts;
         starts.resize(starts_size as usize, 0);
         let starts_at = (exports_at + exports_len as u64).next_multiple_of(8);
         let starts_at = put(overlay, &mut cursor, starts_at, &starts)?;

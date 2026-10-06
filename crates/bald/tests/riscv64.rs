@@ -506,13 +506,13 @@ fn cc_tls(t: &R, name: &str, src: &str, model: &str, pic: &str) -> PathBuf {
     )
 }
 
-const TLS_SRC: &str = r#"
+const TLS_SRC: &str = r"
 static __thread int a = 11;
 static __thread long b = 2200;
 int get_a(void){ return a; }
 long get_b(void){ return b; }
 void _start(void){ a+=get_a(); b+=(int)get_b(); for(;;); }
-"#;
+";
 
 #[test]
 fn tls_local_exec_resolves() {
@@ -566,15 +566,15 @@ fn tls_local_exec_far_variable_keeps_the_pair() {
         eprintln!("skipping: tools unavailable");
         return;
     }
-    let pad = r#"
+    let pad = r"
 __thread char pad[8192] = { 1 };
-"#;
-    let src = r#"
+";
+    let src = r"
 extern __thread char pad[8192];
 __thread int far = 7;
 int get_far(void){ return far; }
 void _start(void){ pad[0]=1; far+=get_far(); for(;;); }
-"#;
+";
     let t = R::new();
     let p = cc_tls(&t, "lepad.c", pad, "local-exec", "-fno-pic");
     let o = cc_tls(&t, "lefar.c", src, "local-exec", "-fno-pic");
@@ -636,12 +636,12 @@ fn gp_relative_relaxation_uses_the_global_pointer() {
         eprintln!("skipping: tools unavailable");
         return;
     }
-    let data = r#"
+    let data = r"
 int g1 = 1;
 int g2;
 int get1(void){ return g1; }
 void set2(int v){ g2 = v; }
-"#;
+";
     let with_gp = r#"
 int get1(void); void set2(int);
 void _start(void){
@@ -653,10 +653,10 @@ void _start(void){
     for(;;);
 }
 "#;
-    let without_gp = r#"
+    let without_gp = r"
 int get1(void); void set2(int);
 void _start(void){ set2(get1()); for(;;); }
-"#;
+";
     for (name, main_src, want_gp) in [("gpyes", with_gp, true), ("gpno", without_gp, false)] {
         let t = R::new();
         let d = t.cc(&format!("{name}d.c"), data, "medany");
@@ -862,13 +862,13 @@ fn pie_emits_relative_relocs() {
     let a = cc_pic(
         &t,
         "pa.c",
-        r#"
+        r"
 extern int target(int);
 int (*gptr)(int) = target;
 static long arr[4] = {1,2,3,4};
 long *arrptr = arr;
 int call_it(int x){ return gptr(x) + (int)*arrptr; }
-"#,
+",
     );
     let b = cc_pic(
         &t,
@@ -1204,10 +1204,10 @@ fn no_relax_switches_turn_relaxation_off() {
         eprintln!("skipping: tools unavailable");
         return;
     }
-    let data = r#"
+    let data = r"
 int g1 = 1;
 int get1(void){ return g1; }
-"#;
+";
     let main = r#"
 int get1(void);
 void _start(void){
@@ -1301,12 +1301,12 @@ fn emit_relocs_describes_the_relaxed_image() {
     // Two objects, so the calls are cross-TU and the assembler emits the
     // `auipc`+`jalr` pair (a call it can see the target of becomes a
     // compressed jump, with nothing to relax).
-    let lib = r#"
+    let lib = r"
 __thread int t = 1;
 int g = 2;
 int get_t(void){ return t; }
 int get_g(void){ return g; }
-"#;
+";
     let main = r#"
 int get_t(void); int get_g(void);
 void _start(void){
@@ -1450,14 +1450,14 @@ mv s0,ra
     let script = t.path("gp-retry.ld");
     std::fs::write(
         &script,
-        r#"
+        r"
 SECTIONS {
   . = 0x10000;
   .sdata : { *(.sdata) }
   .text : { *(.text.start) *(.text.shrink) *(.text.check) }
   .rodata : { *(.rodata) }
 }
-"#,
+",
     )
     .unwrap();
     let script = script.to_str().unwrap();

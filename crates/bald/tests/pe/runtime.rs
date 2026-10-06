@@ -29,12 +29,12 @@ fn addr64_function_pointer_resolves_into_text() {
     let t = P::new();
     let o = t.cc(
         "r.c",
-        r#"
+        r"
 int table[3] = {10, 20, 30};
 static int pick(int i){ return table[i]; }
 int (*pfn)(int) = pick;
 int entry(void){ return pick(1) + pfn(2) + table[0]; }
-"#,
+",
     );
     check(&t.link_bald("r_bald.exe", "entry", &[&o]));
     if has("lld-link") {

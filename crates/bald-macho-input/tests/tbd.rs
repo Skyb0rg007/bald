@@ -2,7 +2,7 @@ use bald_macho_dylib::parse_tbd_text;
 
 #[test]
 fn v4_multi_doc_with_arch_filter() {
-    let tbd = r#"--- !tapi-tbd
+    let tbd = r"--- !tapi-tbd
 tbd-version:     4
 targets:         [ x86_64-macos, arm64-macos ]
 install-name:    '/usr/lib/libSystem.B.dylib'
@@ -24,7 +24,7 @@ exports:
     symbols:  [ _printf,
                 _malloc ]
 ...
-"#;
+";
     let d = parse_tbd_text::<true>(tbd, Some("x86_64"), &|_| true).unwrap();
     assert_eq!(d.install_name, "/usr/lib/libSystem.B.dylib");
     let has = |n: &str| d.exports.iter().any(|e| e == n.as_bytes());
@@ -39,7 +39,7 @@ exports:
 
 #[test]
 fn external_reexport_is_left_for_the_driver() {
-    let tbd = r#"--- !tapi-tbd
+    let tbd = r"--- !tapi-tbd
 tbd-version:     4
 targets:         [ arm64-macos ]
 install-name:    '/System/Library/Frameworks/Parent.framework/Parent'
@@ -50,7 +50,7 @@ exports:
   - targets:    [ arm64-macos ]
     symbols:    [ _parent ]
 ...
-"#;
+";
     let d = parse_tbd_text::<true>(tbd, Some("arm64"), &|_| true).unwrap();
     assert_eq!(
         d.reexported,
@@ -60,7 +60,7 @@ exports:
 
 #[test]
 fn reexport_embedded_only_for_another_arch_is_left_for_the_driver() {
-    let tbd = r#"--- !tapi-tbd
+    let tbd = r"--- !tapi-tbd
 tbd-version:     4
 targets:         [ arm64-macos ]
 install-name:    '/System/Library/Frameworks/Parent.framework/Parent'
@@ -75,7 +75,7 @@ exports:
   - targets:    [ x86_64-macos ]
     symbols:    [ _child ]
 ...
-"#;
+";
     let d = parse_tbd_text::<true>(tbd, Some("arm64"), &|_| true).unwrap();
     assert_eq!(
         d.reexported,
@@ -85,7 +85,7 @@ exports:
 
 #[test]
 fn v3_archs_and_objc() {
-    let tbd = r#"--- !tapi-tbd-v3
+    let tbd = r"--- !tapi-tbd-v3
 archs:           [ x86_64, arm64 ]
 install-name:    /usr/lib/libobjc.A.dylib
 exports:
@@ -93,7 +93,7 @@ exports:
     symbols:      [ _objc_msgSend ]
     objc-classes: [ NSObject ]
 ...
-"#;
+";
     let d = parse_tbd_text::<true>(tbd, Some("arm64"), &|_| true).unwrap();
     assert_eq!(d.install_name, "/usr/lib/libobjc.A.dylib");
     let has = |n: &str| d.exports.iter().any(|e| e == n.as_bytes());
@@ -103,7 +103,7 @@ exports:
 
 #[test]
 fn metadata_mode_skips_exports() {
-    let tbd = r#"--- !tapi-tbd
+    let tbd = r"--- !tapi-tbd
 tbd-version:     4
 targets:         [ arm64-macos ]
 install-name:    '/usr/lib/libUnused.dylib'
@@ -112,7 +112,7 @@ exports:
     symbols:      [ _unused ]
     objc-classes: [ Unused ]
 ...
-"#;
+";
     let d = parse_tbd_text::<false>(tbd, Some("arm64"), &|_| {
         panic!("metadata parser inspected an export")
     })

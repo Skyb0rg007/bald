@@ -529,7 +529,7 @@ tls_word:
 	.word	77
 "#;
 
-const START_S: &str = r#"
+const START_S: &str = r"
 	.text
 	.globl	_start
 	.type	_start, @function
@@ -546,7 +546,7 @@ _start:
 	.p2align 4
 	.space	65536
 stack_top:
-"#;
+";
 
 const LIB_C: &str = r#"
 extern int ext_data;
@@ -569,7 +569,7 @@ int lib_ifunc(void) __attribute__((ifunc("resolve")));
 int call_ifunc(void) { return lib_ifunc(); }
 "#;
 
-const EXE_C: &str = r#"
+const EXE_C: &str = r"
 extern int lib_data;
 extern int *lib_ptr;
 extern __thread int lib_ie;
@@ -578,7 +578,7 @@ int ext_data = 1;
 __thread int ext_tls = 2;
 int ext_func(int x) { return x; }
 int _start(void) { return lib_entry(1) + lib_data + *lib_ptr + lib_ie; }
-"#;
+";
 
 /// (address, file offset, size) of a section, from readelf.
 fn section(file: &Path, name: &str) -> Option<(u64, usize, usize)> {

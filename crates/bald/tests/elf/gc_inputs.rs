@@ -931,7 +931,7 @@ fn elf_table_contract_violations_are_rejected() {
         "section-name string table must begin and end with a NUL byte",
     ));
 
-    let mut bad = object_good.clone();
+    let mut bad = object_good;
     bad[object_strtab_offset + object_strtab_size - 1] = b'x';
     object_variants.push((
         "object unterminated strtab",

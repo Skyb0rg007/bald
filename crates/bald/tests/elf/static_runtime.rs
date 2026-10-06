@@ -245,9 +245,9 @@ fn discarded_comdat_fdes_are_dropped() {
     }
     // Duplicate COMDAT functions across TUs each bring an FDE; the loser
     // group's FDE must not survive into the unwind table.
-    const SRC: &str = r#"
+    const SRC: &str = r"
 inline int comdat_fn(int v) { return v * 3 + 1; }
-"#;
+";
     let main_src = format!(
         "{EXIT_HELPERS}
 extern int (*pf)(int);

@@ -68,7 +68,7 @@ fn executable_links_against_tbd_text_stub() {
     let t = Md::new();
     std::fs::write(
         t.path("libfake.tbd"),
-        r#"--- !tapi-tbd
+        r"--- !tapi-tbd
 tbd-version:     4
 targets:         [ x86_64-macos, arm64-macos ]
 install-name:    '/usr/lib/libfake.dylib'
@@ -77,16 +77,16 @@ exports:
   - targets:  [ x86_64-macos, arm64-macos ]
     symbols:  [ _give_answer, _fake_state ]
 ...
-"#,
+",
     )
     .unwrap();
     let main_o = t.cc(
         "main.c",
-        r#"
+        r"
 extern int give_answer(void);
 extern int fake_state;
 int main(void) { return give_answer() + fake_state; }
-"#,
+",
     );
     let dir = t.dir.path().to_str().unwrap().to_string();
     let exe = t.link_ok(&[&main_o], &["-L", &dir, "-lfake"]);
@@ -142,12 +142,12 @@ fn arm64_linker_optimization_hints_relax_and_can_be_disabled() {
     let t = Md::new();
     let object = t.cc_with(
         "loh.c",
-        r#"
+        r"
 static int local_data = 41;
 __attribute__((noinline)) int *addr(void) { return &local_data; }
 __attribute__((noinline)) int load(void) { return local_data; }
 int main(void) { return *addr() + load() - 40; }
-"#,
+",
         &["-O2"],
     );
 
@@ -197,7 +197,7 @@ fn arm64_local_got_hints_remove_indirection() {
     let t = Md::new();
     let uses_object = t.cc_with(
         "got-uses.c",
-        r#"
+        r"
 int global_array[100];
 extern int external_data;
 __attribute__((noinline)) int local_index_load(int i) { return global_array[i]; }
@@ -205,12 +205,12 @@ __attribute__((noinline)) void local_index_store(int i, int x) { global_array[i]
 __attribute__((noinline)) int external_load(void) { return external_data; }
 __attribute__((noinline)) void external_store(int x) { external_data = x; }
 __attribute__((noinline)) int *external_address(void) { return &external_data; }
-"#,
+",
         &["-O2"],
     );
     let main_object = t.cc_with(
         "got-main.c",
-        r#"
+        r"
 extern int local_index_load(int);
 extern void local_index_store(int, int);
 extern int external_load(void);
@@ -222,7 +222,7 @@ int main(void) {
     external_store(11);
     return local_index_load(2) + external_load() + *external_address() + 11;
 }
-"#,
+",
         &["-O2"],
     );
 
@@ -272,7 +272,7 @@ fn arm64_remaining_linker_hints_relax() {
     let t = Md::new();
     let object = t.cc_with(
         "remaining.s",
-        r#"
+        r"
 .text
 .globl _load_add
 .p2align 2
@@ -321,12 +321,12 @@ _first_value: .long 7
 .globl _second_value
 _second_value: .long 9
 .subsections_via_symbols
-"#,
+",
         &[],
     );
     let main_object = t.cc_with(
         "remaining-main.c",
-        r#"
+        r"
 extern int load_add(void);
 extern void store_add(int);
 extern int two_pages(void);
@@ -334,7 +334,7 @@ int main(void) {
     store_add(13);
     return load_add() + two_pages() + 13;
 }
-"#,
+",
         &["-O2"],
     );
 
@@ -445,14 +445,14 @@ fn cxx_exception_unwinds_through_a_bald_linked_binary() {
     let Some(obj) = cxx_or_skip(
         &t,
         "e.cpp",
-        r#"
+        r"
 struct Boom { int v; };
 __attribute__((noinline)) static void deep(int n){ if (n == 0) throw Boom{7}; deep(n - 1); }
 int main(){
     try { deep(4); } catch (const Boom& b) { return b.v + 1; }   // 8
     return 99;
 }
-"#,
+",
     ) else {
         return;
     };
@@ -700,7 +700,7 @@ fn thread_locals_are_per_thread_at_runtime() {
     // copies are real.
     let o = t.cc(
         "tls.c",
-        r#"
+        r"
 extern int pthread_create(void**, void*, void*(*)(void*), void*);
 extern int pthread_join(void*, void**);
 __thread long a = 100;
@@ -715,7 +715,7 @@ int main(void){
     // the worker saw its OWN copies (606) and main's are untouched
     return (seen == 606) + (a == 100) + (b == 200) + (c == 300);   // 4
 }
-"#,
+",
     );
     let exe = t.link_ok(&[&o], &sdk.libs());
     let result = run(&exe);

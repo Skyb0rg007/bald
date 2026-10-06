@@ -11,7 +11,7 @@ use std::{
 /// pointer to a function adding the `bias` DllMain stores on attach.
 fn dispatch_dll_source(name: &str, bias: i32) -> String {
     format!(
-        r#"
+        r"
 typedef void *HINSTANCE;
 typedef unsigned long DWORD;
 typedef void *LPVOID;
@@ -24,7 +24,7 @@ int DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {{
 static int add_{name}(int x) {{ return x + {name}_bias; }}
 __declspec(dllexport) int (*{name}_dispatch)(int) = add_{name};
 __declspec(dllexport) int call_{name}(int x) {{ return {name}_dispatch(x); }}
-"#
+"
     )
 }
 
@@ -39,12 +39,12 @@ fn freestanding_object_links_to_valid_pe32plus() {
     // needing a base relocation) and the .pdata/.xdata ADDR32NB unwind refs.
     let o = t.cc(
         "e.c",
-        r#"
+        r"
 int global = 100;
 static int helper(int x){ return x + global; }
 int (*fp)(int) = helper;
 int entry(void){ int r = helper(5); return fp(r) + global; }
-"#,
+",
     );
     let exe = t.link_bald("e.exe", "entry", &[&o]);
 
@@ -357,13 +357,13 @@ int main(void) {
         .expect("llvm-dlltool disappeared after the tool probe");
     let imported_obj = t.cc(
         "imported.c",
-        r#"
+        r"
 __declspec(dllimport) int call_one(int);
 __declspec(dllimport) int (*one_dispatch)(int);
 int mainCRTStartup(void) {
     return call_one(41) == 42 && one_dispatch(41) == 42 ? 0 : 33;
 }
-"#,
+",
     );
     let imported = t.link_bald("imported.exe", "mainCRTStartup", &[&imported_obj, &one_lib]);
     let (out, code) = run_pe(&imported);

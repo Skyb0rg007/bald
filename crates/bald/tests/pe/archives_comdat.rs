@@ -271,13 +271,13 @@ fn exception_directory_is_registered_and_sorted() {
     // Several functions that each get a RUNTIME_FUNCTION (a frame that spills).
     let o = t.cc(
         "u.c",
-        r#"
+        r"
 int g(int);
 int a(int x){ int s=0; for(int i=0;i<x;i++) s+=g(i); return s; }
 int b(int x){ int s=1; for(int i=0;i<x;i++) s*=g(i)+1; return s; }
 int g(int x){ volatile int t[8]; for(int i=0;i<8;i++) t[i]=x+i; return t[x&7]; }
 int mainCRTStartup(void){ return a(3) + b(2); }
-"#,
+",
     );
     let bald = t.link_bald("u.exe", "mainCRTStartup", &[&o]);
 

@@ -16,11 +16,11 @@ fn lto_link_via_plugin_optimizes_and_runs() {
     let mk = |name: &str, src: &str| compile_with(&t, "gcc", &["-O2", "-flto"], name, src);
     let a = mk(
         "la.c",
-        r#"
+        r"
 extern int helper(int);
 static int internal_only(int x) { return x * 3; }
 int compute(int x) { return helper(x) + internal_only(x); }
-"#,
+",
     );
     let b = mk("lb.c", "int helper(int x) { return x + 1; }\n");
     let m = mk(

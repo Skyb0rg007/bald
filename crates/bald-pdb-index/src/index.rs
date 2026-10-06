@@ -524,8 +524,8 @@ mod tests {
         let streams = vec![stream.clone(), stream];
         let sizes: Vec<_> = streams.iter().map(|s| s.len() as u32).collect();
         let globals = vec![
-            [udt.clone(), constant.clone()].concat(),
-            [other.clone(), udt.clone()].concat(),
+            [udt.clone(), constant].concat(),
+            [other, udt.clone()].concat(),
         ];
         let indexes = build(&[], &streams, &sizes, &globals, &mut |_| {}).unwrap();
         let output = records(&indexes.records).unwrap();
@@ -578,7 +578,7 @@ mod tests {
             carry_global_references(
                 &module,
                 12,
-                &[udt.clone(), other.clone(), udt].concat(),
+                &[udt.clone(), other, udt].concat(),
                 &global
             )
             .is_err()

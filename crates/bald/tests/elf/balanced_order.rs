@@ -143,7 +143,7 @@ fn compression_order_groups_similar_data_and_is_deterministic() {
     );
     assert_eq!(run(&sorted).status.code(), Some(0));
     let check = python_check(
-        r#"
+        r"
 import gzip, struct, sys
 def rodata(path):
     b = open(path, 'rb').read()
@@ -159,7 +159,7 @@ assert sorted(a[i:i+4096] for i in range(0,len(a),4096)) == sorted(b[i:i+4096] f
 x,y = len(gzip.compress(a)),len(gzip.compress(b))
 print('compressed rodata:', x, '->', y)
 assert y < x/2, (x,y)
-"#,
+",
         &[&plain, &sorted],
         "rodata compression check",
     );
@@ -261,7 +261,7 @@ sort_a: ret
         ":ir\n:temporal_prof_traces\n1\n1\n1\nb_hot,b_cold,a_hot,a_cold,sort_b,sort_a\n",
     )
     .unwrap();
-    let body = r#"
+    let body = r"
 .optimized : {
     begin = .;
     *(.init .work.a.*)
@@ -273,7 +273,7 @@ sort_a: ret
     end = .;
 }
 .table : { table_begin = .; *(.table.*) table_end = .; }
-"#;
+";
     let script = t.path("order.ld");
     let report = t.path("script-order.txt");
     for insert in [false, true] {
@@ -302,7 +302,7 @@ sort_a: ret
             ["a_hot", "a_cold", "b_hot", "b_cold", "sort_a", "sort_b"]
         );
         python_check(
-            r#"
+            r"
 import struct, subprocess, sys
 p = sys.argv[1]
 s = {line.split()[2]:int(line.split()[0],16) for line in subprocess.check_output(['nm','-n',p],text=True).splitlines() if len(line.split())==3}
@@ -322,7 +322,7 @@ assert data(s['marker']+1,s['boundary']-s['marker']-1) == b'\xab'*(s['boundary']
 assert struct.unpack('<Q',data(s['after_b'],8))[0] == s['a_hot']
 assert list(struct.unpack('<4Q',data(s['table_begin'],32))) == [s[x] for x in ['a_hot','a_cold','b_hot','b_cold']]
 assert s['table_end']-s['table_begin'] == 32
-"#,
+",
             &[&exe],
             &format!("layout check, insert={insert}"),
         );

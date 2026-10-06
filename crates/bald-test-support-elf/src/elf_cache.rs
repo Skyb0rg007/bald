@@ -22,7 +22,7 @@ pub fn assert_verdict(out: &Output, want: &str) {
     assert_eq!(relink_verdict(out), want, "{err}");
 }
 
-pub const FAST_A_ASM: &str = r#"
+pub const FAST_A_ASM: &str = r"
 .globl value
 value:
     lea msg(%rip), %rsi     # a relocation, so the patch restores a window
@@ -33,16 +33,16 @@ value:
     ret
 .data
 msg: .byte 1
-"#;
+";
 
-pub const FAST_START_ASM: &str = r#"
+pub const FAST_START_ASM: &str = r"
 .globl _start
 _start:
     call value
     mov %eax, %edi
     mov $60, %eax
     syscall
-"#;
+";
 
 pub const DRIFT_F_BASE: &str =
     "int value(int x) { int a = x + 7; a *= 3; a ^= 12; return a + 10; }\n";

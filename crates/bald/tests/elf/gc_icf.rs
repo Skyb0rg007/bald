@@ -737,7 +737,7 @@ fn icf_folds_exception_code_and_unwinding_survives() {
     let exe = gxx_icf(
         &t,
         "e.cpp",
-        r#"
+        r"
 struct P { int v; };
 __attribute__((noinline)) int thrower_a(int x) { if (x > 0) throw P{x}; return x; }
 __attribute__((noinline)) int thrower_b(int x) { if (x > 0) throw P{x}; return x; }
@@ -747,7 +747,7 @@ int main() {
     try { thrower_b(2); } catch (const P &p) { got += p.v; }
     return got;
 }
-"#,
+",
     );
     assert_eq!(
         run(&exe).status.code(),
@@ -773,7 +773,7 @@ fn icf_never_folds_across_different_catch_types() {
     let exe = gxx_icf(
         &t,
         "l.cpp",
-        r#"
+        r"
 struct A { int v; };
 struct B { int v; };
 __attribute__((noinline)) int catch_a(int x) {
@@ -790,7 +790,7 @@ int main() {
     try { r += catch_a(7); } catch (...) { r += 10; }
     return r;
 }
-"#,
+",
     );
     assert_eq!(
         run(&exe).status.code(),

@@ -39,12 +39,12 @@ pub fn interposition_outcome(bsymbolic: &[&str]) -> (i32, i32) {
         &t,
         "libhooked.so",
         "hooked.c",
-        r#"
+        r"
 int hook(void) { return 1; }
 int tunable = 10;
 int call_hook(void) { return hook(); }          /* intra-library call     */
 int read_tunable(void) { return tunable; }      /* intra-library data ref */
-"#,
+",
         bsymbolic,
     );
     let presrc = t.path("pre.c");

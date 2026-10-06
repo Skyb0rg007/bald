@@ -133,11 +133,11 @@ fn custom_init_symbol_sets_dt_init() {
     let mut t = TestDir::new();
     t.compile(
         "lib.c",
-        r#"
+        r"
 int state;
 void my_setup(void) { state = 42; }
 int get_state(void) { return state; }
-"#,
+",
         &["-ffreestanding", "-fpic"],
     );
     let (so, out) = t.link(&["-shared", "-init", "my_setup"]);

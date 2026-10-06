@@ -913,7 +913,7 @@ fn canonical_plt_is_published_only_for_address_taken_imports() {
     let mainsrc = t.path("main.c");
     std::fs::write(
         &mainsrc,
-        r#"
+        r"
 extern int taken_fn(void);
 extern int called_fn(void);
 extern void *addr_of_taken(void);
@@ -922,7 +922,7 @@ int main(void) {
     if (called_fn() != 5) return 1;   /* call only: no canonical address */
     return mine == addr_of_taken() ? 42 : 2;
 }
-"#,
+",
     )
     .unwrap();
     let exe = t.path("canon.out");

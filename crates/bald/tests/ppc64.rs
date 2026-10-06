@@ -324,7 +324,7 @@ fn dynamic_executables_run_eagerly_and_lazily_bound() {
     }
 }
 
-const TLS_LIB: &str = r#"
+const TLS_LIB: &str = r"
 __thread int lib_tls = 100;
 static __thread int lib_local_tls = 5;
 __thread int lib_bss_tls;
@@ -333,7 +333,7 @@ int lib_get(void) { return lib_tls + lib_local_tls + lib_bss_tls; }
 int *lib_addr(void) { return &lib_local_tls; }
 void lib_bump(void) { lib_tls++; lib_local_tls++; lib_bss_tls += 2; }
 int lib_call(int (*f)(int), int x) { return f(x) + lib_counter; }
-"#;
+";
 
 const TLS_MAIN: &str = r#"
 #include <stdio.h>
@@ -839,11 +839,11 @@ fn power10_and_toc_code_interwork_across_forty_megabytes() {
         |name: &str, source: &str, flags: &[&str]| p.object(&p.write(name, source), flags);
     let p10 = compile(
         "p10far.c",
-        r#"
+        r"
 extern int toc_counter;
 int toc_side(int x);
 int p10_side(int x) { return toc_side(x) + toc_counter + 7; }
-"#,
+",
         &["-mcpu=power10"],
     );
     let toc = compile(

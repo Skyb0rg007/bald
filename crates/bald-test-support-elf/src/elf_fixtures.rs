@@ -12,14 +12,14 @@ pub const PLAIN: &[&str] = &[
 /// Default modern compiler output: PIC with GOT/PLT-style relocations.
 pub const PIC: &[&str] = &["-ffreestanding", "-fpic"];
 
-pub const START_EXIT_STATIC_VALUE: &str = r#"
+pub const START_EXIT_STATIC_VALUE: &str = r"
     .globl _start
     .text
 _start:
     mov exit_code(%rip), %edi
     mov $60, %rax        # SYS_exit
     syscall
-"#;
+";
 
 pub const EXIT_HELPERS: &str = r#"
 void exit(int code) { __asm__ volatile("syscall" :: "a"(60), "D"(code)); __builtin_unreachable(); }
@@ -75,14 +75,14 @@ static void setup_tls(void) {
 
 /// The shared "header" both C++ TUs include: vague-linkage entities that GCC
 /// emits into COMDAT groups.
-pub const CXX_SHARED: &str = r#"
+pub const CXX_SHARED: &str = r"
 inline int shared_add(int a, int b) {
     static int calls = 0;   /* COMDAT .bss group member */
     ++calls;
     return a + b + calls;
 }
 template <typename T> T tmax(T a, T b) { return a > b ? a : b; }
-"#;
+";
 
 pub fn text_size(exe: &Path) -> u64 {
     let text = readelf_stdout(&["-S", "-W"], exe);

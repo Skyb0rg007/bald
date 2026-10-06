@@ -190,7 +190,7 @@ mod tests {
             pointer(0x74),
         ]);
         assert!(merge(&[module(&private_ref), module(&consumer)], None).is_err());
-        let mut invalid_start = consumer.clone();
+        let mut invalid_start = consumer;
         put32(&mut invalid_start, 8, FIRST + 1);
         assert!(merge(&[module(&provider), module(&invalid_start)], None).is_err());
     }

@@ -534,10 +534,10 @@ int main() {
 }
 "#;
 
-const EXC_OTHER_CPP: &str = r#"
+const EXC_OTHER_CPP: &str = r"
 template <int N> __attribute__((noinline)) int shared_template(int x) { return x * N; }
 int other_unit(int x) { int (*volatile p)(int) = shared_template<3>; return shared_template<3>(x) + p(x); }
-"#;
+";
 
 const DSO_LIB_CPP: &str = r#"
 #include <stdexcept>

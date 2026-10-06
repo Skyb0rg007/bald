@@ -39,10 +39,10 @@ void report(void) { printf("combined=%d\n", combined()); }
     );
     t.compile(
         "b.c",
-        r#"
+        r"
 static int local_state = 5;          /* must not clash with a.c's */
 int addend(void) { return local_state + 5; }
-"#,
+",
         &["-fpie", "-g"],
     );
     let merged = t.path("merged.o");
@@ -175,9 +175,9 @@ fn relocatable_link_preserves_comdat_groups() {
         return;
     }
     let t = TestDir::new();
-    let header = r#"
+    let header = r"
 inline int shared_inline(int x) { return x * 2 + 1; }
-"#;
+";
     let mk = |name: &str, body: &str| -> PathBuf {
         let src = t.path(name);
         std::fs::write(&src, format!("{header}{body}")).unwrap();
@@ -207,10 +207,10 @@ inline int shared_inline(int x) { return x * 2 + 1; }
     // Final link mixes the merged object with a *third* instantiation.
     let c = mk(
         "gc.cpp",
-        r#"
+        r"
 extern int use_a(void); extern int use_b(void);
 int main(void) { return shared_inline(1) + use_a() + use_b() - 33; }  /* 3+9+21-33=0 */
-"#,
+",
     );
     let exe = t.path("m.out");
     output_ok(

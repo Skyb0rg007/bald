@@ -26,12 +26,12 @@ fn arm64_object_links_to_valid_pe() {
     let t = P::new();
     let o = t.cc_arm64(
         "ae.c",
-        r#"
+        r"
 int global = 100;
 static int helper(int x){ return x + global; }
 int (*fp)(int) = helper;
 int entry(void){ int r = helper(5); return fp(r) + global; }
-"#,
+",
     );
     let exe = t.link_bald("ae.exe", "entry", &[&o]);
 
@@ -393,12 +393,12 @@ fn arm64_pe_payload_executes_under_qemu() {
     let t = P::new();
     let o = t.cc_arm64(
         "run.c",
-        r#"
+        r"
 volatile int bias = 9;
 __declspec(noinline) static int add_bias(int x) { return x + bias; }
 int (*volatile dispatch)(int) = add_bias;
 int entry(void) { return dispatch(33); }
-"#,
+",
     );
     let exe = t.link_bald("run.exe", "entry", &[&o]);
     let Some(code) = run_arm64_pe_payload(&t, &exe, false) else {

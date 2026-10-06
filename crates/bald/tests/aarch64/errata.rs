@@ -84,7 +84,7 @@ fn ldr64(rt: u32, rn: u32, address: u64) -> u32 {
 /// A three-instruction sequence with its ADRP at page offset 0xff8, a
 /// four-instruction one at 0xffc, and the same bytes as data (`$d`), which
 /// must stay as they are. The program exits with 40 + 2.
-const SEQUENCES: &str = r#"
+const SEQUENCES: &str = r"
     .text
     .balign 4096
     .globl _start
@@ -124,7 +124,7 @@ data:
     .globl value, value2
 value: .quad 40
 value2: .quad 2
-"#;
+";
 
 #[test]
 fn erratum_843419_moves_relocated_loads_to_stubs() {
@@ -327,7 +327,7 @@ fn erratum_835769_moves_multiply_accumulate_after_memory_access() {
         eprintln!("skipping: tools unavailable");
         return;
     }
-    let src = r#"
+    let src = r"
     .text
     .globl _start
     .type _start, %function
@@ -356,7 +356,7 @@ data:
     .data
     .balign 8
 value: .quad 0
-"#;
+";
     let t = A::new();
     let o = assemble(&t, "e835769.s", src);
     let fixed = link(&t, "fixed", &[&o], &["--fix-cortex-a53-835769"], None);
