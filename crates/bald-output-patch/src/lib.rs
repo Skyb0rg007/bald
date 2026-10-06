@@ -420,8 +420,8 @@ pub fn patch_output(
     let (arch, exec_ranges) = patched_exec_ranges(&map)?;
     let validated = validate_patch_plan(&map, plan)?;
     // Validation failure falls back to a full link without touching the old
-    // output. Record ownership only once this path is committed to mutation.
-    output_transaction.track_opened(path, &file)?;
+    // output. Stage it only once this path is committed to mutation.
+    bald_output_io::stage_for_patch(path, &file, output_transaction)?;
     let refill = |map: &mut [u8], from: usize, to: usize| {
         if to <= from {
             return;

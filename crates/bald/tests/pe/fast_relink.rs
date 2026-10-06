@@ -2320,10 +2320,10 @@ fn moved_unused_definitions_can_go_later() {
     link_nopdb(&t, &refs);
     assert_exit(&t, 2);
     // `f` outgrows its slot and moves.
-    let grown: String = (0..40)
-        .map(|i| format!("x=x*{}+{};", i + 3, i))
-        .collect();
-    a(&format!("int f(int x){{{grown}return x;}}int g(void){{return 3;}}"));
+    let grown: String = (0..40).map(|i| format!("x=x*{}+{};", i + 3, i)).collect();
+    a(&format!(
+        "int f(int x){{{grown}return x;}}int g(void){{return 3;}}"
+    ));
     assert_patched(&link_nopdb(&t, &refs), "an unused definition moving");
     assert_exit(&t, 3);
     a("int g(void){return 4;}");

@@ -69,7 +69,7 @@ pub fn patch(
     {
         return Err("a patch lies outside the output".into());
     }
-    write_or_discard(&opts.output, file, identity, &writes)?;
+    write_staged(&opts.output, file, &writes)?;
     bald_fast_relink_commit::commit_foreign(cache, changes);
     // The snapshot names the output as the commit left it.
     match bald_input_cache_io::stat_path(&opts.output) {
@@ -86,34 +86,32 @@ pub fn patch(
     Ok(())
 }
 
-/// Write the proven patch into the output, then stamp it. A failure partway
-/// leaves the output torn and freshly timestamped, which a build would take
-/// for up to date should the fallback full link fail too: remove it instead
-/// (if the path still names it), as a transaction rollback would.
-fn write_or_discard(
+/// Write the proven patch into the output, then publish and stamp it. The
+/// output is staged at its working file first (see `bald_output_stage`), so
+/// a patch interrupted outright leaves no torn file at `path`; a failed one
+/// rolls back, removing the working file, and the fallback full link writes
+/// a fresh output.
+fn write_staged(
     path: &std::path::Path,
     mut file: std::fs::File,
-    identity: MetadataIdentity,
     writes: &Writes,
 ) -> Result<(), String> {
-    let written = writes.iter().try_for_each(|(at, bytes)| {
-        file.seek(SeekFrom::Start(*at))
-            .and_then(|_| file.write_all(bytes))
-    });
+    let transaction = bald_output_io::OutputTransaction::default();
+    bald_output_io::stage_for_patch(path, &file, &transaction)
+        .map_err(|error| format!("the output cannot be staged: {error}"))?;
+    writes
+        .iter()
+        .try_for_each(|(at, bytes)| {
+            file.seek(SeekFrom::Start(*at))
+                .and_then(|_| file.write_all(bytes))
+        })
+        .map_err(|_| String::from("the output cannot be written"))?;
     drop(file);
-    let result = written
-        .map_err(|_| String::from("the output cannot be written"))
-        .and_then(|()| {
-            bald_input_cache_io::touch_modified(path)
-                .map_err(|_| String::from("the output cannot be touched"))
-        });
-    if result.is_err()
-        && bald_input_cache_io::stat_path(path)
-            .is_some_and(|(_, now)| (now.device, now.inode) == (identity.device, identity.inode))
-    {
-        let _ = std::fs::remove_file(path);
-    }
-    result
+    transaction
+        .commit()
+        .map_err(|error| format!("the output cannot be published: {error}"))?;
+    bald_input_cache_io::touch_modified(path)
+        .map_err(|_| String::from("the output cannot be touched"))
 }
 
 /// What patching reads and accumulates: the old output, and the writes.
@@ -402,20 +400,22 @@ mod tests {
 
     #[test]
     fn a_patch_that_cannot_be_written_leaves_no_output() {
-        let (path, identity) = output("refused");
+        let (path, _) = output("refused");
         // A descriptor that refuses writes fails the patch partway.
         let file = std::fs::File::open(&path).unwrap();
         let writes = vec![(5, b"new".to_vec())];
-        assert!(write_or_discard(&path, file, identity, &writes).is_err());
+        assert!(write_staged(&path, file, &writes).is_err());
+        // The output's storage was reused: no output, and no working file.
         assert!(!path.exists());
+        assert!(!bald_output_stage::working_path(&path).unwrap().exists());
     }
 
     #[test]
     fn a_written_patch_keeps_the_output() {
-        let (path, identity) = output("written");
+        let (path, _) = output("written");
         let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         let writes = vec![(5, b"new".to_vec())];
-        write_or_discard(&path, file, identity, &writes).unwrap();
+        write_staged(&path, file, &writes).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"\0asm-new-bytes");
         std::fs::remove_file(&path).unwrap();
     }

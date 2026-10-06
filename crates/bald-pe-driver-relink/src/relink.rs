@@ -741,16 +741,16 @@ fn commit(
         ] {
             write_all_at(&cache_file, patch.bytes(), patch.offset() as u64)?;
         }
-        request
-            .output_transaction
-            .track_opened(request.output, &file)?;
+        // Staged, so a patch interrupted outright leaves neither torn.
+        bald_output_io::stage_for_patch(request.output, &file, request.output_transaction)?;
         if let Some((path, pdb, _)) = &pdb_file {
-            request.output_transaction.track_opened(path, pdb)?;
+            bald_output_io::stage_for_patch(path, pdb, request.output_transaction)?;
         }
         write_mapped(&file, &c.writes, c.len)?;
         if let Some((_, pdb, writes)) = &pdb_file {
             write_mapped(pdb, &writes.writes, Some(writes.len as u64))?;
         }
+        request.output_transaction.publish()?;
         // No fsync, as full links write without one: the next link proves the
         // outputs by identity and hash. Syncing flushed every page a recent
         // full link left dirty, over a second for a 1 GiB PDB.

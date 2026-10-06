@@ -181,6 +181,10 @@ fn link_inner(
                         &changes,
                     )
                 };
+                if patched.is_err() {
+                    // Staged and possibly torn: the full link starts afresh.
+                    let _ = output_transaction.discard(output);
+                }
                 match patched {
                     Ok(()) => {
                         ensure_executable(output)?;

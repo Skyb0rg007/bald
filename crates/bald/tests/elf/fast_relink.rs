@@ -219,6 +219,64 @@ fn an_input_rewritten_while_the_cache_is_written_still_relinks() {
 }
 
 #[test]
+fn a_loaded_shared_library_is_relinked_not_patched_in_place() {
+    use std::os::unix::fs::MetadataExt as _;
+    if !x86_64_host() {
+        return;
+    }
+    // A patch writes into the existing output, and every process with it
+    // mapped would see the bytes change; a library nothing has loaded is
+    // patched as before, keeping its file.
+    let mut t = TestDir::new();
+    let object = t.compile(
+        "a.s",
+        ".globl value\n.type value,@function\nvalue:\n lea msg(%rip), %rsi\n \
+         .fill 24, 1, 0x90\n movl $0x2a, %eax\n ret\n.data\nmsg: .byte 0\n",
+        &[],
+    );
+    let library = t.path("lib.so");
+    let link = || {
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "--stats", "-shared", "-o"])
+            .arg(&library)
+            .arg(&object)
+            .output()
+            .unwrap()
+    };
+    let set_value = |value: u8| {
+        let mut bytes = std::fs::read(&object).unwrap();
+        let at = bytes
+            .windows(5)
+            .position(|w| w[0] == 0xb8 && w[2..] == [0, 0, 0])
+            .expect("movl $imm, %eax");
+        bytes[at + 1] = value;
+        std::fs::write(&object, bytes).unwrap();
+    };
+    assert_verdict(&link(), "full");
+
+    let file = std::fs::File::open(&library).unwrap();
+    // SAFETY: a read-only view of a file this test owns.
+    let loaded = unsafe { memmap2::Mmap::map(&file) }.unwrap();
+    drop(file);
+    let before = loaded.to_vec();
+    set_value(0x2b);
+    assert_verdict(&link(), "full");
+    assert_eq!(&loaded[..], &before[..], "a loaded library was patched");
+    drop(loaded);
+
+    let inode = std::fs::metadata(&library).unwrap().ino();
+    set_value(0x2c);
+    assert_verdict(&link(), "patch");
+    assert_eq!(std::fs::metadata(&library).unwrap().ino(), inode);
+    let leftovers = std::fs::read_dir(t.path(""))
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.starts_with('.') && name.contains(".bald-"))
+        .collect::<Vec<_>>();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
 fn fast_relink_patch_matches_scratch_link() {
     if !x86_64_host() {
         return;

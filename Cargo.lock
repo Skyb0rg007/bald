@@ -7106,6 +7106,8 @@ dependencies = [
  "bald-input-fingerprint",
  "bald-input-load",
  "bald-input-name",
+ "bald-output-io",
+ "bald-output-stage",
  "bald-wasm-incr-fingerprint",
  "bald-wasm-incr-snapshot",
  "bald-wasm-object",

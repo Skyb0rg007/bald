@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-stage = { path = "../bald-output-stage" }
+bald-output-io = { path = "../bald-output-io" }
 bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-archive = { path = "../bald-input-archive" }

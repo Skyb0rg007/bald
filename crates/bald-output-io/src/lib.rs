@@ -116,6 +116,21 @@ impl OutputTransaction {
         Ok(())
     }
 
+    /// Drop `path` after a patch that staged it failed: its working file may
+    /// be torn, so it is removed, and a full link may then open the path
+    /// afresh in this transaction.
+    pub fn discard(&self, path: &Path) -> Result<()> {
+        let key = path_key(path)?;
+        let output = {
+            let mut state = self.state();
+            let Some(index) = state.touched.iter().position(|output| output.key == key) else {
+                return Ok(());
+            };
+            state.touched.remove(index)
+        };
+        remove_tracked_output(&output)
+    }
+
     /// Rename every staged output into place (see `bald_output_stage`). The
     /// previous outputs are kept until commit, as superseded files, so a
     /// rollback can still put them back.
@@ -546,6 +561,49 @@ fn open_output_mode(
     Ok((file, false))
 }
 
+/// After renaming `path` to `working`: the file moved must be `file`, the one
+/// opened and probed; else the rename is undone.
+#[cfg(unix)]
+fn check_moved(path: &Path, working: &Path, file: &std::fs::File) -> Result<()> {
+    let identity = |md: std::io::Result<std::fs::Metadata>| {
+        md.ok()
+            .and_then(|md| bald_output_stage::file_identity(file, &md))
+    };
+    let moved = identity(std::fs::symlink_metadata(working));
+    if moved.is_none() || moved != identity(file.metadata()) {
+        let _ = std::fs::rename(working, path);
+        bail!("output file {} changed while it was opened", path.display());
+    }
+    Ok(())
+}
+
+/// Stage an existing output for patching in place, once the patch is proven
+/// and before its first write: rename it to its working file and track it,
+/// so a patch interrupted outright leaves no torn file at `path`; `publish`
+/// puts it back. `file` is the output as the patch opened and validated it.
+/// On Linux, an output another process has loaded is refused when it may not
+/// be overwritten (see `bald_output_stage::may_overwrite`): link it in full.
+/// Elsewhere nothing can tell, and a patch writes as before.
+pub fn stage_for_patch(
+    path: &Path,
+    file: &std::fs::File,
+    transaction: &OutputTransaction,
+) -> Result<()> {
+    if cfg!(target_os = "linux") && !bald_output_stage::may_overwrite(file) {
+        bail!("{} is loaded by another process", path.display());
+    }
+    #[cfg(unix)]
+    if let Some(working) = bald_output_stage::working_path(path) {
+        transaction.ensure_path_untracked(path)?;
+        std::fs::rename(path, &working)
+            .with_context(|| format!("cannot stage {} to patch it", path.display()))?;
+        check_moved(path, &working, file)?;
+        bald_output_stage::stage(path, &working);
+        return transaction.track(path, Some(working), file);
+    }
+    transaction.track_opened(path, file)
+}
+
 /// Open `path` for writing at its working file (see `bald_output_stage`).
 /// An existing output that may be reused is renamed there, keeping its
 /// page-cache storage; else a fresh working file is created and the old
@@ -575,16 +633,7 @@ fn open_staged(
         && bald_output_stage::may_overwrite(&file)
         && std::fs::rename(path, &working).is_ok()
     {
-        // The file renamed must be the one opened and probed.
-        let identity = |md: std::io::Result<std::fs::Metadata>| {
-            md.ok()
-                .and_then(|md| bald_output_stage::file_identity(&file, &md))
-        };
-        let moved = identity(std::fs::symlink_metadata(&working));
-        if moved.is_none() || moved != identity(file.metadata()) {
-            let _ = std::fs::rename(&working, path);
-            bail!("output file {} changed while it was opened", path.display());
-        }
+        check_moved(path, &working, &file)?;
         bald_output_stage::stage(path, &working);
         transaction.track(path, Some(working), &file)?;
         return Ok((file, true));

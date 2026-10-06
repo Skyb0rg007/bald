@@ -329,10 +329,8 @@ pub fn patch(
     phase("patch-sign");
 
     // Every change is proven: write it.
-    request
-        .transaction
-        .track_opened(request.output, &file)
-        .map_err(|_| "the output cannot join the transaction")?;
+    bald_output_io::stage_for_patch(request.output, &file, request.transaction)
+        .map_err(|error| format!("the output cannot be staged: {error}"))?;
     let io = |result: std::io::Result<()>| {
         result.map_err(|error| format!("cannot write the output: {error}"))
     };
@@ -355,6 +353,10 @@ pub fn patch(
     }
     io(write_all_at(&file, &signature, tail.code_limit))?;
     io(file.set_len(tail.code_limit + signature.len() as u64))?;
+    request
+        .transaction
+        .publish()
+        .map_err(|error| format!("the output cannot be published: {error}"))?;
     bald_input_cache_io::touch_modified(request.output)
         .map_err(|_| "the output cannot be touched")?;
     bald_fast_relink_commit::commit_foreign(request.cache, changes);

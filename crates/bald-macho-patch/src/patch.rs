@@ -100,14 +100,16 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
     let (writes, uuid) = pages
         .sign(&image)
         .ok_or_else(|| String::from("the output's signature cannot be updated"))?;
-    request
-        .transaction
-        .track_opened(request.output, &file)
-        .map_err(|_| String::from("the output cannot join the transaction"))?;
+    bald_output_io::stage_for_patch(request.output, &file, request.transaction)
+        .map_err(|error| format!("the output cannot be staged: {error}"))?;
     for (at, bytes) in &writes {
         file.write_all_at(bytes, *at as u64)
             .map_err(|_| String::from("the output cannot be written"))?;
     }
+    request
+        .transaction
+        .publish()
+        .map_err(|error| format!("the output cannot be published: {error}"))?;
     bald_input_cache_io::touch_modified(request.output)
         .map_err(|_| String::from("the output cannot be touched"))?;
     bald_fast_relink_commit::commit_foreign(request.cache, changes);
