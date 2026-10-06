@@ -148,6 +148,13 @@ the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
 
 ### Large C++ (Mold README corpus)
 
+**Against Mold 3.0.0 on devbox: 84 of 84 won, geometric mean 1.706.**
+([2026-10-06](scripts/results/mold-qualification-2026-10-06-devbox/README.md),
+AMD EPYC 9454P, PGO build of `b2178154`; the first complete 84-case run on
+devbox, as Mold 3.0.0 links Chrome debug arm64.) The same source and Mold give
+1.341 on the i9 below: devbox's 96 threads favour Bald's scaling, while on the
+i9's 24 hybrid cores both linkers saturate the same cores.
+
 **Against Mold 3.0.0, all 84 cases on the i9: 77 wins, no losses.**
 ([2026-10-06](scripts/results/mold-qualification-2026-10-06-i9/README.md),
 PGO build of `b2178154`; Blender's missing `libjack.so.0` supplied through
