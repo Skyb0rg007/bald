@@ -6287,13 +6287,14 @@ name = "bald-reloc-scan-sh4"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-elf",
+ "bald-elf-abi",
  "bald-elf-sh4",
  "bald-error",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc-scan",
+ "bald-reloc-scan-loop",
 ]
 
 [[package]]
