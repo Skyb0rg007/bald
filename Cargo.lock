@@ -714,6 +714,7 @@ dependencies = [
  "bald-elf-ppc64",
  "bald-elf-sh4",
  "bald-elf-sparc64",
+ "bald-elf-sparc64-plt",
 ]
 
 [[package]]
@@ -1148,6 +1149,13 @@ version = "0.1.0"
 
 [[package]]
 name = "bald-elf-sparc64"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-sparc64-plt",
+]
+
+[[package]]
+name = "bald-elf-sparc64-plt"
 version = "0.1.0"
 
 [[package]]
@@ -2767,7 +2775,7 @@ dependencies = [
  "bald-args-elf",
  "bald-elf",
  "bald-elf-abi",
- "bald-elf-sparc64",
+ "bald-elf-sparc64-plt",
  "bald-folded-sections",
  "bald-id",
  "bald-input-types",
@@ -4327,7 +4335,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
- "bald-elf-sparc64",
+ "bald-elf-sparc64-plt",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -4724,6 +4732,7 @@ dependencies = [
  "bald-elf-loongarch",
  "bald-elf-ppc32",
  "bald-elf-sparc64",
+ "bald-elf-sparc64-plt",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",

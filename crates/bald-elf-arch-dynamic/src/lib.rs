@@ -27,6 +27,7 @@ use bald_elf_ppc32 as ppc32;
 use bald_elf_ppc64 as ppc64;
 use bald_elf_sh4 as sh4;
 use bald_elf_sparc64 as sparc;
+use bald_elf_sparc64_plt as sparc_plt;
 
 // Dynamic relocation type numbers, per architecture. The link-time
 // machinery is otherwise arch-neutral; only these values differ.
@@ -241,7 +242,7 @@ pub fn plt0_size(arch: Arch) -> u64 {
         // ppc64's tail and resolver; its lazy-binding stubs grow with the
         // PLT, so the section is sized by `plt_header_size` instead.
         Arch::Ppc64 | Arch::Ppc64V1 => 60,
-        Arch::Sparc64 => sparc::PLT_HEADER_SIZE,
+        Arch::Sparc64 => sparc_plt::PLT_HEADER_SIZE,
         Arch::M68k => 18,
         Arch::Ppc32 => ppc32::PLT_HEADER_SIZE,
     }
@@ -251,7 +252,7 @@ pub fn plt0_size(arch: Arch) -> u64 {
 pub const fn plt_entry_size(arch: Arch) -> u64 {
     match arch {
         Arch::Sh4 | Arch::Sh4Be => 20,
-        Arch::Sparc64 => sparc::PLT_ENTRY_SIZE,
+        Arch::Sparc64 => sparc_plt::PLT_ENTRY_SIZE,
         Arch::M68k => 14,
         Arch::Ppc32 => ppc32::PLT_ENTRY_SIZE,
         _ => 16,

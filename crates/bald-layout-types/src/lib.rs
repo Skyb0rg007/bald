@@ -273,7 +273,7 @@ impl PltSections {
     /// reach of a branch to the loader's resolver change shape.
     fn entry_offset(&self, index: u64) -> u64 {
         if self.got == self.code {
-            return bald_elf_sparc64::plt_entry_offset(index);
+            return bald_elf_sparc64_plt::plt_entry_offset(index);
         }
         self.header_size + index * self.entry_size
     }

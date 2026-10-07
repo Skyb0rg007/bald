@@ -12,7 +12,7 @@ bald-layout-placement = { path = "../bald-layout-placement" }
 rustc-hash.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
 bald-elf = { path = "../bald-elf" }
-bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
+bald-elf-sparc64-plt = { path = "../bald-elf-sparc64-plt" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
 bald-id = { path = "../bald-id" }

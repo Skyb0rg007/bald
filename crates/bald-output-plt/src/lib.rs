@@ -530,6 +530,7 @@ pub fn write_plt_sparc64(
     rp: &OutputSection,
 ) {
     use bald_elf_sparc64 as sparc;
+    use bald_elf_sparc64_plt as sparc_plt;
     let count = symbols.symbols.len() as u64;
     let words = |out: &mut [u8], at: u64, words: &[u32]| {
         let at = (plt.offset + at) as usize;
@@ -537,11 +538,11 @@ pub fn write_plt_sparc64(
             out[at + i * 4..at + i * 4 + 4].copy_from_slice(&word.to_be_bytes());
         }
     };
-    out[plt.offset as usize..(plt.offset + sparc::PLT_HEADER_SIZE) as usize].fill(0);
+    out[plt.offset as usize..(plt.offset + sparc_plt::PLT_HEADER_SIZE) as usize].fill(0);
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let index = i as u64;
-        let entry = plt.addr + sparc::plt_entry_offset(index);
-        let (r_offset, r_addend) = if index < sparc::NUM_SMALL_PLT {
+        let entry = plt.addr + sparc_plt::plt_entry_offset(index);
+        let (r_offset, r_addend) = if index < sparc_plt::NUM_SMALL_PLT {
             words(
                 out,
                 entry - plt.addr,
@@ -549,7 +550,7 @@ pub fn write_plt_sparc64(
             );
             (entry, 0)
         } else {
-            let data = sparc::plt_data_offset(index, count);
+            let data = sparc_plt::plt_data_offset(index, count);
             words(
                 out,
                 entry - plt.addr,

@@ -1,0 +1,9 @@
+[package]
+name = "bald-elf-sparc64-plt"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-sparc64-plt = { path = "../bald-elf-sparc64-plt" }
 
 [lints]
 workspace = true
