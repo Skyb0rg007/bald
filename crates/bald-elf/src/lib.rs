@@ -195,11 +195,10 @@ impl Arch {
     /// Bytes in one relocation record the linker writes: Elf32_Rel,
     /// Elf32_Rela or Elf64_Rela.
     pub const fn reloc_entry_size(self) -> u64 {
-        match self {
-            Arch::Riscv32 | Arch::Riscv32Be | Arch::Sh4 | Arch::Sh4Be | Arch::M68k => 12,
-            Arch::X86 | Arch::Arm | Arch::ArmBe => 8,
-            Arch::LoongArch32 | Arch::Ppc32 => 12,
-            _ => 24,
+        match (self.is_32bit(), self.uses_rela()) {
+            (true, false) => 8,
+            (true, true) => 12,
+            (false, _) => 24,
         }
     }
     /// The width of a machine word in the output: what a GOT slot holds, and
