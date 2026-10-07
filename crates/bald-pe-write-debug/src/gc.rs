@@ -12,7 +12,17 @@ pub(super) fn dead_relocations(
 ) -> Result<Vec<usize>> {
     let mut dead = Vec::new();
     for relocation in object.relocs(section) {
-        let symbol = &object.symbols[relocation.symbol.index()];
+        let symbol = object
+            .symbols
+            .get(relocation.symbol.index())
+            .with_context(|| {
+                format!(
+                    "{}: debug relocation names symbol {} but the table has {}",
+                    object.name,
+                    relocation.symbol.get(),
+                    object.symbols.len()
+                )
+            })?;
         if symbol.section_number > 0
             && placements
                 .get(symbol.section_number as usize - 1)

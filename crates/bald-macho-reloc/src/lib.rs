@@ -12,9 +12,7 @@ use bald_macho::{
     X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4,
     X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_TLV, X86_64_RELOC_UNSIGNED,
 };
-use bald_macho_core::{
-    Arch, Def, Imports, MachoPlacements, OutSec, Placement, check_i32, is_tlvp_reloc,
-};
+use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, Placement, is_tlvp_reloc};
 use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_loh::{relocation_field, relocation_field32};
@@ -135,7 +133,13 @@ pub fn apply_relocs_arm64(
             }
             let mut output = relocation_field(out, field, width, &obj.name)?;
             let addend = output.read_signed();
-            let value = to as i64 - from as i64 + addend + pending_addend;
+            let value = subtractor_value(
+                to,
+                from,
+                i128::from(addend) + i128::from(pending_addend),
+                width,
+                &obj.name,
+            )?;
             output.write_signed(value);
             pending_addend = 0;
             idx += 2;
@@ -247,7 +251,7 @@ pub fn apply_relocs_arm64(
                 sym.n_value.wrapping_add(addend),
             )
         };
-        let mut s = (target as i64 + addend) as u64;
+        let mut s = target.wrapping_add_signed(addend);
         if addend != 0
             && let Some(a) = symbol_plus(addend as u64)
         {
@@ -286,7 +290,7 @@ pub fn apply_relocs_arm64(
                 output.write(v);
             }
             ARM64_RELOC_BRANCH26 => {
-                let disp = s as i64 - p as i64;
+                let disp = difference(s, p);
                 if !(-(1 << 27)..(1 << 27)).contains(&disp) || disp & 3 != 0 {
                     bail!("{}: BRANCH26 out of range", obj.name);
                 }
@@ -302,11 +306,15 @@ pub fn apply_relocs_arm64(
             ARM64_RELOC_PAGE21 | ARM64_RELOC_GOT_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGE21 => {
                 let page_s = s & !0xfff;
                 let page_p = p & !0xfff;
-                let disp = page_s as i64 - page_p as i64;
+                // ADRP reaches +-4 GiB: 21 signed bits of pages.
+                let pages = difference(page_s, page_p) >> 12;
+                if !(-(1 << 20)..(1 << 20)).contains(&pages) {
+                    bail!("{}: ADRP target out of range", obj.name);
+                }
                 let mut output = relocation_field32(out, field, &obj.name)?;
                 output.write_le(bald_aarch64_encoding::patch_adr(
                     output.read_le(),
-                    disp >> 12,
+                    pages as i64,
                 ));
             }
             ARM64_RELOC_PAGEOFF12
@@ -353,8 +361,7 @@ pub fn apply_relocs_arm64(
                 // exception/RTTI tables) or an absolute 64-bit pointer. `target`
                 // is already the GOT slot address for imports.
                 if r.pcrel() {
-                    let v = s as i64 - p as i64;
-                    check_i32(v).map_err(|_| {
+                    let v = i32::try_from(difference(s, p)).map_err(|_| {
                         anyhow::anyhow!("{}: POINTER_TO_GOT out of range", obj.name)
                     })?;
                     relocation_field32(out, field, &obj.name)?.write_le(v as u32);
@@ -407,7 +414,7 @@ pub fn apply_relocs_x86_64(
             let w = r.field_width();
             let mut output = relocation_field(out, field, w, &obj.name)?;
             let addend = output.read_signed();
-            let value = to as i64 - from as i64 + addend;
+            let value = subtractor_value(to, from, i128::from(addend), w, &obj.name)?;
             output.write_signed(value);
             idx += 2;
             continue;
@@ -492,29 +499,33 @@ pub fn apply_relocs_x86_64(
                 };
                 let mut output = relocation_field32(out, field, &obj.name)?;
                 let addend = i64::from(output.read_signed_le());
-                let next_pc_out = out_addr as i64 + r.r_address as i64 + 4 + extra;
+                // Addresses and addends come from the input: compute exactly,
+                // so a wrapped sum cannot pass the range check below.
+                let next_pc_out =
+                    i128::from(out_addr) + i128::from(r.r_address) + 4 + i128::from(extra);
                 // With a symbol, the assembler stores the addend already
                 // reduced by the trailing immediate's size (-1 for
                 // `cmpl $64, sym(%rip)`), so add it back before subtracting
                 // the full program counter. Otherwise the reference lands
                 // `extra` bytes before the symbol.
-                let symbol_addend = addend + extra;
+                let symbol_addend = i128::from(addend) + i128::from(extra);
                 let value = if let Some(t) = import_target {
-                    t as i64 + symbol_addend - next_pc_out
+                    i128::from(t) + symbol_addend - next_pc_out
                 } else if r.is_extern() {
                     let s = reloc_target(&target_context, oi, r)?;
-                    s as i64 + symbol_addend - next_pc_out
+                    i128::from(s) + symbol_addend - next_pc_out
                 } else {
                     // Non-extern: the field holds a relative displacement built
                     // from in-object addresses; rebase both ends.
-                    let next_pc_in = sec.addr as i64 + r.r_address as i64 + 4 + extra;
-                    let target_in = addend + next_pc_in;
-                    let sec_base = section_in_addr(objects, oi, r) as i64;
-                    let sec_out = reloc_target(&target_context, oi, r)? as i64;
+                    let next_pc_in =
+                        i128::from(sec.addr) + i128::from(r.r_address) + 4 + i128::from(extra);
+                    let target_in = i128::from(addend) + next_pc_in;
+                    let sec_base = i128::from(section_in_addr(objects, oi, r));
+                    let sec_out = i128::from(reloc_target(&target_context, oi, r)?);
                     let target_out = sec_out + (target_in - sec_base);
                     target_out - next_pc_out
                 };
-                check_i32(value).map_err(|_| {
+                let value = i32::try_from(value).map_err(|_| {
                     anyhow::anyhow!("{}: x86-64 pc-relative relocation out of range", obj.name)
                 })?;
                 output.write_le(value as u32);
@@ -529,4 +540,45 @@ pub fn apply_relocs_x86_64(
         idx += 1;
     }
     Ok(())
+}
+
+/// `a - b` exactly. The operands are output addresses and targets derived
+/// from the input, so a malformed object can make an `i64` difference wrap
+/// into a value the range checks would accept.
+fn difference(a: u64, b: u64) -> i128 {
+    i128::from(a) - i128::from(b)
+}
+
+/// A SUBTRACTOR pair's `to - from + addend`, which must fit its field: 64-bit
+/// fields hold it modulo 2^64, as the pair's arithmetic is defined, and 32-bit
+/// ones must hold it exactly.
+fn subtractor_value(to: u64, from: u64, addend: i128, width: usize, object: &str) -> Result<i64> {
+    let value = difference(to, from) + addend;
+    if width == 8 {
+        return Ok(value as i64);
+    }
+    i32::try_from(value)
+        .map(i64::from)
+        .map_err(|_| anyhow::anyhow!("{object}: SUBTRACTOR difference out of range"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn differences_do_not_wrap_into_range() {
+        assert_eq!(difference(0x2000, 0x1000), 0x1000);
+        assert_eq!(difference(0, u64::MAX), -i128::from(u64::MAX));
+        // An i64 subtraction would wrap this to 2: inside every range check.
+        assert_eq!(difference(1, (1 << 63) + 1), -(1i128 << 63));
+    }
+
+    #[test]
+    fn subtractor_values_must_fit_their_field() {
+        assert_eq!(subtractor_value(0x30, 0x10, -8, 4, "o").unwrap(), 0x18);
+        assert!(subtractor_value(1 << 40, 0, 0, 4, "o").is_err());
+        // Eight-byte fields hold the difference modulo 2^64.
+        assert_eq!(subtractor_value(0, 1, 0, 8, "o").unwrap(), -1);
+    }
 }

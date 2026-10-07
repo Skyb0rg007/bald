@@ -522,6 +522,23 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         if sym.is_defined_sect() && (sym.n_sect == 0 || sym.n_sect as u32 > nsects) {
             bail!("{name}: symbol section number {} out of range", sym.n_sect);
         }
+        // Output addresses are the placement plus `value - section.addr`; a
+        // value outside its section (its end included) would wrap that.
+        if sym.is_defined_sect() {
+            let section = &sections[usize::from(sym.n_sect) - 1];
+            if sym.n_value < section.addr
+                || section
+                    .addr
+                    .checked_add(section.size)
+                    .is_none_or(|end| sym.n_value > end)
+            {
+                bail!(
+                    "{name}: symbol {index} address {:#x} is outside its section {}",
+                    sym.n_value,
+                    sym.n_sect
+                );
+            }
+        }
     }
     let is_arm64 = hdr.cputype == CPU_TYPE_ARM64;
     for sec in &sections {

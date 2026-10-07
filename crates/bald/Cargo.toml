@@ -263,6 +263,10 @@ name = "macho_debug_symbols"
 path = "tests/macho/debug_symbols.rs"
 
 [[test]]
+name = "malformed_inputs"
+path = "tests/malformed_inputs.rs"
+
+[[test]]
 name = "macho_diagnostics"
 path = "tests/macho/diagnostics.rs"
 
