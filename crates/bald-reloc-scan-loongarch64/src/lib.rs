@@ -7,13 +7,12 @@ use anyhow::Result;
 use bald_elf::{SHN_ABS, STT_GNU_IFUNC};
 use bald_elf_abi::Rela;
 use bald_elf_loongarch::*;
-use bald_input_types::{FileId, FileRef, ObjectFile, SectionRelocationId};
+use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::{GlobalSet, GotEntry, ImportKind};
-use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, ifunc_target,
-    relocation_symbol, scanned_sections, target_of, with_flag,
-};
+use bald_layout_types::{GlobalSet, ImportKind};
+use bald_reloc_scan::{ScanInputs, ScanResult};
+use bald_reloc_scan_loop::demands::Demands;
+use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
 use bald_resolve_types::{Definition, Resolution};
 
 /// Relocations that neither need link state nor carry a value of their own
@@ -192,152 +191,129 @@ pub fn scan_file_loongarch64(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanCommonInputs {
-        resolution,
-        section_flags: sec_flags,
-        global_flags: gflags,
-        shared,
-        has_ifuncs,
-    } = context.common;
-    let mut keys = Vec::new();
-    let mut itargets = Vec::new();
-    let mut imports = Vec::new();
-    let mut abs64 = Vec::new();
     // The pointer-sized absolute relocation, which takes RELATIVE or symbolic
     // dynamic relocations: R_LARCH_32 on LA32, whose allocated sections have
     // no 64-bit field for R_LARCH_64 to fill.
     let word = if obj.elf32 { R_LARCH_32 } else { R_LARCH_64 };
-    for (shndx, alloc) in scanned_sections(placements, sec_flags) {
-        for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
-            let rtype = rela.rtype();
-            if !has_ifuncs && inert(rtype) {
-                continue;
-            }
-            if !alloc {
-                // Debug information: link-time values only.
-                match rtype {
-                    R_LARCH_32 | R_LARCH_64 | R_LARCH_TLS_DTPREL32 | R_LARCH_TLS_DTPREL64 => {}
-                    t if inert(t) => {}
-                    t => return Err(refuse(obj, t, "is not valid in a non-allocated section")),
-                }
-                continue;
-            }
-            if rtype == word {
-                abs64.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
-            }
-            let (_, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
-            if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
-                itargets.push(t);
-            }
-            let dso = with_flag(gflags, gidx, GF_DYNAMIC);
-            let interposable = with_flag(gflags, gidx, GF_INTERPOSABLE);
-            match rtype {
-                // A data pointer to an import: a symbolic dynamic relocation.
-                t if t == word => {
-                    if let Some(g) = dso {
-                        imports.push((g, ImportKind::AbsRef));
-                    }
-                }
-                R_LARCH_64 => {
-                    return Err(refuse(
-                        obj,
-                        rtype,
-                        "has no 64-bit field to fill on LoongArch32",
-                    ));
-                }
-                // An executable that forms an import's address in its own
-                // code (non-PIC `la`, or a PC-relative `la.pcrel`) is owed
-                // one by the linker: a canonical PLT entry for a function, a
-                // copy relocation for data. Direct creates it, AbsRef makes
-                // it the symbol's process-wide address.
-                R_LARCH_32 | R_LARCH_ABS_HI20 | R_LARCH_ABS_LO12 | R_LARCH_ABS64_LO20
-                | R_LARCH_ABS64_HI12 | R_LARCH_PCALA_HI20 | R_LARCH_PCALA_LO12
-                | R_LARCH_PCALA64_LO20 | R_LARCH_PCALA64_HI12 | R_LARCH_PCREL20_S2 => {
-                    if let Some(g) = dso.filter(|_| !shared) {
-                        imports.push((g, ImportKind::AbsRef));
-                        imports.push((g, ImportKind::Direct));
-                    }
-                }
-                R_LARCH_32_PCREL | R_LARCH_64_PCREL => {
-                    if let Some(g) = dso.filter(|_| !shared) {
-                        imports.push((g, ImportKind::Direct));
-                    }
-                }
-                // Calls bind through the PLT when the callee is an import
-                // or a preemptible export of this library.
-                R_LARCH_B26 | R_LARCH_CALL36 => {
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::PltCall));
-                    }
-                }
-                R_LARCH_B16 | R_LARCH_B21 => {}
-                R_LARCH_GOT_PC_HI20 | R_LARCH_GOT_HI20 => {
-                    keys.push(GotEntry::Addr(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Got));
-                    }
-                }
-                R_LARCH_TLS_IE_PC_HI20 | R_LARCH_TLS_IE_HI20 => {
-                    keys.push(GotEntry::TpOff(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                // Local-dynamic code on LoongArch is general-dynamic code:
-                // GCC and LLVM emit the same `__tls_get_addr` call returning
-                // the variable itself, so each symbol gets its own tls_index.
-                R_LARCH_TLS_GD_PC_HI20
-                | R_LARCH_TLS_GD_HI20
-                | R_LARCH_TLS_LD_PC_HI20
-                | R_LARCH_TLS_LD_HI20
-                | R_LARCH_TLS_GD_PCREL20_S2
-                | R_LARCH_TLS_LD_PCREL20_S2 => {
-                    keys.push(GotEntry::TlsIndex(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                R_LARCH_TLS_LE_HI20
-                | R_LARCH_TLS_LE_LO12
-                | R_LARCH_TLS_LE64_LO20
-                | R_LARCH_TLS_LE64_HI12
-                | R_LARCH_TLS_LE_HI20_R
-                | R_LARCH_TLS_LE_LO12_R => {
-                    if shared {
-                        return Err(refuse(
-                            obj,
-                            rtype,
-                            "cannot be used when making a shared object; recompile with -fPIC",
-                        ));
-                    }
-                }
-                // The descriptor sequence anchors on its first instruction;
-                // the other three name the same symbol and slot.
-                R_LARCH_TLS_DESC_PC_HI20 => {
-                    match tlsdesc_form(shared, interposable.is_some()) {
-                        TlsDescForm::Descriptor => {
-                            keys.push(GotEntry::TlsDesc(target_of(gidx, target)))
-                        }
-                        TlsDescForm::InitialExec => {
-                            keys.push(GotEntry::TpOff(target_of(gidx, target)))
-                        }
-                        TlsDescForm::LocalExec => {}
-                    }
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                t if inert(t) => {}
-                R_LARCH_SOP_PUSH_PCREL..=R_LARCH_SOP_POP_32_U => {
-                    return Err(refuse(
-                        obj,
-                        rtype,
-                        "is a pre-2.40 binutils relocation; reassemble with a newer assembler",
-                    ));
-                }
-                other => return Err(refuse(obj, other, "is not supported")),
-            }
-        }
+    scan_file(
+        &mut LoongArch { word },
+        &context.common,
+        file_idx,
+        obj,
+        placements,
+    )
+}
+
+struct LoongArch {
+    word: u32,
+}
+
+impl RelocScan for LoongArch {
+    type Class = u32;
+    type Section<'a> = ();
+
+    const DEBUG: bool = true;
+
+    #[inline(always)]
+    fn section(&self, _: &FileCx<'_>, _: usize, _: &[Rela]) -> Result<()> {
+        Ok(())
     }
-    Ok(ScanResult::deduped_from(keys, itargets, imports, abs64))
+
+    #[inline(always)]
+    fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<u32>> {
+        let rtype = rela.rtype();
+        if !cx.common.has_ifuncs && inert(rtype) {
+            return Ok(None);
+        }
+        if !alloc {
+            // Debug information: link-time values only.
+            return match rtype {
+                R_LARCH_32 | R_LARCH_64 | R_LARCH_TLS_DTPREL32 | R_LARCH_TLS_DTPREL64 => Ok(None),
+                t if inert(t) => Ok(None),
+                t => Err(refuse(cx.obj, t, "is not valid in a non-allocated section")),
+            };
+        }
+        Ok(Some(rtype))
+    }
+
+    #[inline(always)]
+    fn absolute(&self, rtype: u32) -> bool {
+        rtype == self.word
+    }
+
+    #[inline(always)]
+    fn scan(&mut self, rtype: u32, s: &Site<'_>, _: &mut (), out: &mut Demands) -> Result<usize> {
+        let shared = s.shared();
+        let obj = s.cx.obj;
+        match rtype {
+            // A data pointer to an import: a symbolic dynamic relocation.
+            t if t == self.word => out.import_if(s.dso(), ImportKind::AbsRef),
+            R_LARCH_64 => {
+                return Err(refuse(
+                    obj,
+                    rtype,
+                    "has no 64-bit field to fill on LoongArch32",
+                ));
+            }
+            // An executable that forms an import's address in its own
+            // code (non-PIC `la`, or a PC-relative `la.pcrel`) is owed
+            // one by the linker: a canonical PLT entry for a function, a
+            // copy relocation for data. Direct creates it, AbsRef makes
+            // it the symbol's process-wide address.
+            R_LARCH_32 | R_LARCH_ABS_HI20 | R_LARCH_ABS_LO12 | R_LARCH_ABS64_LO20
+            | R_LARCH_ABS64_HI12 | R_LARCH_PCALA_HI20 | R_LARCH_PCALA_LO12
+            | R_LARCH_PCALA64_LO20 | R_LARCH_PCALA64_HI12 | R_LARCH_PCREL20_S2 => {
+                if let Some(g) = s.dso().filter(|_| !shared) {
+                    out.import(g, ImportKind::AbsRef);
+                    out.import(g, ImportKind::Direct);
+                }
+            }
+            R_LARCH_32_PCREL | R_LARCH_64_PCREL => {
+                out.import_if(s.dso().filter(|_| !shared), ImportKind::Direct);
+            }
+            // Calls bind through the PLT when the callee is an import
+            // or a preemptible export of this library.
+            R_LARCH_B26 | R_LARCH_CALL36 => out.call(s),
+            R_LARCH_B16 | R_LARCH_B21 => {}
+            R_LARCH_GOT_PC_HI20 | R_LARCH_GOT_HI20 => out.got_address(s),
+            R_LARCH_TLS_IE_PC_HI20 | R_LARCH_TLS_IE_HI20 => out.tp_offset(s),
+            // Local-dynamic code on LoongArch is general-dynamic code:
+            // GCC and LLVM emit the same `__tls_get_addr` call returning
+            // the variable itself, so each symbol gets its own tls_index.
+            R_LARCH_TLS_GD_PC_HI20
+            | R_LARCH_TLS_GD_HI20
+            | R_LARCH_TLS_LD_PC_HI20
+            | R_LARCH_TLS_LD_HI20
+            | R_LARCH_TLS_GD_PCREL20_S2
+            | R_LARCH_TLS_LD_PCREL20_S2 => out.tls_index(s),
+            R_LARCH_TLS_LE_HI20
+            | R_LARCH_TLS_LE_LO12
+            | R_LARCH_TLS_LE64_LO20
+            | R_LARCH_TLS_LE64_HI12
+            | R_LARCH_TLS_LE_HI20_R
+            | R_LARCH_TLS_LE_LO12_R => {
+                if shared {
+                    return Err(refuse(
+                        obj,
+                        rtype,
+                        "cannot be used when making a shared object; recompile with -fPIC",
+                    ));
+                }
+            }
+            // The descriptor sequence anchors on its first instruction;
+            // the other three name the same symbol and slot. Its form is
+            // `tlsdesc_form`'s.
+            R_LARCH_TLS_DESC_PC_HI20 => out.tls_descriptor(s),
+            t if inert(t) => {}
+            R_LARCH_SOP_PUSH_PCREL..=R_LARCH_SOP_POP_32_U => {
+                return Err(refuse(
+                    obj,
+                    rtype,
+                    "is a pre-2.40 binutils relocation; reassemble with a newer assembler",
+                ));
+            }
+            other => return Err(refuse(obj, other, "is not supported")),
+        }
+        Ok(0)
+    }
 }

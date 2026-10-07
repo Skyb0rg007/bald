@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-reloc-scan-loop = { path = "../bald-reloc-scan-loop" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
