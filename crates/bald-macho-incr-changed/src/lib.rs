@@ -7,7 +7,6 @@ use bald_input_load::InputContext;
 use bald_macho_incr_state::StateView;
 use bald_macho_patch_snapshot::record::{member_name, selection_symbols};
 use bald_macho_patch_snapshot::{MemberKind, Snapshot};
-use rustc_hash::FxHashMap;
 
 /// A changed object: which recorded object it replaces, and its new name
 /// and bytes, which live for the rest of the process.
@@ -42,17 +41,6 @@ pub struct Changes {
     /// Names that archive members the link left out now define: one of
     /// them newly needed would select its member, so it is no import.
     pub unlinked_defines: rustc_hash::FxHashSet<String>,
-}
-
-/// What matches a member across builds: its codegen unit, for a rustc
-/// object, else its name.
-fn member_key(name: &str) -> &str {
-    let parts: Vec<&str> = name.split('.').collect();
-    if name.ends_with(".rcgu.o") && parts.len() >= 5 {
-        parts[1]
-    } else {
-        name
-    }
 }
 
 /// The objects `changes` changed. Every recorded object is found by name
@@ -113,12 +101,16 @@ pub fn changed_objects(
         let name: &'static str = Box::leak(changed.path.clone().into_boxed_str());
         let members = bald_input_archive::parse_archive(context, name, data, false)
             .map_err(|_| "a changed archive does not parse")?;
-        // Members match by codegen unit: rustc names each
-        // `crate-hash.unit.tag.rcgu.o`, and a build renames only the tag.
-        // Others match by name. One no recorded member matches is new.
-        let recorded_by_key: FxHashMap<&str, usize> = (file.members.iter().enumerate())
-            .map(|(index, member)| (member_key(&member.name), index))
+        // Members match by codegen unit (`bald_rustc_unit_name`): a rustc
+        // rebuild renames only its per-invocation component. Others match
+        // by name. One no recorded member matches is new.
+        let now_names: Vec<String> = (members.iter())
+            .map(|member| member_name(name, member.name))
             .collect();
+        let pairs = bald_rustc_unit_name::match_units(
+            file.members.iter().map(|member| member.name.as_str()),
+            now_names.iter().map(String::as_str),
+        );
         let mut matched = vec![false; file.members.len()];
         let hashes: Vec<u64> = {
             use rayon::prelude::*;
@@ -127,8 +119,9 @@ pub fn changed_objects(
                 .collect()
         };
         let mut now_members = Vec::with_capacity(members.len());
-        for (member, hash) in members.iter().zip(hashes) {
-            let now = member_name(name, member.name);
+        for (((member, hash), now), recorded) in
+            members.iter().zip(hashes).zip(now_names).zip(pairs)
+        {
             // The member's bytes, as a slice of the archive's, which live on.
             let bytes = || -> Result<&'static [u8], String> {
                 let start = (member.data.as_ptr() as usize)
@@ -137,10 +130,7 @@ pub fn changed_objects(
                 data.get(start..start + member.data.len())
                     .ok_or_else(|| "an archive member lies outside its archive".into())
             };
-            let Some(&recorded_index) = recorded_by_key
-                .get(member_key(&now))
-                .filter(|&&index| !matched[index])
-            else {
+            let Some(recorded_index) = recorded else {
                 // A new member, placed as a new object: a patch adds it.
                 now_members.push(ArchiveMember {
                     name: now,

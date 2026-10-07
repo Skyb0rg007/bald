@@ -146,13 +146,23 @@ fn patch_file(
     if members.len() != record.members.len() {
         return Err("a changed archive gained or lost members".into());
     }
-    // Members match by position: rustc renames every codegen unit's object
-    // on every build, keeping its length.
-    for (member, recorded) in members.iter().zip(&mut record.members) {
-        let now = member_name(name, member.name);
+    // Members match by codegen unit (`bald_rustc_unit_name`), in the
+    // order that placed them: a rustc rebuild renames only each unit's
+    // per-invocation component, keeping its length.
+    let now_names: Vec<String> = (members.iter())
+        .map(|member| member_name(name, member.name))
+        .collect();
+    let pairs = bald_rustc_unit_name::match_units(
+        record.members.iter().map(|member| member.name.as_str()),
+        now_names.iter().map(String::as_str),
+    );
+    if (pairs.iter().enumerate()).any(|(index, &pair)| pair != Some(index)) {
+        return Err("a changed archive's members were replaced or reordered".into());
+    }
+    for ((member, recorded), now) in members.iter().zip(&mut record.members).zip(now_names) {
         if now != recorded.name {
             if now.len() != recorded.name.len() {
-                return Err("a changed archive's members were renamed or reordered".into());
+                return Err("a changed archive's member was renamed to another length".into());
             }
             member_renames.push((
                 format!("{}({})", changed.cache_path, recorded.name),

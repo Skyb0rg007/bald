@@ -1693,6 +1693,7 @@ dependencies = [
 name = "bald-input-name"
 version = "0.1.0"
 dependencies = [
+ "bald-rustc-unit-name",
  "getrandom",
  "libc",
  "windows-sys",
@@ -3432,6 +3433,7 @@ dependencies = [
  "bald-macho-incr-state",
  "bald-macho-input",
  "bald-macho-patch-snapshot",
+ "bald-rustc-unit-name",
  "rayon",
  "rustc-hash",
 ]
@@ -3770,6 +3772,7 @@ dependencies = [
  "bald-macho-patch-snapshot",
  "bald-output-io",
  "bald-output-retain",
+ "bald-rustc-unit-name",
  "bald-sha256",
  "rustc-hash",
 ]
@@ -6400,6 +6403,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+]
+
+[[package]]
+name = "bald-rustc-unit-name"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
 ]
 
 [[package]]

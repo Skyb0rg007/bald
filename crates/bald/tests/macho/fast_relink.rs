@@ -770,3 +770,73 @@ fn incremental_edits_patch_chained_images() {
 fn incremental_edits_patch_classic_images() {
     incremental_edits_patch(false);
 }
+
+/// `src`, compiled as `source` (a `.c`), as an object named `name`, as
+/// rustc names a codegen unit's.
+fn rustc_unit(p: &Project, name: &str, source: &str, src: &str) -> PathBuf {
+    let object = p.t.path(name);
+    std::fs::rename(p.object(source, src), &object).unwrap();
+    object
+}
+
+/// rustc renames an incremental codegen unit's object on every build,
+/// changing only its per-invocation component: the member still patches,
+/// and the debug map names it anew. Another unit's name of the same length
+/// is no rename, though the member sits where the old one did.
+#[test]
+fn rustc_renamed_members_patch_and_other_units_do_not() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let scale_o = p.object("scale.c", &scale(1));
+    let lib = |member: &str, by: u32| {
+        let object = rustc_unit(&p, member, "offset.c", &offset(by));
+        let lib = p.archive("liba-1234abcd.a", &[&object]);
+        std::fs::remove_file(object).unwrap();
+        lib
+    };
+    let unit = "a-1234abcd.11jd5sivzr8zd1erlutcj6h6o";
+    let first = lib(&format!("{unit}.131wxgi.rcgu.o"), 2);
+    p.relink(&[&main, &scale_o, &first], "122\n");
+    p.settle();
+    let renamed = lib(&format!("{unit}.0nu6zro.rcgu.o"), 7);
+    let stats = p.relink(&[&main, &scale_o, &renamed], "117\n");
+    assert!(patched(&stats), "a renamed unit should patch:\n{stats}");
+    let map = nm_with(&["-a"], &p.t.path("cached/app"));
+    assert!(
+        map.contains(".0nu6zro.rcgu.o") && !map.contains(".131wxgi.rcgu.o"),
+        "{map}"
+    );
+    p.settle();
+    let other = lib("a-1234abcd.57lz2kx52zylzgo1gfjr55wbh.0nu6zro.rcgu.o", 9);
+    let stats = p.relink(&[&main, &scale_o, &other], "115\n");
+    assert!(!patched(&stats), "another unit must not patch:\n{stats}");
+}
+
+/// Without incremental compilation rustc numbers a crate's codegen units,
+/// `crate-extra.crate.hash-cgu.N.rcgu.o`. Each matches only itself, so an
+/// edit to one patches it alone, past a sibling the link left out.
+#[test]
+fn incremental_patches_numbered_codegen_units() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let scale_o = p.object("scale.c", &scale(1));
+    let cgu = |n: u32| format!("a-1234abcd.a.ae7c48acefc6d09a-cgu.{n}.rcgu.o");
+    let unused = rustc_unit(
+        &p,
+        &cgu(1),
+        "unused.c",
+        "int unused_one(void) { return 1; }\n",
+    );
+    let lib = |by: u32| {
+        let offset_o = rustc_unit(&p, &cgu(0), "offset.c", &offset(by));
+        p.archive("liba-1234abcd.a", &[&offset_o, &unused])
+    };
+    let (_, stats) = link_incremental(&p, &[&main, &scale_o, &lib(2)], true);
+    assert!(!patched(&stats), "{stats}");
+    p.settle();
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib(5)], true);
+    assert!(patched(&stats), "{stats}");
+    if can_execute_macho() {
+        assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "119\n");
+    }
+}

@@ -13,6 +13,7 @@ bald-input-load = { path = "../bald-input-load" }
 bald-macho-incr-state = { path = "../bald-macho-incr-state" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
+bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
 rustc-hash.workspace = true
 
 [lints]

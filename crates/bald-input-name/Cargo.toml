@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]

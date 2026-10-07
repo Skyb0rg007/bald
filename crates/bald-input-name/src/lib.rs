@@ -919,7 +919,7 @@ mod nul_search_tests {
 pub fn stable_input_name(path: &str) -> std::borrow::Cow<'_, str> {
     let file_at = path.rfind(['/', '\\']).map_or(0, |at| at + 1);
     let (directory, file) = path.split_at(file_at);
-    let file = stable_object_name(file);
+    let file = bald_rustc_unit_name::unit_name(file);
     let parent = directory.strip_suffix(['/', '\\']).unwrap_or(directory);
     let start = parent.rfind(['/', '\\']).map_or(0, |at| at + 1);
     let random = !parent.is_empty()
@@ -935,26 +935,6 @@ pub fn stable_input_name(path: &str) -> std::borrow::Cow<'_, str> {
         .into(),
         (false, std::borrow::Cow::Owned(file)) => format!("{directory}{file}").into(),
         (false, std::borrow::Cow::Borrowed(_)) => path.into(),
-    }
-}
-
-/// `crate.cgu.XXXXXXX.rcgu.o` without rustc's per-invocation component.
-fn stable_object_name(file: &str) -> std::borrow::Cow<'_, str> {
-    let Some(stem) = file.strip_suffix(".rcgu.o") else {
-        return file.into();
-    };
-    let Some((head, session)) = stem.rsplit_once('.') else {
-        return file.into();
-    };
-    let random = session.len() == 7
-        && session
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
-        && head.contains('.');
-    if random {
-        format!("{head}.rcgu.o").into()
-    } else {
-        file.into()
     }
 }
 

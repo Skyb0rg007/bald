@@ -23,6 +23,7 @@ bald-input-load = { path = "../bald-input-load" }
 bald-macho = { path = "../bald-macho" }
 bald-macho-debug = { path = "../bald-macho-debug" }
 bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
+bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
 
 [lints]
 workspace = true
