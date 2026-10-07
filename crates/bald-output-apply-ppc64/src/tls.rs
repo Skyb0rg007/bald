@@ -123,7 +123,7 @@ pub(crate) fn local_dynamic<A: Abi>(
     let off = rela.r_offset as usize;
     let rtype = rela.rtype();
     if form == TlsForm::Keep {
-        let slot = s.tld_slot() + rela.r_addend;
+        let slot = s.tld_slot()? + rela.r_addend;
         if rtype == R_PPC64_GOT_TLSLD_PCREL34 {
             return put34::<A>(s, dst, off, slot - p, rtype, sym);
         }

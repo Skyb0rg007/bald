@@ -11,10 +11,10 @@ use bald_layout_assign_state::{
 };
 use bald_layout_assign_symbols::section_sym_value;
 use bald_layout_placement::Deletions;
+use bald_layout_records::NoteSegment;
 use bald_layout_types::{
-    DynamicState, GotTarget, ImageLayout, Layout, NoteSegment, OutputRelocationSection,
-    RelocationLayout, ScriptLayout, SectionLayout, SymChunk, SymbolLayout, SymtabPlan,
-    SyntheticLayout, TargetLayout,
+    DynamicState, GotTarget, ImageLayout, Layout, OutputRelocationSection, RelocationLayout,
+    ScriptLayout, SectionLayout, SymChunk, SymbolLayout, SymtabPlan, SyntheticLayout, TargetLayout,
 };
 use bald_resolve_types::{Definition, Resolution};
 

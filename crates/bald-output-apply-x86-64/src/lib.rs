@@ -72,7 +72,7 @@ fn got_addr_offset(
         }
     }
     let got_target = got_target(obj, resolution, target)?;
-    Ok(layout.got.offset_of(GotEntry::Addr(got_target)))
+    layout.got.offset_of(GotEntry::Addr(got_target))
 }
 
 #[inline(always)]

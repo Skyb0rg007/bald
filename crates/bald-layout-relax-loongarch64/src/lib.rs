@@ -304,7 +304,7 @@ fn plan_section(
                         cx.global_id(sym),
                         InputSymbolId::new(cx.file, SymbolId::from_usize_unchecked(sym)),
                     );
-                    let slot = inputs.got_addr + inputs.got.offset_of(GotEntry::TlsDesc(target));
+                    let slot = inputs.got_addr + inputs.got.offset_of(GotEntry::TlsDesc(target))?;
                     if measure(slot.wrapping_add_signed(addend))
                         .is_some_and(|(d, m)| reaches(d, m, -(1 << 21), 1 << 21))
                     {

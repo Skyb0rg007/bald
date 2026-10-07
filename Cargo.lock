@@ -1892,6 +1892,7 @@ dependencies = [
  "bald-layout-assign-state",
  "bald-layout-assign-symbols",
  "bald-layout-placement",
+ "bald-layout-records",
  "bald-layout-types",
  "bald-resolve-types",
  "rustc-hash",
@@ -2052,6 +2053,7 @@ dependencies = [
  "bald-layout-bin-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-records",
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-io",
@@ -2606,6 +2608,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-records"
+version = "0.1.0"
+
+[[package]]
 name = "bald-layout-relax"
 version = "0.1.0"
 dependencies = [
@@ -2770,16 +2776,19 @@ dependencies = [
 name = "bald-layout-types"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-aarch64-errata-types",
  "bald-args-elf",
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-sparc64-plt",
+ "bald-error",
  "bald-folded-sections",
  "bald-id",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-records",
  "bald-layout-script-types",
  "bald-performance-policy",
  "bald-sframe",
@@ -2812,6 +2821,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-types",
  "bald-layout-merge-types",
+ "bald-layout-records",
  "bald-layout-types",
  "bald-parallel-write",
  "bald-reloc-scan-ppc64",
@@ -4723,6 +4733,7 @@ dependencies = [
  "bald-input-cache-patch",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-records",
  "bald-layout-types",
  "bald-output-io",
  "bald-output-patch-validate",
@@ -4925,6 +4936,7 @@ dependencies = [
  "bald-elf-ppc64",
  "bald-elf-sparc64",
  "bald-layout-merge-types",
+ "bald-layout-records",
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-apply-util",

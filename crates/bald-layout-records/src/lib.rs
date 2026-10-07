@@ -1,0 +1,60 @@
+//! Fixed-size records the layout hands to the output writers: GNU
+//! properties, AArch64 veneers and PT_NOTE segments.
+
+/// One merged 4-byte GNU program property.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GnuProperty {
+    pub kind: u32,
+    pub value: u32,
+}
+
+impl GnuProperty {
+    #[inline]
+    pub const fn new(kind: u32, value: u32) -> Self {
+        Self { kind, value }
+    }
+}
+
+const _: [(); 8] = [(); std::mem::size_of::<GnuProperty>()];
+
+/// One AArch64 range-extension veneer and its final branch target.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Veneer {
+    pub address: u64,
+    pub target: u64,
+}
+
+impl Veneer {
+    #[inline]
+    pub const fn new(address: u64, target: u64) -> Self {
+        Self { address, target }
+    }
+}
+
+const _: [(); 16] = [(); std::mem::size_of::<Veneer>()];
+
+/// One contiguous run of ELF note sections emitted as a PT_NOTE segment.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoteSegment {
+    pub offset: u64,
+    pub address: u64,
+    pub size: u64,
+    pub align: u64,
+}
+
+impl NoteSegment {
+    #[inline]
+    pub const fn new(offset: u64, address: u64, size: u64, align: u64) -> Self {
+        Self {
+            offset,
+            address,
+            size,
+            align,
+        }
+    }
+}
+
+const _: [(); 32] = [(); std::mem::size_of::<NoteSegment>()];

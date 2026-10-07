@@ -55,7 +55,7 @@ fn got_entry(input: ApplyInput<'_, '_>, kind: fn(GotTarget) -> GotEntry) -> Resu
             SymbolId::from_u32(input.rela.sym()),
         ),
     )?;
-    Ok((input.layout.got_addr + input.layout.got.offset_of(kind(target))) as i64)
+    Ok((input.layout.got_addr + input.layout.got.offset_of(kind(target))?) as i64)
 }
 
 /// Store `value` as the relocation's signed 32-bit field.
@@ -227,7 +227,7 @@ fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool
     } = input;
 
     if layout.shared {
-        let entry = layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex);
+        let entry = layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?;
         put_i32(
             dst,
             input,

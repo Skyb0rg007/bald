@@ -25,7 +25,7 @@ use bald_elf::SHF_ALLOC;
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::Veneer;
+use bald_layout_records::Veneer;
 use bald_reloc_scan_ppc64::calls::{thunk_slots, thunk_slots_bound};
 use bald_veneer_bins::{Call, Origin, call_chunks};
 use bald_veneer_calls::{VeneerLayout, aarch64_target, file_calls, in_range};

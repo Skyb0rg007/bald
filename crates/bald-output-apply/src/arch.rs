@@ -183,7 +183,7 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
         R_386_TLS_IE | R_386_TLS_IE_32 | R_386_TLS_GOTIE => Some(slot_of(GotEntry::TpOff)?),
         R_386_TLS_GD | R_386_TLS_GD_32 => Some(slot_of(GotEntry::TlsIndex)?),
         R_386_TLS_LDM | R_386_TLS_LDM_32 => {
-            Some(input.layout.got_addr + input.layout.got.offset_of(GotEntry::TlsLdIndex))
+            Some(input.layout.got_addr + input.layout.got.offset_of(GotEntry::TlsLdIndex)?)
         }
         _ => None,
     };
@@ -253,7 +253,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         R_ARM_GOT_PREL | R_ARM_GOT_BREL | R_ARM_TARGET2 => Some(slot_of(GotEntry::Addr)?),
         R_ARM_TLS_GD32 => Some(slot_of(GotEntry::TlsIndex)?),
         R_ARM_TLS_IE32 => Some(slot_of(GotEntry::TpOff)?),
-        R_ARM_TLS_LDM32 => Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)),
+        R_ARM_TLS_LDM32 => Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?),
         _ => None,
     };
     let global = (sym_idx >= obj.first_global)

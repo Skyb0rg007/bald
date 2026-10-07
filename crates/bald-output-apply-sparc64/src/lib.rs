@@ -383,7 +383,7 @@ pub fn apply_section<'link>(
             }
             R_SPARC_TLS_LDM_HI22 | R_SPARC_TLS_LDM_LO10 => {
                 let v = if layout.shared {
-                    (layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex))
+                    (layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?)
                         .wrapping_add_signed(a)
                         .wrapping_sub(got)
                 } else {

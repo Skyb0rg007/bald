@@ -16,7 +16,7 @@ use bald_elf::{
 };
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_attrs::{is_and_property, is_or_property, parse_gnu_properties};
-use bald_layout_types::GnuProperty;
+use bald_layout_records::GnuProperty;
 
 /// Merge every input's program properties. Feature bits like CET's IBT/SHSTK
 /// are guarantees about every byte of code in the image, so AND-class

@@ -1,5 +1,5 @@
-//! Malformed Mach-O and COFF inputs found by `scripts/fuzz-link-inputs.py`:
-//! each must end in a malformed-input error, never a panic or a signal.
+//! Malformed inputs found by `scripts/fuzz-link-inputs.py` and the relocation
+//! fuzzer: each must end in a malformed-input error, never a panic or a signal.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -68,4 +68,26 @@ fn coff_debug_relocation_past_the_symbol_table_is_rejected() {
         .output()
         .unwrap();
     assert_rejected(&out, "debug relocation names symbol");
+}
+
+/// GOT and TLS GOT relocations in `.debug_info`: the scan skips debug
+/// sections, so no GOT entry exists, and the write looked one up anyway.
+#[test]
+fn elf_got_relocation_in_debug_info_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    for (emulation, object) in [
+        ("elf_x86_64", "elf-x86_64-debug-got-relocations.o"),
+        ("aarch64linux", "elf-aarch64-debug-got-relocation.o"),
+    ] {
+        for mode in ["-static", "-shared"] {
+            let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args(["--no-fork", "-m", emulation, mode, "-e", "_start", "-o"])
+                .arg(dir.path().join("out"))
+                .arg(fixture(object))
+                .env("BALD_CACHE", "0")
+                .output()
+                .unwrap();
+            assert_rejected(&out, "GOT relocation in a non-allocated section");
+        }
+    }
 }

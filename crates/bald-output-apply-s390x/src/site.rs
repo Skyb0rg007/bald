@@ -80,7 +80,7 @@ pub fn apply_site(
             TlsForm::LocalExec => None,
         },
         R_390_TLS_LDM32 | R_390_TLS_LDM64 if !ld_relaxed => {
-            Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex))
+            Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?)
         }
         _ => None,
     };

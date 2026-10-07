@@ -2,7 +2,8 @@
 //! must not cost more than the split fields it replaced.
 
 use bald_layout_merge_types::OutputSectionId;
-use bald_layout_types::{GnuProperty, MetadataLayout};
+use bald_layout_records::GnuProperty;
+use bald_layout_types::MetadataLayout;
 
 #[expect(dead_code)]
 struct SplitMetadataLayout {

@@ -39,7 +39,7 @@ impl Site<'_, '_> {
         let layout = self.layout;
         let kind = match kind {
             GotSlot::TlsLdIndex => {
-                return Ok(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex));
+                return Ok(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?);
             }
             GotSlot::Addr => GotEntry::Addr,
             GotSlot::TpOff => GotEntry::TpOff,

@@ -216,7 +216,7 @@ pub fn apply_section<'link>(
                     | R_PPC_GOT_TLSGD16_HA => slot(sym, GotEntry::TlsIndex)? + a - got,
                     R_PPC_GOT_TLSLD16 | R_PPC_GOT_TLSLD16_LO | R_PPC_GOT_TLSLD16_HI
                     | R_PPC_GOT_TLSLD16_HA => {
-                        (layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)) as i64 + a
+                        (layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?) as i64 + a
                             - got
                     }
                     R_PPC_GOT_TPREL16 | R_PPC_GOT_TPREL16_LO | R_PPC_GOT_TPREL16_HI

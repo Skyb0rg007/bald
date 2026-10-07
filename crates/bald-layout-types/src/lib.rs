@@ -78,6 +78,16 @@ pub struct GotTable {
     pub word: u64,
 }
 
+#[cold]
+#[inline(never)]
+fn missing_got_entry() -> anyhow::Error {
+    bald_error::message(
+        bald_error::ErrorKind::MalformedInput,
+        "a GOT relocation in a non-allocated section, which has no GOT entry",
+    )
+    .into_anyhow()
+}
+
 impl GotTable {
     pub fn new(arch: Arch) -> GotTable {
         GotTable {
@@ -92,10 +102,14 @@ impl GotTable {
             self.size += entry.size(self.word);
         }
     }
-    /// Byte offset of an entry recorded during the scan. Panics on a missing
-    /// entry: the scan and apply passes must agree exactly.
-    pub fn offset_of(&self, entry: GotEntry) -> u64 {
-        self.offsets[&entry]
+    /// Byte offset of an entry recorded during the scan. The scan skips
+    /// non-allocated sections on most targets, so a GOT relocation in debug
+    /// info finds no entry: that is malformed input.
+    pub fn offset_of(&self, entry: GotEntry) -> anyhow::Result<u64> {
+        self.offsets
+            .get(&entry)
+            .copied()
+            .ok_or_else(missing_got_entry)
     }
     /// Per-global byte offset of each global's `Addr` slot, indexed by global index (`None` where a
     /// global has no `Addr` slot). Built once from the entry list so the apply pass can skip the
@@ -320,64 +334,6 @@ impl From<(u32, u32)> for DynamicSymbolHash {
 }
 
 const _: [(); 8] = [(); std::mem::size_of::<DynamicSymbolHash>()];
-
-/// One merged 4-byte GNU program property.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct GnuProperty {
-    pub kind: u32,
-    pub value: u32,
-}
-
-impl GnuProperty {
-    #[inline]
-    pub const fn new(kind: u32, value: u32) -> Self {
-        Self { kind, value }
-    }
-}
-
-const _: [(); 8] = [(); std::mem::size_of::<GnuProperty>()];
-
-/// One AArch64 range-extension veneer and its final branch target.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Veneer {
-    pub address: u64,
-    pub target: u64,
-}
-
-impl Veneer {
-    #[inline]
-    pub const fn new(address: u64, target: u64) -> Self {
-        Self { address, target }
-    }
-}
-
-const _: [(); 16] = [(); std::mem::size_of::<Veneer>()];
-
-/// One contiguous run of ELF note sections emitted as a PT_NOTE segment.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NoteSegment {
-    pub offset: u64,
-    pub address: u64,
-    pub size: u64,
-    pub align: u64,
-}
-
-impl NoteSegment {
-    #[inline]
-    pub const fn new(offset: u64, address: u64, size: u64, align: u64) -> Self {
-        Self {
-            offset,
-            address,
-            size,
-            align,
-        }
-    }
-}
-
-const _: [(); 32] = [(); std::mem::size_of::<NoteSegment>()];
 
 /// Dynamic symbol and loader metadata built before synthetic output sections are assigned. Keeping
 /// this phase separate means required section ids do not need placeholder values.
@@ -825,7 +781,7 @@ pub struct RelocationLayout {
     /// when mapping symbol values / relocation offsets. Empty otherwise.
     pub deletions: Deletions,
     /// AArch64 range-extension thunks.
-    pub veneers: Vec<Veneer>,
+    pub veneers: Vec<bald_layout_records::Veneer>,
     /// Redirect map for out-of-range branches: branch-site address → veneer.
     pub veneer_route: bald_veneer_routes::VeneerRoutes,
     /// Instructions moved out of line for the Cortex-A53 errata, by site.
@@ -853,7 +809,7 @@ pub struct ImageLayout {
     /// Whether the output requests an executable stack (PT_GNU_STACK PF_X).
     pub stack_exec: bool,
     /// PT_NOTE segments: one per compatible run of allocated note sections.
-    pub note_segs: Vec<NoteSegment>,
+    pub note_segs: Vec<bald_layout_records::NoteSegment>,
     /// -z nosectionheader: the output carries no section header table.
     pub no_section_headers: bool,
     /// `-z stack-size=N`: PT_GNU_STACK's p_memsz.
@@ -901,7 +857,7 @@ pub struct MetadataLayout {
     /// `.note.android.memtag` and the descriptor the loader reads.
     pub memtag: Option<MetadataSection<u32>>,
     /// Merged `.note.gnu.property` and its `(pr_type, value)` contents.
-    pub gnu_property: Option<MetadataSection<Vec<GnuProperty>>>,
+    pub gnu_property: Option<MetadataSection<Vec<bald_layout_records::GnuProperty>>>,
     /// Merged RISC-V file attributes and their synthetic output section.
     pub riscv_attributes: Option<MetadataSection<Vec<u8>>>,
     /// The merged `.sframe` table, written once addresses are known.

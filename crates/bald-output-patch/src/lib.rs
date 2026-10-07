@@ -15,7 +15,7 @@ use bald_layout_placement::Segment;
 use bald_layout_placement::ehdr_size;
 use bald_layout_placement::phdr_size;
 use bald_layout_placement::shdr_size;
-use bald_layout_types::NoteSegment;
+use bald_layout_records::NoteSegment;
 use bald_layout_types::TlsInfo;
 use bald_output_patch_validate::{
     ValidatedPatchOperation, ValidatedWrite, patched_exec_ranges, validate_patch_plan,

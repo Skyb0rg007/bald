@@ -166,11 +166,11 @@ impl Section<'_, '_> {
             self.resolution,
             InputSymbolId::new(self.job.section.file(), SymbolId::from_usize_unchecked(sym)),
         )?;
-        Ok((self.layout.got_addr + self.layout.got.offset_of(kind(target))) as i64)
+        Ok((self.layout.got_addr + self.layout.got.offset_of(kind(target))?) as i64)
     }
 
-    fn tld_slot(&self) -> i64 {
-        (self.layout.got_addr + self.layout.got.offset_of(GotEntry::TlsLdIndex)) as i64
+    fn tld_slot(&self) -> Result<i64> {
+        Ok((self.layout.got_addr + self.layout.got.offset_of(GotEntry::TlsLdIndex)?) as i64)
     }
 }
 
