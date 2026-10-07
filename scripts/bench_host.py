@@ -66,3 +66,23 @@ def wait_for_quiet_host(limit: float = 1.0, timeout: float = 120.0) -> float:
         if busy <= limit or time.monotonic() > deadline:
             return busy
         time.sleep(0.5)
+
+
+# A nearly full ext4 disk slowed fresh-output writes by 20-40% on the i9
+# (2026-10-04, at 94% full): the allocator's work, not the linkers'.
+MIN_FREE_FRACTION = 0.10
+MIN_FREE_BYTES = 20 << 30
+
+
+def assert_output_space(path: Path) -> dict:
+    """Refuse to time outputs on a filesystem with less than 10% or 20 GiB
+    free; return the free space for the report."""
+    space = os.statvfs(path)
+    free = space.f_bavail * space.f_frsize
+    total = space.f_blocks * space.f_frsize
+    if free < MIN_FREE_BYTES or free < total * MIN_FREE_FRACTION:
+        raise RuntimeError(
+            f"{path}: only {free >> 30} GiB of {total >> 30} GiB free; output timings need "
+            f"{MIN_FREE_FRACTION:.0%} and {MIN_FREE_BYTES >> 30} GiB free"
+        )
+    return {"free_bytes": free, "total_bytes": total}

@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 import time
 
-from bench_host import assert_no_compilers, busy_cores, wait_for_quiet_host
+from bench_host import assert_no_compilers, assert_output_space, busy_cores, wait_for_quiet_host
 from bench_env import controlled_environment
 from bench_exec import run
 from bench_manifest import (
@@ -384,6 +384,8 @@ def main():
         ).strip()
         if fs != args.filesystem:
             raise RuntimeError(f"expected {args.filesystem}, got {fs}")
+        if fs != "tmpfs":
+            assert_output_space(suite_root)
         # The last link's wall time, which sizes the settle before the next.
         previous_link = {"ms": None}
         for workload in workloads:

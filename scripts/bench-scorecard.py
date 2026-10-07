@@ -88,7 +88,9 @@ MOLD_PGO_TRAINING_STAMP = MOLD_PGO_ROOT / "training-input.sha256"
 W10_RSP = Path(os.environ.get("BALD_W10_RSP", str(BENCH / "rgd" / "link.rsp")))
 PGO_STAMP = ROOT / "target" / "release" / "bald.pgo-stamp"
 PGO_PROFILE = ROOT / "pgo" / "bald.x86_64-unknown-linux-gnu.profdata"
-OUTD = Path("/dev/shm/bald-scorecard")
+# Outputs go to the checkout's own disk, as a build's would; tmpfs would hide
+# the filesystem work linkers differ on (see BENCHMARKS.md).
+OUTD = ROOT / "target" / "bench-scorecard-output"
 RESULT_JSON = Path("/tmp/bald-scorecard.json")
 HEADLINE_THREADS = 4
 # Rows run in blocks of four rounds, each placing every linker in every
@@ -991,6 +993,14 @@ def main() -> int:
         raise SystemExit("usage: scripts/bench-scorecard.py  (the canonical matrix has no options)")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
+    output_filesystem = filesystem_type(OUTD)
+    if output_filesystem in ("tmpfs", "ramfs"):
+        raise SystemExit(f"scorecard: {OUTD} is on {output_filesystem}; the canonical "
+                         "matrix times outputs on a disk-backed filesystem")
+    try:
+        output_space = bench_host.assert_output_space(OUTD)
+    except RuntimeError as error:
+        raise SystemExit(f"scorecard: {error}") from error
     preparation = prepare()
     matrix = workload_matrix()
     print("== resolving and hashing actual linker inputs ==", flush=True)
@@ -1013,7 +1023,8 @@ def main() -> int:
         "available_cpus": cpus,
         "cpu_affinity": cpu_ids,
         "output_directory": str(OUTD),
-        "output_filesystem": filesystem_type(OUTD),
+        "output_filesystem": output_filesystem,
+        "output_space_start": output_space,
         "load_average_start": list(os.getloadavg()),
         "host_controls_start": host_controls(),
         "bald_rustc": subprocess.run(["rustc", "--version", "--verbose"], capture_output=True,

@@ -93,6 +93,20 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(report["expected_cells"], 80)
         self.assertNotIn("tensorflow-debug", {c["key"].split(".ext4")[0] for c in report["cells"]})
 
+    def test_output_space_gate_refuses_a_nearly_full_disk(self):
+        import bench_host
+        from types import SimpleNamespace
+
+        def disk(free_blocks):
+            return SimpleNamespace(f_bavail=free_blocks, f_blocks=1 << 20, f_frsize=1 << 20)
+
+        # 1 TiB filesystems: 200 GiB free passes, 50 GiB (5%) does not.
+        with patch.object(bench_host.os, "statvfs", return_value=disk(200 << 10)):
+            self.assertEqual(bench_host.assert_output_space(Path("/"))["free_bytes"], 200 << 30)
+        with patch.object(bench_host.os, "statvfs", return_value=disk(50 << 10)):
+            with self.assertRaisesRegex(RuntimeError, "free"):
+                bench_host.assert_output_space(Path("/"))
+
     def test_reference_boundary_exceptions_are_limited_to_tensorflow(self):
         boundaries = {"__start_linkarr_upb_AllExts", "__stop_linkarr_upb_AllExts"}
         for workload in WORKLOADS:
