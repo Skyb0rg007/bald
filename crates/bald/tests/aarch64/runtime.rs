@@ -2,7 +2,7 @@
 
 use bald_test_support_base::cross::{gnu_and_qemu, link_glibc, run_glibc};
 use bald_test_support_base::elf_core::output_ok;
-use bald_test_support_elf::aarch64::*;
+use bald_test_support_elf::aarch64::A;
 use std::process::Command;
 
 /// Link real programs against the aarch64 glibc and run them.

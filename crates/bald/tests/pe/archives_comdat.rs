@@ -1,7 +1,11 @@
 //! Windows PE/COFF archive and COMDAT tests.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_pe::pe::*;
+use bald_test_support_pe::pe::{
+    P, assert_runs_42, assert_windows_exit, bald, contains_bytes, file_has_u64, has, header_field,
+    hex, lld_link, pe_command, pe_data_directory, pe_has_section, pe_section, pe_section_bytes,
+    read_u32, readobj, run, run_err, stderr, tools,
+};
 use std::{
     path::{Path, PathBuf},
     process::Command,

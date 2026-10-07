@@ -1,5 +1,8 @@
 //! PE incremental relinks: null links, in-place patches, and their fallbacks.
-use bald_test_support_pe::pe::*;
+use bald_test_support_pe::pe::{
+    P, assert_ok, has, pe_data_directory, pe_section_bytes, read_at_rva, read_u32, readobj,
+    run_arm64_pe_payload, stderr, tools,
+};
 use std::{
     fs,
     path::{Path, PathBuf},

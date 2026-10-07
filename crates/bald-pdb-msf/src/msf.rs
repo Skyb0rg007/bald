@@ -523,7 +523,7 @@ mod tests {
         }
     }
 
-    use bald_pdb_msf_write::write::*;
+    use bald_pdb_msf_write::write::build_msf_with_block_size;
 
     #[test]
     fn stream_growth_within_allocated_pages_matches_the_full_writer() {

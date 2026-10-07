@@ -4,7 +4,9 @@
 //! to the same file name (the ad-hoc signature names the file): a patch
 //! must leave exactly the bytes a full link writes.
 
-use bald_test_support_macho::macho::*;
+use bald_test_support_macho::macho::{
+    Md, assert_success, can_execute_macho, have_tools, nm_with, run, sdk_path,
+};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

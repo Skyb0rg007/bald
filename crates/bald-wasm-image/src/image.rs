@@ -1,4 +1,4 @@
-use crate::object::*;
+use crate::object::TRAP_BODY;
 use anyhow::{Context, Result, ensure};
 use bald_wasm_binary::Ref;
 use bald_wasm_binary::binary::{blob, name, section, uint};

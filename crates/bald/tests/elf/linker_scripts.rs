@@ -2,12 +2,17 @@
 
 //! ELF end-to-end tests: linker scripts.
 
-use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_elf::elf_harness::*;
-use bald_test_support_elf::elf_metadata::*;
-use bald_test_support_elf::elf_script::*;
+use bald_test_support_elf::elf_harness::{
+    assert_success, driver, readelf_ok, write_file, x86_64_host,
+};
+use bald_test_support_elf::elf_metadata::note_segments;
+use bald_test_support_elf::elf_script::{
+    FIRMWARE_FIXTURE, FIRMWARE_SCRIPT, SCRIPT_FIXTURE, SCRIPT_TEXT, load_segments, section_table,
+    symbol_value, system_ld, verify_emitted_relocs,
+};
 use std::{path::Path, process::Command};
 
 /// How [`SCRIPT_FIXTURE`] is compiled.

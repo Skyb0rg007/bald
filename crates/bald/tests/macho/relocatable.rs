@@ -1,7 +1,10 @@
 //! Mach-O backend tests: relocatable.
 
-use bald_test_support_macho::image::*;
-use bald_test_support_macho::macho::*;
+use bald_test_support_macho::image::{le64, macho_sections, section};
+use bald_test_support_macho::macho::{
+    Md, assert_success, can_execute_macho, exit_code, have_tools, llvm_tool, native_sdk, nm_with,
+    run,
+};
 use std::{
     path::{Path, PathBuf},
     process::Command,

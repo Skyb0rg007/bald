@@ -4,9 +4,12 @@
 //! scalar merger; malformed references and cycles remain errors. Postorder ranks
 //! preserve the scalar merger's first-encounter ordering, including forward edges.
 use anyhow::{Context, Result, ensure};
-use bald_codeview_types::*;
+use bald_codeview_types::{
+    FIRST, Index, Map, Merged, Record, Records, Reference, Space, is_precompiled_end, parse_record,
+    record_iter, u32_at,
+};
 use bald_parallel_write::{SharedMut, UninitVec};
-use bald_pdb_model::*;
+use bald_pdb_model::{TypeSource, put16, put32};
 use bald_pdb_type_server::type_server::{Dependency, Server};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher};

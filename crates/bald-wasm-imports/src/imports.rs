@@ -1,5 +1,8 @@
 use crate::definitions::Definitions;
-use crate::{Options, object::*};
+use crate::{
+    Options,
+    object::{Import, Object, Symbol},
+};
 use anyhow::{Result, ensure};
 use bald_wasm_dso::interface::ExternalKind;
 use bald_wasm_resolution::link::function_type_index;

@@ -1,7 +1,12 @@
 //! Mach-O backend tests: debug symbols.
 
-use bald_test_support_macho::image::*;
-use bald_test_support_macho::macho::*;
+use bald_test_support_macho::image::{
+    DylibCommand, LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, be32, dylib_commands, le32, le64,
+    load_commands, macho_sections, section, section_size, segments, symbol_table,
+};
+use bald_test_support_macho::macho::{
+    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, have_clangxx, native_sdk, nm, run,
+};
 use std::collections::HashMap;
 use std::{
     path::{Path, PathBuf},

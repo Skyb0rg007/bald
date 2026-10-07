@@ -30,6 +30,10 @@ echo "== Rust crate-size guard =="
 uv run --managed-python --script scripts/check-crate-size.py || exit 1
 echo
 
+echo "== Wildcard-import guard =="
+uv run --managed-python --script scripts/check-wildcard-imports.py || exit 1
+echo
+
 echo "== Git file-size guard =="
 uv run --managed-python --script scripts/check-git-size.py || exit 1
 echo

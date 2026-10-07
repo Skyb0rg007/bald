@@ -14,7 +14,10 @@ use bald_layout_assign_symbols::prep::{GlobalPrepRequest, prepare_globals};
 use bald_layout_assign_symbols::{
     collect_global_records, compact_global_records, relocation_globals,
 };
-use bald_layout_assign_values::*;
+use bald_layout_assign_values::{
+    GlobalRecords, GlobalResolveContext, GlobalResolvePolicy, assign_bulk_copies,
+    drop_folded_global_records, filter_global_records,
+};
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
 use bald_layout_placement::Deletions;

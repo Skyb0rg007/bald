@@ -1,9 +1,12 @@
 //! Windows PE/COFF relocation and Rust runtime tests.
 
-use bald_test_support_pe::pe::*;
+use bald_test_support_pe::pe::{P, first_pointer_in, has, header_field, hex, tools};
 use std::path::Path;
 #[cfg(windows)]
-use std::{process::Command, time::Duration};
+use {
+    bald_test_support_pe::pe::{output_with_timeout, pe_command, run, stderr},
+    std::{process::Command, time::Duration},
+};
 
 /// An ADDR64-relocated function pointer in .data must hold `ImageBase + <a
 /// .text RVA>`, for both bald and (when available) lld-link.

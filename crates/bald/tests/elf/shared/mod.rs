@@ -3,12 +3,18 @@
 //! ELF end-to-end tests: shared.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_base::elf_libc::{
+    GLIBC_DIR, bald_as_ld, glibc_static_available, link_via_gcc,
+};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_dynamic::driver::*;
-use bald_test_support_dynamic::elf_dynamic::*;
-use bald_test_support_elf::elf_fixtures::*;
+use bald_test_support_dynamic::driver::{
+    assert_success, compile_with, dynsym_defines, readelf_ok, run_with_library_path, with_bald,
+};
+use bald_test_support_dynamic::elf_dynamic::{
+    bald_shared_lib, clang_llvmgold_available, glob_first, interposition_outcome,
+};
+use bald_test_support_elf::elf_fixtures::PLAIN;
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},

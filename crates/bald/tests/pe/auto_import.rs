@@ -1,5 +1,8 @@
 use super::link_log;
-use bald_test_support_pe::pe::*;
+use bald_test_support_pe::pe::{
+    P, assert_runs_42, has, header_field, hex, lld_link, pe_command, pe_section, read_at_rva,
+    read_u32, run, run_err, tools,
+};
 use std::{path::Path, process::Command};
 
 /// A MinGW auto-import link of `inputs` to auto.exe, ready to run.

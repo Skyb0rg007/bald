@@ -2,10 +2,13 @@
 
 //! ELF end-to-end tests: static runtime.
 
-use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_libc::*;
-use bald_test_support_dynamic::driver::*;
-use bald_test_support_elf::elf_fixtures::*;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_base::elf_libc::{
+    GCC_DIR, MUSL_DIR, bald_as_ld, compile_musl, fde_count, glibc_static_available,
+    link_glibc_static, link_with_musl, musl_available,
+};
+use bald_test_support_dynamic::driver::with_bald;
+use bald_test_support_elf::elf_fixtures::{EXIT_HELPERS, PLAIN};
 use std::{path::Path, process::Command};
 
 #[test]

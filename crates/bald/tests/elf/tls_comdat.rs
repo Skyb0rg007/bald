@@ -3,9 +3,9 @@
 //! ELF end-to-end tests: tls comdat.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_core::*;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_elf::elf_fixtures::*;
+use bald_test_support_elf::elf_fixtures::{CXX_SHARED, EXIT_HELPERS, PLAIN, TLS_SETUP, text_size};
 use std::path::Path;
 use std::process::Command;
 

@@ -1,7 +1,9 @@
 //! Windows PE/COFF export tests.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_pe::pe::*;
+use bald_test_support_pe::pe::{
+    P, assert_runs_42, contains_bytes, has, header_field, hex, readobj, run, run_err, tools,
+};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

@@ -1,8 +1,10 @@
 //! Replay additions against a fixed baseline while preserving every baseline
 //! type identity. The baseline's allocation order determines later indices.
 use anyhow::{Context, Result, ensure};
-use bald_codeview_types::*;
-use bald_pdb_model::*;
+use bald_codeview_types::{
+    FIRST, Map, Records, Reference, Space, Table, embedded_map, parse_record, u32_at,
+};
+use bald_pdb_model::put32;
 
 pub struct Replay {
     pub local: Map,

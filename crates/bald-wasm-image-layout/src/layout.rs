@@ -1,4 +1,4 @@
-use crate::{Options, object::*};
+use crate::{Options, object::Import};
 use anyhow::{Context, Result, ensure};
 use bald_ragged_table::RaggedTable;
 use bald_wasm_binary::Ref;

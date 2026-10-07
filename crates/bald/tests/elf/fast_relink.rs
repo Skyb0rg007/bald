@@ -2,12 +2,16 @@
 
 //! ELF end-to-end tests: fast relink.
 
-use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
-use bald_test_support_dynamic::elf_dynamic::*;
-use bald_test_support_elf::elf_cache::*;
-use bald_test_support_elf::elf_harness::*;
+use bald_test_support_dynamic::elf_dynamic::clang_llvmgold_available;
+use bald_test_support_elf::elf_cache::{
+    DRIFT_F_BASE, DRIFT_F_EDIT, DRIFT_MAIN, FAST_A_ASM, FAST_START_ASM, assert_verdict,
+};
+use bald_test_support_elf::elf_harness::{
+    assert_success, driver, link_image, write_file, x86_64_host,
+};
 use std::process::Command;
 
 const DRIFT_FLAGS: &[&str] = &["-O1", "-ffunction-sections", "-fno-pic"];

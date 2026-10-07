@@ -19,7 +19,13 @@
 
 use anyhow::Result;
 use bald_elf_abi::Rela;
-use bald_elf_ppc64::*;
+use bald_elf_ppc64::{
+    ADD_R3_R3_R13, Abi, NOP, R_PPC64_GOT_TLSGD_PCREL34, R_PPC64_GOT_TLSGD16_HA,
+    R_PPC64_GOT_TLSGD16_HI, R_PPC64_GOT_TLSLD_PCREL34, R_PPC64_GOT_TLSLD16_HA,
+    R_PPC64_GOT_TLSLD16_HI, R_PPC64_GOT_TPREL_PCREL34, R_PPC64_GOT_TPREL16_DS,
+    R_PPC64_GOT_TPREL16_HA, R_PPC64_GOT_TPREL16_HI, R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_TLS, ha, hi,
+    lo, tls_d_form,
+};
 use bald_layout_types::GotEntry;
 use bald_reloc_scan_ppc64::TlsForm;
 

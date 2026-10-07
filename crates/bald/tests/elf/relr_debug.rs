@@ -2,11 +2,14 @@
 
 //! ELF end-to-end tests: relr debug.
 
-use bald_test_support_base::elf_core::*;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
 use bald_test_support_base::python;
-use bald_test_support_dynamic::driver::*;
-use bald_test_support_elf::elf_debug::*;
+use bald_test_support_dynamic::driver::with_bald;
+use bald_test_support_elf::elf_debug::{
+    DEBUG_PROG, RELR_PROG, readelf_dynamic, readelf_sections, relr_prereqs, run_aslr_times,
+    section_line,
+};
 use std::{path::Path, process::Command};
 
 /// `driver -B<bald> <flags> -o <out> <src> <extra>`, asserting success.

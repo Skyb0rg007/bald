@@ -7,7 +7,7 @@
 //! moved loads still compute the right value.
 
 use bald_test_support_base::elf_tools::{clang_object, read_at_va, sym_addr};
-use bald_test_support_elf::aarch64::*;
+use bald_test_support_elf::aarch64::{A, tools};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

@@ -1,7 +1,9 @@
 //! Mach-O backend tests: metadata.
 
-use bald_test_support_macho::image::*;
-use bald_test_support_macho::macho::*;
+use bald_test_support_macho::image::{macho_sections, symbol_table};
+use bald_test_support_macho::macho::{
+    Md, exit_code, exports_text, file_headers, have_tools, native_sdk, nm,
+};
 use std::{path::Path, process::Command};
 
 /// `-fixup_chains` produces a runnable executable whose fixups Apple's own

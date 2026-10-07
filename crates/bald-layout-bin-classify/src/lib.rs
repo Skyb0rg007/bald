@@ -1,6 +1,7 @@
 //! Parallel input-section classification and packing.
 
 use anyhow::{Result, bail};
+use bald_layout_bin_chunks::ChunkId;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -19,7 +20,7 @@ use bald_layout_placement::Deletions;
 use bald_layout_types::LinkWarning;
 use bald_parallel_write::assume_init_prefix;
 
-use bald_layout_bin_chunks::*;
+use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
 
 /// Files almost always contribute to fewer than this many output names, where
 /// pointer-first linear lookup is cheaper than allocating a table. Exotic

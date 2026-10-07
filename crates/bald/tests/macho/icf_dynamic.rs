@@ -1,8 +1,13 @@
 //! Mach-O backend tests: icf dynamic.
 
 use bald_test_support_base::elf_tools::available;
-use bald_test_support_macho::image::*;
-use bald_test_support_macho::macho::*;
+use bald_test_support_macho::image::{
+    LC_LOAD_DYLIB, LC_RPATH, dylib_commands, load_commands, segments,
+};
+use bald_test_support_macho::macho::{
+    ARM64, Md, Sdk, can_execute_macho, exit_code, have_clangxx, have_tools, native_sdk, nm,
+    nm_with, run,
+};
 use std::collections::{HashMap, HashSet};
 use std::{path::Path, process::Command};
 

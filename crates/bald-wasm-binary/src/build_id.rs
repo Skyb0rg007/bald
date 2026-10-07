@@ -1,6 +1,6 @@
 //! LLVM-compatible build identifiers over the completed output, including a
 //! space-filled identifier placeholder. Hashes use LLVM's 1 MiB chunk tree.
-use crate::binary::*;
+use crate::binary::{name, section, uint};
 use anyhow::{Result, bail, ensure};
 use sha1::{Digest, Sha1};
 

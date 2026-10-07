@@ -8,7 +8,7 @@ use bald_args_types::Args;
 
 use bald_elf::{DF_1_GROUP, DF_1_ORIGIN, DF_ORIGIN};
 
-use bald_args::*;
+use bald_args::parse;
 
 // Parse from string slices, as if the program name were already skipped.
 fn p<'arg>(args: &'arg [&'arg str]) -> Result<Args<'arg>> {

@@ -1,7 +1,9 @@
 //! Mach-O backend tests: archives.
 
-use bald_test_support_macho::image::*;
-use bald_test_support_macho::macho::*;
+use bald_test_support_macho::image::macho_sections;
+use bald_test_support_macho::macho::{
+    Md, Sdk, can_execute_macho, exit_code, have_clangxx, make_archive, native_sdk, nm, run,
+};
 use std::path::{Path, PathBuf};
 
 #[test]

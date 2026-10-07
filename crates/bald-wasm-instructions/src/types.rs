@@ -1,4 +1,4 @@
-use super::*;
+use super::{Kind, Operand, Reader, Result, Scan, bail, ensure};
 
 fn abstract_heap(reader: &mut Reader<'_>) -> Result<()> {
     ensure!(

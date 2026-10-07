@@ -2,12 +2,12 @@
 
 //! ELF end-to-end tests: ordering debug.
 
-use bald_test_support_base::elf_core::*;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
-use bald_test_support_dynamic::driver::*;
-use bald_test_support_elf::elf_fixtures::*;
-use bald_test_support_elf::elf_metadata::*;
-use bald_test_support_elf::elf_script::*;
+use bald_test_support_dynamic::driver::{assert_success, with_bald};
+use bald_test_support_elf::elf_fixtures::PLAIN;
+use bald_test_support_elf::elf_metadata::crc32;
+use bald_test_support_elf::elf_script::symbol_value;
 use std::{
     path::Path,
     process::Command,

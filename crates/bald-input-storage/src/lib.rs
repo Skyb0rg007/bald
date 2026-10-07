@@ -1,5 +1,8 @@
 use anyhow::Result;
-use bald_arena_core::*;
+use bald_arena_core::{
+    AlignArena, ArenaDrop, DropHead, Mapping, StorageOwner, arena_array_size, checked_arena_add,
+    validate_arena_size,
+};
 use std::mem::{MaybeUninit, align_of, size_of};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -616,6 +619,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_arena_core::MAX_ARENA_BYTES;
     use std::sync::atomic::AtomicUsize;
 
     #[test]

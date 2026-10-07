@@ -1,5 +1,8 @@
 //! Adapt COFF symbol-index profiles to the same clustering used for ELF.
-use super::*;
+use super::{
+    CoffObject, Context, Contribution, FxHashMap, IMAGE_SYM_CLASS_EXTERNAL, InputSectionRef,
+    Placement, Result,
+};
 use anyhow::ensure;
 use bald_call_graph_sort::{Edge, NodeId};
 use bald_call_graph_types::NamedCallGraphEdge;

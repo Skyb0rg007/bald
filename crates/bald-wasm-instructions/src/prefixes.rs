@@ -1,4 +1,4 @@
-use super::*;
+use super::{Kind, Operand, Result, Scan, bail, ensure};
 impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool> Scan<'_, F, INTERFACE> {
     pub(super) fn gc(&mut self) -> Result<()> {
         match self.reader.u32()? {

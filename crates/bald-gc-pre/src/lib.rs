@@ -11,7 +11,7 @@ use rayon::prelude::*;
 use bald_cache_gc_codec::GcPreParts;
 use bald_elf::{SHF_ALLOC, SHF_MERGE, STT_SECTION};
 use bald_elf_abi::Sym;
-use bald_gc_edges::*;
+use bald_gc_edges::{GcEdge, GcFileEdges, MergeOffset, edge_words, gc_edges};
 use bald_input_cache_state::CacheRecorder;
 use bald_input_cache_store::{gcpre, record_gcpre};
 use bald_input_storage::{LinkArena, LinkStorage, par_collect_ok};
@@ -895,6 +895,7 @@ pub fn dense_idx(referenced: &[u64], rank: &[u32], sym: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_gc_edges::GcEdgeTarget;
 
     #[test]
     fn gc_edge_variants_round_trip_without_growing() {

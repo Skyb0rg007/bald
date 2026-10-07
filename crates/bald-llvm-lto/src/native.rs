@@ -1,5 +1,9 @@
 //! Native bitcode metadata and resolution LTO.
-use super::*;
+use super::{
+    adapter, CompileOptions, Module, ModuleMetadata, ModuleSymbolKind, NativeSymbols, Path, Result,
+    Select, Session, LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED,
+    LTO_SYMBOL_DEFINITION_WEAKUNDEF,
+};
 
 /// One native bitcode input for a link. Metadata is loaded on first use and
 /// follows the input from archive discovery through native code generation.

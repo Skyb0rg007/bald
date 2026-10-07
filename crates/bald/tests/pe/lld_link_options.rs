@@ -2,7 +2,10 @@
 //! real lld-link where it is installed.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_pe::pe::*;
+use bald_test_support_pe::pe::{
+    P, assert_ok, bald, bald_as_lld_link, contains_bytes, file_has_u64, has, header_field, hex,
+    pe_has_section, pe_section_bytes, readobj, run, run_err, stderr, tools,
+};
 use std::{fs, path::Path, process::Command};
 
 /// The PE header fields lld-link's options set.

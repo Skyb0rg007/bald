@@ -11,7 +11,12 @@ use bald_binary_read::FixedRecord;
 use bald_error::{ErrorKind, ResultExt as _};
 use std::collections::HashMap;
 
-use bald_coff_types::*;
+use bald_coff_types::{
+    FileHeader, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_UNKNOWN,
+    IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_LNK_INFO, IMAGE_SCN_LNK_REMOVE,
+    IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, ObjectHeader, Reloc, RelocationTable,
+    RelocationTableError, SYMBOL_SIZE, SectionHeader, Symbol, SymbolId, SymbolRecord,
+};
 
 /// A parsed COFF object: borrowed views over the mmapped file.
 pub struct CoffObject<'a> {
@@ -672,6 +677,10 @@ mod tests {
     use bald_ar::ARCHIVE_MAGIC;
     use bald_coff_archive::{
         Archive, IMPORT_NAME_EXPORTAS, IMPORT_NAME_UNDECORATE, IMPORT_TYPE_CODE, parse_short_import,
+    };
+    use bald_coff_types::{
+        IMAGE_COMDAT_SELECT_ANY, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_READ,
+        IMAGE_SYM_CLASS_STATIC,
     };
 
     fn put16(bytes: &mut [u8], offset: usize, value: u16) {

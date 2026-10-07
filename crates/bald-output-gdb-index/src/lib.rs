@@ -17,7 +17,10 @@
 //! table in it.
 
 use anyhow::{Context, Result, bail};
-use bald_dwarf_read::*;
+use bald_dwarf_read::{
+    DW_AT_ADDR_BASE, DW_AT_HIGH_PC, DW_AT_LOW_PC, DW_AT_RANGES, DW_AT_RNGLISTS_BASE,
+    DW_FORM_RNGLISTX, Reader, Value, parse_abbrevs, read_form, short,
+};
 use bald_output_gdb_inputs::InputPubs;
 use bald_output_gdb_symbols::table;
 use rayon::prelude::*;
@@ -684,6 +687,7 @@ pub fn prepare<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_dwarf_read::DW_FORM_ADDR;
     use bald_output_gdb_hash::symbol_hash;
     use bald_output_gdb_inputs::PubUnit;
     use bald_output_gdb_symbols::cu_vector::dedup_cu_vector;

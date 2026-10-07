@@ -5,7 +5,7 @@
 //! relocations, and put metadata address points inside their records as
 //! alternate entries. Each surfaced linking swift-format.
 
-use bald_test_support_macho::macho::*;
+use bald_test_support_macho::macho::{Md, exit_code, make_archive, native_sdk};
 
 const WEAK_WITH_DWARF_FRAME: &str = "    .section __TEXT,__text,regular,pure_instructions
     .globl _shared

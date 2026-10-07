@@ -1,5 +1,5 @@
 //! Roots needed by native COFF objects and PE output policy.
-use super::*;
+use super::{ParsedCoff, Result};
 use bald_pe_write_plan::export_filter::AutoExportFilter;
 use bald_pe_write_plan::parse_export;
 use std::collections::BTreeSet;

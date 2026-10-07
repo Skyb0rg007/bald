@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result};
-use bald_wasm_binary::binary::*;
+use bald_wasm_binary::binary::{blob, name, section, uint};
 use std::collections::BTreeSet;
 
 fn memory_type(

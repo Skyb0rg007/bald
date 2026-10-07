@@ -22,7 +22,7 @@ use bald_pe_extract_types::{
 };
 
 use bald_pe_driver_paths::inputs::{self, InputMode};
-use bald_pe_driver_paths::*;
+use bald_pe_driver_paths::{DefaultLibraryCache, load_unique_inputs, next_pe_default_library};
 use bald_pe_driver_types::{LoadedInputs, is_gui_subsystem};
 use bald_pe_write_plan::{SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
 pub fn load<'link>(

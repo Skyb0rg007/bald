@@ -1,6 +1,8 @@
 mod support;
 use bald_wasm_binary::binary::Reader;
-use bald_wasm_value_types::*;
+use bald_wasm_value_types::{
+    concrete, read_global, read_value, remap_value, validate_value, write_global, write_value,
+};
 
 fn compare(bytes: &[u8]) {
     for global in [false, true] {

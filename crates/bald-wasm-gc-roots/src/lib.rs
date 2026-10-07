@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, ensure};
 use bald_wasm_binary::binary::{blob, name, section, uint};
-use bald_wasm_object::object::*;
+use bald_wasm_object::object::Object;
 use hashbrown::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -3,11 +3,11 @@
 //! ELF end-to-end tests: hash lto debug.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_base::elf_libc::{build_id_of, glibc_static_available, link_via_gcc};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_elf::elf_fixtures::*;
-use bald_test_support_elf::elf_harness::*;
+use bald_test_support_elf::elf_fixtures::{PLAIN, START_EXIT_STATIC_VALUE, TLS_SETUP};
+use bald_test_support_elf::elf_harness::{driver, plain_with, readelf_ok, write_file, x86_64_host};
 use std::{path::Path, process::Command};
 
 /// Where addr2line places the `T` symbol `name`.

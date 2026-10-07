@@ -1,6 +1,9 @@
 //! Windows PE/COFF import and extended-relocation tests.
 
-use bald_test_support_pe::pe::*;
+use bald_test_support_pe::pe::{
+    P, assert_exit_in_prefix, assert_runs_42, bald, has, hex, pe_data_directory, read_u32, readobj,
+    run, run_err, tools,
+};
 use std::path::PathBuf;
 use std::process::Command;
 

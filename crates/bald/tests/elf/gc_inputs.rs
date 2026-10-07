@@ -2,12 +2,12 @@
 
 //! ELF end-to-end tests: gc inputs.
 
-use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
 use bald_test_support_elf::elf_cache::GC_FODDER;
-use bald_test_support_elf::elf_fixtures::*;
-use bald_test_support_elf::elf_harness::*;
+use bald_test_support_elf::elf_fixtures::EXIT_HELPERS;
+use bald_test_support_elf::elf_harness::{driver, plain_with, write_file, x86_64_host};
 use std::path::Path;
 use std::process::{Command, Output};
 

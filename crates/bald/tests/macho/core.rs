@@ -1,7 +1,12 @@
 //! Mach-O backend tests: core.
 
-use bald_test_support_macho::image::*;
-use bald_test_support_macho::macho::*;
+use bald_test_support_macho::image::{
+    LC_BUILD_VERSION, LC_CODE_SIGNATURE, be32, le32, load_commands,
+};
+use bald_test_support_macho::macho::{
+    Md, exports_text, file_headers, fixups_text, have_ld64, have_tools, ld64, nm, objdump,
+    objdump_d, sym_addr,
+};
 use std::process::Command;
 
 const STATIC_PROGRAM: &str =

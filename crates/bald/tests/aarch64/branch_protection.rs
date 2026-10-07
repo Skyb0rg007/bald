@@ -12,7 +12,7 @@
 use bald_test_support_base::elf_tools::{
     available, bald_ok, clang_object, readelf_stdout, sym_addr,
 };
-use bald_test_support_elf::aarch64::*;
+use bald_test_support_elf::aarch64::{A, tools};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

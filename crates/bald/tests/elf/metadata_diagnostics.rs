@@ -2,13 +2,13 @@
 
 //! ELF end-to-end tests: metadata diagnostics.
 
-use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_core::{TestDir, output_ok, run};
+use bald_test_support_base::elf_libc::{GCC_DIR, GLIBC_DIR};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_elf::elf_fixtures::*;
-use bald_test_support_elf::elf_harness::*;
-use bald_test_support_elf::elf_metadata::*;
-use bald_test_support_elf::elf_script::*;
+use bald_test_support_elf::elf_fixtures::PLAIN;
+use bald_test_support_elf::elf_harness::{assert_success, driver, write_file, x86_64_host};
+use bald_test_support_elf::elf_metadata::static_symbol_names;
+use bald_test_support_elf::elf_script::{section_table, symbol_value, system_ld};
 use std::{
     path::Path,
     process::{Command, Output},

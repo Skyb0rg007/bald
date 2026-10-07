@@ -1,7 +1,12 @@
 //! Mach-O backend tests: layout options.
 
-use bald_test_support_macho::image::*;
-use bald_test_support_macho::macho::*;
+use bald_test_support_macho::image::{
+    LC_ID_DYLIB, Segment, dylib_commands, le32, macho_sections, section, section_size, segments,
+};
+use bald_test_support_macho::macho::{
+    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, have_clangxx, native_sdk, nm,
+    nm_has, objdump_d, sym_addr,
+};
 use std::{
     path::{Path, PathBuf},
     process::Command,

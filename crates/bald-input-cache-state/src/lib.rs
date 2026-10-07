@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use bald_cache_metadata_types::*;
+use bald_cache_metadata_types::{BuildIdRecord, CacheInvariantError, OutputMetadataKind};
 
 /// Poison is not propagated here: a poisoned lock means another thread
 /// already panicked; take the guard and let that error surface.
@@ -892,6 +892,7 @@ pub fn settle_output_best_effort(cache: CacheCommit<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_cache_metadata_types::BuildIdKind;
 
     #[test]
     fn output_symbol_tables_represent_each_table_independently() {

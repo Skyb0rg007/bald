@@ -1,5 +1,5 @@
 use crate::definitions::Definitions;
-use crate::object::*;
+use crate::object::Object;
 use anyhow::{Context, Result, ensure};
 use bald_wasm_binary::Ref;
 pub fn resolve(objects: &[Object], defs: &Definitions<'_>, r: Ref) -> Ref {

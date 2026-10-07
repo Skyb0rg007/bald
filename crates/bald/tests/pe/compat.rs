@@ -1,6 +1,10 @@
 //! Replays Windows command-line and PDB options through the public driver.
 use bald_test_support_base::bald_executable;
-use bald_test_support_pe::pe::*;
+use bald_test_support_pe::pe::{
+    P, assert_runs_42, assert_windows_exit, contains_bytes, has, header_field, pe_data_directory,
+    pe_section_bytes, read_at_rva, read_u32, readobj, run, run_arm64_pe_payload_on_macos, run_err,
+    tools,
+};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

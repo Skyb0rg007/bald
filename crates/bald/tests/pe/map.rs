@@ -1,6 +1,6 @@
 //! `/LLDMAP`, `/MAP` and GNU `-Map` link maps for PE links.
 
-use bald_test_support_pe::pe::*;
+use bald_test_support_pe::pe::{P, assert_ok, bald, has, hex, read_at_rva, read_u32, tools};
 use std::{fs, path::Path, process::Command};
 
 /// (name, size of raw data, raw-data offset, relocation count) of each

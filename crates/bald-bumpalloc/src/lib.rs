@@ -33,7 +33,7 @@
 //! against the system allocator, comment out the `#[global_allocator]`
 //! attribute in main.rs.
 
-use bald_alloc_pages::*;
+use bald_alloc_pages::{CHUNK, PAGE, SYS_BIG, outside_alloc, outside_dealloc, outside_realloc};
 use std::alloc::{GlobalAlloc, Layout};
 use std::cell::{Cell, UnsafeCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -109,7 +109,7 @@ fn magazine_size(size: usize) -> bool {
     }
     #[cfg(target_os = "linux")]
     {
-        size < MAGAZINE_LIMIT && PREFER_HUGE_PAGES.load(Ordering::Relaxed)
+        size < MAGAZINE_LIMIT && bald_alloc_pages::PREFER_HUGE_PAGES.load(Ordering::Relaxed)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -144,7 +144,7 @@ pub fn configure_one_shot_process() {
 /// use the advised magazine region too; reusable hosts retain default routing.
 pub fn prefer_huge_pages() {
     #[cfg(target_os = "linux")]
-    let already_preferred = PREFER_HUGE_PAGES.swap(true, Ordering::Relaxed);
+    let already_preferred = bald_alloc_pages::PREFER_HUGE_PAGES.swap(true, Ordering::Relaxed);
     #[cfg(target_os = "linux")]
     if ready() {
         let base = BASE.load(Ordering::Relaxed);
@@ -268,7 +268,7 @@ fn reserve_region(size: usize) -> usize {
         MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
     };
     use windows_sys::Win32::System::SystemServices::MEM_TOP_DOWN;
-    let minimum = large_page_minimum();
+    let minimum = bald_alloc_pages::large_page_minimum();
     if minimum == 0 || !CHUNK.is_multiple_of(minimum) {
         // Preserve the single reservation and demand-commit strategy when
         // large pages are disabled, unsupported, or not permitted.
@@ -308,9 +308,9 @@ fn commit_chunk(base: usize) -> bool {
     let sparse = SPARSE_REGION.load(Ordering::Relaxed);
     let mut address = std::ptr::null_mut();
     if sparse && !LARGE_FAILED.load(Ordering::Relaxed) {
-        let minimum = large_page_minimum();
+        let minimum = bald_alloc_pages::large_page_minimum();
         if minimum != 0 && CHUNK.is_multiple_of(minimum) {
-            address = allocate_large_pages(base, CHUNK);
+            address = bald_alloc_pages::allocate_large_pages(base, CHUNK);
         }
         if address.is_null() {
             // A foreign mapping can occupy an unclaimed hole. Do not touch
@@ -689,15 +689,15 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn large_pages_zero_resize_and_fallback() {
-        assert!(try_large_pages(SYS_BIG, 0).is_null());
-        assert!(try_large_pages(SYS_BIG - 1, CHUNK).is_null());
-        assert!(try_large_pages(usize::MAX, CHUNK).is_null());
-        let minimum = large_page_minimum();
+        assert!(bald_alloc_pages::try_large_pages(SYS_BIG, 0).is_null());
+        assert!(bald_alloc_pages::try_large_pages(SYS_BIG - 1, CHUNK).is_null());
+        assert!(bald_alloc_pages::try_large_pages(usize::MAX, CHUNK).is_null());
+        let minimum = bald_alloc_pages::large_page_minimum();
         if minimum == 0 {
             return;
         } // Unprivileged CI exercises the normal route.
         for size in [SYS_BIG, SYS_BIG + 117, SYS_BIG * 2, SYS_BIG * 4 + 117] {
-            let ptr = try_large_pages(size, minimum);
+            let ptr = bald_alloc_pages::try_large_pages(size, minimum);
             assert!(
                 !ptr.is_null(),
                 "privileged native test must allocate large pages"
@@ -750,8 +750,8 @@ mod tests {
         unsafe {
             std::ptr::write_bytes(old, 0xa5, layout.size());
         }
-        LARGE_PAGES_SLOW.store(true, Ordering::Relaxed);
-        assert!(allocate_large_pages(0, CHUNK).is_null());
+        bald_alloc_pages::LARGE_PAGES_SLOW.store(true, Ordering::Relaxed);
+        assert!(bald_alloc_pages::allocate_large_pages(0, CHUNK).is_null());
         // Old allocations remain readable/reallocatable after new allocations
         // switch to ordinary pages; deallocation still follows ownership.
         let resized = unsafe { Bump.realloc(old, layout, SYS_BIG / 2) };

@@ -3,7 +3,7 @@
 use bald_test_support_base::elf_tools::{
     AARCH64_PIC, bald_ok, clang_object, readelf_stdout, sym_addr,
 };
-use bald_test_support_elf::aarch64::*;
+use bald_test_support_elf::aarch64::{A, objdump, tools};
 use std::{path::Path, process::Command};
 
 /// Decode every veneer stub (`adrp x16, page; add x16, x16, #lo12; br x16`)

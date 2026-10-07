@@ -37,7 +37,11 @@ use rayon::prelude::*;
 
 use bald_elf::SHF_EXECINSTR;
 use bald_elf_abi::Rela;
-use bald_elf_loongarch::*;
+use bald_elf_loongarch::{
+    R_LARCH_ALIGN, R_LARCH_CALL36, R_LARCH_GOT_PC_HI20, R_LARCH_PCALA_HI20, R_LARCH_TLS_DESC_LD,
+    R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12, R_LARCH_TLS_LE_ADD_R,
+    R_LARCH_TLS_LE_HI20_R, rd,
+};
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolId, SymbolValue,
 };

@@ -2,10 +2,10 @@
 
 //! ELF end-to-end tests: core.
 
-use bald_test_support_base::elf_core::*;
+use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, readelf_stdout, sym_addr};
-use bald_test_support_elf::elf_fixtures::*;
-use bald_test_support_elf::elf_harness::*;
+use bald_test_support_elf::elf_fixtures::{EXIT_HELPERS, PIC, PLAIN};
+use bald_test_support_elf::elf_harness::{plain_with, readelf_ok, write_file, x86_64_host};
 use std::path::Path;
 use std::process::Command;
 

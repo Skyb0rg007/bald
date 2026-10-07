@@ -1,5 +1,7 @@
 //! PE COMDAT reachability and its interaction with debug/import metadata.
-use bald_test_support_pe::pe::*;
+use bald_test_support_pe::pe::{
+    P, assert_windows_exit, bald, has, lld_link, readobj, run, run_err, tools,
+};
 use std::{fs, path::Path, process::Command};
 
 fn link(t: &P, output: &str, objects: &[&Path], flags: &[&str]) {

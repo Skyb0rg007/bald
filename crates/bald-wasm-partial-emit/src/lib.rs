@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use bald_wasm_binary::binary::{blob, name, pointer, section, uint};
-use bald_wasm_object::object::*;
+use bald_wasm_object::object::{Object, Reloc};
 use bald_wasm_partial_patch::Patcher;
 use bald_wasm_partial_types::Plan;
 use bald_wasm_reports::reports::{self, Location, MapSymbol};

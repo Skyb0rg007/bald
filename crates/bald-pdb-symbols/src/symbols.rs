@@ -20,7 +20,7 @@ fn references(bytes: &mut [u8], map: &Map, at: usize, count: usize, space: Space
 }
 
 fn remap(bytes: &mut [u8], map: &Map, ids: &types::Records) -> Result<()> {
-    use Space::*;
+    use Space::{Id, Type};
     let kind = u16_at(bytes, 2)?;
     match kind {
         0x1146 | 0x1147 | 0x1156 => {

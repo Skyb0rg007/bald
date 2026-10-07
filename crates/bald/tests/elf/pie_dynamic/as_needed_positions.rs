@@ -3,7 +3,7 @@
 //! ELF positional `--as-needed` tests.
 
 use bald_test_support_base::elf_core::output_ok;
-use bald_test_support_dynamic::pie_as_needed::*;
+use bald_test_support_dynamic::pie_as_needed::AsNeeded;
 use std::process::Command;
 
 #[test]

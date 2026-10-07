@@ -1,9 +1,9 @@
 #[cfg(test)]
 mod tests {
-    use crate::type_server::*;
-    use crate::*;
-    use bald_codeview_types::*;
-    use bald_pdb_model::*;
+    use crate::type_server::{Dependency, Server};
+    use crate::types;
+    use bald_codeview_types::{FIRST, Space, u16_at, u32_at};
+    use bald_pdb_model::{Module, put16, put32};
 
     fn record(kind: u16, payload: &[u8]) -> Vec<u8> {
         let mut bytes = vec![0; 4];

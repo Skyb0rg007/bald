@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use bald_pdb_model::*;
+use bald_pdb_model::{hash_string_v1, push32, put16, put32};
 pub const FIRST: u32 = 0x1000;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Space {
@@ -134,7 +134,7 @@ fn add_refs(
 }
 
 pub fn parse_record<'a>(b: &'a [u8], refs: &mut Vec<Reference>) -> Result<Record<'a>> {
-    use Space::*;
+    use Space::{Id, Type};
     let kind = u16_at(b, 2)?;
     let space = if (0x1601..=0x1607).contains(&kind) {
         Id

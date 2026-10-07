@@ -1,7 +1,7 @@
 use anyhow::{Result, ensure};
 use bald_wasm_binary::Ref;
 use bald_wasm_dwarf::dwarf;
-use bald_wasm_object::object::*;
+use bald_wasm_object::object::{Import, Object, Symbol};
 use bald_wasm_partial_types::{Plan, Resolution};
 use bald_wasm_values::values::IndexedValues;
 use hashbrown::HashMap;

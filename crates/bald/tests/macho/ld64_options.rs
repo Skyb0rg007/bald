@@ -5,8 +5,13 @@
 //! `-exported_symbol`'s argument as an input, `-macos_version_min` as an
 //! `-m` emulation.
 
-use bald_test_support_macho::image::*;
-use bald_test_support_macho::macho::*;
+use bald_test_support_macho::image::{
+    LC_RPATH, c_str, le32, load_commands, section, segments, symbol_table,
+};
+use bald_test_support_macho::macho::{
+    Md, Sdk, assert_success, can_execute_macho, exit_code, exports_text, fixups_text,
+    have_arm64_clang, have_ld64, have_tools, ld64, llvm_tool, nm, nm_with, sym_addr,
+};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::hash::Hash;
 
-use bald_archive_providers::*;
+use bald_archive_providers::{SymbolState, Symbols};
 
 /// Pull every archive member reachable from `roots`.
 ///
@@ -296,6 +296,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_archive_providers::{IdMemberOrder, IdProviders, MemberOrder};
     use std::collections::HashSet;
 
     fn extract_ids<M: Copy + Eq + Hash, S: SymbolIds>(
@@ -841,7 +842,8 @@ mod tests {
 
 #[cfg(test)]
 mod unique_provider_tests {
-    use super::*;
+
+    use bald_archive_providers::IdMemberOrder;
 
     #[test]
     fn unique_index_matches_general_index_for_every_needed_subset() {

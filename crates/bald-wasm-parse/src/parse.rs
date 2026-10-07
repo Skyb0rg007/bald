@@ -1,4 +1,4 @@
-use crate::object::*;
+use crate::object::{Chunk, Comdat, Custom, Import, Object, Symbol};
 use anyhow::{Context, Result, bail, ensure};
 use bald_wasm_binary::binary::Reader;
 pub fn parse<'a>(name: String, bytes: &'a [u8]) -> Result<Object<'a>> {

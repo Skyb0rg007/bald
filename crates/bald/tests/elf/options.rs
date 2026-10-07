@@ -2,11 +2,11 @@
 
 //! ELF end-to-end tests: options.
 
-use bald_test_support_base::elf_core::*;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_dynamic::driver::*;
-use bald_test_support_elf::elf_metadata::*;
-use bald_test_support_elf::elf_script::*;
+use bald_test_support_dynamic::driver::{assert_success, with_bald};
+use bald_test_support_elf::elf_metadata::{link_order_table, static_symbol_names};
+use bald_test_support_elf::elf_script::{load_segments, section_table, symbol_value, system_ld};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},

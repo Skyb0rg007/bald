@@ -1,5 +1,8 @@
 use anyhow::{Context, Result, ensure};
-use bald_bench_support::{plan::*, process, stats};
+use bald_bench_support::{
+    plan::{Options, Plan, USAGE, Workload},
+    process, stats,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -565,6 +568,7 @@ pub fn main() -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_bench_support::plan::validate;
 
     fn plan() -> Plan {
         serde_json::from_value(json!({"binaries":{"a":"/bin/sh","b":"/bin/sh","sham":"/bin/sh"},

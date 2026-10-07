@@ -1,5 +1,8 @@
 //! MSVC /Yc providers and /Yu consumers share a prefix of the object type map.
-use super::*;
+use super::{
+    Context, FIRST, FxHashMap, Index, Map, Result, cstring_end, ensure, is_precompiled_end,
+    parse_record, record_iter, u32_at,
+};
 
 pub(super) fn uses(raw: &[u8]) -> bool {
     raw.get(6..8) == Some(&0x1509u16.to_le_bytes())

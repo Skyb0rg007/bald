@@ -3,12 +3,14 @@
 //! ELF end-to-end tests: symbols versions.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_base::elf_libc::{dynamic_list_probe, glibc_static_available};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_dynamic::driver::*;
-use bald_test_support_elf::elf_debug::*;
-use bald_test_support_elf::elf_fixtures::*;
+use bald_test_support_dynamic::driver::{
+    dynsym_defines, readelf_ok, run_with_library_path, with_bald, with_bald_in_dir,
+};
+use bald_test_support_elf::elf_debug::readelf_dynamic;
+use bald_test_support_elf::elf_fixtures::START_EXIT_STATIC_VALUE;
 use std::{
     path::{Path, PathBuf},
     process::Command,

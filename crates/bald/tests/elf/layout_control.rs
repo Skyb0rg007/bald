@@ -8,10 +8,10 @@
 //! The expected layouts are the ones Mold 2.42 (and GNU ld, for its options)
 //! produce for the same inputs and options.
 
-use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_core::{TestDir, run};
+use bald_test_support_base::elf_libc::link_via_gcc;
 use bald_test_support_base::elf_tools::{readelf_stdout, sym_addr};
-use bald_test_support_elf::elf_harness::*;
+use bald_test_support_elf::elf_harness::{driver, plain_with, write_file, x86_64_host};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 

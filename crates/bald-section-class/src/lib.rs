@@ -21,7 +21,10 @@ impl SectionClass {
 
     #[inline]
     pub fn of(shdr: &Shdr) -> Self {
-        use bald_elf::*;
+        use bald_elf::{
+            SHF_ALLOC, SHF_MERGE, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_NOBITS, SHT_NULL,
+            SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+        };
         let metadata = matches!(
             shdr.sh_type,
             SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_REL | SHT_RELA | SHT_CREL | SHT_GROUP

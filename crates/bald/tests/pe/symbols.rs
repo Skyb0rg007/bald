@@ -2,7 +2,10 @@
 
 mod map;
 
-use bald_test_support_pe::pe::*;
+use bald_test_support_pe::pe::{
+    P, assert_exit_in_prefix, assert_ok, bald, file_has_u64, has, lld_link, output_with_timeout,
+    pe_command, readobj, run, run_err, stderr, tools,
+};
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},

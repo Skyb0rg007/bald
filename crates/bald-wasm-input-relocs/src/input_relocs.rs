@@ -1,5 +1,5 @@
 use crate::discarded;
-use crate::object::*;
+use crate::object::{Chunk, Object, Reloc, relocations};
 use anyhow::{Context, Result, ensure};
 use bald_wasm_binary::binary::Reader;
 pub fn parse_relocations(

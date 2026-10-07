@@ -48,3 +48,5 @@ rayon-core = { path = "third-party/rayon-core" }
 
 [workspace.lints.clippy]
 pub_use = "forbid"
+wildcard_imports = "forbid"
+enum_glob_use = "forbid"

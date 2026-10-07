@@ -6,7 +6,7 @@ use anyhow::Result;
 use bald_input_materialize::PreParsed;
 use bald_input_types::{LoadedFile, ObjectFile, RawInput};
 
-use bald_resolve_extract_types::*;
+use bald_resolve_extract_types::WhyExtract;
 
 /// Select archive members before the linker plugin is loaded. Raw LLVM
 /// bitcode without a symbol summary retains the conservative fallback.

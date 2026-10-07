@@ -26,6 +26,8 @@ jobs:
         run: rustup show active-toolchain
       - name: Crate size
         run: uv run --managed-python --script scripts/check-crate-size.py
+      - name: Wildcard imports
+        run: uv run --managed-python --script scripts/check-wildcard-imports.py
       - name: Format
         run: |
           cargo fmt --all -- --check

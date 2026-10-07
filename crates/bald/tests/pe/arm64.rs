@@ -1,7 +1,11 @@
 //! Windows ARM64 PE/COFF tests.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_pe::pe::*;
+use bald_test_support_pe::pe::{
+    P, arm64_veneer_target, bald, coff_relocation_offset, first_pointer_in, has, header_field, hex,
+    lld_link, pe_data_directory, pe_section, pe_section_bytes, read_at_rva, read_u32, readobj, run,
+    run_arm64_pe_payload, run_arm64_pe_payload_on_macos, run_err, tools,
+};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

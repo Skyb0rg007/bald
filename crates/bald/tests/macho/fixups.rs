@@ -1,8 +1,14 @@
 //! Mach-O backend tests: fixups.
 
 use bald_test_support_base::elf_core::output_ok;
-use bald_test_support_macho::image::*;
-use bald_test_support_macho::macho::*;
+use bald_test_support_macho::image::{
+    LC_DYLD_CHAINED_FIXUPS, MachoSection, le32, le64, load_commands, macho_sections,
+    read_at_vmaddr, section, segments, symbol_table,
+};
+use bald_test_support_macho::macho::{
+    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, have_arm64_clang, have_ld64,
+    have_tools, ld64, native_sdk, nm, nm_has, objdump, objdump_d, run, sym_addr,
+};
 use std::{path::PathBuf, process::Command};
 
 /// A local relocation's `r_symbolnum` is a one-based section ordinal, not a

@@ -26,7 +26,13 @@
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 
-use bald_macho_chain_encoding::*;
+use bald_macho_chain_encoding::{
+    DYLD_CHAINED_IMPORT, DYLD_CHAINED_IMPORT_ADDEND, DYLD_CHAINED_IMPORT_ADDEND64,
+    DYLD_CHAINED_PTR_64_OFFSET, DYLD_CHAINED_PTR_ARM64E_USERLAND, DYLD_CHAINED_PTR_START_MULTI,
+    DYLD_CHAINED_PTR_START_NONE, DiagnosticResult, Fixup, FixupKind, Import, ImportId,
+    ImportRecordId, PreparedFixupKind, SegmentSpan, inline_bind_addend_fits, invariant,
+    ordinal8_bits, ordinal16_bits, pack, pack_arm64e, unsupported,
+};
 
 /// Write the chain into the image and build the __LINKEDIT blob.
 ///

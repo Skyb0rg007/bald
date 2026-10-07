@@ -5,7 +5,10 @@
 //! C13 lines/checksums, DBI modules, and the global `/names` table.
 
 use bald_pdb_index::index;
-use bald_pdb_model::*;
+use bald_pdb_model::{
+    Contribution, Module, ModuleStream, OutputWriter, TypeSource, hash_string_v1, info_stream,
+    injected, pad4, push16, push32, put16, put32,
+};
 use bald_pdb_msf::msf;
 use bald_pdb_sections::sections;
 use bald_pdb_symbols::{build_module_stream, symbols};
@@ -541,6 +544,7 @@ impl<'a> PatchReader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_pdb_model::PublicSymbol;
 
     #[test]
     fn prepared_types_preserve_pdb_bytes_and_reject_different_inputs() {

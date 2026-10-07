@@ -1,4 +1,4 @@
-use crate::{Options, object::*};
+use crate::{Options, object::Object};
 use anyhow::{Context, Result};
 
 pub enum ArchivePool {

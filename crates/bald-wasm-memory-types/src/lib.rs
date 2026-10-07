@@ -2,7 +2,7 @@
 use bald_ragged_table::RaggedTable;
 use bald_wasm_definitions::definitions::Definitions;
 use bald_wasm_inputs::inputs::ArchivePool;
-use bald_wasm_object::object::*;
+use bald_wasm_object::object::{Import, Object};
 use bald_wasm_options::Options;
 use std::collections::{BTreeMap, BTreeSet};
 

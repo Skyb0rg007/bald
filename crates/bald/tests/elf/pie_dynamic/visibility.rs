@@ -2,10 +2,10 @@
 
 //! ELF PIE visibility, relocation, and profiling tests.
 
-use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_base::elf_libc::{glibc_static_available, link_via_gcc};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_dynamic::driver::*;
+use bald_test_support_dynamic::driver::{readelf_ok, with_bald};
 use std::{path::PathBuf, process::Command};
 
 #[test]

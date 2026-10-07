@@ -150,7 +150,11 @@ pub fn sha256(msg: &[u8]) -> [u8; 32] {
 // The whole body is SHA/SSE intrinsics; the caller guarantees the features.
 unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
     #[cfg(target_arch = "x86")]
-    use std::arch::x86::*;
+    use std::arch::x86::{
+        __m128i, _mm_add_epi32, _mm_alignr_epi8, _mm_blend_epi16, _mm_loadu_si128, _mm_set_epi64x,
+        _mm_sha256msg1_epu32, _mm_sha256msg2_epu32, _mm_sha256rnds2_epu32, _mm_shuffle_epi8,
+        _mm_shuffle_epi32, _mm_storeu_si128,
+    };
     #[cfg(target_arch = "x86_64")]
     use std::arch::x86_64::{
         __m128i, _mm_add_epi32, _mm_alignr_epi8, _mm_blend_epi16, _mm_loadu_si128, _mm_set_epi64x,
@@ -268,7 +272,10 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
 #[target_feature(enable = "sha2,neon")]
 // The whole body is SHA/NEON intrinsics; the caller guarantees the features.
 unsafe fn sha256_arm(msg: &[u8]) -> [u8; 32] {
-    use std::arch::aarch64::*;
+    use std::arch::aarch64::{
+        uint32x4_t, vaddq_u32, vld1q_u8, vld1q_u32, vreinterpretq_u32_u8, vrev32q_u8,
+        vsha256h2q_u32, vsha256hq_u32, vsha256su0q_u32, vsha256su1q_u32, vst1q_u32,
+    };
 
     // SAFETY: H0 contains both complete 128-bit lanes.
     let (mut state0, mut state1) =

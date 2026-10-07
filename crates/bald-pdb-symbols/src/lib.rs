@@ -1,7 +1,9 @@
 pub mod symbols;
 use anyhow::{Context, Result};
 use bald_codeview_types as types;
-use bald_pdb_model::*;
+use bald_pdb_model::{
+    Module, ModuleStream, begin_symbol_record, finish_symbol_record, push32, put16, put32,
+};
 use rustc_hash::FxHashMap;
 pub fn build_module_stream(
     module: &Module<'_>,

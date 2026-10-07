@@ -17,7 +17,7 @@ use bald_resolve_types::{
     visibility_name,
 };
 
-use bald_resolve_shards::*;
+use bald_resolve_shards::{ResolveMid, ShardOut};
 
 /// Inputs consumed by the merge-and-classify tail of symbol resolution.
 #[derive(Clone, Copy)]

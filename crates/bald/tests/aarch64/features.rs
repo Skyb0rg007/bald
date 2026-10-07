@@ -4,7 +4,7 @@ use bald_test_support_base::elf_tools::{
     AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr, sym_addr_opt,
 };
 use bald_test_support_base::fs::make_file_link;
-use bald_test_support_elf::aarch64::*;
+use bald_test_support_elf::aarch64::{A, tools};
 use std::process::Command;
 
 #[test]

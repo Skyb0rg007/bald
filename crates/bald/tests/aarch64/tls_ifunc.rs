@@ -3,7 +3,7 @@
 use bald_test_support_base::elf_tools::{
     AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr,
 };
-use bald_test_support_elf::aarch64::*;
+use bald_test_support_elf::aarch64::{A, objdump, tools};
 use std::{
     path::{Path, PathBuf},
     process::Command,

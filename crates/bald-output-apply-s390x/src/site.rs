@@ -7,7 +7,14 @@ use anyhow::Result;
 
 use bald_elf::STT_GNU_IFUNC;
 use bald_elf_abi::Rela;
-use bald_elf_s390x::*;
+use bald_elf_s390x::{
+    R_390_GOT12, R_390_GOT16, R_390_GOT20, R_390_GOT32, R_390_GOT64, R_390_GOTENT, R_390_GOTPLT12,
+    R_390_GOTPLT16, R_390_GOTPLT20, R_390_GOTPLT32, R_390_GOTPLT64, R_390_PLT12DBL, R_390_PLT16DBL,
+    R_390_PLT24DBL, R_390_PLT32, R_390_PLT32DBL, R_390_PLT64, R_390_PLTOFF16, R_390_PLTOFF32,
+    R_390_PLTOFF64, R_390_TLS_GD32, R_390_TLS_GD64, R_390_TLS_GOTIE12, R_390_TLS_GOTIE20,
+    R_390_TLS_GOTIE32, R_390_TLS_GOTIE64, R_390_TLS_IE32, R_390_TLS_IE64, R_390_TLS_IEENT,
+    R_390_TLS_LDM32, R_390_TLS_LDM64,
+};
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};

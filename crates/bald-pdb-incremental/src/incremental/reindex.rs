@@ -1,6 +1,9 @@
 //! Repair all PDB type references after one module acquires new local types.
 //! Keep a fixed baseline permutation so later edits can remove those additions.
-use super::*;
+use super::{
+    BTreeMap, Context, FIRST, History, Index, Map, Result, Space, State, ensure, position,
+    serialize_state, state, types, u16_at, u32_at,
+};
 use rayon::prelude::*;
 
 pub struct Reindex {

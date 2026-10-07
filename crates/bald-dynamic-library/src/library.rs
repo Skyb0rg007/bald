@@ -25,7 +25,9 @@ impl DynamicLibrary {
         #[cfg(windows)]
         let handle = {
             use std::os::windows::ffi::OsStrExt;
-            use windows_sys::Win32::System::LibraryLoader::*;
+            use windows_sys::Win32::System::LibraryLoader::{
+                LoadLibraryExW, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+            };
             let path: Vec<u16> = path
                 .canonicalize()?
                 .as_os_str()
@@ -146,7 +148,10 @@ pub fn image_path(address: *const c_void) -> Result<std::path::PathBuf> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStringExt;
-        use windows_sys::Win32::System::LibraryLoader::*;
+        use windows_sys::Win32::System::LibraryLoader::{
+            GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        };
         let mut module = std::ptr::null_mut();
         // FROM_ADDRESS interprets lpModuleName as an address, not a string.
         anyhow::ensure!(

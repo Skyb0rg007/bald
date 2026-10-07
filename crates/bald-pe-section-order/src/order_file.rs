@@ -1,5 +1,5 @@
 //! `/ORDER:@file`: lay COMDAT functions out in the order a file lists them.
-use super::*;
+use super::{CoffObject, Contribution, FxHashMap, FxHashSet, InputSectionRef};
 use bald_coff_types::{IMAGE_SCN_LNK_COMDAT, IMAGE_SYM_CLASS_STATIC};
 
 /// Each COMDAT section's leader: the symbol after its section definition

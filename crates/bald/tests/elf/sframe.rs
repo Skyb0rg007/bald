@@ -3,9 +3,9 @@
 //! ELF end-to-end tests: `.sframe` (SFrame v2, `as --gsframe`) tables merged
 //! into one sorted table with `PT_GNU_SFRAME`, as GNU ld builds it.
 
-use bald_test_support_base::elf_core::*;
+use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{readelf_stdout, sym_addr, sym_addr_opt};
-use bald_test_support_dynamic::driver::*;
+use bald_test_support_dynamic::driver::{assert_success, with_bald};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

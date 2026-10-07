@@ -2,9 +2,11 @@
 
 //! ELF PIE and dynamic-runtime tests.
 
-use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_libc::*;
-use bald_test_support_dynamic::driver::*;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_base::elf_libc::{
+    bald_as_ld, ctor_dtor_program, glibc_static_available, link_via_gcc,
+};
+use bald_test_support_dynamic::driver::with_bald;
 use std::process::Command;
 
 #[test]

@@ -1,6 +1,6 @@
 //! Resolve bitcode through ordinary COFF archive extraction, then replace the
 //! symbol-only views with objects from the shared LLVM code generator.
-use super::*;
+use super::{Arc, Context, InputContext, ParsedCoff, Result, coff, mmap_input};
 use anyhow::{bail, ensure};
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bald_llvm_lto::Session;

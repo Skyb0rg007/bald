@@ -5,9 +5,9 @@
 //! `--relocatable-merge-sections` and `--[no-]discard-section`.
 
 use bald_test_support_base::cross::gnu_and_qemu;
-use bald_test_support_base::elf_core::*;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_dynamic::driver::*;
+use bald_test_support_dynamic::driver::{assert_success, with_bald};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 

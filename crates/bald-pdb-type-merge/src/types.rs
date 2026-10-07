@@ -13,7 +13,10 @@ use bald_pdb_model::Module;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 
-use bald_codeview_types::*;
+use bald_codeview_types::{
+    FIRST, Index, Map, Merged, Record, Space, Table, cstring_end, is_precompiled_end,
+    merge_records, merge_records_seeded, parse_record, record_iter, u32_at,
+};
 
 #[cfg(test)]
 pub(crate) fn merge(modules: &[Module<'_>], output_dir: Option<&Path>) -> Result<Merged> {

@@ -50,7 +50,11 @@ impl Expression {
         let expression: wasmparser::ConstExpr<'_> = parser.read()?;
         let mut ops = expression.get_operators_reader();
         while !ops.eof() {
-            use wasmparser::Operator::*;
+            use wasmparser::Operator::{
+                AnyConvertExtern, ArrayNew, ArrayNewDefault, ArrayNewFixed, End, ExternConvertAny,
+                F32Const, F64Const, GlobalGet, I32Add, I32Const, I32Mul, I32Sub, I64Add, I64Const,
+                I64Mul, I64Sub, RefFunc, RefI31, RefNull, StructNew, StructNewDefault, V128Const,
+            };
             let op = ops.read()?;
             ensure!(
                 passive || matches!(op, End | RefNull { .. } | RefFunc { .. }),

@@ -1,6 +1,8 @@
 use super::{link_log, pdbutil};
 use bald_test_support_base::lto::cache_snapshot;
-use bald_test_support_pe::pe::*;
+use bald_test_support_pe::pe::{
+    P, assert_runs_42, pe_command, pe_section_bytes, read_u32, readobj, run, run_err, tools,
+};
 use std::{
     fs,
     path::{Path, PathBuf},

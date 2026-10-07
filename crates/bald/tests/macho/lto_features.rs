@@ -1,8 +1,13 @@
 //! Mach-O backend tests: lto features.
 
 use bald_test_support_base::elf_tools::available;
-use bald_test_support_macho::image::*;
-use bald_test_support_macho::macho::*;
+use bald_test_support_macho::image::{
+    LC_ID_DYLIB, LC_LOAD_WEAK_DYLIB, le32, load_commands, section_size,
+};
+use bald_test_support_macho::macho::{
+    Md, Sdk, assert_success, can_execute_macho, exit_code, fixups_text, have_clangxx, have_tools,
+    llvm_tool, native_sdk, nm, nm_has, nm_with, run, sdk_path,
+};
 use std::{
     path::{Path, PathBuf},
     process::Command,

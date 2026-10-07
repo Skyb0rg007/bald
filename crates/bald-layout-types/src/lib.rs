@@ -16,7 +16,7 @@ use bald_layout_merge_types::{
 use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_layout_placement::*;
+use bald_layout_placement::{Deletions, Placement, Segment};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GotTarget {
@@ -885,6 +885,7 @@ pub const BUILD_ID_LEN: usize = 20;
 #[cfg(test)]
 mod placement_target_tests {
     use super::*;
+    use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, PlacementTarget};
 
     #[test]
     #[cfg(target_pointer_width = "64")]

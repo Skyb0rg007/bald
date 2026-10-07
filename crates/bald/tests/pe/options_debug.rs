@@ -5,7 +5,10 @@ mod lld_link_options;
 mod lto;
 
 use bald_test_support_base::elf_core::output_ok;
-use bald_test_support_pe::pe::*;
+use bald_test_support_pe::pe::{
+    P, assert_runs_42, bald, has, header_field, pdb_stream, read_u32, readobj, run, run_err,
+    stderr, tools,
+};
 use std::{fs, path::Path, process::Command};
 
 /// Run a link that must succeed and return its stderr (the `--stats` log).

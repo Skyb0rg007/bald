@@ -1,11 +1,11 @@
 //! Global/public name indexes and the public address map. The on-disk GSI
 //! buckets use 12-byte inflated hash-record offsets, but 8-byte wire records.
 use crate::types::{cstring_end, numeric_end, record_iter, u16_at, u32_at};
-use crate::{Module, hash_string_v1, push32, put32};
-#[cfg(test)]
-use crate::{begin_symbol_record, finish_symbol_record};
 use anyhow::{Context, Result, ensure};
 use bald_parallel_write::SharedMut;
+use bald_pdb_model::{Module, hash_string_v1, push32, put32};
+#[cfg(test)]
+use bald_pdb_model::{begin_symbol_record, finish_symbol_record};
 use hashbrown::HashTable;
 use rayon::prelude::*;
 use rustc_hash::FxHasher;
@@ -457,7 +457,7 @@ mod tests {
     fn shared_record_allocation_preserves_public_prefix_and_global_offsets() {
         let module = Module {
             name: "public.obj".into(),
-            symbols: vec![crate::PublicSymbol {
+            symbols: vec![bald_pdb_model::PublicSymbol {
                 name: b"entry",
                 section: 2,
                 offset: 17,

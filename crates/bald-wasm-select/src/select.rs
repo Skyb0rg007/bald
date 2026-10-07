@@ -1,4 +1,7 @@
-use crate::{Options, object::*};
+use crate::{
+    Options,
+    object::{Chunk, Object, Symbol, TRAP_BODY},
+};
 use anyhow::{Context, Result, ensure};
 use bald_wasm_binary::Ref;
 use bald_wasm_definitions::definitions::Definitions;
