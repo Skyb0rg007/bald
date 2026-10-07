@@ -75,7 +75,7 @@ fn got_addr_offset(
     Ok(layout.got.offset_of(GotEntry::Addr(got_target)))
 }
 
-#[inline]
+#[inline(always)]
 fn preemptible_plt_target(
     symbol: i64,
     sym_idx: usize,

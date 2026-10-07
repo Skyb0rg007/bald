@@ -229,17 +229,12 @@ fn scan_sections<'link>(
         has_deplibs: false,
     };
     for (i, shdr) in headers.sections.iter().enumerate() {
-        if shdr.sh_name as usize >= headers.shstrtab.len() {
-            let offset = shdr.sh_name;
-            bail!(
-                "{name}: section {i} name offset {offset} is outside the section-name string table"
-            );
-        }
         // Like lld, refuse alignments above 4 GiB: legal, but padding to one
         // would make a terabyte-scale output out of a tiny object.
-        if shdr.sh_addralign > u64::from(u32::MAX) {
-            let align = shdr.sh_addralign;
-            bail!("{name}: section {i} alignment {align} is too large");
+        if shdr.sh_name as usize >= headers.shstrtab.len()
+            || shdr.sh_addralign > u64::from(u32::MAX)
+        {
+            return Err(bad_section_header(name, i, shdr, headers.shstrtab.len()));
         }
         // `.gnu.lto_*` marks LTO intermediate representation. When the
         // caller asked for the probe (the expansion path, where a plugin
@@ -293,6 +288,19 @@ fn scan_sections<'link>(
         }
     }
     Ok(Some(scan))
+}
+
+#[cold]
+#[inline(never)]
+fn bad_section_header(name: &str, i: usize, shdr: &Shdr, names: usize) -> anyhow::Error {
+    let (offset, align) = (shdr.sh_name, shdr.sh_addralign);
+    if offset as usize >= names {
+        anyhow::anyhow!(
+            "{name}: section {i} name offset {offset} is outside the section-name string table"
+        )
+    } else {
+        anyhow::anyhow!("{name}: section {i} alignment {align} is too large")
+    }
 }
 
 fn parse_symbol_tables<'link>(

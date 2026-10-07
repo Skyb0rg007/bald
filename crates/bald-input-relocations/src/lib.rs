@@ -180,10 +180,17 @@ pub fn parse<'link>(
             if target_header.sh_flags & SHF_ALLOC != 0 {
                 // Allocated targets' offsets are proved here, once, so the
                 // relocation scans and appliers can index by them unchecked.
+                // A branch-free pass of maxima vectorizes; only a failure
+                // searches for the culprit.
                 let size = target_header.sh_size;
-                if let Some(bad) = secrelas
-                    .iter()
-                    .find(|r| (!symbols_checked && r.sym() >= nsyms) || r.r_offset > size)
+                let (max_symbol, max_offset) =
+                    secrelas.iter().fold((0, 0), |(symbol, offset), r| {
+                        (r.sym().max(symbol), offset.max(r.r_offset))
+                    });
+                if ((!symbols_checked && max_symbol >= nsyms) || max_offset > size)
+                    && let Some(bad) = secrelas
+                        .iter()
+                        .find(|r| (!symbols_checked && r.sym() >= nsyms) || r.r_offset > size)
                 {
                     let offset = bad.r_offset;
                     if offset > size {
