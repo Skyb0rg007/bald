@@ -6170,6 +6170,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-elf-i386",
  "bald-error",
  "bald-i386-tls",
@@ -6177,6 +6178,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc-scan",
+ "bald-reloc-scan-loop",
 ]
 
 [[package]]
