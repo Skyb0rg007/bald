@@ -60,14 +60,6 @@ pub fn try_relink(
     if !context.cache_read().is_enabled() {
         return None;
     }
-    // A link map describes the layout the full link chooses; neither a null
-    // relink nor a patch rewrites it.
-    if !request.map_files().is_empty() {
-        if stats {
-            eprintln!("bald: fast relink fell back to full link: a link map was requested");
-        }
-        return None;
-    }
     // rustc deletes the image and its PDB before every link; the shared
     // probe restores the image, and the side-output proof checks the PDB.
     if let (Some(pdb), Some(cache_path)) = (&request.options.pdb, cache.cache_path()) {
@@ -88,13 +80,21 @@ pub fn try_relink(
     let verdict = bald_fast_relink_probe::cached_fast_relink(context.cache_read(), request.inputs);
     // A changed command line may differ only in rustc's codegen units,
     // which the patch can add and remove.
-    if matches!(
+    // A link map describes the full link's layout, which a patch would move
+    // out from under it. A null or in-place relink keeps the layout, and the
+    // side-output proof above has checked the map is the one it wrote.
+    let maps = !request.map_files().is_empty();
+    let patchable = matches!(
         verdict,
         bald_fast_relink_plan::FastVerdict::Full(
             bald_fast_relink_plan::FastRelinkMiss::PatchProofFailed
                 | bald_fast_relink_plan::FastRelinkMiss::CommandChanged
         )
-    ) {
+    );
+    if maps && patchable && stats {
+        eprintln!("bald: incremental patch skipped: a link map was requested");
+    }
+    if !maps && patchable {
         match patch(context, cache, request, timer, stats) {
             Ok(result) => return Some(result),
             Err(miss) => {

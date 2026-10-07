@@ -2599,3 +2599,25 @@ fn members_leaving_their_archive_are_removed() {
     );
     assert_exit(&t, 43);
 }
+
+/// A link map null-links and is restored like other side outputs, but code
+/// edits link in full, since a patch would move the layout the map records.
+#[test]
+fn link_maps_null_link_but_never_patch() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let o = t.cc("entry.c", "int entry(void){return 42;}");
+    let map = format!("/lldmap:{}", t.path("app.map").display());
+    assert!(!null(&link(&t, &o, &[&map])));
+    let written = read(&t, "app.map");
+    assert!(null(&link(&t, &o, &[&map])));
+    fs::remove_file(t.path("app.map")).unwrap();
+    assert!(!null(&link(&t, &o, &[&map])));
+    assert_eq!(read(&t, "app.map"), written);
+    t.cc("entry.c", "int entry(void){return 43;}");
+    let edited = link(&t, &o, &[&map]);
+    assert_full(&edited, "map requested");
+    assert!(stderr(&edited).contains("a link map was requested"));
+}

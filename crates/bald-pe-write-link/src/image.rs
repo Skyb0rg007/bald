@@ -301,6 +301,15 @@ pub fn finish(
     symbols: &crate::symbols::Symbols<'_>,
     warnings: &mut Vec<String>,
 ) {
+    // /GUARD:CF marks the image, but the loader reads the guard tables from
+    // the load configuration: without one, the protection never starts.
+    if opts.guard_cf
+        && !symbols
+            .definitions
+            .contains_key(b"_load_config_used".as_slice())
+    {
+        warnings.push("Control Flow Guard is enabled but '_load_config_used' is missing".into());
+    }
     if let Some(flags) = opts.dependent_load_flags {
         let load_config = symbols
             .definitions

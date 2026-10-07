@@ -175,6 +175,9 @@ pub fn check_input(arg: &str) -> Result<()> {
 /// the GNU defaults.
 pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
     state.pe.lld_link = program_is_lld_link() || (state.pe.lld_link && !flags.gnu);
+    if state.pe.lld_link {
+        bald_args_pe_defaults::apply(state);
+    }
     if flags.native_subsystem && !flags.explicit_os_version {
         state.pe.os_version = state.pe.subsystem_version;
     }
