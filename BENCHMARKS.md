@@ -126,11 +126,12 @@ fresh and reused ext4 outputs
 ## Current results
 
 These are dated snapshots, not promises about an arbitrary checkout or host.
-Every result below predates the statistics in the measurement contract
-(2026-10-07): its intervals are bootstraps of the median, some cases stopped
-after two rounds, verdicts used no practical margin, and suite-wide claims
-were not adjusted for multiple comparisons. Treat them as provisional until
-re-measured under the current contract.
+The scorecard and large-C++ results were measured on 2026-10-07 under the
+current measurement contract. The others (captured applications, PE/COFF,
+Mach-O, WebAssembly) predate it: their intervals are bootstraps of the
+median, some cases stopped after two rounds, verdicts used no practical
+margin, and suite-wide claims were not adjusted for multiple comparisons.
+Treat those as provisional until re-measured.
 
 ### ELF canonical scorecard
 
@@ -144,28 +145,38 @@ warm inputs. Five representative workloads also record
 native-default thread policy and 1/4/all-CPU scaling as diagnostics. There is
 no incremental comparison because no rival has a compatible incremental mode.
 
-[2026-10-03](scripts/results/scorecard-2026-10-03/README.md), Bald
-`796654ae` (Rust 1.99.0) against Wild `6a992814`, Reld `f9ca82ac` and Mold
-`b7d67b02` (all PGO; Mold with its default mimalloc and no LTO). Bald wins all
-14 rows against all three:
+2026-10-07, the first scorecard on ext4 and under the current statistics:
+the PGO build of `858753ba5` against Wild `6a992814`, Reld `f9ca82ac` and Mold
+3.0.0 `8de38c35` (all PGO; Mold with its default mimalloc and no LTO). One
+session per host. Bald wins all 42 headline comparisons on both hosts,
+individually and after Holm adjustment:
 
-| Population | Workloads | `Wild/Bald` | `Reld/Bald` | `Mold/Bald` |
-|---|---:|---:|---:|---:|
-| PGO-trained | 6 | **1.547x** [1.524, 1.568] | **1.787x** [1.766, 1.800] | **1.450x** [1.433, 1.468] |
-| Held out | 8 | **1.542x** [1.526, 1.565] | **1.778x** [1.751, 1.795] | **1.476x** [1.463, 1.496] |
+| Host | Population | `Wild/Bald` | `Reld/Bald` | `Mold/Bald` |
+|---|---|---:|---:|---:|
+| [AMD EPYC 9454P](scripts/results/scorecard-2026-10-07-devbox/README.md), 96 threads | PGO-trained (6) | **1.541** [1.505, 1.574] | **1.693** [1.652, 1.729] | **1.440** [1.407, 1.472] |
+| | Held out (8) | **1.538** [1.510, 1.565] | **1.711** [1.692, 1.732] | **1.516** [1.488, 1.545] |
+| [Intel i9-14900K](scripts/results/scorecard-2026-10-07-i9/README.md), 32 threads | PGO-trained (6) | **1.334** [1.292, 1.372] | **1.468** [1.426, 1.513] | **1.345** [1.302, 1.388] |
+| | Held out (8) | **1.396** [1.359, 1.430] | **1.417** [1.373, 1.459] | **1.464** [1.423, 1.505] |
 
-The closest rows are cxx-release against Mold and w8-gc against Reld (lower
-bounds 1.215 and 1.227). Bald's peak memory is above Wild's on 10 of 14 rows
-and below Mold's on all of them. The host has 96 logical CPUs. Wild and Reld default to all of
-them without a jobserver, while Mold caps its default at 32 threads, so the
-native-default diagnostic is not aggregated into the headline.
+The closest rows are w8-gc against Reld on the EPYC (lower bound 1.119) and
+w8-gc against Wild on the i9 (1.064). Bald's peak memory is above Wild's on 13
+of 14 rows on the EPYC and 11 on the i9, and below Mold's on every row on both.
+Wild and Reld default to all CPUs without a jobserver, while Mold caps its
+default at 32 threads, so the native-default diagnostic is not aggregated into
+the headline.
 
-The same command on a second host, an Intel Core i9-14900K on Linux 6.17
-([2026-10-03](scripts/results/scorecard-2026-10-03-i9/README.md)), also wins
-all 14 rows: 1.406x/1.483x/1.465x trained and 1.396x/1.449x/1.437x held out
-against Wild/Reld/Mold, narrowest w8-gc against Reld (lower bound 1.044).
+Moving the outputs from tmpfs to ext4 (same day, same binaries) slowed every
+linker: Bald's medians by 3.6% on the EPYC and 0.5% on the i9, the rivals' by
+2.5-6.2%; the margins moved by between -3% and +5%. The records keep both
+runs.
 
-Earlier runs: [2026-10-02](scripts/results/scorecard-2026-10-02/README.md)
+Earlier runs, all on tmpfs and under the earlier statistics:
+[2026-10-03](scripts/results/scorecard-2026-10-03/README.md), Bald `796654ae`
+against Mold `b7d67b02` and the same Wild and Reld (1.547x/1.787x/1.450x
+trained, 1.542x/1.778x/1.476x held out; the i9
+[the same day](scripts/results/scorecard-2026-10-03-i9/README.md):
+1.406x/1.483x/1.465x and 1.396x/1.449x/1.437x),
+[2026-10-02](scripts/results/scorecard-2026-10-02/README.md)
 (1.536x/1.765x/1.459x trained, 1.564x/1.770x/1.468x held out),
 [2026-10-01, current pins](scripts/results/scorecard-2026-10-01-newpins/README.md)
 (1.507x/1.750x/1.445x trained, 1.583x/1.762x/1.499x held out),
@@ -201,22 +212,34 @@ the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
 
 ### Large C++ (Mold README corpus)
 
-Against Mold 3.0.0 (released 2026-10-05), with a PGO build of `b2178154`,
-over all 84 cases:
+2026-10-07, under the current statistics, against Mold 3.0.0 `8de38c35`
+with the PGO build of `858753ba5`. Published results need two sessions on the
+reference host; the i9 runs one as a cross-host check and leaves out
+TensorFlow debug, whose reused-output links are swap-bound there.
 
-| Host | Won | Lost | Inconclusive | `Mold/Bald` | Record |
-|---|---:|---:|---:|---:|---|
-| AMD EPYC 9454P, Linux 6.8, 96 threads | 84 | 0 | 0 | 1.706 | [2026-10-06](scripts/results/mold-qualification-2026-10-06-devbox/README.md) |
-| Intel Core i9-14900K, Linux 6.17 | 77 | 0 | 7 | 1.341 | [2026-10-06](scripts/results/mold-qualification-2026-10-06-i9/README.md) |
+| Host | Session | Cases | Won | Lost | Inconclusive | `Mold/Bald` | Record |
+|---|---|---:|---:|---:|---:|---:|---|
+| AMD EPYC 9454P, Linux 6.8, 96 threads | 1 | 84 | 84 | 0 | 0 | 1.666 | [2026-10-07](scripts/results/mold-qualification-2026-10-07-devbox/README.md) |
+| | 2 | 84 | 84 | 0 | 0 | 1.623 | |
+| Intel Core i9-14900K, Linux 6.17 | 1 | 80 | 79 | 0 | 1 | 1.295 | [2026-10-07](scripts/results/mold-qualification-2026-10-07-i9/README.md) |
 
-The same source and Mold differ by host because the EPYC's 96 threads favour
-Bald's scaling, while on the i9's 24 hybrid cores both linkers saturate the
-same cores. On the i9, Blender's missing `libjack.so.0` is supplied through
-`--runtime-library-dir`. Its weakest case is ClickHouse debug with a reused
-output and fork (0.777, inconclusive): Bald's links there are bimodal (1.5 or
-2.2 s), slow only right after a Mold link inside the runner, with the merge
-dedup on the critical path; the run's README records the investigation so
-far. Reused-output debug cases vary by 10-20% between runs on a loaded host.
+Every win holds after Holm adjustment across the suite. No EPYC case changed
+verdict between sessions, but 16 of 84 first-session estimates lie outside
+the second session's interval (a median shift of 2%, up to 24% for one case):
+read one session's intervals as within-session noise, not the whole
+uncertainty. The narrowest cases are Chrome release with a reused output on
+the EPYC (1.14-1.22) and Chrome debug arm64 on the i9 (1.05-1.16; the fresh,
+no-fork case is inconclusive at 1.052 [0.964, 1.147]). On the i9 the A/A
+control (Bald against a copy of itself) measured 0.982 [0.969, 0.995] on one
+workload: about 2% of order or position effect survives there, which the 1%
+margin keeps from becoming a verdict.
+
+The two hosts differ because the EPYC's 96 threads favour Bald's scaling,
+while on the i9's 24 hybrid cores both linkers saturate the same cores. On the
+i9, Blender's missing `libjack.so.0` is supplied through
+`--runtime-library-dir`, and each link waits as long as the previous one ran,
+up to 1.5 s, against the clock drop that follows a wide Mold link there
+([investigation](scripts/results/mold-qualification-2026-10-06-i9/README.md)).
 
 Mold 3.0.0 leaves the margin about where 2.42.1 had it: in the same i9 rounds
 ([check](scripts/results/mold-v3-check-2026-10-05-i9/README.md)), Bald won 63
@@ -230,8 +253,13 @@ one branch at the wrong address
 Bald and `ld.lld` linking it correctly), so the earlier 84-case runs compared
 Bald against one wrong branch in that workload.
 
-Earlier runs:
+Earlier runs, under the earlier statistics:
 
+- [2026-10-06](scripts/results/mold-qualification-2026-10-06-devbox/README.md),
+  PGO build of `b2178154` against Mold 3.0.0: 84 of 84 won, 1.706; the i9
+  [the same day](scripts/results/mold-qualification-2026-10-06-i9/README.md):
+  77 won, 7 inconclusive, 1.341 (its weakest case, ClickHouse debug reused
+  with fork at 0.777, was the clock drop the settle pause now absorbs).
 - [2026-10-05, i9](scripts/results/mold-qualification-2026-10-05-i9/README.md),
   PGO build of `02a6dd37`: 64 of 72 won, none lost, 1.359.
 - [2026-10-04, i9](scripts/results/mold-qualification-2026-10-04-i9/README.md):
