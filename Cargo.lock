@@ -6306,12 +6306,14 @@ name = "bald-reloc-scan-sparc64"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-elf-abi",
  "bald-elf-sparc64",
  "bald-error",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc-scan",
+ "bald-reloc-scan-loop",
 ]
 
 [[package]]

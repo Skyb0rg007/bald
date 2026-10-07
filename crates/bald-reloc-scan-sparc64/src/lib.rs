@@ -12,15 +12,14 @@
 //! predicates (`bald_reloc_scan::tls_form`, `gotdata_form`).
 
 use anyhow::Result;
+use bald_elf_abi::Rela;
 use bald_elf_sparc64::*;
-use bald_input_types::{FileId, GlobalId, ObjectFile, SectionRelocationId};
+use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
-use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, TlsForm,
-    allocated_sections, ifunc_target, pic_error, relocation_symbol, target_moves, target_of,
-    tls_form, with_flag,
-};
+use bald_reloc_scan::{GF_INTERPOSABLE, ScanInputs, ScanResult, TlsForm, pic_error};
+use bald_reloc_scan_loop::demands::Demands;
+use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
 
 /// What an `R_SPARC_GOTDATA_OP*` load of a symbol's GOT slot becomes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -64,216 +63,167 @@ pub fn scan_file_sparc64(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanCommonInputs {
-        resolution,
-        section_flags: sec_flags,
-        global_flags: gflags,
-        shared,
-        has_ifuncs,
-    } = context.common;
-    let mut keys = Vec::new();
-    let mut itargets = Vec::new();
-    let mut imports = Vec::new();
-    let mut absolute = Vec::new();
-    // Whether a kept general- or local-dynamic call needs `__tls_get_addr`.
-    let mut calls_tls_get_addr = false;
-    let global_of = |si: usize| -> Option<GlobalId> {
-        (si >= obj.first_global && si < obj.symbols.len())
-            .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global])
+    let mut scan = Sparc64 {
+        pie,
+        calls_tls_get_addr: false,
     };
-    for shndx in allocated_sections(placements, sec_flags) {
-        for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
-            let rtype = r_type(rela.rtype());
-            if matches!(
-                rtype,
-                R_SPARC_NONE
-                    | R_SPARC_TLS_GD_LO10
-                    | R_SPARC_TLS_GD_ADD
-                    | R_SPARC_TLS_GD_CALL
-                    | R_SPARC_TLS_LDM_LO10
-                    | R_SPARC_TLS_LDM_ADD
-                    | R_SPARC_TLS_LDM_CALL
-                    | R_SPARC_TLS_LDO_HIX22
-                    | R_SPARC_TLS_LDO_LOX10
-                    | R_SPARC_TLS_LDO_ADD
-                    | R_SPARC_TLS_IE_LO10
-                    | R_SPARC_TLS_IE_LD
-                    | R_SPARC_TLS_IE_LDX
-                    | R_SPARC_TLS_IE_ADD
-                    | R_SPARC_GOTDATA_OP_LOX10
-                    | R_SPARC_GOTDATA_OP
-                    | R_SPARC_SIZE32
-            ) {
-                continue;
+    scan_file(&mut scan, &context.common, file_idx, obj, placements)
+}
+
+struct Sparc64 {
+    pie: bool,
+    /// Whether a kept general- or local-dynamic call needs `__tls_get_addr`.
+    calls_tls_get_addr: bool,
+}
+
+impl RelocScan for Sparc64 {
+    /// The type without `R_SPARC_OLO10`'s second addend (`r_type`).
+    type Class = u32;
+    type Section<'a> = ();
+
+    #[inline(always)]
+    fn section(&self, _: &FileCx<'_>, _: usize, _: &[Rela]) -> Result<()> {
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn classify(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
+        let rtype = rela.rtype();
+        let rtype = r_type(rtype);
+        Ok((!matches!(
+            rtype,
+            R_SPARC_NONE
+                | R_SPARC_TLS_GD_LO10
+                | R_SPARC_TLS_GD_ADD
+                | R_SPARC_TLS_GD_CALL
+                | R_SPARC_TLS_LDM_LO10
+                | R_SPARC_TLS_LDM_ADD
+                | R_SPARC_TLS_LDM_CALL
+                | R_SPARC_TLS_LDO_HIX22
+                | R_SPARC_TLS_LDO_LOX10
+                | R_SPARC_TLS_LDO_ADD
+                | R_SPARC_TLS_IE_LO10
+                | R_SPARC_TLS_IE_LD
+                | R_SPARC_TLS_IE_LDX
+                | R_SPARC_TLS_IE_ADD
+                | R_SPARC_GOTDATA_OP_LOX10
+                | R_SPARC_GOTDATA_OP
+                | R_SPARC_SIZE32
+        ))
+        .then_some(rtype))
+    }
+
+    /// The pointer-sized word, aligned or not: base-relative in a PIC
+    /// image, symbolic against an import or a preemptible export.
+    #[inline(always)]
+    fn absolute(&self, rtype: u32) -> bool {
+        matches!(rtype, R_SPARC_64 | R_SPARC_UA64)
+    }
+
+    #[inline(always)]
+    fn scan(&mut self, rtype: u32, s: &Site<'_>, _: &mut (), out: &mut Demands) -> Result<usize> {
+        let shared = s.shared();
+        let pic = shared || self.pie;
+        match rtype {
+            R_SPARC_64 | R_SPARC_UA64 => out.absolute_word(s),
+            // Narrower absolute fields and the pieces `sethi`/`or`
+            // sequences build an address from.
+            R_SPARC_8 | R_SPARC_5 | R_SPARC_6 | R_SPARC_7 | R_SPARC_10 | R_SPARC_11
+            | R_SPARC_13 | R_SPARC_16 | R_SPARC_22 | R_SPARC_32 | R_SPARC_UA16 | R_SPARC_UA32
+            | R_SPARC_REGISTER | R_SPARC_OLO10 | R_SPARC_LO10 | R_SPARC_HI22 | R_SPARC_LOX10
+            | R_SPARC_HIX22 | R_SPARC_HH22 | R_SPARC_HM10 | R_SPARC_LM22 | R_SPARC_H44
+            | R_SPARC_M44 | R_SPARC_L44 => out.absolute_field(s, pic, rtype_name)?,
+            // PC-relative. `R_SPARC_GOTDATA_HIX22`/`LOX10` are relative to
+            // the GOT, which moves with the code just the same.
+            R_SPARC_DISP8
+            | R_SPARC_DISP16
+            | R_SPARC_DISP32
+            | R_SPARC_DISP64
+            | R_SPARC_PC10
+            | R_SPARC_PC22
+            | R_SPARC_PC_LM22
+            | R_SPARC_PC_HH22
+            | R_SPARC_PC_HM10
+            | R_SPARC_WDISP16
+            | R_SPARC_WDISP19
+            | R_SPARC_WDISP22
+            | R_SPARC_GOTDATA_HIX22
+            | R_SPARC_GOTDATA_LOX10 => out.pc_relative(s, rtype_name)?,
+            // The absolute PLT forms: nothing relocates them either.
+            R_SPARC_HIPLT22 | R_SPARC_LOPLT10 | R_SPARC_PLT32 | R_SPARC_PLT64
+                if pic && (s.moves() || s.interposable().is_some()) =>
+            {
+                return Err(pic_error(
+                    rtype_name,
+                    s.cx.obj,
+                    s.rtype(),
+                    s.si(),
+                    "cannot be used in a position-independent output",
+                ));
             }
-            let (si, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
-            let dso = with_flag(gflags, gidx, GF_DYNAMIC);
-            let interposable = with_flag(gflags, gidx, GF_INTERPOSABLE);
-            if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
-                itargets.push(t);
+            // Calls, and PLT-relative words.
+            R_SPARC_WDISP30 | R_SPARC_WPLT30 | R_SPARC_PCPLT32 | R_SPARC_PCPLT22
+            | R_SPARC_PCPLT10 | R_SPARC_HIPLT22 | R_SPARC_LOPLT10 | R_SPARC_PLT32
+            | R_SPARC_PLT64 => out.call(s),
+            // A GOT slot holding the address.
+            R_SPARC_GOT10 | R_SPARC_GOT13 | R_SPARC_GOT22 => out.got_address(s),
+            // A GOT load the writer turns into arithmetic unless the
+            // loader fills the slot (see `gotdata_form`).
+            R_SPARC_GOTDATA_OP_HIX22 => {
+                if let Some(g) = s.interposable() {
+                    out.slot(GotEntry::Addr(s.got_target()), Some(g), ImportKind::Got);
+                }
             }
-            // Does the target's address move with the load address?
-            let moves = || target_moves(obj, gflags, gidx, si);
-            match rtype {
-                // The pointer-sized word, aligned or not: base-relative in a
-                // PIC image, symbolic against an import or a preemptible
-                // export.
-                R_SPARC_64 | R_SPARC_UA64 => {
-                    absolute.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::AbsRef));
-                    }
+            R_SPARC_TLS_GD_HI22 => {
+                if out.general_dynamic(s) == TlsForm::GeneralDynamic {
+                    self.calls_tls_get_addr = true;
                 }
-                // Narrower absolute fields and the pieces `sethi`/`or`
-                // sequences build an address from: no dynamic relocation
-                // fills them, so a PIC image cannot point one at anything
-                // that moves. An executable gets a canonical PLT or a copy
-                // for an import, as for any direct reference.
-                R_SPARC_8 | R_SPARC_5 | R_SPARC_6 | R_SPARC_7 | R_SPARC_10 | R_SPARC_11
-                | R_SPARC_13 | R_SPARC_16 | R_SPARC_22 | R_SPARC_32 | R_SPARC_UA16
-                | R_SPARC_UA32 | R_SPARC_REGISTER | R_SPARC_OLO10 | R_SPARC_LO10 | R_SPARC_HI22
-                | R_SPARC_LOX10 | R_SPARC_HIX22 | R_SPARC_HH22 | R_SPARC_HM10 | R_SPARC_LM22
-                | R_SPARC_H44 | R_SPARC_M44 | R_SPARC_L44 => {
-                    if (shared || pie) && moves() {
-                        return Err(pic_error(
-                            rtype_name,
-                            obj,
-                            rela.rtype(),
-                            si,
-                            "cannot be used in a position-independent output",
-                        ));
-                    }
-                    if let Some(g) = dso {
-                        imports.push((g, ImportKind::Direct));
-                        imports.push((g, ImportKind::AbsRef));
-                    }
+            }
+            R_SPARC_TLS_LDM_HI22 => {
+                if shared {
+                    out.got.push(GotEntry::TlsLdIndex);
+                    self.calls_tls_get_addr = true;
                 }
-                // PC-relative: an import reached this way from an
-                // executable needs a canonical PLT or a copy; a library
-                // cannot reach an interposable symbol without the GOT.
-                // `R_SPARC_GOTDATA_HIX22`/`LOX10` are relative to the GOT,
-                // which moves with the code just the same.
-                R_SPARC_DISP8
-                | R_SPARC_DISP16
-                | R_SPARC_DISP32
-                | R_SPARC_DISP64
-                | R_SPARC_PC10
-                | R_SPARC_PC22
-                | R_SPARC_PC_LM22
-                | R_SPARC_PC_HH22
-                | R_SPARC_PC_HM10
-                | R_SPARC_WDISP16
-                | R_SPARC_WDISP19
-                | R_SPARC_WDISP22
-                | R_SPARC_GOTDATA_HIX22
-                | R_SPARC_GOTDATA_LOX10 => {
-                    if shared && interposable.is_some() {
-                        return Err(pic_error(
-                            rtype_name,
-                            obj,
-                            rela.rtype(),
-                            si,
-                            "cannot bind to a preemptible symbol in a shared library",
-                        ));
-                    }
-                    if let Some(g) = dso {
-                        imports.push((g, ImportKind::Direct));
-                    }
-                }
-                // The absolute PLT forms: nothing relocates them either.
-                R_SPARC_HIPLT22 | R_SPARC_LOPLT10 | R_SPARC_PLT32 | R_SPARC_PLT64
-                    if (shared || pie) && (moves() || interposable.is_some()) =>
-                {
-                    return Err(pic_error(
-                        rtype_name,
-                        obj,
-                        rela.rtype(),
-                        si,
-                        "cannot be used in a position-independent output",
-                    ));
-                }
-                // Calls, and PLT-relative words: through the PLT to an import
-                // or to an export of this library the loader may interpose.
-                R_SPARC_WDISP30 | R_SPARC_WPLT30 | R_SPARC_PCPLT32 | R_SPARC_PCPLT22
-                | R_SPARC_PCPLT10 | R_SPARC_HIPLT22 | R_SPARC_LOPLT10 | R_SPARC_PLT32
-                | R_SPARC_PLT64 => {
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::PltCall));
-                    }
-                }
-                // A GOT slot holding the address.
-                R_SPARC_GOT10 | R_SPARC_GOT13 | R_SPARC_GOT22 => {
-                    keys.push(GotEntry::Addr(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Got));
-                    }
-                }
-                // A GOT load the writer turns into arithmetic unless the
-                // loader fills the slot (see `gotdata_form`).
-                R_SPARC_GOTDATA_OP_HIX22 => {
-                    if let Some(g) = interposable {
-                        keys.push(GotEntry::Addr(target_of(gidx, target)));
-                        imports.push((g, ImportKind::Got));
-                    }
-                }
-                R_SPARC_TLS_GD_HI22 => {
-                    match tls_form(shared, interposable.is_some()) {
-                        TlsForm::GeneralDynamic => {
-                            keys.push(GotEntry::TlsIndex(target_of(gidx, target)));
-                            calls_tls_get_addr = true;
-                        }
-                        TlsForm::InitialExec => keys.push(GotEntry::TpOff(target_of(gidx, target))),
-                        TlsForm::LocalExec => {}
-                    }
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                R_SPARC_TLS_LDM_HI22 => {
-                    if shared {
-                        keys.push(GotEntry::TlsLdIndex);
-                        calls_tls_get_addr = true;
-                    }
-                }
-                // Initial-exec: the TP offset from a GOT slot the loader
-                // fills for a thread-local it places.
-                R_SPARC_TLS_IE_HI22 => {
-                    keys.push(GotEntry::TpOff(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 if shared => {
-                    return Err(pic_error(
-                        rtype_name,
-                        obj,
-                        rela.rtype(),
-                        si,
-                        "cannot be used in a shared library",
-                    ));
-                }
-                R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 => {}
-                _ => {
-                    return Err(bald_error::unsupported(format!(
-                        "{}: {} is not supported for sparc64",
-                        obj.name,
-                        rtype_name(rela.rtype())
-                    )));
-                }
+            }
+            // Initial-exec: the TP offset from a GOT slot the loader
+            // fills for a thread-local it places.
+            R_SPARC_TLS_IE_HI22 => out.tp_offset(s),
+            R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 if shared => {
+                return Err(pic_error(
+                    rtype_name,
+                    s.cx.obj,
+                    s.rtype(),
+                    s.si(),
+                    "cannot be used in a shared library",
+                ));
+            }
+            R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 => {}
+            _ => {
+                return Err(bald_error::unsupported(format!(
+                    "{}: {} is not supported for sparc64",
+                    s.cx.obj.name,
+                    rtype_name(s.rtype())
+                )));
             }
         }
+        Ok(0)
     }
-    if calls_tls_get_addr {
-        let Some(g) = tls_get_addr_symbol(obj).and_then(global_of) else {
-            return Err(bald_error::unsupported(format!(
-                "{}: a general- or local-dynamic TLS call needs `__tls_get_addr`, \
-                 which the object does not name",
-                obj.name
-            )));
-        };
-        if gflags[g.index()] & GF_INTERPOSABLE != 0 {
-            imports.push((g, ImportKind::PltCall));
+
+    /// A kept general- or local-dynamic call names the thread-local, not
+    /// `__tls_get_addr`, so ask for that function's PLT entry here.
+    fn finish(&mut self, cx: &FileCx<'_>, out: &mut Demands) -> Result<()> {
+        if self.calls_tls_get_addr {
+            let Some(g) = tls_get_addr_symbol(cx.obj).and_then(|si| cx.global(si)) else {
+                return Err(bald_error::unsupported(format!(
+                    "{}: a general- or local-dynamic TLS call needs `__tls_get_addr`, \
+                     which the object does not name",
+                    cx.obj.name
+                )));
+            };
+            if cx.common.global_flags[g.index()] & GF_INTERPOSABLE != 0 {
+                out.import(g, ImportKind::PltCall);
+            }
         }
+        Ok(())
     }
-    Ok(ScanResult::deduped_from(keys, itargets, imports, absolute))
 }
