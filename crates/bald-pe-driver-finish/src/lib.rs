@@ -10,9 +10,10 @@ use bald_pe_implib::{definition_file, import_library};
 use bald_pe_write_link::{
     link_with_outputs_timed, link_with_pdb_output_timed, link_with_pdb_timed,
 };
-use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
+use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE};
 
-use bald_pe_driver_types::{LoadedInputs, is_gui_subsystem};
+use bald_pe_driver_types::{LoadedInputs, subsystem_id};
+mod lld_options;
 
 /// Apply a definition file's nonzero reserve and commit sizes.
 fn override_sizes(sizes: Option<(u64, Option<u64>)>, reserve: &mut u64, commit: &mut u64) {
@@ -47,6 +48,7 @@ pub fn finish<'link>(
         icf,
         incremental,
         options: pe_args,
+        diagnostics,
         ..
     } = request;
     let LoadedInputs {
@@ -60,6 +62,7 @@ pub fn finish<'link>(
         module_definition,
         explicit_exports,
         auto_import_names,
+        subsystem: inferred_subsystem,
     } = loaded;
     directives::validate(&objects)?;
     let mut excluded_symbols = pe_args.excluded_symbols.clone();
@@ -73,11 +76,13 @@ pub fn finish<'link>(
                 .map(|name| name.to_string_lossy().into_owned())
         })
         .unwrap_or_else(|| "a.dll".to_string());
-    let subsystem = if is_gui_subsystem(pe_args.subsystem.as_deref()) {
-        SUBSYSTEM_GUI
-    } else {
-        SUBSYSTEM_CONSOLE
+    let subsystem = match pe_args.subsystem.as_deref() {
+        Some(name) => subsystem_id(name).unwrap_or(SUBSYSTEM_CONSOLE),
+        // lld-link infers it from main, wmain, WinMain or wWinMain.
+        None if pe_args.lld_link => inferred_subsystem.context("subsystem must be defined")?,
+        None => SUBSYSTEM_CONSOLE,
     };
+    lld_options::discard_sections(&mut objects, &pe_args.discard_sections);
     // Target machine comes from the objects (x86-64 or ARM64).
     let machine = objects
         .iter()
@@ -91,6 +96,7 @@ pub fn finish<'link>(
             "input machine {machine:#x} does not match /MACHINE {expected:#x}"
         );
     }
+    let mut warnings = Vec::new();
     let resource_data = resources::build(
         &resource_paths,
         &objects,
@@ -98,7 +104,9 @@ pub fn finish<'link>(
         machine,
         dll,
         input_context.cache_recorder(),
+        &mut warnings,
     )?;
+    let function_pad_min = lld_options::function_padding(&mut objects, pe_args, machine)?;
     timer.phase("pe-resources");
     if let Some(data) = &resource_data {
         ensure!(
@@ -148,6 +156,13 @@ pub fn finish<'link>(
         && input_context.cache_read().is_enabled())
     .then(std::sync::mpsc::channel)
     .unzip();
+    // A patch would leave the checksum, hashed timestamp, function order and
+    // hot-patch padding stale: these links are always full.
+    let incremental = incremental
+        && !pe_args.release
+        && !pe_args.repro
+        && pe_args.order.is_empty()
+        && function_pad_min == 0;
     let mut opts = PeOptions {
         auto_import: pe_args.auto_import,
         runtime_pseudo_reloc: pe_args.runtime_pseudo_reloc,
@@ -232,9 +247,23 @@ pub fn finish<'link>(
             .collect::<Result<_>>()?,
         timestamp: pe_args.timestamp,
         cet_compat: pe_args.cet_compat,
+        ex_dll_characteristics: pe_args.ex_dll_characteristics,
         fixed: pe_args.fixed,
         dynamic_base: pe_args.dynamic_base.unwrap_or(!pe_args.fixed),
         nx_compat: pe_args.nx_compat,
+        high_entropy_va: pe_args.high_entropy_va,
+        file_characteristics: lld_options::file_characteristics(pe_args),
+        dll_characteristics: lld_options::dll_characteristics(pe_args, dll),
+        checksum: pe_args.release,
+        repro: pe_args.repro,
+        function_pad_min,
+        dependent_load_flags: pe_args.dependent_load_flags,
+        force_unresolved: pe_args.force_unresolved,
+        force_multiple: pe_args.force_multiple,
+        order: pe_args.order.clone(),
+        separate_debug_directory: pe_args.no_dbg_dir_merge,
+        build_id: pe_args.build_id,
+        require_entry: pe_args.lld_link && !pe_args.no_entry,
         call_graph_profile_sort: pe_args.call_graph_profile_sort,
         call_graph_order: pe_args.call_graph_order.clone(),
         guard_cf: pe_args.guard_cf,
@@ -259,6 +288,12 @@ pub fn finish<'link>(
     };
     if let Some(image_base) = image_base {
         opts.image_base = image_base;
+    } else if pe_args.lld_link && dll {
+        // lld-link's 64-bit DLL default; EXEs keep 0x140000000.
+        opts.image_base = 0x1_8000_0000;
+    }
+    for name in lld_options::missing_order_symbols(&objects, &pe_args.order) {
+        warnings.push(format!("/order: missing symbol: {name} [LNK4037]"));
     }
     // Conventional suffixes guarantee distinct final path components even on
     // case-insensitive Windows filesystems and through aliased parent paths.
@@ -339,6 +374,17 @@ pub fn finish<'link>(
         })
     })?;
     timer.phase("pe-link");
+    for warning in warnings.iter().chain(&linked.warnings) {
+        diagnostics.warn(format_args!("{warning}"));
+    }
+    if let Some(path) = &pe_args.full_path_rsp {
+        bald_output_io::write_artifact(
+            path,
+            &lld_options::full_path_rsp(&paths),
+            output_transaction,
+        )
+        .with_context(|| format!("cannot create {}", path.display()))?;
+    }
     if let Some(path) = bald_pe_driver_types::manifest_path(pe_args, output) {
         let manifest = resources::default_manifest(&objects, pe_args)?;
         bald_output_io::write_artifact(&path, manifest.as_bytes(), output_transaction)

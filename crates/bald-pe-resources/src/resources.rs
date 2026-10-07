@@ -15,6 +15,7 @@ pub fn build(
     machine: u16,
     dll: bool,
     cache: bald_input_cache_state::CacheRecorder<'_>,
+    warnings: &mut Vec<String>,
 ) -> Result<Option<Vec<u8>>> {
     ensure!(
         opts.manifest_embed || opts.manifest_inputs.is_empty(),
@@ -68,7 +69,22 @@ pub fn build(
         .iter()
         .map(std::fs::read)
         .collect::<std::io::Result<Vec<_>>>()?;
-    if let Some(object) = coff::object(&resource_inputs, machine, opts.timestamp) {
+    let mut duplicates = Vec::new();
+    let object = coff::object(
+        &resource_inputs,
+        &inputs,
+        machine,
+        opts.timestamp,
+        &mut duplicates,
+    );
+    // lld-link's diagnostic; `/FORCE:MULTIPLERES` keeps the first and warns.
+    if let Some(duplicate) = duplicates.first()
+        && !opts.force_multiple_res
+    {
+        anyhow::bail!("{duplicate}");
+    }
+    warnings.extend(duplicates);
+    if let Some(object) = object {
         return Ok(Some(object));
     }
     let output = temp

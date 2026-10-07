@@ -1,3 +1,4 @@
+pub mod inputs;
 use anyhow::{Context, Result, bail};
 use bald_input_storage::par_collect_ok;
 use bald_pe_extract_types::ParsedCoff;

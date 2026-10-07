@@ -7,6 +7,7 @@ use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 mod call_graph;
+pub mod order_file;
 const LARGE_SORT_MIN_CONTRIBUTIONS: usize = 32 * 1024;
 const IDATA_2_KEY: u64 = u64::from_be_bytes(*b".idata$2");
 const IDATA_4_KEY: u64 = u64::from_be_bytes(*b".idata$4");
@@ -245,7 +246,9 @@ pub fn order(
     } else {
         contributions.sort_by(compare);
     }
-    if call_graph.enabled {
+    if !call_graph.order.is_empty() {
+        order_file::apply(objects, &mut contributions, call_graph.order);
+    } else if call_graph.enabled {
         call_graph::order(
             objects,
             placements,

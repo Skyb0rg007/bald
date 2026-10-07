@@ -15,6 +15,9 @@ pub struct SectionPlan<'a> {
 pub struct CallGraphOptions<'a> {
     pub enabled: bool,
     pub named: &'a [NamedCallGraphEdge],
+    /// `/ORDER`: COMDAT leaders to lay out first, in order. Replaces the
+    /// call-graph sort.
+    pub order: &'a [String],
 }
 
 pub struct Discovered<'a> {

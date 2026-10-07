@@ -181,18 +181,25 @@ fn add_debug_section(
     sections: &mut SectionPlan<'_>,
     opts: SyntheticOptions<'_>,
 ) -> Result<Option<DebugPlan>> {
-    if opts.pdb_path.is_none() && !opts.cet_compat {
+    let ex = opts.ex_dll_characteristics;
+    let build_id_only = opts.pdb_path.is_none() && opts.build_id;
+    if opts.pdb_path.is_none() && !build_id_only && ex == 0 {
         return Ok(None);
     }
     let path = opts.pdb_path.unwrap_or("");
     if path.as_bytes().contains(&0) {
         bail!("PDB path contains a NUL byte");
     }
-    let index = match sections.out_index.get(b".rdata".as_slice()) {
+    let name: &'static [u8] = if opts.separate_debug_directory {
+        b".cvinfo"
+    } else {
+        b".rdata"
+    };
+    let index = match sections.out_index.get(name) {
         Some(&index) => index,
         None => add_output_section(
             sections,
-            b".rdata",
+            name,
             IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
             4,
             0,
@@ -200,9 +207,10 @@ fn add_debug_section(
         ),
     };
     let directory_off = align_up(sections.outsecs[index.index()].size, 4);
-    let directory_size = (u32::from(opts.pdb_path.is_some()) + u32::from(opts.cet_compat)) * 28;
+    let has_record = opts.pdb_path.is_some() || build_id_only;
+    let directory_size = (u32::from(has_record) + u32::from(ex != 0)) * 28;
     let record_off = directory_off + u64::from(directory_size);
-    let record_size = if opts.pdb_path.is_none() {
+    let record_size = if !has_record {
         0
     } else {
         24usize
@@ -211,9 +219,7 @@ fn add_debug_section(
             .and_then(|size| u32::try_from(size).ok())
             .context("PDB path is too long for a CodeView record")?
     };
-    let cet_off = opts
-        .cet_compat
-        .then(|| align_up(record_off + u64::from(record_size), 4));
+    let cet_off = (ex != 0).then(|| align_up(record_off + u64::from(record_size), 4));
     let output = &mut sections.outsecs[index.index()];
     output.chars |= IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ;
     output.align = output.align.max(4);
@@ -231,6 +237,8 @@ fn add_debug_section(
         guid,
         object_digests,
         pdb_path: path.to_owned(),
+        ex_characteristics: ex,
+        build_id_only,
     }))
 }
 
@@ -341,7 +349,7 @@ fn add_output_section(
 fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
     let order_key = |name: &[u8]| match name {
         b".text" => 0,
-        b".rdata" | b".edata" => 1,
+        b".rdata" | b".edata" | b".cvinfo" => 1,
         b".pdata" | b".xdata" => 2,
         b".bss" => 4,
         _ => 3,

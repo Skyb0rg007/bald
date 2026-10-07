@@ -8,16 +8,21 @@ pub mod auto_import;
 /// archive currently in the PE input list. Kept separate from `bald_pe_driver::link` so
 /// `/DEFAULTLIB:` discovery can append another archive and either reuse the
 /// ordered result or restart against the enlarged stable byte store.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each round of default-library discovery passes the whole input set"
+)]
 pub fn extract_coff_inputs<'a>(
     paths: &[std::path::PathBuf],
     datas: &[&'a [u8]],
     entry: &str,
     explicit_exports: &[String],
+    lazy: &[bool],
     cache: &mut ExtractionCache<'a>,
     lto: &mut lto::Lto<'_, 'a>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<(Vec<ParsedCoff<'a>>, Vec<coff_archive::ShortImport>)> {
-    match bald_pe_extract_load::prepare(paths, datas, entry, cache, lto, phase)? {
+    match bald_pe_extract_load::prepare(paths, datas, entry, lazy, cache, lto, phase)? {
         bald_pe_extract_load::Prepared::Complete(objects, imports) => Ok((objects, imports)),
         bald_pe_extract_load::Prepared::Eager(objects) => {
             bald_pe_extract_traverse::extract(bald_pe_extract_traverse::Input {

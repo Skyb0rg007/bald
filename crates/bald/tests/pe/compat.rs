@@ -105,7 +105,7 @@ int entry(void) {
     );
     let error = run_err(
         Command::new(bald_executable())
-            .args(["/machine:x64", "/entry:entry"])
+            .args(["/machine:x64", "/entry:entry", "/subsystem:console"])
             .arg(format!("/out:{}", t.path("unknown.exe").display()))
             .arg(object),
     );
@@ -169,7 +169,7 @@ int entry(void) {
         );
         run_err(
             Command::new(bald_executable())
-                .args(["/machine:x64", "/entry:entry"])
+                .args(["/machine:x64", "/entry:entry", "/subsystem:console"])
                 .arg(format!("/out:{}", t.path("badmerge.exe").display()))
                 .arg(bad),
         );
@@ -219,6 +219,7 @@ _load_config_used = {320, {0}, &cookie, {0}};",
             "--no-fork",
             "/MACHINE:X64",
             "/ENTRY:mainCRTStartup",
+            "/SUBSYSTEM:CONSOLE",
             "/INCLUDE:neutral_alias",
             "/ALTERNATENAME:alias=real",
         ])
@@ -257,6 +258,7 @@ _load_config_used = {320, {0}, &cookie, {0}};",
             "/MACHINE:X64",
             "helper.lib",
             "/ENTRY:mainCRTStartup",
+            "/SUBSYSTEM:CONSOLE",
             "/ALTERNATENAME:alias=real",
         ])
         .arg(format!("/LIBPATH:{}", t.dir.path().display()))
@@ -279,6 +281,7 @@ _load_config_used = {320, {0}, &cookie, {0}};",
             "--no-fork",
             "/MACHINE:X64",
             "/ENTRY:mainCRTStartup",
+            "/SUBSYSTEM:CONSOLE",
             "/ALTERNATENAME:alias=real",
         ])
         .arg(format!("/OUT:{}", thin_output.display()))
@@ -327,7 +330,7 @@ fn delayed_imports_preserve_arguments_unwind_and_optional_loading() {
     let dll_obj = t.cc("payload.c", "int _fltused=0; int sum(int a,int b,int c,int d,int e) { return a+b+c+d+e; } double mixed(double a,int b,double c,int d,int e) { return a+b+c+d+e; }");
     run(Command::new(bald_executable())
         .arg("--no-fork")
-        .arg("/DLL")
+        .args(["/DLL", "/NOENTRY"])
         .arg(format!("/OUT:{}", t.path("payload.dll").display()))
         .arg(format!("/IMPLIB:{}", t.path("payload.lib").display()))
         .args(["/EXPORT:sum", "/EXPORT:mixed,@7,NONAME"])
@@ -377,6 +380,7 @@ int mainCRTStartup(void) {
         .args([
             "--no-fork",
             "/ENTRY:mainCRTStartup",
+            "/SUBSYSTEM:CONSOLE",
             "/DELAYLOAD:PAYLOAD.DLL",
             "/OPT:REF,ICF",
         ])
@@ -488,6 +492,7 @@ _load_config_used:
         cmd.args([
             "--no-fork",
             "/ENTRY:mainCRTStartup",
+            "/SUBSYSTEM:CONSOLE",
             "/OPT:REF,ICF",
             "/GUARD:CF",
             "/CETCOMPAT",
@@ -684,6 +689,7 @@ fn resource_inputs_merge_and_manifests_are_embedded() {
         .args([
             "--no-fork",
             "/ENTRY:mainCRTStartup",
+            "/SUBSYSTEM:CONSOLE",
             "/MANIFEST:EMBED,ID=1",
             "/MANIFESTUAC:NO",
             "/DEBUG:FULL",
@@ -757,6 +763,7 @@ fn standalone_manifest_resources_are_readable_for_exes_dlls_and_arm64() {
                 .args([
                     "--no-fork",
                     "/ENTRY:entry",
+                    "/SUBSYSTEM:CONSOLE",
                     "/MANIFEST:EMBED",
                     "/TIMESTAMP:123",
                 ])
@@ -881,7 +888,12 @@ _load_config_used:
         );
         let error = run_err(
             Command::new(bald_executable())
-                .args(["--no-fork", "/ENTRY:entry", "/GUARD:EHCONT"])
+                .args([
+                    "--no-fork",
+                    "/ENTRY:entry",
+                    "/SUBSYSTEM:CONSOLE",
+                    "/GUARD:EHCONT",
+                ])
                 .arg(format!("/OUT:{}", t.path("invalid.exe").display()))
                 .arg(malformed),
         );
@@ -974,6 +986,7 @@ addresses:
             .args([
                 "--no-fork",
                 "/entry:entry",
+                "/subsystem:console",
                 "/opt:ref,noicf",
                 "/include:addresses",
             ])
@@ -1013,7 +1026,7 @@ addresses:
         std::fs::write(&bad, bad_bytes).unwrap();
         let error = run_err(
             Command::new(bald_executable())
-                .args(["--no-fork", "/entry:entry"])
+                .args(["--no-fork", "/entry:entry", "/subsystem:console"])
                 .arg(format!("/out:{}", image.display()))
                 .arg(bad),
         );
@@ -1095,7 +1108,7 @@ fn fixed_images_and_optional_security_flags_match_lld() {
         for flags in [["/FIXED", "/DYNAMICBASE"], ["/DYNAMICBASE", "/FIXED"]] {
             let error = run_err(
                 Command::new(bald_executable())
-                    .args(["--no-fork", "/ENTRY:entry"])
+                    .args(["--no-fork", "/ENTRY:entry", "/SUBSYSTEM:CONSOLE"])
                     .args(flags)
                     .arg(format!("/OUT:{}", t.path("bad-fixed.exe").display()))
                     .arg(&object),
@@ -1154,7 +1167,7 @@ fn aligncomm_directives_raise_common_symbol_alignment() {
         );
         let image = t.path("commons.dll");
         let output = Command::new(bald_executable())
-            .args(["--no-fork", "/DLL", "/EXPORT:buf,DATA"])
+            .args(["--no-fork", "/DLL", "/NOENTRY", "/EXPORT:buf,DATA"])
             .arg(format!("/OUT:{}", image.display()))
             .arg(&object)
             .output()

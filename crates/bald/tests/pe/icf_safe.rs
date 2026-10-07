@@ -223,6 +223,7 @@ fn safe_icf_uses_clang_metadata_and_rebuilds_after_address_significance_changes(
         .args([
             "--no-fork",
             "/entry:mainCRTStartup",
+            "/subsystem:console",
             "/export:mainCRTStartup",
             "/debug:full",
             "/incremental",

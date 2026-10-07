@@ -39,7 +39,13 @@ pub fn place<'a>(
                 1
             },
         );
-        let off = align_up(os.size, align);
+        // `/FUNCTIONPADMIN`: room for a hot patch's jump ahead of the code.
+        let padding = if sh.characteristics & bald_coff_types::IMAGE_SCN_CNT_CODE != 0 {
+            u64::from(objects[object].hotpatch_padding)
+        } else {
+            0
+        };
+        let off = align_up(os.size + padding, align);
         let size = if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
             sh.size_of_raw_data.max(sh.virtual_size) as u64
         } else {

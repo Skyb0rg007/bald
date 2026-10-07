@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-coff = { path = "../bald-coff" }
+bald-coff-archive = { path = "../bald-coff-archive" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-version-script = { path = "../bald-version-script" }
 bald-input-probe = { path = "../bald-input-probe" }
 bald-pe-extract-types = { path = "../bald-pe-extract-types" }
 anyhow.workspace = true

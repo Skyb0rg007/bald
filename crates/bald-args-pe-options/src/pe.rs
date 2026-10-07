@@ -12,6 +12,16 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
     let (key, value) = arg[1..]
         .split_once(':')
         .map_or((&arg[1..], None), |(k, v)| (k, Some(v)));
+    // GNU ld, ld.lld and ld64 spell these names with one dash too (`-map
+    // FILE`, `-demangle`, `-entry SYM`, ...). Outside an lld-link invocation
+    // a dash takes them only with an lld-link `:value`.
+    if arg.starts_with('-')
+        && value.is_none()
+        && !crate::slash::program_is_lld_link()
+        && SHARED_NAMES.contains(&key.to_ascii_lowercase().as_str())
+    {
+        return Ok(false);
+    }
     let required = || -> Result<&str> {
         value
             .filter(|s| !s.is_empty())
@@ -33,10 +43,10 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
         "libpath" => state.input.lib_dirs.push(required()?.into()),
         "implib" => state.pe.out_implib = Some(required()?.into()),
         "pdb" => state.pe.pdb = Some(required()?.into()),
-        // GNU `-Map FILE` (also `-Map=FILE`, split upstream) is not `/MAP`.
-        // `/MAP` writes the `/LLDMAP` format: link.exe's /MAP format (which
+        // GNU `-Map FILE` and ld64 `-map FILE` are not `/MAP` (see
+        // SHARED_NAMES). `/MAP` writes the `/LLDMAP` format: link.exe's /MAP format (which
         // lld-link writes for it) is not implemented.
-        "lldmap" | "map" if arg != "-Map" => {
+        "lldmap" | "map" => {
             let path = value.map_or_else(std::path::PathBuf::new, Into::into);
             if key.eq_ignore_ascii_case("map") {
                 state.pe.map = Some(path);
@@ -65,10 +75,12 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
             let (name, version) = value
                 .split_once(',')
                 .map_or((value, None), |(a, b)| (a, Some(b)));
-            if !name.eq_ignore_ascii_case("console") && !name.eq_ignore_ascii_case("windows") {
-                bail!("unsupported PE subsystem: {name}");
+            // lld-link's names; DEFAULT leaves the subsystem to inference.
+            let lower = name.to_ascii_lowercase();
+            if !SUBSYSTEMS.contains(&lower.as_str()) {
+                bail!("unknown subsystem: {name}");
             }
-            state.pe.subsystem = Some(name.into());
+            state.pe.subsystem = (lower != "default").then_some(lower);
             if let Some(version) = version {
                 state.pe.subsystem_version = version_pair(version)?;
             }
@@ -95,7 +107,10 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
                 }
             }
         }
-        "timestamp" => state.pe.timestamp = u32::try_from(number(required()?)?)?,
+        "timestamp" => {
+            state.pe.timestamp = u32::try_from(number(required()?)?)?;
+            state.pe.repro = false;
+        }
         "include" | "alternatename" | "defaultlib" | "section" | "merge" => {
             state
                 .pe
@@ -220,9 +235,9 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
             &mut state.optimization,
         )?,
         "call-graph-profile-sort" => state.optimization.call_graph_profile_sort = boolean(value)?,
-        "nologo" | "prefetch-inputs" => {
-            no_value()?;
-        }
+        "nologo" => no_value()?,
+        // A read-ahead hint: Bald's input loading needs none.
+        "prefetch-inputs" if value.is_none_or(|value| value.eq_ignore_ascii_case("no")) => {}
         "ignore" => {
             for warning in required()?.split(',') {
                 // These MSVC advisories have no corresponding Bald warning.
@@ -238,6 +253,41 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
     Ok(true)
 }
 
+/// lld-link option names that GNU ld, ld.lld or ld64 also take with one dash.
+const SHARED_NAMES: &[&str] = &[
+    "call-graph-ordering-file",
+    "call-graph-profile-sort",
+    "delayload",
+    "demangle",
+    "dll",
+    "dynamicbase",
+    "entry",
+    "heap",
+    "lldmap",
+    "map",
+    "nxcompat",
+    "pdb",
+    "stack",
+    "subsystem",
+    "version",
+];
+
+/// The `/SUBSYSTEM` names lld-link accepts.
+const SUBSYSTEMS: &[&str] = &[
+    "boot_application",
+    "console",
+    "default",
+    "efi_application",
+    "efi_boot_service_driver",
+    "efi_rom",
+    "efi_runtime_driver",
+    "native",
+    "posix",
+    "windows",
+    "windowsce",
+    "xbox",
+];
+
 fn boolean(value: Option<&str>) -> Result<bool> {
     match value.unwrap_or("yes").to_ascii_lowercase().as_str() {
         "yes" => Ok(true),
@@ -246,7 +296,7 @@ fn boolean(value: Option<&str>) -> Result<bool> {
     }
 }
 
-fn number(value: &str) -> Result<u64> {
+pub(crate) fn number(value: &str) -> Result<u64> {
     Ok(
         if let Some(hex) = value
             .strip_prefix("0x")

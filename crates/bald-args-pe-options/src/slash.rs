@@ -1,0 +1,231 @@
+//! The lld-link front end's place in the unified parser: which arguments it
+//! takes, how it tells an lld-link invocation from a GNU one, and the
+//! settings only the whole command line decides.
+use anyhow::{Result, bail};
+use bald_args_common::{IcfArg, Input, InputKind};
+use bald_args_diagnostics::Diagnostics;
+use bald_args_state::ParseState;
+use std::path::PathBuf;
+
+use crate::lld::{self, Pending};
+use crate::pe;
+
+/// What the slash options have seen so far.
+#[derive(Default)]
+pub struct Flags {
+    native_subsystem: bool,
+    explicit_os_version: bool,
+    explicit_ref: bool,
+    explicit_icf: bool,
+    /// A GNU option: the command line comes from a GNU-style (MinGW) driver.
+    gnu: bool,
+    pending: Pending,
+}
+
+impl Flags {
+    /// Note the GNU spellings that also decide lld-link's late defaults.
+    pub fn gnu_option(&mut self, arg: &str) {
+        // Bald's own process controls say nothing about the driver.
+        const NEUTRAL: [&str; 5] = ["--no-fork", "--fork", "--stats", "--perf", "--threads"];
+        self.gnu |= !NEUTRAL.iter().any(|neutral| {
+            arg.strip_prefix(neutral)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+        });
+        self.explicit_os_version |= matches!(
+            arg.split('=').next(),
+            Some("--major-os-version" | "--minor-os-version")
+        );
+        self.explicit_ref |= matches!(arg, "--gc-sections" | "--no-gc-sections");
+        self.explicit_icf |= arg.starts_with("--icf");
+    }
+}
+
+/// Whether Bald runs as `lld-link` (or `link`), the names MSVC-style build
+/// systems and compiler drivers invoke.
+pub fn program_is_lld_link() -> bool {
+    static LLD_LINK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LLD_LINK.get_or_init(|| {
+        std::env::args_os().next().is_some_and(|program| {
+            std::path::Path::new(&program)
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| {
+                    stem.eq_ignore_ascii_case("lld-link") || stem.eq_ignore_ascii_case("link")
+                })
+        })
+    })
+}
+
+/// Take an lld-link option. A recognised `/option` marks the command line
+/// as an lld-link invocation.
+pub fn handle<'arg>(
+    arg: &'arg str,
+    state: &mut ParseState<'arg>,
+    diagnostics: &Diagnostics,
+    flags: &mut Flags,
+) -> Result<bool> {
+    let taken = if pe::handle(arg, state)? {
+        let key = arg[1..].split(':').next().unwrap_or("");
+        flags.native_subsystem |= key.eq_ignore_ascii_case("subsystem");
+        flags.explicit_os_version |= key.eq_ignore_ascii_case("osversion");
+        true
+    } else {
+        lld::handle(arg, state, diagnostics, &mut flags.pending)? || other(arg, state, flags)?
+    };
+    if taken && arg.starts_with('/') {
+        state.pe.lld_link = true;
+    }
+    Ok(taken)
+}
+
+fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) -> Result<bool> {
+    if let Some(options) =
+        strip_prefix_ignore_case(arg, "/opt:").or_else(|| strip_prefix_ignore_case(arg, "-opt:"))
+    {
+        for option in options.split(',') {
+            let lower = option.to_ascii_lowercase();
+            match lower.as_str() {
+                "ref" | "noref" => {
+                    state.elf_layout.gc_sections = lower == "ref";
+                    flags.explicit_ref = true;
+                }
+                "icf" | "safeicf" | "noicf" => {
+                    state.common.icf = match lower.as_str() {
+                        "icf" => IcfArg::All,
+                        "safeicf" => IcfArg::Safe,
+                        _ => IcfArg::default(),
+                    };
+                    flags.explicit_icf = true;
+                }
+                // PE string tail merging is disabled.
+                "nolldtailmerge" => {}
+                _ => {
+                    let Some(level) = lower.strip_prefix("lldlto=") else {
+                        bail!(
+                            "/OPT:{option} is not implemented for PE/COFF; supported values are REF, NOREF, ICF, SAFEICF, NOICF"
+                        );
+                    };
+                    anyhow::ensure!(
+                        matches!(level, "0" | "1" | "2" | "3"),
+                        "/opt:lldlto: LTO optimization level must be 0, 1, 2 or 3"
+                    );
+                    let options = &mut state.common.llvm_options;
+                    options
+                        .retain(|option| !matches!(option.as_str(), "-O0" | "-O1" | "-O2" | "-O3"));
+                    options.push(format!("-O{level}"));
+                    state.elf_link.plugin_opts.push(format!("O{level}"));
+                }
+            }
+        }
+        return Ok(true);
+    }
+    // Keep slash-form recognition narrow so ordinary absolute Unix paths
+    // such as `/tmp/input.obj` remain input filenames.
+    if let Some(value) = strip_prefix_ignore_case(arg, "/export:") {
+        if value.is_empty() {
+            bail!("/EXPORT: requires an export specification");
+        }
+        state.pe.exports.push(value.to_string());
+        return Ok(true);
+    }
+    if let Some(value) = strip_prefix_ignore_case(arg, "/def:") {
+        if value.is_empty() {
+            bail!("/DEF: requires a module-definition path");
+        }
+        state.pe.definitions.push(PathBuf::from(value));
+        state.input.inputs.push(Input {
+            kind: InputKind::File(value.into()),
+            direct: false,
+            as_needed: state.input.as_needed,
+            weak: false,
+            whole_archive: state.input.whole_archive,
+            link_static: state.input.link_static,
+            binary: state.input.binary_format,
+            lazy: state.input.lazy_objects,
+        });
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Refuse a `/name` or `/name:value` that is no lld-link option and names
+/// no file: lld-link would report it as a missing input, which hides the
+/// typo. Absolute paths that exist stay inputs.
+pub fn check_input(arg: &str) -> Result<()> {
+    let Some(rest) = arg.strip_prefix('/') else {
+        return Ok(());
+    };
+    let name = rest.split_once(':').map_or(rest, |(name, _)| name);
+    let option_like = !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+    if option_like && !std::path::Path::new(arg).exists() {
+        bail!("unknown option /{name}");
+    }
+    Ok(())
+}
+
+/// The settings that depend on the whole command line.
+///
+/// An lld-link invocation is one whose program is named `lld-link` (or
+/// `link`), or whose options are all lld-link's: at least one `/option` and
+/// no GNU option. MSVC-style drivers never pass GNU options and GNU-style
+/// (MinGW) drivers never pass `/options`; a command line mixing the two keeps
+/// the GNU defaults.
+pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
+    state.pe.lld_link = program_is_lld_link() || (state.pe.lld_link && !flags.gnu);
+    if flags.native_subsystem && !flags.explicit_os_version {
+        state.pe.os_version = state.pe.subsystem_version;
+    }
+    anyhow::ensure!(
+        !(state.pe.fixed && state.pe.dynamic_base == Some(true)),
+        "/FIXED must not be specified with /DYNAMICBASE"
+    );
+    if state.pe.profile {
+        if !flags.explicit_ref {
+            state.elf_layout.gc_sections = true;
+        }
+        if !flags.explicit_icf {
+            state.common.icf = Default::default();
+        }
+    }
+    if !state.pe.order.is_empty() {
+        anyhow::ensure!(
+            state.optimization.call_graph_order.is_empty(),
+            "/order and /call-graph-order-file may not be used together"
+        );
+        state.optimization.call_graph_profile_sort = false;
+    }
+    if state.pe.no_implib {
+        state.pe.out_implib = None;
+    }
+    if state.pe.debug && state.pe.pdb.is_none() {
+        state.pe.pdb = Some(state.common.output.with_extension("pdb"));
+    }
+    // lld-link: a map without a file name goes beside the output, as `.map`.
+    for map in [&mut state.pe.lld_map, &mut state.pe.map]
+        .into_iter()
+        .flatten()
+    {
+        if map.as_os_str().is_empty() {
+            *map = state.common.output.with_extension("map");
+        }
+    }
+    let pending = flags.pending;
+    if pending.link_repro
+        && let Some(dir) = state.common.reproduce.as_ref().and_then(|tar| tar.parent())
+        && !dir.is_dir()
+    {
+        bail!("/linkrepro: {} is not a directory", dir.display());
+    }
+    crate::sysroot::add_search_paths(&pending, state);
+    Ok(())
+}
+
+/// `arg` without `prefix`, compared ASCII-case-insensitively.
+fn strip_prefix_ignore_case<'a>(arg: &'a str, prefix: &str) -> Option<&'a str> {
+    arg.get(..prefix.len())
+        .filter(|head| head.eq_ignore_ascii_case(prefix))
+        .map(|_| &arg[prefix.len()..])
+}

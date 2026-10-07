@@ -1,0 +1,73 @@
+//! `/ORDER:@file`: lay COMDAT functions out in the order a file lists them.
+use super::*;
+use bald_coff_types::{IMAGE_SCN_LNK_COMDAT, IMAGE_SYM_CLASS_STATIC};
+
+/// Each COMDAT section's leader: the symbol after its section definition
+/// that names the section, which lld-link and link.exe order by.
+pub fn comdat_leaders<'a>(object: &'a CoffObject<'a>) -> Vec<(usize, &'a [u8])> {
+    let mut leaders = Vec::new();
+    let mut seen = FxHashSet::default();
+    for (index, symbol) in object.symbols.iter().enumerate() {
+        let Some(section) = usize::try_from(symbol.section_number)
+            .ok()
+            .and_then(|number| number.checked_sub(1))
+        else {
+            continue;
+        };
+        let Some(header) = object.sections.get(section) else {
+            continue;
+        };
+        let definition = symbol.storage_class == IMAGE_SYM_CLASS_STATIC && symbol.aux_count > 0;
+        if header.characteristics & IMAGE_SCN_LNK_COMDAT == 0
+            || definition
+            || symbol.name_len == 0
+            || !seen.insert(section)
+        {
+            continue;
+        }
+        let id = bald_coff_types::SymbolId::from_u32(index as u32);
+        leaders.push((section, object.symbol_name_at(id)));
+    }
+    leaders
+}
+
+/// Within each run of one output section and one input section name, put
+/// the listed leaders first, in list order; the rest keep their order.
+pub(super) fn apply(
+    objects: &[CoffObject<'_>],
+    contributions: &mut [Contribution],
+    order: &[String],
+) {
+    let mut priority: FxHashMap<&[u8], usize> = FxHashMap::default();
+    for (index, name) in order.iter().enumerate() {
+        priority.entry(name.as_bytes()).or_insert(index);
+    }
+    let mut ranks: FxHashMap<InputSectionRef, usize> = FxHashMap::default();
+    for (oi, object) in objects.iter().enumerate() {
+        for (si, name) in comdat_leaders(object) {
+            if let Some(&rank) = priority.get(name) {
+                ranks.insert(InputSectionRef::from_indices_unchecked(oi, si), rank);
+            }
+        }
+    }
+    if ranks.is_empty() {
+        return;
+    }
+    let name = |input: InputSectionRef| {
+        objects[input.object().index()].section_name_at(input.section().index())
+    };
+    let mut start = 0;
+    while start < contributions.len() {
+        let (first, out, _) = contributions[start];
+        let mut end = start + 1;
+        while end < contributions.len()
+            && contributions[end].1 == out
+            && name(contributions[end].0) == name(first)
+        {
+            end += 1;
+        }
+        contributions[start..end]
+            .sort_by_key(|&(input, _, _)| ranks.get(&input).copied().unwrap_or(usize::MAX));
+        start = end;
+    }
+}

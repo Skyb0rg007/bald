@@ -291,7 +291,13 @@ fn auto_imported_data_runs_after_v2_runtime_fixup() {
         "__declspec(dllexport) int values[2] = {7, 42};",
     );
     run(Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "/machine:x64", "/dll", "/nodefaultlib"])
+        .args([
+            "--no-fork",
+            "/machine:x64",
+            "/dll",
+            "/noentry",
+            "/nodefaultlib",
+        ])
         .arg(format!("/out:{}", t.path("provider.dll").display()))
         .arg(&dll));
     // A minimal ABI-compatible runtime for writable ADDR64 fields. Production

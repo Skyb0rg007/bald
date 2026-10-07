@@ -21,8 +21,10 @@ use bald_pe_extract_types::{
     COMPACT_INPUT_ARENA_BLOCK, COMPACT_INPUT_ARENA_MIN_FILES, CompletedExtraction, ExtractionCache,
 };
 
+use bald_pe_driver_paths::inputs::{self, InputMode};
 use bald_pe_driver_paths::*;
 use bald_pe_driver_types::{LoadedInputs, is_gui_subsystem};
+use bald_pe_write_plan::{SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
 pub fn load<'link>(
     input_context: &InputContext<'link>,
     request: &LinkRequest<'_, '_>,
@@ -67,9 +69,12 @@ pub fn load<'link>(
     }
     let default_entry = if dll {
         "_DllMainCRTStartup"
+    } else if pe_args.driver_wdm {
+        "_NtProcessStartup"
     } else {
         "mainCRTStartup"
     };
+    let lld_link_inference = pe_args.lld_link && pe_args.subsystem.is_none();
     let mut entry = if pe_args.no_entry {
         String::new()
     } else if requested_entry == "_start" {
@@ -81,6 +86,7 @@ pub fn load<'link>(
     // Resolve inputs to concrete file paths: plain object/library files, and
     // `-l<name>` searched as `<name>.lib` / `lib<name>.a` in the -L dirs.
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    let mut modes = Vec::new();
     let mut resource_paths = Vec::new();
     let mut module_definition: Option<ModuleDefinition> = None;
     for input in inputs {
@@ -118,6 +124,10 @@ pub fn load<'link>(
                     resource_paths.push(path);
                 } else {
                     paths.push(path);
+                    modes.push(InputMode {
+                        whole: input.whole_archive || pe_args.whole_archive_all,
+                        lazy: input.lazy,
+                    });
                 }
             }
             // Frameworks are a Mach-O concept; a PE link cannot use one.
@@ -138,6 +148,10 @@ pub fn load<'link>(
                     Some(p) => paths.push(p),
                     None => bail!("cannot find -l{name}"),
                 }
+                modes.push(InputMode {
+                    whole: input.whole_archive || pe_args.whole_archive_all,
+                    lazy: input.lazy,
+                });
             }
         }
     }
@@ -180,8 +194,9 @@ pub fn load<'link>(
     // them to resource conversion by magic before parsing COFF headers.
     let mut object_paths = Vec::with_capacity(paths.len());
     let mut object_datas = Vec::with_capacity(datas.len());
-    let mut seen_archives = rustc_hash::FxHashSet::default();
-    for (path, data) in paths.into_iter().zip(datas) {
+    let mut object_modes = Vec::with_capacity(datas.len());
+    let mut seen_archives = rustc_hash::FxHashMap::default();
+    for ((path, data), mode) in paths.into_iter().zip(datas).zip(modes) {
         if coff::is_resource(data) {
             resource_paths.push(path);
         } else {
@@ -189,17 +204,27 @@ pub fn load<'link>(
             // Repeated views of the same input cannot introduce a new member.
             // Keep ordinary objects: repeating one must still diagnose duplicate
             // definitions (or honor the caller's multiple-definition policy).
-            if coff_archive::is_archive(data)
-                && !seen_archives.insert((data.as_ptr() as usize, data.len()))
-            {
-                continue;
+            if coff_archive::is_archive(data) {
+                let key = (data.as_ptr() as usize, data.len());
+                if let Some(&first) = seen_archives.get(&key) {
+                    // `x.lib /WHOLEARCHIVE:x.lib` links x.lib whole.
+                    let first: &mut InputMode = &mut object_modes[first];
+                    first.whole |= mode.whole;
+                    continue;
+                }
+                seen_archives.insert(key, object_paths.len());
             }
             object_paths.push(path);
             object_datas.push(data);
+            object_modes.push(mode);
         }
     }
     paths = object_paths;
     datas = object_datas;
+    let mut lazy = inputs::expand_whole_archives(&mut paths, &mut datas, object_modes, |path| {
+        mmap_input(input_context, path)
+            .with_context(|| format!("cannot read thin archive member {}", path.display()))
+    })?;
     let mut lto = lto::Lto::new(
         input_context,
         pe_args.lto_library.clone(),
@@ -213,6 +238,10 @@ pub fn load<'link>(
     }
     if !pe_args.delay_load.is_empty() {
         command_directives.push("/include:__delayLoadHelper2".into());
+    }
+    for name in inputs::optional_includes(&pe_args.include_optional, &pe_args.include_glob, &datas)?
+    {
+        command_directives.push(format!("/include:{name}"));
     }
     if !command_directives.is_empty() {
         let machine = pe_args.machine.or_else(|| {
@@ -239,6 +268,7 @@ pub fn load<'link>(
         let data = directives::object(machine, &command_directives)?;
         paths.insert(0, "<command line>".into());
         datas.insert(0, input_context.storage().retain(data).as_slice());
+        lazy.insert(0, false);
     }
     timer.phase("pe-load");
     let mut explicit_exports = pe_args.exports.clone();
@@ -263,57 +293,32 @@ pub fn load<'link>(
             &datas,
             &entry,
             &explicit_exports,
+            &lazy,
             &mut extraction_cache,
             &mut lto,
             &mut |name| timer.phase(name),
         )?;
-        if !dll && requested_entry == "_start" {
+        if !dll && requested_entry == "_start" && !pe_args.driver_wdm {
             // Infer the CRT startup from application definitions, including
             // lazy archive symbols. Do this before discovering more CRT
             // libraries: pulling mainCRTStartup for a wmain application
             // otherwise creates an unresolved reference to main.
-            let (narrow, wide, narrow_startup, wide_startup): (&[u8], &[u8], &str, &str) =
-                if is_gui_subsystem(pe_args.subsystem.as_deref()) {
-                    (
-                        b"WinMain",
-                        b"wWinMain",
-                        "WinMainCRTStartup",
-                        "wWinMainCRTStartup",
-                    )
+            let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache);
+            let startup = if is_gui_subsystem(pe_args.subsystem.as_deref())
+                || (lld_link_inference && infer_subsystem(dll, mains) == Some(SUBSYSTEM_GUI))
+            {
+                if !mains[2] && mains[3] {
+                    "wWinMainCRTStartup"
                 } else {
-                    (b"main", b"wmain", "mainCRTStartup", "wmainCRTStartup")
-                };
-            // Eager definitions never change during default-library discovery.
-            // Cache these two probes instead of rescanning every extracted CRT
-            // object on each restart; lazy definitions use the archive index.
-            let defined = eager_entry_definitions.get_or_insert_with(|| {
-                [narrow, wide].map(|name| {
-                    extraction_cache.object_slots.iter().any(|&slot| {
-                        let object = &extraction_cache.objects[&(slot, u64::MAX)];
-                        object.symbols.iter().any(|symbol| {
-                            symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                                && symbol.section_number > 0
-                                && object.symbol_name(symbol) == name
-                        })
-                    })
-                })
-            });
-            let has = |index: usize, name: &[u8]| {
-                defined[index]
-                    || extraction_cache.names.lookup(name).is_some_and(|id| {
-                        extraction_cache
-                            .definers
-                            .get(id)
-                            .is_some_and(Option::is_some)
-                    })
-            };
-            let inferred = if !has(0, narrow) && has(1, wide) {
-                wide_startup
+                    "WinMainCRTStartup"
+                }
+            } else if !mains[0] && mains[1] {
+                "wmainCRTStartup"
             } else {
-                narrow_startup
+                "mainCRTStartup"
             };
-            if entry != inferred {
-                entry = inferred.to_owned();
+            if entry != startup {
+                entry = startup.to_owned();
                 // Rebuild liveness so the previously guessed CRT member does
                 // not survive solely because it was the old entry root.
                 continue;
@@ -403,6 +408,14 @@ pub fn load<'link>(
         datas.push(data);
     };
 
+    // lld-link infers a missing /SUBSYSTEM from the entry functions defined,
+    // lazily or not.
+    let subsystem = if lld_link_inference {
+        let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache);
+        infer_subsystem(dll, mains)
+    } else {
+        None
+    };
     drop(extraction_cache);
     let mut comdats = lto.take_comdats();
     let thin_paths = lto.into_thin_paths();
@@ -437,7 +450,52 @@ pub fn load<'link>(
             module_definition,
             explicit_exports,
             auto_import_names: auto_imports.names,
+            subsystem,
         },
         compact_arena,
     ))
+}
+
+/// Whether `main`, `wmain`, `WinMain` and `wWinMain` are defined, eagerly or
+/// by a library's index. Eager definitions never change during default-library
+/// discovery, so they are found once.
+fn main_definitions(
+    eager: &mut Option<[bool; 4]>,
+    cache: &bald_pe_extract_types::ExtractionCache<'_>,
+) -> [bool; 4] {
+    const NAMES: [&[u8]; 4] = [b"main", b"wmain", b"WinMain", b"wWinMain"];
+    let eager = eager.get_or_insert_with(|| {
+        NAMES.map(|name| {
+            cache.object_slots.iter().any(|&slot| {
+                let object = &cache.objects[&(slot, u64::MAX)];
+                object.symbols.iter().any(|symbol| {
+                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && symbol.section_number > 0
+                        && object.symbol_name(symbol) == name
+                })
+            })
+        })
+    });
+    let mut found = *eager;
+    for (found, name) in found.iter_mut().zip(NAMES) {
+        *found = *found
+            || cache
+                .names
+                .lookup(name)
+                .is_some_and(|id| cache.definers.get(id).is_some_and(Option::is_some));
+    }
+    found
+}
+
+/// lld-link's subsystem for an image without /SUBSYSTEM: a DLL is a GUI
+/// image; otherwise `main` or `wmain` makes a console one, `WinMain` or
+/// `wWinMain` a GUI one, and anything else cannot be inferred.
+fn infer_subsystem(dll: bool, [main, wmain, win_main, w_win_main]: [bool; 4]) -> Option<u16> {
+    if dll || (!main && !wmain && (win_main || w_win_main)) {
+        Some(SUBSYSTEM_GUI)
+    } else if main || wmain {
+        Some(SUBSYSTEM_CONSOLE)
+    } else {
+        None
+    }
 }

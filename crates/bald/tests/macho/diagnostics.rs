@@ -466,3 +466,49 @@ fn output_errors_name_the_file() {
          missing input: {err}"
     );
 }
+
+/// ld64's `-map FILE` and `-demangle` are not lld-link's `/MAP` and
+/// `/DEMANGLE`, whatever the PE front end takes with a dash: together they
+/// write the Mach-O map and render C++ names in diagnostics.
+#[test]
+fn ld64_map_and_demangle_reach_the_macho_link() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: no arm64 Mach-O clang");
+        return;
+    }
+    let t = Md::new();
+    let program = t.cc(
+        "mapped.cpp",
+        "int helper(int x){ return x + 1; }\nint main(){ return helper(41); }\n",
+    );
+    let map = t.path("mapped.map");
+    let map_arg = map.display().to_string();
+    let (_, output) = t.link_to(
+        "mapped.out",
+        &[&program],
+        &["-map", &map_arg, "-demangle", "-static"],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = std::fs::read_to_string(&map).expect("-map wrote no map");
+    assert!(text.contains("# Path:"), "not a Mach-O map:\n{text}");
+
+    let missing = t.cc(
+        "missing-mapped.cpp",
+        "int missing(int);\nint main(){ return missing(42); }\n",
+    );
+    let (_, output) = t.link_to(
+        "missing-mapped.out",
+        &[&missing],
+        &["-map", &map_arg, "-demangle", "-static"],
+    );
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "an undefined C++ symbol linked");
+    assert!(
+        error.contains("missing(int)") && !error.contains("cannot read input"),
+        "-map/-demangle did not reach the Mach-O link:\n{error}"
+    );
+}

@@ -157,11 +157,7 @@ pub fn pdb(
     writer: Option<&mut bald_pdb_model::OutputWriter<'_>>,
     prepared_types: Option<pdb::PreparedTypes<'_>>,
 ) -> Result<PdbOutput> {
-    let Some(debug) = prepared
-        .debug_plan
-        .as_ref()
-        .filter(|debug| debug.record_size != 0)
-    else {
+    let Some(debug) = prepared.debug_plan.as_ref().filter(|debug| debug.has_pdb()) else {
         return Ok(PdbOutput {
             bytes: None,
             patches: Vec::new(),

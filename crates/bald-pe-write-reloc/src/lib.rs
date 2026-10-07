@@ -463,6 +463,14 @@ fn apply_absolute(file: &mut [u8], input: RelocInput) -> Result<()> {
         let field = output_field::<4>(file, input.field)?;
         let value = i128::from(field.read_signed_le()) + i128::from(input.target_rva);
         write_checked_u32(field, value, format_args!("absolute ADDR32"))?;
+    } else if !arm64 && (IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5).contains(&input.rtype) {
+        // As lld-link: the 32-bit difference from the site's address,
+        // truncated (an absolute is rarely within reach of the image).
+        let mut field = output_field::<4>(file, input.field)?;
+        let extra = u64::from(input.rtype - IMAGE_REL_AMD64_REL32);
+        let site = input.image_base.wrapping_add(input.site_rva + 4 + extra);
+        let value = (field.read_le() as u64).wrapping_add(input.target_rva.wrapping_sub(site));
+        field.write_le(value as u32);
     } else if input.rtype != 0 {
         bail!(
             "unsupported relocation {:#x} against an absolute PE symbol",

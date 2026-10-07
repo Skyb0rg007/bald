@@ -40,12 +40,17 @@ pub struct CachedArchive<'a> {
     pub members: Vec<(u64, coff_archive::Member<'a>)>,
     /// Stored member names, parallel to `members`.
     pub names: Vec<std::borrow::Cow<'a, str>>,
+    /// A `/START-LIB` object: one member, at offset 0, named by its path.
+    pub lazy_object: bool,
 }
 
 impl CachedArchive<'_> {
     /// The name of the object member at header `offset`: `archive(member)`,
     /// which stays the same when the archive is rebuilt around it.
     pub fn object_name(&self, archive: &std::path::Path, offset: u64) -> String {
+        if self.lazy_object {
+            return bald_input_name::stable_input_name(&archive.display().to_string()).into_owned();
+        }
         let name = self
             .members
             .binary_search_by_key(&offset, |(offset, _)| *offset)

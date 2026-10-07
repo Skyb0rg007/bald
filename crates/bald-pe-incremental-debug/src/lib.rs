@@ -337,7 +337,7 @@ pub fn record(
     protected: Option<usize>,
     state: &[u8],
 ) -> Option<Vec<u8>> {
-    let has_pdb = p.debug_plan.as_ref().is_some_and(|p| p.record_size != 0);
+    let has_pdb = p.debug_plan.as_ref().is_some_and(|p| p.has_pdb());
     if has_pdb && state.is_empty() {
         return None;
     }

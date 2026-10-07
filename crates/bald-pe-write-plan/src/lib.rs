@@ -216,9 +216,38 @@ pub struct PeOptions {
     /// grown where patches ran out of room.
     pub incremental_reserve_scales: Vec<(Vec<u8>, u32)>,
     pub cet_compat: bool,
+    /// Extended DLL characteristics besides CET_COMPAT (`/CETCOMPATSTRICT`,
+    /// `/HOTPATCHCOMPATIBLE`, ...), written in the debug directory.
+    pub ex_dll_characteristics: u32,
     pub fixed: bool,
     pub dynamic_base: bool,
     pub nx_compat: bool,
+    pub high_entropy_va: bool,
+    /// COFF and optional-header characteristics the options add (swap-run,
+    /// driver, binding, isolation, Terminal Server and similar bits).
+    pub file_characteristics: u16,
+    pub dll_characteristics: u16,
+    /// `/RELEASE`: write the PE checksum.
+    pub checksum: bool,
+    /// `/Brepro`: the timestamps are a hash of the image.
+    pub repro: bool,
+    /// `/FUNCTIONPADMIN`: bytes before each hot-patchable code section.
+    pub function_pad_min: u32,
+    /// `/DEPENDENTLOADFLAG`: the load configuration's DependentLoadFlags.
+    pub dependent_load_flags: Option<u16>,
+    /// `/FORCE:UNRESOLVED`: undefined symbols warn and resolve to zero.
+    pub force_unresolved: bool,
+    /// `/FORCE:MULTIPLE`: duplicate definitions warn; the first wins.
+    pub force_multiple: bool,
+    /// `/ORDER`: COMDAT leaders laid out first, in this order.
+    pub order: Vec<String>,
+    /// `/NODBGDIRMERGE`: the debug directory in its own `.cvinfo` section.
+    pub separate_debug_directory: bool,
+    /// `/BUILD-ID`: a CodeView record even without a PDB.
+    pub build_id: bool,
+    /// lld-link: a DLL's entry point (`_DllMainCRTStartup` by default) must
+    /// be defined unless `/NOENTRY`.
+    pub require_entry: bool,
     pub call_graph_profile_sort: bool,
     pub call_graph_order: Vec<bald_call_graph_types::NamedCallGraphEdge>,
     pub guard_cf: bool,
@@ -283,9 +312,23 @@ impl Default for PeOptions {
             incremental_archives: None,
             incremental_reserve_scales: Vec::new(),
             cet_compat: false,
+            ex_dll_characteristics: 0,
             fixed: false,
             dynamic_base: true,
             nx_compat: true,
+            high_entropy_va: true,
+            file_characteristics: 0,
+            dll_characteristics: 0,
+            checksum: false,
+            repro: false,
+            function_pad_min: 0,
+            dependent_load_flags: None,
+            force_unresolved: false,
+            force_multiple: false,
+            order: Vec::new(),
+            separate_debug_directory: false,
+            build_id: false,
+            require_entry: false,
             call_graph_profile_sort: true,
             call_graph_order: Vec::new(),
             guard_cf: false,
@@ -726,6 +769,17 @@ pub struct DebugPlan {
     pub object_digests: Vec<[u8; 16]>,
     /// The CodeView path validated while the debug section was planned.
     pub pdb_path: String,
+    /// The extended DLL characteristics record's value, at `cet_off`.
+    pub ex_characteristics: u32,
+    /// A `/BUILD-ID` CodeView record with no PDB behind it.
+    pub build_id_only: bool,
+}
+
+impl DebugPlan {
+    /// Whether the CodeView record names a PDB this link writes.
+    pub fn has_pdb(&self) -> bool {
+        self.record_size != 0 && !self.build_id_only
+    }
 }
 
 /// Import metadata contributed by a traditional GNU/MinGW import library.
@@ -749,6 +803,8 @@ pub struct LinkOutput {
     pub exports: Vec<ExportSymbol>,
     /// The `/LLDMAP` text, when `PeOptions::map_names` asked for it.
     pub map: Option<Vec<u8>>,
+    /// Diagnostics the link survived (`/FORCE`), for the driver to report.
+    pub warnings: Vec<String>,
 }
 
 /// Where an input section landed: (out-section index, offset within it).

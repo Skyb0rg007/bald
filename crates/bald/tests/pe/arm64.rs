@@ -577,6 +577,7 @@ fn delayed_imports_preserve_arm64_integer_vector_and_indirect_result_arguments()
         .args([
             "--no-fork",
             "/DLL",
+            "/NOENTRY",
             "/EXPORT:sum",
             "/EXPORT:mixed,@7,NONAME",
             "/EXPORT:aggregate",
@@ -620,6 +621,7 @@ int entry(void){
         .args([
             "--no-fork",
             "/ENTRY:entry",
+            "/SUBSYSTEM:CONSOLE",
             "--section-alignment=16384",
             "/DELAYLOAD:delay-provider.dll",
             "/OPT:REF,ICF",

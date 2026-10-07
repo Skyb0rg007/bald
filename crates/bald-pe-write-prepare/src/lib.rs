@@ -85,7 +85,13 @@ pub struct ExportOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub struct SyntheticOptions<'a> {
-    pub cet_compat: bool,
+    /// The extended DLL characteristics record (CET_COMPAT is 1); zero
+    /// writes none.
+    pub ex_dll_characteristics: u32,
+    /// `/BUILD-ID`: a CodeView record even without a PDB.
+    pub build_id: bool,
+    /// `/NODBGDIRMERGE`: the debug directory in its own `.cvinfo` section.
+    pub separate_debug_directory: bool,
     pub guard_cf: bool,
     pub timestamp: u32,
     pub machine: u16,

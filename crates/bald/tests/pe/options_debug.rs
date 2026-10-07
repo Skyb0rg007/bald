@@ -1,6 +1,7 @@
 //! Windows PE/COFF option and debug-information tests.
 
 mod auto_import;
+mod lld_link_options;
 mod lto;
 
 use bald_test_support_base::elf_core::output_ok;
@@ -194,7 +195,13 @@ fn msvc_precompiled_types_survive_archive_relocation() {
     let image = t.path("pch.exe");
     let pdb = t.path("pch.pdb");
     run(Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "/entry:entry", "/nodefaultlib", "/debug:full"])
+        .args([
+            "--no-fork",
+            "/entry:entry",
+            "/subsystem:console",
+            "/nodefaultlib",
+            "/debug:full",
+        ])
         .arg(format!("/out:{}", image.display()))
         .arg(format!("/pdb:{}", pdb.display()))
         .arg(t.path("consumer.obj"))
@@ -255,6 +262,7 @@ fn msvc_type_server_pdb_survives_archive_relocation() {
             "--no-fork",
             "/machine:x64",
             "/entry:entry",
+            "/subsystem:console",
             "/nodefaultlib",
             "/debug:full",
         ])
@@ -804,6 +812,7 @@ fn failed_image_or_pdb_write_cleans_up_both_outputs() {
                     "--no-fork",
                     "/machine:x64",
                     "/entry:entry",
+                    "/subsystem:console",
                     "/nodefaultlib",
                     "/debug:full",
                 ])

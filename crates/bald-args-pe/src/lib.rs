@@ -79,6 +79,63 @@ pub struct PeArgs {
     /// `-nostdlib`: suppress libraries requested by COFF `/DEFAULTLIB:`
     /// directives.
     pub no_default_libraries: bool,
+    /// An lld-link (MSVC-style) invocation rather than a GNU/MinGW one: the
+    /// program is named `lld-link` or `link`, or the command line uses a
+    /// recognised `/option`. Selects lld-link's defaults (see `pe_defaults`).
+    pub lld_link: bool,
+    /// `/TSAWARE[:NO]`; `None` is lld-link's default (on for EXEs).
+    pub terminal_server_aware: Option<bool>,
+    /// `/HIGHENTROPYVA[:NO]` (on by default for 64-bit images).
+    pub high_entropy_va: bool,
+    /// `/ALLOWBIND[:NO]`, `/ALLOWISOLATION[:NO]`, `/APPCONTAINER[:NO]`,
+    /// `/INTEGRITYCHECK[:NO]`.
+    pub allow_bind: bool,
+    pub allow_isolation: bool,
+    pub app_container: bool,
+    pub integrity_check: bool,
+    /// `/SWAPRUN:CD` and `/SWAPRUN:NET`.
+    pub swaprun_cd: bool,
+    pub swaprun_net: bool,
+    /// `/DRIVER`, `/DRIVER:WDM` and `/DRIVER:UPONLY`.
+    pub driver: bool,
+    pub driver_wdm: bool,
+    pub driver_uponly: bool,
+    /// `/RELEASE`: write the PE checksum.
+    pub release: bool,
+    /// `/Brepro`: the COFF timestamp is a hash of the image.
+    pub repro: bool,
+    /// `/FUNCTIONPADMIN[:N]`: padding before each hot-patchable function.
+    pub function_pad_min: Option<u32>,
+    /// `/DEPENDENTLOADFLAG:N`: the load configuration's DependentLoadFlags.
+    pub dependent_load_flags: Option<u16>,
+    /// Extended DLL characteristics beyond `/CETCOMPAT`: `/CETCOMPATSTRICT`
+    /// (0x2), `/CETIPVALIDATIONRELAXED` (0x4), `/CETDYNAMICAPISINPROC` (0x8)
+    /// and `/HOTPATCHCOMPATIBLE` (0x80).
+    pub ex_dll_characteristics: u32,
+    /// `/FORCE:UNRESOLVED`: undefined symbols are warnings and resolve to 0.
+    pub force_unresolved: bool,
+    /// `/FORCE:MULTIPLE`: duplicate definitions are warnings; the first wins.
+    pub force_multiple: bool,
+    /// `/FORCE:MULTIPLERES`: duplicate resources are warnings.
+    pub force_multiple_res: bool,
+    /// `/WHOLEARCHIVE` without a library: every input archive is whole.
+    pub whole_archive_all: bool,
+    /// `/ORDER:@file`: COMDAT leader names in the order to lay them out.
+    pub order: Vec<String>,
+    /// `/NOIMPLIB`: write no import library.
+    pub no_implib: bool,
+    /// `/INCLUDEOPTIONAL:sym`: roots that are pulled only from a library.
+    pub include_optional: Vec<String>,
+    /// `/INCLUDEGLOB:pattern`: root every known symbol the glob matches.
+    pub include_glob: Vec<String>,
+    /// `/DISCARD-SECTION:name`: input sections dropped by exact name.
+    pub discard_sections: Vec<String>,
+    /// `/NODBGDIRMERGE`: the debug directory goes in its own `.cvinfo`.
+    pub no_dbg_dir_merge: bool,
+    /// `/BUILD-ID`: a CodeView record even without a PDB.
+    pub build_id: bool,
+    /// `/LINKREPROFULLPATHRSP:file`: list the inputs by absolute path.
+    pub full_path_rsp: Option<PathBuf>,
 }
 
 impl Default for PeArgs {
@@ -140,6 +197,35 @@ impl Default for PeArgs {
             definitions: Vec::new(),
             large_address_aware: true,
             no_default_libraries: false,
+            lld_link: false,
+            terminal_server_aware: None,
+            high_entropy_va: true,
+            allow_bind: true,
+            allow_isolation: true,
+            app_container: false,
+            integrity_check: false,
+            swaprun_cd: false,
+            swaprun_net: false,
+            driver: false,
+            driver_wdm: false,
+            driver_uponly: false,
+            release: false,
+            repro: false,
+            function_pad_min: None,
+            dependent_load_flags: None,
+            ex_dll_characteristics: 0,
+            force_unresolved: false,
+            force_multiple: false,
+            force_multiple_res: false,
+            whole_archive_all: false,
+            order: Vec::new(),
+            no_implib: false,
+            include_optional: Vec::new(),
+            include_glob: Vec::new(),
+            discard_sections: Vec::new(),
+            no_dbg_dir_merge: false,
+            build_id: false,
+            full_path_rsp: None,
         }
     }
 }

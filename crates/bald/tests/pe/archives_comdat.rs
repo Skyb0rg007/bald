@@ -795,7 +795,12 @@ fn nonadjacent_static_comdat_leaders_remain_object_local() {
     ));
     let output = t.path("static-comdats.exe");
     run(Command::new(bald_executable())
-        .args(["--no-fork", "/OPT:REF,ICF", "/ENTRY:mainCRTStartup"])
+        .args([
+            "--no-fork",
+            "/OPT:REF,ICF",
+            "/ENTRY:mainCRTStartup",
+            "/SUBSYSTEM:CONSOLE",
+        ])
         .arg(format!("/OUT:{}", output.display()))
         .args(&objects));
     assert_runs_42(&output);
@@ -834,7 +839,7 @@ shared_type: .long 22
         for gc in [false, true] {
             let output = t.path(&format!("rtti-{tag}-{gc}.exe"));
             let mut cmd = Command::new(bald_executable());
-            cmd.args(["--no-fork", "/ENTRY:mainCRTStartup"])
+            cmd.args(["--no-fork", "/ENTRY:mainCRTStartup", "/SUBSYSTEM:CONSOLE"])
                 .arg(format!("/OUT:{}", output.display()))
                 .args([a, b, &main]);
             if gc {
@@ -939,6 +944,7 @@ fn parallel_comdat_and_reachability_match_serial_on_a_large_cyclic_graph() {
             .args([
                 "--no-fork",
                 "/ENTRY:mainCRTStartup",
+                "/SUBSYSTEM:CONSOLE",
                 "/OPT:REF,NOICF",
                 "/TIMESTAMP:0",
             ])
@@ -995,7 +1001,7 @@ fn archive_prefetch_ignores_unused_malformed_members_but_rejects_selected_ones()
             let mut command = Command::new(bald_executable());
             command
                 .env("RAYON_NUM_THREADS", threads.to_string())
-                .args(["--no-fork", "/ENTRY:entry"])
+                .args(["--no-fork", "/ENTRY:entry", "/SUBSYSTEM:CONSOLE"])
                 .arg(format!("/OUT:{}", t.path("prefetch.exe").display()))
                 .args([&root, &library]);
             if selected {

@@ -37,6 +37,13 @@ fn name(bytes: &[u8], at: &mut usize) -> Option<Name> {
     Some(Name::String(chars))
 }
 
+fn describe(name: &Name) -> String {
+    match name {
+        Name::Id(id) => id.to_string(),
+        Name::String(chars) => String::from_utf16_lossy(chars),
+    }
+}
+
 fn named_entry<'a>(
     out: &mut [u8],
     strings: &mut Vec<(usize, &'a [u16])>,
@@ -81,9 +88,18 @@ fn entry(out: &mut [u8], at: usize, id: u16, offset: usize, child: bool) -> Opti
     Some(())
 }
 
-pub(super) fn object(inputs: &[Vec<u8>], machine: u16, timestamp: u32) -> Option<Vec<u8>> {
+/// Each repeated resource key keeps its first definition and adds a
+/// description, naming both inputs as lld-link does, to `duplicates`.
+pub(super) fn object(
+    inputs: &[Vec<u8>],
+    names: &[std::path::PathBuf],
+    machine: u16,
+    timestamp: u32,
+    duplicates: &mut Vec<String>,
+) -> Option<Vec<u8>> {
     let mut types: BTreeMap<Name, Names<'_>> = BTreeMap::new();
-    for bytes in inputs {
+    let mut owners: BTreeMap<String, usize> = BTreeMap::new();
+    for (input, bytes) in inputs.iter().enumerate() {
         // The canonical null resource header distinguishes .res from COFF.
         if bytes.get(..32)?
             != [
@@ -113,15 +129,26 @@ pub(super) fn object(inputs: &[Vec<u8>], machine: u16, timestamp: u32) -> Option
             let language = u16_at(header, pos + 6)?;
             let end = start.checked_add(size)?;
             let data = bytes.get(start..end)?;
-            if types
-                .entry(typ)
-                .or_default()
-                .entry(name)
-                .or_default()
-                .insert(language, data)
-                .is_some()
-            {
-                return None; // Let the SDK diagnose duplicate resource keys.
+            let key = format!(
+                "type {}/name {}/language {language}",
+                describe(&typ),
+                describe(&name)
+            );
+            let languages = types.entry(typ).or_default().entry(name).or_default();
+            if let std::collections::btree_map::Entry::Vacant(slot) = languages.entry(language) {
+                slot.insert(data);
+                owners.insert(key, input);
+            } else {
+                let name = |index: usize| {
+                    names
+                        .get(index)
+                        .map_or_else(String::new, |path| path.display().to_string())
+                };
+                duplicates.push(format!(
+                    "duplicate resource: {key}, in {} and in {}",
+                    name(owners[&key]),
+                    name(input)
+                ));
             }
             at = align4(end)?;
             if at > bytes.len() && end != bytes.len() {
@@ -273,6 +300,13 @@ mod tests {
             .collect();
         assert_eq!(actual, expected);
         assert_eq!(parsed.relocs(0).count(), 2);
+    }
+
+    /// `super::object` for unnamed inputs, `None` on a duplicate resource.
+    fn object(inputs: &[Vec<u8>], machine: u16, timestamp: u32) -> Option<Vec<u8>> {
+        let mut duplicates = Vec::new();
+        let object = super::object(inputs, &[], machine, timestamp, &mut duplicates);
+        object.filter(|_| duplicates.is_empty())
     }
 
     #[test]

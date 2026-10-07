@@ -6,7 +6,7 @@
 
 mod joined;
 mod lto;
-use bald_args_pe_options::pe;
+use bald_args_pe_options::slash;
 
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
@@ -61,10 +61,7 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     argv: &mut joined::JoinedValues<'_, 'arg, I>,
 ) -> Result<OptionsOutcome<'arg>> {
     let mut state = ParseState::default();
-    let mut native_subsystem = false;
-    let mut explicit_os_version = false;
-    let mut explicit_ref = false;
-    let mut explicit_icf = false;
+    let mut pe_flags = slash::Flags::default();
 
     while let Some(arg) = argv.next() {
         // Neither '-' nor '/' (PE's slash options): only an input file. Take
@@ -97,89 +94,22 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             continue;
         }
         if lto::handle(arg, argv, &mut state)? {
+            state.pe.lld_link |= arg.starts_with('/');
             continue;
         }
-        if pe::handle(arg, &mut state)? {
-            let key = arg[1..].split(':').next().unwrap_or("");
-            native_subsystem |= key.eq_ignore_ascii_case("subsystem");
-            explicit_os_version |= key.eq_ignore_ascii_case("osversion");
-            continue;
-        }
-        if let Some(options) = strip_prefix_ignore_case(arg, "/opt:")
-            .or_else(|| strip_prefix_ignore_case(arg, "-opt:"))
-        {
-            for option in options.split(',') {
-                if option.eq_ignore_ascii_case("ref") {
-                    state.elf_layout.gc_sections = true;
-                    explicit_ref = true;
-                } else if option.eq_ignore_ascii_case("noref") {
-                    state.elf_layout.gc_sections = false;
-                    explicit_ref = true;
-                } else if option.eq_ignore_ascii_case("icf") {
-                    state.common.icf = bald_args_common::IcfArg::All;
-                    explicit_icf = true;
-                } else if option.eq_ignore_ascii_case("safeicf") {
-                    state.common.icf = bald_args_common::IcfArg::Safe;
-                    explicit_icf = true;
-                } else if option.eq_ignore_ascii_case("noicf") {
-                    state.common.icf = Default::default();
-                    explicit_icf = true;
-                } else if option.eq_ignore_ascii_case("nolldtailmerge") {
-                    // PE string tail merging is disabled.
-                } else if let Some(level) = option.to_ascii_lowercase().strip_prefix("lldlto=") {
-                    lto::handle(
-                        &format!("--lto-O{level}"),
-                        &mut std::iter::empty(),
-                        &mut state,
-                    )?;
-                } else {
-                    bail!(
-                        "/OPT:{option} is not implemented for PE/COFF; supported values are REF, NOREF, ICF, SAFEICF, NOICF"
-                    );
-                }
-            }
-            continue;
-        }
-        // Keep slash-form recognition narrow so ordinary absolute Unix paths
-        // such as `/tmp/input.obj` remain input filenames.
-        if let Some(value) = strip_prefix_ignore_case(arg, "/export:") {
-            if value.is_empty() {
-                bail!("/EXPORT: requires an export specification");
-            }
-            state.pe.exports.push(value.to_string());
-            continue;
-        }
-        if let Some(value) = strip_prefix_ignore_case(arg, "/def:") {
-            if value.is_empty() {
-                bail!("/DEF: requires a module-definition path");
-            }
-            state.pe.definitions.push(PathBuf::from(value));
-            state.input.inputs.push(Input {
-                kind: InputKind::File(value.into()),
-                direct: false,
-                as_needed: state.input.as_needed,
-                weak: false,
-                whole_archive: state.input.whole_archive,
-                link_static: state.input.link_static,
-                binary: state.input.binary_format,
-                lazy: state.input.lazy_objects,
-            });
+        if slash::handle(arg, &mut state, diagnostics, &mut pe_flags)? {
             continue;
         }
         // Any other slash form is an absolute path.
         if !arg.starts_with('-') {
+            slash::check_input(arg)?;
             state.input.push_file(arg);
             continue;
         }
         // One dash or two: the same option either way.
         let canonical = canonical_option(arg);
         let arg = canonical.as_deref().unwrap_or(arg);
-        explicit_os_version |= matches!(
-            arg.split('=').next(),
-            Some("--major-os-version" | "--minor-os-version")
-        );
-        explicit_ref |= matches!(arg, "--gc-sections" | "--no-gc-sections");
-        explicit_icf |= arg.starts_with("--icf");
+        pe_flags.gnu_option(arg);
         match bald_args_parse_a::handle(
             diagnostics,
             arg,
@@ -237,41 +167,8 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             },
         )?;
     }
-    if native_subsystem && !explicit_os_version {
-        state.pe.os_version = state.pe.subsystem_version;
-    }
-    anyhow::ensure!(
-        !(state.pe.fixed && state.pe.dynamic_base == Some(true)),
-        "/FIXED must not be specified with /DYNAMICBASE"
-    );
-    if state.pe.profile {
-        if !explicit_ref {
-            state.elf_layout.gc_sections = true;
-        }
-        if !explicit_icf {
-            state.common.icf = Default::default();
-        }
-    }
-    if state.pe.debug && state.pe.pdb.is_none() {
-        state.pe.pdb = Some(state.common.output.with_extension("pdb"));
-    }
-    // lld-link: a map without a file name goes beside the output, as `.map`.
-    for map in [&mut state.pe.lld_map, &mut state.pe.map]
-        .into_iter()
-        .flatten()
-    {
-        if map.as_os_str().is_empty() {
-            *map = state.common.output.with_extension("map");
-        }
-    }
+    slash::finish(&mut state, pe_flags)?;
     Ok(ControlFlow::Continue(state))
-}
-
-/// `arg` without `prefix`, compared ASCII-case-insensitively.
-fn strip_prefix_ignore_case<'a>(arg: &'a str, prefix: &str) -> Option<&'a str> {
-    arg.get(..prefix.len())
-        .filter(|head| head.eq_ignore_ascii_case(prefix))
-        .map(|_| &arg[prefix.len()..])
 }
 
 fn print_text(request: PrintRequest) -> String {

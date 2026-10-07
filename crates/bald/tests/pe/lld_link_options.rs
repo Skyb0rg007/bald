@@ -1,0 +1,941 @@
+//! lld-link's options and defaults, run as `lld-link` and compared with the
+//! real lld-link where it is installed.
+
+use bald_test_support_base::bald_executable;
+use bald_test_support_pe::pe::*;
+use std::{fs, path::Path, process::Command};
+
+/// The PE header fields lld-link's options set.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+struct Headers {
+    timestamp: u32,
+    characteristics: u16,
+    image_base: u64,
+    checksum: u32,
+    subsystem: u16,
+    dll_characteristics: u16,
+}
+
+fn headers(image: &Path) -> Headers {
+    let bytes = fs::read(image).unwrap();
+    let u16_at = |at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
+    let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let coff = u32_at(0x3c) as usize + 4;
+    let optional = coff + 20;
+    Headers {
+        timestamp: u32_at(coff + 4),
+        characteristics: u16_at(coff + 18),
+        image_base: u64::from_le_bytes(bytes[optional + 24..optional + 32].try_into().unwrap()),
+        checksum: u32_at(optional + 64),
+        subsystem: u16_at(optional + 68),
+        dll_characteristics: u16_at(optional + 70),
+    }
+}
+
+/// The debug directory as llvm-readobj prints it, without the addresses
+/// that differ between linkers.
+fn debug_directory(image: &Path) -> String {
+    readobj(&["--coff-debug-directory"], image)
+        .lines()
+        .filter(|line| {
+            ![
+                "AddressOfRawData",
+                "PointerToRawData",
+                "TimeDateStamp",
+                "PDBGUID",
+                "File:",
+            ]
+            .iter()
+            .any(|field| line.contains(field))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+struct Inputs {
+    t: P,
+    dll: std::path::PathBuf,
+    exe: std::path::PathBuf,
+}
+
+fn inputs() -> Option<Inputs> {
+    if !tools() {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return None;
+    }
+    let t = P::new();
+    let dll = t.cc("api.c", "int api(int x){ return x + 1; }\n");
+    let exe = t.cc("main.c", "int main(void){ return 42; }\n");
+    Some(Inputs { t, dll, exe })
+}
+
+/// Link with Bald as `lld-link`, and with lld-link when it is installed.
+fn link_both(t: &P, name: &str, args: &[&str], input: &Path) -> (Headers, Option<Headers>) {
+    let bald = t.path(&format!("{name}.bald"));
+    run(bald_as_lld_link(t.dir.path())
+        .args(["/nologo", "/nodefaultlib", "/timestamp:0"])
+        .args(args)
+        .arg(format!("/out:{}", bald.display()))
+        .arg(input));
+    let lld = has("lld-link").then(|| {
+        let lld = t.path(&format!("{name}.lld"));
+        run(Command::new("lld-link")
+            .args(["/nologo", "/nodefaultlib", "/timestamp:0"])
+            .args(args)
+            .arg(format!("/out:{}", lld.display()))
+            .arg(input));
+        assert_eq!(
+            debug_directory(&bald),
+            debug_directory(&lld),
+            "debug directories differ for {args:?}"
+        );
+        headers(&lld)
+    });
+    (headers(&bald), lld)
+}
+
+const TERMINAL_SERVER_AWARE: u16 = 0x8000;
+const HIGH_ENTROPY_VA: u16 = 0x20;
+
+/// lld-link marks EXEs Terminal Server aware, bases 64-bit DLLs at
+/// 0x180000000, and gives a DLL without /SUBSYSTEM the GUI subsystem. A
+/// GNU-style (MinGW) command line keeps GNU ld's defaults.
+#[test]
+fn lld_link_defaults_differ_from_gnu_defaults() {
+    let Some(Inputs { t, dll, exe }) = inputs() else {
+        return;
+    };
+    let (image, lld) = link_both(&t, "exe", &["/entry:main"], &exe);
+    assert_eq!(image.image_base, 0x1_4000_0000);
+    assert_eq!(image.subsystem, 3);
+    assert_ne!(image.dll_characteristics & TERMINAL_SERVER_AWARE, 0);
+    assert_eq!(Some(image), lld.or(Some(image)));
+
+    let (image, lld) = link_both(&t, "dll", &["/dll", "/noentry", "/export:api"], &dll);
+    assert_eq!(image.image_base, 0x1_8000_0000);
+    assert_eq!(image.subsystem, 2);
+    assert_eq!(image.dll_characteristics & TERMINAL_SERVER_AWARE, 0);
+    assert_eq!(Some(image), lld.or(Some(image)));
+
+    // An explicit /BASE and /SUBSYSTEM still win.
+    let (image, _) = link_both(
+        &t,
+        "based",
+        &["/dll", "/noentry", "/base:0x10000000", "/subsystem:console"],
+        &dll,
+    );
+    assert_eq!((image.image_base, image.subsystem), (0x1000_0000, 3));
+
+    // WinMain alone infers the GUI subsystem; no entry function, no subsystem.
+    let gui = t.cc(
+        "gui.c",
+        "int WinMain(void*a,void*b,char*c,int d){ return 0; }\n",
+    );
+    let (image, lld) = link_both(&t, "gui", &["/entry:WinMain"], &gui);
+    assert_eq!(image.subsystem, 2);
+    assert_eq!(Some(image), lld.or(Some(image)));
+    let none = t.cc("none.c", "int entry(void){ return 0; }\n");
+    let error = run_err(
+        bald_as_lld_link(t.dir.path())
+            .args(["/entry:entry", "/nodefaultlib"])
+            .arg(format!("/out:{}", t.path("none.exe").display()))
+            .arg(&none),
+    );
+    assert!(error.contains("subsystem must be defined"), "{error}");
+
+    // GNU-style links, and command lines mixing GNU options with /options,
+    // keep the GNU defaults.
+    let gnu = t.path("gnu.dll");
+    run(bald("api", &gnu).arg("-shared").arg(&dll));
+    let image = headers(&gnu);
+    assert_eq!((image.image_base, image.subsystem), (0x1_4000_0000, 3));
+    let gnu_exe = t.path("gnu.exe");
+    run(bald("main", &gnu_exe).arg("/opt:ref").arg(&exe));
+    assert_eq!(
+        headers(&gnu_exe).dll_characteristics & TERMINAL_SERVER_AWARE,
+        0
+    );
+}
+
+/// lld-link requires a DLL's entry point, `_DllMainCRTStartup` unless
+/// /ENTRY names another, and /NOENTRY lifts that. GNU-style links keep
+/// GNU ld's leniency.
+#[test]
+fn dll_entry_point_must_be_defined_unless_noentry() {
+    let Some(Inputs { t, dll, .. }) = inputs() else {
+        return;
+    };
+    let link = |args: &[&str]| {
+        let mut command = bald_as_lld_link(t.dir.path());
+        command
+            .args(["/dll", "/nodefaultlib"])
+            .args(args)
+            .arg(format!("/out:{}", t.path("entry.dll").display()))
+            .arg(&dll);
+        command
+    };
+    let error = run_err(&mut link(&[]));
+    assert!(
+        error.contains("undefined symbol: _DllMainCRTStartup"),
+        "{error}"
+    );
+    let error = run_err(&mut link(&["/entry:missing"]));
+    assert!(error.contains("undefined symbol: missing"), "{error}");
+    run(&mut link(&["/noentry"]));
+    assert_eq!(
+        header_field(&t.path("entry.dll"), "AddressOfEntryPoint"),
+        "0x0"
+    );
+    run(&mut link(&["/entry:api"]));
+    // A slash-option command line from a non-lld-link program is lld-link's.
+    let error = run_err(
+        Command::new(bald_executable())
+            .args(["--no-fork", "/dll", "/nodefaultlib"])
+            .arg(format!("/out:{}", t.path("slash.dll").display()))
+            .arg(&dll),
+    );
+    assert!(error.contains("_DllMainCRTStartup"), "{error}");
+    // GNU-style: a DLL without an entry point links, entry 0.
+    run(Command::new(bald_executable())
+        .args(["--no-fork", "-shared", "-o"])
+        .arg(t.path("gnu.dll"))
+        .arg(&dll));
+}
+
+/// Each header flag lands where lld-link puts it.
+#[test]
+fn header_flags_match_lld_link() {
+    let Some(Inputs { t, dll, exe }) = inputs() else {
+        return;
+    };
+    let dll_args = ["/dll", "/noentry", "/export:api"];
+    // (options, linked as an EXE, expected Characteristics bits, expected
+    // DllCharacteristics bits set, cleared)
+    #[rustfmt::skip]
+    let cases: &[(&[&str], bool, u16, u16, u16)] = &[
+        (&["/allowbind:no"], false, 0, 0x0800, 0),
+        (&["/allowbind"], false, 0, 0, 0x0800),
+        (&["/allowisolation:no"], false, 0, 0x0200, 0),
+        (&["/appcontainer"], false, 0, 0x1000, 0),
+        (&["/appcontainer:no"], false, 0, 0, 0x1000),
+        (&["/integritycheck"], false, 0, 0x0080, 0),
+        (&["/integritycheck:no"], false, 0, 0, 0x0080),
+        (&["/swaprun:cd"], false, 0x0400, 0, 0),
+        (&["/swaprun:net"], false, 0x0800, 0, 0),
+        (&["/swaprun:cd,net"], false, 0x0c00, 0, 0),
+        (&["/driver"], false, 0, 0, 0x2000),
+        (&["/driver:wdm"], false, 0, 0x2000, 0),
+        (&["/driver:uponly"], false, 0x4000, 0, 0x2000),
+        (&["/driver:uponly,wdm"], false, 0x4000, 0x2000, 0),
+        (&["/highentropyva:no"], false, 0, 0, HIGH_ENTROPY_VA),
+        (&["/highentropyva"], false, 0, HIGH_ENTROPY_VA, 0),
+        (&["/highentropyva:no"], true, 0, TERMINAL_SERVER_AWARE, HIGH_ENTROPY_VA),
+        (&["/tsaware:no"], true, 0, HIGH_ENTROPY_VA, TERMINAL_SERVER_AWARE),
+        (&["/tsaware"], false, 0, 0, TERMINAL_SERVER_AWARE),
+        (&["/emittoolversioninfo"], false, 0, 0, 0),
+        (&["/emittoolversioninfo:no"], false, 0, 0, 0),
+    ];
+    for (index, &(options, as_exe, file_bits, set, clear)) in cases.iter().enumerate() {
+        let mut args: Vec<&str> = if as_exe {
+            vec!["/entry:main"]
+        } else {
+            dll_args.to_vec()
+        };
+        args.extend(options);
+        let input = if as_exe { &exe } else { &dll };
+        let (image, lld) = link_both(&t, &format!("flags{index}"), &args, input);
+        assert_eq!(image.characteristics & file_bits, file_bits, "{options:?}");
+        assert_eq!(image.dll_characteristics & set, set, "{options:?}");
+        assert_eq!(image.dll_characteristics & clear, 0, "{options:?}");
+        if let Some(lld) = lld {
+            assert_eq!(image, lld, "{options:?}");
+        }
+    }
+    // A driver with /SUBSYSTEM:NATIVE and lld-link's /DRIVER:WDM entry.
+    let driver = t.cc("driver.c", "long _NtProcessStartup(void*a){ return 0; }\n");
+    let (image, lld) = link_both(&t, "driver", &["/driver:wdm", "/subsystem:native"], &driver);
+    assert_eq!(image.subsystem, 1);
+    assert_ne!(image.dll_characteristics & 0x2000, 0);
+    if let Some(lld) = lld {
+        assert_eq!(image, lld);
+    }
+}
+
+/// The extended DLL characteristics travel in the debug directory, and
+/// /NODBGDIRMERGE and /BUILD-ID shape it as lld-link does.
+#[test]
+fn debug_directory_options_match_lld_link() {
+    let Some(Inputs { t, dll, exe }) = inputs() else {
+        return;
+    };
+    let dll_args = ["/dll", "/noentry", "/export:api"];
+    for (index, (options, value)) in [
+        (&["/cetcompatstrict"][..], "02000000"),
+        (&["/cetipvalidationrelaxed"][..], "04000000"),
+        (&["/cetdynamicapisinproc"][..], "08000000"),
+        (
+            &["/functionpadmin:6", "/hotpatchcompatible"][..],
+            "80000000",
+        ),
+        (
+            &[
+                "/cetcompat",
+                "/cetcompatstrict",
+                "/cetipvalidationrelaxed",
+                "/cetdynamicapisinproc",
+            ][..],
+            "0F000000",
+        ),
+        (
+            &["/cetcompat", "/cetcompatstrict", "/cetcompatstrict:no"][..],
+            "01000000",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let args: Vec<&str> = dll_args.iter().chain(options).copied().collect();
+        link_both(&t, &format!("ex{index}"), &args, &dll);
+        let directory = readobj(
+            &["--coff-debug-directory"],
+            &t.path(&format!("ex{index}.bald")),
+        );
+        assert!(
+            directory.contains("ExtendedDLLCharacteristics") && directory.contains(value),
+            "{options:?}:\n{directory}"
+        );
+    }
+    let error = run_err(
+        bald_as_lld_link(t.dir.path())
+            .args(dll_args)
+            .arg("/hotpatchcompatible")
+            .arg(format!("/out:{}", t.path("hot.dll").display()))
+            .arg(&dll),
+    );
+    assert!(
+        error.contains("requires at least 6 bytes of /functionpadmin"),
+        "{error}"
+    );
+
+    link_both(
+        &t,
+        "cvinfo",
+        &["/dll", "/noentry", "/cetcompat", "/nodbgdirmerge"],
+        &dll,
+    );
+    assert!(pe_has_section(&t.path("cvinfo.bald"), b".cvinfo"));
+    link_both(&t, "build-id", &["/entry:main", "/build-id"], &exe);
+    let directory = readobj(&["--coff-debug-directory"], &t.path("build-id.bald"));
+    assert!(directory.contains("CodeView"), "{directory}");
+    assert!(!t.path("build-id.pdb").exists());
+    link_both(&t, "no-build-id", &["/entry:main", "/build-id:no"], &exe);
+    assert!(
+        !readobj(&["--coff-debug-directory"], &t.path("no-build-id.bald")).contains("CodeView")
+    );
+}
+
+/// /RELEASE writes the PE checksum; /Brepro replaces the timestamps with a
+/// hash of the image, the same for the same inputs.
+#[test]
+fn release_checksum_and_brepro_timestamp() {
+    let Some(Inputs { t, exe, .. }) = inputs() else {
+        return;
+    };
+    let link = |name: &str, args: &[&str]| {
+        let image = t.path(name);
+        run(bald_as_lld_link(t.dir.path())
+            .args(["/entry:main", "/nodefaultlib"])
+            .args(args)
+            .arg(format!("/out:{}", image.display()))
+            .arg(&exe));
+        image
+    };
+    for args in [
+        &["/release"][..],
+        &["/release", "/debug"][..],
+        &["/release", "/Brepro"][..],
+    ] {
+        let image = link("release.exe", args);
+        let mut bytes = fs::read(&image).unwrap();
+        let at = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize + 24 + 64;
+        let stored = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        bytes[at..at + 4].fill(0);
+        let mut sum = 0u64;
+        for pair in bytes.chunks(2) {
+            sum += u64::from(pair[0]) | pair.get(1).map_or(0, |&b| u64::from(b) << 8);
+        }
+        while sum >> 16 != 0 {
+            sum = (sum & 0xffff) + (sum >> 16);
+        }
+        assert_eq!(stored, sum as u32 + bytes.len() as u32, "{args:?}");
+    }
+    assert_eq!(headers(&link("plain.exe", &[])).checksum, 0);
+
+    let first = headers(&link("repro1.exe", &["/Brepro", "/cetcompat"]));
+    let second = headers(&link("repro2.exe", &["/Brepro", "/cetcompat"]));
+    assert_ne!(first.timestamp, 0);
+    assert_eq!(first.timestamp, second.timestamp);
+    let directory = readobj(&["--coff-debug-directory"], &t.path("repro1.exe"));
+    assert!(
+        directory.contains(&format!("{:#X})", first.timestamp).replace("0X", "0x")),
+        "debug directory timestamps follow /Brepro:\n{directory}"
+    );
+    // The last of /Brepro and /TIMESTAMP wins.
+    assert_eq!(
+        headers(&link("stamped.exe", &["/Brepro", "/timestamp:7"])).timestamp,
+        7
+    );
+}
+
+/// /FORCE:UNRESOLVED and /FORCE:MULTIPLE turn errors into warnings: an
+/// undefined symbol is absolute zero, and the first definition wins, as
+/// lld-link links them.
+#[test]
+fn force_turns_unresolved_and_duplicate_symbols_into_warnings() {
+    let Some(Inputs { t, .. }) = inputs() else {
+        return;
+    };
+    let undefined = t.cc(
+        "undefined.c",
+        "extern int missing(void); extern int missing_data;\n\
+         int main(void){ return missing() + missing_data; }\n",
+    );
+    let first = t.cc("first.c", "int dup(void){ return 1; }\n");
+    // Unoptimized, so main calls its own object's (second) definition.
+    let second = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "second.c",
+        "int dup(void){ return 2; }\nint main(void){ return dup() + 1; }\n",
+        &["-O0"],
+    );
+    let link = |name: &str, args: &[&str], inputs: &[&Path]| {
+        let image = t.path(name);
+        let output = bald_as_lld_link(t.dir.path())
+            .args(["/entry:main", "/nodefaultlib", "/timestamp:0"])
+            .args(args)
+            .arg(format!("/out:{}", image.display()))
+            .args(inputs)
+            .output()
+            .unwrap();
+        (image, output)
+    };
+    let (_, output) = link("strict.exe", &[], &[&undefined]);
+    assert!(!output.status.success());
+    for force in ["/force:unresolved", "/force"] {
+        let (image, output) = link("unresolved.exe", &[force], &[&undefined]);
+        assert_ok(&output);
+        let warnings = stderr(&output);
+        assert!(
+            warnings.contains("undefined symbol `missing`")
+                && warnings.contains("undefined symbol `missing_data`"),
+            "{warnings}"
+        );
+        if has("lld-link") {
+            let lld = t.path("unresolved-lld.exe");
+            run(Command::new("lld-link")
+                .args(["/entry:main", "/nodefaultlib", "/timestamp:0", force])
+                .arg(format!("/out:{}", lld.display()))
+                .arg(&undefined));
+            let code = |image: &Path| pe_section_bytes(image, b".text");
+            assert_eq!(code(&image), code(&lld));
+        }
+    }
+    // /WX makes the warnings fatal.
+    let (_, output) = link("fatal.exe", &["/force:unresolved", "/wx"], &[&undefined]);
+    assert!(!output.status.success());
+
+    let (_, output) = link("duplicate.exe", &[], &[&first, &second]);
+    assert!(stderr(&output).contains("duplicate symbol `dup`"));
+    let (image, output) = link("multiple.exe", &["/force:multiple"], &[&first, &second]);
+    assert_ok(&output);
+    assert!(stderr(&output).contains("duplicate symbol `dup` defined in"));
+    // main calls the first definition, at the start of .text.
+    let text = pe_section_bytes(&image, b".text");
+    let call = text.iter().position(|&byte| byte == 0xe8).unwrap();
+    let displacement = i32::from_le_bytes(text[call + 1..call + 5].try_into().unwrap());
+    assert_eq!(call as i64 + 5 + i64::from(displacement), 0, "{text:02x?}");
+}
+
+/// /WHOLEARCHIVE links every member of a library, whether named alone or
+/// as /WHOLEARCHIVE:lib; /START-LIB objects link only when needed.
+#[test]
+fn wholearchive_and_lazy_objects() {
+    let Some(Inputs { t, exe, .. }) = inputs() else {
+        return;
+    };
+    const A: u64 = 0x5151_5151_a1a1_a1a1;
+    const B: u64 = 0x5252_5252_b2b2_b2b2;
+    let a = t.cc(
+        "a.c",
+        &format!("unsigned long long marker_a = {A:#x}ull;\n"),
+    );
+    let b = t.cc(
+        "b.c",
+        &format!("unsigned long long marker_b = {B:#x}ull;\n"),
+    );
+    let library = t.llvm_lib("markers.lib", &[&a, &b]);
+    let link = |name: &str, args: &[&str]| {
+        let image = t.path(name);
+        run(bald_as_lld_link(t.dir.path())
+            .args(["/entry:main", "/nodefaultlib"])
+            .args(args)
+            .arg(format!("/out:{}", image.display()))
+            .arg(&exe));
+        (file_has_u64(&image, A), file_has_u64(&image, B))
+    };
+    let lib = library.display().to_string();
+    assert_eq!(link("plain.exe", &[&lib]), (false, false));
+    let whole = format!("/wholearchive:{lib}");
+    assert_eq!(link("whole.exe", &[&whole]), (true, true));
+    assert_eq!(
+        link("whole-all.exe", &["/wholearchive", &lib]),
+        (true, true)
+    );
+    assert_eq!(link("whole-again.exe", &[&lib, &whole]), (true, true));
+    let a_path = a.display().to_string();
+    let b_path = b.display().to_string();
+    assert_eq!(
+        link(
+            "lazy.exe",
+            &[
+                "/start-lib",
+                &a_path,
+                &b_path,
+                "/end-lib",
+                "/include:marker_b"
+            ]
+        ),
+        (false, true)
+    );
+    assert_eq!(link("eager.exe", &[&a_path]), (true, false));
+    // GNU --whole-archive reaches PE links too.
+    let gnu = t.path("gnu.exe");
+    run(bald("main", &gnu)
+        .args(["--whole-archive"])
+        .arg(&library)
+        .arg("--no-whole-archive")
+        .arg(&exe));
+    assert!(file_has_u64(&gnu, A) && file_has_u64(&gnu, B));
+    let error = run_err(
+        bald_as_lld_link(t.dir.path())
+            .args(["/entry:main", "/end-lib"])
+            .arg(format!("/out:{}", t.path("stray.exe").display()))
+            .arg(&exe),
+    );
+    assert!(error.contains("stray /end-lib"), "{error}");
+}
+
+/// /ORDER:@file lays COMDAT functions out in the file's order, ahead of the
+/// rest, as lld-link does, and warns about names no COMDAT leads.
+#[test]
+fn order_file_lays_out_listed_comdats_first() {
+    let Some(Inputs { t, .. }) = inputs() else {
+        return;
+    };
+    let source = t.path("ordered.c");
+    fs::write(
+        &source,
+        "int fa(void){ return 1; }\nint fb(void){ return 2; }\nint fc(void){ return 3; }\n\
+         int main(void){ return fa() + fb() + fc(); }\n",
+    )
+    .unwrap();
+    let object = t.path("ordered.obj");
+    run(Command::new("clang")
+        .args([
+            "--target=x86_64-pc-windows-msvc",
+            "-O0",
+            "-ffunction-sections",
+            "-c",
+        ])
+        .arg(&source)
+        .arg("-o")
+        .arg(&object));
+    let order = t.path("order.txt");
+    fs::write(&order, "fc\nfa\nnot_a_function\n").unwrap();
+    let image = t.path("ordered.exe");
+    let map = t.path("ordered.map");
+    let output = bald_as_lld_link(t.dir.path())
+        .args(["/entry:main", "/nodefaultlib"])
+        .arg(format!("/order:@{}", order.display()))
+        .arg(format!("/out:{}", image.display()))
+        .arg(format!("/lldmap:{}", map.display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert_ok(&output);
+    assert!(stderr(&output).contains("missing symbol: not_a_function"));
+    let map = fs::read_to_string(&map).unwrap();
+    let address = |name: &str| {
+        let line = map
+            .lines()
+            .find(|line| line.split_whitespace().last() == Some(name))
+            .unwrap_or_else(|| panic!("{name} not in map:\n{map}"));
+        u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap()
+    };
+    assert!(address("fc") < address("fa"));
+    assert!(address("fa") < address("fb"));
+    assert!(address("fb") < address("main"));
+    let error = run_err(
+        bald_as_lld_link(t.dir.path())
+            .args(["/entry:main", "/order:order.txt"])
+            .arg(format!("/out:{}", image.display()))
+            .arg(&object),
+    );
+    assert!(error.contains("'@' missing"), "{error}");
+}
+
+/// Options the parser does not know fail as options, not as missing files;
+/// absolute paths that exist stay inputs. Options Bald recognises but
+/// cannot honour say so by name.
+#[test]
+fn unknown_and_unsupported_options_fail_by_name() {
+    let Some(Inputs { t, exe, .. }) = inputs() else {
+        return;
+    };
+    let link = |extra: &str| {
+        bald_as_lld_link(t.dir.path())
+            .args(["/entry:main", "/nodefaultlib", extra])
+            .arg(format!("/out:{}", t.path("options.exe").display()))
+            .arg(&exe)
+            .output()
+            .unwrap()
+    };
+    for (option, expected) in [
+        ("/bogusoption", "unknown option /bogusoption"),
+        ("/bogus-option:value", "unknown option /bogus-option"),
+        ("/stub:dos.exe", "option /stub is not supported by bald"),
+        (
+            "/thinlto-index-only",
+            "option /thinlto-index-only is not supported by bald",
+        ),
+        (
+            "/lldsavetemps",
+            "option /lldsavetemps is not supported by bald",
+        ),
+        (
+            "/lto-sample-profile:p",
+            "option /lto-sample-profile is not supported by bald",
+        ),
+    ] {
+        let output = link(option);
+        assert!(!output.status.success(), "{option}");
+        assert!(
+            stderr(&output).contains(expected),
+            "{option}: {}",
+            stderr(&output)
+        );
+    }
+    // An existing absolute path is an input, even one shaped like an option.
+    let absolute = std::path::absolute(&exe).unwrap();
+    assert_ok(
+        &bald_as_lld_link(t.dir.path())
+            .args(["/entry:main", "/nodefaultlib"])
+            .arg(format!("/out:{}", t.path("absolute.exe").display()))
+            .arg(&absolute)
+            .output()
+            .unwrap(),
+    );
+    // Options lld-link itself ignores are accepted, with lld-link's warning.
+    let output = link("/pdbstripped:x.pdb");
+    assert_ok(&output);
+    assert!(stderr(&output).contains("ignoring /pdbstripped"));
+    assert_ok(&link("/debugtype:cv,fixup"));
+}
+
+/// /INCLUDEOPTIONAL pulls a symbol only a library defines, /INCLUDEGLOB
+/// roots what a pattern matches, /DISCARD-SECTION drops sections by name,
+/// and /FUNCTIONPADMIN pads hot-patchable objects as lld-link does.
+#[test]
+fn include_discard_and_padding_options() {
+    let Some(Inputs { t, exe, .. }) = inputs() else {
+        return;
+    };
+    const A: u64 = 0x6161_6161_a1a1_a1a1;
+    const B: u64 = 0x6262_6262_b2b2_b2b2;
+    let a = t.cc(
+        "glob_a.c",
+        &format!("unsigned long long wanted_a = {A:#x}ull;\n"),
+    );
+    let b = t.cc(
+        "glob_b.c",
+        &format!("unsigned long long other_b = {B:#x}ull;\n"),
+    );
+    let library = t.llvm_lib("glob.lib", &[&a, &b]);
+    let link = |name: &str, args: &[&str], inputs: &[&Path]| {
+        let image = t.path(name);
+        run(bald_as_lld_link(t.dir.path())
+            .args(["/nodefaultlib", "/timestamp:0"])
+            .args(args)
+            .arg(format!("/out:{}", image.display()))
+            .args(inputs));
+        image
+    };
+    let image = link(
+        "optional.exe",
+        &[
+            "/entry:main",
+            "/includeoptional:other_b",
+            "/includeoptional:nowhere",
+        ],
+        &[&exe, &library],
+    );
+    assert!(!file_has_u64(&image, A) && file_has_u64(&image, B));
+    let image = link(
+        "glob.exe",
+        &["/entry:main", "/includeglob:wanted_*"],
+        &[&exe, &library],
+    );
+    assert!(file_has_u64(&image, A) && !file_has_u64(&image, B));
+
+    let sections = t.cc(
+        "sections.c",
+        "__attribute__((section(\".gone$a\"))) int gone = 5;\nint main(void){ return 0; }\n",
+    );
+    let image = link("kept.exe", &["/entry:main"], &[&sections]);
+    assert!(pe_has_section(&image, b".gone"));
+    let image = link(
+        "discarded.exe",
+        &["/entry:main", "/discard-section:.gone$a"],
+        &[&sections],
+    );
+    assert!(!pe_has_section(&image, b".gone"));
+    let referenced = t.cc(
+        "referenced.c",
+        "__attribute__((section(\".gone\"))) int gone = 5;\nint main(void){ return gone; }\n",
+    );
+    let error = run_err(
+        bald_as_lld_link(t.dir.path())
+            .args(["/entry:main", "/nodefaultlib", "/discard-section:.gone"])
+            .arg(format!("/out:{}", t.path("referenced.exe").display()))
+            .arg(&referenced),
+    );
+    assert!(error.contains("undefined symbol `gone`"), "{error}");
+
+    let hot = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "hot.c",
+        "int a(int x){ return x + 1; }\nint main(void){ return a(41); }\n",
+        &["-fms-hotpatch", "-g", "-gcodeview"],
+    );
+    let plain = link("unpadded.exe", &["/entry:main"], &[&hot]);
+    let padded = link(
+        "padded.exe",
+        &["/entry:main", "/functionpadmin:16"],
+        &[&hot],
+    );
+    let text = pe_section_bytes(&padded, b".text");
+    assert_eq!(&text[..16], &[0xcc; 16]);
+    assert_eq!(text[16..32], pe_section_bytes(&plain, b".text")[..16]);
+    if has("lld-link") {
+        let lld = t.path("padded-lld.exe");
+        run(Command::new("lld-link")
+            .args(["/entry:main", "/nodefaultlib", "/functionpadmin:16"])
+            .arg(format!("/out:{}", lld.display()))
+            .arg(&hot));
+        assert_eq!(text[..32], pe_section_bytes(&lld, b".text")[..32]);
+    }
+    // Objects not compiled for hot patching get no padding.
+    let image = link(
+        "not-hot.exe",
+        &["/entry:main", "/functionpadmin:16"],
+        &[&exe],
+    );
+    assert_ne!(pe_section_bytes(&image, b".text")[0], 0xcc);
+}
+
+/// A one-resource `.res` file: RCDATA `id`, US English, holding `data`.
+fn resource_file(data: &[u8], id: u16) -> Vec<u8> {
+    let mut out = vec![0, 0, 0, 0, 32, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0];
+    out.resize(32, 0);
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&32u32.to_le_bytes());
+    for value in [0xffff, 10, 0xffff, id] {
+        out.extend_from_slice(&u16::to_le_bytes(value));
+    }
+    out.extend_from_slice(&0u32.to_le_bytes()); // DataVersion
+    out.extend_from_slice(&0x30u16.to_le_bytes()); // MemoryFlags
+    out.extend_from_slice(&0x409u16.to_le_bytes()); // LanguageId
+    out.extend_from_slice(&[0; 8]); // Version, Characteristics
+    out.extend_from_slice(data);
+    out.resize(out.len().next_multiple_of(4), 0);
+    out
+}
+
+/// A resource two `.res` files define is lld-link's error, or with
+/// /FORCE:MULTIPLERES its warning, the first definition kept.
+#[test]
+fn force_multipleres_keeps_the_first_duplicate_resource() {
+    let Some(Inputs { t, exe, .. }) = inputs() else {
+        return;
+    };
+    fs::write(t.path("first.res"), resource_file(b"first-resource", 1)).unwrap();
+    fs::write(t.path("second.res"), resource_file(b"other-resource", 1)).unwrap();
+    let link = |args: &[&str]| {
+        bald_as_lld_link(t.dir.path())
+            .args(["/entry:main", "/nodefaultlib"])
+            .args(args)
+            .arg(format!("/out:{}", t.path("resources.exe").display()))
+            .arg(&exe)
+            .arg(t.path("first.res"))
+            .arg(t.path("second.res"))
+            .output()
+            .unwrap()
+    };
+    let output = link(&[]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("duplicate resource: type 10/name 1/language 1033"));
+    for force in ["/force:multipleres", "/force"] {
+        let output = link(&[force]);
+        assert_ok(&output);
+        assert!(stderr(&output).contains("warning: duplicate resource"));
+        let image = fs::read(t.path("resources.exe")).unwrap();
+        assert!(contains_bytes(&image, b"first-resource"));
+        assert!(!contains_bytes(&image, b"other-resource"));
+    }
+}
+
+/// /DEPENDENTLOADFLAG fills the load configuration's field, /ALIGNCOMM a
+/// common's alignment, /NOIMPLIB drops /IMPLIB, and /WINSYSROOT adds the
+/// toolchain's library directories as lld-link derives them.
+#[test]
+fn load_config_common_implib_and_sysroot_options() {
+    let Some(Inputs { t, exe, dll }) = inputs() else {
+        return;
+    };
+    let config = t.cc(
+        "config.c",
+        "typedef struct { unsigned Size; unsigned char rest[0x140 - 4]; } Config;\n\
+         const Config _load_config_used = { sizeof(Config) };\n\
+         int main(void){ return 0; }\n",
+    );
+    let link = |name: &str, args: &[&str], inputs: &[&Path]| {
+        let image = t.path(name);
+        let output = bald_as_lld_link(t.dir.path())
+            .args(["/nodefaultlib"])
+            .args(args)
+            .arg(format!("/out:{}", image.display()))
+            .args(inputs)
+            .output()
+            .unwrap();
+        assert_ok(&output);
+        (image, stderr(&output))
+    };
+    let (image, _) = link(
+        "flags.exe",
+        &["/entry:main", "/dependentloadflag:0x800"],
+        &[&config],
+    );
+    let dump = readobj(&["--coff-load-config"], &image);
+    assert!(dump.contains("DependentLoadFlags: 0x800"), "{dump}");
+    let (_, warnings) = link(
+        "noconfig.exe",
+        &["/entry:main", "/dependentloadflag:0x800"],
+        &[&exe],
+    );
+    assert!(
+        warnings.contains("_load_config_used not found"),
+        "{warnings}"
+    );
+
+    let commons = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "commons.c",
+        "int first; int second;\nint main(void){ return first + second; }\n",
+        &["-fcommon"],
+    );
+    // Two 4-byte commons, both 64-byte aligned: the later one starts at 64.
+    let bss_size = |args: &[&str]| {
+        let mut args = args.to_vec();
+        args.insert(0, "/entry:main");
+        let (image, _) = link("aligned.exe", &args, &[&commons]);
+        let sections = readobj(&["--sections"], &image);
+        let bss = sections.split("Name: .bss").nth(1).unwrap();
+        let size = bss.split("VirtualSize:").nth(1).unwrap();
+        hex(size.split_whitespace().next().unwrap())
+    };
+    assert_eq!(bss_size(&[]), 8);
+    assert_eq!(
+        bss_size(&["/aligncomm:first,6", "/aligncomm:second,6"]),
+        0x44
+    );
+
+    let implib = t.path("api.lib");
+    link(
+        "api.dll",
+        &[
+            "/dll",
+            "/noentry",
+            "/export:api",
+            &format!("/implib:{}", implib.display()),
+        ],
+        &[&dll],
+    );
+    assert!(implib.exists());
+    fs::remove_file(&implib).unwrap();
+    link(
+        "api.dll",
+        &[
+            "/dll",
+            "/noentry",
+            "/export:api",
+            "/noimplib",
+            &format!("/implib:{}", implib.display()),
+        ],
+        &[&dll],
+    );
+    assert!(!implib.exists());
+
+    // A library only the sysroot's Windows SDK directory holds.
+    let root = t.path("sysroot");
+    let sdk = root.join("Windows Kits/10/Lib/10.0.22000.0/um/x64");
+    fs::create_dir_all(&sdk).unwrap();
+    fs::create_dir_all(root.join("Windows Kits/10/Include/10.0.22000.0")).unwrap();
+    fs::create_dir_all(root.join("VC/Tools/MSVC/14.30.1/lib/x64")).unwrap();
+    const MARKER: u64 = 0x7171_7171_c3c3_c3c3;
+    let member = t.cc(
+        "sdk.c",
+        &format!("unsigned long long sdk_marker = {MARKER:#x}ull;\n"),
+    );
+    fs::copy(t.llvm_lib("sdk.lib", &[&member]), sdk.join("sdk.lib")).unwrap();
+    let (image, _) = link(
+        "sysroot.exe",
+        &[
+            "/entry:main",
+            &format!("/winsysroot:{}", root.display()),
+            "/include:sdk_marker",
+        ],
+        &[&exe, Path::new("sdk.lib")],
+    );
+    assert!(file_has_u64(&image, MARKER));
+}
+
+/// /REPRODUCE writes the reproduction archive and /LINKREPROFULLPATHRSP the
+/// inputs' absolute paths, one quoted path a line.
+#[test]
+fn reproduce_and_full_path_response_files() {
+    let Some(Inputs { t, exe, .. }) = inputs() else {
+        return;
+    };
+    let tar = t.path("repro.tar");
+    let rsp = t.path("inputs.rsp");
+    run(bald_as_lld_link(t.dir.path())
+        .args(["/entry:main", "/nodefaultlib"])
+        .arg(format!("/reproduce:{}", tar.display()))
+        .arg(format!("/linkreprofullpathrsp:{}", rsp.display()))
+        .arg(format!("/out:{}", t.path("repro.exe").display()))
+        .arg(&exe));
+    assert!(contains_bytes(&fs::read(&tar).unwrap(), b"main.obj"));
+    let absolute = std::path::absolute(&exe).unwrap();
+    assert_eq!(
+        fs::read_to_string(&rsp).unwrap(),
+        format!("\"{}\"\n", absolute.display())
+    );
+    let dir = t.path("linkrepro");
+    fs::create_dir(&dir).unwrap();
+    run(bald_as_lld_link(t.dir.path())
+        .args(["/entry:main", "/nodefaultlib"])
+        .arg(format!("/linkrepro:{}", dir.display()))
+        .arg(format!("/out:{}", t.path("repro.exe").display()))
+        .arg(&exe));
+    assert!(dir.join("repro.tar").is_file());
+}

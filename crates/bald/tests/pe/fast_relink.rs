@@ -19,6 +19,7 @@ fn incremental(t: &P, name: &str) -> Command {
         .args([
             "/incremental",
             "/entry:entry",
+            "/subsystem:console",
             "/nodefaultlib",
             "/debug:full",
         ])
@@ -1223,6 +1224,7 @@ fn link_nopdb(t: &P, objects: &[&Path]) -> Output {
             "--stats",
             "/incremental",
             "/entry:entry",
+            "/subsystem:console",
             "/nodefaultlib",
         ])
         .arg(format!("/out:{}", t.path("app.exe").display()))
@@ -1799,6 +1801,7 @@ fn cold_members_keep_initializer_entries_in_place() {
                 "--stats",
                 "/incremental",
                 "/entry:entry",
+                "/subsystem:console",
                 "/nodefaultlib",
                 "/merge:.CRT=.rdata",
             ])
@@ -1859,6 +1862,7 @@ fn new_static_initializers_take_spare_entries() {
                 "--stats",
                 "/incremental",
                 "/entry:entry",
+                "/subsystem:console",
                 "/nodefaultlib",
                 "/include:use_peer",
             ])
@@ -1928,6 +1932,7 @@ _load_config_used:
                 "--stats",
                 "/incremental",
                 "/entry:entry",
+                "/subsystem:console",
                 "/nodefaultlib",
                 "/guard:cf",
             ])
@@ -2121,7 +2126,13 @@ fn reserves_that_run_out_grow() {
     let grown = text_size(&t.path("app.exe"));
     // The same inputs linked afresh have the default reserve.
     let scratch = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "/incremental", "/entry:entry", "/nodefaultlib"])
+        .args([
+            "--no-fork",
+            "/incremental",
+            "/entry:entry",
+            "/subsystem:console",
+            "/nodefaultlib",
+        ])
         .arg(format!("/out:{}", t.path("scratch.exe").display()))
         .arg(&entry)
         .arg(t.path("helper.obj"))
@@ -2342,7 +2353,12 @@ fn stats_and_no_fork_leave_the_link_patchable() {
     let entry = |body: &str| t.cc("entry.c", body);
     let object = entry("int entry(void){return 1;}");
     let plain = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["/incremental", "/entry:entry", "/nodefaultlib"])
+        .args([
+            "/incremental",
+            "/entry:entry",
+            "/subsystem:console",
+            "/nodefaultlib",
+        ])
         .arg(format!("/out:{}", t.path("app.exe").display()))
         .arg(&object)
         .env_remove("BALD_CACHE")
@@ -2413,6 +2429,7 @@ fn incremental_links_keep_unreferenced_sections() {
                 "/incremental",
                 "/opt:ref",
                 "/entry:entry",
+                "/subsystem:console",
                 "/nodefaultlib",
             ])
             .arg(format!("/out:{}", t.path("app.exe").display()))
@@ -2503,6 +2520,7 @@ fn codegen_units_coming_and_going_patch() {
                 "--stats",
                 "/incremental",
                 "/entry:entry",
+                "/subsystem:console",
                 "/nodefaultlib",
                 "/debug:full",
             ])

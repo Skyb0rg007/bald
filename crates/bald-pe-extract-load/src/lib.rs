@@ -15,6 +15,7 @@ pub fn prepare<'a>(
     paths: &[std::path::PathBuf],
     datas: &[&'a [u8]],
     entry: &str,
+    lazy: &[bool],
     cache: &mut ExtractionCache<'a>,
     lto: &mut lto::Lto<'_, 'a>,
     phase: &mut dyn FnMut(&str),
@@ -50,7 +51,39 @@ pub fn prepare<'a>(
         let i = *indexed_inputs + offset;
         let d = datas[i];
         if let Some(archive) = archive {
-            parsed.push((i, archive?));
+            parsed.push((i, archive?, false));
+        } else if lazy.get(i).copied().unwrap_or(false)
+            && (coff::is_coff(d) || bald_llvm_lto::is_bitcode(d))
+        {
+            // A `/START-LIB` object: an archive of one member, indexed by its
+            // external definitions, as lld-link indexes lazy objects.
+            let name =
+                bald_input_name::stable_input_name(&paths[i].display().to_string()).into_owned();
+            let object = if coff::is_coff(d) {
+                Arc::new(coff::CoffObject::parse(name, d).map_err(bald_error::Error::into_anyhow)?)
+            } else {
+                lto.parse(name, d)?
+            };
+            let index = (object.symbols.iter().enumerate())
+                .filter(|(_, symbol)| {
+                    symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                        && (symbol.section_number != 0 || symbol.value != 0)
+                })
+                .map(|(at, _)| {
+                    let at = bald_coff_types::SymbolId::from_u32(at as u32);
+                    (object.symbol_name_at(at), 0)
+                })
+                .collect();
+            cached_objects.insert((i, 0), object.clone());
+            parsed.push((
+                i,
+                coff_archive::Archive {
+                    members: vec![(0, coff_archive::Member::Coff(d))],
+                    names: vec![std::borrow::Cow::Borrowed("")],
+                    index,
+                },
+                true,
+            ));
         } else if coff::is_coff(d) {
             object_slots.push(i);
         } else if bald_llvm_lto::is_bitcode(d) {
@@ -65,7 +98,7 @@ pub fn prepare<'a>(
     }
     let batch = parsed
         .iter()
-        .flat_map(|(_, ar)| {
+        .flat_map(|(_, ar, _)| {
             ar.index
                 .iter()
                 .map(|&(name, _)| std::borrow::Cow::Borrowed(name))
@@ -73,7 +106,7 @@ pub fn prepare<'a>(
         .collect();
     let mut ids = names.intern_all(batch).into_iter();
     ar_index.resize(ar_index.len().max(names.symbol_count()), None);
-    for (i, ar) in parsed {
+    for (i, ar, lazy_object) in parsed {
         for ((_, off), id) in ar.index.into_iter().zip(ids.by_ref()) {
             if ar_index[id].is_none() {
                 unchanged = unchanged && !missing_definers.contains(&id);
@@ -85,6 +118,7 @@ pub fn prepare<'a>(
             CachedArchive {
                 members: ar.members,
                 names: ar.names,
+                lazy_object,
             },
         );
     }

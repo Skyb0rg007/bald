@@ -21,6 +21,9 @@ pub struct CoffObject<'a> {
     pub sections: Vec<SectionHeader>,
     /// COMDAT choices already resolved against LTO selection objects.
     pub selected_comdats: Vec<Option<bool>>,
+    /// `/FUNCTIONPADMIN` bytes before each code section of a hot-patchable
+    /// object.
+    pub hotpatch_padding: u32,
     pub symbols: Vec<Symbol>,
     // Retain the validated raw table so rarely used auxiliary records remain
     // zero-copy and need no per-symbol storage.
@@ -327,6 +330,7 @@ impl<'a> CoffObject<'a> {
             sections,
             symbols,
             selected_comdats: Vec::new(),
+            hotpatch_padding: 0,
             symbol_records,
             symbol_size,
             defined_external_count,
@@ -425,6 +429,11 @@ impl<'a> CoffObject<'a> {
     #[inline]
     pub fn is_droppable_section(&self, index: usize) -> bool {
         self.droppable_sections[index] != 0
+    }
+
+    /// `/DISCARD-SECTION`: leave a section out of the image.
+    pub fn discard_section(&mut self, index: usize) {
+        self.droppable_sections[index] = 1;
     }
 
     fn string_at(&self, off: usize) -> &'a [u8] {

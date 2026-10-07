@@ -15,6 +15,9 @@ pub struct LoadedInputs<'link> {
     pub module_definition: Option<ModuleDefinition>,
     pub explicit_exports: Vec<String>,
     pub auto_import_names: Vec<String>,
+    /// lld-link's inferred subsystem, when the command line gave none and
+    /// the entry functions decide it.
+    pub subsystem: Option<u16>,
 }
 
 use bald_args_common::Input;
@@ -24,6 +27,24 @@ use bald_pe_write_plan::IcfMode;
 /// `/SUBSYSTEM:WINDOWS` (or GNU's `gui`) rather than a console image.
 pub fn is_gui_subsystem(subsystem: Option<&str>) -> bool {
     subsystem.is_some_and(|s| s.eq_ignore_ascii_case("windows") || s.eq_ignore_ascii_case("gui"))
+}
+
+/// The subsystem number a `/SUBSYSTEM` (or GNU `--subsystem`) name selects.
+pub fn subsystem_id(name: &str) -> Option<u16> {
+    Some(match name.to_ascii_lowercase().as_str() {
+        "native" => 1,
+        "windows" | "gui" => 2,
+        "console" => 3,
+        "posix" => 7,
+        "windowsce" => 9,
+        "efi_application" => 10,
+        "efi_boot_service_driver" => 11,
+        "efi_runtime_driver" => 12,
+        "efi_rom" => 13,
+        "xbox" => 14,
+        "boot_application" => 16,
+        _ => return None,
+    })
 }
 
 /// Format-neutral inputs the PE backend shares with the other drivers.
@@ -44,6 +65,8 @@ pub struct LinkRequest<'view, 'arg> {
     pub options: &'view PeArgs,
     /// GNU `-Map FILE`, which a PE link writes as `/LLDMAP:FILE` would.
     pub map_file: Option<&'view std::path::Path>,
+    /// Where the link reports what it survived (`/FORCE`, ignored options).
+    pub diagnostics: &'view bald_args_diagnostics::Diagnostics,
 }
 
 impl<'view> LinkRequest<'view, '_> {

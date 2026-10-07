@@ -53,6 +53,9 @@ pub struct CoffOptions {
     pub large_address_aware: bool,
     pub dll: bool,
     pub fixed: bool,
+    /// Further Characteristics bits: UP_SYSTEM_ONLY and the run-from-swap
+    /// flags.
+    pub characteristics: u16,
 }
 
 #[derive(Clone, Copy)]
@@ -60,6 +63,10 @@ pub struct OptionalHeaderOptions {
     pub guard_cf: bool,
     pub dynamic_base: bool,
     pub nx_compat: bool,
+    pub high_entropy_va: bool,
+    /// Further DllCharacteristics bits (Terminal Server, binding, isolation,
+    /// AppContainer, WDM driver, forced integrity).
+    pub dll_characteristics: u16,
     pub image_base: u64,
     pub subsystem: u16,
     pub file_alignment: u32,
@@ -83,11 +90,14 @@ impl Default for HeaderOptions {
                 large_address_aware: true,
                 dll: false,
                 fixed: false,
+                characteristics: 0,
             },
             optional: OptionalHeaderOptions {
                 guard_cf: false,
                 dynamic_base: true,
                 nx_compat: true,
+                high_entropy_va: true,
+                dll_characteristics: 0,
                 image_base: 0x1_4000_0000,
                 subsystem: 3,
                 file_alignment: 0x200,
@@ -290,7 +300,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     put32(file, coff + 12, 0); // NumberOfSymbols
     put16(file, coff + 16, 240); // SizeOfOptionalHeader
     // Characteristics: EXECUTABLE_IMAGE, optional LARGE_ADDRESS_AWARE, plus DLL.
-    let mut characteristics = 0x0002 | u16::from(opts.coff.fixed);
+    let mut characteristics = 0x0002 | u16::from(opts.coff.fixed) | opts.coff.characteristics;
     if opts.coff.large_address_aware {
         characteristics |= 0x0020;
     }
@@ -322,11 +332,17 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     put32(file, opt + 60, encoded_headers_size); // SizeOfHeaders
     put32(file, opt + 64, 0); // CheckSum
     put16(file, opt + 68, opts.optional.subsystem);
-    // DllCharacteristics: HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT.
+    // DllCharacteristics: HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT, and
+    // whatever else the options asked for.
     put16(
         file,
         opt + 70,
-        0x0020
+        opts.optional.dll_characteristics
+            | if opts.optional.high_entropy_va {
+                0x0020
+            } else {
+                0
+            }
             | if opts.optional.dynamic_base {
                 0x0040
             } else {
@@ -393,6 +409,67 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     Ok(())
 }
 
+/// The PE header's offset in an image Bald wrote.
+const PE_OFFSET: usize = 64 + DOS_STUB.len();
+
+/// `/Brepro`: replace the COFF header's timestamp, and each debug directory
+/// entry's (`debug_entries`: file offsets of 28-byte entries), with a hash
+/// of the image, as lld-link does.
+pub fn write_reproducible_timestamp(file: &mut [u8], debug_entries: &[usize]) {
+    let stamp = twox_hash::XxHash3_128::oneshot(file) as u32;
+    let stamp = stamp.to_le_bytes();
+    file[PE_OFFSET + 8..PE_OFFSET + 12].copy_from_slice(&stamp);
+    for &entry in debug_entries {
+        if let Some(field) = file.get_mut(entry + 4..entry + 8) {
+            field.copy_from_slice(&stamp);
+        }
+    }
+}
+
+/// `/DEPENDENTLOADFLAG`: set the 64-bit load configuration's
+/// DependentLoadFlags (offset 0x4E), given the structure's file offset.
+/// Returns lld-link's warning when there is nothing to set it in.
+pub fn write_dependent_load_flags(
+    file: &mut [u8],
+    load_config: Option<usize>,
+    flags: u16,
+) -> Option<String> {
+    let Some(at) = load_config else {
+        return Some("_load_config_used not found, /dependentloadflag will have no effect".into());
+    };
+    let size = file
+        .get(at..at + 4)
+        .map_or(0, |size| u32::from_le_bytes(size.try_into().unwrap()));
+    match file.get_mut(at + 0x4e..at + 0x50) {
+        Some(field) if size >= 0x50 => {
+            field.copy_from_slice(&flags.to_le_bytes());
+            None
+        }
+        _ => Some("'_load_config_used' structure too small to include DependentLoadFlags".into()),
+    }
+}
+
+/// `/RELEASE`: the optional header's CheckSum, by the PE format's algorithm
+/// (a folded 16-bit one's-complement sum of the image, plus its length).
+/// Call it last: it covers every other byte.
+pub fn write_checksum(file: &mut [u8]) {
+    let at = PE_OFFSET + 4 + 20 + 64;
+    file[at..at + 4].fill(0);
+    let mut sum: u64 = 0;
+    let (words, rest) = file.as_chunks::<2>();
+    for word in words {
+        sum += u64::from(u16::from_le_bytes(*word));
+    }
+    if let [byte] = rest {
+        sum += u64::from(*byte);
+    }
+    while sum >> 16 != 0 {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    let checksum = (sum as u32).wrapping_add(file.len() as u32);
+    file[at..at + 4].copy_from_slice(&checksum.to_le_bytes());
+}
+
 /// Map accumulated content/permission bits to a PE section's Characteristics.
 fn section_flags(os: &OutSec) -> u32 {
     let mut f = os.chars & 0xFF00_0000; // MEM_* perms
@@ -439,6 +516,31 @@ mod tests {
             load_config_dir: [0; 2],
             resource_dir: [0; 2],
         }
+    }
+
+    #[test]
+    fn checksum_matches_the_pe_algorithm() {
+        let mut file = vec![0u8; 0x201];
+        write_headers(&mut file, &inputs(HeaderOptions::default(), &[], &[])).unwrap();
+        file[0x200] = 0x7f;
+        write_checksum(&mut file);
+        let at = PE_OFFSET + 88;
+        let stored = u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
+        // Recompute independently, with the CheckSum field zeroed.
+        let mut copy = file.clone();
+        copy[at..at + 4].fill(0);
+        let mut sum = 0u32;
+        for chunk in copy.chunks(2) {
+            sum += u32::from(chunk[0]) | chunk.get(1).map_or(0, |&b| u32::from(b) << 8);
+            sum = (sum & 0xffff) + (sum >> 16);
+        }
+        assert_eq!(stored, sum + copy.len() as u32);
+        // Re-running over the stored checksum gives the same value.
+        write_checksum(&mut file);
+        assert_eq!(
+            u32::from_le_bytes(file[at..at + 4].try_into().unwrap()),
+            stored
+        );
     }
 
     #[test]

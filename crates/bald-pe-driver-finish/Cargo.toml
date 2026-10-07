@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-args-pe = { path = "../bald-args-pe" }
+bald-pe-section-order = { path = "../bald-pe-section-order" }
 bald-input-name = { path = "../bald-input-name" }
 rustc-hash.workspace = true
 bald-input-probe = { path = "../bald-input-probe" }

@@ -12,6 +12,8 @@ pub struct Symbols<'a> {
     pub definitions: NameMap<'a, Def>,
     pub local_rvas: Vec<Vec<u64>>,
     pub public_sources: Option<Vec<Vec<usize>>>,
+    /// `/FORCE` diagnostics: duplicates and unresolved roots the link kept.
+    pub warnings: Vec<String>,
 }
 
 impl<'a> Symbols<'a> {
@@ -37,9 +39,14 @@ pub struct ImportAddresses {
 
 pub fn resolve<'a>(
     objects: &'a [CoffObject<'a>],
-    allow_multiple_definition: bool,
+    options: &bald_pe_write_plan::PeOptions,
     prepared: &Prepared<'a>,
 ) -> Result<Symbols<'a>> {
+    // `/FORCE:MULTIPLE` keeps the first definition, as the multiple-definition
+    // policy does, but reports each duplicate.
+    let warn_multiple = options.force_multiple;
+    let allow_multiple_definition = options.allow_multiple_definition || warn_multiple;
+    let mut warnings = Vec::new();
     enum Definition<'a> {
         Input(&'a [u8], Def, usize),
         Absolute(&'a [u8], u64),
@@ -115,7 +122,7 @@ pub fn resolve<'a>(
         && prepared
             .debug_plan
             .as_ref()
-            .is_some_and(|debug| debug.record_size != 0);
+            .is_some_and(|debug| debug.has_pdb());
     let duplicates: Vec<_> = pending
         .par_iter()
         .enumerate()
@@ -143,7 +150,7 @@ pub fn resolve<'a>(
         .collect();
     let mut local_rvas = Vec::with_capacity(objects.len());
     let mut absolutes = FxHashMap::default();
-    for (object_index, (local, events)) in pending.into_iter().enumerate() {
+    for (object_index, (mut local, events)) in pending.into_iter().enumerate() {
         for (event_index, event) in events.into_iter().enumerate() {
             match event {
                 Definition::Error(error) => return Err(error),
@@ -156,6 +163,23 @@ pub fn resolve<'a>(
                         );
                     }
                     absolutes.entry(name).or_insert(value);
+                }
+                Definition::Input(name, _, symbol_index) if allow_multiple_definition => {
+                    if let Some(first) = definitions.get(name)
+                        && !first.is_source(object_index, symbol_index)
+                    {
+                        if warn_multiple {
+                            warnings.push(format!(
+                                "duplicate symbol `{}` defined in {} and {}",
+                                String::from_utf8_lossy(name),
+                                objects[first.source_object().unwrap()].name,
+                                objects[object_index].name
+                            ));
+                        }
+                        // References, even from this object, resolve to the
+                        // first definition, as in lld-link and ld.
+                        local[symbol_index] = NO_RVA;
+                    }
                 }
                 Definition::Input(name, _, _) => {
                     if let Some((index, first)) = duplicates[object_index].0
@@ -180,10 +204,15 @@ pub fn resolve<'a>(
             && !absolutes.contains_key(name)
             && !prepared.forced_imports.contains(name)
         {
-            bail!(
+            let message = format!(
                 "undefined symbol `{}` forced by /INCLUDE",
                 String::from_utf8_lossy(name)
             );
+            if !options.force_unresolved {
+                bail!(message);
+            }
+            warnings.push(message);
+            absolutes.insert(name, 0);
         }
     }
     Ok(Symbols {
@@ -192,6 +221,7 @@ pub fn resolve<'a>(
         local_rvas,
         public_sources: collect_publics
             .then(|| duplicates.into_iter().map(|(_, publics)| publics).collect()),
+        warnings,
     })
 }
 
@@ -317,6 +347,7 @@ mod tests {
             ),
             local_rvas: vec![],
             public_sources: Some(vec![vec![1]]),
+            warnings: Vec::new(),
         };
         symbols.replace_definition(b"new", Def::synthetic(2, out));
         assert_eq!(symbols.public_sources, Some(vec![vec![1]]));

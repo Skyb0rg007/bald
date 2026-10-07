@@ -116,6 +116,21 @@ pub fn bald(entry: &str, out: &Path) -> Command {
     command
 }
 
+/// Bald run under the name `lld-link` (a link in `dir`), as MSVC-style
+/// build systems invoke it, ready for flags.
+pub fn bald_as_lld_link(dir: &Path) -> Command {
+    let link = dir.join(format!("lld-link{}", std::env::consts::EXE_SUFFIX));
+    if !link.exists() {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(crate::bald_executable(), &link).unwrap();
+        #[cfg(not(unix))]
+        std::fs::copy(crate::bald_executable(), &link).unwrap();
+    }
+    let mut command = Command::new(link);
+    command.arg("--no-fork");
+    command
+}
+
 /// A freestanding console `lld-link` invocation, ready for inputs and flags.
 pub fn lld_link(entry: &str, out: &Path) -> Command {
     let mut command = Command::new("lld-link");

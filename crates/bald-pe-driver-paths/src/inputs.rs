@@ -1,0 +1,108 @@
+//! Command-line input forms lld-link adds to plain files: `/WHOLEARCHIVE`
+//! libraries, `/START-LIB` lazy objects, and the `/INCLUDEOPTIONAL` and
+//! `/INCLUDEGLOB` roots.
+use anyhow::{Context, Result};
+use bald_coff_archive as coff_archive;
+use std::path::PathBuf;
+
+/// How a command-line input takes part in the link.
+#[derive(Clone, Copy, Default)]
+pub struct InputMode {
+    /// `/WHOLEARCHIVE`: every member of the library is linked.
+    pub whole: bool,
+    /// Between `/START-LIB` and `/END-LIB`: an object linked only when it
+    /// defines something the link needs, like an archive member.
+    pub lazy: bool,
+}
+
+/// Replace each whole archive's members by eager inputs, named
+/// `archive(member)`, ahead of the archive itself. The archive stays, so its
+/// import members still bind lazily. Returns which inputs are lazy.
+pub fn expand_whole_archives<'a>(
+    paths: &mut Vec<PathBuf>,
+    datas: &mut Vec<&'a [u8]>,
+    modes: Vec<InputMode>,
+    mut load_thin: impl FnMut(&std::path::Path) -> Result<&'a [u8]>,
+) -> Result<Vec<bool>> {
+    let mut out_paths = Vec::with_capacity(paths.len());
+    let mut out_datas = Vec::with_capacity(datas.len());
+    let mut lazy = Vec::with_capacity(paths.len());
+    for ((path, data), mode) in paths.drain(..).zip(datas.drain(..)).zip(modes) {
+        if mode.whole && coff_archive::is_archive(data) {
+            let archive = coff_archive::Archive::parse(data)
+                .with_context(|| format!("cannot read archive {}", path.display()))?;
+            for ((_, member), name) in archive.members.iter().zip(&archive.names) {
+                let bytes = match member {
+                    coff_archive::Member::Coff(bytes) => *bytes,
+                    coff_archive::Member::Thin(name) => load_thin(
+                        &path
+                            .parent()
+                            .unwrap_or_else(|| std::path::Path::new("."))
+                            .join(name),
+                    )?,
+                    coff_archive::Member::Import(_) | coff_archive::Member::Meta => continue,
+                };
+                out_paths.push(PathBuf::from(format!("{}({name})", path.display())));
+                out_datas.push(bytes);
+                lazy.push(mode.lazy);
+            }
+        }
+        out_paths.push(path);
+        out_datas.push(data);
+        lazy.push(mode.lazy);
+    }
+    *paths = out_paths;
+    *datas = out_datas;
+    Ok(lazy)
+}
+
+/// `/INCLUDEOPTIONAL` names that some library defines, and the names of
+/// library members and eager objects `/INCLUDEGLOB` matches: the roots
+/// lld-link adds for them, as `/INCLUDE` directives.
+pub fn optional_includes(
+    optional: &[String],
+    globs: &[String],
+    datas: &[&[u8]],
+) -> Result<Vec<String>> {
+    if optional.is_empty() && globs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let patterns: Vec<_> = globs
+        .iter()
+        .map(|glob| bald_version_script::Pattern::parse(glob))
+        .collect();
+    let mut library = rustc_hash::FxHashSet::default();
+    let mut matched = Vec::new();
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut consider = |name: &[u8], matched: &mut Vec<String>| {
+        if patterns.iter().any(|pattern| pattern.matches(name)) && seen.insert(name.to_vec()) {
+            matched.push(String::from_utf8_lossy(name).into_owned());
+        }
+    };
+    for data in datas {
+        if coff_archive::is_archive(data) {
+            for (name, _) in coff_archive::Archive::parse(data)?.index {
+                library.insert(name.to_vec());
+                consider(name, &mut matched);
+            }
+        } else if !patterns.is_empty()
+            && bald_coff::is_coff(data)
+            && let Ok(object) = bald_coff::CoffObject::parse("", data)
+        {
+            for symbol in &object.symbols {
+                if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                    && symbol.section_number != 0
+                {
+                    consider(object.symbol_name(symbol), &mut matched);
+                }
+            }
+        }
+    }
+    let mut includes: Vec<String> = optional
+        .iter()
+        .filter(|name| library.contains(name.as_bytes()))
+        .cloned()
+        .collect();
+    includes.extend(matched);
+    Ok(includes)
+}

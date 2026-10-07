@@ -858,6 +858,7 @@ fn link<'arg: 'link, 'link>(
                 llvm_options: &args.common.llvm_options,
                 options: &args.pe,
                 map_file: args.common.map_file.as_deref(),
+                diagnostics,
                 gc_sections: args.elf.layout.gc_sections,
                 icf: match args.common.icf {
                     bald_args_common::IcfArg::None => bald_pe_write_plan::IcfMode::None,

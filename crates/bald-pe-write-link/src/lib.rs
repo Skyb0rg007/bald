@@ -107,6 +107,7 @@ fn link_output<'a>(
         call_graph: bald_pe_section_plan::CallGraphOptions {
             enabled: opts.call_graph_profile_sort,
             named: &opts.call_graph_order,
+            order: &opts.order,
         },
         guard_cf: opts.guard_cf,
         delay_load: &opts.delay_load,
@@ -129,7 +130,9 @@ fn link_output<'a>(
             dll_name: &opts.dll_name,
         },
         synthetics: SyntheticOptions {
-            cet_compat: opts.cet_compat,
+            ex_dll_characteristics: opts.ex_dll_characteristics | u32::from(opts.cet_compat),
+            build_id: opts.build_id,
+            separate_debug_directory: opts.separate_debug_directory,
             guard_cf: opts.guard_cf,
             timestamp: opts.timestamp,
             machine: opts.machine,
@@ -177,9 +180,22 @@ fn link_output<'a>(
     }
     phase("pe-security-reserve");
     let image_layout = layout::place_sections(&mut prepared)?;
-    let mut symbols = symbols::resolve(objects, opts.allow_multiple_definition, &prepared)?;
+    let mut symbols = symbols::resolve(objects, opts, &prepared)?;
+    let mut warnings = std::mem::take(&mut symbols.warnings);
     phase("pe-symbol-resolve");
     let import_addresses = symbols::import_addresses(&prepared);
+    if opts.force_unresolved {
+        for (name, object) in
+            relocations::unresolved(objects, &prepared, &symbols, &import_addresses)
+        {
+            warnings.push(format!(
+                "undefined symbol `{}` referenced by {}",
+                String::from_utf8_lossy(name),
+                objects[object].name
+            ));
+            symbols.absolutes.insert(name, 0);
+        }
+    }
     security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
     phase("pe-symbols");
     let mut file = image::build(&prepared, &image_layout)?;
@@ -225,7 +241,8 @@ fn link_output<'a>(
         .map_or([0, 0], |definition| [definition.rva, 40]);
     let entry_rva = match symbols.definitions.get(opts.entry.as_bytes()) {
         Some(definition) => definition.rva,
-        None if opts.dll => 0,
+        None if opts.dll && !opts.require_entry => 0,
+        None if opts.dll => bail!("undefined symbol: {}", opts.entry),
         None => bail!("undefined entry symbol `{}`", opts.entry),
     };
     let exports = if opts.collect_export_metadata {
@@ -244,6 +261,7 @@ fn link_output<'a>(
                     large_address_aware: opts.large_address_aware,
                     dll: opts.dll,
                     fixed: opts.fixed,
+                    characteristics: opts.file_characteristics,
                 },
                 optional: OptionalHeaderOptions {
                     image_base: opts.image_base,
@@ -251,6 +269,8 @@ fn link_output<'a>(
                     guard_cf: opts.guard_cf,
                     dynamic_base: opts.dynamic_base,
                     nx_compat: opts.nx_compat,
+                    high_entropy_va: opts.high_entropy_va,
+                    dll_characteristics: opts.dll_characteristics,
                     file_alignment: opts.file_alignment,
                     section_alignment: opts.section_alignment,
                     stack_reserve: opts.stack_reserve,
@@ -295,6 +315,7 @@ fn link_output<'a>(
             }),
         },
     )?;
+    image::finish(&mut file, opts, &prepared, &symbols, &mut warnings);
     phase("pe-image");
     let map = opts.map_names.as_ref().map(|names| {
         let map = bald_pe_map::write(
@@ -438,6 +459,7 @@ fn link_output<'a>(
         pdb: pdb.bytes,
         exports,
         map,
+        warnings,
     })
 }
 

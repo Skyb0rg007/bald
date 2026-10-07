@@ -943,3 +943,91 @@ fn branch_to_branch_follows_lld_and_the_o_level() {
     assert!(b2b(&["--branch-to-branch", "-O0", "a.o"]));
     assert!(p(&["-O", "x", "a.o"]).is_err());
 }
+
+/// A command line of lld-link options is an lld-link invocation; one that
+/// also uses a GNU option keeps the GNU (MinGW) defaults.
+#[test]
+fn slash_only_command_lines_are_lld_link_invocations() {
+    assert!(ok(&["/dll", "/out:a.dll", "a.obj"]).pe.lld_link);
+    assert!(
+        ok(&["/dll", "/out:a.dll", "a.obj", "--no-fork"])
+            .pe
+            .lld_link
+    );
+    assert!(!ok(&["-shared", "-o", "a.dll", "a.obj"]).pe.lld_link);
+    assert!(!ok(&["-e", "entry", "/dll", "a.obj"]).pe.lld_link);
+}
+
+/// ld64's `-map FILE` and `-demangle`, and GNU's `-entry SYM`, are not
+/// lld-link's options with a dash: only `-map:FILE` and the like are.
+#[test]
+fn dash_spellings_shared_with_gnu_and_ld64_stay_theirs() {
+    let args = ok(&["-map", "out.map", "-demangle", "a.o"]);
+    assert_eq!(args.common.map_file, Some(PathBuf::from("out.map")));
+    assert!(args.macho.demangle);
+    assert_eq!(args.pe.map, None);
+    assert_eq!(paths(&args), ["F:a.o"]);
+    let args = ok(&["-map:pe.map", "-demangle:no", "a.obj"]);
+    assert_eq!(args.pe.map, Some(PathBuf::from("pe.map")));
+    assert!(!args.pe.demangle);
+}
+
+/// lld-link options take effect; unknown and unsupported ones fail by name;
+/// existing absolute paths stay inputs.
+#[test]
+fn lld_link_options_parse() {
+    let args = ok(&[
+        "/tsaware:no",
+        "/highentropyva:no",
+        "/allowbind:no",
+        "/swaprun:cd,net",
+        "/driver:uponly,wdm",
+        "/release",
+        "/Brepro",
+        "/functionpadmin:16",
+        "/dependentloadflag:0x800",
+        "/cetcompatstrict",
+        "/force:unresolved",
+        "/wholearchive",
+        "/threads:3",
+        "/errorlimit:5",
+        "/time",
+        "/start-lib",
+        "lazy.obj",
+        "/end-lib",
+        "/wholearchive:whole.lib",
+        "a.obj",
+    ]);
+    let pe = &args.pe;
+    assert_eq!(pe.terminal_server_aware, Some(false));
+    assert!(!pe.high_entropy_va && !pe.allow_bind && pe.swaprun_cd && pe.swaprun_net);
+    assert!(pe.driver && pe.driver_wdm && pe.driver_uponly && pe.release && pe.repro);
+    assert_eq!(pe.function_pad_min, Some(16));
+    assert_eq!(pe.dependent_load_flags, Some(0x800));
+    assert_eq!(pe.ex_dll_characteristics, 2);
+    assert!(pe.force_unresolved && !pe.force_multiple && pe.whole_archive_all);
+    assert_eq!(args.common.threads, Some(3));
+    assert!(args.common.stats);
+    let inputs: Vec<_> = args
+        .common
+        .inputs
+        .iter()
+        .map(|input| (input.lazy, input.whole_archive))
+        .collect();
+    assert_eq!(inputs, [(true, false), (false, true), (false, false)]);
+    for (option, error) in [
+        ("/nosuchoption", "unknown option /nosuchoption"),
+        ("/nosuch:value", "unknown option /nosuch"),
+        ("/stub:dos.exe", "option /stub is not supported by bald"),
+        ("/threads:0", "/threads: expected a positive integer"),
+        ("/swaprun:tape", "/swaprun: invalid argument: tape"),
+        ("/end-lib", "stray /end-lib"),
+    ] {
+        let Err(message) = p(&[option, "a.obj"]) else {
+            panic!("{option} parsed");
+        };
+        let message = format!("{message:#}");
+        assert!(message.contains(error), "{option}: {message}");
+    }
+    assert_eq!(paths(&ok(&["/tmp", "a.obj"])), ["F:/tmp", "F:a.obj"]);
+}

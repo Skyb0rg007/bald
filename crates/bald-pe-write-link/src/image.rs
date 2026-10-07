@@ -87,15 +87,26 @@ fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()>
         .context("PE debug-directory file offset overflows u64")?;
     if let Some(cet) = debug.cet_off {
         let directory = directory_offset + if debug.record_size == 0 { 0 } else { 28 };
-        let directory = output_range(file.len(), directory, 28, "CET debug directory")?.start;
-        let payload =
-            output_range(file.len(), section.file_off + cet, 4, "CET debug record")?.start;
+        let directory = output_range(
+            file.len(),
+            directory,
+            28,
+            "extended DLL characteristics directory",
+        )?
+        .start;
+        let payload = output_range(
+            file.len(),
+            section.file_off + cet,
+            4,
+            "extended DLL characteristics record",
+        )?
+        .start;
         write_u32(file, directory + 4, debug.timestamp);
         write_u32(file, directory + 12, 20); // IMAGE_DEBUG_TYPE_EX_DLLCHARACTERISTICS
         write_u32(file, directory + 16, 4);
         write_u32(file, directory + 20, u32::try_from(section.rva + cet)?);
         write_u32(file, directory + 24, u32::try_from(payload)?);
-        write_u32(file, payload, 1); // IMAGE_DLL_CHARACTERISTICS_EX_CET_COMPAT
+        write_u32(file, payload, debug.ex_characteristics);
     }
     if debug.record_size == 0 {
         return Ok(());
@@ -279,6 +290,43 @@ pub fn write_delay_imports(
         file[range].copy_from_slice(bytes);
     }
     Ok(output.base_relocations)
+}
+
+/// The image edits that follow the headers: `/DEPENDENTLOADFLAG`, then the
+/// `/Brepro` timestamps and the `/RELEASE` checksum, which cover the rest.
+pub fn finish(
+    file: &mut [u8],
+    opts: &bald_pe_write_plan::PeOptions,
+    prepared: &Prepared<'_>,
+    symbols: &crate::symbols::Symbols<'_>,
+    warnings: &mut Vec<String>,
+) {
+    if let Some(flags) = opts.dependent_load_flags {
+        let load_config = symbols
+            .definitions
+            .get(b"_load_config_used".as_slice())
+            .map(|def| {
+                let section = &prepared.outsecs[def.out.index()];
+                (section.file_off + def.rva - section.rva) as usize
+            });
+        warnings.extend(bald_pe_write_headers::write_dependent_load_flags(
+            file,
+            load_config,
+            flags,
+        ));
+    }
+    if opts.repro {
+        let entries: Vec<usize> = prepared.debug_plan.as_ref().map_or_else(Vec::new, |debug| {
+            let start = prepared.outsecs[debug.out.index()].file_off + debug.directory_off;
+            (0..debug.directory_size / 28)
+                .map(|entry| (start + u64::from(entry) * 28) as usize)
+                .collect()
+        });
+        bald_pe_write_headers::write_reproducible_timestamp(file, &entries);
+    }
+    if opts.checksum {
+        bald_pe_write_headers::write_checksum(file);
+    }
 }
 
 #[cfg(test)]
