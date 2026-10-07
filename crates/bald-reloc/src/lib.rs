@@ -1,4 +1,5 @@
-//! Relocation classification and the per-file relocation scan: relaxation
+//! Relocation classification around the per-file relocation scan (whose
+//! dispatch to each target lives in `bald-layout-dyn-scan`): relaxation
 //! decisions (GOTPCREL, TLS GD/LD/DESC), preemptibility-aware target
 //! predicates, and GOT/IPLT/import demand collection. Shared by the layout
 //! and output crates so the counting and apply passes agree exactly.
