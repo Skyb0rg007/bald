@@ -76,12 +76,14 @@ class MoldReadmeTests(unittest.TestCase):
     def test_settle_lasts_as_long_as_the_previous_link_up_to_the_cap(self):
         runner = load_runner()
         pauses = []
-        with patch.object(runner.time, "sleep", side_effect=pauses.append):
+        with patch.object(runner, "busy_cores", side_effect=lambda w: pauses.append(w) or 0.0):
             runner.settle(1.5, 200.0)
             runner.settle(1.5, 4000.0)
             runner.settle(1.5, None)
             runner.settle(0.0, 4000.0)
-        self.assertEqual(pauses, [0.2, 1.5, 1.5])
+            runner.settle(1.5, 10.0)
+        # The pause is the quiet-host measurement window, at least 0.05 s.
+        self.assertEqual(pauses, [0.2, 1.5, 1.5, 0.05, 0.05])
 
     def test_reference_boundary_exceptions_are_limited_to_tensorflow(self):
         boundaries = {"__start_linkarr_upb_AllExts", "__stop_linkarr_upb_AllExts"}
@@ -206,6 +208,7 @@ class MoldReadmeTests(unittest.TestCase):
                         "loss": 0.0 if ratio[2] < 0.99 else 1.0,
                     },
                     "wait_for_quiet_host": lambda *a, **k: 0.0,
+                    "busy_cores": lambda *a, **k: 0.0,
                 }.items():
                     stack.enter_context(patch.object(runner, name, value))
                 stack.enter_context(patch.object(runner.subprocess, "run", side_effect=link))
@@ -288,15 +291,13 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(len(seen), 84 * 2 * 12 + AA_LINKS)
 
 
-    def test_rerun_reuses_pinned_rival_setup_and_checks_bald_again(self):
+    def test_rerun_of_the_same_binaries_reuses_their_setup_checks(self):
         code, report, _ = self.run_matrix(rerun=True)
         self.assertEqual(code, 0)
-        # Bald's provenance link alone runs again; the rival's is cached.
-        self.assertEqual(self.traced, len(WORKLOADS))
-        self.assertTrue(all(
-            bool(value.get("cached")) == (key.split(".")[-1] == "mold")
-            for key, value in report["stale_output_validation"].items()
-        ))
+        # Setup is keyed by each binary's SHA-256: unchanged binaries, Bald
+        # included, are not traced or poison-checked again.
+        self.assertEqual(self.traced, 0)
+        self.assertTrue(all(value.get("cached") for value in report["stale_output_validation"].values()))
 
     def test_persisted_digests_are_reused_only_for_unchanged_files(self):
         import bench_manifest

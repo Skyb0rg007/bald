@@ -68,9 +68,12 @@ LLD.
   0.15-0.4%, so a smaller difference is not the linker's. An inconclusive
   interval is not a win.
 - A harness that stops a case early spends its 5% error budget across the
-  looks: the large-C++ runner may stop after round 4 only on a 99.5%
-  interval and after round 8 on a 99% one, and the final verdict uses 96.5%.
-  Stopping on a 95% interval at every look would inflate the error rate.
+  looks: the large-C++ runner and the scorecard may stop after round 4 only
+  on a 99.5% interval and after round 8 on a 99% one, and the final verdict
+  uses 96.5%. Stopping on a 95% interval at every look would inflate the
+  error rate. Looks fall only at the end of an order-balanced block (the
+  scorecard's blocks of four rounds put every linker in every position
+  once), so an order effect cannot decide a stop.
 - Suite-wide claims ("no losses", "wins every row") use Holm-adjusted
   verdicts across all comparisons in the suite (`family_verdict` in the
   records), which hold at a 5% family-wise error rate. Unadjusted, 168

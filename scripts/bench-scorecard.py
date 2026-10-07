@@ -91,8 +91,15 @@ PGO_PROFILE = ROOT / "pgo" / "bald.x86_64-unknown-linux-gnu.profdata"
 OUTD = Path("/dev/shm/bald-scorecard")
 RESULT_JSON = Path("/tmp/bald-scorecard.json")
 HEADLINE_THREADS = 4
-HEADLINE_ROUNDS = 15
-SCALING_ROUNDS = 9
+# Rows run in blocks of four rounds, each placing every linker in every
+# position once. A row may stop after a block once each comparison is a win
+# or loss at that look's stricter level, spending the 5% error budget as the
+# large-C++ runner does; clear rows take four rounds, close ones the maximum.
+ROUND_BLOCK = 4
+HEADLINE_ROUNDS = 16
+SCALING_ROUNDS = 8
+INTERIM_ALPHA = {4: 0.005, 8: 0.01}
+FINAL_ALPHA = 0.035
 BOOTSTRAPS = 4000
 LINKERS = ("bald", "wild", "reld", "mold")
 COMPETITORS = ("wild", "reld", "mold")
@@ -829,14 +836,13 @@ class Runner:
 
 
 def paired_speedup(
-    bald: list[Sample], competitor: list[Sample], key: str
+    bald: list[Sample], competitor: list[Sample], level: float = 1 - FINAL_ALPHA
 ) -> tuple[float, float, float]:
-    """Geometric paired-median competitor/Bald with a paired bootstrap."""
+    """Competitor/Bald paired geometric mean and its Student-t interval."""
     return bench_stats.paired_ratio(
         [sample.wall_ms for sample in bald],
         [sample.wall_ms for sample in competitor],
-        key,
-        BOOTSTRAPS,
+        level=level,
     )
 
 
@@ -883,20 +889,33 @@ def benchmark_cell(runner: Runner, wl: Workload, rounds: int,
     for linker in LINKERS:
         runner.run(linker, wl, f"{label}-warm", threads)
     rows = {linker: [] for linker in LINKERS}
-    arm_orders = bench_stats.balanced_arm_orders(LINKERS, rounds, f"{wl.name}:{label}")
-    for i, order in enumerate(arm_orders):
-        for linker in order:
-            # Not while another process keeps the host busy (see bench_host).
-            bench_host.wait_for_quiet_host()
-            rows[linker].append(runner.run(linker, wl, f"{label}-{i}", threads))
+    arm_orders = []
+    while len(arm_orders) < rounds:
+        block = bench_stats.balanced_arm_orders(
+            LINKERS, min(ROUND_BLOCK, rounds - len(arm_orders)),
+            f"{wl.name}:{label}:{len(arm_orders) // ROUND_BLOCK}",
+        )
+        for i, order in enumerate(block, start=len(arm_orders)):
+            for linker in order:
+                # Not while another process keeps the host busy (see bench_host).
+                bench_host.wait_for_quiet_host()
+                rows[linker].append(runner.run(linker, wl, f"{label}-{i}", threads))
+        arm_orders += block
+        alpha = INTERIM_ALPHA.get(len(arm_orders))
+        if len(arm_orders) < rounds and alpha and all(
+            bench_stats.verdict(paired_speedup(
+                rows["bald"], rows[competitor], bench_stats.interim_level(alpha)
+            )) in ("win", "loss")
+            for competitor in COMPETITORS
+        ):
+            break
     comparisons = {}
     for competitor in COMPETITORS:
-        speedup, low, high = paired_speedup(
-            rows["bald"], rows[competitor], f"{wl.name}:{label}:{competitor}"
-        )
+        speedup, low, high = paired_speedup(rows["bald"], rows[competitor])
         comparisons[competitor] = {
             "speedup_over_bald": speedup,
-            "ci95": [low, high],
+            "ci": [low, high],
+            "ci_level": 1 - FINAL_ALPHA,
             "verdict": bench_stats.verdict((speedup, low, high)),
             "p": bench_stats.one_sided_p(
                 [sample.wall_ms for sample in rows["bald"]],
@@ -910,7 +929,8 @@ def benchmark_cell(runner: Runner, wl: Workload, rounds: int,
         "workload": wl.name,
         "population": wl.population,
         "threads": threads,
-        "rounds": rounds,
+        "rounds": len(arm_orders),
+        "max_rounds": rounds,
         "arm_orders": [list(order) for order in arm_orders],
         **{linker: sample_summary(rows[linker]) for linker in LINKERS},
         "comparisons": comparisons,
@@ -923,7 +943,7 @@ def print_cell(row: dict) -> None:
     for competitor in COMPETITORS:
         contender = row[competitor]
         comparison = row["comparisons"][competitor]
-        low, high = comparison["ci95"]
+        low, high = comparison["ci"]
         bald_memory = bald["cgroup_memory_peak_median_mib"]
         contender_memory = contender["cgroup_memory_peak_median_mib"]
         if bald_memory is None or contender_memory is None:
@@ -1108,9 +1128,9 @@ def main() -> int:
 
     runner = Runner()
     print(f"\n== matched cold full-link headline standings "
-          f"({HEADLINE_ROUNDS} balanced rounds; threads={HEADLINE_THREADS}) ==")
+          f"(up to {HEADLINE_ROUNDS} balanced rounds; threads={HEADLINE_THREADS}) ==")
     print("memory: cgroup memory.peak when complete; otherwise sampled aggregate RSS")
-    print("workload          set      rival bald med/min  rival med/min  R/B speedup 95% CI  "
+    print("workload          set      rival bald med/min  rival med/min  R/B speedup 96.5% CI"
           " CPU ms B/R     memory MiB B/R out MiB B/R")
     standings = []
     for wl in matrix:
@@ -1134,8 +1154,8 @@ def main() -> int:
     headline_by_name = {row["workload"]: row for row in standings}
     scale_names = ("w8-gc", "w10-rust-dbg", "rust-release", "cxx-release", "archive-100")
     print(f"\n== native-default cold full-link policy diagnostic "
-          f"({SCALING_ROUNDS} balanced rounds) ==")
-    print("workload          threads rival  bald median  rival median  paired Rival/Bald [95% CI]")
+          f"(up to {SCALING_ROUNDS} balanced rounds) ==")
+    print("workload          threads rival  bald median  rival median  paired Rival/Bald [96.5% CI]")
     default_policy = []
     for name in scale_names:
         row = benchmark_cell(
@@ -1144,7 +1164,7 @@ def main() -> int:
         default_policy.append(row)
         for competitor in COMPETITORS:
             comparison = row["comparisons"][competitor]
-            low, high = comparison["ci95"]
+            low, high = comparison["ci"]
             print(f"{name:<17} {'native':>7} {competitor:<5} "
                   f"{row['bald']['wall_median_ms']:11.2f} "
                   f"{row[competitor]['wall_median_ms']:12.2f} "
@@ -1153,10 +1173,10 @@ def main() -> int:
 
     thread_counts = tuple(dict.fromkeys((1, HEADLINE_THREADS, cpus)))
     print(f"\n== matched cold full-link thread scaling "
-          f"({SCALING_ROUNDS} balanced rounds at endpoints; "
+          f"(up to {SCALING_ROUNDS} balanced rounds at endpoints; "
           f"{HEADLINE_ROUNDS}-round headline rows reused at "
           f"{HEADLINE_THREADS}; threads={thread_counts}) ==")
-    print("workload          threads rival  bald median  rival median  paired Rival/Bald [95% CI]")
+    print("workload          threads rival  bald median  rival median  paired Rival/Bald [96.5% CI]")
     scaling = []
     for name in scale_names:
         for threads in thread_counts:
@@ -1169,7 +1189,7 @@ def main() -> int:
             scaling.append(row)
             for competitor in COMPETITORS:
                 comparison = row["comparisons"][competitor]
-                low, high = comparison["ci95"]
+                low, high = comparison["ci"]
                 print(f"{name:<17} {threads:>7} {competitor:<5} "
                       f"{row['bald']['wall_median_ms']:11.2f} "
                       f"{row[competitor]['wall_median_ms']:12.2f} "

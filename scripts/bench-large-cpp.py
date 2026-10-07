@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 import time
 
-from bench_host import assert_no_compilers, wait_for_quiet_host
+from bench_host import assert_no_compilers, busy_cores, wait_for_quiet_host
 from bench_env import controlled_environment
 from bench_exec import run
 from bench_manifest import (
@@ -120,12 +120,15 @@ def resume_report(previous, current):
 
 def settle(cap, previous_ms):
     """Pause before a timed link for as long as the previous link ran, up to
-    `cap` seconds (all of it when that duration is unknown). A wide
-    multi-second link can leave every core's clock down for the next link (seen
-    after Mold's ClickHouse links on the i9); a short one does not drain the
-    power budget, so it earns a short pause."""
-    if cap > 0:
-        time.sleep(cap if previous_ms is None else min(cap, previous_ms / 1000))
+    `cap` seconds (all of it when that duration is unknown), and return the
+    CPUs other processes kept busy meanwhile. A wide multi-second link can
+    leave every core's clock down for the next link (seen after Mold's
+    ClickHouse links on the i9); a short one does not drain the power budget,
+    so it earns a short pause. The pause doubles as the quiet-host
+    measurement, which takes at least 0.05 s; a busy host is waited out."""
+    pause = 0.0 if cap <= 0 else cap if previous_ms is None else min(cap, previous_ms / 1000)
+    busy = busy_cores(max(pause, 0.05))
+    return busy if busy <= 1.0 else wait_for_quiet_host()
 
 
 def aa_control(report, workloads, bald, inputs, env, scratch, cap, save):
@@ -157,7 +160,6 @@ def aa_control(report, workloads, bald, inputs, env, scratch, cap, save):
                 for arm in order:
                     (root / f"{arm}.out").unlink(missing_ok=True)
                     settle(cap, previous_ms)
-                    wait_for_quiet_host()
                     ms, code, drained, err = run(command(arm), cwd=cwd, environment=env,
                                                  timeout=300)
                     previous_ms = ms
@@ -296,11 +298,31 @@ def main():
         "timing": timing,
     }
 
+    # The traced input listing is most of the report's bytes (over 100 MB for
+    # the full suite) and changes once per workload arm, so it lives beside
+    # the report and is rewritten only when it changes.
+    inputs_path = args.json.with_name(args.json.name + ".inputs.gz")
     if args.resume:
-        report = resume_report(json.loads(args.json.read_text()), report)
+        previous = json.loads(args.json.read_text())
+        if inputs_path.exists():
+            previous["resolved_inputs"] = json.loads(gzip.decompress(inputs_path.read_bytes()))
+        report = resume_report(previous, report)
+    written_inputs = None
+
+    def atomic_write(path, data):
+        # A report torn by an interrupted write could not be resumed.
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_bytes(data)
+        temporary.replace(path)
 
     def save():
-        args.json.write_text(json.dumps(report, indent=2) + "\n")
+        nonlocal written_inputs
+        listing = report.get("resolved_inputs", {})
+        if set(listing) != written_inputs:
+            atomic_write(inputs_path, gzip.compress(json.dumps(listing).encode(), 3, mtime=0))
+            written_inputs = set(listing)
+        body = {key: value for key, value in report.items() if key != "resolved_inputs"}
+        atomic_write(args.json, (json.dumps(body, indent=1) + "\n").encode())
 
     save()
     resolved_inputs = {}
@@ -309,10 +331,11 @@ def main():
     if changed_file_identities(resolved_inputs):
         raise RuntimeError("cannot resume: resolved inputs changed")
     completed = {cell["key"] for cell in report["cells"]}
-    # Setup checks of pinned rival and reference binaries repeat identical
-    # untimed work on every run. Their results persist per workload, keyed by
-    # the binary, the pinned corpus, the controlled environment and the output
-    # filesystem; Bald, which changes between runs, is always checked.
+    # Setup checks repeat identical untimed work whenever a binary is measured
+    # again. Their results persist per workload, keyed by the binary's
+    # SHA-256, the pinned corpus, the controlled environment and the output
+    # filesystem, so a new Bald build is always checked and a rerun of the
+    # same one (a second session) is not.
     # One small file per entry: a miss writes only its own entry, where one
     # shared archive was rewritten whole (about 45 s once it reached 2.6 GiB).
     cache_dir = inputs / ".bald-validation-cache"
@@ -378,7 +401,7 @@ def main():
                     setup_key = pinned_key(
                         "setup", report["binaries"][arm]["sha256"], workload
                     )
-                    cached = recall(setup_key) if arm != "bald" else None
+                    cached = recall(setup_key)
                     if cached is None:
                         untraced.add(arm)
                         unchecked.add(arm)
@@ -416,7 +439,7 @@ def main():
                     settled(arm)
 
                 def settled(arm):
-                    if arm != "bald" and arm not in untraced and arm not in unchecked:
+                    if arm not in untraced and arm not in unchecked:
                         remember(setup[arm]["key"], {
                             "inputs": sorted(setup[arm]["identities"]),
                             "validation": setup[arm]["validation"],
@@ -514,8 +537,7 @@ def main():
                                     previous_link["ms"] = None
                                 else:
                                     if timed > 0:
-                                        settle(args.settle, previous_link["ms"])
-                                        busy = wait_for_quiet_host()
+                                        busy = settle(args.settle, previous_link["ms"])
                                     ms, code, drained, err = run(
                                         commands[arm], cwd=cwd, environment=env, timeout=300
                                     )
