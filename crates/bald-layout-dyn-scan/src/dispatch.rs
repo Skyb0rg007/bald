@@ -5,7 +5,9 @@ use anyhow::Result;
 use bald_elf::Arch;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_reloc_scan::{ScanContext, ScanResult, scan_file_i386, scan_file_riscv64};
+use bald_reloc_scan::{ScanContext, ScanResult};
+use bald_reloc_scan_i386::scan_file_i386;
+use bald_reloc_scan_riscv64::scan_file_riscv64;
 use bald_reloc_scan_sh4::scan_file_sh4;
 use bald_reloc_scan_x86_64::scan_file_x86_64;
 

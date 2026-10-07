@@ -2483,10 +2483,12 @@ dependencies = [
  "bald-reloc-scan",
  "bald-reloc-scan-aarch64",
  "bald-reloc-scan-arm",
+ "bald-reloc-scan-i386",
  "bald-reloc-scan-loongarch64",
  "bald-reloc-scan-m68k",
  "bald-reloc-scan-ppc32",
  "bald-reloc-scan-ppc64",
+ "bald-reloc-scan-riscv64",
  "bald-reloc-scan-s390x",
  "bald-reloc-scan-sh4",
  "bald-reloc-scan-sparc64",
@@ -6100,9 +6102,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
- "bald-elf-i386",
  "bald-error",
- "bald-i386-tls",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
@@ -6131,6 +6131,21 @@ dependencies = [
  "bald-elf",
  "bald-elf-arm",
  "bald-error",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc-scan",
+]
+
+[[package]]
+name = "bald-reloc-scan-i386"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-i386",
+ "bald-error",
+ "bald-i386-tls",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
@@ -6199,6 +6214,18 @@ dependencies = [
  "bald-reloc-scan",
  "bald-resolve-types",
  "rayon",
+]
+
+[[package]]
+name = "bald-reloc-scan-riscv64"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc-scan",
 ]
 
 [[package]]
