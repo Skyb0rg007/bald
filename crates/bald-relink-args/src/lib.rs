@@ -24,6 +24,64 @@ pub struct ArgumentHashes {
     pub churn: u64,
 }
 
+/// The running linker executable's size and times, for `argument_hashes`.
+pub fn exe_identity() -> Option<[u64; 3]> {
+    let metadata = std::fs::metadata(std::env::current_exe().ok()?).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some([
+            metadata.size(),
+            metadata.mtime() as u64,
+            metadata.mtime_nsec() as u64,
+        ])
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        Some([
+            metadata.file_size(),
+            metadata.last_write_time() * 100,
+            metadata.creation_time(),
+        ])
+    }
+}
+
+/// A PE (`coff`) or Mach-O link's `(strict, rename, churn)` identities:
+/// native worker discovery depends on the search environment even with an
+/// explicit libLTO (file probes cover installation and replacement), so it
+/// is mixed in. PE PDB module names include input paths, so the only renames
+/// a PE relink accepts are those its stable input names hide.
+pub fn native_relink_hashes(hashes: ArgumentHashes, coff: bool, lib_env: bool) -> [u64; 3] {
+    let mut keys = [
+        hashes.strict,
+        if coff { hashes.stable } else { hashes.rename },
+        hashes.churn,
+    ];
+    let format = if coff {
+        "PE-relink-v1"
+    } else {
+        "MachO-relink-v1"
+    };
+    for value in [
+        Some(std::ffi::OsString::from(format)),
+        std::env::var_os("PATH"),
+        std::env::var_os("BALD_LTO_ADAPTER"),
+        std::env::current_exe().ok().map(|p| p.into_os_string()),
+        std::env::current_dir().ok().map(|p| p.into_os_string()),
+        (coff && lib_env).then(|| std::env::var_os("LIB")).flatten(),
+    ] {
+        for &b in value
+            .as_ref()
+            .map_or(&[][..], |value| value.as_encoded_bytes())
+        {
+            keys.iter_mut().for_each(|key| hash_byte(key, b));
+        }
+        keys.iter_mut().for_each(|key| hash_byte(key, 0));
+    }
+    keys
+}
+
 /// Hash `argv` for the relink cache. `direct_inputs` are the direct input
 /// path arguments, in order, borrowed from `argv` itself. `exe_identity`
 /// (the linker executable's size and times) invalidates cached output on an

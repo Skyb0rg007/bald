@@ -167,6 +167,11 @@ struct CallbackContext {
     hooks: *mut Hooks,
 }
 
+/// A plugin keeps its link's state in its own globals (dlopen hands every
+/// load of one path the same image), so links in one process take turns with
+/// it: each `LtoPlugin` holds this from load until it is torn down.
+static PLUGIN_SESSION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 thread_local! {
     /// The GNU plugin ABI does not carry host context through its callbacks.
     /// Plugins invoke them synchronously on the linker thread, so publish only
@@ -457,6 +462,8 @@ pub struct LtoPlugin<'link> {
     /// Claimed input views are stored as ABI pointers in `claims`; this ties
     /// those pointers to their real Rust owner without changing their layout.
     _input_lifetime: std::marker::PhantomData<&'link [u8]>,
+    /// This link's turn with the plugin; released after teardown.
+    _session: std::sync::MutexGuard<'static, ()>,
 }
 
 impl<'link> LtoPlugin<'link> {
@@ -478,6 +485,9 @@ impl<'link> LtoPlugin<'link> {
         output_type: c_int,
         input_fd_policy: InputFdPolicy,
     ) -> Result<LtoPlugin<'link>> {
+        let session = PLUGIN_SESSION
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let cpath = CString::new(path)?;
         // SAFETY: `cpath` is a live NUL-terminated path; the successful handle
         // is immediately installed in `LtoPlugin` for teardown on every path.
@@ -497,6 +507,7 @@ impl<'link> LtoPlugin<'link> {
             onload_complete: false,
             cleanup_on_drop: true,
             _input_lifetime: std::marker::PhantomData,
+            _session: session,
         };
         let onload_name = CString::new("onload")?;
         // SAFETY: `dl` is live and `onload_name` is NUL-terminated.

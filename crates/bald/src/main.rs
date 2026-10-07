@@ -8,7 +8,6 @@ use bald_input_format::{Detection, InputFormat, detect_with_elf_arch};
 use bald_output_io::OutputTransaction;
 use bald_pool as pool;
 use bald_process_lifetime::ProcessLifetime;
-use bald_relink_args::hash_byte;
 use bald_response::Arguments;
 use bald_subprocess as subprocess;
 use bald_timing::Timer;
@@ -182,21 +181,8 @@ fn run() -> std::result::Result<(), CliFailure> {
     let cache_mode = bald_env::cache(parsed.common.chroot.is_some() || redirect.is_some());
     let hash_arguments = !matches!(cache_mode, bald_env::CacheMode::Disabled);
     let exe_arg_identity = hash_arguments
-        .then(std::env::current_exe)
-        .and_then(Result::ok)
-        .and_then(|exe| std::fs::metadata(exe).ok())
-        .map(|m| {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                [m.size(), m.mtime() as u64, m.mtime_nsec() as u64]
-            }
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                [m.file_size(), m.last_write_time() * 100, m.creation_time()]
-            }
-        });
+        .then(bald_relink_args::exe_identity)
+        .flatten();
     // RUSAGE_SELF resets in a forked child while the phase wall clock starts
     // at process entry, so capture pre-fork usage for the first phase.
     let capture_resources = parsed.common.stats || parsed.common.time_trace.is_some();
@@ -446,47 +432,11 @@ fn run() -> std::result::Result<(), CliFailure> {
     } else {
         bald_relink_args::ArgumentHashes::default()
     };
-    let (args_hash, rename_args_hash, churn_args_hash) = if pe_or_macho {
-        let (mut strict, mut rename) = if input_format == InputFormat::Coff {
-            (hashes.strict, hashes.stable)
-        } else {
-            (hashes.strict, hashes.rename)
-        };
-        let mut churn = hashes.churn;
-        // Native worker discovery depends on the search environment even
-        // with an explicit libLTO. File probes cover installation/replacement.
-        for value in [
-            Some(std::ffi::OsString::from(
-                if input_format == InputFormat::Coff {
-                    "PE-relink-v1"
-                } else {
-                    "MachO-relink-v1"
-                },
-            )),
-            std::env::var_os("PATH"),
-            std::env::var_os("BALD_LTO_ADAPTER"),
-            std::env::current_exe().ok().map(|p| p.into_os_string()),
-            std::env::current_dir().ok().map(|p| p.into_os_string()),
-            (input_format == InputFormat::Coff && !parsed.pe.ignore_env)
-                .then(|| std::env::var_os("LIB"))
-                .flatten(),
-        ] {
-            if let Some(value) = value {
-                for &b in value.as_encoded_bytes() {
-                    hash_byte(&mut strict, b);
-                    hash_byte(&mut rename, b);
-                    hash_byte(&mut churn, b);
-                }
-            }
-            hash_byte(&mut strict, 0);
-            hash_byte(&mut rename, 0);
-            hash_byte(&mut churn, 0);
-        }
-        // PE PDB module names include input paths, so the only renames a
-        // PE relink accepts are those its stable input names hide.
-        (strict, rename, churn)
+    let [args_hash, rename_args_hash, churn_args_hash] = if pe_or_macho {
+        let coff = input_format == InputFormat::Coff;
+        bald_relink_args::native_relink_hashes(hashes, coff, !parsed.pe.ignore_env)
     } else {
-        (hashes.strict, hashes.rename, 0)
+        [hashes.strict, hashes.rename, 0]
     };
     let cache_session = if input_format != InputFormat::Coff || parsed.elf.linking.incremental {
         bald_input_cache_state::open_for_output(
