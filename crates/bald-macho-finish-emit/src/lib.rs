@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_macho::INDIRECT_SYMBOL_LOCAL;
+use bald_macho::{INDIRECT_SYMBOL_LOCAL, N_EXT, N_WEAK_DEF};
 use bald_macho_commands::{
     CommandHeader, CommandInputs, CommandLinkedit, CommandSegments, write_header_and_commands,
 };
@@ -497,7 +497,24 @@ fn emit_parts(
             stub_names.len(),
         );
         let got_slots = slots(got_section, 8, got_names.len() + local_got_names.len());
+        // Exported weak definitions are bound by name (weakly, so dyld can
+        // coalesce them across images): their stub and GOT slots name them
+        // in the indirect table, as ld64 and lld do, not INDIRECT_SYMBOL_LOCAL.
+        let weak_index: FxHashMap<NameId, OutputSymbolId> = if local_got_names.is_empty() {
+            FxHashMap::default()
+        } else {
+            (nlocal as usize..(nlocal + ndef) as usize)
+                .filter(|&at| nlists[at].n_type & N_EXT != 0 && nlists[at].n_desc & N_WEAK_DEF != 0)
+                .filter_map(|at| {
+                    let start = nlists[at].n_strx as usize;
+                    let length = strtab.get(start..)?.iter().position(|&byte| byte == 0)?;
+                    let name = names.find(&strtab[start..start + length])?;
+                    Some((name, OutputSymbolId::try_from_index(at)?))
+                })
+                .collect()
+        };
         let indirect = build_indirect_symbols(IndirectInputs {
+            weak_index: &weak_index,
             stub_slots,
             got_slots,
             import_index: &import_index,
@@ -703,6 +720,8 @@ struct IndirectInputs<'a> {
     stub_slots: usize,
     got_slots: usize,
     import_index: &'a FxHashMap<NameId, OutputSymbolId>,
+    /// This image's exported weak definitions, which the indirect table names.
+    weak_index: &'a FxHashMap<NameId, OutputSymbolId>,
     stub_names: &'a [NameId],
     got_names: &'a [NameId],
     local_got_names: &'a [NameId],
@@ -718,6 +737,7 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
         stub_slots,
         got_slots,
         import_index,
+        weak_index,
         stub_names,
         got_names,
         local_got_names,
@@ -734,7 +754,9 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
             // A stub for a weak definition of this image has no import.
             indirect.push(match import_index.get(name) {
                 Some(symbol) => symbol.raw(),
-                None if local_slots.contains(name) => INDIRECT_SYMBOL_LOCAL,
+                None if local_slots.contains(name) => weak_index
+                    .get(name)
+                    .map_or(INDIRECT_SYMBOL_LOCAL, |symbol| symbol.raw()),
                 None => anyhow::bail!("Mach-O stub has no symbol-table import index"),
             });
         }
@@ -750,9 +772,15 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
                     .raw(),
             );
         }
+        // Local slots follow the imported ones, in local_got_names order.
+        indirect.extend(local_got_names.iter().map(|name| {
+            weak_index
+                .get(name)
+                .map_or(INDIRECT_SYMBOL_LOCAL, |symbol| symbol.raw())
+        }));
         indirect.extend(std::iter::repeat_n(
             INDIRECT_SYMBOL_LOCAL,
-            got_slots.saturating_sub(got_names.len()),
+            got_slots.saturating_sub(got_names.len() + local_got_names.len()),
         ));
     }
     if tlvp_section.is_some() {

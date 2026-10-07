@@ -749,6 +749,7 @@ mod tests {
         no_data_in_code: false,
         string_commands: Vec::new(),
         data_const: None,
+        data_const_default: false,
         section_renames: Vec::new(),
         segment_renames: Vec::new(),
         export_dynamic: false,

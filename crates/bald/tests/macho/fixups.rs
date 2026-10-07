@@ -798,3 +798,49 @@ fn bundle_defines_its_own_header_symbol() {
         "{stderr}"
     );
 }
+
+/// A dylib's exported weak definitions are bound by name (weakly, so dyld
+/// can coalesce them across images), so their stub and GOT slots name them
+/// in the indirect symbol table, as ld64 and lld do; INDIRECT_SYMBOL_LOCAL
+/// would tell tools and dyld those slots are this image's own.
+#[test]
+fn weak_definition_slots_name_their_symbol() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 toolchain unavailable");
+        return;
+    }
+    let t = Md::new();
+    let a = t.cc_with(
+        "a.c",
+        "__attribute__((weak)) int weak_value = 5;\n__attribute__((weak)) int shared_weak(int x) { return x + 2; }\nint use_a(int x) { return shared_weak(x) + weak_value; }\n",
+        &["-O1"],
+    );
+    let b = t.cc_with(
+        "b.c",
+        "__attribute__((weak)) int weak_value = 6;\n__attribute__((weak)) int shared_weak(int x) { return x + 2; }\nint use_b(int x) { return shared_weak(x) * weak_value; }\n",
+        &["-O1"],
+    );
+    let out = t.link_to_ok(
+        "weak.dylib",
+        &[&a, &b],
+        &[
+            "--no-fork",
+            "-arch",
+            "arm64",
+            "-platform_version",
+            "macos",
+            "11.0",
+            "11.0",
+            "-dylib",
+        ],
+    );
+    let table = objdump(&["--macho", "--indirect-symbols"], &out);
+    for name in ["_weak_value", "_shared_weak"] {
+        assert!(
+            table
+                .lines()
+                .any(|line| line.trim_end().ends_with(&format!(" {name}"))),
+            "{name} has no named indirect entry:\n{table}"
+        );
+    }
+}

@@ -58,7 +58,7 @@ pub struct LayoutRequest<'a> {
 /// the segment read-only (SG_READ_ONLY below). By default that is what the
 /// compiler put there and the GOTs; `-data_const` adds the sections lld
 /// moves, and `-no_data_const` leaves the GOTs in __DATA.
-fn const_data(data_const: Option<bool>, sec: &OutSec) -> bool {
+fn const_data(data_const: Option<bool>, data_const_default: bool, sec: &OutSec) -> bool {
     const LLD: &[&str] = &[
         "__got",
         "__auth_got",
@@ -78,8 +78,8 @@ fn const_data(data_const: Option<bool>, sec: &OutSec) -> bool {
     let name = sec.sectname.as_str();
     sec.segname == "__DATA_CONST"
         || match data_const {
-            None => matches!(name, "__got" | "__auth_got"),
-            Some(true) => sec.segname == "__DATA" && LLD.contains(&name),
+            None if !data_const_default => matches!(name, "__got" | "__auth_got"),
+            None | Some(true) => sec.segname == "__DATA" && LLD.contains(&name),
             Some(false) => false,
         }
 }
@@ -176,7 +176,9 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
     }
 
     for sec in out_secs.iter_mut() {
-        if sec.segname != "__TEXT" && const_data(opts.header.data_const, sec) {
+        if sec.segname != "__TEXT"
+            && const_data(opts.header.data_const, opts.header.data_const_default, sec)
+        {
             sec.segname = "__DATA_CONST".to_string();
         }
     }
@@ -589,6 +591,7 @@ mod tests {
         no_data_in_code: false,
         string_commands: Vec::new(),
         data_const: None,
+        data_const_default: false,
         section_renames: Vec::new(),
         segment_renames: Vec::new(),
         export_dynamic: false,

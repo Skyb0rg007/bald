@@ -249,8 +249,9 @@ pub struct HeaderOptions {
     /// LC_DYLD_ENVIRONMENT.
     pub string_commands: Vec<(u32, String)>,
     /// `-data_const` (lld's sections move to __DATA_CONST) or
-    /// `-no_data_const` (nothing does); by default only the GOTs.
+    /// `-no_data_const` (nothing does); without either, `data_const_default`.
     pub data_const: Option<bool>,
+    pub data_const_default: bool,
     /// `-rename_section`, then `-rename_segment`.
     pub section_renames: Vec<[String; 4]>,
     pub segment_renames: Vec<(String, String)>,

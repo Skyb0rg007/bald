@@ -991,7 +991,9 @@ fn section_names(image: &[u8]) -> Vec<String> {
 }
 
 /// `-rename_section` and `-rename_segment` rename output sections, as lld
-/// does, and `-data_const`/`-no_data_const` choose what __DATA_CONST holds.
+/// does, and `-data_const`/`-no_data_const` choose what __DATA_CONST holds;
+/// without either, a macOS 10.15+ target moves constant pointers there, as
+/// ld64.lld does.
 #[test]
 fn renames_and_data_const_follow_lld() {
     let Some((t, stub)) = stub_libsystem() else {
@@ -1006,7 +1008,10 @@ fn renames_and_data_const_follow_lld() {
         section_names(&ld64_link_ok(&t, "arm64", name, &[&lib, &stub], &flags))
     };
     let base = link("base.dylib", &[]);
-    assert!(base.contains(&"__DATA,__const".to_string()), "{base:?}");
+    assert!(
+        base.contains(&"__DATA_CONST,__const".to_string()),
+        "{base:?}"
+    );
     let renamed = link(
         "r.dylib",
         &["-rename_section", "__DATA", "__data", "__DATA", "__mydata"],
@@ -1027,7 +1032,7 @@ fn renames_and_data_const_follow_lld() {
         "{segment:?}"
     );
     assert!(
-        segment.contains(&"__MYDATA,__const".to_string()),
+        segment.contains(&"__MYDATA,__data".to_string()),
         "{segment:?}"
     );
     let error = ld64_link_err(
@@ -1036,15 +1041,16 @@ fn renames_and_data_const_follow_lld() {
         &["-dylib", "-rename_segment", "__TEXT", "__CODE"],
     );
     assert!(error.contains("not supported by bald"), "{error}");
-    let data_const = link("c.dylib", &["-data_const"]);
+    assert_eq!(link("c.dylib", &["-data_const"]), base);
+    let no_data_const = link("n.dylib", &["-no_data_const"]);
     assert!(
-        data_const.contains(&"__DATA_CONST,__const".to_string()),
-        "{data_const:?}"
+        no_data_const.contains(&"__DATA,__const".to_string()),
+        "{no_data_const:?}"
     );
-    assert_eq!(link("n.dylib", &["-no_data_const"]), base);
     if have_ld64() {
         for flags in [
-            &["-data_const"][..],
+            &[][..],
+            &["-data_const"],
             &["-no_data_const"],
             &["-rename_segment", "__DATA", "__MYDATA", "-no_data_const"],
         ] {

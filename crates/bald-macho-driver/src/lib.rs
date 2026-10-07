@@ -2,6 +2,28 @@
 
 mod ld64;
 
+/// Whether pointer-bearing constant data (`__const`, `__cfstring`, the
+/// Objective-C lists, ...) goes to __DATA_CONST, which dyld makes read-only
+/// once fixups are applied, when neither -data_const nor -no_data_const is
+/// given: as ld64.lld decides, from the deployment target, and never for an
+/// x86-64 executable built with -no_pie.
+fn data_const_by_default((platform, minos, _): (u32, u32, u32), no_pie: bool) -> bool {
+    let (major, minor) = (minos >> 16, (minos >> 8) & 0xFF);
+    let at_least = |want: (u32, u32)| (major, minor) >= want;
+    !no_pie
+        && match platform {
+            // macOS
+            1 => at_least((10, 15)),
+            // iOS, tvOS, Mac Catalyst and their simulators
+            2 | 3 | 6 | 7 | 8 => at_least((13, 0)),
+            // watchOS and its simulator
+            4 | 9 => at_least((6, 0)),
+            // bridgeOS
+            5 => at_least((4, 0)),
+            _ => true,
+        }
+}
+
 use anyhow::{Context, Result};
 use bald_args_common::{IcfArg, Input};
 use bald_args_macho::MachoArgs;
@@ -458,6 +480,7 @@ fn link_inner(
             no_data_in_code: macho_args.no_data_in_code,
             string_commands: ld64.string_commands,
             data_const: macho_args.data_const,
+            data_const_default: data_const_by_default(macho_args.platform_version, ld64.no_pie),
             section_renames: macho_args.section_renames.clone(),
             segment_renames: macho_args.segment_renames.clone(),
             export_dynamic: macho_args.export_dynamic,
