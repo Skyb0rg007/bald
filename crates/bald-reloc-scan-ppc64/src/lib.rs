@@ -17,14 +17,14 @@ use anyhow::Result;
 use bald_elf::{STT_FUNC, STT_GNU_IFUNC};
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::*;
-use bald_input_types::{FileId, FileRef, ObjectFile, SectionRelocationId};
+use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
-use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, allocated_sections,
-    ifunc_target, relocation_symbol, target_of,
-};
+use bald_reloc_scan::{ScanInputs, ScanResult};
+use bald_reloc_scan_loop::demands::Demands;
+use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
 use bald_resolve_types::{Definition, Resolution};
+use std::marker::PhantomData;
 
 /// What a TLS access sequence becomes. The scan allocates for the form and
 /// the apply pass rewrites to it, so both call the same functions below.
@@ -247,182 +247,190 @@ pub fn scan_file_ppc64<A: Abi>(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanCommonInputs {
-        resolution,
-        section_flags,
-        global_flags,
-        shared,
-        has_ifuncs,
-    } = context.common;
-    let mut keys = Vec::new();
-    let mut itargets = Vec::new();
-    let mut imports = Vec::new();
-    let mut abs64 = Vec::new();
-    let mut ppc64_notoc_plt = false;
-    let symbol_name =
-        |si: usize| String::from_utf8_lossy(obj.sym_name(&obj.symbols[si])).into_owned();
-    // Debug sections resolve to link-time values and create no demand.
-    for shndx in allocated_sections(placements, section_flags) {
-        let relas = obj.relas_for(shndx)?;
-        let mut has_markers: Option<bool> = None;
-        // The `bl __tls_get_addr` of a sequence being rewritten: its call
-        // relocation follows the marker at the same instruction.
-        let mut relaxed_call = None;
-        for (ri, rela) in relas.iter().enumerate() {
-            let rtype = rela.rtype();
-            if A::V1 && power10(rtype) {
-                return Err(bald_error::unsupported(format!(
-                    "{}: {} is Power10 code, which the big-endian ELFv1 ABI does not have",
-                    obj.name,
-                    name(rtype)
-                )));
-            }
-            if inert(rtype) {
-                continue;
-            }
-            let (si, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
-            let flags = gidx.map_or(0, |g| global_flags[g.index()]);
-            let interposable = flags & GF_INTERPOSABLE != 0;
-            let dso = gidx.filter(|_| flags & GF_DYNAMIC != 0);
-            if has_ifuncs && let Some(t) = ifunc_target(obj, global_flags, gidx, target) {
-                itargets.push(t);
-            }
-            let mut markers = || *has_markers.get_or_insert_with(|| section_has_tls_markers(relas));
-            match rtype {
-                // ELFv1's descriptors hold the TOC pointer as an absolute
-                // word, pointed at `.TOC.` when the object was read.
-                R_PPC64_ADDR64 | R_PPC64_TOC => {
-                    abs64.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
-                    if let Some(g) = dso {
-                        imports.push((g, ImportKind::AbsRef));
-                    }
-                }
-                _ if address_form(rtype) => {
-                    if let Some(g) = dso {
-                        let function = matches!(
-                            resolution.globals[g.index()].def,
-                            Definition::Dynamic {
-                                sym_type: STT_FUNC | STT_GNU_IFUNC,
-                                ..
-                            }
-                        );
-                        if shared || function {
-                            return Err(bald_error::unsupported(format!(
-                                "{}: {} against `{}`, which a shared library defines, cannot \
-                                 be resolved at link time; recompile with -fPIC",
-                                obj.name,
-                                name(rtype),
-                                symbol_name(si)
-                            )));
+    scan_file(
+        &mut Ppc64::<A>(PhantomData),
+        &context.common,
+        file_idx,
+        obj,
+        placements,
+    )
+}
+
+/// Debug sections resolve to link-time values and create no demand.
+struct Ppc64<A>(PhantomData<A>);
+
+/// What a section's TLS sequences allow, asked once.
+struct Markers<'a> {
+    relas: &'a [Rela],
+    has_markers: Option<bool>,
+    /// The `bl __tls_get_addr` of a sequence being rewritten: its call
+    /// relocation follows the marker at the same instruction.
+    relaxed_call: Option<u64>,
+}
+
+impl Markers<'_> {
+    #[inline]
+    fn markers(&mut self) -> bool {
+        let relas = self.relas;
+        *self
+            .has_markers
+            .get_or_insert_with(|| section_has_tls_markers(relas))
+    }
+}
+
+impl<A: Abi> RelocScan for Ppc64<A> {
+    type Class = u32;
+    type Section<'a> = Markers<'a>;
+
+    #[inline(always)]
+    fn section<'a>(&self, _: &FileCx<'a>, _: usize, relas: &'a [Rela]) -> Result<Markers<'a>> {
+        Ok(Markers {
+            relas,
+            has_markers: None,
+            relaxed_call: None,
+        })
+    }
+
+    #[inline(always)]
+    fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
+        let rtype = rela.rtype();
+        if A::V1 && power10(rtype) {
+            return Err(bald_error::unsupported(format!(
+                "{}: {} is Power10 code, which the big-endian ELFv1 ABI does not have",
+                cx.obj.name,
+                name(rtype)
+            )));
+        }
+        Ok((!inert(rtype)).then_some(rtype))
+    }
+
+    /// ELFv1's descriptors hold the TOC pointer as an absolute word,
+    /// pointed at `.TOC.` when the object was read.
+    #[inline(always)]
+    fn absolute(&self, rtype: u32) -> bool {
+        matches!(rtype, R_PPC64_ADDR64 | R_PPC64_TOC)
+    }
+
+    #[inline(always)]
+    fn scan(
+        &mut self,
+        rtype: u32,
+        s: &Site<'_>,
+        section: &mut Markers<'_>,
+        out: &mut Demands,
+    ) -> Result<usize> {
+        let shared = s.shared();
+        let interposable = s.interposable().is_some();
+        match rtype {
+            R_PPC64_ADDR64 | R_PPC64_TOC => out.import_if(s.dso(), ImportKind::AbsRef),
+            _ if address_form(rtype) => {
+                if let Some(g) = s.dso() {
+                    let function = matches!(
+                        s.cx.common.resolution.globals[g.index()].def,
+                        Definition::Dynamic {
+                            sym_type: STT_FUNC | STT_GNU_IFUNC,
+                            ..
                         }
-                        // Data: the executable keeps a copy in its own image.
-                        imports.push((g, ImportKind::AbsRef));
-                        imports.push((g, ImportKind::Direct));
-                    }
-                }
-                R_PPC64_REL24 | R_PPC64_REL24_NOTOC => {
-                    if relaxed_call == Some(rela.r_offset) {
-                        continue;
-                    }
-                    if interposable && let Some(g) = gidx {
-                        imports.push((g, ImportKind::PltCall));
-                        ppc64_notoc_plt |= rtype == R_PPC64_REL24_NOTOC;
-                    }
-                }
-                R_PPC64_GOT16
-                | R_PPC64_GOT16_LO
-                | R_PPC64_GOT16_HI
-                | R_PPC64_GOT16_HA
-                | R_PPC64_GOT16_DS
-                | R_PPC64_GOT16_LO_DS
-                | R_PPC64_GOT_PCREL34
-                | R_PPC64_PLT16_LO
-                | R_PPC64_PLT16_HI
-                | R_PPC64_PLT16_HA
-                | R_PPC64_PLT16_LO_DS
-                | R_PPC64_PLT_PCREL34
-                | R_PPC64_PLT_PCREL34_NOTOC => {
-                    keys.push(GotEntry::Addr(target_of(gidx, target)));
-                    if interposable && let Some(g) = gidx {
-                        imports.push((g, ImportKind::Got));
-                    }
-                }
-                R_PPC64_GOT_TPREL16_HA
-                | R_PPC64_GOT_TPREL16_LO_DS
-                | R_PPC64_GOT_TPREL16_DS
-                | R_PPC64_GOT_TPREL_PCREL34 => {
-                    if ie_form(shared, interposable) == TlsForm::Keep {
-                        keys.push(GotEntry::TpOff(target_of(gidx, target)));
-                    }
-                    if interposable && let Some(g) = gidx {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                // No rewrite exists for the `_HI` half: it keeps its slot.
-                R_PPC64_GOT_TPREL16_HI => {
-                    keys.push(GotEntry::TpOff(target_of(gidx, target)));
-                    if interposable && let Some(g) = gidx {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                R_PPC64_TLS => {}
-                R_PPC64_GOT_TLSGD16
-                | R_PPC64_GOT_TLSGD16_LO
-                | R_PPC64_GOT_TLSGD16_HI
-                | R_PPC64_GOT_TLSGD16_HA
-                | R_PPC64_GOT_TLSGD_PCREL34 => {
-                    match gd_form(shared, interposable, markers()) {
-                        TlsForm::Keep => keys.push(GotEntry::TlsIndex(target_of(gidx, target))),
-                        TlsForm::InitialExec => keys.push(GotEntry::TpOff(target_of(gidx, target))),
-                        TlsForm::LocalExec => {}
-                    }
-                    if interposable && let Some(g) = gidx {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                R_PPC64_GOT_TLSLD16
-                | R_PPC64_GOT_TLSLD16_LO
-                | R_PPC64_GOT_TLSLD16_HI
-                | R_PPC64_GOT_TLSLD16_HA
-                | R_PPC64_GOT_TLSLD_PCREL34 => {
-                    if ld_form(shared, markers()) == TlsForm::Keep {
-                        keys.push(GotEntry::TlsLdIndex);
-                    }
-                }
-                R_PPC64_TLSGD => {
-                    if gd_form(shared, interposable, markers()) != TlsForm::Keep {
-                        relaxed_call = Some(marker_insn(rela.r_offset));
-                    }
-                }
-                R_PPC64_TLSLD => {
-                    if ld_form(shared, markers()) != TlsForm::Keep {
-                        relaxed_call = Some(marker_insn(rela.r_offset));
-                    }
-                }
-                _ if local_exec(rtype) => {
-                    if shared {
+                    );
+                    if shared || function {
                         return Err(bald_error::unsupported(format!(
-                            "{}: {} against `{}` cannot be used when making a shared object; \
-                             recompile with -fPIC",
-                            obj.name,
+                            "{}: {} against `{}`, which a shared library defines, cannot \
+                             be resolved at link time; recompile with -fPIC",
+                            s.cx.obj.name,
                             name(rtype),
-                            symbol_name(si)
+                            s.symbol_name()
                         )));
                     }
+                    // Data: the executable keeps a copy in its own image.
+                    out.import(g, ImportKind::AbsRef);
+                    out.import(g, ImportKind::Direct);
                 }
-                other => {
+            }
+            R_PPC64_REL24 | R_PPC64_REL24_NOTOC => {
+                if section.relaxed_call == Some(s.rela.r_offset) {
+                    return Ok(0);
+                }
+                if let Some(g) = s.interposable() {
+                    out.import(g, ImportKind::PltCall);
+                    out.notoc_plt |= rtype == R_PPC64_REL24_NOTOC;
+                }
+            }
+            R_PPC64_GOT16
+            | R_PPC64_GOT16_LO
+            | R_PPC64_GOT16_HI
+            | R_PPC64_GOT16_HA
+            | R_PPC64_GOT16_DS
+            | R_PPC64_GOT16_LO_DS
+            | R_PPC64_GOT_PCREL34
+            | R_PPC64_PLT16_LO
+            | R_PPC64_PLT16_HI
+            | R_PPC64_PLT16_HA
+            | R_PPC64_PLT16_LO_DS
+            | R_PPC64_PLT_PCREL34
+            | R_PPC64_PLT_PCREL34_NOTOC => out.got_address(s),
+            R_PPC64_GOT_TPREL16_HA
+            | R_PPC64_GOT_TPREL16_LO_DS
+            | R_PPC64_GOT_TPREL16_DS
+            | R_PPC64_GOT_TPREL_PCREL34 => {
+                if ie_form(shared, interposable) == TlsForm::Keep {
+                    out.got.push(GotEntry::TpOff(s.got_target()));
+                }
+                out.import_if(s.interposable(), ImportKind::Tls);
+            }
+            // No rewrite exists for the `_HI` half: it keeps its slot.
+            R_PPC64_GOT_TPREL16_HI => out.tp_offset(s),
+            R_PPC64_TLS => {}
+            R_PPC64_GOT_TLSGD16
+            | R_PPC64_GOT_TLSGD16_LO
+            | R_PPC64_GOT_TLSGD16_HI
+            | R_PPC64_GOT_TLSGD16_HA
+            | R_PPC64_GOT_TLSGD_PCREL34 => {
+                match gd_form(shared, interposable, section.markers()) {
+                    TlsForm::Keep => out.got.push(GotEntry::TlsIndex(s.got_target())),
+                    TlsForm::InitialExec => out.got.push(GotEntry::TpOff(s.got_target())),
+                    TlsForm::LocalExec => {}
+                }
+                out.import_if(s.interposable(), ImportKind::Tls);
+            }
+            R_PPC64_GOT_TLSLD16
+            | R_PPC64_GOT_TLSLD16_LO
+            | R_PPC64_GOT_TLSLD16_HI
+            | R_PPC64_GOT_TLSLD16_HA
+            | R_PPC64_GOT_TLSLD_PCREL34 => {
+                if ld_form(shared, section.markers()) == TlsForm::Keep {
+                    out.got.push(GotEntry::TlsLdIndex);
+                }
+            }
+            R_PPC64_TLSGD => {
+                if gd_form(shared, interposable, section.markers()) != TlsForm::Keep {
+                    section.relaxed_call = Some(marker_insn(s.rela.r_offset));
+                }
+            }
+            R_PPC64_TLSLD => {
+                if ld_form(shared, section.markers()) != TlsForm::Keep {
+                    section.relaxed_call = Some(marker_insn(s.rela.r_offset));
+                }
+            }
+            _ if local_exec(rtype) => {
+                if shared {
                     return Err(bald_error::unsupported(format!(
-                        "{}: {} against `{}` is not supported for ppc64",
-                        obj.name,
-                        name(other),
-                        symbol_name(si)
+                        "{}: {} against `{}` cannot be used when making a shared object; \
+                         recompile with -fPIC",
+                        s.cx.obj.name,
+                        name(rtype),
+                        s.symbol_name()
                     )));
                 }
             }
+            other => {
+                return Err(bald_error::unsupported(format!(
+                    "{}: {} against `{}` is not supported for ppc64",
+                    s.cx.obj.name,
+                    name(other),
+                    s.symbol_name()
+                )));
+            }
         }
+        Ok(0)
     }
-    Ok(ScanResult {
-        notoc_plt: ppc64_notoc_plt,
-        ..ScanResult::deduped_from(keys, itargets, imports, abs64)
-    })
 }
