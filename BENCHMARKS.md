@@ -54,10 +54,39 @@ LLD.
   run; the corpus runners reject detected compiler interference.
 - Execute every executable output; load and call shared-library outputs. Say
   so explicitly when verification is structural only.
-- Report `exp(median(log(B/A)))` over order-balanced rounds with a paired
-  bootstrap 95% interval. Multi-arm rounds use cyclic and reverse orders.
+- Report the geometric mean of the paired ratios, `exp(mean(log(B/A)))`, over
+  order-balanced rounds, with a Student-t interval on the log ratios
+  (`scripts/bench_stats.py`). Multi-arm rounds use cyclic and reverse orders.
   Intervals describe run noise for the fixed workload set, not uncertainty
-  over all programs. An inconclusive interval is not a win.
+  over all programs. The interval this replaced, a bootstrap of the median
+  log ratio, held the true ratio only 52% of the time at two rounds and 88%
+  at four, against a nominal 95%; the t interval holds 93-97% from four
+  rounds on (`scripts/test-bench-stats.py`).
+- A verdict needs the interval to clear a 1% practical margin: a win lies
+  wholly above 1.01, a loss wholly below 0.99, parity wholly inside, and
+  anything else is inconclusive. Binary layout alone moves results
+  0.15-0.4%, so a smaller difference is not the linker's. An inconclusive
+  interval is not a win.
+- A harness that stops a case early spends its 5% error budget across the
+  looks: the large-C++ runner may stop after round 4 only on a 99.5%
+  interval and after round 8 on a 99% one, and the final verdict uses 96.5%.
+  Stopping on a 95% interval at every look would inflate the error rate.
+- Suite-wide claims ("no losses", "wins every row") use Holm-adjusted
+  verdicts across all comparisons in the suite (`family_verdict` in the
+  records), which hold at a 5% family-wise error rate. Unadjusted, 168
+  comparisons at 95% each would be expected to produce about eight wrong
+  verdicts.
+- Every large-C++ run includes an A/A control: Bald against a byte-identical
+  copy of itself on three workloads. Its verdicts should all be parity;
+  report them with the run, and treat any other verdict as a flaw in the run.
+- Time no link while other processes keep more than one CPU busy: the
+  harnesses wait (up to two minutes) and record the busy CPUs with every
+  sample. `--settle SECONDS` adds a pause before each link where a wide
+  rival's link leaves the clocks down for the next (the ClickHouse
+  investigation used 1.5 s); it is off by default, as that effect slows only
+  the link that follows.
+- A headline number must hold in two independent sessions, at least one
+  after a reboot. Publish both, and their spread, rather than the better one.
 - Keep non-LTO, ThinLTO, full-LTO and unknown-LTO populations separate; there
   is no latency aggregate across them.
 - Report per-case losses. Report reused-output full links separately from
@@ -82,6 +111,11 @@ fresh and reused ext4 outputs
 ## Current results
 
 These are dated snapshots, not promises about an arbitrary checkout or host.
+Every result below predates the statistics in the measurement contract
+(2026-10-07): its intervals are bootstraps of the median, some cases stopped
+after two rounds, verdicts used no practical margin, and suite-wide claims
+were not adjusted for multiple comparisons. Treat them as provisional until
+re-measured under the current contract.
 
 ### ELF canonical scorecard
 

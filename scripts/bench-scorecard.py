@@ -56,6 +56,7 @@ import bench_env
 import bench_exec
 import bench_manifest
 import bench_rwargs as rwargs
+import bench_host
 import bench_stats
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -885,6 +886,8 @@ def benchmark_cell(runner: Runner, wl: Workload, rounds: int,
     arm_orders = bench_stats.balanced_arm_orders(LINKERS, rounds, f"{wl.name}:{label}")
     for i, order in enumerate(arm_orders):
         for linker in order:
+            # Not while another process keeps the host busy (see bench_host).
+            bench_host.wait_for_quiet_host()
             rows[linker].append(runner.run(linker, wl, f"{label}-{i}", threads))
     comparisons = {}
     for competitor in COMPETITORS:
@@ -894,6 +897,11 @@ def benchmark_cell(runner: Runner, wl: Workload, rounds: int,
         comparisons[competitor] = {
             "speedup_over_bald": speedup,
             "ci95": [low, high],
+            "verdict": bench_stats.verdict((speedup, low, high)),
+            "p": bench_stats.one_sided_p(
+                [sample.wall_ms for sample in rows["bald"]],
+                [sample.wall_ms for sample in rows[competitor]],
+            ),
             "estimand": bench_stats.ESTIMAND.replace(
                 "B_wall/A_wall", f"{competitor.title()}_wall/Bald_wall"
             ),
@@ -1172,8 +1180,19 @@ def main() -> int:
     provenance["load_average_end"] = list(os.getloadavg())
     provenance["host_controls_end"] = host_controls()
     print(f"  load_average_end: {provenance['load_average_end']}")
+    # Suite-wide claims ("wins every row") at a 5% family-wise error rate.
+    headline = [row["comparisons"][c] for row in standings for c in COMPETITORS]
+    wins = bench_stats.holm([c["p"]["win"] for c in headline])
+    losses = bench_stats.holm([c["p"]["loss"] for c in headline])
+    for comparison, win, loss in zip(headline, wins, losses):
+        comparison["family_verdict"] = "win" if win else "loss" if loss else "not established"
+    headline_family = {"alpha": 0.05, "comparisons": len(headline),
+                       "wins": sum(wins), "losses": sum(losses)}
+    print(f"family-wise (Holm, 5%): {sum(wins)} of {len(headline)} headline comparisons "
+          f"are wins, {sum(losses)} losses")
     report = {"schema": "bald.performance-scorecard",
               "provenance": provenance, "standings": standings,
+              "headline_family": headline_family,
               "population_summaries": population_summaries,
               "default_policy": default_policy,
               "scaling": scaling}

@@ -29,6 +29,9 @@ def elf(machine=62):
     return b"\x7fELF\x02\x01\x01" + bytes(9) + struct.pack("<HH", 3, machine)
 
 
+# The A/A control: three workloads, each a warm-up per arm and 8 rounds.
+AA_LINKS = 3 * (2 + 8 * 2)
+
 class MoldReadmeTests(unittest.TestCase):
     def test_atomic_output_replacement_preserves_bytes_but_is_reported(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -187,7 +190,12 @@ class MoldReadmeTests(unittest.TestCase):
                     "assert_no_compilers": lambda: None,
                     "validate_crel_support": lambda *a: {"status": "passed"},
                     "output_controls": lambda *a: {},
-                    "paired_ratio": lambda *a: ratio,
+                    "paired_ratio": lambda *a, **k: ratio,
+                    "one_sided_p": lambda *a, **k: {
+                        "win": 0.0 if ratio[1] > 1.01 else 1.0,
+                        "loss": 0.0 if ratio[2] < 0.99 else 1.0,
+                    },
+                    "wait_for_quiet_host": lambda *a, **k: 0.0,
                 }.items():
                     stack.enter_context(patch.object(runner, name, value))
                 stack.enter_context(patch.object(runner.subprocess, "run", side_effect=link))
@@ -216,11 +224,14 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(len(report["cells"]), 84)
         self.assertEqual(report["expected_cells"], 84)
         self.assertEqual({w for w, _ in seen}, set(WORKLOADS))
-        # A decisive case stops after its first balanced block.
-        self.assertTrue(all(cell["early_stop_round"] == 2 for cell in report["cells"]))
+        # A decisive case stops at the first look, after round 4.
+        self.assertTrue(all(cell["early_stop_round"] == 4 for cell in report["cells"]))
         # Only a workload's first case warms up, with the traced provenance
-        # link; every timed link goes through the runner.
-        self.assertEqual(len(seen), 84 * 2 * 2)
+        # link; every timed link goes through the runner, as do the A/A
+        # control's links (three workloads, a warm-up each and 8 rounds).
+        self.assertEqual(len(seen), 84 * 2 * 4 + AA_LINKS)
+        self.assertEqual(len(report["aa_control"]), 3)
+        self.assertEqual(report["family"]["wins"], 84)
         self.assertEqual(self.traced, 21 * 2)
         self.assertEqual(sum(s["round"] == -1 for c in report["cells"] for s in c["samples"]),
                          21 * 2)
@@ -239,7 +250,7 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(report["complete"])
         for cell in report["cells"]:
-            expected = 2 if ".reuse." in cell["key"] else 0
+            expected = 4 if ".reuse." in cell["key"] else 0
             self.assertEqual(cell["inode_replacements"], {"bald": expected, "mold": expected})
 
     def test_resume_reads_saved_json_and_skips_completed_measurements(self):
@@ -264,7 +275,7 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertFalse(report["all_wins"])
         # A close case runs every round.
         self.assertFalse(any("early_stop_round" in cell for cell in report["cells"]))
-        self.assertEqual(len(seen), 84 * 2 * 12)
+        self.assertEqual(len(seen), 84 * 2 * 12 + AA_LINKS)
 
 
     def test_rerun_reuses_pinned_rival_setup_and_checks_bald_again(self):

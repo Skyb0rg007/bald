@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 import time
 
-from bench_host import assert_no_compilers
+from bench_host import assert_no_compilers, wait_for_quiet_host
 from bench_env import controlled_environment
 from bench_exec import run
 from bench_manifest import (
@@ -31,7 +31,10 @@ from bench_manifest import (
     changed_file_identities,
     linux_host_controls,
 )
-from bench_stats import balanced_arm_orders, paired_ratio
+from bench_stats import (
+    ESTIMAND, PRACTICAL_MARGIN, balanced_arm_orders, holm, interim_level, one_sided_p,
+    paired_ratio, verdict,
+)
 from elf_exports import dynamic_exports
 from elf_crel_probe import validate_crel_support
 from large_cpp_corpus import SUITES, verify_inventory
@@ -41,14 +44,20 @@ from large_cpp_validate import (
 )
 
 
-# Rounds for a close case; a decided one stops at an earlier four-round block.
+# Rounds for a close case; a decided one stops at an earlier look.
 ROUNDS = 12
-# Paired-interval distance from parity at which a case is decided early, by
-# the round of the check; each check ends a block that puts every arm in every
-# position equally often. After two rounds the interval spans both paired
-# ratios, so only a lead far beyond timing noise decides then; more rounds
-# give a tighter interval and need less margin.
-EARLY_STOP_MARGINS = {2: 0.25, 4: 0.10, 8: 0.05}
+# The 5% error budget, spent across the looks: a case may stop after round 4
+# or 8 only if its interval at the look's stricter level already clears the
+# practical margin (see bench_stats), and the final verdict uses what is
+# left. Each look ends a block that puts every arm in every position equally
+# often. Stopping on a 95% interval at every look would raise the error rate
+# well past 5%.
+INTERIM_ALPHA = {4: 0.005, 8: 0.01}
+FINAL_ALPHA = 0.035
+# Workloads whose fresh no-fork links also run Bald against a byte-identical
+# copy of itself: the run's own false-verdict check.
+AA_WORKLOADS = 3
+AA_ROUNDS = 8
 
 
 def output_controls(root: Path) -> dict:
@@ -66,8 +75,8 @@ def output_controls(root: Path) -> dict:
 def resume_report(previous, current):
     """Retain complete cells only, after checking their measurement contract."""
     for key in ("schema", "suite", "workloads", "expected_cells", "reference",
-                "input_manifest_sha256", "inputs", "host", "rounds", "filesystem",
-                "cache", "binaries"):
+                "input_manifest_sha256", "inputs", "host", "rounds", "interim_alpha",
+                "final_alpha", "practical_margin", "filesystem", "cache", "binaries"):
         if previous.get(key) != current.get(key):
             raise RuntimeError(f"cannot resume: {key} changed")
     arms = set(current["binaries"])
@@ -108,6 +117,73 @@ def resume_report(previous, current):
     return previous
 
 
+def aa_control(report, workloads, bald, inputs, env, scratch, settle, save):
+    """The run's own false-verdict check: Bald against a byte-identical copy
+    of itself, fresh and without fork, on a few workloads spread through the
+    suite. Its verdicts should be parity; anything else flags the run."""
+    if not workloads:
+        return
+    copy = scratch / "bald-copy"
+    shutil.copy2(bald, copy)
+    arms = {"bald": str(bald), "bald-copy": str(copy)}
+    picks = list(dict.fromkeys(
+        workloads[(len(workloads) - 1) * i // max(AA_WORKLOADS - 1, 1)]
+        for i in range(AA_WORKLOADS)
+    ))
+    for workload in picks:
+        if workload in report.get("aa_control", {}) or workload in report["failures"]:
+            continue
+        cwd = inputs / workload
+        root = scratch / f"aa-{workload}"
+        root.mkdir(exist_ok=True)
+        command = lambda arm: [arms[arm], "@rsp", "-o", str(root / f"{arm}.out"), "--no-fork"]
+        times = {arm: [] for arm in arms}
+        try:
+            for arm in arms:  # warm-up
+                run(command(arm), cwd=cwd, environment=env, timeout=300)
+            for order in balanced_arm_orders(tuple(arms), AA_ROUNDS, f"aa:{workload}"):
+                for arm in order:
+                    (root / f"{arm}.out").unlink(missing_ok=True)
+                    time.sleep(settle)
+                    wait_for_quiet_host()
+                    ms, code, drained, err = run(command(arm), cwd=cwd, environment=env,
+                                                 timeout=300)
+                    if code or not drained:
+                        raise RuntimeError(f"A/A {workload} {arm} failed: {code} {err}")
+                    times[arm].append(ms)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+        ratio = paired_ratio(times["bald"], times["bald-copy"], level=1 - FINAL_ALPHA)
+        report.setdefault("aa_control", {})[workload] = {
+            "ratio_ci": ratio, "verdict": verdict(ratio), "ms": times,
+        }
+        save()
+        print(f"A/A {workload}: {ratio} {verdict(ratio)}", flush=True)
+
+
+def family_verdicts(report, alpha=0.05):
+    """Holm-adjust every comparison's win and loss tests together, so a
+    suite-wide claim ("no losses") holds at family-wise error rate `alpha`
+    rather than at 5% per comparison."""
+    comparisons = [
+        value for cell in report["cells"]
+        for value in cell["rival_over_bald"].values() if "p" in value
+    ]
+    if not comparisons:
+        return
+    wins = holm([value["p"]["win"] for value in comparisons], alpha)
+    losses = holm([value["p"]["loss"] for value in comparisons], alpha)
+    for value, win, loss in zip(comparisons, wins, losses):
+        value["family_verdict"] = "win" if win else "loss" if loss else "not established"
+    report["family"] = {
+        "alpha": alpha,
+        "comparisons": len(comparisons),
+        "wins": sum(wins),
+        "losses": sum(losses),
+        "not_established": len(comparisons) - sum(wins) - sum(losses),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inputs", type=Path, required=True)
@@ -117,6 +193,9 @@ def main():
     parser.add_argument("--filesystem", choices=["ext4", "tmpfs"], default="ext4")
 
     parser.add_argument("--json", type=Path, required=True)
+    parser.add_argument("--settle", type=float, default=0.0, metavar="SECONDS",
+                        help="pause before every timed link (e.g. 1.5 against clock "
+                             "drops after a wide link)")
     parser.add_argument("--require-wins", action="store_true")
     parser.add_argument("--resume", action="store_true",
                         help="retain complete cells in --json after verifying inputs and binaries")
@@ -181,7 +260,12 @@ def main():
         "host": platform.uname()._asdict(),
         "host_controls": output_controls(args.output_root),
         "rounds": ROUNDS,
-        "early_stop_margins": EARLY_STOP_MARGINS,
+        # String keys, as the saved report reads back.
+        "interim_alpha": {str(look): alpha for look, alpha in INTERIM_ALPHA.items()},
+        "final_alpha": FINAL_ALPHA,
+        "practical_margin": PRACTICAL_MARGIN,
+        "estimand": ESTIMAND,
+        "settle_s": args.settle,
         "filesystem": args.filesystem,
         "cache": "off",
         "reuse_semantics": "output path exists; each linker's normal inode policy is recorded",
@@ -400,6 +484,7 @@ def main():
                                 # Checking before every link also covers the
                                 # previous one; the case's last is checked below.
                                 assert_no_compilers()
+                                busy = None
                                 if warm and idx == 0 and arm in untraced:
                                     trace = root / f"{arm}.trace"
                                     code, err, opened = trace_command_inputs(
@@ -410,6 +495,9 @@ def main():
                                     traced(arm, code, err, opened)
                                     ms, drained = None, True
                                 else:
+                                    if timed > 0:
+                                        time.sleep(args.settle)
+                                        busy = wait_for_quiet_host()
                                     ms, code, drained, err = run(
                                         commands[arm], cwd=cwd, environment=env, timeout=300
                                     )
@@ -447,25 +535,25 @@ def main():
                                         f"{key} {arm} changed output across identical links"
                                     )
                                 cell["samples"].append(
-                                    {"round": timed - 1, "arm": arm, "ms": ms}
+                                    {"round": timed - 1, "arm": arm, "ms": ms,
+                                     "busy_cores": busy}
                                 )
                                 # The last output stays for the stability check
                                 # and for a following reused case.
-                                if not reuse and timed not in EARLY_STOP_MARGINS and not last:
+                                if not reuse and timed not in INTERIM_ALPHA and not last:
                                     output.unlink()
-                            if timed in EARLY_STOP_MARGINS:
+                            if timed in INTERIM_ALPHA:
                                 times = {
                                     arm: [s["ms"] for s in cell["samples"]
                                           if s["round"] >= 0 and s["arm"] == arm]
                                     for arm in bins
                                 }
-                                margin = EARLY_STOP_MARGINS[timed]
+                                level = interim_level(INTERIM_ALPHA[timed])
                                 decisive = all(
-                                    ci[1] >= 1 + margin or ci[2] <= 1 - margin
-                                    for ci in (
-                                        paired_ratio(times["bald"], times[arm], key + arm)
-                                        for arm in bins if arm != "bald"
-                                    )
+                                    verdict(paired_ratio(
+                                        times["bald"], times[arm], level=level
+                                    )) in ("win", "loss")
+                                    for arm in bins if arm != "bald"
                                 )
                                 if decisive:
                                     for arm, output in outputs.items():
@@ -504,22 +592,17 @@ def main():
                         for arm in bins:
                             if arm == "bald":
                                 continue
-                            ratio = paired_ratio(values["bald"], values[arm], key + arm)
+                            ratio = paired_ratio(
+                                values["bald"], values[arm], level=1 - FINAL_ALPHA
+                            )
                             qualified = not (
                                 cell["validation"]["bald"]["missing_exports"]
                                 or cell["validation"][arm]["missing_exports"]
                             )
                             cell["rival_over_bald"][arm] = {
                                 "ratio_ci": ratio,
-                                "verdict": (
-                                    "unqualified"
-                                    if not qualified
-                                    else "win"
-                                    if ratio[1] > 1
-                                    else "loss"
-                                    if ratio[2] < 1
-                                    else "inconclusive"
-                                ),
+                                "p": one_sided_p(values["bald"], values[arm]),
+                                "verdict": verdict(ratio) if qualified else "unqualified",
                             }
                         # Cases run fresh no-fork, fresh fork, reused no-fork,
                         # reused fork; each reused case starts from the outputs
@@ -544,6 +627,8 @@ def main():
                 # Failed multi-gigabyte outputs must not fill storage while the
                 # remaining workloads run. This directory contains only our outputs.
                 shutil.rmtree(suite_root / workload, ignore_errors=True)
+        aa_control(report, workloads, bins["bald"], inputs, env, suite_root, args.settle, save)
+    family_verdicts(report)
     started = time.monotonic()
     if verify_inventory(inputs, args.suite) != manifest_hash:
         raise RuntimeError("input manifest changed during the run")
