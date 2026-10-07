@@ -84,7 +84,6 @@ dependencies = [
  "bald-test-support-macho",
  "bald-test-support-pe",
  "bald-timing",
- "bald-version-script",
  "bald-wasm",
  "libc",
  "memmap2",

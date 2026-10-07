@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bald_args_common::CommonArgs;
 use bald_call_graph_types::NamedCallGraphEdge;
@@ -569,6 +569,31 @@ pub struct OptimizationArgs {
     /// `--check-sections`: refuse an image whose allocated sections overlap.
     /// On by default, as in GNU ld.
     pub check_sections: bool,
+}
+
+/// An input path rewrite: the new path, or `None` to keep it.
+pub type InputRemap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
+
+impl OptimizationArgs {
+    /// The `--remap-inputs` rules as a rewrite, matched with the version
+    /// scripts' glob matcher; `None` without rules.
+    pub fn input_remap(&self) -> Option<InputRemap> {
+        if self.remap_inputs.is_empty() {
+            return None;
+        }
+        let rules: Vec<(bald_version_script::Pattern, PathBuf)> = self
+            .remap_inputs
+            .iter()
+            .map(|(from, to)| (bald_version_script::Pattern::parse(from), to.into()))
+            .collect();
+        Some(Box::new(move |path: &Path| {
+            let name = path.to_string_lossy();
+            rules
+                .iter()
+                .find(|(from, _)| from.matches(name.as_bytes()))
+                .map(|(_, to)| to.clone())
+        }))
+    }
 }
 
 /// Borrowed argument view passed through the ELF linker pipeline.

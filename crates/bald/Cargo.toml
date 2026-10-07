@@ -37,7 +37,6 @@ bald-env = { path = "../bald-env" }
 bald-run-wrapper = { path = "../bald-run-wrapper" }
 bald-error = { path = "../bald-error" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
-bald-version-script = { path = "../bald-version-script" }
 bald-pool = { path = "../bald-pool" }
 bald-process-lifetime = { path = "../bald-process-lifetime" }
 bald-args = { path = "../bald-args" }
@@ -260,6 +259,10 @@ path = "tests/macho/core.rs"
 [[test]]
 name = "macho_debug_symbols"
 path = "tests/macho/debug_symbols.rs"
+
+[[test]]
+name = "in_process"
+path = "tests/in_process.rs"
 
 [[test]]
 name = "malformed_inputs"
