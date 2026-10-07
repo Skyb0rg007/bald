@@ -1,5 +1,7 @@
+#[cfg(unix)]
+use bald_output_io::open_output;
 use bald_output_io::{
-    OutputMode, OutputTransaction, open_output, open_regular_output, write_artifact, write_file,
+    OutputMode, OutputTransaction, open_regular_output, write_artifact, write_file,
 };
 use std::fs;
 use std::io::Write;
