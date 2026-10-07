@@ -14,7 +14,7 @@
 # --exclude-workload tensorflow-debug.
 set -u
 if [ $# -lt 5 ]; then
-    sed -n 2,15p "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n 2,14p "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
 fi
 OUT=$1 BALD=$2 MOLD=$3 INPUTS=$4 REFERENCE=$5
