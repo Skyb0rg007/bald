@@ -91,7 +91,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // steer subsequent -l between lib<name>.a and lib<name>.so.
         "-Bstatic" | "-dn" | "-non_shared" => state.input.link_static = true,
         "-Bdynamic" | "-dy" | "-call_shared" => state.input.link_static = false,
-        "-pie" | "--pic-executable" => state.elf_layout.pie = true,
+        // Also undoes ld64's -no_pie.
+        "-pie" | "--pic-executable" => {
+            state.elf_layout.pie = true;
+            state.macho.no_pie = false;
+        }
         "-no-pie" | "--no-pie" | "-nopie" | "--nopie" => state.elf_layout.pie = false,
         "-shared" | "--shared" | "-Bshareable" | "--dll" => state.common.shared = true,
         // Not positional: ld64 loads every archive in full, wherever the
@@ -137,6 +141,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 _ => return Ok(ParseAction::Unrecognized),
             };
             list.push(state.input.inputs.len());
+            state.input.push(kind);
+        }
+        // An archive, like -hidden-l, named by its path.
+        "-load_hidden" => {
+            let kind = InputKind::File(next(arg)?.into());
+            state.macho.hidden_inputs.push(state.input.inputs.len());
             state.input.push(kind);
         }
         // ld64's -ObjC: pull every archive member that defines an

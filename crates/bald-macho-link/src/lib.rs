@@ -204,6 +204,7 @@ pub fn link<'link>(
             headerpad_max: opts.headerpad_max,
             segprot: opts.segprot,
             header: &opts.header,
+            segments: &section_boundaries.segment_names(),
         },
         objects: &objects,
         dylibs: &dylibs,
@@ -212,6 +213,14 @@ pub fn link<'link>(
         page,
         mode,
     })?;
+    // __PAGEZERO and __TEXT, then the data segments, for segment$ bounds.
+    let mut segments: Vec<(&str, u64, u64)> = vec![("__TEXT", base, text_vmsize)];
+    if !dylib && base > 0 {
+        segments.push(("__PAGEZERO", 0, base));
+    }
+    segments.extend(
+        (data_segs.iter()).map(|segment| (segment.name.as_str(), segment.vmaddr, segment.vmsize)),
+    );
     let addresses = bald_macho_link_image::addresses::resolve(AddressRequest {
         options: AddressOptions {
             dylib,
@@ -237,6 +246,7 @@ pub fn link<'link>(
             names: &names,
             alias_common_targets,
             section_boundaries: &section_boundaries,
+            segments: &segments,
             globals: &mut globals,
         },
         section_order: (&text_out, &data_out),
@@ -285,8 +295,9 @@ pub fn link<'link>(
         addresses,
     })?;
     phase("macho-layout");
-    // A patch could grow or move a section while its section$start/end
-    // symbols keep their recorded addresses: such images relink in full.
+    // A patch could grow or move a section or segment while its section$ or
+    // segment$ bounds keep their recorded addresses: such images relink in
+    // full.
     let record_patch = opts.record_patch && section_boundaries.is_empty();
     let section_offsets = record_patch.then(|| PatchSource::offsets(&out_secs));
     let incremental = (record_patch && opts.header.incremental)

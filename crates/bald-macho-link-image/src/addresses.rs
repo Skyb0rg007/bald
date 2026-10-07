@@ -43,7 +43,9 @@ pub struct AddressImports<'a> {
 pub struct AddressSymbols<'a> {
     pub names: &'a NameTable<'a>,
     pub alias_common_targets: FxHashMap<NameId, NameId>,
-    pub section_boundaries: &'a [bald_macho_link_synthetics::boundaries::SectionBoundary],
+    pub section_boundaries: &'a bald_macho_link_synthetics::boundaries::Boundaries,
+    /// Each segment's name, address and size, for `segment$` bounds.
+    pub segments: &'a [(&'a str, u64, u64)],
     pub globals: &'a mut FxHashMap<NameId, Def>,
 }
 
@@ -92,6 +94,7 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
                 names,
                 alias_common_targets,
                 section_boundaries,
+                segments,
                 globals,
             },
         section_order: (text_out, data_out),
@@ -147,7 +150,12 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
         };
         globals.insert(alias, Def::Common { addr });
     }
-    bald_macho_link_synthetics::boundaries::resolve(section_boundaries, out_secs, globals);
+    bald_macho_link_synthetics::boundaries::resolve(
+        section_boundaries,
+        out_secs,
+        segments,
+        globals,
+    )?;
     let entry = if dylib {
         0
     } else {

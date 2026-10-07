@@ -31,7 +31,8 @@ pub enum Dyld {
 /// The link's symbol-table options, as the full link applied them.
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
-    pub dylib: bool,
+    /// See `bald_macho_core::OutputKind::header_symbol`.
+    pub header_symbol: &'static [u8],
     pub discard_locals: bool,
     pub debug_map: bool,
     pub exported: Option<&'a [String]>,
@@ -292,7 +293,7 @@ pub fn rebuild(
         import_ordinal: &mini.import_ordinal,
         globals: &mini.globals,
         hidden_weak: &mini.hidden_weak,
-        dylib: options.dylib,
+        header_symbol: options.header_symbol,
         base,
         discard_locals: options.discard_locals,
         debug_map: options.debug_map,
@@ -301,6 +302,7 @@ pub fn rebuild(
         unexported: options.unexported,
         aliases: &[],
         oso_prefix: None,
+        local_symbols: None,
     };
     let mut appended: Vec<u8> = Vec::new();
     let mut offsets: FxHashMap<Vec<u8>, u32> = FxHashMap::default();

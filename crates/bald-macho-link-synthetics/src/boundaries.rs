@@ -1,8 +1,11 @@
 //! `section$start$SEG$SECT` and `section$end$SEG$SECT`: the bounds of an
 //! output section. ld64 and lld define them for any name an input references,
 //! creating the section, empty, when no input provides it; profiling runtimes
-//! find their counters this way. (`segment$start$`/`segment$end$` are not
-//! supported: they would need segment bounds, the header included.)
+//! find their counters this way.
+//!
+//! `segment$start$SEG` and `segment$end$SEG` are a segment's bounds, the
+//! header included in __TEXT's, as lld gives them: an empty segment where no
+//! input provides one.
 
 use bald_macho::S_REGULAR;
 use bald_macho_core::{Def, OutSec};
@@ -16,6 +19,49 @@ pub struct SectionBoundary {
     pub name: NameId,
     pub section: OutputSectionId,
     pub end: bool,
+}
+
+/// A referenced segment bound, defined once layout has placed the segment.
+#[derive(Clone, Debug)]
+pub struct SegmentBoundary {
+    pub name: NameId,
+    pub segment: String,
+    pub end: bool,
+}
+
+/// Every referenced bound.
+#[derive(Default)]
+pub struct Boundaries {
+    pub sections: Vec<SectionBoundary>,
+    pub segments: Vec<SegmentBoundary>,
+}
+
+impl Boundaries {
+    pub fn is_empty(&self) -> bool {
+        self.sections.is_empty() && self.segments.is_empty()
+    }
+
+    /// The segments named, each once, which layout must emit even if empty.
+    pub fn segment_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for boundary in &self.segments {
+            if !names.contains(&boundary.segment) {
+                names.push(boundary.segment.clone());
+            }
+        }
+        names
+    }
+}
+
+/// The segment a `segment$start$SEG` or `segment$end$SEG` symbol names, and
+/// whether it is the end.
+pub fn parse_segment(name: &[u8]) -> Option<(&str, bool)> {
+    let (rest, end) = match name.strip_prefix(b"segment$start$") {
+        Some(rest) => (rest, false),
+        None => (name.strip_prefix(b"segment$end$")?, true),
+    };
+    let segment = std::str::from_utf8(rest).ok()?;
+    ((1..=16).contains(&segment.len()) && !segment.contains('$')).then_some((segment, end))
 }
 
 /// The segment and section a boundary symbol names, and whether it is the
@@ -39,15 +85,32 @@ pub fn plan(
     candidates: &[(NameId, &[u8])],
     out_secs: &mut Vec<OutSec>,
     globals: &mut FxHashMap<NameId, Def>,
-) -> Vec<SectionBoundary> {
-    let mut boundaries = Vec::new();
+) -> anyhow::Result<Boundaries> {
+    let mut boundaries = Boundaries::default();
     for &(name, bytes) in candidates {
-        let Some((segment, section, end)) = parse(bytes) else {
-            continue;
-        };
         if globals.contains_key(&name) {
             continue;
         }
+        if let Some((segment, end)) = parse_segment(bytes) {
+            // lld gives __LINKEDIT's bounds as -1: they are not known until
+            // the link-edit data is written.
+            if segment == "__LINKEDIT" {
+                anyhow::bail!(
+                    "{} is not supported by bald: __LINKEDIT's bounds are known only once it is written",
+                    String::from_utf8_lossy(bytes)
+                );
+            }
+            globals.insert(name, Def::Common { addr: 0 });
+            boundaries.segments.push(SegmentBoundary {
+                name,
+                segment: segment.to_string(),
+                end,
+            });
+            continue;
+        }
+        let Some((segment, section, end)) = parse(bytes) else {
+            continue;
+        };
         let index = out_secs
             .iter()
             .position(|out| out.segname == segment && out.sectname == section)
@@ -56,31 +119,48 @@ pub fn plan(
                 out_secs.len() - 1
             });
         globals.insert(name, Def::Common { addr: 0 });
-        boundaries.push(SectionBoundary {
+        boundaries.sections.push(SectionBoundary {
             name,
             section: OutputSectionId::from_usize_unchecked(index),
             end,
         });
     }
-    boundaries
+    Ok(boundaries)
 }
 
-/// Gives each boundary symbol its section's laid-out start or end.
+/// Gives each boundary symbol its section's or segment's laid-out start or
+/// end. `segments` holds each segment's name, address and size.
 pub fn resolve(
-    boundaries: &[SectionBoundary],
+    boundaries: &Boundaries,
     out_secs: &[OutSec],
+    segments: &[(&str, u64, u64)],
     globals: &mut FxHashMap<NameId, Def>,
-) {
-    for boundary in boundaries {
+) -> anyhow::Result<()> {
+    for boundary in &boundaries.sections {
         let section = &out_secs[boundary.section.index()];
         let addr = section.addr + if boundary.end { section.size } else { 0 };
         globals.insert(boundary.name, Def::Common { addr });
     }
+    for boundary in &boundaries.segments {
+        let Some(&(_, vmaddr, vmsize)) =
+            (segments.iter()).find(|(name, ..)| *name == boundary.segment)
+        else {
+            anyhow::bail!(
+                "segment${}${} is not supported by bald: this image has no {} segment",
+                if boundary.end { "end" } else { "start" },
+                boundary.segment,
+                boundary.segment
+            );
+        };
+        let addr = vmaddr + if boundary.end { vmsize } else { 0 };
+        globals.insert(boundary.name, Def::Common { addr });
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{parse, parse_segment};
 
     #[test]
     fn boundary_names_parse() {
@@ -95,6 +175,13 @@ mod tests {
         assert_eq!(parse(b"section$start$__TEXT"), None);
         assert_eq!(parse(b"section$start$__DATA$a$b"), None);
         assert_eq!(parse(b"segment$start$__DATA"), None);
+        assert_eq!(
+            parse_segment(b"segment$start$__DATA"),
+            Some(("__DATA", false))
+        );
+        assert_eq!(parse_segment(b"segment$end$__TEXT"), Some(("__TEXT", true)));
+        assert_eq!(parse_segment(b"segment$end$__A$b"), None);
+        assert_eq!(parse_segment(b"section$end$__DATA$__data"), None);
         assert_eq!(parse(b"_section$start$__DATA$__data"), None);
     }
 }

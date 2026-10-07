@@ -650,3 +650,151 @@ fn commons_join_an_input_common_section() {
     }
     assert!(end - start >= 24 + 4 + 24, "__common holds all three");
 }
+
+/// `segment$start$SEG`/`segment$end$SEG` are a segment's bounds, __TEXT's
+/// including the header, and a segment no input provides is emitted empty,
+/// as lld does. ld64.lld's values, where it is here, are the same.
+#[test]
+fn segment_boundary_symbols_resolve_and_create_missing_segments() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: no arm64 Mach-O clang");
+        return;
+    }
+    let t = Md::new();
+    let object = t.cc(
+        "segments.s",
+        concat!(
+            ".globl _f\n.p2align 2\n_f:\n ret\n",
+            ".data\n.globl _bounds\n_bounds:\n",
+            " .quad segment$start$__TEXT, segment$end$__TEXT\n",
+            " .quad segment$start$__DATA, segment$end$__DATA\n",
+            " .quad segment$start$__FOO, segment$end$__FOO\n",
+        ),
+    );
+    let link = |linker: &str, name: &str| {
+        let out = t.path(name);
+        let status = Command::new(linker)
+            .args([
+                "-arch",
+                "arm64",
+                "-platform_version",
+                "macos",
+                "11.0",
+                "11.0",
+            ])
+            .args(["-dylib", "-no_fixup_chains", "-o"])
+            .arg(&out)
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert_success(&status, linker);
+        std::fs::read(out).unwrap()
+    };
+    let check = |image: &[u8]| {
+        let segments = segments(image);
+        let span = |name: &str| {
+            let segment = segments.iter().find(|s| s.name == name).unwrap();
+            [segment.vmaddr, segment.vmaddr + segment.vmsize]
+        };
+        let foo = segments.iter().find(|s| s.name == "__FOO").unwrap();
+        assert!(foo.sections.is_empty() && foo.vmsize == 0, "{foo:?}");
+        let bounds = symbol_table(image)
+            .into_iter()
+            .find(|s| s.name == "_bounds")
+            .unwrap()
+            .n_value;
+        let words = read_at_vmaddr(image, bounds, 48).unwrap();
+        let words: Vec<u64> = (words.chunks(8))
+            .map(|w| u64::from_le_bytes(w.try_into().unwrap()))
+            .collect();
+        assert_eq!(
+            words,
+            [span("__TEXT"), span("__DATA"), span("__FOO")].concat()
+        );
+        assert_eq!(span("__TEXT")[0], 0, "__TEXT's bounds include the header");
+        segments.iter().map(|s| s.name.clone()).collect::<Vec<_>>()
+    };
+    let ours = check(&link(
+        bald_test_support_base::bald_executable().to_str().unwrap(),
+        "b.dylib",
+    ));
+    if have_ld64() {
+        assert_eq!(ours, check(&link(ld64(), "l.dylib")), "segment order");
+    }
+    // __LINKEDIT's bounds are not known until it is written.
+    let linkedit = t.cc(
+        "linkedit.s",
+        ".data\n.globl _l\n_l: .quad segment$end$__LINKEDIT\n",
+    );
+    let (_, out) = t.link_to(
+        "linkedit.dylib",
+        &[&linkedit],
+        &[
+            "--no-fork",
+            "-arch",
+            "arm64",
+            "-platform_version",
+            "macos",
+            "11.0",
+            "11.0",
+            "-dylib",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("segment$end$__LINKEDIT is not supported by bald"),
+        "{stderr}"
+    );
+}
+
+/// The header symbol is named for the image kind: a bundle defines
+/// `__mh_bundle_header`, as ld64 and lld do, and not the executable's.
+#[test]
+fn bundle_defines_its_own_header_symbol() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: no arm64 Mach-O clang");
+        return;
+    }
+    let t = Md::new();
+    let base = [
+        "--no-fork",
+        "-arch",
+        "arm64",
+        "-platform_version",
+        "macos",
+        "11.0",
+        "11.0",
+    ];
+    let bundle_ref = t.cc(
+        "bundle.c",
+        "extern char _mh_bundle_header; char *h(void) { return &_mh_bundle_header; }",
+    );
+    let out = t.link_to_ok(
+        "a.bundle",
+        &[&bundle_ref],
+        &[&base[..], &["-bundle"]].concat(),
+    );
+    let image = std::fs::read(out).unwrap();
+    let header = symbol_table(&image)
+        .into_iter()
+        .find(|s| s.name.starts_with("__mh_"))
+        .unwrap();
+    assert_eq!(
+        (header.name.as_str(), header.n_value),
+        ("__mh_bundle_header", 0)
+    );
+    let execute_ref = t.cc(
+        "exec.c",
+        "extern char _mh_execute_header; char *h(void) { return &_mh_execute_header; }",
+    );
+    let (_, out) = t.link_to(
+        "b.bundle",
+        &[&execute_ref],
+        &[&base[..], &["-bundle"]].concat(),
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("undefined symbol __mh_execute_header"),
+        "{stderr}"
+    );
+}

@@ -28,7 +28,7 @@ pub struct Prepared<'link> {
     pub placements: bald_macho_core::MachoPlacements,
     pub globals: FxHashMap<NameId, Def>,
     /// Referenced `section$start$`/`section$end$` symbols, placed after layout.
-    pub section_boundaries: Vec<bald_macho_link_synthetics::boundaries::SectionBoundary>,
+    pub section_boundaries: bald_macho_link_synthetics::boundaries::Boundaries,
     pub commons: FxHashMap<NameId, (u64, u32)>,
     pub alias_common_targets: FxHashMap<NameId, NameId>,
     pub weak_imports: FxHashSet<NameId>,
@@ -138,18 +138,19 @@ pub fn prepare<'link>(
         undefined: opts.undefined,
         ordered: opts.order_file.is_some(),
         incremental: opts.header.incremental,
+        deduplicate_strings: opts.header.deduplicate_strings,
     };
     let ((object_names, boundary_names), split) = rayon::join(
         || {
             let mut object_names = ObjectNames::with_capacity(symbol_names.len(), total_symbols);
-            // Names that may be section$start$/section$end$ references.
+            // Names that may be section$ or segment$ bound references.
             let mut boundary_names = Vec::new();
             for object in &symbol_names {
                 object_names.start_object();
                 for &(name, hash) in object {
                     let id = names.intern_hashed_unchecked(name, hash);
                     object_names.push(id);
-                    if name.starts_with(b"section$") {
+                    if name.starts_with(b"section$") || name.starts_with(b"segment$") {
                         boundary_names.push((id, name));
                     }
                 }
@@ -165,11 +166,7 @@ pub fn prepare<'link>(
         names.intern_unchecked(alias.as_bytes());
     }
     names.intern_unchecked(b"___dso_handle");
-    names.intern_unchecked(if dylib {
-        b"__mh_dylib_header"
-    } else {
-        b"__mh_execute_header"
-    });
+    names.intern_unchecked(opts.kind.header_symbol());
     let dylib_plan = bald_macho_dylib_plan::plan(
         dylibs,
         dylib_uses,
@@ -181,7 +178,8 @@ pub fn prepare<'link>(
         atom_options,
         &mut objects,
         split,
-        dylib,
+        // -export_dynamic: an executable's globals are roots, as a dylib's.
+        dylib || opts.header.export_dynamic,
         &names,
         &object_names,
     );
@@ -207,7 +205,7 @@ pub fn prepare<'link>(
         aliases: opts.aliases,
         objects: &objects,
         base,
-        dylib,
+        header_symbol: opts.kind.header_symbol(),
         dylib_uses: &dylib_plan.uses,
         import_ordinal: &dylib_plan.import_ordinal,
         names: &mut names,
@@ -225,7 +223,7 @@ pub fn prepare<'link>(
         }
     }
     let section_boundaries =
-        bald_macho_link_synthetics::boundaries::plan(&boundary_names, &mut out_secs, &mut globals);
+        bald_macho_link_synthetics::boundaries::plan(&boundary_names, &mut out_secs, &mut globals)?;
     phase("macho-resolve");
 
     Ok(Prepared {

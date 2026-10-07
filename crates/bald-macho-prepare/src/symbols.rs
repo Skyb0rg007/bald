@@ -21,7 +21,8 @@ pub struct ResolveInputs<'a, 'n> {
     pub aliases: &'a [(String, String)],
     pub objects: &'a [MachoObject<'a>],
     pub base: u64,
-    pub dylib: bool,
+    /// `__mh_execute_header`, `__mh_dylib_header` or `__mh_bundle_header`.
+    pub header_symbol: &'static [u8],
     pub dylib_uses: &'a [bald_macho_core::DylibUse],
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
     pub names: &'a mut NameTable<'n>,
@@ -36,7 +37,7 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
         aliases,
         objects,
         base,
-        dylib,
+        header_symbol,
         dylib_uses,
         import_ordinal,
         names,
@@ -54,11 +55,7 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     globals
         .entry(names.intern_unchecked(b"___dso_handle"))
         .or_insert(Def::Common { addr: base });
-    let header = names.intern_unchecked(if dylib {
-        b"__mh_dylib_header"
-    } else {
-        b"__mh_execute_header"
-    });
+    let header = names.intern_unchecked(header_symbol);
     globals.entry(header).or_insert(Def::Common { addr: base });
     let mut commons = common_symbols(objects, &globals, object_names);
     if let Some(live) = live {

@@ -1,0 +1,261 @@
+//! The rest of ld64's and ld64.lld's options: load commands, layout, search
+//! and auto-linking, and the ones Bald refuses because it does not do what
+//! they ask.
+
+use anyhow::{Result, bail};
+
+use crate::State;
+
+/// Options that would change the output in a way Bald does not implement,
+/// each with the reason.
+const UNSUPPORTED: &[(&str, &str)] = &[
+    (
+        "-init_offsets",
+        "initializers stay pointers in __mod_init_func",
+    ),
+    (
+        "-interposable",
+        "calls between an image's own globals are not routed through stubs",
+    ),
+    (
+        "-objc_category_merging",
+        "Objective-C categories are not merged",
+    ),
+    (
+        "-objc_relative_method_lists",
+        "method lists are not rewritten as relative",
+    ),
+    (
+        "-objc_stubs_small",
+        "Objective-C stubs are the fast form only",
+    ),
+    ("-encryptable", "no LC_ENCRYPTION_INFO_64 is emitted"),
+    ("-save-temps", "Mach-O LTO keeps no intermediate files"),
+    (
+        "--check-category-conflicts",
+        "Objective-C categories are not checked against classes",
+    ),
+    (
+        "--dead-strip-duplicates",
+        "duplicate definitions are rejected before dead stripping",
+    ),
+    ("--tail-merge-strings", "C strings are not tail merged"),
+    (
+        "--no-separate-cstring-literal-sections",
+        "each C-string literal section stays separate",
+    ),
+    (
+        "-no-deduplicate-symbol-strings",
+        "symbol-table strings are always shared",
+    ),
+    (
+        "--warn-thin-archive-missing-members",
+        "a missing thin archive member is an error",
+    ),
+    (
+        "--slop_scale",
+        "branch-range thunks are placed by Bald's own rule",
+    ),
+    ("--disable_verify", "the LTO plugin verifies its modules"),
+    (
+        "-mcpu",
+        "LTO code generation follows the bitcode's own target",
+    ),
+    (
+        "-max_relative_cache_size_lto",
+        "the LTO cache is not pruned by size",
+    ),
+    ("-prune_after_lto", "the LTO cache is not pruned"),
+    ("-prune_interval_lto", "the LTO cache is not pruned"),
+    (
+        "--cs-profile-generate",
+        "context-sensitive PGO is not driven by the linker",
+    ),
+    (
+        "--cs-profile-path",
+        "context-sensitive PGO is not driven by the linker",
+    ),
+    ("--pgo-warn-mismatch", "PGO is not driven by the linker"),
+    ("--no-pgo-warn-mismatch", "PGO is not driven by the linker"),
+    (
+        "--codegen-data-generate-path",
+        "no codegen data is generated",
+    ),
+    (
+        "--irpgo-profile-sort",
+        "sections are not ordered from an IR profile",
+    ),
+    (
+        "--compression-sort",
+        "sections are not ordered for compression",
+    ),
+    (
+        "--compression-sort-startup-functions",
+        "sections are not ordered for compression",
+    ),
+    (
+        "--no-compression-sort-startup-functions",
+        "sections are not ordered for compression",
+    ),
+];
+
+/// Options whose effect is what Bald already does, each with why.
+const ALREADY: &[&str] = &[
+    // Bald never adds a load command for a dylib that another one re-exports.
+    "-no_implicit_dylibs",
+    // N_OSO timestamps are 0 and the UUID hashes the content.
+    "-reproducible",
+    // Nothing merges Objective-C categories or makes method lists relative.
+    "-no_objc_category_merging",
+    "-no_objc_relative_method_lists",
+    // __objc_stubs entries are the 32-byte fast form.
+    "-objc_stubs_fast",
+    // No LC_ENCRYPTION_INFO_64 is emitted.
+    "-no_encryption",
+    // An input of another architecture is already an error.
+    "-arch_errors_fatal",
+    // There is no DTrace DOF processing.
+    "-no_dtrace_dof",
+    // C strings are never tail merged.
+    "--no-tail-merge-strings",
+    // Each C-string literal section is its own output section.
+    "--separate-cstring-literal-sections",
+    // Debug-map entries are kept for functions ICF folds.
+    "--keep-icf-stabs",
+    // A missing thin archive member is an error.
+    "--no-warn-thin-archive-missing-members",
+];
+
+pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
+    arg: &str,
+    argv: &mut I,
+    state: &mut State<'_>,
+) -> Result<bool> {
+    let (name, joined) = match arg.split_once('=') {
+        Some((name, value)) if name.starts_with("--") => (name, Some(value)),
+        _ => (arg, None),
+    };
+    if let Some((_, why)) = UNSUPPORTED.iter().find(|(option, _)| *option == name) {
+        bail!("option {name} is not supported by bald: {why}");
+    }
+    if ALREADY.contains(&arg) {
+        return Ok(true);
+    }
+    let mut value = |flag: &str| -> Result<String> {
+        match joined {
+            Some(value) => Ok(value.to_string()),
+            None => bald_args_values::required_value(argv, flag).map(str::to_string),
+        }
+    };
+    let macho = &mut *state.macho;
+    match name {
+        // ld64 ignores -no_pie for arm64, warning; see the Mach-O driver.
+        "-no_pie" => macho.no_pie = true,
+        "-data_const" => macho.data_const = Some(true),
+        "-no_data_const" => macho.data_const = Some(false),
+        "-function_starts" => macho.no_function_starts = false,
+        "-data_in_code_info" => macho.no_data_in_code = false,
+        "-no_data_in_code_info" => macho.no_data_in_code = true,
+        // Obsolete in ld64; in lld it undoes -all_load.
+        "-noall_load" => macho.all_load = false,
+        "-Z" => macho.no_default_search = true,
+        "-execute" => {
+            state.common.shared = false;
+            macho.bundle = false;
+        }
+        "-export_dynamic" => macho.export_dynamic = true,
+        "-dyld_env" => {
+            let entry = value(name)?;
+            if !entry
+                .split_once('=')
+                .is_some_and(|(var, _)| !var.is_empty())
+            {
+                bail!("-dyld_env {entry}: expected <ENV_VAR>=<VALUE>");
+            }
+            macho.dyld_env.push(entry);
+        }
+        "-rename_section" => {
+            let names = [value(name)?, value(name)?, value(name)?, value(name)?];
+            macho.section_renames.push(names);
+        }
+        "-rename_segment" => {
+            let from = value(name)?;
+            macho.segment_renames.push((from, value(name)?));
+        }
+        // Obsolete: ld64 orders the named section by the file's symbols,
+        // which is what -order_file does for every section.
+        "-sectorder" => {
+            let (_, _, file) = (value(name)?, value(name)?, value(name)?);
+            let names = crate::read_name_list(state.common, name, &file, 17)?;
+            (macho.order_file.get_or_insert_default()).extend(names);
+        }
+        "-allowable_client" => macho.allowable_clients.push(value(name)?),
+        "-sub_library" => macho.sub_reexports.push((value(name)?, false)),
+        "-sub_umbrella" => macho.sub_reexports.push((value(name)?, true)),
+        // Names this image for a dylib's -allowable_client list, which Bald,
+        // like lld, does not enforce.
+        "-client_name" => drop(value(name)?),
+        // The install name of a dyld build (-dylinker), which Bald does not
+        // make; ld64 ignores it for every other output.
+        "-dylinker_install_name" => drop(value(name)?),
+        "-non_global_symbols_strip_list" | "-non_global_symbols_no_strip_list" => {
+            let keep = name == "-non_global_symbols_no_strip_list";
+            let patterns = crate::read_name_list(state.common, name, &value(name)?, 19)?;
+            if macho
+                .local_symbols
+                .as_ref()
+                .is_some_and(|(k, _)| *k != keep)
+            {
+                bail!(
+                    "-non_global_symbols_strip_list and -non_global_symbols_no_strip_list cannot both be given"
+                );
+            }
+            (macho
+                .local_symbols
+                .get_or_insert_with(|| (keep, Vec::new()))
+                .1)
+                .extend(patterns);
+        }
+        "-ignore_auto_link" => macho.ignore_auto_link = true,
+        "--ignore-auto-link-option" => macho.ignore_auto_link_options.push(value(name)?),
+        "--strict-auto-link" => macho.strict_auto_link = true,
+        "-force_load_swift_libs" => macho.force_load_swift_libs = true,
+        "--warn-duplicate-rpath" => macho.warn_duplicate_rpath = true,
+        "--no-warn-duplicate-rpath" => macho.warn_duplicate_rpath = false,
+        "--warn-dylib-install-name" => macho.warn_dylib_install_name = true,
+        "--no-warn-dylib-install-name" => macho.warn_dylib_install_name = false,
+        "--print-dylib-search" => macho.print_dylib_search = true,
+        "--deduplicate-strings" => macho.deduplicate_strings = Some(true),
+        "--no-deduplicate-strings" => macho.deduplicate_strings = Some(false),
+        // How many threads preload inputs: Bald reads them in parallel and
+        // maps them on demand, so only the count is checked.
+        "--read-workers" => {
+            let count = value(name)?;
+            if count.parse::<usize>().is_err() {
+                bail!("--read-workers: expected a count, got {count}");
+            }
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// In an ld64 command line, an unknown option that one of the GNU parser's
+/// joined-value prefixes would claim (`-bogus` as `-b ogus`, `-mfoo` as an
+/// `-m` emulation, `-execute` as `-e xecute`) is unknown, not misread. The
+/// prefixes ld64 itself joins (`-l`, `-L`, `-F`, `-y`) are left alone, and
+/// so are the options the later parsers know by name.
+pub(crate) fn reject_misread_prefix(arg: &str, ld64_syntax: bool) -> Result<()> {
+    const KNOWN: &[&str] = &["-bundle", "-mllvm", "-hidden"];
+    let bytes = arg.as_bytes();
+    if ld64_syntax
+        && bytes.len() > 2
+        && bytes[0] == b'-'
+        && matches!(bytes[1], b'b' | b'm' | b'o' | b'e' | b'h' | b'z' | b'I')
+        && !KNOWN.iter().any(|known| arg.starts_with(known))
+        && !arg.starts_with("-hash-style=")
+    {
+        bail!("unknown flag: {arg}");
+    }
+    Ok(())
+}

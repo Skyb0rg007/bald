@@ -113,7 +113,28 @@ pub enum OutputMode {
     Bundle,
 }
 
+impl OutputKind {
+    /// The linker-defined symbol at the image's Mach-O header.
+    pub const fn header_symbol(self) -> &'static [u8] {
+        match self {
+            Self::Executable => b"__mh_execute_header",
+            Self::Dylib => b"__mh_dylib_header",
+            Self::Bundle => b"__mh_bundle_header",
+        }
+    }
+}
+
 impl OutputMode {
+    /// See [`OutputKind::header_symbol`].
+    pub const fn header_symbol(self) -> &'static [u8] {
+        match self {
+            Self::StaticExecutable | Self::DynamicExecutable => OutputKind::Executable,
+            Self::Dylib => OutputKind::Dylib,
+            Self::Bundle => OutputKind::Bundle,
+        }
+        .header_symbol()
+    }
+
     #[inline]
     pub const fn resolve(kind: OutputKind, has_dependencies: bool) -> Self {
         match kind {
@@ -220,16 +241,50 @@ pub struct HeaderOptions {
     /// `--incremental`: lay the image out with room for a later link to
     /// patch it in place (docs/macho-incremental.md).
     pub incremental: bool,
+    /// `-no_pie` for x86-64: no MH_PIE, and so no rebases.
+    pub no_pie: bool,
+    /// `-no_data_in_code_info`: no LC_DATA_IN_CODE.
+    pub no_data_in_code: bool,
+    /// Commands holding only a string, as (cmd, string): LC_SUB_CLIENT,
+    /// LC_DYLD_ENVIRONMENT.
+    pub string_commands: Vec<(u32, String)>,
+    /// `-data_const` (lld's sections move to __DATA_CONST) or
+    /// `-no_data_const` (nothing does); by default only the GOTs.
+    pub data_const: Option<bool>,
+    /// `-rename_section`, then `-rename_segment`.
+    pub section_renames: Vec<[String; 4]>,
+    pub segment_renames: Vec<(String, String)>,
+    /// `-export_dynamic`: an executable's globals are dead-strip roots.
+    pub export_dynamic: bool,
+    /// `--deduplicate-strings` / `--no-deduplicate-strings`, when given.
+    pub deduplicate_strings: Option<bool>,
+    /// `-non_global_symbols_(no_)strip_list`: (keep the matches, patterns).
+    pub local_symbols: Option<(bool, Vec<String>)>,
 }
 
 impl HeaderOptions {
     /// Load commands these add to the fixed set, less those they remove.
     pub fn command_count_change(&self, dylib: bool) -> i32 {
         i32::from(dylib && self.umbrella.is_some())
+            + i32::try_from(self.string_commands.len()).unwrap_or(i32::MAX)
+            - i32::from(self.no_data_in_code)
             - i32::from(self.no_uuid)
             - i32::from(self.no_function_starts)
             - i32::from(self.no_code_signature)
             - i32::from(!dylib && self.pagezero_size == Some(0))
+    }
+
+    /// Whether a later link may patch the image: not when these options
+    /// lay it out or encode it in ways the patcher does not reproduce.
+    pub fn patchable(&self) -> bool {
+        !self.no_pie
+            && !self.no_data_in_code
+            && !self.export_dynamic
+            && self.data_const.is_none()
+            && self.deduplicate_strings.is_none()
+            && self.local_symbols.is_none()
+            && self.section_renames.is_empty()
+            && self.segment_renames.is_empty()
     }
 
     /// The image's base address: an executable's starts after __PAGEZERO.

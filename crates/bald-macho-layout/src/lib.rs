@@ -39,6 +39,8 @@ pub struct LayoutOptions<'a> {
     pub headerpad_max: bool,
     pub segprot: &'a [(String, i32, i32)],
     pub header: &'a bald_macho_core::HeaderOptions,
+    /// Segments `segment$` bounds name: emitted, empty, if nothing fills them.
+    pub segments: &'a [String],
 }
 
 pub struct LayoutRequest<'a> {
@@ -50,6 +52,71 @@ pub struct LayoutRequest<'a> {
     pub arch: Arch,
     pub page: u64,
     pub mode: OutputMode,
+}
+
+/// __DATA_CONST holds what only dyld writes, at load time; it then makes
+/// the segment read-only (SG_READ_ONLY below). By default that is what the
+/// compiler put there and the GOTs; `-data_const` adds the sections lld
+/// moves, and `-no_data_const` leaves the GOTs in __DATA.
+fn const_data(data_const: Option<bool>, sec: &OutSec) -> bool {
+    const LLD: &[&str] = &[
+        "__got",
+        "__auth_got",
+        "__auth_ptr",
+        "__nl_symbol_ptr",
+        "__const",
+        "__cfstring",
+        "__mod_init_func",
+        "__mod_term_func",
+        "__objc_classlist",
+        "__objc_nlclslist",
+        "__objc_catlist",
+        "__objc_nlcatlist",
+        "__objc_protolist",
+        "__objc_imageinfo",
+    ];
+    let name = sec.sectname.as_str();
+    sec.segname == "__DATA_CONST"
+        || match data_const {
+            None => matches!(name, "__got" | "__auth_got"),
+            Some(true) => sec.segname == "__DATA" && LLD.contains(&name),
+            Some(false) => false,
+        }
+}
+
+/// `-rename_section`, then `-rename_segment`, as lld applies them to output
+/// sections. __TEXT holds the header and __LINKEDIT is not a section's, so
+/// neither may be renamed or be a new name, and a rename may not land on a
+/// section that already exists.
+fn rename(header: &bald_macho_core::HeaderOptions, out_secs: &mut [OutSec]) -> Result<()> {
+    let fixed = |segment: &str| matches!(segment, "__TEXT" | "__LINKEDIT" | "__PAGEZERO");
+    for [from_seg, from_sect, to_seg, to_sect] in &header.section_renames {
+        let Some(index) = (out_secs.iter())
+            .position(|sec| &sec.segname == from_seg && &sec.sectname == from_sect)
+        else {
+            continue;
+        };
+        if (from_seg != to_seg && (fixed(from_seg) || fixed(to_seg)))
+            || out_secs
+                .iter()
+                .any(|sec| &sec.segname == to_seg && &sec.sectname == to_sect)
+        {
+            anyhow::bail!(
+                "-rename_section {from_seg} {from_sect} {to_seg} {to_sect} is not supported by bald"
+            );
+        }
+        (out_secs[index].segname, out_secs[index].sectname) = (to_seg.clone(), to_sect.clone());
+    }
+    for (from, to) in &header.segment_renames {
+        if fixed(from) || fixed(to) || (from != to && out_secs.iter().any(|sec| &sec.segname == to))
+        {
+            anyhow::bail!("-rename_segment {from} {to} is not supported by bald");
+        }
+        for sec in out_secs.iter_mut().filter(|sec| &sec.segname == from) {
+            sec.segname = to.clone();
+        }
+    }
+    Ok(())
 }
 
 fn segment_command_size(section_count: usize) -> Result<u32> {
@@ -108,6 +175,13 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
         }
     }
 
+    for sec in out_secs.iter_mut() {
+        if sec.segname != "__TEXT" && const_data(opts.header.data_const, sec) {
+            sec.segname = "__DATA_CONST".to_string();
+        }
+    }
+    rename(opts.header, out_secs)?;
+
     // Order output sections: by segment, then code/data/zerofill within.
     //
     // The thread-local DATA sections are kept adjacent, initialised part
@@ -156,20 +230,16 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
     // __DATA_CONST holds what only dyld writes, at load time; it then makes
     // the segment read-only (SG_READ_ONLY below). Membership follows the
     // section's name, which the compiler assigns for exactly this purpose.
-    let const_data = |sec: &OutSec| -> bool {
-        sec.segname == "__DATA_CONST" || matches!(sec.sectname.as_str(), "__got" | "__auth_got")
-    };
-    for sec in out_secs.iter_mut() {
-        if sec.segname != "__TEXT" && const_data(sec) {
-            sec.segname = "__DATA_CONST".to_string();
-        }
-    }
-
     let data_seg_names: Vec<String> = {
         let mut names: Vec<String> = Vec::new();
         for &i in &order {
             let n = &out_secs[i.index()].segname;
             if n != "__TEXT" && !names.iter().any(|x| x == n) {
+                names.push(n.clone());
+            }
+        }
+        for n in opts.segments {
+            if !matches!(n.as_str(), "__TEXT" | "__PAGEZERO") && !names.contains(n) {
                 names.push(n.clone());
             }
         }
@@ -221,7 +291,11 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
         DYSYMTAB_CMD_SIZE,
         BUILD_VERSION_CMD_SIZE,
         bald_macho_core::SOURCE_VERSION_CMD_SIZE,
-        LINKEDIT_DATA_CMD_SIZE, // LC_DATA_IN_CODE
+        if opts.header.no_data_in_code {
+            0
+        } else {
+            LINKEDIT_DATA_CMD_SIZE // LC_DATA_IN_CODE
+        },
         if opts.header.no_uuid {
             0
         } else {
@@ -241,6 +315,10 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
             Some(umbrella) if dylib => command_string_size(umbrella, 12, "umbrella name")?,
             _ => 0,
         },
+        (opts.header.string_commands.iter()).try_fold(0u32, |total, (_, string)| {
+            let size = command_string_size(string, 12, "load-command string")?;
+            checked_command_sum(total, size, "Mach-O string load commands exceed u32")
+        })?,
     ];
     let mut sizeofcmds = fixed_command_sizes
         .into_iter()
@@ -507,6 +585,15 @@ mod tests {
         pagezero_size: None,
         source_version: 0,
         incremental: false,
+        no_pie: false,
+        no_data_in_code: false,
+        string_commands: Vec::new(),
+        data_const: None,
+        section_renames: Vec::new(),
+        segment_renames: Vec::new(),
+        export_dynamic: false,
+        deduplicate_strings: None,
+        local_symbols: None,
     };
 
     fn request<'a>(out_secs: &'a mut [OutSec], headerpad: Option<u64>) -> LayoutRequest<'a> {
@@ -521,6 +608,7 @@ mod tests {
                 headerpad_max: false,
                 segprot: &[],
                 header: &HEADER,
+                segments: &[],
             },
             objects: &[],
             dylibs: &[],

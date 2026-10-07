@@ -153,6 +153,9 @@ pub struct LoadedInputs<'link> {
     pub target_cputype: i32,
     pub explicit_dylibs: usize,
     pub lto_objects: Vec<(PathBuf, &'link [u8])>,
+    /// An auto-linked library or framework that was not found, for
+    /// `--strict-auto-link` to warn of.
+    pub missing_autolinks: Vec<String>,
 }
 pub enum LoadedInput<'link> {
     Object(macho_input::MachoObject<'link>),

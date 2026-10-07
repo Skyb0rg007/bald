@@ -162,6 +162,13 @@ pub fn write_header_and_commands(
         put(out, &mut offset, &12u32.to_le_bytes());
         put_padded_string(out, &mut offset, umbrella.as_bytes(), cmdsize, 12);
     }
+    for (cmd, string) in &header.options.string_commands {
+        let cmdsize = command_string_size(string, 12, "load-command string")?;
+        put(out, &mut offset, &cmd.to_le_bytes());
+        put(out, &mut offset, &cmdsize.to_le_bytes());
+        put(out, &mut offset, &12u32.to_le_bytes());
+        put_padded_string(out, &mut offset, string.as_bytes(), cmdsize, 12);
+    }
 
     if header.mode.is_dylib_like() {
         write_dependencies(out, &mut offset, header);
@@ -170,16 +177,18 @@ pub fn write_header_and_commands(
     if !header.options.no_function_starts {
         write_function_starts(out, &mut offset, linkedit);
     }
-    put(
-        out,
-        &mut offset,
-        bytemuck::bytes_of(&LinkeditDataCommand {
-            cmd: LC_DATA_IN_CODE,
-            cmdsize: LINKEDIT_DATA_CMD_SIZE,
-            dataoff: linkedit.data_in_code_off,
-            datasize: linkedit.data_in_code_size,
-        }),
-    );
+    if !header.options.no_data_in_code {
+        put(
+            out,
+            &mut offset,
+            bytemuck::bytes_of(&LinkeditDataCommand {
+                cmd: LC_DATA_IN_CODE,
+                cmdsize: LINKEDIT_DATA_CMD_SIZE,
+                dataoff: linkedit.data_in_code_off,
+                datasize: linkedit.data_in_code_size,
+            }),
+        );
+    }
     write_uuid_and_build_version(out, &mut offset, header);
 
     if header.mode.is_dynamic_executable() {
@@ -289,7 +298,11 @@ fn build_mach_header(
         }
         OutputMode::DynamicExecutable => (
             MH_EXECUTE,
-            MH_DYLDLINK | two_level | noundefs | MH_PIE | tlv_flag,
+            MH_DYLDLINK
+                | two_level
+                | noundefs
+                | if header.options.no_pie { 0 } else { MH_PIE }
+                | tlv_flag,
             adjust(
                 15u32
                     .checked_add(u32::from(header.chained))
@@ -732,6 +745,15 @@ mod tests {
         pagezero_size: None,
         source_version: 0,
         incremental: false,
+        no_pie: false,
+        no_data_in_code: false,
+        string_commands: Vec::new(),
+        data_const: None,
+        section_renames: Vec::new(),
+        segment_renames: Vec::new(),
+        export_dynamic: false,
+        deduplicate_strings: None,
+        local_symbols: None,
     };
 
     fn static_commands(sizeofcmds: u32) -> CommandInputs<'static> {

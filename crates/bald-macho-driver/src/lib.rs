@@ -1,5 +1,7 @@
 //! Mach-O linker-driver orchestration.
 
+mod ld64;
+
 use anyhow::{Context, Result};
 use bald_args_common::{IcfArg, Input};
 use bald_args_macho::MachoArgs;
@@ -49,6 +51,16 @@ pub struct LinkRequest<'view, 'arg> {
     pub stats: bool,
     /// `--incremental`: see `HeaderOptions::incremental`.
     pub incremental: bool,
+}
+
+fn output_kind(shared: bool, bundle: bool) -> OutputKind {
+    if bundle {
+        OutputKind::Bundle
+    } else if shared {
+        OutputKind::Dylib
+    } else {
+        OutputKind::Executable
+    }
 }
 
 #[cfg(unix)]
@@ -116,11 +128,17 @@ fn link_inner(
         incremental,
     } = request;
 
-    // The null-link proof covers the image, not the requested LTO side file.
+    let rpaths = &ld64::rpaths(diagnostics, macho_args, rpaths)[..];
+    // The null-link proof covers the image, not the requested LTO side file
+    // or diagnostics only a full link gives.
     if macho_args.object_path_lto.is_none()
         && macho_args.dependency_info.is_none()
         && !macho_args.warn_unused_dylibs
         && !macho_args.warn_duplicate_libraries
+        && !macho_args.print_dylib_search
+        && !macho_args.strict_auto_link
+        && !macho_args.warn_dylib_install_name
+        && !macho_args.no_pie
     {
         match cached_foreign_relink(input_context.cache_read(), inputs) {
             ForeignVerdict::Null(plan) => {
@@ -156,7 +174,8 @@ fn link_inner(
                                 binds_to_weak: false,
                             },
                             symbols: bald_macho_incr_linkedit::linkedit::SymbolOptions {
-                                dylib: shared || macho_args.bundle,
+                                header_symbol: output_kind(shared, macho_args.bundle)
+                                    .header_symbol(),
                                 discard_locals: discard_locals || strip_all,
                                 debug_map: !(strip_debug || strip_all),
                                 exported: macho_args.exported_symbols.as_deref(),
@@ -212,6 +231,7 @@ fn link_inner(
         target_cputype,
         explicit_dylibs,
         lto_objects,
+        missing_autolinks,
     } = load(
         input_context,
         LoadRequest {
@@ -233,6 +253,14 @@ fn link_inner(
     for path in duplicate_archives {
         diagnostics.warn(format_args!("duplicate library: {}", path.display()));
     }
+    let ld64 = ld64::apply(
+        diagnostics,
+        macho_args,
+        output_kind(shared, macho_args.bundle),
+        Arch::from_cputype(target_cputype),
+        soname,
+        &missing_autolinks,
+    )?;
 
     for (path, bytes) in &lto_objects {
         // Refuse an input alias before opening the side output for writing.
@@ -383,22 +411,18 @@ fn link_inner(
         retain_link: input_context.storage().is_one_shot(),
         record_patch: cfg!(unix) && !side_outputs && input_context.cache_read().is_enabled(),
         warn_unused_dylibs: macho_args.warn_unused_dylibs,
-        kind: if macho_args.bundle {
-            OutputKind::Bundle
-        } else if shared {
-            OutputKind::Dylib
-        } else {
-            OutputKind::Executable
-        },
+        kind: output_kind(shared, macho_args.bundle),
         entry,
         demangle: macho_args.demangle,
         platform_version: macho_args.platform_version,
         install_name: soname,
-        chained_fixups: macho_args.fixup_chains.unwrap_or_else(|| {
-            Arch::from_cputype(target_cputype).is_none_or(|arch| {
-                bald_macho_core::chained_fixups_by_default(arch, macho_args.platform_version)
-            })
-        }),
+        // A non-PIE image is not slid, and so has no chained rebases.
+        chained_fixups: !ld64.no_pie
+            && macho_args.fixup_chains.unwrap_or_else(|| {
+                Arch::from_cputype(target_cputype).is_none_or(|arch| {
+                    bald_macho_core::chained_fixups_by_default(arch, macho_args.platform_version)
+                })
+            }),
         optimize_hints: !macho_args.ignore_optimization_hints,
         exported_symbols: macho_args.exported_symbols.as_deref(),
         unexported_symbols: macho_args.unexported_symbols.as_deref(),
@@ -430,6 +454,15 @@ fn link_inner(
             pagezero_size,
             source_version: macho_args.source_version,
             incremental,
+            no_pie: ld64.no_pie,
+            no_data_in_code: macho_args.no_data_in_code,
+            string_commands: ld64.string_commands,
+            data_const: macho_args.data_const,
+            section_renames: macho_args.section_renames.clone(),
+            segment_renames: macho_args.segment_renames.clone(),
+            export_dynamic: macho_args.export_dynamic,
+            deduplicate_strings: macho_args.deduplicate_strings,
+            local_symbols: macho_args.local_symbols.clone(),
         },
         oso_prefix: oso_prefix.as_deref(),
         dynamic_lookup: &macho_args.dynamic_lookup,
@@ -450,7 +483,7 @@ fn link_inner(
         },
     };
 
-    options.record_patch &= options.icf == IcfMode::None;
+    options.record_patch &= options.icf == IcfMode::None && options.header.patchable();
     write_dependency_info(macho_args, &paths, output, output_transaction)?;
     timer.phase("dylibs");
     // -hidden-l: what the archive's members define is private to the image.
@@ -476,10 +509,15 @@ fn link_inner(
             .filter_map(|&index| paths.get(index).map(|path| path.as_path()))
             .collect()
     };
-    let (needed, reexported) = (
+    let (needed, mut reexported) = (
         named(&macho_args.needed_inputs),
         named(&macho_args.reexport_inputs),
     );
+    let sub_reexports = ld64::sub_reexports(
+        macho_args,
+        dylib_paths.iter().map(|(path, ..)| path.as_path()),
+    )?;
+    reexported.extend(sub_reexports.iter().map(PathBuf::as_path));
     // Those after the explicit ones are auto-linked.
     let dylib_uses: Vec<DylibUse> = (dylib_paths.iter().enumerate())
         .map(|(index, (path, _, weak, _))| DylibUse {

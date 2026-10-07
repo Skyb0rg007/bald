@@ -2,6 +2,8 @@
 //! prefix rules can misread them: `-bundle_loader` as `-b undle_loader`,
 //! `-macos_version_min` as an `-m` emulation, `-oso_prefix` as `-o`.
 
+mod more;
+
 use anyhow::{Context as _, Result, bail};
 use bald_args_macho::MachoArgs;
 use bald_args_state::{CommonState, ElfLinkState};
@@ -17,7 +19,7 @@ pub struct State<'state> {
 pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,
-    state: State<'_>,
+    mut state: State<'_>,
 ) -> Result<bool> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
@@ -40,8 +42,12 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // The target is inferred from the inputs; this selects the slice of
         // universal inputs.
-        "-arch" => state.macho.arch = Some(next(arg)?.to_string()),
+        "-arch" => {
+            state.macho.arch = Some(next(arg)?.to_string());
+            state.macho.ld64_syntax = true;
+        }
         "-platform_version" => {
+            state.macho.ld64_syntax = true;
             // clang's Mach-O driver passes: -platform_version <plat> <min> <sdk>
             let platform = parse_macho_platform(next(arg)?)?;
             let minos = parse_dylib_version(next(arg)?)?;
@@ -210,7 +216,8 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // The pre-LC_BUILD_VERSION spelling of the deployment target, which
         // older drivers and hand-written links still pass. With no SDK
         // version given, ld64 records the minimum as the SDK too.
-        "-macos_version_min" => {
+        "-macos_version_min" | "-macosx_version_min" => {
+            state.macho.ld64_syntax = true;
             let minos = parse_dylib_version(next(arg)?)?;
             state.macho.platform_version = (parse_macho_platform("macos")?, minos, minos);
         }
@@ -276,7 +283,13 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-dead_strip_dylibs" => state.macho.dead_strip_dylibs = true,
         "-bundle_loader" => state.macho.bundle_loader = Some(PathBuf::from(next(arg)?)),
         "-no_function_starts" => state.macho.no_function_starts = true,
-        _ => return Ok(false),
+        _ => {
+            if more::handle(arg, argv, &mut state)? {
+                return Ok(true);
+            }
+            more::reject_misread_prefix(arg, state.macho.ld64_syntax)?;
+            return Ok(false);
+        }
     }
     Ok(true)
 }

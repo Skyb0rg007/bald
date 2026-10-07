@@ -239,6 +239,11 @@ pub(crate) fn local_symbols<'data>(
         if (symbol.is_ext() && !hidden && is_exported(input, name)) || is_temporary_name(name) {
             continue;
         }
+        if let Some((keep, patterns)) = input.local_symbols
+            && bald_macho_core::matches_symbol_pattern(name, patterns) != keep
+        {
+            continue;
+        }
         let section_id = object.sym_sect[symbol_index];
         // An external made local, by its visibility or an export list, is
         // listed once, as the copy resolution chose.

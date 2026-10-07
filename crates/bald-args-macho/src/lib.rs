@@ -91,6 +91,51 @@ pub struct MachoArgs {
     pub pagezero_size: Option<u64>,
     /// `-source_version`, packed as LC_SOURCE_VERSION holds it.
     pub source_version: u64,
+    /// Set by `-arch`, `-platform_version` or `-macos_version_min`: the
+    /// command line is ld64's, so an unknown single-dash option is an error
+    /// rather than a GNU option with a joined value.
+    pub ld64_syntax: bool,
+    /// `-no_pie`: an x86-64 executable loaded where it was linked.
+    pub no_pie: bool,
+    /// `-data_const` / `-no_data_const`, when given.
+    pub data_const: Option<bool>,
+    /// `-no_data_in_code_info`: no LC_DATA_IN_CODE.
+    pub no_data_in_code: bool,
+    /// `-Z`: no default library or framework search directories.
+    pub no_default_search: bool,
+    /// `-dyld_env NAME=VALUE`: LC_DYLD_ENVIRONMENT, executables only.
+    pub dyld_env: Vec<String>,
+    /// `-rename_section`: (segment, section) to (segment, section).
+    pub section_renames: Vec<[String; 4]>,
+    /// `-rename_segment`: (from, to).
+    pub segment_renames: Vec<(String, String)>,
+    /// `-allowable_client`: LC_SUB_CLIENT, dylibs only.
+    pub allowable_clients: Vec<String>,
+    /// `-sub_library` / `-sub_umbrella`: (name, is umbrella) of a dylib
+    /// input to re-export.
+    pub sub_reexports: Vec<(String, bool)>,
+    /// `-non_global_symbols_no_strip_list` (true: keep only these locals) or
+    /// `-non_global_symbols_strip_list` (false: drop these).
+    pub local_symbols: Option<(bool, Vec<String>)>,
+    /// `-ignore_auto_link`: no library an object's LC_LINKER_OPTION names.
+    pub ignore_auto_link: bool,
+    /// `--ignore-auto-link-option`: libraries and frameworks not auto-linked.
+    pub ignore_auto_link_options: Vec<String>,
+    /// `--strict-auto-link`: warn for each auto-linked library not found.
+    pub strict_auto_link: bool,
+    /// `-force_load_swift_libs`: auto-linked `-lswift*` archives load whole.
+    pub force_load_swift_libs: bool,
+    /// `--warn-duplicate-rpath` (the default).
+    pub warn_duplicate_rpath: bool,
+    /// `--warn-dylib-install-name`.
+    pub warn_dylib_install_name: bool,
+    /// `--print-dylib-search`.
+    pub print_dylib_search: bool,
+    /// `-export_dynamic`: an executable's globals are dead-strip and LTO
+    /// roots, as a dylib's are.
+    pub export_dynamic: bool,
+    /// `--deduplicate-strings` / `--no-deduplicate-strings`, when given.
+    pub deduplicate_strings: Option<bool>,
 }
 
 impl Default for MachoArgs {
@@ -152,6 +197,26 @@ impl Default for MachoArgs {
             no_compact_unwind: false,
             pagezero_size: None,
             source_version: 0,
+            ld64_syntax: false,
+            no_pie: false,
+            data_const: None,
+            no_data_in_code: false,
+            no_default_search: false,
+            dyld_env: Vec::new(),
+            section_renames: Vec::new(),
+            segment_renames: Vec::new(),
+            allowable_clients: Vec::new(),
+            sub_reexports: Vec::new(),
+            local_symbols: None,
+            ignore_auto_link: false,
+            ignore_auto_link_options: Vec::new(),
+            strict_auto_link: false,
+            force_load_swift_libs: false,
+            warn_duplicate_rpath: true,
+            warn_dylib_install_name: false,
+            print_dylib_search: false,
+            export_dynamic: false,
+            deduplicate_strings: None,
         }
     }
 }

@@ -31,7 +31,8 @@ pub struct SymtabInputs<'a> {
     pub globals: &'a FxHashMap<NameId, Def>,
     /// Weak names resolution found hidden; see `symbols::Plan::hidden_weak`.
     pub hidden_weak: &'a FxHashSet<NameId>,
-    pub dylib: bool,
+    /// `__mh_execute_header`, `__mh_dylib_header` or `__mh_bundle_header`.
+    pub header_symbol: &'static [u8],
     pub base: u64,
     pub discard_locals: bool,
     /// Emit a debug map (N_SO/N_OSO/N_FUN stabs) for objects carrying DWARF.
@@ -47,6 +48,8 @@ pub struct SymtabInputs<'a> {
     pub aliases: &'a [(String, String)],
     /// `-oso_prefix`: removed from the front of each debug-map object path.
     pub oso_prefix: Option<&'a str>,
+    /// `-non_global_symbols_(no_)strip_list`: (keep the matches, patterns).
+    pub local_symbols: Option<(bool, &'a [String])>,
 }
 
 pub struct BuiltSymtab {
@@ -59,11 +62,7 @@ pub struct BuiltSymtab {
 
 pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
     let mut builder = SymtabBuilder::new();
-    let header_name: &[u8] = if input.dylib {
-        b"__mh_dylib_header"
-    } else {
-        b"__mh_execute_header"
-    };
+    let header_name = input.header_symbol;
     let text_section = input
         .out_secs
         .iter()

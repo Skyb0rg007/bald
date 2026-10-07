@@ -24,35 +24,66 @@ pub fn default_lto_library() -> Option<PathBuf> {
     p.exists().then_some(p)
 }
 
+/// How `-l` and `-framework` names are looked up.
+pub struct Search<'a> {
+    pub syslibroot: &'a Option<PathBuf>,
+    /// `-search_dylibs_first`: every directory is searched for a dylib
+    /// before any is searched for an archive.
+    pub dylibs_first: bool,
+    /// `-Z`: only the `-L` and `-F` directories, not the system ones.
+    pub no_defaults: bool,
+    /// `--print-dylib-search`: report each path tried, as lld does.
+    pub print: bool,
+}
+
+impl Search<'_> {
+    /// `dirs` re-rooted under the SDK, then the system `defaults` unless -Z.
+    fn dirs(&self, dirs: &[PathBuf], defaults: [&str; 2]) -> Vec<PathBuf> {
+        let mut out = search_dirs(self.syslibroot, dirs);
+        if !self.no_defaults {
+            let root = self
+                .syslibroot
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("/"));
+            out.extend(defaults.iter().map(|d| root.join(d)));
+        }
+        out
+    }
+
+    fn probe(&self, input_context: &InputContext<'_>, path: &Path) -> bool {
+        let found = path.exists();
+        if self.print {
+            let verdict = if found { "found" } else { "not found" };
+            println!("searched {}, {verdict}", path.display());
+        }
+        if !found {
+            cache::note_miss(input_context.cache_recorder(), path);
+        }
+        found
+    }
+}
+
 /// Resolve `-l<name>`: in each directory, a dylib (or its stub), then an
-/// archive. With `dylibs_first` (`-search_dylibs_first`), every directory
-/// is searched for a dylib before any is searched for an archive.
+/// archive, or with `-search_dylibs_first` every directory's dylib first.
 pub fn find_lib(
     input_context: &InputContext<'_>,
     name: &str,
     lib_dirs: &[PathBuf],
-    syslibroot: &Option<PathBuf>,
-    dylibs_first: bool,
+    search: &Search<'_>,
 ) -> Option<PathBuf> {
-    let root = syslibroot.clone().unwrap_or_else(|| PathBuf::from("/"));
-    let defaults: Vec<PathBuf> = ["usr/lib", "usr/local/lib"]
-        .iter()
-        .map(|d| root.join(d))
-        .collect();
-    let dirs = search_dirs(syslibroot, lib_dirs);
-    let passes: &[&[&str]] = if dylibs_first {
+    let dirs = search.dirs(lib_dirs, ["usr/lib", "usr/local/lib"]);
+    let passes: &[&[&str]] = if search.dylibs_first {
         &[&["dylib", "tbd"], &["a"]]
     } else {
         &[&["dylib", "tbd", "a"]]
     };
     for extensions in passes {
-        for dir in dirs.iter().chain(defaults.iter()) {
+        for dir in &dirs {
             for ext in *extensions {
                 let p = dir.join(format!("lib{name}.{ext}"));
-                if p.exists() {
+                if search.probe(input_context, &p) {
                     return Some(p);
                 }
-                cache::note_miss(input_context.cache_recorder(), &p);
             }
         }
     }
@@ -64,17 +95,9 @@ pub fn find_framework(
     input_context: &InputContext<'_>,
     name: &str,
     fw_dirs: &[PathBuf],
-    syslibroot: &Option<PathBuf>,
+    search: &Search<'_>,
 ) -> Option<PathBuf> {
-    let root = syslibroot.clone().unwrap_or_else(|| PathBuf::from("/"));
-    let defaults: Vec<PathBuf> = ["System/Library/Frameworks", "Library/Frameworks"]
-        .iter()
-        .map(|d| root.join(d))
-        .collect();
-    for dir in search_dirs(syslibroot, fw_dirs)
-        .iter()
-        .chain(defaults.iter())
-    {
+    for dir in search.dirs(fw_dirs, ["System/Library/Frameworks", "Library/Frameworks"]) {
         let base = dir.join(format!("{name}.framework"));
         for cand in [
             base.join(format!("{name}.tbd")),
@@ -82,10 +105,9 @@ pub fn find_framework(
             base.join("Versions/Current").join(format!("{name}.tbd")),
             base.join("Versions/Current").join(name),
         ] {
-            if cand.exists() {
+            if search.probe(input_context, &cand) {
                 return Some(cand);
             }
-            cache::note_miss(input_context.cache_recorder(), &cand);
         }
     }
     None

@@ -7,7 +7,7 @@ use bald_llvm_lto::native::NativeInput;
 use bald_macho as macho;
 use bald_macho_driver_archive::{extract_archive_members, load_archive};
 use bald_macho_driver_lto::run_lto;
-use bald_macho_driver_paths::{find_framework, find_lib, macho_target_cputype};
+use bald_macho_driver_paths::{Search, find_framework, find_lib, macho_target_cputype};
 use bald_macho_fat::{fat_slice, is_fat};
 use bald_macho_input as macho_input;
 use bald_macho_load_types::{
@@ -50,7 +50,8 @@ pub fn load<'link>(
     let mut state = partition_loaded_inputs(loaded);
     let explicit_dylibs = state.dylibs.len();
 
-    add_autolinked_libraries(input_context, &mut state, &request, target_cputype)?;
+    let missing_autolinks =
+        add_autolinked_libraries(input_context, &mut state, &request, target_cputype)?;
     // Apple ld orders auto-linked dylibs by path, after the explicit ones;
     // imports bind to the first that exports them.
     state.dylibs[explicit_dylibs..].sort_by(|a, b| a.0.cmp(&b.0));
@@ -84,7 +85,17 @@ pub fn load<'link>(
         target_cputype,
         explicit_dylibs,
         lto_objects: state.lto_objects,
+        missing_autolinks,
     })
+}
+
+fn search<'a>(request: &'a LoadRequest<'_, '_>) -> Search<'a> {
+    Search {
+        syslibroot: &request.options.syslibroot,
+        dylibs_first: request.options.search_dylibs_first,
+        no_defaults: request.options.no_default_search,
+        print: request.options.print_dylib_search,
+    }
 }
 
 fn resolve_input_paths(
@@ -95,19 +106,15 @@ fn resolve_input_paths(
     for input in request.inputs {
         let path = match &input.kind {
             InputKind::File(path) => PathBuf::from(path.as_ref()),
-            InputKind::Lib(name) => find_lib(
-                input_context,
-                name,
-                request.lib_dirs,
-                &request.options.syslibroot,
-                request.options.search_dylibs_first,
-            )
-            .ok_or_else(|| anyhow::anyhow!("library -l{name} not found"))?,
+            InputKind::Lib(name) => {
+                find_lib(input_context, name, request.lib_dirs, &search(request))
+                    .ok_or_else(|| anyhow::anyhow!("library -l{name} not found"))?
+            }
             InputKind::Framework(name) => find_framework(
                 input_context,
                 name,
                 &request.options.framework_dirs,
-                &request.options.syslibroot,
+                &search(request),
             )
             .ok_or_else(|| anyhow::anyhow!("framework {name} not found"))?,
         };
@@ -235,7 +242,7 @@ fn add_autolinked_libraries<'link>(
     state: &mut LoadedState<'link>,
     request: &LoadRequest<'_, '_>,
     target_cputype: i32,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     let mut seen: FxHashSet<String> = state
         .dylibs
         .iter()
@@ -251,37 +258,48 @@ fn add_autolinked_libraries<'link>(
             .collect::<Vec<Vec<String>>>()
     };
     let mut wanted = options(&state.objects, &state.archive_members);
-    while !wanted.is_empty() {
+    let skip = |name: &str| (request.options.ignore_auto_link_options.iter()).any(|n| n == name);
+    let mut missing = Vec::new();
+    while !wanted.is_empty() && !request.options.ignore_auto_link {
         let (objects, members) = (state.objects.len(), state.archive_members.len());
         for option in std::mem::take(&mut wanted) {
-            let resolved = match option.split_first() {
-                Some((flag, rest)) if flag == "-framework" => rest.first().and_then(|name| {
-                    find_framework(
-                        input_context,
-                        name,
-                        &request.options.framework_dirs,
-                        &request.options.syslibroot,
-                    )
-                }),
-                Some((flag, _)) if flag.starts_with("-l") => find_lib(
-                    input_context,
-                    &flag[2..],
-                    request.lib_dirs,
-                    &request.options.syslibroot,
-                    request.options.search_dylibs_first,
-                ),
-                _ => None,
+            // `-framework Name` or `-lname`; --ignore-auto-link-option names
+            // either by its bare name, as lld matches it.
+            let (name, framework) = match option.split_first() {
+                Some((flag, rest)) if flag == "-framework" => match rest.first() {
+                    Some(name) => (name.as_str(), true),
+                    None => continue,
+                },
+                Some((flag, _)) if flag.starts_with("-l") => (&flag[2..], false),
+                _ => continue,
+            };
+            if skip(name) {
+                continue;
+            }
+            let resolved = if framework {
+                let dirs = &request.options.framework_dirs;
+                find_framework(input_context, name, dirs, &search(request))
+            } else {
+                find_lib(input_context, name, request.lib_dirs, &search(request))
             };
             let Some(path) = resolved else {
+                let spelled = if framework { "framework" } else { "library" };
+                missing.push(format!(
+                    "auto-linked {spelled} not found for {}",
+                    option.join(" ")
+                ));
                 continue;
             };
             if !seen.insert(path.display().to_string()) {
                 continue;
             }
+            // -force_load_swift_libs: lld loads `-lswift*` archives whole.
+            let whole =
+                !framework && request.options.force_load_swift_libs && name.starts_with("swift");
             let loaded = load_resolved_input(
                 input_context,
                 &path,
-                false,
+                whole,
                 false,
                 target_cputype,
                 request.options.objc_load,
@@ -290,7 +308,7 @@ fn add_autolinked_libraries<'link>(
         }
         wanted = options(&state.objects[objects..], &state.archive_members[members..]);
     }
-    Ok(())
+    Ok(missing)
 }
 
 fn archive_link_roots<'a>(

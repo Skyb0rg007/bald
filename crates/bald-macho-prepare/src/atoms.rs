@@ -24,6 +24,9 @@ pub struct AtomOptions<'a> {
     /// `--incremental`: every symbol gets its own atom, and so its own
     /// slot, so that a patch moves only what changed.
     pub incremental: bool,
+    /// `--deduplicate-strings` / `--no-deduplicate-strings`, when given:
+    /// identical C strings fold even without atoms otherwise, or never.
+    pub deduplicate_strings: Option<bool>,
 }
 
 /// What atom splitting yields before names are known: the literal folds,
@@ -37,7 +40,12 @@ pub struct Split {
 pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
     // Without dead stripping, only weak functions need atoms: to coalesce
     // their copies, and for deduplication to fold them.
-    if !opts.dead_strip && !opts.ordered && !opts.incremental && opts.icf != IcfMode::All {
+    if !opts.dead_strip
+        && !opts.ordered
+        && !opts.incremental
+        && opts.icf != IcfMode::All
+        && opts.deduplicate_strings != Some(true)
+    {
         bald_macho_atoms::split_weak_functions(objects, opts.icf == IcfMode::Deduplicate);
         return Split {
             literal_folds: Folds::default(),
@@ -46,7 +54,11 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
     }
     bald_macho_atoms::split_atoms(objects);
     Split {
-        literal_folds: bald_macho_literal_fold::fold_literals(objects),
+        literal_folds: if opts.deduplicate_strings == Some(false) {
+            Folds::default()
+        } else {
+            bald_macho_literal_fold::fold_literals(objects)
+        },
         unwind_edges: opts
             .dead_strip
             .then(|| bald_macho_live::unwind_edges(objects)),

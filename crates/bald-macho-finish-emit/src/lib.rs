@@ -377,6 +377,12 @@ fn emit_parts(
     } else {
         function_starts
     };
+    // A non-PIE executable is loaded where it was linked: nothing to rebase.
+    let rebase = if options.commands.header.no_pie {
+        Vec::new()
+    } else {
+        rebase
+    };
 
     // Given the output, the link-edit data before the symbol table is
     // written, and its pages hashed, while the table is built: it is final,
@@ -390,7 +396,11 @@ fn emit_parts(
             && u64::try_from(image_len) == Ok(linkedit_fileoff)
             && image_len.is_multiple_of(page_size)
     });
-    let data_in_code = data_in_code(objects, placements, &sections);
+    let data_in_code = if options.commands.header.no_data_in_code {
+        Vec::new()
+    } else {
+        data_in_code(objects, placements, &sections)
+    };
     let before_symtab = LinkeditPayload {
         rebase: &rebase,
         bind: &bind,
@@ -438,7 +448,7 @@ fn emit_parts(
             import_ordinal: &import_ordinals,
             globals,
             hidden_weak,
-            dylib,
+            header_symbol: mode.header_symbol(),
             base,
             discard_locals: options.symbols.discard_locals,
             debug_map: options.symbols.debug_map,
@@ -447,6 +457,8 @@ fn emit_parts(
             unexported: options.symbols.unexported,
             aliases: options.symbols.aliases,
             oso_prefix: options.symbols.oso_prefix,
+            local_symbols: (options.commands.header.local_symbols.as_ref())
+                .map(|(keep, patterns)| (*keep, patterns.as_slice())),
         });
         let BuiltSymtab {
             nlists,

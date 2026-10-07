@@ -34,6 +34,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     argv: &mut I,
     state: State<'_, 'arg>,
 ) -> Result<ParseAction> {
+    // ld64.lld's --help-hidden lists its hidden options too; Bald has none.
+    if arg == "--help-hidden" {
+        return Ok(ParseAction::Print(bald_args_state::PrintRequest::Help));
+    }
     // ld64's options come first: the generic prefix rules below would
     // otherwise claim several of them.
     if bald_args_parse_macho::handle(
