@@ -12,15 +12,14 @@
 pub mod calls;
 
 use anyhow::Result;
-use bald_elf::SHF_ALLOC;
+use bald_elf_abi::Rela;
 use bald_elf_ppc32::*;
-use bald_input_types::{FileId, ObjectFile, SectionRelocationId, SymbolId};
-use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_input_types::{FileId, ObjectFile, SymbolId};
+use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
-use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, ifunc_target, pic_error,
-    relocation_symbol, target_moves, target_of, with_flag,
-};
+use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
+use bald_reloc_scan_loop::demands::Demands;
+use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
 
 /// A relocation's name for diagnostics.
 pub fn name(rtype: u32) -> String {
@@ -36,210 +35,155 @@ pub fn scan_file_ppc32(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanCommonInputs {
-        resolution,
-        section_flags: sec_flags,
-        global_flags: gflags,
-        shared,
-        has_ifuncs,
-    } = context.common;
-    let mut keys = Vec::new();
-    let mut itargets = Vec::new();
-    let mut imports = Vec::new();
-    let mut absolute = Vec::new();
-    for (shndx, placement) in placements.iter().enumerate() {
-        // Non-PIC code's CIEs name their personality routine by absolute
-        // address (`R_PPC_ADDR32`), not through a `DW.ref` word: an
-        // imported one needs a canonical PLT entry to be that address.
-        if placement.out_sec == EH_FRAME_SEC {
-            for rela in obj.relas_for(shndx)? {
-                let si = SymbolId::from_u32(rela.sym()).index();
-                if rela.rtype() != R_PPC_ADDR32 || si < obj.first_global || si >= obj.symbols.len()
-                {
-                    continue;
-                }
-                let g = resolution.file_globals[file_idx.index()][si - obj.first_global];
-                if gflags[g.index()] & GF_DYNAMIC == 0 {
-                    continue;
-                }
-                if shared || pie {
-                    return Err(pic_error(
-                        name,
-                        obj,
-                        R_PPC_ADDR32,
-                        si,
-                        "in .eh_frame cannot be used in a position-independent output",
-                    ));
-                }
-                imports.push((g, ImportKind::Direct));
-                imports.push((g, ImportKind::AbsRef));
+    let pic = pie || context.common.shared;
+    scan_file(
+        &mut Ppc32 { pic },
+        &context.common,
+        file_idx,
+        obj,
+        placements,
+    )
+}
+
+/// Debug sections resolve to link-time values only; the writer refuses
+/// anything there but absolute and DTP-relative words, so the scan leaves
+/// them alone.
+struct Ppc32 {
+    pic: bool,
+}
+
+impl RelocScan for Ppc32 {
+    type Class = u32;
+    type Section<'a> = ();
+
+    #[inline(always)]
+    fn section(&self, _: &FileCx<'_>, _: usize, _: &[Rela]) -> Result<()> {
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn classify(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
+        let rtype = rela.rtype();
+        Ok((!matches!(
+            rtype,
+            R_PPC_NONE | R_PPC_TLS | R_PPC_TLSGD | R_PPC_TLSLD | R_PPC_PLTSEQ | R_PPC_PLTCALL
+        ))
+        .then_some(rtype))
+    }
+
+    /// The pointer-sized word (`.got2` entries, data): base-relative in a
+    /// PIC image, symbolic against an import or a preemptible export.
+    #[inline(always)]
+    fn absolute(&self, rtype: u32) -> bool {
+        matches!(rtype, R_PPC_ADDR32 | R_PPC_UADDR32)
+    }
+
+    #[inline(always)]
+    fn scan(&mut self, rtype: u32, s: &Site<'_>, _: &mut (), out: &mut Demands) -> Result<usize> {
+        let shared = s.shared();
+        let obj = s.cx.obj;
+        match rtype {
+            R_PPC_ADDR32 | R_PPC_UADDR32 => out.absolute_word(s),
+            // Halves of an address and absolute branches.
+            R_PPC_ADDR16
+            | R_PPC_ADDR16_LO
+            | R_PPC_ADDR16_HI
+            | R_PPC_ADDR16_HA
+            | R_PPC_UADDR16
+            | R_PPC_ADDR14
+            | R_PPC_ADDR14_BRTAKEN
+            | R_PPC_ADDR14_BRNTAKEN
+            | R_PPC_ADDR24
+            | R_PPC_ADDR30 => out.absolute_field(s, self.pic, name)?,
+            R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN | R_PPC_REL16
+            | R_PPC_REL16_LO | R_PPC_REL16_HI | R_PPC_REL16_HA | R_PPC_REL32 => {
+                out.pc_relative(s, name)?;
             }
-            continue;
-        }
-        if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC {
-            continue;
-        }
-        // Debug sections resolve to link-time values only; the writer
-        // refuses anything there but absolute and DTP-relative words.
-        if sec_flags[placement.out_sec.output_index()] & SHF_ALLOC == 0 {
-            continue;
-        }
-        for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
-            let rtype = rela.rtype();
-            if matches!(
-                rtype,
-                R_PPC_NONE | R_PPC_TLS | R_PPC_TLSGD | R_PPC_TLSLD | R_PPC_PLTSEQ | R_PPC_PLTCALL
-            ) {
-                continue;
+            // Calls: through the PLT to an import, or to an export of this
+            // library the loader may interpose. The PLTREL24 addend (r30's
+            // offset into `.got2`) is not needed: bald's PLT entries find
+            // their slots themselves.
+            R_PPC_REL24 | R_PPC_PLTREL24 | R_PPC_PLTREL32 => out.call(s),
+            // `bl x@local` binds to this module's definition.
+            // `-mbss-plt` PIC code finds the GOT by calling a `blrl` the
+            // linker puts at `_GLOBAL_OFFSET_TABLE_ - 4`, in an
+            // executable `.got`; bald, like mold, writes the secure PLT.
+            R_PPC_LOCAL24PC if obj.sym_name(&obj.symbols[s.si()]) == b"_GLOBAL_OFFSET_TABLE_" => {
+                return Err(bald_error::unsupported(format!(
+                    "{}: R_PPC_LOCAL24PC against `_GLOBAL_OFFSET_TABLE_` (code compiled \
+                     with -mbss-plt) is not supported; bald writes only the secure PLT, \
+                     so recompile with -msecure-plt",
+                    obj.name
+                )));
             }
-            let (si, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
-            let dso = with_flag(gflags, gidx, GF_DYNAMIC);
-            let interposable = with_flag(gflags, gidx, GF_INTERPOSABLE);
-            if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
-                itargets.push(t);
+            R_PPC_LOCAL24PC => out.import_if(s.dso(), ImportKind::Direct),
+            // A GOT slot holding the address; mold resolves the inline-PLT
+            // forms (`-mlongcall`, relative to r30) to the same slot.
+            R_PPC_GOT16 | R_PPC_GOT16_LO | R_PPC_GOT16_HI | R_PPC_GOT16_HA | R_PPC_PLT16_LO
+            | R_PPC_PLT16_HI | R_PPC_PLT16_HA | R_PPC_PLT32 => out.got_address(s),
+            R_PPC_GOT_TLSGD16 | R_PPC_GOT_TLSGD16_LO | R_PPC_GOT_TLSGD16_HI
+            | R_PPC_GOT_TLSGD16_HA => out.tls_index(s),
+            R_PPC_GOT_TLSLD16 | R_PPC_GOT_TLSLD16_LO | R_PPC_GOT_TLSLD16_HI
+            | R_PPC_GOT_TLSLD16_HA => out.got.push(GotEntry::TlsLdIndex),
+            R_PPC_GOT_TPREL16 | R_PPC_GOT_TPREL16_LO | R_PPC_GOT_TPREL16_HI
+            | R_PPC_GOT_TPREL16_HA => out.tp_offset(s),
+            R_PPC_TPREL16 | R_PPC_TPREL16_LO | R_PPC_TPREL16_HI | R_PPC_TPREL16_HA if shared => {
+                return Err(pic_error(
+                    name,
+                    obj,
+                    rtype,
+                    s.si(),
+                    "cannot be used in a shared library",
+                ));
             }
-            // Does the target's address move with the load address?
-            let moves = || target_moves(obj, gflags, gidx, si);
-            match rtype {
-                // The pointer-sized word (`.got2` entries, data): base-relative
-                // in a PIC image, symbolic against an import or a preemptible
-                // export.
-                R_PPC_ADDR32 | R_PPC_UADDR32 => {
-                    absolute.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::AbsRef));
-                    }
-                }
-                // Halves of an address and absolute branches: no dynamic
-                // relocation fills them, so a PIC image cannot point one at
-                // anything that moves. An executable gets a canonical PLT or
-                // a copy for an import, as for any direct reference.
-                R_PPC_ADDR16
-                | R_PPC_ADDR16_LO
-                | R_PPC_ADDR16_HI
-                | R_PPC_ADDR16_HA
-                | R_PPC_UADDR16
-                | R_PPC_ADDR14
-                | R_PPC_ADDR14_BRTAKEN
-                | R_PPC_ADDR14_BRNTAKEN
-                | R_PPC_ADDR24
-                | R_PPC_ADDR30 => {
-                    if (shared || pie) && moves() {
-                        return Err(pic_error(
-                            name,
-                            obj,
-                            rtype,
-                            si,
-                            "cannot be used in a position-independent output",
-                        ));
-                    }
-                    if let Some(g) = dso {
-                        imports.push((g, ImportKind::Direct));
-                        imports.push((g, ImportKind::AbsRef));
-                    }
-                }
-                // PC-relative: an import reached this way from an executable
-                // needs a canonical PLT or a copy; a library cannot reach an
-                // interposable symbol without the GOT.
-                R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN | R_PPC_REL16
-                | R_PPC_REL16_LO | R_PPC_REL16_HI | R_PPC_REL16_HA | R_PPC_REL32 => {
-                    if shared && interposable.is_some() {
-                        return Err(pic_error(
-                            name,
-                            obj,
-                            rtype,
-                            si,
-                            "cannot bind to a preemptible symbol in a shared library",
-                        ));
-                    }
-                    if let Some(g) = dso {
-                        imports.push((g, ImportKind::Direct));
-                    }
-                }
-                // Calls: through the PLT to an import, or to an export of this
-                // library the loader may interpose. The PLTREL24 addend (r30's
-                // offset into `.got2`) is not needed: bald's PLT entries find
-                // their slots themselves.
-                R_PPC_REL24 | R_PPC_PLTREL24 | R_PPC_PLTREL32 => {
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::PltCall));
-                    }
-                }
-                // `bl x@local` binds to this module's definition.
-                // `-mbss-plt` PIC code finds the GOT by calling a `blrl` the
-                // linker puts at `_GLOBAL_OFFSET_TABLE_ - 4`, in an
-                // executable `.got`; bald, like mold, writes the secure PLT.
-                R_PPC_LOCAL24PC if obj.sym_name(&obj.symbols[si]) == b"_GLOBAL_OFFSET_TABLE_" => {
-                    return Err(bald_error::unsupported(format!(
-                        "{}: R_PPC_LOCAL24PC against `_GLOBAL_OFFSET_TABLE_` (code compiled \
-                         with -mbss-plt) is not supported; bald writes only the secure PLT, \
-                         so recompile with -msecure-plt",
-                        obj.name
-                    )));
-                }
-                R_PPC_LOCAL24PC => {
-                    if let Some(g) = dso {
-                        imports.push((g, ImportKind::Direct));
-                    }
-                }
-                // A GOT slot holding the address; mold resolves the inline-PLT
-                // forms (`-mlongcall`, relative to r30) to the same slot.
-                R_PPC_GOT16 | R_PPC_GOT16_LO | R_PPC_GOT16_HI | R_PPC_GOT16_HA | R_PPC_PLT16_LO
-                | R_PPC_PLT16_HI | R_PPC_PLT16_HA | R_PPC_PLT32 => {
-                    keys.push(GotEntry::Addr(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Got));
-                    }
-                }
-                R_PPC_GOT_TLSGD16 | R_PPC_GOT_TLSGD16_LO | R_PPC_GOT_TLSGD16_HI
-                | R_PPC_GOT_TLSGD16_HA => {
-                    keys.push(GotEntry::TlsIndex(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                R_PPC_GOT_TLSLD16 | R_PPC_GOT_TLSLD16_LO | R_PPC_GOT_TLSLD16_HI
-                | R_PPC_GOT_TLSLD16_HA => keys.push(GotEntry::TlsLdIndex),
-                R_PPC_GOT_TPREL16 | R_PPC_GOT_TPREL16_LO | R_PPC_GOT_TPREL16_HI
-                | R_PPC_GOT_TPREL16_HA => {
-                    keys.push(GotEntry::TpOff(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                R_PPC_TPREL16 | R_PPC_TPREL16_LO | R_PPC_TPREL16_HI | R_PPC_TPREL16_HA
-                    if shared =>
-                {
+            R_PPC_TPREL16 | R_PPC_TPREL16_LO | R_PPC_TPREL16_HI | R_PPC_TPREL16_HA => {
+                if s.interposable().is_some() {
                     return Err(pic_error(
                         name,
                         obj,
                         rtype,
-                        si,
-                        "cannot be used in a shared library",
+                        s.si(),
+                        "cannot reach a thread-local another module defines",
                     ));
                 }
-                R_PPC_TPREL16 | R_PPC_TPREL16_LO | R_PPC_TPREL16_HI | R_PPC_TPREL16_HA => {
-                    if interposable.is_some() {
-                        return Err(pic_error(
-                            name,
-                            obj,
-                            rtype,
-                            si,
-                            "cannot reach a thread-local another module defines",
-                        ));
-                    }
-                }
-                R_PPC_DTPREL16 | R_PPC_DTPREL16_LO | R_PPC_DTPREL16_HI | R_PPC_DTPREL16_HA
-                | R_PPC_DTPREL32 => {}
-                other => {
-                    return Err(bald_error::unsupported(format!(
-                        "{}: {} is not supported for ppc32",
-                        obj.name,
-                        name(other)
-                    )));
-                }
+            }
+            R_PPC_DTPREL16 | R_PPC_DTPREL16_LO | R_PPC_DTPREL16_HI | R_PPC_DTPREL16_HA
+            | R_PPC_DTPREL32 => {}
+            other => {
+                return Err(bald_error::unsupported(format!(
+                    "{}: {} is not supported for ppc32",
+                    obj.name,
+                    name(other)
+                )));
             }
         }
+        Ok(0)
     }
-    Ok(ScanResult::deduped_from(keys, itargets, imports, absolute))
+
+    /// Non-PIC code's CIEs name their personality routine by absolute
+    /// address (`R_PPC_ADDR32`), not through a `DW.ref` word: an imported
+    /// one needs a canonical PLT entry to be that address.
+    fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
+        for rela in cx.obj.relas_for(shndx)? {
+            if rela.rtype() != R_PPC_ADDR32 {
+                continue;
+            }
+            let si = SymbolId::from_u32(rela.sym()).index();
+            let Some(g) = cx.dso_global(si) else {
+                continue;
+            };
+            if self.pic {
+                return Err(pic_error(
+                    name,
+                    cx.obj,
+                    R_PPC_ADDR32,
+                    si,
+                    "in .eh_frame cannot be used in a position-independent output",
+                ));
+            }
+            out.import(g, ImportKind::Direct);
+            out.import(g, ImportKind::AbsRef);
+        }
+        Ok(())
+    }
 }
