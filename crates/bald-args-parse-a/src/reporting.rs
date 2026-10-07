@@ -46,12 +46,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = true,
         "--no-warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = false,
         "--symbol-ordering-file" => {
-            state.elf_layout.symbol_order =
-                read_symbol_list(&mut state.common.aux_files, next(arg)?)?
+            state.elf_layout.symbol_order = read_symbol_list(
+                &mut state.common.aux_files,
+                state.common.chroot.as_deref(),
+                next(arg)?,
+            )?
         }
         s if s.starts_with("--symbol-ordering-file=") => {
             state.elf_layout.symbol_order = read_symbol_list(
                 &mut state.common.aux_files,
+                state.common.chroot.as_deref(),
                 &s["--symbol-ordering-file=".len()..],
             )?
         }
@@ -138,9 +142,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 Some(PathBuf::from(&s["--separate-debug-file=".len()..]));
         }
         "--repro" | "-repro" => state.common.repro = true,
-        // The root is installed by the scan before parsing (so it covers
-        // files named earlier on the line); this covers direct callers.
-        "--chroot" | "-chroot" => bald_chroot::install(next(arg)?),
+        // The root was found before parsing began (`bald_chroot::prescan`),
+        // so that it covers files named earlier on the line.
+        "--chroot" | "-chroot" => {
+            next(arg)?;
+        }
         // mold's --detach releases the build before writing the separate
         // debug file. bald's .gnu_debuglink CRC is computed from the finished
         // debug image, so the image exists before the main output is final;

@@ -162,6 +162,8 @@ pub struct CommonState {
     pub image_base: Option<u64>,
     pub entry_explicit: bool,
     pub relocatable: bool,
+    /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).
+    pub chroot: Option<PathBuf>,
 }
 
 pub struct ElfLayoutState {
@@ -339,6 +341,7 @@ impl Default for CommonState {
             image_base: None,
             entry_explicit: false,
             relocatable: false,
+            chroot: None,
         }
     }
 }

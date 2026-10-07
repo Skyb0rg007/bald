@@ -97,6 +97,7 @@ pub fn link(
             &argv,
             env!("CARGO_PKG_VERSION"),
             &transaction,
+            None,
             |path, error| {
                 diagnostics.warn(format_args!("cannot reproduce {}: {error}", path.display()))
             },

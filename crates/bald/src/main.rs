@@ -95,7 +95,6 @@ fn run() -> std::result::Result<(), CliFailure> {
     // mold's `bald -run COMMAND...`: does not return when it runs.
     bald_run_wrapper::exec_if_requested(argv.first().copied())
         .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
-    bald_chroot::prescan(&argv);
     let wasm_program_name = std::env::args_os().next().is_some_and(|program| {
         matches!(
             std::path::Path::new(&program)
@@ -137,7 +136,7 @@ fn run() -> std::result::Result<(), CliFailure> {
         }
         Err(error) => return Err(error.into()),
     };
-    bald_special_output::redirect(&mut parsed.common.output);
+    let redirect = bald_special_output::redirect(&mut parsed.common.output);
     let worker_environment = bald_env::workers();
     if worker_environment.invalid() {
         return Err(invalid_worker_count());
@@ -180,7 +179,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     // The argument hashes key only the relink cache, and hashing a large
     // command line costs milliseconds (Chrome: 1.9 MB), so skip it when the
     // cache is off.
-    let cache_mode = bald_env::cache();
+    let cache_mode = bald_env::cache(parsed.common.chroot.is_some() || redirect.is_some());
     let hash_arguments = !matches!(cache_mode, bald_env::CacheMode::Disabled);
     let exe_arg_identity = hash_arguments
         .then(std::env::current_exe)
@@ -240,7 +239,11 @@ fn run() -> std::result::Result<(), CliFailure> {
     {
         (Detection::Recognized(InputFormat::Coff), None)
     } else {
-        detect_with_elf_arch(&parsed.common.inputs, &parsed.pe.definitions)
+        detect_with_elf_arch(
+            parsed.common.chroot.as_deref(),
+            &parsed.common.inputs,
+            &parsed.pe.definitions,
+        )
     };
     // RISC-V relaxation alternates serial planning with short parallel
     // assignment bursts. Skip epoch pinning for empty queues between those bursts.
@@ -509,6 +512,7 @@ fn run() -> std::result::Result<(), CliFailure> {
         input_remap,
     )
     .with_sysroot(parsed.elf.linking.sysroot.as_deref())
+    .with_chroot(parsed.common.chroot.as_deref())
     .with_read_cutoff(
         full_input_bytes,
         initial_pool
@@ -564,9 +568,10 @@ fn run() -> std::result::Result<(), CliFailure> {
                 &dependencies,
                 timer.samples(),
                 done_fd,
+                redirect.as_ref(),
             );
             if let Err(error) = completion {
-                rollback_output_reporting(&output_transaction);
+                rollback_output_reporting(&output_transaction, redirect.as_ref());
                 return Err(error.into());
             }
             let outputs = output_transaction.paths();
@@ -622,7 +627,7 @@ fn run() -> std::result::Result<(), CliFailure> {
             }
         }
         Err(error) => {
-            rollback_output_reporting(&output_transaction);
+            rollback_output_reporting(&output_transaction, redirect.as_ref());
             // A failed link is the one worth reproducing, so side reports
             // are still written.
             let dependencies = input_context.dependencies();
@@ -636,7 +641,7 @@ fn run() -> std::result::Result<(), CliFailure> {
                 timer.samples(),
             ) {
                 report_boundary_error(ErrorKind::Environment, side);
-                rollback_output_reporting(&report_transaction);
+                rollback_output_reporting(&report_transaction, None);
             } else if let Err(error) = report_transaction.commit() {
                 report_boundary_error(ErrorKind::Environment, error);
             } else {
@@ -672,6 +677,7 @@ fn complete_link(
     dependencies: &[std::path::PathBuf],
     phases: &[bald_timing::PhaseSample],
     done_fd: Option<i32>,
+    redirect: Option<&bald_special_output::Redirect>,
 ) -> bald_error::Result<()> {
     use bald_error::ResultExt as _;
 
@@ -708,19 +714,28 @@ fn complete_link(
     output_transaction
         .publish()
         .with_kind(ErrorKind::Environment)?;
-    bald_special_output::finish().with_kind(ErrorKind::Environment)?;
+    if let Some(redirect) = redirect {
+        redirect.finish().with_kind(ErrorKind::Environment)?;
+    }
     bald_input_cache_store::settle_output_before_release(cache_commit);
     if let Some(fd) = done_fd {
         subprocess::notify_parent(fd)
             .map_err(|error| anyhow::Error::new(error).context("cannot signal completed link"))
             .with_kind(ErrorKind::Environment)?;
     }
-    bald_special_output::discard();
+    if let Some(redirect) = redirect {
+        redirect.discard();
+    }
     Ok(())
 }
 
-fn rollback_output_reporting(transaction: &OutputTransaction) {
-    bald_special_output::discard();
+fn rollback_output_reporting(
+    transaction: &OutputTransaction,
+    redirect: Option<&bald_special_output::Redirect>,
+) {
+    if let Some(redirect) = redirect {
+        redirect.discard();
+    }
     if let Err(error) = transaction.rollback() {
         report_boundary_error(
             ErrorKind::Environment,

@@ -12,36 +12,43 @@
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
-struct Redirect {
+/// One link's redirected output: where the bytes belong, and the temporary
+/// file the link writes instead. Owned by that link, so links in one process
+/// each deliver their own.
+pub struct Redirect {
     target: PathBuf,
     temporary: PathBuf,
     /// The target is `/dev/null`, which discards whatever is written to it.
     null: bool,
 }
 
-static REDIRECT: OnceLock<Redirect> = OnceLock::new();
-
 /// If `output` names an existing file that is neither regular nor a
-/// directory, point the link at a temporary file instead and remember where
-/// the bytes belong.
-pub fn redirect(output: &mut PathBuf) {
+/// directory, point the link at a temporary file instead and return where
+/// the bytes belong. A redirected link keeps the relink cache off: the
+/// cache proves reuse by the output's identity.
+pub fn redirect(output: &mut PathBuf) -> Option<Redirect> {
     if !is_special(output) {
-        return;
+        return None;
     }
+    // Unique among this process's links, which may start in one nanosecond.
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
-    let temporary =
-        std::env::temp_dir().join(format!("bald-output-{}-{nanos}", std::process::id()));
+    let name = match sequence {
+        0 => format!("bald-output-{}-{nanos}", std::process::id()),
+        n => format!("bald-output-{}-{nanos}-{n}", std::process::id()),
+    };
+    let temporary = std::env::temp_dir().join(name);
     let target = std::mem::replace(output, temporary.clone());
     let null = is_null(&target);
-    let _ = REDIRECT.set(Redirect {
+    Some(Redirect {
         target,
         temporary,
         null,
-    });
+    })
 }
 
 /// `/dev/null` itself, under whatever name: the same device node.
@@ -65,28 +72,22 @@ pub fn is_special(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir())
 }
 
-/// Whether this link writes through a temporary file: the relink cache,
-/// which proves reuse by the output's identity, stays off.
-pub fn redirected() -> bool {
-    REDIRECT.get().is_some()
-}
-
-/// After a successful link: write the finished image through the original
-/// path — except to `/dev/null`, where the bytes would go nowhere. The
-/// caller then removes the temporary file with `discard`, once the link is
-/// reported done: freeing a large file's pages is not the build's to wait
-/// for.
-pub fn finish() -> Result<()> {
-    match REDIRECT.get() {
-        Some(redirect) if !redirect.null => copy_into(&redirect.temporary, &redirect.target),
-        _ => Ok(()),
+impl Redirect {
+    /// After a successful link: write the finished image through the
+    /// original path — except to `/dev/null`, where the bytes would go
+    /// nowhere. The caller then removes the temporary file with `discard`,
+    /// once the link is reported done: freeing a large file's pages is not
+    /// the build's to wait for.
+    pub fn finish(&self) -> Result<()> {
+        if self.null {
+            return Ok(());
+        }
+        copy_into(&self.temporary, &self.target)
     }
-}
 
-/// After a failed link, or once the bytes are delivered.
-pub fn discard() {
-    if let Some(redirect) = REDIRECT.get() {
-        let _ = std::fs::remove_file(&redirect.temporary);
+    /// After a failed link, or once the bytes are delivered.
+    pub fn discard(&self) {
+        let _ = std::fs::remove_file(&self.temporary);
     }
 }
 

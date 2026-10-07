@@ -4,13 +4,20 @@ use anyhow::{Context, Result};
 use rayon::prelude::*;
 use std::path::{Component, Path, PathBuf};
 
+/// What a command-line path is relative to: the working directory, and the
+/// link's `--chroot` root, if any.
+struct Base<'a> {
+    cwd: PathBuf,
+    chroot: Option<&'a Path>,
+}
+
 /// Convert a command-line path into a traversal-free tar member path without
 /// requiring the file to keep existing after the link consumed it.
-fn stored_path(path: &Path, cwd: &Path) -> String {
+fn stored_path(path: &Path, base: &Base<'_>) -> String {
     let candidate = if path.is_absolute() {
         path.to_owned()
     } else {
-        cwd.join(path)
+        base.cwd.join(path)
     };
     // Preserve the filesystem-resolved identity (including symlinked parent
     // directories) while the input still exists. A dependency may legitimately
@@ -18,7 +25,7 @@ fn stored_path(path: &Path, cwd: &Path) -> String {
     // deliberate fallback in that case. Under --chroot an absolute path is
     // logical: the host's symlinks say nothing about it, so it stays lexical.
     let absolute = match std::fs::canonicalize(&candidate) {
-        Ok(absolute) if !(path.is_absolute() && bald_chroot::root().is_some()) => absolute,
+        Ok(absolute) if !(path.is_absolute() && base.chroot.is_some()) => absolute,
         _ => candidate,
     };
     let mut normalized = PathBuf::new();
@@ -40,14 +47,14 @@ fn stored_path(path: &Path, cwd: &Path) -> String {
     text.trim_start_matches('/').to_string()
 }
 
-fn stored_search_path(value: &str, cwd: &Path) -> String {
+fn stored_search_path(value: &str, base: &Base<'_>) -> String {
     value
         .split(':')
         .map(|entry| {
             if entry.contains("$ORIGIN") || entry.contains("${ORIGIN}") {
                 entry.to_string()
             } else {
-                stored_path(Path::new(entry), cwd)
+                stored_path(Path::new(entry), base)
             }
         })
         .collect::<Vec<_>>()
@@ -69,6 +76,7 @@ pub fn write(
     argv: &[&str],
     version: &str,
     output_transaction: &bald_output_io::OutputTransaction,
+    chroot: Option<&Path>,
     mut warn_unreadable: impl FnMut(&Path, &std::io::Error),
 ) -> Result<()> {
     let stem = path
@@ -90,10 +98,13 @@ pub fn write(
     // avoiding a syscall per input, this prevents a relative command line
     // from being interpreted against different directories if process state
     // changes while the archive is assembled.
-    let cwd = std::env::current_dir().context("cannot resolve paths for --reproduce")?;
+    let base = Base {
+        cwd: std::env::current_dir().context("cannot resolve paths for --reproduce")?,
+        chroot,
+    };
     let rewritten: rustc_hash::FxHashMap<String, String> = files
         .iter()
-        .map(|f| (f.to_string_lossy().into_owned(), stored_path(f, &cwd)))
+        .map(|f| (f.to_string_lossy().into_owned(), stored_path(f, &base)))
         .collect();
 
     // The command line, with every path that names one of those files
@@ -176,11 +187,11 @@ pub fn write(
         let out = if let Some((flag, value)) = arg.split_once('=')
             && matches!(flag, "-rpath-link" | "--rpath-link")
         {
-            format!("{flag}={}", stored_search_path(value, &cwd))
+            format!("{flag}={}", stored_search_path(value, &base))
         } else if let Some(dir) = arg.strip_prefix("-L").filter(|d| !d.is_empty()) {
-            format!("-L{}", stored_path(Path::new(dir), &cwd))
+            format!("-L{}", stored_path(Path::new(dir), &base))
         } else if let Some(dir) = arg.strip_prefix("--library-path=") {
-            format!("--library-path={}", stored_path(Path::new(dir), &cwd))
+            format!("--library-path={}", stored_path(Path::new(dir), &base))
         } else if let Some(replacement) = rewritten.get(*arg) {
             replacement.clone()
         } else if let Some((flag, value)) = arg.split_once('=')
@@ -203,7 +214,7 @@ pub fn write(
         fixed.push('\n');
         if matches!(line, "-rpath-link" | "--rpath-link") {
             if let Some(value) = lines.next() {
-                let paths = stored_search_path(value, &cwd);
+                let paths = stored_search_path(value, &base);
                 fixed.push_str(&paths);
                 fixed.push('\n');
             }
@@ -221,7 +232,7 @@ pub fn write(
         } else if (line == "-L" || line == "--library-path")
             && let Some(dir) = lines.next()
         {
-            fixed.push_str(&stored_path(Path::new(dir), &cwd));
+            fixed.push_str(&stored_path(Path::new(dir), &base));
             fixed.push('\n');
         }
     }
@@ -272,7 +283,7 @@ pub fn write(
     // link's inputs are hundreds of megabytes.
     let contents: Vec<std::io::Result<Vec<u8>>> = files
         .par_iter()
-        .map(|file| std::fs::read(bald_chroot::resolve(file)))
+        .map(|file| std::fs::read(bald_chroot::resolve(chroot, file)))
         .collect();
     let members = contents.iter().flatten().map(|data| data.len() + 3 * 512);
     tar.reserve(members.sum::<usize>() + 1024);
@@ -288,7 +299,7 @@ pub fn write(
         };
         tar_append(
             &mut tar,
-            &format!("{stem}/{}", stored_path(file, &cwd)),
+            &format!("{stem}/{}", stored_path(file, &base)),
             &data,
         );
     }
@@ -370,7 +381,10 @@ mod tests {
 
     #[test]
     fn stored_paths_are_absolute_relative_and_traversal_free() {
-        let cwd = std::env::current_dir().unwrap().join("build/work");
+        let cwd = Base {
+            cwd: std::env::current_dir().unwrap().join("build/work"),
+            chroot: None,
+        };
         let stored = stored_path(Path::new("../lib/./object.o"), &cwd);
         assert!(stored.ends_with("build/lib/object.o"), "{stored}");
         assert!(!stored.split('/').any(|component| component == ".."));
@@ -378,7 +392,10 @@ mod tests {
 
     #[test]
     fn stored_paths_do_not_require_the_input_to_exist() {
-        let cwd = std::env::current_dir().unwrap();
+        let cwd = Base {
+            cwd: std::env::current_dir().unwrap(),
+            chroot: None,
+        };
         let stored = stored_path(Path::new("missing/../gone.o"), &cwd);
         assert!(stored.ends_with("gone.o"), "{stored}");
     }

@@ -69,7 +69,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 None => next(arg)?,
             };
             state.common.aux_files.push(path.into());
-            let bytes = std::fs::read(bald_chroot::resolve(path.as_ref()))
+            let root = state.common.chroot.as_deref();
+            let bytes = std::fs::read(bald_chroot::resolve(root, path.as_ref()))
                 .with_context(|| format!("cannot read {path}"))?;
             state.common.aux_hash = state.common.aux_hash.rotate_left(5) ^ fnv1a(&bytes);
             state.optimization.balanced_order.traces = Some(
@@ -120,6 +121,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // form a build system generates.
         s if s.starts_with("--remap-inputs-file=") => read_remap_file(
             &mut state.common.aux_files,
+            state.common.chroot.as_deref(),
             &s["--remap-inputs-file=".len()..],
             &mut state.optimization.remap_inputs,
             &mut state.common.aux_hash,
@@ -184,8 +186,11 @@ pub fn call_graph_file(
     optimization: &mut OptimizationState,
 ) -> Result<()> {
     common.aux_files.push(path.into());
-    let text = std::fs::read_to_string(bald_chroot::resolve(path.as_ref()))
-        .with_context(|| format!("cannot read {path}"))?;
+    let text = std::fs::read_to_string(bald_chroot::resolve(
+        common.chroot.as_deref(),
+        path.as_ref(),
+    ))
+    .with_context(|| format!("cannot read {path}"))?;
     common.aux_hash = common.aux_hash.rotate_left(5) ^ fnv1a(text.as_bytes());
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();

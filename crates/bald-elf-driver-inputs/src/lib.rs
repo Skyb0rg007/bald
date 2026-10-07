@@ -302,7 +302,7 @@ pub fn check_shlib_undefined<'link>(
             .chain(dirs.iter())
             .map(|dir| dir.join(&text))
             .find(|path| {
-                if bald_chroot::resolve(path).exists() {
+                if input_context.resolve(path).exists() {
                     true
                 } else {
                     bald_input_cache_state::note_miss(input_context.cache_recorder(), path);

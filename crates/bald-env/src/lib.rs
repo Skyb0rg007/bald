@@ -17,12 +17,13 @@ fn parse<T: std::str::FromStr>(name: &str) -> Option<T> {
     std::env::var(name).ok()?.parse().ok()
 }
 
-pub fn cache() -> CacheMode {
-    // The relink cache proves inputs by the paths it records, and a --chroot
-    // link records logical paths the host would stat outside the root.
-    // A redirected special output (`-o /dev/null`) links into a fresh
-    // temporary file each time: there is nothing to reuse.
-    if bald_chroot::root().is_some() || bald_special_output::redirected() {
+/// The relink cache mode for a link; `unprovable` turns it off. The cache
+/// proves inputs by the paths it records, and a `--chroot` link records
+/// logical paths the host would stat outside the root. A redirected special
+/// output (`-o /dev/null`) links into a fresh temporary file each time:
+/// there is nothing to reuse.
+pub fn cache(unprovable: bool) -> CacheMode {
+    if unprovable {
         return CacheMode::Disabled;
     }
     cache_mode_value(std::env::var_os("BALD_CACHE"))

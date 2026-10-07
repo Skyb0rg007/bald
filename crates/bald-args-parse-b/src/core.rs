@@ -91,12 +91,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--retain-symbols-file" => {
             state.elf_link.retain_symbols = Some(read_symbol_list(
                 &mut state.common.aux_files,
+                state.common.chroot.as_deref(),
                 next(arg)?,
             )?)
         }
         s if s.starts_with("--retain-symbols-file=") => {
             state.elf_link.retain_symbols = Some(read_symbol_list(
                 &mut state.common.aux_files,
+                state.common.chroot.as_deref(),
                 &s["--retain-symbols-file=".len()..],
             )?)
         }

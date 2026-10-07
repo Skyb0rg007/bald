@@ -33,7 +33,6 @@ dependencies = [
  "bald-args-elf",
  "bald-args-types",
  "bald-bumpalloc",
- "bald-chroot",
  "bald-coff",
  "bald-driver-reports",
  "bald-dynamic-library",
@@ -1180,10 +1179,6 @@ dependencies = [
 [[package]]
 name = "bald-env"
 version = "0.1.0"
-dependencies = [
- "bald-chroot",
- "bald-special-output",
-]
 
 [[package]]
 name = "bald-error"

@@ -68,4 +68,6 @@ pub struct CommonArgs<'arg> {
     pub trace: bool,
     pub image_base: Option<u64>,
     pub relocatable: bool,
+    /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).
+    pub chroot: Option<PathBuf>,
 }

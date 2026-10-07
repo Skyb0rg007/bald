@@ -26,7 +26,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-R" => {
             let v = next(arg)?.to_string();
             let path = Path::new(&v);
-            if bald_chroot::resolve(path).is_file() {
+            if bald_chroot::resolve(state.common.chroot.as_deref(), path).is_file() {
                 state.elf_link.just_symbols.push(v);
             } else {
                 state.common.rpath.push(v);
@@ -39,6 +39,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .push(s["--just-symbols=".len()..].to_string()),
         "--version-script" => load_version_script(
             &mut state.common.aux_files,
+            state.common.chroot.as_deref(),
             next(arg)?,
             &mut state.elf_dynamic.version_text,
             &mut state.common.aux_hash,
@@ -48,6 +49,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--dynamic-list" => {
             load_dynamic_list(
                 &mut state.common.aux_files,
+                state.common.chroot.as_deref(),
                 next(arg)?,
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
@@ -94,6 +96,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--export-dynamic-symbol-list" => {
             load_dynamic_list(
                 &mut state.common.aux_files,
+                state.common.chroot.as_deref(),
                 next(arg)?,
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,

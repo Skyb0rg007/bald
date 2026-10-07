@@ -51,6 +51,7 @@ pub fn write_side_reports(
             argv,
             env!("CARGO_PKG_VERSION"),
             output_transaction,
+            args.common.chroot.as_deref(),
             |file, error| {
                 diagnostics.warn(format_args!(
                     "--reproduce: cannot read {}: {error}",

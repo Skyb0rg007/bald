@@ -16,7 +16,8 @@ use bald_wasm_options::Options;
 /// `BALD_CACHE` names one. Recording costs a full link several percent and
 /// leaves files beside the output, which a one-off link has no use for.
 fn caching(opts: &Options) -> Option<bald_env::CacheMode> {
-    let mode = bald_env::cache();
+    // WebAssembly links take neither `--chroot` nor a special output path.
+    let mode = bald_env::cache(false);
     let wanted = match mode {
         bald_env::CacheMode::Disabled => false,
         bald_env::CacheMode::Default => opts.incremental,

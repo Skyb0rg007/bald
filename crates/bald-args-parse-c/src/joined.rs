@@ -48,6 +48,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--entry=") => state.common.entry = s["--entry=".len()..].to_string(),
         s if s.starts_with("--version-script=") => load_version_script(
             &mut state.common.aux_files,
+            state.common.chroot.as_deref(),
             &s["--version-script=".len()..],
             &mut state.elf_dynamic.version_text,
             &mut state.common.aux_hash,
@@ -55,6 +56,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--dynamic-list=") => {
             load_dynamic_list(
                 &mut state.common.aux_files,
+                state.common.chroot.as_deref(),
                 &s["--dynamic-list=".len()..],
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
@@ -65,6 +67,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--export-dynamic-symbol-list=") => {
             load_dynamic_list(
                 &mut state.common.aux_files,
+                state.common.chroot.as_deref(),
                 &s["--export-dynamic-symbol-list=".len()..],
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
@@ -236,6 +239,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str) -> Result<()> {
             version_text: &mut state.elf_dynamic.version_text,
             no_cross_refs: &mut state.elf_link.no_cross_refs,
             inputs: &mut state.input.inputs,
+            root: state.common.chroot.as_deref(),
         },
         ScriptInputMode {
             as_needed: state.input.as_needed,

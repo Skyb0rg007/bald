@@ -23,7 +23,7 @@ const LIST_AFTER_PROBES: usize = 64;
 /// Confirm `path` exists, recording a miss for `--verbose` and the relink cache.
 pub fn probe(input_context: &InputContext<'_>, path: PathBuf) -> Result<PathBuf, PathBuf> {
     // The found path stays logical; `--chroot` rebases only the lookup.
-    if bald_chroot::resolve(&path).exists() {
+    if input_context.resolve(&path).exists() {
         Ok(path)
     } else {
         miss(input_context, path)
@@ -75,7 +75,7 @@ impl<'a> LibrarySearch<'a> {
             || self.probes[index].fetch_add(1, Ordering::Relaxed) >= LIST_AFTER_PROBES;
         if listed && !file.contains('/') {
             let listing = self.listings[index].get_or_init(|| {
-                std::fs::read_dir(bald_chroot::resolve(dir))
+                std::fs::read_dir(input_context.resolve(dir))
                     .ok()
                     .map(|entries| {
                         entries

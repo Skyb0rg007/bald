@@ -91,10 +91,11 @@ fn elf_header_arch(data: &[u8]) -> Option<ElfArch> {
 /// header read. Local storage keeps the archive bytes alive while the parser's
 /// borrowed member views are inspected.
 fn archive_input_format<'input>(
+    root: Option<&Path>,
     path: &'input Path,
     elf_arch: &mut Option<ElfArch>,
 ) -> Detection<'input> {
-    let data = match std::fs::read(bald_chroot::resolve(path)) {
+    let data = match std::fs::read(bald_chroot::resolve(root, path)) {
         Ok(data) => data,
         Err(source) => {
             return Detection::Unreadable(UnreadableInput { path, source });
@@ -105,7 +106,8 @@ fn archive_input_format<'input>(
     let archive_path = storage.retain(path.display().to_string());
     let data = storage.retain(data);
     let input_context =
-        bald_input_load::InputContext::new(&storage, Default::default(), false, false, None);
+        bald_input_load::InputContext::new(&storage, Default::default(), false, false, None)
+            .with_chroot(root);
     let mut saw_bitcode = false;
     if let Ok(members) = archive::parse_archive(&input_context, archive_path, data, thin) {
         for member in members {
@@ -153,22 +155,24 @@ pub fn is_module_definition_input(definitions: &[PathBuf], path: &Path) -> bool 
 /// only an archive-only invocation needs the member fallback above.
 #[cfg(test)]
 fn detect<'input>(inputs: &'input [Input<'_>], pe_definitions: &[PathBuf]) -> Detection<'input> {
-    detect_with_elf_arch(inputs, pe_definitions).0
+    detect_with_elf_arch(None, inputs, pe_definitions).0
 }
 
 /// Retain the ELF machine from the same header read used for dispatch. This
 /// is a scheduling hint; the input parser still validates every full object
 /// and diagnoses unsupported or mixed architectures.
 pub fn detect_with_elf_arch<'input>(
+    root: Option<&Path>,
     inputs: &'input [Input<'_>],
     pe_definitions: &[PathBuf],
 ) -> (Detection<'input>, Option<ElfArch>) {
     let mut elf_arch = None;
-    let detection = detect_inner(inputs, pe_definitions, &mut elf_arch);
+    let detection = detect_inner(root, inputs, pe_definitions, &mut elf_arch);
     (detection, elf_arch)
 }
 
 fn detect_inner<'input>(
+    root: Option<&Path>,
     inputs: &'input [Input<'_>],
     pe_definitions: &[PathBuf],
     elf_arch: &mut Option<ElfArch>,
@@ -194,10 +198,10 @@ fn detect_inner<'input>(
             continue;
         }
         let read = if index < SERIAL {
-            read_header(path)
+            read_header(root, path)
         } else {
             if later.is_empty() {
-                later = read_headers(&inputs[SERIAL..], pe_definitions);
+                later = read_headers(root, &inputs[SERIAL..], pe_definitions);
             }
             later[index - SERIAL]
                 .take()
@@ -228,7 +232,7 @@ fn detect_inner<'input>(
         }
     }
     if let Some(path) = first_archive {
-        match archive_input_format(path, elf_arch) {
+        match archive_input_format(root, path, elf_arch) {
             Detection::Unknown { .. } => {
                 first_unknown.get_or_insert(path);
             }
@@ -255,8 +259,8 @@ fn detect_inner<'input>(
 /// header.
 type Header = ([u8; 56], usize);
 
-fn read_header(path: &Path) -> std::io::Result<Header> {
-    let mut file = std::fs::File::open(bald_chroot::resolve(path))?;
+fn read_header(root: Option<&Path>, path: &Path) -> std::io::Result<Header> {
+    let mut file = std::fs::File::open(bald_chroot::resolve(root, path))?;
     let mut header = [0u8; 56];
     let n = file.read(&mut header)?;
     Ok((header, n))
@@ -265,13 +269,14 @@ fn read_header(path: &Path) -> std::io::Result<Header> {
 /// `read_header` for every file input of `inputs` that detection would read,
 /// on up to 16 threads; `None` for the rest.
 fn read_headers(
+    root: Option<&Path>,
     inputs: &[Input<'_>],
     pe_definitions: &[PathBuf],
 ) -> Vec<Option<std::io::Result<Header>>> {
     let read = |input: &Input<'_>| match &input.kind {
         InputKind::File(path) => {
             let path = Path::new(path.as_ref());
-            (!is_module_definition_input(pe_definitions, path)).then(|| read_header(path))
+            (!is_module_definition_input(pe_definitions, path)).then(|| read_header(root, path))
         }
         _ => None,
     };
@@ -342,7 +347,7 @@ mod input_format_tests {
                 .unwrap()
                 .continue_value()
                 .unwrap();
-            let (detection, arch) = detect_with_elf_arch(&args.common.inputs, &[]);
+            let (detection, arch) = detect_with_elf_arch(None, &args.common.inputs, &[]);
             assert!(matches!(detection, Detection::Recognized(InputFormat::Elf)));
             assert_eq!(arch, Some(ElfArch::Riscv64));
         }
@@ -367,7 +372,7 @@ mod input_format_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("only.a");
         std::fs::write(&path, ar_with_member(body)).unwrap();
-        match archive_input_format(&path, &mut None) {
+        match archive_input_format(None, &path, &mut None) {
             Detection::Recognized(format) => format,
             other => panic!("expected recognized archive, got {other:?}"),
         }

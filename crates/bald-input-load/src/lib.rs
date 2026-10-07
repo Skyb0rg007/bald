@@ -51,6 +51,8 @@ pub struct InputContext<'a> {
     verbose: bool,
     remap: Option<Remap>,
     sysroot: Option<PathBuf>,
+    /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).
+    chroot: Option<PathBuf>,
     cleanup_pool: Mutex<Option<&'a rayon::ThreadPool>>,
     // Both tables are touched once per mapped input by every loading worker;
     // shard them so a debug link's thousands of large inputs do not queue on
@@ -88,6 +90,7 @@ impl<'a> InputContext<'a> {
             verbose,
             remap,
             sysroot: None,
+            chroot: None,
             cleanup_pool: Mutex::new(None),
             #[cfg(target_os = "linux")]
             mapped_inputs: std::array::from_fn(|_| Mutex::new(Vec::new())),
@@ -145,6 +148,22 @@ impl<'a> InputContext<'a> {
         self.sysroot =
             root.map(|root| std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf()));
         self
+    }
+
+    /// Look up this link's absolute paths under `root` (`--chroot`).
+    pub fn with_chroot(mut self, root: Option<&Path>) -> Self {
+        self.chroot = root.map(Path::to_path_buf);
+        self
+    }
+
+    pub fn chroot(&self) -> Option<&Path> {
+        self.chroot.as_deref()
+    }
+
+    /// Where the filesystem finds the logical `path` (see `bald_chroot`).
+    #[inline]
+    pub fn resolve<'p>(&self, path: &'p Path) -> std::borrow::Cow<'p, Path> {
+        bald_chroot::resolve(self.chroot.as_deref(), path)
     }
 
     /// Resolve a target-system absolute path without consulting host libraries.
@@ -366,7 +385,7 @@ fn mmap_input_meta_impl<'link>(
     size_hint: Option<usize>,
 ) -> Result<(&'link [u8], u64)> {
     let path = &*remapped(context, path);
-    let file = File::open(bald_chroot::resolve(path))
+    let file = File::open(context.resolve(path))
         .with_context(|| format!("cannot open {}", path.display()))?;
     // Cache-enabled links already need metadata for the identity ledger. A
     // large-file-shaped cold link may request it too: one fstat then chooses
@@ -424,7 +443,7 @@ pub fn mmap_input<'link>(context: &InputContext<'link>, path: &Path) -> Result<&
         return mmap_input_meta(context, path).map(|(data, _)| data);
     }
     let path = &*remapped(context, path);
-    let file = File::open(bald_chroot::resolve(path))
+    let file = File::open(context.resolve(path))
         .with_context(|| format!("cannot open {}", path.display()))?;
     mmap_opened(context, path, &file, None, None)
 }
@@ -480,10 +499,10 @@ const READ_CHUNK: usize = 16 << 20;
 /// a few hundred MiB from the file cache far slower than the link's workers
 /// together. A large buffer comes zeroed from the OS for free.
 #[cfg(windows)]
-fn read_in_chunks(path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
+fn read_in_chunks(root: Option<&Path>, path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
     use rayon::prelude::*;
     use std::os::windows::fs::FileExt;
-    let resolved = bald_chroot::resolve(path);
+    let resolved = bald_chroot::resolve(root, path);
     let mut bytes = vec![0u8; len];
     bytes.par_chunks_mut(READ_CHUNK).enumerate().try_for_each(
         |(index, chunk)| -> std::io::Result<()> {
@@ -533,7 +552,7 @@ fn mmap_opened_hinted<'link>(
         });
         if let Some(len) = len.filter(|len| (8 * 1024 * 1024..=512 * 1024 * 1024).contains(len)) {
             let bytes = if len >= 2 * READ_CHUNK {
-                read_in_chunks(path, len)
+                read_in_chunks(context.chroot(), path, len)
             } else {
                 let mut bytes = Vec::with_capacity(len);
                 let mut reader = file;

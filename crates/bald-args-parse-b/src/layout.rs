@@ -70,6 +70,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let path = next(arg)?;
             read_remap_file(
                 &mut state.common.aux_files,
+                state.common.chroot.as_deref(),
                 path,
                 &mut state.optimization.remap_inputs,
                 &mut state.common.aux_hash,

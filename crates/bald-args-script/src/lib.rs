@@ -7,13 +7,20 @@ use bald_error::{ErrorKind, ResultExt as _};
 
 /// Where a named file is read: under the `--chroot` root when it is absolute.
 /// The logical name is what the aux-file record and diagnostics keep.
-fn chroot<P: AsRef<Path> + ?Sized>(path: &P) -> std::borrow::Cow<'_, Path> {
-    bald_chroot::resolve(path.as_ref())
+fn chroot<'p, P: AsRef<Path> + ?Sized>(
+    root: Option<&Path>,
+    path: &'p P,
+) -> std::borrow::Cow<'p, Path> {
+    bald_chroot::resolve(root, path.as_ref())
 }
 
-pub fn read_symbol_list(aux_files: &mut Vec<PathBuf>, path: &str) -> Result<Vec<Vec<u8>>> {
+pub fn read_symbol_list(
+    aux_files: &mut Vec<PathBuf>,
+    root: Option<&Path>,
+    path: &str,
+) -> Result<Vec<Vec<u8>>> {
     aux_files.push(path.into());
-    let text = std::fs::read(chroot(path))
+    let text = std::fs::read(chroot(root, path))
         .with_context(|| format!("reading --retain-symbols-file {path}"))?;
     Ok(text
         .split(|&b| b == b'\n')
@@ -36,13 +43,14 @@ pub fn read_symbol_list(aux_files: &mut Vec<PathBuf>, path: &str) -> Result<Vec<
 
 pub fn read_remap_file(
     aux_files: &mut Vec<PathBuf>,
+    root: Option<&Path>,
     path: &str,
     rules: &mut Vec<(String, String)>,
     aux_hash: &mut u64,
 ) -> Result<()> {
     aux_files.push(path.into());
-    let text =
-        std::fs::read_to_string(chroot(path)).with_context(|| format!("cannot read {path}"))?;
+    let text = std::fs::read_to_string(chroot(root, path))
+        .with_context(|| format!("cannot read {path}"))?;
     *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(text.as_bytes());
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("").trim();
@@ -68,6 +76,8 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub version_text: &'a mut Vec<String>,
     pub no_cross_refs: &'a mut Vec<(bool, Vec<Vec<u8>>)>,
     pub inputs: &'a mut Vec<Input<'arg>>,
+    /// The link's `--chroot`, under which absolute names are read.
+    pub root: Option<&'a Path>,
 }
 
 /// Positional input flags in effect where the script appeared.
@@ -105,6 +115,7 @@ pub fn apply_linker_script(
             entries,
             path,
             state.inputs,
+            state.root,
             mode.whole_archive,
             mode.link_static,
         ),
@@ -127,8 +138,9 @@ enum ScriptInputs {
 /// Read and parse a `-T` linker script, applying everything in it that is
 /// not an input: the SECTIONS command, ENTRY, SEARCH_DIR.
 fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Result<ScriptInputs> {
+    let root = state.root;
     state.aux_files.push(path.into());
-    let text = std::fs::read_to_string(chroot(path))
+    let text = std::fs::read_to_string(chroot(root, path))
         .with_context(|| format!("cannot read linker script {path}"))?;
     // The null-link fast path must relink when the content changes.
     *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
@@ -144,16 +156,16 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let included_files = std::cell::RefCell::new(Vec::<PathBuf>::new());
     let load = |name: &str| -> bald_error::Result<String> {
         let direct = dir.join(name);
-        let found = if chroot(&direct).exists() {
+        let found = if chroot(root, &direct).exists() {
             direct
         } else {
             dirs.iter()
                 .map(|d| d.join(name))
-                .find(|p| chroot(p).exists())
+                .find(|p| chroot(root, p).exists())
                 .unwrap_or_else(|| PathBuf::from(name))
         };
         included_files.borrow_mut().push(found.clone());
-        let text = std::fs::read_to_string(chroot(&found))
+        let text = std::fs::read_to_string(chroot(root, &found))
             .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
             .with_kind(ErrorKind::Environment)?;
         included.borrow_mut().push(fnv1a(text.as_bytes()));
@@ -214,6 +226,7 @@ fn push_script_inputs<'arg>(
     entries: Vec<bald_script_types::ScriptInput>,
     script_path: &str,
     inputs: &mut Vec<Input<'arg>>,
+    root: Option<&Path>,
     whole_archive: bool,
     link_static: bool,
 ) {
@@ -223,7 +236,7 @@ fn push_script_inputs<'arg>(
             Some(lib) => InputKind::Lib(lib.to_string()),
             None => {
                 let local = dir.join(&e.path);
-                let path = if chroot(&local).exists() {
+                let path = if chroot(root, &local).exists() {
                     local.to_string_lossy().into_owned()
                 } else {
                     e.path
@@ -250,12 +263,13 @@ fn push_script_inputs<'arg>(
 /// nodes and ld merges them the same way.
 pub fn load_version_script(
     aux_files: &mut Vec<PathBuf>,
+    root: Option<&Path>,
     path: &str,
     text_out: &mut Vec<String>,
     aux_hash: &mut u64,
 ) -> Result<()> {
     aux_files.push(path.into());
-    let text = std::fs::read_to_string(chroot(path))
+    let text = std::fs::read_to_string(chroot(root, path))
         .with_context(|| format!("cannot read version script {path}"))?;
     // The null-link fast path must relink when the content changes.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
@@ -268,12 +282,13 @@ pub fn load_version_script(
 
 pub fn load_dynamic_list(
     aux_files: &mut Vec<PathBuf>,
+    root: Option<&Path>,
     path: &str,
     list: &mut Option<bald_version_script::DynamicList>,
     aux_hash: &mut u64,
 ) -> Result<()> {
     aux_files.push(path.into());
-    let text = std::fs::read_to_string(chroot(path))
+    let text = std::fs::read_to_string(chroot(root, path))
         .with_context(|| format!("cannot read dynamic list {path}"))?;
     // The null-link fast path must relink when the content changes.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());

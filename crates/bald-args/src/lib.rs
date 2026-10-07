@@ -46,9 +46,18 @@ pub fn parse_with_diagnostics<'arg, I: Iterator<Item = &'arg str>>(
 
 fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
-    mut argv: I,
+    argv: I,
 ) -> Result<ParseOutcome<'arg>> {
-    match parse_options(diagnostics, &mut joined::JoinedValues::new(&mut argv))? {
+    // `--chroot` applies to every file the parser reads, however late it
+    // appears on the command line.
+    let argv: Vec<&'arg str> = argv.collect();
+    let chroot = bald_chroot::prescan(argv.iter().copied());
+    let mut argv = argv.into_iter();
+    match parse_options(
+        diagnostics,
+        chroot,
+        &mut joined::JoinedValues::new(&mut argv),
+    )? {
         ControlFlow::Continue(state) => finish_parse(diagnostics, state).map(ControlFlow::Continue),
         ControlFlow::Break(request) => Ok(ControlFlow::Break(print_text(request))),
     }
@@ -58,9 +67,11 @@ type OptionsOutcome<'arg> = ControlFlow<PrintRequest, ParseState<'arg>>;
 
 fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
+    chroot: Option<PathBuf>,
     argv: &mut joined::JoinedValues<'_, 'arg, I>,
 ) -> Result<OptionsOutcome<'arg>> {
     let mut state = ParseState::default();
+    state.common.chroot = chroot;
     let mut pe_flags = slash::Flags::default();
 
     while let Some(arg) = argv.next() {
@@ -270,7 +281,8 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     }
     // --chroot: an output named by absolute path is written under the root
     // too, as mold writes it; relative names stay in the working directory.
-    bald_chroot::rebase(&mut state.common.output);
+    let root = state.common.chroot.clone();
+    bald_chroot::rebase(root.as_deref(), &mut state.common.output);
     for path in [
         &mut state.common.map_file,
         &mut state.common.dependency_file,
@@ -279,7 +291,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     .into_iter()
     .flatten()
     {
-        bald_chroot::rebase(path);
+        bald_chroot::rebase(root.as_deref(), path);
     }
     let beside_output = |suffix: &str| {
         let mut path = state.common.output.clone().into_os_string();
@@ -351,6 +363,7 @@ fn build_common_args<'arg>(
         image_base,
         entry_explicit,
         relocatable,
+        chroot,
     } = state;
     CommonArgs {
         inputs,
@@ -383,6 +396,7 @@ fn build_common_args<'arg>(
         trace,
         image_base,
         relocatable,
+        chroot,
     }
 }
 

@@ -7,29 +7,28 @@
 //! them. That keeps `--sysroot`, `=`-prefixed names, linker-script INPUT
 //! names and the `--dependency-file`/`--reproduce` records in one namespace.
 //!
-//! The root is process-global because files are read at every layer, from
-//! the argument parser (linker and version scripts) to the input loader; it is
-//! set once before any of them run, and an unset root costs one atomic load.
+//! The root belongs to one link. Files are read at every layer, from the
+//! argument parser (linker and version scripts) to the input loader, so the
+//! parser finds the root before reading anything, keeps it in its state and
+//! in `CommonArgs`, and the input layer carries it in its context. A link
+//! without a root pays one `Option` test per lookup.
 
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
-use std::sync::OnceLock;
-
-static ROOT: OnceLock<PathBuf> = OnceLock::new();
 
 /// Find `--chroot` on the expanded command line before anything is read, so
 /// that it applies however late it appears. Like mold, the last one wins and
 /// an empty value means no root.
-pub fn prescan(argv: &[&str]) {
+pub fn prescan<'a>(argv: impl IntoIterator<Item = &'a str>) -> Option<PathBuf> {
     let mut root = None;
-    let mut words = argv.iter();
+    let mut words = argv.into_iter();
     while let Some(arg) = words.next() {
         // Most words are input paths; only an option can name the root.
         if !arg.starts_with('-') {
             continue;
         }
-        match *arg {
-            "--chroot" | "-chroot" => root = words.next().copied(),
+        match arg {
+            "--chroot" | "-chroot" => root = words.next(),
             s => {
                 if let Some(value) = s
                     .strip_prefix("--chroot=")
@@ -40,37 +39,23 @@ pub fn prescan(argv: &[&str]) {
             }
         }
     }
-    if let Some(root) = root {
-        install(root);
-    }
+    root.filter(|root| !root.is_empty()).map(PathBuf::from)
 }
 
-/// Install the root. The first installation wins: `prescan` has already
-/// chosen the command line's last value when the parser reaches an earlier one.
-pub fn install(root: &str) {
-    if !root.is_empty() {
-        let _ = ROOT.set(PathBuf::from(root));
-    }
-}
-
-pub fn root() -> Option<&'static Path> {
-    ROOT.get().map(PathBuf::as_path)
-}
-
-/// Where the filesystem finds `path`: under the root when the path is
-/// absolute, otherwise unchanged (relative names stay relative to the
-/// working directory, as in mold).
+/// Where the filesystem finds `path` in a link rooted at `root`: under the
+/// root when the path is absolute, otherwise unchanged (relative names stay
+/// relative to the working directory, as in mold).
 #[inline]
-pub fn resolve(path: &Path) -> Cow<'_, Path> {
-    match ROOT.get() {
+pub fn resolve<'p>(root: Option<&Path>, path: &'p Path) -> Cow<'p, Path> {
+    match root {
         Some(root) if path.has_root() => Cow::Owned(under(root, path)),
         _ => Cow::Borrowed(path),
     }
 }
 
-/// Rebase an absolute output path under the root in place.
-pub fn rebase(path: &mut PathBuf) {
-    if let Cow::Owned(rebased) = resolve(path) {
+/// Rebase an absolute output path under `root` in place.
+pub fn rebase(root: Option<&Path>, path: &mut PathBuf) {
+    if let Cow::Owned(rebased) = resolve(root, path) {
         *path = rebased;
     }
 }
@@ -93,8 +78,16 @@ fn under(root: &Path, path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::under;
+    use super::{prescan, under};
     use std::path::Path;
+
+    #[test]
+    fn the_last_root_wins_and_an_empty_one_means_none() {
+        let root = prescan(["a.o", "--chroot", "/x", "-chroot=/y"]);
+        assert_eq!(root.as_deref(), Some(Path::new("/y")));
+        assert_eq!(prescan(["--chroot=/x", "--chroot="]), None);
+        assert_eq!(prescan(["a.o"]), None);
+    }
 
     #[test]
     fn absolute_paths_are_cleaned_under_the_root() {

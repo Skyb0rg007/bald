@@ -167,7 +167,8 @@ pub fn handle<'arg>(
                 bail!("malformed /order option: '@' missing");
             };
             state.common.aux_files.push(path.into());
-            let text = std::fs::read_to_string(bald_chroot::resolve(path.as_ref()))
+            let root = state.common.chroot.as_deref();
+            let text = std::fs::read_to_string(bald_chroot::resolve(root, path.as_ref()))
                 .map_err(|error| anyhow::anyhow!("could not open {path}: {error}"))?;
             state.common.aux_hash = state.common.aux_hash.rotate_left(5)
                 ^ text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
