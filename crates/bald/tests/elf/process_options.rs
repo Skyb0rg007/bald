@@ -492,12 +492,20 @@ fn a_link_sweeps_working_files_of_dead_links() {
         pid
     };
     let live = std::process::id();
+    // Untouched for an hour: past the sweep's staleness guard.
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
     for name in [
         format!(".out.bald-{dead}"),
         format!(".out.bald-old-{dead}"),
         format!(".out.bald-{live}"),
     ] {
         std::fs::write(t.path(&name), b"leftover").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(t.path(&name))
+            .unwrap()
+            .set_modified(hour_ago)
+            .unwrap();
     }
     let out = Command::new(BALD)
         .env("BALD_CACHE", "0")

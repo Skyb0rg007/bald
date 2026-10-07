@@ -109,7 +109,10 @@ pub fn remove_working_files_on_interrupt() {
 /// outright, left beside them (`.<name>.bald-<pid>` working files, and
 /// `.<name>.bald-old-<pid>` previous outputs, which go back to their path
 /// when it is empty). Only files of processes that no longer exist are
-/// touched, so concurrent links of the same output keep theirs.
+/// touched, so concurrent links of the same output keep theirs, and only
+/// once unmodified for `STALE`: a pid names a process only within one pid
+/// namespace, and a link in another container sharing the directory would
+/// look dead.
 pub fn sweep_leftovers(paths: &[std::path::PathBuf]) {
     for path in paths {
         let (Some(directory), Some(name)) = (path.parent(), path.file_name()) else {
@@ -135,10 +138,10 @@ pub fn sweep_leftovers(paths: &[std::path::PathBuf]) {
             let Ok(pid) = pid.parse::<u32>() else {
                 continue;
             };
-            if pid == std::process::id() || alive(pid) {
+            let leftover = directory.join(&entry);
+            if pid == std::process::id() || alive(pid) || !stale(&leftover) {
                 continue;
             }
-            let leftover = directory.join(&entry);
             if aside && std::fs::symlink_metadata(path).is_err() {
                 let _ = std::fs::rename(&leftover, path);
             } else {
@@ -146,6 +149,17 @@ pub fn sweep_leftovers(paths: &[std::path::PathBuf]) {
             }
         }
     }
+}
+
+/// How long a dead link's leftover must be untouched before it is removed.
+const STALE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+fn stale(leftover: &Path) -> bool {
+    std::fs::symlink_metadata(leftover)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|age| age >= STALE)
 }
 
 /// Names in `directory` starting with `prefix`. Windows filters them in the
@@ -253,9 +267,25 @@ mod tests {
         std::fs::write(&path, b"current").unwrap();
         let (dead, live) = (dead_pid(), std::process::id());
         let name = |suffix: String| directory.path().join(format!(".out.exe.bald-{suffix}"));
+        let write_old = |path: &Path, bytes: &[u8]| {
+            std::fs::write(path, bytes).unwrap();
+            let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(hour_ago)
+                .unwrap();
+        };
+        // A dead link's leftover written moments ago may belong to a live link
+        // in another pid namespace: it is kept until it goes stale.
         std::fs::write(name(dead.to_string()), b"torn").unwrap();
-        std::fs::write(name(format!("old-{dead}")), b"previous").unwrap();
-        std::fs::write(name(live.to_string()), b"ours").unwrap();
+        sweep_leftovers(std::slice::from_ref(&path));
+        assert!(name(dead.to_string()).exists());
+
+        write_old(&name(dead.to_string()), b"torn");
+        write_old(&name(format!("old-{dead}")), b"previous");
+        write_old(&name(live.to_string()), b"ours");
         sweep_leftovers(std::slice::from_ref(&path));
         assert!(!name(dead.to_string()).exists());
         // The output exists, so a dead link's previous output is dropped.
@@ -265,7 +295,7 @@ mod tests {
 
         // Killed mid-publish: the previous output goes back to its path.
         std::fs::remove_file(&path).unwrap();
-        std::fs::write(name(format!("old-{dead}")), b"previous").unwrap();
+        write_old(&name(format!("old-{dead}")), b"previous");
         sweep_leftovers(std::slice::from_ref(&path));
         assert_eq!(std::fs::read(&path).unwrap(), b"previous");
     }
