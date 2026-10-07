@@ -4,6 +4,16 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
+bald-reloc-scan-ppc32 = { path = "../bald-reloc-scan-ppc32" }
+bald-reloc-scan-x86-64 = { path = "../bald-reloc-scan-x86-64" }
+bald-reloc-scan-arm = { path = "../bald-reloc-scan-arm" }
+bald-reloc-scan-sh4 = { path = "../bald-reloc-scan-sh4" }
+bald-reloc-scan-loongarch64 = { path = "../bald-reloc-scan-loongarch64" }
+bald-reloc-scan-sparc64 = { path = "../bald-reloc-scan-sparc64" }
+bald-reloc-scan-s390x = { path = "../bald-reloc-scan-s390x" }
+bald-reloc-scan-m68k = { path = "../bald-reloc-scan-m68k" }
+bald-reloc-scan-aarch64 = { path = "../bald-reloc-scan-aarch64" }
 bald-reloc-scan-ppc64 = { path = "../bald-reloc-scan-ppc64" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-error = { path = "../bald-error" }

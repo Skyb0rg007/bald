@@ -1,3 +1,5 @@
+mod dispatch;
+
 use anyhow::Result;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -9,9 +11,10 @@ use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_layout_dyn_common::split_symver;
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
-use bald_reloc::scan_file;
 use bald_reloc_scan::{ScanCommonInputs, ScanContext, ScanInputs, ScanResult, X86ScanOptions};
 use bald_resolve_types::{Definition, Global, Resolution};
+
+use dispatch::scan_file;
 
 pub struct ScanPre {
     pub exports: Vec<GlobalId>,
