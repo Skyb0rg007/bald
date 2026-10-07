@@ -933,10 +933,10 @@ mod tests {
         assert!(!reused);
         file.write_all(b"new output").unwrap();
         drop(file);
+        output_transaction.commit().unwrap();
         assert_eq!(std::fs::read(&peer).unwrap(), b"peer must survive");
         assert_eq!(std::fs::read(&output).unwrap(), b"new output");
 
-        output_transaction.commit();
         for aside in output_transaction.take_superseded() {
             drop(std::fs::remove_file(aside));
         }

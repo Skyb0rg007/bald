@@ -127,8 +127,9 @@ mod tests {
 }
 
 /// Locate the loaded image containing an address without guessing dependency paths.
-// Loader address queries do not dereference the supplied pointer.
-#[expect(clippy::not_unsafe_ptr_arg_deref)]
+// Loader address queries do not dereference the supplied pointer. Only the
+// Unix query passes it to an unsafe call, which is what the lint sees.
+#[cfg_attr(unix, expect(clippy::not_unsafe_ptr_arg_deref))]
 pub fn image_path(address: *const c_void) -> Result<std::path::PathBuf> {
     #[cfg(unix)]
     {
