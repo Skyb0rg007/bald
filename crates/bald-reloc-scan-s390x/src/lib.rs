@@ -11,15 +11,14 @@
 
 use anyhow::Result;
 use bald_elf::R_390_64;
+use bald_elf_abi::Rela;
 use bald_elf_s390x::*;
-use bald_input_types::{FileId, ObjectFile, SectionRelocationId};
+use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::{GotEntry, ImportKind};
-use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, TlsForm,
-    allocated_sections, ifunc_target, pic_error, relocation_symbol, target_moves, target_of,
-    tls_form, with_flag,
-};
+use bald_layout_types::GotEntry;
+use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
+use bald_reloc_scan_loop::demands::Demands;
+use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
 
 /// Scan one file's allocated relocations. `pie` matters only to refuse
 /// absolute fields no dynamic relocation can fix up.
@@ -30,158 +29,109 @@ pub fn scan_file_s390x(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanCommonInputs {
-        resolution,
-        section_flags: sec_flags,
-        global_flags: gflags,
-        shared,
-        has_ifuncs,
-    } = context.common;
-    let mut keys = Vec::new();
-    let mut itargets = Vec::new();
-    let mut imports = Vec::new();
-    let mut absolute = Vec::new();
-    // Debug sections resolve to link-time values only; the writer
-    // refuses anything there but absolute and DTP-relative fields.
-    for shndx in allocated_sections(placements, sec_flags) {
-        for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
-            let rtype = rela.rtype();
-            if matches!(
-                rtype,
-                R_390_NONE | R_390_TLS_LOAD | R_390_TLS_GDCALL | R_390_TLS_LDCALL
-            ) {
-                continue;
+    scan_file(
+        &mut S390x { pie },
+        &context.common,
+        file_idx,
+        obj,
+        placements,
+    )
+}
+
+/// Debug sections resolve to link-time values only; the writer refuses
+/// anything there but absolute and DTP-relative fields, so the scan leaves
+/// them alone.
+struct S390x {
+    pie: bool,
+}
+
+impl RelocScan for S390x {
+    type Class = u32;
+    type Section<'a> = ();
+
+    #[inline(always)]
+    fn section(&self, _: &FileCx<'_>, _: usize, _: &[Rela]) -> Result<()> {
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn classify(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
+        let rtype = rela.rtype();
+        Ok((!matches!(
+            rtype,
+            R_390_NONE | R_390_TLS_LOAD | R_390_TLS_GDCALL | R_390_TLS_LDCALL
+        ))
+        .then_some(rtype))
+    }
+
+    /// The pointer-sized word: base-relative in a PIC image, symbolic
+    /// against an import or a preemptible export.
+    #[inline(always)]
+    fn absolute(&self, rtype: u32) -> bool {
+        rtype == R_390_64
+    }
+
+    #[inline(always)]
+    fn scan(&mut self, rtype: u32, s: &Site<'_>, _: &mut (), out: &mut Demands) -> Result<usize> {
+        let shared = s.shared();
+        let pic = shared || self.pie;
+        match rtype {
+            R_390_64 => out.absolute_word(s),
+            R_390_8 | R_390_12 | R_390_16 | R_390_20 | R_390_32 => {
+                out.absolute_field(s, pic, rtype_name)?;
             }
-            let (si, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
-            let dso = with_flag(gflags, gidx, GF_DYNAMIC);
-            let interposable = with_flag(gflags, gidx, GF_INTERPOSABLE);
-            if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
-                itargets.push(t);
+            R_390_PC12DBL | R_390_PC16 | R_390_PC16DBL | R_390_PC24DBL | R_390_PC32
+            | R_390_PC32DBL | R_390_PC64 => out.pc_relative(s, rtype_name)?,
+            // Calls, and PLT-relative words.
+            R_390_PLT12DBL | R_390_PLT16DBL | R_390_PLT24DBL | R_390_PLT32 | R_390_PLT32DBL
+            | R_390_PLT64 | R_390_PLTOFF16 | R_390_PLTOFF32 | R_390_PLTOFF64 => out.call(s),
+            // A GOT slot holding the address. mold treats the GOTPLT
+            // forms as plain GOT references, and so does this.
+            R_390_GOT12 | R_390_GOT16 | R_390_GOT20 | R_390_GOT32 | R_390_GOT64
+            | R_390_GOTPLT12 | R_390_GOTPLT16 | R_390_GOTPLT20 | R_390_GOTPLT32
+            | R_390_GOTPLT64 | R_390_GOTENT => out.got_address(s),
+            // Relative to the GOT itself: only its address is needed.
+            R_390_GOTOFF16 | R_390_GOTOFF32 | R_390_GOTOFF64 | R_390_GOTPC | R_390_GOTPCDBL => {}
+            // The slot's absolute address: nothing relocates it.
+            R_390_TLS_IE32 | R_390_TLS_IE64 if pic => {
+                return Err(pic_error(
+                    rtype_name,
+                    s.cx.obj,
+                    rtype,
+                    s.si(),
+                    "cannot be used in a position-independent output",
+                ));
             }
-            // Does the target's address move with the load address?
-            let moves = || target_moves(obj, gflags, gidx, si);
-            match rtype {
-                // The pointer-sized word: base-relative in a PIC image,
-                // symbolic against an import or a preemptible export.
-                R_390_64 => {
-                    absolute.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::AbsRef));
-                    }
+            // Initial-exec: the TP offset from a GOT slot the loader
+            // fills for a thread-local it places.
+            R_390_TLS_GOTIE12 | R_390_TLS_GOTIE20 | R_390_TLS_GOTIE32 | R_390_TLS_GOTIE64
+            | R_390_TLS_IEENT | R_390_TLS_IE32 | R_390_TLS_IE64 => out.tp_offset(s),
+            R_390_TLS_GD32 | R_390_TLS_GD64 => {
+                out.general_dynamic(s);
+            }
+            R_390_TLS_LDM32 | R_390_TLS_LDM64 => {
+                if shared {
+                    out.got.push(GotEntry::TlsLdIndex);
                 }
-                // Narrower absolute fields: no dynamic relocation fills
-                // them, so a PIC image cannot point one at anything that
-                // moves. An executable gets a canonical PLT or a copy for
-                // an import, as for any direct reference.
-                R_390_8 | R_390_12 | R_390_16 | R_390_20 | R_390_32 => {
-                    if (shared || pie) && moves() {
-                        return Err(pic_error(
-                            rtype_name,
-                            obj,
-                            rtype,
-                            si,
-                            "cannot be used in a position-independent output",
-                        ));
-                    }
-                    if let Some(g) = dso {
-                        imports.push((g, ImportKind::Direct));
-                        imports.push((g, ImportKind::AbsRef));
-                    }
-                }
-                // PC-relative: an import reached this way from an
-                // executable needs a canonical PLT or a copy; a library
-                // cannot reach an interposable symbol without the GOT.
-                R_390_PC12DBL | R_390_PC16 | R_390_PC16DBL | R_390_PC24DBL | R_390_PC32
-                | R_390_PC32DBL | R_390_PC64 => {
-                    if shared && interposable.is_some() {
-                        return Err(pic_error(
-                            rtype_name,
-                            obj,
-                            rtype,
-                            si,
-                            "cannot bind to a preemptible symbol in a shared library",
-                        ));
-                    }
-                    if let Some(g) = dso {
-                        imports.push((g, ImportKind::Direct));
-                    }
-                }
-                // Calls, and PLT-relative words: through the PLT to an import
-                // or to an export of this library the loader may interpose.
-                R_390_PLT12DBL | R_390_PLT16DBL | R_390_PLT24DBL | R_390_PLT32 | R_390_PLT32DBL
-                | R_390_PLT64 | R_390_PLTOFF16 | R_390_PLTOFF32 | R_390_PLTOFF64 => {
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::PltCall));
-                    }
-                }
-                // A GOT slot holding the address. mold treats the GOTPLT
-                // forms as plain GOT references, and so does this.
-                R_390_GOT12 | R_390_GOT16 | R_390_GOT20 | R_390_GOT32 | R_390_GOT64
-                | R_390_GOTPLT12 | R_390_GOTPLT16 | R_390_GOTPLT20 | R_390_GOTPLT32
-                | R_390_GOTPLT64 | R_390_GOTENT => {
-                    keys.push(GotEntry::Addr(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Got));
-                    }
-                }
-                // Relative to the GOT itself: only its address is needed.
-                R_390_GOTOFF16 | R_390_GOTOFF32 | R_390_GOTOFF64 | R_390_GOTPC | R_390_GOTPCDBL => {
-                }
-                // The slot's absolute address: nothing relocates it.
-                R_390_TLS_IE32 | R_390_TLS_IE64 if shared || pie => {
-                    return Err(pic_error(
-                        rtype_name,
-                        obj,
-                        rtype,
-                        si,
-                        "cannot be used in a position-independent output",
-                    ));
-                }
-                // Initial-exec: the TP offset from a GOT slot the loader
-                // fills for a thread-local it places.
-                R_390_TLS_GOTIE12 | R_390_TLS_GOTIE20 | R_390_TLS_GOTIE32 | R_390_TLS_GOTIE64
-                | R_390_TLS_IEENT | R_390_TLS_IE32 | R_390_TLS_IE64 => {
-                    keys.push(GotEntry::TpOff(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                R_390_TLS_GD32 | R_390_TLS_GD64 => {
-                    match tls_form(shared, interposable.is_some()) {
-                        TlsForm::GeneralDynamic => {
-                            keys.push(GotEntry::TlsIndex(target_of(gidx, target)))
-                        }
-                        TlsForm::InitialExec => keys.push(GotEntry::TpOff(target_of(gidx, target))),
-                        TlsForm::LocalExec => {}
-                    }
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                R_390_TLS_LDM32 | R_390_TLS_LDM64 => {
-                    if shared {
-                        keys.push(GotEntry::TlsLdIndex);
-                    }
-                }
-                R_390_TLS_LE32 | R_390_TLS_LE64 if shared => {
-                    return Err(pic_error(
-                        rtype_name,
-                        obj,
-                        rtype,
-                        si,
-                        "cannot be used in a shared library",
-                    ));
-                }
-                R_390_TLS_LE32 | R_390_TLS_LE64 | R_390_TLS_LDO32 | R_390_TLS_LDO64 => {}
-                other => {
-                    return Err(bald_error::unsupported(format!(
-                        "{}: {} is not supported for s390x",
-                        obj.name,
-                        rtype_name(other)
-                    )));
-                }
+            }
+            R_390_TLS_LE32 | R_390_TLS_LE64 if shared => {
+                return Err(pic_error(
+                    rtype_name,
+                    s.cx.obj,
+                    rtype,
+                    s.si(),
+                    "cannot be used in a shared library",
+                ));
+            }
+            R_390_TLS_LE32 | R_390_TLS_LE64 | R_390_TLS_LDO32 | R_390_TLS_LDO64 => {}
+            other => {
+                return Err(bald_error::unsupported(format!(
+                    "{}: {} is not supported for s390x",
+                    s.cx.obj.name,
+                    rtype_name(other)
+                )));
             }
         }
+        Ok(0)
     }
-    Ok(ScanResult::deduped_from(keys, itargets, imports, absolute))
 }
