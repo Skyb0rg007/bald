@@ -1,0 +1,16 @@
+[package]
+name = "bald-msvc-demangle"
+version.workspace = true
+edition.workspace = true
+license = "Apache-2.0 WITH LLVM-exception"
+
+[dependencies]
+bald-msvc-demangle-names = { path = "../bald-msvc-demangle-names" }
+bald-msvc-demangle-nodes = { path = "../bald-msvc-demangle-nodes" }
+bald-msvc-demangle-state = { path = "../bald-msvc-demangle-state" }
+
+[dev-dependencies]
+ruzstd.workspace = true
+
+[lints]
+workspace = true

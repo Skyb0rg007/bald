@@ -13,17 +13,20 @@ use bald_coff_types::{
     IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE, IMAGE_SYM_CLASS_EXTERNAL,
     IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL, align_of_characteristics,
 };
+use bald_msvc_demangle::Demangler;
 use bald_pe_image_layout::symbols::Symbols;
 use bald_pe_write_plan::NO_RVA;
 use bald_pe_write_prepare::Prepared;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
 /// lld gives every output section this alignment in the map.
 const PAGE_SIZE: u64 = 4096;
+
+/// x86 COFF objects decorate C names with a leading `_`.
+const IMAGE_FILE_MACHINE_I386: u16 = 0x14c;
 
 /// Each object's name as lld's map shows it: archive members by their member
 /// name, everything else as named on the command line.
@@ -204,6 +207,19 @@ pub fn write<'a>(
         .collect();
     // lld sorts each section's symbols by address, stably.
     lines.par_sort_by_key(|line| (line.row, line.rva));
+    let i386 = objects
+        .iter()
+        .any(|object| object.header.machine == IMAGE_FILE_MACHINE_I386);
+    let demangled: Vec<Option<String>> = if demangle_names {
+        lines
+            .par_iter()
+            .map_init(Demangler::new, |demangler, line| {
+                demangle(line.name, i386, demangler)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     let mut text = String::with_capacity(64 * (rows.len() + lines.len() + 1));
     text.push_str("Address  Size     Align Out     In      Symbol\n");
@@ -226,10 +242,9 @@ pub fn write<'a>(
             while let Some(line) = lines.get(line_at).filter(|line| line.row == row_at) {
                 header(&mut text, line.rva, 0, 0);
                 text.push_str("                ");
-                if demangle_names {
-                    text.push_str(&demangle(line.name));
-                } else {
-                    text.push_str(&String::from_utf8_lossy(line.name));
+                match demangled.get(line_at) {
+                    Some(Some(name)) => text.push_str(name),
+                    _ => text.push_str(&String::from_utf8_lossy(line.name)),
                 }
                 text.push('\n');
                 line_at += 1;
@@ -245,17 +260,62 @@ fn header(text: &mut String, address: u64, size: u64, align: u64) {
     let _ = write!(text, "{address:08x} {size:08x} {align:5} ");
 }
 
-/// Names as lld shows them with its default `/DEMANGLE`. Itanium names
-/// only: MSVC (`?`) names are printed as they are.
-fn demangle(name: &[u8]) -> Cow<'_, str> {
-    if name.starts_with(b"_Z")
-        && let Some(text) = cpp_demangle::Symbol::new(name)
-            .ok()
-            .and_then(|symbol| symbol.demangle().ok())
-    {
-        return Cow::Owned(text);
+/// A name as lld's map shows it with its default `/DEMANGLE`
+/// (`maybeDemangleSymbol`), or `None` when that is the name itself: an
+/// import pointer's `__imp_` becomes `__declspec(dllimport) `, x86 drops a
+/// C name's `_` before demangling, and what does not demangle stays as is.
+fn demangle(name: &[u8], i386: bool, demangler: &mut Demangler) -> Option<String> {
+    let (prefix, prefixless) = match name.strip_prefix(b"__imp_") {
+        Some(rest) => ("__declspec(dllimport) ", rest),
+        None => ("", name),
+    };
+    let input = match prefixless.strip_prefix(b"_") {
+        Some(rest) if i386 => rest,
+        _ => prefixless,
+    };
+    let mut out = prefix.as_bytes().to_vec();
+    if !(llvm_demangle(input, demangler, &mut out) && out[prefix.len()..] != *input) {
+        if prefix.is_empty() {
+            return None;
+        }
+        out.truncate(prefix.len());
+        out.extend_from_slice(prefixless);
     }
-    String::from_utf8_lossy(name)
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// `llvm::demangle`: appends `name` demangled, if it demangles.
+fn llvm_demangle(name: &[u8], demangler: &mut Demangler, out: &mut Vec<u8>) -> bool {
+    itanium(name, true, out)
+        || name
+            .strip_prefix(b"_")
+            .is_some_and(|rest| itanium(rest, false, out))
+        || demangler.demangle(name, out)
+}
+
+/// `nonMicrosoftDemangle`, for Itanium names only (`_Z` or `__Z`, after an
+/// optional `.`). Bald leaves Rust (`_R`) and D (`_D`) names and Itanium
+/// block invocations (`___Z`) mangled.
+fn itanium(name: &[u8], leading_dot: bool, out: &mut Vec<u8>) -> bool {
+    let (dot, name) = match name.strip_prefix(b".") {
+        Some(rest) if leading_dot => (true, rest),
+        _ => (false, name),
+    };
+    let underscores = name.iter().take_while(|&&c| c == b'_').count();
+    if !(1..=2).contains(&underscores) || name.get(underscores) != Some(&b'Z') {
+        return false;
+    }
+    let Some(text) = cpp_demangle::Symbol::new(&name[underscores - 1..])
+        .ok()
+        .and_then(|symbol| symbol.demangle().ok())
+    else {
+        return false;
+    };
+    if dot {
+        out.push(b'.');
+    }
+    out.extend_from_slice(text.as_bytes());
+    true
 }
 
 #[cfg(test)]
@@ -275,6 +335,56 @@ mod tests {
             Some("c(2).obj")
         );
         assert_eq!(member_name("other.lib(c.obj)", &inputs), None);
+    }
+
+    #[test]
+    fn names_demangle_as_in_lld_maps() {
+        let mut demangler = Demangler::new();
+        let mut map = |name: &str, i386: bool| {
+            demangle(name.as_bytes(), i386, &mut demangler).unwrap_or_else(|| name.to_owned())
+        };
+        // What lld-link 23.1.1 prints for these, on x64 and on x86.
+        for (name, x64, x86) in [
+            ("entry", "entry", "entry"),
+            ("_plain", "_plain", "_plain"),
+            (
+                "?f@ns@@YAHHPEAD@Z",
+                "int __cdecl ns::f(int, char *)",
+                "int __cdecl ns::f(int, char *)",
+            ),
+            ("?g@@YGHH@Z", "int __stdcall g(int)", "int __stdcall g(int)"),
+            (
+                "__imp_?f@@YAHH@Z",
+                "__declspec(dllimport) int __cdecl f(int)",
+                "__declspec(dllimport) int __cdecl f(int)",
+            ),
+            (
+                "__imp_bar",
+                "__declspec(dllimport) bar",
+                "__declspec(dllimport) bar",
+            ),
+            (
+                "__imp_?bad@@",
+                "__declspec(dllimport) ?bad@@",
+                "__declspec(dllimport) ?bad@@",
+            ),
+            ("_Z3foov", "foo()", "_Z3foov"),
+            ("__Z3barv", "bar()", "bar()"),
+            (
+                "__imp__Z3bazv",
+                "__declspec(dllimport) baz()",
+                "__declspec(dllimport) _Z3bazv",
+            ),
+            (
+                ".?AVfoo@@",
+                "class foo `RTTI Type Descriptor Name'",
+                "class foo `RTTI Type Descriptor Name'",
+            ),
+            ("_?f@@YAHH@Z", "_?f@@YAHH@Z", "int __cdecl f(int)"),
+        ] {
+            assert_eq!(map(name, false), x64, "{name} on x64");
+            assert_eq!(map(name, true), x86, "{name} on x86");
+        }
     }
 
     #[test]

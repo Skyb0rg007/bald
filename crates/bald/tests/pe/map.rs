@@ -225,3 +225,40 @@ fn lld_link_noentry_and_demangle_no() {
         .unwrap();
     assert!(!exe.status.success(), "/NOENTRY without /DLL linked");
 }
+
+/// `/LLDMAP` demangles MSVC names as lld-link does, prints an `__imp_`
+/// name as `__declspec(dllimport)` and leaves malformed names mangled.
+#[test]
+fn lldmap_demangles_msvc_names() {
+    if !tools() {
+        eprintln!("skipping: clang windows target or llvm-readobj unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc(
+        "names.c",
+        "int f(int x, char *p) __asm__(\"?f@ns@@YAHHPEAD@Z\");\n\
+         int f(int x, char *p) { return x + (p != 0); }\n\
+         int count __asm__(\"?count@?$Box@N@@2HA\") = 3;\n\
+         int bad __asm__(\"?bad@@\") = 4;\n\
+         int *imp __asm__(\"__imp_?g@@YAXXZ\") = &count;\n\
+         int main(void) { return f(count, 0) + bad + *imp; }\n",
+    );
+    let map = t.path("names.map");
+    let mut link = bald("main", &t.path("names.exe"));
+    link.arg(&object).arg(format!("/lldmap:{}", map.display()));
+    assert_ok(&link.output().unwrap());
+    let text = fs::read_to_string(&map).unwrap();
+    for name in [
+        "int __cdecl ns::f(int, char *)",
+        "public: static int Box<double>::count",
+        "?bad@@",
+        "__declspec(dllimport) void __cdecl g(void)",
+        "main",
+    ] {
+        assert!(
+            text.lines().any(|line| line.ends_with(&format!(" {name}"))),
+            "{name}: {text}"
+        );
+    }
+}

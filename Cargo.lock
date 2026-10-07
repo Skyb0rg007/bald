@@ -4030,6 +4030,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-msvc-demangle"
+version = "0.1.0"
+dependencies = [
+ "bald-msvc-demangle-names",
+ "bald-msvc-demangle-nodes",
+ "bald-msvc-demangle-state",
+ "ruzstd",
+]
+
+[[package]]
+name = "bald-msvc-demangle-names"
+version = "0.1.0"
+dependencies = [
+ "bald-msvc-demangle-nodes",
+ "bald-msvc-demangle-state",
+]
+
+[[package]]
+name = "bald-msvc-demangle-nodes"
+version = "0.1.0"
+
+[[package]]
+name = "bald-msvc-demangle-state"
+version = "0.1.0"
+dependencies = [
+ "bald-msvc-demangle-nodes",
+]
+
+[[package]]
 name = "bald-name-table"
 version = "0.1.0"
 dependencies = [
@@ -5697,6 +5726,7 @@ version = "0.1.0"
 dependencies = [
  "bald-coff",
  "bald-coff-types",
+ "bald-msvc-demangle",
  "bald-pe-image-layout",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",

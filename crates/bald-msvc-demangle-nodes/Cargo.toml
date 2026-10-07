@@ -1,0 +1,10 @@
+[package]
+name = "bald-msvc-demangle-nodes"
+version.workspace = true
+edition.workspace = true
+license = "Apache-2.0 WITH LLVM-exception"
+
+[dependencies]
+
+[lints]
+workspace = true
