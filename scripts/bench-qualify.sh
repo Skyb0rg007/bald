@@ -1,0 +1,53 @@
+#!/bin/bash
+# A qualification run on one host: the Mold README suite SESSIONS times (2
+# on the reference host, 1 on a second host; see BENCHMARKS.md), then the
+# canonical scorecard once. Each step waits until no cargo or rustc has run
+# for a minute, and a suite whose workloads were discarded for compiler
+# interference is resumed, up to eight attempts.
+#
+#   scripts/bench-qualify.sh OUT_DIR BALD MOLD INPUTS REFERENCE [suite options...]
+#
+# SESSIONS (default 2) sets the session count, SCORECARD=0 skips the
+# scorecard and SCORECARD_PYTHON (default python3) runs it. Suite options
+# pass through, e.g. --settle 1.5 or --runtime-library-dir DIR.
+set -u
+if [ $# -lt 5 ]; then
+    sed -n 2,13p "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 2
+fi
+OUT=$1 BALD=$2 MOLD=$3 INPUTS=$4 REFERENCE=$5
+shift 5
+cd "$(dirname "$0")/.."
+quiet() {
+    local n=0
+    while [ $n -lt 12 ]; do
+        if pgrep -x cargo >/dev/null || pgrep -x rustc >/dev/null; then n=0; else n=$((n + 1)); fi
+        sleep 5
+    done
+}
+for session in $(seq 1 "${SESSIONS:-2}"); do
+    dir=$OUT/session$session
+    mkdir -p "$dir/out"
+    json=$dir/suite.json
+    for attempt in 1 2 3 4 5 6 7 8; do
+        quiet
+        resume=()
+        [ -f "$json" ] && resume=(--resume)
+        echo "=== session $session suite attempt $attempt $(date)"
+        uv run --script scripts/bench-large-cpp.py --inputs "$INPUTS" --bald "$BALD" \
+            --rival mold="$MOLD" --reference "$REFERENCE" --output-root "$dir/out" \
+            --json "$json" "$@" "${resume[@]}"
+        python3 -c "import json, sys; d = json.load(open(sys.argv[1])); \
+sys.exit(0 if d.get('complete') and not d.get('failures') else 1)" "$json" && break
+    done
+    rm -rf "$dir/out"
+done
+if [ "${SCORECARD:-1}" = 1 ]; then
+    quiet
+    echo "=== scorecard $(date)"
+    "${SCORECARD_PYTHON:-python3}" scripts/bench-scorecard.py > "$OUT/scorecard.log" 2>&1
+    status=$?
+    echo "scorecard exit $status"
+    [ $status = 0 ] && cp /tmp/bald-scorecard.json "$OUT/scorecard.json"
+fi
+echo "=== done $(date)"

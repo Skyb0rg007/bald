@@ -89,8 +89,11 @@ LLD.
   each link for as long as the previous link ran, up to that cap (the
   ClickHouse investigation used 1.5 s); a short link earns a short pause. It
   is off by default, as that effect slows only the link that follows.
-- A headline number must hold in two independent sessions, at least one
-  after a reboot. Publish both, and their spread, rather than the better one.
+- On the reference host (devbox), a large-C++ result must hold in two
+  independent sessions, ideally one after a reboot; publish both and their
+  spread rather than the better one. A second host (the i9) runs one session
+  as a cross-host check, and the scorecard runs once per host.
+  `scripts/bench-qualify.sh` runs exactly that.
 - Keep non-LTO, ThinLTO, full-LTO and unknown-LTO populations separate; there
   is no latency aggregate across them.
 - Report per-case losses. Report reused-output full links separately from
