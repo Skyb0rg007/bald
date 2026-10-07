@@ -33,6 +33,7 @@ paths, and the filename prefixes are the catalog (see [Families](#families)).
 | Measure section-ordering effects | `uv run --script scripts/bench-section-ordering.py --help` | Compare SQLite/Lua startup, runtime, compressed size and full-link time; [recorded results](results/section-ordering-2026-09-19/README.md). |
 | Check real linked programs | `scripts/corpus-check.sh` | Self-host, sqlite, ICF, and loader/runtime checks when their corpora are available. |
 | Full differential fuzzing | `scripts/difftest.py` | Randomized ELF comparison with the reference linker. |
+| Fuzz Mach-O and COFF links end to end | `scripts/fuzz-link-inputs.py BALD OUT --seconds 600` | Mutates clang-built Mach-O (arm64, x86-64) and COFF/CodeView (x64, ARM64) objects and links them; panics, signals and hangs land in `OUT/findings/` with a replay script. Use a build with `-C overflow-checks=on -C debug-assertions=on` to catch silent wraparound. |
 | Check relinks against full links | `python3 scripts/test-riscv-relink.py BALD`, `python3 scripts/test-wasm-relink.py BALD` | Seeded edit-and-relink cases; every null, patch or full relink must equal a scratch link byte for byte. Each catches the patch-path bugs it was checked against within its default 8 seeds. |
 
 ## PGO profiles
