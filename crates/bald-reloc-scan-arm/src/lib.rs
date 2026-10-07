@@ -4,7 +4,7 @@
 //! mold's `arch-arm32.cc`.
 
 use anyhow::Result;
-use bald_elf::{Arch, R_ARM_ABS32};
+use bald_elf::R_ARM_ABS32;
 use bald_elf_arm::{
     R_ARM_BASE_PREL, R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_GOTOFF32, R_ARM_JUMP24,
     R_ARM_MOVT_ABS, R_ARM_MOVT_PREL, R_ARM_MOVW_ABS_NC, R_ARM_MOVW_PREL_NC, R_ARM_NONE,
@@ -76,7 +76,7 @@ pub fn scan_file_arm(
                 R_ARM_MOVW_ABS_NC | R_ARM_MOVT_ABS | R_ARM_THM_MOVW_ABS_NC | R_ARM_THM_MOVT_ABS => {
                     if (shared || pie) && target_moves(obj, gflags, gidx, si) {
                         return Err(pic_error(
-                            Arch::Arm,
+                            bald_elf_arm::rtype_name,
                             obj,
                             rtype,
                             si,

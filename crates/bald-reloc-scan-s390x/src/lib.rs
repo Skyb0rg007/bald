@@ -10,7 +10,7 @@
 //! the same choice from the same predicate (`bald_reloc_scan::tls_form`).
 
 use anyhow::Result;
-use bald_elf::{Arch, R_390_64};
+use bald_elf::R_390_64;
 use bald_elf_s390x::*;
 use bald_input_types::{FileId, ObjectFile, SectionRelocationId};
 use bald_layout_placement::Placement;
@@ -76,7 +76,7 @@ pub fn scan_file_s390x(
                 R_390_8 | R_390_12 | R_390_16 | R_390_20 | R_390_32 => {
                     if (shared || pie) && moves() {
                         return Err(pic_error(
-                            Arch::S390x,
+                            rtype_name,
                             obj,
                             rtype,
                             si,
@@ -95,7 +95,7 @@ pub fn scan_file_s390x(
                 | R_390_PC32DBL | R_390_PC64 => {
                     if shared && interposable.is_some() {
                         return Err(pic_error(
-                            Arch::S390x,
+                            rtype_name,
                             obj,
                             rtype,
                             si,
@@ -130,7 +130,7 @@ pub fn scan_file_s390x(
                 // The slot's absolute address: nothing relocates it.
                 R_390_TLS_IE32 | R_390_TLS_IE64 if shared || pie => {
                     return Err(pic_error(
-                        Arch::S390x,
+                        rtype_name,
                         obj,
                         rtype,
                         si,
@@ -165,7 +165,7 @@ pub fn scan_file_s390x(
                 }
                 R_390_TLS_LE32 | R_390_TLS_LE64 if shared => {
                     return Err(pic_error(
-                        Arch::S390x,
+                        rtype_name,
                         obj,
                         rtype,
                         si,

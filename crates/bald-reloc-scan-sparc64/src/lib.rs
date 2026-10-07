@@ -12,7 +12,6 @@
 //! predicates (`bald_reloc_scan::tls_form`, `gotdata_form`).
 
 use anyhow::Result;
-use bald_elf::Arch;
 use bald_elf_sparc64::*;
 use bald_input_types::{FileId, GlobalId, ObjectFile, SectionRelocationId};
 use bald_layout_placement::Placement;
@@ -137,7 +136,7 @@ pub fn scan_file_sparc64(
                 | R_SPARC_H44 | R_SPARC_M44 | R_SPARC_L44 => {
                     if (shared || pie) && moves() {
                         return Err(pic_error(
-                            Arch::Sparc64,
+                            rtype_name,
                             obj,
                             rela.rtype(),
                             si,
@@ -170,7 +169,7 @@ pub fn scan_file_sparc64(
                 | R_SPARC_GOTDATA_LOX10 => {
                     if shared && interposable.is_some() {
                         return Err(pic_error(
-                            Arch::Sparc64,
+                            rtype_name,
                             obj,
                             rela.rtype(),
                             si,
@@ -186,7 +185,7 @@ pub fn scan_file_sparc64(
                     if (shared || pie) && (moves() || interposable.is_some()) =>
                 {
                     return Err(pic_error(
-                        Arch::Sparc64,
+                        rtype_name,
                         obj,
                         rela.rtype(),
                         si,
@@ -246,7 +245,7 @@ pub fn scan_file_sparc64(
                 }
                 R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 if shared => {
                     return Err(pic_error(
-                        Arch::Sparc64,
+                        rtype_name,
                         obj,
                         rela.rtype(),
                         si,

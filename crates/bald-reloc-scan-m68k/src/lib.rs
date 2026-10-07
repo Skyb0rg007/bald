@@ -9,7 +9,7 @@
 //! GOT pair says module 1. Anything outside the set is refused by name.
 
 use anyhow::Result;
-use bald_elf::{Arch, SHF_ALLOC};
+use bald_elf::SHF_ALLOC;
 use bald_elf_m68k::{GOT_SYMBOL, Op, R_68K_32, R_68K_NONE, R_68K_TLS_LDO32, classify, rtype_name};
 use bald_input_types::{FileId, ObjectFile, SectionRelocationId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
@@ -109,7 +109,7 @@ pub fn scan_file_m68k(
                 Op::Abs => {
                     if pic && moves() {
                         return Err(pic_error(
-                            Arch::M68k,
+                            rtype_name,
                             obj,
                             rtype,
                             si,
@@ -127,7 +127,7 @@ pub fn scan_file_m68k(
                 Op::Pc => {
                     if shared && interposable.is_some() {
                         return Err(pic_error(
-                            Arch::M68k,
+                            rtype_name,
                             obj,
                             rtype,
                             si,
@@ -166,7 +166,7 @@ pub fn scan_file_m68k(
                 }
                 Op::TlsLe if shared => {
                     return Err(pic_error(
-                        Arch::M68k,
+                        rtype_name,
                         obj,
                         rtype,
                         si,

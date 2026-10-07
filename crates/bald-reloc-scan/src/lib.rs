@@ -176,12 +176,19 @@ pub fn symbol_name(obj: &ObjectFile, si: usize) -> String {
 }
 
 /// A relocation against symbol `si` that position-independent code would
-/// not have used; `what` says why the output cannot carry it out.
-pub fn pic_error(arch: Arch, obj: &ObjectFile, rtype: u32, si: usize, what: &str) -> anyhow::Error {
+/// not have used; `what` says why the output cannot carry it out. `name` is
+/// the target's relocation-name table.
+pub fn pic_error(
+    name: fn(u32) -> String,
+    obj: &ObjectFile,
+    rtype: u32,
+    si: usize,
+    what: &str,
+) -> anyhow::Error {
     bald_error::unsupported(format!(
         "{}: {} against `{}` {what}; recompile with -fPIC",
         obj.name,
-        bald_elf_reloc_names::rtype_name(arch, rtype),
+        name(rtype),
         symbol_name(obj, si),
     ))
 }

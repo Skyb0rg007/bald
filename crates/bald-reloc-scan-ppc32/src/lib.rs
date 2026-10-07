@@ -12,7 +12,7 @@
 pub mod calls;
 
 use anyhow::Result;
-use bald_elf::{Arch, SHF_ALLOC};
+use bald_elf::SHF_ALLOC;
 use bald_elf_ppc32::*;
 use bald_input_types::{FileId, ObjectFile, SectionRelocationId, SymbolId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
@@ -64,7 +64,7 @@ pub fn scan_file_ppc32(
                 }
                 if shared || pie {
                     return Err(pic_error(
-                        Arch::Ppc32,
+                        name,
                         obj,
                         R_PPC_ADDR32,
                         si,
@@ -126,7 +126,7 @@ pub fn scan_file_ppc32(
                 | R_PPC_ADDR30 => {
                     if (shared || pie) && moves() {
                         return Err(pic_error(
-                            Arch::Ppc32,
+                            name,
                             obj,
                             rtype,
                             si,
@@ -145,7 +145,7 @@ pub fn scan_file_ppc32(
                 | R_PPC_REL16_LO | R_PPC_REL16_HI | R_PPC_REL16_HA | R_PPC_REL32 => {
                     if shared && interposable.is_some() {
                         return Err(pic_error(
-                            Arch::Ppc32,
+                            name,
                             obj,
                             rtype,
                             si,
@@ -211,7 +211,7 @@ pub fn scan_file_ppc32(
                     if shared =>
                 {
                     return Err(pic_error(
-                        Arch::Ppc32,
+                        name,
                         obj,
                         rtype,
                         si,
@@ -221,7 +221,7 @@ pub fn scan_file_ppc32(
                 R_PPC_TPREL16 | R_PPC_TPREL16_LO | R_PPC_TPREL16_HI | R_PPC_TPREL16_HA => {
                     if interposable.is_some() {
                         return Err(pic_error(
-                            Arch::Ppc32,
+                            name,
                             obj,
                             rtype,
                             si,
