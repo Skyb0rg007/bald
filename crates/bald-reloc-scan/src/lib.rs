@@ -3,13 +3,11 @@
 use anyhow::Result;
 use bald_elf::{
     Arch, R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_4_GOTTPOFF, R_X86_64_GOTPCREL,
-    R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX, SHF_ALLOC, STT_GNU_IFUNC,
+    R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX, STT_GNU_IFUNC,
 };
-use bald_elf_abi::Rela;
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
 };
-use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::{GotEntry, GotTarget, ImportKind};
 use bald_resolve_types::Resolution;
 use rustc_hash::FxHashSet;
@@ -21,12 +19,6 @@ pub fn target_of(gidx: Option<GlobalId>, target: InputSymbolId) -> GotTarget {
         Some(g) => GotTarget::global(g),
         None => GotTarget::local(target.file, target.sym),
     }
-}
-
-/// `gidx` if that global has `flag` set in `global_flags`.
-#[inline(always)]
-pub fn with_flag(global_flags: &[u8], gidx: Option<GlobalId>, flag: u8) -> Option<GlobalId> {
-    gidx.filter(|&g| global_flags[g.index()] & flag != 0)
 }
 
 /// Per-file demands discovered while streaming allocated relocations.
@@ -45,23 +37,6 @@ pub struct ScanResult {
 }
 
 impl ScanResult {
-    /// One file's demands, `deduped`.
-    pub fn deduped_from(
-        got: Vec<GotEntry>,
-        ifunc_targets: Vec<GotTarget>,
-        imports: Vec<(GlobalId, ImportKind)>,
-        absolute_sites: Vec<SectionRelocationId>,
-    ) -> Self {
-        ScanResult {
-            got,
-            ifunc_targets,
-            imports,
-            absolute_sites,
-            notoc_plt: false,
-        }
-        .deduped()
-    }
-
     /// Drop repeated demands, keeping first occurrences so the link-wide slot
     /// assignment is unchanged. Every reference pushes a demand, so a file
     /// that calls one import ten times offers ten identical ones (a debug
@@ -80,55 +55,6 @@ fn dedup<T: Copy + Eq + std::hash::Hash>(items: &mut Vec<T>) {
         let mut seen = FxHashSet::default();
         items.retain(|item| seen.insert(*item));
     }
-}
-
-/// A relocation's symbol: its index, its file-qualified identity, and the
-/// global it names (`None` for a local or an out-of-range index).
-#[inline(always)]
-pub fn relocation_symbol(
-    resolution: &Resolution,
-    file: FileId,
-    obj: &ObjectFile,
-    rela: &Rela,
-) -> (usize, InputSymbolId, Option<GlobalId>) {
-    let symbol = SymbolId::from_u32(rela.sym());
-    let si = symbol.index();
-    let global = (si >= obj.first_global && si < obj.symbols.len())
-        .then(|| resolution.file_globals[file.index()][si - obj.first_global]);
-    (si, InputSymbolId::new(file, symbol), global)
-}
-
-/// The input sections a relocation scan walks, with whether each lands in an
-/// allocated output section. Dropped and merged sections are not scanned,
-/// and `.eh_frame` is parsed on its own.
-#[inline]
-pub fn scanned_sections<'a>(
-    placements: &'a [Placement],
-    section_flags: &'a [u64],
-) -> impl Iterator<Item = (usize, bool)> + 'a {
-    placements
-        .iter()
-        .enumerate()
-        .filter(|(_, placement)| {
-            placement.out_sec != DROPPED
-                && placement.out_sec != MERGE_SEC
-                && placement.out_sec != EH_FRAME_SEC
-        })
-        .map(|(shndx, placement)| {
-            let alloc = section_flags[placement.out_sec.output_index()] & SHF_ALLOC != 0;
-            (shndx, alloc)
-        })
-}
-
-/// The allocated sections among `scanned_sections`, for scanners that leave
-/// debug sections alone: they resolve to link-time values only, so nothing
-/// there needs a GOT slot, a PLT entry or a dynamic relocation.
-#[inline]
-pub fn allocated_sections<'a>(
-    placements: &'a [Placement],
-    section_flags: &'a [u64],
-) -> impl Iterator<Item = usize> + 'a {
-    scanned_sections(placements, section_flags).filter_map(|(shndx, alloc)| alloc.then_some(shndx))
 }
 
 /// Whether a relocation target's address moves with the load address: a

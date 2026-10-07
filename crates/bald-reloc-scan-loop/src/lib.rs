@@ -149,7 +149,7 @@ impl<'a> FileCx<'a> {
     }
 
     /// The global symbol `si` names: `None` for a local or an out-of-range
-    /// index (what `bald_reloc_scan::relocation_symbol` answers).
+    /// index.
     #[inline(always)]
     pub fn global(&self, si: usize) -> Option<GlobalId> {
         // `globals` has one entry per symbol from `first_global` on, so its
