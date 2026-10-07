@@ -6337,6 +6337,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc-scan",
+ "bald-reloc-scan-loop",
  "rayon",
 ]
 

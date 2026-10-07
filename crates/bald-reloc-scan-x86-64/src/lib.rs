@@ -10,28 +10,25 @@ use bald_elf::{
     R_X86_64_GOTPC32_TLSDESC, R_X86_64_GOTPC64, R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX,
     R_X86_64_GOTTPOFF, R_X86_64_NONE, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64,
     R_X86_64_PLT32, R_X86_64_PLTOFF64, R_X86_64_REX_GOTPCRELX, R_X86_64_TLSDESC_CALL,
-    R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64, SHF_ALLOC, SHF_EXECINSTR,
-    STT_GNU_IFUNC,
+    R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64, SHF_EXECINSTR,
 };
 use bald_elf_abi::Rela;
 use bald_elf_x86_64::rtype_name;
-use bald_input_types::{
-    FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
-};
+use bald_input_types::{FileId, GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_placement::DROPPED;
-use bald_layout_placement::EH_FRAME_SEC;
 use bald_layout_placement::MERGE_SEC;
 use bald_layout_placement::Placement;
 use bald_layout_types::GotEntry;
 use bald_layout_types::GotTarget;
 use bald_layout_types::ImportKind;
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GotUse, ScanCommonInputs, ScanResult,
-    X86ScanOptions, classify_gotpcrel, gotpcrel_relaxable, gottpoff_relaxable, target_of,
-    tlsdesc_relaxable, tlsgd_relaxable, tlsld_form,
+    GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GotUse, ScanCommonInputs, ScanResult, X86ScanOptions,
+    classify_gotpcrel, gotpcrel_relaxable, gottpoff_relaxable, target_of, tlsdesc_relaxable,
+    tlsgd_relaxable, tlsld_form,
 };
+use bald_reloc_scan_loop::demands::Demands;
+use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_sections};
 use rayon::prelude::*;
-use std::mem::MaybeUninit;
 
 // Per-type class byte, so the common scan path settles most relocations with
 // one table load. RC_KNOWN also defines the validation set.
@@ -39,6 +36,9 @@ const RC_KNOWN: u8 = 1 << 0;
 const RC_ABS64: u8 = 1 << 1;
 const RC_PIE_ABS: u8 = 1 << 2;
 const RC_FULL: u8 = 1 << 3;
+/// The link has an interposable symbol or an IFUNC, so even the common
+/// classes need their symbol.
+const RC_SYMBOL: u8 = 1 << 7;
 const RK_SHIFT: u8 = 4;
 const RK_NONE: u8 = 0;
 const RK_DIRECT: u8 = 1;
@@ -47,12 +47,14 @@ const RK_PLTCALL: u8 = 3;
 const RK_TLSERR: u8 = 4;
 const RK_DTPOFF_SH: u8 = 5;
 const RK_ABSDIRECT: u8 = 6;
+const RK_MASK: u8 = 7;
 
-const fn build_rclass(pie: bool, shared: bool) -> [u8; 256] {
+const fn build_rclass(pie: bool, shared: bool, symbols: bool) -> [u8; 256] {
     let mut classes = [0u8; 256];
     macro_rules! set {
         ($relocation:expr, $bits:expr, $kind:expr) => {
-            classes[$relocation as usize] = $bits | RC_KNOWN | ($kind << RK_SHIFT);
+            classes[$relocation as usize] =
+                $bits | RC_KNOWN | ($kind << RK_SHIFT) | if symbols { RC_SYMBOL } else { 0 };
         };
     }
     set!(R_X86_64_NONE, 0, RK_NONE);
@@ -132,360 +134,317 @@ const fn build_rclass(pie: bool, shared: bool) -> [u8; 256] {
     classes
 }
 
-static RCLASS: [[[u8; 256]; 2]; 2] = [
-    [build_rclass(false, false), build_rclass(false, true)],
-    [build_rclass(true, false), build_rclass(true, true)],
+static RCLASS: [[[[u8; 256]; 2]; 2]; 2] = [
+    [
+        [
+            build_rclass(false, false, false),
+            build_rclass(false, false, true),
+        ],
+        [
+            build_rclass(false, true, false),
+            build_rclass(false, true, true),
+        ],
+    ],
+    [
+        [
+            build_rclass(true, false, false),
+            build_rclass(true, false, true),
+        ],
+        [
+            build_rclass(true, true, false),
+            build_rclass(true, true, true),
+        ],
+    ],
 ];
 
-struct Demands {
-    got: Vec<GotEntry>,
-    ifuncs: Vec<GotTarget>,
-    imports: Vec<(GlobalId, ImportKind)>,
-    absolute: Vec<SectionRelocationId>,
-    import_filter: ImportFilter,
-}
-
-#[repr(transparent)]
+/// The x86-64 part of the scan. `classes` is the class table for the link's
+/// output kind.
 #[derive(Clone, Copy)]
-struct ImportCacheKey(u64);
-
-impl ImportCacheKey {
-    const EMPTY: Self = Self(u64::MAX);
-
-    #[inline(always)]
-    fn matches(self, key: u64) -> bool {
-        self.0 == key
-    }
-}
-
-// A fully static link has no interposable symbol, so no scan can record an
-// import. Keep the 1 KiB table uninitialized in that common case instead of
-// clearing or moving inactive bytes for every input. `finish` remains the
-// exact deduplication boundary.
-#[repr(C)]
-struct ImportFilter {
-    #[cfg(debug_assertions)]
-    enabled: bool,
-    keys: MaybeUninit<[ImportCacheKey; 128]>,
-}
-
-impl ImportFilter {
-    #[inline(always)]
-    fn disabled() -> Self {
-        Self {
-            #[cfg(debug_assertions)]
-            enabled: false,
-            keys: MaybeUninit::uninit(),
-        }
-    }
-
-    #[inline(always)]
-    fn enable(&mut self) {
-        self.keys.write([ImportCacheKey::EMPTY; 128]);
-        #[cfg(debug_assertions)]
-        {
-            self.enabled = true;
-        }
-    }
-
-    #[inline(always)]
-    fn seen_or_insert(&mut self, slot: usize, key: u64) -> bool {
-        #[cfg(debug_assertions)]
-        {
-            debug_assert!(self.enabled);
-        }
-        // SAFETY: `enabled` becomes true only after `enable` writes every
-        // key. In release builds the flag and assertion disappear: FileScan
-        // calls `import` only for GF_INTERPOSABLE globals, and the link-wide
-        // `has_interposable` proof enables the filter before scanning.
-        let keys = unsafe { self.keys.assume_init_mut() };
-        if keys[slot].matches(key) {
-            true
-        } else {
-            keys[slot] = ImportCacheKey(key);
-            false
-        }
-    }
-}
-
-impl Demands {
-    fn new() -> Self {
-        Self {
-            got: Vec::new(),
-            ifuncs: Vec::new(),
-            imports: Vec::new(),
-            absolute: Vec::new(),
-            import_filter: ImportFilter::disabled(),
-        }
-    }
-
-    fn import(&mut self, global: GlobalId, kind: ImportKind) {
-        // Suppress common repeats before growing the exact result. A filter
-        // collision only lets a duplicate through; finish() remains the
-        // correctness-owning deduplication pass.
-        let key = ((global.get() as u64) << 3) | kind as u64;
-        let slot = (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 57) as usize;
-        if self.import_filter.seen_or_insert(slot, key) {
-            return;
-        }
-        self.imports.push((global, kind));
-    }
-
-    fn finish(self) -> ScanResult {
-        ScanResult {
-            got: self.got,
-            ifunc_targets: self.ifuncs,
-            imports: self.imports,
-            absolute_sites: self.absolute,
-            notoc_plt: false,
-        }
-        .deduped()
-    }
-}
-
-#[derive(Clone, Copy)]
-struct RelocationCursor<'a> {
-    section_index: usize,
-    section: &'a [u8],
-    relocations: &'a [Rela],
-    index: usize,
-}
-
-impl RelocationCursor<'_> {
-    #[inline(always)]
-    fn relocation(&self) -> &Rela {
-        // SAFETY: the section loop constructs a cursor only while index is in
-        // the relocation slice.
-        unsafe { self.relocations.get_unchecked(self.index) }
-    }
-}
-
-enum TlsScan {
-    NotTls,
-    Consumed(usize),
-}
-
-struct FileScan<'scan, 'context> {
-    inputs: &'scan ScanCommonInputs<'context>,
+struct X86 {
     options: X86ScanOptions,
-    file: FileId,
-    object: &'scan ObjectFile<'context>,
-    globals: &'context [GlobalId],
     classes: &'static [u8; 256],
 }
 
-impl<'scan, 'context> FileScan<'scan, 'context> {
-    fn new(
-        inputs: &'scan ScanCommonInputs<'context>,
-        options: X86ScanOptions,
-        file: FileId,
-        object: &'scan ObjectFile<'context>,
-    ) -> Self {
-        Self {
-            inputs,
-            options,
-            file,
-            object,
-            globals: inputs.resolution.file_globals[file.index()],
-            classes: &RCLASS[options.pie as usize][inputs.shared as usize],
+/// The section being scanned: relaxation reads its instructions.
+struct X86Section<'a> {
+    bytes: &'a [u8],
+    executable: bool,
+}
+
+impl RelocScan for X86 {
+    /// The relocation type's class byte.
+    type Class = u8;
+    type Section<'a> = X86Section<'a>;
+
+    #[inline(always)]
+    fn section<'a>(
+        &self,
+        cx: &FileCx<'a>,
+        shndx: usize,
+        relas: &'a [Rela],
+    ) -> Result<X86Section<'a>> {
+        if relas.is_empty() {
+            return Ok(X86Section {
+                bytes: &[],
+                executable: false,
+            });
         }
+        Ok(X86Section {
+            bytes: cx.obj.section_bytes(shndx)?,
+            executable: cx.obj.sections[shndx].sh_flags & SHF_EXECINSTR != 0,
+        })
     }
 
     #[inline(always)]
-    fn global(&self, symbol: SymbolId) -> Option<GlobalId> {
-        if symbol.index() < self.object.first_global {
-            None
+    fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u8>> {
+        let rtype = rela.rtype();
+        let class = if rtype < 256 {
+            self.classes[rtype as usize]
         } else {
-            self.globals
-                .get(symbol.index() - self.object.first_global)
-                .copied()
+            0
+        };
+        if class & RC_KNOWN == 0 {
+            return Err(unsupported_relocation(cx, rela));
         }
+        Ok(Some(class))
     }
 
-    fn record_ifunc(&self, symbol: SymbolId, global: Option<GlobalId>, demands: &mut Demands) {
-        if !self.inputs.has_ifuncs {
-            return;
-        }
-        let index = symbol.index();
-        match global {
-            Some(global) if self.inputs.global_flags[global.index()] & GF_IFUNC != 0 => {
-                demands.ifuncs.push(GotTarget::global(global));
-            }
-            None if index < self.object.first_global
-                && index < self.object.symbols.len()
-                && self.object.symbols[index].sym_type() == STT_GNU_IFUNC =>
-            {
-                demands.ifuncs.push(GotTarget::local(self.file, symbol));
-            }
-            _ => {}
-        }
+    #[inline(always)]
+    fn absolute(&self, class: u8) -> bool {
+        class & RC_ABS64 != 0
     }
 
-    fn scan_eh_frame(&self, section: usize, demands: &mut Demands) -> Result<()> {
-        for relocation in self.object.relas_for(section)? {
-            let Some(global) = self
-                .global(SymbolId::from_u32(relocation.sym()))
-                .filter(|&global| self.inputs.global_flags[global.index()] & GF_DYNAMIC != 0)
-            else {
+    /// The common classes need the symbol only for an import or an IFUNC
+    /// stub, which a static link without IFUNCs cannot have.
+    #[inline(always)]
+    fn resolves(&self, _: &FileCx<'_>, class: u8) -> bool {
+        class & (RC_FULL | RC_PIE_ABS | RC_SYMBOL) != 0
+    }
+
+    #[inline(always)]
+    fn scan(
+        &mut self,
+        class: u8,
+        s: &Site<'_>,
+        section: &mut X86Section<'_>,
+        out: &mut Demands,
+    ) -> Result<usize> {
+        if class & (RC_FULL | RC_PIE_ABS) == 0 {
+            let Some(global) = s.interposable() else {
+                return Ok(0);
+            };
+            match (class >> RK_SHIFT) & RK_MASK {
+                RK_DIRECT => out.import(global, ImportKind::Direct),
+                RK_ABSREF => out.import(global, ImportKind::AbsRef),
+                RK_ABSDIRECT => {
+                    out.import(global, ImportKind::AbsRef);
+                    out.import(global, ImportKind::Direct);
+                }
+                RK_PLTCALL => out.import(global, ImportKind::PltCall),
+                RK_DTPOFF_SH if s.flags() & GF_DYNAMIC == 0 => {}
+                RK_DTPOFF_SH | RK_TLSERR => return Err(unsupported_imported_tls(s.cx.obj, s.rela)),
+                _ => {}
+            }
+            return Ok(0);
+        }
+        self.full(
+            Full {
+                cx: s.cx,
+                rela: s.rela,
+                rtype: s.rtype(),
+                si: s.si(),
+                gidx: s.gidx(),
+                flags: s.flags(),
+                last: s.index + 1 >= s.relas.len(),
+            },
+            section,
+            out,
+        )
+    }
+
+    #[inline]
+    fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
+        for relocation in cx.obj.relas_for(shndx)? {
+            let Some(global) = cx.dso_global(SymbolId::from_u32(relocation.sym()).index()) else {
                 continue;
             };
             match relocation.rtype() {
-                R_X86_64_64 if self.inputs.shared => demands.import(global, ImportKind::AbsRef),
+                R_X86_64_64 if cx.shared() => out.import(global, ImportKind::AbsRef),
                 R_X86_64_64 | R_X86_64_32 | R_X86_64_32S => {
-                    demands.import(global, ImportKind::AbsRef);
-                    demands.import(global, ImportKind::Direct);
+                    out.import(global, ImportKind::AbsRef);
+                    out.import(global, ImportKind::Direct);
                 }
-                R_X86_64_PC32 => demands.import(global, ImportKind::Direct),
+                R_X86_64_PC32 => out.import(global, ImportKind::Direct),
                 _ => {}
             }
         }
         Ok(())
     }
+}
 
-    fn scan_fast(&self, relocation: &Rela, class: u8, demands: &mut Demands) -> Result<()> {
-        if !self.options.has_interposable && !self.inputs.has_ifuncs {
-            return Ok(());
+#[cold]
+fn symbol_name<'a>(obj: &'a ObjectFile<'_>, relocation: &Rela) -> std::borrow::Cow<'a, str> {
+    let symbol = &obj.symbols[SymbolId::from_u32(relocation.sym()).index()];
+    String::from_utf8_lossy(obj.sym_name(symbol))
+}
+
+#[cold]
+fn unsupported_relocation(cx: &FileCx<'_>, relocation: &Rela) -> anyhow::Error {
+    bald_error::unsupported(format!(
+        "{}: unsupported relocation {} against {}",
+        cx.obj.name,
+        rtype_name(relocation.rtype()),
+        symbol_name(cx.obj, relocation)
+    ))
+}
+
+#[cold]
+fn unsupported_imported_tls(obj: &ObjectFile<'_>, relocation: &Rela) -> anyhow::Error {
+    bald_error::unsupported(format!(
+        "{}: TLS access form {} against imported `{}` is not supported \
+         (only GD/IE for imported thread-locals)",
+        obj.name,
+        rtype_name(relocation.rtype()),
+        symbol_name(obj, relocation)
+    ))
+}
+
+#[inline(always)]
+fn record_interposable_import(s: Full<'_>, global: GlobalId, out: &mut Demands) -> Result<()> {
+    match s.rtype {
+        R_X86_64_GOTPCREL
+        | R_X86_64_GOTPCRELX
+        | R_X86_64_REX_GOTPCRELX
+        | R_X86_64_CODE_4_GOTPCRELX
+        | R_X86_64_CODE_5_GOTPCRELX
+        | R_X86_64_CODE_6_GOTPCRELX
+        | R_X86_64_GOT64 => out.import(global, ImportKind::Got),
+        R_X86_64_GOTOFF64 => {}
+        R_X86_64_GOTTPOFF
+        | R_X86_64_CODE_4_GOTTPOFF
+        | R_X86_64_CODE_5_GOTTPOFF
+        | R_X86_64_CODE_6_GOTTPOFF
+        | R_X86_64_TLSGD
+        | R_X86_64_GOTPC32_TLSDESC
+        | R_X86_64_CODE_4_GOTPC32_TLSDESC
+        | R_X86_64_CODE_5_GOTPC32_TLSDESC
+        | R_X86_64_CODE_6_GOTPC32_TLSDESC => out.import(global, ImportKind::Tls),
+        R_X86_64_TLSLD | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
+            if s.shared() && s.flags & GF_DYNAMIC == 0 => {}
+        R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
+        | R_X86_64_DTPOFF64 => return Err(unsupported_imported_tls(s.cx.obj, s.rela)),
+        R_X86_64_NONE | R_X86_64_TLSDESC_CALL => {}
+        R_X86_64_PLT32 | R_X86_64_PLTOFF64 if s.shared() => out.import(global, ImportKind::PltCall),
+        R_X86_64_64 if s.shared() => out.import(global, ImportKind::AbsRef),
+        R_X86_64_64 | R_X86_64_32 | R_X86_64_32S => {
+            out.import(global, ImportKind::AbsRef);
+            out.import(global, ImportKind::Direct);
         }
-        let symbol = SymbolId::from_u32(relocation.sym());
-        let global = self.global(symbol);
-        self.record_ifunc(symbol, global, demands);
-        let Some(global) = global
-            .filter(|&global| self.inputs.global_flags[global.index()] & GF_INTERPOSABLE != 0)
-        else {
-            return Ok(());
-        };
-        match class >> RK_SHIFT {
-            RK_DIRECT => demands.import(global, ImportKind::Direct),
-            RK_ABSREF => demands.import(global, ImportKind::AbsRef),
-            RK_ABSDIRECT => {
-                demands.import(global, ImportKind::AbsRef);
-                demands.import(global, ImportKind::Direct);
-            }
-            RK_PLTCALL => demands.import(global, ImportKind::PltCall),
-            RK_DTPOFF_SH if self.inputs.global_flags[global.index()] & GF_DYNAMIC == 0 => {}
-            RK_DTPOFF_SH | RK_TLSERR => self.unsupported_imported_tls(relocation)?,
-            _ => {}
+        _ => out.import(global, ImportKind::Direct),
+    }
+    Ok(())
+}
+
+/// A relocation on the full path, rebuilt from the loop's `Site` there and
+/// only there: passing the `Site` itself to these helpers would make every
+/// relocation, on the fast path too, spill it to the stack.
+#[derive(Clone, Copy)]
+struct Full<'a> {
+    cx: &'a FileCx<'a>,
+    rela: &'a Rela,
+    rtype: u32,
+    si: usize,
+    gidx: Option<GlobalId>,
+    flags: u8,
+    /// No relocation follows this one in its section.
+    last: bool,
+}
+
+impl Full<'_> {
+    #[inline(always)]
+    fn shared(&self) -> bool {
+        self.cx.shared
+    }
+
+    #[inline(always)]
+    fn interposable(&self) -> Option<GlobalId> {
+        self.gidx.filter(|_| self.flags & GF_INTERPOSABLE != 0)
+    }
+
+    #[inline(always)]
+    fn got_target(&self) -> GotTarget {
+        target_of(
+            self.gidx,
+            InputSymbolId::new(self.cx.file, SymbolId::from_u32(self.rela.sym())),
+        )
+    }
+}
+
+impl X86 {
+    /// The classes that may need a GOT slot, a TLS rewrite or a PIE check.
+    #[inline(always)]
+    fn full(&self, s: Full<'_>, section: &X86Section<'_>, out: &mut Demands) -> Result<usize> {
+        self.reject_pie_absolute(s)?;
+        if let Some(global) = s.interposable() {
+            record_interposable_import(s, global, out)?;
         }
-        Ok(())
+        self.record_got_need(s, section, out)
     }
 
-    #[cold]
-    fn symbol_name(&self, relocation: &Rela) -> std::borrow::Cow<'_, str> {
-        let symbol = &self.object.symbols[SymbolId::from_u32(relocation.sym()).index()];
-        String::from_utf8_lossy(self.object.sym_name(symbol))
-    }
-
-    fn unsupported_imported_tls(&self, relocation: &Rela) -> Result<()> {
-        Err(bald_error::unsupported(format!(
-            "{}: TLS access form {} against imported `{}` is not supported \
-             (only GD/IE for imported thread-locals)",
-            self.object.name,
-            rtype_name(relocation.rtype()),
-            self.symbol_name(relocation)
-        )))
-    }
-
-    fn reject_pie_absolute(&self, relocation: &Rela, global: Option<GlobalId>) -> Result<()> {
+    #[inline(always)]
+    fn reject_pie_absolute(&self, s: Full<'_>) -> Result<()> {
         if !self.options.pie
             || !matches!(
-                relocation.rtype(),
+                s.rtype,
                 R_X86_64_32 | R_X86_64_32S | R_X86_64_16 | R_X86_64_8
             )
         {
             return Ok(());
         }
-        let symbol_index = SymbolId::from_u32(relocation.sym()).index();
-        let base_relative = match global {
-            Some(global) => self.inputs.global_flags[global.index()] & GF_BASE_REL != 0,
+        let obj = s.cx.obj;
+        let base_relative = match s.gidx {
+            Some(_) => s.flags & GF_BASE_REL != 0,
             None => {
-                symbol_index < self.object.first_global
-                    && symbol_index < self.object.symbols.len()
-                    && {
-                        let symbol = &self.object.symbols[symbol_index];
-                        !symbol.is_undef() && !symbol.is_abs()
-                    }
+                s.si < obj.first_global && s.si < obj.symbols.len() && {
+                    let symbol = &obj.symbols[s.si];
+                    !symbol.is_undef() && !symbol.is_abs()
+                }
             }
         };
         if base_relative {
             bail!(
                 "{}: absolute relocation {} against `{}` cannot be used in a \
                  position-independent executable (recompile with -fPIE)",
-                self.object.name,
-                rtype_name(relocation.rtype()),
-                self.symbol_name(relocation)
+                obj.name,
+                rtype_name(s.rtype),
+                symbol_name(obj, s.rela)
             );
         }
         Ok(())
     }
 
-    fn record_interposable_import(
-        &self,
-        relocation: &Rela,
-        global: GlobalId,
-        demands: &mut Demands,
-    ) -> Result<()> {
-        match relocation.rtype() {
-            R_X86_64_GOTPCREL
-            | R_X86_64_GOTPCRELX
-            | R_X86_64_REX_GOTPCRELX
-            | R_X86_64_CODE_4_GOTPCRELX
-            | R_X86_64_CODE_5_GOTPCRELX
-            | R_X86_64_CODE_6_GOTPCRELX
-            | R_X86_64_GOT64 => demands.import(global, ImportKind::Got),
-            R_X86_64_GOTOFF64 => {}
-            R_X86_64_GOTTPOFF
-            | R_X86_64_CODE_4_GOTTPOFF
-            | R_X86_64_CODE_5_GOTTPOFF
-            | R_X86_64_CODE_6_GOTTPOFF
-            | R_X86_64_TLSGD
-            | R_X86_64_GOTPC32_TLSDESC
-            | R_X86_64_CODE_4_GOTPC32_TLSDESC
-            | R_X86_64_CODE_5_GOTPC32_TLSDESC
-            | R_X86_64_CODE_6_GOTPC32_TLSDESC => demands.import(global, ImportKind::Tls),
-            R_X86_64_TLSLD | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
-                if self.inputs.shared
-                    && self.inputs.global_flags[global.index()] & GF_DYNAMIC == 0 => {}
-            R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
-            | R_X86_64_DTPOFF64 => self.unsupported_imported_tls(relocation)?,
-            R_X86_64_NONE | R_X86_64_TLSDESC_CALL => {}
-            R_X86_64_PLT32 | R_X86_64_PLTOFF64 if self.inputs.shared => {
-                demands.import(global, ImportKind::PltCall)
-            }
-            R_X86_64_64 if self.inputs.shared => demands.import(global, ImportKind::AbsRef),
-            R_X86_64_64 | R_X86_64_32 | R_X86_64_32S => {
-                demands.import(global, ImportKind::AbsRef);
-                demands.import(global, ImportKind::Direct);
-            }
-            _ => demands.import(global, ImportKind::Direct),
-        }
-        Ok(())
-    }
-
+    #[inline(always)]
     fn scan_tls_need(
         &self,
-        cursor: RelocationCursor<'_>,
-        global: Option<GlobalId>,
-        demands: &mut Demands,
-    ) -> Result<TlsScan> {
-        let relocation = cursor.relocation();
-        let target = || {
-            target_of(
-                global,
-                InputSymbolId::new(self.file, SymbolId::from_u32(relocation.sym())),
-            )
-        };
-        match relocation.rtype() {
+        s: Full<'_>,
+        section: &X86Section<'_>,
+        out: &mut Demands,
+    ) -> Result<Option<usize>> {
+        let relocation = s.rela;
+        let obj = s.cx.obj;
+        let shared = s.shared();
+        let interposable = s.interposable().is_some();
+        let last = s.last;
+        match s.rtype {
             // An executable's load of a local thread-local's TP offset needs
             // no slot: the apply pass writes the constant into the rewritten
             // instruction (the same predicate decides both).
             R_X86_64_GOTTPOFF | R_X86_64_CODE_4_GOTTPOFF
-                if !self.inputs.shared
-                    && !global.is_some_and(|global| {
-                        self.inputs.global_flags[global.index()] & GF_INTERPOSABLE != 0
-                    })
+                if !shared
+                    && !interposable
                     && gottpoff_relaxable(
-                        relocation.rtype(),
-                        cursor.section,
+                        s.rtype,
+                        section.bytes,
                         relocation.r_offset,
                         relocation.r_addend,
                     )
@@ -493,100 +452,91 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             R_X86_64_GOTTPOFF
             | R_X86_64_CODE_4_GOTTPOFF
             | R_X86_64_CODE_5_GOTTPOFF
-            | R_X86_64_CODE_6_GOTTPOFF => demands.got.push(GotEntry::TpOff(target())),
-            R_X86_64_TLSGD if self.inputs.shared => {
-                demands.got.push(GotEntry::TlsIndex(target()));
-            }
+            | R_X86_64_CODE_6_GOTTPOFF => out.got.push(GotEntry::TpOff(s.got_target())),
+            R_X86_64_TLSGD if shared => out.got.push(GotEntry::TlsIndex(s.got_target())),
             R_X86_64_TLSGD => {
-                if !tlsgd_relaxable(cursor.section, relocation.r_offset)
-                    || cursor.index + 1 >= cursor.relocations.len()
-                {
+                if !tlsgd_relaxable(section.bytes, relocation.r_offset) || last {
                     bail!(
                         "{}: unrecognized TLSGD code sequence for {} (cannot relax)",
-                        self.object.name,
-                        self.symbol_name(relocation)
+                        obj.name,
+                        symbol_name(obj, relocation)
                     );
                 }
-                if global.is_some_and(|global| {
-                    self.inputs.global_flags[global.index()] & GF_INTERPOSABLE != 0
-                }) {
-                    demands.got.push(GotEntry::TpOff(target()));
+                if interposable {
+                    out.got.push(GotEntry::TpOff(s.got_target()));
                 }
-                return Ok(TlsScan::Consumed(1));
+                return Ok(Some(1));
             }
-            R_X86_64_TLSLD if self.inputs.shared => demands.got.push(GotEntry::TlsLdIndex),
+            R_X86_64_TLSLD if shared => out.got.push(GotEntry::TlsLdIndex),
             R_X86_64_TLSLD => {
-                if tlsld_form(cursor.section, relocation.r_offset).is_none()
-                    || cursor.index + 1 >= cursor.relocations.len()
-                {
+                if tlsld_form(section.bytes, relocation.r_offset).is_none() || last {
                     bail!(
                         "{}: unrecognized TLSLD code sequence (cannot relax to LE)",
-                        self.object.name
+                        obj.name
                     );
                 }
-                return Ok(TlsScan::Consumed(1));
+                return Ok(Some(1));
             }
             R_X86_64_GOTPC32_TLSDESC
             | R_X86_64_CODE_4_GOTPC32_TLSDESC
             | R_X86_64_CODE_5_GOTPC32_TLSDESC
             | R_X86_64_CODE_6_GOTPC32_TLSDESC
-                if self.inputs.shared =>
+                if shared =>
             {
-                demands.got.push(GotEntry::TlsDesc(target()));
+                out.got.push(GotEntry::TlsDesc(s.got_target()));
             }
             // EVEX-encoded descriptors have no executable rewrite, in mold
             // or here: the instruction cannot become a plain `mov`.
             R_X86_64_CODE_5_GOTPC32_TLSDESC | R_X86_64_CODE_6_GOTPC32_TLSDESC => bail!(
                 "{}: {} cannot be relaxed in an executable",
-                self.object.name,
-                rtype_name(relocation.rtype())
+                obj.name,
+                rtype_name(s.rtype)
             ),
             R_X86_64_GOTPC32_TLSDESC | R_X86_64_CODE_4_GOTPC32_TLSDESC => {
-                let apx = relocation.rtype() == R_X86_64_CODE_4_GOTPC32_TLSDESC;
-                if !tlsdesc_relaxable(cursor.section, relocation.r_offset, apx) {
+                let apx = s.rtype == R_X86_64_CODE_4_GOTPC32_TLSDESC;
+                if !tlsdesc_relaxable(section.bytes, relocation.r_offset, apx) {
                     bail!(
                         "{}: unrecognized TLSDESC code sequence for {} (cannot relax)",
-                        self.object.name,
-                        self.symbol_name(relocation)
+                        obj.name,
+                        symbol_name(obj, relocation)
                     );
                 }
-                if global.is_some_and(|global| {
-                    self.inputs.global_flags[global.index()] & GF_INTERPOSABLE != 0
-                }) {
-                    demands.got.push(GotEntry::TpOff(target()));
+                if interposable {
+                    out.got.push(GotEntry::TpOff(s.got_target()));
                 }
             }
             R_X86_64_TLSDESC_CALL => {
                 let offset = relocation.r_offset as usize;
-                if !self.inputs.shared
-                    && (offset + 2 > cursor.section.len()
-                        || cursor.section[offset..offset + 2] != [0xff, 0x10])
+                if !shared
+                    && (offset + 2 > section.bytes.len()
+                        || section.bytes[offset..offset + 2] != [0xff, 0x10])
                 {
                     bail!(
                         "{}: unrecognized TLSDESC call (expected `call *(%rax)`)",
-                        self.object.name
+                        obj.name
                     );
                 }
             }
-            _ => return Ok(TlsScan::NotTls),
+            _ => return Ok(None),
         }
-        Ok(TlsScan::Consumed(0))
+        Ok(Some(0))
     }
 
+    #[inline(always)]
     fn record_got_need(
         &self,
-        cursor: RelocationCursor<'_>,
-        global: Option<GlobalId>,
-        demands: &mut Demands,
+        s: Full<'_>,
+        section: &X86Section<'_>,
+        out: &mut Demands,
     ) -> Result<usize> {
-        let relocation = cursor.relocation();
-        let symbol = SymbolId::from_u32(relocation.sym());
-        match relocation.rtype() {
-            R_X86_64_TPOFF32 | R_X86_64_TPOFF64 if self.inputs.shared => bail!(
+        let relocation = s.rela;
+        let obj = s.cx.obj;
+        match s.rtype {
+            R_X86_64_TPOFF32 | R_X86_64_TPOFF64 if s.shared() => bail!(
                 "{}: local-exec TLS access against `{}` cannot be used in a shared \
                  library (recompile with -fPIC)",
-                self.object.name,
-                self.symbol_name(relocation)
+                obj.name,
+                symbol_name(obj, relocation)
             ),
             R_X86_64_NONE | R_X86_64_64 | R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_32
             | R_X86_64_32S | R_X86_64_16 | R_X86_64_PC16 | R_X86_64_8 | R_X86_64_PC8
@@ -594,10 +544,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             | R_X86_64_PLTOFF64 | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
             | R_X86_64_DTPOFF64 => Ok(0),
             R_X86_64_GOT64 => {
-                demands.got.push(GotEntry::Addr(target_of(
-                    global,
-                    InputSymbolId::new(self.file, symbol),
-                )));
+                out.got.push(GotEntry::Addr(s.got_target()));
                 Ok(0)
             }
             relocation_type @ (R_X86_64_GOTPCREL
@@ -606,120 +553,30 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             | R_X86_64_CODE_4_GOTPCRELX
             | R_X86_64_CODE_5_GOTPCRELX
             | R_X86_64_CODE_6_GOTPCRELX) => {
-                let symbol_index = symbol.index();
-                let relaxable = (global.is_some() || symbol_index < self.object.first_global)
+                let relaxable = (s.gidx.is_some() || s.si < obj.first_global)
                     && gotpcrel_relaxable(
-                        global.map(|global| self.inputs.global_flags[global.index()]),
-                        &self.object.symbols[symbol_index],
-                        self.options.pie || self.inputs.shared,
+                        s.gidx.map(|_| s.flags),
+                        &obj.symbols[s.si],
+                        self.options.pie || s.shared(),
                     );
                 if !relaxable
                     || classify_gotpcrel(
                         relocation_type,
-                        cursor.section,
+                        section.bytes,
                         relocation.r_offset,
                         relocation.r_addend,
-                        self.object.sections[cursor.section_index].sh_flags & SHF_EXECINSTR != 0,
+                        section.executable,
                     ) == GotUse::Slot
                 {
-                    demands.got.push(GotEntry::Addr(target_of(
-                        global,
-                        InputSymbolId::new(self.file, symbol),
-                    )));
+                    out.got.push(GotEntry::Addr(s.got_target()));
                 }
                 Ok(0)
             }
-            _ => match self.scan_tls_need(cursor, global, demands)? {
-                TlsScan::Consumed(consumed) => Ok(consumed),
-                TlsScan::NotTls => Err(bald_error::unsupported(format!(
-                    "{}: unsupported relocation {} against {}",
-                    self.object.name,
-                    rtype_name(relocation.rtype()),
-                    self.symbol_name(relocation)
-                ))),
+            _ => match self.scan_tls_need(s, section, out)? {
+                Some(consumed) => Ok(consumed),
+                None => Err(unsupported_relocation(s.cx, relocation)),
             },
         }
-    }
-
-    fn scan_relocation(
-        &self,
-        cursor: RelocationCursor<'_>,
-        demands: &mut Demands,
-    ) -> Result<usize> {
-        let relocation = cursor.relocation();
-        let relocation_type = relocation.rtype();
-        let class = if relocation_type < 256 {
-            self.classes[relocation_type as usize]
-        } else {
-            0
-        };
-        if class & RC_KNOWN == 0 {
-            return Err(bald_error::unsupported(format!(
-                "{}: unsupported relocation {} against {}",
-                self.object.name,
-                rtype_name(relocation_type),
-                self.symbol_name(relocation)
-            )));
-        }
-        if class & RC_ABS64 != 0 {
-            demands
-                .absolute
-                .push(SectionRelocationId::from_usize_unchecked(
-                    cursor.section_index,
-                    cursor.index,
-                ));
-        }
-        if class & (RC_FULL | RC_PIE_ABS) == 0 {
-            self.scan_fast(relocation, class, demands)?;
-            return Ok(0);
-        }
-        let symbol = SymbolId::from_u32(relocation.sym());
-        let global = self.global(symbol);
-        self.record_ifunc(symbol, global, demands);
-        self.reject_pie_absolute(relocation, global)?;
-        if let Some(global) =
-            global.filter(|&global| self.inputs.global_flags[global.index()] & GF_INTERPOSABLE != 0)
-        {
-            self.record_interposable_import(relocation, global, demands)?;
-        }
-        self.record_got_need(cursor, global, demands)
-    }
-
-    fn scan_sections(
-        &self,
-        placements: &[Placement],
-        sections: std::ops::Range<usize>,
-        demands: &mut Demands,
-    ) -> Result<()> {
-        for (section_index, placement) in sections.clone().zip(&placements[sections]) {
-            if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC {
-                continue;
-            }
-            if placement.out_sec == EH_FRAME_SEC {
-                self.scan_eh_frame(section_index, demands)?;
-                continue;
-            }
-            if self.inputs.section_flags[placement.out_sec.output_index()] & SHF_ALLOC == 0 {
-                continue;
-            }
-            let relocations = self.object.relas_for(section_index)?;
-            if relocations.is_empty() {
-                continue;
-            }
-            let section = self.object.section_bytes(section_index)?;
-            let mut index = 0;
-            while index < relocations.len() {
-                let cursor = RelocationCursor {
-                    section_index,
-                    section,
-                    relocations,
-                    index,
-                };
-                let consumed = self.scan_relocation(cursor, demands)?;
-                index += 1 + consumed;
-            }
-        }
-        Ok(())
     }
 }
 
@@ -730,18 +587,31 @@ pub fn scan_file_x86_64(
     object: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let scan = FileScan::new(inputs, options, file, object);
+    let cx = FileCx::new(inputs, file, object);
+    let scan = X86 {
+        options,
+        classes: &RCLASS[options.pie as usize][inputs.shared as usize]
+            [(options.has_interposable || inputs.has_ifuncs) as usize],
+    };
+    // A fully static link has no interposable symbol, so no scan can record
+    // an import: only then is the repeat filter worth its table.
     let new_demands = || {
         let mut demands = Demands::new();
         if options.has_interposable {
-            demands.import_filter.enable();
+            demands.filter_imports();
         }
         demands
     };
     let ranges = split_sections(object, placements);
     if ranges.len() <= 1 {
         let mut demands = new_demands();
-        scan.scan_sections(placements, 0..placements.len(), &mut demands)?;
+        scan_sections(
+            &mut { scan },
+            &cx,
+            placements,
+            0..placements.len(),
+            &mut demands,
+        )?;
         return Ok(demands.finish());
     }
     // One large object (Firefox has a few) held a worker for 10 ms after
@@ -752,16 +622,13 @@ pub fn scan_file_x86_64(
         .into_par_iter()
         .map(|sections| {
             let mut demands = new_demands();
-            scan.scan_sections(placements, sections, &mut demands)?;
+            scan_sections(&mut { scan }, &cx, placements, sections, &mut demands)?;
             Ok(demands)
         })
         .collect::<Result<Vec<_>>>()?;
     let mut demands = new_demands();
     for part in parts {
-        demands.got.extend(part.got);
-        demands.ifuncs.extend(part.ifuncs);
-        demands.imports.extend(part.imports);
-        demands.absolute.extend(part.absolute);
+        demands.extend(part);
     }
     Ok(demands.finish())
 }
