@@ -325,6 +325,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     // Large links retain enough metadata to repay huge-page backing; small
     // links stay on ordinary magazines.
     let mut full_input_bytes = None;
+    let mut primed_sizes = None;
     if elf_input
         && parsed.common.inputs.len() >= 64
         && input_estimate
@@ -332,12 +333,12 @@ fn run() -> std::result::Result<(), CliFailure> {
             .is_some_and(|bytes| bytes >= 16 << 20)
     {
         // The sampled estimate above stats at most 64 inputs; price them all.
-        bald_elf_estimate::prime_input_sizes(&parsed.common.inputs);
+        primed_sizes = bald_elf_estimate::prime_input_sizes(&parsed.common.inputs);
         let input_bytes = parsed
             .common
             .inputs
             .iter()
-            .map(bald_elf_estimate::input_size_estimate)
+            .map(|input| bald_elf_estimate::input_size_estimate(primed_sizes.as_ref(), input))
             .fold(0u64, u64::saturating_add);
         full_input_bytes = Some(input_bytes);
         if allow_automatic_route {
@@ -524,6 +525,7 @@ fn run() -> std::result::Result<(), CliFailure> {
         runtime: bald_elf_driver::LinkRuntime {
             workers: worker_environment,
             riscv64: riscv64_input,
+            primed_sizes: primed_sizes.as_ref(),
         },
         layout_tuning,
         defer_pool,
@@ -776,7 +778,7 @@ fn link<'arg: 'link, 'link>(
     timer: &mut Timer,
     input_format: InputFormat,
     pe_route: Option<bald_pool_policy::PeRoute>,
-    execution: bald_elf_driver::LinkExecution,
+    execution: bald_elf_driver::LinkExecution<'_>,
     cache_commit: bald_input_cache_state::CacheCommit<'link>,
 ) -> bald_error::Result<()> {
     let elf_args = bald_args_elf::LinkArgs {

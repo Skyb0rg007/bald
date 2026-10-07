@@ -2,21 +2,6 @@
 //! otherwise read each header (and often its name) only to skip it.
 
 use bald_elf_abi::Shdr;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-/// Whether parsing records section GC's name facts (`with_gc_name`). Set
-/// once per link before its inputs are parsed: only `--gc-sections` reads
-/// them, and the name checks cost every other link.
-static GC_NAMES: AtomicBool = AtomicBool::new(false);
-
-pub fn classify_gc_names(enabled: bool) {
-    GC_NAMES.store(enabled, Ordering::Relaxed);
-}
-
-#[inline]
-pub fn gc_names_enabled() -> bool {
-    GC_NAMES.load(Ordering::Relaxed)
-}
 
 /// Header facts section walks filter on, one byte per section, so a walk
 /// skips relocation and group sections without reading their headers.

@@ -837,7 +837,6 @@ dependencies = [
  "bald-pool-policy",
  "bald-ppc64-save-restore",
  "bald-process-lifetime",
- "bald-section-class",
  "bald-timing",
  "rayon",
 ]

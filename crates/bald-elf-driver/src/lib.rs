@@ -6,7 +6,7 @@ use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_elf_driver_inputs::append_dependent_libraries;
 use bald_elf_driver_state::TwoStagePlan;
-use bald_elf_estimate::{InputEstimate, input_bytes_estimate};
+use bald_elf_estimate::{InputEstimate, PrimedSizes, input_bytes_estimate};
 #[cfg(test)]
 use bald_elf_estimate::{archive_rescue_estimate, is_small_dynamic_link};
 use bald_elf_finish::finish_link_expanded;
@@ -57,15 +57,17 @@ fn two_stage_plan(
 
 /// Invocation-level values used by worker-sizing decisions.
 #[derive(Clone, Copy)]
-pub struct LinkRuntime {
+pub struct LinkRuntime<'a> {
     pub workers: bald_env::WorkerConfig,
     pub riscv64: bool,
+    /// Input sizes the invocation priced up front, if it did.
+    pub primed_sizes: Option<&'a PrimedSizes>,
 }
 
 /// Decisions made before the ELF driver takes ownership of execution.
 #[derive(Clone, Copy)]
-pub struct LinkExecution {
-    pub runtime: LinkRuntime,
+pub struct LinkExecution<'a> {
+    pub runtime: LinkRuntime<'a>,
     pub layout_tuning: bald_layout_options::Tuning,
     pub defer_pool: bool,
     pub input_estimate: Option<InputEstimate>,
@@ -78,7 +80,7 @@ pub fn link<'arg: 'link, 'link>(
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
     timer: &mut Timer,
-    execution: LinkExecution,
+    execution: LinkExecution<'_>,
     cache_commit: input_cache::CacheCommit<'link>,
 ) -> bald_error::Result<()> {
     // A loaded shared library must not change under its process.
@@ -103,7 +105,7 @@ fn link_inner<'arg: 'link, 'link>(
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
     timer: &mut Timer,
-    execution: LinkExecution,
+    execution: LinkExecution<'_>,
     cache_commit: input_cache::CacheCommit<'link>,
 ) -> Result<()> {
     let LinkExecution {
@@ -295,8 +297,8 @@ fn link_inner<'arg: 'link, 'link>(
 }
 
 #[derive(Clone, Copy)]
-struct FullLinkExecution {
-    runtime: LinkRuntime,
+struct FullLinkExecution<'a> {
+    runtime: LinkRuntime<'a>,
     input_estimate: InputEstimate,
     layout_tuning: bald_layout_options::Tuning,
     compact_wide_arena: bool,
@@ -307,7 +309,7 @@ fn link_full_scoped<'arg: 'link, 'link>(
     diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
-    execution: FullLinkExecution,
+    execution: FullLinkExecution<'_>,
     timer: &mut Timer,
 ) -> Result<()> {
     // Keep the full link in one pool execution context. No jobs are spawned
@@ -332,7 +334,7 @@ fn link_full<'arg: 'link, 'link>(
     diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
-    execution: FullLinkExecution,
+    execution: FullLinkExecution<'_>,
     timer: &mut Timer,
 ) -> Result<()> {
     let FullLinkExecution {
@@ -345,13 +347,16 @@ fn link_full<'arg: 'link, 'link>(
     // plugin is available (splicing the plugin's machine-code objects back
     // into the input list); then parse everything in parallel.
     timer.phase("startup");
-    bald_section_class::classify_gc_names(args.elf.layout.gc_sections);
+    input_context
+        .storage()
+        .classify_gc_names(args.elf.layout.gc_sections);
     let _compact_arena = compact_wide_arena
         .then(|| bald_input_storage::CompactArena::install_current_pool(input_context.storage()))
         .flatten();
     let workers = rayon::current_num_threads();
     let layout_prepopulate = start_layout_prepopulate(
         &args.common.inputs,
+        runtime.primed_sizes,
         output_transaction,
         &args.common.output,
         args.elf.output_kind.is_relocatable(),
@@ -444,8 +449,8 @@ enum FastRelinkCheck {
 }
 
 #[derive(Clone, Copy)]
-struct TwoStageExecution {
-    runtime: LinkRuntime,
+struct TwoStageExecution<'a> {
+    runtime: LinkRuntime<'a>,
     layout_tuning: bald_layout_options::Tuning,
     input_estimate: InputEstimate,
     compact_wide_arena: bool,
@@ -469,7 +474,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     args: &LinkArgs<'_, 'arg>,
     timer: &mut Timer,
     cache_commit: input_cache::CacheCommit<'link>,
-    execution: TwoStageExecution,
+    execution: TwoStageExecution<'_>,
 ) -> Result<()> {
     let TwoStageExecution {
         runtime,
@@ -536,6 +541,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     }
     let layout_prepopulate = start_layout_prepopulate(
         &args.common.inputs,
+        runtime.primed_sizes,
         output_transaction,
         &args.common.output,
         args.elf.output_kind.is_relocatable(),

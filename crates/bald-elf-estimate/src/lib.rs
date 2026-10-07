@@ -27,20 +27,19 @@ pub fn is_small_dynamic_link(
     ESTIMATE_POLICY.small_dynamic_link(inputs, direct_files, dynamic_libraries, direct_file_bytes)
 }
 
-/// Sizes priced once for one command line's inputs, keyed by the address
-/// range of that input slice. Large links consult the size of every input
-/// several times during startup routing.
-struct PrimedSizes {
+/// Sizes priced once for one link's command-line inputs, keyed by the
+/// address range of that input slice. Large links consult the size of every
+/// input several times during startup routing. The link owns it: a later
+/// link's inputs may reuse the same addresses.
+pub struct PrimedSizes {
     start: usize,
     bytes: Vec<u64>,
 }
 
-static PRIMED: std::sync::OnceLock<PrimedSizes> = std::sync::OnceLock::new();
-
 /// Price every input of a long command line once, in parallel, so later
 /// `input_size_estimate` calls on the same slice need no stat. Short command
-/// lines keep direct pricing.
-pub fn prime_input_sizes(inputs: &[Input]) {
+/// lines keep direct pricing: `None`.
+pub fn prime_input_sizes(inputs: &[Input]) -> Option<PrimedSizes> {
     const MIN_INPUTS: usize = 256;
     // A thread costs more than hundreds of cached stats to create and tear
     // down, so give each at least this many inputs. Chrome-sized command
@@ -48,8 +47,8 @@ pub fn prime_input_sizes(inputs: &[Input]) {
     const INPUTS_PER_WORKER: usize = 512;
     // Path lookup dominates: Chrome's 19k inputs took 10 ms on 16 workers.
     const MAX_WORKERS: usize = 64;
-    if inputs.len() < MIN_INPUTS || PRIMED.get().is_some() {
-        return;
+    if inputs.len() < MIN_INPUTS {
+        return None;
     }
     let mut bytes = vec![0u64; inputs.len()];
     let cpus = std::thread::available_parallelism().map_or(1, usize::from);
@@ -69,14 +68,15 @@ pub fn prime_input_sizes(inputs: &[Input]) {
             }
         });
     }
-    let _ = PRIMED.set(PrimedSizes {
+    Some(PrimedSizes {
         start: inputs.as_ptr() as usize,
         bytes,
-    });
+    })
 }
 
-pub fn input_size_estimate(input: &Input) -> u64 {
-    if let Some(primed) = PRIMED.get() {
+/// The size of `input`, from `primed` when it priced this input.
+pub fn input_size_estimate(primed: Option<&PrimedSizes>, input: &Input) -> u64 {
+    if let Some(primed) = primed {
         let offset = (input as *const Input as usize).wrapping_sub(primed.start);
         let index = offset / std::mem::size_of::<Input>();
         if offset.is_multiple_of(std::mem::size_of::<Input>())
@@ -191,7 +191,7 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
     let mut head_bytes = 0u64;
     let mut priced = 0usize;
     for input in inputs {
-        let bytes = input_size_estimate(input);
+        let bytes = input_size_estimate(None, input);
         if object_file(input) {
             direct_file_bytes = direct_file_bytes.saturating_add(bytes);
             if !ESTIMATE_POLICY.small_dynamic_direct_bytes(direct_file_bytes) {
@@ -233,7 +233,7 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
             prefix_raw_bytes,
             head_bytes,
             priced.min(ESTIMATE_POLICY.endpoint_inputs()),
-            |index| input_size_estimate(&inputs[index]),
+            |index| input_size_estimate(None, &inputs[index]),
         )
     {
         total = endpoint_bytes;

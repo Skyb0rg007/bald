@@ -4,21 +4,52 @@ use std::mem::{MaybeUninit, align_of, size_of};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[repr(transparent)]
+/// One link's storage owner, and the parse policy of that link's inputs.
 #[derive(Clone, Default)]
-pub struct LinkStorage(StorageOwner);
+pub struct LinkStorage {
+    owner: StorageOwner,
+    /// Shared by every clone: the policy is the link's, set once.
+    parse: Arc<ParsePolicy>,
+}
+
+#[derive(Default)]
+struct ParsePolicy {
+    gc_names: AtomicBool,
+}
 
 impl LinkStorage {
     pub fn new() -> Self {
-        Self(StorageOwner::new())
+        Self::owned_by(StorageOwner::new())
     }
 
     pub fn new_one_shot() -> Self {
-        Self(StorageOwner::new_one_shot())
+        Self::owned_by(StorageOwner::new_one_shot())
+    }
+
+    fn owned_by(owner: StorageOwner) -> Self {
+        Self {
+            owner,
+            parse: Arc::default(),
+        }
     }
 
     pub fn with_arena_counter(self, counter: Arc<bald_arena_counter::ArenaCounter>) -> Self {
-        Self(self.0.with_arena_counter(counter))
+        Self {
+            owner: self.owner.with_arena_counter(counter),
+            parse: self.parse,
+        }
+    }
+
+    /// Whether parsing this link's inputs records section GC's name facts
+    /// (`SectionClass::with_gc_name`). Set before the inputs are parsed: only
+    /// `--gc-sections` reads them, and the name checks cost every other link.
+    pub fn classify_gc_names(&self, enabled: bool) {
+        self.parse.gc_names.store(enabled, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub fn gc_names_enabled(&self) -> bool {
+        self.parse.gc_names.load(Ordering::Relaxed)
     }
 }
 
@@ -26,7 +57,7 @@ impl std::ops::Deref for LinkStorage {
     type Target = StorageOwner;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.owner
     }
 }
 

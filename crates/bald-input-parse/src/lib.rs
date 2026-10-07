@@ -788,7 +788,7 @@ fn object_parse_impl<'link>(
     let (mut copied_bytes, mut merge_bytes) = (0u64, 0u64);
     // Section GC needs each allocated section's name; its lengths were just
     // measured, so slicing it here is cheaper than GC's cold reread later.
-    let gc_names = bald_section_class::gc_names_enabled();
+    let gc_names = storage.gc_names_enabled();
     for ((class, shdr), length) in sec_class
         .iter_mut()
         .zip(headers.sections)

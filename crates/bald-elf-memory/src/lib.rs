@@ -1,6 +1,6 @@
 use anyhow::Result;
 use bald_args_common::{Input, InputKind};
-use bald_elf_estimate::{InputEstimate, input_size_estimate};
+use bald_elf_estimate::{InputEstimate, PrimedSizes, input_size_estimate};
 use bald_input_types::FileRef;
 use bald_output_policy::memory::{
     CompactPrepopulateRoute, ModerateGcProbe, PRODUCTION as MEMORY_POLICY,
@@ -72,8 +72,13 @@ pub fn compact_wide_arena(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the link's inputs, its output and the shape of the write stay explicit"
+)]
 pub fn start_layout_prepopulate(
     inputs: &[Input<'_>],
+    primed: Option<&PrimedSizes>,
     output_transaction: &bald_output_io::OutputTransaction,
     output: &std::path::Path,
     relocatable: bool,
@@ -107,42 +112,43 @@ pub fn start_layout_prepopulate(
             return Ok(Some(prepared));
         }
     }
-    let (mib, held_mib) = if let Some(route) = compact_layout_prepopulate_mib(inputs, gc_sections) {
-        route
-    } else {
-        // Starting early reserves disk space and adds faulting traffic to
-        // every phase. It pays when a long many-object layout can hide
-        // the faults of a substantial output. Rust compiler-driver links
-        // put their runtime and standard-library archives at the command
-        // tail, so the final inputs say more about the output work than
-        // the first ones do.
-        // Only a positive endpoint gate pays to price the middle.
-        let mut head_input_bytes = 0u64;
-        if let Some(total_input_bytes) =
-            MEMORY_POLICY.layout_prepopulate_input_bytes(inputs.len(), |index| {
-                let bytes = input_size_estimate(&inputs[index]);
-                if MEMORY_POLICY.giant_head_sample(index) {
-                    head_input_bytes = head_input_bytes.saturating_add(bytes);
-                }
-                bytes
-            })
-        {
-            let mib = MEMORY_POLICY.layout_prepopulate_mib_for_shape(
-                inputs.len(),
-                total_input_bytes,
-                head_input_bytes,
-            );
-            (mib, None)
+    let (mib, held_mib) =
+        if let Some(route) = compact_layout_prepopulate_mib(inputs, primed, gc_sections) {
+            route
         } else {
-            let Some(mib) = gc_sections
-                .then(|| moderate_gc_prepopulate_mib(inputs))
-                .flatten()
-            else {
-                return Ok(None);
-            };
-            (mib, None)
-        }
-    };
+            // Starting early reserves disk space and adds faulting traffic to
+            // every phase. It pays when a long many-object layout can hide
+            // the faults of a substantial output. Rust compiler-driver links
+            // put their runtime and standard-library archives at the command
+            // tail, so the final inputs say more about the output work than
+            // the first ones do.
+            // Only a positive endpoint gate pays to price the middle.
+            let mut head_input_bytes = 0u64;
+            if let Some(total_input_bytes) =
+                MEMORY_POLICY.layout_prepopulate_input_bytes(inputs.len(), |index| {
+                    let bytes = input_size_estimate(primed, &inputs[index]);
+                    if MEMORY_POLICY.giant_head_sample(index) {
+                        head_input_bytes = head_input_bytes.saturating_add(bytes);
+                    }
+                    bytes
+                })
+            {
+                let mib = MEMORY_POLICY.layout_prepopulate_mib_for_shape(
+                    inputs.len(),
+                    total_input_bytes,
+                    head_input_bytes,
+                );
+                (mib, None)
+            } else {
+                let Some(mib) = gc_sections
+                    .then(|| moderate_gc_prepopulate_mib(inputs, primed))
+                    .flatten()
+                else {
+                    return Ok(None);
+                };
+                (mib, None)
+            }
+        };
     // Large predicted mappings spend otherwise-idle layout cores prefaulting
     // more of the output. Smaller links retain the established width.
     let prepopulate_workers = MEMORY_POLICY.prepopulate_workers(mib, link_workers);
@@ -181,12 +187,13 @@ pub fn start_layout_prepopulate(
 /// tighter reservations than the giant-output route's 512-MiB floor.
 fn compact_layout_prepopulate_mib(
     inputs: &[Input<'_>],
+    primed: Option<&PrimedSizes>,
     gc_sections: bool,
 ) -> Option<(usize, Option<usize>)> {
     match MEMORY_POLICY.compact_prepopulate(inputs.len(), gc_sections)? {
         CompactPrepopulateRoute::Gc => {
             let total_bytes = inputs.iter().fold(0u64, |bytes, input| {
-                bytes.saturating_add(input_size_estimate(input))
+                bytes.saturating_add(input_size_estimate(primed, input))
             });
             MEMORY_POLICY
                 .compact_gc_prepopulate_mib(inputs.len(), total_bytes)
@@ -234,7 +241,10 @@ fn compact_layout_prepopulate_mib(
 /// predicts the output tightly, and their extraction and layout work is long
 /// enough to hide a bounded reservation. This is a fallback after both
 /// established routes decline, so it cannot resize an already-covered link.
-fn moderate_gc_prepopulate_mib(inputs: &[Input<'_>]) -> Option<usize> {
+fn moderate_gc_prepopulate_mib(
+    inputs: &[Input<'_>],
+    primed: Option<&PrimedSizes>,
+) -> Option<usize> {
     let input_count = inputs.len();
     let probe = MEMORY_POLICY.moderate_gc_probe(input_count)?;
     let (mut total_input_bytes, head_input_bytes) = match probe {
@@ -248,7 +258,7 @@ fn moderate_gc_prepopulate_mib(inputs: &[Input<'_>]) -> Option<usize> {
                 .iter()
                 .take(sample_inputs)
                 .fold(0u64, |total, input| {
-                    total.saturating_add(input_size_estimate(input))
+                    total.saturating_add(input_size_estimate(primed, input))
                 });
             if head < min_bytes {
                 return None;
@@ -267,7 +277,7 @@ fn moderate_gc_prepopulate_mib(inputs: &[Input<'_>]) -> Option<usize> {
                 .rev()
                 .take(sample_inputs)
                 .fold(0u64, |total, input| {
-                    total.saturating_add(input_size_estimate(input))
+                    total.saturating_add(input_size_estimate(primed, input))
                 });
             if !(min_bytes..max_bytes).contains(&tail) {
                 return None;
@@ -283,7 +293,7 @@ fn moderate_gc_prepopulate_mib(inputs: &[Input<'_>]) -> Option<usize> {
         if already_priced {
             continue;
         }
-        total_input_bytes = total_input_bytes.saturating_add(input_size_estimate(input));
+        total_input_bytes = total_input_bytes.saturating_add(input_size_estimate(primed, input));
     }
     MEMORY_POLICY.moderate_gc_prepopulate_mib(input_count, total_input_bytes, head_input_bytes)
 }
