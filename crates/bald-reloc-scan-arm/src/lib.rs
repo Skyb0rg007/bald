@@ -5,6 +5,7 @@
 
 use anyhow::Result;
 use bald_elf::R_ARM_ABS32;
+use bald_elf_abi::Rela;
 use bald_elf_arm::{
     R_ARM_BASE_PREL, R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_GOTOFF32, R_ARM_JUMP24,
     R_ARM_MOVT_ABS, R_ARM_MOVT_PREL, R_ARM_MOVW_ABS_NC, R_ARM_MOVW_PREL_NC, R_ARM_NONE,
@@ -12,15 +13,14 @@ use bald_elf_arm::{
     R_ARM_THM_JUMP8, R_ARM_THM_JUMP11, R_ARM_THM_JUMP19, R_ARM_THM_JUMP24, R_ARM_THM_MOVT_ABS,
     R_ARM_THM_MOVT_PREL, R_ARM_THM_MOVW_ABS_NC, R_ARM_THM_MOVW_PREL_NC, R_ARM_THM_TLS_CALL,
     R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32, R_ARM_TLS_LDM32,
-    R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX,
+    R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX, rtype_name,
 };
-use bald_input_types::{FileId, ObjectFile, SectionRelocationId};
+use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
-use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, allocated_sections,
-    ifunc_target, pic_error, relocation_symbol, target_moves, target_of, with_flag,
-};
+use bald_reloc_scan::{ScanInputs, ScanResult};
+use bald_reloc_scan_loop::demands::Demands;
+use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
 
 /// Scan one file's allocated relocations. `pie` matters only to refuse the
 /// absolute MOVW/MOVT forms, which no dynamic relocation can fix up.
@@ -31,143 +31,96 @@ pub fn scan_file_arm(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanCommonInputs {
-        resolution,
-        section_flags: sec_flags,
-        global_flags: gflags,
-        shared,
-        has_ifuncs,
-    } = context.common;
-    let mut keys = Vec::new();
-    let mut itargets = Vec::new();
-    let mut imports = Vec::new();
-    let mut absolute = Vec::new();
-    // Debug sections resolve to link-time values only; the writer refuses
-    // anything there but the absolute and DTP-relative words.
-    for shndx in allocated_sections(placements, sec_flags) {
-        for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
-            let rtype = rela.rtype();
-            if matches!(rtype, R_ARM_NONE | R_ARM_V4BX) {
-                continue;
+    scan_file(&mut Arm { pie }, &context.common, file_idx, obj, placements)
+}
+
+/// Debug sections resolve to link-time values only; the writer refuses
+/// anything there but the absolute and DTP-relative words, so the scan
+/// leaves them alone.
+struct Arm {
+    pie: bool,
+}
+
+impl RelocScan for Arm {
+    type Class = u32;
+    type Section<'a> = ();
+
+    #[inline(always)]
+    fn section(&self, _: &FileCx<'_>, _: usize, _: &[Rela]) -> Result<()> {
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn classify(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
+        let rtype = rela.rtype();
+        Ok((!matches!(rtype, R_ARM_NONE | R_ARM_V4BX)).then_some(rtype))
+    }
+
+    /// A pointer-sized absolute word: base-relative in a PIC image,
+    /// symbolic against an import. TARGET1 is ABS32 on Linux; it is what
+    /// `.init_array` entries use.
+    #[inline(always)]
+    fn absolute(&self, rtype: u32) -> bool {
+        matches!(rtype, R_ARM_ABS32 | R_ARM_TARGET1)
+    }
+
+    #[inline(always)]
+    fn scan(&mut self, rtype: u32, s: &Site<'_>, _: &mut (), out: &mut Demands) -> Result<usize> {
+        let shared = s.shared();
+        match rtype {
+            // Bound by the loader, as aarch64's ABS64: no copy and no
+            // canonical PLT for a word it can simply fill in.
+            R_ARM_ABS32 | R_ARM_TARGET1 => out.absolute_word(s),
+            // A symbol's address built in registers: no dynamic relocation
+            // can patch a MOVW/MOVT pair.
+            R_ARM_MOVW_ABS_NC | R_ARM_MOVT_ABS | R_ARM_THM_MOVW_ABS_NC | R_ARM_THM_MOVT_ABS => {
+                out.absolute_field(s, shared || self.pie, rtype_name)?;
             }
-            let (si, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
-            let dso = with_flag(gflags, gidx, GF_DYNAMIC);
-            let interposable = with_flag(gflags, gidx, GF_INTERPOSABLE);
-            if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
-                itargets.push(t);
+            // `.ARM.extab`'s pointer to the personality routine: code,
+            // reached through a PLT entry wherever the loader binds it.
+            R_ARM_PREL31 => out.call(s),
+            // PC-relative references: an import reached this way from an
+            // executable needs a canonical PLT or a copy.
+            R_ARM_REL32
+            | R_ARM_MOVW_PREL_NC
+            | R_ARM_MOVT_PREL
+            | R_ARM_THM_MOVW_PREL_NC
+            | R_ARM_THM_MOVT_PREL => {
+                out.import_if(s.dso().filter(|_| !shared), ImportKind::Direct);
             }
-            match rtype {
-                // A pointer-sized absolute word: base-relative in a PIC image,
-                // symbolic against an import. TARGET1 is ABS32 on Linux; it
-                // is what `.init_array` entries use.
-                R_ARM_ABS32 | R_ARM_TARGET1 => {
-                    absolute.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
-                    // Bound by the loader, as aarch64's ABS64: no copy and no
-                    // canonical PLT for a word it can simply fill in.
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::AbsRef));
-                    }
-                }
-                // A symbol's address built in registers: no dynamic
-                // relocation can patch a MOVW/MOVT pair, so a PIC image
-                // cannot use one on anything that moves with the load
-                // address. An executable gets a canonical PLT or copy for an
-                // import, as for any direct reference.
-                R_ARM_MOVW_ABS_NC | R_ARM_MOVT_ABS | R_ARM_THM_MOVW_ABS_NC | R_ARM_THM_MOVT_ABS => {
-                    if (shared || pie) && target_moves(obj, gflags, gidx, si) {
-                        return Err(pic_error(
-                            bald_elf_arm::rtype_name,
-                            obj,
-                            rtype,
-                            si,
-                            "cannot be used in a position-independent output",
-                        ));
-                    }
-                    if let Some(g) = dso {
-                        imports.push((g, ImportKind::Direct));
-                        imports.push((g, ImportKind::AbsRef));
-                    }
-                }
-                // `.ARM.extab`'s pointer to the personality routine: code,
-                // reached through a PLT entry wherever the loader binds it.
-                R_ARM_PREL31 => {
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::PltCall));
-                    }
-                }
-                // PC-relative references: an import reached this way from an
-                // executable needs a canonical PLT or a copy.
-                R_ARM_REL32
-                | R_ARM_MOVW_PREL_NC
-                | R_ARM_MOVT_PREL
-                | R_ARM_THM_MOVW_PREL_NC
-                | R_ARM_THM_MOVT_PREL => {
-                    if let Some(g) = dso.filter(|_| !shared) {
-                        imports.push((g, ImportKind::Direct));
-                    }
-                }
-                // Calls and tail calls: through the PLT to an import or to an
-                // export of this library the loader may interpose.
-                R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP24 => {
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::PltCall));
-                    }
-                }
-                // GOT-relative loads of an address. TARGET2 is GOT_PREL on
-                // Linux: the typeinfo pointers of `.ARM.extab`.
-                R_ARM_GOT_PREL | R_ARM_GOT_BREL | R_ARM_TARGET2 => {
-                    keys.push(GotEntry::Addr(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Got));
-                    }
-                }
-                R_ARM_TLS_GD32 => {
-                    keys.push(GotEntry::TlsIndex(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                R_ARM_TLS_LDM32 => keys.push(GotEntry::TlsLdIndex),
-                R_ARM_TLS_IE32 => {
-                    keys.push(GotEntry::TpOff(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                // TLS descriptors: kept in a shared library, relaxed in an
-                // executable to initial-exec for a thread-local the loader
-                // places and to local-exec otherwise. The literal word
-                // (GOTDESC) anchors the slot; the call names the same one.
-                R_ARM_TLS_GOTDESC => {
-                    if shared {
-                        keys.push(GotEntry::TlsDesc(target_of(gidx, target)));
-                    } else if interposable.is_some() {
-                        keys.push(GotEntry::TpOff(target_of(gidx, target)));
-                    }
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                R_ARM_TLS_LE32 if shared => {
-                    return Err(bald_error::unsupported(format!(
-                        "{}: R_ARM_TLS_LE32 against `{}` cannot be used in a shared \
-                         library; recompile with -fPIC",
-                        obj.name,
-                        String::from_utf8_lossy(obj.sym_name(&obj.symbols[si])),
-                    )));
-                }
-                R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL | R_ARM_TLS_LE32 | R_ARM_TLS_LDO32
-                | R_ARM_GOTOFF32 | R_ARM_BASE_PREL | R_ARM_THM_JUMP19 | R_ARM_THM_JUMP11
-                | R_ARM_THM_JUMP8 => {}
-                other => {
-                    return Err(bald_error::unsupported(format!(
-                        "{}: {} is not supported for 32-bit ARM",
-                        obj.name,
-                        bald_elf_arm::rtype_name(other)
-                    )));
-                }
+            // Calls and tail calls: through the PLT to an import or to an
+            // export of this library the loader may interpose.
+            R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP24 => {
+                out.call(s);
+            }
+            // GOT-relative loads of an address. TARGET2 is GOT_PREL on
+            // Linux: the typeinfo pointers of `.ARM.extab`.
+            R_ARM_GOT_PREL | R_ARM_GOT_BREL | R_ARM_TARGET2 => out.got_address(s),
+            R_ARM_TLS_GD32 => out.tls_index(s),
+            R_ARM_TLS_LDM32 => out.got.push(GotEntry::TlsLdIndex),
+            R_ARM_TLS_IE32 => out.tp_offset(s),
+            // TLS descriptors. The literal word (GOTDESC) anchors the slot;
+            // the call names the same one.
+            R_ARM_TLS_GOTDESC => out.tls_descriptor(s),
+            R_ARM_TLS_LE32 if shared => {
+                return Err(bald_error::unsupported(format!(
+                    "{}: R_ARM_TLS_LE32 against `{}` cannot be used in a shared \
+                     library; recompile with -fPIC",
+                    s.cx.obj.name,
+                    s.symbol_name(),
+                )));
+            }
+            R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL | R_ARM_TLS_LE32 | R_ARM_TLS_LDO32
+            | R_ARM_GOTOFF32 | R_ARM_BASE_PREL | R_ARM_THM_JUMP19 | R_ARM_THM_JUMP11
+            | R_ARM_THM_JUMP8 => {}
+            other => {
+                return Err(bald_error::unsupported(format!(
+                    "{}: {} is not supported for 32-bit ARM",
+                    s.cx.obj.name,
+                    rtype_name(other)
+                )));
             }
         }
+        Ok(0)
     }
-    Ok(ScanResult::deduped_from(keys, itargets, imports, absolute))
 }
