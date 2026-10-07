@@ -6142,10 +6142,12 @@ dependencies = [
  "anyhow",
  "bald-aarch64-got-relax",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc-scan",
+ "bald-reloc-scan-loop",
 ]
 
 [[package]]
