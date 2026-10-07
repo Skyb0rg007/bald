@@ -219,6 +219,9 @@ def main():
     parser.add_argument("--workload", action="append", metavar="NAME",
                         help="run only this workload (repeatable); a subset run is a quick "
                         "check, and its report lists just the workloads it ran")
+    parser.add_argument("--exclude-workload", action="append", default=[], metavar="NAME",
+                        help="leave this workload out (repeatable), as a host that cannot "
+                        "measure it fairly does; the report records it as excluded")
     parser.add_argument("--runtime-library-dir", action="append", type=Path, default=[],
                         metavar="DIR",
                         help="extra library directory for executing outputs (repeatable); "
@@ -237,6 +240,10 @@ def main():
         if unknown:
             parser.error(f"unknown workloads for suite {args.suite}: {', '.join(unknown)}")
         workloads = [name for name in workloads if name in args.workload]
+    unknown = sorted(set(args.exclude_workload) - set(SUITES[args.suite]))
+    if unknown:
+        parser.error(f"unknown workloads for suite {args.suite}: {', '.join(unknown)}")
+    workloads = [name for name in workloads if name not in args.exclude_workload]
     bins = {"bald": str(args.bald.resolve())}
     for value in args.rival:
         name, path = value.split("=", 1)
@@ -266,6 +273,7 @@ def main():
         "crel_capability": capabilities,
         "suite": args.suite,
         "workloads": workloads,
+        "excluded_workloads": sorted(args.exclude_workload),
         "expected_cells": len(workloads) * 4,
         "failures": {},
         "reference": {"path": reference_binary, "sha256": sha256(Path(reference_binary))},

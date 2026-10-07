@@ -1,18 +1,20 @@
 #!/bin/bash
-# A qualification run on one host: the Mold README suite SESSIONS times (2
-# on the reference host, 1 on a second host; see BENCHMARKS.md), then the
-# canonical scorecard once. Each step waits until no cargo or rustc has run
-# for a minute, and a suite whose workloads were discarded for compiler
+# A qualification run on one host: the Mold README suite, then the canonical
+# scorecard. A routine run is one session per host; a run whose results are
+# published adds a second suite session on the reference host (SESSIONS=2;
+# see BENCHMARKS.md). Each step waits until no cargo or rustc has run for a
+# minute, and a suite whose workloads were discarded for compiler
 # interference is resumed, up to eight attempts.
 #
 #   scripts/bench-qualify.sh OUT_DIR BALD MOLD INPUTS REFERENCE [suite options...]
 #
-# SESSIONS (default 2) sets the session count, SCORECARD=0 skips the
+# SESSIONS (default 1) sets the suite session count, SCORECARD=0 skips the
 # scorecard and SCORECARD_PYTHON (default python3) runs it. Suite options
-# pass through, e.g. --settle 1.5 or --runtime-library-dir DIR.
+# pass through, e.g. on the i9: --settle 1.5 --runtime-library-dir DIR
+# --exclude-workload tensorflow-debug.
 set -u
 if [ $# -lt 5 ]; then
-    sed -n 2,13p "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n 2,15p "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
 fi
 OUT=$1 BALD=$2 MOLD=$3 INPUTS=$4 REFERENCE=$5
@@ -25,7 +27,7 @@ quiet() {
         sleep 5
     done
 }
-for session in $(seq 1 "${SESSIONS:-2}"); do
+for session in $(seq 1 "${SESSIONS:-1}"); do
     dir=$OUT/session$session
     mkdir -p "$dir/out"
     json=$dir/suite.json

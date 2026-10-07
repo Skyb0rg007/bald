@@ -89,11 +89,16 @@ LLD.
   each link for as long as the previous link ran, up to that cap (the
   ClickHouse investigation used 1.5 s); a short link earns a short pause. It
   is off by default, as that effect slows only the link that follows.
-- On the reference host (devbox), a large-C++ result must hold in two
-  independent sessions, ideally one after a reboot; publish both and their
+- A published large-C++ result must hold in two independent sessions on the
+  reference host (devbox), ideally one after a reboot; publish both and their
   spread rather than the better one. A second host (the i9) runs one session
-  as a cross-host check, and the scorecard runs once per host.
-  `scripts/bench-qualify.sh` runs exactly that.
+  as a cross-host check, and the scorecard runs once per host. Routine runs
+  that judge a change are one session per host. `scripts/bench-qualify.sh`
+  runs a host's share (`SESSIONS=2` for publication on devbox).
+- The i9 leaves TensorFlow debug out (`--exclude-workload`): its links with
+  an existing output are swap-bound there (8-15 s against about 4 s fresh),
+  which measures the host, not the linkers, and took half the session.
+  Devbox measures it.
 - Keep non-LTO, ThinLTO, full-LTO and unknown-LTO populations separate; there
   is no latency aggregate across them.
 - Report per-case losses. Report reused-output full links separately from

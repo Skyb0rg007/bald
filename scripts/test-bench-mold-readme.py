@@ -85,6 +85,14 @@ class MoldReadmeTests(unittest.TestCase):
         # The pause is the quiet-host measurement window, at least 0.05 s.
         self.assertEqual(pauses, [0.2, 1.5, 1.5, 0.05, 0.05])
 
+    def test_an_excluded_workload_is_left_out_and_recorded(self):
+        code, report, _ = self.run_matrix(extra=("--exclude-workload", "tensorflow-debug"))
+        self.assertEqual(code, 0)
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["excluded_workloads"], ["tensorflow-debug"])
+        self.assertEqual(report["expected_cells"], 80)
+        self.assertNotIn("tensorflow-debug", {c["key"].split(".ext4")[0] for c in report["cells"]})
+
     def test_reference_boundary_exceptions_are_limited_to_tensorflow(self):
         boundaries = {"__start_linkarr_upb_AllExts", "__stop_linkarr_upb_AllExts"}
         for workload in WORKLOADS:
@@ -152,7 +160,7 @@ class MoldReadmeTests(unittest.TestCase):
                         validate_crel_support("reference", {})
 
     def run_matrix(self, failing=None, ratio=(2.0, 1.9, 2.1), atomic_replacement=False,
-                   resume=False, rerun=False):
+                   resume=False, rerun=False, extra=()):
         runner = load_runner()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -190,7 +198,7 @@ class MoldReadmeTests(unittest.TestCase):
             argv = ["bench", "--inputs", str(inputs), "--bald", sys.executable,
                     "--rival", "mold=" + sys.executable, "--reference", sys.executable,
                     "--output-root", str(root), "--json", str(report_path),
-                    "--require-wins"]
+                    "--require-wins", *extra]
             with contextlib.ExitStack() as stack:
                 for name, value in {
                     "verify_inventory": lambda *a: "pinned",
