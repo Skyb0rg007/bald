@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fuzz").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/fuzz")
+        .join(name)
 }
 
 fn assert_rejected(out: &Output, expected: &str) {
@@ -32,7 +34,15 @@ fn mach_o_symbol_outside_its_section_is_rejected() {
         ("x86_64", "macho-x86_64-symbol-outside-section.o"),
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "-arch", arch, "-platform_version", "macos", "11.0", "11.0"])
+            .args([
+                "--no-fork",
+                "-arch",
+                arch,
+                "-platform_version",
+                "macos",
+                "11.0",
+                "11.0",
+            ])
             .args(["-dylib", "-undefined", "dynamic_lookup", "-o"])
             .arg(dir.path().join(format!("{arch}.dylib")))
             .arg(fixture(object))

@@ -333,11 +333,11 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>) {
         // `r_symbolnum` — the same field a section-based relocation uses
         // for its section index. Rewriting it as if it were an index
         // corrupts the addend, so it is tracked and skipped here.
-        let mut pend: Option<(usize, u64)> = None;
+        let mut pend: Option<(usize, i64)> = None;
         for i in 0..fixed.len() {
             let r = fixed[i];
             if r.r_type() == ARM64_RELOC_ADDEND {
-                pend = Some((i, r.symbolnum() as u64));
+                pend = Some((i, r.arm64_addend()));
                 continue;
             }
             // Consumed whether or not this entry is one we renumber.
@@ -366,7 +366,8 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>) {
             // (clang names the target of such a pair with an EXTERN
             // relocation in every case observed, so this arm is defensive.)
             let target = match addend {
-                Some((_, a)) => a,
+                // A negative addend points before the section: its first piece.
+                Some((_, a)) => u64::try_from(a).unwrap_or(0),
                 None => field_at(r.r_address as usize, r.field_width())
                     .unwrap_or(old[ts].addr)
                     .saturating_sub(old[ts].addr),
@@ -378,7 +379,8 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>) {
             // The addend was measured from the whole section's base; the
             // relocation now names a piece that starts later.
             if let Some((ai, a)) = addend {
-                let rebased = a.saturating_sub(start) as u32;
+                // Stored back as the signed 24-bit field it came from.
+                let rebased = (a - start as i64) as u32 & 0x00ff_ffff;
                 fixed[ai].r_info = with_symbolnum(fixed[ai].r_info, rebased);
             }
         }

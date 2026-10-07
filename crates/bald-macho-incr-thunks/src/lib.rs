@@ -46,7 +46,7 @@ pub fn redirect(
         for relocation in &atom.relocs {
             let r_type = relocation.r_type();
             if r_type == ARM64_RELOC_ADDEND {
-                addend = i64::from((relocation.symbolnum() as i32) << 8 >> 8);
+                addend = relocation.arm64_addend();
                 continue;
             }
             let pending = std::mem::take(&mut addend);

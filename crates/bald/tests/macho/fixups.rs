@@ -458,3 +458,51 @@ fn universal_archive_input_resolves_through_the_targets_slice() {
         );
     }
 }
+
+/// `ARM64_RELOC_ADDEND` holds a signed 24-bit addend. The fixture is
+/// `adrp x0, _arr-16@PAGE; add x0, x0, _arr-16@PAGEOFF`, whose ADDEND records
+/// were rewritten to the form LLVM intends (LLVM 18's assembler writes a
+/// negative addend into the whole word, an invalid type 15). `ld64.lld`
+/// resolves it to `_arr - 16`; read as unsigned it lands 16 MiB past `_arr`.
+#[test]
+fn negative_arm64_addend_is_sign_extended() {
+    let object = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/macho-arm64-negative-addend.o"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("negative.dylib");
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args([
+                "--no-fork",
+                "-arch",
+                "arm64",
+                "-platform_version",
+                "macos",
+                "11.0",
+                "11.0",
+            ])
+            .args(["-dylib", "-o"])
+            .arg(&out)
+            .arg(object)
+            .env("BALD_CACHE", "0"),
+        "link the negative-addend object",
+    );
+    let image = std::fs::read(&out).unwrap();
+    let symbols = symbol_table(&image);
+    let address = |name: &str| {
+        symbols
+            .iter()
+            .find(|symbol| symbol.name == name)
+            .unwrap_or_else(|| panic!("{name} missing"))
+            .n_value
+    };
+    let (f, arr) = (address("_f"), address("_arr"));
+    let code = read_at_vmaddr(&image, f, 8).unwrap();
+    let adrp = u32::from_le_bytes(code[..4].try_into().unwrap());
+    let add = u32::from_le_bytes(code[4..].try_into().unwrap());
+    let pages = (((adrp >> 5) & 0x7ffff) << 2 | (adrp >> 29) & 3) as i64;
+    let page = (f & !0xfff).wrapping_add_signed((pages << 43 >> 43) << 12);
+    assert_eq!(page + u64::from((add >> 10) & 0xfff), arr - 16);
+}

@@ -503,6 +503,11 @@ impl RelocationInfo {
     pub fn symbolnum(&self) -> u32 {
         self.r_info & 0x00ff_ffff
     }
+    /// An `ARM64_RELOC_ADDEND` record's addend, which `r_symbolnum` holds as
+    /// a signed 24-bit value: LLVM writes it so and ld64 and lld read it so.
+    pub fn arm64_addend(&self) -> i64 {
+        i64::from(((self.symbolnum() << 8) as i32) >> 8)
+    }
     pub fn pcrel(&self) -> bool {
         (self.r_info >> 24) & 1 != 0
     }

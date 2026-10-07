@@ -111,7 +111,7 @@ pub fn apply_relocs_arm64(
         let rtype = r.r_type();
 
         if rtype == ARM64_RELOC_ADDEND {
-            pending_addend = r.symbolnum() as i64;
+            pending_addend = r.arm64_addend();
             idx += 1;
             continue;
         }

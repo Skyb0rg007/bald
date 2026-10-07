@@ -204,7 +204,7 @@ fn add_section_dependencies(
     let mut addend = 0;
     for reloc in relocations {
         if arm64 && reloc.r_type() == ARM64_RELOC_ADDEND {
-            addend = u64::from(reloc.symbolnum());
+            addend = reloc.arm64_addend();
             continue;
         }
         let offset = std::mem::take(&mut addend);
@@ -226,7 +226,7 @@ fn add_section_dependencies(
                 // address is the target, and splitting keeps a section's
                 // atoms consecutive and in address order.
                 if offset != 0 && !symbol.is_ext() {
-                    let target = symbol.n_value.saturating_add(offset);
+                    let target = symbol.n_value.saturating_add_signed(offset);
                     let first = &object.sections[section.index()];
                     let holder = (section.index()..object.sections.len())
                         .take_while(|&index| {
