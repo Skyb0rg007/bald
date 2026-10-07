@@ -73,6 +73,7 @@ dependencies = [
  "bald-pool",
  "bald-pool-policy",
  "bald-process-lifetime",
+ "bald-relink-args",
  "bald-reproduce",
  "bald-response",
  "bald-run-wrapper",
@@ -5999,6 +6000,13 @@ version = "0.1.0"
 [[package]]
 name = "bald-ragged-table"
 version = "0.1.0"
+
+[[package]]
+name = "bald-relink-args"
+version = "0.1.0"
+dependencies = [
+ "bald-input-name",
+]
 
 [[package]]
 name = "bald-reloc"

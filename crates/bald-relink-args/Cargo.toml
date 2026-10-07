@@ -1,0 +1,10 @@
+[package]
+name = "bald-relink-args"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-name = { path = "../bald-input-name" }
+
+[lints]
+workspace = true

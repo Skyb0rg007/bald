@@ -8,6 +8,7 @@ use bald_input_format::{Detection, InputFormat, detect_with_elf_arch};
 use bald_output_io::OutputTransaction;
 use bald_pool as pool;
 use bald_process_lifetime::ProcessLifetime;
+use bald_relink_args::hash_byte;
 use bald_response::Arguments;
 use bald_subprocess as subprocess;
 use bald_timing::Timer;
@@ -176,12 +177,9 @@ fn run() -> std::result::Result<(), CliFailure> {
                     .map(|(_, to)| to.clone())
             }))
         };
-    // Rust gives every codegen object a fresh hash-bearing path after an
-    // edit, so a second identity replaces direct input path tokens with a
-    // marker. The cache still proves every renamed file's bytes; this identity
-    // only proves that non-file arguments and input positions stayed fixed.
-    // The hashes key only the relink cache, and hashing a large command line
-    // costs milliseconds (Chrome: 1.9 MB), so skip it when the cache is off.
+    // The argument hashes key only the relink cache, and hashing a large
+    // command line costs milliseconds (Chrome: 1.9 MB), so skip it when the
+    // cache is off.
     let cache_mode = bald_env::cache();
     let hash_arguments = !matches!(cache_mode, bald_env::CacheMode::Disabled);
     let exe_arg_identity = hash_arguments
@@ -200,89 +198,6 @@ fn run() -> std::result::Result<(), CliFailure> {
                 [m.file_size(), m.last_write_time() * 100, m.creation_time()]
             }
         });
-    let (args_hash, rename_args_hash, stable_args_hash, churn_args_hash) = if !hash_arguments {
-        (0, 0, 0, 0)
-    } else {
-        let mut strict = 0xCBF2_9CE4_8422_2325u64;
-        let mut rename = strict;
-        // Direct inputs by their stable names: renames only rustc's
-        // per-link temporary directory, which a PE link names stably.
-        let mut stable = strict;
-        // The stable names without rustc's codegen-unit objects, whose set
-        // changes as it repartitions a crate: a PE patch adds and removes
-        // those objects itself.
-        let mut churn = strict;
-        let mut direct_inputs = direct_input_paths(&parsed.common.inputs);
-        let mut next_direct = direct_inputs.next();
-        for a in &argv {
-            // GCC's driver passes the LTO plugin a fresh temp path every
-            // invocation (-plugin-opt=-fresolution=/tmp/ccXXXXXX.res). The
-            // resolution file is an output for the driver, not an input to
-            // the link (and real LTO vetoes the fast paths anyway), so it
-            // must not churn the args identity.
-            if a.starts_with("-plugin-opt=-fresolution=") {
-                continue;
-            }
-            // Neither changes the output: --stats must not make a relink full.
-            if matches!(&a[..], "--stats" | "--no-fork") {
-                continue;
-            }
-            let is_direct = next_direct
-                .is_some_and(|input| input.as_ptr() == a.as_ptr() && input.len() == a.len());
-            if is_direct {
-                next_direct = direct_inputs.next();
-            }
-            for &b in a.as_bytes() {
-                hash_byte(&mut strict, b);
-            }
-            let named = if is_direct {
-                bald_input_name::stable_input_name(a)
-            } else {
-                std::borrow::Cow::Borrowed(&a[..])
-            };
-            for &b in named.as_bytes() {
-                hash_byte(&mut stable, b);
-            }
-            hash_byte(&mut stable, 0);
-            if !(is_direct && named.ends_with(".rcgu.o")) {
-                for &b in named.as_bytes() {
-                    hash_byte(&mut churn, b);
-                }
-                hash_byte(&mut churn, 0);
-            }
-            if is_direct {
-                // 0xff cannot occur in a UTF-8 command argument, so this is
-                // unambiguous with a literal path. Input count and position
-                // remain represented by one marker and terminator per token.
-                hash_byte(&mut rename, 0xff);
-            } else {
-                for &b in a.as_bytes() {
-                    hash_byte(&mut rename, b);
-                }
-            }
-            hash_byte(&mut strict, 0);
-            hash_byte(&mut rename, 0);
-        }
-        // Include the linker executable's size and mtime so upgrades invalidate
-        // cached output. As with input files, identical size and mtime are
-        // indistinguishable within the cache's stat-based trust boundary.
-        if let Some(identity) = exe_arg_identity {
-            for v in identity {
-                for b in v.to_le_bytes() {
-                    hash_byte(&mut strict, b);
-                    hash_byte(&mut rename, b);
-                    hash_byte(&mut stable, b);
-                    hash_byte(&mut churn, b);
-                }
-            }
-        }
-        (
-            strict ^ parsed.elf.dynamic.aux_hash,
-            rename ^ parsed.elf.dynamic.aux_hash,
-            stable ^ parsed.elf.dynamic.aux_hash,
-            churn ^ parsed.elf.dynamic.aux_hash,
-        )
-    };
     // RUSAGE_SELF resets in a forked child while the phase wall clock starts
     // at process entry, so capture pre-fork usage for the first phase.
     let capture_resources = parsed.common.stats || parsed.common.time_trace.is_some();
@@ -515,49 +430,60 @@ fn run() -> std::result::Result<(), CliFailure> {
             1,
         )
     })?;
-    let (args_hash, rename_args_hash, churn_args_hash) =
-        if matches!(input_format, InputFormat::Coff | InputFormat::Macho) {
-            let (mut strict, mut rename) = if input_format == InputFormat::Coff {
-                (args_hash, stable_args_hash)
-            } else {
-                (args_hash, rename_args_hash)
-            };
-            let mut churn = churn_args_hash;
-            // Native worker discovery depends on the search environment even
-            // with an explicit libLTO. File probes cover installation/replacement.
-            for value in [
-                Some(std::ffi::OsString::from(
-                    if input_format == InputFormat::Coff {
-                        "PE-relink-v1"
-                    } else {
-                        "MachO-relink-v1"
-                    },
-                )),
-                std::env::var_os("PATH"),
-                std::env::var_os("BALD_LTO_ADAPTER"),
-                std::env::current_exe().ok().map(|p| p.into_os_string()),
-                std::env::current_dir().ok().map(|p| p.into_os_string()),
-                (input_format == InputFormat::Coff && !parsed.pe.ignore_env)
-                    .then(|| std::env::var_os("LIB"))
-                    .flatten(),
-            ] {
-                if let Some(value) = value {
-                    for &b in value.as_encoded_bytes() {
-                        hash_byte(&mut strict, b);
-                        hash_byte(&mut rename, b);
-                        hash_byte(&mut churn, b);
-                    }
-                }
-                hash_byte(&mut strict, 0);
-                hash_byte(&mut rename, 0);
-                hash_byte(&mut churn, 0);
-            }
-            // PE PDB module names include input paths, so the only renames a
-            // PE relink accepts are those its stable input names hide.
-            (strict, rename, churn)
+    let pe_or_macho = matches!(input_format, InputFormat::Coff | InputFormat::Macho);
+    let hashes = if hash_arguments {
+        bald_relink_args::argument_hashes(
+            &argv,
+            direct_input_paths(&parsed.common.inputs),
+            exe_arg_identity,
+            parsed.elf.dynamic.aux_hash,
+            pe_or_macho,
+        )
+    } else {
+        bald_relink_args::ArgumentHashes::default()
+    };
+    let (args_hash, rename_args_hash, churn_args_hash) = if pe_or_macho {
+        let (mut strict, mut rename) = if input_format == InputFormat::Coff {
+            (hashes.strict, hashes.stable)
         } else {
-            (args_hash, rename_args_hash, 0)
+            (hashes.strict, hashes.rename)
         };
+        let mut churn = hashes.churn;
+        // Native worker discovery depends on the search environment even
+        // with an explicit libLTO. File probes cover installation/replacement.
+        for value in [
+            Some(std::ffi::OsString::from(
+                if input_format == InputFormat::Coff {
+                    "PE-relink-v1"
+                } else {
+                    "MachO-relink-v1"
+                },
+            )),
+            std::env::var_os("PATH"),
+            std::env::var_os("BALD_LTO_ADAPTER"),
+            std::env::current_exe().ok().map(|p| p.into_os_string()),
+            std::env::current_dir().ok().map(|p| p.into_os_string()),
+            (input_format == InputFormat::Coff && !parsed.pe.ignore_env)
+                .then(|| std::env::var_os("LIB"))
+                .flatten(),
+        ] {
+            if let Some(value) = value {
+                for &b in value.as_encoded_bytes() {
+                    hash_byte(&mut strict, b);
+                    hash_byte(&mut rename, b);
+                    hash_byte(&mut churn, b);
+                }
+            }
+            hash_byte(&mut strict, 0);
+            hash_byte(&mut rename, 0);
+            hash_byte(&mut churn, 0);
+        }
+        // PE PDB module names include input paths, so the only renames a
+        // PE relink accepts are those its stable input names hide.
+        (strict, rename, churn)
+    } else {
+        (hashes.strict, hashes.rename, 0)
+    };
     let cache_session = if input_format != InputFormat::Coff || parsed.elf.linking.incremental {
         bald_input_cache_state::open_for_output(
             link_storage,
@@ -722,11 +648,6 @@ fn run() -> std::result::Result<(), CliFailure> {
         }
     }
     Ok(())
-}
-
-/// One FNV-1a step.
-fn hash_byte(h: &mut u64, b: u8) {
-    *h = (*h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
 }
 
 #[cold]

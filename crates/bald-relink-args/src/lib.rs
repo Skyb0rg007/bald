@@ -1,0 +1,139 @@
+//! The command-line identities that key the relink cache.
+
+/// FNV-1a over one byte.
+#[inline]
+pub fn hash_byte(h: &mut u64, b: u8) {
+    *h = (*h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ArgumentHashes {
+    /// Every argument as given.
+    pub strict: u64,
+    /// Direct input paths replaced by a marker: Rust gives every codegen
+    /// object a fresh hash-bearing path after an edit. The cache still proves
+    /// every renamed file's bytes; this identity only proves that non-file
+    /// arguments and input positions stayed fixed.
+    pub rename: u64,
+    /// Direct inputs by their stable names: renames only rustc's per-link
+    /// temporary directory, which a PE link names stably. Zero unless asked.
+    pub stable: u64,
+    /// The stable names without rustc's codegen-unit objects, whose set
+    /// changes as it repartitions a crate: a PE patch adds and removes those
+    /// objects itself. Zero unless asked.
+    pub churn: u64,
+}
+
+/// Hash `argv` for the relink cache. `direct_inputs` are the direct input
+/// path arguments, in order, borrowed from `argv` itself. `exe_identity`
+/// (the linker executable's size and times) invalidates cached output on an
+/// upgrade. Only PE and Mach-O links read the stable and churn identities,
+/// and naming every input stably is most of their cost, so they are computed
+/// only when `stable_names` is set.
+pub fn argument_hashes<'a>(
+    argv: &[&'a str],
+    mut direct_inputs: impl Iterator<Item = &'a str>,
+    exe_identity: Option<[u64; 3]>,
+    aux_hash: u64,
+    stable_names: bool,
+) -> ArgumentHashes {
+    let mut strict = 0xCBF2_9CE4_8422_2325u64;
+    let mut rename = strict;
+    let mut stable = strict;
+    let mut churn = strict;
+    let mut next_direct = direct_inputs.next();
+    for a in argv {
+        // GCC's driver passes the LTO plugin a fresh temp path every
+        // invocation (-plugin-opt=-fresolution=/tmp/ccXXXXXX.res). The
+        // resolution file is an output for the driver, not an input to the
+        // link (and real LTO vetoes the fast paths anyway), so it must not
+        // churn the args identity.
+        if a.starts_with("-plugin-opt=-fresolution=") {
+            continue;
+        }
+        // Neither changes the output: --stats must not make a relink full.
+        if matches!(&a[..], "--stats" | "--no-fork") {
+            continue;
+        }
+        let is_direct =
+            next_direct.is_some_and(|input| input.as_ptr() == a.as_ptr() && input.len() == a.len());
+        if is_direct {
+            next_direct = direct_inputs.next();
+        }
+        if is_direct {
+            for &b in a.as_bytes() {
+                hash_byte(&mut strict, b);
+            }
+            // 0xff cannot occur in a UTF-8 command argument, so this is
+            // unambiguous with a literal path. Input count and position
+            // remain represented by one marker and terminator per token.
+            hash_byte(&mut rename, 0xff);
+        } else {
+            // One walk feeds both: the two chains run side by side.
+            for &b in a.as_bytes() {
+                hash_byte(&mut strict, b);
+                hash_byte(&mut rename, b);
+            }
+        }
+        hash_byte(&mut strict, 0);
+        hash_byte(&mut rename, 0);
+        if stable_names {
+            let named = if is_direct {
+                bald_input_name::stable_input_name(a)
+            } else {
+                std::borrow::Cow::Borrowed(*a)
+            };
+            for &b in named.as_bytes() {
+                hash_byte(&mut stable, b);
+            }
+            hash_byte(&mut stable, 0);
+            if !(is_direct && named.ends_with(".rcgu.o")) {
+                for &b in named.as_bytes() {
+                    hash_byte(&mut churn, b);
+                }
+                hash_byte(&mut churn, 0);
+            }
+        }
+    }
+    // As with input files, identical size and mtime are indistinguishable
+    // within the cache's stat-based trust boundary.
+    for v in exe_identity.into_iter().flatten() {
+        for b in v.to_le_bytes() {
+            hash_byte(&mut strict, b);
+            hash_byte(&mut rename, b);
+            hash_byte(&mut stable, b);
+            hash_byte(&mut churn, b);
+        }
+    }
+    let mut hashes = ArgumentHashes {
+        strict: strict ^ aux_hash,
+        rename: rename ^ aux_hash,
+        stable: stable ^ aux_hash,
+        churn: churn ^ aux_hash,
+    };
+    if !stable_names {
+        (hashes.stable, hashes.churn) = (0, 0);
+    }
+    hashes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renamed_inputs_keep_the_rename_identity() {
+        let a = ["-o", "out", "/t/deps/x.abc.rcgu.o", "--stats"];
+        let b = ["-o", "out", "/t/deps/x.def.rcgu.o"];
+        let hash = |argv: &[&str], stable| {
+            argument_hashes(argv, std::iter::once(argv[2]), Some([1, 2, 3]), 7, stable)
+        };
+        let (ha, hb) = (hash(&a, true), hash(&b, true));
+        assert_ne!(ha.strict, hb.strict);
+        assert_eq!(ha.rename, hb.rename);
+        // Without stable names, the PE-only identities stay off.
+        let plain = hash(&a, false);
+        assert_eq!((plain.strict, plain.rename), (ha.strict, ha.rename));
+        assert_eq!((plain.stable, plain.churn), (0, 0));
+    }
+}
