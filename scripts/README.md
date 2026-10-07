@@ -35,6 +35,7 @@ paths, and the filename prefixes are the catalog (see [Families](#families)).
 | Full differential fuzzing | `scripts/difftest.py` | Randomized ELF comparison with the reference linker. |
 | Fuzz Mach-O and COFF links end to end | `scripts/fuzz-link-inputs.py BALD OUT --seconds 600` | Mutates clang-built Mach-O (arm64, x86-64) and COFF/CodeView (x64, ARM64) objects and links them; panics, signals and hangs land in `OUT/findings/` with a replay script. Use a build with `-C overflow-checks=on -C debug-assertions=on` to catch silent wraparound. |
 | Check a Mach-O link's relocations | `scripts/verify-macho-relocs.py OUTPUT MAP` | Decodes every relocated instruction and pointer in the output (link with `-map MAP`) and checks it reaches its target, accepting ld64-style rewrites; shares no code with Bald. `test-verify-macho-relocs.py` runs it over a C/C++ corpus in `test-all.sh`. |
+| Check a PE link's relocations | `scripts/verify-coff-relocs.py IMAGE MAP [ARCHIVE...]` | The same for PE/COFF (x64, ARM64): link with `/lldmap:MAP /demangle:no`; checks every relocation, exception-table entry and base relocation. `test-verify-coff-relocs.py` runs it over a C corpus in `test-all.sh`. |
 | Check relinks against full links | `python3 scripts/test-riscv-relink.py BALD`, `python3 scripts/test-wasm-relink.py BALD` | Seeded edit-and-relink cases; every null, patch or full relink must equal a scratch link byte for byte. Each catches the patch-path bugs it was checked against within its default 8 seeds. |
 
 ## PGO profiles

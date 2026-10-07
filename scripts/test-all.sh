@@ -89,6 +89,10 @@ echo "== Mach-O relocation verifier =="
 python3 scripts/test-verify-macho-relocs.py target/release/bald || exit 1
 echo
 
+echo "== PE relocation verifier =="
+python3 scripts/test-verify-coff-relocs.py target/release/bald || exit 1
+echo
+
 echo "== test suite =="
 # Capture Cargo's status immediately: later commands overwrite PIPESTATUS.
 # Without set -e, a failing pipeline still reaches the skip census below.
