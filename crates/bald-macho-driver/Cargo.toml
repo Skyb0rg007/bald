@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-output-stage = { path = "../bald-output-stage" }
 bald-output-retain = { path = "../bald-output-retain" }
 bald-macho-incr-place = { path = "../bald-macho-incr-place" }
 bald-macho-incr-linkedit = { path = "../bald-macho-incr-linkedit" }

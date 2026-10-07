@@ -407,7 +407,8 @@ mod tests {
         assert!(write_staged(&path, file, &writes).is_err());
         // The output's storage was reused: no output, and no working file.
         assert!(!path.exists());
-        assert!(!bald_output_stage::working_path(&path).unwrap().exists());
+        let working = bald_output_stage::working_path_of(&path, std::process::id());
+        assert!(!working.unwrap().exists());
     }
 
     #[test]

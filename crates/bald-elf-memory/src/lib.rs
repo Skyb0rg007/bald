@@ -74,6 +74,7 @@ pub fn compact_wide_arena(
 
 pub fn start_layout_prepopulate(
     inputs: &[Input<'_>],
+    output_transaction: &bald_output_io::OutputTransaction,
     output: &std::path::Path,
     relocatable: bool,
     gc_sections: bool,
@@ -96,7 +97,13 @@ pub fn start_layout_prepopulate(
     {
         let len = usize::try_from(metadata.len().min(8 << 30)).unwrap_or(usize::MAX & !4095);
         let workers = if len < 512 << 20 { 4 } else { 16 };
-        if let Some(prepared) = LayoutPrepopulate::start(output, (len, len), workers, false)? {
+        if let Some(prepared) = LayoutPrepopulate::start(
+            output_transaction.staging(),
+            output,
+            (len, len),
+            workers,
+            false,
+        )? {
             return Ok(Some(prepared));
         }
     }
@@ -153,7 +160,13 @@ pub fn start_layout_prepopulate(
         len / 4
     };
     let held = (len, held_mib.map_or(hold, |mib| mib << 20));
-    let prepared = LayoutPrepopulate::start(output, held, prepopulate_workers, !strip_debug)?;
+    let prepared = LayoutPrepopulate::start(
+        output_transaction.staging(),
+        output,
+        held,
+        prepopulate_workers,
+        !strip_debug,
+    )?;
     if let Some(prepared) = &prepared
         && held.1 == len
         && let Some(hold) = MEMORY_POLICY.fast_prepopulate_hold(len, gc_sections)

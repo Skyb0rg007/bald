@@ -69,8 +69,13 @@ pub fn finish_link_expanded<'link>(
         // Expansion exposes large archive-heavy links whose command line
         // did not provide enough separate inputs for the early estimate.
         let estimate = (total_file_bytes / 4 + (48 << 20)).min(2 << 30) as usize;
-        layout_prepopulate =
-            LayoutPrepopulate::start(&args.common.output, (estimate, estimate), 16, false)?;
+        layout_prepopulate = LayoutPrepopulate::start(
+            output_transaction.staging(),
+            &args.common.output,
+            (estimate, estimate),
+            16,
+            false,
+        )?;
     }
     let automatic_sparse_candidate = layout_prepopulate.is_none()
         && cfg!(target_os = "linux")
@@ -172,7 +177,12 @@ pub fn finish_link_expanded<'link>(
     });
     let mut early_sparse_prepopulate =
         if let Some(mib) = early_sparse_mib.filter(|_| layout_prepopulate.is_none()) {
-            LayoutPrepopulate::start_sparse(&args.common.output, mib << 20, sparse_workers)?
+            LayoutPrepopulate::start_sparse(
+                output_transaction.staging(),
+                &args.common.output,
+                mib << 20,
+                sparse_workers,
+            )?
         } else {
             None
         };
@@ -418,8 +428,12 @@ pub fn finish_link_expanded<'link>(
     {
         layout_prepopulate = early_sparse_prepopulate.take();
         if layout_prepopulate.is_none() {
-            layout_prepopulate =
-                LayoutPrepopulate::start_sparse(&args.common.output, mib << 20, sparse_workers)?;
+            layout_prepopulate = LayoutPrepopulate::start_sparse(
+                output_transaction.staging(),
+                &args.common.output,
+                mib << 20,
+                sparse_workers,
+            )?;
         }
     }
     drop(early_sparse_prepopulate);
@@ -612,7 +626,11 @@ pub fn finish_link_expanded<'link>(
     // --oformat binary: the ELF that was just written is the source of the
     // image, not the deliverable.
     if args.elf.optimization.oformat_binary {
-        bald_output_binary::write_binary_image(&args.common.output, &layout.sections.outsecs)?;
+        // Converted before the link publishes it, at its working file.
+        bald_output_binary::write_binary_image(
+            &output_transaction.resolve(&args.common.output),
+            &layout.sections.outsecs,
+        )?;
     }
     timer.phase("write");
     if args.elf.diagnostics.gdb_index || args.elf.diagnostics.separate_debug_file.is_some() {

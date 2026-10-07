@@ -22,16 +22,18 @@ fn prepared_existing_output_survives_abort_and_retains_its_inode() {
         return;
     };
     let inode = fs::metadata(&path).unwrap().ino();
+    let abandoned = OutputTransaction::default();
     drop(
-        LayoutPrepopulate::start(&path, (4 << 20, 4 << 20), 4, false)
+        LayoutPrepopulate::start(abandoned.staging(), &path, (4 << 20, 4 << 20), 4, false)
             .unwrap()
             .unwrap(),
     );
     assert_eq!(fs::read(&path).unwrap(), bytes);
-    let prepared = LayoutPrepopulate::start(&path, (4 << 20, 4 << 20), 4, false)
-        .unwrap()
-        .unwrap();
     let transaction = OutputTransaction::default();
+    let prepared =
+        LayoutPrepopulate::start(transaction.staging(), &path, (4 << 20, 4 << 20), 4, false)
+            .unwrap()
+            .unwrap();
     let (file, map, reused) = prepared.finish(&transaction).unwrap().unwrap();
     assert!(reused);
     assert_eq!(file.metadata().unwrap().ino(), inode);
@@ -45,14 +47,15 @@ fn preparation_rejects_replaced_output_without_deleting_replacement() {
     let Some(path) = existing_output(directory.path(), &[0x33; 8192]) else {
         return;
     };
-    let prepared = LayoutPrepopulate::start(&path, (8192, 8192), 2, false)
+    let transaction = OutputTransaction::default();
+    let prepared = LayoutPrepopulate::start(transaction.staging(), &path, (8192, 8192), 2, false)
         .unwrap()
         .unwrap();
     // Another process replaces the file being prepared.
-    let working = bald_output_stage::working_path(&path).unwrap();
+    let working = transaction.staging().working_path(&path).unwrap();
     fs::rename(&working, directory.path().join("old")).unwrap();
     fs::write(&working, b"replacement").unwrap();
-    assert!(prepared.finish(&OutputTransaction::default()).is_err());
+    assert!(prepared.finish(&transaction).is_err());
     assert_eq!(fs::read(&working).unwrap(), b"replacement");
     assert!(!path.exists(), "someone else's file was published");
 }

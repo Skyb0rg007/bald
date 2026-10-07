@@ -13,10 +13,16 @@ pub fn link<'link>(
     timer: &mut bald_timing::Timer,
 ) -> bald_error::Result<()> {
     let side_outputs = request.side_outputs();
+    let output_transaction = request.output_transaction;
     bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
     let result = link_inner(input_context, request, timer).with_kind(ErrorKind::MalformedInput);
     if result.is_ok() {
-        relink::record_outputs(input_context, cache_commit, &side_outputs);
+        relink::record_outputs(
+            input_context,
+            cache_commit,
+            output_transaction,
+            &side_outputs,
+        );
     }
     timer.phase("pe-cleanup");
     result

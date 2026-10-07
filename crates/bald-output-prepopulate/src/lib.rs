@@ -4,6 +4,7 @@
 
 use anyhow::{Context, Result, bail};
 use bald_output_io::OutputTransaction;
+use bald_output_stage::staging::Staging;
 use memmap2::MmapMut;
 use std::fs::OpenOptions;
 #[cfg(unix)]
@@ -20,6 +21,8 @@ pub struct LayoutPrepopulate {
     handle: Option<std::thread::JoinHandle<(std::fs::File, MmapMut)>>,
     /// The final path, until `finish` hands the output to a transaction.
     cleanup_path: Option<PathBuf>,
+    /// The staging of the link this output belongs to.
+    staging: Staging,
     /// Where the output is prepared (see `bald_output_stage`).
     working: PathBuf,
     identity: bald_output_stage::FileIdentity,
@@ -36,12 +39,13 @@ impl LayoutPrepopulate {
     /// Unsupported paths and filesystems retain the ordinary late-open path.
     /// A fresh output prepares no further than `limit` until `settle_at`.
     pub fn start(
+        staging: &Staging,
         path: &Path,
         (len, limit): (usize, usize),
         workers: usize,
         allow_tmpfs: bool,
     ) -> Result<Option<Self>> {
-        Self::start_impl(path, (len, limit), workers, true, allow_tmpfs)
+        Self::start_impl(staging, path, (len, limit), workers, true, allow_tmpfs)
     }
 
     /// Let preparation continue to `bytes`, typically the size the live
@@ -60,14 +64,20 @@ impl LayoutPrepopulate {
     }
 
     /// Sparse preparation, guarded by a generous free-space check.
-    pub fn start_sparse(path: &Path, len: usize, workers: usize) -> Result<Option<Self>> {
+    pub fn start_sparse(
+        staging: &Staging,
+        path: &Path,
+        len: usize,
+        workers: usize,
+    ) -> Result<Option<Self>> {
         if !cfg!(target_os = "linux") {
             return Ok(None);
         }
-        Self::start_impl(path, (len, len), workers, false, true)
+        Self::start_impl(staging, path, (len, len), workers, false, true)
     }
 
     fn start_impl(
+        staging: &Staging,
         path: &Path,
         (len, limit): (usize, usize),
         workers: usize,
@@ -78,10 +88,10 @@ impl LayoutPrepopulate {
         let _ = reserve;
         // Prepared at the working file, as `open_staged` opens it: an output
         // that may be reused is renamed there, else a fresh file is created.
-        let Some(working) = bald_output_stage::working_path(path) else {
+        let Some(working) = staging.working_path(path) else {
             return Ok(None);
         };
-        bald_output_stage::clear_leftovers(path, std::process::id());
+        staging.clear_leftovers(path, &working);
         let (file, reused) = match std::fs::symlink_metadata(path) {
             Ok(metadata) if metadata.is_dir() => return Ok(None),
             Ok(metadata)
@@ -93,16 +103,35 @@ impl LayoutPrepopulate {
                     return Ok(None);
                 };
                 if !bald_output_stage::reusable_handle(&file)
-                    || !bald_output_stage::may_overwrite(&file)
+                    || !staging.may_overwrite(&file)
                     || std::fs::rename(path, &working).is_err()
                 {
-                    return Self::fresh(path, working, (len, limit), workers, reserve, allow_tmpfs);
+                    return Self::fresh(
+                        staging,
+                        path,
+                        working,
+                        (len, limit),
+                        workers,
+                        reserve,
+                        allow_tmpfs,
+                    );
                 }
                 (file, true)
             }
-            _ => return Self::fresh(path, working, (len, limit), workers, reserve, allow_tmpfs),
+            _ => {
+                return Self::fresh(
+                    staging,
+                    path,
+                    working,
+                    (len, limit),
+                    workers,
+                    reserve,
+                    allow_tmpfs,
+                );
+            }
         };
         Self::prepare(
+            staging,
             path,
             working,
             file,
@@ -116,6 +145,7 @@ impl LayoutPrepopulate {
 
     /// Prepare a fresh working file for `path`.
     fn fresh(
+        staging: &Staging,
         path: &Path,
         working: PathBuf,
         span: (usize, usize),
@@ -129,6 +159,7 @@ impl LayoutPrepopulate {
         options.mode(0o755);
         match options.open(&working) {
             Ok(file) => Self::prepare(
+                staging,
                 path,
                 working,
                 file,
@@ -147,6 +178,7 @@ impl LayoutPrepopulate {
         reason = "the opened output and the preparation request stay explicit"
     )]
     fn prepare(
+        staging: &Staging,
         path: &Path,
         working: PathBuf,
         file: std::fs::File,
@@ -158,10 +190,10 @@ impl LayoutPrepopulate {
     ) -> Result<Option<Self>> {
         #[cfg(not(target_os = "linux"))]
         let _ = reserve;
-        bald_output_stage::stage(path, &working);
+        staging.stage(path, &working);
         let metadata = file.metadata()?;
         let identity = bald_output_stage::file_identity(&file, &metadata);
-        let cleanup = || abandon(path, &working, reused, identity);
+        let cleanup = || abandon(staging, path, &working, reused, identity);
         let Some(identity) = identity else {
             drop(file);
             cleanup();
@@ -260,6 +292,7 @@ impl LayoutPrepopulate {
             control,
             handle: Some(handle),
             cleanup_path: Some(path.to_owned()),
+            staging: staging.clone(),
             working,
             identity,
             streaming_supported: streaming_supported && !reused,
@@ -327,7 +360,13 @@ impl Drop for LayoutPrepopulate {
             drop(handle.join());
         }
         if let Some(path) = self.cleanup_path.take() {
-            abandon(&path, &self.working, self.reused, Some(self.identity));
+            abandon(
+                &self.staging,
+                &path,
+                &self.working,
+                self.reused,
+                Some(self.identity),
+            );
         }
     }
 }
@@ -335,12 +374,13 @@ impl Drop for LayoutPrepopulate {
 /// Undo an unused preparation: a reused output goes back, untouched, to
 /// `path`; a fresh working file is removed.
 fn abandon(
+    staging: &Staging,
     path: &Path,
     working: &Path,
     reused: bool,
     identity: Option<bald_output_stage::FileIdentity>,
 ) {
-    bald_output_stage::unstage(path);
+    staging.unstage(path);
     // Only ever this preparation's own file: another may have replaced it.
     let ours = |identity: bald_output_stage::FileIdentity| {
         std::fs::File::open(working).is_ok_and(|file| {

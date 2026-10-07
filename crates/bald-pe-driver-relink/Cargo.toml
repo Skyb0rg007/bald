@@ -5,7 +5,6 @@ edition.workspace = true
 
 [dependencies]
 rayon.workspace = true
-bald-output-stage = { path = "../bald-output-stage" }
 memmap2.workspace = true
 bald-pe-incr = { path = "../bald-pe-incr" }
 bald-input-name = { path = "../bald-input-name" }

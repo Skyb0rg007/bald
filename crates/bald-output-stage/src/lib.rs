@@ -10,21 +10,17 @@
 //! the old file aside first costs microseconds.
 
 pub mod cleanup;
+pub mod staging;
 
-use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-/// The working file for `path` in this process: `.<name>.bald-<pid>` beside
+/// The working file of `path` for the link process `pid`, or for the first
+/// of several links of `path` in one process: `.<name>.bald-<pid>` beside
 /// it, so links racing on one output each write their own, and the fork
 /// parent can name its child's without scanning the directory. A link and
 /// its parent both killed outright leave it behind, as mold leaves its
-/// `.<name>.<pid>`. `None` for a path without a file name.
-pub fn working_path(path: &Path) -> Option<PathBuf> {
-    working_path_of(path, std::process::id())
-}
-
-/// `working_path` for the link process `pid`.
+/// `.<name>.<pid>`. `None` for a path without a file name. See
+/// `staging::Staging::working_path`.
 pub fn working_path_of(path: &Path, pid: u32) -> Option<PathBuf> {
     suffixed(path, &format!(".bald-{pid}"))
 }
@@ -42,54 +38,38 @@ fn suffixed(path: &Path, suffix: &str) -> Option<PathBuf> {
     Some(path.with_file_name(name))
 }
 
-/// Outputs being written, from final path to working file.
-static STAGED: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
-
-fn staged() -> std::sync::MutexGuard<'static, Vec<(PathBuf, PathBuf)>> {
-    STAGED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// Record that `path` is being written at `working` until it is published.
-pub fn stage(path: &Path, working: &Path) {
-    let mut staged = staged();
-    staged.retain(|(final_path, previous)| {
-        let other = final_path != path;
-        if !other {
-            cleanup::forget(previous);
-        }
-        other
-    });
-    cleanup::remember(working);
-    staged.push((path.to_owned(), working.to_owned()));
-}
-
-pub fn unstage(path: &Path) {
-    staged().retain(|(final_path, working)| {
-        let other = final_path != path;
-        if !other {
-            cleanup::forget(working);
-        }
-        other
-    });
-}
-
-/// The file to open for `path` now: its working file while it is staged.
-/// Steps that reopen an output by name between writing and publishing (debug
-/// indexes, binary conversion, permissions, recorded identities) go through
-/// this.
-pub fn resolve(path: &Path) -> Cow<'_, Path> {
-    match staged().iter().find(|(final_path, _)| final_path == path) {
-        Some((_, working)) => Cow::Owned(working.clone()),
-        None => Cow::Borrowed(path),
+/// Where publishing `working` moves the previous output of `path` aside when
+/// it cannot swap the two: tagged like the working file (`<pid>` or
+/// `<pid>-<n>`), so two links of one output in one process never share it.
+fn aside_path(path: &Path, working: &Path) -> Option<PathBuf> {
+    let mut prefix = std::ffi::OsString::from(".");
+    prefix.push(path.file_name()?);
+    prefix.push(".bald-");
+    let tag = working
+        .file_name()
+        .and_then(|name| name.to_str())
+        .zip(prefix.to_str())
+        .and_then(|(name, prefix)| name.strip_prefix(prefix));
+    match tag {
+        Some(tag) => suffixed(path, &format!(".bald-old-{tag}")),
+        None => aside_path_of(path, std::process::id()),
     }
 }
 
 /// After the link process `pid` died: put back a previous output it had
 /// moved aside, if its place is empty, and remove its working file.
 pub fn clear_leftovers(path: &Path, pid: u32) {
-    if let Some(aside) = aside_path_of(path, pid)
+    clear(path, aside_path_of(path, pid), working_path_of(path, pid));
+}
+
+/// `clear_leftovers` for whatever earlier holder of the working name
+/// `working` left behind.
+pub(crate) fn clear_leftovers_of(path: &Path, working: &Path) {
+    clear(path, aside_path(path, working), Some(working.to_owned()));
+}
+
+fn clear(path: &Path, aside: Option<PathBuf>, working: Option<PathBuf>) {
+    if let Some(aside) = aside
         && std::fs::symlink_metadata(&aside).is_ok()
     {
         if std::fs::symlink_metadata(path).is_err() {
@@ -98,7 +78,7 @@ pub fn clear_leftovers(path: &Path, pid: u32) {
             let _ = std::fs::remove_file(&aside);
         }
     }
-    if let Some(working) = working_path_of(path, pid)
+    if let Some(working) = working
         && std::fs::symlink_metadata(&working).is_ok_and(|md| !md.is_dir())
     {
         let _ = std::fs::remove_file(&working);
@@ -127,7 +107,7 @@ pub fn publish(working: &Path, path: &Path) -> std::io::Result<Option<PathBuf>> 
     if exchange(working, path).is_ok() {
         return Ok(Some(working.to_owned()));
     }
-    let aside = aside_path_of(path, std::process::id())
+    let aside = aside_path(path, working)
         .ok_or_else(|| std::io::Error::other("output has no file name"))?;
     std::fs::rename(path, &aside)?;
     if let Err(error) = std::fs::rename(working, path) {
@@ -171,42 +151,6 @@ fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
         Ok(())
     } else {
         Err(std::io::Error::last_os_error())
-    }
-}
-
-/// Whether this link may overwrite an existing output in place; see
-/// `reuse_in_place_only_when_unused`.
-static REUSE_IN_PLACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-
-/// Overwrite an existing output in place only while no other process has it
-/// open or mapped (shared libraries); call before the output is opened.
-/// Overwriting keeps its page-cache storage, but every process with the old
-/// file mapped sees the new bytes: a running executable is protected
-/// (writing to it fails with ETXTBSY), a loaded shared library is not.
-pub fn reuse_in_place_only_when_unused() {
-    REUSE_IN_PLACE.store(false, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Whether the opened existing output `file` may be overwritten in place.
-/// A write lease is refused while any other process has the file open, and
-/// a mapping (a loaded library, its descriptor long closed) keeps it open;
-/// the lease is released at once, so it is only this probe.
-pub fn may_overwrite(file: &std::fs::File) -> bool {
-    if REUSE_IN_PLACE.load(std::sync::atomic::Ordering::Relaxed) {
-        return true;
-    }
-    #[cfg(target_os = "linux")]
-    // SAFETY: fcntl on a descriptor this file owns.
-    unsafe {
-        use std::os::fd::AsRawFd as _;
-        let fd = file.as_raw_fd();
-        libc::fcntl(fd, libc::F_SETLEASE, libc::F_WRLCK) == 0
-            && libc::fcntl(fd, libc::F_SETLEASE, libc::F_UNLCK) == 0
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = file;
-        false
     }
 }
 
@@ -278,18 +222,19 @@ mod tests {
     fn publishing_swaps_without_replacing_and_resolve_follows_staging() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("out");
-        let working = working_path(&path).unwrap();
+        let staging = staging::Staging::default();
+        let working = staging.working_path(&path).unwrap();
         let name = format!(".out.bald-{}", std::process::id());
         assert_eq!(working, directory.path().join(name));
         std::fs::write(&path, b"old").unwrap();
         std::fs::write(&working, b"new").unwrap();
         let new_inode = std::fs::metadata(&working).unwrap().ino();
 
-        stage(&path, &working);
-        assert_eq!(resolve(&path), working.as_path());
+        staging.stage(&path, &working);
+        assert_eq!(staging.resolve(&path), working.as_path());
         let previous = publish(&working, &path).unwrap().unwrap();
-        unstage(&path);
-        assert_eq!(resolve(&path), path.as_path());
+        staging.unstage(&path);
+        assert_eq!(staging.resolve(&path), path.as_path());
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
         assert_eq!(std::fs::metadata(&path).unwrap().ino(), new_inode);
         assert_eq!(std::fs::read(&previous).unwrap(), b"old");
@@ -297,7 +242,7 @@ mod tests {
         // Nothing to replace: a plain rename.
         std::fs::remove_file(&previous).unwrap();
         let fresh = directory.path().join("fresh");
-        let fresh_working = working_path(&fresh).unwrap();
+        let fresh_working = staging.working_path(&fresh).unwrap();
         std::fs::write(&fresh_working, b"x").unwrap();
         assert!(publish(&fresh_working, &fresh).unwrap().is_none());
         assert!(!fresh_working.exists());

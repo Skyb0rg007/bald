@@ -24,7 +24,10 @@ fn proof_path(cache: CacheCommit<'_>) -> Option<PathBuf> {
     path.push(".pe-outputs");
     Some(path.into())
 }
-fn output_proof(paths: &[PathBuf]) -> Option<Vec<u8>> {
+fn output_proof(
+    transaction: &bald_output_io::OutputTransaction,
+    paths: &[PathBuf],
+) -> Option<Vec<u8>> {
     let mut bytes = b"BPEOUT\0\0".to_vec();
     for path in paths {
         let name = path.to_str()?;
@@ -32,7 +35,7 @@ fn output_proof(paths: &[PathBuf]) -> Option<Vec<u8>> {
         bytes.extend_from_slice(name.as_bytes());
         // A side output is at its working file until the link publishes it;
         // the rename keeps every field the proof records.
-        if let Some((metadata, id)) = stat_path(&bald_output_stage::resolve(path)) {
+        if let Some((metadata, id)) = stat_path(&transaction.resolve(path)) {
             if !metadata.is_file() {
                 return None;
             }
@@ -67,7 +70,10 @@ pub fn try_relink(
     }
     let valid = proof_path(cache)
         .and_then(|path| read_bounded(&path, 1 << 20))
-        .zip(output_proof(&request.side_outputs()))
+        .zip(output_proof(
+            request.output_transaction,
+            &request.side_outputs(),
+        ))
         .is_some_and(|(old, now)| old == now);
     if !valid {
         if stats {
@@ -137,14 +143,19 @@ fn record_cached_dependencies(context: &InputContext<'_>) {
     }
 }
 
-pub fn record_outputs<'a>(context: &InputContext<'a>, cache: CacheCommit<'a>, paths: &[PathBuf]) {
+pub fn record_outputs<'a>(
+    context: &InputContext<'a>,
+    cache: CacheCommit<'a>,
+    transaction: &bald_output_io::OutputTransaction,
+    paths: &[PathBuf],
+) {
     if !context.cache_read().is_enabled() {
         return;
     }
     let Some(path) = proof_path(cache) else {
         return;
     };
-    if output_proof(paths)
+    if output_proof(transaction, paths)
         .and_then(|bytes| save_bytes(&path, &bytes))
         .is_none()
     {
@@ -790,7 +801,10 @@ fn commit(
             valid &= write_all_at(&cache_file, bytes, *at as u64).is_ok();
         }
         valid &= proof_path(c.cache)
-            .zip(output_proof(&request.side_outputs()))
+            .zip(output_proof(
+                request.output_transaction,
+                &request.side_outputs(),
+            ))
             .is_some_and(|(p, b)| save_bytes(&p, &b).is_some());
         timer.phase("pe-patch-proof");
         if valid && let Some((_, id)) = stat_path(request.output) {

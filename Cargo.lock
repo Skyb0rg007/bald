@@ -833,7 +833,6 @@ dependencies = [
  "bald-layout-options",
  "bald-output-io",
  "bald-output-policy",
- "bald-output-stage",
  "bald-performance-policy",
  "bald-pool",
  "bald-pool-policy",
@@ -1056,7 +1055,6 @@ dependencies = [
  "bald-output-io",
  "bald-output-patch",
  "bald-output-populate",
- "bald-output-stage",
  "memmap2",
 ]
 
@@ -3102,7 +3100,6 @@ dependencies = [
  "bald-macho-sign",
  "bald-output-io",
  "bald-output-retain",
- "bald-output-stage",
  "bald-timing",
  "rayon",
  "rustc-hash",
@@ -4416,7 +4413,6 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-layout-merge-types",
- "bald-output-stage",
 ]
 
 [[package]]
@@ -5322,7 +5318,6 @@ dependencies = [
  "bald-input-name",
  "bald-output-io",
  "bald-output-retain",
- "bald-output-stage",
  "bald-pe-driver-types",
  "bald-pe-incr",
  "bald-pe-incremental",

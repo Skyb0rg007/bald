@@ -83,7 +83,7 @@ pub fn link<'arg: 'link, 'link>(
 ) -> bald_error::Result<()> {
     // A loaded shared library must not change under its process.
     if args.elf.output_kind.is_shared() {
-        bald_output_stage::reuse_in_place_only_when_unused();
+        output_transaction.reuse_in_place_only_when_unused();
     }
     link_inner(
         input_context,
@@ -352,6 +352,7 @@ fn link_full<'arg: 'link, 'link>(
     let workers = rayon::current_num_threads();
     let layout_prepopulate = start_layout_prepopulate(
         &args.common.inputs,
+        output_transaction,
         &args.common.output,
         args.elf.output_kind.is_relocatable(),
         args.elf.layout.gc_sections,
@@ -535,6 +536,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     }
     let layout_prepopulate = start_layout_prepopulate(
         &args.common.inputs,
+        output_transaction,
         &args.common.output,
         args.elf.output_kind.is_relocatable(),
         args.elf.layout.gc_sections,

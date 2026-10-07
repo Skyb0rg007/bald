@@ -1,6 +1,7 @@
 //! Output-file allocation, prepopulation, and byte-copy support.
 
 use anyhow::{Context, Result, bail};
+use bald_output_stage::staging::Staging;
 #[cfg(windows)]
 use memmap2::MmapMut;
 use std::fs::OpenOptions;
@@ -44,14 +45,36 @@ struct TransactionState {
 /// failure, only an inode recorded after a successful open is removed, and a previous output
 /// swapped out is put back. Superseded files are kept until the parent has observed success
 /// because unlinking a large resident image can otherwise dominate the visible link time.
+///
+/// The transaction also owns the link's staging (working files and the
+/// in-place reuse policy), so links in one process never share it.
 #[derive(Default)]
-pub struct OutputTransaction(std::sync::Mutex<TransactionState>);
+pub struct OutputTransaction {
+    state: std::sync::Mutex<TransactionState>,
+    staging: Staging,
+}
 
 impl OutputTransaction {
     fn state(&self) -> std::sync::MutexGuard<'_, TransactionState> {
-        self.0
+        self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// This link's staged outputs (see `bald_output_stage::staging`).
+    pub fn staging(&self) -> &Staging {
+        &self.staging
+    }
+
+    /// The file to open for the output `path` now: its working file while
+    /// this link stages it.
+    pub fn resolve<'p>(&self, path: &'p Path) -> std::borrow::Cow<'p, Path> {
+        self.staging.resolve(path)
+    }
+
+    /// See `Staging::reuse_in_place_only_when_unused`.
+    pub fn reuse_in_place_only_when_unused(&self) {
+        self.staging.reuse_in_place_only_when_unused();
     }
 
     fn record_displaced(&self, original: &Path, aside: PathBuf) {
@@ -128,7 +151,7 @@ impl OutputTransaction {
             };
             state.touched.remove(index)
         };
-        remove_tracked_output(&output)
+        remove_tracked_output(&self.staging, &output)
     }
 
     /// Rename every staged output into place (see `bald_output_stage`). The
@@ -145,7 +168,7 @@ impl OutputTransaction {
             };
             let previous = bald_output_stage::publish(&working, &output.path)
                 .with_context(|| format!("cannot publish output file {}", output.path.display()));
-            bald_output_stage::unstage(&output.path);
+            self.staging.unstage(&output.path);
             match previous {
                 Ok(Some(aside)) => displaced.push(DisplacedOutput {
                     original: output.path.clone(),
@@ -197,7 +220,7 @@ impl OutputTransaction {
 
         let mut failures = Vec::new();
         for output in touched.into_iter().rev() {
-            if let Err(error) = remove_tracked_output(&output) {
+            if let Err(error) = remove_tracked_output(&self.staging, &output) {
                 failures.push(error.to_string());
             }
         }
@@ -248,7 +271,7 @@ impl OutputTransaction {
 impl Drop for OutputTransaction {
     fn drop(&mut self) {
         if self
-            .0
+            .state
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .status
@@ -259,9 +282,9 @@ impl Drop for OutputTransaction {
     }
 }
 
-fn remove_tracked_output(output: &TrackedOutput) -> Result<()> {
+fn remove_tracked_output(staging: &Staging, output: &TrackedOutput) -> Result<()> {
     if let Some(working) = &output.working {
-        bald_output_stage::unstage(&output.path);
+        staging.unstage(&output.path);
         bald_output_stage::remove_if_same_file(working, output.identity);
         return Ok(());
     }
@@ -334,7 +357,7 @@ fn write_file_mode(
     #[cfg(windows)]
     if bytes.len() >= 64 * 1024 * 1024
         && windows_image_mapping_supported()
-        && windows_local_mapping(path, &file)
+        && windows_local_mapping(transaction, path, &file)
     {
         use rayon::prelude::*;
         file.set_len(bytes.len() as u64)?;
@@ -388,7 +411,7 @@ pub fn write_pdb_artifact(
 ) -> Result<()> {
     let mut file = create_artifact(path, transaction)?;
     #[cfg(windows)]
-    if size >= 4 * 1024 * 1024 && windows_local_mapping(path, &file) {
+    if size >= 4 * 1024 * 1024 && windows_local_mapping(transaction, path, &file) {
         file.set_len(size as u64)?;
         // SAFETY: a fresh, zero-filled transaction-owned file, with its exact
         // length fixed before mapping and no concurrent file writers.
@@ -433,13 +456,17 @@ fn windows_image_mapping_supported() -> bool {
 /// fixed Windows kernel version. LLVM documents the older Windows executable-only flush workaround
 /// here: https://github.com/llvm/llvm-project/blob/main/llvm/lib/Support/Windows/Path.inc
 #[cfg(windows)]
-fn windows_local_mapping(path: &Path, file: &std::fs::File) -> bool {
+fn windows_local_mapping(
+    transaction: &OutputTransaction,
+    path: &Path,
+    file: &std::fs::File,
+) -> bool {
     use std::os::windows::{ffi::OsStrExt, io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::{
         GetDriveTypeW, GetVolumeInformationByHandleW, GetVolumePathNameW,
     };
     // The output is at its working file until published.
-    let Ok(path) = std::fs::canonicalize(bald_output_stage::resolve(path)) else {
+    let Ok(path) = std::fs::canonicalize(transaction.resolve(path)) else {
         return false;
     };
     let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -528,7 +555,7 @@ fn open_output_mode(
     mode: OutputMode,
     reuse: bool,
 ) -> Result<(std::fs::File, bool)> {
-    if let Some(working) = bald_output_stage::working_path(path)
+    if let Some(working) = transaction.staging.working_path(path)
         && let Some(opened) = open_staged(path, working, transaction, mode, reuse)?
     {
         return Ok(opened);
@@ -543,7 +570,7 @@ fn open_output_mode(
             && bald_output_stage::reusable_metadata(&metadata, mode == OutputMode::Executable)
             && let Ok(file) = OpenOptions::new().read(true).write(true).open(path)
             && bald_output_stage::reusable_handle(&file)
-            && bald_output_stage::may_overwrite(&file)
+            && transaction.staging.may_overwrite(&file)
         {
             transaction.track_opened(path, &file)?;
             return Ok((file, true));
@@ -593,24 +620,24 @@ fn check_moved(path: &Path, working: &Path, file: &std::fs::File) -> Result<()> 
 /// so a patch interrupted outright leaves no torn file at `path`; `publish`
 /// puts it back. `file` is the output as the patch opened and validated it.
 /// On Linux, an output another process has loaded is refused when it may not
-/// be overwritten (see `bald_output_stage::may_overwrite`): link it in full.
+/// be overwritten (see `Staging::may_overwrite`): link it in full.
 /// Elsewhere nothing can tell, and a patch writes as before.
 pub fn stage_for_patch(
     path: &Path,
     file: &std::fs::File,
     transaction: &OutputTransaction,
 ) -> Result<()> {
-    if cfg!(target_os = "linux") && !bald_output_stage::may_overwrite(file) {
+    if cfg!(target_os = "linux") && !transaction.staging.may_overwrite(file) {
         bail!("{} is loaded by another process", path.display());
     }
     // A rename refused (a PDB a debugger holds without delete sharing, an
     // unwritable directory) leaves the patch writing in place, as before.
     transaction.ensure_path_untracked(path)?;
-    if let Some(working) = bald_output_stage::working_path(path)
+    if let Some(working) = transaction.staging.working_path(path)
         && std::fs::rename(path, &working).is_ok()
     {
         check_moved(path, &working, file)?;
-        bald_output_stage::stage(path, &working);
+        transaction.staging.stage(path, &working);
         return transaction.track(path, Some(working), file);
     }
     transaction.track_opened(path, file)
@@ -629,7 +656,7 @@ fn open_staged(
     reuse: bool,
 ) -> Result<Option<(std::fs::File, bool)>> {
     transaction.ensure_path_untracked(path)?;
-    bald_output_stage::clear_leftovers(path, std::process::id());
+    transaction.staging.clear_leftovers(path, &working);
     let existing = std::fs::symlink_metadata(path).ok();
     if existing.as_ref().is_some_and(std::fs::Metadata::is_dir) {
         bail!(
@@ -642,11 +669,11 @@ fn open_staged(
         && bald_output_stage::reusable_metadata(metadata, mode == OutputMode::Executable)
         && let Ok(file) = OpenOptions::new().read(true).write(true).open(path)
         && bald_output_stage::reusable_handle(&file)
-        && bald_output_stage::may_overwrite(&file)
+        && transaction.staging.may_overwrite(&file)
         && std::fs::rename(path, &working).is_ok()
     {
         check_moved(path, &working, &file)?;
-        bald_output_stage::stage(path, &working);
+        transaction.staging.stage(path, &working);
         transaction.track(path, Some(working), &file)?;
         return Ok(Some((file, true)));
     }
@@ -661,7 +688,7 @@ fn open_staged(
     let Ok(file) = options.open(&working) else {
         return Ok(None);
     };
-    bald_output_stage::stage(path, &working);
+    transaction.staging.stage(path, &working);
     transaction.track(path, Some(working), &file)?;
     Ok(Some((file, false)))
 }
@@ -691,7 +718,11 @@ mod windows_artifact_tests {
         bytes[..magic.len()].copy_from_slice(magic);
         let transaction = OutputTransaction::default();
         assert!(
-            windows_local_mapping(&output, &std::fs::File::open(&output).unwrap()),
+            windows_local_mapping(
+                &transaction,
+                &output,
+                &std::fs::File::open(&output).unwrap()
+            ),
             "mapping regression requires local NTFS/ReFS temporary storage"
         );
         write_pdb_artifact(&output, bytes.len(), &transaction, &mut |out| {

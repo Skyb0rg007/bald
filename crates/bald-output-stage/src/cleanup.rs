@@ -106,8 +106,8 @@ pub fn remove_working_files_on_interrupt() {
 }
 
 /// After a successful link: remove what earlier links of `paths`, killed
-/// outright, left beside them (`.<name>.bald-<pid>` working files, and
-/// `.<name>.bald-old-<pid>` previous outputs, which go back to their path
+/// outright, left beside them (`.<name>.bald-<pid>[-<n>]` working files, and
+/// `.<name>.bald-old-<pid>[-<n>]` previous outputs, which go back to their path
 /// when it is empty). Only files of processes that no longer exist are
 /// touched, so concurrent links of the same output keep theirs, and only
 /// once unmodified for `STALE`: a pid names a process only within one pid
@@ -131,10 +131,13 @@ pub fn sweep_leftovers(paths: &[std::path::PathBuf]) {
         };
         for entry in names_with_prefix(directory, prefix) {
             let rest = &entry[prefix.len()..];
-            let (aside, pid) = match rest.strip_prefix("old-") {
-                Some(pid) => (true, pid),
+            let (aside, tag) = match rest.strip_prefix("old-") {
+                Some(tag) => (true, tag),
                 None => (false, rest),
             };
+            // `<pid>`, or `<pid>-<n>` for a second link of the path in one
+            // process (see `Staging::working_path`).
+            let pid = tag.split_once('-').map_or(tag, |(pid, _)| pid);
             let Ok(pid) = pid.parse::<u32>() else {
                 continue;
             };
