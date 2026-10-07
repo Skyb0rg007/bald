@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Check every relocation of a PE link against the linked image.
 
-    scripts/verify-coff-relocs.py IMAGE MAP
+    scripts/verify-coff-relocs.py IMAGE MAP [ARCHIVE...]
 
-MAP is the link's `/lldmap` file (lld-link's format), which gives each kept
+MAP is the link's `/lldmap` file (lld-link's format; link with `/demangle:no`
+so it names symbols as the objects do), which gives each kept
 input section's RVA by object (`file:(section)`, archive members as
-`lib(member)`) and each defined symbol's RVA. For every relocation in every
+`lib(member)`; lld-link names a member alone, so pass the link's
+ARCHIVEs to find it) and each defined symbol's RVA. For every relocation in every
 input, the verifier finds where its site landed, reads the field there and
 checks it encodes the target the relocation names: the symbol (or, for
 imports, its thunk or import-address-table slot) plus the addend the input
@@ -178,9 +180,14 @@ class Image:
 
 
 class Verifier:
-    def __init__(self, image, map_path):
+    def __init__(self, image, map_path, archives=()):
         self.out = Image(image, map_path)
         self.objects, cache = {}, {}
+        members = {}
+        for archive in archives:
+            for member, body in archive_members(archive).items():
+                members.setdefault(member, body)
+                members.setdefault(Path(member).name, body)
         for c in self.out.contributions:
             m = re.fullmatch(r"(.*):\((.*)\)", c["input"])
             if not m:
@@ -194,11 +201,13 @@ class Verifier:
                     members = cache.setdefault(archive[1], archive_members(archive[1]))
                     member = members.get(archive[2]) or members.get(Path(archive[2]).name)
                     self.objects[file] = Object(file, member) if member else None
-                else:
+                elif Path(file).exists():
                     self.objects[file] = Object(file, Path(file).read_bytes())
+                else:
+                    self.objects[file] = Object(file, members[file]) if file in members else None
             except (OSError, ValueError, struct.error):
                 self.objects[file] = None
-        self.place_section = self.match_contributions()
+        self.match_contributions()
         self.stats, self.failures = Counter(), []
 
     def match_contributions(self):
@@ -206,7 +215,7 @@ class Verifier:
         (one `.text$mn` per function) are told apart by the symbols each
         defines, then by size; symbol-less associative ones (each function's
         .pdata) by where their function landed; the rest in input order."""
-        placed = {}
+        placed = self.place_section = {}
         by_object = defaultdict(list)
         for c in self.out.contributions:
             m = re.fullmatch(r"(.*):\((.*)\)", c["input"])
@@ -226,6 +235,12 @@ class Verifier:
                     continue
                 sized = [i for i in candidates if obj.sections[i]["size"] == c["size"]]
                 candidates = sized or candidates
+                if len(candidates) > 1 and not named:
+                    # Symbol-less ties (constant-pool .rdata, jump tables):
+                    # the one whose bytes, relocated fields included, the
+                    # output holds there.
+                    candidates.sort(key=lambda i: (not self.same_bytes(obj, i, c["rva"]),
+                                                   not self.consistent(file, obj, i, c["rva"])))
                 if candidates:
                     placed[(file, candidates[0])] = c["rva"]
                     free.discard(candidates[0])
@@ -236,11 +251,34 @@ class Verifier:
                 candidates = [i for i in sorted(free) if obj.sections[i]["name"] == name
                               and obj.sections[i]["size"] == c["size"]]
                 candidates.sort(key=lambda i: (not self.same_bytes(obj, i, c["rva"]),
+                                               not self.consistent(file, obj, i, c["rva"]),
                                                placed.get((file, obj.sections[i]["assoc"]), 1 << 40)))
                 if candidates:
                     placed[(file, candidates[0])] = c["rva"]
                     free.discard(candidates[0])
         return placed
+
+    def consistent(self, file, obj, section, rva):
+        """Whether the section's 32-bit relative and image-relative fields,
+        resolved as if it sat at `rva`, match what the output holds there.
+        Placement only: the checks proper run later."""
+        for offset, symbol, rtype in obj.sections[section]["relocs"]:
+            kind = (A64 if obj.machine == ARM64 else X64).get(rtype, "")
+            if kind not in ("ADDR32NB", "REL32"):
+                continue
+            expected = self.target(file, symbol)
+            raw = self.out.read(rva + offset, 4)
+            if expected[0] != "rva" or raw is None:
+                continue
+            addend = sext(int.from_bytes(obj.bytes(section, offset, 4), "little"), 32)
+            value = int.from_bytes(raw, "little")
+            if kind == "ADDR32NB":
+                want = (expected[1] + addend) & 0xFFFFFFFF
+            else:
+                want = (expected[1] + addend - (rva + offset + 4)) & 0xFFFFFFFF
+            if value != want:
+                return False
+        return True
 
     def same_bytes(self, obj, section, rva):
         s = obj.sections[section]
@@ -328,6 +366,46 @@ class Verifier:
             return page + (((ldr >> 10) & 0xFFF) << 3)
         return None
 
+    def exception_entries(self, file, obj, index):
+        """The linker sorts the exception table by function address, so an
+        input .pdata entry need not stay where its section was placed: each
+        must appear, resolved, somewhere in the output's .pdata."""
+        if not hasattr(self, "output_pdata"):
+            self.output_pdata = set()
+            for s in self.out.sections:
+                if s["name"] == ".pdata":
+                    width = 8 if obj.machine == ARM64 else 12
+                    data = self.out.read(s["rva"], s["size"]) or b""
+                    for at in range(0, len(data) - width + 1, width):
+                        self.output_pdata.add(struct.unpack_from("<II" if width == 8 else "<III", data, at))
+        width = 8 if obj.machine == ARM64 else 12
+        section = obj.sections[index]
+        relocs = {offset: (symbol, rtype) for offset, symbol, rtype in section["relocs"]}
+        for at in range(0, section["size"] - width + 1, width):
+            options = [[]]
+            for field in range(at, at + width, 4):
+                literal = int.from_bytes(obj.bytes(index, field, 4), "little")
+                if field not in relocs:
+                    values = [literal]
+                else:
+                    expected = self.target(file, relocs[field][0])
+                    if expected[0] == "rva":
+                        values = [(expected[1] + literal) & 0xFFFFFFFF]
+                    elif expected[0] == "any":
+                        values = [(candidate + literal) & 0xFFFFFFFF for candidate in expected[1]]
+                    else:
+                        values = None
+                if values is None:
+                    options = None
+                    break
+                options = [o + [v] for o in options for v in values]
+            if options is None:
+                self.stats["exception entry with an unplaced target"] += 1
+                continue
+            ok = any(tuple(o) in self.output_pdata for o in options)
+            self.check("exception entry", ok,
+                       f"{file} .pdata+{at:#x}: no output entry {[hex(v) for v in options[0]]}")
+
     def check(self, label, ok, detail):
         self.stats[label + (" ok" if ok else " WRONG")] += 1
         if not ok:
@@ -341,6 +419,9 @@ class Verifier:
             for index, section in enumerate(obj.sections):
                 if section["flags"] & 0x800 or section["name"].startswith(".debug"):
                     self.stats[f"skipped {section['name']}"] += len(section["relocs"])
+                    continue
+                if section["name"] == ".pdata" and (file, index) in self.place_section:
+                    self.exception_entries(file, obj, index)
                     continue
                 base = self.place_section.get((file, index))
                 for offset, symbol, rtype in section["relocs"]:
@@ -475,9 +556,9 @@ class Verifier:
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) < 3:
         raise SystemExit(__doc__)
-    verifier = Verifier(sys.argv[1], sys.argv[2])
+    verifier = Verifier(sys.argv[1], sys.argv[2], sys.argv[3:])
     ok = verifier.run()
     for label, count in sorted(verifier.stats.items()):
         print(f"{count:8d}  {label}")

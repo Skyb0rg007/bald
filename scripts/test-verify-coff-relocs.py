@@ -109,7 +109,7 @@ def main():
             tag = f"{machine}{level}{''.join(options).replace('/', '-').replace(':', '-')}"
             image, link_map = tmp / f"{tag}.dll", tmp / f"{tag}.map"
             link = subprocess.run(
-                [str(command), "/nologo", "/dll", "/noentry", f"/machine:{machine}", *options,
+                [str(command), "/nologo", "/dll", "/noentry", "/demangle:no", f"/machine:{machine}", *options,
                  *(f"/export:{name}" for name in EXPORTS),
                  f"/out:{image}", f"/lldmap:{link_map}", *map(str, objects), str(library)],
                 capture_output=True, text=True, cwd=tmp,
