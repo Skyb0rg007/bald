@@ -5,13 +5,14 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-m68k = { path = "../bald-elf-m68k" }
 bald-error = { path = "../bald-error" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-reloc-scan-loop = { path = "../bald-reloc-scan-loop" }
 
 [lints]
 workspace = true

@@ -9,15 +9,14 @@
 //! GOT pair says module 1. Anything outside the set is refused by name.
 
 use anyhow::Result;
-use bald_elf::SHF_ALLOC;
+use bald_elf_abi::Rela;
 use bald_elf_m68k::{GOT_SYMBOL, Op, R_68K_32, R_68K_NONE, R_68K_TLS_LDO32, classify, rtype_name};
-use bald_input_types::{FileId, ObjectFile, SectionRelocationId};
-use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_input_types::{FileId, ObjectFile};
+use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
-use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, ifunc_target, pic_error,
-    relocation_symbol, scan_eh_frame_absolute, target_moves, target_of,
-};
+use bald_reloc_scan::{ScanInputs, ScanResult, pic_error, scan_eh_frame_absolute};
+use bald_reloc_scan_loop::demands::Demands;
+use bald_reloc_scan_loop::{FileCx, Ifunc, RelocScan, Site, scan_file};
 
 /// What each allocated m68k relocation needs from the link: a GOT slot, a
 /// PLT entry, a dynamic relocation. `pie` is a position-independent
@@ -29,158 +28,118 @@ pub fn scan_file_m68k(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanCommonInputs {
-        resolution,
-        section_flags,
-        global_flags,
-        shared,
-        has_ifuncs,
-    } = context.common;
-    let pic = pie || shared;
-    let mut keys = Vec::new();
-    let mut imports = Vec::new();
-    let mut absolute = Vec::new();
-    let refuse = |rtype: u32, what: &str| {
-        bald_error::unsupported(format!("{}: {} {what}", obj.name, rtype_name(rtype)))
-    };
-    for (shndx, placement) in placements.iter().enumerate() {
-        if placement.out_sec == EH_FRAME_SEC {
-            scan_eh_frame_absolute(
-                &context.common,
-                pic,
-                obj,
-                file_idx,
-                shndx,
-                R_68K_32,
-                &mut imports,
-            )?;
-            continue;
+    let pic = pie || context.common.shared;
+    scan_file(
+        &mut M68k { pic },
+        &context.common,
+        file_idx,
+        obj,
+        placements,
+    )
+}
+
+struct M68k {
+    pic: bool,
+}
+
+#[cold]
+fn refuse(cx: &FileCx<'_>, rtype: u32, what: &str) -> anyhow::Error {
+    bald_error::unsupported(format!("{}: {} {what}", cx.obj.name, rtype_name(rtype)))
+}
+
+impl RelocScan for M68k {
+    type Class = (Op, usize);
+    type Section<'a> = ();
+
+    const DEBUG: bool = true;
+    // mold: "GNU ifunc symbol is not supported on m68k". The psABI has no
+    // IRELATIVE for a loader to run a resolver with.
+    const IFUNC: Ifunc = Ifunc::Refuse("m68k");
+
+    #[inline(always)]
+    fn section(&self, _: &FileCx<'_>, _: usize, _: &[Rela]) -> Result<()> {
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<(Op, usize)>> {
+        let rtype = rela.rtype();
+        if rtype == R_68K_NONE {
+            return Ok(None);
         }
-        if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC {
-            continue;
-        }
-        let alloc = section_flags[placement.out_sec.output_index()] & SHF_ALLOC != 0;
-        for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
-            let rtype = rela.rtype();
-            if rtype == R_68K_NONE {
-                continue;
-            }
-            if !alloc {
-                // Debug data holds addresses and DTP offsets, nothing else.
-                match rtype {
-                    R_68K_32 | R_68K_TLS_LDO32 => continue,
-                    _ => return Err(refuse(rtype, "is not valid in a non-allocated section")),
-                }
-            }
-            let Some((op, width)) = classify(rtype) else {
-                return Err(refuse(rtype, "is not supported on m68k"));
+        if !alloc {
+            // Debug data holds addresses and DTP offsets, nothing else.
+            return match rtype {
+                R_68K_32 | R_68K_TLS_LDO32 => Ok(None),
+                _ => Err(refuse(cx, rtype, "is not valid in a non-allocated section")),
             };
-            let (si, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
-            let flags = gidx.map_or(0, |g| global_flags[g.index()]);
-            let dso = gidx.filter(|_| flags & GF_DYNAMIC != 0);
-            let interposable = gidx.filter(|_| flags & GF_INTERPOSABLE != 0);
-            // mold: "GNU ifunc symbol is not supported on m68k". The psABI
-            // has no IRELATIVE for a loader to run a resolver with.
-            if has_ifuncs && ifunc_target(obj, global_flags, gidx, target).is_some() {
-                return Err(bald_error::unsupported(format!(
-                    "{}: GNU ifunc symbol `{}` is not supported on m68k",
-                    obj.name,
-                    String::from_utf8_lossy(obj.sym_name(&obj.symbols[si]))
-                )));
-            }
-            // Does the target's address move with the load address?
-            let moves = || target_moves(obj, global_flags, gidx, si);
-            match op {
-                // A word-sized address: RELATIVE in a PIC image, symbolic for
-                // an import, or — in a position-dependent executable, which
-                // can supply the address itself — a canonical PLT or a copy
-                // relocation (mold's absrel table).
-                Op::Abs if width == 4 => {
-                    absolute.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
-                    if let Some(g) = dso.filter(|_| !pic) {
-                        imports.push((g, ImportKind::Direct));
-                        imports.push((g, ImportKind::AbsRef));
-                    } else if let Some(g) = interposable {
-                        imports.push((g, ImportKind::AbsRef));
-                    }
-                }
-                // Narrower absolute fields: no dynamic relocation fills them,
-                // so a PIC image cannot point one at anything that moves.
-                Op::Abs => {
-                    if pic && moves() {
-                        return Err(pic_error(
-                            rtype_name,
-                            obj,
-                            rtype,
-                            si,
-                            "cannot be used in a position-independent output",
-                        ));
-                    }
-                    if let Some(g) = dso {
-                        imports.push((g, ImportKind::Direct));
-                        imports.push((g, ImportKind::AbsRef));
-                    }
-                }
-                // PC-relative: an import reached this way from an executable
-                // needs a canonical PLT or a copy; a library cannot reach an
-                // interposable symbol without the GOT.
-                Op::Pc => {
-                    if shared && interposable.is_some() {
-                        return Err(pic_error(
-                            rtype_name,
-                            obj,
-                            rtype,
-                            si,
-                            "cannot bind to a preemptible symbol in a shared library",
-                        ));
-                    }
-                    if let Some(g) = dso {
-                        imports.push((g, ImportKind::Direct));
-                    }
-                }
-                // The GOT's own address, PC-relative: no slot.
-                Op::GotPc if obj.sym_name(&obj.symbols[si]) == GOT_SYMBOL => {}
-                Op::GotPc | Op::GotOff => {
-                    keys.push(GotEntry::Addr(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Got));
-                    }
-                }
-                Op::Plt | Op::PltOff => {
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::PltCall));
-                    }
-                }
-                Op::TlsGd => {
-                    keys.push(GotEntry::TlsIndex(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                Op::TlsLdm => keys.push(GotEntry::TlsLdIndex),
-                Op::TlsIe => {
-                    keys.push(GotEntry::TpOff(target_of(gidx, target)));
-                    if let Some(g) = interposable {
-                        imports.push((g, ImportKind::Tls));
-                    }
-                }
-                Op::TlsLe if shared => {
-                    return Err(pic_error(
-                        rtype_name,
-                        obj,
-                        rtype,
-                        si,
-                        "cannot be used when making a shared object",
-                    ));
-                }
-                Op::TlsLdo | Op::TlsLe => {}
-            }
+        }
+        match classify(rtype) {
+            Some(class) => Ok(Some(class)),
+            None => Err(refuse(cx, rtype, "is not supported on m68k")),
         }
     }
-    Ok(ScanResult::deduped_from(
-        keys,
-        Vec::new(),
-        imports,
-        absolute,
-    ))
+
+    #[inline(always)]
+    fn absolute(&self, class: (Op, usize)) -> bool {
+        matches!(class, (Op::Abs, 4))
+    }
+
+    #[inline(always)]
+    fn scan(
+        &mut self,
+        (op, width): (Op, usize),
+        s: &Site<'_>,
+        _: &mut (),
+        out: &mut Demands,
+    ) -> Result<usize> {
+        let shared = s.shared();
+        match op {
+            // A word-sized address: RELATIVE in a PIC image, symbolic for
+            // an import, or — in a position-dependent executable, which
+            // can supply the address itself — a canonical PLT or a copy
+            // relocation (mold's absrel table).
+            Op::Abs if width == 4 => {
+                if let Some(g) = s.dso().filter(|_| !self.pic) {
+                    out.import(g, ImportKind::Direct);
+                    out.import(g, ImportKind::AbsRef);
+                } else {
+                    out.absolute_word(s);
+                }
+            }
+            Op::Abs => out.absolute_field(s, self.pic, rtype_name)?,
+            Op::Pc => out.pc_relative(s, rtype_name)?,
+            // The GOT's own address, PC-relative: no slot.
+            Op::GotPc if s.cx.obj.sym_name(&s.cx.obj.symbols[s.si()]) == GOT_SYMBOL => {}
+            Op::GotPc | Op::GotOff => out.got_address(s),
+            Op::Plt | Op::PltOff => out.call(s),
+            Op::TlsGd => out.tls_index(s),
+            Op::TlsLdm => out.got.push(GotEntry::TlsLdIndex),
+            Op::TlsIe => out.tp_offset(s),
+            Op::TlsLe if shared => {
+                return Err(pic_error(
+                    rtype_name,
+                    s.cx.obj,
+                    s.rtype(),
+                    s.si(),
+                    "cannot be used when making a shared object",
+                ));
+            }
+            Op::TlsLdo | Op::TlsLe => {}
+        }
+        Ok(0)
+    }
+
+    #[inline]
+    fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
+        scan_eh_frame_absolute(
+            cx.common,
+            self.pic,
+            cx.obj,
+            cx.file,
+            shndx,
+            R_68K_32,
+            &mut out.imports,
+        )
+    }
 }

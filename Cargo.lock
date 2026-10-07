@@ -6194,17 +6194,32 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-reloc-scan-m68k"
+name = "bald-reloc-scan-loop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc-scan",
+]
+
+[[package]]
+name = "bald-reloc-scan-m68k"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
  "bald-elf-m68k",
  "bald-error",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc-scan",
+ "bald-reloc-scan-loop",
 ]
 
 [[package]]

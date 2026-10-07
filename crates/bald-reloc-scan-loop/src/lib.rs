@@ -1,0 +1,401 @@
+//! The relocation-scan loop every ELF target shares, and the vocabulary its
+//! per-target parts speak.
+//!
+//! Every target's scan walks a file's placed sections, reads each
+//! relocation's type, refuses what the writer cannot carry out, resolves the
+//! symbol, asks for IFUNC stubs, and records the GOT slots, PLT entries and
+//! dynamic symbols the reference needs. Only the classification differs, so
+//! that is all a target writes: an implementation of [`RelocScan`], whose
+//! hooks [`scan_file`] calls from one loop, monomorphised per target. The
+//! hooks are small and inlined; there is no dynamic dispatch in the loop.
+//!
+//! The order of the loop's steps is part of the contract: demands are pushed
+//! in relocation order (first occurrences decide the link-wide slot order),
+//! and a relocation's checks run in a fixed order, so the first refusal a
+//! malformed input meets is the same on every run.
+
+pub mod demands;
+
+use anyhow::Result;
+use bald_elf::SHF_ALLOC;
+use bald_elf_abi::Rela;
+use bald_input_types::{
+    FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
+};
+use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_types::GotTarget;
+use bald_reloc_scan::{
+    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanResult, ifunc_target, target_moves,
+    target_of,
+};
+use demands::Demands;
+use std::ops::Range;
+
+/// What a target does with a reference to an STT_GNU_IFUNC symbol.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ifunc {
+    /// Ask for its canonical stub and IRELATIVE slot, from every scanned
+    /// section (debug sections included, for a target that scans them).
+    Collect,
+    /// The same, from allocated sections only.
+    CollectAllocated,
+    /// Refuse it: the target's psABI has no IRELATIVE for a loader to run a
+    /// resolver with. The name is the target's, for the message.
+    Refuse(&'static str),
+}
+
+/// One target's part of the relocation scan.
+///
+/// [`scan_file`] calls, for each relocation of each scanned section, in this
+/// order: [`classify`](Self::classify) (skip or refuse by type alone),
+/// [`absolute`](Self::absolute) (record an absolute-word site),
+/// [`resolves`](Self::resolves) (whether anything below can need the
+/// symbol), the symbol lookup and the [`IFUNC`](Self::IFUNC) policy, then
+/// [`scan`](Self::scan) with the resolved [`Site`].
+pub trait RelocScan {
+    /// What `classify` makes of a relocation type, for the later hooks.
+    type Class: Copy;
+    /// State `section` builds once per scanned section.
+    type Section<'a>;
+
+    /// Scan relocations of non-allocated (debug) sections too, which
+    /// `classify` then sees with `alloc == false`. Otherwise those sections
+    /// are skipped without reading their relocations.
+    const DEBUG: bool = false;
+    /// The IFUNC policy.
+    const IFUNC: Ifunc = Ifunc::Collect;
+
+    /// Per-section state, before the section's first relocation.
+    fn section<'a>(
+        &self,
+        cx: &FileCx<'a>,
+        shndx: usize,
+        relas: &'a [Rela],
+    ) -> Result<Self::Section<'a>>;
+
+    /// The relocation's class, `None` to skip it, or an error for a type
+    /// that is refused whatever its symbol.
+    fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<Self::Class>>;
+
+    /// Is this an absolute pointer-sized word, whose site layout and the
+    /// writers revisit for RELATIVE and symbolic dynamic relocations? Asked
+    /// only in allocated sections.
+    fn absolute(&self, class: Self::Class) -> bool;
+
+    /// Can `scan` need the symbol at all? A target can say no for a link
+    /// where nothing could come of it, and skip the lookup.
+    #[inline(always)]
+    fn resolves(&self, _cx: &FileCx<'_>, _class: Self::Class) -> bool {
+        true
+    }
+
+    /// Record what the relocation needs. Returns how many of the
+    /// relocations that follow it it has consumed (a relaxed TLS sequence's
+    /// call), which the loop then skips entirely.
+    fn scan(
+        &mut self,
+        class: Self::Class,
+        site: &Site<'_>,
+        section: &mut Self::Section<'_>,
+        out: &mut Demands,
+    ) -> Result<usize>;
+
+    /// Scan a `.eh_frame` section's relocations, which the loop otherwise
+    /// leaves to the frame parser.
+    #[inline]
+    fn eh_frame(&mut self, _cx: &FileCx<'_>, _shndx: usize, _out: &mut Demands) -> Result<()> {
+        Ok(())
+    }
+
+    /// After the file's last section.
+    #[inline]
+    fn finish(&mut self, _cx: &FileCx<'_>, _out: &mut Demands) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// The file being scanned, and the link-wide inputs.
+#[derive(Clone, Copy)]
+pub struct FileCx<'a> {
+    pub common: &'a ScanCommonInputs<'a>,
+    pub file: FileId,
+    pub obj: &'a ObjectFile<'a>,
+    /// The file's globals, by symbol index from `obj.first_global`.
+    pub globals: &'a [GlobalId],
+    /// Copies of `common`'s per-relocation inputs, one load closer.
+    pub global_flags: &'a [u8],
+    pub shared: bool,
+    pub has_ifuncs: bool,
+}
+
+impl<'a> FileCx<'a> {
+    #[inline]
+    pub fn new(common: &'a ScanCommonInputs<'a>, file: FileId, obj: &'a ObjectFile<'a>) -> Self {
+        FileCx {
+            common,
+            file,
+            obj,
+            globals: common.resolution.file_globals[file.index()],
+            global_flags: common.global_flags,
+            shared: common.shared,
+            has_ifuncs: common.has_ifuncs,
+        }
+    }
+
+    /// Whether the output is a shared library.
+    #[inline(always)]
+    pub fn shared(&self) -> bool {
+        self.shared
+    }
+
+    /// The global symbol `si` names: `None` for a local or an out-of-range
+    /// index (what `bald_reloc_scan::relocation_symbol` answers).
+    #[inline(always)]
+    pub fn global(&self, si: usize) -> Option<GlobalId> {
+        // `globals` has one entry per symbol from `first_global` on, so its
+        // bound is the symbol table's.
+        let index = si.checked_sub(self.obj.first_global)?;
+        self.globals.get(index).copied()
+    }
+
+    /// `global` if that global has `flag` set.
+    #[inline(always)]
+    pub fn with_flag(&self, global: Option<GlobalId>, flag: u8) -> Option<GlobalId> {
+        global.filter(|g| self.global_flags[g.index()] & flag != 0)
+    }
+
+    /// The global symbol `si` names, if it is defined in a shared library.
+    #[inline]
+    pub fn dso_global(&self, si: usize) -> Option<GlobalId> {
+        self.with_flag(self.global(si), GF_DYNAMIC)
+    }
+
+    /// Symbol `si`'s name, for diagnostics.
+    #[cold]
+    pub fn symbol_name(&self, si: usize) -> String {
+        String::from_utf8_lossy(self.obj.sym_name(&self.obj.symbols[si])).into_owned()
+    }
+}
+
+/// One relocation. Its symbol is looked up when asked for, not before: the
+/// loop runs once per relocation, and what a target does not ask for (most
+/// relocations need only part of it) must cost nothing.
+///
+/// Keep it in registers: pass it by value to helpers that are not inlined,
+/// never by reference, or every relocation pays for spilling it.
+#[derive(Clone, Copy)]
+pub struct Site<'a> {
+    pub cx: &'a FileCx<'a>,
+    pub shndx: usize,
+    /// The section's relocations, and this one's index among them.
+    pub relas: &'a [Rela],
+    pub index: usize,
+    pub rela: &'a Rela,
+    /// Whether the section is allocated (only targets that scan debug
+    /// sections see `false`).
+    pub alloc: bool,
+}
+
+impl Site<'_> {
+    #[inline(always)]
+    pub fn shared(&self) -> bool {
+        self.cx.shared
+    }
+
+    /// The relocation's type as the object has it.
+    #[inline(always)]
+    pub fn rtype(&self) -> u32 {
+        self.rela.rtype()
+    }
+
+    /// The symbol's index in the object.
+    #[inline(always)]
+    pub fn si(&self) -> usize {
+        SymbolId::from_u32(self.rela.sym()).index()
+    }
+
+    /// The symbol's file-qualified identity.
+    #[inline(always)]
+    pub fn target(&self) -> InputSymbolId {
+        InputSymbolId::new(self.cx.file, SymbolId::from_u32(self.rela.sym()))
+    }
+
+    /// The global the symbol names; `None` for a local.
+    #[inline(always)]
+    pub fn gidx(&self) -> Option<GlobalId> {
+        self.cx.global(self.si())
+    }
+
+    /// The global's `GF_*` flags; 0 for a local.
+    #[inline(always)]
+    pub fn flags(&self) -> u8 {
+        self.gidx().map_or(0, |g| self.cx.global_flags[g.index()])
+    }
+
+    /// The global, if a shared library defines it.
+    #[inline(always)]
+    pub fn dso(&self) -> Option<GlobalId> {
+        self.cx.with_flag(self.gidx(), GF_DYNAMIC)
+    }
+
+    /// The global, if it is imported or an export the loader may preempt.
+    #[inline(always)]
+    pub fn interposable(&self) -> Option<GlobalId> {
+        self.cx.with_flag(self.gidx(), GF_INTERPOSABLE)
+    }
+
+    /// The GOT entry key for the symbol.
+    #[inline(always)]
+    pub fn got_target(&self) -> GotTarget {
+        target_of(self.gidx(), self.target())
+    }
+
+    /// Does the target's address move with the load address?
+    #[inline(always)]
+    pub fn moves(&self) -> bool {
+        target_moves(self.cx.obj, self.cx.global_flags, self.gidx(), self.si())
+    }
+
+    /// The symbol's name, for diagnostics.
+    #[inline(always)]
+    pub fn symbol_name(&self) -> String {
+        self.cx.symbol_name(self.si())
+    }
+
+    /// The section's contents.
+    #[inline(always)]
+    pub fn section_bytes(&self) -> Result<&[u8]> {
+        self.cx.obj.section_bytes(self.shndx)
+    }
+}
+
+/// Scan one file: what its relocations need from the link.
+#[inline]
+pub fn scan_file<A: RelocScan>(
+    arch: &mut A,
+    common: &ScanCommonInputs<'_>,
+    file: FileId,
+    obj: &ObjectFile<'_>,
+    placements: &[Placement],
+) -> Result<ScanResult> {
+    let cx = FileCx::new(common, file, obj);
+    let mut out = Demands::new();
+    scan_sections(arch, &cx, placements, 0..placements.len(), &mut out)?;
+    arch.finish(&cx, &mut out)?;
+    Ok(out.finish())
+}
+
+/// Scan the file's sections in `sections` (indices into `placements`) into
+/// `out`. Scanning consecutive ranges into separate `Demands` and
+/// concatenating them in order gives what one scan of all of them would.
+#[inline]
+pub fn scan_sections<A: RelocScan>(
+    arch: &mut A,
+    cx: &FileCx<'_>,
+    placements: &[Placement],
+    sections: Range<usize>,
+    out: &mut Demands,
+) -> Result<()> {
+    for (shndx, placement) in sections.clone().zip(&placements[sections]) {
+        if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC {
+            continue;
+        }
+        if placement.out_sec == EH_FRAME_SEC {
+            arch.eh_frame(cx, shndx, out)?;
+            continue;
+        }
+        let alloc = cx.common.section_flags[placement.out_sec.output_index()] & SHF_ALLOC != 0;
+        if !A::DEBUG && !alloc {
+            continue;
+        }
+        let relas = cx.obj.relas_for(shndx)?;
+        let mut section = arch.section(cx, shndx, relas)?;
+        // Most links have no IFUNC: they get a copy of the loop without the
+        // check, and the copy with it stays out of their way.
+        if cx.has_ifuncs {
+            scan_relocations_with_ifuncs(arch, cx, shndx, relas, alloc, &mut section, out)?;
+        } else {
+            scan_relocations::<A, false>(arch, cx, shndx, relas, alloc, &mut section, out)?;
+        }
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn scan_relocations_with_ifuncs<'a, A: RelocScan>(
+    arch: &mut A,
+    cx: &'a FileCx<'a>,
+    shndx: usize,
+    relas: &'a [Rela],
+    alloc: bool,
+    section: &mut A::Section<'a>,
+    out: &mut Demands,
+) -> Result<()> {
+    scan_relocations::<A, true>(arch, cx, shndx, relas, alloc, section, out)
+}
+
+/// One section's relocations. `IFUNCS`: the link has an IFUNC.
+#[inline(always)]
+fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
+    arch: &mut A,
+    cx: &'a FileCx<'a>,
+    shndx: usize,
+    relas: &'a [Rela],
+    alloc: bool,
+    section: &mut A::Section<'a>,
+    out: &mut Demands,
+) -> Result<()> {
+    let mut index = 0;
+    while index < relas.len() {
+        let rela = &relas[index];
+        let Some(class) = arch.classify(cx, rela, alloc)? else {
+            index += 1;
+            continue;
+        };
+        if (!A::DEBUG || alloc) && arch.absolute(class) {
+            out.absolute
+                .push(SectionRelocationId::from_usize_unchecked(shndx, index));
+        }
+        if !arch.resolves(cx, class) {
+            index += 1;
+            continue;
+        }
+        let site = Site {
+            cx,
+            shndx,
+            relas,
+            index,
+            rela,
+            alloc,
+        };
+        if IFUNCS {
+            match A::IFUNC {
+                Ifunc::Collect | Ifunc::CollectAllocated => {
+                    if (A::IFUNC == Ifunc::Collect || alloc)
+                        && let Some(t) =
+                            ifunc_target(cx.obj, cx.global_flags, site.gidx(), site.target())
+                    {
+                        out.ifunc_targets.push(t);
+                    }
+                }
+                Ifunc::Refuse(arch_name) => {
+                    if ifunc_target(cx.obj, cx.global_flags, site.gidx(), site.target()).is_some() {
+                        return Err(refuse_ifunc(cx, site.si(), arch_name));
+                    }
+                }
+            }
+        }
+        let consumed = arch.scan(class, &site, section, out)?;
+        index += 1 + consumed;
+    }
+    Ok(())
+}
+
+#[cold]
+fn refuse_ifunc(cx: &FileCx<'_>, si: usize, arch: &str) -> anyhow::Error {
+    bald_error::unsupported(format!(
+        "{}: GNU ifunc symbol `{}` is not supported on {arch}",
+        cx.obj.name,
+        cx.symbol_name(si)
+    ))
+}

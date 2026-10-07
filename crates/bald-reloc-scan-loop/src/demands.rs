@@ -1,0 +1,258 @@
+//! What a file's relocations need from the link, as the scan collects it,
+//! and the shapes of demand most targets share.
+
+use crate::Site;
+use anyhow::Result;
+use bald_input_types::{GlobalId, SectionRelocationId};
+use bald_layout_types::{GotEntry, GotTarget, ImportKind};
+use bald_reloc_scan::{ScanResult, TlsForm, pic_error, tls_form};
+use std::mem::MaybeUninit;
+
+/// One file's demands, in relocation order.
+pub struct Demands {
+    pub got: Vec<GotEntry>,
+    pub ifunc_targets: Vec<GotTarget>,
+    pub imports: Vec<(GlobalId, ImportKind)>,
+    pub absolute: Vec<SectionRelocationId>,
+    /// ppc64: a Power10 call goes through the PLT (`ScanResult::notoc_plt`).
+    pub notoc_plt: bool,
+    filter: ImportFilter,
+}
+
+impl Default for Demands {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Demands {
+    #[inline(always)]
+    pub fn new() -> Self {
+        Demands {
+            got: Vec::new(),
+            ifunc_targets: Vec::new(),
+            imports: Vec::new(),
+            absolute: Vec::new(),
+            notoc_plt: false,
+            filter: ImportFilter::off(),
+        }
+    }
+
+    /// Suppress repeated imports as they arrive, in a small direct-mapped
+    /// table: worth it where a file names the same import many times (an
+    /// x86-64 link against shared libraries). A collision only lets a
+    /// duplicate through; `finish` stays the exact deduplication.
+    #[inline(always)]
+    pub fn filter_imports(&mut self) {
+        self.filter.enable();
+    }
+
+    /// Append another scan's demands, as if this scan had gone on to find
+    /// them.
+    pub fn extend(&mut self, other: Demands) {
+        self.got.extend(other.got);
+        self.ifunc_targets.extend(other.ifunc_targets);
+        self.imports.extend(other.imports);
+        self.absolute.extend(other.absolute);
+        self.notoc_plt |= other.notoc_plt;
+    }
+
+    /// The file's result, with repeats dropped.
+    pub fn finish(self) -> ScanResult {
+        ScanResult {
+            got: self.got,
+            ifunc_targets: self.ifunc_targets,
+            imports: self.imports,
+            absolute_sites: self.absolute,
+            notoc_plt: self.notoc_plt,
+        }
+        .deduped()
+    }
+
+    /// The loader binds `global` (a dynamic symbol) for a reference of
+    /// `kind`.
+    #[inline(always)]
+    pub fn import(&mut self, global: GlobalId, kind: ImportKind) {
+        if self.filter.on {
+            let key = ((global.get() as u64) << 3) | kind as u64;
+            let slot = (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 57) as usize;
+            if self.filter.seen_or_insert(slot, key) {
+                return;
+            }
+        }
+        self.imports.push((global, kind));
+    }
+
+    /// `import`, for a global that may not be there.
+    #[inline(always)]
+    pub fn import_if(&mut self, global: Option<GlobalId>, kind: ImportKind) {
+        if let Some(global) = global {
+            self.import(global, kind);
+        }
+    }
+
+    /// A GOT slot, which the loader fills (an import of `kind`) when `bound`
+    /// names a global.
+    #[inline(always)]
+    pub fn slot(&mut self, entry: GotEntry, bound: Option<GlobalId>, kind: ImportKind) {
+        self.got.push(entry);
+        self.import_if(bound, kind);
+    }
+
+    /// A GOT slot holding the symbol's address, bound by the loader when
+    /// the symbol is interposable.
+    #[inline(always)]
+    pub fn got_address(&mut self, site: &Site<'_>) {
+        self.slot(
+            GotEntry::Addr(site.got_target()),
+            site.interposable(),
+            ImportKind::Got,
+        );
+    }
+
+    /// A tls_index pair, for a general-dynamic access kept as compiled.
+    #[inline(always)]
+    pub fn tls_index(&mut self, site: &Site<'_>) {
+        self.slot(
+            GotEntry::TlsIndex(site.got_target()),
+            site.interposable(),
+            ImportKind::Tls,
+        );
+    }
+
+    /// A GOT slot holding the thread-pointer offset (initial-exec).
+    #[inline(always)]
+    pub fn tp_offset(&mut self, site: &Site<'_>) {
+        self.slot(
+            GotEntry::TpOff(site.got_target()),
+            site.interposable(),
+            ImportKind::Tls,
+        );
+    }
+
+    /// A word-sized absolute address in data: base-relative in a PIC image,
+    /// symbolic (bound by the loader) against an interposable symbol.
+    #[inline(always)]
+    pub fn absolute_word(&mut self, site: &Site<'_>) {
+        self.import_if(site.interposable(), ImportKind::AbsRef);
+    }
+
+    /// A call, or a PLT-relative word: through the PLT to an import or to
+    /// an export the loader may interpose.
+    #[inline(always)]
+    pub fn call(&mut self, site: &Site<'_>) {
+        self.import_if(site.interposable(), ImportKind::PltCall);
+    }
+
+    /// An absolute field narrower than a pointer, or one built in
+    /// registers: no dynamic relocation fills it, so a PIC image cannot
+    /// point it at anything that moves. An executable gets a canonical PLT
+    /// or a copy for an import, as for any direct reference. `name` is the
+    /// target's relocation-name table.
+    #[inline(always)]
+    pub fn absolute_field(
+        &mut self,
+        site: &Site<'_>,
+        pic: bool,
+        name: fn(u32) -> String,
+    ) -> Result<()> {
+        if pic && site.moves() {
+            return Err(pic_error(
+                name,
+                site.cx.obj,
+                site.rtype(),
+                site.si(),
+                "cannot be used in a position-independent output",
+            ));
+        }
+        if let Some(g) = site.dso() {
+            self.import(g, ImportKind::Direct);
+            self.import(g, ImportKind::AbsRef);
+        }
+        Ok(())
+    }
+
+    /// A PC-relative reference: an import reached this way from an
+    /// executable needs a canonical PLT or a copy; a library cannot reach
+    /// an interposable symbol without the GOT.
+    #[inline(always)]
+    pub fn pc_relative(&mut self, site: &Site<'_>, name: fn(u32) -> String) -> Result<()> {
+        if site.shared() && site.interposable().is_some() {
+            return Err(pic_error(
+                name,
+                site.cx.obj,
+                site.rtype(),
+                site.si(),
+                "cannot bind to a preemptible symbol in a shared library",
+            ));
+        }
+        self.import_if(site.dso(), ImportKind::Direct);
+        Ok(())
+    }
+
+    /// A TLS descriptor sequence's anchor: kept in a shared library,
+    /// relaxed in an executable to initial-exec for a thread-local the
+    /// loader places and to local-exec otherwise. An interposable
+    /// thread-local needs a dynamic symbol either way.
+    #[inline(always)]
+    pub fn tls_descriptor(&mut self, site: &Site<'_>) {
+        let interposable = site.interposable();
+        if site.shared() {
+            self.got.push(GotEntry::TlsDesc(site.got_target()));
+        } else if interposable.is_some() {
+            self.got.push(GotEntry::TpOff(site.got_target()));
+        }
+        self.import_if(interposable, ImportKind::Tls);
+    }
+
+    /// A general-dynamic access on a target that relaxes it in an
+    /// executable (`bald_reloc_scan::tls_form`). Returns the form.
+    #[inline(always)]
+    pub fn general_dynamic(&mut self, site: &Site<'_>) -> TlsForm {
+        let interposable = site.interposable();
+        let form = tls_form(site.shared(), interposable.is_some());
+        match form {
+            TlsForm::GeneralDynamic => self.got.push(GotEntry::TlsIndex(site.got_target())),
+            TlsForm::InitialExec => self.got.push(GotEntry::TpOff(site.got_target())),
+            TlsForm::LocalExec => {}
+        }
+        self.import_if(interposable, ImportKind::Tls);
+        form
+    }
+}
+
+/// A direct-mapped table of recent `(global, kind)` imports. The 1 KiB table
+/// stays uninitialized unless enabled: most scans never use it.
+struct ImportFilter {
+    on: bool,
+    keys: MaybeUninit<[u64; 128]>,
+}
+
+impl ImportFilter {
+    #[inline(always)]
+    fn off() -> Self {
+        ImportFilter {
+            on: false,
+            keys: MaybeUninit::uninit(),
+        }
+    }
+
+    #[inline(always)]
+    fn enable(&mut self) {
+        self.keys.write([u64::MAX; 128]);
+        self.on = true;
+    }
+
+    #[inline(always)]
+    fn seen_or_insert(&mut self, slot: usize, key: u64) -> bool {
+        debug_assert!(self.on);
+        // SAFETY: `on` is set only by `enable`, after it writes every key.
+        let keys = unsafe { self.keys.assume_init_mut() };
+        if keys[slot] == key {
+            true
+        } else {
+            keys[slot] = key;
+            false
+        }
+    }
+}
