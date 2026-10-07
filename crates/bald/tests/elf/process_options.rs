@@ -433,3 +433,92 @@ fn a_link_killed_outright_never_leaves_a_torn_output() {
         }
     }
 }
+
+/// Hidden working files (`.<name>.bald-…`) in `directory`.
+fn working_files(directory: &Path) -> Vec<String> {
+    std::fs::read_dir(directory)
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.starts_with('.') && name.contains(".bald-"))
+        .collect()
+}
+
+#[test]
+fn an_interrupted_link_removes_its_working_file() {
+    // SIGTERM to a --no-fork link (no parent to clean up after it): the
+    // link process removes its own working file before it dies.
+    let mut t = TestDir::new();
+    t.compile(
+        "start.s",
+        ".globl _start\n.text\n_start: mov $60, %eax\n xor %edi, %edi\n syscall\n",
+        &[],
+    );
+    t.compile("big.s", &format!(".data\n.fill {}, 1, 7\n", 96 << 20), &[]);
+    for delay_ms in [5, 10, 20, 40, 60, 80, 120, 160] {
+        let mut child = Command::new(BALD)
+            .env("BALD_CACHE", "0")
+            .args(["--no-fork", "-o"])
+            .arg(t.path("out"))
+            .arg(t.path("start.o"))
+            .arg(t.path("big.o"))
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+        let _ = child.wait();
+        assert_eq!(
+            working_files(&t.path("")),
+            Vec::<String>::new(),
+            "after a SIGTERM at {delay_ms} ms"
+        );
+    }
+}
+
+#[test]
+fn a_link_sweeps_working_files_of_dead_links() {
+    // A link killed with its parent leaves its working file and, mid-publish,
+    // the previous output moved aside. The next link of that output removes
+    // a dead process's leftovers and keeps a live one's.
+    let mut t = TestDir::new();
+    t.compile(
+        "start.s",
+        ".globl _start\n.text\n_start: mov $60, %eax\n xor %edi, %edi\n syscall\n",
+        &[],
+    );
+    let dead = {
+        let mut child = Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        pid
+    };
+    let live = std::process::id();
+    for name in [
+        format!(".out.bald-{dead}"),
+        format!(".out.bald-old-{dead}"),
+        format!(".out.bald-{live}"),
+    ] {
+        std::fs::write(t.path(&name), b"leftover").unwrap();
+    }
+    let out = Command::new(BALD)
+        .env("BALD_CACHE", "0")
+        .arg("-o")
+        .arg(t.path("out"))
+        .arg(t.path("start.o"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // The sweep runs in the forked teardown child, after the parent returns.
+    let expected = vec![format!(".out.bald-{live}")];
+    for _ in 0..100 {
+        if working_files(&t.path("")) == expected {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(working_files(&t.path("")), expected);
+    assert_ne!(std::fs::read(t.path("out")).unwrap(), b"leftover");
+}

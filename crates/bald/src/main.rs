@@ -296,6 +296,7 @@ fn run() -> std::result::Result<(), CliFailure> {
 
     // Fork before any threads exist: the parent returns to the build system
     // the moment the output is written; teardown happens in the child.
+    bald_output_stage::cleanup::remove_working_files_on_interrupt();
     let done_fd = if parsed.common.fork {
         subprocess::fork_early_exit(&parsed.common.output)
     } else {
@@ -642,8 +643,15 @@ fn run() -> std::result::Result<(), CliFailure> {
                 rollback_output_reporting(&output_transaction);
                 return Err(error.into());
             }
+            let outputs = output_transaction.paths();
             if let Err(error) = output_transaction.commit() {
                 report_boundary_error(ErrorKind::Environment, error);
+            }
+            // Working files of earlier links of these outputs killed outright.
+            // Off the caller's path in the forked child; Windows asks the file
+            // system for matching names only.
+            if done_fd.is_some() || cfg!(windows) {
+                bald_output_stage::cleanup::sweep_leftovers(&outputs);
             }
             // Delete the renamed-aside previous output only after the parent
             // is released: freeing its pages is expensive on kernels with

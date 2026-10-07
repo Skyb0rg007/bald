@@ -225,6 +225,15 @@ impl OutputTransaction {
         }
     }
 
+    /// The final paths of the outputs this transaction tracks.
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.state()
+            .touched
+            .iter()
+            .map(|output| output.path.clone())
+            .collect()
+    }
+
     pub fn take_superseded(&self) -> Vec<PathBuf> {
         let mut state = self.state();
         debug_assert_eq!(state.status, TransactionStatus::Committed);

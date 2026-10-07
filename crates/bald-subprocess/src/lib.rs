@@ -77,12 +77,28 @@ pub fn fork_early_exit(output: &std::path::Path) -> Option<i32> {
                     break;
                 }
                 if INTERRUPTED.load(std::sync::atomic::Ordering::Relaxed) != 0 {
-                    libc::kill(pid, libc::SIGKILL);
                     break;
                 }
             }
             let mut status = 0;
-            while libc::waitpid(pid, &mut status, 0) < 0 && errno() == libc::EINTR {}
+            let mut reaped = false;
+            if INTERRUPTED.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+                // Let the child remove its own working files (side outputs
+                // too), then insist. Never signal it once reaped: its pid may
+                // name another process by then.
+                libc::kill(pid, libc::SIGTERM);
+                for _ in 0..200 {
+                    if libc::waitpid(pid, &mut status, libc::WNOHANG) == pid {
+                        reaped = true;
+                        break;
+                    }
+                    libc::usleep(10_000);
+                }
+                if !reaped {
+                    libc::kill(pid, libc::SIGKILL);
+                }
+            }
+            while !reaped && libc::waitpid(pid, &mut status, 0) < 0 && errno() == libc::EINTR {}
             let interrupted = INTERRUPTED.load(std::sync::atomic::Ordering::Relaxed);
             if interrupted != 0 {
                 discard_partial_output(output, pid);

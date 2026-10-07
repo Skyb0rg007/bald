@@ -62,6 +62,7 @@ dependencies = [
  "bald-memory-advice",
  "bald-output-io",
  "bald-output-patch",
+ "bald-output-stage",
  "bald-output-unmap",
  "bald-pe-driver",
  "bald-pe-driver-lto",

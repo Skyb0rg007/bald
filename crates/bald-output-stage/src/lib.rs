@@ -9,6 +9,8 @@
 //! 0.01-2.9 s per link. A swap (`RENAME_EXCHANGE`, `RENAME_SWAP`) or moving
 //! the old file aside first costs microseconds.
 
+pub mod cleanup;
+
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -52,12 +54,25 @@ fn staged() -> std::sync::MutexGuard<'static, Vec<(PathBuf, PathBuf)>> {
 /// Record that `path` is being written at `working` until it is published.
 pub fn stage(path: &Path, working: &Path) {
     let mut staged = staged();
-    staged.retain(|(final_path, _)| final_path != path);
+    staged.retain(|(final_path, previous)| {
+        let other = final_path != path;
+        if !other {
+            cleanup::forget(previous);
+        }
+        other
+    });
+    cleanup::remember(working);
     staged.push((path.to_owned(), working.to_owned()));
 }
 
 pub fn unstage(path: &Path) {
-    staged().retain(|(final_path, _)| final_path != path);
+    staged().retain(|(final_path, working)| {
+        let other = final_path != path;
+        if !other {
+            cleanup::forget(working);
+        }
+        other
+    });
 }
 
 /// The file to open for `path` now: its working file while it is staged.
