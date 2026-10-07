@@ -715,6 +715,7 @@ dependencies = [
  "bald-elf-m68k",
  "bald-elf-ppc32",
  "bald-elf-ppc64",
+ "bald-elf-ppc64-abi",
  "bald-elf-sh4",
  "bald-elf-sparc64",
  "bald-elf-sparc64-plt",
@@ -1000,6 +1001,7 @@ dependencies = [
  "bald-elf-loongarch",
  "bald-elf-m68k",
  "bald-elf-ppc64",
+ "bald-elf-ppc64-abi",
  "bald-elf-sh4",
  "bald-elf-sparc64",
  "bald-error",
@@ -1061,6 +1063,13 @@ version = "0.1.0"
 
 [[package]]
 name = "bald-elf-ppc64"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-ppc64-abi",
+]
+
+[[package]]
+name = "bald-elf-ppc64-abi"
 version = "0.1.0"
 
 [[package]]
@@ -1408,6 +1417,7 @@ dependencies = [
  "bald-elf-m68k",
  "bald-elf-ppc32",
  "bald-elf-ppc64",
+ "bald-elf-ppc64-abi",
  "bald-elf-s390x",
  "bald-elf-sh4",
  "bald-elf-sparc64",
@@ -1740,7 +1750,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
- "bald-elf-ppc64",
+ "bald-elf-ppc64-abi",
  "bytemuck",
 ]
 
@@ -4179,6 +4189,7 @@ dependencies = [
  "bald-elf-m68k",
  "bald-elf-ppc32",
  "bald-elf-ppc64",
+ "bald-elf-ppc64-abi",
  "bald-elf-reloc-names",
  "bald-elf-s390x",
  "bald-elf-sh4",
@@ -4272,6 +4283,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-ppc64",
+ "bald-elf-ppc64-abi",
  "bald-error",
  "bald-input-types",
  "bald-layout-types",
@@ -6077,6 +6089,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-ppc64",
+ "bald-elf-ppc64-abi",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
@@ -6265,6 +6278,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-ppc64",
+ "bald-elf-ppc64-abi",
  "bald-error",
  "bald-input-types",
  "bald-layout-placement",

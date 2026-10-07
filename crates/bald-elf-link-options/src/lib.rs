@@ -284,7 +284,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         if let Some(bad) = files
             .iter()
             .filter(|file| file.e_machine == arch.e_machine())
-            .find(|file| file.e_flags & bald_elf_ppc64::EF_PPC64_ABI == 1)
+            .find(|file| file.e_flags & bald_elf_ppc64_abi::EF_PPC64_ABI == 1)
         {
             return Err(bald_error::unsupported(format!(
                 "{}: ppc64 ELFv1 objects are not supported (only the ELFv2 ABI is)",
@@ -298,7 +298,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         if let Some(bad) = files
             .iter()
             .filter(|file| file.e_machine == arch.e_machine())
-            .find(|file| file.e_flags & bald_elf_ppc64::EF_PPC64_ABI == 2)
+            .find(|file| file.e_flags & bald_elf_ppc64_abi::EF_PPC64_ABI == 2)
         {
             return Err(bald_error::unsupported(format!(
                 "{}: big-endian ppc64 ELFv2 objects are not supported (only ELFv1 is)",

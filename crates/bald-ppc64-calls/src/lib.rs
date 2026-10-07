@@ -10,9 +10,10 @@ use anyhow::{Result, bail};
 use bald_elf::{STT_GNU_IFUNC, STT_SECTION};
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::{
-    R_PPC64_ADDR64, R_PPC64_REL24, R_PPC64_REL24_NOTOC, R_PPC64_TLSGD, R_PPC64_TLSLD,
-    V1_DESCRIPTOR, iplt_count, iplt_notoc_shift, iplt_toc_shift, plt_notoc_shift,
+    R_PPC64_REL24, R_PPC64_REL24_NOTOC, R_PPC64_TLSGD, R_PPC64_TLSLD, V1_DESCRIPTOR, iplt_count,
+    iplt_notoc_shift, iplt_toc_shift, plt_notoc_shift,
 };
+use bald_elf_ppc64_abi::R_PPC64_ADDR64;
 use bald_input_types::{FileRef, GlobalId, ObjectFile, SymbolId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{PLT_ENTRY_SIZE, PltSlotId};

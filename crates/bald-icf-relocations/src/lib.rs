@@ -194,6 +194,7 @@ fn riscv64(kind: u32) -> (usize, u64) {
 
 fn ppc64(kind: u32) -> (usize, u64) {
     use bald_elf_ppc64::*;
+    use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
     match kind {
         R_PPC64_ADDR64 | R_PPC64_REL64 | R_PPC64_DTPREL64 | R_PPC64_TPREL64 | R_PPC64_TOC => (8, 0),
         R_PPC64_ADDR32 | R_PPC64_REL32 => (4, 0),

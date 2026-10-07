@@ -17,6 +17,7 @@ use anyhow::Result;
 use bald_elf::{STT_FUNC, STT_GNU_IFUNC};
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::*;
+use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};

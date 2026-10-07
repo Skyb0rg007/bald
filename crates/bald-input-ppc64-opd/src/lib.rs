@@ -32,7 +32,7 @@ use bald_elf::{
     SHT_SYMTAB, SHT_SYMTAB_SHNDX, STB_GLOBAL, STT_NOTYPE, STT_SECTION,
 };
 use bald_elf_abi::{Ehdr, Rela, Shdr, Sym};
-use bald_elf_ppc64::{EF_PPC64_ABI, R_PPC64_ADDR64, R_PPC64_TOC};
+use bald_elf_ppc64_abi::{EF_PPC64_ABI, R_PPC64_ADDR64, R_PPC64_TOC};
 use bytemuck::Pod;
 
 fn read<T: Pod>(data: &[u8], at: usize) -> Option<T> {

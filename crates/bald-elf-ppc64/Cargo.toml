@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
 
 [lints]
 workspace = true

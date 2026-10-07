@@ -4,11 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
 anyhow.workspace = true
 bytemuck.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 
 [lints]
 workspace = true

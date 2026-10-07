@@ -236,7 +236,7 @@ const PPC64: Dynamic = Dynamic {
     relative: ppc64::R_PPC64_RELATIVE,
     glob_dat: ppc64::R_PPC64_GLOB_DAT,
     jump_slot: ppc64::R_PPC64_JMP_SLOT,
-    abs64: ppc64::R_PPC64_ADDR64,
+    abs64: bald_elf_ppc64_abi::R_PPC64_ADDR64,
     copy: ppc64::R_PPC64_COPY,
     irelative: ppc64::R_PPC64_IRELATIVE,
     tpoff: ppc64::R_PPC64_TPREL64,

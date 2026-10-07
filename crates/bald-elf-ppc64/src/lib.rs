@@ -78,10 +78,6 @@ impl Abi for V1 {
     }
 }
 
-/// e_flags bits naming the ABI version: 1 is ELFv1, 2 ELFv2, 0 unspecified
-/// (assembler output that uses no ABI-dependent feature).
-pub const EF_PPC64_ABI: u32 = 3;
-
 /// st_other bits 5-7: where a function's local entry point sits relative to
 /// its global one. 0 means the two coincide and r2 is preserved; 1 means
 /// they coincide but the function does not preserve r2 (Power10 code that
@@ -127,7 +123,6 @@ pub const R_PPC64_REL32: u32 = 26;
 pub const R_PPC64_PLT16_LO: u32 = 29;
 pub const R_PPC64_PLT16_HI: u32 = 30;
 pub const R_PPC64_PLT16_HA: u32 = 31;
-pub const R_PPC64_ADDR64: u32 = 38;
 pub const R_PPC64_ADDR16_HIGHER: u32 = 39;
 pub const R_PPC64_ADDR16_HIGHERA: u32 = 40;
 pub const R_PPC64_ADDR16_HIGHEST: u32 = 41;
@@ -137,7 +132,6 @@ pub const R_PPC64_TOC16: u32 = 47;
 pub const R_PPC64_TOC16_LO: u32 = 48;
 pub const R_PPC64_TOC16_HI: u32 = 49;
 pub const R_PPC64_TOC16_HA: u32 = 50;
-pub const R_PPC64_TOC: u32 = 51;
 pub const R_PPC64_ADDR16_DS: u32 = 56;
 pub const R_PPC64_ADDR16_LO_DS: u32 = 57;
 pub const R_PPC64_GOT16_DS: u32 = 58;
@@ -465,6 +459,7 @@ pub const fn dt_glink(plt_addr: u64) -> u64 {
 
 /// The name of a ppc64 relocation, for diagnostics.
 pub fn rtype_name(rtype: u32) -> Option<&'static str> {
+    use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
     Some(match rtype {
         R_PPC64_NONE => "R_PPC64_NONE",
         R_PPC64_ADDR32 => "R_PPC64_ADDR32",
