@@ -6,6 +6,7 @@ use bald_elf::{
     NT_GNU_PROPERTY_TYPE_0, SHF_ALLOC, SHF_EXECINSTR,
 };
 use bald_elf_abi::{Elf32RangeError, Rel32, Rela, Rela32};
+use bald_elf_arch_dynamic::r_irelative;
 use bald_elf_byteorder::swap_records;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::ScriptWrite;
@@ -279,7 +280,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             let rela = &layout.outsecs[rela_sec.index()];
             let r = Rela {
                 r_offset: slot_addr,
-                r_info: layout.arch.r_irelative() as u64,
+                r_info: r_irelative(layout.arch) as u64,
                 r_addend: resolver as i64,
             };
             if layout.arch.is_32bit() {

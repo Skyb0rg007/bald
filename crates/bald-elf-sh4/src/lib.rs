@@ -6,7 +6,6 @@
 //! RELA convention. Only the types listed in [`addend_in_place`] carry such an
 //! addend; for every other type the addend is zero, whatever `r_addend` says.
 
-pub const EM_SH: u16 = 42;
 pub const R_SH_NONE: u32 = 0;
 pub const R_SH_DIR32: u32 = 1;
 pub const R_SH_REL32: u32 = 2;

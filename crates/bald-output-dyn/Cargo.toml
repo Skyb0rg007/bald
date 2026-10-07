@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-arch-dynamic = { path = "../bald-elf-arch-dynamic" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-output-dyn-tables = { path = "../bald-output-dyn-tables" }

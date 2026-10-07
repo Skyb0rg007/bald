@@ -4,12 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-elf-m68k = { path = "../bald-elf-m68k" }
-bald-elf-sh4 = { path = "../bald-elf-sh4" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
-bald-elf-loongarch = { path = "../bald-elf-loongarch" }
-bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
 
 [lints]
 workspace = true

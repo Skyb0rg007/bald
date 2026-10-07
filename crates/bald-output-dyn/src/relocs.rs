@@ -1,4 +1,7 @@
 use anyhow::Result;
+use bald_elf_arch_dynamic::{
+    r_abs64, r_copy, r_dtpmod, r_dtpoff, r_glob_dat, r_irelative, r_relative, r_tlsdesc, r_tpoff64,
+};
 use bald_error::InternalErrorExt as _;
 use rayon::prelude::*;
 
@@ -94,7 +97,7 @@ pub(super) fn write_iplt(
     for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
         let relocation = Rela {
             r_offset: igot.addr + index as u64 * word_size,
-            r_info: layout.arch.r_irelative() as u64,
+            r_info: r_irelative(layout.arch) as u64,
             r_addend: resolver as i64,
         };
         layout.put(out, &mut offset, relocation)?;
@@ -140,7 +143,7 @@ pub(super) fn write_dynamic(
                 .index(GlobalId::from_u32(global_index))
                 .get() as u64)
                 << 32)
-                | layout.arch.r_abs64() as u64,
+                | r_abs64(layout.arch) as u64,
             r_addend: addend,
         };
         layout.put(out, &mut symbolic_offset, relocation)?;
@@ -172,7 +175,7 @@ fn write_imports_and_ifuncs(
             Rela {
                 r_offset: layout.got_addr + slot,
                 r_info: ((dynamic.dynsym_map.index(global_index).get() as u64) << 32)
-                    | layout.arch.r_glob_dat() as u64,
+                    | r_glob_dat(layout.arch) as u64,
                 r_addend: 0,
             },
         )?;
@@ -184,7 +187,7 @@ fn write_imports_and_ifuncs(
             Rela {
                 r_offset: copy.address,
                 r_info: ((dynamic.dynsym_map.index(copy.global).get() as u64) << 32)
-                    | layout.arch.r_copy() as u64,
+                    | r_copy(layout.arch) as u64,
                 r_addend: 0,
             },
         )?;
@@ -224,7 +227,7 @@ fn write_ifunc_records(
                 offset,
                 Rela {
                     r_offset: igot.addr + index as u64 * word_size,
-                    r_info: layout.arch.r_irelative() as u64,
+                    r_info: r_irelative(layout.arch) as u64,
                     r_addend: resolver as i64,
                 },
             )?;
@@ -270,7 +273,7 @@ fn write_tls(
         let address = layout.got_addr + got_offset;
         match entry {
             GotEntry::TpOff(target) => {
-                let relocation_type = layout.arch.r_tpoff64() as u64;
+                let relocation_type = r_tpoff64(layout.arch) as u64;
                 if let Some(symbol) =
                     dynamic_symbol(target, resolution, dynamic.preemptible, dynamic.dynsym_map)
                 {
@@ -298,7 +301,7 @@ fn write_tls(
                 }
             }
             GotEntry::TlsIndex(target) => {
-                let dtpmod = layout.arch.r_dtpmod() as u64;
+                let dtpmod = r_dtpmod(layout.arch) as u64;
                 if let Some(symbol) =
                     dynamic_symbol(target, resolution, dynamic.preemptible, dynamic.dynsym_map)
                 {
@@ -316,7 +319,7 @@ fn write_tls(
                         offset,
                         Rela {
                             r_offset: address + layout.arch.word_size(),
-                            r_info: ((symbol.get() as u64) << 32) | layout.arch.r_dtpoff() as u64,
+                            r_info: ((symbol.get() as u64) << 32) | r_dtpoff(layout.arch) as u64,
                             r_addend: 0,
                         },
                     )?;
@@ -340,7 +343,7 @@ fn write_tls(
                 offset,
                 Rela {
                     r_offset: address,
-                    r_info: layout.arch.r_dtpmod() as u64,
+                    r_info: r_dtpmod(layout.arch) as u64,
                     r_addend: 0,
                 },
             )?,
@@ -363,7 +366,7 @@ fn write_tls(
                     offset,
                     Rela {
                         r_offset: address,
-                        r_info: symbol | layout.arch.r_tlsdesc() as u64,
+                        r_info: symbol | r_tlsdesc(layout.arch) as u64,
                         r_addend: addend,
                     },
                 )?;
@@ -434,7 +437,7 @@ fn pie_file_relocations(
             if !relr_active {
                 found.relative.push(Rela {
                     r_offset: address,
-                    r_info: layout.arch.r_relative() as u64,
+                    r_info: r_relative(layout.arch) as u64,
                     r_addend: value as i64,
                 });
             }
@@ -539,7 +542,7 @@ fn write_pie_relative(
                 relative_offset,
                 Rela {
                     r_offset: address,
-                    r_info: layout.arch.r_relative() as u64,
+                    r_info: r_relative(layout.arch) as u64,
                     r_addend: value as i64,
                 },
             )?;

@@ -11,7 +11,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-pub const EM_PPC: u16 = 20;
 /// `.got.plt`'s address, where glibc's loader installs its resolver and link
 /// map for lazy binding (the secure-PLT ABI's `_GLOBAL_OFFSET_TABLE_`).
 pub const DT_PPC_GOT: i64 = 0x7000_0000;

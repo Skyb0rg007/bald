@@ -8,8 +8,6 @@
 //! 32/16/8-bit triples. [`classify`] decodes that once for the scan, the
 //! writer and ICF.
 
-pub const EM_68K: u16 = 4;
-
 pub const R_68K_NONE: u32 = 0;
 pub const R_68K_32: u32 = 1;
 pub const R_68K_16: u32 = 2;

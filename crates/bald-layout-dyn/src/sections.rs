@@ -3,6 +3,7 @@ use bald_elf::{
     SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH,
     SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
 };
+use bald_elf_arch_dynamic::{plt_entry_size, plt0_size};
 use bald_layout_dyn_got::IfuncRouting;
 use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini};
 use bald_layout_merge_types::OutputSectionId;
@@ -409,7 +410,7 @@ fn configure_plt_relocations(
         // stubs are repeated for Power10 callers after the ordinary ones.
         Arch::Ppc64 => bald_elf_ppc64::plt_header_size(plt_count),
         Arch::Ppc64V1 => bald_elf_ppc64::v1_plt_header_size(plt_count),
-        _ => arch.plt0_size() + stub,
+        _ => plt0_size(arch) + stub,
     };
     // AArch64's `bti c` and `autia1716` do not fit the 16-byte entry; like
     // GNU ld, every entry then takes 24 bytes.
@@ -417,7 +418,7 @@ fn configure_plt_relocations(
     let entry_size = if aarch64 && (protection.pads || protection.pac) {
         24
     } else {
-        arch.plt_entry_size()
+        plt_entry_size(arch)
     };
     section.size = header_size - stub + plt_count * entry_size;
     section.size += u64::from(arch == Arch::Ppc64) * bald_elf_ppc64::plt_notoc_shift(plt_count);

@@ -286,7 +286,7 @@ fn object(big_endian: bool) -> Vec<u8> {
     let ehdr = Ehdr {
         e_ident: ident,
         e_type: ET_REL,
-        e_machine: bald_elf_ppc64::EM_PPC64,
+        e_machine: bald_elf::EM_PPC64,
         e_version: 1,
         e_entry: 0,
         e_phoff: 0,
@@ -336,7 +336,7 @@ pub fn append_member<'link>(
         RawInput::Dso(dso) => Some((dso.e_machine, dso.big_endian)),
         RawInput::Lto(_) => None,
     });
-    let Some((bald_elf_ppc64::EM_PPC64, big_endian)) = first else {
+    let Some((bald_elf::EM_PPC64, big_endian)) = first else {
         return Ok(());
     };
     let data: &'link [u8] = storage.retain(object(big_endian));
@@ -372,10 +372,7 @@ mod tests {
     #[test]
     fn the_object_parses_as_ppc64_elfv2() {
         let data = super::object(false);
-        assert_eq!(
-            super::machine(&data),
-            Some((bald_elf_ppc64::EM_PPC64, false))
-        );
+        assert_eq!(super::machine(&data), Some((bald_elf::EM_PPC64, false)));
         assert_eq!(&data[..4], b"\x7fELF");
     }
 

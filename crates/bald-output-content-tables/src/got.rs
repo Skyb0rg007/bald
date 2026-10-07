@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail};
 use bald_elf::Arch;
+use bald_elf_arch_dynamic::dtv_bias;
 use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget};
@@ -174,7 +175,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                 if !interposable {
                     let value = target_value(target)
                         .wrapping_sub(tls_base)
-                        .wrapping_sub(layout.arch.dtv_bias());
+                        .wrapping_sub(dtv_bias(layout.arch));
                     put(output, output_offset() + word, value);
                 }
                 // A static image has no loader to fill the module id: the

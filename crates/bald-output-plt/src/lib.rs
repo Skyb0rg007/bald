@@ -2,6 +2,7 @@
 
 use bald_elf::{Arch, SHF_ALLOC};
 use bald_elf_abi::{Elf32RangeError, Rel32, Rela};
+use bald_elf_arch_dynamic::{plt_entry_size, plt0_size, r_jump_slot};
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::DynsymMap;
@@ -18,8 +19,7 @@ impl PltSymbols<'_> {
     pub fn jump_slot(&self, arch: Arch, global: GlobalId, r_offset: u64, r_addend: i64) -> Rela {
         Rela {
             r_offset,
-            r_info: ((self.dynsym_map.index(global).get() as u64) << 32)
-                | arch.r_jump_slot() as u64,
+            r_info: ((self.dynsym_map.index(global).get() as u64) << 32) | r_jump_slot(arch) as u64,
             r_addend,
         }
     }
@@ -349,12 +349,12 @@ pub fn write_plt_sh4(
         insns(out, p0, &[0xd202, 0x5022, 0x5221, 0x402b, 0xe000, 0xfffd]);
     }
     write32(out, p0 + 12, gp.addr.wrapping_sub(base) as u32);
-    let entry = Arch::Sh4.plt_entry_size();
+    let entry = plt_entry_size(Arch::Sh4);
     let load = if pic { 0x00ce } else { 0x6002 }; // mov.l @(r0,r12),r0 | @r0,r0
     let mut at = rp.offset as usize;
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let slot_off = (3 + i as u64) * 4;
-        let e = (plt.offset + Arch::Sh4.plt0_size() + i as u64 * entry) as usize;
+        let e = (plt.offset + plt0_size(Arch::Sh4) + i as u64 * entry) as usize;
         // mov.l 1f,r0; <load>; mov.l 2f,r1; jmp @r0; nop; nop
         insns(out, e, &[0xd002, load, 0xd102, 0x402b, 0x0009, 0x0009]);
         write32(out, e + 12, (gp.addr + slot_off).wrapping_sub(base) as u32);
@@ -594,11 +594,11 @@ pub fn write_plt_m68k(
     // A `%pc` displacement counts from its instruction's extension word.
     be32(out, p0 + 6, gp.addr.wrapping_sub(plt.addr));
     be32(out, p0 + 14, gp.addr.wrapping_sub(plt.addr + 4));
-    let entry = Arch::M68k.plt_entry_size();
+    let entry = plt_entry_size(Arch::M68k);
     let mut at = rp.offset as usize;
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let slot_off = (3 + i as u64) * 4;
-        let entry_off = Arch::M68k.plt0_size() + i as u64 * entry;
+        let entry_off = plt0_size(Arch::M68k) + i as u64 * entry;
         let e = (plt.offset + entry_off) as usize;
         out[e..e + 14].copy_from_slice(&[
             0x20, 0x3c, 0, 0, 0, 0, // move.l #reloc_offset, %d0

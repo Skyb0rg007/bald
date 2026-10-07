@@ -695,20 +695,25 @@ dependencies = [
 [[package]]
 name = "bald-elf"
 version = "0.1.0"
-dependencies = [
- "bald-elf-loongarch",
- "bald-elf-m68k",
- "bald-elf-ppc32",
- "bald-elf-ppc64",
- "bald-elf-sh4",
- "bald-elf-sparc64",
-]
 
 [[package]]
 name = "bald-elf-abi"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "bald-elf-arch-dynamic"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-elf-loongarch",
+ "bald-elf-m68k",
+ "bald-elf-ppc32",
+ "bald-elf-ppc64",
+ "bald-elf-sh4",
+ "bald-elf-sparc64",
 ]
 
 [[package]]
@@ -1472,8 +1477,6 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-byteorder",
- "bald-elf-ppc64",
- "bald-elf-sparc64",
  "bald-error",
  "bald-input-ppc64-opd",
  "bald-input-storage",
@@ -1597,8 +1600,6 @@ dependencies = [
  "bald-elf-arm",
  "bald-elf-byteorder",
  "bald-elf-i386",
- "bald-elf-m68k",
- "bald-elf-ppc32",
  "bald-elf-sh4",
  "bald-error",
  "bald-input-be64",
@@ -2337,6 +2338,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-arch-dynamic",
  "bald-elf-hash",
  "bald-elf-ppc64",
  "bald-input-types",
@@ -4455,6 +4457,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-arch-dynamic",
  "bald-elf-byteorder",
  "bald-error",
  "bald-input-types",
@@ -4488,6 +4491,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-arch-dynamic",
  "bald-elf-byteorder",
  "bald-elf-ppc64",
  "bald-elf-relr",
@@ -4705,6 +4709,7 @@ dependencies = [
  "bald-aarch64-encoding",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-arch-dynamic",
  "bald-elf-byteorder",
  "bald-elf-loongarch",
  "bald-elf-ppc32",
@@ -4866,6 +4871,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-arch-dynamic",
  "bald-elf-arm",
  "bald-elf-byteorder",
  "bald-elf-loongarch",

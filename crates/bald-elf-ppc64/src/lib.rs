@@ -78,7 +78,6 @@ impl Abi for V1 {
     }
 }
 
-pub const EM_PPC64: u16 = 21;
 /// e_flags bits naming the ABI version: 1 is ELFv1, 2 ELFv2, 0 unspecified
 /// (assembler output that uses no ABI-dependent feature).
 pub const EF_PPC64_ABI: u32 = 3;

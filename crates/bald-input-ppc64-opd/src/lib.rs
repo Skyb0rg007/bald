@@ -564,7 +564,7 @@ mod tests {
         let ehdr = Ehdr {
             e_ident: *b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\x02\0",
             e_type: ET_REL,
-            e_machine: bald_elf_ppc64::EM_PPC64,
+            e_machine: bald_elf::EM_PPC64,
             e_version: 1,
             e_entry: 0,
             e_phoff: 0,

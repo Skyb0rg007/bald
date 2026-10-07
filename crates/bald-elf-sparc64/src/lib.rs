@@ -13,8 +13,6 @@
 //! that addend. The transcoded record keeps both, so `-r` and
 //! `--emit-relocs` copy it through unchanged.
 
-pub const EM_SPARCV9: u16 = 43;
-
 /// e_flags: the memory model (TSO 0, PSO 1, RMO 2) and the UltraSPARC /
 /// HAL instruction-set extensions.
 pub const EF_SPARCV9_MM: u32 = 3;

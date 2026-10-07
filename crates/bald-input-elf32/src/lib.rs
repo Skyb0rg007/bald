@@ -34,20 +34,18 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use bald_elf::{
     DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ELF_MAGIC,
-    ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, EM_386, EM_ARM, EM_LOONGARCH, EM_RISCV,
-    ET_DYN, ET_EXEC, ET_REL, EV_CURRENT, SHF_COMPRESSED, SHN_LORESERVE, SHN_XINDEX, SHT_CREL,
-    SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM,
-    SHT_GROUP, SHT_HASH, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_NOBITS, SHT_REL, SHT_RELA, SHT_SYMTAB,
-    SHT_SYMTAB_SHNDX,
+    ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, EM_68K, EM_386, EM_ARM, EM_LOONGARCH, EM_PPC,
+    EM_RISCV, EM_SH, ET_DYN, ET_EXEC, ET_REL, EV_CURRENT, SHF_COMPRESSED, SHN_LORESERVE,
+    SHN_XINDEX, SHT_CREL, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED,
+    SHT_GNU_VERSYM, SHT_GROUP, SHT_HASH, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_NOBITS, SHT_REL,
+    SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
 use bald_elf_byteorder::{
     ELF32, get32, record_size, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words,
 };
 use bald_elf_i386::i386_rel_addend_width;
-use bald_elf_m68k::EM_68K;
-use bald_elf_ppc32::EM_PPC;
-use bald_elf_sh4::{EM_SH, addend_in_place};
+use bald_elf_sh4::addend_in_place;
 use bald_input_be64::{Partial, Section, keeps};
 use bald_input_storage::LinkStorage;
 
