@@ -24,7 +24,7 @@ use bald_layout_errata::ErrataLayout;
 use bald_layout_relax as relax;
 use bald_layout_veneer as veneer;
 
-use bald_aarch64_errata::Errata;
+use bald_aarch64_errata_types::Errata;
 
 use bald_layout_bin::rebin::{CodeRebin, RelaxationCycle};
 use bald_layout_bin_types::{PreLayout, PreLayoutPrescan};

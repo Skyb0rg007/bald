@@ -13,7 +13,8 @@
 //! so the set only grows and the fixed point is reached.
 
 use anyhow::Result;
-use bald_aarch64_errata::{Errata, Patch, STUB_SIZE, mapping_symbol, scan_835769, scan_843419};
+use bald_aarch64_errata::{STUB_SIZE, mapping_symbol, scan_835769, scan_843419};
+use bald_aarch64_errata_types::{Errata, Patch};
 use bald_elf::{SHF_EXECINSTR, SHT_PROGBITS};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_types::Bin;

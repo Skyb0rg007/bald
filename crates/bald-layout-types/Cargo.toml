@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
 bald-sframe = { path = "../bald-sframe" }
 bald-folded-sections = { path = "../bald-folded-sections" }
 bald-veneer-routes = { path = "../bald-veneer-routes" }
-bald-aarch64-errata = { path = "../bald-aarch64-errata" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 rustc-hash.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }

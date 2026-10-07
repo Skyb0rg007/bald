@@ -829,7 +829,7 @@ pub struct RelocationLayout {
     /// Redirect map for out-of-range branches: branch-site address → veneer.
     pub veneer_route: bald_veneer_routes::VeneerRoutes,
     /// Instructions moved out of line for the Cortex-A53 errata, by site.
-    pub erratum_patches: Vec<bald_aarch64_errata::Patch>,
+    pub erratum_patches: Vec<bald_aarch64_errata_types::Patch>,
     /// Per file: relocated jumps that branch chaining will resolve.
     pub jump_sites: Vec<Vec<SectionRelocationId>>,
     /// Final destinations of immutable unconditional branch chains.
@@ -942,7 +942,7 @@ mod placement_target_tests {
             + std::mem::size_of::<FxHashMap<u64, u64>>() // branch_routes
             + std::mem::size_of::<Vec<Vec<SectionRelocationId>>>() // jump_sites
             + std::mem::size_of::<FxHashMap<InputSectionId, X86JumpFlip>>()
-            + std::mem::size_of::<(Vec<bald_aarch64_errata::Patch>, usize)>() // stubs, scalars
+            + std::mem::size_of::<(Vec<bald_aarch64_errata_types::Patch>, usize)>() // stubs, scalars
             + std::mem::size_of::<bald_folded_sections::FoldedSections>()
             + std::mem::size_of::<Option<MetadataSection<bald_sframe::Plan>>>() // sframe
             - std::mem::size_of::<rustc_hash::FxHashSet<InputSectionId>>(); // icf_folded

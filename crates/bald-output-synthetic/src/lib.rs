@@ -42,7 +42,7 @@ pub struct VeneerLayout<'a> {
     pub arch: Arch,
     /// Cortex-A53 erratum stubs, written once the moved instructions are
     /// relocated in place.
-    pub patches: &'a [bald_aarch64_errata::Patch],
+    pub patches: &'a [bald_aarch64_errata_types::Patch],
 }
 
 /// File offset of an address in executable code. Large non-allocated debug

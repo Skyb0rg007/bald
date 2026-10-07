@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-aarch64-errata = { path = "../bald-aarch64-errata" }
+bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
 rustc-hash.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
 bald-call-graph-types = { path = "../bald-call-graph-types" }

@@ -1,0 +1,9 @@
+[package]
+name = "bald-aarch64-errata-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

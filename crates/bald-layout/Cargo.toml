@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
 bald-veneer-calls = { path = "../bald-veneer-calls" }
 bald-layout-relax-loongarch64 = { path = "../bald-layout-relax-loongarch64" }
 bald-elf-arm = { path = "../bald-elf-arm" }
@@ -36,7 +37,6 @@ bald-layout-veneer = { path = "../bald-layout-veneer" }
 bald-layout-veneer-view = { path = "../bald-layout-veneer-view" }
 bald-layout-errata = { path = "../bald-layout-errata" }
 bald-layout-build-options = { path = "../bald-layout-build-options" }
-bald-aarch64-errata = { path = "../bald-aarch64-errata" }
 bald-branch-chain = { path = "../bald-branch-chain" }
 bald-bb-jumps = { path = "../bald-bb-jumps" }
 
