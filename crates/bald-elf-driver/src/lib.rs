@@ -29,7 +29,7 @@ use bald_output_policy::memory::PRODUCTION as MEMORY_POLICY;
 use bald_performance_policy::estimate::PRODUCTION as ESTIMATE_POLICY;
 use bald_pool as pool;
 use bald_pool_policy::AutomaticRoute;
-use bald_process_lifetime::ProcessLifetime;
+use bald_process_lifetime::LinkLifetime;
 use bald_timing::Timer;
 
 fn two_stage_plan(
@@ -494,6 +494,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         None
     };
     timer.phase("startup");
+    let one_shot = input_context.storage().is_one_shot();
     if matches!(fast_relink_check, FastRelinkCheck::PrecreatedPostPool) {
         let Some(post_pool) = precreated_post_pool.as_ref() else {
             anyhow::bail!("deferred bootstrap requires a precreated post pool")
@@ -508,7 +509,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
             timer,
         ) {
             if let Some(post_pool) = precreated_post_pool.take() {
-                let _retained_pool = ProcessLifetime::new(post_pool);
+                let _retained_pool = LinkLifetime::new(post_pool, one_shot);
             }
             return result;
         }
@@ -528,12 +529,12 @@ fn link_full_two_stage<'arg: 'link, 'link>(
             args.common.stats,
             timer,
         ) {
-            // These are one-shot process resources. Teardown before the main
+            // A one-shot process leaves these to exit. Teardown before the main
             // process notifies its caller would put an executor implementation
             // detail back on the null/patch critical path.
-            let _retained_bootstrap_pool = ProcessLifetime::new(bootstrap_pool);
+            let _retained_bootstrap_pool = LinkLifetime::new(bootstrap_pool, one_shot);
             if let Some(post_pool) = precreated_post_pool.take() {
-                let _retained_post_pool = ProcessLifetime::new(post_pool);
+                let _retained_post_pool = LinkLifetime::new(post_pool, one_shot);
             }
             return result;
         }

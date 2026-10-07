@@ -46,7 +46,7 @@ fn link_inner<'link>(
             .num_threads(workers)
             .build()
             .map_err(|error| bald_error::categorize(ErrorKind::Environment, error))?;
-        bald_pool::install_one_shot(pool, finish)
+        bald_pool::install_one_shot(pool, input_context.storage().is_one_shot(), finish)
     } else {
         finish()
     }

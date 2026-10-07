@@ -10,7 +10,7 @@ use bald_pool_policy::{
     AutomaticRoute, ExpandedWorkload, PRODUCTION, PeRoute, SinglePoolWorkload, Workload,
 };
 use bald_pool_topology::TopologySnapshot;
-use bald_process_lifetime::ProcessLifetime;
+use bald_process_lifetime::LinkLifetime;
 
 fn workload(inputs: usize, bytes: Option<u64>) -> Workload {
     Workload {
@@ -390,15 +390,16 @@ pub fn build(
     rayon::ThreadPoolBuilder::new().num_threads(n).build()
 }
 
-/// Run one link stage in an explicitly owned pool, then keep its workers alive
-/// past the caller-visible completion boundary. Bald is a one-shot process;
-/// dropping the executor here would put thread teardown on the critical path.
-pub fn install_one_shot<OP, R>(pool: rayon::ThreadPool, operation: OP) -> R
+/// Run one link stage in an explicitly owned pool. A one-shot link keeps its
+/// workers alive past the caller-visible completion boundary: dropping the
+/// executor here would put thread teardown on the critical path. Any other
+/// link (`one_shot` false) tears the pool down here.
+pub fn install_one_shot<OP, R>(pool: rayon::ThreadPool, one_shot: bool, operation: OP) -> R
 where
     OP: FnOnce() -> R + Send,
     R: Send,
 {
-    let pool = ProcessLifetime::new(pool);
+    let pool = LinkLifetime::new(pool, one_shot);
     pool.value().install(operation)
 }
 

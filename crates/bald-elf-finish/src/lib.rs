@@ -14,7 +14,7 @@ use bald_layout as layout;
 use bald_output as output;
 use bald_output_io::OutputTransaction;
 use bald_output_prepopulate::LayoutPrepopulate;
-use bald_process_lifetime::ProcessLifetime;
+use bald_process_lifetime::{LinkLifetime, ProcessLifetime};
 use bald_resolve_comdat::dedup_comdats;
 use bald_resolve_shards::resolve_phase1;
 use bald_timing::Timer;
@@ -616,7 +616,10 @@ pub fn finish_link_expanded<'link>(
     };
     let write_workers = write_workers.or(link_write_workers);
     let (written, input_pubs) = if let Some(workers) = write_workers {
-        let pool = ProcessLifetime::new(build_primed_route_pool(workers, arch.is_riscv())?);
+        let pool = LinkLifetime::new(
+            build_primed_route_pool(workers, arch.is_riscv())?,
+            input_context.storage().is_one_shot(),
+        );
         rayon::join(|| pool.value().install(write), collect_pubs)
     } else {
         rayon::join(write, collect_pubs)

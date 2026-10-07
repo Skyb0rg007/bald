@@ -855,6 +855,7 @@ fn link<'arg: 'link, 'link>(
                 pool::install_one_shot(
                     pool::build(execution.runtime.workers, args.common.threads)
                         .map_err(|error| bald_error::categorize(ErrorKind::Environment, error))?,
+                    input_context.storage().is_one_shot(),
                     run,
                 )
             } else {
@@ -913,6 +914,7 @@ fn link<'arg: 'link, 'link>(
                 pool::install_one_shot(
                     pool::build(execution.runtime.workers, workers.or(args.common.threads))
                         .map_err(|error| bald_error::categorize(ErrorKind::Environment, error))?,
+                    input_context.storage().is_one_shot(),
                     run,
                 )
             } else {
