@@ -84,6 +84,11 @@ echo "== required native LTO helper =="
 python3 scripts/build-lto-adapter.py || exit 1
 echo
 
+echo "== Mach-O relocation verifier =="
+# Every relocation of a C/C++ corpus, checked in the linked output.
+python3 scripts/test-verify-macho-relocs.py target/release/bald || exit 1
+echo
+
 echo "== test suite =="
 # Capture Cargo's status immediately: later commands overwrite PIPESTATUS.
 # Without set -e, a failing pipeline still reaches the skip census below.
