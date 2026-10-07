@@ -10,6 +10,8 @@ use bald_macho_core::{OutSec, checked_align_up};
 use bald_macho_ids::OutputSectionId;
 use bald_macho_names::{NameId, NameTable};
 
+pub mod boundaries;
+
 pub const OBJC_STUB_SIZE: usize = 32;
 
 pub struct SyntheticRequest<'a> {

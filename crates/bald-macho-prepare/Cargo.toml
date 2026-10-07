@@ -23,6 +23,7 @@ bald-macho-icf = { path = "../bald-macho-icf" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-live = { path = "../bald-macho-live" }
 bald-macho-names = { path = "../bald-macho-names" }
+bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
 
 [lints]
 workspace = true

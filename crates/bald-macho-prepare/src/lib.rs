@@ -27,6 +27,8 @@ pub struct Prepared<'link> {
     pub out_secs: Vec<OutSec>,
     pub placements: bald_macho_core::MachoPlacements,
     pub globals: FxHashMap<NameId, Def>,
+    /// Referenced `section$start$`/`section$end$` symbols, placed after layout.
+    pub section_boundaries: Vec<bald_macho_link_synthetics::boundaries::SectionBoundary>,
     pub commons: FxHashMap<NameId, (u64, u32)>,
     pub alias_common_targets: FxHashMap<NameId, NameId>,
     pub weak_imports: FxHashSet<NameId>,
@@ -137,17 +139,23 @@ pub fn prepare<'link>(
         ordered: opts.order_file.is_some(),
         incremental: opts.header.incremental,
     };
-    let (object_names, split) = rayon::join(
+    let ((object_names, boundary_names), split) = rayon::join(
         || {
             let mut object_names = ObjectNames::with_capacity(symbol_names.len(), total_symbols);
+            // Names that may be section$start$/section$end$ references.
+            let mut boundary_names = Vec::new();
             for object in &symbol_names {
                 object_names.start_object();
                 for &(name, hash) in object {
-                    object_names.push(names.intern_hashed_unchecked(name, hash));
+                    let id = names.intern_hashed_unchecked(name, hash);
+                    object_names.push(id);
+                    if name.starts_with(b"section$") {
+                        boundary_names.push((id, name));
+                    }
                 }
             }
             object_names.finish();
-            object_names
+            (object_names, boundary_names)
         },
         || atoms::split(atom_options, &mut objects),
     );
@@ -179,7 +187,7 @@ pub fn prepare<'link>(
     );
     phase("macho-icf");
     let sections::Plan {
-        output: out_secs,
+        output: mut out_secs,
         placements,
     } = sections::merge(
         opts.order_file,
@@ -190,7 +198,7 @@ pub fn prepare<'link>(
     )?;
     phase("macho-merge");
     let symbols::Plan {
-        globals,
+        mut globals,
         commons,
         alias_common_targets,
         weak_imports,
@@ -216,6 +224,8 @@ pub fn prepare<'link>(
             anyhow::bail!("undefined symbol {name}, referenced from -u");
         }
     }
+    let section_boundaries =
+        bald_macho_link_synthetics::boundaries::plan(&boundary_names, &mut out_secs, &mut globals);
     phase("macho-resolve");
 
     Ok(Prepared {
@@ -235,6 +245,7 @@ pub fn prepare<'link>(
         out_secs,
         placements,
         globals,
+        section_boundaries,
         commons,
         alias_common_targets,
         weak_imports,

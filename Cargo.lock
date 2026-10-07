@@ -3796,6 +3796,7 @@ dependencies = [
  "bald-macho-icf",
  "bald-macho-ids",
  "bald-macho-input",
+ "bald-macho-link-synthetics",
  "bald-macho-literal-fold",
  "bald-macho-live",
  "bald-macho-names",

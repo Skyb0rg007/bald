@@ -506,3 +506,93 @@ fn negative_arm64_addend_is_sign_extended() {
     let page = (f & !0xfff).wrapping_add_signed((pages << 43 >> 43) << 12);
     assert_eq!(page + u64::from((add >> 10) & 0xfff), arr - 16);
 }
+
+/// `section$start$SEG$SECT`/`section$end$SEG$SECT` are a section's bounds,
+/// and a referenced section no input provides is created empty, as ld64 and
+/// lld do (Rust's and clang's profiling runtimes depend on both).
+#[test]
+fn section_boundary_symbols_resolve_and_create_missing_sections() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: no arm64 Mach-O clang");
+        return;
+    }
+    let t = Md::new();
+    let object = t.cc(
+        "bounds.s",
+        concat!(
+            ".globl _f\n.p2align 2\n_f:\n",
+            " adrp x0, section$start$__DATA$__data@PAGE\n",
+            " add x0, x0, section$start$__DATA$__data@PAGEOFF\n",
+            " adrp x1, section$end$__DATA$__data@PAGE\n",
+            " add x1, x1, section$end$__DATA$__data@PAGEOFF\n",
+            " adrp x2, section$end$__DATA$__mine@PAGE\n",
+            " add x2, x2, section$end$__DATA$__mine@PAGEOFF\n",
+            " ret\n",
+            ".data\n_v: .quad 1, 2\n",
+        ),
+    );
+    // dynamic_lookup must not turn the boundaries into imports.
+    let out = t.link_to_ok(
+        "bounds.dylib",
+        &[&object],
+        &[
+            "--no-fork",
+            "-arch",
+            "arm64",
+            "-platform_version",
+            "macos",
+            "11.0",
+            "11.0",
+            "-dylib",
+        ],
+    );
+    let out_lookup = t.link_to_ok(
+        "bounds-lookup.dylib",
+        &[&object],
+        &[
+            "--no-fork",
+            "-arch",
+            "arm64",
+            "-platform_version",
+            "macos",
+            "11.0",
+            "11.0",
+            "-dylib",
+            "-undefined",
+            "dynamic_lookup",
+        ],
+    );
+    for image in [out, out_lookup] {
+        let image = std::fs::read(image).unwrap();
+        let sections = macho_sections(&image).1;
+        let bounds = |name: &str| {
+            let section = sections.iter().find(|s| s.name == name).unwrap();
+            (section.address, section.address + section.size)
+        };
+        let (data_start, data_end) = bounds("__data");
+        let (mine_start, mine_end) = bounds("__mine");
+        assert_eq!(
+            (data_end - data_start, mine_start),
+            (16, mine_end),
+            "__mine is empty"
+        );
+        let f = symbol_table(&image)
+            .into_iter()
+            .find(|s| s.name == "_f")
+            .unwrap()
+            .n_value;
+        let code = read_at_vmaddr(&image, f, 24).unwrap();
+        let word = |i: usize| u32::from_le_bytes(code[i * 4..i * 4 + 4].try_into().unwrap());
+        let target = |pair: usize| {
+            let (adrp, add) = (word(pair * 2), word(pair * 2 + 1));
+            let pages = (((adrp >> 5) & 0x7ffff) << 2 | (adrp >> 29) & 3) as i64;
+            let page =
+                ((f + pair as u64 * 8) & !0xfff).wrapping_add_signed((pages << 43 >> 43) << 12);
+            page + u64::from((add >> 10) & 0xfff)
+        };
+        assert_eq!(
+            [target(0), target(1), target(2)],
+            [data_start, data_end, mine_end]
+        );
+    }
+}

@@ -69,6 +69,7 @@ pub fn link<'link>(
         mut out_secs,
         mut placements,
         mut globals,
+        section_boundaries,
         commons,
         alias_common_targets,
         mut weak_imports,
@@ -235,6 +236,7 @@ pub fn link<'link>(
         symbols: AddressSymbols {
             names: &names,
             alias_common_targets,
+            section_boundaries: &section_boundaries,
             globals: &mut globals,
         },
         section_order: (&text_out, &data_out),
@@ -283,8 +285,11 @@ pub fn link<'link>(
         addresses,
     })?;
     phase("macho-layout");
-    let section_offsets = opts.record_patch.then(|| PatchSource::offsets(&out_secs));
-    let incremental = (opts.record_patch && opts.header.incremental)
+    // A patch could grow or move a section while its section$start/end
+    // symbols keep their recorded addresses: such images relink in full.
+    let record_patch = opts.record_patch && section_boundaries.is_empty();
+    let section_offsets = record_patch.then(|| PatchSource::offsets(&out_secs));
+    let incremental = (record_patch && opts.header.incremental)
         .then(|| (PatchSource::sections(&out_secs), imports.clone()));
     let emitted = finish(FinishInput {
         context: FinishContext {
