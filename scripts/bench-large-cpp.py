@@ -76,7 +76,8 @@ def resume_report(previous, current):
     """Retain complete cells only, after checking their measurement contract."""
     for key in ("schema", "suite", "workloads", "expected_cells", "reference",
                 "input_manifest_sha256", "inputs", "host", "rounds", "interim_alpha",
-                "final_alpha", "practical_margin", "filesystem", "cache", "binaries"):
+                "final_alpha", "practical_margin", "settle_s", "settle_rule", "filesystem",
+                "cache", "binaries"):
         if previous.get(key) != current.get(key):
             raise RuntimeError(f"cannot resume: {key} changed")
     arms = set(current["binaries"])
@@ -117,7 +118,17 @@ def resume_report(previous, current):
     return previous
 
 
-def aa_control(report, workloads, bald, inputs, env, scratch, settle, save):
+def settle(cap, previous_ms):
+    """Pause before a timed link for as long as the previous link ran, up to
+    `cap` seconds (all of it when that duration is unknown). A wide
+    multi-second link can leave every core's clock down for the next link (seen
+    after Mold's ClickHouse links on the i9); a short one does not drain the
+    power budget, so it earns a short pause."""
+    if cap > 0:
+        time.sleep(cap if previous_ms is None else min(cap, previous_ms / 1000))
+
+
+def aa_control(report, workloads, bald, inputs, env, scratch, cap, save):
     """The run's own false-verdict check: Bald against a byte-identical copy
     of itself, fresh and without fork, on a few workloads spread through the
     suite. Its verdicts should be parity; anything else flags the run."""
@@ -139,15 +150,17 @@ def aa_control(report, workloads, bald, inputs, env, scratch, settle, save):
         command = lambda arm: [arms[arm], "@rsp", "-o", str(root / f"{arm}.out"), "--no-fork"]
         times = {arm: [] for arm in arms}
         try:
+            previous_ms = None
             for arm in arms:  # warm-up
-                run(command(arm), cwd=cwd, environment=env, timeout=300)
+                previous_ms = run(command(arm), cwd=cwd, environment=env, timeout=300)[0]
             for order in balanced_arm_orders(tuple(arms), AA_ROUNDS, f"aa:{workload}"):
                 for arm in order:
                     (root / f"{arm}.out").unlink(missing_ok=True)
-                    time.sleep(settle)
+                    settle(cap, previous_ms)
                     wait_for_quiet_host()
                     ms, code, drained, err = run(command(arm), cwd=cwd, environment=env,
                                                  timeout=300)
+                    previous_ms = ms
                     if code or not drained:
                         raise RuntimeError(f"A/A {workload} {arm} failed: {code} {err}")
                     times[arm].append(ms)
@@ -194,8 +207,9 @@ def main():
 
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--settle", type=float, default=0.0, metavar="SECONDS",
-                        help="pause before every timed link (e.g. 1.5 against clock "
-                             "drops after a wide link)")
+                        help="pause before every timed link for as long as the "
+                             "previous link ran, up to this many seconds (e.g. 1.5 "
+                             "against clock drops after a wide link)")
     parser.add_argument("--require-wins", action="store_true")
     parser.add_argument("--resume", action="store_true",
                         help="retain complete cells in --json after verifying inputs and binaries")
@@ -266,6 +280,7 @@ def main():
         "practical_margin": PRACTICAL_MARGIN,
         "estimand": ESTIMAND,
         "settle_s": args.settle,
+        "settle_rule": "min(settle_s, previous link's wall time)",
         "filesystem": args.filesystem,
         "cache": "off",
         "reuse_semantics": "output path exists; each linker's normal inode policy is recorded",
@@ -338,6 +353,8 @@ def main():
         ).strip()
         if fs != args.filesystem:
             raise RuntimeError(f"expected {args.filesystem}, got {fs}")
+        # The last link's wall time, which sizes the settle before the next.
+        previous_link = {"ms": None}
         for workload in workloads:
             if all(f"{workload}.{fs}.{reuse}.{fork}" in completed
                    for reuse in ("fresh", "reuse") for fork in ("fork", "no-fork")):
@@ -494,13 +511,15 @@ def main():
                                     trace.unlink(missing_ok=True)
                                     traced(arm, code, err, opened)
                                     ms, drained = None, True
+                                    previous_link["ms"] = None
                                 else:
                                     if timed > 0:
-                                        time.sleep(args.settle)
+                                        settle(args.settle, previous_link["ms"])
                                         busy = wait_for_quiet_host()
                                     ms, code, drained, err = run(
                                         commands[arm], cwd=cwd, environment=env, timeout=300
                                     )
+                                    previous_link["ms"] = ms
                                 if code or not drained:
                                     raise RuntimeError(f"{key} {arm} failed: {code} {err}")
                                 inode = (output.stat().st_dev, output.stat().st_ino)

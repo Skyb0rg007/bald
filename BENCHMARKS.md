@@ -81,10 +81,11 @@ LLD.
   report them with the run, and treat any other verdict as a flaw in the run.
 - Time no link while other processes keep more than one CPU busy: the
   harnesses wait (up to two minutes) and record the busy CPUs with every
-  sample. `--settle SECONDS` adds a pause before each link where a wide
-  rival's link leaves the clocks down for the next (the ClickHouse
-  investigation used 1.5 s); it is off by default, as that effect slows only
-  the link that follows.
+  sample. Where a wide rival's link leaves the clocks down for the next, as
+  on the i9 after Mold's ClickHouse links, `--settle SECONDS` pauses before
+  each link for as long as the previous link ran, up to that cap (the
+  ClickHouse investigation used 1.5 s); a short link earns a short pause. It
+  is off by default, as that effect slows only the link that follows.
 - A headline number must hold in two independent sessions, at least one
   after a reboot. Publish both, and their spread, rather than the better one.
 - Keep non-LTO, ThinLTO, full-LTO and unknown-LTO populations separate; there

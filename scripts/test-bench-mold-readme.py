@@ -73,6 +73,16 @@ class MoldReadmeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "incomplete samples"):
             runner.resume_report(broken, report)
 
+    def test_settle_lasts_as_long_as_the_previous_link_up_to_the_cap(self):
+        runner = load_runner()
+        pauses = []
+        with patch.object(runner.time, "sleep", side_effect=pauses.append):
+            runner.settle(1.5, 200.0)
+            runner.settle(1.5, 4000.0)
+            runner.settle(1.5, None)
+            runner.settle(0.0, 4000.0)
+        self.assertEqual(pauses, [0.2, 1.5, 1.5])
+
     def test_reference_boundary_exceptions_are_limited_to_tensorflow(self):
         boundaries = {"__start_linkarr_upb_AllExts", "__stop_linkarr_upb_AllExts"}
         for workload in WORKLOADS:
