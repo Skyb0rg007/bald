@@ -20,6 +20,7 @@ anyhow.workspace = true
 bald-coff = { path = "../bald-coff" }
 bald-coff-archive = { path = "../bald-coff-archive" }
 bald-pe-import = { path = "../bald-pe-import" }
+bald-pe-map = { path = "../bald-pe-map" }
 bald-pe-pdb = { path = "../bald-pe-pdb" }
 bald-pe-write-headers = { path = "../bald-pe-write-headers" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }

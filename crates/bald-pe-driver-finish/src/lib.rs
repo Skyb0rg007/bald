@@ -36,6 +36,7 @@ pub fn finish<'link>(
     loaded: LoadedInputs<'link>,
     timer: &mut bald_timing::Timer,
 ) -> Result<()> {
+    let map_files = request.map_files();
     let LinkRequest {
         output,
         output_transaction,
@@ -252,6 +253,8 @@ pub fn finish<'link>(
         // (link.exe instead gives up /INCREMENTAL for /OPT:REF.)
         gc_sections: gc_sections && !incremental,
         icf,
+        map_names: (!map_files.is_empty()).then(|| bald_pe_map::display_names(&objects, &paths)),
+        map_demangle: pe_args.demangle,
         ..Default::default()
     };
     if let Some(image_base) = image_base {
@@ -340,6 +343,12 @@ pub fn finish<'link>(
         let manifest = resources::default_manifest(&objects, pe_args)?;
         bald_output_io::write_artifact(&path, manifest.as_bytes(), output_transaction)
             .with_context(|| format!("cannot create manifest {}", path.display()))?;
+    }
+    if let Some(map) = &linked.map {
+        for path in &map_files {
+            bald_output_io::write_artifact(path, map, output_transaction)
+                .with_context(|| format!("cannot create map file {}", path.display()))?;
+        }
     }
     if let Some(path) = &pe_args.output_def {
         bald_output_io::write_artifact(

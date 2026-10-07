@@ -33,6 +33,17 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
         "libpath" => state.input.lib_dirs.push(required()?.into()),
         "implib" => state.pe.out_implib = Some(required()?.into()),
         "pdb" => state.pe.pdb = Some(required()?.into()),
+        // GNU `-Map FILE` (also `-Map=FILE`, split upstream) is not `/MAP`.
+        // `/MAP` writes the `/LLDMAP` format: link.exe's /MAP format (which
+        // lld-link writes for it) is not implemented.
+        "lldmap" | "map" if arg != "-Map" => {
+            let path = value.map_or_else(std::path::PathBuf::new, Into::into);
+            if key.eq_ignore_ascii_case("map") {
+                state.pe.map = Some(path);
+            } else {
+                state.pe.lld_map = Some(path);
+            }
+        }
         "pdbaltpath" => state.pe.pdb_alt_path = Some(required()?.into()),
         "pdbsourcepath" => state.pe.pdb_source_path = Some(required()?.into()),
         "pdbpagesize" => {
@@ -173,6 +184,17 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
         "lldignoreenv" => {
             no_value()?;
             state.pe.ignore_env = true;
+        }
+        "noentry" => {
+            no_value()?;
+            state.pe.no_entry = true;
+        }
+        "demangle" => {
+            state.pe.demangle = match value.map(str::to_ascii_lowercase).as_deref() {
+                None => true,
+                Some("no") => false,
+                Some(other) => bail!("invalid /demangle value: {other}"),
+            };
         }
         "profile" => {
             no_value()?;

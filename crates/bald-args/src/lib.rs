@@ -255,6 +255,15 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     if state.pe.debug && state.pe.pdb.is_none() {
         state.pe.pdb = Some(state.common.output.with_extension("pdb"));
     }
+    // lld-link: a map without a file name goes beside the output, as `.map`.
+    for map in [&mut state.pe.lld_map, &mut state.pe.map]
+        .into_iter()
+        .flatten()
+    {
+        if map.as_os_str().is_empty() {
+            *map = state.common.output.with_extension("map");
+        }
+    }
     Ok(ControlFlow::Continue(state))
 }
 

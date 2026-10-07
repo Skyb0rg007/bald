@@ -42,9 +42,11 @@ pub struct LinkRequest<'view, 'arg> {
     pub incremental: bool,
     pub llvm_options: &'view [String],
     pub options: &'view PeArgs,
+    /// GNU `-Map FILE`, which a PE link writes as `/LLDMAP:FILE` would.
+    pub map_file: Option<&'view std::path::Path>,
 }
 
-impl LinkRequest<'_, '_> {
+impl<'view> LinkRequest<'view, '_> {
     /// The PDB, import library, .def and manifest outputs written beside
     /// the image.
     pub fn side_outputs(&self) -> Vec<std::path::PathBuf> {
@@ -57,7 +59,30 @@ impl LinkRequest<'_, '_> {
         .flatten()
         .cloned()
         .chain(manifest_path(self.options, self.output))
+        .chain(
+            self.map_files()
+                .into_iter()
+                .map(std::path::Path::to_path_buf),
+        )
         .collect()
+    }
+
+    /// Where the link map goes: each of `/LLDMAP`, `/MAP` and `-Map`, once.
+    pub fn map_files(&self) -> Vec<&'view std::path::Path> {
+        let mut paths: Vec<&std::path::Path> = Vec::new();
+        for path in [
+            self.options.lld_map.as_deref(),
+            self.options.map.as_deref(),
+            self.map_file,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        paths
     }
 }
 

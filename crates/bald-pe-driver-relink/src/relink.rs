@@ -60,6 +60,14 @@ pub fn try_relink(
     if !context.cache_read().is_enabled() {
         return None;
     }
+    // A link map describes the layout the full link chooses; neither a null
+    // relink nor a patch rewrites it.
+    if !request.map_files().is_empty() {
+        if stats {
+            eprintln!("bald: fast relink fell back to full link: a link map was requested");
+        }
+        return None;
+    }
     // rustc deletes the image and its PDB before every link; the shared
     // probe restores the image, and the side-output proof checks the PDB.
     if let (Some(pdb), Some(cache_path)) = (&request.options.pdb, cache.cache_path()) {

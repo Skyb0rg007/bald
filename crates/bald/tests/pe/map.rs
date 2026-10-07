@@ -1,0 +1,227 @@
+//! `/LLDMAP`, `/MAP` and GNU `-Map` link maps for PE links.
+
+use bald_test_support_pe::pe::*;
+use std::{fs, path::Path, process::Command};
+
+/// (name, size of raw data, raw-data offset, relocation count) of each
+/// section of a plain COFF object.
+fn coff_sections(object: &[u8]) -> Vec<(String, usize, usize, u16)> {
+    let count = u16::from_le_bytes([object[2], object[3]]) as usize;
+    let optional = u16::from_le_bytes([object[16], object[17]]) as usize;
+    (0..count)
+        .map(|index| {
+            let header = &object[20 + optional + 40 * index..][..40];
+            let name = &header[..8];
+            let name = &name[..name.iter().position(|&b| b == 0).unwrap_or(8)];
+            (
+                String::from_utf8(name.to_vec()).unwrap(),
+                read_u32(header, 16) as usize,
+                read_u32(header, 20) as usize,
+                u16::from_le_bytes([header[32], header[33]]),
+            )
+        })
+        .collect()
+}
+
+/// A map line's address and size fields, and what follows them.
+fn fields(line: &str) -> (u64, u64, &str) {
+    (hex(&line[..8]), hex(&line[9..17]), &line[24..])
+}
+
+#[test]
+fn lldmap_lists_contributions_where_the_image_holds_them() {
+    if !tools() || !has("llvm-lib") {
+        eprintln!("skipping: clang windows target, llvm-readobj or llvm-lib unavailable");
+        return;
+    }
+    let t = P::new();
+    let a = t.cc(
+        "a.c",
+        "int helper(int); int libfn(int);\n\
+         const char message[] = \"map me\";\n\
+         int main(void) { return helper(message[1]) + libfn(2); }\n",
+    );
+    let b = t.cc(
+        "b.c",
+        "unsigned char table_b[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};\n\
+         int helper(int x) { return x + table_b[3]; }\n",
+    );
+    let c = t.cc(
+        "c.c",
+        "const unsigned char table_c[] = {0xc0, 0xff, 0xee, 0x11, 0x22};\n\
+         int libfn(int x) { return x * table_c[x]; }\n",
+    );
+    let lib = t.llvm_lib("member.lib", &[&c]);
+    let exe = t.path("m.exe");
+    let map = t.path("m.lld.map");
+    let mut link = bald("main", &exe);
+    link.args([&a, &b, &lib])
+        .arg(format!("/lldmap:{}", map.display()));
+    assert_ok(&link.output().unwrap());
+    let text = fs::read_to_string(&map).unwrap();
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next(),
+        Some("Address  Size     Align Out     In      Symbol")
+    );
+
+    let image = fs::read(&exe).unwrap();
+    let objects = [(&a, "a.obj"), (&b, "b.obj"), (&c, "c.obj")];
+    let mut compared = Vec::new();
+    let mut seen_main = None;
+    let mut section_end = 0;
+    for line in lines {
+        let (address, size, rest) = fields(line);
+        if let Some(symbol) = rest.strip_prefix("                ") {
+            if symbol == "main" {
+                seen_main = Some(address);
+            }
+            continue;
+        }
+        let Some(input) = rest.strip_prefix("        ") else {
+            // An output section: its contributions lie within it.
+            section_end = address + size;
+            continue;
+        };
+        assert!(address + size <= section_end, "{line}");
+        let (file, section) = input.split_once(":(").unwrap();
+        let section = section.strip_suffix(')').unwrap();
+        // Archive members are named as lld names them: by member name.
+        assert!(!file.contains("member.lib"), "{line}");
+        let (path, _) = objects
+            .iter()
+            .find(|(path, _)| Path::new(file) == **path)
+            .unwrap_or_else(|| panic!("unexpected input {file}"));
+        let object = fs::read(path).unwrap();
+        let (_, raw_size, raw, relocations) = coff_sections(&object)
+            .into_iter()
+            .find(|(name, ..)| name == section)
+            .unwrap();
+        assert_eq!(size, raw_size as u64, "{line}");
+        if relocations == 0 && raw != 0 && size != 0 {
+            assert_eq!(
+                read_at_rva(&exe, address, raw_size),
+                object[raw..raw + raw_size],
+                "{line}"
+            );
+            compared.push(format!("{}:({section})", file.rsplit('/').next().unwrap()));
+        }
+    }
+    for wanted in ["b.obj:(.data)", "c.obj:(.rdata)", "a.obj:(.rdata)"] {
+        assert!(
+            compared.iter().any(|seen| seen == wanted),
+            "{compared:?}\n{text}"
+        );
+    }
+    let entry = read_u32(&image, read_u32(&image, 0x3c) as usize + 24 + 16);
+    assert_eq!(seen_main, Some(u64::from(entry)), "{text}");
+
+    // `/MAP` is accepted (written in the same format), as is GNU `-Map`.
+    let slash_map = t.path("slash.map");
+    let mut link = bald("main", &t.path("slash.exe"));
+    link.args([&a, &b, &lib])
+        .arg(format!("/MAP:{}", slash_map.display()));
+    assert_ok(&link.output().unwrap());
+    let gnu_map = t.path("gnu.map");
+    let mut link = bald("main", &t.path("gnu.exe"));
+    link.args([&a, &b, &lib])
+        .arg(format!("-Map={}", gnu_map.display()));
+    assert_ok(&link.output().unwrap());
+    for other in [&slash_map, &gnu_map] {
+        assert_eq!(fs::read_to_string(other).unwrap(), text);
+    }
+}
+
+/// Invoked as `lld-link`, a bare `/map` or `/lldmap` writes beside the
+/// output with its extension replaced by `.map`.
+#[test]
+fn lld_link_map_defaults_beside_the_output() {
+    if !tools() {
+        eprintln!("skipping: clang windows target or llvm-readobj unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("main.c", "int main(void) { return 42; }\n");
+    let driver = t.path("lld-link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &driver).unwrap();
+    #[cfg(not(unix))]
+    fs::copy(bald_test_support_base::bald_executable(), &driver).unwrap();
+    for (option, output) in [("/map", "plain.exe"), ("/LldMap", "upper.exe")] {
+        let output = t.path(output);
+        let status = Command::new(&driver)
+            .args(["/nologo", "/entry:main", "/subsystem:console", "--no-fork"])
+            .arg(format!("/out:{}", output.display()))
+            .arg(&object)
+            .arg(option)
+            .output()
+            .unwrap();
+        assert_ok(&status);
+        let map = fs::read_to_string(output.with_extension("map")).unwrap();
+        assert!(map.contains(" .text\n"), "{map}");
+        assert!(map.lines().any(|line| line.ends_with(" main")), "{map}");
+    }
+}
+
+/// `/NOENTRY` builds a DLL with no entry point (and is refused without
+/// `/DLL`, as by lld-link); `/DEMANGLE:NO` keeps the map's names as the
+/// objects spell them, where the default demangles them.
+#[test]
+fn lld_link_noentry_and_demangle_no() {
+    if !tools() {
+        eprintln!("skipping: clang windows target or llvm-readobj unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc(
+        "lib.c",
+        "int twice(int x) __asm__(\"_Z5twicei\");\nint twice(int x) { return 2 * x; }\n",
+    );
+    let driver = t.path("lld-link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &driver).unwrap();
+    #[cfg(not(unix))]
+    fs::copy(bald_test_support_base::bald_executable(), &driver).unwrap();
+    for (demangle, shown) in [
+        (&["/demangle:no"][..], " _Z5twicei"),
+        (&[][..], " twice(int)"),
+    ] {
+        let image = t.path("lib.dll");
+        let status = Command::new(&driver)
+            .args([
+                "/nologo",
+                "/dll",
+                "/noentry",
+                "/export:_Z5twicei",
+                "--no-fork",
+            ])
+            .args(demangle)
+            .arg(format!("/out:{}", image.display()))
+            .arg(format!("/lldmap:{}", t.path("lib.map").display()))
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert_ok(&status);
+        let headers = Command::new("llvm-readobj")
+            .arg("--file-headers")
+            .arg(&image)
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&headers.stdout).contains("AddressOfEntryPoint: 0x0"),
+            "a /NOENTRY DLL has an entry point"
+        );
+        let map = fs::read_to_string(t.path("lib.map")).unwrap();
+        assert!(
+            map.lines().any(|line| line.ends_with(shown)),
+            "{shown}: {map}"
+        );
+    }
+    let exe = Command::new(&driver)
+        .args(["/nologo", "/noentry", "--no-fork"])
+        .arg(format!("/out:{}", t.path("lib.exe").display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(!exe.status.success(), "/NOENTRY without /DLL linked");
+}

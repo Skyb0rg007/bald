@@ -15,6 +15,7 @@ bald-pe-driver-directives = { path = "../bald-pe-driver-directives" }
 bald-pe-driver-relink = { path = "../bald-pe-driver-relink" }
 bald-pe-driver-types = { path = "../bald-pe-driver-types" }
 bald-pe-implib = { path = "../bald-pe-implib" }
+bald-pe-map = { path = "../bald-pe-map" }
 bald-pe-incremental = { path = "../bald-pe-incremental" }
 bald-pe-incr-state = { path = "../bald-pe-incr-state" }
 bald-pe-incr-archive = { path = "../bald-pe-incr-archive" }

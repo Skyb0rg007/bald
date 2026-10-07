@@ -62,12 +62,17 @@ pub fn load<'link>(
             bail!("PE side-output paths must be distinct");
         }
     }
+    if pe_args.no_entry && !dll {
+        bail!("/noentry must be specified with /dll");
+    }
     let default_entry = if dll {
         "_DllMainCRTStartup"
     } else {
         "mainCRTStartup"
     };
-    let mut entry = if requested_entry == "_start" {
+    let mut entry = if pe_args.no_entry {
+        String::new()
+    } else if requested_entry == "_start" {
         default_entry.to_string()
     } else {
         requested_entry.to_string()

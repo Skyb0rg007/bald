@@ -40,6 +40,10 @@ pub struct PeArgs {
     pub manifest_dependencies: Vec<String>,
     pub directives: Vec<String>,
     pub ignore_env: bool,
+    /// `/NOENTRY`: a DLL with no entry point (resources only, or no CRT).
+    pub no_entry: bool,
+    /// `/DEMANGLE[:NO]`: demangle names in the map (the default).
+    pub demangle: bool,
     pub profile: bool,
     /// `--subsystem <name>`: Windows PE subsystem (console/windows/...).
     pub subsystem: Option<String>,
@@ -55,6 +59,12 @@ pub struct PeArgs {
     pub section_alignment: u32,
     /// `--pdb FILE`: emit a PE CodeView record and the matching PDB file.
     pub pdb: Option<PathBuf>,
+    /// `/LLDMAP[:FILE]`: write lld-link's text link map. An empty path,
+    /// until the command line is finished, stands for the output's `.map`.
+    pub lld_map: Option<PathBuf>,
+    /// `/MAP[:FILE]`, resolved as `lld_map` is. Bald writes it in the
+    /// `/LLDMAP` format, not link.exe's.
+    pub map: Option<PathBuf>,
     /// MinGW DLL side outputs and automatic export selection.
     pub out_implib: Option<PathBuf>,
     pub output_def: Option<PathBuf>,
@@ -105,6 +115,8 @@ impl Default for PeArgs {
             manifest_dependencies: Vec::new(),
             directives: Vec::new(),
             ignore_env: false,
+            no_entry: false,
+            demangle: true,
             profile: false,
             subsystem: None,
             stack_reserve: 0x10_0000,
@@ -117,6 +129,8 @@ impl Default for PeArgs {
             file_alignment: 0x200,
             section_alignment: 0x1000,
             pdb: None,
+            lld_map: None,
+            map: None,
             out_implib: None,
             output_def: None,
             export_all_symbols: false,

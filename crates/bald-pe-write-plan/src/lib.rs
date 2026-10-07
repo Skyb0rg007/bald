@@ -265,6 +265,10 @@ pub struct PeOptions {
     /// an optional (possibly empty) entry point.
     pub dll: bool,
     pub dll_name: String,
+    /// Each object's name as the link map shows it; `Some` requests the map.
+    pub map_names: Option<Vec<String>>,
+    /// `/DEMANGLE` (the default) or `/DEMANGLE:NO`, for the map's names.
+    pub map_demangle: bool,
 }
 
 impl Default for PeOptions {
@@ -318,6 +322,8 @@ impl Default for PeOptions {
             allow_multiple_definition: false,
             dll: false,
             dll_name: "a.dll".into(),
+            map_names: None,
+            map_demangle: true,
         }
     }
 }
@@ -741,6 +747,8 @@ pub struct LinkOutput {
     pub image: Vec<u8>,
     pub pdb: Option<Vec<u8>>,
     pub exports: Vec<ExportSymbol>,
+    /// The `/LLDMAP` text, when `PeOptions::map_names` asked for it.
+    pub map: Option<Vec<u8>>,
 }
 
 /// Where an input section landed: (out-section index, offset within it).
@@ -783,6 +791,12 @@ impl Def {
 
     pub fn is_source(self, object: usize, symbol: usize) -> bool {
         self.source == (((object as u64) << 32) | symbol as u64)
+    }
+
+    /// The defining input's (object, symbol-table index).
+    pub fn source(self) -> Option<(usize, usize)> {
+        (self.source != Self::NO_SOURCE)
+            .then_some(((self.source >> 32) as usize, self.source as u32 as usize))
     }
 
     pub fn source_object(self) -> Option<usize> {

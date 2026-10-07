@@ -5146,6 +5146,7 @@ dependencies = [
  "bald-pe-incr-archive",
  "bald-pe-incr-state",
  "bald-pe-incremental",
+ "bald-pe-map",
  "bald-pe-pdb",
  "bald-pe-resources",
  "bald-pe-write-link",
@@ -5632,6 +5633,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-map"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-image-layout",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "cpp_demangle",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-names"
 version = "0.1.0"
 dependencies = [
@@ -5813,6 +5828,7 @@ dependencies = [
  "bald-pe-incr-record",
  "bald-pe-incr-state",
  "bald-pe-incremental",
+ "bald-pe-map",
  "bald-pe-pdb",
  "bald-pe-section-plan",
  "bald-pe-write-headers",

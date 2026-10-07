@@ -296,6 +296,18 @@ fn link_output<'a>(
         },
     )?;
     phase("pe-image");
+    let map = opts.map_names.as_ref().map(|names| {
+        let map = bald_pe_map::write(
+            objects,
+            names,
+            &prepared,
+            &symbols,
+            opts.guard_cf,
+            opts.map_demangle,
+        );
+        phase("pe-map");
+        map
+    });
     let image_writer = image_writer
         .filter(|(_, maximum)| file.len() <= *maximum)
         .map(|(writer, _)| writer);
@@ -425,6 +437,7 @@ fn link_output<'a>(
         image: file,
         pdb: pdb.bytes,
         exports,
+        map,
     })
 }
 

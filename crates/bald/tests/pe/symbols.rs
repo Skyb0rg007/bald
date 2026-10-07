@@ -1,5 +1,7 @@
 //! Windows PE/COFF symbol-resolution tests.
 
+mod map;
+
 use bald_test_support_pe::pe::*;
 use std::{
     path::{Path, PathBuf},
