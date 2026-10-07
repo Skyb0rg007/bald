@@ -2,6 +2,7 @@
 
 //! ELF end-to-end tests: hash lto debug.
 
+use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -1119,4 +1120,96 @@ int main(void) {
         "stderr: {}",
         String::from_utf8_lossy(&res.stderr)
     );
+}
+
+/// Offset and length of the build-id descriptor in `image`.
+fn build_id_descriptor(image: &Path) -> (usize, usize) {
+    let sections = readelf_stdout(&["-SW"], image);
+    let row = sections
+        .lines()
+        .find_map(|line| line.split_once(".note.gnu.build-id"))
+        .unwrap_or_else(|| panic!("no .note.gnu.build-id:\n{sections}"))
+        .1;
+    // Type Address Off Size ...
+    let offset = usize::from_str_radix(row.split_whitespace().nth(2).unwrap(), 16).unwrap();
+    let bytes = std::fs::read(image).unwrap();
+    let descsz = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap());
+    // namesz, descsz, type, then "GNU\0".
+    (offset + 16, descsz as usize)
+}
+
+#[test]
+fn large_streamed_build_id_hashes_every_output_byte() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: no x86-64 ELF toolchain");
+        return;
+    }
+    // A fresh output this large is written by the streaming copy, whose
+    // workers hash each finished 1-MiB chunk and drop its pages right away.
+    // Preparing a fresh output early needs the command to look like a big
+    // link: at least 200 inputs, the last 96 holding most of the bytes.
+    // Every page is stamped with its index, so a chunk hashed from the wrong
+    // place or before its bytes landed changes the id, and the final chunks
+    // of the allocated data and of the non-allocated section are partial.
+    // The symbol table spans several chunks, which hash beside the copy.
+    // On tmpfs or with fewer than eight workers the output is hashed whole
+    // instead, and the test still checks the id.
+    let mut t = TestDir::new();
+    let stamped = |name: &str, len: usize, salt: u64| {
+        let mut bytes = vec![0u8; len];
+        for (page, chunk) in bytes.chunks_mut(4096).enumerate() {
+            let stamp = [(page as u64).to_le_bytes(), salt.to_le_bytes()].concat();
+            let n = stamp.len().min(chunk.len());
+            chunk[..n].copy_from_slice(&stamp[..n]);
+        }
+        let path = t.path(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let rodata = stamped("rodata.bin", (260 << 20) + 12345, 1);
+    let note = stamped("note.bin", (9 << 20) + 777, 2);
+    let symbols: String = (0..100_000)
+        .map(|i| format!("local_symbol_{i}:\n"))
+        .collect();
+    let big = t.compile(
+        "big.s",
+        &format!(
+            ".text\n.globl _start\n_start: mov $60,%eax; xor %edi,%edi; syscall\n{symbols}\
+             .section .rodata.big,\"a\",@progbits\n.incbin \"{}\"\n\
+             .section .comment.big,\"\",@progbits\n.incbin \"{}\"\n",
+            rodata.display(),
+            note.display()
+        ),
+        &[],
+    );
+    let tiny = t.compile("tiny.s", ".data\n.byte 1\n", &[]);
+    let link = |style: &str, out: &Path| {
+        output_ok(
+            Command::new(bald_executable())
+                .env("BALD_CACHE", "0")
+                .args(["--no-fork", &format!("--build-id={style}")])
+                .args(std::iter::repeat_n(&tiny, 199))
+                .arg(&big)
+                .arg("-o")
+                .arg(out),
+            "bald",
+        );
+        std::fs::read(out).unwrap()
+    };
+    for (style, len) in [("sha1", 20), ("md5", 16)] {
+        let out = t.path(&format!("streamed-{style}"));
+        let fresh = link(style, &out);
+        let (descriptor, descsz) = build_id_descriptor(&out);
+        assert_eq!(descsz, len, "{style} descriptor length");
+        let mut zeroed = fresh.clone();
+        zeroed[descriptor..descriptor + len].fill(0);
+        assert_eq!(
+            fresh[descriptor..descriptor + len],
+            bald_output_patch::build_id_digest(&zeroed)[..len],
+            "{style}: streamed build id differs from a whole-file digest"
+        );
+        // Relinking over the output reuses it, which never streams.
+        assert!(link(style, &out) == fresh, "{style}: reused output differs");
+        assert_eq!(run(&out).status.code(), Some(0));
+    }
 }
