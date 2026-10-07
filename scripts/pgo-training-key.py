@@ -23,6 +23,12 @@ def update_file(digest, path: Path, seen: set[Path]) -> None:
             digest.update(block)
 
 
+def update_script(digest, label: str, path: Path) -> None:
+    """Hash a checkout's script by content alone: the same recipe run from
+    another checkout must not retrain (and so change) the rival binary."""
+    digest.update(label.encode() + b"\0" + path.read_bytes() + b"\0")
+
+
 def update_linker_script(
     digest, path: Path, search_directories: list[Path], seen: set[Path]
 ) -> None:
@@ -161,9 +167,9 @@ def main() -> None:
     digest.update(b"bald.external-linker-pgo-training-key\0")
     digest.update(args.linker_name.encode() + b"\0")
     digest.update(args.compiler_version.encode() + b"\0")
-    update_file(digest, Path(__file__), seen)
-    update_file(digest, Path(bench_manifest.__file__), seen)
-    update_file(digest, args.recipe, seen)
+    update_script(digest, "key", Path(__file__))
+    update_script(digest, "manifest", Path(bench_manifest.__file__))
+    update_script(digest, "recipe", args.recipe)
 
     digest.update(bench_manifest.source_tree_fingerprint(
         args.linker_repo, excluded_roots=(args.linker_pgo_root,)
