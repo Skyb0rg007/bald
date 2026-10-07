@@ -596,3 +596,57 @@ fn section_boundary_symbols_resolve_and_create_missing_sections() {
         );
     }
 }
+
+/// Commons the linker allocates join an input's own `__DATA,__common`
+/// rather than a second section of that name, which a lookup by name would
+/// miss (Rust's objects bring one).
+#[test]
+fn commons_join_an_input_common_section() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: no arm64 Mach-O clang");
+        return;
+    }
+    let t = Md::new();
+    let given = t.cc(
+        "given.s",
+        ".zerofill __DATA,__common,_given,24,4\n.globl _given\n",
+    );
+    let tentative = t.cc_with(
+        "tentative.c",
+        "int tentative_a; long tentative_b[3];\nint touch(void) { return tentative_a + (int)tentative_b[2]; }\n",
+        &["-O1", "-fcommon"],
+    );
+    let out = t.link_to_ok(
+        "commons.dylib",
+        &[&given, &tentative],
+        &[
+            "--no-fork",
+            "-arch",
+            "arm64",
+            "-platform_version",
+            "macos",
+            "11.0",
+            "11.0",
+            "-dylib",
+        ],
+    );
+    let image = std::fs::read(out).unwrap();
+    let commons: Vec<_> = macho_sections(&image)
+        .1
+        .into_iter()
+        .filter(|s| s.name == "__common")
+        .collect();
+    assert_eq!(commons.len(), 1, "one __common section");
+    let (start, end) = (commons[0].address, commons[0].address + commons[0].size);
+    for symbol in symbol_table(&image)
+        .iter()
+        .filter(|s| ["_given", "_tentative_a", "_tentative_b"].contains(&s.name.as_str()))
+    {
+        assert!(
+            (start..end).contains(&symbol.n_value),
+            "{} outside __common",
+            symbol.name
+        );
+    }
+    assert!(end - start >= 24 + 4 + 24, "__common holds all three");
+}

@@ -337,6 +337,24 @@ fn add_common(
             .checked_add(symbol_size)
             .context("Mach-O common section exceeds u64")?;
     }
+    // Inputs may bring a `__DATA,__common` of their own (Rust objects do):
+    // the commons follow its contents in one section, as in ld64, so a lookup
+    // by name sees them all.
+    if let Some(index) = out_secs
+        .iter()
+        .position(|out| out.segname == "__DATA" && out.sectname == "__common")
+    {
+        let existing = &mut out_secs[index];
+        let base = checked_align_up(existing.size, 1 << max_align, "common section size")?;
+        existing.size = base
+            .checked_add(size)
+            .context("Mach-O common section exceeds u64")?;
+        existing.align_pow2 = existing.align_pow2.max(max_align);
+        for (_, offset) in &mut layout {
+            *offset += base;
+        }
+        return Ok((Some(OutputSectionId::from_usize_unchecked(index)), layout));
+    }
     let common = OutSec {
         zerofill: true,
         ..section("__DATA", "__common", S_ZEROFILL, max_align, size)
