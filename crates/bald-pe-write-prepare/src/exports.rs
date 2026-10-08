@@ -75,6 +75,21 @@ fn add_all_symbols(
     placements: &[Vec<Placement>],
     filter: bald_pe_write_plan::export_filter::AutoExportFilter<'_>,
 ) {
+    // A symbol an import library defines comes with its `__imp_` pointer:
+    // it is the DLL's import, not its export.
+    let defined = |object: &CoffObject<'_>| {
+        object
+            .symbols
+            .iter()
+            .filter(|s| s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0)
+            .map(|s| object.symbol_name(s).to_vec())
+            .collect::<Vec<_>>()
+    };
+    let imported: rustc_hash::FxHashSet<Vec<u8>> = objects
+        .iter()
+        .flat_map(defined)
+        .filter_map(|name| name.strip_prefix(b"__imp_").map(<[u8]>::to_vec))
+        .collect();
     for (object_index, object) in objects.iter().enumerate() {
         for symbol in &object.symbols {
             if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
@@ -86,9 +101,17 @@ fn add_all_symbols(
                 .get(input)
                 .is_none_or(|placement| placement.dropped)
                 || !filter.allows(&object.name, symbol_name)
+                || imported.contains(symbol_name)
             {
                 continue;
             }
+            // GNU ld marks what is not code DATA, so an import library gives
+            // it no call thunk.
+            let data = object.sections.get(input).is_some_and(|section| {
+                section.characteristics
+                    & (bald_coff_types::IMAGE_SCN_CNT_CODE | bald_coff_types::IMAGE_SCN_MEM_EXECUTE)
+                    == 0
+            });
             let name = String::from_utf8_lossy(symbol_name).into_owned();
             requests
                 .entry(name.clone())
@@ -98,7 +121,7 @@ fn add_all_symbols(
                     forwarder: false,
                     ordinal: None,
                     noname: false,
-                    data: false,
+                    data,
                     private: false,
                 });
         }

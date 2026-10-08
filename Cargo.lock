@@ -5241,6 +5241,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-auto-export"
+version = "0.1.0"
+
+[[package]]
 name = "bald-pe-comdat"
 version = "0.1.0"
 dependencies = [
@@ -6038,6 +6042,7 @@ dependencies = [
  "bald-coff-types",
  "bald-error",
  "bald-input-types",
+ "bald-pe-auto-export",
  "bald-pe-import",
  "bald-pe-names",
  "bald-pe-write-types",

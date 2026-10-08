@@ -284,6 +284,9 @@ pub struct PeOptions {
     /// The PE image export directory is emitted regardless of this setting.
     pub collect_export_metadata: bool,
     pub export_all_symbols: bool,
+    /// GNU ld's rule for a MinGW DLL: with nothing exported explicitly (no
+    /// `dllexport`, `.def` or `--export`), export every global symbol.
+    pub auto_export_all: bool,
     pub excluded_symbols: Vec<String>,
     pub excluded_libraries: Vec<String>,
     /// Explicit `/EXPORT:` specifications supplied by the command line.
@@ -358,6 +361,7 @@ impl Default for PeOptions {
             type_server_dir: None,
             collect_export_metadata: true,
             export_all_symbols: false,
+            auto_export_all: false,
             excluded_symbols: Vec::new(),
             excluded_libraries: Vec::new(),
             exports: Vec::new(),

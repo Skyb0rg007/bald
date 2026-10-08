@@ -151,7 +151,8 @@ fn lld_link_defaults_differ_from_gnu_defaults() {
     let gnu = t.path("gnu.dll");
     run(bald("api", &gnu).arg("-shared").arg(&dll));
     let image = headers(&gnu);
-    assert_eq!((image.image_base, image.subsystem), (0x1_4000_0000, 3));
+    // GNU ld's 64-bit DLL base, which lld-link shares.
+    assert_eq!((image.image_base, image.subsystem), (0x1_8000_0000, 3));
     let gnu_exe = t.path("gnu.exe");
     run(bald("main", &gnu_exe).arg("/opt:ref").arg(&exe));
     assert_eq!(

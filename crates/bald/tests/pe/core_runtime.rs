@@ -140,6 +140,11 @@ fn end_to_end_mingw_crt_program_runs() {
             .arg(format!("-L{}", gcc_lib.display()))
             .arg(format!("-L{}", mingw_lib.display()))
             .arg(&object);
+        // gcc's `-static` links the libraries statically: without it,
+        // GNU ld's search (and bald's) prefers `libNAME.dll.a`.
+        if extra.contains(&"-static") {
+            command.arg("-Bstatic");
+        }
         if cc.ends_with("g++") {
             command.arg(if compiler_rt.is_some() {
                 "-lc++"
@@ -372,4 +377,110 @@ int mainCRTStartup(void) {
         "freestanding importer wrote output: {out:?}"
     );
     assert_eq!(code, Some(0), "direct DLL imports failed");
+}
+
+#[test]
+fn mingw_gcc_dll_links_like_gnu_ld() {
+    let have = |c: &str| {
+        Command::new(c)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    if !have("x86_64-w64-mingw32-gcc")
+        || !have("x86_64-w64-mingw32-objdump")
+        || (cfg!(not(windows)) && !have("wine"))
+    {
+        eprintln!("skipping: mingw-w64 and/or a PE runner not installed");
+        return;
+    }
+    // MinGW gcc links a DLL with `--enable-auto-image-base`, expects GNU
+    // ld's automatic export of every symbol when the code exports none,
+    // finds `-lnd` as `libnd.dll.a`, and leaves data a program reads without
+    // `dllimport` to auto-import. Drive bald with gcc's own link line and
+    // compare with GNU ld.
+    let t = P::new();
+    let gcc = "x86_64-w64-mingw32-gcc";
+    let compile = |name: &str, src: &str| {
+        std::fs::write(t.path(name), src).unwrap();
+        run(Command::new(gcc)
+            .current_dir(t.dir.path())
+            .args(["-O1", "-c", name]));
+    };
+    compile(
+        "nd.c",
+        "int add(int a, int b) { return a + b; }\nint counter = 7;\n",
+    );
+    compile(
+        "un.c",
+        "#include <stdio.h>\nint add(int, int);\nextern int counter;\n\
+         int main(void) { printf(\"%d %d\\n\", add(2, 3), counter); return 0; }\n",
+    );
+    // gcc's collect2 line, with bald in collect2's place.
+    let link_with_bald = |args: &[&str]| {
+        let out = Command::new(gcc)
+            .current_dir(t.dir.path())
+            .arg("-###")
+            .args(args)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stderr);
+        let line = text
+            .lines()
+            .find(|l| l.contains("collect2"))
+            .expect("gcc -### shows the link line");
+        // collect2's line quotes some words; none here holds a space.
+        let words: Vec<&str> = line
+            .split_whitespace()
+            .map(|w| w.trim_matches('"'))
+            .collect();
+        run(Command::new(bald_executable())
+            .current_dir(t.dir.path())
+            .args(&words[1..]));
+    };
+    let objdump = |file: &Path| {
+        let out = Command::new("x86_64-w64-mingw32-objdump")
+            .arg("-p")
+            .arg(file)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let image_base = |dump: &str| {
+        dump.lines()
+            .find(|l| l.starts_with("ImageBase"))
+            .map(|l| l.split_whitespace().last().unwrap().to_string())
+    };
+    let exports = |dump: &str| -> Vec<String> {
+        dump.lines()
+            .skip_while(|l| !l.contains("[Ordinal/Name Pointer] Table"))
+            .skip(1)
+            .take_while(|l| !l.trim().is_empty())
+            .map(|l| l.split_whitespace().last().unwrap().to_string())
+            .collect()
+    };
+    link_with_bald(&[
+        "-shared",
+        "nd.o",
+        "-o",
+        "nd.dll",
+        "-Wl,--out-implib,libnd.dll.a",
+    ]);
+    let ld_dir = t.path("ld");
+    std::fs::create_dir_all(&ld_dir).unwrap();
+    run(Command::new(gcc)
+        .current_dir(&ld_dir)
+        .args(["-shared", "../nd.o", "-o", "nd.dll"]));
+    let (ours, theirs) = (objdump(&t.path("nd.dll")), objdump(&ld_dir.join("nd.dll")));
+    assert_eq!(image_base(&ours), image_base(&theirs));
+    assert_eq!(exports(&ours), ["add", "counter"]);
+    assert_eq!(exports(&ours), exports(&theirs));
+    link_with_bald(&["un.o", "-L.", "-lnd", "-o", "un.exe"]);
+    let out = pe_command(&t.path("un.exe"))
+        .expect("PE runner")
+        .env("WINEPREFIX", t.path("wineprefix"))
+        .current_dir(t.dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "5 7\r\n");
 }

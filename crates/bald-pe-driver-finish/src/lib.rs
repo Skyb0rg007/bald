@@ -163,12 +163,14 @@ pub fn finish<'link>(
         && !pe_args.repro
         && pe_args.order.is_empty()
         && function_pad_min == 0;
+    // A MinGW link auto-imports where a reference needed it.
+    let auto_import = pe_args.auto_import || !auto_import_names.is_empty();
     let mut opts = PeOptions {
-        auto_import: pe_args.auto_import,
+        auto_import,
         runtime_pseudo_reloc: pe_args.runtime_pseudo_reloc,
         auto_import_symbols: auto_import_names,
         incremental,
-        incremental_record: input_context.cache_read().is_enabled() && !pe_args.auto_import,
+        incremental_record: input_context.cache_read().is_enabled() && !auto_import,
         // Loose objects, and the archive members recent patches found
         // changed, get growth slots and patch records.
         incremental_inputs: incremental.then(|| {
@@ -272,6 +274,7 @@ pub fn finish<'link>(
         delay_load: pe_args.delay_load.clone(),
         collect_export_metadata: pe_args.out_implib.is_some() || pe_args.output_def.is_some(),
         export_all_symbols: pe_args.export_all_symbols,
+        auto_export_all: dll && !pe_args.lld_link && !pe_args.exclude_all_symbols,
         excluded_symbols,
         excluded_libraries: pe_args.excluded_libraries.clone(),
         exports: explicit_exports,
@@ -288,8 +291,11 @@ pub fn finish<'link>(
     };
     if let Some(image_base) = image_base {
         opts.image_base = image_base;
-    } else if pe_args.lld_link && dll {
-        // lld-link's 64-bit DLL default; EXEs keep 0x140000000.
+    } else if dll && pe_args.auto_image_base && !pe_args.lld_link {
+        opts.image_base = auto_image_base(&output.to_string_lossy());
+    } else if dll {
+        // The 64-bit DLL default of lld-link and GNU ld; EXEs keep
+        // 0x140000000.
         opts.image_base = 0x1_8000_0000;
     }
     for name in lld_options::missing_order_symbols(&objects, &pe_args.order) {
@@ -466,4 +472,34 @@ fn spare_initializers(machine: u16) -> Vec<u8> {
     out.resize(out.len() + raw as usize, 0);
     out.extend_from_slice(&4u32.to_le_bytes());
     out
+}
+
+/// GNU ld's `--enable-auto-image-base` for a 64-bit DLL: a hash of the
+/// output name as the command line gave it, in 64 KiB steps above
+/// 0x1c0000000, so DLLs built alike rarely ask for the same base.
+fn auto_image_base(output: &str) -> u64 {
+    let mut hash: u64 = 0;
+    let mut len: u64 = 0;
+    for &c in output.as_bytes() {
+        let c = u64::from(c);
+        hash = hash.wrapping_add(c + (c << 17));
+        hash ^= hash >> 2;
+        len += 1;
+    }
+    hash = hash.wrapping_add(len + (len << 17));
+    hash ^= hash >> 2;
+    0x1_c000_0000 + ((hash << 16) & 0x1_ffff_0000)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn auto_image_base_matches_gnu_ld() {
+        // Bases x86_64-w64-mingw32-ld 2.42 gave these output names.
+        assert_eq!(super::auto_image_base("nd-ld.dll"), 0x3_8404_0000);
+        assert_eq!(
+            super::auto_image_base("/tmp/mingw/sub-name.dll"),
+            0x3_b4a6_0000
+        );
+    }
 }

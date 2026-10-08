@@ -135,9 +135,22 @@ pub fn load<'link>(
                 bail!("-framework {name} is a Mach-O option, but this is a PE link")
             }
             InputKind::Lib(name) => {
+                // GNU ld's PE search: import libraries first, `-Bstatic`
+                // only `libNAME.a`, and `-l:FILE` names the file.
+                let candidates: Vec<String> = match name.strip_prefix(':') {
+                    Some(file) => vec![file.to_string()],
+                    None if input.link_static => vec![format!("lib{name}.a")],
+                    None => vec![
+                        format!("lib{name}.dll.a"),
+                        format!("{name}.dll.a"),
+                        format!("lib{name}.a"),
+                        format!("{name}.lib"),
+                        format!("lib{name}.lib"),
+                    ],
+                };
                 let found = lib_dirs.iter().find_map(|d| {
-                    for cand in [format!("{name}.lib"), format!("lib{name}.a")] {
-                        let p = d.join(&cand);
+                    for cand in &candidates {
+                        let p = d.join(cand);
                         if bald_input_probe::exists(input_context.cache_recorder(), &p) {
                             return Some(p);
                         }
@@ -332,7 +345,7 @@ pub fn load<'link>(
             input_context.cache_recorder(),
         )?
         else {
-            if pe_args.auto_import
+            if (pe_args.auto_import || !(pe_args.lld_link || pe_args.auto_import_disabled))
                 && let Some(directives) =
                     auto_imports.discover(&objects, &imports, &extraction_cache)?
             {

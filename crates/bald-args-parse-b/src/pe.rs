@@ -144,7 +144,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             );
         }
         "--export-all-symbols" => pe.export_all_symbols = true,
-        "--exclude-all-symbols" => pe.export_all_symbols = false,
+        "--exclude-all-symbols" => {
+            pe.export_all_symbols = false;
+            pe.exclude_all_symbols = true;
+        }
         "--export" => {
             let value = next("--export")?;
             if value.is_empty() {
@@ -162,8 +165,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--large-address-aware" => pe.large_address_aware = true,
         "--disable-large-address-aware" => pe.large_address_aware = false,
         "--enable-auto-import" => pe.auto_import = true,
-        "--disable-auto-import" => pe.auto_import = false,
+        "--disable-auto-import" => {
+            pe.auto_import = false;
+            pe.auto_import_disabled = true;
+        }
         "--enable-runtime-pseudo-reloc" => pe.runtime_pseudo_reloc = true,
+        "--enable-auto-image-base" => pe.auto_image_base = true,
+        "--disable-auto-image-base" => pe.auto_image_base = false,
         "--disable-runtime-pseudo-reloc" => pe.runtime_pseudo_reloc = false,
         //
         // Remaining MinGW compatibility behaviors: export renaming/filtering
@@ -173,12 +181,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--add-stdcall-alias"
         | "--base_file"
         | "--compat-implib"
-        | "--disable-auto-image-base"
         | "--disable-long-section-names"
         | "--disable-reloc-section"
         | "--disable-stdcall-fixup"
         | "--dll-search-prefix"
-        | "--enable-auto-image-base"
         | "--enable-extra-pe-debug"
         | "--enable-extra-pep-debug"
         | "--enable-long-section-names"

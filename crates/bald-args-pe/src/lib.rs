@@ -7,6 +7,13 @@ use std::path::PathBuf;
 /// work from leaking into its API.
 pub struct PeArgs {
     pub auto_import: bool,
+    /// `--disable-auto-import` was given. GNU ld and lld's MinGW mode
+    /// otherwise import the DLL data a reference names without `dllimport`;
+    /// bald does so where some reference needs it.
+    pub auto_import_disabled: bool,
+    /// `--enable-auto-image-base`: a DLL's base comes from a hash of its
+    /// output name, as GNU ld derives it.
+    pub auto_image_base: bool,
     pub runtime_pseudo_reloc: bool,
     pub lto_library: Option<PathBuf>,
     pub lto_adapter: Option<PathBuf>,
@@ -69,6 +76,8 @@ pub struct PeArgs {
     pub out_implib: Option<PathBuf>,
     pub output_def: Option<PathBuf>,
     pub export_all_symbols: bool,
+    /// `--exclude-all-symbols`: no automatic export of every symbol.
+    pub exclude_all_symbols: bool,
     pub excluded_symbols: Vec<String>,
     pub excluded_libraries: Vec<String>,
     /// Explicit PE exports from `/EXPORT:<spec>` or `--export <spec>`.
@@ -142,6 +151,8 @@ impl Default for PeArgs {
     fn default() -> Self {
         Self {
             auto_import: false,
+            auto_import_disabled: false,
+            auto_image_base: false,
             runtime_pseudo_reloc: true,
             lto_library: None,
             lto_adapter: None,
@@ -191,6 +202,7 @@ impl Default for PeArgs {
             out_implib: None,
             output_def: None,
             export_all_symbols: false,
+            exclude_all_symbols: false,
             excluded_symbols: Vec::new(),
             excluded_libraries: Vec::new(),
             exports: Vec::new(),

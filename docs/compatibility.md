@@ -630,6 +630,16 @@ libraries and static archives.
   grouped `.idata$*` form build the import directory, ILT/IAT and hint/name
   data. `__imp_` references resolve to IAT slots and bare imports to jump
   thunks. Ordinal-only imports use the ordinal flag.
+- **MinGW (GNU-style) links** follow GNU ld, so MinGW gcc can drive bald as
+  its `ld`: a DLL exports every global symbol when the code exports none
+  (GNU ld's built-in exclusions for runtime libraries, startup objects and
+  import machinery apply; `--exclude-all-symbols` turns it off; data is
+  exported as DATA); `--enable-auto-image-base` derives a DLL's base from
+  its output name as ld does; the 64-bit DLL default base is 0x180000000;
+  `-lNAME` searches `libNAME.dll.a`, `NAME.dll.a`, `libNAME.a`, `NAME.lib`,
+  `libNAME.lib` (`-Bstatic`: `libNAME.a`; `-l:FILE`: the file); and
+  auto-import is on unless `--disable-auto-import`. Linking directly
+  against a `.dll` is not supported.
 - **Auto-import.** `--enable-auto-import` resolves references to DLL data
   without `dllimport` and emits MinGW v2 runtime pseudo-relocations (pointer
   addends and x86-64 relative references). Programs with live fixups must

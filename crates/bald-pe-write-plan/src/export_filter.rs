@@ -9,7 +9,9 @@ impl AutoExportFilter<'_> {
         self.symbols.is_empty() && self.libraries.is_empty()
     }
     pub fn allows(self, object: &str, symbol: &[u8]) -> bool {
-        if self.symbols.iter().any(|name| name.as_bytes() == symbol) {
+        if self.symbols.iter().any(|name| name.as_bytes() == symbol)
+            || !bald_pe_auto_export::default_allows(object, symbol)
+        {
             return false;
         }
         if object.ends_with(')')
