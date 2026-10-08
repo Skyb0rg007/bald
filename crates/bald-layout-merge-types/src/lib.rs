@@ -100,6 +100,9 @@ pub struct OutputSection {
     /// Assigned file offset (for NOBITS: position where it would start).
     pub offset: u64,
     pub rank: u32,
+    /// Whether a script's merged block lies in it: its inputs' placements
+    /// then name fragment maps, not the section.
+    pub merged: bool,
 }
 
 impl OutputSection {

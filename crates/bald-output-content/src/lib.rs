@@ -122,6 +122,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             arch: self.relocation.arch,
             outsecs: self.relocation.outsecs,
             placements: self.relocation.placements,
+            merge: self.relocation.merge,
             deletions: self.relocation.deletions,
             stubs: self.stubs,
             image: self.image,

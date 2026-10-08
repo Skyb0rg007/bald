@@ -2704,6 +2704,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
+ "bald-script-sections",
  "rustc-hash",
 ]
 
@@ -2794,6 +2795,7 @@ name = "bald-layout-script-state"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",

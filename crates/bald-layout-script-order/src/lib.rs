@@ -113,7 +113,8 @@ pub fn orphans<'a>(
 /// Which output sections an input section landed in: the rest are the
 /// linker's own, which no script could have named.
 pub fn fed_sections(outsecs: &[OutputSection], placements: &[&mut [Placement]]) -> Vec<bool> {
-    let mut fed = vec![false; outsecs.len()];
+    // A merged block's inputs name fragment maps, not the section.
+    let mut fed: Vec<bool> = outsecs.iter().map(|o| o.merged).collect();
     for file in placements {
         for p in file.iter() {
             if let Some(slot) = p

@@ -274,8 +274,14 @@ their own sections below.
   size, alignment), in input order, into one block where the script put the
   first input of the class, with duplicates kept once and a string ending
   another kept as its tail. The kernel's `.rodata` is byte-identical to
-  ld's; a fuzzer compares against ld. Not merged: orphans of a replacing
-  script, and mergeable inputs in code sections.
+  ld's; a fuzzer compares against ld. Orphans and code sections merge
+  too.
+- Inputs load in ld's order: a `-T` script ahead of some inputs loads the
+  files its specs name literally (`crt0.o(.text)`) before them, which
+  orders wildcard matches and merging by that load order.
+- A section that places nothing and whose assignments add no bytes is not
+  allocated, as in ld: at a fixed address it keeps that address, and the
+  next section without one continues where the location counter was.
 - `NOCROSSREFS` is enforced, including the one `OVERLAY` implies.
 - `OUTPUT_FORMAT` for another machine and `CREATE_OBJECT_SYMBOLS` are refused.
 - Pattern matching is indexed and binning stays parallel.

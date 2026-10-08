@@ -176,7 +176,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // an error naming the construct, never a silent partial apply.
         // -dT/--default-script differs only in precedence against the
         // built-in script, and bald has no built-in script to lose to.
-        "-T" | "--script" | "-dT" | "--default-script" => apply_script(&mut state, next(arg)?)?,
+        "-T" | "--script" | "-dT" | "--default-script" => {
+            apply_script(&mut state, next(arg)?, arg.starts_with("-d"))?
+        }
         s if s.starts_with("--script=")
             || s.starts_with("--default-script=")
             || (s.starts_with("-T") && s.len() > 2) =>
@@ -185,7 +187,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 Some((_, p)) => p,
                 None => &s["-T".len()..],
             };
-            apply_script(&mut state, path)?;
+            apply_script(&mut state, path, s.starts_with("--default-script="))?;
         }
         "--subsystem" => set_subsystem(state.pe, next("--subsystem")?)?,
         s if s.starts_with("--subsystem=") => set_subsystem(state.pe, &s["--subsystem=".len()..])?,
@@ -225,7 +227,8 @@ fn set_subsystem(pe: &mut PeArgs, value: &str) -> Result<()> {
     Ok(())
 }
 
-fn apply_script(state: &mut State<'_, '_>, path: &str) -> Result<()> {
+/// `default`: `-dT`, which ld reads only after the whole command line.
+fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()> {
     apply_linker_script(
         path,
         LinkerScriptState {
@@ -252,7 +255,12 @@ fn apply_script(state: &mut State<'_, '_>, path: &str) -> Result<()> {
             whole_archive: state.input.whole_archive,
             link_static: state.input.link_static,
         },
-    )
+    )?;
+    if !default && state.script.script_position.is_none() && state.script.script_sections.is_some()
+    {
+        state.script.script_position = Some(state.input.inputs.len());
+    }
+    Ok(())
 }
 
 fn segment_address(layout: &mut ElfLayoutState, option: &str, addr: u64) {

@@ -2237,3 +2237,126 @@ fn a_replacing_script_gets_eh_frame_hdr_only_when_asked() {
     assert!(has_hdr(&asked));
     assert!(readelf_stdout(&["-lW"], &asked).contains("GNU_EH_FRAME"));
 }
+
+#[test]
+fn a_script_ahead_of_its_inputs_loads_the_files_it_names_first() {
+    if !x86_64_host() {
+        return;
+    }
+    // ld loads inputs as its statement walk meets them: with `-T` ahead of
+    // `a.o b.o`, the spec naming `b.o` loads it first, and `*(.data)` then
+    // takes `b.o`'s before `a.o`'s. After the inputs, the script changes
+    // nothing. Both orders are ld's.
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".globl _start\n_start: mov $60, %eax\n xor %edi, %edi\n syscall\n\
+         .data\n.long 0xa\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    t.compile(
+        "b.s",
+        ".text\nnop\n.data\n.long 0xb\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    write_file(
+        &t,
+        "s.ld",
+        "SECTIONS { .text 0x400000 : { b.o(.text) *(.text) } .data : { *(.data) } }\n",
+    );
+    let data = |args: &[&str]| {
+        output_ok(
+            Command::new(bald_test_support_base::bald_executable())
+                .current_dir(t.path("."))
+                .args(args),
+            "bald",
+        );
+        output_ok(
+            Command::new("objcopy")
+                .current_dir(t.path("."))
+                .args(["-O", "binary", "--only-section=.data", "out", "data.bin"]),
+            "objcopy",
+        );
+        std::fs::read(t.path("data.bin")).unwrap()
+    };
+    assert_eq!(
+        data(&["-T", "s.ld", "-o", "out", "a.o", "b.o"]),
+        [0xb, 0, 0, 0, 0xa, 0, 0, 0]
+    );
+    assert_eq!(
+        data(&["-o", "out", "a.o", "b.o", "-T", "s.ld"]),
+        [0xa, 0, 0, 0, 0xb, 0, 0, 0]
+    );
+}
+
+#[test]
+fn orphans_and_code_sections_merge_like_ld() {
+    if !x86_64_host() {
+        return;
+    }
+    // ld merges an orphan's mergeable inputs, and those a script puts in
+    // code, as it merges any others: duplicates once, tails shared.
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".globl _start\n_start: ret\n.section .text.str,\"axMS\",@progbits,1\n\
+         .asciz \"hi\"\n.asciz \"there\"\n\
+         .section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"hello\"\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    t.compile(
+        "b.s",
+        ".section .text.str,\"axMS\",@progbits,1\n.asciz \"there\"\n.asciz \"i\"\n\
+         .section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"hello\"\n.asciz \"lo\"\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "s.ld",
+        "SECTIONS { .text 0x400000 : { *(.text) *(.text.str) } }\n",
+    );
+    let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let bytes = |section: &str| {
+        let bin = t.path("section.bin");
+        output_ok(
+            Command::new("objcopy")
+                .args(["-O", "binary", &format!("--only-section={section}")])
+                .arg(&exe)
+                .arg(&bin),
+            "objcopy",
+        );
+        std::fs::read(&bin).unwrap()
+    };
+    assert_eq!(bytes(".text"), b"\xc3hi\0there\0");
+    assert_eq!(bytes(".rodata.str1.1"), b"hello\0");
+}
+
+#[test]
+fn an_empty_section_at_a_fixed_address_leaves_the_location_counter() {
+    if !x86_64_host() {
+        return;
+    }
+    // ld advances its memory cursor past allocated sections only: one that
+    // holds nothing but an `ALIGN` adding no bytes keeps its address, but
+    // the next section follows `.text`.
+    let mut t = TestDir::new();
+    t.compile(
+        "t.s",
+        ".globl _start\n_start: ret\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "q.ld",
+        "SECTIONS { .text 0x1000 : { *(.text) } .rodata 0x10000 : { . = ALIGN(32); y = .; }\n\
+         .ro2 : { BYTE(1) } }\n",
+    );
+    let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let secs = section_table(&exe);
+    let addr = |name: &str| secs.iter().find(|s| s.0 == name).map(|s| s.1);
+    assert_eq!(addr(".rodata"), Some(0x10000));
+    assert_eq!(addr(".ro2"), Some(0x1001));
+    assert_eq!(symbol_value(&exe, "y"), Some(0x10000));
+}

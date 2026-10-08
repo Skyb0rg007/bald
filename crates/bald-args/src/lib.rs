@@ -257,6 +257,24 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
              what a later link sees"
         );
     }
+    // ld loads the inputs in its statement walk's order: a `-T` script
+    // ahead of some inputs loads the files its specs name before them.
+    if let (Some(position), Some(sections)) = (
+        state.script.script_position,
+        state.script.script_sections.as_ref(),
+    ) {
+        let mut next = position;
+        for name in sections.named_files() {
+            let found = state.input.inputs[next..].iter().position(
+                |input| matches!(&input.kind, InputKind::File(path) if path.as_ref() == name),
+            );
+            if let Some(found) = found {
+                let input = state.input.inputs.remove(next + found);
+                state.input.inputs.insert(next, input);
+                next += 1;
+            }
+        }
+    }
     // ld builds `.eh_frame_hdr` only when asked (gcc asks for dynamic
     // links), and a replacing script lays out what ld's would.
     if !state.elf_layout.eh_frame_hdr_explicit
@@ -549,6 +567,7 @@ fn build_elf_args(
         script_entry: _,
         linker_version: _,
         force_group_allocation: _,
+        script_position: _,
     } = script;
     let OptimizationState {
         unique_orphans,

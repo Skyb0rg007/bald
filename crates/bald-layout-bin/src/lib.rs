@@ -492,11 +492,11 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     // as ld does, and are then replayed once at offset zero.
     let pending = script_merge::plan(
         files,
-        &outsecs.secs,
+        &mut outsecs.secs,
         &mut script_plans,
         &mut placements,
         merge.len(),
-        relocatable,
+        opts.script.filter(|_| !relocatable),
     )?;
     let replayed = bald_layout_bin_script::replay_all(
         &script_plans,

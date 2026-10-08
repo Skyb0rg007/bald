@@ -281,6 +281,8 @@ pub struct ScriptState {
     pub linker_version: bool,
     /// A script asked for `FORCE_GROUP_ALLOCATION`.
     pub force_group_allocation: bool,
+    /// How many inputs preceded the first `-T` script with sections.
+    pub script_position: Option<usize>,
 }
 
 pub struct OptimizationState {

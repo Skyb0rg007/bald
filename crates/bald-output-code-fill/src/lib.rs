@@ -13,6 +13,8 @@ pub struct CodeFillLayout<'view, 'link> {
     pub arch: Arch,
     pub outsecs: &'view [OutputSection],
     pub placements: &'view [&'link mut [Placement]],
+    /// The fragment maps: a script's merged block in code is no gap.
+    pub merge: &'view [bald_layout_merge_types::FragMap<'link>],
     pub deletions: &'view Deletions,
     pub image: &'view ImageLayout,
     /// Range-extension veneers and erratum stubs sit in exactly the kind of
@@ -160,6 +162,16 @@ pub fn write_code_fill(
                 }
             }
             _ => host = Some(s),
+        }
+    }
+    for map in layout.merge {
+        let section = &layout.outsecs[map.outsec.index()];
+        if section.merged && section.flags & SHF_EXECINSTR != 0 {
+            let frags = map.fragments();
+            let start = frags.iter().map(|f| f.out_off).min().unwrap_or(0);
+            let end = frags.iter().map(|f| f.out_off + f.len).max().unwrap_or(0);
+            let at = section.offset as usize;
+            veneer_spans.push((at + start as usize, at + end as usize));
         }
     }
     veneer_spans.sort_unstable();
@@ -383,6 +395,7 @@ mod tests {
                 lma: 0,
                 offset,
                 rank: 0,
+                merged: false,
             });
             offset += size + 512;
         }

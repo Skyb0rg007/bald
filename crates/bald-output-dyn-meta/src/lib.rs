@@ -336,6 +336,7 @@ mod tests {
             lma: 0,
             offset,
             rank: 0,
+            merged: false,
         }
     }
 

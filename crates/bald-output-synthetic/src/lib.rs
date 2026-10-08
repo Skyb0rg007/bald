@@ -525,6 +525,7 @@ mod tests {
             lma: addr,
             offset,
             rank: 0,
+            merged: false,
         };
         // As in Chrome ARM64, the debug range precedes a later executable
         // section in the internal table and numerically covers its address.

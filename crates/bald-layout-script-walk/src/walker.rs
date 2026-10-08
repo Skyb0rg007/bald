@@ -9,11 +9,11 @@ use bald_layout_script_output::{match_cmd, region_fits};
 use bald_layout_script_state::{
     Event, LayoutEnv, PassInputs, PassResult, Region, RelroBounds, evaluate_memory_regions,
 };
-use bald_layout_script_types::{MemoryRegionUsage, ReplayOut, ScriptItem};
+use bald_layout_script_types::{MemoryRegionUsage, ReplayOut};
 use bald_script_expr::eval::{SymbolSection, eval_in};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use crate::replay;
 use bald_layout_script_order::events::events;
@@ -60,86 +60,6 @@ struct Overlay {
     end: u64,
 }
 
-fn validate_pass_inputs(
-    outsecs: &[OutputSection],
-    placements: &[&mut [Placement]],
-    inputs: &PassInputs<'_>,
-) -> Result<()> {
-    if !inputs.layout.page.is_power_of_two() {
-        return Err(bald_error::internal(format!(
-            "internal error: script layout page size {} is not a power of two",
-            inputs.layout.page
-        )));
-    }
-    if !inputs.anchors.is_empty() && inputs.anchors.len() != outsecs.len() {
-        return Err(bald_error::internal(format!(
-            "internal error: script layout has {} output sections but {} anchors",
-            outsecs.len(),
-            inputs.anchors.len()
-        )));
-    }
-    let command_count = inputs.layout.sections.commands.len();
-    for (section, &anchor) in inputs.anchors.iter().enumerate() {
-        if anchor < -1 || usize::try_from(anchor).is_ok_and(|anchor| anchor >= command_count) {
-            return Err(bald_error::internal(format!(
-                "internal error: script anchor for output section {section} names command {anchor}, but only {command_count} exist"
-            )));
-        }
-    }
-    let mut ordered = vec![false; outsecs.len()];
-    for output in inputs.layout.order {
-        let section = output.index();
-        let slot = ordered.get_mut(section).ok_or_else(|| {
-            bald_error::internal(format!(
-                "internal error: script order names missing output section {section}"
-            ))
-        })?;
-        if std::mem::replace(slot, true) {
-            return Err(bald_error::internal(format!(
-                "internal error: output section {section} occurs twice in script order"
-            )));
-        }
-    }
-    let mut planned = FxHashSet::default();
-    for plan in inputs.plans {
-        let output = plan.out_sec.index();
-        if output >= outsecs.len() {
-            return Err(bald_error::internal(format!(
-                "internal error: script plan names missing output section {output}"
-            )));
-        }
-        if !planned.insert(plan.out_sec) {
-            return Err(bald_error::internal(format!(
-                "internal error: output section {output} has multiple script replay plans"
-            )));
-        }
-        for item in &plan.items {
-            let ScriptItem::Input { section, .. } = item else {
-                continue;
-            };
-            let file = section.file().index();
-            let section_index = section.section().index();
-            if placements
-                .get(file)
-                .is_none_or(|file| section_index >= file.len())
-            {
-                return Err(bald_error::internal(format!(
-                    "internal error: script plan names missing input section {file}:{section_index}"
-                )));
-            }
-        }
-    }
-    for dot in inputs.layout.script_dots {
-        let section = dot.section.index();
-        if section >= outsecs.len() {
-            return Err(bald_error::internal(format!(
-                "internal error: script symbol site names missing output section {section}"
-            )));
-        }
-    }
-    Ok(())
-}
-
 pub struct Walker<'pass, 'script, 'out, 'link> {
     outsecs: &'out mut [OutputSection],
     placements: &'out mut [&'link mut [Placement]],
@@ -170,7 +90,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         placements: &'out mut [&'link mut [Placement]],
         inputs: &'pass PassInputs<'script>,
     ) -> Result<Self> {
-        validate_pass_inputs(outsecs, placements, inputs)?;
+        bald_layout_script_state::validate(outsecs, placements, inputs)?;
         let sections = inputs.layout.sections;
         let mut body_assignments = FxHashMap::default();
         for body in sections
@@ -336,10 +256,26 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
 
     fn place_section(&mut self, section: usize, command: Option<usize>) -> Result<()> {
+        let before = self.dot;
         let (declared_align, vma_region, padding) = self.place_vma(section, command)?;
         self.replay_body(section)?;
         self.write_body_symbols(section, command)?;
-        self.place_lma(section, command, declared_align, vma_region, padding)
+        self.place_lma(section, command, declared_align, vma_region, padding)?;
+        // ld moves a region's cursor past allocated sections only, and a
+        // section holding nothing but assignments that added no bytes is
+        // not allocated: the next section starts where this one began.
+        let plan = self
+            .inputs
+            .plans
+            .iter()
+            .find(|p| p.out_sec.index() == section);
+        if vma_region.is_none()
+            && self.outsecs[section].size == 0
+            && plan.is_some_and(|p| p.items.iter().all(|i| i.assignment_only()))
+        {
+            self.dot = before;
+        }
+        Ok(())
     }
 
     /// Give the section its address: returns the alignment its description

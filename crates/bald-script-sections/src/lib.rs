@@ -393,6 +393,35 @@ pub struct PhdrDecl {
     pub at: Option<Expr>,
 }
 
+impl Sections {
+    /// The files input specs name literally (`crt0.o(.text)`), in script
+    /// order. ld loads each when its statement walk reaches the spec, so
+    /// one named by a script ahead of it on the command line loads first.
+    pub fn named_files(&self) -> Vec<&str> {
+        let specs = self.commands.iter().flat_map(|cmd| -> Vec<&InputSpec> {
+            match cmd {
+                Command::Discard(specs) => specs.iter().collect(),
+                Command::Output(os) => os
+                    .body
+                    .iter()
+                    .filter_map(|c| match c {
+                        SecCommand::Input(spec) => Some(spec),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            }
+        });
+        // `archive:member` paths are matched, not loaded, as in ld.
+        specs
+            .filter_map(|spec| match &spec.file {
+                Pattern::Exact(name) if !name.contains(':') => Some(name.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
 /// The filter for one command: what its input specs can match.
 fn command_bloom(cmd: &Command) -> u64 {
     let specs: Vec<&InputSpec> = match cmd {

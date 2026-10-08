@@ -144,6 +144,21 @@ pub struct BlockBases {
     pub merged: Vec<(u32, u64)>,
 }
 
+impl ScriptItem {
+    /// Whether this item places nothing: a section of only such items
+    /// is not allocated in ld unless they moved the location counter.
+    pub fn assignment_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Align(_)
+                | Self::SetDot { .. }
+                | Self::Advance(_)
+                | Self::Symbol { .. }
+                | Self::Fill { .. }
+        )
+    }
+}
+
 /// One merged block of a script section, as binning laid it out.
 #[derive(Clone, Debug)]
 pub struct ScriptMergeBlock {
@@ -264,6 +279,7 @@ fn empty_section(name: &[u8], flags: u64, sh_type: u32) -> OutputSection {
         lma: 0,
         offset: 0,
         rank: 0,
+        merged: false,
     }
 }
 

@@ -192,6 +192,7 @@ mod tests {
             lma: addr,
             offset: addr,
             rank: 0,
+            merged: false,
         }
     }
 

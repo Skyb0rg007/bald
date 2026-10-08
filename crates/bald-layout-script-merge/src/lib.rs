@@ -7,7 +7,7 @@
 
 use anyhow::Result;
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{SHF_EXECINSTR, SHF_MERGE, SHF_STRINGS};
+use bald_elf::{SHF_MERGE, SHF_STRINGS};
 use bald_error::InternalErrorExt as _;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
@@ -38,27 +38,28 @@ struct Class<'link> {
 /// Merge the mergeable inputs of every plan: the item of each class's first
 /// input becomes the block, the others' items go, and every member's
 /// placement names its fragment map, numbered from `first_map` in the
-/// order [`finish`] builds them. A relocatable link merges nothing, as
-/// in ld.
+/// order [`finish`] builds them. `script` is `None` in a relocatable
+/// link, which merges nothing, as in ld.
 pub fn plan<'link>(
     files: &[FileRef<'link>],
-    outsecs: &[OutputSection],
-    plans: &mut [ScriptSecPlan],
+    outsecs: &mut [OutputSection],
+    plans: &mut Vec<ScriptSecPlan>,
     placements: &mut [&mut [Placement]],
     first_map: usize,
-    relocatable: bool,
+    script: Option<&bald_script_sections::Sections>,
 ) -> Result<Vec<PendingBlock<'link>>> {
     let mut blocks = Vec::new();
-    if relocatable {
+    let Some(script) = script else {
         return Ok(blocks);
+    };
+    // A replacing script's orphans are laid out by the walk too; one made
+    // of mergeable inputs gets a body to merge them in.
+    if script.insert().is_none() {
+        orphan_plans(files, outsecs, plans, placements);
     }
     let mut next_map = first_map;
     for plan in plans.iter_mut() {
-        let output = &outsecs[plan.out_sec.index()];
-        // Code would be padded around by the code fill, which knows nothing
-        // of merged blocks; ld merges there too, but no compiler puts
-        // mergeable data in code.
-        if output.is_nobits() || output.flags & SHF_EXECINSTR != 0 {
+        if outsecs[plan.out_sec.index()].is_nobits() {
             continue;
         }
         let mut classes: FxHashMap<(u64, u64, u64), usize> = FxHashMap::default();
@@ -128,6 +129,7 @@ pub fn plan<'link>(
                 placement.set_merge_map(MergeMapId::from_usize_unchecked(next_map));
                 next_map += 1;
             }
+            outsecs[plan.out_sec.index()].merged = true;
             plan.items[item] = ScriptItem::Merged {
                 block: u32::try_from(blocks.len())
                     .internal_context("internal error: too many merged blocks")?,
@@ -143,6 +145,61 @@ pub fn plan<'link>(
         });
     }
     Ok(blocks)
+}
+
+/// Bodies for the output sections no plan describes whose every input is
+/// mergeable, listing the inputs where binning placed them.
+fn orphan_plans(
+    files: &[FileRef<'_>],
+    outsecs: &[OutputSection],
+    plans: &mut Vec<ScriptSecPlan>,
+    placements: &[&mut [Placement]],
+) {
+    let mut candidate: Vec<bool> = outsecs.iter().map(|o| !o.is_nobits()).collect();
+    for plan in plans.iter() {
+        candidate[plan.out_sec.index()] = false;
+    }
+    let mut members: Vec<Vec<(u64, InputSectionId)>> = vec![Vec::new(); outsecs.len()];
+    for (file, table) in placements.iter().enumerate() {
+        for (shndx, placement) in table.iter().enumerate() {
+            let Some(out) = placement.out_sec.output_section() else {
+                continue;
+            };
+            if !candidate[out.index()] {
+                continue;
+            }
+            if files[file].sections[shndx].sh_flags & SHF_MERGE == 0 {
+                candidate[out.index()] = false;
+                continue;
+            }
+            let section = InputSectionId::from_usize_unchecked(file, shndx);
+            members[out.index()].push((placement.offset, section));
+        }
+    }
+    for (index, mut inputs) in members.into_iter().enumerate() {
+        if !candidate[index] || inputs.is_empty() {
+            continue;
+        }
+        inputs.sort_unstable();
+        let items = inputs
+            .into_iter()
+            .map(|(_, section)| {
+                let obj = files[section.file().index()];
+                let (size, align) = obj.section_geometry(section.section().index());
+                ScriptItem::Input {
+                    section,
+                    align,
+                    advance: size,
+                }
+            })
+            .collect();
+        plans.push(ScriptSecPlan {
+            out_sec: OutputSectionId::from_usize_unchecked(index),
+            subalign: None,
+            items,
+            order_groups: Vec::new(),
+        });
+    }
 }
 
 struct Entry<'link> {
