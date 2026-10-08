@@ -235,6 +235,8 @@ fn apply_script(state: &mut State<'_, '_>, path: &str) -> Result<()> {
             startup: &mut state.script.startup_file,
             externs: &mut state.elf_dynamic.undefined,
             force_common: &mut state.elf_link.force_common,
+            force_group_allocation: &mut state.script.force_group_allocation,
+            linker_version: state.script.linker_version,
             inhibit_common: &mut state.elf_link.inhibit_common,
             version_text: &mut state.elf_dynamic.version_text,
             no_cross_refs: &mut state.elf_link.no_cross_refs,

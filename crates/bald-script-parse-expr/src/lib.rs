@@ -2,11 +2,15 @@ use bald_script_expr::{
     Assign, AssignId, BinOp, ConstEnv, ConstantKind, DataCommandId, Expr, eval,
 };
 use bald_script_parse_state::{Parser, Result, section_flag};
-use bald_script_sections::{DataCommand, Fill, InputSpec, InputSpecId, SecCommand, SortKind};
+use bald_script_sections::{
+    DataCommand, FileSort, Fill, InputSpec, InputSpecId, SecCommand, SortKind,
+};
 use bald_version_script::Pattern;
 
 pub trait ExprParser {
     fn section_body_command(&mut self) -> Result<SecCommand>;
+    fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()>;
+    fn string_bytes(&mut self, bytes: &[u8], out: &mut Vec<SecCommand>);
     fn input_item(&mut self) -> Result<InputSpec>;
     fn assign_rest(&mut self, name: String, provide: bool, hidden: bool) -> Result<Option<Assign>>;
     fn provide_call(&mut self, kind: &str) -> Result<Assign>;
@@ -81,6 +85,11 @@ impl<'a> ExprParser for Parser<'a> {
                     expr,
                 }));
             }
+            // Bytes an output section's body writes; see
+            // `section_body_commands`.
+            "ASCIZ" | "LINKER_VERSION" => {
+                return Err(format!("{w} belongs in an output section's body").into());
+            }
             "FILL" => {
                 self.expect("(")?;
                 let fill = self.fill_value()?;
@@ -117,6 +126,52 @@ impl<'a> ExprParser for Parser<'a> {
         Ok(SecCommand::Input(self.input_item()?))
     }
 
+    /// One statement inside an output section body, which may stand for
+    /// several commands.
+    fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()> {
+        let save = self.pos;
+        match self.word()?.as_str() {
+            // `ASCIZ "text"`: the string's bytes and a terminating zero, as
+            // BYTE commands so they land wherever a BYTE would.
+            "ASCIZ" => {
+                let text = self.word()?;
+                self.eat(";");
+                let mut bytes = unescape(text.as_bytes());
+                bytes.push(0);
+                self.string_bytes(&bytes, out);
+            }
+            // GNU ld writes its version string here only when
+            // `--enable-linker-version` came before the script, and nothing
+            // otherwise.
+            "LINKER_VERSION" => {
+                self.eat(";");
+                if self.st.linker_version {
+                    let mut bytes = format!("bald {}", env!("CARGO_PKG_VERSION")).into_bytes();
+                    bytes.push(0);
+                    self.string_bytes(&bytes, out);
+                }
+            }
+            _ => {
+                self.pos = save;
+                out.push(self.section_body_command()?);
+            }
+        }
+        Ok(())
+    }
+
+    /// One BYTE command per byte, each with its own place in document order.
+    fn string_bytes(&mut self, bytes: &[u8], out: &mut Vec<SecCommand>) {
+        for &b in bytes {
+            let id = self.st.next_data_id;
+            self.st.next_data_id += 1;
+            out.push(SecCommand::Data(DataCommand {
+                id: DataCommandId::from_u32(id),
+                size: 1,
+                expr: Expr::Num(b.into()),
+            }));
+        }
+    }
+
     /// `file(sections...)`, `(sections...)` (any file), or a bare `file`.
     fn input_item(&mut self) -> Result<InputSpec> {
         let rank = self.st.rank;
@@ -124,7 +179,9 @@ impl<'a> ExprParser for Parser<'a> {
             self.st.rank.checked_add(1).ok_or_else(|| {
                 "linker script contains too many input specifications".to_string()
             })?;
-        self.st.spec_flags.push((false, SortKind::None));
+        self.st
+            .spec_flags
+            .push((false, SortKind::None, FileSort::None));
         let mut spec = InputSpec {
             rank: InputSpecId::from_u32(rank),
             file: Pattern::parse("*"),
@@ -133,18 +190,28 @@ impl<'a> ExprParser for Parser<'a> {
             common: false,
             keep: false,
             sort: SortKind::None,
+            file_sort: FileSort::None,
             want_flags: 0,
             reject_flags: 0,
         };
         self.skip_ws();
         if self.peek() != Some(b'(') {
             let w = self.word()?;
-            if w.starts_with("SORT") {
-                // SORT_BY_NAME(file)(sections): the file half is sorted,
-                // which matters only for archive member order.
-                self.expect("(")?;
-                spec.file = Pattern::parse(&self.word()?);
-                self.expect(")")?;
+            if is_sort_keyword(&w) && self.peek() == Some(b'(') {
+                // SORT_BY_NAME(file)(sections): the files are put in order,
+                // and the section order applies within each one.
+                let (chain, names) = sort_group(self, w)?;
+                let [pattern] = names.as_slice() else {
+                    return Err(format!(
+                        "{} around a file name takes exactly one pattern {}",
+                        chain[0],
+                        self.here()
+                    )
+                    .into());
+                };
+                spec.file = Pattern::parse(pattern);
+                spec.file_sort = file_sort_of(&chain)?;
+                self.st.spec_flags[InputSpecId::from_u32(rank).index()].2 = spec.file_sort;
             } else {
                 spec.file = Pattern::parse(&w);
             }
@@ -177,50 +244,18 @@ impl<'a> ExprParser for Parser<'a> {
                         spec.exclude.push(Pattern::parse(&self.word()?));
                     }
                 }
-                "SORT"
-                | "SORT_BY_NAME"
-                | "SORT_BY_ALIGNMENT"
-                | "SORT_BY_INIT_PRIORITY"
-                | "SORT_NONE"
-                    if self.peek() == Some(b'(') =>
-                {
-                    let kind = match w.as_str() {
-                        "SORT_BY_ALIGNMENT" => SortKind::ByAlignment,
-                        "SORT_BY_INIT_PRIORITY" => SortKind::ByInitPriority,
-                        "SORT_NONE" => SortKind::None,
-                        _ => SortKind::ByName,
-                    };
+                keyword if is_sort_keyword(keyword) && self.peek() == Some(b'(') => {
+                    let (chain, names) = sort_group(self, w.clone())?;
+                    let kind = section_sort_of(&chain)?;
                     if kind != SortKind::None {
                         spec.sort = kind;
                         self.st.spec_flags[InputSpecId::from_u32(rank).index()].1 = kind;
                     }
-                    self.expect("(")?;
-                    let mut depth = 1usize;
-                    // Nested SORTs collapse into this one: the outer sort is
-                    // the one that decides, and every spelling we honor sorts
-                    // by name.
-                    loop {
-                        self.skip_ws();
-                        if self.eat(")") {
-                            depth -= 1;
-                            if depth == 0 {
-                                break;
-                            }
-                            continue;
-                        }
-                        if self.eat(",") {
-                            continue;
-                        }
-                        let inner = self.word()?;
-                        if inner.starts_with("SORT") && self.peek() == Some(b'(') {
-                            self.expect("(")?;
-                            depth += 1;
-                            continue;
-                        }
-                        if inner == "COMMON" {
+                    for name in names {
+                        if name == "COMMON" {
                             spec.common = true;
                         } else {
-                            spec.sections.push(Pattern::parse(&inner));
+                            spec.sections.push(Pattern::parse(&name));
                         }
                     }
                 }
@@ -514,6 +549,14 @@ impl<'a> ExprParser for Parser<'a> {
                 })
             }
             "ABSOLUTE" => Ok(Expr::Absolute(Box::new(self.paren_expr()?))),
+            // `BLOCK(n)` is an old spelling of `ALIGN(n)`. `NEXT(n)` is the
+            // same rounding, and ld's result is an absolute number.
+            "BLOCK" => Ok(Expr::Align(None, Box::new(self.paren_expr()?))),
+            "NEXT" => Ok(Expr::Absolute(Box::new(Expr::Align(
+                None,
+                Box::new(self.paren_expr()?),
+            )))),
+            "LOG2CEIL" => Ok(Expr::Log2Ceil(Box::new(self.paren_expr()?))),
             "MAX" | "MIN" => {
                 let (a, b) = self.paren_pair()?;
                 Ok(if name == "MAX" {
@@ -603,4 +646,134 @@ impl<'a> ExprParser for Parser<'a> {
         }
         Ok(Expr::Num(value))
     }
+}
+
+/// The keywords that wrap patterns to put what they match in order.
+fn is_sort_keyword(word: &str) -> bool {
+    matches!(
+        word,
+        "SORT"
+            | "SORT_BY_NAME"
+            | "SORT_BY_ALIGNMENT"
+            | "SORT_BY_INIT_PRIORITY"
+            | "SORT_NONE"
+            | "REVERSE"
+    )
+}
+
+/// `SORT_BY_NAME(REVERSE(a b))`, with the cursor on the `(` after `outer`:
+/// the wrapping keywords, outermost first, and the names inside them.
+fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<(Vec<String>, Vec<String>)> {
+    let mut chain = vec![outer];
+    p.expect("(")?;
+    let mut depth = 1usize;
+    let mut names = Vec::new();
+    loop {
+        p.skip_ws();
+        if p.eat(")") {
+            depth -= 1;
+            if depth == 0 {
+                return Ok((chain, names));
+            }
+            continue;
+        }
+        if p.eat(",") {
+            continue;
+        }
+        let word = p.word()?;
+        if is_sort_keyword(&word) && p.peek() == Some(b'(') {
+            if !names.is_empty() {
+                return Err(format!("`{word}(` after a pattern {}", p.here()).into());
+            }
+            p.expect("(")?;
+            depth += 1;
+            chain.push(word);
+            continue;
+        }
+        names.push(word);
+    }
+}
+
+/// The section order a chain of sort keywords asks for, with GNU ld's
+/// grammar: two levels at most, and REVERSE only around a name or
+/// constructor-priority sort.
+fn section_sort_of(chain: &[String]) -> Result<SortKind> {
+    let key = |word: &str| match word {
+        "SORT" | "SORT_BY_NAME" => "name",
+        "SORT_BY_ALIGNMENT" => "align",
+        "SORT_BY_INIT_PRIORITY" => "init",
+        "SORT_NONE" => "none",
+        _ => "reverse",
+    };
+    let keys: Vec<&str> = chain.iter().map(|w| key(w)).collect();
+    Ok(match keys.as_slice() {
+        ["none", ..] => SortKind::None,
+        ["name"] | ["name", "name"] => SortKind::ByName,
+        ["align"] | ["align", "align"] => SortKind::ByAlignment,
+        ["init"] => SortKind::ByInitPriority,
+        ["name", "align"] => SortKind::ByNameThenAlignment,
+        ["align", "name"] => SortKind::ByAlignmentThenName,
+        ["reverse"] | ["reverse", "name"] | ["name", "reverse"] => SortKind::ByNameReverse,
+        ["reverse", "init"] | ["init", "reverse"] => SortKind::ByInitPriorityReverse,
+        // ld accepts this and sorts by alignment alone.
+        ["align", "reverse"] => SortKind::ByAlignment,
+        _ => return Err(format!("`{}(...)` is not a sort ld accepts", chain.join("(")).into()),
+    })
+}
+
+/// The file order `SORT(*)`-style wrappers ask for: by name, or reversed.
+fn file_sort_of(chain: &[String]) -> Result<FileSort> {
+    let words: Vec<&str> = chain.iter().map(String::as_str).collect();
+    Ok(match words.as_slice() {
+        ["SORT_NONE"] => FileSort::None,
+        ["SORT" | "SORT_BY_NAME"] => FileSort::ByName,
+        ["REVERSE"]
+        | ["SORT" | "SORT_BY_NAME", "REVERSE"]
+        | ["REVERSE", "SORT" | "SORT_BY_NAME"] => FileSort::ByNameReverse,
+        _ => {
+            return Err(format!(
+                "`{}(...)` cannot order file names: only SORT_BY_NAME and REVERSE can",
+                chain.join("(")
+            )
+            .into());
+        }
+    })
+}
+
+/// The bytes `ASCIZ` writes for a string: GNU ld understands `\n`, `\r`,
+/// `\t` and up to three octal digits, and any other escaped character
+/// stands for itself.
+fn unescape(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        let b = text[i];
+        i += 1;
+        if b != b'\\' {
+            out.push(b);
+            continue;
+        }
+        let Some(&c) = text.get(i) else { break };
+        i += 1;
+        out.push(match c {
+            b'n' => b'\n',
+            b'r' => b'\r',
+            b't' => b'\t',
+            b'0'..=b'7' => {
+                let mut value = u32::from(c - b'0');
+                for _ in 0..2 {
+                    match text.get(i) {
+                        Some(&d @ b'0'..=b'7') => {
+                            value = value * 8 + u32::from(d - b'0');
+                            i += 1;
+                        }
+                        _ => break,
+                    }
+                }
+                value as u8
+            }
+            other => other,
+        });
+    }
+    out
 }

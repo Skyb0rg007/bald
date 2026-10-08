@@ -1,4 +1,4 @@
-use bald_script_sections::{Command, Insert, MemoryRegion, PhdrDecl, Sections, SortKind};
+use bald_script_sections::{Command, FileSort, Insert, MemoryRegion, PhdrDecl, Sections, SortKind};
 use bald_script_types::{IncludeLoader, NoCrossRefs, Script};
 
 pub type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
@@ -165,7 +165,10 @@ pub struct State {
     pub next_assign_id: u32,
     pub next_data_id: u32,
     pub next_overlay_id: u32,
-    pub spec_flags: Vec<(bool, SortKind)>,
+    pub spec_flags: Vec<(bool, SortKind, FileSort)>,
+    /// `--enable-linker-version` preceded the script: `LINKER_VERSION`
+    /// writes the linker's version string rather than nothing.
+    pub linker_version: bool,
 }
 
 /// Everything a script accumulates, so an INCLUDEd file adds to the same

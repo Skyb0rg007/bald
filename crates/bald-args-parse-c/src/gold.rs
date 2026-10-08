@@ -78,9 +78,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         | "--debug"
         | "-p"
         | "-no-pipeline-knowledge"
-        | "--ctors-in-init-array"
-        | "--disable-linker-version"
-        | "--enable-linker-version" => {}
+        | "--ctors-in-init-array" => {}
         s if s.starts_with("--debug=") || s.starts_with("-fuse-ld") => {}
         // gold's incremental linking is a different design from bald's
         // (which relinks and patches in place), and its options name

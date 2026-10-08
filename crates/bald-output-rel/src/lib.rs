@@ -21,8 +21,11 @@ use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{DROPPED, ehdr_size, shdr_size, sym_size};
+use bald_layout_script_output::data_writes;
 use bald_output_rel_plan::{RelPlan, plan as plan_relocatable};
 use bald_resolve_types::Resolution;
+use bald_script_sections::Sections;
+use rustc_hash::FxHashMap;
 use std::ops::Range;
 use std::path::Path;
 
@@ -356,11 +359,13 @@ fn layout_output(
     })
 }
 
-/// The path and ownership capability for one relocatable output.
+/// The path and ownership capability for one relocatable output, and the
+/// linker script whose data commands and fills it carries.
 #[derive(Clone, Copy)]
 pub struct RelocatableOutput<'a> {
     pub path: &'a Path,
     pub transaction: &'a bald_output_io::OutputTransaction,
+    pub script: Option<&'a Sections>,
 }
 
 fn create_output(output: RelocatableOutput<'_>, size: u64) -> Result<memmap2::MmapMut> {
@@ -864,8 +869,10 @@ pub fn write<'link>(
 ) -> Result<()> {
     let mut plan = plan_relocatable(storage, files, resolution, bin)?;
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch)?;
+    let script = output.script;
     let mut output = create_output(output, layout.tables.total)?;
     copy_section_contents(files, bin, &layout, arch, &mut output)?;
+    write_script_bytes(script, bin, &layout, arch, &mut output)?;
     // SH-4 is RELA in form, but its objects keep the addend in place like
     // REL and say 0 in the record, which is what GNU ld and mold write.
     let sh4 = arch.is_sh4();
@@ -890,6 +897,45 @@ pub fn write<'link>(
     write_section_headers(files, bin, &plan, &layout, arch, &mut output)?;
     if arch.big_endian() {
         swap_tables(bin, &plan, &layout, &mut output)?;
+    }
+    Ok(())
+}
+
+/// A script's `BYTE`-family data and `=fill`/`FILL` padding, which GNU ld
+/// writes into a relocatable output as it does into an executable. The
+/// values cannot name symbols here: nothing has an address to give them.
+fn write_script_bytes(
+    script: Option<&Sections>,
+    bin: &Bin<'_>,
+    layout: &OutputLayout,
+    arch: Arch,
+    out: &mut [u8],
+) -> Result<()> {
+    let Some(sc) = script else { return Ok(()) };
+    let outsecs = &bin.outsecs.secs;
+    let (symbols, objects) = (FxHashMap::default(), FxHashMap::default());
+    let page = arch.default_max_page_size();
+    let data = data_writes(sc, outsecs, &symbols, &objects, &bin.script_data, page, 0)?;
+    for write in bin.script_fills.iter().chain(&data) {
+        let index = write.out_sec.index();
+        if outsecs.get(index).is_none_or(OutputSection::is_nobits) || write.plen == 0 {
+            continue;
+        }
+        let start = *layout
+            .sections
+            .get(index)
+            .context("script write names a missing output section")?;
+        let width = usize::try_from(write.len).context("script write exceeds usize")?;
+        let range = output_range(out.len(), start + write.offset, width, "script data")?;
+        // Stored little-endian; a big-endian target writes it reversed.
+        let mut value = write.pattern;
+        let pattern = &mut value[..usize::from(write.plen)];
+        if arch.big_endian() {
+            pattern.reverse();
+        }
+        for (i, byte) in out[range].iter_mut().enumerate() {
+            *byte = pattern[i % pattern.len()];
+        }
     }
     Ok(())
 }

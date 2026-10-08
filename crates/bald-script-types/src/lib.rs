@@ -36,6 +36,9 @@ pub struct Script {
     pub externs: Vec<String>,
     /// `FORCE_COMMON_ALLOCATION`: allocate commons even under `-r`.
     pub force_common: bool,
+    /// `FORCE_GROUP_ALLOCATION`: under -r, merge section groups' members
+    /// like ordinary sections, which bald does not do.
+    pub force_group_allocation: bool,
     /// `INHIBIT_COMMON_ALLOCATION`: the spelling of `--no-define-common`
     /// that lives in a script.
     pub inhibit_common: bool,

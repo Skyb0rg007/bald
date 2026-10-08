@@ -18,6 +18,29 @@ pub enum SortKind {
     /// `SORT_BY_INIT_PRIORITY`: by the number in `.init_array.NNN`, which is
     /// not the same as by name once the digits are not zero-padded.
     ByInitPriority,
+    /// `SORT_BY_NAME(SORT_BY_ALIGNMENT(...))`: by name, then strictest
+    /// alignment first among sections of one name.
+    ByNameThenAlignment,
+    /// `SORT_BY_ALIGNMENT(SORT_BY_NAME(...))`: strictest alignment first,
+    /// then by name among sections of one alignment.
+    ByAlignmentThenName,
+    /// `REVERSE(...)`, alone or around (or inside) `SORT_BY_NAME`: by name,
+    /// descending.
+    ByNameReverse,
+    /// `SORT_BY_INIT_PRIORITY(REVERSE(...))`: highest priority number first.
+    ByInitPriorityReverse,
+}
+
+/// How a spec orders the files its sections come from, before the section
+/// order applies within each file: `SORT(*)(...)` and `REVERSE(*)(...)`.
+/// Without one, sections sort across every file at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileSort {
+    #[default]
+    None,
+    /// By archive (or file) name, then by member name.
+    ByName,
+    ByNameReverse,
 }
 
 /// One `*(...)` input section description.
@@ -38,6 +61,8 @@ pub struct InputSpec {
     pub keep: bool,
     /// `SORT...(...)`: how the matched sections are ordered.
     pub sort: SortKind,
+    /// `SORT(file)(...)`: how the files they come from are ordered.
+    pub file_sort: FileSort,
     /// `INPUT_SECTION_FLAGS(...)`: flags an input section must have, and
     /// flags it must not (the `!` forms).
     pub want_flags: u64,
@@ -488,8 +513,9 @@ pub struct Insert {
 #[derive(Debug, Default)]
 pub struct Sections {
     pub commands: Vec<Command>,
-    /// Per-rank flags, indexed by `InputSpec::rank`: (keep, sort_by_name).
-    spec_flags: Vec<(bool, SortKind)>,
+    /// Per-rank flags, indexed by `InputSpec::rank`: (keep, section order,
+    /// file order).
+    spec_flags: Vec<(bool, SortKind, FileSort)>,
     /// `INSERT AFTER|BEFORE <section>`: with one, the script's output
     /// sections join the linker's own layout at that point; without one, the
     /// script *is* the layout.
@@ -535,7 +561,7 @@ impl Sections {
     #[doc(hidden)]
     pub fn from_parsed(
         commands: Vec<Command>,
-        spec_flags: Vec<(bool, SortKind)>,
+        spec_flags: Vec<(bool, SortKind, FileSort)>,
         insert: Option<Insert>,
         regions: Vec<MemoryRegion>,
         aliases: Vec<(String, String)>,
@@ -805,6 +831,14 @@ impl Sections {
         self.spec_flags
             .get(rank.index())
             .map(|f| f.1)
+            .unwrap_or_default()
+    }
+
+    /// How the files this spec rank draws from are ordered.
+    pub fn file_sort(&self, rank: InputSpecId) -> FileSort {
+        self.spec_flags
+            .get(rank.index())
+            .map(|f| f.2)
             .unwrap_or_default()
     }
 

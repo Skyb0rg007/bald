@@ -194,10 +194,17 @@ their own sections below.
 (`ld --verbose`) uses; programs linked with that script run.
 
 - `SECTIONS`: load address, input-section selection and cross-object ordering
-  (`*(.text.hot) *(.text)`), `SORT_BY_NAME`, `SORT_BY_ALIGNMENT`,
-  `SORT_BY_INIT_PRIORITY`, `.` arithmetic, `ALIGN`, symbol assignment, `KEEP`,
-  `EXCLUDE_FILE`, `*(COMMON)`, `(NOLOAD)`, `ONLY_IF_RO`/`ONLY_IF_RW`,
+  (`*(.text.hot) *(.text)`), `.` arithmetic, `ALIGN`, symbol assignment,
+  `KEEP`, `EXCLUDE_FILE`, `*(COMMON)`, `(NOLOAD)`, `ONLY_IF_RO`/`ONLY_IF_RW`,
   `/DISCARD/`. `INSERT AFTER/BEFORE` adds sections to bald's default layout.
+- Sorting as GNU ld sorts: `SORT_BY_NAME`, `SORT_BY_ALIGNMENT`,
+  `SORT_BY_INIT_PRIORITY` (`.ctors.N`/`.dtors.N` count down from 65535),
+  `SORT_NONE`, `REVERSE`, and their two-level nestings; `SORT(*)`/`REVERSE(*)`
+  order the files, by archive then member name, before the sections in each.
+- `ASCIZ "string"` (ld's `\n`, `\r`, `\t` and octal escapes) and
+  `LINKER_VERSION`, which writes `bald <version>` when
+  `--enable-linker-version` precedes the script and nothing otherwise, as in
+  ld. `-r` writes data commands and fill patterns too.
 - `MEMORY`, `> region`, `AT> region`, `AT(...)`, `LOADADDR`,
   `ORIGIN`/`LENGTH`, `REGION_ALIAS`. `objcopy -O binary` images are
   byte-identical to GNU ld's; a fuzzer compares against ld.
@@ -205,7 +212,11 @@ their own sections below.
   and `=fill`; `DATA_SEGMENT_ALIGN`/`DATA_SEGMENT_RELRO_END`/`DATA_SEGMENT_END`.
 - `OVERLAY` with `__load_start_*`/`__load_stop_*`.
 - `INPUT_SECTION_FLAGS`, `INCLUDE`, `ENTRY`, `INPUT`/`GROUP`, `STARTUP`,
-  `SEARCH_DIR`, `OUTPUT`, `EXTERN`, `PROVIDE[_HIDDEN]`, `ASSERT`, `VERSION`.
+  `SEARCH_DIR`, `OUTPUT`, `EXTERN`, `PROVIDE[_HIDDEN]`, `ASSERT`, `VERSION`,
+  `LD_FEATURE("SANE_EXPR")`.
+- Expression functions include `LOG2CEIL`, `NEXT` and `BLOCK`.
+- `FORCE_GROUP_ALLOCATION` is refused under `-r`, like
+  `--force-group-allocation`; a final link allocates groups anyway.
 - `NOCROSSREFS` is enforced, including the one `OVERLAY` implies.
 - `OUTPUT_FORMAT` for another machine and `CREATE_OBJECT_SYMBOLS` are refused.
 - Pattern matching is indexed and binning stays parallel.

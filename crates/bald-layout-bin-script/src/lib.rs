@@ -13,7 +13,7 @@ use bald_layout_script_types::{
     OutSecs, ReplayOut, ScriptDataSite, ScriptDot, ScriptItem, ScriptSecPlan, ScriptWrite,
 };
 use bald_script_expr::AssignId;
-use bald_script_sections::InputSpecId;
+use bald_script_sections::{FileSort, InputSpecId, SortKind};
 
 /// One input section's contribution to a script-placed output section. The
 /// walk records these in input order; `apply_script_order` groups them by
@@ -63,24 +63,129 @@ impl ContribRank {
     }
 }
 
-#[repr(transparent)]
-#[derive(Eq, Ord, PartialEq, PartialOrd)]
-struct InitPriority(u32);
-
-impl InitPriority {
-    const DEFAULT: Self = Self(u32::MAX);
+/// The constructor priority in a name like `.init_array.00101` — the sort
+/// key `SORT_BY_INIT_PRIORITY` asks for — read as GNU ld reads it: the
+/// number after the last dot, counted down from 65535 for `.ctors.N` and
+/// `.dtors.N`, whose lists ran backwards. A name with no number has none, and
+/// sorts by name instead.
+fn init_priority_of(name: &[u8]) -> Option<u32> {
+    let dot = name.iter().rposition(|&b| b == b'.')?;
+    let digits = &name[dot + 1..];
+    if !digits.first()?.is_ascii_digit() {
+        return None;
+    }
+    let value: u64 = std::str::from_utf8(digits).ok()?.parse().ok()?;
+    let value = if dot == 6 && (name.starts_with(b".ctors") || name.starts_with(b".dtors")) {
+        65535u64.wrapping_sub(value)
+    } else {
+        value
+    };
+    u32::try_from(value).ok().filter(|&v| v <= i32::MAX as u32)
 }
 
-/// The constructor priority in a name like `.init_array.00101` — the sort
-/// key `SORT_BY_INIT_PRIORITY` asks for. An unsuffixed name has the default
-/// priority, which runs last.
-fn init_priority_of(name: &[u8]) -> InitPriority {
-    match name.iter().rposition(|&b| b == b'.') {
-        Some(dot) => std::str::from_utf8(&name[dot + 1..])
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .map_or(InitPriority::DEFAULT, InitPriority),
-        None => InitPriority::DEFAULT,
+/// GNU ld's order between two sections one spec matched (its
+/// `compare_section`); equal ones keep input order.
+fn compare_sections(kind: SortKind, a: &Contrib<'_>, b: &Contrib<'_>) -> std::cmp::Ordering {
+    let by_name = |reverse: bool| {
+        if reverse {
+            b.name.cmp(a.name)
+        } else {
+            a.name.cmp(b.name)
+        }
+    };
+    // Strictest alignment first, which is what packs the section.
+    let by_alignment = || b.align.cmp(&a.align);
+    let by_priority = |reverse: bool| match (init_priority_of(a.name), init_priority_of(b.name)) {
+        (Some(pa), Some(pb)) => {
+            if reverse { pb.cmp(&pa) } else { pa.cmp(&pb) }.then_with(|| by_name(reverse))
+        }
+        _ => by_name(reverse),
+    };
+    match kind {
+        SortKind::None => std::cmp::Ordering::Equal,
+        SortKind::ByName => by_name(false),
+        SortKind::ByNameReverse => by_name(true),
+        SortKind::ByAlignment => by_alignment(),
+        SortKind::ByNameThenAlignment => by_name(false).then_with(by_alignment),
+        SortKind::ByAlignmentThenName => by_alignment().then_with(|| by_name(false)),
+        // `.init_array.5` runs before `.init_array.10`: the suffix is a
+        // number, and comparing it as text is only right while the compiler
+        // zero-pads it.
+        SortKind::ByInitPriority => by_priority(false),
+        SortKind::ByInitPriorityReverse => by_priority(true),
+    }
+}
+
+/// Order `items` the way GNU ld does: insert each, in input order, into a
+/// binary tree (left when it compares less than a node, right otherwise) and
+/// read the tree back in order. For a total order that is a stable sort; ld's
+/// constructor-priority comparison is not one once numbered and unnumbered
+/// names meet — it falls back to names for those pairs only — and then the
+/// tree is what decides.
+fn tree_order<T: Copy>(items: &mut [T], order: impl Fn(&T, &T) -> std::cmp::Ordering) {
+    const NONE: usize = usize::MAX;
+    let mut children = vec![(NONE, NONE); items.len()];
+    for i in 1..items.len() {
+        let mut node = 0;
+        loop {
+            let less = order(&items[i], &items[node]).is_lt();
+            let next = if less {
+                &mut children[node].0
+            } else {
+                &mut children[node].1
+            };
+            if *next == NONE {
+                *next = i;
+                break;
+            }
+            node = *next;
+        }
+    }
+    let mut out = Vec::with_capacity(items.len());
+    let mut stack = Vec::new();
+    let mut node = if items.is_empty() { NONE } else { 0 };
+    while node != NONE || !stack.is_empty() {
+        while node != NONE {
+            stack.push(node);
+            node = children[node].0;
+        }
+        let Some(top) = stack.pop() else { break };
+        out.push(items[top]);
+        node = children[top].1;
+    }
+    items.copy_from_slice(&out);
+}
+
+/// GNU ld's order between the files of two sections under `SORT(*)`: by
+/// archive name (or file name), then by member name.
+fn compare_files(
+    files: &[FileRef],
+    sort: FileSort,
+    a: &Contrib<'_>,
+    b: &Contrib<'_>,
+) -> std::cmp::Ordering {
+    if sort == FileSort::None {
+        return std::cmp::Ordering::Equal;
+    }
+    let split = |c: &Contrib<'_>| -> (&str, Option<&str>) {
+        let name = files.get(c.section.file().index()).map_or("", |f| f.name);
+        match name.strip_suffix(')').and_then(|n| n.split_once('(')) {
+            Some((archive, member)) => (archive, Some(member)),
+            None => (name, None),
+        }
+    };
+    let ((fa, ma), (fb, mb)) = (split(a), split(b));
+    let order = fa.cmp(fb).then_with(|| {
+        if ma.is_none() && mb.is_none() {
+            std::cmp::Ordering::Equal
+        } else {
+            ma.unwrap_or(fa).cmp(mb.unwrap_or(fb))
+        }
+    });
+    if sort == FileSort::ByNameReverse {
+        order.reverse()
+    } else {
+        order
     }
 }
 
@@ -330,7 +435,7 @@ pub fn apply_script_order(
     files: &[FileRef],
     link_order_inputs: &[InputSectionId],
 ) -> Result<Vec<ScriptSecPlan>> {
-    use bald_script_sections::{Command, SecCommand, SortKind};
+    use bald_script_sections::{Command, SecCommand};
     let cenv = bald_script_expr::ConstEnv {
         max_page_size: page_size,
         common_page_size: sc.common_page_size(),
@@ -371,24 +476,30 @@ pub fn apply_script_order(
     }
     // Only a spec that asked for an order pays for one.
     for rank in 0..nspecs {
-        let kind = sc.sort_kind(InputSpecId::from_usize_unchecked(rank));
-        if kind == SortKind::None {
+        let spec = InputSpecId::from_usize_unchecked(rank);
+        let (kind, file_sort) = (sc.sort_kind(spec), sc.file_sort(spec));
+        if kind == SortKind::None && file_sort == FileSort::None {
             continue;
         }
         let range = ends[rank] as usize..ends[rank + 1] as usize;
-        sorted[range].sort_by(|a, b| {
-            match kind {
-                SortKind::ByName => a.name.cmp(b.name),
-                // Strictest alignment first, which is what packs the section.
-                SortKind::ByAlignment => b.align.cmp(&a.align),
-                // `.init_array.5` runs before `.init_array.10`: the suffix is
-                // a number, and comparing it as text is only right while the
-                // compiler zero-pads it.
-                SortKind::ByInitPriority => init_priority_of(a.name).cmp(&init_priority_of(b.name)),
-                SortKind::None => std::cmp::Ordering::Equal,
-            }
-            .then_with(|| a.section.cmp(&b.section))
-        });
+        // Sorted files come first; the section order applies within each.
+        let order = |a: &Contrib<'_>, b: &Contrib<'_>| {
+            compare_files(files, file_sort, a, b).then_with(|| compare_sections(kind, a, b))
+        };
+        let bucket = &mut sorted[range];
+        let priorities_mix = matches!(
+            kind,
+            SortKind::ByInitPriority | SortKind::ByInitPriorityReverse
+        ) && {
+            let numbered = bucket.iter().filter(|c| init_priority_of(c.name).is_some());
+            let count = numbered.count();
+            count != 0 && count != bucket.len()
+        };
+        if priorities_mix {
+            tree_order(bucket, order);
+        } else {
+            bucket.sort_by(|a, b| order(a, b).then_with(|| a.section.cmp(&b.section)));
+        }
     }
     let contribs = sorted;
     // The range of `contribs` a spec owns, and the one an output section's

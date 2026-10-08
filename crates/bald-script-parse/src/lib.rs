@@ -7,7 +7,17 @@ pub fn parse(text: &str) -> bald_error::Result<Script> {
 }
 
 pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::Result<Script> {
-    parse_with_inner(text, load).map_err(|diagnostic| {
+    parse_linking(text, load, false)
+}
+
+/// Parse a script with the link's options so far: `linker_version` says
+/// whether `--enable-linker-version` came before it.
+pub fn parse_linking(
+    text: &str,
+    load: Option<&IncludeLoader<'_>>,
+    linker_version: bool,
+) -> bald_error::Result<Script> {
+    parse_with_inner(text, load, linker_version).map_err(|diagnostic| {
         bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
     })
 }
@@ -15,8 +25,12 @@ pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::R
 fn parse_with_inner(
     text: &str,
     load: Option<&IncludeLoader<'_>>,
+    linker_version: bool,
 ) -> std::result::Result<Script, bald_error::Diagnostic> {
-    let mut state = State::default();
+    let mut state = State {
+        linker_version,
+        ..State::default()
+    };
     let mut acc = Acc::default();
     {
         let mut parser = Parser {

@@ -67,6 +67,13 @@ impl<'a> TopParser for Parser<'a> {
                     acc.script.force_common = true;
                     self.eat(";");
                 }
+                // Merge section groups' members like ordinary sections under
+                // -r; a final link does that anyway.
+                "FORCE_GROUP_ALLOCATION" => {
+                    acc.script.force_group_allocation = true;
+                    self.eat(";");
+                }
+                "LD_FEATURE" => parse_ld_feature(self)?,
                 // The opposite: leave them for whoever loads the library.
                 "INHIBIT_COMMON_ALLOCATION" => {
                     acc.script.inhibit_common = true;
@@ -420,7 +427,7 @@ impl<'a> TopParser for Parser<'a> {
             if self.pos >= self.src.len() {
                 return Err(format!("unterminated body of section {}", sec.name).into());
             }
-            sec.body.push(self.section_body_command()?);
+            self.section_body_commands(&mut sec.body)?;
         }
     }
 
@@ -551,6 +558,21 @@ fn parenthesized_words(parser: &mut Parser<'_>) -> Result<Vec<String>> {
         words.push(parser.word()?);
     }
     Ok(words)
+}
+
+// LD_FEATURE("SANE_EXPR") makes ld treat numbers outside output sections as
+// absolute, the way bald's expressions already do; ld knows no other feature.
+fn parse_ld_feature(parser: &mut Parser<'_>) -> Result<()> {
+    parser.expect("(")?;
+    let text = parser.word()?;
+    parser.expect(")")?;
+    parser.eat(";");
+    for feature in text.split([',', ' ']).filter(|f| !f.is_empty()) {
+        if feature != "SANE_EXPR" {
+            return Err(format!("LD_FEATURE: unknown feature `{feature}`").into());
+        }
+    }
+    Ok(())
 }
 
 // The output format the script expects. bald takes the real one from the

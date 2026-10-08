@@ -50,6 +50,15 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     argv: &mut I,
     state: State<'_, 'arg>,
 ) -> Result<bool> {
+    match arg {
+        // Positional, as in ld: it decides what LINKER_VERSION writes in the
+        // scripts that follow it.
+        "--enable-linker-version" | "--disable-linker-version" => {
+            state.script.linker_version = arg == "--enable-linker-version";
+            return Ok(true);
+        }
+        _ => {}
+    }
     if gold::handle(
         diagnostics,
         arg,

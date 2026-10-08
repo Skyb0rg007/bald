@@ -250,6 +250,13 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
             "--orphan-handling has nothing to act on without a SECTIONS script"
         )),
     }
+    if state.script.force_group_allocation && state.common.relocatable {
+        bail!(
+            "FORCE_GROUP_ALLOCATION is not implemented: it would merge section \
+             groups' members like ordinary sections in -r output, which changes \
+             what a later link sees"
+        );
+    }
     if !state.common.entry_explicit
         && let Some(entry) = state.script.script_entry.take()
     {
@@ -525,6 +532,8 @@ fn build_elf_args(
         startup_file: _,
         output_from_script: _,
         script_entry: _,
+        linker_version: _,
+        force_group_allocation: _,
     } = script;
     let OptimizationState {
         unique_orphans,

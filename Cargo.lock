@@ -4871,13 +4871,16 @@ dependencies = [
  "bald-layout-bin-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-output",
  "bald-layout-types",
  "bald-output-io",
  "bald-output-rel-addends",
  "bald-output-rel-plan",
  "bald-resolve-types",
+ "bald-script-sections",
  "bytemuck",
  "memmap2",
+ "rustc-hash",
 ]
 
 [[package]]

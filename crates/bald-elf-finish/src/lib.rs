@@ -344,6 +344,7 @@ pub fn finish_link_expanded<'link>(
             bald_output_rel::RelocatableOutput {
                 path: &args.common.output,
                 transaction: output_transaction,
+                script: args.elf.script.script_sections.as_deref(),
             },
             &files,
             &resolution,

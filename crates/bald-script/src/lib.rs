@@ -31,6 +31,16 @@ pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::R
     bald_script_parse::parse_with(text, load)
 }
 
+/// Parse a `-T` script, which writes the linker's version for
+/// `LINKER_VERSION` when `--enable-linker-version` came before it.
+pub fn parse_linking(
+    text: &str,
+    load: Option<&IncludeLoader<'_>>,
+    linker_version: bool,
+) -> bald_error::Result<Script> {
+    bald_script_parse::parse_linking(text, load, linker_version)
+}
+
 #[cfg(test)]
 mod tests {
     use bald_script_expr::{Env, Expr, eval};
@@ -217,6 +227,109 @@ mod tests {
         assert!(sec.has_keep());
         assert!(sec.place("/usr/lib/crtend.o", b".text", 0x2).is_none());
         assert!(sec.place("/usr/lib/crtbegin.o", b".text", 0x2).is_some());
+    }
+
+    #[test]
+    fn reverse_and_nested_sorts_follow_lds_grammar() {
+        let sort = |body: &str| {
+            let s = parse(&format!("SECTIONS {{ .t : {{ {body} }} }}"));
+            let sec = s.sections.unwrap();
+            let rank = bald_script_sections::InputSpecId::from_u32(0);
+            (sec.sort_kind(rank), sec.file_sort(rank))
+        };
+        use bald_script_sections::FileSort;
+        for (body, kind) in [
+            ("*(REVERSE(.t.*))", SortKind::ByNameReverse),
+            ("*(SORT_BY_NAME(REVERSE(.t.*)))", SortKind::ByNameReverse),
+            ("*(REVERSE(SORT(.t.*)))", SortKind::ByNameReverse),
+            (
+                "*(SORT_BY_INIT_PRIORITY(REVERSE(.t.*)))",
+                SortKind::ByInitPriorityReverse,
+            ),
+            (
+                "*(SORT_BY_NAME(SORT_BY_ALIGNMENT(.t.*)))",
+                SortKind::ByNameThenAlignment,
+            ),
+            (
+                "*(SORT_BY_ALIGNMENT(SORT_BY_NAME(.t.*)))",
+                SortKind::ByAlignmentThenName,
+            ),
+            ("*(SORT_BY_ALIGNMENT(REVERSE(.t.*)))", SortKind::ByAlignment),
+            ("*(SORT_NONE(REVERSE(.t.*)))", SortKind::None),
+        ] {
+            assert_eq!(sort(body), (kind, FileSort::None), "{body}");
+        }
+        assert_eq!(sort("SORT(*)(.t)"), (SortKind::None, FileSort::ByName));
+        assert_eq!(
+            sort("REVERSE(*)(SORT(.t.*))"),
+            (SortKind::ByName, FileSort::ByNameReverse)
+        );
+        assert_eq!(
+            sort("SORT_BY_NAME(REVERSE(*))(.t)"),
+            (SortKind::None, FileSort::ByNameReverse)
+        );
+        for (src, needle) in [
+            ("*(REVERSE(SORT_BY_ALIGNMENT(.t)))", "not a sort ld accepts"),
+            ("*(SORT(SORT(SORT(.t))))", "not a sort ld accepts"),
+            ("SORT_BY_ALIGNMENT(*)(.t)", "cannot order file names"),
+        ] {
+            let e = super::parse(&format!("SECTIONS {{ .t : {{ {src} }} }}")).unwrap_err();
+            assert!(e.to_string().contains(needle), "{src}\n-> {e}");
+        }
+    }
+
+    #[test]
+    fn asciz_and_linker_version_write_bytes() {
+        let bytes = |src: &str, linker_version: bool| -> Vec<u8> {
+            let s = super::parse_linking(src, None, linker_version).unwrap();
+            let sec = s.sections.unwrap();
+            let os = sec.output(b".v").unwrap();
+            os.body
+                .iter()
+                .map(|c| match c {
+                    SecCommand::Data(d) => {
+                        assert_eq!(d.size, 1);
+                        match d.expr {
+                            Expr::Num(n) => n as u8,
+                            ref e => panic!("{e:?}"),
+                        }
+                    }
+                    other => panic!("{other:?}"),
+                })
+                .collect()
+        };
+        // ld's escapes: \n, \r, \t and octal; anything else is itself.
+        assert_eq!(
+            bytes(
+                r#"SECTIONS { .v : { ASCIZ "a\tb\101\1234\x\\" ASCIZ bare } }"#,
+                false
+            ),
+            b"a\tbAS4x\\\0bare\0"
+        );
+        assert!(bytes("SECTIONS { .v : { LINKER_VERSION } }", false).is_empty());
+        let version = bytes("SECTIONS { .v : { LINKER_VERSION; } }", true);
+        assert!(version.starts_with(b"bald ") && version.ends_with(b"\0"));
+    }
+
+    #[test]
+    fn log2ceil_next_and_block_evaluate_like_ld() {
+        assert_eq!(ev("LOG2CEIL(0)"), 0);
+        assert_eq!(ev("LOG2CEIL(1)"), 0);
+        assert_eq!(ev("LOG2CEIL(5)"), 3);
+        assert_eq!(ev("LOG2CEIL(0x1000)"), 12);
+        assert_eq!(ev("LOG2CEIL(0x1001)"), 13);
+        assert_eq!(ev("LOG2CEIL(~0)"), 64);
+        assert_eq!(ev("NEXT(0x1000)"), 0x2000);
+        assert_eq!(ev("BLOCK(0x100)"), 0x1300);
+        assert!(parse_expr("NEXT(0x10)").has_absolute());
+    }
+
+    #[test]
+    fn ld_feature_and_force_group_allocation_are_read() {
+        let s = parse("LD_FEATURE(\"SANE_EXPR\") FORCE_GROUP_ALLOCATION");
+        assert!(s.force_group_allocation);
+        let e = super::parse("LD_FEATURE(\"FAST\")").unwrap_err();
+        assert!(e.to_string().contains("unknown feature `FAST`"), "{e}");
     }
 
     #[test]

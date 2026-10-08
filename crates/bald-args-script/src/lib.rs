@@ -72,6 +72,9 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub startup: &'a mut Option<String>,
     pub externs: &'a mut Vec<String>,
     pub force_common: &'a mut bool,
+    pub force_group_allocation: &'a mut bool,
+    /// `--enable-linker-version` came before the script.
+    pub linker_version: bool,
     pub inhibit_common: &'a mut bool,
     pub version_text: &'a mut Vec<String>,
     pub no_cross_refs: &'a mut Vec<(bool, Vec<Vec<u8>>)>,
@@ -171,7 +174,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         included.borrow_mut().push(fnv1a(text.as_bytes()));
         Ok(text)
     };
-    let script = bald_script::parse_with(&text, Some(&load))
+    let script = bald_script::parse_linking(&text, Some(&load), state.linker_version)
         .with_context(|| format!("failed to parse linker script {path}"))?;
     state.aux_files.extend(included_files.into_inner());
     for h in included.into_inner() {
@@ -196,6 +199,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     state.externs.extend(script.externs);
     *state.force_common |= script.force_common;
+    *state.force_group_allocation |= script.force_group_allocation;
     *state.inhibit_common |= script.inhibit_common;
     for group in script.no_cross_refs {
         state.no_cross_refs.push((

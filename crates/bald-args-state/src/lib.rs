@@ -273,6 +273,11 @@ pub struct ScriptState {
     pub startup_file: Option<String>,
     pub output_from_script: Option<String>,
     pub script_entry: Option<String>,
+    /// `--enable-linker-version`, as of the current argument: ld applies it
+    /// only to scripts that come after it.
+    pub linker_version: bool,
+    /// A script asked for `FORCE_GROUP_ALLOCATION`.
+    pub force_group_allocation: bool,
 }
 
 pub struct OptimizationState {

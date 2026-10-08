@@ -22,6 +22,9 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-output-rel-plan = { path = "../bald-output-rel-plan" }
 bald-output-rel-addends = { path = "../bald-output-rel-addends" }
 bald-output-io = { path = "../bald-output-io" }
+bald-layout-script-output = { path = "../bald-layout-script-output" }
+bald-script-sections = { path = "../bald-script-sections" }
+rustc-hash.workspace = true
 
 [lints]
 workspace = true

@@ -1457,3 +1457,98 @@ fn program_headers_cover_every_allocated_note() {
         }
     }
 }
+
+#[test]
+fn linker_script_reverse_nested_sorts_and_asciz_match_gnu_ld() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    // Two files whose names sort the other way from the command line, so a
+    // file sort shows, and sections whose names, alignments and constructor
+    // priorities each disagree with input order.
+    let section = |name: &str, align: u32, byte: u32| {
+        format!(".section {name},\"a\"\n.balign {align}\n.byte {byte:#x}\n")
+    };
+    let mut zz = String::new();
+    let mut aa = String::new();
+    for (name, align, byte) in [
+        (".t.b", 1, 0x1b),
+        (".t.a", 1, 0x1a),
+        (".t.c", 1, 0x1c),
+        (".u.x", 1, 0x21),
+        (".v.b", 1, 0x3b),
+        (".v.a", 1, 0x3a),
+        (".w.b", 4, 0x4b),
+        (".w.a", 4, 0x4a),
+        (".w.d", 16, 0x4d),
+        (".w.c", 16, 0x4c),
+        (".init_array.200", 1, 0x52),
+        (".init_array.30", 1, 0x53),
+        (".init_array.1000", 1, 0x51),
+        (".fini_array.300", 1, 0x63),
+        (".dtors.65000", 1, 0x65),
+        (".fini_array", 1, 0x60),
+        (".x", 1, 0x99),
+        (".y", 4, 0x98),
+        (".z", 8, 0x97),
+    ] {
+        zz.push_str(&section(name, align, byte));
+    }
+    for (name, byte) in [(".t.a", 0xaa), (".u.x", 0xa2), (".v.a", 0xa3)] {
+        aa.push_str(&section(name, 1, byte));
+    }
+    let mut t = TestDir::new();
+    let zz = t.compile("zz.s", &zz, &[]);
+    let aa = t.compile("aa.s", &aa, &[]);
+    let script = write_file(
+        &t,
+        "sort.ld",
+        "SECTIONS {\n\
+           .a : { *(REVERSE(.t.*)) }\n\
+           .b : { REVERSE(*)(.u.*) }\n\
+           .c : { SORT(*)(SORT(.v.*)) }\n\
+           .d : { *(SORT_BY_ALIGNMENT(SORT_BY_NAME(.w.*))) }\n\
+           .e : { *(SORT_BY_INIT_PRIORITY(REVERSE(.init_array.*))) }\n\
+           .f : { *(SORT_BY_INIT_PRIORITY(.fini_array*) SORT_BY_INIT_PRIORITY(.dtors.*)) }\n\
+           .g : { ASCIZ \"hi\\tthere\\101\" LINKER_VERSION BYTE(7) }\n\
+           .h : { *(.x) *(.y) FILL(0x77) *(.z) SHORT(0x1234) } =0x55\n\
+         }\n",
+    );
+    let ours = t.link_ok(&["-r", "-T", script.to_str().unwrap()]);
+    let theirs = t.path("gnu.o");
+    output_ok(
+        Command::new(ld)
+            .args(["-r", "-o"])
+            .arg(&theirs)
+            .arg("-T")
+            .arg(&script)
+            .args([&zz, &aa]),
+        "GNU ld",
+    );
+    let contents = |obj: &Path, section: &str| -> String {
+        let o = Command::new("objdump")
+            .args(["-s", "-j", section])
+            .arg(obj)
+            .output()
+            .expect("objdump");
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .skip_while(|l| !l.contains("Contents of section"))
+            .map(|l| l.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    // A relocatable link writes the script's bytes too: data, and the fill
+    // patterns padding is made of.
+    for section in [".a", ".b", ".c", ".d", ".e", ".f", ".g", ".h"] {
+        assert_eq!(
+            contents(&ours, section),
+            contents(&theirs, section),
+            "{section} contents differ from GNU ld"
+        );
+    }
+}

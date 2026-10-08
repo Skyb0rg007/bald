@@ -32,6 +32,9 @@ pub enum Expr {
     Constant(ConstantKind),
     Max(Box<Expr>, Box<Expr>),
     Min(Box<Expr>, Box<Expr>),
+    /// `LOG2CEIL(expr)`: the base-2 logarithm rounded up, with 0 and 1 both
+    /// giving 0.
+    Log2Ceil(Box<Expr>),
     /// `ABSOLUTE(expr)`. Every value this evaluator produces is already
     /// absolute, so it only guards the expression from relocation.
     Absolute(Box<Expr>),
@@ -245,6 +248,10 @@ fn eval_inner(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> {
         Expr::Max(a, b) => eval_inner(a, env)?.max(eval_inner(b, env)?),
         Expr::Min(a, b) => eval_inner(a, env)?.min(eval_inner(b, env)?),
         Expr::Absolute(a) => eval_inner(a, env)?,
+        Expr::Log2Ceil(a) => match eval_inner(a, env)? {
+            0 | 1 => 0,
+            v => u64::from(64 - (v - 1).leading_zeros()),
+        },
         Expr::SegmentStart(d) => eval_inner(d, env)?,
         Expr::DataSegmentAlign(max, common) => {
             let max = eval_inner(max, env)?.max(1);
@@ -299,6 +306,7 @@ impl Expr {
             | Expr::Not(a)
             | Expr::LogicalNot(a)
             | Expr::Absolute(a)
+            | Expr::Log2Ceil(a)
             | Expr::SegmentStart(a)
             | Expr::Assert(a, _)
             | Expr::DataSegmentEnd(a) => (Some(a), None, None),
