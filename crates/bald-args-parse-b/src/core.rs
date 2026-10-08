@@ -229,6 +229,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--long-plt" => state.optimization.arm.long_plt = true,
         "--fix-arm1176" => state.optimization.arm.fix_arm1176 = true,
         "--fix-cortex-a8" => state.optimization.arm.fix_cortex_a8 = Some(true),
+        // GNU ld's defaults: neither erratum is fixed unless asked.
+        "--vfp11-denorm-fix=none" | "--fix-stm32l4xx-629360=none" => {}
+        s if s.starts_with("--vfp11-denorm-fix=") || s.starts_with("--fix-stm32l4xx-629360") => {
+            bail!(
+                "{s} is not implemented: bald rewrites no VFP11 or STM32L4 load sequences \
+                 (only `=none`, GNU ld's default, is accepted)"
+            )
+        }
         "--no-fix-cortex-a8" => state.optimization.arm.fix_cortex_a8 = Some(false),
         "--no-fix-arm1176" => state.optimization.arm.fix_arm1176 = false,
         "--merge-exidx-entries" => state.optimization.arm.merge_exidx = true,
