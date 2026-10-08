@@ -732,7 +732,8 @@ fn native_pe_options_preserve_explicit_optimization_and_version_choices() {
 fn native_pe_cmake_image_options() {
     let flags = ["/SAFESEH:NO", "/IGNORE:4049,4099,4217,4221", "a.obj"];
     assert_eq!(paths(&ok(&flags)), ["F:a.obj"]);
-    assert!(p(&["/SAFESEH", "a.obj"]).is_err());
+    assert_eq!(ok(&["/SAFESEH", "a.obj"]).pe.safe_seh, Some(true));
+    assert_eq!(ok(&["/MACHINE:X86", "a.obj"]).pe.machine, Some(0x14c));
     assert!(p(&["/IGNORE:9999", "a.obj"]).is_err());
     assert_eq!(ok(&["/VERSION:7.42", "a.obj"]).pe.image_version, (7, 42));
     assert!(p(&["/VERSION:65536.0", "a.obj"]).is_err());
@@ -784,7 +785,7 @@ fn native_pe_rejects_invalid_values_and_unimplemented_modes() {
         "/PDBPAGESIZE:0",
         "/PDBPAGESIZE:3000",
         "/TIMESTAMP:4294967296",
-        "/MACHINE:X86",
+        "/MACHINE:ARM",
         "/SUBSYSTEM:CONSOLE,65536.0",
         "/DEBUG:FASTLINK",
         "/INCREMENTAL:",
