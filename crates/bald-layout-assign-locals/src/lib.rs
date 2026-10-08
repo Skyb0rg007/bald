@@ -15,6 +15,7 @@ use bald_layout_assign_symbols::section_sym_value;
 use bald_layout_assign_values::eh_frame_label;
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::GotTarget;
+use bald_parallel_write::prefetch_read;
 use bald_resolve_types::Resolution;
 
 pub struct FileSymbols<'link> {
@@ -461,17 +462,4 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
             &[]
         },
     }
-}
-
-/// A prefetch hint for `value`'s cache line.
-#[inline(always)]
-fn prefetch_read<T>(value: &T) {
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: a prefetch hint for a live reference; it never faults.
-    unsafe {
-        use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
-        _mm_prefetch((value as *const T).cast(), _MM_HINT_T0);
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = value;
 }

@@ -13,6 +13,7 @@ use bald_layout_assign_symbols::prep::GlobalPrep;
 use bald_layout_assign_symbols::{PrefetchStage, section_sym_value};
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC};
 use bald_layout_types::{CopyRelocation, GotTarget};
+use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Global, Resolution};
 
 /// Where a label inside an input .eh_frame landed in the rebuilt .eh_frame:
@@ -212,25 +213,16 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         let Some(symbol) = object.symbols.get(reference.sym.index()) else {
             return;
         };
-        let address: *const u8 = match stage {
-            PrefetchStage::Symbol => (symbol as *const Sym).cast(),
+        match stage {
+            PrefetchStage::Symbol => prefetch_read(symbol),
             PrefetchStage::Placement => {
-                let Some(placement) = self.layout.sections.placements[reference.file.index()]
+                if let Some(placement) = self.layout.sections.placements[reference.file.index()]
                     .get(usize::from(symbol.st_shndx))
-                else {
-                    return;
-                };
-                (placement as *const bald_layout_placement::Placement).cast()
+                {
+                    prefetch_read(placement);
+                }
             }
-        };
-        #[cfg(target_arch = "x86_64")]
-        // SAFETY: a prefetch hint for a live reference; it never faults.
-        unsafe {
-            use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
-            _mm_prefetch(address.cast(), _MM_HINT_T0);
         }
-        #[cfg(not(target_arch = "x86_64"))]
-        let _ = address;
     }
 
     pub fn resolve_general(

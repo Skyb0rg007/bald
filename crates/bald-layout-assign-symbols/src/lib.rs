@@ -98,11 +98,11 @@ where
         .enumerate()
         .for_each(|(chunk_index, chunk)| {
             let base = chunk_index * run;
-            for index in 0..chunk.len().min(FAR) {
-                prefetch(&chunk[index], PrefetchStage::Symbol);
+            for global in chunk.iter().take(FAR) {
+                prefetch(global, PrefetchStage::Symbol);
             }
-            for index in 0..chunk.len().min(NEAR) {
-                prefetch(&chunk[index], PrefetchStage::Placement);
+            for global in chunk.iter().take(NEAR) {
+                prefetch(global, PrefetchStage::Placement);
             }
             for index in 0..chunk.len() {
                 if let Some(ahead) = chunk.get(index + FAR) {

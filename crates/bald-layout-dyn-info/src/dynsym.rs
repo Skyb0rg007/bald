@@ -6,7 +6,7 @@ use bald_args_elf::HashStyle;
 use bald_input_types::{DynamicSymbolId, GlobalId};
 use bald_layout_dyn_common::{dynamic_symbol_hashes, split_symver};
 use bald_layout_types::{CopyRelocation, DynStringOffset, DynamicSymbolHash, DynsymMap, GlobalSet};
-use bald_parallel_write::UninitVec;
+use bald_parallel_write::{UninitVec, prefetch_read};
 use bald_resolve_types::Resolution;
 
 pub(super) struct BuiltSymbols {
@@ -190,7 +190,7 @@ fn build_large(
         .for_each(|(run, (names, offsets))| {
             for (index, (&name, &offset)) in names.iter().zip(offsets).enumerate() {
                 if let Some(ahead) = names.get(index + AHEAD) {
-                    prefetch_read(ahead.as_ptr());
+                    prefetch_read(*ahead);
                 }
                 // SAFETY: the prefix sum assigned each name a distinct range
                 // inside the reserved capacity, and runs partition the
@@ -296,17 +296,4 @@ fn insert_participating(
             .map
             .insert(global, DynamicSymbolId::from_u32(index as u32 + 1));
     }
-}
-
-/// A prefetch hint for the cache line at `address`.
-#[inline(always)]
-fn prefetch_read(address: *const u8) {
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: a prefetch hint; it never faults.
-    unsafe {
-        use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
-        _mm_prefetch(address.cast(), _MM_HINT_T0);
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = address;
 }

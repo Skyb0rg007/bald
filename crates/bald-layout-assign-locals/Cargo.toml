@@ -11,6 +11,7 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-assign-state = { path = "../bald-layout-assign-state" }
 bald-layout-assign-symbols = { path = "../bald-layout-assign-symbols" }
+bald-parallel-write = { path = "../bald-parallel-write" }
 bald-layout-assign-values = { path = "../bald-layout-assign-values" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-types = { path = "../bald-layout-types" }
