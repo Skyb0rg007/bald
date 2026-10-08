@@ -803,7 +803,14 @@ pub fn gc_finish<'link>(
                             (obj.sec_name_lens
                                 .get(si)
                                 .is_none_or(|length| may_match(length.get()))
-                                && shdr.sh_flags & SHF_ALLOC != 0
+                                // The dense class table answers SHF_ALLOC
+                                // without the header: the unmeasured
+                                // relocation and symbol tables pass the
+                                // length test and are never allocated.
+                                && obj.sec_class.get(si).map_or(
+                                    shdr.sh_flags & SHF_ALLOC != 0,
+                                    |class| class.alloc(),
+                                )
                                 && ssr.contains(&obj.section_name(shdr)))
                             .then_some(InputSectionId::from_usize_unchecked(fi, si))
                         })
