@@ -149,7 +149,7 @@ struct ArmedFdes {
     groups: Vec<ArmedFdeGroup>,
 }
 
-fn arm_fdes<F>(pre: &GcPre, target_of: &F) -> ArmedFdes
+fn arm_fdes<F>(pre: &GcPre, files: &[FileRef], target_of: &F) -> ArmedFdes
 where
     F: Fn(FileId, SymbolId) -> Option<InputSectionId> + Sync,
 {
@@ -158,7 +158,17 @@ where
             fdes: Vec::with_capacity(fdes.len()),
             lsdas: Vec::new(),
         };
-        for &(func_sym, lsda_syms) in fdes {
+        let symbols = files
+            .get(file.index())
+            .map_or(&[][..], |object| object.symbols);
+        for (index, &(func_sym, lsda_syms)) in fdes.iter().enumerate() {
+            // The function symbol eight FDEs ahead: its section index is
+            // the first, scattered, load `target_of` takes.
+            if let Some(&(ahead, _)) = fdes.get(index + 8)
+                && let Some(symbol) = symbols.get(ahead.index())
+            {
+                prefetch_read(symbol);
+            }
             let Some(func) = target_of(file, func_sym) else {
                 continue;
             };
@@ -683,7 +693,7 @@ pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
                 let di = dense_idx(pre.referenced[f], pre.rank[f], i) as usize;
                 targets[f].get(di).and_then(|target| target.section())
             };
-            arm_fdes(pre, &tof)
+            arm_fdes(pre, files, &tof)
         },
         || {
             drain_pre(graph, live, worklist);
