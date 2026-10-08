@@ -16,7 +16,7 @@ use bald_layout_assign_symbols::{
 };
 use bald_layout_assign_values::{
     GlobalRecords, GlobalResolveContext, GlobalResolvePolicy, assign_bulk_copies,
-    drop_folded_global_records, filter_global_records,
+    defined_in_folded, filter_global_records,
 };
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
@@ -148,24 +148,44 @@ pub fn assign_addresses<'link>(
         } else {
             1
         };
+    // ICF-folded sections' symbols stay out of `.symtab` unless
+    // --emit-relocs needs every record a relocation might name.
+    let icf_folded = bald_folded_sections::FoldedSections::new(
+        folds,
+        layout
+            .sections
+            .placements
+            .iter()
+            .map(|placements| placements.len()),
+    );
+    let folded =
+        (prep.emit_symtab && !options.emit_relocs && !icf_folded.is_empty()).then_some(&icf_folded);
+    // Records are dropped as each global resolves (see `defined_in_folded`).
+    let keep_record = |global: &bald_resolve_types::Global<'link>| {
+        folded.is_none_or(|folded| !defined_in_folded(files, global, folded))
+    };
     let mut global_records = if prep.emit_symtab {
         if fast_regular_globals {
             GlobalRecords::Fast(collect_global_records(
                 &mut resolution.globals,
                 symbols_per_task,
                 |index, global| {
-                    if relaxing {
+                    let record = if relaxing {
                         resolve_context.resolve_fast::<true>(index, global)
                     } else {
                         resolve_context.resolve_fast::<false>(index, global)
-                    }
+                    }?;
+                    Ok(record.filter(|_| keep_record(global)))
                 },
             )?)
         } else {
             GlobalRecords::General(collect_global_records(
                 &mut resolution.globals,
                 symbols_per_task,
-                |index, global| resolve_context.resolve_general(index, global),
+                |index, global| {
+                    let record = resolve_context.resolve_general(index, global)?;
+                    Ok(record.filter(|_| keep_record(global)))
+                },
             )?)
         }
     } else {
@@ -213,21 +233,6 @@ pub fn assign_addresses<'link>(
             Vec::new()
         };
         filter_global_records(&mut global_records, retain, &needed);
-    }
-    // ICF-folded sections' symbols stay out of `.symtab` unless
-    // --emit-relocs needs every record a relocation might name.
-    let icf_folded = bald_folded_sections::FoldedSections::new(
-        folds,
-        layout
-            .sections
-            .placements
-            .iter()
-            .map(|placements| placements.len()),
-    );
-    let folded =
-        (prep.emit_symtab && !options.emit_relocs && !icf_folded.is_empty()).then_some(&icf_folded);
-    if let Some(folded) = folded {
-        drop_folded_global_records(&mut global_records, files, resolution, folded);
     }
     let file_symbol_context = FileSymbolContext {
         storage,

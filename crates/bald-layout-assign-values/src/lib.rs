@@ -1,6 +1,5 @@
 use anyhow::{Context, Result};
 use bald_script_expr::eval::SymbolSection;
-use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 use bald_elf::{
@@ -545,38 +544,17 @@ fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId
 /// identical copy, as Mold does: that copy's own symbols already name the
 /// address, and on Chrome release the folded duplicates were 387k symbols
 /// and 62 MB of output. Values are unchanged; only the records go.
-pub fn drop_folded_global_records(
-    records: &mut GlobalRecords<'_>,
+///
+/// Callers test each global right after resolving it, while its defining
+/// symbol is still in cache: a separate pass over every record re-read
+/// each definition's symbol cold (0.7% of a Chrome release link).
+#[inline]
+pub fn defined_in_folded(
     files: &[FileRef],
-    resolution: &Resolution,
+    global: &Global,
     folded: &bald_folded_sections::FoldedSections,
-) {
-    let folded_def = |index: usize| {
-        defining_section(files, &resolution.globals[index])
-            .is_some_and(|section| folded.contains(&section))
-    };
-    match records {
-        GlobalRecords::General(records) => {
-            records
-                .par_iter_mut()
-                .enumerate()
-                .for_each(|(index, record)| {
-                    if record.is_some() && folded_def(index) {
-                        *record = None;
-                    }
-                });
-        }
-        GlobalRecords::Fast(records) => {
-            records
-                .par_iter_mut()
-                .enumerate()
-                .for_each(|(index, record)| {
-                    if record.is_some() && folded_def(index) {
-                        *record = None;
-                    }
-                });
-        }
-    }
+) -> bool {
+    defining_section(files, global).is_some_and(|section| folded.contains(&section))
 }
 
 pub fn filter_global_records(
