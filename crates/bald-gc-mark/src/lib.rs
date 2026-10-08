@@ -796,24 +796,38 @@ pub fn gc_finish<'link>(
                 .par_iter()
                 .enumerate()
                 .flat_map_iter(|(fi, obj)| {
-                    obj.sections
-                        .iter()
-                        .enumerate()
-                        .filter_map(move |(si, shdr)| {
-                            (obj.sec_name_lens
+                    // The length test, then SHF_ALLOC from the dense class
+                    // table: the unmeasured relocation and symbol tables pass
+                    // the length test and are never allocated.
+                    let candidate = move |si: usize| {
+                        let shdr = obj.sections.get(si)?;
+                        (obj.sec_name_lens
+                            .get(si)
+                            .is_none_or(|length| may_match(length.get()))
+                            && obj
+                                .sec_class
                                 .get(si)
-                                .is_none_or(|length| may_match(length.get()))
-                                // The dense class table answers SHF_ALLOC
-                                // without the header: the unmeasured
-                                // relocation and symbol tables pass the
-                                // length test and are never allocated.
-                                && obj.sec_class.get(si).map_or(
-                                    shdr.sh_flags & SHF_ALLOC != 0,
-                                    |class| class.alloc(),
-                                )
-                                && ssr.contains(&obj.section_name(shdr)))
+                                .map_or(shdr.sh_flags & SHF_ALLOC != 0, |class| class.alloc()))
+                        .then_some(shdr)
+                    };
+                    // Sparse candidates defeat the hardware prefetcher: each
+                    // section's test runs `AHEAD` sections early, prefetching
+                    // a candidate's header, and its result waits in a ring.
+                    const AHEAD: usize = 8;
+                    let mut ring = [false; AHEAD];
+                    for (si, slot) in ring.iter_mut().enumerate() {
+                        *slot = candidate(si).inspect(|shdr| prefetch_read(*shdr)).is_some();
+                    }
+                    (0..obj.sections.len()).filter_map(move |si| {
+                        let ahead = candidate(si + AHEAD);
+                        if let Some(shdr) = ahead {
+                            prefetch_read(shdr);
+                        }
+                        let here = std::mem::replace(&mut ring[si % AHEAD], ahead.is_some());
+                        let shdr = obj.sections.get(si).filter(|_| here)?;
+                        ssr.contains(&obj.section_name(shdr))
                             .then_some(InputSectionId::from_usize_unchecked(fi, si))
-                        })
+                    })
                 })
                 .collect::<Vec<_>>(),
         );
