@@ -729,7 +729,7 @@ pub fn prepare<'link>(
         + relro_enabled as u64
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
         + match &dyn_info {
-            Some(d) => 2 + d.layout.interp_sec.is_some() as u64,
+            Some(d) => 2 + d.layout.interp_phdr.is_some() as u64,
             None => 0,
         };
     let extra_phdrs = opts

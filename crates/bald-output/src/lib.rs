@@ -44,7 +44,7 @@ fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
             .info
             .as_ref()
             .map(|dynamic| DynamicHeaderSections {
-                interp: dynamic.layout.interp_sec,
+                interp: dynamic.layout.interp_phdr,
                 dynamic: dynamic.layout.dynamic_sec,
             }),
         base: layout.image.base,

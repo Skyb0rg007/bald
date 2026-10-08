@@ -306,3 +306,26 @@ fn start_stop_gc_lets_bracketed_sections_be_collected() {
         assert_eq!(run_here(&t, "s"), expected, "{z}");
     }
 }
+
+#[test]
+fn a_librarys_own_interp_section_gets_a_program_header() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // glibc's libc.so.6 carries `.interp` so it runs as a program (printing
+    // its version); GNU ld describes it with PT_INTERP even in a library.
+    let t = TestDir::new();
+    write(
+        &t,
+        "i.c",
+        "#include <unistd.h>\n\
+         const char interp[] __attribute__((section(\".interp\"))) = \"/lib64/ld-linux-x86-64.so.2\";\n\
+         void entry(void) { write(1, \"hi\\n\", 3); _exit(0); }\n",
+    );
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &["-fPIC", "-shared", "i.c", "-Wl,-e,entry", "-o", "libi.so"],
+    );
+    assert_eq!(run_here(&t, "libi.so"), "hi\n");
+}

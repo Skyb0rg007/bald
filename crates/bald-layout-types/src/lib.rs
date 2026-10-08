@@ -426,6 +426,9 @@ pub struct DynamicLayout {
     /// How many R_*_RELATIVE entries lead `.rela.dyn` (DT_RELACOUNT).
     pub relacount: u64,
     pub interp_sec: Option<OutputSectionId>,
+    /// What PT_INTERP describes: `interp_sec`, or a shared library's own
+    /// `.interp` from its inputs (glibc's libc.so.6 runs as a program).
+    pub interp_phdr: Option<OutputSectionId>,
     pub dynsym_sec: OutputSectionId,
     pub dynstr_sec: OutputSectionId,
     pub hash_sec: Option<OutputSectionId>,

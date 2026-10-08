@@ -157,6 +157,11 @@ pub(super) fn configure_dynamic_sections(
             dt_flags_1,
             relacount,
             interp_sec: interp,
+            // GNU ld describes any `.interp` with PT_INTERP.
+            interp_phdr: interp.or_else(|| {
+                let section = *outsecs.by_name.get(b".interp".as_slice())?;
+                (opts.shared && outsecs.secs[section.index()].size > 0).then_some(section)
+            }),
             dynsym_sec: symbols.dynsym,
             dynstr_sec: symbols.dynstr,
             hash_sec: symbols.hash,

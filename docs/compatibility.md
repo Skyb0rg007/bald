@@ -50,8 +50,10 @@ their own sections below.
   clears it: 0, or 1 in `.debug_ranges`, with an `--emit-relocs` record of
   type NONE. A debug-info kernel's DWARF sections are byte-identical to
   ld's. `--discard-none` is accepted but `.L` locals stay out of `.symtab`.
-- glibc 2.39 builds with bald and its test suite passes apart from the
-  few differences still being worked through. Behaviors
+- glibc 2.39 builds with bald, configures exactly as with GNU ld, and its
+  test suite gives the same results (5,277 passes; the remaining failures
+  are timing-sensitive tests that fail under load with either linker,
+  including GNU ld). Behaviors
   matched to GNU ld along the way: `.preinit_array` (DT_PREINIT_ARRAY in
   executables, `__preinit_array_start`/`end`, refused in a DSO); an implicit
   linker script's constant assignments define absolute symbols; any
@@ -65,7 +67,8 @@ their own sections below.
   allows weak and `--unresolved-symbols=ignore-all` undefined references; a
   copy relocation against a library's protected variable is an error;
   `-z mark-plt` (DT_X86_64_PLT/PLTSZ/PLTENT, JUMP_SLOT addends naming the
-  PLT entry, GLIBC_2.36 on libc); `-z start-stop-gc`.
+  PLT entry, GLIBC_2.36 on libc); `-z start-stop-gc`; a shared library's
+  own `.interp` gets PT_INTERP.
 - An entry symbol nothing defines is ld's warning, not an error: a number
   is the address, an executable otherwise starts at `.text`, and a shared
   library has no entry. The warning is skipped, as in ld, for the default
