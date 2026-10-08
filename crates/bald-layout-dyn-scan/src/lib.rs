@@ -347,7 +347,11 @@ pub fn scan_prepare(
             // exception to symbolic binding, but not to visibility: a
             // protected or hidden definition stays non-interposable however
             // the list names it.
-            if is_ifunc || is_protected {
+            // An IFUNC is interposable like any default-visibility export, as
+            // in GNU ld: the library reaches it through its GOT and exports
+            // the resolver; only a protected one binds here.
+            let _ = is_ifunc;
+            if is_protected {
                 return false;
             }
             // --dynamic-list-data names data symbols, which is STT_OBJECT and

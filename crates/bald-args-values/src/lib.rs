@@ -347,10 +347,10 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         s if s.starts_with("max-page-size=") => {
             let v = parse_u64(&s["max-page-size=".len()..])
                 .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?;
-            // Must divide the non-PIE base address (0x400000) so p_vaddr and
-            // p_offset stay congruent modulo the page size.
-            if !v.is_power_of_two() || !(0x1000..=0x40_0000).contains(&v) {
-                bail!("-z max-page-size={v:#x}: must be a power of two between 4KiB and 4MiB");
+            // Any power of two, as in GNU ld: glibc's tests ask for 0x100 to
+            // check that the loader refuses segments aligned below a page.
+            if !v.is_power_of_two() {
+                bail!("-z max-page-size={v:#x}: must be a power of two");
             }
             z.max_page_size = Some(v);
         }

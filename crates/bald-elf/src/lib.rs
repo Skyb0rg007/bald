@@ -438,6 +438,8 @@ pub const DT_INIT_ARRAY: i64 = 25;
 pub const DT_FINI_ARRAY: i64 = 26;
 pub const DT_INIT_ARRAYSZ: i64 = 27;
 pub const DT_FINI_ARRAYSZ: i64 = 28;
+pub const DT_PREINIT_ARRAY: i64 = 32;
+pub const DT_PREINIT_ARRAYSZ: i64 = 33;
 pub const DT_PLTREL: i64 = 20;
 pub const DT_DEBUG: i64 = 21;
 /// Relocations write to a non-writable segment; the loader must make it

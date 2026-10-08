@@ -25,6 +25,7 @@ mod clang_lto;
 mod corpus_exports;
 mod crel;
 mod exports;
+mod gnu_ld_semantics;
 mod ifunc_exports;
 mod lto_resolution;
 mod mold_regressions;

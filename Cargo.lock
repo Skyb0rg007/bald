@@ -1453,6 +1453,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-error",
+ "bald-input-abs-object",
  "bald-input-archive",
  "bald-input-cache-format",
  "bald-input-cache-state",
@@ -1468,11 +1469,21 @@ dependencies = [
  "bald-input-types",
  "bald-performance-policy",
  "bald-script",
+ "bald-script-expr",
  "bald-script-types",
  "bytemuck",
  "getrandom",
  "rayon",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-input-abs-object"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-elf-abi",
+ "bytemuck",
 ]
 
 [[package]]

@@ -170,6 +170,7 @@ pub(super) fn configure_dynamic_sections(
             fini_name: init_fini.fini_name,
             init_array_sec: init_fini.init_array,
             fini_array_sec: init_fini.fini_array,
+            preinit_array_sec: init_fini.preinit_array,
             gnu_version_sec: versions.symbol_versions,
             gnu_version_r_sec: versions.requirements,
             gnu_version_d_sec: versions.definitions,

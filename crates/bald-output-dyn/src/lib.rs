@@ -173,6 +173,7 @@ pub fn write_dynamic<'link>(
                 fini: sections.fini_sec,
                 init_array: sections.init_array_sec,
                 fini_array: sections.fini_array_sec,
+                preinit_array: sections.preinit_array_sec,
                 rela_dyn: sections.rela_dyn_sec,
                 relr_dyn: sections.relr_dyn_sec,
                 rela_plt: sections.rela_plt_sec,

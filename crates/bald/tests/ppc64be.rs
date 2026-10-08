@@ -282,10 +282,8 @@ const MAIN_OUT: &str = "lib ok 118 1129\n";
 /// keeps its general- and local-dynamic sequences; an executable rewrites
 /// them, and a static link rewrites every one, so no `__tls_get_addr`
 /// survives. Libraries and executables from bald and GNU ld pair up either
-/// way, and their symbolic dynamic relocations match GNU ld's except for
-/// the IFUNC, which bald binds inside the library (its exported value is the
-/// `.igot` descriptor, a plain function to other modules) where GNU ld
-/// leaves it preemptible.
+/// way, and their symbolic dynamic relocations match GNU ld's, the IFUNC's
+/// included: like GNU ld, bald leaves it preemptible.
 #[test]
 fn shared_libraries_tls_and_ifuncs_pair_with_gnu_ld() {
     let Some(t) = setup() else {
@@ -299,17 +297,14 @@ fn shared_libraries_tls_and_ifuncs_pair_with_gnu_ld() {
     for kind in ["R_PPC64_DTPMOD64 lib_tls", "R_PPC64_DTPREL64 lib_tls"] {
         assert!(lib.contains(&kind.to_string()), "{kind}: {lib:?}");
     }
-    let ifunc = |r: &String| r.ends_with(" lib_ifunc");
-    let gnu_lib: Vec<String> = symbolic_relocations(&t, "libg.so")
-        .into_iter()
-        .filter(|r| !ifunc(r))
-        .collect();
+    let gnu_lib: Vec<String> = symbolic_relocations(&t, "libg.so");
     assert_eq!(lib, gnu_lib, "the library's dynamic relocations");
+    // Preemptible, as in GNU ld: exported as the IFUNC it is.
     assert!(
         t.readelf(&["--dyn-syms"], "libl.so")
             .lines()
-            .any(|line| line.ends_with(" lib_ifunc") && line.contains(" FUNC ")),
-        "an IFUNC bound in the library is exported as a function"
+            .any(|line| line.ends_with(" lib_ifunc") && !line.contains(" FUNC ")),
+        "the library's IFUNC is exported as an IFUNC"
     );
     for (exe, lib, flags) in [
         ("pie", "l", &["-pie"][..]),

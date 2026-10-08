@@ -1,0 +1,12 @@
+[package]
+name = "bald-input-abs-object"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+
+[lints]
+workspace = true

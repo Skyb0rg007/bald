@@ -15,6 +15,8 @@ pub struct InitFiniLayout {
     pub fini_name: Option<Vec<u8>>,
     pub init_array: Option<OutputSectionId>,
     pub fini_array: Option<OutputSectionId>,
+    /// An executable's `.preinit_array`; a shared library may not have one.
+    pub preinit_array: Option<OutputSectionId>,
 }
 
 impl InitFiniLayout {
@@ -24,6 +26,7 @@ impl InitFiniLayout {
             + u64::from(self.fini_name.is_some() || self.fini.is_some())
             + u64::from(self.init_array.is_some()) * 2
             + u64::from(self.fini_array.is_some()) * 2
+            + u64::from(self.preinit_array.is_some()) * 2
     }
 }
 
@@ -49,6 +52,7 @@ pub fn configure_init_fini(
     let fini_sec = find(b".fini").filter(|_| !v1);
     let init_array = find(b".init_array");
     let fini_array = find(b".fini_array");
+    let preinit_array = find(b".preinit_array");
 
     let defined_symbol = |name: Option<&str>| {
         let name = name?;
@@ -65,6 +69,7 @@ pub fn configure_init_fini(
         fini_name: defined_symbol(fini),
         init_array,
         fini_array,
+        preinit_array,
     }
 }
 

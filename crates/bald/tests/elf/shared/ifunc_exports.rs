@@ -1,9 +1,10 @@
 use super::*;
 
-/// A library that calls its own exported IFUNC exports the `.iplt` stub its
-/// code uses, as a plain function rather than as another IFUNC.
+/// A library that calls its own exported IFUNC leaves it preemptible, as GNU
+/// ld does: it calls through its PLT and exports the IFUNC, whose resolver
+/// the loader runs for every module, so addresses agree across them.
 #[test]
-fn an_ifunc_a_library_calls_is_exported_as_its_stub() {
+fn an_ifunc_a_library_calls_stays_preemptible() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
@@ -56,7 +57,7 @@ fn an_ifunc_a_library_calls_is_exported_as_its_stub() {
     assert!(
         symbols
             .lines()
-            .any(|line| line.ends_with(" f") && line.contains(" FUNC ")),
+            .any(|line| line.ends_with(" f") && line.contains(" IFUNC ")),
         "{symbols}"
     );
 }

@@ -227,6 +227,16 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
         } else {
             Slot::None
         })
+    } else if arch == Arch::X86_64 && !candidate.flags.direct() {
+        // GNU ld's x86-64 rule: a pointer in writable data is no reason for
+        // a canonical stub (that would break pointer equality with a DSO
+        // binding its protected functions locally); it stays a symbolic
+        // dynamic relocation, and a call gets an ordinary PLT entry.
+        Ok(if candidate.flags.plt_call() {
+            Slot::Plt { canonical: false }
+        } else {
+            Slot::AbsImport
+        })
     } else {
         // Address-taking references need a process-wide canonical stub. GNU's
         // RISC-V backend publishes one for every non-weak reference.

@@ -1060,10 +1060,9 @@ fn relocatable_output_links_again() {
 fn dynamic_shape(file: &Path) -> Vec<String> {
     let mut shape = Vec::new();
     for line in readelf_out(&["--dyn-syms"], file).lines().skip(3) {
-        // A library's own IFUNC is exported by mold as STT_GNU_IFUNC (which
-        // readelf, with EI_OSABI left at SYSV, cannot name) and by bald as
-        // the STT_FUNC its stub is, so that other modules do not call the
-        // stub as a resolver; they are compared as one.
+        // A library's own IFUNC is exported as STT_GNU_IFUNC (which readelf,
+        // with EI_OSABI left at SYSV, cannot name); mold may export a stub's
+        // STT_FUNC instead, so the two are compared as one.
         let line = line
             .replace("<OS specific>: 10", "FUNC")
             .replace("IFUNC", "FUNC");
@@ -1142,9 +1141,19 @@ fn shared_libraries_and_their_users_match_mold() {
             let so = ["-shared", "-soname", "libt.so"];
             let ours = t.bald_ok(big, &so, &lib, &format!("{tag}.so"));
             let theirs = t.mold_ok(big, &so, &lib, &format!("mold-{tag}.so"));
+            // bald binds the library's call to its own exported IFUNC as GNU
+            // ld does, through a JUMP_SLOT, where mold uses IRELATIVE.
+            let ifunc_binding =
+                |line: &String| line.contains("IRELATIVE") || line.contains("JUMP_SLOT lib_ifunc");
+            let shape = |file: &Path| -> Vec<String> {
+                dynamic_shape(file)
+                    .into_iter()
+                    .filter(|l| !ifunc_binding(l))
+                    .collect()
+            };
             assert_eq!(
-                dynamic_shape(&ours),
-                dynamic_shape(&theirs),
+                shape(&ours),
+                shape(&theirs),
                 "{} {tag} shared library",
                 v.name
             );

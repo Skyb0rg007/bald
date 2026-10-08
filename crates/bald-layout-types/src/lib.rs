@@ -446,6 +446,7 @@ pub struct DynamicLayout {
     pub fini_name: Option<Vec<u8>>,
     pub init_array_sec: Option<OutputSectionId>,
     pub fini_array_sec: Option<OutputSectionId>,
+    pub preinit_array_sec: Option<OutputSectionId>,
     pub gnu_version_sec: Option<OutputSectionId>,
     pub gnu_version_r_sec: Option<OutputSectionId>,
     pub gnu_version_d_sec: Option<OutputSectionId>,

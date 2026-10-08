@@ -50,6 +50,17 @@ their own sections below.
   clears it: 0, or 1 in `.debug_ranges`, with an `--emit-relocs` record of
   type NONE. A debug-info kernel's DWARF sections are byte-identical to
   ld's. `--discard-none` is accepted but `.L` locals stay out of `.symtab`.
+- glibc 2.39 builds with bald and its test suite passes apart from the
+  few differences still being worked through. Behaviors
+  matched to GNU ld along the way: `.preinit_array` (DT_PREINIT_ARRAY in
+  executables, `__preinit_array_start`/`end`, refused in a DSO); an implicit
+  linker script's constant assignments define absolute symbols; any
+  power-of-two `-z max-page-size`; a command-line shared library's strong
+  undefined references extract archive members; on x86-64 an executable's
+  function pointer in writable data to an import stays a symbolic dynamic
+  relocation and a call gets a plain PLT entry (canonical PLT entries only
+  for address-taking code), and a default-visibility IFUNC in a shared
+  library is preemptible and exported as an IFUNC.
 - An entry symbol nothing defines is ld's warning, not an error: a number
   is the address, an executable otherwise starts at `.text`, and a shared
   library has no entry. The warning is skipped, as in ld, for the default

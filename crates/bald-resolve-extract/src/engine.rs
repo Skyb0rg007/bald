@@ -245,7 +245,21 @@ where
                     );
                 }
                 ExtractionView::Dso(dso) => {
-                    collect_dso_definitions(name_hash_keys, dso, file_index, lazy, &mut seed)
+                    collect_dso_definitions(name_hash_keys, dso, file_index, lazy, &mut seed);
+                    // GNU ld extracts archive members for what a shared
+                    // library needs defined, as for an object's references.
+                    for &name in &dso.strong_undefs {
+                        if let Some(target) = lazy.entry(
+                            name_hash(name),
+                            name_confirm(name_hash_keys, name),
+                            name.len(),
+                        ) {
+                            seed.queue.push(QueueEntry::new(target, false));
+                            if want_why {
+                                seed.names.push(name);
+                            }
+                        }
+                    }
                 }
                 ExtractionView::Summary { lazy: true, .. } => {}
             }

@@ -2475,3 +2475,28 @@ fn headers_and_load_addresses_are_checked_like_ld() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn implicit_script_assignments_define_absolute_symbols_like_ld() {
+    if !x86_64_host() {
+        return;
+    }
+    // A linker script given as an input, not with -T, adds its assignments
+    // to the link as ld does: glibc's tests give a shared library an
+    // absolute symbol this way, the last assignment to a name winning.
+    let mut t = TestDir::new();
+    t.compile(
+        "use.s",
+        ".globl _start\n_start: movabs $absolute, %rax\n mov $60, %eax\n xor %edi, %edi\n\
+         syscall\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "abs.lds",
+        "/* values */\n\"absolute\" = 0x55aa;\nabsolute = 0x1234 + 1;\n",
+    );
+    let exe = t.link_ok(&[script.to_str().unwrap()]);
+    assert_eq!(symbol_value(&exe, "absolute"), Some(0x1235));
+    assert_eq!(run(&exe).status.code(), Some(0));
+}

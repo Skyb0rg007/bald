@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-script-expr = { path = "../bald-script-expr" }
+bald-input-abs-object = { path = "../bald-input-abs-object" }
 bald-ar = { path = "../bald-ar" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }

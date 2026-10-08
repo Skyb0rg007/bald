@@ -394,6 +394,22 @@ pub struct PhdrDecl {
 }
 
 impl Sections {
+    /// The symbol assignments, when they are all this holds: no output
+    /// section, `MEMORY`, `PHDRS` or `.` assignment. GNU ld adds such an
+    /// implicit script's symbols to the link.
+    pub fn only_assignments(&self) -> Option<Vec<&Assign>> {
+        if !self.regions.is_empty() || !self.phdrs.is_empty() {
+            return None;
+        }
+        self.commands
+            .iter()
+            .map(|command| match command {
+                Command::Assign(a) if !a.is_dot() => Some(a),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The files input specs name literally (`crt0.o(.text)`), in script
     /// order. ld loads each when its statement walk reaches the spec, so
     /// one named by a script ahead of it on the command line loads first.

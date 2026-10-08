@@ -4,10 +4,10 @@ use bald_elf::{
     Arch, DF_TEXTREL, DT_ANDROID_RELR, DT_ANDROID_RELRENT, DT_ANDROID_RELRSZ, DT_AUDIT,
     DT_AUXILIARY, DT_DEBUG, DT_DEPAUDIT, DT_FILTER, DT_FINI, DT_FINI_ARRAY, DT_FINI_ARRAYSZ,
     DT_FLAGS, DT_FLAGS_1, DT_GNU_HASH, DT_HASH, DT_INIT, DT_INIT_ARRAY, DT_INIT_ARRAYSZ, DT_JMPREL,
-    DT_NEEDED, DT_NULL, DT_PLTGOT, DT_PLTREL, DT_PLTRELSZ, DT_REL, DT_RELA, DT_RELACOUNT,
-    DT_RELAENT, DT_RELASZ, DT_RELCOUNT, DT_RELENT, DT_RELR, DT_RELRENT, DT_RELRSZ, DT_RELSZ,
-    DT_RUNPATH, DT_SONAME, DT_STRSZ, DT_STRTAB, DT_SYMENT, DT_SYMTAB, DT_TEXTREL, DT_VERDEF,
-    DT_VERDEFNUM, DT_VERNEED, DT_VERNEEDNUM, DT_VERSYM,
+    DT_NEEDED, DT_NULL, DT_PLTGOT, DT_PLTREL, DT_PLTRELSZ, DT_PREINIT_ARRAY, DT_PREINIT_ARRAYSZ,
+    DT_REL, DT_RELA, DT_RELACOUNT, DT_RELAENT, DT_RELASZ, DT_RELCOUNT, DT_RELENT, DT_RELR,
+    DT_RELRENT, DT_RELRSZ, DT_RELSZ, DT_RUNPATH, DT_SONAME, DT_STRSZ, DT_STRTAB, DT_SYMENT,
+    DT_SYMTAB, DT_TEXTREL, DT_VERDEF, DT_VERDEFNUM, DT_VERNEED, DT_VERNEEDNUM, DT_VERSYM,
 };
 use bald_elf_abi::{Dyn, Dyn32};
 use bald_elf_ppc32::DT_PPC_GOT;
@@ -25,6 +25,7 @@ pub struct TableSections {
     pub fini: Option<OutputSectionId>,
     pub init_array: Option<OutputSectionId>,
     pub fini_array: Option<OutputSectionId>,
+    pub preinit_array: Option<OutputSectionId>,
     pub rela_dyn: Option<OutputSectionId>,
     pub relr_dyn: Option<OutputSectionId>,
     pub rela_plt: Option<OutputSectionId>,
@@ -178,6 +179,14 @@ pub fn write(
             push(&mut entries, DT_FINI, section(section_index).addr);
         }
         (None, None) => {}
+    }
+    if let Some(section_index) = layout.sections.preinit_array {
+        push(&mut entries, DT_PREINIT_ARRAY, section(section_index).addr);
+        push(
+            &mut entries,
+            DT_PREINIT_ARRAYSZ,
+            section(section_index).size,
+        );
     }
     if let Some(section_index) = layout.sections.init_array {
         push(&mut entries, DT_INIT_ARRAY, section(section_index).addr);

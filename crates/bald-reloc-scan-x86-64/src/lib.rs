@@ -10,7 +10,7 @@ use bald_elf::{
     R_X86_64_GOTPC32_TLSDESC, R_X86_64_GOTPC64, R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX,
     R_X86_64_GOTTPOFF, R_X86_64_NONE, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64,
     R_X86_64_PLT32, R_X86_64_PLTOFF64, R_X86_64_REX_GOTPCRELX, R_X86_64_TLSDESC_CALL,
-    R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64, SHF_EXECINSTR,
+    R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64, SHF_EXECINSTR, SHF_WRITE,
 };
 use bald_elf_abi::Rela;
 use bald_elf_x86_64::rtype_name;
@@ -64,22 +64,16 @@ const fn build_rclass(pie: bool, shared: bool, symbols: bool) -> [u8; 256] {
         if shared { RK_ABSREF } else { RK_ABSDIRECT }
     );
     set!(R_X86_64_PC32, 0, RK_DIRECT);
-    set!(
-        R_X86_64_PLT32,
-        0,
-        if shared { RK_PLTCALL } else { RK_DIRECT }
-    );
+    // A call needs a PLT entry, not a canonical address: as in GNU ld, only
+    // an executable's address-taking references make one.
+    set!(R_X86_64_PLT32, 0, RK_PLTCALL);
     set!(R_X86_64_PC64, 0, RK_DIRECT);
     set!(R_X86_64_PC16, 0, RK_DIRECT);
     set!(R_X86_64_PC8, 0, RK_DIRECT);
     set!(R_X86_64_GOTPC32, 0, RK_DIRECT);
     set!(R_X86_64_GOTPC64, 0, RK_DIRECT);
     set!(R_X86_64_GOTOFF64, 0, RK_NONE);
-    set!(
-        R_X86_64_PLTOFF64,
-        0,
-        if shared { RK_PLTCALL } else { RK_DIRECT }
-    );
+    set!(R_X86_64_PLTOFF64, 0, RK_PLTCALL);
     let pie_absolute = if pie { RC_PIE_ABS } else { 0 };
     let absolute_direct = if shared { RK_DIRECT } else { RK_ABSDIRECT };
     set!(R_X86_64_32, pie_absolute, absolute_direct);
@@ -169,6 +163,9 @@ struct X86 {
 struct X86Section<'a> {
     bytes: &'a [u8],
     executable: bool,
+    /// A writable section's absolute pointers to an import stay dynamic
+    /// relocations: GNU ld makes no canonical PLT entry or copy for them.
+    writable: bool,
 }
 
 impl RelocScan for X86 {
@@ -187,11 +184,13 @@ impl RelocScan for X86 {
             return Ok(X86Section {
                 bytes: &[],
                 executable: false,
+                writable: false,
             });
         }
         Ok(X86Section {
             bytes: cx.obj.section_bytes(shndx)?,
             executable: cx.obj.sections[shndx].sh_flags & SHF_EXECINSTR != 0,
+            writable: cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0,
         })
     }
 
@@ -236,6 +235,9 @@ impl RelocScan for X86 {
             match (class >> RK_SHIFT) & RK_MASK {
                 RK_DIRECT => out.import(global, ImportKind::Direct),
                 RK_ABSREF => out.import(global, ImportKind::AbsRef),
+                RK_ABSDIRECT if section.writable && s.rtype() == R_X86_64_64 => {
+                    out.import(global, ImportKind::AbsRef);
+                }
                 RK_ABSDIRECT => {
                     out.import(global, ImportKind::AbsRef);
                     out.import(global, ImportKind::Direct);
@@ -310,7 +312,12 @@ fn unsupported_imported_tls(obj: &ObjectFile<'_>, relocation: &Rela) -> anyhow::
 }
 
 #[inline(always)]
-fn record_interposable_import(s: Full<'_>, global: GlobalId, out: &mut Demands) -> Result<()> {
+fn record_interposable_import(
+    s: Full<'_>,
+    section: &X86Section<'_>,
+    global: GlobalId,
+    out: &mut Demands,
+) -> Result<()> {
     match s.rtype {
         R_X86_64_GOTPCREL
         | R_X86_64_GOTPCRELX
@@ -334,8 +341,8 @@ fn record_interposable_import(s: Full<'_>, global: GlobalId, out: &mut Demands) 
         R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
         | R_X86_64_DTPOFF64 => return Err(unsupported_imported_tls(s.cx.obj, s.rela)),
         R_X86_64_NONE | R_X86_64_TLSDESC_CALL => {}
-        R_X86_64_PLT32 | R_X86_64_PLTOFF64 if s.shared() => out.import(global, ImportKind::PltCall),
-        R_X86_64_64 if s.shared() => out.import(global, ImportKind::AbsRef),
+        R_X86_64_PLT32 | R_X86_64_PLTOFF64 => out.import(global, ImportKind::PltCall),
+        R_X86_64_64 if s.shared() || section.writable => out.import(global, ImportKind::AbsRef),
         R_X86_64_64 | R_X86_64_32 | R_X86_64_32S => {
             out.import(global, ImportKind::AbsRef);
             out.import(global, ImportKind::Direct);
@@ -386,7 +393,7 @@ impl X86 {
     fn full(&self, s: Full<'_>, section: &X86Section<'_>, out: &mut Demands) -> Result<usize> {
         self.reject_pie_absolute(s)?;
         if let Some(global) = s.interposable() {
-            record_interposable_import(s, global, out)?;
+            record_interposable_import(s, section, global, out)?;
         }
         self.record_got_need(s, section, out)
     }

@@ -608,15 +608,25 @@ fn expand_input_script<'link>(
     else {
         bail!("{path}: unrecognized file type");
     };
-    if script.sections.is_some() {
-        bail!(
-            "{path}: this linker script has a SECTIONS command; pass it as \
-             `-T {path}` so its layout applies"
-        );
-    }
-    let parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
+    if let Some(sections) = &script.sections {
+        let Some(assignments) = sections.only_assignments() else {
+            bail!(
+                "{path}: this linker script has a SECTIONS command; pass it as \
+                 `-T {path}` so its layout applies"
+            );
+        };
+        let object = absolute_symbols(path, &assignments)?;
+        let object = context.input.storage().retain(object).as_slice();
+        object_bytes += object.len() as u64;
+        units.push(RawInput::Object(parse_object(
+            context.input.storage(),
+            path,
+            object,
+        )?));
+    }
+    let parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
     for entry in script.inputs {
         let resolved = if let Some(lib) = entry.path.strip_prefix("-l") {
             context
@@ -760,6 +770,34 @@ fn detect_kind(data: &[u8]) -> Kind {
         };
     }
     Kind::Unknown
+}
+
+/// The object an implicit script's `name = value;` lines define, the last
+/// assignment to a name winning as in ld. Values must be constants: what
+/// such a script defines is not tied to any section.
+fn absolute_symbols(path: &str, assignments: &[&bald_script_expr::Assign]) -> Result<Vec<u8>> {
+    let mut symbols: Vec<bald_input_abs_object::Absolute<'_>> = Vec::new();
+    for assignment in assignments {
+        if assignment.provide {
+            bail!("{path}: PROVIDE in an implicit linker script is not supported");
+        }
+        let folded = bald_script_expr::eval::fold_constants(assignment.expr.clone())
+            .map_err(bald_error::Error::into_anyhow)?;
+        let bald_script_expr::Expr::Num(value) = folded else {
+            bail!(
+                "{path}: `{}` is not a constant; an implicit linker script's \
+                 assignments must be",
+                assignment.name
+            );
+        };
+        symbols.retain(|s| s.name != assignment.name);
+        symbols.push(bald_input_abs_object::Absolute {
+            name: &assignment.name,
+            value,
+            hidden: assignment.hidden,
+        });
+    }
+    Ok(bald_input_abs_object::object(&symbols))
 }
 
 #[cfg(test)]

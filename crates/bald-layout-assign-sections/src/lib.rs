@@ -17,7 +17,7 @@ use bald_layout_bin_types::Bin;
 use bald_layout_control::LayoutControl;
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_placement::{BASE_ADDR, Deletions, PAGE, Placement, Segment, ehdr_size, phdr_size};
+use bald_layout_placement::{BASE_ADDR, Deletions, Placement, Segment, ehdr_size, phdr_size};
 use bald_layout_script_order::rank::section_rank;
 use bald_layout_script_order::{Plan, anchors, fed_sections, insert_order, order_keys, orphans};
 use bald_layout_script_output::data_writes;
@@ -624,7 +624,7 @@ pub fn prepare<'link>(
     } else {
         opts.image_base.unwrap_or(default_base)
     };
-    let page = page_size.max(PAGE);
+    let page = page_size;
     let Bin {
         outsecs,
         mut placements,

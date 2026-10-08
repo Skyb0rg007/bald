@@ -250,7 +250,8 @@ pub fn build_dynamic_shape(
     };
 
     // ppc64's PLT entries are never function addresses, so never base-relative,
-    // and ppc32's are only when canonical (see the import classification).
+    // and ppc32's and x86-64's are only when canonical (see the import
+    // classification).
     let address_plts = bald_reloc::canonical_plts(opts.output.arch, dynamic.metadata());
     let base_relative_dynamic = dynamic
         .metadata()
@@ -258,9 +259,10 @@ pub fn build_dynamic_shape(
             preemptible: &info.preemptible,
             shared: info.shared,
             plt_map: match opts.output.arch {
-                bald_elf::Arch::Ppc64 | bald_elf::Arch::Ppc64V1 | bald_elf::Arch::Ppc32 => {
-                    &address_plts
-                }
+                bald_elf::Arch::Ppc64
+                | bald_elf::Arch::Ppc64V1
+                | bald_elf::Arch::Ppc32
+                | bald_elf::Arch::X86_64 => &address_plts,
                 _ => &info.plt_map,
             },
             copies: &info.copies,
@@ -296,6 +298,15 @@ pub fn build_dynamic_shape(
         &got,
         pic,
     );
+    // As in ld: the loader runs DT_PREINIT_ARRAY for executables only.
+    if opts.output.shared
+        && outsecs
+            .by_name
+            .get(b".preinit_array".as_slice())
+            .is_some_and(|&s| outsecs.secs[s.index()].size != 0)
+    {
+        anyhow::bail!(".preinit_array section is not allowed in DSO");
+    }
     let ifunc_routing = IfuncRouting::new(
         dynamic.metadata().is_some(),
         opts.output.shared,
