@@ -312,3 +312,14 @@ bound by memory latency, and the A/A spread on Clang release alone was
 ClickHouse, Chrome and Chrome debug arm64 links that never read it; skipping it
 saved a further 0.9% of ClickHouse's instructions, but needs a per-section flag
 in the relink cache.
+
+That lead does not pay. Pipelined scans record the second hash when archives
+total 1 GiB or more, which also catches Chrome release and debug and ClickHouse
+release (1.4-3.6M fragments, below the 8M giant-dedup threshold). With it
+switched off for every pipelined link, those links were unchanged: ClickHouse
+release 0.994-1.014, Chrome release x86-64 0.994-1.010, Chrome debug x86-64
+0.977-1.026, all intervals including 1. The links that use it lost heavily:
+Godot debug 15-24%, ClickHouse debug 19-26%, Firefox debug 5-9% slower. A
+better predictor exists (merge bytes per member byte: 2-6% where the hash is
+wasted, 33-69% where it is used), but its best case is the neutral result
+above, so the 1 GiB rule stays.
