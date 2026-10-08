@@ -210,11 +210,18 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         let Some(object) = self.files.get(reference.file.index()) else {
             return;
         };
+        if stage == PrefetchStage::Object {
+            prefetch_read(&object.symbols);
+            if let Some(placements) = self.layout.sections.placements.get(reference.file.index()) {
+                prefetch_read(placements);
+            }
+            return;
+        }
         let Some(symbol) = object.symbols.get(reference.sym.index()) else {
             return;
         };
         match stage {
-            PrefetchStage::Symbol => prefetch_read(symbol),
+            PrefetchStage::Object | PrefetchStage::Symbol => prefetch_read(symbol),
             PrefetchStage::Placement => {
                 if let Some(placement) = self.layout.sections.placements[reference.file.index()]
                     .get(usize::from(symbol.st_shndx))

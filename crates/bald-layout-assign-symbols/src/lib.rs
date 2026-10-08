@@ -72,9 +72,10 @@ pub fn relocation_globals(
 /// Each worker walks a run of globals in order. A global's definition
 /// symbol and its section placement are scattered reads (two dependent
 /// cache misses per global on a large link), so `prefetch` is asked to
-/// fetch them a few globals ahead: stage 0 for the symbol, `FAR` globals
-/// ahead, and stage 1 for what the then-cached symbol points at, `NEAR`
-/// globals ahead.
+/// fetch them a few globals ahead: first the defining object's fields that
+/// locate both, `FARTHEST` globals ahead, then the symbol, `FAR` globals
+/// ahead, and last what the then-cached symbol points at, `NEAR` globals
+/// ahead.
 #[inline]
 pub fn collect_global_records<'link, T, F, P>(
     globals: &mut [Global<'link>],
@@ -87,6 +88,7 @@ where
     F: Fn(usize, &mut Global<'link>) -> Result<Option<T>> + Sync,
     P: Fn(&Global<'link>, PrefetchStage) + Sync,
 {
+    const FARTHEST: usize = 24;
     const FAR: usize = 16;
     const NEAR: usize = 8;
     let run = symbols_per_task.max(1024);
@@ -98,6 +100,9 @@ where
         .enumerate()
         .for_each(|(chunk_index, chunk)| {
             let base = chunk_index * run;
+            for global in chunk.iter().take(FARTHEST) {
+                prefetch(global, PrefetchStage::Object);
+            }
             for global in chunk.iter().take(FAR) {
                 prefetch(global, PrefetchStage::Symbol);
             }
@@ -105,6 +110,9 @@ where
                 prefetch(global, PrefetchStage::Placement);
             }
             for index in 0..chunk.len() {
+                if let Some(ahead) = chunk.get(index + FARTHEST) {
+                    prefetch(ahead, PrefetchStage::Object);
+                }
                 if let Some(ahead) = chunk.get(index + FAR) {
                     prefetch(ahead, PrefetchStage::Symbol);
                 }
@@ -138,6 +146,8 @@ where
 /// prefetch.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PrefetchStage {
+    /// The defining object's symbol-table field and placement-table entry.
+    Object,
     /// The defining input symbol.
     Symbol,
     /// The placement of the symbol's section (the symbol is cached by now).
