@@ -132,6 +132,24 @@ background unmap still re-dirtied its 4.8 GB under the same lock
 queued behind it; the 220 ms build used to hide that. The patch is kept on the
 local branch `experiment/gdb-index-early-symbols`.
 
+Writing the output with `pwrite` instead of a shared mapping was probed
+outside Bald on a 4.6 GB file (`MADV_HUGEPAGE` anonymous buffer or 2 MiB
+per-thread buffers, 16-32 threads; times are write plus unmap):
+
+| Output | Shared mapping | `pwrite` |
+|---|---:|---:|
+| fresh | 2.39-2.45 s | 3.02-3.20 s |
+| reused, pages dirty | 1.10-1.13 s | 1.04-1.09 s |
+| reused, pages clean | 1.57-1.59 s | 1.32-1.41 s |
+
+A mapping pays the lock twice per page: once to dirty it, and again when
+unmapping re-marks it dirty (about 360 ms for 4.6 GB, the same from 1 to 16
+threads and with the folio already dirty). `pwrite` pays once but cannot start
+before the bytes exist, while Bald's mapping is prepopulated beside the input
+phases. For clean ClickHouse debug that is about 0.45 + 0.3 + 1.33 s against
+today's 1.73 s, and fresh outputs lose outright, so it was not built into
+the writer. Mold also unmaps before notifying its parent.
+
 ## AArch64 range-extension thunks on Chrome
 
 Chrome arm64 release spends about 84 ms on thunks beyond one ordinary
