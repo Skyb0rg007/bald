@@ -404,7 +404,22 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
             local_count += 1;
         }
     }
+    // Each global's resolved value is a scattered read of the resolution
+    // table; fetch a few ahead so the misses overlap.
+    const AHEAD: usize = 16;
+    let file_globals = &context.resolution.file_globals[file_index];
+    let prefetch_global = |offset: usize| {
+        if let Some(&global) = file_globals.get(offset)
+            && let Some(global) = context.resolution.globals.get(global.index())
+        {
+            prefetch_read(&global.value);
+        }
+    };
+    for offset in 0..AHEAD {
+        prefetch_global(offset);
+    }
     for (global_offset, symbol) in object.symbols[local_capacity..].iter().enumerate() {
+        prefetch_global(global_offset + AHEAD);
         let index = local_capacity + global_offset;
         let symbol_type = symbol.sym_type();
         let placed = if symbol_type == STT_SECTION {
@@ -420,7 +435,7 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
             symbol_type == STT_SECTION
                 && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
         );
-        let global_index = context.resolution.file_globals[file_index][global_offset];
+        let global_index = file_globals[global_offset];
         values[index] = context.resolution.globals[global_index.index()].value;
     }
     // SAFETY: each slot below local_count was initialized exactly
@@ -446,4 +461,17 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
             &[]
         },
     }
+}
+
+/// A prefetch hint for `value`'s cache line.
+#[inline(always)]
+fn prefetch_read<T>(value: &T) {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: a prefetch hint for a live reference; it never faults.
+    unsafe {
+        use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+        _mm_prefetch((value as *const T).cast(), _MM_HINT_T0);
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = value;
 }
