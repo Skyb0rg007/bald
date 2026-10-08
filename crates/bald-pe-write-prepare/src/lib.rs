@@ -83,6 +83,7 @@ pub struct ExportOptions<'a> {
     pub all_symbols: bool,
     pub filter: bald_pe_write_plan::export_filter::AutoExportFilter<'a>,
     pub dll_name: &'a str,
+    pub stdcall: bald_pe_write_types::StdcallExports,
 }
 
 #[derive(Clone, Copy)]
@@ -170,7 +171,8 @@ pub fn prepare_timed<'a>(
         &symbols.coff_weak_by_source,
     )?;
     phase("pe-import-plan");
-    let exports = exports::plan(objects, &sections.placements, opts.exports)?;
+    let i386 = opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
+    let exports = exports::plan(objects, &sections.placements, opts.exports, i386)?;
     let synthetics = synthetics::plan(
         objects,
         source_imports,

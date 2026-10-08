@@ -5,9 +5,12 @@
 
 use anyhow::{Context, Result, bail};
 use bald_coff_archive::{
-    IMPORT_NAME_NAME, IMPORT_NAME_ORDINAL, IMPORT_TYPE_CODE, IMPORT_TYPE_DATA,
+    IMPORT_NAME_NAME, IMPORT_NAME_NOPREFIX, IMPORT_NAME_ORDINAL, IMPORT_NAME_UNDECORATE,
+    IMPORT_TYPE_CODE, IMPORT_TYPE_DATA,
 };
-use bald_coff_types::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64};
+use bald_coff_types::{
+    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
+};
 use bald_pe_write_types::ExportSymbol;
 
 pub fn definition_file(dll_name: &str, exports: &[ExportSymbol]) -> Vec<u8> {
@@ -34,8 +37,30 @@ pub fn definition_file(dll_name: &str, exports: &[ExportSymbol]) -> Vec<u8> {
     out.into_bytes()
 }
 
+/// The symbol an import library offers for `export`: on i386 the C name
+/// with its leading underscore, which the member's NOPREFIX name type takes
+/// off again for the loader (`_add` imports `add`, `_mul@8` imports
+/// `mul@8`). C++ (`?`) and fastcall (`@`) names are decorated already.
+fn import_symbol(machine: u16, export: &ExportSymbol) -> (String, u16) {
+    let name = &export.name;
+    if machine != IMAGE_FILE_MACHINE_I386 || name.starts_with(['?', '@']) {
+        return (name.clone(), IMPORT_NAME_NAME);
+    }
+    // `--kill-at`: the stdcall symbol, its decoration undone for the loader.
+    if let Some(symbol) = &export.symbol
+        && let Some(base) = symbol.strip_prefix('_')
+        && base.split_once('@').is_some_and(|(plain, _)| plain == name)
+    {
+        return (symbol.clone(), IMPORT_NAME_UNDECORATE);
+    }
+    (format!("_{name}"), IMPORT_NAME_NOPREFIX)
+}
+
 pub fn import_library(machine: u16, dll_name: &str, exports: &[ExportSymbol]) -> Result<Vec<u8>> {
-    if !matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64) {
+    if !matches!(
+        machine,
+        IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64 | IMAGE_FILE_MACHINE_I386
+    ) {
         return Err(bald_error::unsupported(format!(
             "unsupported PE import-library machine 0x{machine:04x}"
         )));
@@ -44,9 +69,14 @@ pub fn import_library(machine: u16, dll_name: &str, exports: &[ExportSymbol]) ->
         bail!("PE import-library DLL name contains a NUL byte");
     }
     let public: Vec<&ExportSymbol> = exports.iter().filter(|symbol| !symbol.private).collect();
+    let names: Vec<(String, u16)> = public
+        .iter()
+        .map(|symbol| import_symbol(machine, symbol))
+        .collect();
     let members: Vec<Vec<u8>> = public
         .iter()
-        .map(|symbol| short_import(machine, dll_name, symbol))
+        .zip(&names)
+        .map(|(symbol, name)| short_import(machine, dll_name, symbol, name))
         .collect::<Result<_>>()?;
     let symbol_count = public
         .len()
@@ -54,9 +84,8 @@ pub fn import_library(machine: u16, dll_name: &str, exports: &[ExportSymbol]) ->
         .context("PE import-library symbol count overflows usize")?;
     let symbol_count_u32 =
         u32::try_from(symbol_count).context("PE import-library symbol count exceeds u32")?;
-    let names_size = public.iter().try_fold(0usize, |total, symbol| {
-        let pair_size = symbol
-            .name
+    let names_size = names.iter().try_fold(0usize, |total, (name, _)| {
+        let pair_size = name
             .len()
             .checked_mul(2)
             .and_then(|size| size.checked_add("__imp_".len() + 2))
@@ -93,34 +122,38 @@ pub fn import_library(machine: u16, dll_name: &str, exports: &[ExportSymbol]) ->
         index.extend_from_slice(&offset.to_be_bytes());
         index.extend_from_slice(&offset.to_be_bytes());
     }
-    for symbol in &public {
-        index.extend_from_slice(symbol.name.as_bytes());
+    for (name, _) in &names {
+        index.extend_from_slice(name.as_bytes());
         index.push(0);
         index.extend_from_slice(b"__imp_");
-        index.extend_from_slice(symbol.name.as_bytes());
+        index.extend_from_slice(name.as_bytes());
         index.push(0);
     }
 
     let mut out = Vec::with_capacity(cursor);
     out.extend_from_slice(b"!<arch>\n");
     push_member(&mut out, "/", &index)?;
-    for (symbol, member) in public.iter().zip(members) {
-        let display = format!("{}/", symbol.name);
+    for ((name, _), member) in names.iter().zip(members) {
+        let display = format!("{name}/");
         push_member(&mut out, &display, &member)?;
     }
     debug_assert_eq!(out.len(), cursor);
     Ok(out)
 }
 
-fn short_import(machine: u16, dll_name: &str, symbol: &ExportSymbol) -> Result<Vec<u8>> {
-    if symbol.name.as_bytes().contains(&0) {
+fn short_import(
+    machine: u16,
+    dll_name: &str,
+    symbol: &ExportSymbol,
+    (name, name_type): &(String, u16),
+) -> Result<Vec<u8>> {
+    if name.as_bytes().contains(&0) {
         bail!(
             "PE import-library symbol `{}` contains a NUL byte",
-            symbol.name.escape_debug()
+            name.escape_debug()
         );
     }
-    let data_size = symbol
-        .name
+    let data_size = name
         .len()
         .checked_add(1)
         .and_then(|size| size.checked_add(dll_name.len()))
@@ -147,10 +180,10 @@ fn short_import(machine: u16, dll_name: &str, symbol: &ExportSymbol) -> Result<V
     let name_type = if symbol.noname {
         IMPORT_NAME_ORDINAL
     } else {
-        IMPORT_NAME_NAME
+        *name_type
     };
     out.extend_from_slice(&(import_type | (name_type << 2)).to_le_bytes());
-    out.extend_from_slice(symbol.name.as_bytes());
+    out.extend_from_slice(name.as_bytes());
     out.push(0);
     out.extend_from_slice(dll_name.as_bytes());
     out.push(0);
@@ -182,6 +215,7 @@ mod tests {
 
     fn symbol(name: &str) -> ExportSymbol {
         ExportSymbol {
+            symbol: None,
             name: name.to_owned(),
             ordinal: 1,
             is_data: false,

@@ -546,3 +546,84 @@ fn mingw_i386_cxx_program_runs() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "g=7 tl=6 score=1\r\n");
 }
+
+#[test]
+fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
+    let gcc = "i686-w64-mingw32-gcc";
+    let have = |tool: &str| {
+        Command::new(tool)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    if !have(gcc) || !have("i686-w64-mingw32-objdump") || (cfg!(not(windows)) && !have("wine")) {
+        eprintln!("skipping: i686 mingw-w64 and/or a PE runner not installed");
+        return;
+    }
+    // GNU ld's i386 DLL: exports under C names (`add`, not `_add`), stdcall
+    // ones with `@N` unless `--kill-at`, `--add-stdcall-alias` adding the
+    // plain name, GNU ld's auto image base, and an import library whose
+    // short imports decorate the names again.
+    let t = P::new();
+    std::fs::write(
+        t.path("nd.c"),
+        "int add(int a, int b) { return a + b; }\nint __stdcall mul(int a, int b) { return a * b; }\n\
+         int counter = 7;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("un.c"),
+        "#include <stdio.h>\nint add(int, int);\nint __stdcall mul(int, int);\nextern int counter;\n\
+         int main(void) { printf(\"%d %d %d\\n\", add(2, 3), mul(4, 5), counter); return 0; }\n",
+    )
+    .unwrap();
+    run(Command::new(gcc)
+        .current_dir(t.dir.path())
+        .args(["-O1", "-c", "nd.c", "un.c"]));
+    let exports = |dll: &str| -> Vec<String> {
+        let out = Command::new("i686-w64-mingw32-objdump")
+            .arg("-p")
+            .arg(t.path(dll))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .skip_while(|l| !l.contains("[Ordinal/Name Pointer] Table"))
+            .skip(1)
+            .take_while(|l| !l.trim().is_empty())
+            .map(|l| l.split_whitespace().last().unwrap().to_string())
+            .collect()
+    };
+    let dll = |flags: &[&str], name: &str| {
+        let mut args = vec!["-shared", "nd.o", "-o", name];
+        args.extend_from_slice(flags);
+        gcc_link_with_bald(gcc, t.dir.path(), &args);
+        exports(name)
+    };
+    assert_eq!(dll(&[], "plain.dll"), ["add", "counter", "mul@8"]);
+    assert_eq!(
+        dll(&["-Wl,--add-stdcall-alias"], "alias.dll"),
+        ["add", "counter", "mul", "mul@8"]
+    );
+    let out = Command::new("i686-w64-mingw32-objdump")
+        .arg("-p")
+        .arg(t.path("plain.dll"))
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("ImageBase\t\t6"),
+        "an auto image base"
+    );
+    assert_eq!(
+        dll(&["-Wl,--kill-at", "-Wl,--out-implib,libnd.dll.a"], "nd.dll"),
+        ["add", "counter", "mul"]
+    );
+    gcc_link_with_bald(gcc, t.dir.path(), &["un.o", "-L.", "-lnd", "-o", "un.exe"]);
+    let out = pe_command(&t.path("un.exe"))
+        .expect("PE runner")
+        .env("WINEPREFIX", t.path("wineprefix"))
+        .current_dir(t.dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "5 20 7\r\n");
+}

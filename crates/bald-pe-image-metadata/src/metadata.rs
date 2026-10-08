@@ -298,6 +298,7 @@ pub fn exported_symbols(prepared: &Prepared<'_>, symbols: &Symbols<'_>) -> Vec<E
                     });
             ExportSymbol {
                 name: request.name.clone(),
+                symbol: (!request.forwarder).then(|| request.target.clone()),
                 ordinal: request.ordinal,
                 is_data: request.data || inferred_data,
                 noname: request.noname,

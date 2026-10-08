@@ -133,6 +133,7 @@ fn link_output<'a>(
                 libraries: &opts.excluded_libraries,
             },
             dll_name: &opts.dll_name,
+            stdcall: opts.stdcall,
         },
         synthetics: SyntheticOptions {
             ex_dll_characteristics: opts.ex_dll_characteristics | u32::from(opts.cet_compat),

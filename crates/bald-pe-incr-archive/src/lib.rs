@@ -293,6 +293,7 @@ mod tests {
     fn one_walk_matches_the_definitions() {
         let exports: Vec<bald_pe_write_types::ExportSymbol> = (0..40)
             .map(|i| bald_pe_write_types::ExportSymbol {
+                symbol: None,
                 name: format!("function_{i}"),
                 ordinal: i + 1,
                 is_data: i % 7 == 0,

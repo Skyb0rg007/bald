@@ -5,6 +5,7 @@ edition.workspace = true
 
 
 [dependencies]
+bald-pe-write-types = { path = "../bald-pe-write-types" }
 bald-call-graph-types = { path = "../bald-call-graph-types" }
 
 [lints]

@@ -286,6 +286,7 @@ name = "bald-args-pe"
 version = "0.1.0"
 dependencies = [
  "bald-call-graph-types",
+ "bald-pe-write-types",
 ]
 
 [[package]]

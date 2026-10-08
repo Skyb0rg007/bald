@@ -289,6 +289,7 @@ pub struct PeOptions {
     /// GNU ld's rule for a MinGW DLL: with nothing exported explicitly (no
     /// `dllexport`, `.def` or `--export`), export every global symbol.
     pub auto_export_all: bool,
+    pub stdcall: bald_pe_write_types::StdcallExports,
     pub excluded_symbols: Vec<String>,
     pub excluded_libraries: Vec<String>,
     /// Explicit `/EXPORT:` specifications supplied by the command line.
@@ -364,6 +365,7 @@ impl Default for PeOptions {
             collect_export_metadata: true,
             export_all_symbols: false,
             auto_export_all: false,
+            stdcall: bald_pe_write_types::StdcallExports::default(),
             excluded_symbols: Vec::new(),
             excluded_libraries: Vec::new(),
             exports: Vec::new(),
@@ -554,6 +556,7 @@ mod guid_hash_tests {
     }
 }
 
+#[derive(Clone)]
 pub struct ExportRequest {
     /// Name visible to consumers in the DLL export table.
     pub name: String,

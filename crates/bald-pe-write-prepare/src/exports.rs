@@ -7,6 +7,7 @@ use bald_pe_export as export;
 use bald_pe_write_plan::{AssignedExport, ExportRequest, Placement, collect_exports};
 
 use crate::ExportOptions;
+use bald_pe_write_types::StdcallExports;
 
 pub(super) struct ExportPlan {
     pub requests: Vec<AssignedExport>,
@@ -17,10 +18,15 @@ pub(super) fn plan(
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
     opts: ExportOptions<'_>,
+    i386: bool,
 ) -> Result<ExportPlan> {
     let mut requests = merge_requests(collect_exports(objects, opts.requests)?)?;
     if opts.all_symbols {
-        add_all_symbols(&mut requests, objects, placements, opts.filter);
+        add_all_symbols(&mut requests, objects, placements, opts.filter, i386);
+    }
+    if i386 {
+        decorate_targets(&mut requests, objects, opts.stdcall.fixup);
+        stdcall_names(&mut requests, opts.stdcall);
     }
     let requests = assign_ordinals(requests)?;
     let entries = requests
@@ -74,6 +80,7 @@ fn add_all_symbols(
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
     filter: bald_pe_write_plan::export_filter::AutoExportFilter<'_>,
+    i386: bool,
 ) {
     // A symbol an import library defines comes with its `__imp_` pointer:
     // it is the DLL's import, not its export.
@@ -112,11 +119,17 @@ fn add_all_symbols(
                     & (bald_coff_types::IMAGE_SCN_CNT_CODE | bald_coff_types::IMAGE_SCN_MEM_EXECUTE)
                     == 0
             });
-            let name = String::from_utf8_lossy(symbol_name).into_owned();
+            // i386 exports the C name, under the C name's exclusions too.
+            let c_name = c_name(symbol_name, i386);
+            if i386 && !filter.allows(&object.name, undecorated(c_name)) {
+                continue;
+            }
+            let target = String::from_utf8_lossy(symbol_name).into_owned();
+            let name = String::from_utf8_lossy(c_name).into_owned();
             requests
                 .entry(name.clone())
                 .or_insert_with(|| ExportRequest {
-                    target: name.clone(),
+                    target,
                     name,
                     forwarder: false,
                     ordinal: None,
@@ -170,4 +183,92 @@ fn assign_ordinals(requests: FxHashMap<String, ExportRequest>) -> Result<Vec<Ass
             })
         })
         .collect()
+}
+
+/// An i386 symbol's C name: the symbol less the leading underscore that
+/// cdecl and stdcall add (C++ and fastcall names keep theirs).
+fn c_name(symbol: &[u8], i386: bool) -> &[u8] {
+    match symbol.strip_prefix(b"_") {
+        Some(name) if i386 && !symbol.starts_with(b"__imp_") => name,
+        _ => symbol,
+    }
+}
+
+/// A stdcall C name without its `@N` argument size, for the exclusion
+/// lists' whole-name entries (`DllMain@12` is `DllMain`).
+fn undecorated(name: &[u8]) -> &[u8] {
+    match name.iter().rposition(|&c| c == b'@') {
+        Some(at) if at > 0 && name[at + 1..].iter().all(u8::is_ascii_digit) => &name[..at],
+        _ => name,
+    }
+}
+
+/// i386 export requests name C functions and data (`add`, `mul@8`, as
+/// GCC's `-export:` directives and `.def` files spell them): each local
+/// target is the decorated symbol when only that is defined.
+fn decorate_targets(
+    requests: &mut FxHashMap<String, ExportRequest>,
+    objects: &[CoffObject<'_>],
+    fixup: bool,
+) {
+    let defined: rustc_hash::FxHashSet<&[u8]> = objects
+        .iter()
+        .flat_map(|object| {
+            object
+                .symbols
+                .iter()
+                .filter(|s| s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0)
+                .map(|s| object.symbol_name(s))
+        })
+        .collect();
+    for request in requests.values_mut() {
+        if request.forwarder || defined.contains(request.target.as_bytes()) {
+            continue;
+        }
+        let decorated = format!("_{}", request.target);
+        if defined.contains(decorated.as_bytes()) {
+            request.target = decorated;
+            continue;
+        }
+        // GNU ld's stdcall fixup: `name` exports the only `_name@N`.
+        let prefix = format!("{decorated}@");
+        let mut stdcall = defined.iter().filter(|symbol| {
+            symbol
+                .strip_prefix(prefix.as_bytes())
+                .is_some_and(|size| !size.is_empty() && size.iter().all(u8::is_ascii_digit))
+        });
+        if fixup && let (Some(symbol), None) = (stdcall.next(), stdcall.next()) {
+            request.target = String::from_utf8_lossy(symbol).into_owned();
+        }
+    }
+}
+
+/// `--kill-at` exports each `name@N` as `name`; `--add-stdcall-alias`
+/// exports it as both.
+fn stdcall_names(requests: &mut FxHashMap<String, ExportRequest>, stdcall: StdcallExports) {
+    if !stdcall.kill_at && !stdcall.add_alias {
+        return;
+    }
+    let decorated: Vec<String> = requests
+        .keys()
+        .filter(|name| undecorated(name.as_bytes()).len() < name.len())
+        .cloned()
+        .collect();
+    for name in decorated {
+        let plain = String::from_utf8_lossy(undecorated(name.as_bytes())).into_owned();
+        let request = if stdcall.kill_at {
+            requests.remove(&name).expect("listed above")
+        } else {
+            requests[&name].clone()
+        };
+        requests.entry(plain.clone()).or_insert(ExportRequest {
+            name: plain,
+            ordinal: if stdcall.kill_at {
+                request.ordinal
+            } else {
+                None
+            },
+            ..request
+        });
+    }
 }

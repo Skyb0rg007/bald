@@ -11,6 +11,9 @@ pub struct PeArgs {
     /// otherwise import the DLL data a reference names without `dllimport`;
     /// bald does so where some reference needs it.
     pub auto_import_disabled: bool,
+    /// GNU ld's i386 stdcall export options (`--kill-at`,
+    /// `--add-stdcall-alias`, `--disable-stdcall-fixup`).
+    pub stdcall: bald_pe_write_types::StdcallExports,
     /// `--enable-auto-image-base`: a DLL's base comes from a hash of its
     /// output name, as GNU ld derives it.
     pub auto_image_base: bool,
@@ -153,6 +156,7 @@ impl Default for PeArgs {
         Self {
             auto_import: false,
             auto_import_disabled: false,
+            stdcall: bald_pe_write_types::StdcallExports::default(),
             auto_image_base: false,
             runtime_pseudo_reloc: true,
             lto_library: None,

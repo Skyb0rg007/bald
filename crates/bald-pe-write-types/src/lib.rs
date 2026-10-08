@@ -69,9 +69,34 @@ impl RelocationSite {
 
 const _: [(); 12] = [(); std::mem::size_of::<RelocationSite>()];
 
+/// GNU ld's i386 stdcall export options.
+#[derive(Clone, Copy, Debug)]
+pub struct StdcallExports {
+    /// `--kill-at`: export `name@N` as `name`.
+    pub kill_at: bool,
+    /// `--add-stdcall-alias`: export `name@N` as `name` too.
+    pub add_alias: bool,
+    /// `--enable-stdcall-fixup` (the default): an export of `name` may
+    /// name the only `_name@N` defined.
+    pub fixup: bool,
+}
+
+impl Default for StdcallExports {
+    fn default() -> Self {
+        Self {
+            kill_at: false,
+            add_alias: false,
+            fixup: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ExportSymbol {
     pub name: String,
+    /// The local symbol it exports, unless it forwards: an i386 import
+    /// library names its import by it.
+    pub symbol: Option<String>,
     pub ordinal: u16,
     pub is_data: bool,
     /// Omit this export from the name-pointer table; consumers bind by ordinal.

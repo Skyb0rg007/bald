@@ -152,10 +152,10 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                 continue;
             } else if matches!(
                 o.section_name_at(sidx),
-                name if name.starts_with(b".pdata$")
-                    || name.starts_with(b".xdata$")
-                    // 32-bit MinGW's DWARF unwind tables, one per function.
-                    || name.starts_with(b".eh_frame$")
+                // GNU's per-function fragments (.pdata$, .xdata$, and the
+                // DWARF .eh_frame$ and .debug_frame$): their suffix names the
+                // function.
+                name if name.contains(&b'$') && !name.starts_with(b".text$")
             ) {
                 o.section_name_at(sidx)
             } else {
@@ -201,12 +201,26 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
         {
             continue;
         }
-        // 32-bit MinGW's DWARF unwind fragments, `.eh_frame$...`, follow
+        // GNU's DWARF fragments (`.eh_frame$...`, `.debug_frame$...`) follow
         // their function the same way, and may have no symbol at all.
+        let gnu_fragment = !name.starts_with(b".pdata$")
+            && !name.starts_with(b".xdata$")
+            && !name.starts_with(b".text$")
+            && role
+                .as_ref()
+                .is_none_or(|role| matches!(role, Comdat::Leader { key, .. } if *key == name));
         let suffix = name
             .strip_prefix(b".pdata$")
             .or_else(|| name.strip_prefix(b".xdata$"))
-            .or_else(|| name.strip_prefix(b".eh_frame$"));
+            .or_else(|| {
+                gnu_fragment
+                    .then(|| {
+                        name.iter()
+                            .position(|&c| c == b'$')
+                            .map(|at| &name[at + 1..])
+                    })
+                    .flatten()
+            });
         let Some(suffix) = suffix else {
             continue;
         };
@@ -223,7 +237,7 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
             *role = Some(Comdat::Associative {
                 parent: InputSectionId::from_usize_unchecked(parent),
             });
-        } else if role.is_none() && name.starts_with(b".eh_frame$") {
+        } else if role.is_none() && gnu_fragment {
             // GNU ld's link-once rule: one section of each name survives.
             *role = Some(Comdat::Leader {
                 key: name,

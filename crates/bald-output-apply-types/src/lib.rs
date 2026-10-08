@@ -86,7 +86,11 @@ pub fn prefetch_job_source(files: &[FileRef<'_>], jobs: &[Job], index: usize, so
     let headers = |job: &Job| {
         let file = file(job)?;
         let index = job.section.section().index();
-        Some((file, file.sections.get(index)?, file.sections.get(index + 1)))
+        Some((
+            file,
+            file.sections.get(index)?,
+            file.sections.get(index + 1),
+        ))
     };
     if let Some(file) = jobs.get(index + 24).and_then(file) {
         prefetch_read(&file.sections);

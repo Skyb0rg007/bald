@@ -144,6 +144,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             );
         }
         "--export-all-symbols" => pe.export_all_symbols = true,
+        "--kill-at" => pe.stdcall.kill_at = true,
+        "--add-stdcall-alias" => pe.stdcall.add_alias = true,
+        "--enable-stdcall-fixup" => pe.stdcall.fixup = true,
+        "--disable-stdcall-fixup" => pe.stdcall.fixup = false,
         "--exclude-all-symbols" => {
             pe.export_all_symbols = false;
             pe.exclude_all_symbols = true;
@@ -178,21 +182,17 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // and other niche
         // output controls. Each would change the file bald writes, so
         // each is refused by name rather than ignored.
-        "--add-stdcall-alias"
-        | "--base_file"
+        "--base_file"
         | "--compat-implib"
         | "--disable-long-section-names"
         | "--disable-reloc-section"
-        | "--disable-stdcall-fixup"
         | "--dll-search-prefix"
         | "--enable-extra-pe-debug"
         | "--enable-extra-pep-debug"
         | "--enable-long-section-names"
         | "--enable-reloc-section"
-        | "--enable-stdcall-fixup"
         | "--exclude-modules-for-implib"
         | "--force-exe-suffix"
-        | "--kill-at"
         | "--thumb-entry"
         | "--warn-duplicate-exports" => bail!("{arg} is not implemented by bald's PE/COFF backend"),
         _ => return Ok(false),

@@ -277,6 +277,7 @@ pub fn finish<'link>(
         collect_export_metadata: pe_args.out_implib.is_some() || pe_args.output_def.is_some(),
         export_all_symbols: pe_args.export_all_symbols,
         auto_export_all: dll && !pe_args.lld_link && !pe_args.exclude_all_symbols,
+        stdcall: pe_args.stdcall,
         excluded_symbols,
         excluded_libraries: pe_args.excluded_libraries.clone(),
         exports: explicit_exports,
@@ -498,7 +499,7 @@ fn auto_image_base(output: &str, i386: bool) -> u64 {
     hash ^= hash >> 2;
     // GNU ld's pe.em and pep.em: the 32-bit range is smaller.
     if i386 {
-        0x6130_0000 + ((hash << 16) & 0x0ffc_0000)
+        0x6150_0000 + ((hash << 16) & 0x0ffc_0000)
     } else {
         0x1_c000_0000 + ((hash << 16) & 0x1_ffff_0000)
     }
