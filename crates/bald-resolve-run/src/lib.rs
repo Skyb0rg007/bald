@@ -336,12 +336,14 @@ fn classify_undefined<'link>(
     let mut start_stop_defined = Vec::new();
     let mut start_stop_renamed = Vec::new();
     let mut output_names: Option<Vec<&'link [u8]>> = None;
-    // `-z start-stop-visibility`: protected unless asked for hidden. A
-    // reference's own hidden or internal visibility still wins.
-    let marker_visibility = if inputs.symbols.start_stop_hidden {
-        2
-    } else {
-        3
+    // `-z start-stop-visibility`: protected unless asked otherwise. The
+    // more constraining of it and a reference's own visibility wins
+    // (internal 1 < hidden 2 < protected 3; default 0 constrains nothing).
+    let marker = inputs.symbols.start_stop_visibility.unwrap_or(3);
+    let marker_visibility = |reference: u8| match (reference, marker) {
+        (0, marker) => marker,
+        (reference, 0) => reference,
+        (reference, marker) => reference.min(marker),
     };
     let mut strong_dynamic_references = Vec::new();
     // Undefined globals are sparse; resolution listed the candidates.
@@ -357,9 +359,7 @@ fn classify_undefined<'link>(
             global.def = Definition::LinkerDefined;
         } else if start_stop_target(global.name).is_some_and(&mut have_section) {
             global.def = Definition::LinkerDefined;
-            if matches!(global.visibility, 0 | 3) {
-                global.visibility = marker_visibility; // Encapsulation symbols bind locally.
-            }
+            global.visibility = marker_visibility(global.visibility);
             start_stop_defined.push(index);
         } else if inputs.symbols.start_stop_all
             && let Some(suffix) = start_stop_suffix(global.name)
@@ -371,9 +371,7 @@ fn classify_undefined<'link>(
             // Not a GC root: like mold, only a section named by a C
             // identifier is kept alive by its markers.
             global.def = Definition::LinkerDefined;
-            if matches!(global.visibility, 0 | 3) {
-                global.visibility = marker_visibility;
-            }
+            global.visibility = marker_visibility(global.visibility);
             if section != suffix {
                 start_stop_renamed.push((suffix, section));
             }

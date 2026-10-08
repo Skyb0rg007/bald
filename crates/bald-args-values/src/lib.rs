@@ -320,15 +320,18 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         "execstack-if-needed" => z.flags.execstack_if_needed = true,
         "dynamic-undefined-weak" => z.flags.symbols.dynamic_undefined_weak = Some(true),
         "nodynamic-undefined-weak" => z.flags.symbols.dynamic_undefined_weak = Some(false),
-        "start-stop-visibility=protected" => z.flags.symbols.start_stop_hidden = false,
-        "start-stop-visibility=hidden" => z.flags.symbols.start_stop_hidden = true,
+        s if s.starts_with("start-stop-visibility=") => {
+            z.flags.symbols.start_stop_visibility =
+                Some(match &s["start-stop-visibility=".len()..] {
+                    "default" => 0,
+                    "internal" => 1,
+                    "hidden" => 2,
+                    "protected" => 3,
+                    other => bail!("-z start-stop-visibility: unknown visibility `{other}'"),
+                })
+        }
         "start-stop-gc" => z.flags.symbols.start_stop_gc = true,
         "nostart-stop-gc" => z.flags.symbols.start_stop_gc = false,
-        // A default-visibility marker would be interposable, and an internal
-        // one is written differently from hidden; bald makes neither.
-        "start-stop-visibility=default" | "start-stop-visibility=internal" => {
-            bail!("-z {kw} is not implemented (hidden and protected are)")
-        }
         "relro" | "norelro" => {
             z.relro = kw == "relro";
             z.relro_explicit = true;

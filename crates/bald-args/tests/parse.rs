@@ -225,18 +225,22 @@ fn mold_symbol_policy_options() {
         policy(&["-znodynamic-undefined-weak", "a.o"]).dynamic_undefined_weak,
         Some(false)
     );
-    assert!(policy(&["-z", "start-stop-visibility=hidden", "a.o"]).start_stop_hidden);
-    assert!(
-        !policy(&[
+    assert_eq!(
+        policy(&["-z", "start-stop-visibility=hidden", "a.o"]).start_stop_visibility,
+        Some(2)
+    );
+    assert_eq!(
+        policy(&[
             "-z",
             "start-stop-visibility=hidden",
             "-z",
-            "start-stop-visibility=protected",
+            "start-stop-visibility=default",
             "a.o"
         ])
-        .start_stop_hidden
+        .start_stop_visibility,
+        Some(0)
     );
-    assert!(p(&["-z", "start-stop-visibility=default", "a.o"]).is_err());
+    assert!(p(&["-z", "start-stop-visibility=bogus", "a.o"]).is_err());
     assert!(policy(&["--start-stop", "a.o"]).start_stop_all);
     assert!(
         ok(&["--print-dependencies", "a.o"])

@@ -305,6 +305,57 @@ fn start_stop_gc_lets_bracketed_sections_be_collected() {
         with_bald_in_dir(&t, "gcc", &["s.c", "r.c", &flags, "-o", "s"]);
         assert_eq!(run_here(&t, "s"), expected, "{z}");
     }
+    // With every bracketed section collected the markers name nothing: a
+    // weak reference reads zero and a strong one is undefined.
+    let flags = "-Wl,--gc-sections,-z,start-stop-gc";
+    with_bald_in_dir(&t, "gcc", &["s.c", flags, "-o", "s"]);
+    assert_eq!(run_here(&t, "s"), "0\n");
+    let strong = std::fs::read_to_string(t.path("s.c"))
+        .unwrap()
+        .replace(" __attribute__((weak))", "");
+    write(&t, "strong.c", &strong);
+    let refused = with_bald("gcc", &t)
+        .current_dir(t.dir.path())
+        .args(["strong.c", flags, "-o", "strong"])
+        .output()
+        .unwrap();
+    assert!(!refused.status.success(), "{refused:?}");
+}
+
+#[test]
+fn start_stop_visibility_takes_every_elf_visibility() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    write(
+        &t,
+        "v.c",
+        "extern const int __start_mysec[], __stop_mysec[];\n\
+         static const int a __attribute__((section(\"mysec\"), used)) = 1;\n\
+         long n(void) { return __stop_mysec - __start_mysec; }\n",
+    );
+    for (visibility, shown, exported) in [
+        ("default", "DEFAULT", true),
+        ("internal", "INTERNAL", false),
+        ("hidden", "HIDDEN", false),
+        ("protected", "PROTECTED", true),
+    ] {
+        let flag = format!("-Wl,-z,start-stop-visibility={visibility}");
+        with_bald_in_dir(
+            &t,
+            "gcc",
+            &["-fPIC", "-shared", "v.c", &flag, "-o", "libv.so"],
+        );
+        let symbols = readelf_stdout(&["-sW"], &t.path("libv.so"));
+        let line = symbols
+            .lines()
+            .find(|l| l.ends_with(" __start_mysec"))
+            .unwrap();
+        assert!(line.contains(shown), "{visibility}: {line}");
+        let dynamic = readelf_stdout(&["--dyn-syms", "-W"], &t.path("libv.so"));
+        assert_eq!(dynamic.contains("__start_mysec"), exported, "{visibility}");
+    }
 }
 
 #[test]

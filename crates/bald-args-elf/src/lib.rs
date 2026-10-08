@@ -685,10 +685,9 @@ pub struct SymbolPolicy {
     /// (in .dynsym) or settled to zero at link time. None is bald's default:
     /// dynamic whenever a loader is present, as GNU ld does.
     pub dynamic_undefined_weak: Option<bool>,
-    /// `-z start-stop-visibility=hidden`: `__start_`/`__stop_` symbols are
-    /// hidden instead of the default protected, so a shared library does not
-    /// export them.
-    pub start_stop_hidden: bool,
+    /// `-z start-stop-visibility=V`: the visibility of `__start_`/`__stop_`
+    /// symbols, as an `st_other` value. None is ld's default, protected.
+    pub start_stop_visibility: Option<u8>,
     /// mold's `--start-stop`: every output section gets `__start_`/`__stop_`
     /// symbols, a name that is not a C identifier spelled without its leading
     /// dot and with every other non-alphanumeric byte as `_`.
