@@ -67,6 +67,10 @@ pub struct LinkRequest<'view, 'arg> {
     pub map_file: Option<&'view std::path::Path>,
     /// Where the link reports what it survived (`/FORCE`, ignored options).
     pub diagnostics: &'view bald_args_diagnostics::Diagnostics,
+    /// `-S`: no DWARF in a GNU-style image.
+    pub strip_debug: bool,
+    /// `-s`: no DWARF or COFF symbol table in a GNU-style image.
+    pub strip_all: bool,
 }
 
 impl<'view> LinkRequest<'view, '_> {

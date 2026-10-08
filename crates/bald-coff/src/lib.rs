@@ -329,7 +329,15 @@ impl<'a> CoffObject<'a> {
             if section_name == b".drectve" {
                 append_directives(section_bytes(data, section), &mut directives);
             }
-            droppable_sections.push(u8::from(section_is_droppable(section, section_name)));
+            droppable_sections.push(if section_is_droppable(section, section_name) {
+                // DWARF, which an image keeps only when asked (`keep_dwarf`).
+                1 + u8::from(
+                    section_name.starts_with(b".debug_")
+                        && section.characteristics & IMAGE_SCN_LNK_REMOVE == 0,
+                )
+            } else {
+                0
+            });
             section_names.push(cached);
         }
         Ok(CoffObject {
@@ -438,6 +446,22 @@ impl<'a> CoffObject<'a> {
     #[inline]
     pub fn is_droppable_section(&self, index: usize) -> bool {
         self.droppable_sections[index] != 0
+    }
+
+    /// Keep this object's DWARF `.debug_*` sections in the image, as GNU ld
+    /// does. They stay droppable to COMDAT selection, GC and ICF, so debug
+    /// information keeps nothing else alive.
+    pub fn keep_dwarf(&mut self) {
+        for code in &mut self.droppable_sections {
+            if *code == 2 {
+                *code = 3;
+            }
+        }
+    }
+
+    /// Whether `keep_dwarf` keeps section `index`.
+    pub fn is_kept_dwarf(&self, index: usize) -> bool {
+        self.droppable_sections[index] == 3
     }
 
     /// `/DISCARD-SECTION`: leave a section out of the image.

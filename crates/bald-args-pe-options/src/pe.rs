@@ -135,6 +135,8 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
                 state.pe.pdb = None;
             } else if matches!(value.to_ascii_lowercase().as_str(), "full" | "ghash") {
                 state.pe.debug = true;
+            } else if value.eq_ignore_ascii_case("dwarf") {
+                state.pe.debug_dwarf = true;
             } else {
                 bail!("unsupported PE debug mode: {value}");
             }

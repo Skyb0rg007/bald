@@ -833,6 +833,8 @@ fn dispatch<'arg: 'link, 'link>(
                     bald_args_common::IcfArg::All => bald_pe_write_plan::IcfMode::All,
                 },
                 incremental: args.elf.linking.incremental,
+                strip_debug: args.common.strip_debug,
+                strip_all: args.common.strip_all,
             };
             if let Some(result) = bald_pe_driver_relink::relink::try_relink(
                 input_context,

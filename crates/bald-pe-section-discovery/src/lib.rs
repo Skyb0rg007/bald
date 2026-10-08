@@ -39,13 +39,13 @@ pub fn discover<'a>(
             let mut contributions = Vec::new();
             let mut pl = vec![Placement::default(); o.sections.len()];
             for (si, sh) in o.sections.iter().enumerate() {
-                if o.is_droppable_section(si) || !comdat_kept[oi][si] {
+                if (o.is_droppable_section(si) || !comdat_kept[oi][si]) && !o.is_kept_dwarf(si) {
                     pl[si].dropped = true;
                     continue;
                 }
                 let (cn, mut key) = gnu_placement(o.section_name_at(si)).unwrap_or((
                     canonical(o.section_name_at(si)),
-                    u64::from_be_bytes(sh.name),
+                    bald_pe_section_order::name_key(o.section_name_at(si)),
                 ));
                 // crtend's `.eh_frame` opens with the table's zero
                 // terminator: last, wherever its object falls among archive
@@ -145,16 +145,12 @@ pub fn discover<'a>(
 /// one of the two below). `None` leaves the COFF `$` grouping to decide.
 fn gnu_placement(name: &[u8]) -> Option<(&'static [u8], u64)> {
     // Every `.eh_frame*` in input order: crtbegin's opens the table and
-    // crtend's zero terminates it, the per-function fragments between.
-    const INPUT_ORDER: u64 = u64::from_be_bytes(*b".eh_fram");
+    // crtend's zero terminates it, the per-function fragments between. No
+    // name's key starts with a zero byte.
+    const INPUT_ORDER: u64 = 1;
     // After the rest of `.text`, as the script ends it.
     const LAST: u64 = u64::MAX;
-    let key = || {
-        let mut bytes = [0u8; 8];
-        let n = name.len().min(8);
-        bytes[..n].copy_from_slice(&name[..n]);
-        u64::from_be_bytes(bytes)
-    };
+    let key = || bald_pe_section_order::name_key(name);
     let prefixed = |prefix: &[u8]| name.starts_with(prefix);
     Some(if prefixed(b".text.") || prefixed(b".gnu.linkonce.t.") {
         (b".text", key())

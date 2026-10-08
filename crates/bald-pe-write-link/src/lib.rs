@@ -340,6 +340,18 @@ fn link_output<'a>(
             }),
         },
     )?;
+    bald_pe_coff_symtab::append(
+        &mut file,
+        &bald_pe_coff_symtab::Inputs {
+            objects,
+            placements: &prepared.placements,
+            outsecs: &prepared.outsecs,
+            order: &prepared.order,
+            section_numbers: &section_numbers,
+            local_rvas: &symbols.local_rvas,
+            symbols: opts.coff_symbols,
+        },
+    );
     image::finish(&mut file, opts, &prepared, &symbols, &mut warnings);
     phase("pe-image");
     let map = opts.map_names.as_ref().map(|names| {

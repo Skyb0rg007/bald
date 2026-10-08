@@ -144,6 +144,14 @@ fn apply_section(
     if relocs.len() == 0 {
         return Ok(());
     }
+    // Debug information is not loaded: its addresses need no base relocation.
+    let mut unloaded = Vec::new();
+    let dwarf = object.is_kept_dwarf(job.section);
+    let base_relocations = if dwarf {
+        &mut unloaded
+    } else {
+        base_relocations
+    };
     let placements = &prepared.placements[job.object];
     let local_rvas = symbols.local_rvas.get(job.object).with_context(|| {
         format!(
@@ -174,7 +182,16 @@ fn apply_section(
                 object.symbols.len()
             )
         })?;
-        let target = resolve_target(object, symbol, reloc.symbol, &context)?;
+        let target = match resolve_target(object, symbol, reloc.symbol, &context) {
+            // Debug information about code COMDAT selection or GC dropped
+            // names address zero, as in GNU ld.
+            Err(_) if dwarf && symbol.section_number > 0 => bald_pe_write_plan::RelocTarget {
+                absolute: true,
+                rva: 0,
+                out: None,
+            },
+            target => target?,
+        };
         let (target_section_offset, target_section_number) =
             target_section(target, prepared, section_numbers)?;
         let target_rva = maybe_write_range_thunk(

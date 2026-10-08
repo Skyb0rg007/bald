@@ -627,3 +627,118 @@ fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "5 20 7\r\n");
 }
+
+/// The `.debug_*` section names and COFF symbol count of `image`.
+fn dwarf_and_symbols(objdump: &str, image: &Path) -> (Vec<String>, u64) {
+    let headers = run(Command::new(objdump).arg("-h").arg(image));
+    let sections = headers
+        .split_whitespace()
+        .filter(|word| word.starts_with(".debug_"))
+        .map(str::to_owned)
+        .collect();
+    let count = readobj(&["--file-headers"], image)
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("SymbolCount:"))
+        .and_then(|count| count.trim().parse().ok())
+        .unwrap_or(0);
+    (sections, count)
+}
+
+#[test]
+fn mingw_images_keep_dwarf_and_a_symbol_table_as_gnu_ld_does() {
+    let have = |tool: &str| {
+        Command::new(tool)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    if cfg!(not(windows)) && !have("wine") {
+        eprintln!("skipping: no PE runner");
+        return;
+    }
+    // A template instantiated in both units: one copy's COMDAT is
+    // discarded, and its debug information names address zero.
+    let shared = "template <class T> T twice(T v) { return v + v; }\n";
+    for arch in ["x86_64", "i686"] {
+        let gxx = format!("{arch}-w64-mingw32-g++");
+        let objdump = format!("{arch}-w64-mingw32-objdump");
+        if !have(&gxx) || !have(&objdump) {
+            eprintln!("skipping {arch}: mingw-w64 not installed");
+            continue;
+        }
+        let t = P::new();
+        std::fs::write(
+            t.path("a.cc"),
+            format!("{shared}int fa() {{ return twice(8); }}\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            t.path("b.cc"),
+            format!(
+                "#include <cstdio>\n{shared}int fa();\n\
+                 int main() {{ std::printf(\"%d\\n\", fa() + twice(13)); return 0; }}\n"
+            ),
+        )
+        .unwrap();
+        for unit in ["a", "b"] {
+            run(Command::new(&gxx)
+                .current_dir(t.dir.path())
+                .args(["-g", "-ffunction-sections", "-c"])
+                .arg(format!("{unit}.cc")));
+        }
+        let link = |extra: &[&str], out: &str| {
+            let mut args = vec!["-static", "-g", "a.o", "b.o", "-o", out];
+            args.extend_from_slice(extra);
+            gcc_link_with_bald(&gxx, t.dir.path(), &args);
+            t.path(out)
+        };
+        let image = link(&[], "g.exe");
+        let out = pe_command(&image)
+            .expect("PE runner")
+            .env("WINEPREFIX", t.path("wineprefix"))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "42\r\n", "{arch}");
+        // GNU ld's sections, with their long names, and named symbols.
+        run(Command::new(&gxx)
+            .current_dir(t.dir.path())
+            .args(["-static", "-g", "a.o", "b.o", "-o", "ld.exe"]));
+        let (ours, symbols) = dwarf_and_symbols(&objdump, &image);
+        let (theirs, _) = dwarf_and_symbols(&objdump, &t.path("ld.exe"));
+        assert_eq!(ours, theirs, "{arch}");
+        assert!(
+            ours.contains(&".debug_info".to_string()),
+            "{arch}: {ours:?}"
+        );
+        let names = run(Command::new(format!("{arch}-w64-mingw32-nm")).arg(&image));
+        // i386 C names carry their leading underscore.
+        assert!(
+            names
+                .lines()
+                .any(|l| l.ends_with(" T main") || l.ends_with(" T _main")),
+            "{arch}"
+        );
+        assert!(symbols > 100, "{arch}: {symbols}");
+        // The debug sections hold no base relocations: the image's are
+        // those of the same link without them.
+        let relocs = |image: &Path| {
+            readobj(&["--coff-basereloc"], image)
+                .matches("Entry {")
+                .count()
+        };
+        assert_eq!(
+            relocs(&image),
+            relocs(&link(&["-Wl,-S"], "S.exe")),
+            "{arch}"
+        );
+        // -S drops the DWARF, -s the symbol table too.
+        assert_eq!(
+            dwarf_and_symbols(&objdump, &t.path("S.exe")),
+            (Vec::new(), symbols)
+        );
+        assert_eq!(
+            dwarf_and_symbols(&objdump, &link(&["-s"], "s.exe")),
+            (Vec::new(), 0)
+        );
+    }
+}

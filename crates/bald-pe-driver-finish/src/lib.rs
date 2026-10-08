@@ -49,6 +49,8 @@ pub fn finish<'link>(
         incremental,
         options: pe_args,
         diagnostics,
+        strip_debug,
+        strip_all,
         ..
     } = request;
     let LoadedInputs {
@@ -82,6 +84,16 @@ pub fn finish<'link>(
         None if pe_args.lld_link => inferred_subsystem.context("subsystem must be defined")?,
         None => SUBSYSTEM_CONSOLE,
     };
+    // GNU ld keeps DWARF unless stripping; lld-link with /DEBUG:DWARF.
+    if if pe_args.lld_link {
+        pe_args.debug_dwarf
+    } else {
+        !strip_debug && !strip_all
+    } {
+        for object in &mut objects {
+            object.keep_dwarf();
+        }
+    }
     lld_options::discard_sections(&mut objects, &pe_args.discard_sections);
     // Target machine comes from the objects (x86-64 or ARM64).
     let machine = objects
@@ -275,6 +287,12 @@ pub fn finish<'link>(
         guard_cf: pe_args.guard_cf,
         // lld-link's: on for x86 unless MinGW (GNU ld writes no table).
         safe_seh: i386 && pe_args.lld_link && pe_args.safe_seh.unwrap_or(true),
+        // GNU ld's unless `-s`; lld-link's with /DEBUG:DWARF.
+        coff_symbols: if pe_args.lld_link {
+            pe_args.debug_dwarf
+        } else {
+            !strip_all
+        },
         no_seh: i386 && pe_args.no_seh,
         guard_longjmp: pe_args.guard_longjmp,
         guard_ehcont: pe_args.guard_ehcont,

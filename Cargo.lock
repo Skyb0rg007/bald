@@ -5359,6 +5359,16 @@ name = "bald-pe-auto-export"
 version = "0.1.0"
 
 [[package]]
+name = "bald-pe-coff-symtab"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-write-plan",
+ "bald-pe-write-types",
+]
+
+[[package]]
 name = "bald-pe-comdat"
 version = "0.1.0"
 dependencies = [
@@ -5998,6 +6008,7 @@ version = "0.1.0"
 dependencies = [
  "bald-coff",
  "bald-coff-types",
+ "bald-pe-section-order",
  "bald-pe-section-plan",
  "bald-pe-write-plan",
  "bald-pe-write-types",
@@ -6125,6 +6136,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-types",
  "bald-pdb-model",
+ "bald-pe-coff-symtab",
  "bald-pe-image-layout",
  "bald-pe-image-metadata",
  "bald-pe-image-relocations",

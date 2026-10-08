@@ -12,6 +12,14 @@ const LARGE_SORT_MIN_CONTRIBUTIONS: usize = 32 * 1024;
 const IDATA_2_KEY: u64 = u64::from_be_bytes(*b".idata$2");
 const IDATA_4_KEY: u64 = u64::from_be_bytes(*b".idata$4");
 const IDATA_5_KEY: u64 = u64::from_be_bytes(*b".idata$5");
+/// A section name's sort key: its first eight bytes, big-endian.
+pub fn name_key(name: &[u8]) -> u64 {
+    let mut bytes = [0u8; 8];
+    let n = name.len().min(8);
+    bytes[..n].copy_from_slice(&name[..n]);
+    u64::from_be_bytes(bytes)
+}
+
 fn stable_radix_sort(contributions: &mut Vec<Contribution>) {
     if contributions.len() < 2 {
         return;
@@ -207,23 +215,19 @@ pub fn order(
             if out_order != std::cmp::Ordering::Equal {
                 return out_order;
             }
-            let (name_order, grouped_import) = if (a_key >> 56) as u8 != b'/'
-                && (b_key >> 56) as u8 != b'/'
-            {
-                (
-                    a_key.cmp(&b_key),
-                    a_key == b_key && matches!(a_key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY),
-                )
-            } else {
-                let a_section = a_input.section().index();
-                let b_section = b_input.section().index();
-                let a_name = objects[a_object].section_name_at(a_section);
-                let b_name = objects[b_object].section_name_at(b_section);
-                (
-                    a_name.cmp(b_name),
-                    a_name == b_name && matches!(a_name, b".idata$2" | b".idata$4" | b".idata$5"),
-                )
-            };
+            // Keys are the first eight bytes of the full name (or GNU
+            // placement keys no name begins with); equal keys of longer names
+            // fall back to the whole name.
+            let mut name_order = a_key.cmp(&b_key);
+            if name_order == std::cmp::Ordering::Equal {
+                let a_name = objects[a_object].section_name_at(a_input.section().index());
+                let b_name = objects[b_object].section_name_at(b_input.section().index());
+                if a_name.len() > 8 && b_name.len() > 8 && name_key(a_name) == a_key {
+                    name_order = a_name.cmp(b_name);
+                }
+            }
+            let grouped_import = name_order == std::cmp::Ordering::Equal
+                && matches!(a_key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY);
             if name_order != std::cmp::Ordering::Equal || !grouped_import {
                 return name_order;
             }
@@ -232,8 +236,12 @@ pub fn order(
                 .then_with(|| import_role[a_object].cmp(&import_role[b_object]))
         };
     let fixed_width_order = contributions.len() >= LARGE_SORT_MIN_CONTRIBUTIONS
-        && contributions.iter().all(|&(_, _, key)| {
-            (key >> 56) as u8 != b'/' && !matches!(key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY)
+        && contributions.iter().all(|&(input, _, key)| {
+            !matches!(key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY)
+                && objects[input.object().index()]
+                    .section_name_at(input.section().index())
+                    .len()
+                    <= 8
         });
     if fixed_width_order {
         // Numeric order of the big-endian name key is bytewise COFF name

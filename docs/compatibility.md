@@ -789,6 +789,21 @@ ones, from COFF objects, import libraries and static archives.
   Windows executable links expect. `/MANIFEST:EMBED[,ID=n]` embeds it
   instead; `/MANIFEST:NO` writes none.
 
+### DWARF and the COFF symbol table
+
+GNU-style links keep the inputs' DWARF `.debug_*` sections as GNU ld does:
+discardable, read-only sections after the others, in its script's order,
+with long names written `/N` into the string table. Their relocations
+apply (addresses as virtual addresses, section offsets), add no base
+relocations, and name address zero for code that COMDAT selection or
+`--gc-sections` dropped; debug information keeps nothing else alive. The
+image ends with a COFF symbol table of the inputs' named function and data
+symbols, so `nm`, `addr2line` and gdb read the image as they read GNU ld's
+(gdb resolves the same lines and breakpoints). `-S` drops the DWARF, `-s`
+the symbol table too. lld-link-style links keep both with `/DEBUG:DWARF`.
+GNU ld's table also lists section, file and linker-defined symbols; bald's
+does not.
+
 ### PDB
 
 `--pdb` writes a deterministic PDB: per-object modules, merged CodeView types

@@ -288,15 +288,10 @@ int mainCRTStartup(void){ return a(3) + b(2); }
     let starts: Vec<u64> = readobj(&["--unwind"], &bald)
         .lines()
         .filter_map(|l| l.trim().strip_prefix("StartAddress:"))
+        // `name (0xADDR)` once the image has a symbol table, else `(0xADDR)`.
         .filter_map(|v| {
-            u64::from_str_radix(
-                v.trim()
-                    .trim_start_matches('(')
-                    .trim_end_matches(')')
-                    .trim_start_matches("0x"),
-                16,
-            )
-            .ok()
+            let address = v.rsplit('(').next()?.trim_end_matches(')');
+            u64::from_str_radix(address.trim().trim_start_matches("0x"), 16).ok()
         })
         .collect();
     assert!(

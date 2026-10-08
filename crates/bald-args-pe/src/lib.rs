@@ -24,6 +24,8 @@ pub struct PeArgs {
     pub machine: Option<u16>,
     pub timestamp: u32,
     pub debug: bool,
+    /// `/DEBUG:DWARF`: keep the inputs' DWARF sections in the image.
+    pub debug_dwarf: bool,
     pub pdb_page_size: Option<u32>,
     pub pdb_alt_path: Option<String>,
     pub pdb_source_path: Option<PathBuf>,
@@ -169,6 +171,7 @@ impl Default for PeArgs {
             machine: None,
             timestamp: 0,
             debug: false,
+            debug_dwarf: false,
             pdb_page_size: None,
             pdb_alt_path: None,
             pdb_source_path: None,

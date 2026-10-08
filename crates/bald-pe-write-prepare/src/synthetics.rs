@@ -359,13 +359,17 @@ fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
         b".rdata" | b".edata" | b".cvinfo" => 1,
         b".pdata" | b".xdata" => 2,
         b".bss" => 4,
+        name if name.starts_with(b".debug_") => 5,
         _ => 3,
     };
     let mut order: Vec<_> = (0..outsecs.len())
         .map(OutputSectionId::from_usize_unchecked)
         .filter(|&index| outsecs[index.index()].size > 0)
         .collect();
-    order.sort_by_key(|&index| (order_key(&outsecs[index.index()].name), index));
+    order.sort_by_key(|&index| {
+        let name = &outsecs[index.index()].name;
+        (order_key(name), dwarf_rank(name), index)
+    });
     order
 }
 
@@ -388,4 +392,39 @@ fn reserve(
     section.has_raw = true;
     section.chars |= chars;
     (index, offset)
+}
+
+/// GNU ld's PE script order for the DWARF sections it names.
+fn dwarf_rank(name: &[u8]) -> usize {
+    const ORDER: &[&[u8]] = &[
+        b".debug_aranges",
+        b".debug_pubnames",
+        b".debug_info",
+        b".debug_abbrev",
+        b".debug_line",
+        b".debug_frame",
+        b".debug_str",
+        b".debug_loc",
+        b".debug_macinfo",
+        b".debug_weaknames",
+        b".debug_funcnames",
+        b".debug_typenames",
+        b".debug_varnames",
+        b".debug_pubtypes",
+        b".debug_ranges",
+        b".debug_types",
+        b".debug_addr",
+        b".debug_line_str",
+        b".debug_loclists",
+        b".debug_macro",
+        b".debug_names",
+        b".debug_rnglists",
+        b".debug_str_offsets",
+        b".debug_sup",
+        b".debug_gdb_scripts",
+    ];
+    ORDER
+        .iter()
+        .position(|&known| known == name)
+        .unwrap_or(ORDER.len())
 }
