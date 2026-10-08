@@ -8,7 +8,10 @@ use bald_input_elf32 as elf32;
 use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym};
-use bald_parallel_write::assume_init_prefix;
+use bald_parallel_write::{assume_init_prefix, prefetch_read};
+
+/// Section headers ahead of the member scan whose names are fetched.
+const SECTION_NAME_AHEAD: usize = 4;
 
 pub fn is_bitcode(data: &[u8]) -> bool {
     data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
@@ -217,6 +220,13 @@ fn scan_member_impl<'link>(
     let mut lto_symtab = None;
     let mut symtab_section = None;
     for (i, sh) in view.sections().enumerate() {
+        // Names sit scattered through a cold section-name table; fetch the
+        // name a few headers ahead.
+        if let Some(ahead) = view.section(i + SECTION_NAME_AHEAD)
+            && let Some(byte) = shstr.get(ahead.name_offset() as usize)
+        {
+            prefetch_read(byte);
+        }
         let name_off = sh.name_offset() as usize;
         if name_off >= shstr.len() {
             bail!(
