@@ -36,7 +36,14 @@ their own sections below.
 - Weak, common, duplicate and undefined symbol semantics with batched
   diagnostics.
 - SHF_MERGE deduplication, `--gc-sections`, IFUNC/IRELATIVE, `.eh_frame`
-  rebuild and `.eh_frame_hdr`.
+  rebuild and `.eh_frame_hdr` (by default; under a replacing script only
+  with `--eh-frame-hdr`, as in ld). `.eh_frame` always ends in one zero
+  terminator, as mold writes it, even without `crtend.o` to supply one.
+- An entry symbol nothing defines is ld's warning, not an error: a number
+  is the address, an executable otherwise starts at `.text`, and a shared
+  library has no entry. The warning is skipped, as in ld, for the default
+  `_start` under a replacing script, and for a shared library unless `-e`
+  named the symbol.
 - `.sframe` (SFrame v2, from `as --gsframe`; x86-64, AArch64, s390x) is
   merged as in GNU ld: one table whose FDEs, those of the functions the link
   keeps (after `--gc-sections` and ICF), are sorted by address and relative

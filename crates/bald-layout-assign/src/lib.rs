@@ -303,6 +303,7 @@ pub fn assign_addresses<'link>(
         local_idxs.push(&[]);
     }
     finish(FinishInputs {
+        diagnostics,
         files,
         resolution,
         options: options.finish,

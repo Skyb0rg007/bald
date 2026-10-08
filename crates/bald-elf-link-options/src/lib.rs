@@ -334,6 +334,18 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     };
     let image = ImageOptions {
         entry: &args.common.entry,
+        // ld warns about the entry it was told to use; a shared library is
+        // told only by `-e`, and a replacing script displaces the default
+        // script's `ENTRY(_start)`.
+        entry_warning: args.common.entry_explicit
+            || (!args.elf.output_kind.is_shared()
+                && (args.common.entry_from_script
+                    || args
+                        .elf
+                        .script
+                        .script_sections
+                        .as_ref()
+                        .is_none_or(|sc| sc.insert().is_some()))),
         pie: args.elf.output_kind.is_pie(),
         execstack: args.elf.layout.execstack,
         build_id: args.elf.layout.build_id.as_ref(),

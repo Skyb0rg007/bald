@@ -41,6 +41,8 @@ pub struct CommonArgs<'arg> {
     pub entry: String,
     /// Whether `-e` named the entry, rather than the format's default.
     pub entry_explicit: bool,
+    /// Whether a script's `ENTRY` named it.
+    pub entry_from_script: bool,
     pub strip_all: bool,
     pub strip_debug: bool,
     /// `-x`/`--discard-all`: keep `.symtab`, but omit ordinary local symbols.

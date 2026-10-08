@@ -44,8 +44,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("-o") && s.len() > 2 => state.common.output = PathBuf::from(&s[2..]),
         s if s.starts_with("-e") && s.len() > 2 && !s.starts_with("--") => {
             state.common.entry = s[2..].to_string();
+            state.common.entry_explicit = true;
         }
-        s if s.starts_with("--entry=") => state.common.entry = s["--entry=".len()..].to_string(),
+        s if s.starts_with("--entry=") => {
+            state.common.entry = s["--entry=".len()..].to_string();
+            state.common.entry_explicit = true;
+        }
         s if s.starts_with("--version-script=") => load_version_script(
             &mut state.common.aux_files,
             state.common.chroot.as_deref(),

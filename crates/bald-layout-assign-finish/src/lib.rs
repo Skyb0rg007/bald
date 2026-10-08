@@ -24,6 +24,7 @@ use bald_resolve_types::{Definition, Resolution};
 pub struct FinishOptions<'a> {
     pub arch: Arch,
     pub entry: &'a str,
+    pub entry_warning: bool,
     pub pie: bool,
     pub shared: bool,
     pub e_flags: u32,
@@ -35,6 +36,7 @@ pub struct FinishOptions<'a> {
 }
 
 pub struct FinishInputs<'a, 'link> {
+    pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
     pub options: FinishOptions<'a>,
@@ -54,6 +56,7 @@ pub struct FinishInputs<'a, 'link> {
 
 pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
     let FinishInputs {
+        diagnostics,
         files,
         resolution,
         options: opts,
@@ -128,6 +131,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
     let FinishOptions {
         arch,
         entry,
+        entry_warning,
         pie,
         shared,
         ..
@@ -165,18 +169,16 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         })
         .collect::<Result<_>>()?;
 
-    let entry_addr = match resolution.lookup(entry.as_bytes()) {
-        Some(g) => g
-            .value
-            .get()
-            .with_context(|| format!("entry symbol {entry} is not defined"))?,
-        // A shared library has no entry point; an executable requires one.
-        None if shared => 0,
-        None => {
-            return Err(bald_error::invalid_invocation(format!(
-                "entry symbol {entry} is not defined"
-            )));
-        }
+    let defined = resolution
+        .lookup(entry.as_bytes())
+        .and_then(|g| g.value.get());
+    let entry_addr = match defined {
+        Some(addr) => addr,
+        None => missing_entry(entry, shared, &outsecs, |what| {
+            if entry_warning {
+                diagnostics.warn(format_args!("cannot find entry symbol {entry}; {what}"));
+            }
+        }),
     };
 
     // Flatten the GOT's per-global `Addr` offsets into a gidx-indexed table so
@@ -296,4 +298,47 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         },
         metadata,
     })
+}
+
+/// ld's answer for an entry symbol nothing defines: a number is the
+/// address itself; otherwise an executable starts at `.text`, and anything
+/// else has no entry. `warn` hears what was chosen, in ld's words.
+fn missing_entry(
+    entry: &str,
+    shared: bool,
+    outsecs: &[bald_layout_merge_types::OutputSection],
+    warn: impl FnOnce(std::fmt::Arguments<'_>),
+) -> u64 {
+    if let Some(addr) = scan_vma(entry) {
+        return addr;
+    }
+    match outsecs.iter().find(|o| o.name.as_ref() == b".text") {
+        Some(text) if !shared => {
+            warn(format_args!("defaulting to {:016x}", text.addr));
+            text.addr
+        }
+        _ => {
+            warn(format_args!("not setting start address"));
+            0
+        }
+    }
+}
+
+/// BFD's `bfd_scan_vma` with base 0, accepting only a whole number: hex
+/// after `0x`, octal after a leading `0`, decimal otherwise.
+fn scan_vma(text: &str) -> Option<u64> {
+    let (digits, radix) = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some(hex) => (hex, 16),
+        None if text.len() > 1 && text.starts_with('0') => (&text[1..], 8),
+        None => (text, 10),
+    };
+    if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    // BFD wraps an oversized number rather than refusing it.
+    Some(digits.chars().fold(0u64, |value, c| {
+        value
+            .wrapping_mul(u64::from(radix))
+            .wrapping_add(u64::from(c.to_digit(radix).unwrap_or(0)))
+    }))
 }

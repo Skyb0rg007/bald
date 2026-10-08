@@ -161,6 +161,7 @@ pub struct CommonState {
     pub trace: bool,
     pub image_base: Option<u64>,
     pub entry_explicit: bool,
+    pub entry_from_script: bool,
     pub relocatable: bool,
     /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).
     pub chroot: Option<PathBuf>,
@@ -184,6 +185,8 @@ pub struct ElfLayoutState {
     pub spare_program_headers: u64,
     pub rosegment: bool,
     pub eh_frame_hdr: bool,
+    /// Whether `--[no-]eh-frame-hdr` was given.
+    pub eh_frame_hdr_explicit: bool,
     pub hash_style: HashStyle,
     pub compress_debug: DebugCompress,
     pub section_start: Vec<(String, u64)>,
@@ -345,6 +348,7 @@ impl Default for CommonState {
             trace: false,
             image_base: None,
             entry_explicit: false,
+            entry_from_script: false,
             relocatable: false,
             chroot: None,
         }
@@ -371,6 +375,7 @@ impl Default for ElfLayoutState {
             spare_program_headers: 0,
             rosegment: true,
             eh_frame_hdr: true,
+            eh_frame_hdr_explicit: false,
             hash_style: HashStyle::Both,
             compress_debug: DebugCompress::None,
             section_start: Vec::new(),

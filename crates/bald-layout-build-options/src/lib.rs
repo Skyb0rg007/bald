@@ -85,6 +85,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
         finish: bald_layout_assign_finish::FinishOptions {
             arch: opts.target.arch,
             entry: opts.image.entry,
+            entry_warning: opts.image.entry_warning,
             pie: opts.image.pie,
             shared: opts.image.shared,
             e_flags: opts.target.e_flags,

@@ -112,8 +112,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             check_package_metadata(&json)?;
             state.elf_layout.package_metadata = Some(json);
         }
-        "--eh-frame-hdr" => state.elf_layout.eh_frame_hdr = true,
-        "--no-eh-frame-hdr" => state.elf_layout.eh_frame_hdr = false,
+        "--eh-frame-hdr" | "--no-eh-frame-hdr" => {
+            state.elf_layout.eh_frame_hdr = arg == "--eh-frame-hdr";
+            state.elf_layout.eh_frame_hdr_explicit = true;
+        }
         "-nostdlib" => state.pe.no_default_libraries = true,
         "--start-group" | "--end-group" | "-(" | "-)"
         // -X discards compiler-temporary locals, which bald already never

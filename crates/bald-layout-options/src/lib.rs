@@ -34,6 +34,9 @@ pub struct TargetOptions {
 /// Whole-image and program-header policy.
 pub struct ImageOptions<'a> {
     pub entry: &'a str,
+    /// Whether a missing entry symbol deserves ld's warning: one `-e` or
+    /// `ENTRY` named, or the `_start` of the default script.
+    pub entry_warning: bool,
     pub pie: bool,
     pub execstack: Option<bool>,
     pub build_id: Option<&'a bald_args_elf::BuildId>,

@@ -2169,3 +2169,71 @@ fn script_sections_merge_strings_and_constants_like_ld() {
     assert_eq!(symbol_value(&exe, "eight"), Some(0x500018));
     assert_eq!(run(&exe).status.code(), Some(0));
 }
+
+#[test]
+fn a_missing_entry_symbol_falls_back_to_text_like_ld() {
+    if !x86_64_host() {
+        return;
+    }
+    // ld does not refuse a link whose entry symbol nothing defines: it
+    // starts the program at `.text` and warns, unless the name was only
+    // the default `_start` a replacing script displaced. A number is the
+    // address itself.
+    let mut t = TestDir::new();
+    t.compile(
+        "n.s",
+        ".globl foo\nfoo: ret\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let script = write_file(&t, "e.ld", "SECTIONS { .text 0x1000 : { *(.text) } }\n");
+    let entry = |exe: &Path| {
+        readelf_stdout(&["-h"], exe)
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("Entry point address:"))
+            .map(|v| u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).unwrap())
+    };
+    let (exe, out) = t.link(&["-T", script.to_str().unwrap()]);
+    assert!(out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("warning"));
+    assert_eq!(entry(&exe), Some(0x1000));
+    let (exe, out) = t.link(&["-T", script.to_str().unwrap(), "--entry=nope"]);
+    assert!(out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("cannot find entry symbol nope; defaulting to 0000000000001000")
+    );
+    assert_eq!(entry(&exe), Some(0x1000));
+    let (exe, out) = t.link(&["-T", script.to_str().unwrap(), "-e", "0x1234"]);
+    assert!(out.status.success());
+    assert_eq!(entry(&exe), Some(0x1234));
+    let (_, out) = t.link(&[]);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot find entry symbol _start"));
+}
+
+#[test]
+fn a_replacing_script_gets_eh_frame_hdr_only_when_asked() {
+    if !x86_64_host() {
+        return;
+    }
+    // ld builds `.eh_frame_hdr` only under `--eh-frame-hdr` (which gcc
+    // passes for dynamic links); a script laying out a ROM image would
+    // otherwise gain a section it never asked for.
+    let mut t = TestDir::new();
+    t.compile(
+        "s.s",
+        ".globl _start\n_start: .cfi_startproc\n mov $60, %eax\n xor %edi, %edi\n\
+         syscall\n .cfi_endproc\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "s.ld",
+        "SECTIONS { .text 0x400000 : { *(.text) } .eh_frame : { KEEP(*(.eh_frame)) } }\n",
+    );
+    let has_hdr = |exe: &Path| readelf_stdout(&["-SW"], exe).contains(".eh_frame_hdr");
+    assert!(!has_hdr(&t.link_ok(&["-T", script.to_str().unwrap()])));
+    let asked = t.link_ok(&["-T", script.to_str().unwrap(), "--eh-frame-hdr"]);
+    assert!(has_hdr(&asked));
+    assert!(readelf_stdout(&["-lW"], &asked).contains("GNU_EH_FRAME"));
+}

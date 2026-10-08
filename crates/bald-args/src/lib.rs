@@ -257,10 +257,22 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
              what a later link sees"
         );
     }
+    // ld builds `.eh_frame_hdr` only when asked (gcc asks for dynamic
+    // links), and a replacing script lays out what ld's would.
+    if !state.elf_layout.eh_frame_hdr_explicit
+        && state
+            .script
+            .script_sections
+            .as_ref()
+            .is_some_and(|sc| sc.insert().is_none())
+    {
+        state.elf_layout.eh_frame_hdr = false;
+    }
     if !state.common.entry_explicit
         && let Some(entry) = state.script.script_entry.take()
     {
         state.common.entry = entry;
+        state.common.entry_from_script = true;
     }
     if state.elf_link.default_symver {
         match &state.common.soname {
@@ -369,6 +381,7 @@ fn build_common_args<'arg>(
         trace,
         image_base,
         entry_explicit,
+        entry_from_script,
         relocatable,
         chroot,
     } = state;
@@ -378,6 +391,7 @@ fn build_common_args<'arg>(
         output,
         entry,
         entry_explicit,
+        entry_from_script,
         strip_all: strip_all || no_section_headers,
         strip_debug,
         discard_locals,
@@ -448,6 +462,7 @@ fn build_elf_args(
         spare_program_headers,
         rosegment,
         eh_frame_hdr,
+        eh_frame_hdr_explicit: _,
         hash_style,
         compress_debug,
         section_start,
