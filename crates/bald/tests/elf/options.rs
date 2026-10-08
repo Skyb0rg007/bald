@@ -1294,3 +1294,63 @@ fn warn_common_and_sort_common_follow_ld() {
     assert!(nm_address(&exe, "c1") < nm_address(&exe, "big"));
     assert!(nm_address(&exe, "c2") < nm_address(&exe, "big"));
 }
+
+#[test]
+fn map_files_open_with_archive_members_like_gnu_ld() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // GNU ld's map opens by naming each extracted archive member and the
+    // reference that pulled it in, and a relocatable link writes one too.
+    // glibc's build reads exactly that from a `-r` link to learn which
+    // members its dynamic loader needs.
+    let t = TestDir::new();
+    let main = t.path("main.o");
+    let member = t.path("fn.o");
+    std::fs::write(
+        t.path("main.c"),
+        "int f(void);\nint g(void) { return f(); }\n",
+    )
+    .unwrap();
+    std::fs::write(t.path("fn.c"), "int f(void) { return 0; }\n").unwrap();
+    for (source, object) in [("main.c", &main), ("fn.c", &member)] {
+        output_ok(
+            Command::new("cc")
+                .arg("-c")
+                .arg(t.path(source))
+                .arg("-o")
+                .arg(object),
+            "cc",
+        );
+    }
+    let archive = t.path("libfn.a");
+    output_ok(
+        Command::new("ar").arg("rcs").arg(&archive).arg(&member),
+        "ar",
+    );
+    let map = t.path("out.map");
+    output_ok(
+        Command::new(bald_test_support_base::bald_executable())
+            .arg("-r")
+            .arg("-o")
+            .arg(t.path("out.o"))
+            .arg(&main)
+            .arg(&archive)
+            .arg(format!("-Map={}", map.display())),
+        "bald -r -Map",
+    );
+    let text = std::fs::read_to_string(&map).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        "Archive member included to satisfy reference by file (symbol)"
+    );
+    // A long member name goes on a line of its own, its reference indented
+    // to column 30 on the next.
+    let member_name = format!("{}(fn.o)", archive.display());
+    let at = lines
+        .iter()
+        .position(|l| *l == member_name)
+        .expect("member line");
+    assert_eq!(lines[at + 1], format!("{:30}{} (f)", "", main.display()));
+}

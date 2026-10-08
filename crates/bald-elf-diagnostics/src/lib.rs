@@ -47,6 +47,8 @@ pub struct SharedObjectOptions<'a> {
 pub struct MapOptions<'a> {
     pub path: Option<&'a Path>,
     pub print: bool,
+    /// GNU ld's opening section: archive members and their references.
+    pub archive_members: &'a str,
 }
 
 #[derive(Clone, Copy)]
@@ -328,7 +330,7 @@ fn write_map(
     if options.path.is_none() && !options.print {
         return Ok(());
     }
-    let map = render_map(files, resolution, layout);
+    let map = options.archive_members.to_string() + &render_map(files, resolution, layout);
     if let Some(path) = options.path {
         bald_output_io::write_artifact(path, map.as_bytes(), output_transaction)
             .with_context(|| format!("cannot write map file {}", path.display()))?;

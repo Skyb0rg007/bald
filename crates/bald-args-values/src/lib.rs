@@ -333,6 +333,7 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         }
         "now" => z.now = true,
         "pack-relative-relocs" => z.pack_relative_relocs = true,
+        "nopack-relative-relocs" => z.pack_relative_relocs = false,
         "lazy" => z.now = false,
         "defs" => z.no_undefined = true,
         "undefs" => z.no_undefined = false,

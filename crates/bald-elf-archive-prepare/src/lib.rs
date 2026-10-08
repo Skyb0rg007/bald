@@ -232,11 +232,8 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         }
     };
     let mut why_records = Vec::new();
-    let mut why = options
-        .reports
-        .why_extract
-        .is_some()
-        .then_some(&mut why_records);
+    let mut why =
+        (options.reports.why_extract.is_some() || options.reports.map).then_some(&mut why_records);
     let undefined = expand_undefined_globs(
         options.roots.undefined,
         options.roots.undefined_glob,
@@ -274,9 +271,13 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     } else {
         select()?
     };
+    let name_of =
+        |index: bald_input_types::FileId| P::unit_name(&population.units()[index.index()]);
+    let archive_members = options
+        .reports
+        .map
+        .then(|| bald_elf_reports::render_archive_members(&why_records, &name_of));
     let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
-        let name_of =
-            |index: bald_input_types::FileId| P::unit_name(&population.units()[index.index()]);
         write_extraction_reports(
             options.reports,
             output_transaction,
@@ -294,6 +295,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         dso_indices,
     } = population.materialize(storage, &live, pre.as_ref())?;
     Ok(PreparedLink {
+        archive_members,
         write_workers: None,
         undefined,
         archive_counts,

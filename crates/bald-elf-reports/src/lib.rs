@@ -94,6 +94,41 @@ pub struct ExtractionReports<'a> {
     pub why_extract: Option<&'a std::path::Path>,
     pub archive_stats: Option<&'a std::path::Path>,
     pub count_symbols: bool,
+    /// A link map was asked for: it opens with the archive members and
+    /// what pulled each in, as GNU ld's does.
+    pub map: bool,
+}
+
+/// GNU ld's opening map section: each extracted archive member, then the
+/// file and symbol whose reference extracted it. Tools read it (glibc's
+/// build finds the dynamic loader's archive members there).
+pub fn render_archive_members<'a>(
+    why: &[WhyExtract],
+    name_of: &dyn Fn(input::FileId) -> &'a str,
+) -> String {
+    use std::fmt::Write;
+    let mut out = String::from("Archive member included to satisfy reference by file (symbol)\n\n");
+    for record in why {
+        let member = name_of(record.member);
+        let _ = write!(out, "{member}");
+        let mut column = member.len();
+        if column >= 29 {
+            out.push('\n');
+            column = 0;
+        }
+        out.extend(std::iter::repeat_n(' ', 30 - column));
+        let reference = match record.referrer {
+            WhyReferrer::CommandLine => "--undefined",
+            WhyReferrer::File(file) => name_of(file),
+        };
+        let _ = writeln!(
+            out,
+            "{reference} ({})",
+            String::from_utf8_lossy(record.symbol)
+        );
+    }
+    out.push('\n');
+    out
 }
 
 pub fn write_extraction_reports<'a>(

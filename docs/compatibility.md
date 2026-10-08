@@ -388,6 +388,9 @@ their own sections below.
   `--error-rwx-segments` reports.
 - `-w` silences warnings. Diagnostics demangle by default; `--no-demangle` or
   `--demangle=none` disables it. `--color-diagnostics=always|never|auto`.
+- `-Map` and `-M` open with GNU ld's "Archive member included to satisfy
+  reference by file (symbol)" section, which tools parse (glibc's build
+  reads it from a `-r` link); `-r` links write maps too.
 
 ### Command-line compatibility
 

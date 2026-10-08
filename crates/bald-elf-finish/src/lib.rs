@@ -31,6 +31,7 @@ pub fn finish_link_expanded<'link>(
     let PreparedLink {
         undefined,
         archive_counts,
+        archive_members,
         mut files,
         excluded_lto_symbols,
         file_indices,
@@ -383,6 +384,30 @@ pub fn finish_link_expanded<'link>(
             arch,
             e_flags,
         )?;
+        // A relocatable link's map too: glibc reads one to learn which
+        // archive members its dynamic loader pulls in.
+        if args.common.map_file.is_some() || args.elf.diagnostics.print_map {
+            let order: Vec<_> = (0..bin.outsecs.secs.len())
+                .map(bald_layout_merge_types::OutputSectionId::from_usize_unchecked)
+                .collect();
+            let map = archive_members.clone().unwrap_or_default()
+                + &bald_elf_reports::render_map(
+                    &files,
+                    &resolution,
+                    bald_elf_reports::MapLayout {
+                        order: &order,
+                        outsecs: &bin.outsecs.secs,
+                        placements: &bin.placements,
+                    },
+                );
+            if let Some(path) = args.common.map_file.as_deref() {
+                bald_output_io::write_artifact(path, map.as_bytes(), output_transaction)
+                    .with_context(|| format!("cannot write map file {}", path.display()))?;
+            }
+            if args.elf.diagnostics.print_map {
+                print!("{map}");
+            }
+        }
         timer.phase("write");
         if args.elf.diagnostics.gdb_index || args.elf.diagnostics.separate_debug_file.is_some() {
             post_process_debug(
@@ -540,6 +565,7 @@ pub fn finish_link_expanded<'link>(
                 map: bald_elf_diagnostics::MapOptions {
                     path: args.common.map_file.as_deref(),
                     print: args.elf.diagnostics.print_map,
+                    archive_members: archive_members.as_deref().unwrap_or(""),
                 },
             },
             files: &files,

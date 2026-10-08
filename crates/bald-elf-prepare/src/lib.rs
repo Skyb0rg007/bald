@@ -82,6 +82,7 @@ pub fn prepare_link_expanded<'link>(
             why_extract: args.elf.diagnostics.why_extract.as_deref(),
             archive_stats: args.elf.diagnostics.print_archive_stats.as_deref(),
             count_symbols: args.elf.diagnostics.print_symbol_counts.is_some(),
+            map: args.common.map_file.is_some() || args.elf.diagnostics.print_map,
         },
     };
     // A huge sparse archive otherwise pays a serial wide-enum repack for
