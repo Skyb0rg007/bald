@@ -27,6 +27,7 @@ bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-parse = { path = "../bald-input-parse" }
 bald-input-libsearch = { path = "../bald-input-libsearch" }
 bald-input-load = { path = "../bald-input-load" }
+bald-input-prefetch = { path = "../bald-input-prefetch" }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 

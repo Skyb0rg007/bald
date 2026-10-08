@@ -13,7 +13,7 @@ use rayon::prelude::*;
 use std::borrow::Cow;
 use std::path::Path;
 
-use bald_ar::{ARCHIVE_MAGIC, align2, decimal_field as dec_field, leading_decimal as leading_dec};
+use bald_ar::{ARCHIVE_MAGIC, align2, decimal_field as dec_field};
 use bald_input_load::InputContext;
 use bald_input_storage::LinkStorage;
 use bald_performance_policy::extraction::{ArchiveParseRoute, PRODUCTION};
@@ -301,28 +301,9 @@ fn field_str(bytes: &[u8]) -> Cow<'_, str> {
 }
 
 fn member_name<'a>(field: &'a [u8], long_names: &'a [u8]) -> Result<Cow<'a, str>> {
-    if let Some(rest) = field.strip_prefix(b"/") {
-        // "/<digits>": offset into the long-name table. Only the digits are
-        // the offset, as with bfd's `strtol`: GNU ar pads some thin-archive
-        // references with a trailing '/' after the spaces.
-        let Some(offset) = leading_dec(rest) else {
-            bail!("bad long-name offset");
-        };
-        if offset >= long_names.len() {
-            bail!("long-name offset out of range");
-        }
-        let entry = &long_names[offset..];
-        // Entries are "<name>/\n". Search for the "/\n" terminator, not the
-        // first '/': thin-archive member names are paths containing slashes.
-        let end = bald_ar::long_name_end(entry, b'\n').unwrap_or(entry.len());
-        return Ok(field_str(&entry[..end]));
-    }
-    // Short name: "name/" padded with spaces.
-    let end = field
-        .iter()
-        .position(|&b| b == b'/')
-        .unwrap_or_else(|| field.iter().rposition(|&b| b != b' ').map_or(0, |i| i + 1));
-    Ok(field_str(&field[..end]))
+    bald_ar::gnu_member_name(field, long_names)
+        .map(field_str)
+        .ok_or_else(|| anyhow!("bad long-name reference"))
 }
 
 #[cfg(test)]

@@ -1,0 +1,16 @@
+[package]
+name = "bald-input-prefetch"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-ar = { path = "../bald-ar" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -69,6 +69,25 @@ pub fn long_name_end(entry: &[u8], fallback: u8) -> Option<usize> {
         .or_else(|| entry.iter().position(|&b| b == fallback))
 }
 
+/// A GNU member's name: "/<digits>" indexes the long-name table, whose
+/// entries end in "/\n" (a thin member's name is a path, so the first '/'
+/// does not end it); a short name ends at its '/' or before its padding.
+/// `None` when the long-name reference is malformed or out of range.
+pub fn gnu_member_name<'a>(field: &'a [u8], long_names: &'a [u8]) -> Option<&'a [u8]> {
+    if let Some(rest) = field.strip_prefix(b"/") {
+        // Only the digits are the offset, as with bfd's `strtol`: GNU ar pads
+        // some thin-archive references with a trailing '/' after the spaces.
+        let entry = long_names.get(leading_decimal(rest)?..)?;
+        let end = long_name_end(entry, b'\n').unwrap_or(entry.len());
+        return Some(&entry[..end]);
+    }
+    let end = field
+        .iter()
+        .position(|&b| b == b'/')
+        .unwrap_or_else(|| field.iter().rposition(|&b| b != b' ').map_or(0, |i| i + 1));
+    Some(&field[..end])
+}
+
 #[inline]
 fn decimal_prefix(bytes: &[u8]) -> Option<(usize, usize)> {
     let mut value = 0usize;

@@ -1460,6 +1460,7 @@ dependencies = [
  "bald-input-load",
  "bald-input-name",
  "bald-input-parse",
+ "bald-input-prefetch",
  "bald-input-scan",
  "bald-input-storage",
  "bald-input-types",
@@ -1754,6 +1755,15 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-ppc64-abi",
  "bytemuck",
+]
+
+[[package]]
+name = "bald-input-prefetch"
+version = "0.1.0"
+dependencies = [
+ "bald-ar",
+ "libc",
+ "tempfile",
 ]
 
 [[package]]

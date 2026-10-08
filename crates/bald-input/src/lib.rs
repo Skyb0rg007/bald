@@ -152,6 +152,18 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         })
     };
 
+    // Dropped when expansion has read every input.
+    let _prefetch = (inputs.len() >= bald_input_prefetch::MIN_INPUTS).then(|| {
+        bald_input_prefetch::start(
+            inputs
+                .iter()
+                .filter_map(|input| match &input.kind {
+                    InputKind::File(path) => Some(PathBuf::from(&**path)),
+                    _ => None,
+                })
+                .collect(),
+        )
+    });
     // Collect into `Vec<Result<..>>`, not `Result<Vec<..>>`: the fallible
     // collect drops rayon to the unindexed path, funneling every `RawGroup`
     // through per-thread buffers and tree merges. The indexed collect writes
