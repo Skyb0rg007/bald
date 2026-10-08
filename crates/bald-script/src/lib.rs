@@ -325,6 +325,59 @@ mod tests {
     }
 
     #[test]
+    fn align_with_input_is_read_and_excludes_align() {
+        let s = parse("SECTIONS { .d : ALIGN_WITH_INPUT { *(.d) } > ram AT> rom }");
+        assert!(s.sections.unwrap().output(b".d").unwrap().align_with_input);
+        let e = super::parse("SECTIONS { .d : ALIGN(8) ALIGN_WITH_INPUT { *(.d) } }").unwrap_err();
+        assert!(e.to_string().contains("ALIGN_WITH_INPUT and ALIGN"), "{e}");
+    }
+
+    #[test]
+    fn overwrite_sections_replaces_in_place_or_joins_the_built_in_layout() {
+        let s = parse(
+            "SECTIONS { .text : { *(.text) } .foo : { *(.foo) } .data : { *(.data) } }
+             OVERWRITE_SECTIONS { .foo : { KEEP(*(.bar)) *(.foo) } }",
+        );
+        let sec = s.sections.unwrap();
+        let names: Vec<_> = sec.names().collect();
+        assert_eq!(names, [&b".text"[..], b".foo", b".data"]);
+        assert!(sec.insert().is_none());
+        // Ranks follow document order again, and KEEP went with its spec.
+        let rank = |name: &[u8]| match sec.place("a.o", name, 0x2) {
+            Some(Place::Into { rank, keep, .. }) => (rank.get(), keep),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            [rank(b".text"), rank(b".bar"), rank(b".foo"), rank(b".data")],
+            [(0, false), (1, true), (2, false), (3, false)]
+        );
+        assert_eq!(sec.spec_count(), 4);
+
+        let alone = parse("OVERWRITE_SECTIONS { .foo : { *(.foo) *(.bar) } }");
+        let alone = alone.sections.unwrap();
+        assert!(alone.insert().is_some(), "joins the built-in layout");
+        assert!(alone.place("a.o", b".bar", 0x2).is_some());
+
+        for (src, needle) in [
+            (
+                "SECTIONS { .text : { *(.text) } } OVERWRITE_SECTIONS { .foo : { *(.foo) } }",
+                "matches no SECTIONS description",
+            ),
+            (
+                "OVERWRITE_SECTIONS { x = 1; }",
+                "output section descriptions",
+            ),
+            (
+                "OVERWRITE_SECTIONS { .foo : { *(.foo) } } INSERT AFTER .text;",
+                "cannot be combined with INSERT",
+            ),
+        ] {
+            let e = super::parse(src).unwrap_err();
+            assert!(e.to_string().contains(needle), "{src}\n-> {e}");
+        }
+    }
+
+    #[test]
     fn ld_feature_and_force_group_allocation_are_read() {
         let s = parse("LD_FEATURE(\"SANE_EXPR\") FORCE_GROUP_ALLOCATION");
         assert!(s.force_group_allocation);

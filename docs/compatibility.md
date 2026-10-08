@@ -205,12 +205,20 @@ their own sections below.
   `LINKER_VERSION`, which writes `bald <version>` when
   `--enable-linker-version` precedes the script and nothing otherwise, as in
   ld. `-r` writes data commands and fill patterns too.
-- `MEMORY`, `> region`, `AT> region`, `AT(...)`, `LOADADDR`,
-  `ORIGIN`/`LENGTH`, `REGION_ALIAS`. `objcopy -O binary` images are
-  byte-identical to GNU ld's; a fuzzer compares against ld.
+- `MEMORY`, `> region`, `AT> region`, `AT(...)`, `ALIGN_WITH_INPUT`,
+  `LOADADDR`, `ORIGIN`/`LENGTH`, `REGION_ALIAS`. Load addresses follow ld's
+  rules: a section with no `AT`, `AT>` or address that runs in the same
+  region as the one before it inherits its load region, and otherwise keeps
+  the address-to-load-address difference of the last section in its region,
+  rounded up to its alignment. `objcopy -O binary` images are byte-identical
+  to GNU ld's; a fuzzer compares against ld.
 - `PHDRS` (`FILEHDR`, `PHDRS`, `FLAGS`, `:name`); `BYTE`/`SHORT`/`LONG`/`QUAD`
   and `=fill`; `DATA_SEGMENT_ALIGN`/`DATA_SEGMENT_RELRO_END`/`DATA_SEGMENT_END`.
 - `OVERLAY` with `__load_start_*`/`__load_stop_*`.
+- lld's `OVERWRITE_SECTIONS`: each description replaces the `SECTIONS`
+  description of its name, in place, or joins the built-in layout when there
+  is no `SECTIONS` command. One that replaces nothing in a `SECTIONS` script
+  (lld places it as an orphan) is refused.
 - `INPUT_SECTION_FLAGS`, `INCLUDE`, `ENTRY`, `INPUT`/`GROUP`, `STARTUP`,
   `SEARCH_DIR`, `OUTPUT`, `EXTERN`, `PROVIDE[_HIDDEN]`, `ASSERT`, `VERSION`,
   `LD_FEATURE("SANE_EXPR")`.

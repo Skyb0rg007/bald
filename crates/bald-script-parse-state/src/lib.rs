@@ -1,4 +1,7 @@
-use bald_script_sections::{Command, FileSort, Insert, MemoryRegion, PhdrDecl, Sections, SortKind};
+use bald_script_sections::{
+    Command, FileSort, InputSpec, InputSpecId, Insert, MemoryRegion, OutputSection, PhdrDecl,
+    SecCommand, Sections, SortKind,
+};
 use bald_script_types::{IncludeLoader, NoCrossRefs, Script};
 
 pub type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
@@ -6,6 +9,7 @@ pub type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
 impl Acc {
     pub fn finish(mut self, mut st: State) -> Result<Script> {
         self.script.no_cross_refs.append(&mut st.no_cross_refs);
+        self.apply_overwrite(&mut st.spec_flags)?;
         // An INSERT script adds sections to a layout it does not own, so it
         // cannot give one an address, a region or a load address of its own.
         if self.insert.is_some() {
@@ -77,6 +81,60 @@ impl Acc {
             );
         }
         Ok(self.script)
+    }
+}
+
+impl Acc {
+    /// Put `OVERWRITE_SECTIONS` descriptions in place: each replaces the
+    /// SECTIONS description of its name, where that one stood, or — with no
+    /// SECTIONS command — joins the built-in layout as its own description.
+    fn apply_overwrite(&mut self, spec_flags: &mut Vec<(bool, SortKind, FileSort)>) -> Result<()> {
+        if self.overwrite.is_empty() {
+            return Ok(());
+        }
+        if self.insert.is_some() {
+            return Err("OVERWRITE_SECTIONS cannot be combined with INSERT".into());
+        }
+        for output in std::mem::take(&mut self.overwrite) {
+            if !self.saw_sections {
+                self.commands.push(Command::Output(output));
+                continue;
+            }
+            let replaced = self.commands.iter_mut().find_map(|command| match command {
+                Command::Output(existing) if existing.name == output.name => Some(existing),
+                _ => None,
+            });
+            let Some(existing) = replaced else {
+                return Err(format!(
+                    "OVERWRITE_SECTIONS: {} matches no SECTIONS description; placing \
+                     it as an orphan is not implemented",
+                    output.name
+                )
+                .into());
+            };
+            *existing = output;
+        }
+        // The replaced descriptions' specs are gone and the new ones were
+        // numbered after everything: number them again in document order.
+        let old = std::mem::take(spec_flags);
+        let mut renumber = |spec: &mut InputSpec| {
+            spec_flags.push(old[spec.rank.index()]);
+            spec.rank = InputSpecId::from_usize_unchecked(spec_flags.len() - 1);
+        };
+        for command in &mut self.commands {
+            match command {
+                Command::Output(output) => {
+                    for item in &mut output.body {
+                        if let SecCommand::Input(spec) = item {
+                            renumber(spec);
+                        }
+                    }
+                }
+                Command::Discard(specs) => specs.iter_mut().for_each(&mut renumber),
+                _ => {}
+            }
+        }
+        Ok(())
     }
 }
 
@@ -183,6 +241,8 @@ pub struct Acc {
     /// `REGION_ALIAS("alias", "region")` pairs.
     pub aliases: Vec<(String, String)>,
     pub saw_sections: bool,
+    /// `OVERWRITE_SECTIONS` descriptions, in order.
+    pub overwrite: Vec<Box<OutputSection>>,
 }
 
 impl<'a> Parser<'a> {

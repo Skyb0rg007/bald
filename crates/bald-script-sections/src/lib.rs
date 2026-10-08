@@ -321,6 +321,9 @@ pub struct OutputSection {
     pub lma_region: Option<String>,
     /// `AT(expr)`: an explicit load address.
     pub at: Option<Expr>,
+    /// `ALIGN_WITH_INPUT`: the load address takes the same alignment padding
+    /// as the address, so the two keep their distance.
+    pub align_with_input: bool,
     /// `=fill`: what padding inside this section is made of.
     pub fill: Option<Fill>,
     /// `:name`: the declared segments this section belongs to. Empty means

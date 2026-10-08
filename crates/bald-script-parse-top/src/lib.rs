@@ -40,6 +40,21 @@ impl<'a> TopParser for Parser<'a> {
                     acc.saw_sections = true;
                     self.sections_body(&mut acc.commands)?;
                 }
+                // lld's: descriptions that replace SECTIONS' own of the same
+                // name, or join the built-in layout when there is none.
+                "OVERWRITE_SECTIONS" => {
+                    self.expect("{")?;
+                    let mut commands = Vec::new();
+                    self.sections_body(&mut commands)?;
+                    for command in commands {
+                        let Command::Output(output) = command else {
+                            return Err("OVERWRITE_SECTIONS takes output section \
+                                        descriptions, nothing else"
+                                .into());
+                        };
+                        acc.overwrite.push(output);
+                    }
+                }
                 "ENTRY" => {
                     self.expect("(")?;
                     acc.script.entry = Some(self.ident()?);
@@ -506,12 +521,20 @@ impl<'a> TopParser for Parser<'a> {
                 // `AT(expr)` is the load address; `AT>region` allocates one
                 // from a memory region (parsed in the trailer below).
                 "AT" => sec.at = Some(self.paren_expr()?),
+                "ALIGN_WITH_INPUT" => sec.align_with_input = true,
                 "ONLY_IF_RO" => sec.only_if_write = Some(false),
                 "ONLY_IF_RW" => sec.only_if_write = Some(true),
                 _ => {
                     return Err(format!("unexpected `{w}` before the body of {}", sec.name).into());
                 }
             }
+        }
+        if sec.align_with_input && sec.align.is_some() {
+            return Err(format!(
+                "{}: ALIGN_WITH_INPUT and ALIGN(...) together, which ld refuses too",
+                sec.name
+            )
+            .into());
         }
         self.section_contents(&mut sec)?;
         // The trailer: `>region`, `AT>region`, `:phdr`, `=fill`.

@@ -1552,3 +1552,137 @@ fn linker_script_reverse_nested_sorts_and_asciz_match_gnu_ld() {
         );
     }
 }
+
+#[test]
+fn load_addresses_follow_gnu_lds_rules() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    // Sections whose alignments disagree with where the cursor sits, so each
+    // rule for a load address shows: AT>, AT> into the run region,
+    // ALIGN_WITH_INPUT, an explicit ALIGN, the previous section's load
+    // region passed on, and the address-to-load-address difference of the
+    // last section in a region, rounded to the section's alignment.
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "lma.s",
+        ".globl _start\n.text\n_start: .byte 1,2,3\n\
+         .section .rodata,\"a\"\n.p2align 3\n.byte 9,9,9\n\
+         .section .data,\"aw\"\n.p2align 4\n.byte 4,5,6\n\
+         .section .data2,\"aw\"\n.p2align 5\n.byte 7\n\
+         .section .bss,\"aw\",@nobits\n.p2align 4\n.zero 5\n",
+        &[],
+    );
+    let memory =
+        "MEMORY { rom : ORIGIN = 0x1000, LENGTH = 4K  ram : ORIGIN = 0x8004, LENGTH = 4K }";
+    let cases = [
+        ".text : { *(.text) } >rom .rodata : { *(.rodata) } >rom \
+         .data : { *(.data) } >ram AT>rom .zz : { BYTE(1) } >ram .bss : { *(.bss) } >ram",
+        ".text : { *(.text) } >rom .data : ALIGN_WITH_INPUT { *(.data) } >ram AT>rom \
+         .data2 : ALIGN_WITH_INPUT { *(.data2) } >ram AT>rom",
+        ".text : { *(.text) } >rom .data : AT(0x1003) { *(.data) } >ram .data2 : { *(.data2) } >ram",
+        ".text : { *(.text) } >rom .data : { *(.data) } >rom AT>rom .data2 : { *(.data2) } >rom AT>rom",
+        ".text : { *(.text) } >rom .data : AT(0x1100) { *(.data) } >ram \
+         .rodata : { *(.rodata) } >rom .data2 : { *(.data2) } >ram",
+        ".text : { *(.text) } >rom .data : ALIGN(64) { *(.data) } >ram AT>rom \
+         .data2 : { *(.data2) } >ram AT>rom",
+    ];
+    let bare = [
+        ". = 0x1000; .text : { *(.text) } .data : AT(0x5003) { *(.data) } . = 0x2000; .data2 : { *(.data2) }",
+        ". = 0x1000; .text : AT(0x8001) { *(.text) } .rodata 0x3000 : { *(.rodata) } .data : { *(.data) }",
+    ];
+    let scripts = cases
+        .iter()
+        .map(|body| format!("{memory} SECTIONS {{ {body} }}"))
+        .chain(bare.iter().map(|body| format!("SECTIONS {{ {body} }}")));
+    let addresses = |exe: &Path| -> Vec<String> {
+        let o = Command::new("objdump")
+            .arg("-h")
+            .arg(exe)
+            .output()
+            .expect("objdump");
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                (f.len() >= 7 && f[1].starts_with('.') && !f[1].contains("note"))
+                    .then(|| format!("{} vma {} lma {}", f[1], f[3], f[4]))
+            })
+            .collect()
+    };
+    let image = |exe: &Path| -> Vec<u8> {
+        let bin = exe.with_extension("bin");
+        assert!(
+            Command::new("objcopy")
+                .args(["-O", "binary"])
+                .arg(exe)
+                .arg(&bin)
+                .status()
+                .unwrap()
+                .success()
+        );
+        std::fs::read(bin).unwrap()
+    };
+    for (i, text) in scripts.enumerate() {
+        let script = write_file(&t, &format!("lma{i}.ld"), &text);
+        let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+        let ours_copy = t.path(&format!("ours{i}"));
+        std::fs::rename(&ours, &ours_copy).unwrap();
+        let theirs = t.path(&format!("gnu{i}"));
+        gnu_ld(ld, &[], &theirs, &script, &obj);
+        assert_eq!(addresses(&ours_copy), addresses(&theirs), "{text}");
+        assert_eq!(
+            image(&ours_copy),
+            image(&theirs),
+            "flashed image differs: {text}"
+        );
+    }
+}
+
+#[test]
+fn overwrite_sections_redefines_a_description() {
+    if !x86_64_host() {
+        return;
+    }
+    // lld's OVERWRITE_SECTIONS: with no SECTIONS command the description
+    // joins the built-in layout, and the program still runs; with one, it
+    // replaces the description of its name where that stood.
+    let mut t = TestDir::new();
+    t.compile(
+        "ow.s",
+        ".globl _start\n.text\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n\
+         .section .foo,\"a\"\n.byte 1\n.section .bar,\"a\"\n.byte 2\n",
+        &[],
+    );
+    let alone = write_file(
+        &t,
+        "alone.ld",
+        "OVERWRITE_SECTIONS { .foo : { *(.foo) *(.bar) foo_end = .; } }\n",
+    );
+    let exe = t.link_ok(&["-T", alone.to_str().unwrap()]);
+    let foo = find(&section_table(&exe), ".foo").clone();
+    assert_eq!(foo.2, 2, "{foo:?}");
+    assert!(section_table(&exe).iter().all(|s| s.0 != ".bar"));
+    assert_eq!(symbol_value(&exe, "foo_end"), Some(foo.1 + 2));
+    assert_eq!(run(&exe).status.code(), Some(0));
+
+    let replacing = write_file(
+        &t,
+        "replacing.ld",
+        "SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) }\n\
+           .foo : { *(.foo) } .bar : { *(.bar) } }\n\
+         OVERWRITE_SECTIONS { .foo : { *(.bar) *(.foo) } }\n",
+    );
+    let exe = t.link_ok(&["-T", replacing.to_str().unwrap()]);
+    let secs = section_table(&exe);
+    let text = find(&secs, ".text").clone();
+    let foo = find(&secs, ".foo").clone();
+    assert_eq!(foo.1, text.1 + text.2, "the description kept its place");
+    assert_eq!(foo.2, 2);
+    assert!(secs.iter().all(|s| s.0 != ".bar"), "{secs:?}");
+    assert_eq!(run(&exe).status.code(), Some(0));
+}

@@ -23,6 +23,20 @@ fn is_tbss(section: &OutputSection) -> bool {
     section.flags & SHF_TLS != 0 && section.sh_type == SHT_NOBITS
 }
 
+/// What GNU ld consults to give a section without `AT` a load address.
+#[derive(Default)]
+struct LoadTracking {
+    /// Per run-time region (slot 0 for none): the address and load address
+    /// of the last section placed there without a load region.
+    last: Vec<Option<(u64, u64)>>,
+    /// The previous output section's run-time and load regions.
+    previous: Option<(Option<usize>, Option<usize>)>,
+}
+
+fn region_slot(region: Option<usize>) -> usize {
+    region.map_or(0, |index| index + 1)
+}
+
 #[derive(Default)]
 struct Overlay {
     group: Option<u32>,
@@ -126,8 +140,7 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     regions: Vec<Region>,
     assertion_failures: RefCell<Vec<String>>,
     dot: u64,
-    lma_delta: u64,
-    lma_delta_region: Option<usize>,
+    loads: LoadTracking,
     current_region: Option<usize>,
     overlay: Overlay,
 }
@@ -165,8 +178,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 }
             }
         }
+        let regions = evaluate_memory_regions(sections, inputs.layout.page)?;
         Ok(Self {
-            regions: evaluate_memory_regions(sections, inputs.layout.page)?,
+            loads: LoadTracking {
+                last: vec![None; regions.len() + 1],
+                previous: None,
+            },
+            regions,
             body_assignments,
             symbols: FxHashMap::default(),
             replay: Vec::new(),
@@ -177,8 +195,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             placed: vec![false; outsecs.len()],
             assertion_failures: RefCell::new(Vec::new()),
             dot: inputs.layout.base,
-            lma_delta: 0,
-            lma_delta_region: None,
             current_region: None,
             overlay: Overlay::default(),
             outsecs,
@@ -281,17 +297,19 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
 
     fn place_section(&mut self, section: usize, command: Option<usize>) -> Result<()> {
-        let (declared_align, vma_region) = self.place_vma(section, command)?;
+        let (declared_align, vma_region, padding) = self.place_vma(section, command)?;
         self.replay_body(section)?;
         self.write_body_symbols(section, command)?;
-        self.place_lma(section, command, declared_align, vma_region)
+        self.place_lma(section, command, declared_align, vma_region, padding)
     }
 
+    /// Give the section its address: returns the alignment its description
+    /// declares, its run-time region, and the padding that aligning it added.
     fn place_vma(
         &mut self,
         section: usize,
         command: Option<usize>,
-    ) -> Result<(u64, Option<usize>)> {
+    ) -> Result<(u64, Option<usize>, u64)> {
         let script = self.inputs.layout.sections;
         let mut align = self.outsecs[section].align.max(1);
         let mut declared_align = 1;
@@ -353,10 +371,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.dot = self.regions[index].cursor;
             }
         }
+        let unaligned = self.dot;
         self.dot = align_up(self.dot, align);
         self.outsecs[section].addr = self.dot;
         self.placed[section] = true;
-        Ok((declared_align, vma_region))
+        Ok((declared_align, vma_region, self.dot - unaligned))
     }
 
     fn implicit_region(&self, section: usize) -> Result<Option<usize>> {
@@ -498,12 +517,18 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         Ok(())
     }
 
+    /// Give the section its load address, by GNU ld's rules: `AT(...)`;
+    /// else a load region's cursor (`AT>`, or the previous section's when
+    /// this one runs in the same region and names no address); else the
+    /// address-to-load-address difference of the last such section placed in
+    /// its region, rounded up to its alignment; else its address.
     fn place_lma(
         &mut self,
         section: usize,
         command: Option<usize>,
         declared_align: u64,
         vma_region: Option<usize>,
+        padding: u64,
     ) -> Result<()> {
         let script = self.inputs.layout.sections;
         let output = command
@@ -514,25 +539,59 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             });
         let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
         let nobits = self.outsecs[section].sh_type == SHT_NOBITS;
+        let allocated = self.outsecs[section].flags & SHF_ALLOC != 0;
         let overlay_group = output.and_then(|output| output.overlay);
-        if vma_region != self.lma_delta_region {
-            self.lma_delta = 0;
-            self.lma_delta_region = vma_region;
-        }
-        let mut lma_region = None;
-        let lma = if overlay_group.is_some() && overlay_group == self.overlay.group {
-            self.overlay.lma
-        } else if let Some(expression) = output.and_then(|output| output.at.as_ref()) {
-            self.eval(expression, address)?
-        } else if let Some(name) = output.and_then(|output| output.lma_region.as_deref()) {
-            let index = region_index(script, &self.regions, name)?;
-            lma_region = Some(index);
-            align_up(self.regions[index].cursor, declared_align)
+        let in_overlay = overlay_group.is_some() && overlay_group == self.overlay.group;
+        let at = output.and_then(|output| output.at.as_ref());
+        let lma_region = match output.and_then(|output| output.lma_region.as_deref()) {
+            Some(name) => Some(region_index(script, &self.regions, name)?),
+            None if at.is_none() && !in_overlay && output.is_none_or(|o| o.addr.is_none()) => self
+                .loads
+                .previous
+                .filter(|&(previous, _)| previous == vma_region)
+                .and_then(|(_, load)| load),
+            None => None,
+        };
+        let last = self.loads.last[region_slot(vma_region)];
+        // ld aligns neither the address nor the load address of a section
+        // that names its address, so there is no padding to carry over.
+        let named_address = output.is_some_and(|output| output.addr.is_some());
+        let (padding, align) = if named_address {
+            (0, 1)
         } else {
-            address.wrapping_add(self.lma_delta)
+            (padding, self.outsecs[section].align.max(1))
+        };
+        let lma = if in_overlay {
+            self.overlay.lma
+        } else if let Some(expression) = at {
+            self.eval(expression, address)?
+        } else if let Some(index) = lma_region {
+            let cursor = self.regions[index].cursor;
+            if output.is_some_and(|output| output.align_with_input) || Some(index) == vma_region {
+                cursor + padding
+            } else {
+                align_up(cursor, declared_align)
+            }
+        } else if let Some((last_vma, last_lma)) = last.filter(|_| allocated) {
+            if address < last_vma && size != 0 && address + size <= last_vma {
+                // `.` moved backwards: ld leaves the load address alone.
+                address
+            } else {
+                align_up(address.wrapping_add(last_lma.wrapping_sub(last_vma)), align)
+            }
+        } else {
+            address
         };
         self.outsecs[section].lma = lma;
-        self.lma_delta = lma.wrapping_sub(address);
+        let tracked = allocated
+            && !is_tbss(&self.outsecs[section])
+            && (size != 0
+                || last.map_or(address != lma, |(last_vma, _)| address >= last_vma)
+                || (overlay_group.is_some() && !in_overlay));
+        if tracked && lma_region.is_none() {
+            self.loads.last[region_slot(vma_region)] = Some((address, lma));
+        }
+        self.loads.previous = Some((vma_region, lma_region));
         if let Some(index) = lma_region
             && !nobits
         {
