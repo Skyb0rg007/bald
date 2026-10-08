@@ -870,7 +870,19 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     if let Some(filtered_names) = filtered_names.filter(|_| many_merge_frags) {
         // Shards own disjoint output ranges. Rebuild their streams in parallel,
         // then append them in the original shard/name order for validation and
-        // deterministic output planning.
+        // deterministic output planning. Every shard visits every rebuilt
+        // section, so resolve each one's bytes once here instead of having
+        // all shards miss on the same cold section headers.
+        let rebuilt_data: Vec<&'link [u8]> = merge_inputs
+            .par_iter()
+            .enumerate()
+            .map(|(si, &section)| {
+                if representatives[si].index() != si || !filtered_names[sec_ni[si].index()] {
+                    return Ok(&[][..]);
+                }
+                files[section.file().index()].section_bytes(section.section().index())
+            })
+            .collect::<Result<_>>()?;
         let rebuilt: Vec<Result<MergeStreams<'link>>> = (0..SHARDS)
             .into_par_iter()
             .map(|sh| {
@@ -880,7 +892,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                         continue;
                     }
                     let mut writes: Vec<MergeWrite<'link>> = Vec::new();
-                    for (si, &section) in merge_inputs.iter().enumerate() {
+                    for si in 0..merge_inputs.len() {
                         if representatives[si].index() != si || sec_ni[si].index() != ni {
                             continue;
                         }
@@ -888,8 +900,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                             unreachable!("compacted names finish their tables eagerly");
                         };
                         let (scan, offsets) = scanned[si];
-                        let data = files[section.file().index()]
-                            .section_bytes(section.section().index())?;
+                        let data = rebuilt_data[si];
                         let first_write = writes.len();
                         for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
                             let f = frags[e.fi.index()];
