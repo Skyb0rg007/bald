@@ -2,7 +2,6 @@
 
 mod events;
 mod replay;
-mod segments;
 mod walker;
 
 use anyhow::Result;

@@ -89,6 +89,22 @@ pub trait Env {
     fn dot(&self) -> u64;
     /// A symbol's value, if it has one yet.
     fn symbol(&self, name: &str) -> Option<u64>;
+    /// The output section a symbol's value is an offset into, or None for an
+    /// absolute symbol. What a name means in an expression depends on it:
+    /// inside a section, an absolute symbol reads as a plain number.
+    fn symbol_section(&self, _name: &str) -> Option<String> {
+        None
+    }
+    /// `LD_FEATURE("SANE_EXPR")`: numbers outside sections are plain numbers
+    /// too, not absolute addresses.
+    fn sane_expr(&self) -> bool {
+        false
+    }
+    /// `DEFINED(name)`: whether the name has a definition at this point of
+    /// this pass — a script's own symbol counts only below its assignment.
+    fn defined(&self, name: &str) -> bool {
+        self.symbol(name).is_some()
+    }
     /// An output section's address and size, if it has been placed.
     fn section(&self, name: &str) -> Option<(u64, u64)>;
     /// An output section's load address, if it has been placed.
@@ -146,116 +162,26 @@ pub trait Env {
     }
 }
 
+pub mod eval;
+
 use bald_arithmetic::wrapping_align_up_pow2 as align_up;
 
-/// Evaluate an expression. Errors name the script construct that failed, not
-/// the arithmetic: a script author needs to know *which* symbol was undefined.
+/// Evaluate an expression outside every output section: the address it
+/// yields. Errors name the script construct that failed, not the
+/// arithmetic: a script author needs to know *which* symbol was undefined.
 pub fn eval(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
-    eval_inner(e, env).map_err(|diagnostic| {
+    eval::eval_absolute(e, env).map_err(|diagnostic| {
         bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
     })
 }
 
-fn eval_inner(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> {
+/// `DATA_SEGMENT_ALIGN` and `DATA_SEGMENT_RELRO_END`, which only make sense
+/// outside every section and yield absolute addresses.
+fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> {
     Ok(match e {
-        Expr::Num(n) => *n,
-        Expr::Dot => env.dot(),
-        Expr::Sym(name) => env
-            .symbol(name)
-            .or_else(|| env.defers(name).then_some(0))
-            .ok_or_else(|| format!("undefined symbol `{name}` in a script expression"))?,
-        Expr::Neg(a) => (eval_inner(a, env)? as i64).wrapping_neg() as u64,
-        Expr::Not(a) => !eval_inner(a, env)?,
-        Expr::LogicalNot(a) => (eval_inner(a, env)? == 0) as u64,
-        Expr::Bin(op, a, b) => {
-            let (a, b) = (eval_inner(a, env)?, eval_inner(b, env)?);
-            match op {
-                BinOp::Add => a.wrapping_add(b),
-                BinOp::Sub => a.wrapping_sub(b),
-                BinOp::Mul => a.wrapping_mul(b),
-                BinOp::Div => {
-                    if b == 0 {
-                        return Err("division by zero in a script expression".into());
-                    }
-                    a / b
-                }
-                BinOp::Mod => {
-                    if b == 0 {
-                        return Err("modulo by zero in a script expression".into());
-                    }
-                    a % b
-                }
-                BinOp::Shl => a.wrapping_shl(b as u32),
-                BinOp::Shr => a.wrapping_shr(b as u32),
-                BinOp::And => a & b,
-                BinOp::Or => a | b,
-                BinOp::Xor => a ^ b,
-                BinOp::AndAnd => (a != 0 && b != 0) as u64,
-                BinOp::OrOr => (a != 0 || b != 0) as u64,
-                BinOp::Eq => (a == b) as u64,
-                BinOp::Ne => (a != b) as u64,
-                BinOp::Lt => ((a as i64) < b as i64) as u64,
-                BinOp::Gt => (a as i64 > b as i64) as u64,
-                BinOp::Le => (a as i64 <= b as i64) as u64,
-                BinOp::Ge => (a as i64 >= b as i64) as u64,
-            }
-        }
-        Expr::Cond(c, a, b) => {
-            if eval_inner(c, env)? != 0 {
-                eval_inner(a, env)?
-            } else {
-                eval_inner(b, env)?
-            }
-        }
-        Expr::Align(value, align) => {
-            let a = eval_inner(align, env)?;
-            let v = match value {
-                Some(v) => eval_inner(v, env)?,
-                None => env.dot(),
-            };
-            if a == 0 {
-                return Ok(v);
-            }
-            if !a.is_power_of_two() {
-                return Err(format!("ALIGN({a}): alignment is not a power of two").into());
-            }
-            align_up(v, a)
-        }
-        Expr::Addr(name) => {
-            env.section(name)
-                .ok_or_else(|| format!("ADDR({name}): no such output section (yet)"))?
-                .0
-        }
-        Expr::LoadAddr(name) => env
-            .section_lma(name)
-            .ok_or_else(|| format!("LOADADDR({name}): no such output section (yet)"))?,
-        Expr::Origin(name) => {
-            env.region(name)
-                .ok_or_else(|| format!("ORIGIN({name}): no such memory region"))?
-                .0
-        }
-        Expr::Length(name) => {
-            env.region(name)
-                .ok_or_else(|| format!("LENGTH({name}): no such memory region"))?
-                .1
-        }
-        Expr::SizeOf(name) => env.section(name).map(|(_, size)| size).unwrap_or(0),
-        Expr::AlignOf(name) => env.section_align(name).unwrap_or(0),
-        Expr::SizeOfHeaders => env.headers_size(),
-        Expr::Defined(name) => env.symbol(name).is_some() as u64,
-        Expr::Constant(ConstantKind::MaxPageSize) => env.max_page_size(),
-        Expr::Constant(ConstantKind::CommonPageSize) => env.common_page_size(),
-        Expr::Max(a, b) => eval_inner(a, env)?.max(eval_inner(b, env)?),
-        Expr::Min(a, b) => eval_inner(a, env)?.min(eval_inner(b, env)?),
-        Expr::Absolute(a) => eval_inner(a, env)?,
-        Expr::Log2Ceil(a) => match eval_inner(a, env)? {
-            0 | 1 => 0,
-            v => u64::from(64 - (v - 1).leading_zeros()),
-        },
-        Expr::SegmentStart(d) => eval_inner(d, env)?,
         Expr::DataSegmentAlign(max, common) => {
-            let max = eval_inner(max, env)?.max(1);
-            let common = eval_inner(common, env)?.max(1);
+            let max = eval::eval_absolute(max, env)?.max(1);
+            let common = eval::eval_absolute(common, env)?.max(1);
             let dot = env.dot();
             let base = match env.relro_len() {
                 // The region's length is known from the last pass: start the
@@ -273,28 +199,12 @@ fn eval_inner(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> {
             base
         }
         Expr::DataSegmentRelroEnd(off, exp) => {
-            let raw = eval_inner(exp, env)?.wrapping_add(eval_inner(off, env)?);
+            let raw = eval::eval_absolute(exp, env)?.wrapping_add(eval::eval_absolute(off, env)?);
             let end = align_up(raw, env.common_page_size().max(1));
             env.note_relro_end(raw, end);
             end
         }
-        Expr::DataSegmentEnd(e) => eval_inner(e, env)?,
-        Expr::Assert(cond, msg) => {
-            let v = eval_inner(cond, env)?;
-            if v == 0 {
-                // A layout that iterates to a fixed point asks about
-                // addresses it has not settled yet, and an ASSERT is only
-                // meaningful about the final ones — the kernel's SRSO alias
-                // check is false on every pass but the last. `note_assert`
-                // lets such a caller collect the failure and decide; the
-                // default is to fail here and now.
-                if env.note_assert(msg) {
-                    return Err(msg.clone().into());
-                }
-                return Ok(0);
-            }
-            v
-        }
+        _ => unreachable!("not a DATA_SEGMENT command"),
     })
 }
 

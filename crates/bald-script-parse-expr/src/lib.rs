@@ -1,3 +1,4 @@
+use bald_script_expr::eval::fold_constants;
 use bald_script_expr::{
     Assign, AssignId, BinOp, ConstEnv, ConstantKind, DataCommandId, Expr, eval,
 };
@@ -391,14 +392,14 @@ impl<'a> ExprParser for Parser<'a> {
     // --- Expressions ------------------------------------------------------
 
     fn expr(&mut self) -> Result<Expr> {
-        let c = self.binary(0)?;
+        let mut c = self.binary(0)?;
         if self.eat("?") {
             let a = self.expr()?;
             self.expect(":")?;
             let b = self.expr()?;
-            return Ok(Expr::Cond(Box::new(c), Box::new(a), Box::new(b)));
+            c = Expr::Cond(Box::new(c), Box::new(a), Box::new(b));
         }
-        Ok(c)
+        fold_constants(c).map_err(|error| error.to_string().into())
     }
 
     /// `( expr )`

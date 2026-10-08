@@ -536,6 +536,8 @@ pub struct Sections {
     /// script, and answered here so the walks that ask `place` need no
     /// second question.
     discard_orphans: bool,
+    /// `LD_FEATURE("SANE_EXPR")`.
+    sane_expr: bool,
     /// `-z common-page-size`: what `CONSTANT(COMMONPAGESIZE)` and
     /// `DATA_SEGMENT_ALIGN` read.
     common_page_size: u64,
@@ -580,6 +582,7 @@ impl Sections {
             aliases,
             phdrs,
             discard_orphans: false,
+            sane_expr: false,
             common_page_size: 0x1000,
             bloom,
             index,
@@ -633,6 +636,16 @@ impl Sections {
     #[inline]
     fn unclaimed(&self) -> Option<Place<'_>> {
         self.discard_orphans.then_some(Place::Discard)
+    }
+
+    /// `LD_FEATURE("SANE_EXPR")`: numbers outside sections are plain
+    /// numbers rather than absolute addresses.
+    pub fn sane_expr(&self) -> bool {
+        self.sane_expr
+    }
+
+    pub fn set_sane_expr(&mut self) {
+        self.sane_expr = true;
     }
 
     pub fn common_page_size(&self) -> u64 {

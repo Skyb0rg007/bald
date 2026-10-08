@@ -67,14 +67,18 @@ impl Acc {
                     section: String::new(),
                 })
             };
-            self.script.sections = Some(Sections::from_parsed(
+            let mut sections = Sections::from_parsed(
                 self.commands,
                 st.spec_flags,
                 insert,
                 self.regions,
                 self.aliases,
                 self.phdrs,
-            ));
+            );
+            if self.sane_expr {
+                sections.set_sane_expr();
+            }
+            self.script.sections = Some(sections);
         } else if !self.regions.is_empty() || !self.phdrs.is_empty() {
             return Err(
                 "a MEMORY or PHDRS command without a SECTIONS command places nothing".into(),
@@ -241,6 +245,8 @@ pub struct Acc {
     /// `REGION_ALIAS("alias", "region")` pairs.
     pub aliases: Vec<(String, String)>,
     pub saw_sections: bool,
+    /// `LD_FEATURE("SANE_EXPR")`.
+    pub sane_expr: bool,
     /// `OVERWRITE_SECTIONS` descriptions, in order.
     pub overwrite: Vec<Box<OutputSection>>,
 }

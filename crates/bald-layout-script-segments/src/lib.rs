@@ -1,3 +1,5 @@
+//! The LOAD segments of a script-laid-out image.
+
 use anyhow::Result;
 use bald_elf::{SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};

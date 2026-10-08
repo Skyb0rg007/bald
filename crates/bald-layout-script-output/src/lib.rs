@@ -9,7 +9,7 @@ use bald_elf::{PT_LOAD, SHF_ALLOC};
 use bald_elf_abi::Phdr;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::ehdr_size;
-use bald_layout_script_state::{LayoutEnv, ObjSym, Region, evaluate_memory_regions};
+use bald_layout_script_state::{LayoutEnv, ObjSym, Region, ScriptSymbols, evaluate_memory_regions};
 use bald_layout_script_types::{ScriptDataSite, ScriptWrite};
 use bald_script_expr::DataCommandId;
 use bald_script_sections::{Command, DataCommand, SecCommand, Sections};
@@ -19,7 +19,7 @@ pub struct DeclaredPhdrInputs<'a> {
     pub sections: &'a Sections,
     pub output_sections: &'a [OutputSection],
     pub order: &'a [OutputSectionId],
-    pub symbols: &'a FxHashMap<Vec<u8>, u64>,
+    pub symbols: ScriptSymbols<'a>,
     pub object_symbols: &'a FxHashMap<Vec<u8>, ObjSym>,
     pub headers_size: u64,
     pub page_size: u64,
@@ -118,7 +118,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             body: &FxHashMap::default(),
             asserts: None,
             dot: vaddr,
-            syms,
+            syms: syms.values,
+            sym_sections: syms.sections,
+            previous: None,
             outsecs,
             placed: &placed,
             regions: &regions,
@@ -161,7 +163,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
 pub fn data_writes(
     sc: &Sections,
     outsecs: &[OutputSection],
-    syms: &FxHashMap<Vec<u8>, u64>,
+    syms: ScriptSymbols<'_>,
     objsyms: &FxHashMap<Vec<u8>, ObjSym>,
     sites: &[ScriptDataSite],
     page: u64,
@@ -217,7 +219,9 @@ pub fn data_writes(
             dot: section.addr.checked_add(site.offset).ok_or_else(|| {
                 bald_error::internal("internal error: script data-site address overflows")
             })?,
-            syms,
+            syms: syms.values,
+            sym_sections: syms.sections,
+            previous: None,
             outsecs,
             placed: &placed,
             regions: &regions,
@@ -242,6 +246,22 @@ pub fn data_writes(
         });
     }
     Ok(out)
+}
+
+/// `data_writes` where no symbol has a value — a relocatable link — so the
+/// data commands can only be constants.
+pub fn symbol_free_data_writes(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    sites: &[ScriptDataSite],
+    page: u64,
+) -> Result<Vec<ScriptWrite>> {
+    let (values, sections, objects) = Default::default();
+    let symbols = ScriptSymbols {
+        values: &values,
+        sections: &sections,
+    };
+    data_writes(sc, outsecs, symbols, &objects, sites, page, 0)
 }
 
 /// A region that has been spent past its LENGTH is an error where the

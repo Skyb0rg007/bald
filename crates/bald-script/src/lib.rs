@@ -123,6 +123,102 @@ mod tests {
         assert_eq!(ev("3 <= 2"), 0);
     }
 
+    /// An environment with `.text` at 0x1000 and `.data` at 0x2000, a
+    /// section-relative `start` (`.data` + 0) and an absolute `abs_sym`.
+    struct SectionEnv {
+        dot: u64,
+    }
+    impl Env for SectionEnv {
+        fn dot(&self) -> u64 {
+            self.dot
+        }
+        fn symbol(&self, name: &str) -> Option<u64> {
+            match name {
+                "start" => Some(0x2000),
+                "abs_sym" => Some(0x500),
+                _ => None,
+            }
+        }
+        fn symbol_section(&self, name: &str) -> Option<String> {
+            (name == "start").then(|| ".data".into())
+        }
+        fn section(&self, name: &str) -> Option<(u64, u64)> {
+            match name {
+                ".text" => Some((0x1000, 1)),
+                ".data" => Some((0x2000, 3)),
+                _ => None,
+            }
+        }
+        fn headers_size(&self) -> u64 {
+            0
+        }
+        fn max_page_size(&self) -> u64 {
+            0x1000
+        }
+        fn common_page_size(&self) -> u64 {
+            0x1000
+        }
+    }
+
+    #[test]
+    fn values_carry_sections_as_in_ld() {
+        use bald_script_expr::eval::{SymbolSection, eval_in};
+        let data = Some(".data");
+        let at = |src: &str, section: Option<&str>| {
+            eval_in(&parse_expr(src), &SectionEnv { dot: 0x2003 }, section)
+                .unwrap_or_else(|e| panic!("{src}: {e}"))
+        };
+        let rel = |name: &str| SymbolSection::Section(name.into());
+        // Inside a section a number is an offset into it, and so is the
+        // difference of two addresses in it; GNU ld writes 0x2003 for
+        // `size = . - start;` in a `.data` at 0x2000.
+        assert_eq!(at("0x10", data), (0x2010, rel(".data")));
+        assert_eq!(at(". - start", data), (0x2003, rel(".data")));
+        assert_eq!(at("start > 5", data), (0x2000, rel(".data")));
+        assert_eq!(at("abs_sym + 1", data), (0x2501, rel(".data")));
+        assert_eq!(
+            at("ADDR(.text) - ADDR(.data)", data),
+            (0x1000, rel(".data"))
+        );
+        assert_eq!(at("ABSOLUTE(0x10)", data), (0x10, SymbolSection::Absolute));
+        assert_eq!(at("MAX(start, 0x10)", data), (0x2010, rel(".data")));
+        assert_eq!(at("ADDR(.text) + 1", data), (0x1001, rel(".text")));
+        // Outside every section numbers are absolute addresses.
+        assert_eq!(at("0x77", None), (0x77, SymbolSection::Absolute));
+        assert_eq!(
+            at("MAX(start, 0x10)", None),
+            (0x2000, SymbolSection::Absolute)
+        );
+        assert_eq!(
+            at("ADDR(.text) + 1", None),
+            (0x1001, SymbolSection::Absolute)
+        );
+        assert_eq!(at(". + 4", None), (0x2007, SymbolSection::Dot));
+        // ld compares unsigned, divides signed, and aligns to any number.
+        assert_eq!(at("0xffffffff80000000 > 5", None).0, 1);
+        assert_eq!(at("-8 / 2", None).0, (-4i64) as u64);
+        assert_eq!(at("ALIGN(10, 3)", None).0, 12);
+        assert_eq!(at("ALIGN(~0, 3)", None).0, 0);
+    }
+
+    #[test]
+    fn constant_subexpressions_fold_like_lds_parser() {
+        // A comparison of two numbers is folded to a number before
+        // evaluation, so outside sections it is an absolute address, and
+        // `start & 1` is computed on the address rather than the offset.
+        assert_eq!(parse_expr("(1 == 1) + LOG2CEIL(4)"), Expr::Num(3));
+        assert_eq!(
+            parse_expr("ALIGN(4)"),
+            Expr::Align(None, Box::new(Expr::Num(4)))
+        );
+        let env = SectionEnv { dot: 0 };
+        let e = parse_expr("start & (1 == 1)");
+        assert_eq!(
+            bald_script_expr::eval::eval_in(&e, &env, None).unwrap().0,
+            0
+        );
+    }
+
     #[test]
     fn undefined_symbols_are_errors() {
         let e = parse_expr("nope + 1");

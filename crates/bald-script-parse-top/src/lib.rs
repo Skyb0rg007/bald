@@ -88,7 +88,10 @@ impl<'a> TopParser for Parser<'a> {
                     acc.script.force_group_allocation = true;
                     self.eat(";");
                 }
-                "LD_FEATURE" => parse_ld_feature(self)?,
+                "LD_FEATURE" => {
+                    parse_ld_feature(self)?;
+                    acc.sane_expr = true;
+                }
                 // The opposite: leave them for whoever loads the library.
                 "INHIBIT_COMMON_ALLOCATION" => {
                     acc.script.inhibit_common = true;
@@ -584,7 +587,7 @@ fn parenthesized_words(parser: &mut Parser<'_>) -> Result<Vec<String>> {
 }
 
 // LD_FEATURE("SANE_EXPR") makes ld treat numbers outside output sections as
-// absolute, the way bald's expressions already do; ld knows no other feature.
+// plain numbers rather than absolute addresses; ld knows no other feature.
 fn parse_ld_feature(parser: &mut Parser<'_>) -> Result<()> {
     parser.expect("(")?;
     let text = parser.word()?;

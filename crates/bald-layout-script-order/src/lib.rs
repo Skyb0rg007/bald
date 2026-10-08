@@ -6,6 +6,7 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId, segment_perm};
 use bald_layout_placement::Segment;
 use bald_layout_script_state::Replayed;
 use bald_layout_script_types::MemoryRegionUsage;
+use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashMap;
 
@@ -23,6 +24,8 @@ pub struct Plan {
     pub image_end: u64,
     /// Values for the symbols the script assigns.
     pub symbols: FxHashMap<Vec<u8>, u64>,
+    /// The section ld gives each of them.
+    pub symbol_sections: FxHashMap<Vec<u8>, SymbolSection>,
     /// The program header table, when the script's PHDRS command declared
     /// one: what the image carries, verbatim and in that order.
     pub phdrs: Option<Vec<Phdr>>,

@@ -9,6 +9,7 @@ use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_types::{
     MemoryRegionUsage, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite,
 };
+use bald_script_expr::eval::SymbolSection;
 use bald_script_expr::{AssignId, Env};
 use bald_script_sections::Sections;
 
@@ -37,6 +38,11 @@ pub struct LayoutEnv<'a> {
     pub sc: &'a Sections,
     pub dot: u64,
     pub syms: &'a FxHashMap<Vec<u8>, u64>,
+    /// The section each of `syms` is relative to, as ld assigned it.
+    pub sym_sections: &'a FxHashMap<Vec<u8>, SymbolSection>,
+    /// What the previous pass assigned: the value of a name read above the
+    /// assignment that defines it, which ld has from its earlier phases.
+    pub previous: Option<ScriptSymbols<'a>>,
     /// Where a false ASSERT goes while the walk is still iterating: the
     /// verdict belongs to the pass that settles, not to a guess. `None`
     /// where the addresses are already final, and a false ASSERT is the
@@ -46,7 +52,7 @@ pub struct LayoutEnv<'a> {
     /// `syms` yet: the body is walked in order, and `. = __start_init_stack
     /// + THREAD_SIZE` in the kernel's `.data` reads one two statements
     ///   above it. Consulted first, since it is the more recent value.
-    pub body: &'a FxHashMap<Vec<u8>, u64>,
+    pub body: &'a FxHashMap<Vec<u8>, (u64, SymbolSection)>,
     pub outsecs: &'a [OutputSection],
     pub placed: &'a [bool],
     pub regions: &'a [Region],
@@ -70,6 +76,14 @@ pub struct LayoutEnv<'a> {
     pub prev_relro_len: Option<u64>,
     pub headers_size: u64,
     pub page: u64,
+}
+
+/// The symbols a script assigned: their values, and the section ld gives
+/// each.
+#[derive(Clone, Copy)]
+pub struct ScriptSymbols<'a> {
+    pub values: &'a FxHashMap<Vec<u8>, u64>,
+    pub sections: &'a FxHashMap<Vec<u8>, SymbolSection>,
 }
 
 /// A symbol defined by the link, as the script sees it.
@@ -194,14 +208,50 @@ impl Env for LayoutEnv<'_> {
     }
     fn symbol(&self, name: &str) -> Option<u64> {
         // A script assignment outranks an object's definition, as in ld.
-        if let Some(v) = self.body.get(name.as_bytes()) {
+        if let Some((v, _)) = self.body.get(name.as_bytes()) {
             return Some(*v);
         }
-        self.syms.get(name.as_bytes()).copied().or_else(|| {
-            self.objsyms
-                .get(name.as_bytes())
-                .map(|s| s.value(self.outsecs))
-        })
+        self.syms
+            .get(name.as_bytes())
+            .or_else(|| self.previous?.values.get(name.as_bytes()))
+            .copied()
+            .or_else(|| {
+                self.objsyms
+                    .get(name.as_bytes())
+                    .map(|s| s.value(self.outsecs))
+            })
+    }
+    fn defined(&self, name: &str) -> bool {
+        let name = name.as_bytes();
+        self.body.contains_key(name)
+            || self.syms.contains_key(name)
+            || self.objsyms.contains_key(name)
+    }
+    fn symbol_section(&self, name: &str) -> Option<String> {
+        let relative = |section: &SymbolSection| match section {
+            SymbolSection::Section(name) => Some(name.clone()),
+            SymbolSection::Absolute | SymbolSection::Dot | SymbolSection::DotIn(_) => None,
+        };
+        if let Some((_, section)) = self.body.get(name.as_bytes()) {
+            return relative(section);
+        }
+        if self.syms.contains_key(name.as_bytes()) {
+            return self.sym_sections.get(name.as_bytes()).and_then(relative);
+        }
+        if let Some(previous) = self.previous
+            && previous.values.contains_key(name.as_bytes())
+        {
+            return previous.sections.get(name.as_bytes()).and_then(relative);
+        }
+        match self.objsyms.get(name.as_bytes())? {
+            ObjSym::Abs(_) => None,
+            ObjSym::Sec { sec, .. } => {
+                Some(String::from_utf8_lossy(&self.outsecs[sec.index()].name).into_owned())
+            }
+        }
+    }
+    fn sane_expr(&self) -> bool {
+        self.sc.sane_expr()
     }
     fn section(&self, name: &str) -> Option<(u64, u64)> {
         self.placed_section(name)
@@ -287,6 +337,7 @@ pub struct PassResult {
     pub file_offset: u64,
     pub image_end: u64,
     pub symbols: FxHashMap<Vec<u8>, u64>,
+    pub symbol_sections: FxHashMap<Vec<u8>, SymbolSection>,
     pub relro: Option<RelroBounds>,
     /// What replaying the script's section bodies produced this pass.
     pub replayed: Replayed,
@@ -327,6 +378,9 @@ pub struct PassInputs<'a> {
     pub dots: &'a FxHashMap<AssignId, u64>,
     pub previous_sections: &'a FxHashMap<Vec<u8>, SectionSnapshot>,
     pub previous_relro_len: Option<u64>,
+    /// The symbols the previous pass assigned, so a name read above the
+    /// assignment that defines it has its value, as it does in ld.
+    pub previous_symbols: Option<ScriptSymbols<'a>>,
     pub headers_size: u64,
     pub assign_addresses: bool,
 }

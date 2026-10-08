@@ -1686,3 +1686,61 @@ fn overwrite_sections_redefines_a_description() {
     assert!(secs.iter().all(|s| s.0 != ".bar"), "{secs:?}");
     assert_eq!(run(&exe).status.code(), Some(0));
 }
+
+#[test]
+fn expression_values_and_sections_match_gnu_ld() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    // GNU ld's values are numbers, absolute addresses or offsets into a
+    // section, and inside an output section a number is an offset into it:
+    // `size = . - start;` is `.data` + 3, not 3. Every symbol here, value
+    // and section, must come out as ld has it, with and without SANE_EXPR.
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "e.s",
+        ".globl main\n.text\nmain: .byte 0xc3,0x90,0x90\n\
+         .section .rodata,\"a\"\n.byte 1,2,3,4,5\n.data\n.byte 1,2,3\n",
+        &[],
+    );
+    let body = "abs_sym = 0x500;\n\
+        SECTIONS {\n\
+          . = 0x1000;\n\
+          .text : { t_start = .; *(.text) t_end = .; }\n\
+          early = late - t_start;\n\
+          . = 0x2000;\n\
+          .data : {\n\
+            start = .; *(.data) size = . - start; num = 0x10; absn = ABSOLUTE(0x10);\n\
+            use_abs = abs_sym + 1; diff = ADDR(.text) - ADDR(.data); la = LOADADDR(.data) + 4;\n\
+            al = ALIGN(16); al2 = ALIGN(start, 16); mx = MAX(start, 0x10); cmp = start > 5;\n\
+            tx = ADDR(.text) + 1; lg = LOG2CEIL(0x8d0); masked = start & (1 == 1);\n\
+          }\n\
+          late = .;\n\
+          top_num = 0x77; top_dot = . + 4; top_mx = MAX(start, 0x10); top_tx = ADDR(.text) + 1;\n\
+          .rodata : { *(.rodata) }\n\
+          after = (. ? 3 : 4) / 2;\n\
+        }\n";
+    let symbols = |exe: &Path| -> Vec<String> {
+        let o = Command::new("nm").arg(exe).output().expect("nm");
+        let mut lines: Vec<String> = String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter(|l| !l.ends_with(" main"))
+            .map(str::to_string)
+            .collect();
+        lines.sort_by(|a, b| a.split(' ').nth(2).cmp(&b.split(' ').nth(2)));
+        lines
+    };
+    for (i, prefix) in ["", "LD_FEATURE(\"SANE_EXPR\")\n"].iter().enumerate() {
+        let script = write_file(&t, &format!("e{i}.ld"), format!("{prefix}{body}"));
+        let ours = t.link_ok(&["-e", "main", "-T", script.to_str().unwrap()]);
+        let ours_copy = t.path(&format!("ours{i}"));
+        std::fs::rename(&ours, &ours_copy).unwrap();
+        let theirs = t.path(&format!("gnu{i}"));
+        gnu_ld(ld, &["-e", "main"], &theirs, &script, &obj);
+        assert_eq!(symbols(&ours_copy), symbols(&theirs), "{prefix}");
+    }
+}

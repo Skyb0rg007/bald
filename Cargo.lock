@@ -1973,6 +1973,7 @@ dependencies = [
  "bald-layout-types",
  "bald-layout-user-placement",
  "bald-resolve-types",
+ "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -1987,6 +1988,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-script-expr",
  "rustc-hash",
 ]
 
@@ -2026,6 +2028,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-resolve-types",
+ "bald-script-expr",
  "bald-script-sections",
  "rayon",
  "rustc-hash",
@@ -2679,6 +2682,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-state",
  "bald-layout-script-types",
+ "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -2720,6 +2724,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-script-segments"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-error",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-script-output",
+]
+
+[[package]]
 name = "bald-layout-script-state"
 version = "0.1.0"
 dependencies = [
@@ -2757,6 +2773,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-output",
+ "bald-layout-script-segments",
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-script-expr",
@@ -4880,7 +4897,6 @@ dependencies = [
  "bald-script-sections",
  "bytemuck",
  "memmap2",
- "rustc-hash",
 ]
 
 [[package]]

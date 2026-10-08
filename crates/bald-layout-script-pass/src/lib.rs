@@ -21,10 +21,12 @@ use bald_layout_placement::{Placement, ehdr_size, phdr_size};
 use bald_layout_script_order::Plan;
 use bald_layout_script_output::{DeclaredPhdrInputs, declared_phdrs};
 use bald_layout_script_state::{
-    ObjSym, PassInputs, ScriptLayoutInputs, SectionSnapshot, refresh_objsyms,
+    ObjSym, PassInputs, PassResult, ScriptLayoutInputs, ScriptSymbols, SectionSnapshot,
+    refresh_objsyms,
 };
 use bald_layout_script_types::{ScriptDot, ScriptSecPlan};
 use bald_script_expr::AssignId;
+use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
 
 #[derive(PartialEq, Eq)]
@@ -37,6 +39,7 @@ struct SettledState {
     segment_count: usize,
     sections: Vec<SectionAddress>,
     symbols: FxHashMap<Vec<u8>, u64>,
+    symbol_sections: FxHashMap<Vec<u8>, SymbolSection>,
 }
 
 pub struct AssignInputs<'a> {
@@ -159,6 +162,10 @@ pub fn assign(
                 dots: &dots,
                 previous_sections: &prev,
                 previous_relro_len: prev_relro_len,
+                previous_symbols: last.as_ref().map(|last| ScriptSymbols {
+                    values: &last.symbols,
+                    sections: &last.symbol_sections,
+                }),
                 headers_size,
                 assign_addresses: true,
             },
@@ -175,6 +182,7 @@ pub fn assign(
             previous.segment_count == segment_count
                 && previous.sections == sections
                 && previous.symbols == pass.symbols
+                && previous.symbol_sections == pass.symbol_sections
         }) && (declared.is_some() || pass.segments.len() as u64 == nseg);
         if settled {
             // The addresses are final, so an ASSERT that is false now is
@@ -192,7 +200,10 @@ pub fn assign(
                     sections: sc,
                     output_sections: outsecs,
                     order,
-                    symbols: &pass.symbols,
+                    symbols: ScriptSymbols {
+                        values: &pass.symbols,
+                        sections: &pass.symbol_sections,
+                    },
                     object_symbols: objsyms_view,
                     headers_size,
                     page_size: page,
@@ -215,6 +226,7 @@ pub fn assign(
                     file_off: pass.file_offset,
                     image_end: pass.image_end,
                     symbols: pass.symbols,
+                    symbol_sections: pass.symbol_sections,
                     phdrs,
                     relro,
                     replayed: pass.replayed,
@@ -231,6 +243,7 @@ pub fn assign(
             segment_count,
             sections,
             symbols: pass.symbols,
+            symbol_sections: pass.symbol_sections,
         });
     }
     Err(bald_error::invalid_invocation(
@@ -238,6 +251,9 @@ pub fn assign(
          it produces keep changing each other",
     ))
 }
+
+/// A script's symbol values, and the section ld gives each.
+type SymbolMaps = (FxHashMap<Vec<u8>, u64>, FxHashMap<Vec<u8>, SymbolSection>);
 
 /// The script's symbols, for an INSERT script whose sections the ordinary
 /// layout has already addressed. Same walk as `assign`, reading the
@@ -247,27 +263,45 @@ pub fn symbols(
     outsecs: &mut [OutputSection],
     placements: &mut [&mut [Placement]],
     headers_size: u64,
-) -> Result<FxHashMap<Vec<u8>, u64>> {
+) -> Result<SymbolMaps> {
     let dots = dot_offsets(inputs.script_dots);
     // The walk takes `&mut` for the assigning path; in this mode it reads.
     // Addresses are already final here, so nothing is forward-referenced.
     let placed = snapshots(outsecs);
     // An INSERT script's sections keep the offsets binning gave them: the
     // ordinary layout placed them, alignment and all.
-    let pass = bald_layout_script_walk::one_pass(
-        outsecs,
-        placements,
-        &PassInputs {
-            layout: inputs,
-            plans: &[],
-            anchors: &[],
-            dots: &dots,
-            previous_sections: &placed,
-            previous_relro_len: None,
-            headers_size,
-            assign_addresses: false,
-        },
-    )?;
-    check_assertions(&pass.assertion_failures)?;
-    Ok(pass.symbols)
+    // Nothing moves here, but a name read above its assignment needs a pass
+    // that has seen the assignment: walk until the symbols repeat.
+    let mut previous: Option<PassResult> = None;
+    for _ in 0..8 {
+        let pass = bald_layout_script_walk::one_pass(
+            outsecs,
+            placements,
+            &PassInputs {
+                layout: inputs,
+                plans: &[],
+                anchors: &[],
+                dots: &dots,
+                previous_sections: &placed,
+                previous_relro_len: None,
+                previous_symbols: previous.as_ref().map(|last| ScriptSymbols {
+                    values: &last.symbols,
+                    sections: &last.symbol_sections,
+                }),
+                headers_size,
+                assign_addresses: false,
+            },
+        )?;
+        let repeated = previous.as_ref().is_some_and(|last| {
+            last.symbols == pass.symbols && last.symbol_sections == pass.symbol_sections
+        });
+        if repeated {
+            check_assertions(&pass.assertion_failures)?;
+            return Ok((pass.symbols, pass.symbol_sections));
+        }
+        previous = Some(pass);
+    }
+    Err(bald_error::invalid_invocation(
+        "the script's symbols do not settle: their expressions keep changing each other",
+    ))
 }

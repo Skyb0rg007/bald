@@ -222,7 +222,14 @@ their own sections below.
 - `INPUT_SECTION_FLAGS`, `INCLUDE`, `ENTRY`, `INPUT`/`GROUP`, `STARTUP`,
   `SEARCH_DIR`, `OUTPUT`, `EXTERN`, `PROVIDE[_HIDDEN]`, `ASSERT`, `VERSION`,
   `LD_FEATURE("SANE_EXPR")`.
-- Expression functions include `LOG2CEIL`, `NEXT` and `BLOCK`.
+- Expressions follow GNU ld's section model: a value is a number, an
+  absolute address or an offset into an output section, and inside a
+  section a number is an offset into it (`x = 0x10;` in `.data` is `.data`
+  + 0x10). Symbols get the section ld gives them, constant subexpressions
+  fold as ld's parser folds them, comparisons are unsigned, `/` and `%`
+  signed, and `ALIGN` takes any alignment. A name read above the assignment
+  that defines it has its final value. Expression functions include
+  `LOG2CEIL`, `NEXT` and `BLOCK`.
 - `FORCE_GROUP_ALLOCATION` is refused under `-r`, like
   `--force-group-allocation`; a final link allocates groups anyway.
 - `NOCROSSREFS` is enforced, including the one `OVERLAY` implies.

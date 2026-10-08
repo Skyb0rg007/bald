@@ -1,5 +1,6 @@
 //! State transferred between ELF layout-assignment phases.
 
+use bald_script_expr::eval::SymbolSection;
 use rustc_hash::FxHashMap;
 
 use bald_elf_abi::Phdr;
@@ -88,5 +89,8 @@ pub struct PreparedSymbols {
     pub common_sec_base: Option<(OutputSectionId, u64)>,
     pub vaddr: u64,
     pub script_syms: FxHashMap<Vec<u8>, u64>,
+    /// The section ld gives each script symbol; a name missing here (a
+    /// layout without a script walk) is placed by its value.
+    pub script_sym_sections: FxHashMap<Vec<u8>, SymbolSection>,
     pub rela_iplt_bounds: (u64, u64),
 }

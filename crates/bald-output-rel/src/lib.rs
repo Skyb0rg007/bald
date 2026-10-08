@@ -21,11 +21,10 @@ use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{DROPPED, ehdr_size, shdr_size, sym_size};
-use bald_layout_script_output::data_writes;
+use bald_layout_script_output::symbol_free_data_writes;
 use bald_output_rel_plan::{RelPlan, plan as plan_relocatable};
 use bald_resolve_types::Resolution;
 use bald_script_sections::Sections;
-use rustc_hash::FxHashMap;
 use std::ops::Range;
 use std::path::Path;
 
@@ -913,9 +912,8 @@ fn write_script_bytes(
 ) -> Result<()> {
     let Some(sc) = script else { return Ok(()) };
     let outsecs = &bin.outsecs.secs;
-    let (symbols, objects) = (FxHashMap::default(), FxHashMap::default());
     let page = arch.default_max_page_size();
-    let data = data_writes(sc, outsecs, &symbols, &objects, &bin.script_data, page, 0)?;
+    let data = symbol_free_data_writes(sc, outsecs, &bin.script_data, page)?;
     for write in bin.script_fills.iter().chain(&data) {
         let index = write.out_sec.index();
         if outsecs.get(index).is_none_or(OutputSection::is_nobits) || write.plen == 0 {

@@ -10,17 +10,31 @@ use bald_layout_script_state::{
     Event, LayoutEnv, PassInputs, PassResult, Region, RelroBounds, evaluate_memory_regions,
 };
 use bald_layout_script_types::{MemoryRegionUsage, ReplayOut, ScriptItem};
+use bald_script_expr::eval::{SymbolSection, eval_in};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{events, replay, segments};
+use crate::{events, replay};
 
 type BodyAssignment<'a> = (Option<Vec<u8>>, &'a Expr);
 
 /// `.tbss` occupies no address space in the image, so it does not advance `.`.
 fn is_tbss(section: &OutputSection) -> bool {
     section.flags & SHF_TLS != 0 && section.sh_type == SHT_NOBITS
+}
+
+/// Where ld puts a symbol taken from `.` outside every section (its
+/// `section_for_dot`): in the previous allocated section, or — after an
+/// assignment to `.`, which sets up the next section's address — in the next
+/// one, except past `_end`.
+#[derive(Default)]
+struct DotSections {
+    previous: Option<usize>,
+    prefer_next: bool,
+    found_end: bool,
+    /// Symbols waiting for the next allocated section.
+    pending: Vec<String>,
 }
 
 /// What GNU ld consults to give a section without `AT` a load address.
@@ -131,6 +145,8 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     inputs: &'pass PassInputs<'script>,
     body_assignments: FxHashMap<AssignId, BodyAssignment<'script>>,
     symbols: FxHashMap<Vec<u8>, u64>,
+    symbol_sections: FxHashMap<Vec<u8>, SymbolSection>,
+    dot_sections: DotSections,
     replay: Vec<ReplayOut>,
     local_dots: FxHashMap<AssignId, u64>,
     commons_base: Option<(OutputSectionId, u64)>,
@@ -187,6 +203,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             regions,
             body_assignments,
             symbols: FxHashMap::default(),
+            symbol_sections: FxHashMap::default(),
+            dot_sections: DotSections::default(),
             replay: Vec::new(),
             local_dots: FxHashMap::default(),
             commons_base: None,
@@ -220,9 +238,15 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         match event {
             Event::Command(index) => self.handle_command(index),
             Event::Section(index, _) if !self.inputs.assign_addresses => {
-                self.read_placed_section(index)
+                self.read_placed_section(index)?;
+                self.note_section(index);
+                Ok(())
             }
-            Event::Section(index, command) => self.place_section(index, command),
+            Event::Section(index, command) => {
+                self.place_section(index, command)?;
+                self.note_section(index);
+                Ok(())
+            }
         }
     }
 
@@ -232,12 +256,16 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 if self.unused_provide(assignment) {
                     return Ok(());
                 }
-                let value = self.eval(&assignment.expr, self.dot)?;
                 if assignment.is_dot() {
-                    self.dot = value;
+                    self.dot_sections.prefer_next = true;
+                } else if assignment.name.trim_start_matches('_') == "end" {
+                    self.dot_sections.found_end = true;
+                }
+                let result = self.eval_in(&assignment.expr, self.dot, None)?;
+                if assignment.is_dot() {
+                    self.dot = result.0;
                 } else {
-                    self.symbols
-                        .insert(assignment.name.clone().into_bytes(), value);
+                    self.define(&assignment.name, result, None);
                 }
             }
             Command::Assert(expression, message) => {
@@ -251,9 +279,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                         && !assignment.is_dot()
                         && !self.unused_provide(assignment)
                     {
-                        let value = self.eval(&assignment.expr, self.dot)?;
-                        self.symbols
-                            .insert(assignment.name.clone().into_bytes(), value);
+                        let result =
+                            self.eval_in(&assignment.expr, self.dot, Some(&output.name))?;
+                        self.define(&assignment.name, result, Some(&output.name));
                     }
                 }
             }
@@ -415,6 +443,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let mut body_symbols = FxHashMap::default();
         let body_assignments = &self.body_assignments;
         let symbols = &self.symbols;
+        let symbol_sections = &self.symbol_sections;
+        let section_name = String::from_utf8_lossy(&self.outsecs[section].name).into_owned();
         let assertion_failures = &self.assertion_failures;
         let outsecs = &*self.outsecs;
         let placed = &self.placed;
@@ -430,6 +460,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     sc: inputs.layout.sections,
                     dot,
                     syms: symbols,
+                    sym_sections: symbol_sections,
+                    previous: inputs.previous_symbols,
                     body: &body_symbols,
                     asserts: Some(assertion_failures),
                     outsecs,
@@ -443,17 +475,17 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     headers_size: inputs.headers_size,
                     page: inputs.layout.page,
                 };
-                let value = match bald_script_expr::eval(expression, &environment) {
-                    Ok(value) => value,
+                let result = match eval_in(expression, &environment, Some(&section_name)) {
+                    Ok(result) => result,
                     Err(message) => {
                         eval_error = Some(message);
                         return None;
                     }
                 };
                 match name {
-                    None => Some(value),
+                    None => Some(result.0),
                     Some(name) => {
-                        body_symbols.insert(name.clone(), value);
+                        body_symbols.insert(name.clone(), result);
                         None
                     }
                 }
@@ -509,9 +541,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     .or_else(|| self.inputs.dots.get(&assignment.id))
                     .copied()
                     .unwrap_or(size);
-                let value = self.eval(&assignment.expr, address + offset)?;
-                self.symbols
-                    .insert(assignment.name.clone().into_bytes(), value);
+                let result =
+                    self.eval_in(&assignment.expr, address + offset, Some(&output.name))?;
+                self.define(&assignment.name, result, Some(&output.name));
             }
         }
         Ok(())
@@ -647,10 +679,23 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
 
     fn eval(&self, expression: &Expr, dot: u64) -> Result<u64> {
+        self.eval_in(expression, dot, None).map(|(value, _)| value)
+    }
+
+    /// Evaluate in the body of output section `section` (None outside every
+    /// section): the value, and the section ld gives a symbol assigned it.
+    fn eval_in(
+        &self,
+        expression: &Expr,
+        dot: u64,
+        section: Option<&str>,
+    ) -> Result<(u64, SymbolSection)> {
         let environment = LayoutEnv {
             sc: self.inputs.layout.sections,
             dot,
             syms: &self.symbols,
+            sym_sections: &self.symbol_sections,
+            previous: self.inputs.previous_symbols,
             body: &FxHashMap::default(),
             asserts: Some(&self.assertion_failures),
             outsecs: self.outsecs,
@@ -664,11 +709,93 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             headers_size: self.inputs.headers_size,
             page: self.inputs.layout.page,
         };
-        bald_script_expr::eval(expression, &environment)
+        eval_in(expression, &environment, section)
             .map_err(|message| anyhow::anyhow!("linker script: {message}"))
     }
 
-    fn finish(self) -> Result<PassResult> {
+    /// Record a symbol an assignment in `context` (the output section whose
+    /// body it stands in) gave this value and section.
+    fn define(
+        &mut self,
+        name: &str,
+        (value, section): (u64, SymbolSection),
+        context: Option<&str>,
+    ) {
+        let section = match section {
+            SymbolSection::Dot => self.dot_section(name, context),
+            section => section,
+        };
+        self.symbols.insert(name.as_bytes().to_vec(), value);
+        self.symbol_sections
+            .insert(name.as_bytes().to_vec(), section);
+    }
+
+    /// ld's `section_for_dot`: inside an allocated section, that section;
+    /// otherwise the previous allocated one, or the next after an assignment
+    /// to `.` — except past `_end`.
+    fn dot_section(&mut self, name: &str, context: Option<&str>) -> SymbolSection {
+        if let Some(section) = context.and_then(|context| {
+            self.outsecs.iter().position(|o| {
+                o.name.as_ref() == context.as_bytes()
+                    && o.flags & SHF_ALLOC != 0
+                    && o.flags & SHF_TLS == 0
+            })
+        }) {
+            return self.dot_in(section);
+        }
+        let dots = &mut self.dot_sections;
+        match dots.previous {
+            Some(previous) if !dots.prefer_next || dots.found_end => self.dot_in(previous),
+            _ => {
+                dots.pending.push(name.to_string());
+                SymbolSection::Dot
+            }
+        }
+    }
+
+    fn dot_in(&self, section: usize) -> SymbolSection {
+        SymbolSection::DotIn(String::from_utf8_lossy(&self.outsecs[section].name).into_owned())
+    }
+
+    /// An output section was placed: the symbols waiting for the next one
+    /// belong to it, if it is allocated.
+    fn note_section(&mut self, section: usize) {
+        let output = &self.outsecs[section];
+        // ld strips an output section with nothing in it, unless the script
+        // gives it something other than input patterns.
+        let stripped = output.size == 0
+            && self
+                .inputs
+                .layout
+                .sections
+                .output(&output.name)
+                .is_none_or(|description| {
+                    description
+                        .body
+                        .iter()
+                        .all(|c| matches!(c, SecCommand::Input(_)))
+                });
+        if output.flags & SHF_ALLOC == 0 || output.flags & SHF_TLS != 0 || stripped {
+            return;
+        }
+        let owner = self.dot_in(section);
+        for name in std::mem::take(&mut self.dot_sections.pending) {
+            self.symbol_sections
+                .insert(name.into_bytes(), owner.clone());
+        }
+        self.dot_sections.previous = Some(section);
+        self.dot_sections.prefer_next = false;
+    }
+
+    fn finish(mut self) -> Result<PassResult> {
+        // No allocated section came after them: ld falls back to the last.
+        if let Some(previous) = self.dot_sections.previous {
+            let owner = self.dot_in(previous);
+            for name in std::mem::take(&mut self.dot_sections.pending) {
+                self.symbol_sections
+                    .insert(name.into_bytes(), owner.clone());
+            }
+        }
         let replayed = replay::collect(self.replay, self.outsecs, self.commons_base);
         let spent = self
             .regions
@@ -681,7 +808,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             })
             .collect();
         let (segments, file_offset, image_end, relro) = if self.inputs.assign_addresses {
-            let (segments, offset, image_end) = segments::layout(
+            let (segments, offset, image_end) = bald_layout_script_segments::layout(
                 self.outsecs,
                 self.inputs.layout.order,
                 self.inputs.headers_size,
@@ -705,6 +832,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             file_offset,
             image_end,
             symbols: self.symbols,
+            symbol_sections: self.symbol_sections,
             relro,
             replayed,
             regions: spent,

@@ -22,7 +22,7 @@ use bald_layout_script_order::rank::section_rank;
 use bald_layout_script_order::{Plan, anchors, insert_order, order_keys, orphans};
 use bald_layout_script_output::data_writes;
 use bald_layout_script_pass as script;
-use bald_layout_script_state::{ObjSym, ScriptLayoutInputs};
+use bald_layout_script_state::{ObjSym, ScriptLayoutInputs, ScriptSymbols};
 use bald_layout_script_types::{
     MemoryRegionUsage, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite,
 };
@@ -31,6 +31,7 @@ use bald_layout_segments::{
 };
 use bald_layout_user_placement as user_placement;
 use bald_resolve_types::{Definition, Resolution};
+use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
 
 /// Address-assignment policy, snapshotted from the root linker options before
@@ -253,6 +254,7 @@ struct AssignedAddresses {
     common_sec_base: Option<(OutputSectionId, u64)>,
     script_writes: Vec<ScriptWrite>,
     script_syms: FxHashMap<Vec<u8>, u64>,
+    script_sym_sections: FxHashMap<Vec<u8>, SymbolSection>,
     script_phdrs: Option<Vec<Phdr>>,
     script_regions: Vec<MemoryRegionUsage>,
     relro_addr: u64,
@@ -293,7 +295,7 @@ fn assign_addresses(
     let mut script_relro = None;
     let mut common_sec_base = None;
 
-    let script_syms = if let Some(plan) = script_plan {
+    let (script_syms, script_sym_sections) = if let Some(plan) = script_plan {
         segments = plan.segments;
         off = plan.file_off;
         vaddr = plan.image_end;
@@ -303,7 +305,7 @@ fn assign_addresses(
         script_data = plan.replayed.data;
         script_fills = plan.replayed.fills;
         common_sec_base = plan.replayed.commons_base;
-        plan.symbols
+        (plan.symbols, plan.symbol_sections)
     } else {
         layout_builtin_segments(BuiltinLayout {
             outsecs,
@@ -344,7 +346,10 @@ fn assign_addresses(
         script_fills.extend(data_writes(
             sc,
             outsecs,
-            &script_syms,
+            ScriptSymbols {
+                values: &script_syms,
+                sections: &script_sym_sections,
+            },
             script_objsyms,
             &script_data,
             page,
@@ -375,6 +380,7 @@ fn assign_addresses(
         common_sec_base,
         script_writes: script_fills,
         script_syms,
+        script_sym_sections,
         script_phdrs,
         script_regions,
         relro_addr,
@@ -557,6 +563,7 @@ fn ordered_addresses(
         common_sec_base: None,
         script_writes: Vec::new(),
         script_syms: ordered.symbols,
+        script_sym_sections: FxHashMap::default(),
         script_phdrs: None,
         script_regions: Vec::new(),
         relro_addr,
@@ -829,6 +836,7 @@ pub fn prepare<'link>(
         common_sec_base,
         script_writes,
         script_syms,
+        script_sym_sections,
         script_phdrs,
         script_regions,
         relro_addr,
@@ -960,6 +968,7 @@ pub fn prepare<'link>(
             common_sec_base,
             vaddr,
             script_syms,
+            script_sym_sections,
             rela_iplt_bounds,
         },
         emit_reloc_secs,
