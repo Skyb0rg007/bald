@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Differential wasm32/wasm64 integration tests. Requires clang, llvm-ar, wasm-ld, Node.
+"""Differential wasm32/wasm64 integration tests. Requires clang, llvm-ar, wasm-ld, Node,
+and the LLVM tools llvm-bcanalyzer, llvm-dis, llvm-dwarfdump, llvm-readobj and obj2yaml.
 
 Usage: python3 scripts/test-wasm.py [path/to/bald-wasm]
 The default binary is target/debug/bald-wasm. No timing assumptions.
@@ -19,7 +20,7 @@ CLANG = os.environ.get('CLANG', 'clang')
 LLD = os.environ.get('WASM_LD', 'wasm-ld')
 AR = os.environ.get('LLVM_AR', 'llvm-ar')
 NODE = os.environ.get('NODE', 'node')
-for tool in [BINARY, CLANG, LLD, AR, NODE]:
+for tool in [BINARY, CLANG, LLD, AR, NODE, 'llvm-bcanalyzer', 'llvm-dis', 'llvm-dwarfdump', 'llvm-readobj', 'obj2yaml']:
     if not shutil.which(tool):
         raise SystemExit(f'Required test tool not found: {tool}')
 
