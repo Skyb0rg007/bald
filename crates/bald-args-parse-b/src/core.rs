@@ -228,13 +228,23 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--long-plt" => state.optimization.arm.long_plt = true,
         "--fix-arm1176" => state.optimization.arm.fix_arm1176 = true,
         "--fix-cortex-a8" => state.optimization.arm.fix_cortex_a8 = Some(true),
-        // GNU ld's defaults: neither erratum is fixed unless asked.
-        "--vfp11-denorm-fix=none" | "--fix-stm32l4xx-629360=none" => {}
-        s if s.starts_with("--vfp11-denorm-fix=") || s.starts_with("--fix-stm32l4xx-629360") => {
-            bail!(
-                "{s} is not implemented: bald rewrites no VFP11 or STM32L4 load sequences \
-                 (only `=none`, GNU ld's default, is accepted)"
-            )
+        s if s.starts_with("--vfp11-denorm-fix=") => {
+            use bald_aarch64_errata_types::Vfp11Fix;
+            state.optimization.arm.vfp11 = match &s[19..] {
+                "none" => Vfp11Fix::None,
+                "scalar" => Vfp11Fix::Scalar,
+                "vector" => Vfp11Fix::Vector,
+                other => bail!("unrecognized VFP11 fix type '{other}'"),
+            };
+        }
+        s if s == "--fix-stm32l4xx-629360" || s.starts_with("--fix-stm32l4xx-629360=") => {
+            use bald_aarch64_errata_types::Stm32l4xxFix;
+            state.optimization.arm.stm32l4xx = match s.strip_prefix("--fix-stm32l4xx-629360=") {
+                Some("none") => Stm32l4xxFix::None,
+                None | Some("default") => Stm32l4xxFix::Default,
+                Some("all") => Stm32l4xxFix::All,
+                Some(other) => bail!("unrecognized STM32L4XX fix type '{other}'"),
+            };
         }
         "--no-fix-cortex-a8" => state.optimization.arm.fix_cortex_a8 = Some(false),
         "--no-fix-arm1176" => state.optimization.arm.fix_arm1176 = false,

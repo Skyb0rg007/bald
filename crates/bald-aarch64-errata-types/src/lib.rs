@@ -12,6 +12,42 @@ pub struct Patch {
     /// Erratum 843419's ADR fix first (`--fix-cortex-a53-843419=full|adr`):
     /// an ADRP whose page an ADR reaches becomes that ADR, and nothing moves.
     pub adr: bool,
+    /// What the stub does; 32-bit ARM has several kinds.
+    pub kind: PatchKind,
+}
+
+/// The kind of a patch's stub.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PatchKind {
+    /// AArch64's moved instruction, or 32-bit ARM's Cortex-A8 or v4bx stub.
+    #[default]
+    Moved,
+    /// 32-bit ARM's VFP11 veneer (`bald_arm_errata::vfp11`).
+    Vfp11,
+    /// 32-bit ARM's STM32L4xx veneer (`bald_arm_errata::stm32l4xx`).
+    Stm32l4xx,
+}
+
+/// `--vfp11-denorm-fix=`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Vfp11Fix {
+    /// GNU ld's default on every architecture.
+    #[default]
+    None,
+    Scalar,
+    Vector,
+}
+
+/// `--fix-stm32l4xx-629360=`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stm32l4xxFix {
+    /// GNU ld's default.
+    #[default]
+    None,
+    /// Loads of more than eight words: the option without a value.
+    Default,
+    /// Every LDM and VLDM.
+    All,
 }
 
 /// Which errata a link works around.
@@ -28,10 +64,22 @@ pub struct Errata {
     pub v4bx_interworking: bool,
     /// `--fix-cortex-a53-835769`.
     pub a53_835769: bool,
+    /// 32-bit ARM's `--vfp11-denorm-fix`.
+    pub vfp11: Vfp11Fix,
+    /// 32-bit ARM's `--fix-stm32l4xx-629360`.
+    pub stm32l4xx: Stm32l4xxFix,
 }
 
 impl Errata {
     pub const fn any(self) -> bool {
-        self.a53_843419 || self.a53_835769 || self.cortex_a8 || self.v4bx_interworking
+        self.a53_843419 || self.a53_835769 || self.arm()
+    }
+
+    /// Whether any 32-bit ARM stub is asked for.
+    pub const fn arm(self) -> bool {
+        self.cortex_a8
+            || self.v4bx_interworking
+            || !matches!(self.vfp11, Vfp11Fix::None)
+            || !matches!(self.stm32l4xx, Stm32l4xxFix::None)
     }
 }

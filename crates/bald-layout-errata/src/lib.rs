@@ -14,7 +14,7 @@
 
 use anyhow::Result;
 use bald_aarch64_errata::{mapping_symbol, scan_835769, scan_843419};
-use bald_aarch64_errata_types::{Errata, Patch};
+use bald_aarch64_errata_types::{Errata, Patch, PatchKind, Stm32l4xxFix, Vfp11Fix};
 use bald_elf::{SHF_EXECINSTR, SHT_PROGBITS};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_types::Bin;
@@ -53,14 +53,20 @@ struct Site {
     file: u32,
     section: u32,
     offset: u32,
+    kind: PatchKind,
 }
 
 impl Site {
     fn new(file: usize, section: usize, offset: usize) -> Self {
+        Self::of(PatchKind::Moved, file, section, offset)
+    }
+
+    fn of(kind: PatchKind, file: usize, section: usize, offset: usize) -> Self {
         Self {
             file: file as u32,
             section: section as u32,
             offset: offset as u32,
+            kind,
         }
     }
 }
@@ -84,7 +90,8 @@ pub struct Patches {
     groups: Vec<Group>,
     /// Erratum 835769 depends on no address; one scan finds every site.
     scanned_835769: bool,
-    /// Bytes per stub: AArch64's 8, or 32-bit ARM's Cortex-A8 12.
+    /// Bytes per stub: AArch64's 8, or the largest 32-bit ARM stub asked
+    /// for (Cortex-A8 12, VFP11 8, STM32L4xx 24).
     stub_size: u64,
 }
 
@@ -100,8 +107,8 @@ impl Patches {
     ) -> Result<bool> {
         let full = errata.a53_835769 && !self.scanned_835769;
         self.scanned_835769 |= errata.a53_835769;
-        self.stub_size = if errata.cortex_a8 || errata.v4bx_interworking {
-            bald_arm_a8::STUB_SIZE
+        self.stub_size = if errata.arm() {
+            arm_stub_size(errata)
         } else {
             bald_aarch64_errata::STUB_SIZE
         };
@@ -109,13 +116,16 @@ impl Patches {
             .par_iter()
             .enumerate()
             .map(|(file, obj)| {
-                if errata.cortex_a8 || errata.v4bx_interworking {
+                if errata.arm() {
                     let mut sites = Vec::new();
                     if errata.cortex_a8 {
                         sites.extend(scan_file_a8(file, obj, layout)?);
                     }
                     if errata.v4bx_interworking {
                         sites.extend(scan_file_v4bx(file, obj, layout)?);
+                    }
+                    if errata.vfp11 != Vfp11Fix::None || errata.stm32l4xx != Stm32l4xxFix::None {
+                        sites.extend(scan_file_loads(file, obj, layout, errata)?);
                     }
                     Ok(sites)
                 } else {
@@ -276,17 +286,18 @@ impl Patches {
                 + group.gap;
             for site in &group.sites {
                 let placement = layout.placements[site.file as usize][site.section as usize];
-                let site = osec.addr + placement.offset + u64::from(site.offset);
-                let distance = stub as i64 - site as i64;
+                let address = osec.addr + placement.offset + u64::from(site.offset);
+                let distance = stub as i64 - address as i64;
                 if distance.unsigned_abs() >= bald_aarch64_errata::BRANCH_RANGE as u64 {
                     return Err(bald_error::internal(format!(
-                        "Cortex-A53 erratum stub at {stub:#x} is out of range of {site:#x}"
+                        "Cortex-A53 erratum stub at {stub:#x} is out of range of {address:#x}"
                     )));
                 }
                 patches.push(Patch {
-                    site,
+                    site: address,
                     stub,
                     adr: false,
+                    kind: site.kind,
                 });
                 stub += self.stub_size;
             }
@@ -564,6 +575,8 @@ pub fn selected(arch: bald_elf::Arch, errata: Errata, cortex_a8: Option<bool>) -
         Arch::Arm | Arch::ArmBe => Errata {
             cortex_a8: cortex_a8 != Some(false),
             v4bx_interworking: errata.v4bx_interworking,
+            vfp11: errata.vfp11,
+            stm32l4xx: errata.stm32l4xx,
             ..Errata::default()
         },
         _ => Errata::default(),
@@ -582,7 +595,7 @@ pub fn settled(errata: Errata, cortex_a8: Option<bool>, v7a: bool) -> Errata {
 /// How far a stub may be from its site: a Thumb-2 `b.w` for the Cortex-A8
 /// fix, else the target's branch.
 pub fn stub_range(errata: Errata, branch_range: i64) -> i64 {
-    if errata.cortex_a8 || errata.v4bx_interworking {
+    if errata.arm() {
         bald_arm_a8::BRANCH_RANGE
     } else {
         branch_range
@@ -613,6 +626,83 @@ fn scan_file_v4bx(file: usize, obj: FileRef, layout: ErrataLayout<'_, '_>) -> Re
             if bald_arm_a8::is_v4bx_site(insn) {
                 sites.push(Site::new(file, section, at));
             }
+        }
+    }
+    Ok(sites)
+}
+
+/// Bytes per 32-bit ARM stub: room for the largest kind asked for.
+fn arm_stub_size(errata: Errata) -> u64 {
+    let mut size = 0;
+    if errata.cortex_a8 || errata.v4bx_interworking {
+        size = bald_arm_a8::STUB_SIZE;
+    }
+    if errata.vfp11 != Vfp11Fix::None {
+        size = size.max(bald_arm_errata::vfp11::VENEER_SIZE);
+    }
+    if errata.stm32l4xx != Stm32l4xxFix::None {
+        size = size.max(bald_arm_errata::stm32l4xx::VENEER_SIZE);
+    }
+    size
+}
+
+/// 32-bit ARM's mapping symbols for the VFP11 scan: `$a` opens ARM code,
+/// `$t` and `$d` close it.
+fn arm_mapping_symbol(name: &[u8]) -> Option<bool> {
+    thumb_mapping_symbol(name).map(|thumb| !thumb && name[1] == b'a')
+}
+
+/// VFP11 sites in ARM code and STM32L4xx sites in Thumb code, which depend
+/// on no address: GNU ld scans each object's code sections once.
+fn scan_file_loads(
+    file: usize,
+    obj: FileRef,
+    layout: ErrataLayout<'_, '_>,
+    errata: Errata,
+) -> Result<Vec<Site>> {
+    let mut code = Vec::new();
+    for (section, placement) in layout.placements[file].iter().enumerate() {
+        let shdr = &obj.sections[section];
+        if placement.out_sec.output_section().is_some()
+            && shdr.sh_type == SHT_PROGBITS
+            && shdr.sh_flags & SHF_EXECINSTR != 0
+            && (layout.icf_folded.is_empty()
+                || !layout
+                    .icf_folded
+                    .contains(&InputSectionId::from_usize_unchecked(file, section)))
+        {
+            code.push(section);
+        }
+    }
+    let mut sites = Vec::new();
+    if code.is_empty() {
+        return Ok(sites);
+    }
+    if errata.vfp11 != Vfp11Fix::None {
+        let vector = errata.vfp11 == Vfp11Fix::Vector;
+        for (section, start, end) in code_ranges_by(obj, &code, arm_mapping_symbol)? {
+            let bytes = obj.section_bytes(section)?;
+            bald_arm_errata::vfp11::scan(bytes, start, end, vector, |offset| {
+                sites.push(Site::of(PatchKind::Vfp11, file, section, offset));
+            });
+        }
+    }
+    if errata.stm32l4xx != Stm32l4xxFix::None {
+        let all = errata.stm32l4xx == Stm32l4xxFix::All;
+        for (section, start, end) in code_ranges_by(obj, &code, thumb_mapping_symbol)? {
+            let bytes = obj.section_bytes(section)?;
+            bald_arm_errata::stm32l4xx::scan(bytes, start, end, all, |offset| {
+                sites.push(Site::of(PatchKind::Stm32l4xx, file, section, offset));
+            })
+            .map_err(|offset| {
+                anyhow::anyhow!(
+                    "{}({}+{offset:#x}): multiple load detected in non-last IT block \
+                     instruction: STM32L4XX veneer cannot be generated; use gcc option \
+                     -mrestrict-it to generate only one instruction per IT block",
+                    obj.name,
+                    String::from_utf8_lossy(obj.section_name(&obj.sections[section])),
+                )
+            })?;
         }
     }
     Ok(sites)

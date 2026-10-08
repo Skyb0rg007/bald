@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-arm-errata = { path = "../bald-arm-errata" }
 bald-arm-a8 = { path = "../bald-arm-a8" }
 bald-layout-records = { path = "../bald-layout-records" }
 bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }

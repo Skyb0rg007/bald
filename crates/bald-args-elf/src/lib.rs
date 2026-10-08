@@ -676,6 +676,10 @@ pub struct ArmOptions {
     pub fix_arm1176: bool,
     /// `--[no-]fix-cortex-a8`; None is ld's default, on for ARMv7-A.
     pub fix_cortex_a8: Option<bool>,
+    /// `--vfp11-denorm-fix=`.
+    pub vfp11: bald_aarch64_errata_types::Vfp11Fix,
+    /// `--fix-stm32l4xx-629360[=]`.
+    pub stm32l4xx: bald_aarch64_errata_types::Stm32l4xxFix,
 }
 
 impl ArmOptions {

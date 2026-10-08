@@ -510,6 +510,7 @@ mod tests {
                 site: 0x1004,
                 stub: 0x1010,
                 adr: false,
+                kind: bald_aarch64_errata_types::PatchKind::Moved,
             },
         );
         assert_eq!(word(&out, 4), 0x1400_0003);

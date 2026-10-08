@@ -813,3 +813,65 @@ fn cortex_a8_erratum_branches_go_through_stubs_on_armv7a() {
         assert_eq!(t.run("a8", &[]).1, Some(42), "{flags:?}");
     }
 }
+
+#[test]
+fn vfp11_and_stm32l4xx_fixes_move_their_sites_to_veneers() {
+    let Some(t) = setup() else {
+        return;
+    };
+    // ARM code multiplies, then overwrites an input (the VFP11 hazard);
+    // Thumb code loads nine words, sixteen VFP words, and pops ten words.
+    t.write(
+        "fix.s",
+        "\t.syntax unified\n\t.arch armv7-a\n\t.fpu vfpv3-d16\n\t.text\n\
+         \t.globl _start\n\t.type _start, %function\n\t.arm\n_start:\n\
+         \tldr r0, =floats\n\tvldr s1, [r0]\n\tvldr s2, [r0, #4]\n\
+         \t.globl vmul\nvmul:\tvmul.f32 s0, s1, s2\n\tvldr s1, [r0, #8]\n\
+         \tvadd.f32 s0, s0, s1\n\tvcvt.s32.f32 s0, s0\n\tvmov r4, s0\n\
+         \tblx loads\n\tadd r0, r0, r4\n\tmov r7, #1\n\tsvc #0\n\t.ltorg\n\
+         \t.thumb\n\t.globl loads\n\t.type loads, %function\n\t.thumb_func\nloads:\n\
+         \tpush {r4-r11, lr}\n\tldr r0, =words\n\
+         \t.globl ldm9\nldm9:\tldmia r0, {r1-r9}\n\tsub r10, r9, r1\n\
+         \tldr r1, =words\n\tvldmia r1, {s0-s15}\n\tvmov r2, s15\n\tadd r0, r10, r2\n\
+         \tldr r3, =words\n\tcmp r1, r3\n\tit ne\n\tmovne r0, #99\n\tsub r0, r0, #15\n\
+         \tpop {r4-r11, pc}\n\t.ltorg\n\
+         \t.data\nfloats:\t.float 2.0, 3.0, 28.0\nwords:\n\
+         \t.irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n\t.word \\n\n\t.endr\n",
+    );
+    t.tool("as", &["fix.s", "-o", "fix.o"]);
+    let b = |site: u32| site & 0x0f00_0000 == 0x0a00_0000;
+    let bw = |site: u32| site & 0xd000_f800 == 0x9000_f000;
+    for (flags, vfp11, stm32) in [
+        (&[][..], false, false),
+        (&["--vfp11-denorm-fix=scalar"][..], true, false),
+        (&["--vfp11-denorm-fix=vector"][..], true, false),
+        (&["--fix-stm32l4xx-629360"][..], false, true),
+        (
+            &["--fix-stm32l4xx-629360=all", "--vfp11-denorm-fix=scalar"][..],
+            true,
+            true,
+        ),
+    ] {
+        let mut args = vec!["--no-fork", "-o", "fix", "fix.o"];
+        args.extend_from_slice(flags);
+        t.bald_ok(&args);
+        let vmul = t.symbol("fix", "vmul").unwrap();
+        let ldm = t.symbol("fix", "ldm9").unwrap() & !1;
+        assert_eq!(b(text_word(&t, "fix", vmul)), vfp11, "{flags:?}");
+        assert_eq!(bw(text_word(&t, "fix", ldm)), stm32, "{flags:?}");
+        assert_eq!(t.run("fix", &[]).1, Some(42), "{flags:?}");
+    }
+    // A long load inside an IT block but not last in it has no fix.
+    t.write(
+        "it.s",
+        "\t.syntax unified\n\t.arch armv7-a\n\t.thumb\n\t.text\n\t.globl _start\n\
+         \t.thumb_func\n_start:\n\titt eq\n\tldmeq r0, {r1-r9}\n\tmoveq r0, #1\n\tbx lr\n",
+    );
+    t.tool("as", &["-mimplicit-it=always", "it.s", "-o", "it.o"]);
+    let out = t.bald(&["--no-fork", "--fix-stm32l4xx-629360", "-o", "it", "it.o"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && err.contains("non-last IT block"),
+        "{err}"
+    );
+}

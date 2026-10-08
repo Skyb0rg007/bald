@@ -1,5 +1,6 @@
 //! Synthetic ELF section contents: debug blobs, IPLT, veneers, and notes.
 
+use bald_aarch64_errata_types::PatchKind;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{
     Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID,
@@ -371,8 +372,18 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
             // 32-bit ARM's Cortex-A8 stubs make the branch themselves. One
             // out of reach keeps the branch as the relocation wrote it.
             if layout.arch.is_arm() {
-                if !bald_arm_a8::write_v4bx(out, site, patch.site, stub, patch.stub) {
-                    bald_arm_a8::write(out, site, patch.site, stub, patch.stub);
+                match patch.kind {
+                    PatchKind::Vfp11 => {
+                        bald_arm_errata::vfp11::write(out, site, patch.site, stub, patch.stub);
+                    }
+                    PatchKind::Stm32l4xx => {
+                        bald_arm_errata::stm32l4xx::write(out, site, patch.site, stub, patch.stub);
+                    }
+                    PatchKind::Moved => {
+                        if !bald_arm_a8::write_v4bx(out, site, patch.site, stub, patch.stub) {
+                            bald_arm_a8::write(out, site, patch.site, stub, patch.stub);
+                        }
+                    }
                 }
                 continue;
             }

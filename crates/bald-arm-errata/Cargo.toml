@@ -1,0 +1,10 @@
+[package]
+name = "bald-arm-errata"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-arm-a8 = { path = "../bald-arm-a8" }
+
+[lints]
+workspace = true

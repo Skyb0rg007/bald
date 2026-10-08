@@ -173,6 +173,7 @@ name = "bald-args"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-errata-types",
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
@@ -207,6 +208,7 @@ dependencies = [
 name = "bald-args-elf"
 version = "0.1.0"
 dependencies = [
+ "bald-aarch64-errata-types",
  "bald-args-common",
  "bald-balanced-order-types",
  "bald-call-graph-types",
@@ -240,6 +242,7 @@ name = "bald-args-parse-b"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-errata-types",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-macho",
@@ -392,6 +395,13 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "rayon",
+]
+
+[[package]]
+name = "bald-arm-errata"
+version = "0.1.0"
+dependencies = [
+ "bald-arm-a8",
 ]
 
 [[package]]
@@ -2646,6 +2656,7 @@ dependencies = [
  "bald-aarch64-errata-types",
  "bald-arithmetic",
  "bald-arm-a8",
+ "bald-arm-errata",
  "bald-elf",
  "bald-error",
  "bald-folded-sections",
@@ -5108,6 +5119,7 @@ dependencies = [
  "bald-aarch64-errata-types",
  "bald-arithmetic",
  "bald-arm-a8",
+ "bald-arm-errata",
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",

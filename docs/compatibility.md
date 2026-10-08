@@ -1093,7 +1093,7 @@ including for `-r` and `--emit-relocs`.
   trampoline) and relaxed to IE/LE in executables.
 - **Unwinding.** `.ARM.exidx`/`.ARM.extab` are collected; the index is sorted
   after relocation, gets `EXIDX_CANTUNWIND` for undescribed code and a
-  terminating entry, and is not merged. `PT_ARM_EXIDX` and
+  terminating entry, and is merged as `--[no-]merge-exidx-entries` says. `PT_ARM_EXIDX` and
   `__exidx_start`/`__exidx_end` are provided. Under `--gc-sections` index
   entries live with their code; `-r` keeps `sh_link`.
 - **Flags and attributes.** Inputs must be EABI5; BE8 inputs are refused
@@ -1102,14 +1102,19 @@ including for `-r` and `--emit-relocs`.
   that the merged `Tag_ABI_VFP_args` describes; mixing VFP-register and core-register argument passing
   fails naming the input.
 - **Layout.** Non-PIE base 0x10000; 64 KiB segment alignment (mold's).
-- **Options.** Accepted: `--target1-abs`, `--target2=got-rel`,
-  `--pic-veneer`, `--no-merge-exidx-entries`, `--no-long-plt`,
-  `--no-fix-cortex-a8`, `--no-fix-arm1176`. Refused here: `--be8`, `--be32`.
-  Refused by name: `--target1-rel`, other `--target2` values,
-  `--merge-exidx-entries`, `--long-plt`, `--fix-cortex-a8`, `--fix-arm1176`,
-  `--fix-v4bx*`, `--cmse-implib`, `--in-implib`.
+- **Erratum veneers** (off by default, as in GNU ld):
+  `--vfp11-denorm-fix=scalar|vector` moves an ARM-code FMAC/DS-pipeline
+  VFP instruction whose input the next instruction (or, in vector mode, the
+  one after) overwrites to a veneer; `--fix-stm32l4xx-629360[=default|all]`
+  splits each Thumb-2 LDM/VLDM of more than eight words (every one under
+  `all`) into loads of at most eight in a veneer, and refuses one that is
+  not last in its IT block. Sites and veneer instructions are GNU ld's.
+- **Options.** Also accepted: `--target1-rel`/`--target1-abs`,
+  `--target2=rel|abs|got-rel`, `--pic-veneer`, `--[no-]long-plt`. Refused
+  here: `--be8`, `--be32`. Refused by name: `--cmse-implib`, `--in-implib`.
 - **Not done:** mapping symbols (`$a`/`$t`/`$d`) for linker-made code, so
-  disassemblers decode PLT stubs as ARM. Input mapping symbols are kept.
+  disassemblers decode PLT stubs as ARM and erratum veneers in the state of
+  the code before them. Input mapping symbols are kept.
 
 Tests (`crates/bald/tests/arm.rs`) run armhf glibc C and C++ programs under
 `qemu-arm`: all image kinds, lazy binding, ARM/Thumb calls and tail calls

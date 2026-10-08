@@ -23,6 +23,7 @@ bald-elf = { path = "../bald-elf" }
 bald-version-script = { path = "../bald-version-script" }
 
 [dev-dependencies]
+bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
 bald-layout-control = { path = "../bald-layout-control" }
 
 [lints]

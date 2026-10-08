@@ -338,6 +338,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             v4bx_interworking: args.elf.optimization.arm.fix_v4bx
                 == bald_args_elf::FixV4bx::Interworking,
             a53_835769: args.elf.optimization.fix_cortex_a53_835769,
+            vfp11: args.elf.optimization.arm.vfp11,
+            stm32l4xx: args.elf.optimization.arm.stm32l4xx,
         },
     };
     let image = ImageOptions {

@@ -1040,3 +1040,15 @@ fn lld_link_options_parse() {
     }
     assert_eq!(paths(&ok(&["/tmp", "a.obj"])), ["F:/tmp", "F:a.obj"]);
 }
+
+#[test]
+fn arm_load_erratum_options_take_gnu_ld_values() {
+    use bald_aarch64_errata_types::{Stm32l4xxFix, Vfp11Fix};
+    let arm = |flag| ok(&[flag, "a.o"]).elf.optimization.arm;
+    assert_eq!(arm("--vfp11-denorm-fix=vector").vfp11, Vfp11Fix::Vector);
+    assert_eq!(arm("--vfp11-denorm-fix=none").vfp11, Vfp11Fix::None);
+    assert_eq!(arm("--fix-stm32l4xx-629360").stm32l4xx, Stm32l4xxFix::Default);
+    assert_eq!(arm("--fix-stm32l4xx-629360=all").stm32l4xx, Stm32l4xxFix::All);
+    assert!(p(&["--vfp11-denorm-fix=both", "a.o"]).is_err());
+    assert!(p(&["--fix-stm32l4xx-629360=some", "a.o"]).is_err());
+}
