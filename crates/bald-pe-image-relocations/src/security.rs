@@ -259,9 +259,17 @@ impl Security {
                 );
             }
         }
+        // Without a SafeSEH table an i386 load configuration's references
+        // read as no table, as lld-link defines them; other machines have
+        // no such symbols.
         if !self.safe_seh {
-            symbols.absolutes.remove(TABLE_NAMES[SAFE_SEH]);
-            symbols.absolutes.remove(COUNT_NAMES[SAFE_SEH]);
+            if prepared.i386 {
+                symbols.absolutes.insert(TABLE_NAMES[SAFE_SEH], 0);
+                symbols.absolutes.insert(COUNT_NAMES[SAFE_SEH], 0);
+            } else {
+                symbols.absolutes.remove(TABLE_NAMES[SAFE_SEH]);
+                symbols.absolutes.remove(COUNT_NAMES[SAFE_SEH]);
+            }
         }
         symbols.absolutes.entry(b"__enclave_config").or_insert(0);
         symbols.absolutes.insert(b"__guard_flags", self.flags);

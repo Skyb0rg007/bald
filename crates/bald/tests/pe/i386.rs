@@ -212,3 +212,70 @@ fn delayed_imports_and_lto() {
         assert_eq!(code, 42);
     }
 }
+
+/// An access violation recovered by a registered handler: the handler
+/// moves the context's EIP past the fault and the program exits 42.
+const FAULT: &str = "  .text\n  .def @feat.00; .scl 3; .type 0; .endef\n  .globl @feat.00\n\
+  .set @feat.00, 1\n  .globl _entry\n_entry:\n  pushl $_handler\n  pushl %fs:0\n  movl %esp, %fs:0\n\
+  xorl %eax, %eax\n  movl (%eax), %eax\n_resume:\n  movl (%esp), %eax\n  movl %eax, %fs:0\n\
+  addl $8, %esp\n  pushl $42\n  calll *__imp__ExitProcess@4\n\
+  .def _handler; .scl 3; .type 32; .endef\n_handler:\n  movl 12(%esp), %eax\n\
+  movl $_resume, 0xb8(%eax)\n  xorl %eax, %eax\n  retl\n  .safeseh _handler\n  .data\n\
+  .globl __load_config_used\n  .p2align 2\n__load_config_used:\n  .long 72\n  .fill 60, 1, 0\n\
+  .long ___safe_se_handler_table\n  .long ___safe_se_handler_count\n";
+
+#[test]
+fn seh_handlers_run_and_safeseh_settings_match_lld_link() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    std::fs::write(t.path("fault.s"), FAULT).unwrap();
+    std::fs::write(
+        t.path("k.def"),
+        "LIBRARY kernel32.dll\nEXPORTS\n  ExitProcess@4\n",
+    )
+    .unwrap();
+    // A short import library carries no code, so /safeseh accepts it.
+    run(Command::new("llvm-dlltool")
+        .args(["-m", "i386", "-k", "-d"])
+        .arg(t.path("k.def"))
+        .arg("-l")
+        .arg(t.path("k.lib")));
+    run(Command::new("llvm-mc")
+        .args(["-triple", TARGET, "-filetype=obj"])
+        .arg(t.path("fault.s"))
+        .arg("-o")
+        .arg(t.path("fault.obj")));
+    let shape = |image: &Path| {
+        let config = readobj(&["--coff-load-config"], image);
+        let count = config
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("SEHandlerCount:"))
+            .map(|count| count.trim().to_owned());
+        (
+            count,
+            readobj(&["--file-headers"], image).contains("NO_SEH"),
+        )
+    };
+    // /safeseh:no still defines the load configuration's table symbols:
+    // no table, as lld-link has it.
+    for mode in ["/safeseh:no", "/safeseh"] {
+        let ours = bald_link(
+            &t,
+            "ours.exe",
+            &["/entry:entry", mode],
+            &[&t.path("fault.obj"), &t.path("k.lib")],
+        );
+        let theirs = t.path("theirs.exe");
+        run(Command::new("lld-link")
+            .args(["/entry:entry", "/subsystem:console", "/nodefaultlib", mode])
+            .arg(format!("/out:{}", theirs.display()))
+            .arg(t.path("fault.obj"))
+            .arg(t.path("k.lib")));
+        assert_eq!(shape(&ours), shape(&theirs), "{mode}");
+        if let Some(code) = exit_code(&t, &ours) {
+            assert_eq!(code, 42, "{mode}");
+        }
+    }
+}
