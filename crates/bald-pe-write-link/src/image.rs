@@ -67,8 +67,15 @@ fn write_list_sentinels(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> 
             .outsecs
             .get(out.index())
             .context("PE constructor list references a missing output section")?;
-        let range = output_range(file.len(), section.file_off, 8, "constructor-list sentinel")?;
-        file[range].copy_from_slice(&u64::MAX.to_le_bytes());
+        // A pointer of all ones: 4 bytes in a 32-bit x86 image.
+        let width = if prepared.i386 { 4 } else { 8 };
+        let range = output_range(
+            file.len(),
+            section.file_off,
+            width,
+            "constructor-list sentinel",
+        )?;
+        file[range].fill(0xff);
     }
     Ok(())
 }
@@ -149,11 +156,16 @@ fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()>
     Ok(())
 }
 
+/// Write the import thunks and tables. `i386_base`: a 32-bit x86 image's
+/// base, whose thunks name their slot by address, each with the HIGHLOW
+/// base relocation returned.
 pub fn write_imports(
     file: &mut [u8],
     prepared: &Prepared<'_>,
     addresses: &ImportAddresses,
-) -> Result<()> {
+    i386_base: Option<u64>,
+) -> Result<Vec<(u64, u16)>> {
+    let mut base_relocations = Vec::new();
     if let Some(text) = prepared.text_idx {
         for (index, name) in prepared.thunk_syms.iter().enumerate() {
             let offset = u64::try_from(index)
@@ -180,6 +192,17 @@ pub fn write_imports(
                 .slots
                 .get(name)
                 .with_context(|| format!("PE import thunk `{name}` has no IAT slot"))?;
+            if let Some(image_base) = i386_base {
+                // jmp dword [slot]: the slot's address, which the loader
+                // moves with the image.
+                let slot = u32::try_from(image_base + *slot_rva)
+                    .context("a 32-bit import slot's address exceeds u32")?;
+                let thunk = &mut file[range];
+                thunk[..2].copy_from_slice(&[0xff, 0x25]);
+                thunk[2..6].copy_from_slice(&slot.to_le_bytes());
+                base_relocations.push((thunk_rva + 2, bald_pe_write_plan::IMAGE_REL_BASED_HIGHLOW));
+                continue;
+            }
             write_import_thunk(&mut file[range], prepared.arm64, thunk_rva, *slot_rva)?;
         }
     }
@@ -208,7 +231,7 @@ pub fn write_imports(
             output.copy_from_slice(&bytes);
         }
     }
-    Ok(())
+    Ok(base_relocations)
 }
 
 fn write_import_thunk(file: &mut [u8], arm64: bool, thunk_rva: u64, slot_rva: u64) -> Result<()> {

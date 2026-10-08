@@ -245,7 +245,14 @@ pub fn retain_reachable<'a>(
             }
         }
     }
-    let fixed: [&[u8]; 3] = [options.entry.as_bytes(), b"_tls_used", b"_load_config_used"];
+    // The i386 spellings carry one more underscore.
+    let fixed: [&[u8]; 5] = [
+        options.entry.as_bytes(),
+        b"_tls_used",
+        b"_load_config_used",
+        b"__tls_used",
+        b"__load_config_used",
+    ];
     for name in fixed.into_iter().chain(collect_forced_symbols(objects)?) {
         if let Some(target) = bindings.resolve(name) {
             enqueue(target, &mut live, &mut work);

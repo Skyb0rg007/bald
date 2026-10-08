@@ -47,7 +47,9 @@ pub fn validate_options<'a>(
     validate_id_capacities(objects.len(), total_sections)?;
     if !matches!(
         opts.machine,
-        IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
+        IMAGE_FILE_MACHINE_AMD64
+            | IMAGE_FILE_MACHINE_ARM64
+            | bald_coff_types::IMAGE_FILE_MACHINE_I386
     ) {
         return Err(bald_error::unsupported(format!(
             "unsupported PE machine {:#06x}",

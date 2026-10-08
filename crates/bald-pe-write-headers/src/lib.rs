@@ -199,6 +199,11 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
         .map_err(|_| invariant(format!("PE section count {} exceeds u16", order.len())))?;
     let coff = pe_off + 4;
     let opt = coff + 20;
+    // A 32-bit x86 image's PE32 optional header: a 32-bit image base after
+    // BaseOfData, 32-bit stack and heap sizes, 16 bytes shorter.
+    let pe32 = opts.coff.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
+    let optional_size: usize = if pe32 { 224 } else { 240 };
+    let wide = if pe32 { 0 } else { 16 };
     let required_size = opt
         .checked_add(240)
         .and_then(|size| {
@@ -298,7 +303,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     put32(file, coff + 4, opts.coff.timestamp); // TimeDateStamp
     put32(file, coff + 8, 0); // PointerToSymbolTable
     put32(file, coff + 12, 0); // NumberOfSymbols
-    put16(file, coff + 16, 240); // SizeOfOptionalHeader
+    put16(file, coff + 16, optional_size as u16); // SizeOfOptionalHeader
     // Characteristics: EXECUTABLE_IMAGE, optional LARGE_ADDRESS_AWARE, plus DLL.
     let mut characteristics = 0x0002 | u16::from(opts.coff.fixed) | opts.coff.characteristics;
     if opts.coff.large_address_aware {
@@ -307,10 +312,13 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     if opts.coff.dll {
         characteristics |= 0x2000; // IMAGE_FILE_DLL
     }
+    if pe32 {
+        characteristics |= 0x0100; // IMAGE_FILE_32BIT_MACHINE
+    }
     put16(file, coff + 18, characteristics);
 
-    // Optional header (PE32+).
-    put16(file, opt, 0x20b); // PE32+ magic
+    // Optional header (PE32+, or PE32).
+    put16(file, opt, if pe32 { 0x10b } else { 0x20b });
     file[opt + 2] = 14; // MajorLinkerVersion
     file[opt + 3] = 0;
     put32(file, opt + 4, encoded_size_code);
@@ -318,7 +326,19 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     put32(file, opt + 12, encoded_size_uninit);
     put32(file, opt + 16, encoded_entry_rva);
     put32(file, opt + 20, encoded_base_of_code);
-    put64(file, opt + 24, opts.optional.image_base);
+    if pe32 {
+        // BaseOfData: the first section that is not code.
+        let base_of_data = encoded_sections
+            .iter()
+            .find(|encoded| section_flags(&outsecs[encoded.output_index.index()]) & 0x20 == 0)
+            .map_or(0, |encoded| encoded.rva);
+        let image_base = u32::try_from(opts.optional.image_base)
+            .map_err(|_| invariant("a 32-bit image's base exceeds u32"))?;
+        put32(file, opt + 24, base_of_data);
+        put32(file, opt + 28, image_base);
+    } else {
+        put64(file, opt + 24, opts.optional.image_base);
+    }
     put32(file, opt + 32, opts.optional.section_alignment);
     put32(file, opt + 36, opts.optional.file_alignment);
     put16(file, opt + 40, opts.optional.os_version.0);
@@ -351,15 +371,26 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
             | if opts.optional.nx_compat { 0x0100 } else { 0 }
             | if opts.optional.guard_cf { 0x4000 } else { 0 },
     );
-    put64(file, opt + 72, opts.optional.stack_reserve);
-    put64(file, opt + 80, opts.optional.stack_commit);
-    put64(file, opt + 88, opts.optional.heap_reserve);
-    put64(file, opt + 96, opts.optional.heap_commit);
-    put32(file, opt + 104, 0); // LoaderFlags
-    put32(file, opt + 108, 16); // NumberOfRvaAndSizes
+    if pe32 {
+        let narrow = |value: u64| {
+            u32::try_from(value)
+                .map_err(|_| invariant("a 32-bit image's stack or heap size exceeds u32"))
+        };
+        put32(file, opt + 72, narrow(opts.optional.stack_reserve)?);
+        put32(file, opt + 76, narrow(opts.optional.stack_commit)?);
+        put32(file, opt + 80, narrow(opts.optional.heap_reserve)?);
+        put32(file, opt + 84, narrow(opts.optional.heap_commit)?);
+    } else {
+        put64(file, opt + 72, opts.optional.stack_reserve);
+        put64(file, opt + 80, opts.optional.stack_commit);
+        put64(file, opt + 88, opts.optional.heap_reserve);
+        put64(file, opt + 96, opts.optional.heap_commit);
+    }
+    put32(file, opt + 88 + wide, 0); // LoaderFlags
+    put32(file, opt + 92 + wide, 16); // NumberOfRvaAndSizes
     // Data directories (16 x 8 bytes). Absent optional directories leave
     // their existing bytes untouched.
-    let dd = opt + 112;
+    let dd = opt + 96 + wide;
     let put_dir = |file: &mut [u8], index: usize, [rva, size]: [u32; 2]| {
         put32(file, dd + index * 8, rva);
         put32(file, dd + index * 8 + 4, size);
@@ -388,7 +419,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     put_dir(file, 13, encoded_delay);
 
     // Section headers.
-    let mut sh = opt + 240;
+    let mut sh = opt + optional_size;
     for encoded in encoded_sections {
         let os = &outsecs[encoded.output_index.index()];
         let mut nm = [0u8; 8];

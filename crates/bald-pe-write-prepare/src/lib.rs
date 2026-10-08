@@ -27,6 +27,8 @@ pub struct Prepared<'a> {
     pub file_align: u64,
     pub sect_align: u64,
     pub arm64: bool,
+    /// A 32-bit x86 (PE32) image.
+    pub i386: bool,
     pub thunk_size: u64,
     pub outsecs: Vec<OutSec>,
     pub out_index: FxHashMap<&'a [u8], OutputSectionId>,
@@ -225,6 +227,7 @@ pub fn prepare_timed<'a>(
         file_align,
         sect_align,
         arm64,
+        i386: opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386,
         thunk_size,
         outsecs,
         out_index,

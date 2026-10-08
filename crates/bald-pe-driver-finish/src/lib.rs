@@ -90,6 +90,7 @@ pub fn finish<'link>(
         .find(|&machine| machine != 0)
         .or(pe_args.machine)
         .unwrap_or(bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
+    let i386 = machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
     if let Some(expected) = pe_args.machine {
         ensure!(
             machine == expected,
@@ -253,7 +254,8 @@ pub fn finish<'link>(
         fixed: pe_args.fixed,
         dynamic_base: pe_args.dynamic_base.unwrap_or(!pe_args.fixed),
         nx_compat: pe_args.nx_compat,
-        high_entropy_va: pe_args.high_entropy_va,
+        // A 32-bit image has no 64-bit address space to randomize in.
+        high_entropy_va: pe_args.high_entropy_va && !i386,
         file_characteristics: lld_options::file_characteristics(pe_args),
         dll_characteristics: lld_options::dll_characteristics(pe_args, dll),
         checksum: pe_args.release,
@@ -278,7 +280,7 @@ pub fn finish<'link>(
         excluded_symbols,
         excluded_libraries: pe_args.excluded_libraries.clone(),
         exports: explicit_exports,
-        large_address_aware: pe_args.large_address_aware,
+        large_address_aware: pe_args.large_address_aware.unwrap_or(!i386),
         allow_multiple_definition,
         // An incremental link keeps what /OPT:REF would drop, so a later
         // edit may call anything its linked members define and patch.
@@ -290,13 +292,19 @@ pub fn finish<'link>(
         ..Default::default()
     };
     if let Some(image_base) = image_base {
+        ensure!(
+            !i386 || image_base <= u64::from(u32::MAX),
+            "image base {image_base:#x} does not fit a 32-bit image"
+        );
         opts.image_base = image_base;
     } else if dll && pe_args.auto_image_base && !pe_args.lld_link {
-        opts.image_base = auto_image_base(&output.to_string_lossy());
+        opts.image_base = auto_image_base(&output.to_string_lossy(), i386);
     } else if dll {
-        // The 64-bit DLL default of lld-link and GNU ld; EXEs keep
-        // 0x140000000.
-        opts.image_base = 0x1_8000_0000;
+        // The DLL defaults of lld-link and GNU ld; EXEs keep 0x140000000,
+        // or 0x400000 for i386.
+        opts.image_base = if i386 { 0x1000_0000 } else { 0x1_8000_0000 };
+    } else if i386 {
+        opts.image_base = 0x40_0000;
     }
     for name in lld_options::missing_order_symbols(&objects, &pe_args.order) {
         warnings.push(format!("/order: missing symbol: {name} [LNK4037]"));
@@ -477,7 +485,7 @@ fn spare_initializers(machine: u16) -> Vec<u8> {
 /// GNU ld's `--enable-auto-image-base` for a 64-bit DLL: a hash of the
 /// output name as the command line gave it, in 64 KiB steps above
 /// 0x1c0000000, so DLLs built alike rarely ask for the same base.
-fn auto_image_base(output: &str) -> u64 {
+fn auto_image_base(output: &str, i386: bool) -> u64 {
     let mut hash: u64 = 0;
     let mut len: u64 = 0;
     for &c in output.as_bytes() {
@@ -488,7 +496,12 @@ fn auto_image_base(output: &str) -> u64 {
     }
     hash = hash.wrapping_add(len + (len << 17));
     hash ^= hash >> 2;
-    0x1_c000_0000 + ((hash << 16) & 0x1_ffff_0000)
+    // GNU ld's pe.em and pep.em: the 32-bit range is smaller.
+    if i386 {
+        0x6130_0000 + ((hash << 16) & 0x0ffc_0000)
+    } else {
+        0x1_c000_0000 + ((hash << 16) & 0x1_ffff_0000)
+    }
 }
 
 #[cfg(test)]
@@ -496,9 +509,9 @@ mod tests {
     #[test]
     fn auto_image_base_matches_gnu_ld() {
         // Bases x86_64-w64-mingw32-ld 2.42 gave these output names.
-        assert_eq!(super::auto_image_base("nd-ld.dll"), 0x3_8404_0000);
+        assert_eq!(super::auto_image_base("nd-ld.dll", false), 0x3_8404_0000);
         assert_eq!(
-            super::auto_image_base("/tmp/mingw/sub-name.dll"),
+            super::auto_image_base("/tmp/mingw/sub-name.dll", false),
             0x3_b4a6_0000
         );
     }

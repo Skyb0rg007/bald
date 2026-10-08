@@ -234,6 +234,16 @@ pub fn load<'link>(
     }
     paths = object_paths;
     datas = object_datas;
+    // 32-bit x86 decorates C names with a leading underscore; the entry is
+    // spelled so (see `i386_entry`).
+    let i386 = pe_args.machine == Some(bald_coff_types::IMAGE_FILE_MACHINE_I386)
+        || datas.iter().any(|data| {
+            bald_coff::is_coff(data)
+                && data.get(..2) == Some(&bald_coff_types::IMAGE_FILE_MACHINE_I386.to_le_bytes())
+        });
+    if i386 && !pe_args.no_entry {
+        entry = i386_entry(&entry, requested_entry == "_start", dll, pe_args.lld_link);
+    }
     let mut lazy = inputs::expand_whole_archives(&mut paths, &mut datas, object_modes, |path| {
         mmap_input(input_context, path)
             .with_context(|| format!("cannot read thin archive member {}", path.display()))
@@ -316,7 +326,7 @@ pub fn load<'link>(
             // lazy archive symbols. Do this before discovering more CRT
             // libraries: pulling mainCRTStartup for a wmain application
             // otherwise creates an unresolved reference to main.
-            let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache);
+            let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
             let startup = if is_gui_subsystem(pe_args.subsystem.as_deref())
                 || (lld_link_inference && infer_subsystem(dll, mains) == Some(SUBSYSTEM_GUI))
             {
@@ -330,8 +340,13 @@ pub fn load<'link>(
             } else {
                 "mainCRTStartup"
             };
+            let startup = if i386 {
+                format!("_{startup}")
+            } else {
+                startup.to_owned()
+            };
             if entry != startup {
-                entry = startup.to_owned();
+                entry = startup;
                 // Rebuild liveness so the previously guessed CRT member does
                 // not survive solely because it was the old entry root.
                 continue;
@@ -424,7 +439,7 @@ pub fn load<'link>(
     // lld-link infers a missing /SUBSYSTEM from the entry functions defined,
     // lazily or not.
     let subsystem = if lld_link_inference {
-        let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache);
+        let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
         infer_subsystem(dll, mains)
     } else {
         None
@@ -475,10 +490,14 @@ pub fn load<'link>(
 fn main_definitions(
     eager: &mut Option<[bool; 4]>,
     cache: &bald_pe_extract_types::ExtractionCache<'_>,
+    i386: bool,
 ) -> [bool; 4] {
-    const NAMES: [&[u8]; 4] = [b"main", b"wmain", b"WinMain", b"wWinMain"];
+    const PLAIN: [&[u8]; 4] = [b"main", b"wmain", b"WinMain", b"wWinMain"];
+    // i386's cdecl and stdcall spellings.
+    const I386: [&[u8]; 4] = [b"_main", b"_wmain", b"_WinMain@16", b"_wWinMain@16"];
+    let names = if i386 { I386 } else { PLAIN };
     let eager = eager.get_or_insert_with(|| {
-        NAMES.map(|name| {
+        names.map(|name| {
             cache.object_slots.iter().any(|&slot| {
                 let object = &cache.objects[&(slot, u64::MAX)];
                 object.symbols.iter().any(|symbol| {
@@ -490,7 +509,7 @@ fn main_definitions(
         })
     });
     let mut found = *eager;
-    for (found, name) in found.iter_mut().zip(NAMES) {
+    for (found, name) in found.iter_mut().zip(names) {
         *found = *found
             || cache
                 .names
@@ -510,5 +529,20 @@ fn infer_subsystem(dll: bool, [main, wmain, win_main, w_win_main]: [bool; 4]) ->
         Some(SUBSYSTEM_CONSOLE)
     } else {
         None
+    }
+}
+
+/// The entry of a 32-bit x86 link, which decorates C names with `_`. A
+/// default entry (`defaulted`) is the CRT's: GNU ld's `_` plus its name, with
+/// `@12` for a DLL's stdcall entry; lld-link's MSVC CRT names its DLL entry
+/// `__DllMainCRTStartup@12`. A named entry is GNU ld's verbatim and
+/// lld-link's decorated.
+fn i386_entry(entry: &str, defaulted: bool, dll: bool, lld_link: bool) -> String {
+    match (defaulted, dll, lld_link) {
+        (true, true, true) => "__DllMainCRTStartup@12".to_owned(),
+        (true, true, false) => "_DllMainCRTStartup@12".to_owned(),
+        (false, _, false) => entry.to_owned(),
+        _ if entry.starts_with('?') => entry.to_owned(),
+        _ => format!("_{entry}"),
     }
 }

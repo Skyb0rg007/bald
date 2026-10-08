@@ -61,6 +61,8 @@ pub struct Idata {
     pub iat_size: u64,
     /// Imported symbol name → its IAT slot offset within `.idata`.
     pub slot_off: FxHashMap<String, u64>,
+    /// Bytes per lookup and address entry: 8 in a PE32+ image, 4 in PE32.
+    pub entry: u64,
     dlls: Vec<DllPlan>,
 }
 
@@ -99,6 +101,7 @@ fn plan_at(
     dir_size: u64,
     ilt_off: u64,
     iat_off: u64,
+    entry: u64,
 ) -> DiagnosticResult<Idata> {
     let mut ilt_cur = ilt_off;
     let mut iat_cur = iat_off;
@@ -107,12 +110,12 @@ fn plan_at(
     for (dll, imps) in groups {
         let dll_ilt_off = ilt_cur;
         let dll_iat_off = iat_cur;
-        ilt_cur = add(ilt_cur, bytes_for(imps.len(), 1, 8)?)?;
+        ilt_cur = add(ilt_cur, bytes_for(imps.len(), 1, entry)?)?;
         for imp in imps {
             slot_off.insert(imp.symbol.clone(), iat_cur);
-            iat_cur = add(iat_cur, 8)?;
+            iat_cur = add(iat_cur, entry)?;
         }
-        iat_cur = add(iat_cur, 8)?; // null terminator
+        iat_cur = add(iat_cur, entry)?; // null terminator
         dlls.push(DllPlan {
             name: dll.clone(),
             ilt_off: dll_ilt_off,
@@ -158,6 +161,7 @@ fn plan_at(
         iat_off,
         iat_size,
         slot_off,
+        entry,
         dlls,
     })
 }
@@ -165,12 +169,12 @@ fn plan_at(
 /// Plan the `.idata` layout: import directory, then per-DLL ILTs, then all
 /// IATs contiguously (so the IAT data directory can span them), then the
 /// hint/name entries and DLL-name strings.
-pub fn plan(needed: &[Needed]) -> bald_error::Result<Idata> {
-    plan_inner(needed)
+pub fn plan(needed: &[Needed], entry: u64) -> bald_error::Result<Idata> {
+    plan_inner(needed, entry)
         .map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
 }
 
-fn plan_inner(needed: &[Needed]) -> DiagnosticResult<Idata> {
+fn plan_inner(needed: &[Needed], entry: u64) -> DiagnosticResult<Idata> {
     // An import-free image has no import table at all. A single zero
     // descriptor is a terminator for a non-empty table, not an empty table in
     // its own right; advertising it also leaves a non-zero IAT RVA with size
@@ -183,6 +187,7 @@ fn plan_inner(needed: &[Needed]) -> DiagnosticResult<Idata> {
             iat_off: 0,
             iat_size: 0,
             slot_off: FxHashMap::default(),
+            entry,
             dlls: Vec::new(),
         });
     }
@@ -192,10 +197,10 @@ fn plan_inner(needed: &[Needed]) -> DiagnosticResult<Idata> {
     let dir_size = bytes_for(groups.len(), 1, 20)?;
     let ilt_off = dir_size;
     let ilt_size = groups.iter().try_fold(0u64, |size, (_, imports)| {
-        add(size, bytes_for(imports.len(), 1, 8)?)
+        add(size, bytes_for(imports.len(), 1, entry)?)
     })?;
     let iat_off = add(ilt_off, ilt_size)?;
-    plan_at(&groups, 0, dir_size, ilt_off, iat_off)
+    plan_at(&groups, 0, dir_size, ilt_off, iat_off, entry)
 }
 
 /// Plan short-import records inside an existing traditional `.idata` output
@@ -208,8 +213,9 @@ pub fn plan_mixed(
     dir_off: u64,
     iat_off: u64,
     body_off: u64,
+    entry: u64,
 ) -> bald_error::Result<Idata> {
-    plan_mixed_inner(needed, dir_off, iat_off, body_off)
+    plan_mixed_inner(needed, dir_off, iat_off, body_off, entry)
         .map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
 }
 
@@ -218,10 +224,11 @@ fn plan_mixed_inner(
     dir_off: u64,
     iat_off: u64,
     body_off: u64,
+    entry: u64,
 ) -> DiagnosticResult<Idata> {
     let groups = group(needed);
     let dir_size = bytes_for(groups.len(), 1, 20)?;
-    plan_at(&groups, dir_off, dir_size, body_off, iat_off)
+    plan_at(&groups, dir_off, dir_size, body_off, iat_off, entry)
 }
 
 /// Serialize the planned `.idata` at image RVA `rva`, storing hints from
@@ -322,27 +329,34 @@ fn visit_writes<'a>(
         for (import_index, import) in dll.imports.iter().enumerate() {
             let entry_offset = u64::try_from(import_index)
                 .ok()
-                .and_then(|index| index.checked_mul(8))
+                .and_then(|index| index.checked_mul(idata.entry))
                 .ok_or_else(|| invariant("PE import entry offset overflows u64"))?;
             let ilt = checked_range(
                 add(dll.ilt_off, entry_offset)?,
-                8,
+                idata.entry as usize,
                 planned_size,
                 "lookup entry",
             )?;
             let iat = checked_range(
                 add(dll.iat_off, entry_offset)?,
-                8,
+                idata.entry as usize,
                 planned_size,
                 "address entry",
             )?;
+            // The ordinal flag is the entry's top bit, 31 in a PE32 image.
+            let ordinal_flag = 1u64 << (idata.entry * 8 - 1);
             let entry = if import.by_ordinal {
-                (1u64 << 63) | u64::from(import.hint)
+                ordinal_flag | u64::from(import.hint)
             } else {
                 u64::from(encoded_rva(rva, import.hint_name_off, "hint/name")?)
             };
-            visit(ValidatedWrite::U64(ilt, entry));
-            visit(ValidatedWrite::U64(iat, entry));
+            if idata.entry == 4 {
+                visit(ValidatedWrite::U32(ilt, entry as u32));
+                visit(ValidatedWrite::U32(iat, entry as u32));
+            } else {
+                visit(ValidatedWrite::U64(ilt, entry));
+                visit(ValidatedWrite::U64(iat, entry));
+            }
             if !import.by_ordinal {
                 let width = import
                     .name
@@ -436,7 +450,7 @@ mod tests {
 
     #[test]
     fn writes_named_and_ordinal_imports() {
-        let plan = plan(&imports()).unwrap();
+        let plan = plan(&imports(), 8).unwrap();
         let bytes = write(&plan, 0x1000).unwrap();
         assert_eq!(bytes.len(), usize::try_from(plan.size).unwrap());
 
@@ -470,7 +484,7 @@ mod tests {
 
     #[test]
     fn rejects_rva_overflow_without_touching_mixed_output() {
-        let plan = plan(&imports()).unwrap();
+        let plan = plan(&imports(), 8).unwrap();
         let mut bytes = vec![0xa5; usize::try_from(plan.size).unwrap()];
         let before = bytes.clone();
         let error = write_into(&plan, u64::from(u32::MAX), &mut bytes).unwrap_err();
@@ -480,11 +494,11 @@ mod tests {
 
     #[test]
     fn rejects_short_buffers_and_overflowing_mixed_plans() {
-        let plan = plan(&imports()).unwrap();
+        let plan = plan(&imports(), 8).unwrap();
         let error = write_into(&plan, 0, &mut []).unwrap_err();
         assert!(error.to_string().contains("buffer"), "{error}");
 
-        let error = plan_mixed(&imports(), u64::MAX, 0, 0)
+        let error = plan_mixed(&imports(), u64::MAX, 0, 0, 8)
             .err()
             .expect("overflowing mixed plan should fail");
         assert!(error.to_string().contains("overflows u64"), "{error}");
@@ -492,7 +506,7 @@ mod tests {
 
     #[test]
     fn empty_import_set_has_no_table() {
-        let plan = plan(&[]).unwrap();
+        let plan = plan(&[], 8).unwrap();
         assert_eq!((plan.size, plan.dir_size, plan.iat_size), (0, 0, 0));
         assert!(write(&plan, u64::MAX).unwrap().is_empty());
     }

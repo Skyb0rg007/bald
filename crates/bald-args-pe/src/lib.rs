@@ -84,7 +84,8 @@ pub struct PeArgs {
     pub exports: Vec<String>,
     /// Module-definition inputs named explicitly with `/DEF:<path>`.
     pub definitions: Vec<PathBuf>,
-    pub large_address_aware: bool,
+    /// None: the target's default (on for 64-bit images, off for i386).
+    pub large_address_aware: Option<bool>,
     /// `-nostdlib`: suppress libraries requested by COFF `/DEFAULTLIB:`
     /// directives.
     pub no_default_libraries: bool,
@@ -207,7 +208,7 @@ impl Default for PeArgs {
             excluded_libraries: Vec::new(),
             exports: Vec::new(),
             definitions: Vec::new(),
-            large_address_aware: true,
+            large_address_aware: None,
             no_default_libraries: false,
             lld_link: false,
             terminal_server_aware: None,

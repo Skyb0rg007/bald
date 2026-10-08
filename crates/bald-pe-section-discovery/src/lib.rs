@@ -43,7 +43,16 @@ pub fn discover<'a>(
                     pl[si].dropped = true;
                     continue;
                 }
-                let cn = canonical(o.section_name_at(si));
+                let (cn, mut key) = gnu_placement(o.section_name_at(si)).unwrap_or((
+                    canonical(o.section_name_at(si)),
+                    u64::from_be_bytes(sh.name),
+                ));
+                // crtend's `.eh_frame` opens with the table's zero
+                // terminator: last, wherever its object falls among archive
+                // members (GNU ld keeps the command line's order).
+                if cn == b".eh_frame" && o.section_data(sh).starts_with(&[0, 0, 0, 0]) {
+                    key = u64::MAX;
+                }
                 let idx = match out_index.get(cn) {
                     Some(&idx) => idx,
                     None => {
@@ -77,7 +86,7 @@ pub fn discover<'a>(
                 };
                 let input = InputSectionRef::from_indices_unchecked(oi, si);
                 if !folds.contains_key(&input) {
-                    contributions.push((input, idx, u64::from_be_bytes(sh.name)));
+                    contributions.push((input, idx, key));
                 }
             }
             (outsecs, names, pl, contributions)
@@ -129,4 +138,41 @@ pub fn discover<'a>(
         placements,
         contributions,
     }
+}
+
+/// GNU ld's default PE script places sections GCC names in the ELF style:
+/// the output section, and a sort key for the contribution (a name key, or
+/// one of the two below). `None` leaves the COFF `$` grouping to decide.
+fn gnu_placement(name: &[u8]) -> Option<(&'static [u8], u64)> {
+    // Every `.eh_frame*` in input order: crtbegin's opens the table and
+    // crtend's zero terminates it, the per-function fragments between.
+    const INPUT_ORDER: u64 = u64::from_be_bytes(*b".eh_fram");
+    // After the rest of `.text`, as the script ends it.
+    const LAST: u64 = u64::MAX;
+    let key = || {
+        let mut bytes = [0u8; 8];
+        let n = name.len().min(8);
+        bytes[..n].copy_from_slice(&name[..n]);
+        u64::from_be_bytes(bytes)
+    };
+    let prefixed = |prefix: &[u8]| name.starts_with(prefix);
+    Some(if prefixed(b".text.") || prefixed(b".gnu.linkonce.t.") {
+        (b".text", key())
+    } else if prefixed(b".gcc_except_table") || name == b".gcc_exc" {
+        (b".text", LAST)
+    } else if name == b".ctor" || prefixed(b".ctors.") {
+        (b".ctors", key())
+    } else if name == b".dtor" || prefixed(b".dtors.") {
+        (b".dtors", key())
+    } else if prefixed(b".eh_frame") {
+        (b".eh_frame", INPUT_ORDER)
+    } else if prefixed(b".pdata.") {
+        (b".pdata", key())
+    } else if prefixed(b".xdata.") {
+        (b".xdata", key())
+    } else if name == b".data2" || name == b".jcr" {
+        (b".data", key())
+    } else {
+        return None;
+    })
 }

@@ -6,6 +6,7 @@ use bald_binary_read::{FixedRecord, FixedRecordTable};
 
 const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
+const IMAGE_FILE_MACHINE_I386: u16 = 0x14C;
 
 pub fn is_archive(data: &[u8]) -> bool {
     data.starts_with(ARCHIVE_MAGIC) || data.starts_with(THIN_MAGIC)
@@ -237,7 +238,10 @@ struct ShortImportRef<'a> {
 fn parse_short_import_ref(body: &[u8]) -> Result<ShortImportRef<'_>> {
     let header = FixedRecord::<20>::at(body, 0).context("short import member too small")?;
     let machine = header.u16_le::<6>();
-    if !matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64) {
+    if !matches!(
+        machine,
+        IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64 | IMAGE_FILE_MACHINE_I386
+    ) {
         return Err(bald_error::unsupported(format!(
             "unsupported short-import machine {machine:#06x}"
         )));

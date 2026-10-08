@@ -162,8 +162,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             }
             pe.exports.push(value.to_string());
         }
-        "--large-address-aware" => pe.large_address_aware = true,
-        "--disable-large-address-aware" => pe.large_address_aware = false,
+        "--large-address-aware" => pe.large_address_aware = Some(true),
+        "--disable-large-address-aware" => pe.large_address_aware = Some(false),
         "--enable-auto-import" => pe.auto_import = true,
         "--disable-auto-import" => {
             pe.auto_import = false;

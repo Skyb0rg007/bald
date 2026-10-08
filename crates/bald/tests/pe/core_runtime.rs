@@ -484,3 +484,65 @@ fn mingw_gcc_dll_links_like_gnu_ld() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "5 7\r\n");
 }
+
+/// Run `gcc`'s own link line for `args` in `dir`, with bald as the linker.
+fn gcc_link_with_bald(gcc: &str, dir: &Path, args: &[&str]) {
+    let out = Command::new(gcc)
+        .current_dir(dir)
+        .arg("-###")
+        .args(args)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr);
+    let line = text
+        .lines()
+        .find(|l| l.contains("collect2"))
+        .expect("gcc -### shows the link line");
+    let words: Vec<&str> = line
+        .split_whitespace()
+        .map(|w| w.trim_matches('"'))
+        .filter(|w| !w.starts_with("-plugin") && !w.ends_with("liblto_plugin.so"))
+        .collect();
+    run(Command::new(bald_executable())
+        .current_dir(dir)
+        .args(&words[1..]));
+}
+
+#[test]
+fn mingw_i386_cxx_program_runs() {
+    let gcc = "i686-w64-mingw32-g++";
+    let have = Command::new(gcc)
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !have || (cfg!(not(windows)) && Command::new("wine").arg("--version").output().is_err()) {
+        eprintln!("skipping: i686 mingw-w64 and/or a PE runner not installed");
+        return;
+    }
+    // A 32-bit x86 C++ program through MinGW's own link line: decorated
+    // names, PE32 headers and imports, i386 relocations, global
+    // constructors, thread-locals, and DWARF unwinding through `.eh_frame`.
+    let t = P::new();
+    std::fs::write(
+        t.path("x.cc"),
+        "#include <cstdio>\n#include <stdexcept>\n#include <string>\n\
+         struct G { int v; G() : v(7) {} };\nstatic G g;\nthread_local int tl = 5;\n\
+         static int deep(int n) { if (n == 0) throw std::runtime_error(\"boom\"); return deep(n - 1); }\n\
+         int main() {\n  int score = 0;\n\
+           try { deep(4); } catch (const std::exception& e) { if (std::string(e.what()) == \"boom\") score++; }\n\
+           tl += 1;\n  std::printf(\"g=%d tl=%d score=%d\\n\", g.v, tl, score);\n  return 0;\n}\n",
+    )
+    .unwrap();
+    run(Command::new(gcc)
+        .current_dir(t.dir.path())
+        .args(["-O2", "-c", "x.cc"]));
+    gcc_link_with_bald(gcc, t.dir.path(), &["-static", "x.o", "-o", "x.exe"]);
+    assert_eq!(header_field(&t.path("x.exe"), "Magic"), "0x10B");
+    let out = pe_command(&t.path("x.exe"))
+        .expect("PE runner")
+        .env("WINEPREFIX", t.path("wineprefix"))
+        .current_dir(t.dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "g=7 tl=6 score=1\r\n");
+}

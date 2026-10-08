@@ -41,11 +41,21 @@ pub fn plan<'a>(
 
     // GNU/MinGW's `__main` expects sentinel-terminated constructor and
     // destructor lists even when the input contributions themselves are empty.
+    // i386's lists hold 4-byte pointers, under the decorated names.
+    let i386 = objects
+        .iter()
+        .any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386);
+    let (ctor, dtor): (&'static [u8], &'static [u8]) = if i386 {
+        (b"___CTOR_LIST__", b"___DTOR_LIST__")
+    } else {
+        (b"__CTOR_LIST__", b"__DTOR_LIST__")
+    };
+    let width = if i386 { 4 } else { 8 };
     let ctor_list_out = references_ctor_list
-        .then(|| synthesize_runtime_list(sections, &mut defined, b".ctors", b"__CTOR_LIST__"))
+        .then(|| synthesize_runtime_list(sections, &mut defined, b".ctors", ctor, width))
         .flatten();
     let dtor_list_out = references_dtor_list
-        .then(|| synthesize_runtime_list(sections, &mut defined, b".dtors", b"__DTOR_LIST__"))
+        .then(|| synthesize_runtime_list(sections, &mut defined, b".dtors", dtor, width))
         .flatten();
     let (common_place, common_out) = allocate_commons(objects, sections, &mut defined)?;
 
@@ -83,9 +93,10 @@ fn collect_definitions<'a>(
                         defined.push((object.symbol_name(symbol), ()));
                     }
                 } else if symbol.section_number == IMAGE_SYM_UNDEFINED {
+                    // i386 spells the C names with one more underscore.
                     match object.symbol_name(symbol) {
-                        b"__CTOR_LIST__" => ctor = true,
-                        b"__DTOR_LIST__" => dtor = true,
+                        b"__CTOR_LIST__" | b"___CTOR_LIST__" => ctor = true,
+                        b"__DTOR_LIST__" | b"___DTOR_LIST__" => dtor = true,
                         _ => {}
                     }
                 }
@@ -131,10 +142,10 @@ fn synthesize_runtime_list<'a>(
     defined: &mut NameMap<'a, ()>,
     section_name: &'static [u8],
     symbol_name: &'static [u8],
+    width: u64,
 ) -> Option<OutputSectionId> {
-    if defined.contains_key(symbol_name) {
-        return None;
-    }
+    // As in GNU ld's script, the linker's list takes precedence over an
+    // input's definition (libgcc's `_ctors.o` defines one in `.bss`).
     let index = output_section(
         sections,
         section_name,
@@ -145,13 +156,13 @@ fn synthesize_runtime_list<'a>(
     for object_placements in &mut sections.placements {
         for placement in object_placements {
             if !placement.dropped && placement.out == index {
-                placement.off += 8;
+                placement.off += width;
             }
         }
     }
     let output = &mut sections.outsecs[index.index()];
-    output.size += 16;
-    output.align = output.align.max(8);
+    output.size += 2 * width;
+    output.align = output.align.max(width);
     output.chars |= IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE;
     output.has_raw = true;
     defined.insert(symbol_name, ());

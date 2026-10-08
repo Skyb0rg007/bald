@@ -220,7 +220,14 @@ fn link_output<'a>(
         &section_numbers,
     )?;
     phase("pe-image-relocate");
-    image::write_imports(&mut file, &prepared, &import_addresses)?;
+    let i386 = opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
+    let i386_base = i386.then_some(opts.image_base);
+    base_relocations.extend(image::write_imports(
+        &mut file,
+        &prepared,
+        &import_addresses,
+        i386_base,
+    )?);
     base_relocations.extend(image::write_delay_imports(
         &mut file,
         &prepared,
@@ -240,10 +247,17 @@ fn link_output<'a>(
     )?;
     let exception_directory = metadata::exception_directory(&mut file, &prepared)?;
     section_attributes::apply(objects, &mut prepared.outsecs)?;
+    // IMAGE_TLS_DIRECTORY: 40 bytes, or 24 in a 32-bit x86 image, whose C
+    // name for it has one more underscore.
+    let (tls_name, tls_size): (&[u8], u64) = if i386 {
+        (b"__tls_used", 24)
+    } else {
+        (b"_tls_used", 40)
+    };
     let tls_directory = symbols
         .definitions
-        .get(b"_tls_used".as_slice())
-        .map_or([0, 0], |definition| [definition.rva, 40]);
+        .get(tls_name)
+        .map_or([0, 0], |definition| [definition.rva, tls_size]);
     let entry_rva = match symbols.definitions.get(opts.entry.as_bytes()) {
         Some(definition) => definition.rva,
         None if opts.dll && !opts.require_entry => 0,

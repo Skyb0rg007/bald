@@ -234,10 +234,16 @@ fn add_synthetic_definitions<'a>(definitions: &mut NameMap<'a, Def>, prepared: &
         .or_else(|| prepared.order.first().map(|&out| (out, 0, 0)));
     if let Some((out, offset, size)) = bounds {
         let start = prepared.outsecs[out.index()].rva + offset;
+        // Both the 64-bit C spelling and i386's, with its leading underscore.
         for (name, rva) in [
             (b"__RUNTIME_PSEUDO_RELOC_LIST__".as_slice(), start),
+            (b"___RUNTIME_PSEUDO_RELOC_LIST__".as_slice(), start),
             (
                 b"__RUNTIME_PSEUDO_RELOC_LIST_END__".as_slice(),
+                start + size,
+            ),
+            (
+                b"___RUNTIME_PSEUDO_RELOC_LIST_END__".as_slice(),
                 start + size,
             ),
         ] {
@@ -257,10 +263,12 @@ fn add_synthetic_definitions<'a>(definitions: &mut NameMap<'a, Def>, prepared: &
     for (name, out) in [
         (b"__CTOR_LIST__".as_slice(), prepared.ctor_list_out),
         (b"__DTOR_LIST__".as_slice(), prepared.dtor_list_out),
+        (b"___CTOR_LIST__".as_slice(), prepared.ctor_list_out),
+        (b"___DTOR_LIST__".as_slice(), prepared.dtor_list_out),
     ] {
+        // The linker's list wins over an input's (see GNU ld's script).
         if let Some(out) = out {
-            definitions
-                .insert_if_absent(name, Def::synthetic(prepared.outsecs[out.index()].rva, out));
+            definitions.insert(name, Def::synthetic(prepared.outsecs[out.index()].rva, out));
         }
     }
 }

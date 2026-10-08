@@ -600,7 +600,8 @@ pub fn parse_dylib_version(v: &str) -> Result<u32> {
 /// inputs must then have; `i386pep` is not an ELF target.
 pub fn check_emulation(emu: &str) -> Result<Option<bool>> {
     match emu {
-        "i386pep" => Ok(None),
+        // GNU ld's PE emulations, for MinGW's 64-bit and 32-bit x86.
+        "i386pep" | "i386pe" => Ok(None),
         "elf_x86_64" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386"
         | "elf64loongarch" | "elf32loongarch" | "armelf_linux_eabi" | "armelf" | "armelf_linux"
         | "elf64lppc" => Ok(Some(false)),

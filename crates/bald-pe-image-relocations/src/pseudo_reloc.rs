@@ -155,9 +155,10 @@ impl Table<'_> {
         };
         ensure!(
             self.entries.is_empty()
-                || symbols
-                    .definitions
-                    .contains_key(b"_pei386_runtime_relocator"),
+                // i386 spells the C name with a leading underscore.
+                || [b"_pei386_runtime_relocator".as_slice(), b"__pei386_runtime_relocator"]
+                    .iter()
+                    .any(|name| symbols.definitions.contains_key(name)),
             "auto-import requires the MinGW runtime function `_pei386_runtime_relocator`"
         );
         let start = usize::try_from(prepared.outsecs[out.index()].file_off + offset)?;

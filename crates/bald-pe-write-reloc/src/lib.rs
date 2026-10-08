@@ -1,19 +1,21 @@
-//! AMD64 and ARM64 PE relocation application.
+//! AMD64, ARM64 and i386 PE relocation application.
 
 use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
 use bald_coff_types::{
-    IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ABSOLUTE, IMAGE_REL_AMD64_ADDR32,
-    IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_ADDR64, IMAGE_REL_AMD64_REL32,
-    IMAGE_REL_AMD64_REL32_1, IMAGE_REL_AMD64_REL32_2, IMAGE_REL_AMD64_REL32_3,
-    IMAGE_REL_AMD64_REL32_4, IMAGE_REL_AMD64_REL32_5, IMAGE_REL_AMD64_SECREL,
-    IMAGE_REL_AMD64_SECTION, IMAGE_REL_ARM64_ABSOLUTE, IMAGE_REL_ARM64_ADDR32,
-    IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_ADDR64, IMAGE_REL_ARM64_BRANCH14,
-    IMAGE_REL_ARM64_BRANCH19, IMAGE_REL_ARM64_BRANCH26, IMAGE_REL_ARM64_PAGEBASE_REL21,
-    IMAGE_REL_ARM64_PAGEOFFSET_12A, IMAGE_REL_ARM64_PAGEOFFSET_12L, IMAGE_REL_ARM64_REL21,
-    IMAGE_REL_ARM64_REL32, IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECREL_HIGH12A,
-    IMAGE_REL_ARM64_SECREL_LOW12A, IMAGE_REL_ARM64_SECREL_LOW12L, IMAGE_REL_ARM64_SECTION,
-    IMAGE_SYM_ABSOLUTE, Symbol, SymbolId,
+    IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ABSOLUTE,
+    IMAGE_REL_AMD64_ADDR32, IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_ADDR64,
+    IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_1, IMAGE_REL_AMD64_REL32_2,
+    IMAGE_REL_AMD64_REL32_3, IMAGE_REL_AMD64_REL32_4, IMAGE_REL_AMD64_REL32_5,
+    IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION, IMAGE_REL_ARM64_ABSOLUTE,
+    IMAGE_REL_ARM64_ADDR32, IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_ADDR64,
+    IMAGE_REL_ARM64_BRANCH14, IMAGE_REL_ARM64_BRANCH19, IMAGE_REL_ARM64_BRANCH26,
+    IMAGE_REL_ARM64_PAGEBASE_REL21, IMAGE_REL_ARM64_PAGEOFFSET_12A, IMAGE_REL_ARM64_PAGEOFFSET_12L,
+    IMAGE_REL_ARM64_REL21, IMAGE_REL_ARM64_REL32, IMAGE_REL_ARM64_SECREL,
+    IMAGE_REL_ARM64_SECREL_HIGH12A, IMAGE_REL_ARM64_SECREL_LOW12A, IMAGE_REL_ARM64_SECREL_LOW12L,
+    IMAGE_REL_ARM64_SECTION, IMAGE_REL_I386_ABSOLUTE, IMAGE_REL_I386_DIR32, IMAGE_REL_I386_DIR32NB,
+    IMAGE_REL_I386_REL32, IMAGE_REL_I386_SECREL, IMAGE_REL_I386_SECTION, IMAGE_SYM_ABSOLUTE,
+    Symbol, SymbolId,
 };
 use bald_output_field::Field;
 use bald_pe_write_plan::{
@@ -80,7 +82,10 @@ pub fn resolve_target(
     // Both spellings are conventional linker-defined symbols for the PE
     // image base. Their RVA is zero; absolute relocations add ImageBase in
     // `apply_reloc`, which produces the loader-visible virtual address.
-    if matches!(original, b"__ImageBase" | b"__image_base__") {
+    if matches!(
+        original,
+        b"__ImageBase" | b"___ImageBase" | b"__image_base__"
+    ) {
         return Ok(RelocTarget {
             absolute: false,
             rva: 0,
@@ -291,6 +296,9 @@ pub fn apply_reloc(
     if input.machine == IMAGE_FILE_MACHINE_ARM64 {
         return apply_reloc_arm64(file, input, base_relocs);
     }
+    if input.machine == IMAGE_FILE_MACHINE_I386 {
+        return apply_reloc_i386(file, input, base_relocs);
+    }
     let RelocInput {
         target_absolute: _,
         machine: _,
@@ -450,7 +458,75 @@ pub fn write_arm64_range_thunk(
     Ok(())
 }
 
+/// The i386 relocations: DIR32 (a virtual address, which the loader moves
+/// with a HIGHLOW base relocation), DIR32NB (an RVA), REL32 (from the end of
+/// the field), and the debug forms SECTION and SECREL.
+fn apply_reloc_i386(
+    file: &mut [u8],
+    input: RelocInput,
+    base_relocs: &mut Vec<(u64, u16)>,
+) -> Result<()> {
+    let RelocInput {
+        field,
+        rtype,
+        target_rva,
+        site_rva,
+        image_base,
+        ..
+    } = input;
+    match rtype {
+        IMAGE_REL_I386_ABSOLUTE => {}
+        IMAGE_REL_I386_DIR32 => {
+            let output = output_field::<4>(file, field)?;
+            let value = i128::from(output.read_signed_le())
+                + i128::from(target_rva)
+                + i128::from(image_base);
+            write_checked_u32(output, value, format_args!("i386 DIR32"))?;
+            base_relocs.push((site_rva, IMAGE_REL_BASED_HIGHLOW));
+        }
+        IMAGE_REL_I386_DIR32NB => {
+            let output = output_field::<4>(file, field)?;
+            let value = i128::from(output.read_signed_le()) + i128::from(target_rva);
+            write_checked_u32(output, value, format_args!("i386 DIR32NB"))?;
+        }
+        IMAGE_REL_I386_REL32 => {
+            let output = output_field::<4>(file, field)?;
+            let value = i128::from(output.read_signed_le()) + i128::from(target_rva)
+                - i128::from(site_rva)
+                - 4;
+            write_checked_i32(output, value, format_args!("i386 REL32"))?;
+        }
+        IMAGE_REL_I386_SECTION => apply_shared(file, input, base_relocs, SharedForm::Section)?,
+        IMAGE_REL_I386_SECREL => apply_shared(file, input, base_relocs, SharedForm::SecRel)?,
+        other => {
+            return Err(bald_error::unsupported(format!(
+                "unsupported i386 relocation type {other:#x}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn apply_absolute(file: &mut [u8], input: RelocInput) -> Result<()> {
+    if input.machine == IMAGE_FILE_MACHINE_I386 {
+        return match input.rtype {
+            IMAGE_REL_I386_DIR32 => {
+                let field = output_field::<4>(file, input.field)?;
+                let value = i128::from(field.read_signed_le()) + i128::from(input.target_rva);
+                write_checked_u32(field, value, format_args!("absolute DIR32"))
+            }
+            IMAGE_REL_I386_REL32 => {
+                let mut field = output_field::<4>(file, input.field)?;
+                let site = input.image_base.wrapping_add(input.site_rva + 4);
+                let value =
+                    (field.read_le() as u64).wrapping_add(input.target_rva.wrapping_sub(site));
+                field.write_le(value as u32);
+                Ok(())
+            }
+            0 => Ok(()),
+            other => bail!("unsupported relocation {other:#x} against an absolute PE symbol"),
+        };
+    }
     let arm64 = input.machine == IMAGE_FILE_MACHINE_ARM64;
     if (!arm64 && input.rtype == IMAGE_REL_AMD64_ADDR64)
         || (arm64 && input.rtype == IMAGE_REL_ARM64_ADDR64)

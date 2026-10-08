@@ -139,7 +139,7 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
             }
         }
         "wx" => state.common.fatal_warnings = boolean(value)?,
-        "largeaddressaware" => state.pe.large_address_aware = boolean(value)?,
+        "largeaddressaware" => state.pe.large_address_aware = Some(boolean(value)?),
         "cetcompat" => state.pe.cet_compat = boolean(value)?,
         "guard" => {
             for mode in required()?.to_ascii_lowercase().split(',') {

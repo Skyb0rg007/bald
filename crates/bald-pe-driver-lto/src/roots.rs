@@ -16,6 +16,8 @@ impl Roots<'_> {
             self.entry.to_owned(),
             "_tls_used".into(),
             "_load_config_used".into(),
+            "__tls_used".into(),
+            "__load_config_used".into(),
         ]);
         for value in self.exports {
             let export = parse_export(value.as_bytes(), "command line")?;

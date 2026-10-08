@@ -576,7 +576,7 @@ fn pe_optional_header_controls() {
     assert_eq!(pe.pe.out_implib.as_deref(), Some(Path::new("app.lib")));
     assert_eq!(pe.pe.output_def.as_deref(), Some(Path::new("app.def")));
     assert!(pe.pe.export_all_symbols);
-    assert!(!pe.pe.large_address_aware);
+    assert_eq!(pe.pe.large_address_aware, Some(false));
 }
 
 #[test]

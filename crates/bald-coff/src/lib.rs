@@ -12,10 +12,11 @@ use bald_error::{ErrorKind, ResultExt as _};
 use std::collections::HashMap;
 
 use bald_coff_types::{
-    FileHeader, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_UNKNOWN,
-    IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_LNK_INFO, IMAGE_SCN_LNK_REMOVE,
-    IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, ObjectHeader, Reloc, RelocationTable,
-    RelocationTableError, SYMBOL_SIZE, SectionHeader, Symbol, SymbolId, SymbolRecord,
+    FileHeader, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
+    IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_LNK_INFO,
+    IMAGE_SCN_LNK_REMOVE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, ObjectHeader,
+    Reloc, RelocationTable, RelocationTableError, SYMBOL_SIZE, SectionHeader, Symbol, SymbolId,
+    SymbolRecord,
 };
 
 /// A parsed COFF object: borrowed views over the mmapped file.
@@ -91,7 +92,10 @@ impl<'a> CoffObject<'a> {
         };
         if !matches!(
             header.machine,
-            IMAGE_FILE_MACHINE_UNKNOWN | IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
+            IMAGE_FILE_MACHINE_UNKNOWN
+                | IMAGE_FILE_MACHINE_AMD64
+                | IMAGE_FILE_MACHINE_ARM64
+                | IMAGE_FILE_MACHINE_I386
         ) {
             return Err(bald_error::unsupported(format!(
                 "{name}: unsupported COFF machine {:#06x}",
@@ -664,7 +668,7 @@ pub fn is_coff(data: &[u8]) -> bool {
             && data.len() >= 20
             && (matches!(
                 bald_binary_read::read_u16_le(data, 0),
-                Some(IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64)
+                Some(IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64 | IMAGE_FILE_MACHINE_I386)
             ) || (bald_binary_read::read_u16_le(data, 0) == Some(IMAGE_FILE_MACHINE_UNKNOWN)
                 && bald_binary_read::read_u16_le(data, 2).is_some_and(|n| n != 0xffff)
                 && bald_binary_read::read_u16_le(data, 16) == Some(0)
