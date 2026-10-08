@@ -239,7 +239,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     global.value = SymbolValue::resolved(address);
                     return Ok(None);
                 }
-                global.value = SymbolValue::resolved(
+                let value =
                     section_sym_value(object, reference, placed, outsecs, merge, self.deletions)
                         .with_context(|| {
                             format!(
@@ -247,8 +247,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 String::from_utf8_lossy(global.name),
                                 object.name
                             )
-                        })?,
-                );
+                        })?;
+                reserved_check(global.name, value)?;
+                global.value = SymbolValue::resolved(value);
                 // Referenced IFUNCs get a canonical .iplt stub address; the
                 // raw resolver address feeds the IRELATIVE record instead.
                 if symbol.sym_type() == STT_GNU_IFUNC
@@ -324,6 +325,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 origin: None,
             }),
             Definition::Absolute(value) => {
+                reserved_check(global.name, value)?;
                 global.value = SymbolValue::resolved(value);
                 self.prep.emit_symtab.then_some(GlobalOut {
                     symbol: Sym {
@@ -443,6 +445,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         _ => unreachable!(),
                     }
                 };
+                reserved_check(global.name, value)?;
                 global.value = SymbolValue::resolved(value);
                 self.prep.emit_symtab.then(|| GlobalOut {
                     symbol: Sym {
@@ -631,4 +634,16 @@ pub fn assign_bulk_copies(
         }
     }
     dynamic.metadata.copies = copies;
+}
+
+/// A symbol defined to the value bald marks deferred-undefined symbols with
+/// would read as undefined; say so instead.
+fn reserved_check(name: &[u8], value: u64) -> Result<()> {
+    if SymbolValue::is_reserved(value) {
+        anyhow::bail!(
+            "symbol `{}` is defined as {value:#x}, a value bald reserves internally",
+            String::from_utf8_lossy(name)
+        );
+    }
+    Ok(())
 }

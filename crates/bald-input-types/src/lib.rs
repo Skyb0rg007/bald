@@ -95,12 +95,22 @@ index_type!(
 pub struct SymbolValue(u64);
 
 impl SymbolValue {
-    const DEFERRED_UNDEFINED: u64 = u64::MAX;
+    /// The marker. Not all-ones, which `-1` and `~0` in a script or an
+    /// assembler `.set` produce: a non-canonical address on every 64-bit
+    /// target, which no section can be at and no 32-bit value can reach.
+    /// A symbol defined to exactly this is refused (`is_reserved`).
+    const DEFERRED_UNDEFINED: u64 = 0x8000_0000_0000_0001;
     pub const ZERO: Self = Self(0);
+
+    /// Whether a value collides with the deferred-undefined marker, which a
+    /// symbol can only reach by being defined to it outright.
+    #[inline]
+    pub const fn is_reserved(value: u64) -> bool {
+        value == Self::DEFERRED_UNDEFINED
+    }
 
     #[inline]
     pub const fn resolved(value: u64) -> Self {
-        debug_assert!(value != Self::DEFERRED_UNDEFINED);
         Self(value)
     }
 

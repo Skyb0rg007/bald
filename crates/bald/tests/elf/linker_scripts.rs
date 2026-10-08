@@ -1992,3 +1992,31 @@ fn section_addresses_from_expressions_stay_put() {
         assert_eq!(rodata(&ours_copy), rodata(&theirs), "{text}");
     }
 }
+
+#[test]
+fn all_ones_symbols_are_ordinary_values() {
+    if !x86_64_host() {
+        return;
+    }
+    // `~0` and `-1` are values like any other: a reference to one is
+    // resolved, not reported undefined (they once collided with the marker
+    // for deferred undefined symbols).
+    let mut t = TestDir::new();
+    t.compile(
+        "m.s",
+        ".globl _start\n_start:\n movabs $all_ones, %rax\n movabs $minus_one, %rbx\n\
+         mov $60, %eax\n xor %edi, %edi\n syscall\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "m.ld",
+        "all_ones = ~0; minus_one = -1;\n\
+         SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } }\n",
+    );
+    let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+    assert_eq!(symbol_value(&exe, "all_ones"), Some(u64::MAX));
+    assert_eq!(symbol_value(&exe, "minus_one"), Some(u64::MAX));
+    assert_eq!(run(&exe).status.code(), Some(0));
+}
