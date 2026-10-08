@@ -78,6 +78,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             section_start: opts.script.section_start,
             execute_only: opts.image.execute_only,
             spare_program_headers: opts.image.spare_program_headers,
+            headerless: opts.image.headerless,
             now: opts.dynamic.now,
             check_sections: opts.image.check_sections,
             control: opts.image.control,

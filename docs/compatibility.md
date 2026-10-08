@@ -69,9 +69,8 @@ their own sections below.
   `-z mark-plt` (DT_X86_64_PLT/PLTSZ/PLTENT, JUMP_SLOT addends naming the
   PLT entry, GLIBC_2.36 on libc); `-z start-stop-gc`; a shared library's
   own `.interp` gets PT_INTERP.
-- Every GNU ld `-z` keyword is accepted and acts as in ld except
-  `-z noreloc-overflow`, `-z execute-only` and `-z norelro-nonalloc`
-  (refused). `--sort-section=name|alignment` sorts the input sections of
+- Every GNU ld 2.42 `-z` keyword is accepted and acts as in ld except
+  `-z noreloc-overflow` (refused). `--sort-section=name|alignment` sorts the input sections of
   each output section, or rewrites a script's input descriptions by ld's
   rule.
 - An entry symbol nothing defines is ld's warning, not an error: a number
@@ -361,7 +360,13 @@ their own sections below.
   descending).
 - `--execute-only` (aarch64) makes text execute-only with ELF headers in
   their own readable segment; refused on other targets, as in lld.
-- `-Map`/`-M` link maps; `--oformat binary` writes the raw image.
+- `-Map`/`-M` link maps. `--oformat binary|ihex|srec` (or a script's
+  `OUTPUT_FORMAT`) writes the raw image, Intel HEX or S-records, laid out
+  as GNU ld lays out such an image: no headers loaded, ld's x86 code
+  separation and its RELRO page placement. The records break where ld's
+  do; a link with unwind tables differs only by the 4-byte `.eh_frame`
+  terminator bald writes. `-Ttext`/`--section-start` may name an address
+  below the default base (`-Ttext=0x7c00`).
 
 ### Output content (mold options)
 

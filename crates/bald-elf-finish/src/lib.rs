@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use bald_args_common::IcfArg;
-use bald_args_elf::LinkArgs;
+use bald_args_elf::{LinkArgs, RawFormat};
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_finish_resolution::{post_resolution, resolution};
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
@@ -695,14 +695,23 @@ pub fn finish_link_expanded<'link>(
     };
     let pending_unmap = written?;
     let input_pubs = input_pubs?;
-    // --oformat binary: the ELF that was just written is the source of the
-    // image, not the deliverable.
-    if args.elf.optimization.oformat_binary {
-        // Converted before the link publishes it, at its working file.
-        bald_output_binary::write_binary_image(
-            &output_transaction.resolve(&args.common.output),
-            &layout.sections.outsecs,
-        )?;
+    // A raw format: the ELF that was just written is the source of the
+    // image, not the deliverable. Converted before the link publishes it,
+    // at its working file.
+    let staged = output_transaction.resolve(&args.common.output);
+    let outsecs = &layout.sections.outsecs;
+    let placements = &layout.sections.placements;
+    let output_name = args.common.output.to_string_lossy();
+    match args.elf.optimization.oformat {
+        Some(RawFormat::Binary) => bald_output_binary::write_binary_image(&staged, outsecs)?,
+        Some(RawFormat::Ihex) => {
+            bald_output_records::write(&staged, None, &files, outsecs, placements)?
+        }
+        Some(RawFormat::Srec) => {
+            let name = Some(&*output_name);
+            bald_output_records::write(&staged, name, &files, outsecs, placements)?
+        }
+        None => {}
     }
     timer.phase("write");
     if args.elf.diagnostics.gdb_index || args.elf.diagnostics.separate_debug_file.is_some() {

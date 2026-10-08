@@ -17,7 +17,7 @@ use bald_args_common::{CommonArgs, Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{
     Bsymbolic, DiagnosticsArgs, DynamicArgs, ElfArgs, LayoutArgs, LinkingArgs, OptimizationArgs,
-    OrphanHandling, OutputKind, ScriptArgs, SectionOrder,
+    OrphanHandling, OutputKind, RawFormat, ScriptArgs, SectionOrder,
 };
 use bald_args_types::Args;
 
@@ -281,14 +281,21 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     ) {
         bald_script_sort_section::apply(sections, order == SectionOrder::SortByAlignment);
     }
+    // `OUTPUT_FORMAT(binary)` and the other raw formats choose the image,
+    // unless `--oformat` already did; they name no ELF target to check.
+    let targets = &mut state.script.script_targets;
+    let raw = targets.iter().find_map(|name| RawFormat::from_name(name));
+    targets.retain(|name| RawFormat::from_name(name).is_none());
+    state.optimization.oformat = state.optimization.oformat.or(raw);
     // ld builds `.eh_frame_hdr` only when asked (gcc asks for dynamic
     // links), and a replacing script lays out what ld's would.
     if !state.elf_layout.eh_frame_hdr_explicit
-        && state
-            .script
-            .script_sections
-            .as_ref()
-            .is_some_and(|sc| sc.insert().is_none())
+        && (state.optimization.oformat.is_some()
+            || state
+                .script
+                .script_sections
+                .as_ref()
+                .is_some_and(|sc| sc.insert().is_none()))
     {
         state.elf_layout.eh_frame_hdr = false;
     }
@@ -596,7 +603,7 @@ fn build_elf_args(
         balanced_order,
         call_graph_profile_sort,
         call_graph_order,
-        oformat_binary,
+        oformat,
         print_memory_usage,
         check_sections,
         emit_relocs,
@@ -740,7 +747,7 @@ fn build_elf_args(
             big_endian,
             arm_be8,
             emulation_big_endian,
-            oformat_binary,
+            oformat,
             print_memory_usage,
             emit_relocs,
             check_sections,

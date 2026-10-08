@@ -564,9 +564,10 @@ pub struct OptimizationArgs {
     /// The byte order the `-m` emulation names (`aarch64linuxb` is
     /// big-endian aarch64): the inputs must have it too.
     pub emulation_big_endian: Option<bool>,
-    /// `--oformat binary`: write the loadable image itself, laid out by load
-    /// address, as `objcopy -O binary` would.
-    pub oformat_binary: bool,
+    /// `--oformat binary|ihex|srec` (or a script's `OUTPUT_FORMAT`):
+    /// write the loadable image itself rather than an ELF around it, laid
+    /// out as GNU ld lays out such an image, with no headers to load.
+    pub oformat: Option<RawFormat>,
     /// `--print-memory-usage`: report how much of each MEMORY region the
     /// link spent.
     pub print_memory_usage: bool,
@@ -646,6 +647,29 @@ pub enum CetReport {
     None,
     Warning,
     Error,
+}
+
+/// A loadable image written without the ELF around it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RawFormat {
+    /// The bytes, laid out by load address (`objcopy -O binary`).
+    Binary,
+    /// Intel HEX records.
+    Ihex,
+    /// Motorola S-records.
+    Srec,
+}
+
+impl RawFormat {
+    /// The BFD target name, as `--oformat` and `OUTPUT_FORMAT` spell it.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "binary" => Self::Binary,
+            "ihex" => Self::Ihex,
+            "srec" => Self::Srec,
+            _ => return None,
+        })
+    }
 }
 
 /// `-z call-nop=`: the byte that pads `call *foo@GOTPCREL(%rip)` rewritten

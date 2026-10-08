@@ -436,3 +436,63 @@ fn sort_section_orders_input_sections_by_name_or_alignment() {
         assert_eq!(order(&args), "alpha mid zeta _start", "{args:?}");
     }
 }
+
+#[test]
+fn raw_output_formats_write_what_gnu_ld_writes() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    write(
+        &t,
+        "r.s",
+        ".text\n.globl _start\n_start: jmp _start\n.section .rodata,\"a\"\n\
+         msg: .ascii \"hello, ihex world\"\n.data\n.p2align 2\ncounter: .long 5\n",
+    );
+    output_ok(
+        Command::new("as")
+            .current_dir(t.dir.path())
+            .args(["r.s", "-o", "r.o"]),
+        "as",
+    );
+    let link = |args: &[&str], output: &str| {
+        output_ok(
+            Command::new(bald_executable())
+                .current_dir(t.dir.path())
+                .args(args)
+                .args(["r.o", "-o", output]),
+            "bald",
+        );
+        std::fs::read(t.path(output)).unwrap()
+    };
+    // GNU ld 2.42's files for this input: no headers are loaded, so `.text`
+    // starts at the base, and records break where ld's writes do.
+    assert_eq!(
+        String::from_utf8(link(&["--oformat", "ihex"], "r.hex")).unwrap(),
+        ":020000040040BA\r\n:02000000EBFE15\r\n:1010000068656C6C6F2C206968657820776F726CEE\r\n\
+         :01101000647B\r\n:0420140005000000C3\r\n:0400000500400000B7\r\n:00000001FF\r\n"
+    );
+    assert_eq!(
+        String::from_utf8(link(&["--oformat=srec"], "r.srec")).unwrap(),
+        "S0090000722E73726563A9\r\nS206400000EBFED0\r\n\
+         S21440100068656C6C6F2C206968657820776F726CA9\r\nS2054010106436\r\n\
+         S208402014050000007E\r\nS804400000BB\r\n"
+    );
+    // `-Ttext` below the default base, as a boot loader asks.
+    let image = link(&["-Ttext=0x7c00", "--oformat", "binary"], "r.bin");
+    assert_eq!(image.len(), 0x1418);
+    assert_eq!(&image[..2], &[0xeb, 0xfe]);
+    assert_eq!(&image[0x400..0x411], b"hello, ihex world");
+    assert_eq!(&image[0x1414..], &5u32.to_le_bytes());
+    // A script's OUTPUT_FORMAT(binary) asks for the same image.
+    write(
+        &t,
+        "boot.ld",
+        "OUTPUT_FORMAT(binary)\nSECTIONS { . = 0x7c00; .text : { *(.text) } \
+         .sig 0x7dfe : { SHORT(0xaa55) } }\n",
+    );
+    let boot = link(&["-T", "boot.ld"], "boot.bin");
+    assert_eq!(boot.len(), 512);
+    assert_eq!(&boot[..2], &[0xeb, 0xfe]);
+    assert_eq!(&boot[510..], &[0x55, 0xaa]);
+}

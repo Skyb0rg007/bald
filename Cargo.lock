@@ -929,6 +929,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-policy",
  "bald-output-prepopulate",
+ "bald-output-records",
  "bald-output-rel",
  "bald-output-rel-plan",
  "bald-output-unmap",
@@ -2008,6 +2009,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-assign-state",
  "bald-layout-bin-types",
+ "bald-layout-builtin-segments",
  "bald-layout-control",
  "bald-layout-dyn",
  "bald-layout-emit-relocs",
@@ -2392,6 +2394,21 @@ dependencies = [
  "bald-layout-dyn-select",
  "bald-layout-options",
  "bald-sframe",
+]
+
+[[package]]
+name = "bald-layout-builtin-segments"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-arithmetic",
+ "bald-elf",
+ "bald-error",
+ "bald-layout-control",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-user-placement",
 ]
 
 [[package]]
@@ -4969,6 +4986,17 @@ dependencies = [
  "libc",
  "memmap2",
  "tempfile",
+]
+
+[[package]]
+name = "bald-output-records"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
 ]
 
 [[package]]

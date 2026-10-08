@@ -355,6 +355,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         magic: args.elf.layout.magic,
         rosegment: args.elf.layout.rosegment,
         spare_program_headers: args.elf.layout.spare_program_headers,
+        headerless: args.elf.optimization.oformat.is_some(),
         memtag_mode: args.elf.optimization.memtag_mode,
         memtag_heap: args.elf.optimization.memtag_heap,
         memtag_stack: args.elf.optimization.memtag_stack,

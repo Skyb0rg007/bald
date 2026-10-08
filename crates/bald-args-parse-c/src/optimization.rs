@@ -142,12 +142,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         )),
         // A hash-table sizing hint only; it cannot change the linked image.
         s if s.starts_with("--hash-size=") => {}
-        // --oformat binary writes the image instead of an ELF around it;
-        // every other format name is the ELF bald already writes, and a
-        // name for another target is an error rather than a surprise.
-        "--oformat" => state.optimization.oformat_binary = check_oformat(next("--oformat")?)?,
+        // A raw format writes the image instead of an ELF around it; every
+        // other format name is the ELF bald already writes, and a name for
+        // another target is an error rather than a surprise.
+        "--oformat" => state.optimization.oformat = check_oformat(next("--oformat")?)?,
         s if s.starts_with("--oformat=") => {
-            state.optimization.oformat_binary = check_oformat(&s["--oformat=".len()..])?
+            state.optimization.oformat = check_oformat(&s["--oformat=".len()..])?
         }
         "--print-memory-usage" => state.optimization.print_memory_usage = true,
         "-y" | "--trace-symbol" => state.diagnostics.trace_symbols.push(next(arg)?.to_string()),

@@ -772,14 +772,17 @@ pub fn parse_defsym(s: &str) -> Result<(String, DefsymRhs)> {
     Ok((name.trim().to_string(), rhs))
 }
 
-pub fn check_oformat(name: &str) -> Result<bool> {
-    if name == "binary" {
-        return Ok(true);
+pub fn check_oformat(name: &str) -> Result<Option<bald_args_elf::RawFormat>> {
+    if let Some(format) = bald_args_elf::RawFormat::from_name(name) {
+        return Ok(Some(format));
     }
     if name.starts_with("elf64") || name.starts_with("elf32") || name == "default" {
-        return Ok(false);
+        return Ok(None);
     }
-    bail!("--oformat {name} is not a format bald writes (try `binary` or an elf64-* name)")
+    bail!(
+        "--oformat {name} is not a format bald writes (binary, ihex, srec or an \
+         elf32-*/elf64-* name)"
+    )
 }
 
 /// A linker-script style address: hexadecimal with an 0x prefix, or decimal.

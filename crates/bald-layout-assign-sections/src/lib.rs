@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{Magic, OrphanHandling};
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{Arch, SHF_ALLOC, SHF_TLS, SHF_WRITE, SHN_ABS};
+use bald_elf::{Arch, SHF_ALLOC, SHF_TLS, SHN_ABS};
 use bald_elf_abi::Phdr;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_assign_state::{
@@ -14,7 +14,8 @@ use bald_layout_assign_state::{
     PreparedSynthetic,
 };
 use bald_layout_bin_types::Bin;
-use bald_layout_control::LayoutControl;
+use bald_layout_builtin_segments::{BuiltinLayout, is_relro};
+use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{BASE_ADDR, Deletions, Placement, Segment, ehdr_size, phdr_size};
@@ -52,23 +53,11 @@ pub struct SectionOptions<'a> {
     pub section_start: &'a [(String, u64)],
     pub execute_only: bool,
     pub spare_program_headers: u64,
+    /// No headers in the loaded image (a raw output format).
+    pub headerless: bool,
     pub now: bool,
     pub check_sections: bool,
     pub control: &'a LayoutControl,
-}
-
-fn is_relro(name: &[u8], now: bool) -> bool {
-    matches!(
-        name,
-        b".preinit_array"
-            | b".init_array"
-            | b".fini_array"
-            | b".dynamic"
-            | b".got"
-            | b".toc"
-            | b".got2"
-            | b".data.rel.ro"
-    ) || (now && name == b".got.plt")
 }
 
 pub(crate) fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
@@ -233,6 +222,9 @@ struct AddressInputs<'a, 'opts, 'link> {
     base: u64,
     page: u64,
     headers_size: u64,
+    headerless: bool,
+    separate: SeparateCode,
+    ld_relro: bool,
     relro_enabled: bool,
 }
 
@@ -273,10 +265,18 @@ fn assign_addresses(
         base,
         page,
         headers_size,
+        headerless,
+        separate,
+        ld_relro,
         relro_enabled,
     } = inputs;
-    let mut vaddr = base + headers_size;
-    let mut off = headers_size;
+    // A raw image loads no headers: its first section starts at the base,
+    // the file (only a staging copy) a page in to keep offsets congruent.
+    let (mut vaddr, mut off) = if headerless {
+        (base, align_up(headers_size, page))
+    } else {
+        (base + headers_size, headers_size)
+    };
     let mut relro_start = None;
     let mut relro_end = 0;
     let mut script_phdrs = None;
@@ -296,7 +296,7 @@ fn assign_addresses(
         block_bases = plan.replayed.bases;
         (plan.symbols, plan.symbol_sections)
     } else {
-        layout_builtin_segments(BuiltinLayout {
+        bald_layout_builtin_segments::layout(BuiltinLayout {
             outsecs,
             order,
             segments: &mut segments,
@@ -307,6 +307,9 @@ fn assign_addresses(
             base,
             page,
             relro_enabled,
+            headerless,
+            separate,
+            ld_relro,
             vaddr: &mut vaddr,
             off: &mut off,
             relro_start: &mut relro_start,
@@ -377,134 +380,6 @@ fn assign_addresses(
         relro_offset,
         relro_size,
     })
-}
-
-struct BuiltinLayout<'a, 'opts> {
-    outsecs: &'a mut [OutputSection],
-    order: &'a [OutputSectionId],
-    segments: &'a mut [Segment],
-    section_start: &'opts [(String, u64)],
-    control: &'opts LayoutControl,
-    magic: Magic,
-    now: bool,
-    base: u64,
-    page: u64,
-    relro_enabled: bool,
-    vaddr: &'a mut u64,
-    off: &'a mut u64,
-    relro_start: &'a mut Option<u64>,
-    relro_end: &'a mut u64,
-}
-
-fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
-    let BuiltinLayout {
-        outsecs,
-        order,
-        segments,
-        section_start,
-        control,
-        magic,
-        now,
-        base,
-        page,
-        relro_enabled,
-        vaddr,
-        off,
-        relro_start,
-        relro_end,
-    } = inputs;
-    let requested = user_placement::segment_addresses(control, segments, outsecs, order);
-    let mut prev_flags = 0;
-    for (seg_idx, seg) in segments.iter_mut().enumerate() {
-        if seg_idx > 0 {
-            (*vaddr, *off) = user_placement::next_segment_start(
-                control.separate_code(),
-                prev_flags,
-                seg.flags,
-                *vaddr,
-                *off,
-                page,
-            );
-        }
-        prev_flags = seg.flags;
-        let first_name = &outsecs[order[seg.first].index()].name;
-        let placed_addr = section_start
-            .iter()
-            .find_map(|(name, addr)| {
-                (name.as_bytes() == first_name.as_ref()).then_some((*addr, "--section-start"))
-            })
-            .or_else(|| {
-                let &(_, addr, option) = requested.iter().find(|(i, _, _)| *i == seg_idx)?;
-                Some((addr, option))
-            });
-        if let Some((addr, option)) = placed_addr {
-            if addr < *vaddr {
-                return Err(bald_error::invalid_invocation(format!(
-                    "{option}: {} at {addr:#x} would overlap the layout \
-                     already assigned up to {vaddr:#x}",
-                    String::from_utf8_lossy(first_name),
-                )));
-            }
-            *off = align_up(*off, page) + (addr & (page - 1));
-            *vaddr = addr;
-        }
-        let placed_addr = placed_addr.map(|(addr, _)| addr);
-        let (seg_vaddr, seg_off) = if seg_idx == 0 && placed_addr.is_none() {
-            (base, 0)
-        } else {
-            (*vaddr, *off)
-        };
-        seg.vaddr = seg_vaddr;
-        seg.paddr = seg_vaddr;
-        seg.offset = seg_off;
-        let mut prev_relro = false;
-        let mut wrote_writable = false;
-        for &sec in &order[seg.first..=seg.last] {
-            let section = &mut outsecs[sec.index()];
-            if magic == Magic::NMagic && !wrote_writable && section.flags & SHF_WRITE != 0 {
-                wrote_writable = true;
-                let aligned = align_up(*vaddr, page);
-                *off += aligned - *vaddr;
-                *vaddr = aligned;
-            }
-            // A read-only section (`-z rodynamic`'s `.dynamic`) is protected
-            // already and does not belong in the RELRO run.
-            let this_relro =
-                relro_enabled && section.flags & SHF_WRITE != 0 && is_relro(&section.name, now);
-            if prev_relro && !this_relro {
-                let aligned = align_up(*vaddr, page);
-                *off += aligned - *vaddr;
-                *vaddr = aligned;
-                *relro_end = *vaddr;
-            }
-            prev_relro = this_relro;
-            if section.flags & SHF_TLS != 0 && section.is_nobits() {
-                section.addr = align_up(*vaddr, section.align);
-                section.lma = section.addr;
-                section.offset = *off;
-                continue;
-            }
-            let pad = align_up(*vaddr, section.align) - *vaddr;
-            *vaddr += pad;
-            section.addr = *vaddr;
-            section.lma = *vaddr;
-            if section.is_nobits() {
-                section.offset = *off;
-            } else {
-                *off += pad;
-                section.offset = *off;
-                *off += section.size;
-            }
-            *vaddr += section.size;
-            if this_relro {
-                relro_start.get_or_insert(section.addr);
-                *relro_end = *vaddr;
-            }
-        }
-        seg.filesz = *off - seg_off;
-        seg.memsz = *vaddr - seg_vaddr;
-    }
-    Ok(())
 }
 
 fn ordered_layout(
@@ -853,6 +728,28 @@ pub fn prepare<'link>(
                 base,
                 page,
                 headers_size,
+                headerless: opts.headerless,
+                // A raw image follows GNU ld's default script: code apart
+                // on x86, nothing apart elsewhere.
+                separate: match (opts.headerless, opts.control.separate_code) {
+                    (true, None) if matches!(arch, Arch::X86_64 | Arch::X86) => SeparateCode::Code,
+                    (true, None) => SeparateCode::Off,
+                    _ => opts.control.separate_code(),
+                },
+                // ld keeps RELRO when its RELRO statements match anything,
+                // and the ONLY_IF_RW `.eh_frame` one matches every unwind
+                // table, even one placed read-only.
+                ld_relro: opts.headerless
+                    && opts.relro
+                    && outsecs.iter().any(|section| {
+                        section.flags & SHF_ALLOC != 0
+                            && section.size > 0
+                            && (bald_layout_builtin_segments::is_ld_relro(&section.name, opts.now)
+                                || matches!(
+                                    &section.name[..],
+                                    b".eh_frame" | b".gcc_except_table" | b".exception_ranges"
+                                ))
+                    }),
                 relro_enabled,
             },
             &mut outsecs,
