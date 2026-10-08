@@ -244,6 +244,7 @@ pub fn finish_link_expanded<'link>(
                     || args.elf.linking.export_dynamic
                     || args.elf.linking.gc_keep_exported,
                 version_script: args.elf.dynamic.version_script.as_ref(),
+                start_stop_gc: args.elf.linking.z_flags.symbols.start_stop_gc,
                 print_collected_sections: args.elf.linking.print_gc_sections
                     && args.elf.layout.gc_sections
                     && !args.elf.output_kind.is_relocatable(),

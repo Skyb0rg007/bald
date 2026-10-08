@@ -48,6 +48,7 @@ pub struct DynamicOutputOptions<'a> {
     pub interp: &'a str,
     pub hash_style: bald_args_elf::HashStyle,
     pub android_relr_tags: bool,
+    pub mark_plt: bool,
     pub init: Option<&'a str>,
     pub fini: Option<&'a str>,
     pub bind_now: bool,
@@ -244,6 +245,7 @@ pub fn build_dynamic_shape(
                 preemptible,
                 selection,
                 relr_provider: relr.provider,
+                mark_plt: opts.output.mark_plt && opts.output.arch == bald_elf::Arch::X86_64,
             })?;
         metadata.ppc64_multi_toc = notoc_plt;
         DynamicMetadataState::Enabled(metadata)

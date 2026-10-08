@@ -51,6 +51,7 @@ pub struct DynInfoRequest<'a> {
     pub preemptible: GlobalSet,
     pub selection: DynamicSelection,
     pub relr_provider: Option<DsoId>,
+    pub mark_plt: bool,
 }
 
 pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
@@ -68,6 +69,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         preemptible,
         selection,
         relr_provider,
+        mark_plt,
     } = request;
     let DynamicSelection {
         used_dsos,
@@ -181,6 +183,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             export_node: &export_node,
             alias_versions: aliases.versions,
             relr_provider,
+            mark_plt,
         },
     )?;
     copies::allocate(

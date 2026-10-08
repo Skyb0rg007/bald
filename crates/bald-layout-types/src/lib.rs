@@ -757,6 +757,8 @@ pub struct DynamicState {
     pub is_pie_exe: bool,
     /// `--use-android-relr-tags`.
     pub android_relr_tags: bool,
+    /// `-z mark-plt`.
+    pub mark_plt: bool,
     /// `--no-gnu-unique` clears this.
     pub gnu_unique: bool,
 }

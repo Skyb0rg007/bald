@@ -510,6 +510,9 @@ pub struct ZOptions {
     pub relro: bool,
     pub now: bool,
     pub pack_relative_relocs: bool,
+    /// `-z mark-plt`: x86-64 PLT tags and JUMP_SLOT addends for glibc's
+    /// PLT rewriting.
+    pub mark_plt: bool,
     pub no_undefined: bool,
     pub allow_multiple_def: bool,
     pub max_page_size: Option<u64>,
@@ -530,6 +533,7 @@ impl Default for ZOptions {
             relro: true,
             now: false,
             pack_relative_relocs: false,
+            mark_plt: false,
             no_undefined: false,
             allow_multiple_def: false,
             max_page_size: None,

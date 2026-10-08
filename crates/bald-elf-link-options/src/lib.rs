@@ -419,6 +419,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         relro: args.elf.layout.relro,
         now: args.elf.layout.now,
         pack_relative_relocs: args.elf.layout.pack_relative_relocs,
+        mark_plt: args.elf.layout.mark_plt,
         hash_style: args.elf.layout.hash_style,
         file_input_indices: file_indices,
         dso_input_indices: dso_indices,

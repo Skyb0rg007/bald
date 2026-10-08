@@ -149,6 +149,8 @@ pub struct RequirementInputs<'a, 'link> {
     pub export_node: &'a ExportNodes,
     pub alias_versions: Vec<Option<(DsoId, &'link [u8])>>,
     pub relr_provider: Option<DsoId>,
+    /// `-z mark-plt`: require GLIBC_2.36 of the libc already required.
+    pub mark_plt: bool,
 }
 
 pub fn build_requirements<'link>(
@@ -187,6 +189,21 @@ pub fn build_requirements<'link>(
     unique_requirements.extend(inputs.alias_versions.iter().flatten().copied());
     if let Some(dso) = inputs.relr_provider {
         unique_requirements.insert((dso, RELR_VERSION));
+    }
+    // GNU ld's rule: the libc.so.* this output already needs a GLIBC_2.*
+    // version of gets GLIBC_2.36 too, the first loader to read the marks.
+    let mark_plt_libc = if inputs.mark_plt {
+        unique_requirements
+            .iter()
+            .find(|&&(dso, version)| {
+                dsos[dso.index()].soname.starts_with("libc.so.") && version.starts_with(b"GLIBC_2.")
+            })
+            .map(|&(dso, _)| dso)
+    } else {
+        None
+    };
+    if let Some(libc) = mark_plt_libc {
+        unique_requirements.insert((libc, b"GLIBC_2.36"));
     }
     let provider_dsos: FxHashSet<DsoId> = unique_requirements.iter().map(|&(dso, _)| dso).collect();
     crate::base::validate_dynstr_growth(
@@ -257,6 +274,17 @@ pub fn build_requirements<'link>(
             &mut next_version,
             dso,
             RELR_VERSION,
+        );
+    }
+    // Like RELR's, the mark-plt requirement has no versym entry.
+    if let Some(libc) = mark_plt_libc {
+        intern_requirement(
+            dynstr,
+            &mut per_dso,
+            &mut seen,
+            &mut next_version,
+            libc,
+            b"GLIBC_2.36",
         );
     }
     let mut verneeds = Vec::new();

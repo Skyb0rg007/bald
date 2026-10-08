@@ -322,6 +322,8 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         "nodynamic-undefined-weak" => z.flags.symbols.dynamic_undefined_weak = Some(false),
         "start-stop-visibility=protected" => z.flags.symbols.start_stop_hidden = false,
         "start-stop-visibility=hidden" => z.flags.symbols.start_stop_hidden = true,
+        "start-stop-gc" => z.flags.symbols.start_stop_gc = true,
+        "nostart-stop-gc" => z.flags.symbols.start_stop_gc = false,
         // A default-visibility marker would be interposable, and an internal
         // one is written differently from hidden; bald makes neither.
         "start-stop-visibility=default" | "start-stop-visibility=internal" => {
@@ -334,6 +336,8 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         "now" => z.now = true,
         "pack-relative-relocs" => z.pack_relative_relocs = true,
         "nopack-relative-relocs" => z.pack_relative_relocs = false,
+        "mark-plt" => z.mark_plt = true,
+        "nomark-plt" => z.mark_plt = false,
         "lazy" => z.now = false,
         "defs" => z.no_undefined = true,
         "undefs" => z.no_undefined = false,
@@ -414,7 +418,7 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         // These change segment permissions/layout, synthesized GNU properties,
         // GC roots, or dynamic-symbol policy. None is safe to consume as a
         // compatibility no-op.
-        "execute-only" | "start-stop-gc" | "nostart-stop-gc" | "norelro-nonalloc" => {
+        "execute-only" | "norelro-nonalloc" => {
             bail!("-z {kw} is not implemented")
         }
         s if s.starts_with("common-page-size=") => {

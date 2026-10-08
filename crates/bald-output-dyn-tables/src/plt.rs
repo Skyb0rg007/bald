@@ -19,6 +19,8 @@ pub struct PltLayout<'a> {
     /// `.got`'s address: what SH-4's PIC stubs are relative to, and what
     /// ppc64's reach `.got.plt` from (the TOC pointer, `.got` + 0x8000).
     pub got_addr: u64,
+    /// `-z mark-plt`: each x86-64 JUMP_SLOT's addend names its PLT entry.
+    pub mark_plt: bool,
 }
 
 pub fn write(
@@ -109,8 +111,19 @@ pub fn write(
             let big = arch.big_endian();
             write_plt_arm(out, symbols, plt, got_plt, rela_plt, outsecs, big)?;
         }
-        _ if sections.ibt => write_x86_64_ibt(out, symbols, plt, got_plt, rela_plt, dynamic_addr),
-        _ => write_x86_64(out, symbols, plt, got_plt, rela_plt, dynamic_addr),
+        _ if sections.ibt => {
+            let mark = layout.mark_plt;
+            write_x86_64_ibt(out, symbols, plt, got_plt, rela_plt, dynamic_addr, mark);
+        }
+        _ => write_x86_64(
+            out,
+            symbols,
+            plt,
+            got_plt,
+            rela_plt,
+            dynamic_addr,
+            layout.mark_plt,
+        ),
     }
     Ok(())
 }
@@ -122,6 +135,7 @@ fn write_x86_64(
     got_plt: &OutputSection,
     rela_plt: &OutputSection,
     dynamic_addr: u64,
+    mark_plt: bool,
 ) {
     write64(out, got_plt.offset as usize, dynamic_addr);
     // PLT0: push .got.plt[1]; jmp *.got.plt[2]; pad
@@ -167,7 +181,9 @@ fn write_x86_64(
             (got_plt.offset + (3 + index as u64) * 8) as usize,
             entry_addr + 6,
         );
-        let relocation = symbols.jump_slot(Arch::X86_64, global_index, slot_addr, 0);
+        // `-z mark-plt`: the entry the loader may rewrite, as GNU ld marks it.
+        let addend = if mark_plt { entry_addr as i64 } else { 0 };
+        let relocation = symbols.jump_slot(Arch::X86_64, global_index, slot_addr, addend);
         let offset = (rela_plt.offset + index as u64 * 24) as usize;
         out[offset..offset + 24].copy_from_slice(bytemuck::bytes_of(&relocation));
     }
@@ -184,6 +200,7 @@ fn write_x86_64_ibt(
     got_plt: &OutputSection,
     rela_plt: &OutputSection,
     dynamic_addr: u64,
+    mark_plt: bool,
 ) {
     const ENDBR64: [u8; 4] = [0xf3, 0x0f, 0x1e, 0xfa];
     write64(out, got_plt.offset as usize, dynamic_addr);
@@ -222,7 +239,9 @@ fn write_x86_64_ibt(
             (got_plt.offset + (3 + index as u64) * 8) as usize,
             plt.addr,
         );
-        let relocation = symbols.jump_slot(Arch::X86_64, global_index, slot_addr, 0);
+        // `-z mark-plt`: past the `endbr64`, as GNU ld marks an IBT entry.
+        let addend = if mark_plt { entry_addr as i64 + 4 } else { 0 };
+        let relocation = symbols.jump_slot(Arch::X86_64, global_index, slot_addr, addend);
         let offset = (rela_plt.offset + index as u64 * 24) as usize;
         out[offset..offset + 24].copy_from_slice(bytemuck::bytes_of(&relocation));
     }

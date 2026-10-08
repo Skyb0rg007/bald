@@ -128,3 +128,181 @@ fn function_pointers_in_data_stay_symbolic_so_protected_functions_compare_equal(
         );
     }
 }
+
+fn dynamic_tag(dynamic: &str, tag: &str) -> Option<u64> {
+    let line = dynamic.lines().find(|l| l.contains(tag))?;
+    let value = line.split_whitespace().last()?;
+    u64::from_str_radix(value.trim_start_matches("0x"), 16).ok()
+}
+
+#[test]
+fn mark_plt_tags_the_plt_and_names_each_entry_in_its_jump_slot() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // `-z mark-plt` (GNU ld, binutils 2.41) gives the loader what it needs to
+    // rewrite PLT entries into direct branches: DT_X86_64_PLT/PLTSZ/PLTENT,
+    // each JUMP_SLOT's addend set to its entry (past the `endbr64` of an IBT
+    // entry), and a GLIBC_2.36 requirement on libc so an older loader, which
+    // would add those addends to the target, refuses the object.
+    let t = TestDir::new();
+    write(
+        &t,
+        "m.c",
+        "#include <stdio.h>\n#include <stdlib.h>\n\
+         int main(void) { printf(\"%d\\n\", abs(-4)); return 0; }\n",
+    );
+    for (flags, ibt) in [
+        (&["-fcf-protection=none"][..], false),
+        (&["-fcf-protection"][..], true),
+    ] {
+        let mut args = flags.to_vec();
+        args.extend(["-O0", "-fno-builtin", "m.c", "-Wl,-z,mark-plt", "-o", "m"]);
+        with_bald_in_dir(&t, "gcc", &args);
+        assert_eq!(run_here(&t, "m"), "4\n");
+        let dynamic = readelf_stdout(&["-dW"], &t.path("m"));
+        let plt = dynamic_tag(&dynamic, "(DT_X86_64_PLT)").expect("DT_X86_64_PLT");
+        let size = dynamic_tag(&dynamic, "(DT_X86_64_PLTSZ)").expect("DT_X86_64_PLTSZ");
+        assert_eq!(dynamic_tag(&dynamic, "(DT_X86_64_PLTENT)"), Some(16));
+        let relocations = readelf_stdout(&["-rW"], &t.path("m"));
+        let slots: Vec<u64> = relocations
+            .lines()
+            .filter(|l| l.contains("R_X86_64_JUMP_SLOT"))
+            .map(|l| u64::from_str_radix(l.rsplit(" + ").next().unwrap(), 16).unwrap())
+            .collect();
+        assert!(!slots.is_empty(), "{relocations}");
+        for addend in slots {
+            assert!((plt..plt + size).contains(&addend), "{addend:#x}");
+            assert_eq!(addend % 16, if ibt { 4 } else { 0 }, "{addend:#x}");
+        }
+        let versions = readelf_stdout(&["-VW"], &t.path("m"));
+        assert!(versions.contains("GLIBC_2.36"), "{versions}");
+    }
+}
+
+#[test]
+fn a_protected_variable_in_a_library_cannot_be_copied() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // A copy relocation would leave the library using its own copy of a
+    // protected variable: GNU ld refuses, and glibc's configure probes it.
+    let t = TestDir::new();
+    write(
+        &t,
+        "lib.c",
+        "__attribute__((visibility(\"protected\"))) int pv = 3;\n",
+    );
+    write(
+        &t,
+        "main.c",
+        "extern int pv;\nint main(void) { return pv; }\n",
+    );
+    with_bald_in_dir(&t, "gcc", &["-fPIC", "-shared", "lib.c", "-o", "libpv.so"]);
+    let refused = with_bald("gcc", &t)
+        .current_dir(t.dir.path())
+        .args(["-fno-pic", "-no-pie", "main.c", "-L.", "-lpv", "-o", "m"])
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("copy relocation against non-copyable protected symbol `pv'"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn z_defs_allows_weak_and_ignored_undefined_references_and_f_names_a_filter() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    write(
+        &t,
+        "w.c",
+        "extern int w __attribute__((weak));\nint get(void) { return &w ? w : 1; }\n",
+    );
+    write(&t, "s.c", "extern int s;\nint get(void) { return s; }\n");
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &["-fPIC", "-shared", "w.c", "-Wl,-z,defs", "-o", "libw.so"],
+    );
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &[
+            "-fPIC",
+            "-shared",
+            "s.c",
+            "-Wl,-z,defs,--unresolved-symbols=ignore-all",
+            "-o",
+            "libs.so",
+        ],
+    );
+    let refused = with_bald("gcc", &t)
+        .current_dir(t.dir.path())
+        .args(["-fPIC", "-shared", "s.c", "-Wl,-z,defs", "-o", "libs.so"])
+        .output()
+        .unwrap();
+    assert!(!refused.status.success(), "{refused:?}");
+    // GNU ld's -F is --filter; ld64 reads it as a framework directory.
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &["-fPIC", "-shared", "w.c", "-Wl,-F,libw.so", "-o", "libf.so"],
+    );
+    let dynamic = readelf_stdout(&["-dW"], &t.path("libf.so"));
+    assert!(dynamic.contains("Filter library: [libw.so]"), "{dynamic}");
+}
+
+#[test]
+fn every_note_in_a_property_section_counts() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // glibc's assembly carries an ISA note and a feature note in one
+    // .note.gnu.property section; the IBT/SHSTK bits live in the second.
+    let t = TestDir::new();
+    write(
+        &t,
+        "p.s",
+        ".section .note.gnu.property,\"a\"\n.p2align 3\n\
+         .long 4, 16, 5\n.asciz \"GNU\"\n.long 0xc0008002, 4, 1, 0\n\
+         .long 4, 16, 5\n.asciz \"GNU\"\n.long 0xc0000002, 4, 3, 0\n\
+         .text\n.globl f\nf: endbr64\nret\n",
+    );
+    with_bald_in_dir(&t, "gcc", &["-shared", "-nostdlib", "p.s", "-o", "libp.so"]);
+    let notes = readelf_stdout(&["-nW"], &t.path("libp.so"));
+    assert!(notes.contains("IBT, SHSTK"), "{notes}");
+}
+
+#[test]
+fn start_stop_gc_lets_bracketed_sections_be_collected() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // By default a `__start_`/`__stop_` reference keeps every section it
+    // brackets; `-z start-stop-gc` keeps only those otherwise live, here
+    // the SHF_GNU_RETAIN one.
+    let t = TestDir::new();
+    write(
+        &t,
+        "s.c",
+        "#include <stdio.h>\n\
+         extern const int __start_mysec[] __attribute__((weak)), __stop_mysec[] __attribute__((weak));\n\
+         static const int a __attribute__((section(\"mysec\"), used)) = 1;\n\
+         int main(void) { printf(\"%d\\n\", (int)(__stop_mysec - __start_mysec)); return 0; }\n",
+    );
+    write(
+        &t,
+        "r.c",
+        "static const int b __attribute__((section(\"mysec\"), used, retain)) = 2;\n",
+    );
+    for (z, expected) in [("nostart-stop-gc", "2\n"), ("start-stop-gc", "1\n")] {
+        let flags = format!("-Wl,--gc-sections,-z,{z}");
+        with_bald_in_dir(&t, "gcc", &["s.c", "r.c", &flags, "-o", "s"]);
+        assert_eq!(run_here(&t, "s"), expected, "{z}");
+    }
+}

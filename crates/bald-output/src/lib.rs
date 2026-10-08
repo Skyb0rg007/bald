@@ -1,11 +1,8 @@
 //! Output writing with parallel copy, relocation, metadata, and hashing phases.
 
 use anyhow::Result;
-use bald_error::{ErrorKind, ResultExt as _};
-use rayon::prelude::*;
-use std::path::Path;
-
 use bald_arithmetic::align_up_pow2 as align_up;
+use bald_error::{ErrorKind, ResultExt as _};
 use bald_input_cache_state as cache;
 use bald_input_cache_types::SymbolSlot;
 use bald_input_storage::LinkStorage;
@@ -29,6 +26,8 @@ use bald_output_prepare::{
 };
 use bald_output_prepopulate::LayoutPrepopulate;
 use bald_resolve_types::Resolution;
+use rayon::prelude::*;
+use std::path::Path;
 
 fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
     ElfHeaderLayout {
@@ -326,6 +325,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 shared: layout.dynamic.shared,
                 gnu_unique: layout.dynamic.gnu_unique,
                 android_relr_tags: layout.dynamic.android_relr_tags,
+                mark_plt: layout.dynamic.mark_plt,
                 dynamic: layout.dynamic.info.as_ref(),
             },
             interp_path,

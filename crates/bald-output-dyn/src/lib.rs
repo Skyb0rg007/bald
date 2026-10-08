@@ -38,6 +38,7 @@ pub struct DynamicLayout<'a, 'link> {
     pub shared: bool,
     pub gnu_unique: bool,
     pub android_relr_tags: bool,
+    pub mark_plt: bool,
     pub dynamic: Option<&'a DynInfo>,
 }
 
@@ -111,6 +112,7 @@ pub fn write_dynamic<'link>(
             symbols: &metadata.plt_syms,
             dynsym_map: &metadata.dynsym_map,
             got_addr: layout.got_addr,
+            mark_plt: layout.mark_plt,
         },
     )?;
     let relocation_layout = relocs::RelocationLayout {
@@ -206,6 +208,7 @@ pub fn write_dynamic<'link>(
             dt_flags_1: sections.dt_flags_1,
             dyn_count: sections.dyn_count,
             ppc64_multi_toc: metadata.ppc64_multi_toc,
+            mark_plt: layout.mark_plt,
             plt_protection: sections
                 .plt
                 .map_or((false, false), |plt| (plt.ibt, plt.pac)),

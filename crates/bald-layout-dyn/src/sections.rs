@@ -145,6 +145,8 @@ pub(super) fn configure_dynamic_sections(
         opts.spare_dynamic_tags
             + plt.sections.map_or(0, |plt| {
                 bald_layout_dyn_got::plt_tags(opts.arch, plt.ibt, plt.pac)
+                    // `-z mark-plt`: DT_X86_64_PLT, PLTSZ and PLTENT.
+                    + if opts.mark_plt && opts.arch == bald_elf::Arch::X86_64 { 3 } else { 0 }
             }),
     );
 

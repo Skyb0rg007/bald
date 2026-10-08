@@ -32,6 +32,7 @@ pub struct FinishOptions<'a> {
     pub no_section_headers: bool,
     pub stack_size: Option<u64>,
     pub android_relr_tags: bool,
+    pub mark_plt: bool,
     pub gnu_unique: bool,
 }
 
@@ -259,6 +260,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             shared,
             is_pie_exe: pie && !shared,
             android_relr_tags: opts.android_relr_tags,
+            mark_plt: opts.mark_plt,
             gnu_unique: opts.gnu_unique,
         },
         relocations: RelocationLayout {

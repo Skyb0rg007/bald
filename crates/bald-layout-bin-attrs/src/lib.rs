@@ -505,25 +505,36 @@ pub fn parse_gnu_properties(data: &[u8], big: bool) -> Vec<(u32, u32)> {
         bald_binary_read::read_u32_le(data, off).map(|v| if big { v.swap_bytes() } else { v })
     };
     let mut props = Vec::new();
-    let (Some(namesz), Some(descsz), Some(ntype)) = (u32le(0), u32le(4), u32le(8)) else {
-        return props;
-    };
-    if namesz != 4 || ntype != NT_GNU_PROPERTY_TYPE_0 || data.get(12..16) != Some(b"GNU\0") {
-        return props;
-    }
-    let desc_end = (16 + descsz as usize).min(data.len());
-    let mut pos = 16;
-    while pos + 8 <= desc_end {
-        let (Some(pr_type), Some(pr_datasz)) = (u32le(pos), u32le(pos + 4)) else {
-            break;
-        };
-        if pr_datasz == 4
-            && let Some(v) = u32le(pos + 8)
+    // A section may hold several notes (glibc's abi-note.o has one for the
+    // ISA level and one for the CET features); GNU ld reads them all.
+    let mut note = 0usize;
+    while let (Some(namesz), Some(descsz), Some(ntype)) =
+        (u32le(note), u32le(note + 4), u32le(note + 8))
+    {
+        let desc = note + 16;
+        let next = desc + (descsz as usize).next_multiple_of(4);
+        if namesz != 4
+            || ntype != NT_GNU_PROPERTY_TYPE_0
+            || data.get(note + 12..desc) != Some(b"GNU\0")
         {
-            props.push((pr_type, v));
+            note = next;
+            continue;
         }
-        // Payload padded to 8 bytes in ELF64 property notes.
-        pos += 8 + (pr_datasz as usize).div_ceil(8) * 8;
+        let desc_end = (desc + descsz as usize).min(data.len());
+        let mut pos = desc;
+        while pos + 8 <= desc_end {
+            let (Some(pr_type), Some(pr_datasz)) = (u32le(pos), u32le(pos + 4)) else {
+                break;
+            };
+            if pr_datasz == 4
+                && let Some(v) = u32le(pos + 8)
+            {
+                props.push((pr_type, v));
+            }
+            // Payload padded to 8 bytes in ELF64 property notes.
+            pos += 8 + (pr_datasz as usize).div_ceil(8) * 8;
+        }
+        note = next;
     }
     props
 }

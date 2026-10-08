@@ -660,6 +660,8 @@ pub struct GcInputs<'a, 'link> {
     pub undefined: &'a [String],
     pub keep_exported: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
+    /// `-z start-stop-gc`: `__start_`/`__stop_` references keep nothing.
+    pub start_stop_gc: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
 }
 
@@ -703,6 +705,7 @@ pub fn gc_finish<'link>(
         undefined,
         keep_exported,
         version_script,
+        start_stop_gc,
         script,
     } = inputs;
     // Resolve records the (rare) start/stop encapsulation globals as it
@@ -712,7 +715,7 @@ pub fn gc_finish<'link>(
         .start_stop_defined
         .iter()
         .map(|&gi| &resolution.globals[gi.index()])
-        .filter(|g| matches!(g.def, Definition::LinkerDefined))
+        .filter(|g| !start_stop_gc && matches!(g.def, Definition::LinkerDefined))
         .filter_map(|g| bald_resolve_types::start_stop_target(g.name))
         .collect();
     let mut late_roots: Vec<InputSectionId> = if keep_exported {

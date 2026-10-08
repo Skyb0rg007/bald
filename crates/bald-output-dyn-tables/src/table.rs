@@ -70,6 +70,8 @@ pub struct TableLayout<'a> {
     pub dyn_count: u64,
     /// `DT_PPC64_OPT`'s `PPC64_OPT_MULTI_TOC` (see `DynamicMetadata`).
     pub ppc64_multi_toc: bool,
+    /// `-z mark-plt`: x86-64's DT_X86_64_PLT, PLTSZ and PLTENT.
+    pub mark_plt: bool,
     /// The AArch64 PLT's landing pads and pointer authentication, announced
     /// by `DT_AARCH64_BTI_PLT` and `DT_AARCH64_PAC_PLT` as GNU ld and lld do.
     pub plt_protection: (bool, bool),
@@ -244,6 +246,16 @@ pub fn write(
             push(&mut entries, DT_PPC_GOT, section(got_plt_sec).addr);
         } else {
             push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr);
+        }
+        if layout.mark_plt
+            && arch == Arch::X86_64
+            && let Some(plt) = layout.sections.plt
+        {
+            // The PLT the loader may rewrite into direct branches, as GNU
+            // ld marks it (DT_LOPROC + 0, 1 and 3).
+            push(&mut entries, 0x7000_0000, section(plt).addr);
+            push(&mut entries, 0x7000_0001, section(plt).size);
+            push(&mut entries, 0x7000_0003, 16);
         }
         if arch.is_ppc64()
             && let Some(plt) = layout.sections.plt

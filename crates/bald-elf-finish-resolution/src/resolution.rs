@@ -32,6 +32,8 @@ pub struct GcOptions<'a> {
     pub entry: &'a str,
     pub keep_exported: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
+    /// `-z start-stop-gc`: no `__start_`/`__stop_` GC roots.
+    pub start_stop_gc: bool,
     pub print_collected_sections: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
     /// Symbols the output's header names besides the entry, which must
@@ -318,6 +320,7 @@ fn gc_inputs<'a, 'link>(
         undefined,
         keep_exported: options.keep_exported,
         version_script: options.version_script,
+        start_stop_gc: options.start_stop_gc,
         script: options.script,
     }
 }

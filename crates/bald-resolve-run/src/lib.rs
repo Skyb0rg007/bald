@@ -401,7 +401,15 @@ fn classify_undefined<'link>(
             global.def = Definition::DeferredUndef;
         } else if (global.visibility == 0 || inputs.relocatable)
             && inputs.shared
-            && !inputs.no_undefined
+            // `-z defs` refuses undefined symbols unless the refusal is
+            // waived, and a waived one is the loader's to bind, as in ld; a
+            // weak reference is never refused.
+            && (!inputs.no_undefined
+                || weak_ref
+                || matches!(
+                    inputs.unresolved,
+                    Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles
+                ))
             // `-z nodynamic-undefined-weak`: a weak reference nothing
             // defines is settled to zero here, not left for the loader.
             && !(weak_ref && inputs.symbols.dynamic_undefined_weak == Some(false))

@@ -56,6 +56,13 @@ pub(super) fn build_copy_aliases<'link>(
         let Some(original) = source.defs.get(global.name) else {
             continue;
         };
+        if original.protected {
+            anyhow::bail!(
+                "copy relocation against non-copyable protected symbol `{}' in {}",
+                String::from_utf8_lossy(global.name),
+                source.name
+            );
+        }
         sources.push((copy_index, dso, global.name, original.value));
         by_dso
             .entry(dso)

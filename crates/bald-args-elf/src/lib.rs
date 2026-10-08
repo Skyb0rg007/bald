@@ -265,6 +265,8 @@ pub struct LayoutArgs {
     /// Pack R_*_RELATIVE dynamic relocations into the compact RELR bitmap
     /// (.relr.dyn / DT_RELR). -z pack-relative-relocs / --pack-dyn-relocs=relr.
     pub pack_relative_relocs: bool,
+    /// `-z mark-plt` (x86-64).
+    pub mark_plt: bool,
     /// Dynamic symbol hash tables to emit (`--hash-style=sysv|gnu|both`).
     pub hash_style: HashStyle,
     /// Compress output `.debug_*` sections into the ELF `SHF_COMPRESSED`
@@ -691,6 +693,9 @@ pub struct SymbolPolicy {
     /// symbols, a name that is not a C identifier spelled without its leading
     /// dot and with every other non-alphanumeric byte as `_`.
     pub start_stop_all: bool,
+    /// `-z start-stop-gc`: a `__start_`/`__stop_` reference does not keep
+    /// the sections it brackets alive under `--gc-sections`.
+    pub start_stop_gc: bool,
 }
 
 /// The `-z` requests that are not simple booleans: bits for the loader and

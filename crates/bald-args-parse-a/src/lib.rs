@@ -59,6 +59,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             common: &mut *state.common,
             elf_layout: &mut *state.elf_layout,
             macho: &mut *state.macho,
+            elf_dynamic: &mut *state.elf_dynamic,
         },
     )?;
     if !matches!(action, ParseAction::Unrecognized) {

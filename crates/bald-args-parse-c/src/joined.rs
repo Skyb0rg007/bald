@@ -195,7 +195,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.common.soname = Some(s["--soname=".len()..].to_string())
         }
         s if s.starts_with("-h") && s.len() > 2 => state.common.soname = Some(s[2..].to_string()),
-        s if s.starts_with("-F") => state.macho.framework_dirs.push(PathBuf::from(&s[2..])),
+        s if s.starts_with("-F") => {
+            state.macho.framework_dirs.push(PathBuf::from(&s[2..]));
+            state.elf_dynamic.filter.push(s[2..].to_string());
+        }
         s if s.starts_with("-L") => state.input.lib_dirs.push(PathBuf::from(&s[2..])),
         s if s.starts_with("-l") => state.input.push(InputKind::Lib(s[2..].to_string())),
         // POSIX end of options: everything after it is a file, whatever

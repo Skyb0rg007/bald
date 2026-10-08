@@ -60,7 +60,12 @@ their own sections below.
   function pointer in writable data to an import stays a symbolic dynamic
   relocation and a call gets a plain PLT entry (canonical PLT entries only
   for address-taking code), and a default-visibility IFUNC in a shared
-  library is preemptible and exported as an IFUNC.
+  library is preemptible and exported as an IFUNC. Also: every note in a
+  `.note.gnu.property` section counts; `-F` is `--filter` for ELF; `-z defs`
+  allows weak and `--unresolved-symbols=ignore-all` undefined references; a
+  copy relocation against a library's protected variable is an error;
+  `-z mark-plt` (DT_X86_64_PLT/PLTSZ/PLTENT, JUMP_SLOT addends naming the
+  PLT entry, GLIBC_2.36 on libc); `-z start-stop-gc`.
 - An entry symbol nothing defines is ld's warning, not an error: a number
   is the address, an executable otherwise starts at `.text`, and a shared
   library has no entry. The warning is skipped, as in ld, for the default

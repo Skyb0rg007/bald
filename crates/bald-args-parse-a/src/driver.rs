@@ -9,6 +9,7 @@ pub(super) struct State<'state, 'arg> {
     pub common: &'state mut CommonState,
     pub elf_layout: &'state mut ElfLayoutState,
     pub macho: &'state mut MachoArgs,
+    pub elf_dynamic: &'state mut bald_args_state::ElfDynamicState,
 }
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
@@ -24,7 +25,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.common.entry_explicit = true;
         }
         "-L" | "--library-path" => state.input.lib_dirs.push(PathBuf::from(next("-L")?)),
-        "-F" => state.macho.framework_dirs.push(PathBuf::from(next("-F")?)),
+        // ld64's framework directory, and GNU ld's `--filter`: each format
+        // reads only its own.
+        "-F" => {
+            let value = next("-F")?;
+            state.macho.framework_dirs.push(PathBuf::from(value));
+            state.elf_dynamic.filter.push(value.to_string());
+        }
         // -weak_framework differs only in how dyld treats a missing
         // symbol at runtime; the search is the same, and bald does not
         // yet distinguish weak imports here.

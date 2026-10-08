@@ -627,6 +627,7 @@ fn build_elf_args(
             eh_frame_hdr,
             now: z.now,
             pack_relative_relocs: z.pack_relative_relocs,
+            mark_plt: z.mark_plt,
             hash_style,
             compress_debug,
             section_start,

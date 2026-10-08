@@ -18,6 +18,9 @@ use bald_input_storage::LinkStorage;
 #[derive(Clone, Copy)]
 pub struct DsoSym<'link> {
     weak: bool,
+    /// STV_PROTECTED: the library binds it locally, so a copy in an
+    /// executable would split it in two.
+    pub protected: bool,
     pub sym_type: u8,
     pub size: u64,
     /// Address within the DSO — used to find aliases for COPY relocations.
@@ -278,6 +281,7 @@ impl<'link> SharedObject<'link> {
                         };
                         let entry: &'link DsoSym<'link> = entry_slot.write(DsoSym {
                             weak: sym.binding() == STB_WEAK,
+                            protected: sym.st_other & 3 == 3,
                             sym_type: sym.sym_type(),
                             size: sym.st_size,
                             value: sym.st_value,
