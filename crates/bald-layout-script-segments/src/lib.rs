@@ -155,7 +155,16 @@ pub fn layout(
         let (lead_position, lead) = group[0];
         let o = &outsecs[lead];
         let (vaddr, segment_offset) = if headers_in_first && segments.is_empty() {
-            (o.addr - (o.addr & (page - 1)), 0)
+            // The section goes at the first offset past the headers that
+            // its address allows, and the segment starts that far below
+            // it: ld refuses a segment that would start below address 0.
+            let first = congruent(headers_size, o.addr, page);
+            if o.addr < first || o.lma < first {
+                return Err(bald_error::invalid_invocation(
+                    "not enough room for program headers, try linking with -N",
+                ));
+            }
+            (o.addr - first, 0)
         } else {
             (o.addr, congruent(offset, o.addr, page))
         };

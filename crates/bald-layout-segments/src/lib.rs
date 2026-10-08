@@ -187,6 +187,29 @@ pub fn validate_section_addresses(
                 && !(section.flags & SHF_TLS != 0 && section.is_nobits())
         })
         .collect();
+    // Loaded bytes may not share a load address, overlays or not: ld checks
+    // that first, and names the later section first.
+    let mut loaded: Vec<&OutputSection> = placed
+        .iter()
+        .map(|&i| &outsecs[i.index()])
+        .filter(|section| !section.is_nobits())
+        .collect();
+    loaded.sort_by_key(|section| section.lma);
+    for pair in loaded.windows(2) {
+        let (p, s) = (pair[0], pair[1]);
+        let p_end = p.lma.wrapping_add(p.size - 1);
+        if s.lma <= p_end || p_end < p.lma {
+            return Err(bald_error::invalid_invocation(format!(
+                "section {} LMA [{:016x},{:016x}] overlaps section {} LMA [{:016x},{:016x}]",
+                String::from_utf8_lossy(&s.name),
+                s.lma,
+                s.lma.wrapping_add(s.size - 1),
+                String::from_utf8_lossy(&p.name),
+                p.lma,
+                p_end,
+            )));
+        }
+    }
     placed.sort_by_key(|section| outsecs[section.index()].addr);
     let overlay_of = |section: OutputSectionId| -> Option<u32> {
         script

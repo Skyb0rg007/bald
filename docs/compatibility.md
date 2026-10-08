@@ -39,6 +39,12 @@ their own sections below.
   rebuild and `.eh_frame_hdr` (by default; under a replacing script only
   with `--eh-frame-hdr`, as in ld). `.eh_frame` always ends in one zero
   terminator, as mold writes it, even without `crtend.o` to supply one.
+- Section checks are ld's: overlapping load addresses of loaded sections
+  are an error even where the run addresses are apart, and headers placed
+  in the first segment must fit below its section at both addresses ("not
+  enough room for program headers"). The script fuzzers run against ld on
+  x86-64, AArch64 and RISC-V, comparing sections, segments and which
+  scripts each linker refuses.
 - A non-allocated section's reference to a discarded section (by a
   script's `/DISCARD/`, `--gc-sections` or a COMDAT group) is cleared as ld
   clears it: 0, or 1 in `.debug_ranges`, with an `--emit-relocs` record of

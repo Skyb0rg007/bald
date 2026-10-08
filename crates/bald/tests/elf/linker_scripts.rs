@@ -2412,3 +2412,66 @@ fn debug_references_to_discarded_sections_are_cleared_like_ld() {
         .count();
     assert_eq!(none, 3, "{relocs}");
 }
+
+#[test]
+fn headers_and_load_addresses_are_checked_like_ld() {
+    if !x86_64_host() {
+        return;
+    }
+    // With the headers in the first segment, the first section sits at the
+    // first file offset past them that its address allows, and the segment
+    // starts that far below both its addresses: ld refuses a segment that
+    // would start below 0, and so does bald (which once put the section at
+    // offset 0, under the ELF header). Overlapping load addresses are ld's
+    // error too, even where the run addresses are apart.
+    let mut t = TestDir::new();
+    t.compile(
+        "o.s",
+        ".globl _start\n.text\n_start: ret\n.data\n.byte 2\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let memory = |rom: &str| {
+        format!(
+            "MEMORY {{ rom (rx) : ORIGIN = {rom}, LENGTH = 64K  ram (rw!x) : ORIGIN = 0x80000, LENGTH = 64K }}\n\
+             SECTIONS {{ .data : {{ *(.data) }} >ram AT>rom .text : {{ *(.text) }} >rom }}\n"
+        )
+    };
+    let link = |name: &str, script: &str| {
+        let path = write_file(&t, name, script);
+        t.link(&["-z", "max-page-size=0x10000", "-T", path.to_str().unwrap()])
+    };
+    let (_, out) = link("tight.ld", &memory("0x1000"));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("not enough room for program headers"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (exe, out) = link("roomy.ld", &memory("0x21000"));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let first_load = readelf_stdout(&["-lW"], &exe)
+        .lines()
+        .find(|l| l.trim_start().starts_with("LOAD"))
+        .map(|l| l.split_whitespace().take(4).collect::<Vec<_>>().join(" "))
+        .unwrap();
+    assert_eq!(
+        first_load,
+        "LOAD 0x000000 0x0000000000070000 0x0000000000011000"
+    );
+    let (_, out) = link(
+        "overlap.ld",
+        "MEMORY { rom : ORIGIN = 0x1000, LENGTH = 4K  ram : ORIGIN = 0x8004, LENGTH = 4K }\n\
+         SECTIONS { .text : { *(.text) } >rom .data : AT(0x1000) { *(.data) } >ram }\n",
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(
+            "section .data LMA [0000000000001000,0000000000001000] overlaps section .text LMA"
+        ),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
