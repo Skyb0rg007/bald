@@ -2364,3 +2364,51 @@ fn an_empty_section_at_a_fixed_address_leaves_the_location_counter() {
     assert_eq!(addr(".ro2"), Some(0x1001));
     assert_eq!(symbol_value(&exe, "y"), Some(0x10000));
 }
+
+#[test]
+fn debug_references_to_discarded_sections_are_cleared_like_ld() {
+    if !x86_64_host() {
+        return;
+    }
+    // ld clears a debug section's reference to a section the script
+    // discards (the kernel discards `.discard.*`): 0, or 1 in
+    // `.debug_ranges` so a range list does not end early, and its
+    // `--emit-relocs` record becomes NONE. Live references are untouched.
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".globl _start\n.text\n_start: ret\n\
+         .section .discard.me,\"a\",@progbits\nx: .quad 1\n.quad 2\n\
+         .section .debug_info,\"\",@progbits\n.quad .discard.me+8\n.quad x+8\n.quad _start+1\n\
+         .section .debug_ranges,\"\",@progbits\n.quad .discard.me+8\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "s.ld",
+        "SECTIONS { .text 0x1000 : { *(.text) } /DISCARD/ : { *(.discard.*) } }\n",
+    );
+    let exe = t.link_ok(&["-T", script.to_str().unwrap(), "--emit-relocs"]);
+    let dump = |section: &str| {
+        let bin = t.path("dump.bin");
+        output_ok(
+            Command::new("objcopy")
+                .arg(format!("--dump-section={section}={}", bin.display()))
+                .arg(&exe)
+                .arg(t.path("scratch.o")),
+            "objcopy",
+        );
+        std::fs::read(&bin).unwrap()
+    };
+    let mut info = vec![0u8; 16];
+    info.extend_from_slice(&0x1001u64.to_le_bytes());
+    assert_eq!(dump(".debug_info"), info);
+    assert_eq!(dump(".debug_ranges"), 1u64.to_le_bytes());
+    let relocs = readelf_stdout(&["-rW"], &exe);
+    let none = relocs
+        .lines()
+        .filter(|l| l.contains("R_X86_64_NONE"))
+        .count();
+    assert_eq!(none, 3, "{relocs}");
+}

@@ -291,6 +291,11 @@ fn apply_relocations_arch<
     let section_deletions = layout.deletions.section(job.section);
     let jump_flip = layout.x86_jump_flips.get(&job.section);
     let arm_debug = ARM && obj.sections[shndx].sh_flags & bald_elf::SHF_ALLOC == 0;
+    // ld clears a non-allocated section's references to discarded
+    // sections, to 1 in `.debug_ranges` so a range list does not end early.
+    let unallocated = obj.sections[shndx].sh_flags & bald_elf::SHF_ALLOC == 0;
+    let tombstone = i64::from(obj.section_name(&obj.sections[shndx]) == b".debug_ranges");
+    let file_placements = &*layout.placements[job.section.file().index()];
     let mut i = 0;
     // Keep the symbol bounds check: parsing does not validate indices for
     // non-allocated relocation targets such as DWARF. Skip NONE relocations
@@ -380,6 +385,16 @@ fn apply_relocations_arch<
                 a,
                 if branch { 4 } else { 0 },
             );
+        }
+        if value == 0
+            && unallocated
+            && !is_merge
+            && obj
+                .sym_real_section(sym_idx)
+                .and_then(|section| file_placements.get(section.index()))
+                .is_some_and(|p| p.out_sec == bald_layout_placement::DROPPED)
+        {
+            a = tombstone;
         }
         let mut s = value as i64;
         // A call to an undefined weak symbol the loader may still bind goes

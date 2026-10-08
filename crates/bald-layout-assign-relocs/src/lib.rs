@@ -12,7 +12,7 @@ use bald_elf_abi::{Rela, Sym};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
-use bald_layout_placement::{Deletions, MERGE_SEC, Placement};
+use bald_layout_placement::{DROPPED, Deletions, MERGE_SEC, Placement};
 use bald_layout_types::{OutputRelocationPlan, OutputRelocationSection, SymChunk};
 use bald_resolve_types::Resolution;
 
@@ -134,6 +134,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     continue;
                 };
                 let sec_addr = outsecs[output_section.index()].addr;
+                let unallocated = obj.sections[shndx].sh_flags & bald_elf::SHF_ALLOC == 0;
                 // Relaxation moved this section's bytes about: a surviving
                 // record points at where its instruction ended up, and a
                 // record whose instruction is gone is dropped.
@@ -156,6 +157,27 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         t => t,
                     };
                     let si = SymbolId::from_u32(rela.sym()).index();
+                    // A non-allocated section's reference to a discarded
+                    // section is cleared, and its record made NONE, as ld
+                    // does; a global counts once nothing else defined it.
+                    let discarded = unallocated
+                        && si != 0
+                        && obj
+                            .sym_real_section(si)
+                            .and_then(|t| placements[fi].get(t.index()))
+                            .is_some_and(|tp| tp.out_sec == DROPPED)
+                        && (si < obj.first_global || {
+                            let gidx = resolution.file_globals[fi][si - obj.first_global];
+                            resolution.globals[gidx.index()].value.get() == Some(0)
+                        });
+                    if discarded {
+                        buckets[slot].push(Rela {
+                            r_offset: sec_addr + p.offset + r_offset,
+                            r_info: 0,
+                            r_addend: 0,
+                        });
+                        continue;
+                    }
                     let (sym, extra) = if si == 0 {
                         (0, 0)
                     } else if si < obj.first_global {

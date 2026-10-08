@@ -39,6 +39,11 @@ their own sections below.
   rebuild and `.eh_frame_hdr` (by default; under a replacing script only
   with `--eh-frame-hdr`, as in ld). `.eh_frame` always ends in one zero
   terminator, as mold writes it, even without `crtend.o` to supply one.
+- A non-allocated section's reference to a discarded section (by a
+  script's `/DISCARD/`, `--gc-sections` or a COMDAT group) is cleared as ld
+  clears it: 0, or 1 in `.debug_ranges`, with an `--emit-relocs` record of
+  type NONE. A debug-info kernel's DWARF sections are byte-identical to
+  ld's. `--discard-none` is accepted but `.L` locals stay out of `.symtab`.
 - An entry symbol nothing defines is ld's warning, not an error: a number
   is the address, an executable otherwise starts at `.text`, and a shared
   library has no entry. The warning is skipped, as in ld, for the default
