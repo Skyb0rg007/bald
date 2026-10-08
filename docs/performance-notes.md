@@ -224,6 +224,27 @@ the seed alone merges sections that the exact comparison keeps apart.
 Matching Mold's trusted digest would need one covering everything the
 comparison checks.
 
+Resolving each global's target once into a dense table (definition section,
+value, candidate ID and merge flag) shortened candidate building by 6-7 ms
+on Chrome release x86-64 and 4-6 ms on arm64, with identical outputs. Building
+the table for every global cost 2-5 ms, most of it for globals no candidate
+references. Whole-ICF times then overlapped the baseline (x86-64 128-134
+against 127-135 ms), so it was not shipped (local branch
+`experiment/icf-global-targets` in the `bald-gdb` worktree, commit `94c1cc8c`).
+
+## Resolution's name shards
+
+Resolution's shard phase (`resolve_mid`) runs one serial walk per name shard,
+so it is 16 wide while the pool has 40 workers. On devbox, Chrome release
+x86-64's shards take 22-33 ms (phase 33-38 ms), and Chrome debug x86-64's take
+116-124 ms. With 32 shards, Chrome release's phase fell to 25-26 ms (resolve
+77-88 against 94-96 ms), but Chrome debug's rose to 146-179 ms. The shard loop
+is memory-latency bound, not short of threads: a Chrome debug shard takes 76 ms
+with 4 threads, 95 with 8 and 105-117 with 16 or more. Its samples are almost
+all user code (symbol, name, map and per-file table reads), with no faults.
+More shards only pay on huge release links, where the earlier screen also
+found other release links 0.4-2.5% slower.
+
 ## Large-C++ candidates against Mold
 
 Each was screened on the large-C++ matrix with matched fork modes and
