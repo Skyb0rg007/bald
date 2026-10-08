@@ -135,31 +135,35 @@ pub fn drop_empty_sections(
     if order.iter().all(|s| outsecs[s.index()].size != 0) {
         return;
     }
-    let fed = fed();
+    // Which sections inputs feed is a walk over every input section's
+    // placement, so compute it only when an empty section's fate depends
+    // on it: usually none of them does.
+    let fed_cell = std::cell::OnceCell::new();
+    let fed_fn = std::cell::Cell::new(Some(fed));
+    let fed = || fed_cell.get_or_init(|| fed_fn.take().expect("computed once")());
     let replacing = script.filter(|sc| sc.insert().is_none());
     let kept = |s: OutputSectionId| {
         let o = &outsecs[s.index()];
-        let inputs = fed.get(s.index()).copied().unwrap_or(false);
+        let inputs = || fed().get(s.index()).copied().unwrap_or(false);
         match replacing.and_then(|sc| sc.output(&o.name)) {
             Some(description) => description.body.iter().any(|c| match c {
-                bald_script_sections::SecCommand::Input(spec) => spec.keep && inputs,
+                bald_script_sections::SecCommand::Input(spec) => spec.keep && inputs(),
                 _ => true,
             }),
             None if replacing.is_some() => false,
             None => {
-                inputs
-                    && matches!(
-                        o.name.as_ref(),
-                        b".init_array"
-                            | b".fini_array"
-                            | b".preinit_array"
-                            | b".ctors"
-                            | b".dtors"
-                            | b".jcr"
-                            | b".init"
-                            | b".fini"
-                            | b".eh_frame"
-                    )
+                matches!(
+                    o.name.as_ref(),
+                    b".init_array"
+                        | b".fini_array"
+                        | b".preinit_array"
+                        | b".ctors"
+                        | b".dtors"
+                        | b".jcr"
+                        | b".init"
+                        | b".fini"
+                        | b".eh_frame"
+                ) && inputs()
             }
         }
     };
