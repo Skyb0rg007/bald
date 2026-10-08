@@ -187,6 +187,7 @@ dependencies = [
  "bald-elf",
  "bald-error",
  "bald-layout-control",
+ "bald-lld-lto-options",
  "bald-script-sort-section",
  "bald-version-script",
 ]
@@ -3009,6 +3010,13 @@ dependencies = [
  "rayon",
  "rustc-hash",
  "tempfile",
+]
+
+[[package]]
+name = "bald-lld-lto-options"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
 ]
 
 [[package]]

@@ -1,0 +1,10 @@
+[package]
+name = "bald-lld-lto-options"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+
+[lints]
+workspace = true

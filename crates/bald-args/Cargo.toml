@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-lld-lto-options = { path = "../bald-lld-lto-options" }
 bald-script-sort-section = { path = "../bald-script-sort-section" }
 bald-chroot = { path = "../bald-chroot" }
 bald-args-pe-options = { path = "../bald-args-pe-options" }

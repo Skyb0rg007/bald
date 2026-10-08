@@ -59,15 +59,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 &s["--symbol-ordering-file=".len()..],
             )?
         }
-        s if s.starts_with("--lto-O")
-            || s.starts_with("--lto=")
-            || s.starts_with("--lto-partitions=")
-            || s.starts_with("--thinlto-") =>
-        {
-            bail!(
-                "{s} is not implemented: silently discarding an LTO code-generation policy can change the program"
-            )
-        }
         // Deliberately disturb the order of input sections within their
         // output section: what a build does to find code that depends on
         // a layout nothing promised.

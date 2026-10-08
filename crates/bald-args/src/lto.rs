@@ -60,5 +60,10 @@ pub(super) fn handle<'a>(
         state.elf_link.plugin_opts.push(format!("O{level}"));
         return Ok(true);
     }
+    let mut next = || bald_args_values::required_value(argv, arg).map(str::to_owned);
+    if let Some(options) = bald_lld_lto_options::plugin_options(arg, &mut next)? {
+        state.elf_link.plugin_opts.extend(options);
+        return Ok(true);
+    }
     Ok(false)
 }

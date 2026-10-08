@@ -34,7 +34,7 @@ use bald_lto::{
     LDPR_RESOLVED_IR, LDPR_UNDEF, LtoPlugin, PluginSym,
 };
 
-use bald_gcc_lto_discovery::{default_lto_wrapper, default_plugin};
+use bald_gcc_lto_discovery::{default_llvm_plugin, default_lto_wrapper, default_plugin};
 
 /// Symbol names an --exclude-libs archive defined in IR.
 ///
@@ -150,10 +150,21 @@ fn load_plugin<'link>(
     raw: &[RawInput<'link>],
     config: PluginOptions<'_>,
 ) -> Result<PluginSetup<'link>> {
-    let Some(plugin_path) = config.path.map(str::to_owned).or_else(default_plugin) else {
+    // LLVM bitcode needs the LLVM plugin; GCC's would decline it.
+    let llvm = raw
+        .iter()
+        .any(|unit| matches!(unit, RawInput::Lto(unit) if bald_input_scan::is_bitcode(unit.data)));
+    let default = || {
+        if llvm {
+            default_llvm_plugin()
+        } else {
+            default_plugin()
+        }
+    };
+    let Some(plugin_path) = config.path.map(str::to_owned).or_else(default) else {
         bail!(
-            "LTO input present but no linker plugin found (pass -plugin <liblto_plugin.so>, \
-             or recompile without -flto / with -ffat-lto-objects)"
+            "LTO input present but no linker plugin found (pass -plugin <liblto_plugin.so> \
+             or -plugin <LLVMgold.so>, or recompile without -flto / with -ffat-lto-objects)"
         );
     };
     let gcc = Path::new(&plugin_path)

@@ -235,3 +235,49 @@ fn mllvm_options_reach_the_elf_lto_backend() {
         assert!(stderr.contains("Unknown command line argument"), "{stderr}");
     }
 }
+
+#[test]
+fn lld_style_lto_options_drive_the_llvm_plugin_bald_finds_itself() {
+    if !elf_x86_64_host() || !clang_llvmgold_available() {
+        return;
+    }
+    // clang -fuse-ld=lld passes no -plugin, and build systems written for
+    // lld pass its own LTO options: bald loads LLVMgold for the bitcode and
+    // gives it each option under the plugin's name.
+    let t = TestDir::new();
+    let a = compile_with(
+        &t,
+        "clang",
+        &["-O2", "-flto=thin"],
+        "ta.c",
+        "int helper(int x) { return x * 2; }\n",
+    );
+    let m = compile_with(
+        &t,
+        "clang",
+        &["-O2", "-flto=thin"],
+        "tm.c",
+        "#include <stdio.h>\nint helper(int);\nint main(void) { printf(\"%d\\n\", helper(21)); return 0; }\n",
+    );
+    let cache = t.path("cache");
+    let exe = t.path("thin.out");
+    output_ok(
+        Command::new("clang")
+            .arg("-flto=thin")
+            .arg("-fuse-ld=lld")
+            .arg(format!("--ld-path={}", bald_executable().display()))
+            .arg(format!(
+                "-Wl,--thinlto-jobs=2,--thinlto-cache-dir={},--lto-O2",
+                cache.display()
+            ))
+            .arg("-o")
+            .arg(&exe)
+            .args([&m, &a]),
+        "clang -fuse-ld=lld ThinLTO link",
+    );
+    assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "42\n");
+    assert!(
+        std::fs::read_dir(&cache).unwrap().next().is_some(),
+        "no ThinLTO cache entries"
+    );
+}

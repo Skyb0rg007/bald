@@ -367,6 +367,14 @@ their own sections below.
   do; a link with unwind tables differs only by the 4-byte `.eh_frame`
   terminator bald writes. `-Ttext`/`--section-start` may name an address
   below the default base (`-Ttext=0x7c00`).
+- ld.lld's LTO options (`--thinlto-jobs`, `--thinlto-cache-dir`,
+  `--lto-partitions`, `--lto-whole-program-visibility`, the
+  `--opt-remarks-*` family and the rest LLVMgold can express) become the
+  LLVM gold plugin's options, and LLVM bitcode with no `-plugin` (clang
+  `-fuse-ld=lld`) loads LLVMgold itself. `--lto-CGO`, `--lto-newpm-passes`,
+  `--lto-aa-pipeline`, the vtable checks, `--thinlto-single-module`,
+  `--load-pass-plugin` and `--lto=` have no plugin counterpart and are
+  refused.
 
 ### Output content (mold options)
 
