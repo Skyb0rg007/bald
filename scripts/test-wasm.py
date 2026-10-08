@@ -1454,6 +1454,34 @@ helper:
             out = self.link([a], '--export=result', linker=linker)
             self.assertEqual(self.execute(out, '(() => { try { e.result(); } catch (x) { return x.code; } })()', '{wasi_snapshot_preview1: {proc_exit: code => {throw {code};}}}'), 42)
 
+    def function_imports(self, path):
+        return json.loads(run(NODE,'-e','console.log(JSON.stringify(WebAssembly.Module.imports(new WebAssembly.Module('
+            'require("fs").readFileSync(process.argv[1]))).filter(i=>i.kind==="function").map(i=>i.module+"."+i.name)))',path).stdout)
+
+    def test_import_module_alone_needs_an_undefined_policy(self):
+        # Only an explicit import name exempts an undefined function; an
+        # import module alone just names where an allowed import comes from.
+        a = self.obj('import_module_only', '__attribute__((import_module("host"))) int hostfn(int); int result(void) { return hostfn(21); }')
+        for linker in (BINARY, LLD):
+            out = self.dir/'import-module.wasm'
+            result = run(linker, '--no-entry', '--export=result', a, '-o', out, ok=False)
+            self.assertNotEqual(result.returncode, 0, linker)
+            self.assertIn('undefined symbol: hostfn', result.stderr, linker)
+            out = self.link([a], '--export=result', '--allow-undefined', linker=linker)
+            self.assertEqual(self.function_imports(out), ['host.hostfn'], linker)
+            self.assertEqual(self.execute(out, 'e.result()', '{host: {hostfn: x => x*2}}'), 42)
+            out = self.link([a], '--export=result', '--unresolved-symbols=ignore-all', linker=linker)
+            self.assertEqual(self.function_imports(out), [], linker)
+
+    def test_pic_ignore_all_imports_undefined_functions(self):
+        # A loader may still supply an ignored function, so PIC links import
+        # it rather than linking a trap.
+        a = self.obj('pic_ignore_all', 'extern int callback(int); int result(void) { return callback(21); }', '-fPIC')
+        for mode in ['--shared', '--pie']:
+            for linker in (BINARY, LLD):
+                out = self.link([a], mode, '--export=result', '--unresolved-symbols=ignore-all', linker=linker)
+                self.assertIn('env.callback', self.function_imports(out), (mode, linker))
+
     def test_export_attribute(self):
         a = self.obj('a', '__attribute__((export_name("answer"))) int result(void) { return 42; }')
         self.compare([a], [], 'e.answer()', 42)

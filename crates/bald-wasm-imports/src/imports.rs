@@ -310,14 +310,17 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 dynamic_got.insert(*r, index);
                 values.insert(*r, 0);
             }
+            // As in wasm-ld, only an explicit import name exempts an undefined
+            // function; its import module just names where the import comes
+            // from. PIC links import ignored functions instead of stubbing
+            // them, so the dynamic loader can still supply them.
             (0, _)
                 if (s.weak() && !opts.pic())
-                    || ((opts.ignore_undefined || warn_unresolved)
+                    || (((opts.ignore_undefined && !dynamic) || warn_unresolved)
                         && !opts.allow_undefined
                         && !opts.allowed_undefined.contains(s.name)
                         && !stubs.contains_key(s.name)
-                        && s.flags & 0x40 == 0
-                        && o.imports[s.index as usize].module == "env") =>
+                        && s.flags & 0x40 == 0) =>
             {
                 warn(s, o);
                 weak_functions.push((*r, type_maps[r.0][o.imports[s.index as usize].ty as usize]));
@@ -327,8 +330,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     || opts.allow_undefined
                     || opts.allowed_undefined.contains(s.name)
                     || stubs.contains_key(s.name)
-                    || s.flags & 0x40 != 0
-                    || o.imports[s.index as usize].module != "env" =>
+                    || s.flags & 0x40 != 0 =>
             {
                 check_dynamic(
                     s,
@@ -337,8 +339,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         || opts.allow_undefined
                         || opts.allowed_undefined.contains(s.name)
                         || stubs.contains_key(s.name)
-                        || s.flags & 0x40 != 0
-                        || o.imports[s.index as usize].module != "env",
+                        || s.flags & 0x40 != 0,
                 );
                 ensure!(
                     !s.weak() || opts.pic(),

@@ -51,16 +51,18 @@ section; `--no-entry` drops the requirement. Linear memory is exported as
 `--max-memory=BYTES` (multiples of 64 KiB) set memory bounds.
 
 Unresolved function imports are errors unless `--allow-undefined` is given.
-Explicitly named compiler imports, non-`env` imports such as WASI calls, and
-functions provided by JS stub libraries are always allowed. Other global
-imports follow the function policy.
+Explicitly named imports (`import_name`, as WASI calls use) and functions
+provided by JS stub libraries are always allowed. An import module alone
+(`import_module` without `import_name`) only names where an allowed import comes
+from; as in wasm-ld, the function still needs one of the policies below. Other
+global imports follow the function policy.
 
 | Option | Unresolved functions | Unresolved data |
 | --- | --- | --- |
 | `--import-undefined` | Imported | Error |
 | `--allow-undefined` | Imported | Address 0 |
 | `--allow-undefined-file=FILE` | Like `--allow-undefined`, for listed names only | |
-| `--unresolved-symbols=ignore-all` | Trapping stub | Address 0 |
+| `--unresolved-symbols=ignore-all` | Trapping stub (imported in `--shared`/`--pie` links) | Address 0 |
 | `--unresolved-symbols=import-dynamic` | Imported | PIC references become mutable `GOT.mem` imports; absolute relocations are rejected |
 
 ### Diagnostics and signature mismatches
@@ -148,9 +150,9 @@ under the same policies as any other link. Pass
 functions from `env` and data through mutable `GOT.mem` globals.
 `--allow-undefined`, `--allow-undefined-file`, `--import-undefined` (functions
 only) and `--warn-unresolved-symbols` (with a warning) import the symbols they
-accept the same way; `--unresolved-symbols=ignore-all` imports data and links
-functions as trapping stubs. Undefined weak symbols are imported without a
-policy.
+accept the same way, and so does `--unresolved-symbols=ignore-all`, as in
+wasm-ld: the loader may still supply an ignored function. Undefined weak
+symbols are imported without a policy.
 
 `-Bsymbolic` (`--Bsymbolic`) binds the module's own definitions locally,
 including data and function pointers that would otherwise use the GOT.
