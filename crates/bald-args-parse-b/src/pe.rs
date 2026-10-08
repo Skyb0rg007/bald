@@ -6,6 +6,22 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     pe: &mut PeArgs,
 ) -> Result<bool> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
+    {
+        use bald_args_pe::explicit::{
+            IMAGE_MAJOR, IMAGE_MINOR, OS_MAJOR, OS_MINOR, STACK_RESERVE, SUBSYSTEM_MAJOR,
+            SUBSYSTEM_MINOR,
+        };
+        pe.gnu_explicit |= match arg.split('=').next().unwrap_or(arg) {
+            "--major-os-version" => OS_MAJOR,
+            "--minor-os-version" => OS_MINOR,
+            "--major-image-version" => IMAGE_MAJOR,
+            "--minor-image-version" => IMAGE_MINOR,
+            "--major-subsystem-version" => SUBSYSTEM_MAJOR,
+            "--minor-subsystem-version" => SUBSYSTEM_MINOR,
+            "--stack" => STACK_RESERVE,
+            _ => 0,
+        };
+    }
     match arg {
         // ---- PE/COFF options.
         "--lto-cache-dir" => pe.lto_cache = Some(PathBuf::from(next(arg)?)),

@@ -13,6 +13,7 @@ use bald_pe_write_link::{
 use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE};
 
 use bald_pe_driver_types::{LoadedInputs, subsystem_id};
+mod gnu_defaults;
 mod lld_options;
 
 /// Apply a definition file's nonzero reserve and commit sizes.
@@ -143,11 +144,12 @@ pub fn finish<'link>(
     // each nonzero definition-file field independently. Thus a definition
     // reserve can replace `--stack` while an omitted commit keeps the command
     // line's commit, and VERSION 0.5 changes only the minor component.
-    let mut stack_reserve = pe_args.stack_reserve;
+    let header = gnu_defaults::header(pe_args, machine);
+    let mut stack_reserve = header.stack_reserve;
     let mut stack_commit = pe_args.stack_commit;
     let mut heap_reserve = pe_args.heap_reserve;
     let mut heap_commit = pe_args.heap_commit;
-    let mut image_version = pe_args.image_version;
+    let mut image_version = header.image_version;
     if let Some(definition) = &module_definition {
         if let Some(value) = definition.image_base.filter(|&value| value != 0) {
             image_base = Some(value);
@@ -227,9 +229,9 @@ pub fn finish<'link>(
         stack_commit,
         heap_reserve,
         heap_commit,
-        os_version: pe_args.os_version,
+        os_version: header.os_version,
         image_version,
-        subsystem_version: pe_args.subsystem_version,
+        subsystem_version: header.subsystem_version,
         type_server_dir: output.parent().map(std::path::Path::to_path_buf),
         pdb_path: pe_args.pdb.as_ref().map(|path| {
             pe_args.pdb_alt_path.as_ref().map_or_else(
@@ -270,7 +272,7 @@ pub fn finish<'link>(
         nx_compat: pe_args.nx_compat,
         // A 32-bit image has no 64-bit address space to randomize in.
         high_entropy_va: pe_args.high_entropy_va && !i386,
-        file_characteristics: lld_options::file_characteristics(pe_args),
+        file_characteristics: lld_options::file_characteristics(pe_args) | header.characteristics,
         dll_characteristics: lld_options::dll_characteristics(pe_args, dll),
         checksum: pe_args.release,
         repro: pe_args.repro,

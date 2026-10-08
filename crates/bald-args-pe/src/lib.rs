@@ -69,6 +69,9 @@ pub struct PeArgs {
     pub heap_reserve: u64,
     pub heap_commit: u64,
     pub os_version: (u16, u16),
+    /// Which header settings a GNU spelling gave (`explicit` bits); the
+    /// rest take GNU ld's defaults in a GNU-style link.
+    pub gnu_explicit: u8,
     pub image_version: (u16, u16),
     pub subsystem_version: (u16, u16),
     pub file_alignment: u32,
@@ -206,6 +209,7 @@ impl Default for PeArgs {
             heap_reserve: 0x10_0000,
             heap_commit: 0x1000,
             os_version: (6, 0),
+            gnu_explicit: 0,
             image_version: (0, 0),
             subsystem_version: (6, 0),
             file_alignment: 0x200,
@@ -254,4 +258,15 @@ impl Default for PeArgs {
             full_path_rsp: None,
         }
     }
+}
+
+/// `PeArgs::gnu_explicit` bits.
+pub mod explicit {
+    pub const OS_MAJOR: u8 = 1;
+    pub const OS_MINOR: u8 = 2;
+    pub const IMAGE_MAJOR: u8 = 4;
+    pub const IMAGE_MINOR: u8 = 8;
+    pub const SUBSYSTEM_MAJOR: u8 = 16;
+    pub const SUBSYSTEM_MINOR: u8 = 32;
+    pub const STACK_RESERVE: u8 = 64;
 }

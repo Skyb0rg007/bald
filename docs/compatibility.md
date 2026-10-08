@@ -702,7 +702,11 @@ ones, from COFF objects, import libraries and static archives.
   its output name as ld does; the 64-bit DLL default base is 0x180000000;
   `-lNAME` searches `libNAME.dll.a`, `NAME.dll.a`, `libNAME.a`, `NAME.lib`,
   `libNAME.lib` (`-Bstatic`: `libNAME.a`; `-l:FILE`: the file); and
-  auto-import is on unless `--disable-auto-import`. Linking directly
+  auto-import is on unless `--disable-auto-import`. x86 images take GNU
+  ld's header defaults (OS version 4.0; subsystem version 5.2 on x86-64,
+  4.0 on i386; image version 1.0 on i386; a 2 MiB stack reserve; the
+  line-numbers-stripped flag) unless the command line sets them;
+  lld-link-style links and ARM64 keep lld's 6.0 versions and 1 MiB stack. Linking directly
   against a `.dll` is not supported.
 - **Auto-import.** `--enable-auto-import` resolves references to DLL data
   without `dllimport` and emits MinGW v2 runtime pseudo-relocations (pointer

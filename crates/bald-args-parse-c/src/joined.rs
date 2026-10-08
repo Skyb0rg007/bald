@@ -234,6 +234,8 @@ fn set_subsystem(pe: &mut PeArgs, value: &str) -> Result<()> {
     pe.subsystem = Some(name);
     if let Some(version) = version {
         pe.subsystem_version = version;
+        pe.gnu_explicit |=
+            bald_args_pe::explicit::SUBSYSTEM_MAJOR | bald_args_pe::explicit::SUBSYSTEM_MINOR;
     }
     Ok(())
 }

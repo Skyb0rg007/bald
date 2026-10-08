@@ -811,3 +811,81 @@ fn mingw_images_define_gnu_ld_script_symbols_and_list_the_winning_definitions() 
     assert_eq!(list, ctors);
     assert_eq!(names.matches(" __CTOR_LIST__\n").count(), 1);
 }
+
+#[test]
+fn mingw_header_defaults_are_gnu_lds() {
+    let have = |tool: &str| {
+        Command::new(tool)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    // Version, stack and Characteristics fields; the linker's own version
+    // and the (name-hashed) DLL bases differ by design, and sizes follow
+    // the layout.
+    let fields = |image: &Path| -> Vec<String> {
+        const NAMES: [&str; 11] = [
+            "Characteristics",
+            "MajorOperatingSystemVersion",
+            "MinorOperatingSystemVersion",
+            "MajorImageVersion",
+            "MinorImageVersion",
+            "MajorSubsystemVersion",
+            "MinorSubsystemVersion",
+            "SizeOfStackReserve",
+            "SizeOfStackCommit",
+            "SizeOfHeapReserve",
+            "SizeOfHeapCommit",
+        ];
+        readobj(&["--file-headers"], image)
+            .lines()
+            .map(str::trim)
+            .filter(|line| {
+                NAMES.iter().any(|name| {
+                    line.strip_prefix(name)
+                        .is_some_and(|rest| rest.starts_with([':', ' ']))
+                })
+            })
+            .map(str::to_owned)
+            .collect()
+    };
+    for arch in ["x86_64", "i686"] {
+        let gcc = format!("{arch}-w64-mingw32-gcc");
+        if !have(&gcc) {
+            eprintln!("skipping {arch}: mingw-w64 not installed");
+            continue;
+        }
+        let t = P::new();
+        std::fs::write(t.path("m.c"), "int main(void) { return 0; }\n").unwrap();
+        std::fs::write(t.path("d.c"), "int api(int x) { return x + 1; }\n").unwrap();
+        for unit in ["m", "d"] {
+            run(Command::new(&gcc)
+                .current_dir(t.dir.path())
+                .args(["-c", &format!("{unit}.c")]));
+        }
+        // Defaults, a DLL, and a major version alone (the minor keeps GNU
+        // ld's default) with an explicit stack.
+        for (inputs, extra) in [
+            (&["m.o"][..], &[][..]),
+            (&["-shared", "d.o"][..], &[][..]),
+            (
+                &["m.o"][..],
+                &["-Wl,--major-subsystem-version,6", "-Wl,--stack,0x300000"][..],
+            ),
+        ] {
+            let mut args: Vec<&str> = inputs.to_vec();
+            args.extend_from_slice(extra);
+            let mut ours = args.clone();
+            ours.extend(["-o", "bald.out"]);
+            gcc_link_with_bald(&gcc, t.dir.path(), &ours);
+            let mut theirs = args.clone();
+            theirs.extend(["-o", "ld.out"]);
+            run(Command::new(&gcc).current_dir(t.dir.path()).args(&theirs));
+            assert_eq!(
+                fields(&t.path("bald.out")),
+                fields(&t.path("ld.out")),
+                "{arch} {args:?}"
+            );
+        }
+    }
+}
