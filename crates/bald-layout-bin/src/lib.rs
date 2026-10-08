@@ -491,6 +491,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     // Script sections merge their mergeable inputs where they placed them,
     // as ld does, and are then replayed once at offset zero.
     let pending = script_merge::plan(
+        storage,
         files,
         &mut outsecs.secs,
         &mut script_plans,

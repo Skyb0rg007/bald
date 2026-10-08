@@ -2705,6 +2705,10 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-script-sections",
+ "bytemuck",
+ "hashbrown 0.15.5",
+ "memchr",
+ "rayon",
  "rustc-hash",
 ]
 

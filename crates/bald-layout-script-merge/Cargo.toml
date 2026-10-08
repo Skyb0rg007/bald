@@ -6,6 +6,10 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 rustc-hash.workspace = true
+bytemuck.workspace = true
+hashbrown.workspace = true
+memchr.workspace = true
+rayon.workspace = true
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-elf = { path = "../bald-elf" }
 bald-error = { path = "../bald-error" }

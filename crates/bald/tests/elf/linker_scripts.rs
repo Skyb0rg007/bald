@@ -2272,9 +2272,13 @@ fn a_script_ahead_of_its_inputs_loads_the_files_it_names_first() {
             "bald",
         );
         output_ok(
-            Command::new("objcopy")
-                .current_dir(t.path("."))
-                .args(["-O", "binary", "--only-section=.data", "out", "data.bin"]),
+            Command::new("objcopy").current_dir(t.path(".")).args([
+                "-O",
+                "binary",
+                "--only-section=.data",
+                "out",
+                "data.bin",
+            ]),
             "objcopy",
         );
         std::fs::read(t.path("data.bin")).unwrap()
