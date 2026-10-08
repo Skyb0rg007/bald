@@ -154,7 +154,11 @@ pub fn parse(
     let mut explicit_memory_export = false;
     let mut unknown_z = Vec::new();
     let mut libraries = Vec::new();
+    // The -Bstatic/-Bdynamic state at each input; an argument that adds
+    // inputs never changes the state.
+    let mut input_modes = Vec::new();
     while let Some(arg) = args.next() {
+        input_modes.resize(opts.inputs.len(), static_libraries);
         let (key, inline) = arg
             .split_once('=')
             .map_or((arg, None), |(k, v)| (k, Some(v)));
@@ -487,6 +491,7 @@ pub fn parse(
         }
     }
     ensure!(start_lib.is_none(), "missing --end-lib");
+    input_modes.resize(opts.inputs.len(), static_libraries);
     opts.gc = explicit_gc.unwrap_or(!opts.relocatable);
     opts.merge_data_segments = explicit_merge_data_segments.unwrap_or(!opts.relocatable);
     if !explicit_entry && (opts.relocatable || opts.shared) {
@@ -576,6 +581,13 @@ pub fn parse(
         let shared = !is_static.unwrap_or(!opts.pic());
         opts.inputs[index].0 = library(&n, &search, shared, &mut opts.library_misses)?;
     }
+    // Like wasm-ld 20+, a static link mode rejects shared-library inputs.
+    opts.static_inputs = input_modes
+        .into_iter()
+        .enumerate()
+        .filter(|(_, is_static)| is_static.unwrap_or(!opts.pic()))
+        .map(|(index, _)| index)
+        .collect();
     ensure!(
         !opts.compress_relocations || opts.strip_debug,
         "--compress-relocations requires --strip-debug or --strip-all"
@@ -610,4 +622,35 @@ pub fn parse(
         opts.command_line = original_args.iter().map(|s| (*s).to_owned()).collect();
     }
     Ok(Some((opts, diagnostics)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    fn static_inputs(args: &[&str]) -> Vec<usize> {
+        let (opts, _) = parse(args, false).unwrap().unwrap();
+        let mut inputs: Vec<_> = opts.static_inputs.into_iter().collect();
+        inputs.sort_unstable();
+        inputs
+    }
+
+    #[test]
+    fn link_mode_applies_to_later_inputs() {
+        let shared = [
+            "--shared",
+            "-Bstatic",
+            "a.o",
+            "-Bdynamic",
+            "b.o",
+            "-dn",
+            "--",
+            "c.o",
+        ];
+        assert_eq!(static_inputs(&shared), [0, 2]);
+        assert!(static_inputs(&["--pie", "a.o", "-static"]).is_empty());
+        // Without --shared or --pie, inputs are static until -Bdynamic.
+        assert_eq!(static_inputs(&["a.o", "-Bdynamic", "b.o"]), [0]);
+        assert!(static_inputs(&["b.o", "--shared"]).is_empty());
+    }
 }

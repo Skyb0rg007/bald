@@ -180,8 +180,11 @@ separately loaded module. Library inputs require `--shared` or `--pie`.
 
 - `-lfoo` searches each `-L` directory for `libfoo.so`, then `libfoo.a`.
   `-l:libfoo.a` selects an exact name.
-- `-Bstatic` restricts later `-l` searches to archives; `-Bdynamic` restores
-  shared preference. Exact names and explicit paths bypass both.
+- `-Bstatic` (or `-static`) restricts later `-l` searches to archives;
+  `-Bdynamic` restores shared preference. As in wasm-ld 20 and later, a shared
+  library named by an exact `-l:` name or a path in a static mode is an
+  error ("attempted static link of dynamic object"); links without `--shared`
+  or `--pie` start in that mode.
 - Explicit native definitions override shared providers; shared providers
   satisfy references before lazy archive extraction.
 - Dependencies are recorded by basename in input order. Repeats of one library

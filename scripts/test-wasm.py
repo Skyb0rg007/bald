@@ -753,17 +753,25 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                 for flags,needed in [(['-Bstatic','-lprovider'],[]),
                     (['-Bstatic','-Bdynamic','-lprovider'],['libprovider.so']),
                     (['-Bdynamic','-lprovider','-Bstatic'],['libprovider.so']),
-                    (['-Bstatic','-l:libprovider.so'],['libprovider.so']),
+                    (['-Bstatic','-l:libprovider.so'],None),
+                    (['-static',str(provider)],None),
+                    (['-Bstatic','-Bdynamic',str(provider)],['libprovider.so']),
                     (['-Bdynamic','-l:libprovider.a'],[])]:
-                    if linker != BINARY and LLD_MAJOR >= 20 and flags == ['-Bstatic','-l:libprovider.so']:
-                        # wasm-ld 20 rejects a shared object named under -Bstatic,
-                        # as ELF linkers do; wasm-ld 18 and 19 link it dynamically.
+                    if needed is None and (linker == BINARY or LLD_MAJOR >= 20):
+                        # Like ELF linkers, wasm-ld 20+ rejects a shared object
+                        # named in a static link mode; wasm-ld 18 and 19 link it
+                        # dynamically.
+                        out=self.dir/'static.wasm';out.write_bytes(b'previous')
                         p=run(linker,'--no-entry',mode,'--export=result','-L'+str(self.dir),*flags,source,
-                              '-o',self.dir/'lld.wasm',ok=False)
+                              '-o',out,ok=False)
+                        self.assertNotEqual(p.returncode,0)
                         self.assertIn('attempted static link of dynamic object',p.stderr)
+                        self.assertIn('libprovider.so',p.stderr)
+                        self.assertEqual(out.read_bytes(),b'previous')
                         continue
                     out=self.link([source],mode,'--export=result','--export=__wasm_call_ctors',
                         '-L'+str(self.dir),*flags,linker=linker)
+                    needed=needed if needed is not None else ['libprovider.so']
                     self.assertEqual(self.dependency_names(out),needed)
                     self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]'),[42,42])
         archive.unlink()
@@ -804,9 +812,11 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
     def test_malformed_shared_metadata_and_unsupported_modes(self):
         provider=self.make_dso('int callback(int x){return x;}')
         obj=self.obj('dependent','extern int callback(int); int result(void){return callback(42);}','-fPIC')
-        for flags in [[],['-r']]:
+        # Non-PIC links are static unless -Bdynamic says otherwise, as in wasm-ld 20+.
+        for flags,error in [([],'attempted static link of dynamic object'),(['-r'],'attempted static link of dynamic object'),
+                            (['-Bdynamic'],'require --shared'),(['-r','-Bdynamic'],'require --shared')]:
             p=run(BINARY,*flags,obj,provider,'-o',self.dir/'bad.wasm',ok=False)
-            self.assertNotEqual(p.returncode,0);self.assertIn('require --shared',p.stderr)
+            self.assertNotEqual(p.returncode,0);self.assertIn(error,p.stderr)
         data=provider.read_bytes();bad=self.dir/'malformed.so'
         for length in [10,20,len(data)-1]:
             bad.write_bytes(data[:length]);p=run(BINARY,'--shared',obj,bad,'-o',self.dir/'bad.wasm',ok=False)

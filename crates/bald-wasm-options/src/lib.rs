@@ -63,6 +63,8 @@ pub struct Options {
     pub strip_all: bool,
     pub inputs: Vec<(PathBuf, bool)>,
     pub lazy_inputs: HashSet<usize>,
+    /// Inputs named in a static link mode (`-Bstatic`, or a non-PIC link).
+    pub static_inputs: HashSet<usize>,
     pub exports: Vec<String>,
     pub undefined: Vec<String>,
     pub export_dynamic: bool,
@@ -161,6 +163,7 @@ impl Default for Options {
             strip_all: false,
             inputs: vec![],
             lazy_inputs: Default::default(),
+            static_inputs: Default::default(),
             exports: vec![],
             undefined: vec![],
             export_dynamic: false,

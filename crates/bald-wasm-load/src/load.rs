@@ -101,6 +101,11 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
         }
         if let Some(library) = library? {
             ensure!(
+                !opts.static_inputs.contains(&input_index),
+                "attempted static link of dynamic object {}",
+                path.display()
+            );
+            ensure!(
                 opts.pic(),
                 "shared-library inputs currently require --shared or --pie"
             );
