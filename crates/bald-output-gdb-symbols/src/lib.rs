@@ -146,7 +146,7 @@ struct Batch<'a> {
 impl<'a> Batch<'a> {
     fn of(occurrences: Vec<Entry<'a>>) -> Self {
         let mut table: HashTable<u32> = HashTable::with_capacity(occurrences.len() / 2);
-        let mut entries: Vec<Entry<'a>> = Vec::new();
+        let mut entries: Vec<Entry<'a>> = Vec::with_capacity(occurrences.len() / 2);
         let ids: Vec<u32> = occurrences
             .iter()
             .map(|entry| {
@@ -224,22 +224,26 @@ pub fn collect<'a, U: Units<'a> + ?Sized>(
     for unit in 0..count {
         size += units.weight(unit);
         if size >= CHUNK || unit + 1 == count {
-            batches.push(start..unit + 1);
+            batches.push((start..unit + 1, size));
             start = unit + 1;
             size = 0;
         }
     }
     let buckets = batches
         .into_par_iter()
-        .map(|range| {
-            let mut occurrences = Vec::new();
+        .map(|(range, weight)| {
+            // Sized from the weight estimate: growing these tables copied
+            // them repeatedly (1% of a libmergedlo debug link).
+            let mut occurrences = Vec::with_capacity(weight + weight / 4);
             let count = entries(units, range, cus, types, |hash, mut entry| {
                 // Keep partition bits apart from the table's hash bits.
                 entry.shard = ((hash >> 56) as usize % SHARDS) as u8;
                 occurrences.push(entry);
             })?;
             let batch = Batch::of(occurrences);
-            let mut buckets: [Vec<u32>; SHARDS] = std::array::from_fn(|_| Vec::new());
+            let share = batch.entries.len() / SHARDS;
+            let mut buckets: [Vec<u32>; SHARDS] =
+                std::array::from_fn(|_| Vec::with_capacity(share + share / 2 + 4));
             for (index, entry) in batch.entries.iter().enumerate() {
                 buckets[entry.shard as usize].push(index as u32);
             }
