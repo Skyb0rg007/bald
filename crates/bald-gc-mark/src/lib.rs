@@ -9,6 +9,7 @@ use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId, SymbolId};
 use bald_layout_merge_types::MergeRoot;
+use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Resolution};
 
 /// Flat per-section liveness bitmap with atomic test-and-set marking, so
@@ -303,6 +304,50 @@ impl<'a, 'link> GcGraphView<'a, 'link> {
             )
         }
     }
+
+    /// Prefetch the edge-list bounds `section` reads.
+    #[inline]
+    fn prefetch_offsets(self, section: InputSectionId) {
+        if let Some(graph) = self.files.get(section.file().index())
+            && let Some(offset) = graph.offsets().get(section.section().index() + 1)
+        {
+            prefetch_read(offset);
+        }
+    }
+
+    /// Prefetch the first edges of `section` or, with `chase` (its edges
+    /// already prefetched), the global targets its first edges name.
+    #[inline]
+    fn prefetch_edges(self, section: InputSectionId, chase: bool) {
+        let file = section.file().index();
+        let Some(graph) = self.files.get(file) else {
+            return;
+        };
+        let input = section.section().index();
+        let (Some(&lo), Some(&hi)) = (graph.offsets().get(input), graph.offsets().get(input + 1))
+        else {
+            return;
+        };
+        let Some(edges) = graph.edges().get(lo as usize..hi as usize) else {
+            return;
+        };
+        if !chase {
+            if let Some(edge) = edges.first() {
+                prefetch_read(edge);
+            }
+            return;
+        }
+        let Some(targets) = self.targets.get(file) else {
+            return;
+        };
+        for edge in edges.iter().take(8) {
+            if let GcEdgeTarget::Global(index) = edge.target()
+                && let Some(target) = targets.get(index)
+            {
+                prefetch_read(target);
+            }
+        }
+    }
 }
 
 /// Each global's GC target, filled the first time any file's referenced-symbol
@@ -514,7 +559,15 @@ fn drain_pre(graph: GcGraphView<'_, '_>, live: &Live, worklist: &mut Vec<InputSe
     ) {
         loop {
             let mut found = Vec::new();
-            for &section in &batch {
+            // Each section's edge bounds, then its edges, then the global
+            // targets they name are prefetched ahead of its expansion.
+            for (index, &section) in batch.iter().enumerate() {
+                if let Some(&ahead) = batch.get(index + 8) {
+                    graph.prefetch_offsets(ahead);
+                }
+                if let Some(&ahead) = batch.get(index + 4) {
+                    graph.prefetch_edges(ahead, false);
+                }
                 expand_pre(graph, live, section, &mut found);
             }
             if found.is_empty() {
