@@ -348,8 +348,13 @@ pub fn par_flatten<T: Send>(parts: Vec<Vec<T>>) -> Vec<T> {
 
 /// Merge per-shard items into ordinal order without sorting: a bit per
 /// possible ordinal (below `total`) marks each item's, and word popcount
-/// prefixes give every item its rank. Ordinals must be unique.
-pub fn in_ordinal_order<T: Send + Sync, U: Send>(
+/// prefixes give every item its rank.
+///
+/// # Safety
+///
+/// Every item's ordinal must be below `total` and unique across `parts`:
+/// two items with one ordinal would write the same output slot concurrently.
+pub unsafe fn in_ordinal_order<T: Send + Sync, U: Send>(
     parts: Vec<Vec<T>>,
     total: usize,
     ordinal: impl Fn(&T) -> usize + Sync,
@@ -391,8 +396,8 @@ pub fn in_ordinal_order<T: Send + Sync, U: Send>(
             let ordinal = ordinal(&item);
             let below = words[ordinal / 64] & ((1u64 << (ordinal % 64)) - 1);
             let rank = starts[ordinal / 64] + below.count_ones() as usize;
-            // SAFETY: ordinals are unique across parts, so every rank is a
-            // distinct slot below `count`, written exactly once.
+            // SAFETY: the caller guarantees unique ordinals, so every rank
+            // is a distinct slot below `count`, written exactly once.
             unsafe { slots.write(rank, convert(item)) };
         }
     });
