@@ -229,6 +229,13 @@ fn scan_sections<'link>(
         has_deplibs: false,
     };
     for (i, shdr) in headers.sections.iter().enumerate() {
+        // Headers stream in order, but their names are scattered over the
+        // string table: fetch the name a few headers ahead.
+        if let Some(ahead) = headers.sections.get(i + 16)
+            && let Some(byte) = headers.shstrtab.get(ahead.sh_name as usize)
+        {
+            bald_parallel_write::prefetch_read(byte);
+        }
         // Like lld, refuse alignments above 4 GiB: legal, but padding to one
         // would make a terabyte-scale output out of a tiny object.
         if shdr.sh_name as usize >= headers.shstrtab.len()
@@ -401,6 +408,12 @@ fn parse_symbol_tables<'link>(
             // Merge-fragment GC roots fragments at such symbols; a file
             // with none skips that symbol walk.
             if !has_merge_symbol && symbol.sym_type() != bald_elf::STT_SECTION {
+                // The walk reads each symbol's scattered section header.
+                if let Some(ahead) = symbols.get(i + 16)
+                    && let Some(shdr) = headers.sections.get(usize::from(ahead.st_shndx))
+                {
+                    bald_parallel_write::prefetch_read(shdr);
+                }
                 has_merge_symbol = names_merge_bytes(headers, symbol, shndx_ext.get(i), strtab);
             }
         }

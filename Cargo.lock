@@ -1778,6 +1778,7 @@ dependencies = [
  "bald-input-scan",
  "bald-input-storage",
  "bald-input-types",
+ "bald-parallel-write",
  "bald-section-class",
  "bytemuck",
  "memchr",
