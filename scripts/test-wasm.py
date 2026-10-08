@@ -719,6 +719,13 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                     (['-Bdynamic','-lprovider','-Bstatic'],['libprovider.so']),
                     (['-Bstatic','-l:libprovider.so'],['libprovider.so']),
                     (['-Bdynamic','-l:libprovider.a'],[])]:
+                    if linker != BINARY and LLD_MAJOR >= 20 and flags == ['-Bstatic','-l:libprovider.so']:
+                        # wasm-ld 20 rejects a shared object named under -Bstatic,
+                        # as ELF linkers do; wasm-ld 18 and 19 link it dynamically.
+                        p=run(linker,'--no-entry',mode,'--export=result','-L'+str(self.dir),*flags,source,
+                              '-o',self.dir/'lld.wasm',ok=False)
+                        self.assertIn('attempted static link of dynamic object',p.stderr)
+                        continue
                     out=self.link([source],mode,'--export=result','--export=__wasm_call_ctors',
                         '-L'+str(self.dir),*flags,linker=linker)
                     self.assertEqual(self.dependency_names(out),needed)
