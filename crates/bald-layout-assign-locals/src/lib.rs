@@ -264,6 +264,23 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
     ))
 }
 
+/// Local symbol `index`'s scattered reads, fetched `LOCAL_AHEAD` symbols
+/// before `visit_local` needs them: its section's placement and, when names
+/// are emitted, the head of its name.
+#[inline(always)]
+fn prefetch_local(object: FileRef<'_>, placements: &[Placement], names: bool, index: usize) {
+    if let Some(symbol) = object.symbols.get(index) {
+        if let Some(placement) = placements.get(usize::from(symbol.st_shndx)) {
+            prefetch_read(placement);
+        }
+        if names && let Some(name) = object.strtab.get(symbol.st_name as usize) {
+            prefetch_read(name);
+        }
+    }
+}
+
+const LOCAL_AHEAD: usize = 16;
+
 #[inline]
 fn build_object_symbols<'a, 'link, const CURSOR: bool>(
     context: &FileSymbolContext<'a, 'link, '_>,
@@ -313,6 +330,13 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
             (values, merge_flags, local_symbols, local_indices)
         });
     let mut local_count = 0usize;
+    let file_placements: &[Placement] = &placements[file_index][..];
+    let names = context.prep.emit_symtab && !context.discard_locals;
+    let prefetch = |index: usize| {
+        if index < local_capacity {
+            prefetch_local(object, file_placements, names, index);
+        }
+    };
     if split {
         // Ranges of locals in parallel, each collecting its own records;
         // the records then concatenate in symbol order.
@@ -324,9 +348,11 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
                 let first = part * SPLIT_LOCALS;
                 let mut records = Vec::new();
                 let mut cursor = None;
+                (first..first + LOCAL_AHEAD).for_each(prefetch);
                 for (offset, (value, merge_flag)) in values.iter_mut().zip(merge_flags).enumerate()
                 {
                     let index = first + offset;
+                    prefetch(index + LOCAL_AHEAD);
                     if let Some((sym, name)) = visit_local::<CURSOR>(
                         context,
                         file_index,
@@ -363,7 +389,9 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
         let mut ordinary_section = None;
         // The ELF symbol table is already partitioned at first_global.
         // Keep locals and globals in separate hot loops.
+        (0..LOCAL_AHEAD).for_each(prefetch);
         for index in 0..local_capacity {
+            prefetch(index + LOCAL_AHEAD);
             let Some(record) = visit_local::<CURSOR>(
                 context,
                 file_index,
