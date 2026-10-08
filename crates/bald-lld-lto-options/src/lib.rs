@@ -88,6 +88,26 @@ const REFUSED: &[(&str, &str)] = &[
         "the LLVM gold plugin loads no pass plugins",
     ),
     ("--lto=", "the LLVM gold plugin has no unified-LTO mode"),
+    (
+        "--thinlto-distributor",
+        "the LLVM gold plugin has no distributed ThinLTO backend",
+    ),
+    (
+        "--thinlto-distributor-arg",
+        "the LLVM gold plugin has no distributed ThinLTO backend",
+    ),
+    (
+        "--thinlto-remote-compiler",
+        "the LLVM gold plugin has no distributed ThinLTO backend",
+    ),
+    (
+        "--thinlto-remote-compiler-arg",
+        "the LLVM gold plugin has no distributed ThinLTO backend",
+    ),
+    (
+        "--thinlto-remote-compiler-prepend-arg",
+        "the LLVM gold plugin has no distributed ThinLTO backend",
+    ),
 ];
 
 /// The plugin options `arg` stands for, or `None` when it is not one of
@@ -173,6 +193,13 @@ mod tests {
         );
         assert!(map(&["--lto-CGO2"]).is_err());
         assert!(map(&["--lto=thin"]).is_err());
+        let distributed = map(&["--thinlto-distributor=/usr/bin/distribute"]).unwrap_err();
+        assert!(
+            distributed
+                .to_string()
+                .starts_with("--thinlto-distributor=/usr/bin/distribute is not implemented")
+        );
+        assert!(map(&["--thinlto-remote-compiler-arg=-O2"]).is_err());
         assert!(map(&["--lto-O2"]).unwrap().is_none());
         assert!(map(&["--gc-sections"]).unwrap().is_none());
     }
