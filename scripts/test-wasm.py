@@ -7,6 +7,7 @@ The default binary is target/debug/bald-wasm. No timing assumptions.
 """
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import shlex
@@ -41,6 +42,31 @@ def run(*args, ok=True):
 MEMORY64_NODE_FLAGS = ['--experimental-wasm-memory64'] if '--experimental-wasm-memory64' in run(NODE, '--v8-options').stdout else []
 MEMORY64_INITIAL = '4n' if run(NODE, *MEMORY64_NODE_FLAGS, '-e',
     "new WebAssembly.Memory({initial:4n,address:'i64'})", ok=False).returncode == 0 else '4'
+
+
+def llvm_major(tool):
+    """Return the LLVM major version that ``tool --version`` reports."""
+    match = re.search(r'(?:LLD|clang version) (\d+)\.', run(tool, '--version').stdout)
+    if not match:
+        raise SystemExit(f'Cannot read the LLVM version of {tool}')
+    return int(match.group(1))
+
+
+LLD_MAJOR = llvm_major(LLD)
+CLANG_MAJOR = llvm_major(CLANG)
+
+
+def lld_flags(flags):
+    """Keep wasm-ld 19+ on wasm-ld 18's PIC defaults, which bald implements.
+
+    wasm-ld 19 stopped importing undefined symbols from --shared and --pie
+    links unless --unresolved-symbols=import-dynamic is given.
+    """
+    names = {str(flag) for flag in flags}
+    if LLD_MAJOR >= 19 and names & {'--shared', '-shared', '--pie', '-pie'} and \
+            not any(name.startswith('--unresolved-symbols') for name in names):
+        return (*flags, '--unresolved-symbols=import-dynamic')
+    return flags
 
 
 def uleb(value):
@@ -332,7 +358,7 @@ class WasmTests(unittest.TestCase):
 
     def link(self, objects, *flags, linker=BINARY):
         out = self.dir / ('bald.wasm' if linker == BINARY else 'lld.wasm')
-        run(linker, '--no-entry', *flags, *objects, '-o', out)
+        run(linker, '--no-entry', *(flags if linker == BINARY else lld_flags(flags)), *objects, '-o', out)
         return out
 
     def execute(self, path, expression, imports='{}'):
