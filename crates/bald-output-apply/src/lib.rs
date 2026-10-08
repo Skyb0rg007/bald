@@ -294,7 +294,8 @@ fn apply_relocations_arch<
     // ld clears a non-allocated section's references to discarded
     // sections, to 1 in `.debug_ranges` so a range list does not end early.
     let unallocated = obj.sections[shndx].sh_flags & bald_elf::SHF_ALLOC == 0;
-    let tombstone = i64::from(obj.section_name(&obj.sections[shndx]) == b".debug_ranges");
+    let tombstone =
+        i64::from(unallocated && obj.section_name(&obj.sections[shndx]) == b".debug_ranges");
     let file_placements = &*layout.placements[job.section.file().index()];
     let mut i = 0;
     // Keep the symbol bounds check: parsing does not validate indices for
@@ -386,8 +387,8 @@ fn apply_relocations_arch<
                 if branch { 4 } else { 0 },
             );
         }
-        if value == 0
-            && unallocated
+        if unallocated
+            && value == 0
             && !is_merge
             && obj
                 .sym_real_section(sym_idx)
