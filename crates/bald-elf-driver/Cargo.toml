@@ -31,6 +31,7 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-output-io = { path = "../bald-output-io" }
 bald-pool = { path = "../bald-pool" }
+bald-parallel-write = { path = "../bald-parallel-write" }
 bald-pool-policy = { path = "../bald-pool-policy" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-process-lifetime = { path = "../bald-process-lifetime" }

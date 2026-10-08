@@ -669,11 +669,15 @@ fn expand_inputs<'arg: 'link, 'link>(
 ) -> bald_error::Result<ExpandedInputs<'link>> {
     let (inputs, lib_dirs) = (&args.common.inputs, &args.common.lib_dirs);
     let static_mode = args.elf.linking.static_mode;
-    if known_lengths {
+    let expanded = if known_lengths {
         input::expand_inputs_known_lengths_with_stats(input_context, inputs, lib_dirs, static_mode)
     } else {
         input::expand_inputs_with_stats(input_context, inputs, lib_dirs, static_mode)
-    }
+    }?;
+    bald_parallel_write::set_prefetch_ahead(
+        bald_performance_policy::input::PRODUCTION.prefetch_ahead(expanded.object_bytes),
+    );
+    Ok(expanded)
 }
 
 fn cached_elf_relink(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerdict {

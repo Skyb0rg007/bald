@@ -58,12 +58,15 @@ pub fn build_global_flags(
     // nobody to ask — and `-z nodynamic-undefined-weak` did not say no.
     dynamic_weak_undefs: bool,
 ) -> Vec<u8> {
+    let ahead_on = bald_parallel_write::prefetch_ahead();
     resolution
         .globals
         .par_iter()
         .enumerate()
         .map(|(g, glob)| {
-            prefetch_definition(files, &resolution.globals, g);
+            if ahead_on {
+                prefetch_definition(files, &resolution.globals, g);
+            }
             let preempt = preemptible.contains(&GlobalId::from_usize_unchecked(g));
             let mut f = 0u8;
             match glob.def {

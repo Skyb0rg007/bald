@@ -15,7 +15,7 @@ use bald_layout_assign_symbols::section_sym_value;
 use bald_layout_assign_values::eh_frame_label;
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::GotTarget;
-use bald_parallel_write::prefetch_read;
+use bald_parallel_write::{prefetch_ahead, prefetch_read};
 use bald_resolve_types::Resolution;
 
 pub struct FileSymbols<'link> {
@@ -332,8 +332,9 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
     let mut local_count = 0usize;
     let file_placements: &[Placement] = &placements[file_index][..];
     let names = context.prep.emit_symtab && !context.discard_locals;
+    let ahead_on = prefetch_ahead();
     let prefetch = |index: usize| {
-        if index < local_capacity {
+        if ahead_on && index < local_capacity {
             prefetch_local(object, file_placements, names, index);
         }
     };
@@ -438,7 +439,8 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
     const AHEAD: usize = 16;
     let file_globals = &context.resolution.file_globals[file_index];
     let prefetch_global = |offset: usize| {
-        if let Some(&global) = file_globals.get(offset)
+        if ahead_on
+            && let Some(&global) = file_globals.get(offset)
             && let Some(global) = context.resolution.globals.get(global.index())
         {
             prefetch_read(&global.value);

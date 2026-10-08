@@ -406,6 +406,25 @@ pub unsafe fn in_ordinal_order<T: Send + Sync, U: Send>(
     out
 }
 
+static PREFETCH_AHEAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turns lookahead prefetching on or off for the rest of the link. A walk
+/// that runs ahead of itself only to issue `prefetch_read` pays for the
+/// extra loads and branches on every link but saves misses only when its
+/// data is out of cache, so the ELF driver turns it on for large links once
+/// expansion has measured the inputs. Off by default; it never changes
+/// output.
+pub fn set_prefetch_ahead(enabled: bool) {
+    PREFETCH_AHEAD.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether lookahead prefetching is on (see `set_prefetch_ahead`). Read it
+/// once before a walk, not per element.
+#[inline]
+pub fn prefetch_ahead() -> bool {
+    PREFETCH_AHEAD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A hint to fetch the cache line holding `value`: for walks whose next
 /// reads are scattered but known a few steps ahead.
 #[inline(always)]

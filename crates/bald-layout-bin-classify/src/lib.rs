@@ -18,7 +18,7 @@ use bald_layout_bin_names::{
 use bald_layout_bin_script::ContribRank;
 use bald_layout_placement::Deletions;
 use bald_layout_types::LinkWarning;
-use bald_parallel_write::{assume_init_prefix, prefetch_read};
+use bald_parallel_write::{assume_init_prefix, prefetch_ahead, prefetch_read};
 
 use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
 
@@ -325,13 +325,15 @@ fn prepass_file<'link>(
     let mut onames: Vec<(&'link [u8], ContribRank)> = Vec::new();
     let mut oname_lookup = NameLookup::default();
     let mut script_names = Vec::new();
+    let ahead_on = prefetch_ahead();
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         // The parse touched these headers and names long ago: fetch the
         // header 16 sections ahead and, once it is cached, the name 8 ahead.
-        if let Some(ahead) = obj.sections.get(shndx + 16) {
+        if ahead_on && let Some(ahead) = obj.sections.get(shndx + 16) {
             prefetch_read(ahead);
         }
-        if let Some(ahead) = obj.sections.get(shndx + 8)
+        if ahead_on
+            && let Some(ahead) = obj.sections.get(shndx + 8)
             && obj
                 .sec_class
                 .get(shndx + 8)
@@ -527,10 +529,11 @@ pub fn pack_file<'link>(
     let mut merge_n = 0usize;
     let mut special_n = 0usize;
     let mut chunk_lookup = ChunkLookup::default();
+    let ahead_on = prefetch_ahead();
     for (position, (shndx, p)) in active.iter().enumerate() {
         // Active sections are a sparse subset, so their headers (64 bytes,
         // often straddling two lines) are fetched explicitly.
-        if let Some(ahead) = active.section_at(position + 8) {
+        if ahead_on && let Some(ahead) = active.section_at(position + 8) {
             for header in obj.sections.get(ahead..).unwrap_or_default().iter().take(2) {
                 prefetch_read(header);
             }

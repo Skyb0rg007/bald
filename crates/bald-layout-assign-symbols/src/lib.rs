@@ -12,7 +12,7 @@ use bald_input_types::{
 };
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
-use bald_parallel_write::UninitVec;
+use bald_parallel_write::{UninitVec, prefetch_ahead};
 use bald_resolve_types::{Global, Resolution};
 
 pub type NamedSymbol<'link> = (Sym, &'link [u8]);
@@ -75,7 +75,7 @@ pub fn relocation_globals(
 /// fetch them a few globals ahead: first the defining object's fields that
 /// locate both, `FARTHEST` globals ahead, then the symbol, `FAR` globals
 /// ahead, and last what the then-cached symbol points at, `NEAR` globals
-/// ahead.
+/// ahead. Only large links ask (`prefetch_ahead`).
 #[inline]
 pub fn collect_global_records<'link, T, F, P>(
     globals: &mut [Global<'link>],
@@ -95,29 +95,34 @@ where
     let err = std::sync::Mutex::new(None);
     let mut records = UninitVec::<Option<T>>::new(globals.len());
     let out = records.writer();
+    let ahead_on = prefetch_ahead();
     globals
         .par_chunks_mut(run)
         .enumerate()
         .for_each(|(chunk_index, chunk)| {
             let base = chunk_index * run;
-            for global in chunk.iter().take(FARTHEST) {
-                prefetch(global, PrefetchStage::Object);
-            }
-            for global in chunk.iter().take(FAR) {
-                prefetch(global, PrefetchStage::Symbol);
-            }
-            for global in chunk.iter().take(NEAR) {
-                prefetch(global, PrefetchStage::Placement);
+            if ahead_on {
+                for global in chunk.iter().take(FARTHEST) {
+                    prefetch(global, PrefetchStage::Object);
+                }
+                for global in chunk.iter().take(FAR) {
+                    prefetch(global, PrefetchStage::Symbol);
+                }
+                for global in chunk.iter().take(NEAR) {
+                    prefetch(global, PrefetchStage::Placement);
+                }
             }
             for index in 0..chunk.len() {
-                if let Some(ahead) = chunk.get(index + FARTHEST) {
-                    prefetch(ahead, PrefetchStage::Object);
-                }
-                if let Some(ahead) = chunk.get(index + FAR) {
-                    prefetch(ahead, PrefetchStage::Symbol);
-                }
-                if let Some(ahead) = chunk.get(index + NEAR) {
-                    prefetch(ahead, PrefetchStage::Placement);
+                if ahead_on {
+                    if let Some(ahead) = chunk.get(index + FARTHEST) {
+                        prefetch(ahead, PrefetchStage::Object);
+                    }
+                    if let Some(ahead) = chunk.get(index + FAR) {
+                        prefetch(ahead, PrefetchStage::Symbol);
+                    }
+                    if let Some(ahead) = chunk.get(index + NEAR) {
+                        prefetch(ahead, PrefetchStage::Placement);
+                    }
                 }
                 let record = match resolve(base + index, &mut chunk[index]) {
                     Ok(record) => record,

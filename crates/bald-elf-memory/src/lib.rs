@@ -301,6 +301,7 @@ fn moderate_gc_prepopulate_mib(
 pub fn live_file_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>]) -> u64 {
     // Parsing totalled each file's copied sections, so only discarded
     // sections' headers are read here.
+    let ahead_on = bald_parallel_write::prefetch_ahead();
     files
         .par_iter()
         .enumerate()
@@ -311,7 +312,7 @@ pub fn live_file_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>
             // Discarded headers are a sparse subset: fetch them ahead.
             let mut dropped = 0;
             for (si, &gone) in mask.iter().enumerate() {
-                if mask.get(si + 16) == Some(&true) {
+                if ahead_on && mask.get(si + 16) == Some(&true) {
                     obj.prefetch_section_header(si + 16);
                 }
                 if gone && obj.sec_class.get(si).is_some_and(|c| c.copied()) {

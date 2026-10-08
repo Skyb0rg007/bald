@@ -21,6 +21,7 @@ use bald_layout_merge_types::{
 };
 use bald_layout_placement::{DROPPED, Placement};
 use bald_layout_script_types::OutSecs;
+use bald_parallel_write::prefetch_ahead;
 use bald_resolve_types::{Definition, Resolution};
 
 type MergeStreams<'link> = Vec<(OutputSectionId, Vec<MergeWrite<'link>>)>;
@@ -557,9 +558,12 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     let pd_view = &*pd;
     // Every shard visits every compacted section: read each one's cold
     // header once here rather than once per shard.
+    let ahead_on = prefetch_ahead();
     let aligns: Vec<u64> = (merge_inputs.par_iter().enumerate())
         .map(|(si, section)| {
-            prefetch_merge_header(files, merge_inputs, si + 16);
+            if ahead_on {
+                prefetch_merge_header(files, merge_inputs, si + 16);
+            }
             let name = pd_view.sec_ni[si];
             if pd_view.representatives[si].index() != si || wholly_live_names[name.index()] {
                 return 1;
@@ -894,11 +898,14 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         // deterministic output planning. Every shard visits every rebuilt
         // section, so resolve each one's bytes once here instead of having
         // all shards miss on the same cold section headers.
+        let ahead_on = prefetch_ahead();
         let rebuilt_data: Vec<&'link [u8]> = merge_inputs
             .par_iter()
             .enumerate()
             .map(|(si, &section)| {
-                prefetch_merge_header(files, merge_inputs, si + 16);
+                if ahead_on {
+                    prefetch_merge_header(files, merge_inputs, si + 16);
+                }
                 if representatives[si].index() != si || !filtered_names[sec_ni[si].index()] {
                     return Ok(&[][..]);
                 }

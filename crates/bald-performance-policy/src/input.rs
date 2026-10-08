@@ -11,6 +11,11 @@ pub struct InputPolicy {
     /// would: few workers contend little on mmap_lock, and copying the
     /// medium objects then costs more than the lock does.
     narrow_pool_workers: usize,
+    /// Links whose objects total at least this run the lookahead prefetch
+    /// walks. They paid on ClickHouse and Chrome release (2-4 GiB), while
+    /// the gate links (16-175 MB) spent up to 15% more instructions on
+    /// them for no measurable wall time.
+    prefetch_ahead_min_object_bytes: u64,
 }
 
 // Reading avoids mmap_lock contention for many medium objects, but copying
@@ -25,9 +30,15 @@ pub const PRODUCTION: InputPolicy = InputPolicy {
     large_link_bytes: 4 << 30,
     large_link_read_max_bytes: 16 << 10,
     narrow_pool_workers: 16,
+    prefetch_ahead_min_object_bytes: 256 << 20,
 };
 
 impl InputPolicy {
+    #[inline]
+    pub fn prefetch_ahead(self, object_bytes: u64) -> bool {
+        object_bytes >= self.prefetch_ahead_min_object_bytes
+    }
+
     #[inline]
     pub fn optimistic_read_bytes(self) -> usize {
         self.optimistic_read_max_bytes

@@ -11,7 +11,7 @@ use bald_elf::{STB_WEAK, STT_NOTYPE};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId};
-use bald_parallel_write::{SharedMut, assume_init_prefix, prefetch_read};
+use bald_parallel_write::{SharedMut, assume_init_prefix, prefetch_ahead, prefetch_read};
 use bald_resolve_types::{
     Definition, FileOccurrences, Global, NSHARDS, Occ, OccName, PositionalHistory, RANK_COMMON,
     RANK_STRONG, RANK_UNDEF, RANK_WEAK, Shard, ShardEntry, StrongReference, WrappedOccurrence,
@@ -431,10 +431,6 @@ impl ResolveMid<'_> {
     }
 }
 
-/// Phases 1–2 of resolution: every object-file definition decided, the
-/// per-file tables written shard-encoded. The merge and the classify tail
-/// live in `resolve_finish` so a gc mark can run between (and concurrent
-/// with) them.
 /// Occurrences ahead of the resolving walk whose symbol records are fetched.
 const SYMBOL_AHEAD: usize = 16;
 /// Occurrences ahead whose COMDAT discard flags are fetched; their symbol
@@ -448,7 +444,8 @@ const FILE_AHEAD: usize = 8;
 /// of the resolving walk. That walk is memory-latency bound: each occurrence
 /// reads a symbol record scattered through its file's table, each file
 /// starts a fresh occurrence slice, and definitions read the file's COMDAT
-/// discard flags. The cursors request those lines early.
+/// discard flags. The cursors request those lines early. Only large links
+/// run it (`prefetch_ahead`): it cost 7% of w1's instructions.
 struct Cursor<'a, 'link> {
     files: &'a [FileRef<'link>],
     per_file: &'a [FileOccurrences<'link>],
@@ -579,6 +576,10 @@ impl<'a, 'link> Lookahead<'a, 'link> {
     }
 }
 
+/// Phases 1–2 of resolution: every object-file definition decided, the
+/// per-file tables written shard-encoded. The merge and the classify tail
+/// live in `resolve_finish` so a gc mark can run between (and concurrent
+/// with) them.
 pub fn resolve_mid<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
@@ -655,14 +656,17 @@ pub fn resolve_mid<'link>(
             let mut errors: Vec<String> = Vec::new();
             let mut saw_common = false;
             let mut positional_history = Vec::new();
-            let mut ahead = Lookahead::new(files, &per_file, discarded, s);
+            let mut ahead =
+                prefetch_ahead().then(|| Lookahead::new(files, &per_file, discarded, s));
 
             for (file_idx, obj) in files.iter().enumerate() {
                 let comdat_mask = discarded[file_idx].as_deref();
                 let (slots, fg) = fg_out[file_idx];
                 let (occs, offsets) = &per_file[file_idx];
                 for occ in &occs[offsets[s] as usize..offsets[s + 1] as usize] {
-                    ahead.step();
+                    if let Some(ahead) = &mut ahead {
+                        ahead.step();
+                    }
                     let sym_idx = occ.sym as usize;
                     let sym = &obj.symbols[sym_idx];
                     // Rebuild the name slice from the strtab (phase 1 stored

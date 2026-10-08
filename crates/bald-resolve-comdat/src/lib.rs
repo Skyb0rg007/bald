@@ -6,7 +6,7 @@ use rustc_hash::FxHashSet;
 
 use bald_input_storage::{ArenaAlloc, LinkStorage, par_collect_ok};
 use bald_input_types::{ComdatGroupId, FileId, FileRef, SectionId};
-use bald_parallel_write::prefetch_read;
+use bald_parallel_write::{prefetch_ahead, prefetch_read};
 use bald_resolve_types::{NSHARDS, same_name};
 
 /// COMDAT group deduplication: for each GRP_COMDAT signature, the first file
@@ -54,12 +54,14 @@ pub fn dedup_comdats<'link>(
             let mut table: hashbrown::HashTable<(u64, u32), ArenaAlloc> =
                 hashbrown::HashTable::with_capacity_in(cap, ArenaAlloc::new(storage));
             let mut lost = Vec::new();
-            let mut ahead = Lookahead::new(files, sh);
+            let mut ahead = prefetch_ahead().then(|| Lookahead::new(files, sh));
             for (fi, obj) in files.iter().enumerate() {
                 let file = FileId::from_usize_unchecked(fi);
                 let (order, offsets) = (obj.comdat_order, obj.comdat_offsets);
                 for &gi in &order[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                    ahead.step();
+                    if let Some(ahead) = &mut ahead {
+                        ahead.step();
+                    }
                     let g = &obj.comdat_groups[gi.index()];
                     match table.entry(
                         g.confirm,
@@ -120,7 +122,8 @@ const FILE_AHEAD: usize = 8;
 
 /// A cursor over one shard's group occurrences, kept a fixed distance ahead
 /// of the deduplicating walk, whose scattered descriptor and per-file header
-/// reads are memory-latency bound.
+/// reads are memory-latency bound. Only large links run it
+/// (`prefetch_ahead`).
 struct Lookahead<'a, 'link> {
     files: &'a [FileRef<'link>],
     shard: usize,
