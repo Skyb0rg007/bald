@@ -77,6 +77,9 @@ impl NameSketches {
 /// Occurrences stay in symbol order within a bucket and shards visit files
 /// in command-line order, so the resolution outcome is bit-for-bit
 /// identical to a single-list scan.
+/// Symbols ahead of the --wrap rename scan whose names are fetched.
+const WRAP_NAME_AHEAD: usize = 8;
+
 pub fn resolve_phase1<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
@@ -148,6 +151,14 @@ pub fn resolve_phase1<'link>(
                 let mut counts = [0u32; NSHARDS];
                 for (i, m) in metas.iter().enumerate() {
                     let sym_idx = fg + i;
+                    // Each undefined name is hashed for the rename lookup;
+                    // fetch it a few symbols ahead from the cold strtab.
+                    if let Some(ahead) = obj.symbols.get(sym_idx + WRAP_NAME_AHEAD)
+                        && ahead.is_undef()
+                        && let Some(byte) = obj.strtab.get(ahead.st_name as usize)
+                    {
+                        prefetch_read(byte);
+                    }
                     let sym = &obj.symbols[sym_idx];
                     let mut hash = m.h;
                     let mut confirm = m.c;
