@@ -545,6 +545,19 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         .map(|shard| std::mem::take(&mut shard.sizes))
         .collect();
     let pd_view = &*pd;
+    // Every shard visits every compacted section: read each one's cold
+    // header once here rather than once per shard.
+    let aligns: Vec<u64> = (merge_inputs.par_iter().enumerate())
+        .map(|(si, section)| {
+            let name = pd_view.sec_ni[si];
+            if pd_view.representatives[si].index() != si || wholly_live_names[name.index()] {
+                return 1;
+            }
+            files[section.file().index()].sections[section.section().index()]
+                .sh_addralign
+                .max(1)
+        })
+        .collect();
     let remaps: Vec<FxHashMap<(MergeNameId, u32), u32>> = new_sizes
         .par_iter_mut()
         .zip(&live_unique)
@@ -561,10 +574,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 if pd_view.representatives[si].index() != si || wholly_live_names[name.index()] {
                     continue;
                 }
-                let section = merge_inputs[si];
-                let align = files[section.file().index()].sections[section.section().index()]
-                    .sh_addralign
-                    .max(1);
+                let align = aligns[si];
                 let frags = pd_view.fragments(si);
                 for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
                     let f = frags[e.fi.index()];
