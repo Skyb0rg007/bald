@@ -32,6 +32,7 @@ pub struct AssignOptions<'a> {
     pub strip_all: bool,
     pub emit_relocs: bool,
     pub discard_locals: bool,
+    pub unique_locals: bool,
     pub retain_symbols: Option<&'a [Vec<u8>]>,
 }
 
@@ -282,6 +283,9 @@ pub fn assign_addresses<'link>(
             local_idxs.push(file.local_indices);
         }
     }
+    if options.unique_locals {
+        number_locals(storage, &mut local_chunks);
+    }
     let global_present: Vec<bool> = match &global_records {
         GlobalRecords::General(records) => records.iter().map(Option::is_some).collect(),
         GlobalRecords::Fast(records) => records.iter().map(Option::is_some).collect(),
@@ -326,4 +330,44 @@ pub fn assign_addresses<'link>(
         merge_sym,
         gp_addr: prep.gp_addr,
     })
+}
+
+/// `-z unique-symbol`, as GNU ld numbers locals: each name but a source
+/// file's gets `.N`, counting that name's locals across the link.
+fn number_locals<'link>(storage: &'link LinkStorage, chunks: &mut [SymChunk<'link>]) {
+    let mut counts: rustc_hash::FxHashMap<&[u8], u32> = rustc_hash::FxHashMap::default();
+    let names: Vec<Vec<Vec<u8>>> = chunks
+        .iter()
+        .map(|chunk| {
+            chunk
+                .iter()
+                .map(|&(sym, name)| {
+                    if name.is_empty() || matches!(sym.st_info & 0xf, 3 | 4) {
+                        return Vec::new();
+                    }
+                    let count = counts.entry(name).or_insert(0);
+                    *count += 1;
+                    [name, format!(".{}", *count - 1).as_bytes()].concat()
+                })
+                .collect()
+        })
+        .collect();
+    let names = storage.retain(names);
+    for (chunk, names) in chunks.iter_mut().zip(names.iter()) {
+        let renamed: Vec<_> = chunk
+            .iter()
+            .zip(names)
+            .map(|(&(sym, name), numbered)| {
+                (
+                    sym,
+                    if numbered.is_empty() {
+                        name
+                    } else {
+                        &numbered[..]
+                    },
+                )
+            })
+            .collect();
+        *chunk = storage.retain(renamed).as_slice();
+    }
 }

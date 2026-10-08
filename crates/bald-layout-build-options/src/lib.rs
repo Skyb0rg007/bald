@@ -90,6 +90,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             shared: opts.image.shared,
             e_flags: opts.target.e_flags,
             gnu_osabi: opts.target.gnu_osabi,
+            x86_call_nop: opts.target.x86_call_nop,
             no_section_headers: opts.image.no_section_headers,
             stack_size: opts.image.stack_size,
             android_relr_tags: opts.dynamic.android_relr_tags,
@@ -100,6 +101,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
         strip_all: opts.sections.strip_all,
         emit_relocs: opts.sections.emit_relocs,
         discard_locals: opts.sections.discard_locals,
+        unique_locals: opts.sections.unique_locals,
         retain_symbols: opts.symbols.retain_symbols,
     }
 }
@@ -157,6 +159,7 @@ where
                 && opts.symbols.bsymbolic == bald_args_elf::Bsymbolic::All
                 && opts.symbols.dynamic_list.is_none(),
             dt_flags_1: opts.dynamic.dt_flags_1,
+            gnu_flags_1: opts.dynamic.gnu_flags_1,
             dt_flags: opts.dynamic.dt_flags,
             text: opts.dynamic.text,
             rodynamic: opts.dynamic.rodynamic,

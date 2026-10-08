@@ -96,9 +96,17 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                     write32_at_off(dst, off, v as u32);
                 }
                 GotUse::RelaxCallToDirect => {
-                    dst[off - 2] = 0x67; // addr32 prefix keeps the length at 6 bytes
-                    dst[off - 1] = 0xe8;
-                    let v = s + a - p;
+                    // One byte keeps the length at 6: GNU ld's `addr32`
+                    // prefix unless `-z call-nop` asks for another.
+                    let nop = layout.x86_call_nop;
+                    let (call, disp, pad, v) = if nop.suffix {
+                        (off - 2, off - 1, off + 3, s + a - p + 1)
+                    } else {
+                        (off - 1, off, off - 2, s + a - p)
+                    };
+                    dst[pad] = nop.byte;
+                    dst[call] = 0xe8;
+                    let off = disp;
                     check_i32(v).map_err(|_| {
                         reloc_err(obj, rtype, sym_idx, "out of range after GOT relaxation")
                     })?;

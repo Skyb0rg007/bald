@@ -929,10 +929,12 @@ dependencies = [
  "bald-output-policy",
  "bald-output-prepopulate",
  "bald-output-rel",
+ "bald-output-rel-plan",
  "bald-output-unmap",
  "bald-performance-policy",
  "bald-pool-topology",
  "bald-process-lifetime",
+ "bald-relative-report",
  "bald-resolve-comdat",
  "bald-resolve-run",
  "bald-resolve-shards",
@@ -1346,6 +1348,22 @@ dependencies = [
  "bald-pool-topology",
  "libc",
  "memmap2",
+]
+
+[[package]]
+name = "bald-gnu-properties"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-encoding",
+ "bald-args-diagnostics",
+ "bald-args-elf",
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-bin-attrs",
+ "bald-layout-records",
+ "rayon",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -1920,6 +1938,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-args-elf",
  "bald-arm-attributes",
  "bald-elf",
  "bald-elf-abi",
@@ -2079,6 +2098,7 @@ dependencies = [
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-elf",
+ "bald-gnu-properties",
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-input-types",
@@ -4474,6 +4494,7 @@ name = "bald-output-apply-types"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-elf",
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-sparc64-plt",
@@ -6223,6 +6244,20 @@ version = "0.1.0"
 [[package]]
 name = "bald-ragged-table"
 version = "0.1.0"
+
+[[package]]
+name = "bald-relative-report"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-arch-dynamic",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc",
+ "bald-resolve-types",
+]
 
 [[package]]
 name = "bald-relink-args"

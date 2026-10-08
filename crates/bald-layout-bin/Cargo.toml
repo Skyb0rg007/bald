@@ -25,6 +25,7 @@ bald-elf = { path = "../bald-elf" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
+bald-gnu-properties = { path = "../bald-gnu-properties" }
 bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
 bald-layout-bin-core = { path = "../bald-layout-bin-core" }
 bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }

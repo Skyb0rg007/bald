@@ -367,6 +367,7 @@ pub struct RelocatableOutput<'a> {
     pub transaction: &'a bald_output_io::OutputTransaction,
     pub script: Option<&'a Sections>,
     pub script_symbols: Option<ScriptSymbols<'a>>,
+    pub symbols: bald_output_rel_plan::SymbolOptions,
 }
 
 fn create_output(output: RelocatableOutput<'_>, size: u64) -> Result<memmap2::MmapMut> {
@@ -868,7 +869,8 @@ pub fn write<'link>(
     arch: Arch,
     e_flags: u32,
 ) -> Result<()> {
-    let mut plan = plan_relocatable(storage, files, resolution, bin, output.script_symbols)?;
+    let (symbols, options) = (output.script_symbols, output.symbols);
+    let mut plan = plan_relocatable(storage, files, resolution, bin, symbols, options)?;
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch)?;
     let script = output.script;
     let mut output = create_output(output, layout.tables.total)?;

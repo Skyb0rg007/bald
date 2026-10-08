@@ -421,7 +421,7 @@ impl X86 {
         if base_relative {
             bail!(
                 "{}: absolute relocation {} against `{}` cannot be used in a \
-                 position-independent executable (recompile with -fPIE)",
+                 position-independent output (recompile with -fPIC or -fPIE)",
                 obj.name,
                 rtype_name(s.rtype),
                 symbol_name(obj, s.rela)

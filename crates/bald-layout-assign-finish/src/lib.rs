@@ -29,6 +29,7 @@ pub struct FinishOptions<'a> {
     pub shared: bool,
     pub e_flags: u32,
     pub gnu_osabi: bool,
+    pub x86_call_nop: bald_args_elf::CallNop,
     pub no_section_headers: bool,
     pub stack_size: Option<u64>,
     pub android_relr_tags: bool,
@@ -216,6 +217,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 _ => opts.e_flags,
             },
             gnu_osabi: opts.gnu_osabi,
+            x86_call_nop: opts.x86_call_nop,
         },
         script: ScriptLayout {
             script_writes,

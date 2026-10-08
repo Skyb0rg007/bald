@@ -143,6 +143,7 @@ pub(super) fn configure_dynamic_sections(
         opts.rodynamic,
         // Plus the target's own PLT tags (ppc64's GLINK and OPT, ppc32's GOT).
         opts.spare_dynamic_tags
+            + u64::from(opts.gnu_flags_1 != 0)
             + plt.sections.map_or(0, |plt| {
                 bald_layout_dyn_got::plt_tags(opts.arch, plt.ibt, plt.pac)
                     // `-z mark-plt`: DT_X86_64_PLT, PLTSZ and PLTENT.
@@ -155,6 +156,7 @@ pub(super) fn configure_dynamic_sections(
         layout: DynamicLayout {
             dt_flags,
             dt_flags_1,
+            gnu_flags_1: opts.gnu_flags_1,
             relacount,
             interp_sec: interp,
             // GNU ld describes any `.interp` with PT_INTERP.

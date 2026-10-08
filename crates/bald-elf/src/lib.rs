@@ -335,6 +335,8 @@ pub const STT_NOTYPE: u8 = 0;
 pub const STT_OBJECT: u8 = 1;
 pub const STT_FUNC: u8 = 2;
 pub const STT_SECTION: u8 = 3;
+pub const STT_FILE: u8 = 4;
+pub const STT_COMMON: u8 = 5;
 pub const STT_TLS: u8 = 6;
 pub const STT_GNU_IFUNC: u8 = 10;
 /// Index of EI_OSABI in e_ident, and the value GNU's tools stamp on any
@@ -514,6 +516,16 @@ pub const GNU_PROPERTY_X86_ISA_1_BASELINE: u32 = 1;
 pub const GNU_PROPERTY_X86_ISA_1_V2: u32 = 2;
 pub const GNU_PROPERTY_X86_ISA_1_V3: u32 = 4;
 pub const GNU_PROPERTY_X86_ISA_1_V4: u32 = 8;
+/// The ISA levels an object's code uses (`-mx86-used-note`).
+pub const GNU_PROPERTY_X86_ISA_1_USED: u32 = 0xc001_0002;
+/// Linear address masking: the code tolerates tagged pointers in bits 48
+/// (U48) or 57 (U57) and up.
+pub const GNU_PROPERTY_X86_FEATURE_1_LAM_U48: u32 = 4;
+pub const GNU_PROPERTY_X86_FEATURE_1_LAM_U57: u32 = 8;
+/// What an object needs of the program loading it (an OR property).
+pub const GNU_PROPERTY_1_NEEDED: u32 = 0xb000_8000;
+/// It must not be copy-relocated, and its function pointers are canonical.
+pub const GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS: u32 = 1;
 pub const GNU_PROPERTY_X86_AND_HI: u32 = 0xc000_7fff;
 /// x86 NEEDED (0xc0008000..) and USED (0xc0010000..) properties both merge
 /// with OR.

@@ -38,6 +38,7 @@ mod symbol_policy;
 mod textrel;
 mod tls;
 mod weak_calls;
+mod z_keywords;
 
 /// Run `command`, asserting success with the command line in the message.
 fn checked(command: &mut Command) -> Output {

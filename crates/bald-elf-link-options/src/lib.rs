@@ -318,6 +318,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         arch,
         e_flags,
         gnu_osabi,
+        x86_call_nop: args.elf.linking.z_flags.call_nop,
         page_size: args
             .elf
             .layout
@@ -401,6 +402,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         omit_gnu_pubnames: omit_gnu_pubnames(args, arch),
         strip_all: args.common.strip_all,
         discard_locals: args.common.discard_locals,
+        unique_locals: args.elf.linking.z_flags.unique_locals,
         gc_sections: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),
         unique_orphans: args.elf.optimization.unique_orphans,
         emit_relocs: args.elf.optimization.emit_relocs,
@@ -413,6 +415,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         interp: &args.elf.layout.dynamic_linker,
         android_relr_tags: args.elf.optimization.android_relr_tags,
         dt_flags_1: args.elf.linking.z_flags.dt_flags_1,
+        gnu_flags_1: args.elf.linking.z_flags.gnu_flags_1,
         dt_flags: args.elf.linking.z_flags.dt_flags,
         text: args.elf.linking.z_flags.text,
         rodynamic: args.elf.linking.z_flags.rodynamic,

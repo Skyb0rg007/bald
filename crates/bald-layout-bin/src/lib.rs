@@ -4,7 +4,6 @@
 //! every later phase keys on.
 
 use bald_layout_bin_ordering as ordering;
-mod properties;
 pub mod rebin;
 mod sframe;
 
@@ -378,7 +377,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         Some(MetadataSection::new(sec, attributes))
     };
 
-    let gnu_properties = properties::merge(
+    let gnu_properties = bald_gnu_properties::merge(
         diagnostics,
         files,
         &property_inputs,

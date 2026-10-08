@@ -643,6 +643,24 @@ pub enum CetReport {
     Error,
 }
 
+/// `-z call-nop=`: the byte that pads `call *foo@GOTPCREL(%rip)` rewritten
+/// into a direct `call foo`, before (prefix) or after (suffix) it. GNU ld's
+/// default is the `addr32` prefix, 0x67.
+#[derive(Clone, Copy, Debug)]
+pub struct CallNop {
+    pub suffix: bool,
+    pub byte: u8,
+}
+
+impl Default for CallNop {
+    fn default() -> Self {
+        Self {
+            suffix: false,
+            byte: 0x67,
+        }
+    }
+}
+
 /// x86 control-flow enforcement and ISA-level requests, and AArch64 branch
 /// protection.
 #[derive(Clone, Copy, Default, Debug)]
@@ -673,6 +691,21 @@ pub struct CetOptions {
     /// `-z rewrite-endbr`: turn landing pads nothing can reach indirectly
     /// into NOPs.
     pub rewrite_endbr: bool,
+    /// `-z lam-u48` (which implies U57) and `-z lam-u57`: mark the output
+    /// LAM-compatible whatever the inputs say.
+    pub lam_u48: bool,
+    pub lam_u57: bool,
+    /// `-z lam-u48-report=` and `-z lam-u57-report=` (`-z lam-report=` sets
+    /// both): inputs lacking the bit.
+    pub lam_u48_report: CetReport,
+    pub lam_u57_report: CetReport,
+    /// `-z indirect-extern-access` (`Some(true)`) or `-z
+    /// noindirect-extern-access` (`Some(false)`): set or clear
+    /// GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS.
+    pub indirect_extern_access: Option<bool>,
+    /// `-z isa-level-report=`: name each input's needed (1) and used (2)
+    /// x86-64 ISA levels.
+    pub isa_level_report: u8,
 }
 
 /// How the link settles the symbols no input defines: unresolved weak
@@ -705,6 +738,8 @@ pub struct ZFlags {
     pub no_copy_reloc: bool,
     /// DT_FLAGS_1 bits asked for by name (`-z nodelete`, `-z interpose`, ...).
     pub dt_flags_1: u64,
+    /// DT_GNU_FLAGS_1 bits (`-z unique`: DF_GNU_1_UNIQUE).
+    pub gnu_flags_1: u64,
     /// DT_FLAGS bits that come with them (`-z origin` sets DF_ORIGIN too).
     pub dt_flags: u64,
     /// `-z stack-size=N`: PT_GNU_STACK's p_memsz, the stack the loader
@@ -722,4 +757,11 @@ pub struct ZFlags {
     /// `-z execstack-if-needed`: an input's executable `.note.GNU-stack`
     /// makes the stack executable, without the warning it otherwise earns.
     pub execstack_if_needed: bool,
+    /// `-z common`: a relocatable link's common symbols are STT_COMMON.
+    pub common_type: bool,
+    /// `-z unique-symbol`: a relocatable link numbers every local's name.
+    pub unique_locals: bool,
+    pub call_nop: CallNop,
+    /// `-z report-relative-reloc`: list each R_*_RELATIVE record (x86).
+    pub report_relative: bool,
 }

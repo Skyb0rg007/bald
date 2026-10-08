@@ -423,6 +423,8 @@ pub struct DynamicLayout {
     /// DT_FLAGS_1. DF_1_PIE for a main program, DF_1_NOW alongside
     /// DF_BIND_NOW; zero means the tag is not emitted at all.
     pub dt_flags_1: u64,
+    /// DT_GNU_FLAGS_1; zero means no tag.
+    pub gnu_flags_1: u64,
     /// How many R_*_RELATIVE entries lead `.rela.dyn` (DT_RELACOUNT).
     pub relacount: u64,
     pub interp_sec: Option<OutputSectionId>,
@@ -658,6 +660,8 @@ pub struct TargetLayout {
     pub e_flags: u32,
     /// The output claims the GNU ABI (some input did).
     pub gnu_osabi: bool,
+    /// `-z call-nop=`: how a relaxed x86 GOT call is padded.
+    pub x86_call_nop: bald_args_elf::CallNop,
 }
 
 pub struct ScriptLayout {

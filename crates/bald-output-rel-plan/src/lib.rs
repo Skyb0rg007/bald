@@ -3,7 +3,8 @@
 use anyhow::{Context, Result, bail};
 use bald_elf::{
     GRP_COMDAT, R_X86_64_NONE, SHF_ALLOC, SHN_ABS, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF,
-    SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_NOTYPE, STT_OBJECT, STT_SECTION,
+    SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_COMMON, STT_FILE, STT_NOTYPE, STT_OBJECT,
+    STT_SECTION,
 };
 use bald_elf_abi::{Rela, Sym};
 use bald_layout_script_state::ScriptSymbols;
@@ -15,6 +16,16 @@ use bald_input_types::{FileRef, SectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_placement::DROPPED;
 use bald_resolve_types::{Definition, Resolution};
+
+/// How a relocatable link writes symbols, as GNU ld's `-z` options ask.
+#[derive(Clone, Copy, Default)]
+pub struct SymbolOptions {
+    /// `-z common`: common symbols are STT_COMMON rather than STT_OBJECT.
+    pub common_type: bool,
+    /// `-z unique-symbol`: each local's name gets a `.N` suffix counting
+    /// the locals of that name, so no two share one (kernel livepatch).
+    pub unique_locals: bool,
+}
 
 pub struct GroupPlan {
     pub sig_sym: u32,
@@ -63,6 +74,7 @@ pub fn plan<'link>(
     resolution: &Resolution<'link>,
     bin: &Bin<'link>,
     script_symbols: Option<ScriptSymbols<'_>>,
+    options: SymbolOptions,
 ) -> Result<RelPlan> {
     let outsecs = &bin.outsecs.secs;
     let placements = &bin.placements;
@@ -188,6 +200,7 @@ pub fn plan<'link>(
     // Named locals, with a per-file map from input symbol index to output
     // symtab index (section symbols map separately via placements).
     let mut local_map: Vec<Vec<u32>> = Vec::with_capacity(files.len());
+    let mut name_counts: FxHashMap<&[u8], u32> = FxHashMap::default();
     for (fi, obj) in files.iter().enumerate() {
         let mut map = vec![0u32; obj.first_global];
         for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
@@ -236,8 +249,18 @@ pub fn plan<'link>(
             };
             map[i] = symbol_index(syms.len())?;
             sym_sec.push(shndx);
+            let name = obj.sym_name(sym);
+            let numbered;
+            let name = if options.unique_locals && ty != STT_FILE {
+                let count = name_counts.entry(name).or_insert(0);
+                numbered = [name, format!(".{count}").as_bytes()].concat();
+                *count += 1;
+                &numbered[..]
+            } else {
+                name
+            };
             syms.push(Sym {
-                st_name: push_name(&mut strtab, obj.sym_name(sym))?,
+                st_name: push_name(&mut strtab, name)?,
                 st_info: sym.st_info,
                 st_other: sym.st_other,
                 st_shndx: 0, // resolved below
@@ -316,7 +339,12 @@ pub fn plan<'link>(
                 }
             }
             Definition::Common { size, align } => (
-                (STB_GLOBAL << 4) | STT_OBJECT,
+                (STB_GLOBAL << 4)
+                    | if options.common_type {
+                        STT_COMMON
+                    } else {
+                        STT_OBJECT
+                    },
                 g.visibility(),
                 SecIdx::Reserved(SHN_COMMON),
                 align,

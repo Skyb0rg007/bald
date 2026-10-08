@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-args-elf = { path = "../bald-args-elf" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-layout-records = { path = "../bald-layout-records" }

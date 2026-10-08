@@ -11,8 +11,10 @@ use bald_aarch64_encoding::{
 };
 use bald_args_elf::{CetOptions, CetReport};
 use bald_elf::{
+    GNU_PROPERTY_1_NEEDED, GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS,
     GNU_PROPERTY_X86_FEATURE_1_AND, GNU_PROPERTY_X86_FEATURE_1_IBT,
-    GNU_PROPERTY_X86_FEATURE_1_SHSTK, GNU_PROPERTY_X86_ISA_1_NEEDED,
+    GNU_PROPERTY_X86_FEATURE_1_LAM_U48, GNU_PROPERTY_X86_FEATURE_1_LAM_U57,
+    GNU_PROPERTY_X86_FEATURE_1_SHSTK, GNU_PROPERTY_X86_ISA_1_NEEDED, GNU_PROPERTY_X86_ISA_1_USED,
 };
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_attrs::{is_and_property, is_or_property, parse_gnu_properties};
@@ -25,7 +27,7 @@ use bald_layout_records::GnuProperty;
 /// options then add their bits, as in ld and mold; on AArch64 `-z force-bti`,
 /// `-z pac-plt` and `-z gcs=always|never` set or clear theirs, as in ld and
 /// lld.
-pub(crate) fn merge(
+pub fn merge(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef<'_>],
     property_inputs: &[InputSectionId],
@@ -61,6 +63,14 @@ pub(crate) fn merge(
         // u32::MAX, so every zero-based FileId is at most u32::MAX - 1.
         let fi = unsafe { std::num::NonZeroU32::new_unchecked(section.file().get() + 1) };
         for (kind, value) in properties? {
+            if x86 {
+                report_isa_level(
+                    cet.isa_level_report,
+                    files[section.file().index()].name,
+                    kind,
+                    value,
+                );
+            }
             if is_and_property(kind) {
                 let e = and_props.entry(kind).or_insert((u32::MAX, 0, None));
                 e.0 &= value;
@@ -86,13 +96,27 @@ pub(crate) fn merge(
         .collect();
     if x86 {
         let forced = (u32::from(cet.ibt) * GNU_PROPERTY_X86_FEATURE_1_IBT)
-            | (u32::from(cet.shstk) * GNU_PROPERTY_X86_FEATURE_1_SHSTK);
+            | (u32::from(cet.shstk) * GNU_PROPERTY_X86_FEATURE_1_SHSTK)
+            | (u32::from(cet.lam_u48) * GNU_PROPERTY_X86_FEATURE_1_LAM_U48)
+            | (u32::from(cet.lam_u57) * GNU_PROPERTY_X86_FEATURE_1_LAM_U57);
         if forced != 0 {
             *props.entry(GNU_PROPERTY_X86_FEATURE_1_AND).or_default() |= forced;
         }
         if cet.isa_level != 0 {
             *props.entry(GNU_PROPERTY_X86_ISA_1_NEEDED).or_default() |= cet.isa_level;
         }
+    }
+    match cet.indirect_extern_access {
+        Some(true) => {
+            *props.entry(GNU_PROPERTY_1_NEEDED).or_default() |=
+                GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS;
+        }
+        Some(false) => {
+            if let Some(value) = props.get_mut(&GNU_PROPERTY_1_NEEDED) {
+                *value &= !GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS;
+            }
+        }
+        None => {}
     }
     if aarch64 {
         let value = props.entry(GNU_PROPERTY_AARCH64_FEATURE_1_AND).or_default();
@@ -126,6 +150,24 @@ type FeatureReport = (u32, &'static str, &'static str, CetReport);
 fn feature_reports(cet: CetOptions, x86: bool, aarch64: bool) -> (u32, Vec<FeatureReport>) {
     let mut reports = Vec::new();
     if x86 {
+        for (bit, name, option, report) in [
+            (
+                GNU_PROPERTY_X86_FEATURE_1_LAM_U48,
+                "GNU_PROPERTY_X86_FEATURE_1_LAM_U48",
+                "lam-u48-report",
+                cet.lam_u48_report,
+            ),
+            (
+                GNU_PROPERTY_X86_FEATURE_1_LAM_U57,
+                "GNU_PROPERTY_X86_FEATURE_1_LAM_U57",
+                "lam-u57-report",
+                cet.lam_u57_report,
+            ),
+        ] {
+            if report != CetReport::None {
+                reports.push((bit, name, option, report));
+            }
+        }
         if cet.report != CetReport::None {
             reports.push((
                 GNU_PROPERTY_X86_FEATURE_1_IBT,
@@ -189,4 +231,28 @@ fn report_missing(
         bail!("{}", diagnostics.apply_error_limit(errors).join("\n"));
     }
     Ok(())
+}
+
+/// `-z isa-level-report`, in binutils' words: an input's needed (bit 0 of
+/// `report`) or used (bit 1) x86-64 ISA levels.
+fn report_isa_level(report: u8, file: &str, kind: u32, bits: u32) {
+    let label = match kind {
+        GNU_PROPERTY_X86_ISA_1_NEEDED if report & 1 != 0 => "needed",
+        GNU_PROPERTY_X86_ISA_1_USED if report & 2 != 0 => "used",
+        _ => return,
+    };
+    let levels: Vec<String> = (0..32)
+        .map(|bit| 1u32 << bit)
+        .filter(|&bit| bits & bit != 0)
+        .map(|bit| match bit {
+            1 => "x86-64-baseline".to_string(),
+            2 => "x86-64-v2".to_string(),
+            4 => "x86-64-v3".to_string(),
+            8 => "x86-64-v4".to_string(),
+            other => format!("<unknown: {other:x}>"),
+        })
+        .collect();
+    if !levels.is_empty() {
+        eprintln!("bald: {file}: x86 ISA {label}: {}", levels.join(", "));
+    }
 }

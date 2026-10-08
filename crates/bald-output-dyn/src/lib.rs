@@ -206,6 +206,7 @@ pub fn write_dynamic<'link>(
             verdef_count: metadata.verdefs.len(),
             dt_flags: sections.dt_flags,
             dt_flags_1: sections.dt_flags_1,
+            gnu_flags_1: sections.gnu_flags_1,
             dyn_count: sections.dyn_count,
             ppc64_multi_toc: metadata.ppc64_multi_toc,
             mark_plt: layout.mark_plt,

@@ -372,6 +372,10 @@ pub fn finish_link_expanded<'link>(
                 path: &args.common.output,
                 transaction: output_transaction,
                 script: args.elf.script.script_sections.as_deref(),
+                symbols: bald_output_rel_plan::SymbolOptions {
+                    common_type: args.elf.linking.z_flags.common_type,
+                    unique_locals: args.elf.linking.z_flags.unique_locals,
+                },
                 script_symbols: script_symbols.as_ref().map(|symbols| {
                     bald_layout_script_state::ScriptSymbols {
                         values: &symbols.values,
@@ -621,6 +625,12 @@ pub fn finish_link_expanded<'link>(
         blobs
     };
     timer.phase("compress-debug");
+    if args.elf.linking.z_flags.report_relative {
+        let output = args.common.output.display().to_string();
+        for line in bald_relative_report::report(&output, &files, &resolution, &layout)? {
+            eprintln!("{line}");
+        }
+    }
     bald_pool_topology::TopologySnapshot::enter_output_placement();
 
     // Phase 4: parallel copy + relocate into the output mmap.

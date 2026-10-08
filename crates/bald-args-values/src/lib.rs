@@ -365,6 +365,36 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         // link line is asking for a promise about this object's lifetime,
         // binding or search behaviour, and the tag carries it.
         "global" => z.flags.dt_flags_1 |= DF_1_GLOBAL,
+        // DF_1_GLOBAUDIT: DT_AUDIT applies to every object the process loads.
+        "globalaudit" => z.flags.dt_flags_1 |= 0x0100_0000,
+        // DF_GNU_1_UNIQUE: the loader loads this object at most once.
+        "unique" => z.flags.gnu_flags_1 |= 1,
+        s if s.starts_with("call-nop=") => {
+            let value = &s["call-nop=".len()..];
+            z.flags.call_nop = match value {
+                "prefix-addr" => bald_args_elf::CallNop::default(),
+                "suffix-nop" => bald_args_elf::CallNop {
+                    suffix: true,
+                    byte: 0x90,
+                },
+                _ => {
+                    let (suffix, byte) = value
+                        .strip_prefix("prefix-")
+                        .map(|byte| (false, byte))
+                        .or_else(|| value.strip_prefix("suffix-").map(|byte| (true, byte)))
+                        .with_context(|| format!("-z {s}: unknown padding"))?;
+                    let byte = parse_u64(byte)
+                        .ok()
+                        .and_then(|byte| u8::try_from(byte).ok())
+                        .with_context(|| format!("-z {s}: the padding must be one byte"))?;
+                    bald_args_elf::CallNop { suffix, byte }
+                }
+            };
+        }
+        "report-relative-reloc" => z.flags.report_relative = true,
+        "common" | "nocommon" => z.flags.common_type = kw == "common",
+        "unique-symbol" | "nounique-symbol" => z.flags.unique_locals = kw == "unique-symbol",
+        "nounique" => z.flags.gnu_flags_1 &= !1,
         "initfirst" => z.flags.dt_flags_1 |= DF_1_INITFIRST,
         "interpose" => z.flags.dt_flags_1 |= DF_1_INTERPOSE,
         "loadfltr" => z.flags.dt_flags_1 |= DF_1_LOADFLTR,
@@ -409,6 +439,40 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
             z.flags.cet.gcs_report = Some(feature_report(s, &s["gcs-report".len()..])?);
         }
         "rewrite-endbr" => z.flags.cet.rewrite_endbr = true,
+        "lam-u48" => {
+            z.flags.cet.lam_u48 = true;
+            z.flags.cet.lam_u57 = true;
+        }
+        "lam-u57" => z.flags.cet.lam_u57 = true,
+        s if s.starts_with("lam-report=") => {
+            let report = feature_report(s, &s["lam-report".len()..])?;
+            z.flags.cet.lam_u48_report = report;
+            z.flags.cet.lam_u57_report = report;
+        }
+        s if s.starts_with("lam-u48-report=") => {
+            z.flags.cet.lam_u48_report = feature_report(s, &s["lam-u48-report".len()..])?;
+        }
+        s if s.starts_with("lam-u57-report=") => {
+            z.flags.cet.lam_u57_report = feature_report(s, &s["lam-u57-report".len()..])?;
+        }
+        // The property promises no copy relocation, so it implies
+        // -z nocopyreloc, as in GNU ld.
+        "indirect-extern-access" => {
+            z.flags.cet.indirect_extern_access = Some(true);
+            z.flags.no_copy_reloc = true;
+        }
+        "noindirect-extern-access" => z.flags.cet.indirect_extern_access = Some(false),
+        // GNU ld 2.39 and later bind protected data locally already.
+        "noextern-protected-data" => {}
+        s if s.starts_with("isa-level-report=") => {
+            z.flags.cet.isa_level_report = match &s["isa-level-report=".len()..] {
+                "none" => 0,
+                "needed" => 1,
+                "used" => 2,
+                "all" => 3,
+                other => bail!("-z isa-level-report: unknown report `{other}'"),
+            }
+        }
         "norewrite-endbr" => z.flags.cet.rewrite_endbr = false,
         "text" => z.flags.text = true,
         "notext" | "textoff" => z.flags.text = false,

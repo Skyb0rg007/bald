@@ -143,13 +143,11 @@ fn start_stop_visibility_decides_whether_a_library_exports_its_markers() {
     );
     // Hidden markers still bound the section.
     assert!(!text(&so, "-r").contains("__start_items"));
-    for refused in [
-        "start-stop-visibility=default",
-        "start-stop-visibility=internal",
-    ] {
-        let (_, result) = t.link(&["-shared", "-z", refused]);
-        assert!(!result.status.success(), "{refused}");
-    }
+    // A default-visibility marker is exported; an internal one is not.
+    let so = t.link_ok(&["-shared", "-z", "start-stop-visibility=default"]);
+    assert!(names_symbol(&text(&so, "--dyn-syms"), "__start_items"));
+    let so = t.link_ok(&["-shared", "-z", "start-stop-visibility=internal"]);
+    assert!(!names_symbol(&text(&so, "--dyn-syms"), "__start_items"));
 }
 
 #[test]

@@ -67,6 +67,7 @@ pub struct TableLayout<'a> {
     pub verdef_count: usize,
     pub dt_flags: u64,
     pub dt_flags_1: u64,
+    pub gnu_flags_1: u64,
     pub dyn_count: u64,
     /// `DT_PPC64_OPT`'s `PPC64_OPT_MULTI_TOC` (see `DynamicMetadata`).
     pub ppc64_multi_toc: bool,
@@ -298,6 +299,10 @@ pub fn write(
     }
     if layout.dt_flags != 0 {
         push(&mut entries, DT_FLAGS, layout.dt_flags);
+    }
+    if layout.gnu_flags_1 != 0 {
+        // DT_GNU_FLAGS_1, written by GNU ld just before DT_FLAGS_1.
+        push(&mut entries, 0x6fff_fdf4, layout.gnu_flags_1);
     }
     if layout.dt_flags_1 != 0 {
         push(&mut entries, DT_FLAGS_1, layout.dt_flags_1);

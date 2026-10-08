@@ -22,6 +22,7 @@ pub struct TargetOptions {
     pub arch: Arch,
     pub e_flags: u32,
     pub gnu_osabi: bool,
+    pub x86_call_nop: bald_args_elf::CallNop,
     pub page_size: u64,
     pub relax: bool,
     pub relax_gp: bool,
@@ -74,6 +75,8 @@ pub struct SectionOptions<'a> {
     pub omit_gnu_pubnames: bool,
     pub strip_all: bool,
     pub discard_locals: bool,
+    /// `-z unique-symbol`: number every local's name (`foo.0`, `foo.1`).
+    pub unique_locals: bool,
     pub gc_sections: bool,
     pub unique_orphans: bool,
     pub emit_relocs: bool,
@@ -89,6 +92,8 @@ pub struct DynamicOptions<'a> {
     pub interp: &'a str,
     pub android_relr_tags: bool,
     pub dt_flags_1: u64,
+    /// DT_GNU_FLAGS_1; zero writes no tag.
+    pub gnu_flags_1: u64,
     pub dt_flags: u64,
     /// `-z text`: refuse dynamic relocations against read-only sections.
     pub text: bool,

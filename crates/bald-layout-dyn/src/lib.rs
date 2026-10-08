@@ -54,6 +54,7 @@ pub struct DynamicOutputOptions<'a> {
     pub bind_now: bool,
     pub symbolic: bool,
     pub dt_flags_1: u64,
+    pub gnu_flags_1: u64,
     pub dt_flags: u64,
     /// `-z text`: a dynamic relocation against a read-only section fails the
     /// link instead of marking the output DT_TEXTREL.

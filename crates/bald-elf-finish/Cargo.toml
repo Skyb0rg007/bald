@@ -47,6 +47,8 @@ bald-output-build = { path = "../bald-output-build" }
 bald-output-image-edits = { path = "../bald-output-image-edits" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-rel = { path = "../bald-output-rel" }
+bald-output-rel-plan = { path = "../bald-output-rel-plan" }
+bald-relative-report = { path = "../bald-relative-report" }
 bald-process-lifetime = { path = "../bald-process-lifetime" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-timing = { path = "../bald-timing" }

@@ -242,6 +242,8 @@ pub struct RelocationLayout<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     /// A position-independent executable (`shared` says library).
     pub pie: bool,
+    /// `-z call-nop=`: how a relaxed x86 GOT call is padded.
+    pub x86_call_nop: bald_args_elf::CallNop,
     /// Set when the places dynamic relocations fill are to stay zero.
     pub unapplied: Option<UnappliedPlaces<'a>>,
 }
@@ -286,6 +288,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             global_flags: &layout.relocations.global_flags,
             files: &[],
             pie: layout.image.pie,
+            x86_call_nop: layout.target.x86_call_nop,
             unapplied: None,
         }
     }
