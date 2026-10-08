@@ -11,9 +11,9 @@ use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
-    DebugOutput, SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible,
-    incremental_slot, is_eh_frame_section, is_gnu_property_section, is_riscv_attributes_section,
-    name_irrelevant_type, orphan_output_name, section_disposition,
+    DebugOutput, OrphanNaming, SectionDisposition, decompressed_debug_suffix,
+    incremental_pad_eligible, incremental_slot, is_eh_frame_section, is_gnu_property_section,
+    is_riscv_attributes_section, name_irrelevant_type, scripted_orphan_name, section_disposition,
 };
 use bald_layout_bin_script::ContribRank;
 use bald_layout_placement::Deletions;
@@ -293,6 +293,7 @@ fn prepass_file<'link>(
     script: Option<&bald_script_sections::Sections>,
     keep_text_prefix: bool,
 ) -> Result<PreFile<'link>> {
+    let naming = OrphanNaming::of(keep_text_prefix, script);
     const PACKED_SECTION_LIMIT: usize = 1 << 24;
     enum ActiveBuffer<'a> {
         Packed(&'a mut [std::mem::MaybeUninit<u32>]),
@@ -371,7 +372,11 @@ fn prepass_file<'link>(
             continue;
         }
         let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
+        // Under a replacing script, an orphan keeps its own name, which the
+        // merge pipeline's built-in names would not: it is placed whole, as
+        // the sections the script names are.
         let class = if !claimed
+            && !naming.replacing_script
             && shdr.sh_flags & SHF_MERGE != 0
             && is_mergeable(
                 shdr,
@@ -392,7 +397,7 @@ fn prepass_file<'link>(
                     ContribRank::named(rank)?,
                 ),
                 _ => (
-                    orphan_output_name(obj.name, in_name, keep_text_prefix),
+                    scripted_orphan_name(obj.name, in_name, shdr, naming),
                     ContribRank::ORPHAN,
                 ),
             };
@@ -477,6 +482,7 @@ pub fn pack_file<'link>(
         warning_secs,
         keep_text_prefix,
     } = pre;
+    let naming = OrphanNaming::of(keep_text_prefix, script);
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
         let classes = arena.slice_zeroed::<PackedClass>(obj.sections.len());
         let fb = arena.boxed(FileBin {
@@ -535,7 +541,7 @@ pub fn pack_file<'link>(
                             ContribRank::named(rank)?,
                         ),
                         _ => (
-                            orphan_output_name(obj.name, in_name, keep_text_prefix),
+                            scripted_orphan_name(obj.name, in_name, &obj.sections[shndx], naming),
                             ContribRank::ORPHAN,
                         ),
                     }
@@ -602,6 +608,7 @@ pub fn classify_file<'link>(
     script: Option<&bald_script_sections::Sections>,
     keep_text_prefix: bool,
 ) -> Result<&'link mut FileBin<'link>> {
+    let naming = OrphanNaming::of(keep_text_prefix, script);
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
         let classes = arena.slice_zeroed::<PackedClass>(obj.sections.len());
         // Built in the arena from the start: the inline chunk array makes a
@@ -677,6 +684,7 @@ pub fn classify_file<'link>(
         }
         let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
         if !claimed
+            && !naming.replacing_script
             && shdr.sh_flags & SHF_MERGE != 0
             && is_mergeable(
                 shdr,
@@ -712,7 +720,7 @@ pub fn classify_file<'link>(
                 ContribRank::named(rank)?,
             ),
             _ => (
-                orphan_output_name(obj.name, in_name, keep_text_prefix),
+                scripted_orphan_name(obj.name, in_name, shdr, naming),
                 ContribRank::ORPHAN,
             ),
         };

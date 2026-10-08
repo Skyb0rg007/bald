@@ -133,6 +133,31 @@ pub fn validate_section_addresses(
     Ok(())
 }
 
+/// The thread-local sections must be one run in the image — the PT_TLS
+/// template — with nothing else between them, or ld's "TLS sections are not
+/// adjacent". Only a script can arrange otherwise.
+pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Result<()> {
+    let placed: Vec<&OutputSection> = order
+        .iter()
+        .map(|section| &outsecs[section.index()])
+        .filter(|s| s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0))
+        .collect();
+    let is_tls = |s: &&OutputSection| s.flags & SHF_TLS != 0;
+    let (Some(first), Some(last)) = (
+        placed.iter().position(is_tls),
+        placed.iter().rposition(is_tls),
+    ) else {
+        return Ok(());
+    };
+    if let Some(intruder) = placed[first..=last].iter().find(|s| !is_tls(s)) {
+        return Err(bald_error::invalid_invocation(format!(
+            "TLS sections are not adjacent: non-TLS section {} lies between them",
+            String::from_utf8_lossy(&intruder.name)
+        )));
+    }
+    Ok(())
+}
+
 pub fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u64) {
     let mut sections = outsecs
         .iter()
@@ -142,6 +167,7 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u6
     };
     let mut tls = TlsInfo {
         vaddr: first.addr,
+        paddr: first.lma,
         offset: first.offset,
         filesz: 0,
         memsz: 0,
@@ -152,6 +178,7 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u6
     for section in std::iter::once(first).chain(sections) {
         if section.addr < tls.vaddr {
             tls.vaddr = section.addr;
+            tls.paddr = section.lma;
             tls.offset = section.offset;
         }
         tls.align = tls.align.max(section.align);

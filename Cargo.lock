@@ -915,6 +915,8 @@ dependencies = [
  "bald-layout-build-options",
  "bald-layout-options",
  "bald-layout-placement",
+ "bald-layout-script-relocatable",
+ "bald-layout-script-state",
  "bald-layout-types",
  "bald-output",
  "bald-output-apply-types",
@@ -2243,6 +2245,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-input-types",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -2711,6 +2714,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-error",
+ "bald-layout-bin-script",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-order",
@@ -2718,6 +2722,23 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-layout-script-walk",
+ "bald-script-expr",
+ "bald-script-sections",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-script-relocatable"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-error",
+ "bald-layout-bin-types",
+ "bald-layout-merge-types",
+ "bald-layout-script-order",
+ "bald-layout-script-state",
+ "bald-layout-script-walk",
+ "bald-resolve-types",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
@@ -2772,6 +2793,7 @@ dependencies = [
  "bald-layout-bin-script",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-order",
  "bald-layout-script-output",
  "bald-layout-script-segments",
  "bald-layout-script-state",
@@ -4889,6 +4911,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-output",
+ "bald-layout-script-state",
  "bald-layout-types",
  "bald-output-io",
  "bald-output-rel-addends",
@@ -4924,8 +4947,10 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-types",
  "bald-layout-placement",
+ "bald-layout-script-state",
  "bald-layout-types",
  "bald-resolve-types",
+ "bald-script-expr",
  "bytemuck",
  "rustc-hash",
 ]

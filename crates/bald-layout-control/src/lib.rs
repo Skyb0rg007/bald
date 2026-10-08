@@ -97,6 +97,16 @@ impl LayoutControl {
         self.separate_code.unwrap_or_default()
     }
 
+    /// Whether a linker script's code gets segments of its own: as
+    /// `-z [no]separate-code` says, else GNU ld's default — on for x86.
+    pub fn script_separate_code(&self, x86: bool) -> bool {
+        match self.separate_code {
+            Some(SeparateCode::Off) => false,
+            Some(SeparateCode::Code | SeparateCode::Loadable) => true,
+            None => x86,
+        }
+    }
+
     /// The alignment `--section-align` asks of an output section.
     pub fn section_align(&self, name: &[u8]) -> Option<u64> {
         self.section_align

@@ -227,8 +227,11 @@ pub fn replay_script_section(
                 align,
                 advance,
             } => {
+                // Against the address, as ld aligns an input section: the
+                // two differ only where a script put the section at an
+                // address its contents' alignment does not divide.
                 let a = plan.subalign.unwrap_or(align).max(1);
-                let start = align_up(rel, a);
+                let start = align_up(sec_addr + rel, a) - sec_addr;
                 pad(rel, start, &fill, &mut out);
                 rel = start;
                 let file = section.file().index();
@@ -288,7 +291,7 @@ pub fn replay_script_section(
             }
             ScriptItem::Fill { pattern, plen } => fill = Some((pattern, plen)),
             ScriptItem::Commons { align, size } => {
-                let start = align_up(rel, align.max(1));
+                let start = align_up(sec_addr + rel, align.max(1)) - sec_addr;
                 pad(rel, start, &fill, &mut out);
                 out.commons_base = Some(start);
                 rel = start + size;

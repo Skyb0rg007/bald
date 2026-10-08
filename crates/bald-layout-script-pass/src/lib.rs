@@ -16,6 +16,7 @@ use anyhow::Result;
 use rustc_hash::FxHashMap;
 
 use bald_elf::SHF_ALLOC;
+use bald_layout_bin_script::replay_script_section;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, ehdr_size, phdr_size};
 use bald_layout_script_order::Plan;
@@ -50,6 +51,7 @@ pub struct AssignInputs<'a> {
     pub provided_symbols: &'a rustc_hash::FxHashSet<Vec<u8>>,
     pub base: u64,
     pub page: u64,
+    pub separate_code: bool,
 }
 
 fn dot_offsets(script_dots: &[ScriptDot]) -> FxHashMap<AssignId, u64> {
@@ -107,6 +109,7 @@ pub fn assign(
         provided_symbols: provided,
         base,
         page,
+        separate_code,
     } = inputs;
     // A name in ADDR()/LOADADDR() has to exist before the walk starts: the
     // walk itself answers a not-yet-placed section from the previous pass,
@@ -121,6 +124,15 @@ pub fn assign(
         }
     }
     let dots = dot_offsets(script_dots);
+    // What the linker appended to a script section after binning (a thunk
+    // group past its last contribution): its size beyond what replaying the
+    // body where binning did, at zero, gives.
+    let mut injected_tails = vec![0u64; outsecs.len()];
+    for plan in plans {
+        let provisional = replay_script_section(plan, 0, placements, None)?.size;
+        let section = plan.out_sec.index();
+        injected_tails[section] = outsecs[section].size.saturating_sub(provisional);
+    }
     // A script that declares PHDRS decides the count outright, so the header
     // size is known before the first pass instead of converging on it.
     let declared = (!sc.phdrs().is_empty()).then(|| sc.phdrs().len() as u64);
@@ -156,6 +168,7 @@ pub fn assign(
                     provided_symbols: provided,
                     base,
                     page,
+                    separate_code,
                 },
                 plans,
                 anchors,
@@ -168,6 +181,8 @@ pub fn assign(
                 }),
                 headers_size,
                 assign_addresses: true,
+                relocatable: false,
+                injected_tails: &injected_tails,
             },
         )?;
         let segment_count = pass.segments.len();
@@ -290,6 +305,8 @@ pub fn symbols(
                 }),
                 headers_size,
                 assign_addresses: false,
+                relocatable: false,
+                injected_tails: &[],
             },
         )?;
         let repeated = previous.as_ref().is_some_and(|last| {

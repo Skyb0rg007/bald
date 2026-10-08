@@ -1,0 +1,350 @@
+//! Where GNU ld puts an allocated orphan (ldelf.c `ldelf_place_orphan`,
+//! ldlang.c `lang_insert_orphan` and `lang_output_section_find_by_flags`):
+//! after the script's section of the orphan's class by name, else after the
+//! last section whose flags and type match, each later orphan of a class
+//! after the previous one — and in the statement list just past the anchor's
+//! symbol assignments but before an assignment to `.`, which belongs to the
+//! next section.
+
+use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOTE, SHT_REL, SHT_RELA};
+use bald_layout_merge_types::OutputSection;
+use bald_script_sections::{Command, SecCommand, Sections};
+
+// The bfd section flags ld compares.
+const CONTENTS: u32 = 1 << 0;
+const ALLOC: u32 = 1 << 1;
+const LOAD: u32 = 1 << 2;
+const READONLY: u32 = 1 << 3;
+const CODE: u32 = 1 << 4;
+const TLS: u32 = 1 << 5;
+
+fn flags_of(o: &OutputSection) -> u32 {
+    let mut flags = 0;
+    if o.flags & SHF_ALLOC != 0 {
+        flags |= ALLOC;
+        if !o.is_nobits() {
+            flags |= CONTENTS | LOAD;
+        }
+    } else if !o.is_nobits() {
+        flags |= CONTENTS;
+    }
+    if o.flags & SHF_WRITE == 0 {
+        flags |= READONLY;
+    }
+    if o.flags & SHF_EXECINSTR != 0 {
+        flags |= CODE;
+    }
+    if o.flags & SHF_TLS != 0 {
+        flags |= TLS;
+    }
+    flags
+}
+
+/// ld's placement classes, each with the section name it anchors on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Class {
+    Text,
+    Rodata,
+    Tdata,
+    Data,
+    Bss,
+    Rel,
+    Interp,
+}
+
+const CLASSES: [Class; 7] = [
+    Class::Text,
+    Class::Rodata,
+    Class::Tdata,
+    Class::Data,
+    Class::Bss,
+    Class::Rel,
+    Class::Interp,
+];
+
+impl Class {
+    fn of(o: &OutputSection, flags: u32) -> Class {
+        if flags & LOAD != 0 && o.sh_type == SHT_NOTE {
+            Class::Interp
+        } else if flags & (LOAD | CONTENTS | TLS) == 0 {
+            Class::Bss
+        } else if flags & TLS != 0 {
+            Class::Tdata
+        } else if flags & READONLY == 0 {
+            Class::Data
+        } else if flags & LOAD != 0 && matches!(o.sh_type, SHT_REL | SHT_RELA) {
+            Class::Rel
+        } else if flags & CODE == 0 {
+            Class::Rodata
+        } else {
+            Class::Text
+        }
+    }
+
+    /// The section ld anchors the class on, and the flags it gives that
+    /// section's statement while nothing has been placed in it.
+    fn anchor(self) -> Option<(&'static [u8], u32)> {
+        let data = CONTENTS | ALLOC | LOAD;
+        Some(match self {
+            Class::Text => (b".text", data | READONLY | CODE),
+            Class::Rodata => (b".rodata", data | READONLY),
+            Class::Tdata => (b".tdata", data | TLS),
+            Class::Data => (b".data", data),
+            Class::Bss => (b".bss", ALLOC),
+            Class::Interp => (b".interp", data | READONLY),
+            Class::Rel => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Entry {
+    /// A script command, by index.
+    Command(usize),
+    /// An orphan, by output section index.
+    Orphan(usize),
+}
+
+/// What ld knows about an output section statement while placing orphans:
+/// its flags, its ELF type once it has an output section (`SHT_NULL` for
+/// one only data commands made), and whether input sections went into it.
+#[derive(Clone, Copy)]
+struct Statement {
+    flags: u32,
+    sh_type: Option<u32>,
+    inputs: bool,
+}
+
+/// Where each allocated orphan goes, as (the script command it follows, -1
+/// for none; its position among the orphans after that command).
+pub fn positions(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    fed: &[bool],
+) -> Vec<Option<(i64, u32)>> {
+    let find = |name: &[u8]| outsecs.iter().position(|o| o.name.as_ref() == name);
+    let commands = &sc.commands;
+    let statement_of = |entry: Entry| -> Option<Statement> {
+        let (name, body) = match entry {
+            Entry::Orphan(oi) => {
+                let o = &outsecs[oi];
+                return Some(Statement {
+                    flags: flags_of(o),
+                    sh_type: Some(o.sh_type),
+                    inputs: true,
+                });
+            }
+            Entry::Command(ci) => match &commands[ci] {
+                Command::Output(os) => (os.name.as_bytes(), &os.body),
+                _ => return None,
+            },
+        };
+        let named = CLASSES
+            .iter()
+            .filter_map(|class| class.anchor())
+            .find(|(anchor, _)| *anchor == name)
+            .map_or(0, |(_, flags)| flags);
+        let unplaced = Statement {
+            flags: named,
+            sh_type: None,
+            inputs: false,
+        };
+        let Some(oi) = find(name) else {
+            return Some(unplaced);
+        };
+        let o = &outsecs[oi];
+        if fed.get(oi).copied().unwrap_or(false)
+            || (o.size != 0 && !body.iter().any(|c| matches!(c, SecCommand::Data(_))))
+        {
+            return Some(Statement {
+                flags: flags_of(o),
+                sh_type: Some(o.sh_type),
+                inputs: true,
+            });
+        }
+        // Data commands alone make a read-only section of no ELF type yet.
+        if body.iter().any(|c| matches!(c, SecCommand::Data(_))) {
+            return Some(Statement {
+                flags: CONTENTS | ALLOC | LOAD | READONLY,
+                sh_type: Some(0),
+                inputs: false,
+            });
+        }
+        Some(unplaced)
+    };
+
+    let mut list: Vec<Entry> = (0..commands.len()).map(Entry::Command).collect();
+    let mut class_anchor: [Option<Entry>; 7] = [None; 7];
+    let mut class_last: [Option<Entry>; 7] = [None; 7];
+    let script_names = |name: &[u8]| {
+        commands
+            .iter()
+            .any(|c| matches!(c, Command::Output(os) if os.name.as_bytes() == name))
+    };
+    for (index, class) in CLASSES.iter().enumerate() {
+        if let Some((name, _)) = class.anchor() {
+            class_anchor[index] = commands
+                .iter()
+                .position(|c| matches!(c, Command::Output(os) if os.name.as_bytes() == name))
+                .map(Entry::Command);
+        }
+    }
+    for (oi, o) in outsecs.iter().enumerate() {
+        if o.flags & SHF_ALLOC == 0 || script_names(&o.name) {
+            continue;
+        }
+        let flags = flags_of(o);
+        let class = Class::of(o, flags);
+        let ci = CLASSES.iter().position(|c| *c == class).unwrap_or(0);
+        let entry = Entry::Orphan(oi);
+        if let Some(last) = class_last[ci] {
+            let at = list
+                .iter()
+                .position(|e| *e == last)
+                .map_or(list.len(), |p| p + 1);
+            list.insert(at, entry);
+            class_last[ci] = Some(entry);
+            continue;
+        }
+        let after = class_anchor[ci].or_else(|| {
+            let found = find_by_flags(&list, &statement_of, flags, o.sh_type, true)
+                .or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, false))?;
+            Some(found)
+        });
+        let at = insert_after(&list, commands, after, &statement_of);
+        list.insert(at, entry);
+        class_last[ci] = Some(entry);
+    }
+
+    let mut out = vec![None; outsecs.len()];
+    let mut anchor: i64 = -1;
+    let mut position = 0u32;
+    for entry in list {
+        match entry {
+            Entry::Command(ci) => {
+                anchor = ci as i64;
+                position = 0;
+            }
+            Entry::Orphan(oi) => {
+                out[oi] = Some((anchor, position));
+                position += 1;
+            }
+        }
+    }
+    out
+}
+
+/// ld's `lang_output_section_find_by_flags`: the last statement of the
+/// list that an orphan with these flags may follow. `typed` compares ELF
+/// types too, as ld does before retrying without.
+fn find_by_flags(
+    list: &[Entry],
+    statement_of: &dyn Fn(Entry) -> Option<Statement>,
+    flags: u32,
+    sh_type: u32,
+    typed: bool,
+) -> Option<Entry> {
+    let candidates = || {
+        list.iter().filter_map(move |&entry| {
+            let statement = statement_of(entry)?;
+            if typed && statement.sh_type.is_some_and(|t| t != sh_type) {
+                return None;
+            }
+            Some((entry, statement.flags))
+        })
+    };
+    let last = |mask: u32| {
+        candidates()
+            .filter(|&(_, look)| (look ^ flags) & mask == 0)
+            .map(|(entry, _)| entry)
+            .last()
+    };
+    if let Some(found) = last(CONTENTS | ALLOC | LOAD | READONLY | CODE | TLS) {
+        return Some(found);
+    }
+    if flags & CODE != 0 && flags & ALLOC != 0 {
+        // A writable code section will do.
+        last(CONTENTS | ALLOC | LOAD | CODE | TLS)
+    } else if flags & READONLY != 0 && flags & ALLOC != 0 {
+        // `.rodata` can go after `.text`.
+        last(CONTENTS | ALLOC | LOAD | READONLY)
+    } else if flags & TLS != 0 && flags & ALLOC != 0 {
+        // `.tdata` after `.data`, `.tbss` after `.tdata`, and the two stay
+        // together in that order.
+        let mut found = None;
+        let mut seen_tls = false;
+        for (entry, look) in list
+            .iter()
+            .filter_map(|&entry| Some((entry, statement_of(entry)?.flags)))
+        {
+            let differ = look ^ (flags | LOAD | CONTENTS);
+            if differ & (TLS | ALLOC) == 0 {
+                if look & LOAD == 0 && flags & LOAD != 0 {
+                    break;
+                }
+                found = Some(entry);
+                seen_tls = true;
+            } else if seen_tls {
+                break;
+            } else if differ & (CONTENTS | ALLOC | LOAD) == 0 {
+                found = Some(entry);
+            }
+        }
+        found
+    } else if flags & CONTENTS != 0 && flags & ALLOC != 0 {
+        // `.data` after `.rodata`.
+        last(CONTENTS | ALLOC | LOAD | TLS)
+    } else if flags & ALLOC != 0 {
+        // `.bss` after any allocated section.
+        last(ALLOC)
+    } else {
+        None
+    }
+}
+
+/// ld's `insert_os_after`: the list position just past `after` (the start
+/// of the list for none) and the assignments behind it — but before an
+/// assignment to `.`, which sets up the next section's address. With no
+/// anchor, the first assignment to `.` (the image's start) stays in front.
+fn insert_after(
+    list: &[Entry],
+    commands: &[Command],
+    after: Option<Entry>,
+    statement_of: &dyn Fn(Entry) -> Option<Statement>,
+) -> usize {
+    let start = match after.and_then(|after| list.iter().position(|e| *e == after)) {
+        Some(p) => p + 1,
+        None => 0,
+    };
+    let mut ignore_first = after.is_none();
+    let mut dot_assignment = None;
+    for (i, &entry) in list.iter().enumerate().skip(start) {
+        match entry {
+            Entry::Command(ci) => match &commands[ci] {
+                Command::Assign(a) => {
+                    if a.is_dot() && dot_assignment.is_none() {
+                        if !ignore_first {
+                            dot_assignment = Some(i);
+                        }
+                        ignore_first = false;
+                    }
+                }
+                Command::Assert(..) => {}
+                Command::Output(_) | Command::Discard(_) => {
+                    return next_section(i, dot_assignment, statement_of(entry));
+                }
+            },
+            Entry::Orphan(_) => return next_section(i, dot_assignment, statement_of(entry)),
+        }
+    }
+    list.len()
+}
+
+/// In front of the next section — or of the assignment to `.` before it,
+/// unless that section holds non-allocated input.
+fn next_section(at: usize, dot_assignment: Option<usize>, next: Option<Statement>) -> usize {
+    match dot_assignment {
+        Some(assign) if next.is_none_or(|s| !s.inputs || s.flags & ALLOC != 0) => assign,
+        _ => at,
+    }
+}

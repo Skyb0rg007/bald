@@ -3,7 +3,9 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::Event;
 use bald_script_sections::{Command, Sections};
 
-pub fn build(
+/// The walk's order: script commands and output sections interleaved, each
+/// orphan after the command it is anchored to (see `order_keys`).
+pub fn events(
     sections: &Sections,
     order: &[OutputSectionId],
     outsecs: &[OutputSection],
@@ -16,11 +18,10 @@ pub fn build(
         )
     };
     let mut events = Vec::new();
+    // Commands run where the sections around them say: an orphan anchored
+    // between the image's first `. =` and a second one (see `order_keys`)
+    // comes between them, as in ld.
     let mut command_index = 0;
-    while command_index < commands.len() && !matches!(commands[command_index], Command::Output(_)) {
-        events.push(Event::Command(command_index));
-        command_index += 1;
-    }
     for &section in order {
         let section = section.index();
         if outsecs[section].flags & SHF_ALLOC == 0 {

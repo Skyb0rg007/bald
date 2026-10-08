@@ -602,6 +602,8 @@ impl DynInfo {
 #[derive(Clone, Copy)]
 pub struct TlsInfo {
     pub vaddr: u64,
+    /// The template's load address, which a script's `AT` can move.
+    pub paddr: u64,
     pub offset: u64,
     pub filesz: u64,
     pub memsz: u64,

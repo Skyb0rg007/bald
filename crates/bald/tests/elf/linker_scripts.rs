@@ -226,9 +226,13 @@ fn linker_script_entry_and_orphan_sections() {
     let mut t = TestDir::new();
     t.compile(
         "e.s",
+        // The stack note a compiler emits: without it GNU ld omits
+        // PT_GNU_STACK (bald keeps a non-executable one), and the header
+        // tables would differ in size.
         ".globl begin_here\nbegin_here:\n mov $3, %edi\n mov $60, %eax\n syscall\n\
          .section .orphan.ro,\"a\"\n.long 1\n\
-         .section .orphan.rw,\"aw\"\n.long 2\n",
+         .section .orphan.rw,\"aw\"\n.long 2\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
     let script = write_file(
@@ -1742,5 +1746,249 @@ fn expression_values_and_sections_match_gnu_ld() {
         let theirs = t.path(&format!("gnu{i}"));
         gnu_ld(ld, &["-e", "main"], &theirs, &script, &obj);
         assert_eq!(symbols(&ours_copy), symbols(&theirs), "{prefix}");
+    }
+}
+
+/// An object with one section of every kind an orphan can be.
+const ORPHAN_KINDS: &str = ".globl main\n.text\nmain: .byte 0xc3\n\
+    .section .text.hot,\"ax\"\n.byte 0x90\n.section .rodata,\"a\"\n.byte 1\n\
+    .section .data,\"aw\"\n.byte 2\n.section .bss,\"aw\",@nobits\n.zero 4\n\
+    .section .foo,\"a\"\n.byte 3\n.section .bar,\"aw\"\n.byte 4\n\
+    .section .baz,\"ax\"\n.byte 5\n.section .qux,\"aw\",@nobits\n.zero 2\n\
+    .section .tdata,\"awT\"\n.byte 6\n.section .tbss,\"awT\",@nobits\n.zero 8\n\
+    .section .note.mine,\"a\",@note\n.balign 4\n.long 0,0,0\n\
+    .section .init_array,\"aw\",@init_array\n.quad 0\n\
+    .section .rodata.str,\"aMS\",@progbits,1\n.asciz \"x\"\n\
+    .section .note.GNU-stack,\"\",@progbits\n";
+
+#[test]
+fn orphans_and_segments_match_gnu_ld() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    // Orphans keep their own names and go where ld's place_orphan puts them
+    // (after the section of their class, else the last one their flags and
+    // type match, before an assignment to `.`), in the memory region of the
+    // section they follow; and the LOAD segments break where ld's do.
+    let mut t = TestDir::new();
+    let obj = t.compile("o.s", ORPHAN_KINDS, &[]);
+    let memory = "MEMORY { rom (rx) : ORIGIN = 0x1000, LENGTH = 64K \
+                  ram (rw!x) : ORIGIN = 0x80000, LENGTH = 64K }";
+    let scripts = [
+        "SECTIONS { . = 0x1000; .text : { *(.text) } .data : { *(.data) } .bss : { *(.bss) } }"
+            .to_string(),
+        "SECTIONS { . = 0x400000; . = ALIGN(0x10); .tdata : { *(.tdata) } sym1 = .; \
+         .init_array : { *(.init_array) } .qux : { *(.qux) } }"
+            .to_string(),
+        "SECTIONS { . = 0x1000; .text : { *(.text) } _etext = .; . = ALIGN(0x100); \
+         .rodata : { *(.rodata) } .data : { *(.data) } _edata = .; .bss : { *(.bss) } _end = .; }"
+            .to_string(),
+        "SECTIONS { . = 0x1000; .text : { *(.text) } .zz : { BYTE(1) } .data : { *(.data) } }"
+            .to_string(),
+        format!(
+            "{memory} SECTIONS {{ .text : {{ *(.text) }} >rom .data : {{ *(.data) }} >ram AT>rom \
+             .zz : {{ BYTE(1) }} >ram }}"
+        ),
+        format!(
+            "{memory} SECTIONS {{ .tbss : {{ *(.tbss) }} >ram sym1 = .; .rodata : {{ *(.rodata) }} >rom \
+             .note.mine : {{ *(.note.mine) }} >rom .bss : {{ *(.bss) }} >ram }}"
+        ),
+        format!(
+            "{memory} SECTIONS {{ .init_array : {{ *(.init_array) }} >ram AT>rom \
+             .rodata : {{ *(.rodata) }} >rom .qux : {{ *(.qux) }} >ram .baz : {{ *(.baz) }} >rom }}"
+        ),
+    ];
+    let lines = |exe: &Path, args: &[&str]| -> Vec<String> {
+        let o = Command::new("readelf")
+            .args(args)
+            .arg(exe)
+            .output()
+            .expect("readelf");
+        let mut lines: Vec<String> = String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                match args[0] {
+                    // name, address, size of each section
+                    "-SW" => {
+                        let at = f.iter().position(|w| w.starts_with('.'))?;
+                        (f.len() > at + 4 && !f[at].starts_with(".comment"))
+                            .then(|| format!("{} {} {}", f[at], f[at + 2], f[at + 4]))
+                    }
+                    // segments without their file offsets
+                    _ => matches!(f.first().copied(), Some("LOAD" | "TLS" | "NOTE"))
+                        .then(|| format!("{} {}", f[0], f[2..].join(" "))),
+                }
+            })
+            .collect();
+        lines.sort();
+        lines
+    };
+    for (i, text) in scripts.iter().enumerate() {
+        let script = write_file(&t, &format!("o{i}.ld"), text);
+        let ours = t.link_ok(&["-e", "main", "-T", script.to_str().unwrap()]);
+        let ours_copy = t.path(&format!("ours{i}"));
+        std::fs::rename(&ours, &ours_copy).unwrap();
+        let theirs = t.path(&format!("gnu{i}"));
+        gnu_ld(ld, &["-e", "main"], &theirs, &script, &obj);
+        assert_eq!(
+            lines(&ours_copy, &["-SW"]),
+            lines(&theirs, &["-SW"]),
+            "sections: {text}"
+        );
+        assert_eq!(
+            lines(&ours_copy, &["-lW"]),
+            lines(&theirs, &["-lW"]),
+            "segments: {text}"
+        );
+    }
+    // ld refuses a layout that splits the thread-local template.
+    let split = write_file(
+        &t,
+        "split.ld",
+        "SECTIONS { . = 0x1000; .tdata : { *(.tdata) } .data : { *(.data) } .tbss : { *(.tbss) } }",
+    );
+    let (_, out) = t.link(&["-e", "main", "-T", split.to_str().unwrap()]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("TLS sections are not adjacent"));
+    // A section with no region of its own, once MEMORY declares some, is an
+    // error in ld unless region attributes take it.
+    let untaken = write_file(
+        &t,
+        "untaken.ld",
+        "MEMORY { rom : ORIGIN = 0x1000, LENGTH = 64K }\n\
+         SECTIONS { .text : { *(.text) } > rom .data : { *(.data) } }",
+    );
+    let (_, out) = t.link(&["-e", "main", "-T", untaken.to_str().unwrap()]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no memory region specified"));
+}
+
+#[test]
+fn relocatable_links_walk_the_script() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    // Under -r the script still addresses its sections (an orphan at 0, the
+    // walk resuming from its end), measures a body's ALIGN against that
+    // address, and defines its symbols — which bald once left undefined.
+    let mut t = TestDir::new();
+    let obj = t.compile("o.s", ORPHAN_KINDS, &[]);
+    let script = write_file(
+        &t,
+        "r.ld",
+        "SECTIONS { .a : { a_start = .; *(.text) a_end = .; } \
+         .b : { *(.rodata) . = ALIGN(8); BYTE(1) } . = 0x1000; .c : { *(.data) } top = 0x55; }",
+    );
+    let ours = t.link_ok(&["-r", "-T", script.to_str().unwrap()]);
+    let theirs = t.path("gnu.o");
+    output_ok(
+        Command::new(ld)
+            .args(["-r", "-o"])
+            .arg(&theirs)
+            .arg("-T")
+            .arg(&script)
+            .arg(&obj),
+        "GNU ld",
+    );
+    let sections = |o: &Path| -> Vec<String> {
+        let out = Command::new("readelf")
+            .arg("-SW")
+            .arg(o)
+            .output()
+            .expect("readelf");
+        let mut v: Vec<String> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                let at = f.iter().position(|w| w.starts_with('.'))?;
+                let name = f[at];
+                (f.len() > at + 4
+                    && !name.starts_with(".rela")
+                    && !matches!(name, ".symtab" | ".strtab" | ".shstrtab" | ".comment"))
+                .then(|| format!("{} {} {}", name, f[at + 2], f[at + 4]))
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(sections(&ours), sections(&theirs));
+    let symbols = |o: &Path| -> Vec<String> {
+        let out = Command::new("nm").arg(o).output().expect("nm");
+        let mut v: Vec<String> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| l.ends_with("a_start") || l.ends_with("a_end") || l.ends_with("top"))
+            .map(str::to_string)
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(symbols(&ours), symbols(&theirs));
+    assert_eq!(symbols(&ours).len(), 3);
+}
+
+#[test]
+fn section_addresses_from_expressions_stay_put() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    // A section whose address an expression gives starts there even when
+    // its contents want more alignment: ld pads inside it, aligning the
+    // contents against the address, and its sh_addralign says what the
+    // address allows.
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "a.s",
+        ".globl main\n.text\nmain: ret\n.section .rodata,\"a\"\n.p2align 3\n.byte 1,2,3\n\
+         .data\n.p2align 4\n.byte 4\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    for (i, text) in [
+        "SECTIONS { . = 0x1000; .text : { *(.text) } .rodata 0x3001 : { *(.rodata) } .data : { *(.data) } }",
+        "SECTIONS { . = 0x1000; .text : { *(.text) } . = 0x3004; .data ALIGN(4) : { *(.data) } .rodata : { *(.rodata) } }",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let script = write_file(&t, &format!("a{i}.ld"), text);
+        let ours = t.link_ok(&["-e", "main", "-T", script.to_str().unwrap()]);
+        let ours_copy = t.path(&format!("ours{i}"));
+        std::fs::rename(&ours, &ours_copy).unwrap();
+        let theirs = t.path(&format!("gnu{i}"));
+        gnu_ld(ld, &["-e", "main"], &theirs, &script, &obj);
+        let headers = |exe: &Path| -> Vec<String> {
+            let o = Command::new("readelf").arg("-SW").arg(exe).output().expect("readelf");
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter(|l| [".text ", ".rodata ", ".data "].iter().any(|n| l.contains(n)))
+                .map(|l| {
+                    let f: Vec<&str> = l.split_whitespace().collect();
+                    let at = f.iter().position(|w| w.starts_with('.')).unwrap();
+                    // name, address, size, alignment
+                    format!("{} {} {} {}", f[at], f[at + 2], f[at + 4], f[f.len() - 1])
+                })
+                .collect()
+        };
+        assert_eq!(headers(&ours_copy), headers(&theirs), "{text}");
+        let rodata = |exe: &Path| -> Vec<String> {
+            let o = Command::new("objdump").args(["-s", "-j", ".rodata"]).arg(exe).output();
+            String::from_utf8_lossy(&o.unwrap().stdout)
+                .lines()
+                .skip_while(|l| !l.starts_with("Contents"))
+                .map(str::to_string)
+                .collect()
+        };
+        assert_eq!(rodata(&ours_copy), rodata(&theirs), "{text}");
     }
 }

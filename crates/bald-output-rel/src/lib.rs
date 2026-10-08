@@ -22,6 +22,7 @@ use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{DROPPED, ehdr_size, shdr_size, sym_size};
 use bald_layout_script_output::symbol_free_data_writes;
+use bald_layout_script_state::ScriptSymbols;
 use bald_output_rel_plan::{RelPlan, plan as plan_relocatable};
 use bald_resolve_types::Resolution;
 use bald_script_sections::Sections;
@@ -365,6 +366,7 @@ pub struct RelocatableOutput<'a> {
     pub path: &'a Path,
     pub transaction: &'a bald_output_io::OutputTransaction,
     pub script: Option<&'a Sections>,
+    pub script_symbols: Option<ScriptSymbols<'a>>,
 }
 
 fn create_output(output: RelocatableOutput<'_>, size: u64) -> Result<memmap2::MmapMut> {
@@ -662,7 +664,7 @@ fn primary_section_headers(bin: &Bin<'_>, layout: &OutputLayout) -> Result<Vec<S
             sh_name: name,
             sh_type: section.sh_type,
             sh_flags: section.flags,
-            sh_addr: 0,
+            sh_addr: section.addr,
             sh_offset: offset,
             sh_size: section.size,
             sh_link: 0,
@@ -866,7 +868,7 @@ pub fn write<'link>(
     arch: Arch,
     e_flags: u32,
 ) -> Result<()> {
-    let mut plan = plan_relocatable(storage, files, resolution, bin)?;
+    let mut plan = plan_relocatable(storage, files, resolution, bin, output.script_symbols)?;
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch)?;
     let script = output.script;
     let mut output = create_output(output, layout.tables.total)?;

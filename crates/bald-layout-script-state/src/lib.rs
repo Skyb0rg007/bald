@@ -322,6 +322,8 @@ pub struct ScriptLayoutInputs<'a> {
     pub provided_symbols: &'a rustc_hash::FxHashSet<Vec<u8>>,
     pub base: u64,
     pub page: u64,
+    /// Code gets LOAD segments of its own (`-z separate-code`).
+    pub separate_code: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -383,4 +385,11 @@ pub struct PassInputs<'a> {
     pub previous_symbols: Option<ScriptSymbols<'a>>,
     pub headers_size: u64,
     pub assign_addresses: bool,
+    /// A `-r` link: orphans sit at address 0 and the walk goes on from their
+    /// end, as ld's do, and there are no segments.
+    pub relocatable: bool,
+    /// Per output section, the bytes the linker added after a script
+    /// section's last contribution (a thunk group), which replaying its body
+    /// cannot see.
+    pub injected_tails: &'a [u64],
 }

@@ -238,7 +238,7 @@ pub fn write_elf_headers(
             p_flags: PF_R,
             p_offset: tls.offset,
             p_vaddr: tls.vaddr,
-            p_paddr: tls.vaddr,
+            p_paddr: tls.paddr,
             p_filesz: tls.filesz,
             p_memsz: tls.memsz,
             p_align: tls.align,
@@ -270,6 +270,24 @@ pub fn write_elf_headers(
         p_memsz: layout.stack_size,
         p_align: 0,
     });
+    // A segment that describes sections inside a LOAD is loaded where they
+    // are: its p_paddr follows the LOAD's, which a script's AT can move.
+    let loads: Vec<(u64, u64, u64)> = layout
+        .segments
+        .iter()
+        .map(|seg| (seg.vaddr, seg.memsz, seg.paddr))
+        .collect();
+    for phdr in phdrs
+        .iter_mut()
+        .filter(|p| p.p_type != PT_LOAD && p.p_type != PT_GNU_STACK)
+    {
+        if let Some(&(vaddr, _, paddr)) = loads
+            .iter()
+            .find(|&&(vaddr, memsz, _)| (vaddr..vaddr + memsz.max(1)).contains(&phdr.p_vaddr))
+        {
+            phdr.p_paddr = paddr + (phdr.p_vaddr - vaddr);
+        }
+    }
     let real_phnum = layout
         .phnum
         .checked_sub(layout.spare_program_headers)

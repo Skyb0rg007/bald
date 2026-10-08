@@ -1,117 +1,207 @@
-//! The LOAD segments of a script-laid-out image.
+//! The LOAD segments of a script-laid-out image, mapped from the sections
+//! the way GNU ld maps them (BFD's `_bfd_elf_map_sections_to_segments`):
+//! the allocated sections in load-address order, a new segment where the
+//! address-to-load-address difference changes, where the next section would
+//! overlap or skip a whole page, where loaded bytes follow a NOBITS section,
+//! and — off a shared page — where code meets non-code under
+//! `-z separate-code` or a writable section follows read-only ones.
 
 use anyhow::Result;
-use bald_elf::{SHF_ALLOC, SHF_TLS};
+use bald_elf::{PF_R, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_script_output::congruent;
 
+/// How a script's image maps to segments: the page size, and whether code
+/// gets segments of its own (`-z separate-code`).
+#[derive(Clone, Copy)]
+pub struct SegmentPolicy {
+    pub page: u64,
+    pub separate_code: bool,
+}
+
+fn is_tbss(o: &OutputSection) -> bool {
+    o.flags & SHF_TLS != 0 && o.is_nobits()
+}
+
+/// Lay out the LOAD segments, giving every allocated section its file
+/// offset. Returns the segments, the file offset past the loaded image and
+/// the address past it.
 pub fn layout(
     outsecs: &mut [OutputSection],
     order: &[OutputSectionId],
     headers_size: u64,
     base: u64,
-    page: u64,
+    policy: SegmentPolicy,
 ) -> Result<(Vec<Segment>, u64, u64)> {
+    let page = policy.page;
     if !page.is_power_of_two() {
         return Err(bald_error::internal(format!(
             "internal error: script segment page size {page} is not a power of two"
         )));
     }
-    for output in order {
-        let section = output.index();
-        if section >= outsecs.len() {
-            return Err(bald_error::internal(format!(
-                "internal error: script segment order names missing output section {section}"
-            )));
-        }
+    if let Some(missing) = order.iter().find(|o| o.index() >= outsecs.len()) {
+        return Err(bald_error::internal(format!(
+            "internal error: script segment order names missing output section {}",
+            missing.index()
+        )));
     }
-    let mut segments: Vec<Segment> = Vec::new();
-    let mut offset = headers_size;
-    let mut previous_end = 0u64;
-    let mut previous_delta = 0u64;
-    let mut image_end = base;
-    for (position, &index) in order.iter().enumerate() {
-        let section = index.index();
-        if outsecs[section].flags & SHF_ALLOC == 0 {
-            continue;
-        }
-        let (address, size, permissions) = (
-            outsecs[section].addr,
-            outsecs[section].size,
-            outsecs[section].perm(),
-        );
-        if size == 0 {
-            // There are no bytes whose VMA-to-file mapping must be
-            // preserved. In particular, do not project an empty orphan in a
-            // distant MEMORY region through the previous segment: that can
-            // put sh_offset far beyond EOF, which objcopy correctly rejects.
-            outsecs[section].offset = offset;
-            continue;
-        }
-        let nobits = outsecs[section].is_nobits();
-        if outsecs[section].flags & SHF_TLS != 0
-            && nobits
-            && let Some(segment) = segments.last_mut()
-        {
-            segment.last = position;
-            outsecs[section].offset = segment.offset + (address - segment.vaddr);
-            continue;
-        }
-        let delta = outsecs[section].lma.wrapping_sub(address);
-        let new_segment = match segments.last() {
+    // (position in `order`, section index), for the allocated sections with
+    // bytes, sorted as ld sorts them: by load address, then address, NOBITS
+    // after loaded sections at one address, smaller first.
+    let mut sections: Vec<(usize, usize)> = order
+        .iter()
+        .enumerate()
+        .map(|(position, o)| (position, o.index()))
+        .filter(|&(_, s)| outsecs[s].flags & SHF_ALLOC != 0 && outsecs[s].size != 0)
+        .collect();
+    let to_end = |o: &OutputSection| o.is_nobits() && o.flags & SHF_TLS == 0;
+    let load_size = |o: &OutputSection| if o.is_nobits() { 0 } else { o.size };
+    sections.sort_by(|&(pa, a), &(pb, b)| {
+        let (a, b) = (&outsecs[a], &outsecs[b]);
+        (a.lma, a.addr, to_end(a), load_size(a), pa).cmp(&(
+            b.lma,
+            b.addr,
+            to_end(b),
+            load_size(b),
+            pb,
+        ))
+    });
+
+    // Group them into segments.
+    let mut groups: Vec<Vec<(usize, usize)>> = Vec::new();
+    let (mut writable, mut executable) = (false, false);
+    let mut last: Option<(u64, u64, u64, bool)> = None; // (lma, vma, size, loaded)
+    for &(position, s) in &sections {
+        let o = &outsecs[s];
+        let loaded = !o.is_nobits() || o.flags & SHF_TLS != 0;
+        let new_segment = match last {
             None => true,
-            Some(segment) => {
-                let fresh_page =
-                    address & !(page - 1) > previous_end.saturating_sub(1) & !(page - 1);
-                if address < segment.vaddr || delta != previous_delta {
+            Some((last_lma, last_vma, last_size, last_loaded)) => {
+                let end = last_lma.wrapping_add(last_size);
+                let next_page = (end.wrapping_add(page - 1) & !(page - 1)).wrapping_add(page);
+                if last_lma.wrapping_sub(last_vma) != o.lma.wrapping_sub(o.addr)
+                    || o.lma < end
+                    || end < last_lma
+                {
                     true
-                } else if permissions != segment.flags {
-                    fresh_page
+                } else if (end.wrapping_sub(1) & !(page - 1)) == (o.lma & !(page - 1)) {
+                    // Two file pages cannot map onto one memory page.
+                    false
                 } else {
-                    address.saturating_sub(previous_end) >= page
+                    // A whole page skipped, loaded bytes after NOBITS ones,
+                    // code meeting non-code, or writable after read-only.
+                    (next_page > last_lma && next_page <= o.lma)
+                        || (!last_loaded && loaded)
+                        || (policy.separate_code && executable != (o.flags & SHF_EXECINSTR != 0))
+                        || (!writable && o.flags & SHF_WRITE != 0)
                 }
             }
         };
         if new_segment {
-            let (vaddr, segment_offset) = if segments.is_empty() {
-                let page_offset = address & (page - 1);
-                if page_offset >= headers_size {
-                    (address - page_offset, 0)
-                } else {
-                    (address, congruent(offset.max(headers_size), address, page))
-                }
-            } else {
-                (address, congruent(offset, address, page))
-            };
+            groups.push(Vec::new());
+            writable = false;
+            executable = false;
+        }
+        writable |= o.flags & SHF_WRITE != 0;
+        executable |= o.flags & SHF_EXECINSTR != 0;
+        let size = if is_tbss(o) { 0 } else { o.size };
+        last = Some((o.lma, o.addr, size, loaded));
+        if let Some(group) = groups.last_mut() {
+            group.push((position, s));
+        }
+    }
+    // No segment for a lone `.tbss` at the end.
+    if groups
+        .last()
+        .is_some_and(|g| g.len() == 1 && is_tbss(&outsecs[g[0].1]))
+    {
+        groups.pop();
+    }
+
+    let mut segments: Vec<Segment> = Vec::new();
+    let mut offset = headers_size;
+    let mut image_end = base;
+    // The headers go in the first segment when the script left room for
+    // them below its first section on that page; under -z separate-code,
+    // with code first, they get a segment of their own instead, a page
+    // lower when they would otherwise share the code's page — ld's layout.
+    let first = sections.first().map(|&(_, s)| &outsecs[s]);
+    let mut headers_in_first = first.is_some_and(|o| o.lma & (page - 1) >= headers_size);
+    if headers_in_first
+        && policy.separate_code
+        && let Some(o) = first.filter(|o| o.flags & SHF_EXECINSTR != 0)
+    {
+        let mut header_lma = o.lma.wrapping_sub(headers_size) & !(page - 1);
+        let shares_page = (header_lma + headers_size - 1) & !(page - 1) == o.lma & !(page - 1);
+        if !shares_page || header_lma >= page {
+            if shares_page {
+                header_lma -= page;
+            }
             segments.push(Segment {
-                flags: permissions,
-                first: position,
-                last: position,
-                vaddr,
-                paddr: outsecs[section].lma - (address - vaddr),
-                offset: segment_offset,
-                filesz: 0,
-                memsz: 0,
+                flags: PF_R,
+                first: 0,
+                last: 0,
+                vaddr: o.addr.wrapping_sub(headers_size) & !(page - 1),
+                paddr: header_lma,
+                offset: 0,
+                filesz: headers_size,
+                memsz: headers_size,
             });
+            headers_in_first = false;
         }
-        let Some(segment) = segments.last_mut() else {
-            return Err(bald_error::internal(
-                "internal error: allocated script section has no load segment",
-            ));
+    }
+    for group in &groups {
+        let (lead_position, lead) = group[0];
+        let o = &outsecs[lead];
+        let (vaddr, segment_offset) = if headers_in_first && segments.is_empty() {
+            (o.addr - (o.addr & (page - 1)), 0)
+        } else {
+            (o.addr, congruent(offset, o.addr, page))
         };
-        segment.last = position;
-        segment.flags |= permissions;
-        let section_offset = segment.offset + (address - segment.vaddr);
-        outsecs[section].offset = if nobits { offset } else { section_offset };
-        if !nobits {
-            segment.filesz = section_offset + size - segment.offset;
-            offset = offset.max(section_offset + size);
+        let mut segment = Segment {
+            flags: 0,
+            first: lead_position,
+            last: lead_position,
+            vaddr,
+            paddr: o.lma - (o.addr - vaddr),
+            offset: segment_offset,
+            filesz: 0,
+            memsz: 0,
+        };
+        for &(position, s) in group {
+            let o = &mut outsecs[s];
+            segment.first = segment.first.min(position);
+            segment.last = segment.last.max(position);
+            segment.flags |= o.perm();
+            let section_offset = segment.offset + (o.addr - segment.vaddr);
+            if o.is_nobits() {
+                o.offset = offset;
+            } else {
+                o.offset = section_offset;
+                segment.filesz = section_offset + o.size - segment.offset;
+                offset = offset.max(section_offset + o.size);
+            }
+            // `.tbss` takes no room in the segment, not even its address.
+            if !is_tbss(o) {
+                let end = o.addr + o.size;
+                segment.memsz = segment.memsz.max(end - segment.vaddr);
+                image_end = image_end.max(end);
+            }
         }
-        segment.memsz = address + size - segment.vaddr;
-        previous_end = address + size;
-        previous_delta = delta;
-        image_end = image_end.max(previous_end);
+        segments.push(segment);
+    }
+    // Sections outside every segment — empty ones, and a lone trailing
+    // `.tbss` — sit at the end of the loaded file.
+    let mut grouped = vec![false; outsecs.len()];
+    for &(_, s) in groups.iter().flatten() {
+        grouped[s] = true;
+    }
+    for index in order {
+        let s = index.index();
+        if outsecs[s].flags & SHF_ALLOC != 0 && !grouped[s] {
+            outsecs[s].offset = offset;
+        }
     }
     Ok((segments, offset, image_end))
 }

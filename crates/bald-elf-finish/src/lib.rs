@@ -322,7 +322,7 @@ pub fn finish_link_expanded<'link>(
         }
         // -r keeps relocations, so nothing is relaxed.
         let deletions = Default::default();
-        let bin = bald_layout_bin::bin_sections(
+        let mut bin = bald_layout_bin::bin_sections(
             bald_layout_bin::BinInputs {
                 storage: input_context.storage(),
                 output_transaction,
@@ -338,6 +338,25 @@ pub fn finish_link_expanded<'link>(
             &discarded,
             None,
         )?;
+        // A script still places its sections and defines its symbols.
+        let replacing = args
+            .elf
+            .script
+            .script_sections
+            .as_deref()
+            .filter(|sc| sc.insert().is_none());
+        let script_symbols = match replacing {
+            Some(sc) => {
+                let page = arch.default_max_page_size();
+                Some(bald_layout_script_relocatable::assign(
+                    sc,
+                    &mut bin,
+                    &resolution,
+                    page,
+                )?)
+            }
+            None => None,
+        };
         timer.phase("layout");
         bald_output_rel::write(
             input_context.storage(),
@@ -345,6 +364,12 @@ pub fn finish_link_expanded<'link>(
                 path: &args.common.output,
                 transaction: output_transaction,
                 script: args.elf.script.script_sections.as_deref(),
+                script_symbols: script_symbols.as_ref().map(|symbols| {
+                    bald_layout_script_state::ScriptSymbols {
+                        values: &symbols.values,
+                        sections: &symbols.sections,
+                    }
+                }),
             },
             &files,
             &resolution,

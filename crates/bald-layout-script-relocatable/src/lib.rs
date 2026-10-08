@@ -1,0 +1,124 @@
+//! A linker script in a relocatable (`-r`) link. GNU ld walks the script
+//! there as it does for an executable: each section the script describes
+//! takes the location counter's address (an orphan takes 0, and the walk
+//! goes on from its end), its body's `. = ALIGN(...)` is measured against
+//! that address, and the script's symbols are defined in the output.
+
+use anyhow::Result;
+use bald_layout_bin_types::Bin;
+use bald_layout_merge_types::OutputSectionId;
+use bald_layout_script_order::{anchors, fed_sections, order_keys};
+use bald_layout_script_state::{PassInputs, ScriptLayoutInputs, ScriptSymbols, SectionSnapshot};
+use bald_resolve_types::{Definition, Resolution};
+use bald_script_expr::eval::SymbolSection;
+use bald_script_sections::Sections;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// What the script assigned: each symbol's address, and the section ld
+/// gives it.
+pub struct Symbols {
+    pub values: FxHashMap<Vec<u8>, u64>,
+    pub sections: FxHashMap<Vec<u8>, SymbolSection>,
+}
+
+/// Address the output sections of `bin` as ld's `-r` walk does, replay the
+/// script's section bodies there, and evaluate its symbols.
+pub fn assign(
+    sc: &Sections,
+    bin: &mut Bin<'_>,
+    resolution: &Resolution<'_>,
+    page: u64,
+) -> Result<Symbols> {
+    // A PROVIDE takes effect where something referenced the name and
+    // nothing else defined it.
+    let provided: FxHashSet<Vec<u8>> = sc
+        .symbols()
+        .iter()
+        .filter(|(name, provide, _)| {
+            *provide
+                && resolution
+                    .lookup(name.as_bytes())
+                    .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
+        })
+        .map(|(name, _, _)| name.as_bytes().to_vec())
+        .collect();
+    let provided = &provided;
+    let outsecs = &mut bin.outsecs.secs;
+    let fed = fed_sections(outsecs, &bin.placements);
+    let keys = order_keys(sc, outsecs, &fed);
+    let mut order: Vec<OutputSectionId> = (0..outsecs.len())
+        .map(OutputSectionId::from_usize_unchecked)
+        .collect();
+    order.sort_by_key(|section| keys[section.index()]);
+    let anchors = anchors(&keys);
+    let dots: FxHashMap<_, _> = bin
+        .script_dots
+        .iter()
+        .map(|d| (d.assignment, d.offset))
+        .collect();
+    let no_object_symbols = FxHashMap::default();
+    let mut previous: Option<Symbols> = None;
+    let mut snapshot = FxHashMap::default();
+    for _ in 0..8 {
+        let pass = bald_layout_script_walk::one_pass(
+            outsecs,
+            &mut bin.placements,
+            &PassInputs {
+                layout: ScriptLayoutInputs {
+                    sections: sc,
+                    order: &order,
+                    script_dots: &bin.script_dots,
+                    object_symbols: &no_object_symbols,
+                    provided_symbols: provided,
+                    base: 0,
+                    page,
+                    separate_code: false,
+                },
+                plans: &bin.script_plans,
+                anchors: &anchors,
+                dots: &dots,
+                previous_sections: &snapshot,
+                previous_relro_len: None,
+                previous_symbols: previous.as_ref().map(|p| ScriptSymbols {
+                    values: &p.values,
+                    sections: &p.sections,
+                }),
+                headers_size: 0,
+                assign_addresses: true,
+                relocatable: true,
+                injected_tails: &[],
+            },
+        )?;
+        let next: FxHashMap<Vec<u8>, SectionSnapshot> = outsecs
+            .iter()
+            .map(|o| (o.name.to_vec(), SectionSnapshot::new(o.addr, o.lma, o.size)))
+            .collect();
+        let settled = next == snapshot
+            && previous
+                .as_ref()
+                .is_some_and(|p| p.values == pass.symbols && p.sections == pass.symbol_sections);
+        snapshot = next;
+        if settled {
+            if let Some(message) = pass.assertion_failures.first() {
+                return Err(bald_error::invalid_invocation(format!(
+                    "linker script assertion failed: {message}"
+                )));
+            }
+            bin.script_data = pass.replayed.data;
+            bin.script_fills = pass.replayed.fills;
+            bin.script_dots = pass.replayed.dots;
+            return Ok(Symbols {
+                values: pass.symbols,
+                sections: pass.symbol_sections,
+            });
+        }
+        previous = Some(Symbols {
+            values: pass.symbols,
+            sections: pass.symbol_sections,
+        });
+    }
+    Err(bald_error::invalid_invocation(
+        "the script's layout does not settle: an expression and the addresses \
+         it produces keep changing each other",
+    ))
+}

@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-script-state = { path = "../bald-layout-script-state" }
+bald-layout-script-relocatable = { path = "../bald-layout-script-relocatable" }
 bald-output-prepopulate = { path = "../bald-output-prepopulate" }
 bald-output-unmap = { path = "../bald-output-unmap" }
 bald-output-gdb-inputs = { path = "../bald-output-gdb-inputs" }

@@ -15,7 +15,8 @@ use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{events, replay};
+use crate::replay;
+use bald_layout_script_order::events::events;
 
 type BodyAssignment<'a> = (Option<Vec<u8>>, &'a Expr);
 
@@ -222,7 +223,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
 
     pub fn run(mut self) -> Result<PassResult> {
-        let events = events::build(
+        let events = events(
             self.inputs.layout.sections,
             self.inputs.layout.order,
             self.outsecs,
@@ -355,12 +356,14 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             } else {
                 None
             };
+            // ld gives a section with no region of its own the default one
+            // (unless region attributes match it), and that is an error once
+            // MEMORY declared any.
             if explicit_region.is_none()
                 && implicit_region.is_none()
                 && !fixed_address
                 && !(output.overlay.is_some() && self.overlay.group == output.overlay)
-                && script.has_implicit_regions()
-                && self.outsecs[section].flags & SHF_ALLOC != 0
+                && self.needs_region(section)
             {
                 self.no_implicit_region(section)?;
             }
@@ -374,36 +377,97 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.dot = self.regions[index].cursor;
                 vma_region = Some(index);
             } else {
-                vma_region = self.current_region;
+                vma_region = None;
             }
             // `.name ALIGN(n) :` is an alignment relative to the selected
             // region's cursor, not a fixed address that bypasses MEMORY.
             if !fixed_address && let Some(address) = &output.addr {
                 self.dot = self.eval(address, self.dot)?;
             }
-            for expression in output.alignments() {
-                declared_align = declared_align.max(self.eval(expression, self.dot)?.max(1));
+            // ld's section alignment is the `: ALIGN(n)` after the colon; a
+            // `.name ALIGN(n) :` is an address, evaluated above.
+            if let Some(expression) = &output.align {
+                declared_align = self.eval(expression, self.dot)?.max(1);
             }
             align = align.max(declared_align);
             self.outsecs[section].align = align;
+        } else if self.inputs.relocatable {
+            // ld puts a `-r` link's orphans at address 0.
+            self.dot = 0;
+            vma_region = None;
         } else {
-            let implicit_region = self.implicit_region(section)?;
-            if implicit_region.is_none()
-                && script.has_implicit_regions()
-                && self.outsecs[section].flags & SHF_ALLOC != 0
-            {
+            // An orphan takes the region the section it follows declared, as
+            // in ld; with none (or none to follow), the attributes choose.
+            let region = match self.orphan_region(section)? {
+                Some(region) => Some(region),
+                None => self.implicit_region(section)?,
+            };
+            if region.is_none() && self.needs_region(section) {
                 self.no_implicit_region(section)?;
             }
-            vma_region = implicit_region.or(self.current_region);
+            vma_region = region;
             if let Some(index) = vma_region {
                 self.dot = self.regions[index].cursor;
             }
+        }
+        // ld does not align a section whose address an expression gives —
+        // `.data 0x3001 :` or `.data ALIGN(4) :` — beyond a `: ALIGN(n)`
+        // after the colon; its contents align against the address instead.
+        if let Some(Command::Output(output)) = command.and_then(|index| script.commands.get(index))
+            && output.addr.is_some()
+        {
+            align = match &output.align {
+                Some(expression) => self.eval(expression, self.dot)?.max(1),
+                None => 1,
+            };
         }
         let unaligned = self.dot;
         self.dot = align_up(self.dot, align);
         self.outsecs[section].addr = self.dot;
         self.placed[section] = true;
         Ok((declared_align, vma_region, self.dot - unaligned))
+    }
+
+    /// Whether a section placed in no region is ld's "no memory region
+    /// specified for loadable section" error: MEMORY declared regions, and
+    /// the section is loadable and survives being empty.
+    fn needs_region(&self, section: usize) -> bool {
+        let output = &self.outsecs[section];
+        let kept = output.size != 0
+            || self
+                .inputs
+                .layout
+                .sections
+                .output(&output.name)
+                .is_some_and(|d| d.body.iter().any(|c| !matches!(c, SecCommand::Input(_))));
+        !self.inputs.relocatable
+            && !self.regions.is_empty()
+            && output.flags & SHF_ALLOC != 0
+            && !is_tbss(output)
+            && kept
+    }
+
+    /// The region an orphan inherits: the one declared by the script's
+    /// section it was placed after (see `order_keys`), if any.
+    fn orphan_region(&self, section: usize) -> Result<Option<usize>> {
+        let script = self.inputs.layout.sections;
+        let Some(&anchor) = self.inputs.anchors.get(section) else {
+            return Ok(self.current_region);
+        };
+        let Ok(anchor) = usize::try_from(anchor) else {
+            return Ok(None);
+        };
+        let declared = script.commands[..=anchor.min(script.commands.len() - 1)]
+            .iter()
+            .rev()
+            .find_map(|command| match command {
+                Command::Output(output) => Some(output.region.as_deref()),
+                _ => None,
+            })
+            .flatten();
+        declared
+            .map(|name| region_index(script, &self.regions, name))
+            .transpose()
     }
 
     fn implicit_region(&self, section: usize) -> Result<Option<usize>> {
@@ -508,13 +572,16 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 String::from_utf8_lossy(&self.outsecs[section].name)
             )));
         }
-        // `outsecs[section]` may already include linker-injected bytes which
-        // have no input-section placement of their own (for example a thunk
-        // group after the final contribution). Replaying the script derives
-        // its size from body commands and therefore cannot see that trailing
-        // allocation. Interior injected gaps are visible through shifted
-        // placements; retain the pre-sized tail explicitly.
-        self.outsecs[section].size = self.outsecs[section].size.max(output.size);
+        // A linker-injected tail (a thunk group after the last contribution)
+        // has no placement for the replay to see; it was measured before the
+        // walk and goes back on after the body.
+        let tail = self
+            .inputs
+            .injected_tails
+            .get(section)
+            .copied()
+            .unwrap_or(0);
+        self.outsecs[section].size = output.size + tail;
         self.local_dots
             .extend(output.dots.iter().map(|dot| (dot.assignment, dot.offset)));
         if let Some(base) = output.commons_base {
@@ -640,7 +707,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     region.name
                 )));
             }
-            self.regions[index].cursor = self.regions[index].cursor.max(address + size);
+            // `.tbss` takes no address space, in its region as anywhere.
+            if !is_tbss(&self.outsecs[section]) {
+                self.regions[index].cursor = self.regions[index].cursor.max(address + size);
+            }
             region_fits(&self.regions[index], &self.outsecs[section].name)?;
         }
         self.advance_dot(overlay_group, address, lma, size, section);
@@ -807,26 +877,30 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 used: region.cursor - region.origin,
             })
             .collect();
-        let (segments, file_offset, image_end, relro) = if self.inputs.assign_addresses {
-            let (segments, offset, image_end) = bald_layout_script_segments::layout(
-                self.outsecs,
-                self.inputs.layout.order,
-                self.inputs.headers_size,
-                self.inputs.layout.base,
-                self.inputs.layout.page,
-            )?;
-            let relro = match (self.data_segment.get(), self.relro_end.get()) {
-                (Some(start), Some((content_end, region_end))) => Some(RelroBounds {
-                    start,
-                    content_end,
-                    region_end,
-                }),
-                _ => None,
+        let (segments, file_offset, image_end, relro) =
+            if self.inputs.assign_addresses && !self.inputs.relocatable {
+                let (segments, offset, image_end) = bald_layout_script_segments::layout(
+                    self.outsecs,
+                    self.inputs.layout.order,
+                    self.inputs.headers_size,
+                    self.inputs.layout.base,
+                    bald_layout_script_segments::SegmentPolicy {
+                        page: self.inputs.layout.page,
+                        separate_code: self.inputs.layout.separate_code,
+                    },
+                )?;
+                let relro = match (self.data_segment.get(), self.relro_end.get()) {
+                    (Some(start), Some((content_end, region_end))) => Some(RelroBounds {
+                        start,
+                        content_end,
+                        region_end,
+                    }),
+                    _ => None,
+                };
+                (segments, offset, image_end, relro)
+            } else {
+                (Vec::new(), 0, 0, None)
             };
-            (segments, offset, image_end, relro)
-        } else {
-            (Vec::new(), 0, 0, None)
-        };
         Ok(PassResult {
             segments,
             file_offset,

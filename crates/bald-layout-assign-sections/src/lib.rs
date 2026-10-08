@@ -19,7 +19,7 @@ use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{BASE_ADDR, Deletions, PAGE, Placement, Segment, ehdr_size, phdr_size};
 use bald_layout_script_order::rank::section_rank;
-use bald_layout_script_order::{Plan, anchors, insert_order, order_keys, orphans};
+use bald_layout_script_order::{Plan, anchors, fed_sections, insert_order, order_keys, orphans};
 use bald_layout_script_output::data_writes;
 use bald_layout_script_pass as script;
 use bald_layout_script_state::{ObjSym, ScriptLayoutInputs, ScriptSymbols};
@@ -27,7 +27,7 @@ use bald_layout_script_types::{
     MemoryRegionUsage, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite,
 };
 use bald_layout_segments::{
-    build_load_segments, note_groups, tls_layout, validate_section_addresses,
+    build_load_segments, note_groups, tls_layout, validate_section_addresses, validate_tls_adjacent,
 };
 use bald_layout_user_placement as user_placement;
 use bald_resolve_types::{Definition, Resolution};
@@ -100,8 +100,9 @@ fn order_sections(
         // Script order, with the sections it never named slotted in by their
         // ordinary rank (see `script::order_keys`).
         Some(sc) if sc.insert().is_none() => {
-            report_orphans(diagnostics, sc, outsecs, placements, orphan_handling)?;
-            let keys = order_keys(sc, outsecs);
+            let fed = fed_sections(outsecs, placements);
+            report_orphans(diagnostics, sc, outsecs, &fed, orphan_handling)?;
+            let keys = order_keys(sc, outsecs, &fed);
             script_anchors = anchors(&keys);
             order.sort_by_key(|section| keys[section.index()]);
         }
@@ -146,7 +147,7 @@ fn report_orphans(
     diagnostics: &Diagnostics,
     sc: &Sections,
     outsecs: &[OutputSection],
-    placements: &[&mut [Placement]],
+    fed: &[bool],
     orphan_handling: OrphanHandling,
 ) -> Result<()> {
     if matches!(
@@ -155,20 +156,7 @@ fn report_orphans(
     ) {
         return Ok(());
     }
-
-    // Only sections an input section actually landed in: the rest are the
-    // linker's own, which no script could have named.
-    let mut fed = vec![false; outsecs.len()];
-    for file in placements {
-        for p in file.iter() {
-            if let Some(output_section) = p.out_sec.output_section()
-                && let Some(slot) = fed.get_mut(output_section.index())
-            {
-                *slot = true;
-            }
-        }
-    }
-    let orphans = orphans(sc, outsecs, &fed);
+    let orphans = orphans(sc, outsecs, fed);
     let fatal = orphan_handling == OrphanHandling::Error;
     for name in &orphans {
         let name = String::from_utf8_lossy(name);
@@ -333,6 +321,7 @@ fn assign_addresses(
                     provided_symbols: &provided_syms(sc, resolution),
                     base,
                     page,
+                    separate_code: false,
                 },
                 outsecs,
                 placements,
@@ -767,6 +756,9 @@ pub fn prepare<'link>(
                     provided_symbols: &provided_syms(sc, resolution),
                     base,
                     page,
+                    separate_code: opts
+                        .control
+                        .script_separate_code(matches!(arch, Arch::X86_64 | Arch::X86)),
                 },
                 &mut outsecs,
                 &script_plans,
@@ -878,6 +870,7 @@ pub fn prepare<'link>(
     // neither section. GNU ld makes this check by default and so does this;
     // --no-check-sections turns it off.
     validate_section_addresses(&outsecs, &order, opts.check_sections, opts.script)?;
+    validate_tls_adjacent(&outsecs, &order)?;
     let got_addr = got_sec
         .map(|section| outsecs[section.index()].addr)
         .unwrap_or(0);

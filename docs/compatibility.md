@@ -232,6 +232,28 @@ their own sections below.
   `LOG2CEIL`, `NEXT` and `BLOCK`.
 - `FORCE_GROUP_ALLOCATION` is refused under `-r`, like
   `--force-group-allocation`; a final link allocates groups anyway.
+- Orphans (sections a replacing script does not name) are placed as ld's
+  `place_orphan` places them: with their own names, after the script's
+  section of their class (`.text`, `.rodata`, `.data`, `.bss`, `.tdata`,
+  `.interp`) or else the last one whose flags and type match, past that
+  section's symbol assignments but before an assignment to `.`, and in the
+  memory region of the section they follow. A loadable section left with no
+  region once `MEMORY` declares some is ld's "no memory region specified"
+  error, and thread-local sections split by others are ld's "TLS sections are
+  not adjacent".
+- LOAD segments break where ld's do (by load address: a changed
+  address-to-load-address difference, a skipped page, loaded bytes after
+  NOBITS, and off a shared page code meeting non-code under
+  `-z separate-code` — ld's default on x86 — or writable after read-only),
+  including ld's separate header segment when code comes first. Every
+  segment's `p_paddr` follows its sections' load addresses.
+- A section whose address an expression gives (`.data 0x3001 :`,
+  `.data ALIGN(4) :`) starts exactly there, as in ld: only a `: ALIGN(n)`
+  moves it, its contents align against the address with padding inside the
+  section, and `sh_addralign` is the largest power of two the address allows.
+- `-r` links walk the script too: described sections take the location
+  counter's address (orphans 0), bodies align against it, and the script's
+  symbols are defined in the output.
 - `NOCROSSREFS` is enforced, including the one `OVERLAY` implies.
 - `OUTPUT_FORMAT` for another machine and `CREATE_OBJECT_SYMBOLS` are refused.
 - Pattern matching is indexed and binning stays parallel.

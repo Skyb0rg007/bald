@@ -517,7 +517,10 @@ pub fn write_tail(
                 sh_size: osec.size,
                 sh_link,
                 sh_info,
-                sh_addralign: osec.align,
+                // The largest power of two the alignment and the address
+                // agree on, as BFD writes it: a script can put a section at
+                // an address its contents' alignment does not divide.
+                sh_addralign: (osec.align.max(1) | osec.addr).isolate_lowest_one(),
                 sh_entsize,
             });
         }

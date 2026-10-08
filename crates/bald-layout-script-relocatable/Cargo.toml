@@ -1,0 +1,20 @@
+[package]
+name = "bald-layout-script-relocatable"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-error = { path = "../bald-error" }
+bald-layout-bin-types = { path = "../bald-layout-bin-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-script-order = { path = "../bald-layout-script-order" }
+bald-layout-script-state = { path = "../bald-layout-script-state" }
+bald-layout-script-walk = { path = "../bald-layout-script-walk" }
+bald-script-expr = { path = "../bald-script-expr" }
+bald-script-sections = { path = "../bald-script-sections" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

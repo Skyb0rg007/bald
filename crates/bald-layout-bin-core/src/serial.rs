@@ -12,10 +12,10 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
-    SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot,
-    is_eh_frame_section, is_gnu_property_section, is_linker_ir_section,
-    is_riscv_attributes_section, name_irrelevant_type, named_by_default_script, orphan_output_name,
-    output_name_from, section_disposition,
+    OrphanNaming, SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible,
+    incremental_slot, is_eh_frame_section, is_gnu_property_section, is_linker_ir_section,
+    is_riscv_attributes_section, name_irrelevant_type, named_by_default_script, output_name_from,
+    scripted_orphan_name, section_disposition,
 };
 use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
@@ -36,6 +36,7 @@ pub(super) fn bin<'link>(
     let execstack = opts.execstack;
     let relocatable = opts.relocatable;
     let script = opts.script;
+    let naming = OrphanNaming::of(opts.keep_text_section_prefix, script);
     let mut outsecs = OutSecs::default();
     let mut merge_inputs = Vec::new();
     let mut property_inputs = Vec::new();
@@ -141,13 +142,12 @@ pub(super) fn bin<'link>(
             // sees the script, and its fragments would land at the end of
             // the output section rather than between the specs that asked
             // for them — inside any symbols the script wrapped around them.
-            // Everything the script did NOT name still deduplicates, which
-            // is what keeps an `INSERT` script's ordinary `.rodata` from
-            // growing by every duplicated string in the link.
+            // An INSERT script's unnamed sections still deduplicate (keeping
+            // its `.rodata` small); a replacing script's keep their names.
             // The SHF_MERGE test comes first so the rest skip fetching
             // section bytes and relocations.
             if !relocatable
-                && !matches!(script_place, Some(bald_script_sections::Place::Into { .. }))
+                && (script_place, naming.replacing_script) == (None, false)
                 && shdr.sh_flags & SHF_MERGE != 0
                 && is_mergeable(
                     shdr,
@@ -189,7 +189,7 @@ pub(super) fn bin<'link>(
             // names anyway, as mold does: a mergeable section keeps its own,
             // or on `.rodata.*` the name of its record class.
             let mut name = if !relocatable {
-                orphan_output_name(obj.name, in_name, opts.keep_text_section_prefix)
+                scripted_orphan_name(obj.name, in_name, shdr, naming)
             } else if !opts.relocatable_merge_sections {
                 in_name
             } else if shdr.sh_flags & SHF_MERGE != 0 {

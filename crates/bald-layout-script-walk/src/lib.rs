@@ -1,6 +1,5 @@
 //! One fixed-point walk over a linker's `SECTIONS` script.
 
-mod events;
 mod replay;
 mod walker;
 

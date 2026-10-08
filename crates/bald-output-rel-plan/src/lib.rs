@@ -6,6 +6,8 @@ use bald_elf::{
     SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_NOTYPE, STT_OBJECT, STT_SECTION,
 };
 use bald_elf_abi::{Rela, Sym};
+use bald_layout_script_state::ScriptSymbols;
+use bald_script_expr::eval::SymbolSection;
 use rustc_hash::FxHashMap;
 
 use bald_input_storage::LinkStorage;
@@ -60,6 +62,7 @@ pub fn plan<'link>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     bin: &Bin<'link>,
+    script_symbols: Option<ScriptSymbols<'_>>,
 ) -> Result<RelPlan> {
     let outsecs = &bin.outsecs.secs;
     let placements = &bin.placements;
@@ -349,6 +352,37 @@ pub fn plan<'link>(
                     0,
                     0,
                 )
+            }
+            // A symbol the linker script assigned, defined as ld defines
+            // it: an offset into its output section, or absolute.
+            Definition::LinkerDefined
+                if let Some(value) =
+                    script_symbols.and_then(|symbols| symbols.values.get(g.name).copied()) =>
+            {
+                let section = script_symbols
+                    .and_then(|symbols| symbols.sections.get(g.name))
+                    .and_then(|section| match section {
+                        SymbolSection::Section(name) | SymbolSection::DotIn(name) => outsecs
+                            .iter()
+                            .position(|o| o.name.as_ref() == name.as_bytes()),
+                        SymbolSection::Absolute | SymbolSection::Dot => None,
+                    });
+                match section {
+                    Some(index) => (
+                        (STB_GLOBAL << 4) | STT_NOTYPE,
+                        g.visibility(),
+                        SecIdx::Real(*shndx_of.get(index).context("missing output section")?),
+                        value.wrapping_sub(outsecs[index].addr),
+                        0,
+                    ),
+                    None => (
+                        (STB_GLOBAL << 4) | STT_NOTYPE,
+                        g.visibility(),
+                        SecIdx::Reserved(SHN_ABS),
+                        value,
+                        0,
+                    ),
+                }
             }
             Definition::LinkerDefined | Definition::DeferredUndef => (
                 (STB_GLOBAL << 4) | g.unresolved_type(),

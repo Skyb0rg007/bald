@@ -3,7 +3,7 @@
 use bald_elf::{PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS};
 use bald_elf_abi::Phdr;
 use bald_layout_merge_types::{OutputSection, OutputSectionId, segment_perm};
-use bald_layout_placement::Segment;
+use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_state::Replayed;
 use bald_layout_script_types::MemoryRegionUsage;
 use bald_script_expr::eval::SymbolSection;
@@ -110,7 +110,28 @@ pub fn orphans<'a>(
         .collect()
 }
 
-pub fn order_keys(sc: &Sections, outsecs: &[OutputSection]) -> Vec<OrderKey> {
+/// Which output sections an input section landed in: the rest are the
+/// linker's own, which no script could have named.
+pub fn fed_sections(outsecs: &[OutputSection], placements: &[&mut [Placement]]) -> Vec<bool> {
+    let mut fed = vec![false; outsecs.len()];
+    for file in placements {
+        for p in file.iter() {
+            if let Some(slot) = p
+                .out_sec
+                .output_section()
+                .and_then(|s| fed.get_mut(s.index()))
+            {
+                *slot = true;
+            }
+        }
+    }
+    fed
+}
+
+/// Sort keys for the output sections under a replacing script. `fed` says
+/// which received input sections.
+pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec<OrderKey> {
+    let placed = orphan::positions(sc, outsecs, fed);
     // Position, rank and permissions of every section the script names, by
     // the index of the COMMAND that names it — the same index the address
     // walk counts commands by, so an orphan anchored here lands after the
@@ -159,6 +180,9 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection]) -> Vec<OrderKey> {
                 .find(|section| section.name == o.name.as_ref())
             {
                 Some(section) => OrderKey::new(nonalloc, section.command, 0, 0, oi),
+                None if let Some((anchor, position)) = placed[oi as usize] => {
+                    OrderKey::new(nonalloc, anchor, 1, position, oi)
+                }
                 // An orphan follows the last section of its own class — same
                 // permissions, no later rank — which is how GNU ld places
                 // one, and what keeps the segment count down: a read-only
@@ -301,5 +325,7 @@ fn flags_from_name(name: &[u8]) -> u64 {
         SHF_ALLOC
     }
 }
+pub mod events;
+mod orphan;
 pub mod rank;
 use rank::section_rank;

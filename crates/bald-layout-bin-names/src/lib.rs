@@ -215,6 +215,43 @@ pub fn orphan_output_name<'link>(
     }
 }
 
+/// How the link names an orphan's output section: GNU ld renames nothing
+/// under a replacing `SECTIONS` script, and otherwise (no script, or an
+/// INSERT one) the built-in names apply.
+#[derive(Clone, Copy)]
+pub struct OrphanNaming {
+    pub keep_text_prefix: bool,
+    pub replacing_script: bool,
+}
+
+impl OrphanNaming {
+    pub fn of(keep_text_prefix: bool, script: Option<&bald_script_sections::Sections>) -> Self {
+        Self {
+            keep_text_prefix,
+            replacing_script: script.is_some_and(|sc| sc.insert().is_none()),
+        }
+    }
+}
+
+/// The output section of an input section no script description claims:
+/// under a replacing script the input's own name, except that allocated
+/// relocations join `.rel(a).dyn`; otherwise `orphan_output_name`'s.
+pub fn scripted_orphan_name<'link>(
+    obj_name: &str,
+    name: &'link [u8],
+    shdr: &Shdr,
+    naming: OrphanNaming,
+) -> &'link [u8] {
+    if !naming.replacing_script {
+        return orphan_output_name(obj_name, name, naming.keep_text_prefix);
+    }
+    match shdr.sh_type {
+        bald_elf::SHT_RELA if shdr.sh_flags & bald_elf::SHF_ALLOC != 0 => b".rela.dyn",
+        bald_elf::SHT_REL if shdr.sh_flags & bald_elf::SHF_ALLOC != 0 => b".rel.dyn",
+        _ => name,
+    }
+}
+
 /// Map an input section name to its output section name (mold-style binning).
 pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
     // Dispatch on the first byte after '.'. Within a bucket order matters:
