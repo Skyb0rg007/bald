@@ -126,11 +126,8 @@ pub fn merge_fragment<'link>(
     }
     if shdr.sh_flags & SHF_STRINGS != 0 && shdr.sh_entsize <= 1 {
         // NUL-delimited fragments: start = after the previous NUL.
-        let start = bytes[..off]
-            .iter()
-            .rposition(|&c| c == 0)
-            .map_or(0, |p| p + 1);
-        let end = start + bytes[start..].iter().position(|&c| c == 0)? + 1;
+        let start = memchr::memrchr(0, &bytes[..off]).map_or(0, |p| p + 1);
+        let end = off + memchr::memchr(0, &bytes[off..])? + 1;
         Some((&bytes[start..end], (off - start) as u64))
     } else {
         let ent = shdr.sh_entsize.max(1) as usize;

@@ -1434,6 +1434,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-input-types",
+ "memchr",
 ]
 
 [[package]]
