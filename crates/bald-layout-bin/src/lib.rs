@@ -386,18 +386,19 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         opts.x86,
         opts.aarch64,
     )?;
-    let gnu_property = if gnu_properties.is_empty() {
-        None
-    } else {
-        let s = outsecs.get_sec(b".note.gnu.property", SHF_ALLOC, SHT_NOTE);
-        let osec = &mut outsecs.secs[s.index()];
-        // namesz/descsz/type + "GNU\0" + each 4-byte property padded to the
-        // class's word: 16 bytes in ELF64, 12 in ELF32.
-        let (align, stride) = if opts.elf32 { (4, 12) } else { (8, 16) };
-        osec.align = align;
-        osec.size = 16 + gnu_properties.len() as u64 * stride;
-        Some(MetadataSection::new(s, gnu_properties))
-    };
+    let gnu_property =
+        if gnu_properties.is_empty() || discarded_note(opts.script, b".note.gnu.property") {
+            None
+        } else {
+            let s = outsecs.get_sec(b".note.gnu.property", SHF_ALLOC, SHT_NOTE);
+            let osec = &mut outsecs.secs[s.index()];
+            // namesz/descsz/type + "GNU\0" + each 4-byte property padded to the
+            // class's word: 16 bytes in ELF64, 12 in ELF32.
+            let (align, stride) = if opts.elf32 { (4, 12) } else { (8, 16) };
+            osec.align = align;
+            osec.size = 16 + gnu_properties.len() as u64 * stride;
+            Some(MetadataSection::new(s, gnu_properties))
+        };
 
     let sframe = sframe::merge(
         diagnostics,
@@ -409,6 +410,21 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
 
     // --- Build-ID note: fixed-size synthetic note whose descriptor is
     // filled with a content hash after the output is written.
+    // A script's `/DISCARD/` takes the linker's notes too; ld then warns
+    // that the build ID is not written.
+    let discarded = |name: &[u8]| {
+        opts.script.and_then(|sc| sc.claim_linker_made(name))
+            == Some(bald_script_sections::Place::Discard)
+    };
+    let build_id = build_id.filter(|_| {
+        let gone = discarded(b".note.gnu.build-id");
+        if gone {
+            diagnostics.warn(format_args!(
+                ".note.gnu.build-id section discarded, --build-id ignored"
+            ));
+        }
+        !gone
+    });
     let build_id = if let Some(bid) = build_id {
         let s = outsecs.get_sec(b".note.gnu.build-id", SHF_ALLOC, SHT_NOTE);
         let osec = &mut outsecs.secs[s.index()];
@@ -479,8 +495,9 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     let mut script_dots = Vec::new();
     let mut script_data = Vec::new();
     let mut script_fills = Vec::new();
+    let made = bald_layout_bin_script::linker_made(&outsecs.secs);
     for plan in &script_plans {
-        let mut out = replay_script_section(plan, 0, &mut placements, None)?;
+        let mut out = replay_script_section(plan, 0, &made, &mut placements, None)?;
         let osec = &mut outsecs.secs[plan.out_sec.index()];
         osec.size = out.size;
         if let Some(base) = out.commons_base {
@@ -514,6 +531,11 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         link_warnings,
         has_eh_frame,
     })
+}
+
+/// Whether a script's `/DISCARD/` claims a note the linker makes.
+fn discarded_note(script: Option<&bald_script_sections::Sections>, name: &[u8]) -> bool {
+    script.and_then(|sc| sc.claim_linker_made(name)) == Some(bald_script_sections::Place::Discard)
 }
 
 #[cfg(test)]

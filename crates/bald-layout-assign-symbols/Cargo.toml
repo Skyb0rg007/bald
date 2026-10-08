@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-segments = { path = "../bald-layout-segments" }
 bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-resolve-types = { path = "../bald-resolve-types" }

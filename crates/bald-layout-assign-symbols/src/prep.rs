@@ -155,13 +155,11 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     // repair a symbol in place, and --emit-relocs needs them to rewrite a
     // relocation against the output's symbol table.
     let record_origins = emit_symtab && (incremental_recording || emit_relocs);
-    let mut sec_shndx = Vec::new();
-    if emit_symtab {
-        sec_shndx.resize(outsecs.len(), 0u16);
-        for (pos, &i) in order.iter().enumerate() {
-            sec_shndx[i.index()] = (pos + 1) as u16;
-        }
-    }
+    let sec_shndx = if emit_symtab {
+        bald_layout_segments::header_indices(outsecs, order)
+    } else {
+        Vec::new()
+    };
     let bss_shndx = if emit_symtab {
         outsecs
             .iter()

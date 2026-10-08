@@ -2018,6 +2018,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-segments",
  "bald-layout-types",
  "bald-parallel-write",
  "bald-performance-policy",
@@ -2743,6 +2744,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-error",
+ "bald-layout-bin-script",
  "bald-layout-bin-types",
  "bald-layout-merge-types",
  "bald-layout-script-order",
@@ -4658,6 +4660,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-segments",
  "bald-layout-types",
  "bald-resolve-types",
  "bytemuck",

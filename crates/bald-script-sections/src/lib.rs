@@ -548,6 +548,42 @@ pub struct Sections {
     index: SpecIndex,
 }
 
+const SHF_WRITE: u64 = 0x1;
+const SHF_ALLOC: u64 = 0x2;
+const SHF_EXECINSTR: u64 = 0x4;
+
+/// The sections the linker makes itself, in the order ld's internal input
+/// holds them, with the flags they carry: a script's patterns claim them as
+/// they claim any input section.
+pub const LINKER_MADE: &[(&[u8], u64)] = &[
+    (b".interp", SHF_ALLOC),
+    (b".note.gnu.property", SHF_ALLOC),
+    (b".note.gnu.build-id", SHF_ALLOC),
+    (b".note.package", SHF_ALLOC),
+    (b".note.android.memtag", SHF_ALLOC),
+    (b".hash", SHF_ALLOC),
+    (b".gnu.hash", SHF_ALLOC),
+    (b".dynsym", SHF_ALLOC),
+    (b".dynstr", SHF_ALLOC),
+    (b".gnu.version", SHF_ALLOC),
+    (b".gnu.version_d", SHF_ALLOC),
+    (b".gnu.version_r", SHF_ALLOC),
+    (b".rela.dyn", SHF_ALLOC),
+    (b".rel.dyn", SHF_ALLOC),
+    (b".relr.dyn", SHF_ALLOC),
+    (b".rela.plt", SHF_ALLOC),
+    (b".rel.plt", SHF_ALLOC),
+    (b".plt", SHF_ALLOC | SHF_EXECINSTR),
+    (b".iplt", SHF_ALLOC | SHF_EXECINSTR),
+    (b".eh_frame_hdr", SHF_ALLOC),
+    (b".eh_frame", SHF_ALLOC),
+    (b".dynamic", SHF_ALLOC | SHF_WRITE),
+    (b".got", SHF_ALLOC | SHF_WRITE),
+    (b".got.plt", SHF_ALLOC | SHF_WRITE),
+    (b".igot", SHF_ALLOC | SHF_WRITE),
+    (b".igot.plt", SHF_ALLOC | SHF_WRITE),
+];
+
 /// Where the script says an input section goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place<'a> {
@@ -593,9 +629,30 @@ impl Sections {
     /// script names nothing that matches it (an orphan, placed by the
     /// linker's own rules).
     pub fn place(&self, file: &str, section: &[u8], flags: u64) -> Option<Place<'_>> {
+        self.claim(file, section, flags)
+            .or_else(|| self.unclaimed())
+    }
+
+    /// Where a section the linker makes itself goes when a pattern of this
+    /// (replacing) script claims it for another output section or for
+    /// `/DISCARD/`, as ld's patterns claim the sections of its internal input.
+    /// None when nothing claims it, or a description of its own name does.
+    pub fn claim_linker_made(&self, name: &[u8]) -> Option<Place<'_>> {
+        if self.insert.is_some() {
+            return None;
+        }
+        let &(_, flags) = LINKER_MADE.iter().find(|(n, _)| *n == name)?;
+        match self.claim("", name, flags)? {
+            Place::Into { name: out, .. } if out == name => None,
+            place => Some(place),
+        }
+    }
+
+    /// The description whose pattern claims a section, if any.
+    fn claim(&self, file: &str, section: &[u8], flags: u64) -> Option<Place<'_>> {
         // Nothing in the script names anything like this section.
         if self.bloom & name_bit(section) == 0 {
-            return self.unclaimed();
+            return None;
         }
         let writable = flags & 0x1 != 0;
         for at in self.index.candidates(section) {
@@ -628,7 +685,7 @@ impl Sections {
                 return Some(place);
             }
         }
-        self.unclaimed()
+        None
     }
 
     /// What happens to a section no description named: nothing, or — under

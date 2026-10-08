@@ -128,6 +128,37 @@ pub fn fed_sections(outsecs: &[OutputSection], placements: &[&mut [Placement]]) 
     fed
 }
 
+/// The output section a linker-made section's bytes go into when a pattern
+/// of the script claims it (`.got` under `.data : { *(.data) *(.got) }`); it
+/// then has no header or place in the order of its own.
+pub fn absorbed_into(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    fed: &[bool],
+    section: usize,
+) -> Option<usize> {
+    let o = &outsecs[section];
+    if fed.get(section).copied().unwrap_or(false) {
+        return None;
+    }
+    match sc.claim_linker_made(&o.name)? {
+        bald_script_sections::Place::Into { name, .. } => {
+            outsecs.iter().position(|x| x.name.as_ref() == name)
+        }
+        bald_script_sections::Place::Discard => None,
+    }
+}
+
+/// Drop from `order` the linker-made sections that live inside a claimer.
+pub fn drop_absorbed(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    fed: &[bool],
+    order: &mut Vec<OutputSectionId>,
+) {
+    order.retain(|s| absorbed_into(sc, outsecs, fed, s.index()).is_none());
+}
+
 /// Sort keys for the output sections under a replacing script. `fed` says
 /// which received input sections.
 pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec<OrderKey> {

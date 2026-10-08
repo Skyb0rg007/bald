@@ -7,7 +7,7 @@ use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_types::{
-    MemoryRegionUsage, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite,
+    LinkerMade, MemoryRegionUsage, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite,
 };
 use bald_script_expr::eval::SymbolSection;
 use bald_script_expr::{AssignId, Env};
@@ -392,4 +392,6 @@ pub struct PassInputs<'a> {
     /// section's last contribution (a thunk group), which replaying its body
     /// cannot see.
     pub injected_tails: &'a [u64],
+    /// The linker-made sections' sizes before the walk (see `LinkerMade`).
+    pub linker_made: &'a [LinkerMade],
 }

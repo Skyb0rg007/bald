@@ -86,6 +86,86 @@ fn empty_segment(flags: u32, pos: usize) -> Segment {
     }
 }
 
+/// Each output section's index in the section header table: its position in
+/// `order` (plus the null header), or — for a section with no header of its
+/// own, emptied out or lying inside another — the allocated section around
+/// or below its address, as ld moves the symbols of a section it removes.
+pub fn header_indices(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<u16> {
+    let mut indices = vec![0u16; outsecs.len()];
+    for (position, &section) in order.iter().enumerate() {
+        indices[section.index()] = u16::try_from(position + 1).unwrap_or(u16::MAX);
+    }
+    let mut by_addr: Vec<(u64, u64, u16)> = order
+        .iter()
+        .map(|&s| (&outsecs[s.index()], indices[s.index()]))
+        .filter(|(o, _)| o.flags & SHF_ALLOC != 0)
+        .map(|(o, index)| (o.addr, o.size, index))
+        .collect();
+    by_addr.sort_unstable();
+    for (i, o) in outsecs.iter().enumerate() {
+        if indices[i] != 0 || o.flags & SHF_ALLOC == 0 {
+            continue;
+        }
+        let below = by_addr.partition_point(|&(addr, _, _)| addr <= o.addr);
+        let around = by_addr[..below]
+            .iter()
+            .rev()
+            .find(|&&(addr, size, _)| o.addr < addr + size.max(1))
+            .or_else(|| by_addr[..below].last());
+        if let Some(&(_, _, index)) = around {
+            indices[i] = index;
+        }
+    }
+    indices
+}
+
+/// Drop the output sections that came out empty from the section table, as
+/// ld does (its `strip_excluded_output_sections`), unless something keeps
+/// one: a script description that does more than collect input sections, or
+/// a `KEEP` that matched an input — ld's own script `KEEP`s the constructor
+/// tables, `.init`/`.fini` and `.eh_frame`. They keep their addresses (they
+/// take no room); only their headers go. `fed` says which output sections
+/// input sections landed in, and is asked only when something is empty.
+pub fn drop_empty_sections(
+    outsecs: &[OutputSection],
+    order: &mut Vec<OutputSectionId>,
+    script: Option<&bald_script_sections::Sections>,
+    fed: impl FnOnce() -> Vec<bool>,
+) {
+    if order.iter().all(|s| outsecs[s.index()].size != 0) {
+        return;
+    }
+    let fed = fed();
+    let replacing = script.filter(|sc| sc.insert().is_none());
+    let kept = |s: OutputSectionId| {
+        let o = &outsecs[s.index()];
+        let inputs = fed.get(s.index()).copied().unwrap_or(false);
+        match replacing.and_then(|sc| sc.output(&o.name)) {
+            Some(description) => description.body.iter().any(|c| match c {
+                bald_script_sections::SecCommand::Input(spec) => spec.keep && inputs,
+                _ => true,
+            }),
+            None if replacing.is_some() => false,
+            None => {
+                inputs
+                    && matches!(
+                        o.name.as_ref(),
+                        b".init_array"
+                            | b".fini_array"
+                            | b".preinit_array"
+                            | b".ctors"
+                            | b".dtors"
+                            | b".jcr"
+                            | b".init"
+                            | b".fini"
+                            | b".eh_frame"
+                    )
+            }
+        }
+    };
+    order.retain(|&s| outsecs[s.index()].size != 0 || kept(s));
+}
+
 pub fn validate_section_addresses(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],

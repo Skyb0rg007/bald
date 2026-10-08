@@ -82,25 +82,7 @@ pub fn write_symbols<'link>(
     let output_ranges = validate_output_ranges(out.len(), &layout, &dynamic, interp_path.len())?;
 
     // Output section index (in the section header table) per outsec.
-    let mut sec_shndx = vec![0u16; layout.outsecs.len()];
-    let mut seen = vec![false; layout.outsecs.len()];
-    for (pos, &i) in layout.order.iter().enumerate() {
-        let index = i.index();
-        let slot = sec_shndx
-            .get_mut(index)
-            .with_internal_context(|| format!("internal error: missing output section {index}"))?;
-        if std::mem::replace(&mut seen[index], true) {
-            return Err(bald_error::internal(
-                "internal error: duplicate output section in section-header order",
-            ));
-        }
-        *slot = u16::try_from(pos + 1).context("too many output sections for a dynamic symbol")?;
-    }
-    if seen.iter().any(|present| !present) {
-        return Err(bald_error::internal(
-            "internal error: section-header order does not cover every output section",
-        ));
-    }
+    let sec_shndx = bald_layout_segments::header_indices(layout.outsecs, layout.order);
     let bss_shndx = layout
         .outsecs
         .iter()

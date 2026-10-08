@@ -256,6 +256,12 @@ their own sections below.
 - `-r` links walk the script too: described sections take the location
   counter's address (orphans 0), bodies align against it, and the script's
   symbols are defined in the output.
+- The linker's own sections (`.plt`, `.got`, `.got.plt`, `.rela.plt`,
+  `.dynamic`, `.note.gnu.build-id`, `.eh_frame_hdr`, ...) are input sections
+  a pattern can claim, as in ld: `.text : { *(.text) *(.plt) }` puts the PLT
+  inside `.text` with no header of its own, and the kernel's
+  `.notes : { *(.note.*) }` gathers its build ID. Output sections left empty
+  are dropped, their symbols moving to the section before them.
 - `NOCROSSREFS` is enforced, including the one `OVERLAY` implies.
 - `OUTPUT_FORMAT` for another machine and `CREATE_OBJECT_SYMBOLS` are refused.
 - Pattern matching is indexed and binning stays parallel.

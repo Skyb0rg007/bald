@@ -254,8 +254,9 @@ fn linker_script_entry_and_orphan_sections() {
     // script's location counter had reached, as GNU ld packs an orphan: the
     // script owns the addresses, so the linker inserts no pages of its own.
     assert!(find(&secs, ".text").1 < find(&secs, ".orphan.ro").1);
-    assert!(find(&secs, ".orphan.ro").1 < find(&secs, ".data").1);
-    assert!(find(&secs, ".data").1 <= find(&secs, ".orphan.rw").1);
+    assert!(find(&secs, ".orphan.ro").1 < find(&secs, ".orphan.rw").1);
+    // The script's `.data` collected nothing, and ld drops such a section.
+    assert!(secs.iter().all(|s| s.0 != ".data"), "{secs:?}");
     if let Some(ld) = system_ld() {
         let theirs = t.path("gnu.out");
         let out = Command::new(ld)
@@ -400,17 +401,25 @@ fn linker_script_empty_orphan_keeps_its_file_offset_in_bounds() {
 
     let data = readelf_ok(&["-SW"], &exe);
     let file_size = std::fs::metadata(&exe).unwrap().len();
-    let data_line = data
-        .lines()
-        .find(|line| line.split_whitespace().any(|field| field == ".data"))
-        .unwrap_or_else(|| panic!("missing empty .data orphan:\n{data}"));
-    let fields: Vec<_> = data_line.split_whitespace().collect();
-    let name = fields.iter().position(|field| *field == ".data").unwrap();
-    let offset = u64::from_str_radix(fields[name + 3], 16).unwrap();
+    // The empty `.data` orphan has no header at all, as in ld; no header
+    // left may point past the end of the file.
     assert!(
-        offset <= file_size,
-        "empty .data offset {offset:#x} exceeds file size {file_size:#x}:\n{data}"
+        !data
+            .lines()
+            .any(|line| line.split_whitespace().any(|field| field == ".data")),
+        "the empty .data orphan should be stripped:\n{data}"
     );
+    for line in data.lines().filter(|l| l.trim_start().starts_with('[')) {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let Some(name) = fields.iter().position(|field| field.starts_with('.')) else {
+            continue;
+        };
+        let offset = u64::from_str_radix(fields[name + 3], 16).unwrap();
+        assert!(
+            offset <= file_size,
+            "offset {offset:#x} past the end:\n{data}"
+        );
+    }
 }
 
 #[test]
@@ -2019,4 +2028,90 @@ fn all_ones_symbols_are_ordinary_values() {
     assert_eq!(symbol_value(&exe, "all_ones"), Some(u64::MAX));
     assert_eq!(symbol_value(&exe, "minus_one"), Some(u64::MAX));
     assert_eq!(run(&exe).status.code(), Some(0));
+}
+
+#[test]
+fn linker_made_sections_go_where_script_patterns_claim_them() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // ld's own sections are input sections of an internal object, so a
+    // script's patterns claim them like any other: here the PLT joins
+    // `.text`, the GOTs `.data`, the PLT relocations `.rela.dyn` and the
+    // build-id note `.notes`. None keeps a header of its own, and the
+    // library still binds and runs.
+    let mut t = TestDir::new();
+    let lib = t.obj(
+        "lib.c",
+        "extern int helper(int);\nextern int shared_value;\n\
+         int api(int x) { return helper(x) + shared_value; }\n",
+        &["-fPIC", "-O1", "-fcf-protection=none"],
+    );
+    let script = write_file(
+        &t,
+        "lib.ld",
+        "SECTIONS {\n  . = SIZEOF_HEADERS;\n  .hash : { *(.hash) } .gnu.hash : { *(.gnu.hash) }\n\
+           .dynsym : { *(.dynsym) } .dynstr : { *(.dynstr) }\n\
+           .gnu.version : { *(.gnu.version) } .gnu.version_r : { *(.gnu.version_r) }\n\
+           .rela.dyn : { *(.rela.*) }\n  .notes : { *(.note.*) }\n\
+           . = ALIGN(0x1000);\n  .text : { *(.text*) *(.plt) *(.iplt) }\n\
+           . = ALIGN(0x1000);\n  .dynamic : { *(.dynamic) }\n\
+           .data : { *(.data*) *(.got) *(.got.plt) *(.igot*) }\n  .bss : { *(.bss*) }\n}\n",
+    );
+    let so = t.path("libapi.so");
+    output_ok(
+        Command::new(bald_test_support_base::bald_executable())
+            .args([
+                "-shared",
+                "--build-id=sha1",
+                "-T",
+                script.to_str().unwrap(),
+                "-o",
+            ])
+            .arg(&so)
+            .arg(&lib),
+        "bald -shared",
+    );
+    let headers = readelf_ok(&["-SW"], &so);
+    for gone in [
+        ".plt",
+        ".got",
+        ".got.plt",
+        ".rela.plt",
+        ".note.gnu.build-id",
+    ] {
+        assert!(
+            !headers
+                .lines()
+                .any(|l| l.split_whitespace().any(|f| f == gone)),
+            "{gone} should lie inside another section:\n{headers}"
+        );
+    }
+    // ld types this `.notes` PROGBITS, so `readelf -n` finds no note in
+    // it; look for the note's bytes instead: a 4-byte
+    // name, a 20-byte SHA-1 and type NT_GNU_BUILD_ID, named "GNU".
+    let notes = readelf_ok(&["-x", ".notes"], &so);
+    assert!(
+        notes.contains("04000000 14000000 03000000 474e5500"),
+        "{notes}"
+    );
+    let main = t.path("main.c");
+    std::fs::write(
+        &main,
+        "#include <stdio.h>\nint api(int);\nint shared_value = 2;\n\
+         int helper(int x) { return x * 10; }\nint main(void) { printf(\"%d\\n\", api(4)); return 0; }\n",
+    )
+    .unwrap();
+    let exe = t.path("main");
+    output_ok(
+        Command::new("cc")
+            .arg(&main)
+            .arg(&so)
+            .arg(format!("-Wl,-rpath,{}", t.path(".").display()))
+            .arg("-o")
+            .arg(&exe),
+        "cc",
+    );
+    let out = run(&exe);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "42\n");
 }

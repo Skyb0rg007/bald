@@ -25,7 +25,7 @@ use bald_layout_script_state::{
     ObjSym, PassInputs, PassResult, ScriptLayoutInputs, ScriptSymbols, SectionSnapshot,
     refresh_objsyms,
 };
-use bald_layout_script_types::{ScriptDot, ScriptSecPlan};
+use bald_layout_script_types::{ScriptDot, ScriptItem, ScriptSecPlan};
 use bald_script_expr::AssignId;
 use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
@@ -127,9 +127,40 @@ pub fn assign(
     // What the linker appended to a script section after binning (a thunk
     // group past its last contribution): its size beyond what replaying the
     // body where binning did, at zero, gives.
+    let linker_made = bald_layout_bin_script::linker_made(outsecs);
     let mut injected_tails = vec![0u64; outsecs.len()];
     for plan in plans {
-        let provisional = replay_script_section(plan, 0, placements, None)?.size;
+        // A section holding nothing but linker-made sections takes its type
+        // from the first of them there is, as ld's takes its first input's.
+        if !plan
+            .items
+            .iter()
+            .any(|item| matches!(item, ScriptItem::Input { .. }))
+            && let Some(first) = plan.items.iter().find_map(|item| match item {
+                ScriptItem::Synthetic { name } => linker_made.iter().find(|m| m.name == *name),
+                _ => None,
+            })
+        {
+            // A note the linker made reaches it untyped, and ld then types
+            // the section by its flags — unless its own name says note.
+            let host = &mut outsecs[plan.out_sec.index()];
+            host.sh_type = match bald_layout_bin_script::linker_made_type(first.name) {
+                bald_elf::SHT_NOTE if !host.name.starts_with(b".note.") => bald_elf::SHT_PROGBITS,
+                sh_type => sh_type,
+            };
+        }
+        // A linker-made section a pattern claims aligns the section it lies
+        // in, as any input section does.
+        for item in &plan.items {
+            if let ScriptItem::Synthetic { name } = item
+                && let Some(within) = outsecs.iter().position(|o| o.name.as_ref() == *name)
+            {
+                let align = outsecs[within].align;
+                let host = &mut outsecs[plan.out_sec.index()];
+                host.align = host.align.max(align);
+            }
+        }
+        let provisional = replay_script_section(plan, 0, &linker_made, placements, None)?.size;
         let section = plan.out_sec.index();
         injected_tails[section] = outsecs[section].size.saturating_sub(provisional);
     }
@@ -183,6 +214,7 @@ pub fn assign(
                 assign_addresses: true,
                 relocatable: false,
                 injected_tails: &injected_tails,
+                linker_made: &linker_made,
             },
         )?;
         let segment_count = pass.segments.len();
@@ -316,6 +348,7 @@ pub fn symbols(
                 assign_addresses: false,
                 relocatable: false,
                 injected_tails: &[],
+                linker_made: &[],
             },
         )?;
         let repeated = previous.as_ref().is_some_and(|last| {

@@ -190,7 +190,12 @@ pub fn positions(
         }
     }
     for (oi, o) in outsecs.iter().enumerate() {
-        if o.flags & SHF_ALLOC == 0 || script_names(&o.name) {
+        // A section a pattern claims is no orphan, the linker's own ones
+        // included.
+        if o.flags & SHF_ALLOC == 0
+            || script_names(&o.name)
+            || sc.claim_linker_made(&o.name).is_some()
+        {
             continue;
         }
         let flags = flags_of(o);

@@ -194,8 +194,18 @@ pub fn write(
             (DT_RELA, DT_RELASZ, DT_RELAENT)
         };
         let entry_size = arch.reloc_entry_size();
-        push(&mut entries, tag, section(rela_dyn_sec).addr);
-        push(&mut entries, size_tag, section(rela_dyn_sec).size);
+        let rela_dyn = section(rela_dyn_sec);
+        // A script can put `.rela.plt` inside `.rela.dyn`; its records are
+        // DT_JMPREL's then, not DT_RELA's, and ld leaves them out of the size.
+        let plt_inside = layout
+            .sections
+            .rela_plt
+            .filter(|&plt| plt != rela_dyn_sec)
+            .map(section)
+            .filter(|plt| plt.addr >= rela_dyn.addr && plt.addr < rela_dyn.addr + rela_dyn.size)
+            .map_or(0, |plt| plt.size);
+        push(&mut entries, tag, rela_dyn.addr);
+        push(&mut entries, size_tag, rela_dyn.size - plt_inside);
         push(&mut entries, entry_tag, entry_size);
     }
     if let Some(relr_dyn_sec) = layout.sections.relr_dyn {

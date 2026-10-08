@@ -124,6 +124,10 @@ pub enum ScriptItem {
     Fill { pattern: [u8; 8], plen: u8 },
     /// The common symbols allocated in this section (`*(COMMON)`).
     Commons { align: u64, size: u64 },
+    /// A section the linker makes (`.got`, the build-id note) that a pattern
+    /// here claims, as ld's patterns claim the sections of its own internal
+    /// input: its bytes go here, at whatever size it has by then.
+    Synthetic { name: &'static [u8] },
 }
 
 /// The body of one script output section, ready to replay.
@@ -135,6 +139,17 @@ pub struct ScriptSecPlan {
     pub items: Vec<ScriptItem>,
     /// Unsorted wildcard/orphan runs that profile ordering may permute.
     pub order_groups: Vec<std::ops::Range<usize>>,
+}
+
+/// A linker-made section's size and alignment as they stood before a walk
+/// replays the script sections holding it: the walk rewrites the output
+/// section sizes, and one of them may be the very section holding it.
+#[derive(Clone, Copy, Debug)]
+pub struct LinkerMade {
+    pub name: &'static [u8],
+    pub id: OutputSectionId,
+    pub size: u64,
+    pub align: u64,
 }
 
 /// What replaying a section's body produced.
@@ -151,6 +166,8 @@ pub struct ReplayOut {
     pub fills: Vec<ScriptWrite>,
     /// Where the common symbols' block starts in the section.
     pub commons_base: Option<u64>,
+    /// (linker-made output section, offset) for each `Synthetic` item.
+    pub synthetic: Vec<(OutputSectionId, u64)>,
     /// The section's size.
     pub size: u64,
 }

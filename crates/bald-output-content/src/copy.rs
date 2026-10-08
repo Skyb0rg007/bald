@@ -569,7 +569,8 @@ fn validate_reused_gaps(
             } else {
                 0
             };
-            if gap.leading() as u64 != leading || gap.trailing() as u64 != expected_trailing {
+            // A gap may stop short where a nested section's own writer fills in.
+            if gap.leading() as u64 > leading || gap.trailing() as u64 > expected_trailing {
                 return Err(bald_error::internal(
                     "internal error: reused copy-job gap metadata is inconsistent",
                 ));

@@ -102,6 +102,15 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         (Vec::new(), Vec::new())
     };
     let mut job_gaps = Vec::with_capacity(jobs.len());
+    let mut upfront = Vec::new();
+    // Sections a script nested inside another (linker-made sections a
+    // pattern claimed) are written by their own writers: padding fills
+    // around the copy jobs must leave them alone.
+    let nested = if reused {
+        nested_ranges(job_layout.outsecs)
+    } else {
+        Vec::new()
+    };
     for &span in &spans {
         let range = span.range();
         let section_jobs = jobs
@@ -126,11 +135,26 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                 .and_then(|end| usize::try_from(end).ok())
                 .context("output-section end exceeds address space")?;
             for job in section_jobs.iter() {
-                let leading = job
-                    .output
-                    .start()
-                    .checked_sub(previous_end)
-                    .internal_context("internal error: reused copy jobs overlap")?;
+                let start = job.output.start();
+                if start < previous_end {
+                    return Err(bald_error::internal(
+                        "internal error: reused copy jobs overlap",
+                    ));
+                }
+                let leading = if nested.is_empty() {
+                    (start - previous_end) as u64
+                } else {
+                    let mut pieces = uncovered(previous_end as u64, start as u64, &nested);
+                    let leading = match pieces.last() {
+                        Some(&(from, to)) if to == start as u64 => {
+                            pieces.pop();
+                            to - from
+                        }
+                        _ => 0,
+                    };
+                    upfront.extend(pieces);
+                    leading
+                };
                 job_gaps.push(JobGap::new(
                     u32::try_from(leading)
                         .context("reused output gap exceeds the supported 4 GiB limit")?,
@@ -139,18 +163,27 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                 previous_end = job.output.end();
             }
             if let Some(last) = job_gaps.last_mut() {
+                if output_end < previous_end {
+                    return Err(bald_error::internal(
+                        "internal error: copy job exceeds its output section",
+                    ));
+                }
+                let mut pieces = uncovered(previous_end as u64, output_end as u64, &nested);
+                let trailing = match pieces.first() {
+                    Some(&(from, to)) if from == previous_end as u64 => {
+                        pieces.remove(0);
+                        to - from
+                    }
+                    _ => 0,
+                };
+                upfront.extend(pieces);
                 last.set_trailing(
-                    u32::try_from(
-                        output_end.checked_sub(previous_end).internal_context(
-                            "internal error: copy job exceeds its output section",
-                        )?,
-                    )
-                    .context("reused output gap exceeds the supported 4 GiB limit")?,
+                    u32::try_from(trailing)
+                        .context("reused output gap exceeds the supported 4 GiB limit")?,
                 );
             }
         }
     }
-    let mut upfront = Vec::new();
     if reused {
         let mut cursor = 0;
         for span in &spans {
@@ -205,6 +238,43 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         job_gaps,
         upfront,
     })
+}
+
+// The file ranges of the loaded sections lying inside another section's.
+fn nested_ranges(outsecs: &[bald_layout_merge_types::OutputSection]) -> Vec<(u64, u64)> {
+    let mut ranges: Vec<(u64, u64)> = outsecs
+        .iter()
+        .filter(|o| o.flags & bald_elf::SHF_ALLOC != 0 && !o.is_nobits() && o.size != 0)
+        .map(|o| (o.offset, o.offset + o.size))
+        .collect();
+    ranges.sort_unstable_by_key(|&(start, end)| (start, std::cmp::Reverse(end)));
+    let mut nested = Vec::new();
+    let mut host_end = 0;
+    for (start, end) in ranges {
+        if end <= host_end {
+            nested.push((start, end));
+        } else {
+            host_end = end;
+        }
+    }
+    nested
+}
+
+// The parts of `start..end` no nested range covers; `nested` is sorted
+// and disjoint.
+fn uncovered(mut start: u64, end: u64, nested: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut pieces = Vec::new();
+    let first = nested.partition_point(|&(_, to)| to <= start);
+    for &(from, to) in nested[first..].iter().take_while(|&&(from, _)| from < end) {
+        if from > start {
+            pieces.push((start, from));
+        }
+        start = start.max(to);
+    }
+    if start < end {
+        pieces.push((start, end));
+    }
+    pieces
 }
 
 // Both lists describe file ranges. Coalesce clear ranges, then omit only

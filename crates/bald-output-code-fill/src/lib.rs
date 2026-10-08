@@ -143,6 +143,25 @@ pub fn write_code_fill(
             Some((at, at + len))
         })
         .collect();
+    // A linker-made section a script pattern put inside an executable one
+    // (`.plt` in `.text`) is no gap either: its own writer fills it.
+    let mut by_offset: Vec<&OutputSection> = layout
+        .outsecs
+        .iter()
+        .filter(|s| s.flags & SHF_ALLOC != 0 && !s.is_nobits() && s.size > 0)
+        .collect();
+    by_offset.sort_unstable_by_key(|s| (s.offset, std::cmp::Reverse(s.size)));
+    let mut host: Option<&OutputSection> = None;
+    for s in by_offset {
+        match host {
+            Some(h) if s.offset + s.size <= h.offset + h.size => {
+                if h.flags & SHF_EXECINSTR != 0 {
+                    veneer_spans.push((s.offset as usize, (s.offset + s.size) as usize));
+                }
+            }
+            _ => host = Some(s),
+        }
+    }
     veneer_spans.sort_unstable();
     let local_gaps = per_file.iter().flat_map(|file| &file.gaps);
     let local_gaps: Vec<_> = local_gaps

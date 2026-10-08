@@ -61,7 +61,8 @@ fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
             .metadata
             .gnu_property
             .as_ref()
-            .map(|metadata| metadata.section),
+            .map(|metadata| metadata.section)
+            .filter(|section| layout.sections.order.contains(section)),
         note_segments: &layout.image.note_segs,
         eh_hdr_sec: layout.synthetic.eh_hdr_sec,
         sframe_sec: layout.metadata.sframe.as_ref().map(|sframe| sframe.section),

@@ -105,6 +105,7 @@ fn order_sections(
             let keys = order_keys(sc, outsecs, &fed);
             script_anchors = anchors(&keys);
             order.sort_by_key(|section| keys[section.index()]);
+            bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
         }
         // An INSERT script only adds sections: rank the image as usual, then
         // move the script's own sections to where its INSERT points.
@@ -692,7 +693,7 @@ pub fn prepare<'link>(
             }
         }
     }
-    let (order, script_anchors) = order_sections(
+    let (mut order, script_anchors) = order_sections(
         diagnostics,
         &mut outsecs,
         &placements,
@@ -721,7 +722,8 @@ pub fn prepare<'link>(
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64
         + note_groups.len() as u64
-        + metadata.gnu_property.is_some() as u64
+        // ld writes PT_GNU_PROPERTY only for a section of that name.
+        + metadata.gnu_property.as_ref().is_some_and(|m| order.contains(&m.section)) as u64
         + metadata.sframe.is_some() as u64
         + relro_enabled as u64
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
@@ -900,6 +902,9 @@ pub fn prepare<'link>(
         .unwrap_or((0, 0));
 
     let (tls, tp_addr) = tls_layout(&outsecs, arch);
+    bald_layout_segments::drop_empty_sections(&outsecs, &mut order, opts.script, || {
+        fed_sections(&outsecs, &placements)
+    });
 
     Ok(Prepared {
         layout: PreparedLayout {

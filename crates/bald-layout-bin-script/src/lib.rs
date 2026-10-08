@@ -7,10 +7,11 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_input_types::{FileRef, InputSectionId};
-use bald_layout_merge_types::OutputSectionId;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_types::{
-    OutSecs, ReplayOut, ScriptDataSite, ScriptDot, ScriptItem, ScriptSecPlan, ScriptWrite,
+    LinkerMade, OutSecs, ReplayOut, ScriptDataSite, ScriptDot, ScriptItem, ScriptSecPlan,
+    ScriptWrite,
 };
 use bald_script_expr::AssignId;
 use bald_script_sections::{FileSort, InputSpecId, SortKind};
@@ -196,6 +197,9 @@ fn compare_files(
 pub fn replay_script_section(
     plan: &ScriptSecPlan,
     sec_addr: u64,
+    // Where a `Synthetic` item finds the linker-made section it stands for
+    // (see `linker_made`).
+    linker_made: &[LinkerMade],
     placements: &mut [&mut [Placement]],
     // `. = <expr>` needs the expression's value, and only layout knows what
     // the symbols in it are worth. Binning's provisional replay passes
@@ -290,6 +294,17 @@ pub fn replay_script_section(
                 }
             }
             ScriptItem::Fill { pattern, plen } => fill = Some((pattern, plen)),
+            ScriptItem::Synthetic { name } => {
+                let Some(made) = linker_made.iter().find(|m| m.name == name) else {
+                    continue;
+                };
+                // ld excludes an empty one: no padding for it.
+                let align = if made.size == 0 { 1 } else { made.align.max(1) };
+                let start = align_up(sec_addr + rel, align) - sec_addr;
+                pad(rel, start, &fill, &mut out);
+                out.synthetic.push((made.id, start));
+                rel = start + made.size;
+            }
             ScriptItem::Commons { align, size } => {
                 let start = align_up(sec_addr + rel, align.max(1)) - sec_addr;
                 pad(rel, start, &fill, &mut out);
@@ -519,6 +534,21 @@ pub fn apply_script_order(
         _ => 0..0,
     };
     let mut plans: Vec<ScriptSecPlan> = Vec::new();
+    // Which pattern claims each section the linker makes, if one does.
+    // A description of a linker-made section's own name holds its contents
+    // where its pattern for them stands, too.
+    let linker_made: Vec<(&'static [u8], InputSpecId)> = bald_script_sections::LINKER_MADE
+        .iter()
+        .filter_map(|&(name, flags)| match sc.claim_linker_made(name).or_else(|| {
+            sc.place("", name, flags).filter(|p| {
+                sc.insert().is_none()
+                    && matches!(p, bald_script_sections::Place::Into { name: out, .. } if *out == name)
+            })
+        })? {
+            bald_script_sections::Place::Into { rank, .. } => Some((name, rank)),
+            bald_script_sections::Place::Discard => None,
+        })
+        .collect();
     for cmd in sc.commands.iter() {
         let Command::Output(os) = cmd else {
             continue;
@@ -541,7 +571,28 @@ pub fn apply_script_order(
             None if reserves => {
                 outsecs.get_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS)
             }
-            None => continue,
+            // One whose patterns claim sections the linker makes holds
+            // them, whether or not an input section came along.
+            None => {
+                let claims = os.body.iter().filter_map(|c| match c {
+                    SecCommand::Input(spec) => Some(spec.rank),
+                    _ => None,
+                });
+                let claimed: Vec<&(&[u8], u64)> = claims
+                    .flat_map(|rank| linker_made.iter().filter(move |(_, r)| *r == rank))
+                    .filter_map(|(name, _)| {
+                        bald_script_sections::LINKER_MADE
+                            .iter()
+                            .find(|(n, _)| n == name)
+                    })
+                    .collect();
+                // ld's output section takes the type of its first input.
+                let Some(&&(first, _)) = claimed.first() else {
+                    continue;
+                };
+                let flags = claimed.iter().fold(0, |acc, (_, f)| acc | f);
+                outsecs.get_sec(os.name.as_bytes(), flags, linker_made_type(first))
+            }
         };
         // `(NOLOAD)`: the section takes address space and no file space,
         // which in ELF is exactly SHT_NOBITS.
@@ -608,13 +659,38 @@ pub fn apply_script_order(
                 SecCommand::Fill(f) => items.push(fill_item(&f.bytes)),
                 SecCommand::Input(spec) => {
                     let begin = items.len();
-                    for c in &contribs[spec_range(spec.rank)] {
+                    let run = &contribs[spec_range(spec.rank)];
+                    for c in run {
                         sec_align = sec_align.max(subalign.unwrap_or(c.align).max(1));
                         items.push(ScriptItem::Input {
                             section: c.section,
                             align: c.align,
                             advance: c.advance,
                         });
+                    }
+                    // The linker's own sections this pattern claims sit where
+                    // ld's internal input — the first input file — sits: after
+                    // that file's sections, or by name when the run is sorted.
+                    let mut inserted = 0;
+                    for &name in linker_made
+                        .iter()
+                        .filter(|(_, r)| *r == spec.rank)
+                        .map(|(n, _)| n)
+                    {
+                        let at = match sc.sort_kind(spec.rank) {
+                            SortKind::None => run
+                                .iter()
+                                .take_while(|c| c.section.file().index() == 0)
+                                .count(),
+                            _ => run.iter().take_while(|c| c.name <= name).count(),
+                        };
+                        // Its own contents are written at its start, so a
+                        // description holds them only there.
+                        if name == os.name.as_bytes() && begin + at + inserted != 0 {
+                            continue;
+                        }
+                        items.insert(begin + at + inserted, ScriptItem::Synthetic { name });
+                        inserted += 1;
                     }
                     if sc.sort_kind(spec.rank) == SortKind::None {
                         order_groups.push(begin..items.len());
@@ -754,6 +830,49 @@ fn fill_item(bytes: &[u8]) -> ScriptItem {
         pattern,
         plen: plen as u8,
     }
+}
+
+/// The ELF type of a section the linker makes, by its name.
+pub fn linker_made_type(name: &[u8]) -> u32 {
+    use bald_elf::{
+        SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM,
+        SHT_HASH, SHT_NOTE, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
+    };
+    match name {
+        b".dynsym" => SHT_DYNSYM,
+        b".dynstr" => SHT_STRTAB,
+        b".hash" => SHT_HASH,
+        b".gnu.hash" => SHT_GNU_HASH,
+        b".gnu.version" => SHT_GNU_VERSYM,
+        b".gnu.version_d" => SHT_GNU_VERDEF,
+        b".gnu.version_r" => SHT_GNU_VERNEED,
+        b".dynamic" => SHT_DYNAMIC,
+        b".rela.dyn" | b".rela.plt" => SHT_RELA,
+        b".rel.dyn" | b".rel.plt" => SHT_REL,
+        b".relr.dyn" => SHT_RELR,
+        // ld's merged property note is not typed when it reaches the output
+        // section, which then takes PROGBITS from its flags.
+        b".note.gnu.property" => SHT_PROGBITS,
+        n if n.starts_with(b".note") => SHT_NOTE,
+        _ => SHT_PROGBITS,
+    }
+}
+
+/// The linker-made sections that exist, with their sizes and alignments as
+/// they stand now: what `Synthetic` items in a replay stand for.
+pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
+    bald_script_sections::LINKER_MADE
+        .iter()
+        .filter_map(|&(name, _)| {
+            let id = outsecs.iter().position(|o| o.name.as_ref() == name)?;
+            Some(LinkerMade {
+                name,
+                id: OutputSectionId::from_usize_unchecked(id),
+                size: outsecs[id].size,
+                align: outsecs[id].align,
+            })
+        })
+        .collect()
 }
 
 /// Apply profile ranks only inside an unsorted input specification. Other

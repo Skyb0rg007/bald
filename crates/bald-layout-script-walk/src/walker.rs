@@ -148,6 +148,8 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     symbols: FxHashMap<Vec<u8>, u64>,
     symbol_sections: FxHashMap<Vec<u8>, SymbolSection>,
     dot_sections: DotSections,
+    /// (linker-made section, the section it lies in, offset in it).
+    absorbed: Vec<(OutputSectionId, usize, u64)>,
     replay: Vec<ReplayOut>,
     local_dots: FxHashMap<AssignId, u64>,
     commons_base: Option<(OutputSectionId, u64)>,
@@ -206,6 +208,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             symbols: FxHashMap::default(),
             symbol_sections: FxHashMap::default(),
             dot_sections: DotSections::default(),
+            absorbed: Vec::new(),
             replay: Vec::new(),
             local_dots: FxHashMap::default(),
             commons_base: None,
@@ -564,6 +567,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             output = bald_layout_bin_script::replay_script_section(
                 plan,
                 section_address,
+                inputs.linker_made,
                 self.placements,
                 Some(&mut set_dot),
             )?;
@@ -589,6 +593,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .copied()
             .unwrap_or(0);
         self.outsecs[section].size = output.size + tail;
+        self.absorbed.extend(
+            output
+                .synthetic
+                .iter()
+                .map(|&(id, offset)| (id, section, offset)),
+        );
         self.local_dots
             .extend(output.dots.iter().map(|dot| (dot.assignment, dot.offset)));
         if let Some(base) = output.commons_base {
@@ -874,6 +884,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }
         }
         let replayed = replay::collect(self.replay, self.outsecs, self.commons_base);
+        let absorbed = std::mem::take(&mut self.absorbed);
         let spent = self
             .regions
             .iter()
@@ -908,6 +919,20 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             } else {
                 (Vec::new(), 0, 0, None)
             };
+        // The linker-made sections inside others take their place there.
+        for (id, within, offset) in absorbed
+            .into_iter()
+            .filter(|&(id, within, _)| id.index() != within)
+        {
+            let (addr, lma, file) = {
+                let o = &self.outsecs[within];
+                (o.addr, o.lma, o.offset)
+            };
+            let synthetic = &mut self.outsecs[id.index()];
+            synthetic.addr = addr + offset;
+            synthetic.lma = lma + offset;
+            synthetic.offset = file + offset;
+        }
         Ok(PassResult {
             segments,
             file_offset,

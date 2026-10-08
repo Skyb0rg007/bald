@@ -59,6 +59,7 @@ pub fn assign(
         .map(|d| (d.assignment, d.offset))
         .collect();
     let no_object_symbols = FxHashMap::default();
+    let linker_made = bald_layout_bin_script::linker_made(outsecs);
     let mut previous: Option<Symbols> = None;
     let mut snapshot = FxHashMap::default();
     for _ in 0..8 {
@@ -89,6 +90,7 @@ pub fn assign(
                 assign_addresses: true,
                 relocatable: true,
                 injected_tails: &[],
+                linker_made: &linker_made,
             },
         )?;
         let next: FxHashMap<Vec<u8>, SectionSnapshot> = outsecs
