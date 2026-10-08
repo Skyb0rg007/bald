@@ -751,6 +751,16 @@ impl<'link> ObjectFile<'link> {
         c_str_hash2(name_hash_keys, self.strtab, self.symbols[sym_idx].st_name)
     }
 
+    /// Prefetch hint for section `idx`'s header. A 64-byte header off its
+    /// line's start ends in the line where the next header starts, so both
+    /// are fetched.
+    #[inline]
+    pub fn prefetch_section_header(&self, idx: usize) {
+        for shdr in self.sections.get(idx..).unwrap_or_default().iter().take(2) {
+            bald_parallel_write::prefetch_read(shdr);
+        }
+    }
+
     /// File contents of section `idx` (empty for SHT_NOBITS; compressed
     /// sections yield their decompressed content).
     #[inline]

@@ -308,10 +308,16 @@ pub fn live_file_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>
             let Some(mask) = discarded[fi].as_deref() else {
                 return obj.copied_bytes;
             };
-            let dropped: u64 = (mask.iter().enumerate())
-                .filter(|&(si, &gone)| gone && obj.sec_class.get(si).is_some_and(|c| c.copied()))
-                .map(|(si, _)| obj.sections[si].sh_size)
-                .sum();
+            // Discarded headers are a sparse subset: fetch them ahead.
+            let mut dropped = 0;
+            for (si, &gone) in mask.iter().enumerate() {
+                if mask.get(si + 16) == Some(&true) {
+                    obj.prefetch_section_header(si + 16);
+                }
+                if gone && obj.sec_class.get(si).is_some_and(|c| c.copied()) {
+                    dropped += obj.sections[si].sh_size;
+                }
+            }
             obj.copied_bytes - dropped
         })
         .sum()

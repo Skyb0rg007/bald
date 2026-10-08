@@ -108,6 +108,16 @@ impl ShardLiveness {
     }
 }
 
+/// Prefetch hint for merge input `si`'s section header.
+#[inline(always)]
+fn prefetch_merge_header(files: &[FileRef], merge_inputs: &[InputSectionId], si: usize) {
+    if let Some(section) = merge_inputs.get(si)
+        && let Some(file) = files.get(section.file().index())
+    {
+        file.prefetch_section_header(section.section().index());
+    }
+}
+
 /// Mark the fragment containing `in_off` live; false when none covers it.
 fn mark_merge_fragment(frags: &[MergeFrag], live: &FragLive, si: usize, in_off: u64) -> bool {
     let i = frags.partition_point(|f| f.in_off as u64 <= in_off);
@@ -549,6 +559,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     // header once here rather than once per shard.
     let aligns: Vec<u64> = (merge_inputs.par_iter().enumerate())
         .map(|(si, section)| {
+            prefetch_merge_header(files, merge_inputs, si + 16);
             let name = pd_view.sec_ni[si];
             if pd_view.representatives[si].index() != si || wholly_live_names[name.index()] {
                 return 1;
@@ -887,6 +898,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             .par_iter()
             .enumerate()
             .map(|(si, &section)| {
+                prefetch_merge_header(files, merge_inputs, si + 16);
                 if representatives[si].index() != si || !filtered_names[sec_ni[si].index()] {
                     return Ok(&[][..]);
                 }
