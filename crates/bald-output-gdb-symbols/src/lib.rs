@@ -4,6 +4,7 @@ pub mod cu_vector;
 pub mod table;
 pub mod units;
 use anyhow::{Result, bail};
+use bald_parallel_write::{in_ordinal_order, prefetch_read};
 use cu_vector::CuVector;
 use hashbrown::HashTable;
 use rayon::prelude::*;
@@ -95,18 +96,25 @@ fn entries<'a, U: Units<'a> + ?Sized>(
     Ok(local)
 }
 
+/// Distinct names in first-occurrence order, each with its values.
 /// `expected` estimates the distinct names; tables grow past it as needed.
-fn group<'a, 'e>(
-    entries: impl Iterator<Item = (usize, &'e Entry<'a>, &'e [u32])>,
-    expected: usize,
-) -> Vec<Symbol<'a>>
-where
-    'a: 'e,
-{
-    let mut symbols: Vec<Symbol<'a>> = Vec::with_capacity(expected);
-    let mut by_name: HashTable<(u32, u32)> = HashTable::with_capacity(expected);
-    for (base, entry, values) in entries {
-        let slot = match by_name.entry(
+struct Grouper<'a> {
+    symbols: Vec<Symbol<'a>>,
+    by_name: HashTable<(u32, u32)>,
+}
+
+impl<'a> Grouper<'a> {
+    fn new(expected: usize) -> Self {
+        Self {
+            symbols: Vec::with_capacity(expected),
+            by_name: HashTable::with_capacity(expected),
+        }
+    }
+
+    #[inline(always)]
+    fn add(&mut self, base: usize, entry: &Entry<'a>, values: &[u32]) {
+        let symbols = &mut self.symbols;
+        let slot = match self.by_name.entry(
             table_hash(entry.hash),
             |&(_, slot)| symbols[slot as usize].1 == entry.name,
             |&(hash, _)| table_hash(hash),
@@ -123,7 +131,6 @@ where
             symbols[slot].2.push(value);
         }
     }
-    symbols
 }
 
 /// A batch's occurrences grouped by name: one entry per distinct name, at
@@ -201,18 +208,15 @@ pub fn collect<'a, U: Units<'a> + ?Sized>(
     let count = units.count();
     let weight: usize = (0..count).map(|unit| units.weight(unit)).sum();
     if weight < 2 * CHUNK {
-        let mut all = Vec::new();
-        entries(units, 0..count, cus, types, |_, entry| all.push(entry))?;
-        let values: Vec<u32> = all.iter().map(|entry| entry.value).collect();
-        return Ok(group(
-            all.iter()
-                .zip(values.chunks(1))
-                .map(|(entry, value)| (0, entry, value)),
-            all.len(),
-        )
-        .into_iter()
-        .map(|(_, name, values)| (name, values))
-        .collect());
+        let mut grouper = Grouper::new(weight);
+        entries(units, 0..count, cus, types, |_, entry| {
+            grouper.add(0, &entry, &[entry.value]);
+        })?;
+        return Ok(grouper
+            .symbols
+            .into_iter()
+            .map(|(_, n, v)| (n, v))
+            .collect());
     }
     // Contiguous unit runs of roughly equal occurrence counts.
     let mut batches = Vec::new();
@@ -253,72 +257,37 @@ pub fn collect<'a, U: Units<'a> + ?Sized>(
         .into_par_iter()
         .map(|shard| {
             let size: usize = buckets.iter().map(|batch| batch.0.1[shard].len()).sum();
-            group(
-                buckets
-                    .iter()
-                    .zip(&bases)
-                    .flat_map(|(((batch, ids), _), &base)| {
-                        ids[shard].iter().map(move |&index| {
-                            let index = index as usize;
-                            (base, &batch.entries[index], batch.values(index))
-                        })
-                    }),
-                size / EXPECTED_SHARE,
-            )
+            let mut grouper = Grouper::new(size / EXPECTED_SHARE);
+            for (((batch, ids), _), &base) in buckets.iter().zip(&bases) {
+                // A shard's ids sample its batch's arrays sparsely: fetch
+                // each entry and its values' start, then the values and the
+                // name, ahead of use.
+                let ids = ids[shard].as_slice();
+                for (at, &index) in ids.iter().enumerate() {
+                    if let Some(&ahead) = ids.get(at + 16) {
+                        prefetch_read(&batch.entries[ahead as usize]);
+                        prefetch_read(&batch.starts[ahead as usize]);
+                    }
+                    if let Some(&ahead) = ids.get(at + 8) {
+                        let ahead = ahead as usize;
+                        prefetch_read(batch.entries[ahead].name);
+                        prefetch_read(&batch.values[batch.starts[ahead] as usize..]);
+                    }
+                    let index = index as usize;
+                    grouper.add(base, &batch.entries[index], batch.values(index));
+                }
+            }
+            grouper.symbols
         })
         .collect();
     drop(buckets);
-    Ok(in_first_occurrence_order(grouped, total))
-}
-
-/// Merge shard results into first-occurrence order without sorting: a bit
-/// per occurrence marks each symbol's first ordinal, and word popcount
-/// prefixes give every symbol its rank.
-fn in_first_occurrence_order<'a>(
-    grouped: Vec<Vec<Symbol<'a>>>,
-    total: usize,
-) -> Vec<(&'a [u8], CuVector)> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    let words: Vec<AtomicU64> = (0..total.div_ceil(64))
-        .into_par_iter()
-        .map(|_| AtomicU64::new(0))
-        .collect();
-    grouped.par_iter().for_each(|shard| {
-        for &(ordinal, _, _) in shard {
-            words[ordinal / 64].fetch_or(1 << (ordinal % 64), Ordering::Relaxed);
-        }
-    });
-    let words: Vec<u64> = words.into_par_iter().map(AtomicU64::into_inner).collect();
-    const BLOCK: usize = 4096;
-    let block_counts: Vec<usize> = words
-        .par_chunks(BLOCK)
-        .map(|block| block.iter().map(|word| word.count_ones() as usize).sum())
-        .collect();
-    let mut starts = Vec::with_capacity(words.len());
-    let mut rank = 0usize;
-    for (block, &count) in words.chunks(BLOCK).zip(&block_counts) {
-        let mut at = rank;
-        for word in block {
-            starts.push(at);
-            at += word.count_ones() as usize;
-        }
-        rank += count;
-    }
-    let count = rank;
-    let mut out: Vec<(&'a [u8], CuVector)> = Vec::with_capacity(count);
-    let slots = bald_parallel_write::SharedInit::new(&mut out.spare_capacity_mut()[..count]);
-    grouped.into_par_iter().for_each(|shard| {
-        for (ordinal, name, values) in shard {
-            let below = words[ordinal / 64] & ((1u64 << (ordinal % 64)) - 1);
-            let rank = starts[ordinal / 64] + below.count_ones() as usize;
-            // SAFETY: ordinals are unique across shards, so every rank is a
-            // distinct slot below `count`, written exactly once.
-            unsafe { slots.write(rank, (name, values)) };
-        }
-    });
-    // SAFETY: every one of the `count` marked ordinals wrote its slot.
-    unsafe { out.set_len(count) };
-    out
+    // Both first-name order and each name's CU order survive the shards.
+    Ok(in_ordinal_order(
+        grouped,
+        total,
+        |symbol| symbol.0,
+        |(_, name, values)| (name, values),
+    ))
 }
 
 #[cfg(test)]
@@ -330,19 +299,16 @@ mod tests {
         cus: &FxHashMap<u64, u32>,
         types: &FxHashMap<u64, u32>,
     ) -> Vec<(&'a [u8], CuVector)> {
-        let mut all = Vec::new();
+        let mut grouper = Grouper::new(0);
         entries(units, 0..units.len(), cus, types, |_, entry| {
-            all.push(entry)
+            grouper.add(0, &entry, &[entry.value])
         })
         .unwrap();
-        group(
-            all.iter()
-                .map(|entry| (0, entry, std::slice::from_ref(&entry.value))),
-            all.len(),
-        )
-        .into_iter()
-        .map(|(_, name, values)| (name, values))
-        .collect()
+        grouper
+            .symbols
+            .into_iter()
+            .map(|(_, n, v)| (n, v))
+            .collect()
     }
 
     #[test]
@@ -366,11 +332,11 @@ mod tests {
                 shard: 0,
             })
             .collect();
-        let symbols = group(
-            all.iter()
-                .map(|entry| (0, entry, std::slice::from_ref(&entry.value))),
-            0,
-        );
+        let mut grouper = Grouper::new(0);
+        for entry in &all {
+            grouper.add(0, entry, &[entry.value]);
+        }
+        let symbols = grouper.symbols;
         assert_eq!(symbols.len(), 2);
         assert_eq!(symbols[0].1, b"one");
         assert_eq!(symbols[1].1, b"two");

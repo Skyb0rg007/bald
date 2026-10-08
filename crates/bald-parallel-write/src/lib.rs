@@ -346,6 +346,75 @@ pub fn par_flatten<T: Send>(parts: Vec<Vec<T>>) -> Vec<T> {
     out
 }
 
+/// Merge per-shard items into ordinal order without sorting: a bit per
+/// possible ordinal (below `total`) marks each item's, and word popcount
+/// prefixes give every item its rank. Ordinals must be unique.
+pub fn in_ordinal_order<T: Send + Sync, U: Send>(
+    parts: Vec<Vec<T>>,
+    total: usize,
+    ordinal: impl Fn(&T) -> usize + Sync,
+    convert: impl Fn(T) -> U + Sync,
+) -> Vec<U> {
+    use rayon::prelude::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let words: Vec<AtomicU64> = (0..total.div_ceil(64))
+        .into_par_iter()
+        .map(|_| AtomicU64::new(0))
+        .collect();
+    parts.par_iter().for_each(|part| {
+        for item in part {
+            let ordinal = ordinal(item);
+            words[ordinal / 64].fetch_or(1 << (ordinal % 64), Ordering::Relaxed);
+        }
+    });
+    let words: Vec<u64> = words.into_par_iter().map(AtomicU64::into_inner).collect();
+    const BLOCK: usize = 4096;
+    let block_counts: Vec<usize> = words
+        .par_chunks(BLOCK)
+        .map(|block| block.iter().map(|word| word.count_ones() as usize).sum())
+        .collect();
+    let mut starts = Vec::with_capacity(words.len());
+    let mut rank = 0usize;
+    for (block, &count) in words.chunks(BLOCK).zip(&block_counts) {
+        let mut at = rank;
+        for word in block {
+            starts.push(at);
+            at += word.count_ones() as usize;
+        }
+        rank += count;
+    }
+    let count = rank;
+    let mut out: Vec<U> = Vec::with_capacity(count);
+    let slots = SharedInit::new(&mut out.spare_capacity_mut()[..count]);
+    parts.into_par_iter().for_each(|part| {
+        for item in part {
+            let ordinal = ordinal(&item);
+            let below = words[ordinal / 64] & ((1u64 << (ordinal % 64)) - 1);
+            let rank = starts[ordinal / 64] + below.count_ones() as usize;
+            // SAFETY: ordinals are unique across parts, so every rank is a
+            // distinct slot below `count`, written exactly once.
+            unsafe { slots.write(rank, convert(item)) };
+        }
+    });
+    // SAFETY: every one of the `count` marked ordinals wrote its slot.
+    unsafe { out.set_len(count) };
+    out
+}
+
+/// A hint to fetch the cache line holding `value`: for walks whose next
+/// reads are scattered but known a few steps ahead.
+#[inline(always)]
+pub fn prefetch_read<T: ?Sized>(value: &T) {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: a prefetch hint for a live reference; it never faults.
+    unsafe {
+        use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+        _mm_prefetch((value as *const T).cast::<i8>(), _MM_HINT_T0);
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = value;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
