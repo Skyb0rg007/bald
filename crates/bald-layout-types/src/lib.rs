@@ -910,7 +910,8 @@ mod placement_target_tests {
     #[cfg(target_pointer_width = "64")]
     fn grouping_adds_at_most_two_words_to_the_flat_layout() {
         // The predecessor's 71 flat fields occupied 2,040 bytes. Link-warning collection and branch
-        // optimizations added a Vec and two maps, and the ICF-folded set became a bitmap. Count those in the flat baseline so this guard
+        // optimizations added a Vec and two maps, the ICF-folded set became a bitmap, and GNU ld compatibility added
+        // dynamic, TLS and target fields. Count those in the flat baseline so this guard
         // still measures grouping padding rather than subsequent phase state.
         const ORIGINAL_FLAT_LAYOUT_SIZE: usize = 2_040;
         const FLAT_LAYOUT_SIZE: usize = ORIGINAL_FLAT_LAYOUT_SIZE
@@ -921,10 +922,18 @@ mod placement_target_tests {
             + std::mem::size_of::<(Vec<bald_aarch64_errata_types::Patch>, usize)>() // stubs, scalars
             + std::mem::size_of::<bald_folded_sections::FoldedSections>()
             + std::mem::size_of::<Option<MetadataSection<bald_sframe::Plan>>>() // sframe
+            + 2 * std::mem::size_of::<Option<OutputSectionId>>() // preinit_array_sec, interp_phdr
+            + 3 * std::mem::size_of::<u64>() // tls paddr, gnu_flags_1, arm_cpu_arch
+            + 2 * std::mem::size_of::<bool>() // mark_plt, arm_v7a
+            + std::mem::size_of::<bald_args_elf::CallNop>()
+            + std::mem::size_of::<bald_args_elf::ArmOptions>()
             - std::mem::size_of::<rustc_hash::FxHashSet<InputSectionId>>(); // icf_folded
         assert!(
             std::mem::size_of::<Layout<'static>>()
-                <= FLAT_LAYOUT_SIZE + 2 * std::mem::size_of::<usize>()
+                <= FLAT_LAYOUT_SIZE + 2 * std::mem::size_of::<usize>(),
+            "Layout is {} bytes against a flat budget of {}",
+            std::mem::size_of::<Layout<'static>>(),
+            FLAT_LAYOUT_SIZE
         );
     }
 
