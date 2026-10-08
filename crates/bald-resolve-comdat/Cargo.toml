@@ -10,6 +10,7 @@ rustc-hash.workspace = true
 hashbrown.workspace = true
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
+bald-parallel-write = { path = "../bald-parallel-write" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 
 [lints]

@@ -6575,6 +6575,7 @@ dependencies = [
  "anyhow",
  "bald-input-storage",
  "bald-input-types",
+ "bald-parallel-write",
  "bald-resolve-types",
  "hashbrown 0.15.5",
  "rayon",

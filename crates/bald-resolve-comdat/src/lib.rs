@@ -5,7 +5,8 @@ use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 use bald_input_storage::{ArenaAlloc, LinkStorage, par_collect_ok};
-use bald_input_types::{FileId, FileRef, SectionId};
+use bald_input_types::{ComdatGroupId, FileId, FileRef, SectionId};
+use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{NSHARDS, same_name};
 
 /// COMDAT group deduplication: for each GRP_COMDAT signature, the first file
@@ -53,10 +54,12 @@ pub fn dedup_comdats<'link>(
             let mut table: hashbrown::HashTable<(u64, u32), ArenaAlloc> =
                 hashbrown::HashTable::with_capacity_in(cap, ArenaAlloc::new(storage));
             let mut lost = Vec::new();
+            let mut ahead = Lookahead::new(files, sh);
             for (fi, obj) in files.iter().enumerate() {
                 let file = FileId::from_usize_unchecked(fi);
                 let (order, offsets) = (obj.comdat_order, obj.comdat_offsets);
                 for &gi in &order[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                    ahead.step();
                     let g = &obj.comdat_groups[gi.index()];
                     match table.entry(
                         g.confirm,
@@ -107,6 +110,84 @@ pub fn dedup_comdats<'link>(
             }),
     )
     .map(|masks| dedup_linkonce(files, masks))
+}
+
+/// Groups ahead of the shard walk whose descriptors are fetched.
+const GROUP_AHEAD: usize = 12;
+/// Files ahead whose headers are fetched; their shard rows and first order
+/// entries follow at half and a quarter of the distance.
+const FILE_AHEAD: usize = 8;
+
+/// A cursor over one shard's group occurrences, kept a fixed distance ahead
+/// of the deduplicating walk, whose scattered descriptor and per-file header
+/// reads are memory-latency bound.
+struct Lookahead<'a, 'link> {
+    files: &'a [FileRef<'link>],
+    shard: usize,
+    /// The file `rest` belongs to (`usize::MAX` before the first).
+    file: usize,
+    rest: &'link [ComdatGroupId],
+}
+
+impl<'a, 'link> Lookahead<'a, 'link> {
+    fn new(files: &'a [FileRef<'link>], shard: usize) -> Self {
+        let mut ahead = Self {
+            files,
+            shard,
+            file: usize::MAX,
+            rest: &[],
+        };
+        for _ in 0..GROUP_AHEAD {
+            ahead.step();
+        }
+        ahead
+    }
+
+    #[inline(always)]
+    fn step(&mut self) {
+        loop {
+            if let Some((gi, rest)) = self.rest.split_first() {
+                self.rest = rest;
+                if let Some(group) = self.files[self.file].comdat_groups.get(gi.index()) {
+                    prefetch_read(group);
+                }
+                return;
+            }
+            if !self.next_file() {
+                return;
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn next_file(&mut self) -> bool {
+        let file = self.file.wrapping_add(1);
+        let Some(obj) = self.files.get(file) else {
+            self.file = self.files.len();
+            return false;
+        };
+        let sh = self.shard;
+        if let Some(far) = self.files.get(file + FILE_AHEAD) {
+            prefetch_read(&far.comdat_order);
+            prefetch_read(&far.comdat_offsets);
+            prefetch_read(&far.comdat_groups);
+        }
+        if let Some(mid) = self.files.get(file + FILE_AHEAD / 2) {
+            prefetch_read(&mid.comdat_offsets[sh]);
+        }
+        if let Some(near) = self.files.get(file + FILE_AHEAD / 4)
+            && let Some(first) = near.comdat_order.get(near.comdat_offsets[sh] as usize)
+        {
+            prefetch_read(first);
+        }
+        let offsets = obj.comdat_offsets;
+        self.file = file;
+        self.rest = obj
+            .comdat_order
+            .get(offsets[sh] as usize..offsets[sh + 1] as usize)
+            .unwrap_or(&[]);
+        true
+    }
 }
 
 #[derive(Clone, Copy)]
