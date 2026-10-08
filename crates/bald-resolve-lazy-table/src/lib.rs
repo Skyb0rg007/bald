@@ -231,7 +231,12 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool>(
                         }
                     };
                     let (word, mask) = LazyTable::bloom_slot(meta.h);
-                    bloom[word].fetch_or(mask, Ordering::Relaxed);
+                    // Every shard sets bits in the one shared filter, and on
+                    // big links most are already set: test first, so the
+                    // lines stay shared instead of bouncing between cores.
+                    if bloom[word].load(Ordering::Relaxed) & mask == 0 {
+                        bloom[word].fetch_or(mask, Ordering::Relaxed);
+                    }
                     match table.entry(
                         meta.c,
                         |entry: &LazyEntry| {
