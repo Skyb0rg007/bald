@@ -611,6 +611,11 @@ pub fn precompute<'link>(
                             // Keep the metadata in the cached edge table too.
                             edge_writer.push(edge);
                         }
+                        // Records come in offset order, so over sorted
+                        // relocations (the norm) a forward cursor finds each
+                        // record's range without two binary searches.
+                        let sorted = relas.is_sorted_by_key(|r| r.r_offset);
+                        let mut cursor = 0usize;
                         for entry in bald_eh_frame_read::records_in(data, obj.big_endian) {
                             let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
                                 break;
@@ -618,10 +623,27 @@ pub fn precompute<'link>(
                             if record.format() != bald_eh_frame_read::Format::Dwarf32 {
                                 break;
                             }
-                            let lo =
-                                relas.partition_point(|r| (r.r_offset as usize) < record.offset());
-                            let hi =
-                                relas.partition_point(|r| (r.r_offset as usize) < record.end());
+                            let (lo, hi) = if sorted {
+                                let below = |cursor: &mut usize, bound: usize| {
+                                    while *cursor < relas.len()
+                                        && (relas[*cursor].r_offset as usize) < bound
+                                    {
+                                        *cursor += 1;
+                                    }
+                                    *cursor
+                                };
+                                (
+                                    below(&mut cursor, record.offset()),
+                                    below(&mut cursor, record.end()),
+                                )
+                            } else {
+                                (
+                                    relas.partition_point(|r| {
+                                        (r.r_offset as usize) < record.offset()
+                                    }),
+                                    relas.partition_point(|r| (r.r_offset as usize) < record.end()),
+                                )
+                            };
                             if record.is_cie() {
                                 // A CIE. Its only relocation is the personality
                                 // routine, reached through a `DW.ref.*` pointer in
