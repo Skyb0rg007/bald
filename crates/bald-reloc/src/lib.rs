@@ -63,6 +63,7 @@ pub fn build_global_flags(
         .par_iter()
         .enumerate()
         .map(|(g, glob)| {
+            prefetch_definition(files, &resolution.globals, g);
             let preempt = preemptible.contains(&GlobalId::from_usize_unchecked(g));
             let mut f = 0u8;
             match glob.def {
@@ -104,6 +105,25 @@ pub fn build_global_flags(
             f
         })
         .collect()
+}
+
+/// A walk over globals reads each section definition's input symbol behind
+/// its object's (scattered) symbol-table field: fetch that field 24 globals
+/// ahead and, once it is cached, the symbol 12 ahead.
+#[inline(always)]
+fn prefetch_definition(files: &[FileRef], globals: &[bald_resolve_types::Global], g: usize) {
+    let definition = |ahead: usize| match globals.get(g + ahead)?.def {
+        Definition::Section(reference) => Some((files.get(reference.file.index())?, reference)),
+        _ => None,
+    };
+    if let Some((object, _)) = definition(24) {
+        bald_parallel_write::prefetch_read(&object.symbols);
+    }
+    if let Some((object, reference)) = definition(12)
+        && let Some(symbol) = object.symbols.get(reference.sym.index())
+    {
+        bald_parallel_write::prefetch_read(symbol);
+    }
 }
 
 /// Does this global's resolved value slide with the image base? Decides

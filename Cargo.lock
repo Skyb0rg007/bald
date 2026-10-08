@@ -6325,6 +6325,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-parallel-write",
  "bald-reloc-scan",
  "bald-resolve-types",
  "rayon",
