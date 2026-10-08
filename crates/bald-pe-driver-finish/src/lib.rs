@@ -159,7 +159,9 @@ pub fn finish<'link>(
     .unzip();
     // A patch would leave the checksum, hashed timestamp, function order and
     // hot-patch padding stale: these links are always full.
+    // Patching knows x64 and ARM64 images only: a 32-bit link is full.
     let incremental = incremental
+        && !i386
         && !pe_args.release
         && !pe_args.repro
         && pe_args.order.is_empty()
@@ -271,6 +273,9 @@ pub fn finish<'link>(
         call_graph_profile_sort: pe_args.call_graph_profile_sort,
         call_graph_order: pe_args.call_graph_order.clone(),
         guard_cf: pe_args.guard_cf,
+        // lld-link's: on for x86 unless MinGW (GNU ld writes no table).
+        safe_seh: i386 && pe_args.lld_link && pe_args.safe_seh.unwrap_or(true),
+        no_seh: i386 && pe_args.no_seh,
         guard_longjmp: pe_args.guard_longjmp,
         guard_ehcont: pe_args.guard_ehcont,
         delay_load: pe_args.delay_load.clone(),

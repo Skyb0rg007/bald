@@ -236,7 +236,7 @@ pub fn load<'link>(
     datas = object_datas;
     // 32-bit x86 decorates C names with a leading underscore; the entry is
     // spelled so (see `i386_entry`).
-    let i386 = pe_args.machine == Some(bald_coff_types::IMAGE_FILE_MACHINE_I386)
+    let mut i386 = pe_args.machine == Some(bald_coff_types::IMAGE_FILE_MACHINE_I386)
         || datas.iter().any(|data| {
             bald_coff::is_coff(data)
                 && data.get(..2) == Some(&bald_coff_types::IMAGE_FILE_MACHINE_I386.to_le_bytes())
@@ -260,7 +260,12 @@ pub fn load<'link>(
         command_directives.extend(definition.directives.iter().cloned());
     }
     if !pe_args.delay_load.is_empty() {
-        command_directives.push("/include:__delayLoadHelper2".into());
+        // x86's helper is stdcall and decorated.
+        command_directives.push(if i386 {
+            "/include:___delayLoadHelper2@8".into()
+        } else {
+            "/include:__delayLoadHelper2".into()
+        });
     }
     for name in inputs::optional_includes(&pe_args.include_optional, &pe_args.include_glob, &datas)?
     {
@@ -321,6 +326,18 @@ pub fn load<'link>(
             &mut lto,
             &mut |name| timer.phase(name),
         )?;
+        // Only LLVM bitcode named no machine before: its objects do now.
+        if !i386
+            && objects
+                .iter()
+                .any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386)
+        {
+            i386 = true;
+            if !pe_args.no_entry {
+                entry = i386_entry(&entry, requested_entry == "_start", dll, pe_args.lld_link);
+                continue;
+            }
+        }
         if !dll && requested_entry == "_start" && !pe_args.driver_wdm {
             // Infer the CRT startup from application definitions, including
             // lazy archive symbols. Do this before discovering more CRT

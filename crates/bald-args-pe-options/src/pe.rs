@@ -67,6 +67,7 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
             state.pe.machine = Some(match required()?.to_ascii_lowercase().as_str() {
                 "x64" | "amd64" => 0x8664,
                 "arm64" => 0xaa64,
+                "x86" | "i386" => 0x14c,
                 other => bail!("unsupported PE machine: {other}"),
             })
         }
@@ -219,10 +220,10 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
         // These select existing invariants: relocatable images,
         // non-tail-merged sections, and deterministic input section ordering.
         "fixed" => state.pe.fixed = boolean(value)?,
-        "safeseh" => {
-            if boolean(value)? {
-                bail!("{arg} is not implemented");
-            }
+        "safeseh" => state.pe.safe_seh = Some(boolean(value)?),
+        "noseh" => {
+            no_value()?;
+            state.pe.no_seh = true;
         }
         "nxcompat" => state.pe.nx_compat = boolean(value)?,
         "dynamicbase" => state.pe.dynamic_base = Some(boolean(value)?),

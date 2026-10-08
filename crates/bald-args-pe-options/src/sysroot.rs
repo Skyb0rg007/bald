@@ -20,11 +20,11 @@ pub fn add_search_paths(pending: &Pending, state: &mut ParseState<'_>) {
         (None, Some(dir)) => PathBuf::from(dir),
         (None, None) => return,
     };
-    let arm64 = state.pe.machine == Some(0xaa64);
-    let (vc_arch, legacy_arch) = if arm64 {
-        ("arm64", "arm64")
-    } else {
-        ("x64", "amd64")
+    // x86's legacy directory is the library root itself.
+    let (vc_arch, legacy_arch) = match state.pe.machine {
+        Some(0xaa64) => ("arm64", "arm64"),
+        Some(0x14c) => ("x86", ""),
+        _ => ("x64", "amd64"),
     };
     let pe = &mut state.pe;
     // lld-link reads %LIB% only without /winsysroot.

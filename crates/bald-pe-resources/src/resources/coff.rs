@@ -258,7 +258,12 @@ pub(super) fn wrap(
         put16(
             &mut out,
             reloc_table + i * 10 + 8,
-            if machine == 0xaa64 { 2 } else { 3 },
+            // ADDR32NB: ARM64's 2, AMD64's 3, i386's 7 (DIR32NB).
+            match machine {
+                0xaa64 => 2,
+                0x14c => 7,
+                _ => 3,
+            },
         );
     }
     out[symbols..symbols + 8].copy_from_slice(b"$R000000");

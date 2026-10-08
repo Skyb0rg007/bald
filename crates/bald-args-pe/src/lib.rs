@@ -32,6 +32,10 @@ pub struct PeArgs {
     pub call_graph_profile_sort: bool,
     pub call_graph_order: Vec<bald_call_graph_types::NamedCallGraphEdge>,
     pub guard_cf: bool,
+    /// `/safeseh[:no]`; None is lld-link's default (on for x86 but MinGW).
+    pub safe_seh: Option<bool>,
+    /// `/noseh`: the image has no exception handlers (IMAGE_DLLCHARACTERISTICS_NO_SEH).
+    pub no_seh: bool,
     pub guard_longjmp: bool,
     pub guard_ehcont: bool,
     pub cet_compat: bool,
@@ -173,6 +177,8 @@ impl Default for PeArgs {
             call_graph_profile_sort: true,
             call_graph_order: Vec::new(),
             guard_cf: false,
+            safe_seh: None,
+            no_seh: false,
             guard_longjmp: false,
             guard_ehcont: false,
             cet_compat: false,

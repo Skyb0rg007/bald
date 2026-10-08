@@ -100,8 +100,19 @@ pub fn reserve<'a>(
                 let Some(&import) = imported.get(object.symbol_name(symbol)) else {
                     continue;
                 };
+                // i386's absolute and relative words.
+                let i386 = matches!(
+                    reloc.rtype,
+                    bald_coff_types::IMAGE_REL_I386_DIR32 | bald_coff_types::IMAGE_REL_I386_REL32
+                );
                 let bits = match (prepared.arm64, reloc.rtype) {
                     (_, 0) => continue,
+                    _ if prepared.i386 && i386 => 32,
+                    _ if prepared.i386 => bail!(
+                        "{}: auto-import of `{import}` uses unsupported i386 relocation type {:#x}",
+                        object.name,
+                        reloc.rtype
+                    ),
                     (false, IMAGE_REL_AMD64_ADDR64) | (true, IMAGE_REL_ARM64_ADDR64) => 64,
                     (
                         false,

@@ -659,8 +659,29 @@ bytes at its address.
 
 ## PE/COFF
 
-x86-64 and ARM64 PE32+ executables and DLLs from COFF objects, import
-libraries and static archives.
+x86-64 and ARM64 PE32+ executables and DLLs, and 32-bit x86 (i386) PE32
+ones, from COFF objects, import libraries and static archives.
+
+### 32-bit x86
+
+- i386 is chosen by `-m i386pe`, `/machine:x86`, or the first i386 object
+  (LLVM bitcode included). The image is PE32: 4-byte import tables, `jmp
+  [abs32]` thunks with HIGHLOW base relocations, and IMAGE_REL_I386
+  relocations (including the SECTION/SECREL/DIR32NB ones debug info uses).
+- C names carry the leading underscore. GNU-style links default the entry to
+  `_mainCRTStartup`/`_DllMainCRTStartup@12` and take `-e` verbatim;
+  lld-link-style links decorate `/entry`. DLL exports use C names;
+  `--kill-at`, `--add-stdcall-alias` and `--enable/--disable-stdcall-fixup`
+  are supported. Image bases follow ld (0x400000, 0x10000000, auto base from
+  0x61500000) and large-address-aware is off unless asked for.
+- MinGW C++ programs and DLLs (constructors, TLS, exceptions via crtend's
+  `.eh_frame` terminator, auto-import pseudo-relocations) run under Wine as
+  GNU ld's do.
+- lld-link mode: `/safeseh` (lld's x86 default) builds the SafeSEH table from
+  `.sxdata` and refuses objects without `@feat.00` bit 0; images without
+  SafeSEH data set NO_SEH, as does `/noseh`. Delayed imports use x86 thunks
+  and `___delayLoadHelper2@8`; PDBs, resources and LTO work.
+  `/incremental` is ignored for i386.
 
 ### Linking
 

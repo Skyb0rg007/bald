@@ -283,10 +283,18 @@ pub fn write_delay_imports(
     let Some(layout) = prepared.delay_layout else {
         return Ok(Vec::new());
     };
-    let helper = symbols
-        .definitions
-        .get(b"__delayLoadHelper2".as_slice())
-        .context("undefined delay import helper __delayLoadHelper2")?;
+    // The helper is stdcall on x86: `___delayLoadHelper2@8`.
+    let helper_name: &[u8] = if prepared.i386 {
+        b"___delayLoadHelper2@8"
+    } else {
+        b"__delayLoadHelper2"
+    };
+    let helper = symbols.definitions.get(helper_name).with_context(|| {
+        format!(
+            "undefined delay import helper {}",
+            String::from_utf8_lossy(helper_name)
+        )
+    })?;
     let rva = |id: bald_pe_write_types::OutputSectionId, offset| {
         prepared.outsecs[id.index()].rva + offset
     };
@@ -326,25 +334,25 @@ pub fn finish(
 ) {
     // /GUARD:CF marks the image, but the loader reads the guard tables from
     // the load configuration: without one, the protection never starts.
-    if opts.guard_cf
-        && !symbols
-            .definitions
-            .contains_key(b"_load_config_used".as_slice())
-    {
+    // i386's C name for the load configuration has one more underscore.
+    let load_config_name: &[u8] = if prepared.i386 {
+        b"__load_config_used"
+    } else {
+        b"_load_config_used"
+    };
+    if opts.guard_cf && !symbols.definitions.contains_key(load_config_name) {
         warnings.push("Control Flow Guard is enabled but '_load_config_used' is missing".into());
     }
     if let Some(flags) = opts.dependent_load_flags {
-        let load_config = symbols
-            .definitions
-            .get(b"_load_config_used".as_slice())
-            .map(|def| {
-                let section = &prepared.outsecs[def.out.index()];
-                (section.file_off + def.rva - section.rva) as usize
-            });
+        let load_config = symbols.definitions.get(load_config_name).map(|def| {
+            let section = &prepared.outsecs[def.out.index()];
+            (section.file_off + def.rva - section.rva) as usize
+        });
         warnings.extend(bald_pe_write_headers::write_dependent_load_flags(
             file,
             load_config,
             flags,
+            prepared.i386,
         ));
     }
     if opts.repro {

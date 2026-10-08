@@ -457,13 +457,14 @@ pub fn write_reproducible_timestamp(file: &mut [u8], debug_entries: &[usize]) {
     }
 }
 
-/// `/DEPENDENTLOADFLAG`: set the 64-bit load configuration's
-/// DependentLoadFlags (offset 0x4E), given the structure's file offset.
-/// Returns lld-link's warning when there is nothing to set it in.
+/// `/DEPENDENTLOADFLAG`: set the load configuration's DependentLoadFlags
+/// (offset 0x4E, or 0x36 in a 32-bit image's), given the structure's file
+/// offset. Returns lld-link's warning when there is nothing to set it in.
 pub fn write_dependent_load_flags(
     file: &mut [u8],
     load_config: Option<usize>,
     flags: u16,
+    pe32: bool,
 ) -> Option<String> {
     let Some(at) = load_config else {
         return Some("_load_config_used not found, /dependentloadflag will have no effect".into());
@@ -471,8 +472,9 @@ pub fn write_dependent_load_flags(
     let size = file
         .get(at..at + 4)
         .map_or(0, |size| u32::from_le_bytes(size.try_into().unwrap()));
-    match file.get_mut(at + 0x4e..at + 0x50) {
-        Some(field) if size >= 0x50 => {
+    let offset = if pe32 { 0x36 } else { 0x4e };
+    match file.get_mut(at + offset..at + offset + 2) {
+        Some(field) if size as usize >= offset + 2 => {
             field.copy_from_slice(&flags.to_le_bytes());
             None
         }

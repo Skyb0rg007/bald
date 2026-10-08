@@ -29,8 +29,11 @@ pub fn function_padding(
     let padding = match pe_args.function_pad_min {
         None => 0,
         Some(u32::MAX) => {
+            // lld-link's hot-patch padding: x86's `mov edi, edi` is 5.
             if arm64 {
                 8
+            } else if machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
+                5
             } else {
                 6
             }

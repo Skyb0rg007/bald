@@ -253,6 +253,11 @@ pub struct PeOptions {
     pub call_graph_profile_sort: bool,
     pub call_graph_order: Vec<bald_call_graph_types::NamedCallGraphEdge>,
     pub guard_cf: bool,
+    /// x86 `/safeseh`: every object SafeSEH-compatible, and its handlers in
+    /// the load configuration's table.
+    pub safe_seh: bool,
+    /// x86 `/noseh`.
+    pub no_seh: bool,
     pub guard_longjmp: bool,
     pub guard_ehcont: bool,
     pub delay_load: Vec<String>,
@@ -337,6 +342,8 @@ impl Default for PeOptions {
             require_entry: false,
             call_graph_profile_sort: true,
             call_graph_order: Vec::new(),
+            safe_seh: false,
+            no_seh: false,
             guard_cf: false,
             guard_longjmp: false,
             guard_ehcont: false,

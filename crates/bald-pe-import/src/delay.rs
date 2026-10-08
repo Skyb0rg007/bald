@@ -1,4 +1,5 @@
-//! PE32+ delayed imports and architecture-specific resolver thunks.
+//! Delayed imports and architecture-specific resolver thunks: PE32+ for
+//! x64 and ARM64, PE32 for i386 (lld-link's x86 thunks).
 mod arm64;
 use super::{Needed, group};
 use anyhow::{Context, Result, ensure};
@@ -6,6 +7,8 @@ use rustc_hash::FxHashMap;
 
 pub struct Plan {
     pub arm64: bool,
+    /// A 32-bit x86 image: 4-byte slots, absolute operands, no unwind data.
+    pub i386: bool,
     pub size: u64,
     pub directory_size: u64,
     pub text_size: u64,
@@ -29,7 +32,8 @@ struct Import {
     thunk: u64,
 }
 
-pub fn plan(needed: &[Needed], arm64: bool) -> Result<Plan> {
+pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
+    let word = if i386 { 4 } else { 8 };
     let groups = group(needed);
     let directory_size = if groups.is_empty() {
         0
@@ -45,15 +49,17 @@ pub fn plan(needed: &[Needed], arm64: bool) -> Result<Plan> {
     let mut dlls = Vec::new();
     for (i, (name, imports)) in groups.into_iter().enumerate() {
         let module = size;
-        size += 8;
+        size += word;
         let iat = size;
-        size += (imports.len() as u64 + 1) * 8;
+        size += (imports.len() as u64 + 1) * word;
         let int = size;
-        size += (imports.len() as u64 + 1) * 8;
+        size += (imports.len() as u64 + 1) * word;
         text_size = (text_size + 15) & !15;
         let resolver = text_size;
         text_size += if arm64 {
             arm64::resolver()
+        } else if i386 {
+            tail_merge_x86()
         } else {
             resolver_code()
         }
@@ -61,7 +67,7 @@ pub fn plan(needed: &[Needed], arm64: bool) -> Result<Plan> {
         .len() as u64;
         let mut entries = Vec::new();
         for (j, needed) in imports.into_iter().enumerate() {
-            slots.insert(needed.symbol.clone(), iat + j as u64 * 8);
+            slots.insert(needed.symbol.clone(), iat + j as u64 * word);
             let name_off = size;
             if !needed.by_ordinal {
                 size += (needed.name.len() as u64 + 3 + 1) & !1;
@@ -96,6 +102,7 @@ pub fn plan(needed: &[Needed], arm64: bool) -> Result<Plan> {
     );
     Ok(Plan {
         arm64,
+        i386,
         size,
         directory_size,
         text_size,
@@ -128,9 +135,12 @@ pub fn write(
     let mut base_relocations = Vec::new();
     let (resolver, desc_patch, helper_patch) = if plan.arm64 {
         arm64::resolver()
+    } else if plan.i386 {
+        tail_merge_x86()
     } else {
         resolver_code()
     };
+    let word = if plan.i386 { 4usize } else { 8 };
     if plan.arm64 {
         for word in text.as_chunks_mut::<4>().0 {
             word.copy_from_slice(&0xd4200020u32.to_le_bytes());
@@ -163,6 +173,15 @@ pub fn write(
                 0,
             )?;
             arm64::address(&mut text, start + helper_patch, text_rva, helper_rva, 17)?;
+        } else if plan.i386 {
+            // push offset descriptor: an address, moved with the image.
+            put32(
+                &mut text,
+                start + desc_patch,
+                image_base + data_rva + dll.descriptor,
+            )?;
+            base_relocations.push((text_rva + (start + desc_patch) as u64, 3));
+            rel32(&mut text, start + helper_patch, text_rva, helper_rva)?;
         } else {
             rel32(
                 &mut text,
@@ -172,22 +191,27 @@ pub fn write(
             )?;
             rel32(&mut text, start + helper_patch, text_rva, helper_rva)?;
         }
-        pdata.extend_from_slice(&u32::try_from(text_rva + dll.resolver)?.to_le_bytes());
-        if !plan.arm64 {
+        if !plan.i386 {
+            pdata.extend_from_slice(&u32::try_from(text_rva + dll.resolver)?.to_le_bytes());
+        }
+        if !plan.arm64 && !plan.i386 {
             pdata.extend_from_slice(
                 &u32::try_from(text_rva + dll.resolver + resolver.len() as u64)?.to_le_bytes(),
             );
         }
-        pdata.extend_from_slice(&u32::try_from(xdata_rva)?.to_le_bytes());
+        if !plan.i386 {
+            pdata.extend_from_slice(&u32::try_from(xdata_rva)?.to_le_bytes());
+        }
         for (i, import) in dll.imports.iter().enumerate() {
-            let slot = dll.iat + i as u64 * 8;
+            let slot = dll.iat + (i * word) as u64;
             let ptr = image_base
                 .checked_add(text_rva + import.thunk)
                 .context("delay IAT address overflow")?;
-            data[slot as usize..slot as usize + 8].copy_from_slice(&ptr.to_le_bytes());
-            base_relocations.push((data_rva + slot, 10)); // IMAGE_REL_BASED_DIR64
+            data[slot as usize..slot as usize + word].copy_from_slice(&ptr.to_le_bytes()[..word]);
+            // IMAGE_REL_BASED_HIGHLOW, or DIR64.
+            base_relocations.push((data_rva + slot, if plan.i386 { 3 } else { 10 }));
             let lookup = if import.needed.by_ordinal {
-                1u64 << 63 | u64::from(import.needed.hint)
+                1u64 << (word * 8 - 1) | u64::from(import.needed.hint)
             } else {
                 let at = import.name_off as usize;
                 data[at..at + 2].copy_from_slice(&import.needed.hint.to_le_bytes());
@@ -195,8 +219,8 @@ pub fn write(
                     .copy_from_slice(import.needed.name.as_bytes());
                 data_rva + import.name_off
             };
-            let int = (dll.int + i as u64 * 8) as usize;
-            data[int..int + 8].copy_from_slice(&lookup.to_le_bytes());
+            let int = dll.int as usize + i * word;
+            data[int..int + word].copy_from_slice(&lookup.to_le_bytes()[..word]);
             let at = import.thunk as usize;
             if plan.arm64 {
                 arm64::thunk(
@@ -206,6 +230,12 @@ pub fn write(
                     data_rva + slot,
                     text_rva + dll.resolver,
                 )?;
+            } else if plan.i386 {
+                // mov eax, offset slot; jmp tailMerge
+                text[at..at + 10].copy_from_slice(&[0xb8, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0]);
+                put32(&mut text, at + 1, image_base + data_rva + slot)?;
+                base_relocations.push((text_rva + at as u64 + 1, 3));
+                rel32(&mut text, at + 6, text_rva, text_rva + dll.resolver)?;
             } else {
                 text[at..at + 12]
                     .copy_from_slice(&[0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0]); // lea rax, IAT; jmp resolver
@@ -218,6 +248,8 @@ pub fn write(
     // saves need no unwind entries; ALLOC_LARGE uses two unwind-code slots.
     let xdata = if plan.arm64 {
         arm64::UNWIND.to_vec()
+    } else if plan.i386 {
+        Vec::new()
     } else {
         vec![1, 7, 2, 0, 7, 1, 17, 0]
     };
@@ -268,5 +300,19 @@ fn resolver_code() -> (Vec<u8>, usize, usize) {
         code.extend_from_slice(&[rex, 0x8b, modrm, 0x24, off]);
     }
     code.extend_from_slice(&[0x48, 0x81, 0xc4, 0x88, 0, 0, 0, 0xff, 0xe0]); // add rsp,136; jmp rax
+    (code, desc, helper)
+}
+
+/// lld-link's x86 `__tailMerge_<dll>`: keep the fastcall registers across
+/// `___delayLoadHelper2@8(descriptor, slot)` and jump to what it bound.
+fn tail_merge_x86() -> (Vec<u8>, usize, usize) {
+    // push ecx; push edx; push eax (the slot); push offset descriptor
+    let mut code = vec![0x51, 0x52, 0x50, 0x68];
+    let desc = code.len();
+    code.extend_from_slice(&[0; 4]);
+    code.push(0xe8); // call ___delayLoadHelper2@8
+    let helper = code.len();
+    code.extend_from_slice(&[0; 4]);
+    code.extend_from_slice(&[0x5a, 0x59, 0xff, 0xe0]); // pop edx; pop ecx; jmp eax
     (code, desc, helper)
 }

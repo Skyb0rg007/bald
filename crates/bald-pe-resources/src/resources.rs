@@ -100,7 +100,11 @@ pub fn build(
     command
         .arg(format!(
             "/MACHINE:{}",
-            if machine == 0xaa64 { "ARM64" } else { "X64" }
+            match machine {
+                0xaa64 => "ARM64",
+                0x14c => "X86",
+                _ => "X64",
+            }
         ))
         .arg(format!("/OUT:{}", output.display()))
         .args(&inputs);

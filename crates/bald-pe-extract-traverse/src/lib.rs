@@ -88,6 +88,8 @@ pub fn extract<'a>(
         // routinely ship main in a static library).
         eager.undefined.push(names.intern(entry.as_bytes()));
         eager.undefined.push(names.intern(b"_load_config_used"));
+        // i386's C name for it has one more underscore.
+        eager.undefined.push(names.intern(b"__load_config_used"));
         eager.undefined.extend(export_roots.iter().cloned());
         eager.undefined.extend(alternate_roots.iter().cloned());
 

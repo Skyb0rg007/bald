@@ -22,28 +22,35 @@ struct Table {
     values: Vec<u32>,
 }
 pub struct Security {
-    tables: [Table; 4],
+    tables: [Table; 5],
     flags: u64,
+    /// x86: set IMAGE_DLLCHARACTERISTICS_NO_SEH (see `no_seh`).
+    safe_seh: bool,
 }
-const TABLE_NAMES: [&[u8]; 4] = [
+const TABLE_NAMES: [&[u8]; 5] = [
     b"__guard_fids_table",
     b"__guard_iat_table",
     b"__guard_longjmp_table",
     b"__guard_eh_cont_table",
+    // x86 SafeSEH: the exception handlers `.sxdata` names, as lld-link
+    // gives the load configuration them (C names, decorated).
+    b"___safe_se_handler_table",
 ];
-const COUNT_NAMES: [&[u8]; 4] = [
+const COUNT_NAMES: [&[u8]; 5] = [
     b"__guard_fids_count",
     b"__guard_iat_count",
     b"__guard_longjmp_count",
     b"__guard_eh_cont_count",
+    b"___safe_se_handler_count",
 ];
+const SAFE_SEH: usize = 4;
 
 pub fn reserve(
     objects: &[CoffObject<'_>],
     prepared: &mut Prepared<'_>,
     opts: &PeOptions,
 ) -> Result<Security> {
-    let mut tables: [Table; 4] = std::array::from_fn(|_| Table {
+    let mut tables: [Table; 5] = std::array::from_fn(|_| Table {
         entries: Vec::new(),
         out: None,
         offset: 0,
@@ -53,13 +60,37 @@ pub fn reserve(
         .par_iter()
         .enumerate()
         .map(|(oi, object)| {
-            let mut entries: [Vec<Target>; 4] = std::array::from_fn(|_| Vec::new());
+            let mut entries: [Vec<Target>; 5] = std::array::from_fn(|_| Vec::new());
             let features = object
                 .symbols
                 .iter()
                 .filter(|s| object.symbol_name(s) == b"@feat.00")
                 .fold(0, |features, s| features | s.value);
             let (cf, ehcont) = (features & 0x800 != 0, features & 0x4000 != 0);
+            if opts.safe_seh {
+                ensure!(
+                    features & 1 != 0,
+                    "/safeseh: {} is not compatible with SEH",
+                    object.name
+                );
+                for (si, section) in object.sections.iter().enumerate() {
+                    if object.section_name_at(si) == b".sxdata" {
+                        for bytes in object.section_data(section).as_chunks::<4>().0 {
+                            let index = u32::from_le_bytes(*bytes);
+                            ensure!(
+                                (index as usize) < object.symbols.len(),
+                                "{}: .sxdata names symbol {index} past the table",
+                                object.name
+                            );
+                            entries[SAFE_SEH].push(Target::Input(
+                                oi,
+                                SymbolId::from_u32(index),
+                                true,
+                            ));
+                        }
+                    }
+                }
+            }
             if !opts.guard_cf {
                 return Ok((cf, entries));
             }
@@ -130,6 +161,14 @@ pub fn reserve(
             table.entries.extend(entries);
         }
     }
+    if opts.safe_seh && !tables[SAFE_SEH].entries.is_empty() {
+        let size = u64::try_from(tables[SAFE_SEH].entries.len())?
+            .checked_mul(4)
+            .context("SafeSEH table size overflows u64")?;
+        let (index, offset) = bald_pe_image_layout::layout::reserve_rdata(prepared, size)?;
+        tables[SAFE_SEH].out = Some(index);
+        tables[SAFE_SEH].offset = offset;
+    }
     if opts.guard_cf {
         tables[0]
             .entries
@@ -141,7 +180,7 @@ pub fn reserve(
                     .push(Target::Named(export.target.as_bytes().to_vec()));
             }
         }
-        for table in &mut tables {
+        for table in &mut tables[..SAFE_SEH] {
             if table.entries.is_empty() {
                 continue;
             }
@@ -154,6 +193,7 @@ pub fn reserve(
         }
     }
     Ok(Security {
+        safe_seh: opts.safe_seh,
         tables,
         flags: if opts.guard_cf {
             0x500
@@ -219,6 +259,10 @@ impl Security {
                 );
             }
         }
+        if !self.safe_seh {
+            symbols.absolutes.remove(TABLE_NAMES[SAFE_SEH]);
+            symbols.absolutes.remove(COUNT_NAMES[SAFE_SEH]);
+        }
         symbols.absolutes.entry(b"__enclave_config").or_insert(0);
         symbols.absolutes.insert(b"__guard_flags", self.flags);
         Ok(())
@@ -258,12 +302,28 @@ fn named(
     }
 }
 
+impl Security {
+    /// lld-link's IMAGE_DLLCHARACTERISTICS_NO_SEH under `/safeseh`: no
+    /// handler, or no load configuration to point the loader at them.
+    pub fn no_seh(&self, symbols: &Symbols<'_>) -> bool {
+        self.safe_seh
+            && (self.tables[SAFE_SEH].values.is_empty()
+                || !symbols
+                    .definitions
+                    .contains_key(b"__load_config_used".as_slice()))
+    }
+}
+
 pub fn load_config(
     file: &[u8],
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
 ) -> Result<[u64; 2]> {
-    let Some(def) = symbols.definitions.get(b"_load_config_used".as_slice()) else {
+    // i386's C name for it has one more underscore.
+    let Some(def) = [b"_load_config_used".as_slice(), b"__load_config_used"]
+        .iter()
+        .find_map(|name| symbols.definitions.get(name))
+    else {
         return Ok([0, 0]);
     };
     let section = &prepared.outsecs[def.out.index()];

@@ -70,16 +70,17 @@ pub fn plan<'a>(
             needed.dll
         );
     }
+    // A PE32 image's lookup and address entries are 4 bytes.
+    let i386 = objects
+        .iter()
+        .any(|o| o.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386);
     let delay = import::delay::plan(
         &delayed,
         objects
             .first()
             .is_some_and(|o| o.header.machine == IMAGE_FILE_MACHINE_ARM64),
+        i386,
     )?;
-    // A PE32 image's lookup and address entries are 4 bytes.
-    let i386 = objects
-        .iter()
-        .any(|o| o.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386);
     let mut idata = import::plan(&needed, if i386 { 4 } else { 8 })?;
     let mixed_out = merge_traditional_imports(sections, &needed, &mut idata)?;
     Ok(ImportPlan {

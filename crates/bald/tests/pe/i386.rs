@@ -1,0 +1,214 @@
+//! 32-bit x86 (PE32) links in lld-link's style: SafeSEH, the PDB, delayed
+//! imports and LTO, each against what lld-link writes.
+
+use bald_test_support_pe::pe::{P, has, pe_command, readobj, run};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const TARGET: &str = "i686-pc-windows-msvc";
+const KERNEL32: &str = "/usr/i686-w64-mingw32/lib/libkernel32.a";
+
+fn tools() -> bool {
+    let ready = [
+        "clang",
+        "lld-link",
+        "llvm-readobj",
+        "llvm-mc",
+        "llvm-pdbutil",
+        "llvm-dlltool",
+    ]
+    .into_iter()
+    .all(has)
+        && Path::new(KERNEL32).exists();
+    if !ready {
+        eprintln!("skipping: clang/lld-link/LLVM tools or i686 mingw-w64 libraries missing");
+    }
+    ready
+}
+
+/// bald in lld-link's syntax, with the console defaults the tests share.
+fn bald_link(t: &P, out: &str, flags: &[&str], inputs: &[&Path]) -> PathBuf {
+    let image = t.path(out);
+    run(Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "/subsystem:console", "/nodefaultlib"])
+        .args(flags)
+        .arg(format!("/out:{}", image.display()))
+        .args(inputs));
+    image
+}
+
+/// The exit status under the PE runner, when there is one.
+fn exit_code(t: &P, image: &Path) -> Option<i32> {
+    let mut command = pe_command(image)?;
+    Some(
+        command
+            .env("WINEPREFIX", t.path("wineprefix"))
+            .output()
+            .unwrap()
+            .status
+            .code()
+            .unwrap(),
+    )
+}
+
+const PROGRAM: &str = "__declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
+     __declspec(dllimport) int __stdcall lstrlenA(const char *);\n\
+     static const char *msg = \"hello\";\nint counter = 40;\n\
+     void __cdecl entry(void) { ExitProcess(counter + lstrlenA(msg) - 3); }\n";
+
+#[test]
+fn a_freestanding_program_runs_and_its_pdb_names_real_addresses() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(TARGET, "m.c", PROGRAM, &["-g", "-gcodeview"]);
+    let kernel32 = Path::new(KERNEL32);
+    // `/entry:entry` names `_entry`; the image is PE32.
+    let image = bald_link(
+        &t,
+        "m.exe",
+        &[
+            "/entry:entry",
+            "/safeseh:no",
+            "/debug",
+            &format!("/pdb:{}", t.path("m.pdb").display()),
+        ],
+        &[&object, kernel32],
+    );
+    assert!(readobj(&["--file-headers"], &image).contains("Magic: 0x10B"));
+    if let Some(code) = exit_code(&t, &image) {
+        assert_eq!(code, 42);
+    }
+    // The debug records' SECTION/SECREL relocations are applied.
+    let symbols = run(Command::new("llvm-pdbutil")
+        .args(["dump", "-symbols"])
+        .arg(t.path("m.pdb")));
+    let entry = symbols
+        .lines()
+        .skip_while(|l| !l.contains("S_GPROC32"))
+        .nth(1)
+        .unwrap();
+    assert!(entry.contains("addr = 0001:0000"), "{symbols}");
+    // A GNU import library's objects carry no SafeSEH mark, so /safeseh
+    // (lld-link's x86 default) refuses them, as lld-link does.
+    let refused = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args([
+            "--no-fork",
+            "/subsystem:console",
+            "/nodefaultlib",
+            "/entry:entry",
+        ])
+        .arg(format!("/out:{}", t.path("refused.exe").display()))
+        .arg(&object)
+        .arg(kernel32)
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("is not compatible with SEH"));
+}
+
+#[test]
+fn safeseh_tables_list_each_objects_handlers() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    std::fs::write(
+        t.path("seh.s"),
+        "  .text\n  .def @feat.00; .scl 3; .type 0; .endef\n  .globl @feat.00\n  .set @feat.00, 1\n\
+         \x20 .globl _entry\n_entry:\n  ret\n  .def _handler2; .scl 3; .type 32; .endef\n_handler2:\n  ret\n\
+         \x20 .def _handler1; .scl 3; .type 32; .endef\n_handler1:\n  ret\n\
+         \x20 .safeseh _handler1\n  .safeseh _handler2\n  .data\n  .globl __load_config_used\n  .p2align 2\n\
+         __load_config_used:\n  .long 72\n  .fill 60, 1, 0\n  .long ___safe_se_handler_table\n\
+         \x20 .long ___safe_se_handler_count\n",
+    )
+    .unwrap();
+    run(Command::new("llvm-mc")
+        .args(["-triple", TARGET, "-filetype=obj"])
+        .arg(t.path("seh.s"))
+        .arg("-o")
+        .arg(t.path("seh.obj")));
+    let ours = bald_link(&t, "seh.exe", &["/entry:entry"], &[&t.path("seh.obj")]);
+    let theirs = t.path("lld.exe");
+    run(Command::new("lld-link")
+        .args(["/entry:entry", "/subsystem:console", "/nodefaultlib"])
+        .arg(format!("/out:{}", theirs.display()))
+        .arg(t.path("seh.obj")));
+    let table = |image: &Path| -> (Vec<String>, bool) {
+        let dump = readobj(&["--file-headers", "--coff-load-config"], image);
+        let entries = dump
+            .lines()
+            .skip_while(|l| !l.starts_with("SEHTable"))
+            .skip(1)
+            .take_while(|l| !l.starts_with(']'))
+            .map(|l| l.trim().to_string())
+            .collect();
+        (entries, dump.contains("IMAGE_DLL_CHARACTERISTICS_NO_SEH"))
+    };
+    let (entries, no_seh) = table(&ours);
+    assert_eq!(entries.len(), 2);
+    assert!(!no_seh);
+    assert_eq!(table(&ours), table(&theirs));
+}
+
+#[test]
+fn delayed_imports_and_lto() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_target(
+        TARGET,
+        "dl.c",
+        "typedef void *HMODULE;\ntypedef int (__stdcall *FARPROC)(void);\n\
+         __declspec(dllimport) HMODULE __stdcall LoadLibraryA(const char *);\n\
+         __declspec(dllimport) FARPROC __stdcall GetProcAddress(HMODULE, const char *);\n\
+         __declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
+         __declspec(dllimport) int __stdcall StrToIntA(const char *);\n\
+         typedef struct { unsigned attrs, name, module, iat, int_, bound, unload, stamp; } Descr;\n\
+         extern char __ImageBase;\n\
+         FARPROC __stdcall __delayLoadHelper2(const Descr *d, FARPROC *slot) {\n\
+           char *base = &__ImageBase;\n  HMODULE *module = (HMODULE *)(base + d->module);\n\
+           if (!*module) *module = LoadLibraryA(base + d->name);\n\
+           unsigned index = (unsigned)(slot - (FARPROC *)(base + d->iat));\n\
+           unsigned *names = (unsigned *)(base + d->int_);\n\
+           FARPROC f = GetProcAddress(*module, base + names[index] + 2);\n  *slot = f;\n  return f;\n}\n\
+         void __cdecl entry(void) { ExitProcess(StrToIntA(\"42\")); }\n",
+    );
+    std::fs::write(
+        t.path("sh.def"),
+        "LIBRARY shlwapi.dll\nEXPORTS\n  StrToIntA@4\n",
+    )
+    .unwrap();
+    run(Command::new("llvm-dlltool")
+        .args(["-m", "i386", "-k", "-d"])
+        .arg(t.path("sh.def"))
+        .arg("-l")
+        .arg(t.path("sh.lib")));
+    let kernel32 = Path::new(KERNEL32);
+    let image = bald_link(
+        &t,
+        "dl.exe",
+        &["/entry:entry", "/safeseh:no", "/delayload:shlwapi.dll"],
+        &[&object, &t.path("sh.lib"), kernel32],
+    );
+    let imports = readobj(&["--coff-imports"], &image);
+    assert!(
+        imports.contains("DelayImport") && imports.contains("StrToIntA"),
+        "{imports}"
+    );
+    if let Some(code) = exit_code(&t, &image) {
+        assert_eq!(code, 42);
+    }
+    // LLVM bitcode alone names the machine, and so the entry's decoration.
+    let bitcode = t.cc_flags(TARGET, "lto.c", PROGRAM, &["-flto"]);
+    let image = bald_link(
+        &t,
+        "lto.exe",
+        &["/entry:entry", "/safeseh:no"],
+        &[&bitcode, kernel32],
+    );
+    if let Some(code) = exit_code(&t, &image) {
+        assert_eq!(code, 42);
+    }
+}

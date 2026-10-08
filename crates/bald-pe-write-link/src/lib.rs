@@ -290,7 +290,12 @@ fn link_output<'a>(
                     dynamic_base: opts.dynamic_base,
                     nx_compat: opts.nx_compat,
                     high_entropy_va: opts.high_entropy_va,
-                    dll_characteristics: opts.dll_characteristics,
+                    dll_characteristics: opts.dll_characteristics
+                        | if opts.no_seh || security.no_seh(&symbols) {
+                            0x0400
+                        } else {
+                            0
+                        },
                     file_alignment: opts.file_alignment,
                     section_alignment: opts.section_alignment,
                     stack_reserve: opts.stack_reserve,

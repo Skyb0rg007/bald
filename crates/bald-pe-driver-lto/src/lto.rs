@@ -136,6 +136,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             let machine = match triple.split('-').next() {
                 Some("x86_64") => bald_coff_types::IMAGE_FILE_MACHINE_AMD64,
                 Some("aarch64") => bald_coff_types::IMAGE_FILE_MACHINE_ARM64,
+                Some("i386" | "i486" | "i586" | "i686") => bald_coff_types::IMAGE_FILE_MACHINE_I386,
                 _ => bail!("{name}: unsupported PE LLVM target `{triple}`"),
             };
             let summary = summary(machine, metadata)?;

@@ -11,6 +11,9 @@ use bald_coff_types::{
     IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECTION, IMAGE_SCN_CNT_CODE,
     IMAGE_SYM_CLASS_EXTERNAL, is_codeview_type_section,
 };
+use bald_coff_types::{
+    IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_DIR32NB, IMAGE_REL_I386_SECREL, IMAGE_REL_I386_SECTION,
+};
 use bald_output_field::Field;
 use bald_pdb_model::{C13Patch, Module, PublicSymbol};
 use bald_pe_comdat::{Comdat, comdat_info};
@@ -373,7 +376,8 @@ fn relocate_debug_section(
             .context("debug relocation target precedes its PE section")?;
         match (object.header.machine, reloc.rtype) {
             (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_SECREL)
-            | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_SECREL) => {
+            | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_SECREL)
+            | (IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_SECREL) => {
                 let mut field = relocation_field::<4>(debug, at, &object.name, "SECREL")?;
                 let addend = field.read_signed_le();
                 let value = u32::try_from(i128::from(section_offset) + i128::from(addend))
@@ -381,7 +385,8 @@ fn relocate_debug_section(
                 field.write_le(value);
             }
             (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_SECTION)
-            | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_SECTION) => {
+            | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_SECTION)
+            | (IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_SECTION) => {
                 let mut field = relocation_field::<2>(debug, at, &object.name, "SECTION")?;
                 let addend = field.read_signed_le();
                 let value = u16::try_from(i32::from(section_number) + i32::from(addend))
@@ -389,7 +394,8 @@ fn relocate_debug_section(
                 field.write_le(value);
             }
             (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_ADDR32NB)
-            | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_ADDR32NB) => {
+            | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_ADDR32NB)
+            | (IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_DIR32NB) => {
                 let mut field = relocation_field::<4>(debug, at, &object.name, "ADDR32NB")?;
                 let addend = field.read_signed_le();
                 let value = u32::try_from(i128::from(target.rva) + i128::from(addend))
