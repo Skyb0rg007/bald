@@ -665,6 +665,16 @@ pub fn gc_finish<'link>(
     }
     if !start_stop_roots.is_empty() {
         let ssr = &start_stop_roots;
+        // The parse measured every section's name: a length no start/stop
+        // name has rules the section out from the dense length table alone,
+        // without reading its header or name.
+        let mut lengths = 0u64;
+        for name in ssr {
+            lengths |= 1u64 << name.len().min(63);
+        }
+        let may_match = |length: Option<usize>| {
+            length.is_none_or(|length| lengths & 1u64 << length.min(63) != 0)
+        };
         late_roots.extend(
             files
                 .par_iter()
@@ -674,7 +684,10 @@ pub fn gc_finish<'link>(
                         .iter()
                         .enumerate()
                         .filter_map(move |(si, shdr)| {
-                            (shdr.sh_flags & SHF_ALLOC != 0
+                            (obj.sec_name_lens
+                                .get(si)
+                                .is_none_or(|length| may_match(length.get()))
+                                && shdr.sh_flags & SHF_ALLOC != 0
                                 && ssr.contains(&obj.section_name(shdr)))
                             .then_some(InputSectionId::from_usize_unchecked(fi, si))
                         })
