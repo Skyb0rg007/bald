@@ -11,7 +11,7 @@ use bald_elf::{STB_WEAK, STT_NOTYPE};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId};
-use bald_parallel_write::{SharedMut, assume_init_prefix};
+use bald_parallel_write::{SharedMut, assume_init_prefix, prefetch_read};
 use bald_resolve_types::{
     Definition, FileOccurrences, Global, NSHARDS, Occ, OccName, PositionalHistory, RANK_COMMON,
     RANK_STRONG, RANK_UNDEF, RANK_WEAK, Shard, ShardEntry, StrongReference, WrappedOccurrence,
@@ -424,6 +424,150 @@ impl ResolveMid<'_> {
 /// per-file tables written shard-encoded. The merge and the classify tail
 /// live in `resolve_finish` so a gc mark can run between (and concurrent
 /// with) them.
+/// Occurrences ahead of the resolving walk whose symbol records are fetched.
+const SYMBOL_AHEAD: usize = 16;
+/// Occurrences ahead whose COMDAT discard flags are fetched; their symbol
+/// records are already cached by then.
+const SECTION_AHEAD: usize = 6;
+/// Files ahead whose occurrence-offset row is fetched; the first occurrence
+/// and the symbol-table header are fetched half as far ahead.
+const FILE_AHEAD: usize = 8;
+
+/// A second walk over one shard's occurrences, kept a fixed distance ahead
+/// of the resolving walk. That walk is memory-latency bound: each occurrence
+/// reads a symbol record scattered through its file's table, each file
+/// starts a fresh occurrence slice, and definitions read the file's COMDAT
+/// discard flags. The cursors request those lines early.
+struct Cursor<'a, 'link> {
+    files: &'a [FileRef<'link>],
+    per_file: &'a [FileOccurrences<'link>],
+    shard: usize,
+    /// The file `rest` belongs to (`usize::MAX` before the first).
+    file: usize,
+    rest: &'a [Occ],
+}
+
+impl<'a, 'link> Cursor<'a, 'link> {
+    fn new(
+        files: &'a [FileRef<'link>],
+        per_file: &'a [FileOccurrences<'link>],
+        shard: usize,
+    ) -> Self {
+        Self {
+            files,
+            per_file,
+            shard,
+            file: usize::MAX,
+            rest: &[],
+        }
+    }
+
+    /// The next occurrence and its file, or `None` past the last.
+    #[inline(always)]
+    fn next(&mut self) -> Option<(usize, &'a Occ)> {
+        loop {
+            if let Some((occ, rest)) = self.rest.split_first() {
+                self.rest = rest;
+                return Some((self.file, occ));
+            }
+            if !self.next_file() {
+                return None;
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn next_file(&mut self) -> bool {
+        let file = self.file.wrapping_add(1);
+        let Some((occs, offsets)) = self.per_file.get(file) else {
+            self.file = self.per_file.len();
+            return false;
+        };
+        self.file = file;
+        self.rest = occs
+            .get(offsets[self.shard] as usize..offsets[self.shard + 1] as usize)
+            .unwrap_or(&[]);
+        true
+    }
+}
+
+struct Lookahead<'a, 'link> {
+    symbols: Cursor<'a, 'link>,
+    sections: Cursor<'a, 'link>,
+    discarded: &'a [Option<Vec<bool>>],
+}
+
+impl<'a, 'link> Lookahead<'a, 'link> {
+    fn new(
+        files: &'a [FileRef<'link>],
+        per_file: &'a [FileOccurrences<'link>],
+        discarded: &'a [Option<Vec<bool>>],
+        shard: usize,
+    ) -> Self {
+        let mut ahead = Self {
+            symbols: Cursor::new(files, per_file, shard),
+            sections: Cursor::new(files, per_file, shard),
+            discarded,
+        };
+        for _ in 0..SYMBOL_AHEAD - SECTION_AHEAD {
+            ahead.step_symbols();
+        }
+        for _ in 0..SECTION_AHEAD {
+            ahead.step();
+        }
+        ahead
+    }
+
+    /// Moves both cursors one occurrence ahead.
+    #[inline(always)]
+    fn step(&mut self) {
+        self.step_symbols();
+        let cursor = &mut self.sections;
+        if let Some((file, occ)) = cursor.next() {
+            let object = cursor.files[file];
+            let sym = occ.sym as usize;
+            if let Some(Some(mask)) = self.discarded.get(file)
+                && sym < object.symbols.len()
+                && let Some(section) = object.sym_real_section(sym)
+                && let Some(flag) = mask.get(section.index())
+            {
+                prefetch_read(flag);
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn step_symbols(&mut self) {
+        let cursor = &mut self.symbols;
+        let before = cursor.file;
+        if let Some((file, occ)) = cursor.next() {
+            if file != before {
+                Self::prefetch_files(cursor, file);
+            }
+            if let Some(sym) = cursor.files[file].symbols.get(occ.sym as usize) {
+                prefetch_read(sym);
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn prefetch_files(cursor: &Cursor<'a, 'link>, file: usize) {
+        let s = cursor.shard;
+        if let Some((_, far)) = cursor.per_file.get(file + FILE_AHEAD) {
+            prefetch_read(&far[s]);
+        }
+        let near = file + FILE_AHEAD / 2;
+        if let Some((occs, offsets)) = cursor.per_file.get(near)
+            && let Some(first) = occs.get(offsets[s] as usize)
+        {
+            prefetch_read(first);
+        }
+        if let Some(object) = cursor.files.get(near) {
+            prefetch_read(&object.symbols);
+        }
+    }
+}
+
 pub fn resolve_mid<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
@@ -500,12 +644,14 @@ pub fn resolve_mid<'link>(
             let mut errors: Vec<String> = Vec::new();
             let mut saw_common = false;
             let mut positional_history = Vec::new();
+            let mut ahead = Lookahead::new(files, &per_file, discarded, s);
 
             for (file_idx, obj) in files.iter().enumerate() {
                 let comdat_mask = discarded[file_idx].as_deref();
                 let (slots, fg) = fg_out[file_idx];
                 let (occs, offsets) = &per_file[file_idx];
                 for occ in &occs[offsets[s] as usize..offsets[s + 1] as usize] {
+                    ahead.step();
                     let sym_idx = occ.sym as usize;
                     let sym = &obj.symbols[sym_idx];
                     // Rebuild the name slice from the strtab (phase 1 stored
