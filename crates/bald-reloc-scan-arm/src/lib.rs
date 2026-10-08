@@ -27,11 +27,18 @@ use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
 pub fn scan_file_arm(
     context: &ScanInputs<'_>,
     pie: bool,
+    options: bald_args_elf::ArmOptions,
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    scan_file(&mut Arm { pie }, &context.common, file_idx, obj, placements)
+    scan_file(
+        &mut Arm { pie, options },
+        &context.common,
+        file_idx,
+        obj,
+        placements,
+    )
 }
 
 /// Debug sections resolve to link-time values only; the writer refuses
@@ -39,6 +46,7 @@ pub fn scan_file_arm(
 /// leaves them alone.
 struct Arm {
     pie: bool,
+    options: bald_args_elf::ArmOptions,
 }
 
 impl RelocScan for Arm {
@@ -52,7 +60,8 @@ impl RelocScan for Arm {
 
     #[inline(always)]
     fn classify(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
-        let rtype = rela.rtype();
+        // TARGET1 and TARGET2 classify as the type they read as.
+        let rtype = self.options.effective(rela.rtype());
         Ok((!matches!(rtype, R_ARM_NONE | R_ARM_V4BX)).then_some(rtype))
     }
 

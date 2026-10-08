@@ -49,6 +49,8 @@ pub struct DynamicOutputOptions<'a> {
     pub hash_style: bald_args_elf::HashStyle,
     pub android_relr_tags: bool,
     pub mark_plt: bool,
+    /// ARM `--long-plt`.
+    pub arm_long_plt: bool,
     pub init: Option<&'a str>,
     pub fini: Option<&'a str>,
     pub bind_now: bool,

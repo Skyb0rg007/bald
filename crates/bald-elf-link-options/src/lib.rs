@@ -319,6 +319,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         e_flags,
         gnu_osabi,
         x86_call_nop: args.elf.linking.z_flags.call_nop,
+        arm: args.elf.optimization.arm,
         page_size: args
             .elf
             .layout
@@ -335,6 +336,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     };
     let image = ImageOptions {
         entry: &args.common.entry,
+        thumb_entry: args.common.thumb_entry,
         // ld warns about the entry it was told to use; a shared library is
         // told only by `-e`, and a replacing script displaces the default
         // script's `ENTRY(_start)`.

@@ -554,6 +554,7 @@ pub struct OptimizationArgs {
     /// `--fix-cortex-a53-843419` and `--fix-cortex-a53-835769`: move the
     /// instructions those AArch64 errata need out of line.
     pub fix_cortex_a53_843419: bool,
+    pub arm: ArmOptions,
     pub fix_cortex_a53_835769: bool,
     /// `-EB` / `-EL`: the byte order the command line asked for. The inputs
     /// decide the target; this only has to agree with them.
@@ -647,6 +648,71 @@ pub enum CetReport {
     None,
     Warning,
     Error,
+}
+
+/// 32-bit ARM's link options: how its platform-defined relocations read
+/// and which instruction rewrites the link makes.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ArmOptions {
+    /// `--target1-rel`: R_ARM_TARGET1 is R_ARM_REL32 (else ABS32).
+    pub target1_rel: bool,
+    /// `--target2=`: what R_ARM_TARGET2 is. None takes the emulation's:
+    /// REL32 for bare-metal `armelf`, GOT_PREL for Linux.
+    pub target2: Option<ArmTarget2>,
+    /// `-m armelf`/`armelfb`: the bare-metal EABI emulation.
+    pub bare_metal: bool,
+    /// `--fix-v4bx` / `--fix-v4bx-interworking`: rewrite each `bx rn` the
+    /// assembler marked with R_ARM_V4BX for an ARMv4 core.
+    pub fix_v4bx: FixV4bx,
+    /// `--long-plt`: four-instruction PLT entries that reach any `.got.plt`.
+    pub long_plt: bool,
+    /// `--[no-]merge-exidx-entries`: fold an unwind-index entry into the one
+    /// before when they say the same (ld's default).
+    pub merge_exidx: bool,
+}
+
+impl ArmOptions {
+    /// The relocation type `rtype` reads as: TARGET1 and TARGET2 become the
+    /// one the options and emulation name; every other type is itself.
+    pub fn effective(&self, rtype: u32) -> u32 {
+        const R_ARM_ABS32: u32 = 2;
+        const R_ARM_REL32: u32 = 3;
+        const R_ARM_TARGET1: u32 = 38;
+        const R_ARM_TARGET2: u32 = 41;
+        const R_ARM_GOT_PREL: u32 = 96;
+        match rtype {
+            R_ARM_TARGET1 if self.target1_rel => R_ARM_REL32,
+            R_ARM_TARGET1 => R_ARM_ABS32,
+            R_ARM_TARGET2 => match self.target2.unwrap_or(if self.bare_metal {
+                ArmTarget2::Rel
+            } else {
+                ArmTarget2::GotRel
+            }) {
+                ArmTarget2::Rel => R_ARM_REL32,
+                ArmTarget2::Abs => R_ARM_ABS32,
+                ArmTarget2::GotRel => R_ARM_GOT_PREL,
+            },
+            other => other,
+        }
+    }
+}
+
+/// `--target2=rel|abs|got-rel`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArmTarget2 {
+    Rel,
+    Abs,
+    GotRel,
+}
+
+/// `--fix-v4bx`: `mov pc, rn` for a `bx rn`; `--fix-v4bx-interworking`: a
+/// branch to a veneer that interworks when the target is Thumb.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FixV4bx {
+    #[default]
+    None,
+    Rewrite,
+    Interworking,
 }
 
 /// A loadable image written without the ELF around it.

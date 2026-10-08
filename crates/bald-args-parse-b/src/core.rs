@@ -129,11 +129,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // so -m is only checked against the arches it supports (in either
         // the `-m <emu>` or joined `-m<emu>` spelling).
         "-m" => {
-            let order = check_emulation(next("-m")?)?;
-            state.optimization.emulation_big_endian = order;
+            let emulation = next("-m")?;
+            state.optimization.emulation_big_endian = check_emulation(emulation)?;
+            state.optimization.arm.bare_metal = matches!(emulation, "armelf" | "armelfb");
         }
         s if s.starts_with("-m") && s.len() > 2 => {
             state.optimization.emulation_big_endian = check_emulation(&s[2..])?;
+            state.optimization.arm.bare_metal = matches!(&s[2..], "armelf" | "armelfb");
         }
         "-z" => handle_z(next("-z")?, &mut state.elf_link.z)?,
         // Glued -z form (`-znoexecstack`) some drivers emit.
@@ -192,6 +194,27 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // AArch64 Cortex-A53 errata fixes. Ubuntu's GCC passes the first
         // by default; other targets have nothing to fix.
         "--fix-cortex-a53-843419" => state.optimization.fix_cortex_a53_843419 = true,
+        // 32-bit ARM: how TARGET1 and TARGET2 read, and the ARMv4 rewrites.
+        "--target1-rel" => state.optimization.arm.target1_rel = true,
+        "--target1-abs" => state.optimization.arm.target1_rel = false,
+        s if s.starts_with("--target2=") => {
+            state.optimization.arm.target2 = Some(match &s["--target2=".len()..] {
+                "rel" => bald_args_elf::ArmTarget2::Rel,
+                "abs" => bald_args_elf::ArmTarget2::Abs,
+                "got-rel" => bald_args_elf::ArmTarget2::GotRel,
+                other => bail!("--target2: expected rel, abs or got-rel, got `{other}'"),
+            })
+        }
+        "--fix-v4bx" => state.optimization.arm.fix_v4bx = bald_args_elf::FixV4bx::Rewrite,
+        "--fix-v4bx-interworking" => bail!(
+            "--fix-v4bx-interworking is not implemented: bald writes no BX veneers \
+             (--fix-v4bx rewrites each BX as MOV PC)"
+        ),
+        "--long-plt" => state.optimization.arm.long_plt = true,
+        "--merge-exidx-entries" => state.optimization.arm.merge_exidx = true,
+        "--no-merge-exidx-entries" => state.optimization.arm.merge_exidx = false,
+        // bald links ARMv5TE and later code, where BLX is always available.
+        "--use-blx" => {}
         "--no-fix-cortex-a53-843419" => state.optimization.fix_cortex_a53_843419 = false,
         "--fix-cortex-a53-835769" => state.optimization.fix_cortex_a53_835769 = true,
         "--no-fix-cortex-a53-835769" => state.optimization.fix_cortex_a53_835769 = false,

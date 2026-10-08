@@ -414,7 +414,12 @@ pub fn write_plt_loongarch(
 /// than `blx` — a `b.w` tail call — enters at the stub, 4 bytes earlier,
 /// so no PLT call ever needs an interworking thunk. The ARM code leaves the
 /// slot's address in `ip`, where the lazy resolver PLT0 enters looks for it.
-/// `big`: armeb, whose BE8 code is little-endian all the same.
+/// `big`: armeb, whose BE8 code is little-endian all the same. `long`:
+/// `--long-plt`'s entries, four ARM instructions that reach any slot.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the PLT's sections, byte order and entry form are independent"
+)]
 pub fn write_plt_arm(
     out: &mut [u8],
     symbols: PltSymbols<'_>,
@@ -423,8 +428,10 @@ pub fn write_plt_arm(
     rp: &OutputSection,
     outsecs: &[OutputSection],
     big: bool,
+    long: bool,
 ) -> anyhow::Result<()> {
     let arch = if big { Arch::ArmBe } else { Arch::Arm };
+    let stride = if long { 20 } else { 16 };
     let p0 = plt.offset as usize;
     write32(out, p0, 0xe52d_e004); // push {lr}
     write32(out, p0 + 4, 0xe59f_e004); // ldr lr, [pc, #4]
@@ -434,22 +441,32 @@ pub fn write_plt_arm(
     let literal = gp.addr.wrapping_sub(plt.addr + 16);
     bald_elf_byteorder::write(out, p0 + 16, 4, big, literal & 0xffff_ffff);
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
-        let e = p0 + 20 + i * 16;
-        let arm = plt.addr + 24 + i as u64 * 16;
+        let e = p0 + 20 + i * stride as usize;
+        let arm = plt.addr + 24 + i as u64 * stride;
         let slot = gp.addr + (3 + i as u64) * 4;
         // `pc` reads 8 ahead in ARM state; the three immediates split the
-        // distance 8:8:12 bits, so the slot must lie within 256 MiB after.
-        let off = slot.wrapping_sub(arm + 8);
-        if off >= 1 << 28 {
+        // distance 8:8:12 bits, so the slot must lie within 256 MiB after
+        // unless a fourth adds the top 4 bits (`--long-plt`).
+        let off = slot.wrapping_sub(arm + 8) & 0xffff_ffff;
+        if !long && off >= 1 << 28 {
             anyhow::bail!(
-                ".got.plt slot {slot:#x} is out of reach of the ARM PLT entry at {arm:#x}"
+                ".got.plt slot {slot:#x} is out of reach of the ARM PLT entry at {arm:#x} \
+                 (link with --long-plt)"
             );
         }
         let off = off as u32;
         write32(out, e, 0x46c0_4778); // bx pc; nop
-        write32(out, e + 4, 0xe28f_c600 | (off >> 20)); // add ip, pc, #hi
-        write32(out, e + 8, 0xe28c_ca00 | ((off >> 12) & 0xff)); // add ip, ip, #mid
-        write32(out, e + 12, 0xe5bc_f000 | (off & 0xfff)); // ldr pc, [ip, #lo]!
+        let mut at = e + 4;
+        if long {
+            write32(out, at, 0xe28f_c200 | (off >> 28)); // add ip, pc, #top
+            write32(out, at + 4, 0xe28c_c600 | ((off >> 20) & 0xff)); // add ip, ip, #hi
+            at += 8;
+        } else {
+            write32(out, at, 0xe28f_c600 | (off >> 20)); // add ip, pc, #hi
+            at += 4;
+        }
+        write32(out, at, 0xe28c_ca00 | ((off >> 12) & 0xff)); // add ip, ip, #mid
+        write32(out, at + 4, 0xe5bc_f000 | (off & 0xfff)); // ldr pc, [ip, #lo]!
         // Lazy slot: PLT0 until the loader binds it.
         write32(
             out,

@@ -64,6 +64,8 @@ pub struct BinFinishOptions<'a> {
     /// `.sframe` inputs are not merged (no SFrame, `-r`, a script).
     pub sframe_relocation: Option<u32>,
     pub elf32: bool,
+    /// ARM `--merge-exidx-entries` (GNU ld's default).
+    pub arm_merge_exidx: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -227,7 +229,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut placements,
     );
     if !relocatable {
-        bald_arm_exidx::reserve(files, &placements, &mut outsecs.secs);
+        let merge = opts.arm_merge_exidx;
+        bald_arm_exidx::reserve(files, &placements, &mut outsecs.secs, merge);
     }
 
     // --- SHF_MERGE dedup: split each mergeable section into fragments

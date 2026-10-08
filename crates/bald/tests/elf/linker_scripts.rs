@@ -1195,12 +1195,14 @@ fn compatibility_flags_are_classified_by_effect() {
         "-Bno-symbolic",
         "--strip-discarded",
         "--no-warn-search-mismatch",
-        // What bald's 32-bit ARM target does anyway.
+        // 32-bit ARM's options: on another target they change nothing.
         "--target1-abs",
+        "--target1-rel",
         "--target2=got-rel",
         "--pic-veneer",
         "--no-merge-exidx-entries",
         "--no-long-plt",
+        "--long-plt",
         // What bald's ppc32 target does anyway.
         "--secure-plt",
     ] {
@@ -1211,8 +1213,6 @@ fn compatibility_flags_are_classified_by_effect() {
     for flag in [
         "--warn-backrefs",
         "--be8",
-        "--target1-rel",
-        "--long-plt",
         "--bss-plt",
     ] {
         let (_, out) = t.link(&[flag, "-static"]);

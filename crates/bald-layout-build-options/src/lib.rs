@@ -58,6 +58,7 @@ pub fn bin_finish_options<'opts>(
         sframe_relocation: bald_sframe::start_relocation(opts.target.arch)
             .filter(|_| !opts.image.relocatable && opts.script.sections.is_none()),
         elf32: opts.target.arch.is_32bit(),
+        arm_merge_exidx: opts.target.arm.merge_exidx,
     }
 }
 
@@ -86,12 +87,14 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
         finish: bald_layout_assign_finish::FinishOptions {
             arch: opts.target.arch,
             entry: opts.image.entry,
+            thumb_entry: opts.image.thumb_entry,
             entry_warning: opts.image.entry_warning,
             pie: opts.image.pie,
             shared: opts.image.shared,
             e_flags: opts.target.e_flags,
             gnu_osabi: opts.target.gnu_osabi,
             x86_call_nop: opts.target.x86_call_nop,
+            arm: opts.target.arm,
             no_section_headers: opts.image.no_section_headers,
             stack_size: opts.image.stack_size,
             android_relr_tags: opts.dynamic.android_relr_tags,
@@ -153,6 +156,7 @@ where
             hash_style: opts.dynamic.hash_style,
             android_relr_tags: opts.dynamic.android_relr_tags,
             mark_plt: opts.dynamic.mark_plt,
+            arm_long_plt: opts.target.arm.long_plt,
             init: opts.dynamic.init,
             fini: opts.dynamic.fini,
             bind_now: opts.dynamic.now && opts.dynamic.relro,
@@ -195,6 +199,7 @@ where
     let scan = bald_layout_dyn_scan::ScanOptions {
         arch: opts.target.arch,
         pie: opts.image.pie,
+        arm: opts.target.arm,
         prepare: bald_layout_dyn_scan::ScanPrepareOptions {
             shared: opts.image.shared,
             export_dynamic: opts.dynamic.export_dynamic,

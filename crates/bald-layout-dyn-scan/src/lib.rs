@@ -62,6 +62,7 @@ pub struct ScanPrepareOptions<'a> {
 pub struct ScanOptions<'a> {
     pub arch: Arch,
     pub pie: bool,
+    pub arm: bald_args_elf::ArmOptions,
     pub prepare: ScanPrepareOptions<'a>,
 }
 
@@ -454,6 +455,7 @@ pub fn scan_pre(
             has_interposable,
             pie: pic,
         },
+        arm: opts.arm,
     };
     let per_file_got: Vec<ScanResult> =
         par_collect_ok(files.par_iter().enumerate().map(|(file_idx, obj)| {

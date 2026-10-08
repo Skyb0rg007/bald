@@ -114,6 +114,7 @@ pub(super) fn configure_dynamic_sections(
         PltProtection {
             pads: opts.ibt_plt,
             pac: opts.pac_plt,
+            arm_long: opts.arm_long_plt,
         },
     );
     let init_fini = configure_init_fini(outsecs, resolution, opts.init, opts.fini, opts.arch);
@@ -365,6 +366,8 @@ fn configure_dynamic_relocations(
 struct PltProtection {
     pads: bool,
     pac: bool,
+    /// ARM `--long-plt`: four ARM instructions reach any `.got.plt` slot.
+    arm_long: bool,
 }
 
 fn configure_plt_relocations(
@@ -427,6 +430,8 @@ fn configure_plt_relocations(
     let aarch64 = arch.is_aarch64();
     let entry_size = if aarch64 && (protection.pads || protection.pac) {
         24
+    } else if arch.is_arm() && protection.arm_long {
+        20
     } else {
         plt_entry_size(arch)
     };

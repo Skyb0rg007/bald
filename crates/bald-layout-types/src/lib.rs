@@ -662,6 +662,8 @@ pub struct TargetLayout {
     pub gnu_osabi: bool,
     /// `-z call-nop=`: how a relaxed x86 GOT call is padded.
     pub x86_call_nop: bald_args_elf::CallNop,
+    /// 32-bit ARM's relocation readings and instruction rewrites.
+    pub arm: bald_args_elf::ArmOptions,
 }
 
 pub struct ScriptLayout {

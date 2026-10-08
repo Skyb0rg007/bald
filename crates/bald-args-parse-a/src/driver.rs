@@ -24,6 +24,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.common.entry = next("-e")?.to_string();
             state.common.entry_explicit = true;
         }
+        s if s.starts_with("--thumb-entry=") || s == "--thumb-entry" => {
+            state.common.entry = match s.strip_prefix("--thumb-entry=") {
+                Some(symbol) => symbol.to_string(),
+                None => next(s)?.to_string(),
+            };
+            state.common.entry_explicit = true;
+            state.common.thumb_entry = true;
+        }
         "-L" | "--library-path" => state.input.lib_dirs.push(PathBuf::from(next("-L")?)),
         // ld64's framework directory, and GNU ld's `--filter`: each format
         // reads only its own.

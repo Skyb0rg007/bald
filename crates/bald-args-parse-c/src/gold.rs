@@ -107,15 +107,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                  output sections"
         ),
         // 32-bit ARM: bald applies neither erratum fix, and its PLT entries
-        // are the short form.
+        // are the short form unless `--long-plt` asks.
         "--no-fix-arm1176" | "--no-fix-cortex-a8" | "--no-long-plt" => {}
-        "--fix-arm1176" | "--fix-v4bx" | "--fix-v4bx-interworking" => bail!(
+        "--fix-arm1176" => bail!(
             "{arg} is not implemented: bald links ARMv5TE and later code and \
                  rewrites no instructions for older cores"
-        ),
-        "--long-plt" => bail!(
-            "--long-plt is not implemented: bald's ARM PLT entries reach a \
-                 .got.plt slot up to 256 MiB after them"
         ),
         // 32-bit PowerPC: bald's PLT is the secure one, in executable
         // `.plt` stubs and a data `.got.plt` the loader rebases, as mold's.

@@ -176,6 +176,7 @@ pub struct ScanContext<'a> {
     pub arch: Arch,
     pub inputs: ScanInputs<'a>,
     pub x86: X86ScanOptions,
+    pub arm: bald_args_elf::ArmOptions,
 }
 
 /// Inputs consumed by the non-x86 scanners, grouped around the common subset

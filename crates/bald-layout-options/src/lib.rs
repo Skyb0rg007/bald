@@ -23,6 +23,7 @@ pub struct TargetOptions {
     pub e_flags: u32,
     pub gnu_osabi: bool,
     pub x86_call_nop: bald_args_elf::CallNop,
+    pub arm: bald_args_elf::ArmOptions,
     pub page_size: u64,
     pub relax: bool,
     pub relax_gp: bool,
@@ -35,6 +36,8 @@ pub struct TargetOptions {
 /// Whole-image and program-header policy.
 pub struct ImageOptions<'a> {
     pub entry: &'a str,
+    /// `--thumb-entry`: set the entry address's Thumb bit.
+    pub thumb_entry: bool,
     /// Whether a missing entry symbol deserves ld's warning: one `-e` or
     /// `ENTRY` named, or the `_start` of the default script.
     pub entry_warning: bool,

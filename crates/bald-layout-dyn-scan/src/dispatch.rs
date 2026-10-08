@@ -41,6 +41,7 @@ pub fn scan_file(
         Arch::Arm | Arch::ArmBe => bald_reloc_scan_arm::scan_file_arm(
             &context.inputs,
             context.x86.pie,
+            context.arm,
             file_idx,
             obj,
             placements,

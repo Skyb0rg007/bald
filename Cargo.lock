@@ -4261,6 +4261,7 @@ name = "bald-output-apply"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-elf",
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-arm",
@@ -6325,6 +6326,7 @@ name = "bald-reloc-scan"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-elf",
  "bald-elf",
  "bald-elf-abi",
  "bald-error",
@@ -6354,6 +6356,7 @@ name = "bald-reloc-scan-arm"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-elf",
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-arm",

@@ -161,6 +161,8 @@ pub struct CommonState {
     pub trace: bool,
     pub image_base: Option<u64>,
     pub entry_explicit: bool,
+    /// `--thumb-entry=SYM`: the entry is SYM, entered in Thumb state.
+    pub thumb_entry: bool,
     pub entry_from_script: bool,
     pub relocatable: bool,
     /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).
@@ -296,6 +298,7 @@ pub struct OptimizationState {
     pub opt_level: Option<u8>,
     pub optimize_bb_jumps: bool,
     pub fix_cortex_a53_843419: bool,
+    pub arm: bald_args_elf::ArmOptions,
     pub fix_cortex_a53_835769: bool,
     /// `-EB` (true) / `-EL` (false): the byte order the command expects.
     pub big_endian: Option<bool>,
@@ -350,6 +353,7 @@ impl Default for CommonState {
             trace: false,
             image_base: None,
             entry_explicit: false,
+            thumb_entry: false,
             entry_from_script: false,
             relocatable: false,
             chroot: None,
@@ -484,6 +488,10 @@ impl Default for OptimizationState {
             opt_level: None,
             optimize_bb_jumps: false,
             fix_cortex_a53_843419: false,
+            arm: bald_args_elf::ArmOptions {
+                merge_exidx: true,
+                ..Default::default()
+            },
             fix_cortex_a53_835769: false,
             big_endian: None,
             arm_be8: None,

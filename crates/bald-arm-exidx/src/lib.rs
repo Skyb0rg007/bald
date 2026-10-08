@@ -11,8 +11,17 @@
 //! text; without them a PC in such code would be unwound with its
 //! neighbour's instructions.
 //!
-//! Layout reserves the room ([`reserve`]); once the input entries are
-//! copied and relocated, [`finish`] rewrites the table sorted and complete.
+//! GNU ld also drops an entry that says nothing the one before did not: a
+//! CANTUNWIND after a CANTUNWIND, and under `--merge-exidx-entries` (its
+//! default) an inline description equal to the previous one.
+//!
+//! Layout reserves the room ([`reserve`]) before addresses are known, and
+//! the inputs' entries are copied into the table where layout placed them,
+//! so the table keeps at least their room. Once they are relocated,
+//! [`finish`] rewrites it sorted, complete and merged, repeating its last
+//! (CANTUNWIND) entry in any room left over, which a binary search reads as
+//! the one entry: the unwinder sees what ld's table says, in a table that
+//! may be longer.
 
 use anyhow::Result;
 use bald_elf::{SHF_ALLOC, SHF_EXECINSTR};
@@ -65,14 +74,113 @@ fn uncovered(
         .collect()
 }
 
-/// Grow `.ARM.exidx` by the entries the link adds: a CANTUNWIND for each
-/// piece of undescribed code, and the terminating one.
-pub fn reserve(files: &[FileRef], placements: &[&mut [Placement]], outsecs: &mut [OutputSection]) {
+/// What an entry's second word says, as ld's merging walk compares it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Description {
+    CantUnwind,
+    Inline(u32),
+    Table,
+}
+
+fn unwind_kind(word: u32, table_reference: bool) -> Description {
+    match word {
+        _ if table_reference => Description::Table,
+        EXIDX_CANTUNWIND => Description::CantUnwind,
+        inline if inline & 0x8000_0000 != 0 => Description::Inline(inline),
+        _ => Description::Table,
+    }
+}
+
+/// GNU ld's elision (`elf32_arm_fix_exidx_coverage`), one entry at a time.
+struct Walk {
+    last: Option<Description>,
+    merge: bool,
+}
+
+impl Walk {
+    fn keeps(&mut self, unwind: Description) -> bool {
+        let elide = match unwind {
+            Description::CantUnwind => self.last == Some(Description::CantUnwind),
+            Description::Inline(_) => self.merge && self.last == Some(unwind),
+            Description::Table => false,
+        };
+        self.last = Some(unwind);
+        !elide
+    }
+}
+
+/// Grow `.ARM.exidx` by the entries the link adds — a CANTUNWIND for each
+/// piece of undescribed code, and the terminating one — less those ld's
+/// walk drops within each output section.
+pub fn reserve(
+    files: &[FileRef],
+    placements: &[&mut [Placement]],
+    outsecs: &mut [OutputSection],
+    merge: bool,
+) {
     let Some(exidx) = exidx_section(outsecs) else {
         return;
     };
-    let added = uncovered(files, placements, outsecs).len() as u64 + 1;
-    outsecs[exidx].size += added * 8;
+    // (output section, offset, entry index, what it says) for every entry.
+    let mut entries: Vec<(usize, u64, usize, Description)> = uncovered(files, placements, outsecs)
+        .into_iter()
+        .map(|(output, offset)| (output, offset, 0, Description::CantUnwind))
+        .collect();
+    let mut copied = 0;
+    for (obj, placements) in files.iter().zip(placements) {
+        for (index, section) in obj.sections.iter().enumerate() {
+            if section.sh_type != SHT_ARM_EXIDX
+                || placements[index].out_sec.output_section().is_none()
+            {
+                continue;
+            }
+            let count = (section.sh_size / 8) as usize;
+            copied += count as u64;
+            let text = placements.get(section.sh_link as usize);
+            let Some((output, offset)) = text.and_then(|placement| {
+                Some((
+                    placement.out_sec.output_section()?.index(),
+                    placement.offset,
+                ))
+            }) else {
+                continue;
+            };
+            let bytes = obj.section_bytes(index).unwrap_or_default();
+            let references: Vec<u64> = obj
+                .relas_for(index)
+                .unwrap_or_default()
+                .iter()
+                .map(|rela| rela.r_offset)
+                .collect();
+            for entry in 0..count {
+                let at = entry * 8 + 4;
+                let word = bytes.get(at..at + 4).map_or(0, |b| {
+                    let b = b.try_into().unwrap();
+                    if obj.big_endian {
+                        u32::from_be_bytes(b)
+                    } else {
+                        u32::from_le_bytes(b)
+                    }
+                });
+                let kind = unwind_kind(word, references.contains(&(at as u64)));
+                entries.push((output, offset, entry, kind));
+            }
+        }
+    }
+    entries.sort_by_key(|&(output, offset, entry, _)| (output, offset, entry));
+    let mut kept = 0u64;
+    let mut walk = Walk { last: None, merge };
+    let mut run = None;
+    for &(output, _, _, kind) in &entries {
+        if run != Some(output) {
+            run = Some(output);
+            walk.last = None;
+        }
+        kept += u64::from(walk.keeps(kind));
+    }
+    // The inputs' own entries are placed in the table at their offsets, so
+    // it keeps at least their room; merging can only spare added entries.
+    outsecs[exidx].size += (kept + 1).saturating_sub(copied) * 8;
 }
 
 fn prel31(word: u32, at: u64) -> u64 {
@@ -88,6 +196,7 @@ pub fn finish(
     placements: &[&mut [Placement]],
     outsecs: &[OutputSection],
     big: bool,
+    merge: bool,
 ) -> Result<()> {
     let word = |bytes: &[u8]| {
         let bytes = bytes[..4].try_into().unwrap();
@@ -100,20 +209,28 @@ pub fn finish(
     let Some(exidx) = exidx_section(outsecs) else {
         return Ok(());
     };
-    let gaps = uncovered(files, placements, outsecs);
     let section = &outsecs[exidx];
-    let added = (gaps.len() as u64 + 1) * 8;
-    let copied = section
-        .size
-        .checked_sub(added)
-        .ok_or_else(|| bald_error::internal(".ARM.exidx is smaller than its reservation"))?;
     let start = section.offset as usize;
     let table = out
         .get_mut(start..start + section.size as usize)
         .ok_or_else(|| bald_error::internal(".ARM.exidx is outside the output"))?;
-    // (function, unwind word, extab address): an extab reference is kept
-    // absolute until the entry's final position is known.
-    let mut entries: Vec<(u64, u32, Option<u64>)> = table[..copied as usize]
+    // The relocated input entries lead the table, as many as the inputs had.
+    let copied: usize = files
+        .iter()
+        .zip(placements)
+        .flat_map(|(obj, placements)| {
+            obj.sections.iter().enumerate().filter(|&(index, section)| {
+                section.sh_type == SHT_ARM_EXIDX
+                    && placements[index].out_sec.output_section().is_some()
+            })
+        })
+        .map(|(_, section)| (section.sh_size / 8) as usize)
+        .sum();
+    // (function, unwind word, extab address, an input's own entry): an
+    // extab reference is kept absolute until its final position is known.
+    let mut entries: Vec<(u64, u32, Option<u64>, bool)> = table
+        .get(..copied * 8)
+        .ok_or_else(|| bald_error::internal(".ARM.exidx is smaller than its inputs"))?
         .as_chunks::<8>()
         .0
         .iter()
@@ -123,12 +240,20 @@ pub fn finish(
             let function = prel31(word(&entry[..4]), at);
             let unwind = word(&entry[4..]);
             let inline = unwind == EXIDX_CANTUNWIND || unwind & 0x8000_0000 != 0;
-            (function, unwind, (!inline).then(|| prel31(unwind, at + 4)))
+            (
+                function,
+                unwind,
+                (!inline).then(|| prel31(unwind, at + 4)),
+                true,
+            )
         })
         .collect();
     entries.extend(
-        gaps.iter()
-            .map(|&(output, offset)| (outsecs[output].addr + offset, EXIDX_CANTUNWIND, None)),
+        uncovered(files, placements, outsecs)
+            .iter()
+            .map(|&(output, offset)| {
+                (outsecs[output].addr + offset, EXIDX_CANTUNWIND, None, false)
+            }),
     );
     let text_end = outsecs
         .iter()
@@ -137,9 +262,29 @@ pub fn finish(
         .max()
         .unwrap_or(0);
     // Stable, so an input's own entry precedes a gap entry at the same place.
-    entries.sort_by_key(|&(function, _, _)| function);
-    entries.push((text_end, EXIDX_CANTUNWIND, None));
-    for (i, (function, unwind, extab)) in entries.into_iter().enumerate() {
+    entries.sort_by_key(|&(function, ..)| function);
+    entries.push((text_end, EXIDX_CANTUNWIND, None, false));
+    // ld's walk: no CANTUNWIND for code before the first described function,
+    // and nothing an entry repeats from the one before.
+    let mut walk = Walk { last: None, merge };
+    let mut described = false;
+    let kept: Vec<(u64, u32, Option<u64>)> = entries
+        .into_iter()
+        .filter(|&(_, unwind, extab, own)| {
+            described |= own;
+            described && walk.keeps(unwind_kind(unwind, extab.is_some()))
+        })
+        .map(|(function, unwind, extab, _)| (function, unwind, extab))
+        .collect();
+    let slots = table.len() / 8;
+    if kept.len() > slots {
+        return Err(bald_error::internal(".ARM.exidx outgrew its reservation"));
+    }
+    let last = kept.last().copied();
+    let entries = kept
+        .into_iter()
+        .chain(std::iter::repeat_n(last, slots).flatten());
+    for (i, (function, unwind, extab)) in entries.take(slots).enumerate() {
         let at = section.addr + i as u64 * 8;
         let word0 = (function.wrapping_sub(at) as u32) & 0x7fff_ffff;
         let word1 = match extab {

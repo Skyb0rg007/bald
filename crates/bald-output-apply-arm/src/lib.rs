@@ -67,6 +67,8 @@ pub struct ApplyInput {
     /// An absolute word the loader binds with a symbolic REL relocation:
     /// it adds the symbol to what is here, so only the addend belongs here.
     pub symbolic: bool,
+    /// `--fix-v4bx`: an R_ARM_V4BX `bx rn` becomes `mov pc, rn`.
+    pub fix_v4bx: bool,
 }
 
 /// The field a whole rewritten instruction occupies.
@@ -98,6 +100,25 @@ pub fn apply<const BE: bool>(
         place: p,
         ..
     } = input;
+    // `--fix-v4bx`, as GNU ld rewrites it: keep the condition and Rm, make
+    // the rest MOV PC, Rm, which an ARMv4 core without BX runs.
+    if rtype == R_ARM_V4BX {
+        if input.fix_v4bx {
+            let insn = dst
+                .get(off..off + 4)
+                .ok_or_else(|| err("has out-of-bounds offset"))?;
+            let word = load::<BE>(insn, Field::Word);
+            if word & 0x0fff_fff0 != 0x012f_ff10 {
+                return Err(err("does not mark a BX instruction"));
+            }
+            store::<BE>(
+                &mut dst[off..],
+                Field::Word,
+                (word & 0xf000_000f) | 0x01a0_f000,
+            );
+        }
+        return Ok(());
+    }
     let Some(field) = bald_elf_arm::field(rtype) else {
         return Err(bald_error::unsupported(
             err("is not supported for 32-bit ARM").to_string(),

@@ -75,7 +75,9 @@ impl ImageEdits {
         if self.arm_exidx {
             let sections = &layout.sections;
             let big = layout.target.arch.big_endian();
-            bald_arm_exidx::finish(out, files, &sections.placements, &sections.outsecs, big)?;
+            let merge = layout.target.arm.merge_exidx;
+            let (placements, outsecs) = (&sections.placements, &sections.outsecs);
+            bald_arm_exidx::finish(out, files, placements, outsecs, big, merge)?;
         }
         if self.arm_be8 {
             let sections = &layout.sections;

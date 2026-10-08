@@ -109,7 +109,8 @@ pub fn write(
         Arch::Arm | Arch::ArmBe => {
             write_word(out, arch, got_plt.offset as usize, dynamic_addr);
             let big = arch.big_endian();
-            write_plt_arm(out, symbols, plt, got_plt, rela_plt, outsecs, big)?;
+            let long = sections.entry_size == 20;
+            write_plt_arm(out, symbols, plt, got_plt, rela_plt, outsecs, big, long)?;
         }
         _ if sections.ibt => {
             let mark = layout.mark_plt;

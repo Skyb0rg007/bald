@@ -1026,8 +1026,16 @@ EABI5 little-endian (`-m armelf_linux_eabi` or `armelf`, or inferred from
 back into their instruction fields (branch, MOVW/MOVT, PREL31, data word),
 including for `-r` and `--emit-relocs`.
 
+
+- **Options**: `--thumb-entry=SYM`; `--fix-v4bx` (each marked `bx rn`
+  becomes `mov pc, rn`); `--long-plt`; `--use-blx` (always so for the ARMv5TE
+  and later code bald links); `--[no-]merge-exidx-entries` — the unwind
+  table drops what GNU ld's walk drops (a CANTUNWIND after a CANTUNWIND
+  always, an inline entry equal to the one before by default), so it says
+  what ld's says, though it may be longer.
 - **Relocations** (mold's `arch-arm32.cc`): `R_ARM_ABS32`, `REL32`, `TARGET1`
-  (as ABS32), `TARGET2` (as GOT_PREL), `CALL`, `JUMP24`, `PLT32`, `THM_CALL`,
+  (ABS32, or REL32 under `--target1-rel`), `TARGET2` (GOT_PREL; REL32 for the
+  bare-metal `-m armelf`, or as `--target2=rel|abs|got-rel` says), `CALL`, `JUMP24`, `PLT32`, `THM_CALL`,
   `THM_JUMP24`, `THM_JUMP19`, `THM_JUMP11`, `THM_JUMP8`, ARM and Thumb
   `MOVW`/`MOVT` (absolute and PC-relative), `PREL31`, `BASE_PREL`,
   `GOTOFF32`, `GOT_BREL`, `GOT_PREL`, `TLS_GD32`, `TLS_LDM32`, `TLS_LDO32`,

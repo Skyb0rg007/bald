@@ -25,11 +25,13 @@ pub struct FinishOptions<'a> {
     pub arch: Arch,
     pub entry: &'a str,
     pub entry_warning: bool,
+    pub thumb_entry: bool,
     pub pie: bool,
     pub shared: bool,
     pub e_flags: u32,
     pub gnu_osabi: bool,
     pub x86_call_nop: bald_args_elf::CallNop,
+    pub arm: bald_args_elf::ArmOptions,
     pub no_section_headers: bool,
     pub stack_size: Option<u64>,
     pub android_relr_tags: bool,
@@ -134,6 +136,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         arch,
         entry,
         entry_warning,
+        thumb_entry,
         pie,
         shared,
         ..
@@ -175,6 +178,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         .lookup(entry.as_bytes())
         .and_then(|g| g.value.get());
     let entry_addr = match defined {
+        Some(addr) if thumb_entry => addr | 1,
         Some(addr) => addr,
         None => missing_entry(entry, shared, &outsecs, |what| {
             if entry_warning {
@@ -218,6 +222,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             },
             gnu_osabi: opts.gnu_osabi,
             x86_call_nop: opts.x86_call_nop,
+            arm: opts.arm,
         },
         script: ScriptLayout {
             script_writes,

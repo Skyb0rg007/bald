@@ -226,9 +226,9 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
 #[inline(always)]
 pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     use bald_elf_arm::{
-        R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_JUMP24, R_ARM_PLT32, R_ARM_TARGET2,
-        R_ARM_THM_CALL, R_ARM_THM_JUMP24, R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32,
-        R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32, R_ARM_TLS_LDM32, branch,
+        R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_JUMP24, R_ARM_PLT32, R_ARM_THM_CALL,
+        R_ARM_THM_JUMP24, R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC,
+        R_ARM_TLS_IE32, R_ARM_TLS_LDM32, branch,
     };
     use bald_output_apply_arm::TlsDesc;
     let ApplyInput {
@@ -247,10 +247,12 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         thread_pointer,
     } = input;
     let err_ctx = |what: &str| reloc_err(obj, rtype, sym_idx, what);
+    // TARGET1 and TARGET2 apply as the type they read as.
+    let rtype = layout.arm.effective(rtype);
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
     let slot_of = |entry| layout.got_slot(obj, resolution, target_id, entry);
     let got_slot = match rtype {
-        R_ARM_GOT_PREL | R_ARM_GOT_BREL | R_ARM_TARGET2 => Some(slot_of(GotEntry::Addr)?),
+        R_ARM_GOT_PREL | R_ARM_GOT_BREL => Some(slot_of(GotEntry::Addr)?),
         R_ARM_TLS_GD32 => Some(slot_of(GotEntry::TlsIndex)?),
         R_ARM_TLS_IE32 => Some(slot_of(GotEntry::TpOff)?),
         R_ARM_TLS_LDM32 => Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?),
@@ -305,7 +307,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         });
     let place_symbol =
         sym_idx < obj.first_global && obj.symbols[sym_idx].sym_type() != bald_elf::STT_FUNC;
-    let symbolic = matches!(rtype, bald_elf::R_ARM_ABS32 | bald_elf_arm::R_ARM_TARGET1)
+    let symbolic = rtype == bald_elf::R_ARM_ABS32
         && symbolic_word(job, obj, resolution, layout, global, symbol);
     let thumb_target = !plt_entry
         && branch::target_is_thumb(branch::is_thumb_reloc(rtype), s as u64, place_symbol);
@@ -331,6 +333,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
                 .then(|| layout.veneer_route.get(place as u64))
                 .flatten(),
             symbolic,
+            fix_v4bx: layout.arm.fix_v4bx == bald_args_elf::FixV4bx::Rewrite,
         },
         &err_ctx,
     )

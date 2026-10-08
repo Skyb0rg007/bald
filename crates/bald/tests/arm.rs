@@ -616,3 +616,122 @@ fn arm_emulation_names_are_accepted() {
         assert_eq!(code, Some(42));
     }
 }
+
+/// The little-endian word at `addr` in the image `name`, through `.text`.
+fn text_word(t: &Cross, name: &str, addr: u64) -> u32 {
+    let headers = t.readelf(&["-SW"], name);
+    let (base, offset) = headers
+        .lines()
+        .find_map(|line| {
+            let rest = line.trim_start().strip_prefix('[')?.split_once(']')?.1;
+            let fields: Vec<&str> = rest.split_whitespace().collect();
+            (*fields.first()? == ".text").then_some(())?;
+            Some((
+                u64::from_str_radix(fields.get(2)?, 16).ok()?,
+                u64::from_str_radix(fields.get(3)?, 16).ok()?,
+            ))
+        })
+        .unwrap();
+    let bytes = std::fs::read(t.path(name)).unwrap();
+    let at = (offset + addr - base) as usize;
+    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+}
+
+#[test]
+fn target1_and_target2_read_as_the_options_and_emulation_say() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "targets.s",
+        "\t.syntax unified\n\t.arm\n\t.globl _start\n_start:\n\tmov r7, #1\n\tsvc #0\n\
+         \t.word sym(target1)\n\t.word sym(target2)\n\t.data\nsym: .word 7\n",
+    );
+    t.cc(&["-c", "targets.s"]);
+    // What each word holds: the address (ABS32) or the distance (REL32).
+    let read = |flags: &[&str]| {
+        let mut args = vec!["--no-fork", "-o", "targets", "targets.o"];
+        args.extend_from_slice(flags);
+        t.bald_ok(&args);
+        let start = t.symbol("targets", "_start").unwrap();
+        let sym = t.section("targets", ".data").unwrap().0;
+        let kind = |place: u64| match text_word(&t, "targets", place) as u64 {
+            word if word == sym => "abs",
+            word if (place + word) & 0xffff_ffff == sym => "rel",
+            _ => "got",
+        };
+        (kind(start + 8), kind(start + 12))
+    };
+    assert_eq!(read(&[]), ("abs", "got"));
+    assert_eq!(read(&["--target1-rel"]), ("rel", "got"));
+    assert_eq!(read(&["--target2=rel"]), ("abs", "rel"));
+    assert_eq!(read(&["--target2=abs"]), ("abs", "abs"));
+    // The bare-metal EABI emulation's TARGET2 is REL32, as in GNU ld.
+    assert_eq!(read(&["-m", "armelf"]), ("abs", "rel"));
+}
+
+#[test]
+fn thumb_entry_v4bx_and_long_plt() {
+    let Some(t) = setup() else {
+        return;
+    };
+    // --thumb-entry enters a symbol not marked as Thumb code in Thumb state.
+    t.write(
+        "thumb.s",
+        "\t.syntax unified\n\t.thumb\n\t.globl begin\nbegin:\n\tmovs r0, #42\n\
+         \tmovs r7, #1\n\tsvc #0\n",
+    );
+    t.cc(&["-c", "thumb.s"]);
+    t.bald_ok(&["--no-fork", "--thumb-entry=begin", "-o", "thumb", "thumb.o"]);
+    let begin = t.symbol("thumb", "begin").unwrap();
+    assert!(
+        t.readelf(&["-h"], "thumb")
+            .contains(&format!("0x{:x}", begin | 1))
+    );
+    assert_eq!(t.run("thumb", &[]).1, Some(42));
+    // --fix-v4bx turns a marked `bx lr` into `mov pc, lr`.
+    t.write(
+        "v4.s",
+        "\t.syntax unified\n\t.arm\n\t.globl _start\n_start:\n\tmov r0, #42\n\
+         \tmov r7, #1\n\tsvc #0\n\tbx lr\n",
+    );
+    t.tool("as", &["--fix-v4bx", "v4.s", "-o", "v4.o"]);
+    t.bald_ok(&["--no-fork", "--fix-v4bx", "-o", "v4", "v4.o"]);
+    let start = t.symbol("v4", "_start").unwrap();
+    assert_eq!(text_word(&t, "v4", start + 12), 0xe1a0_f00e);
+    // --long-plt: four-instruction entries, and the program still runs.
+    t.write("hello.c", HELLO);
+    t.cc(&["-o", "long", "hello.c", "-Wl,--long-plt"]);
+    t.expect("long", "arm ok 42\n");
+    let plt = t.view("objdump", &["-d", "-j", ".plt"], "long");
+    assert!(plt.contains("add\tip, pc, #0, 4"), "{plt}");
+}
+
+#[test]
+fn exidx_entries_merge_as_gnu_ld_merges_them() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write("exc.cpp", EXCEPTIONS);
+    t.cxx(&["-O2", "-c", "exc.cpp"]);
+    // The distinct entries the unwinder can find: ld's walk drops a
+    // CANTUNWIND after a CANTUNWIND, so its table and bald's say the same.
+    let distinct = |name: &str| {
+        let unwind = t.readelf(&["-u"], name);
+        let mut entries: Vec<String> = unwind
+            .lines()
+            .filter(|line| line.starts_with("0x"))
+            .map(|line| line.split_once(' ').unwrap().1.to_string())
+            .collect();
+        entries.dedup();
+        entries
+    };
+    // Merging is GNU ld's default; it spells only the way out.
+    for flags in [&[][..], &["-Wl,--no-merge-exidx-entries"]] {
+        let args = |output| [&["-o", output, "exc.o"][..], flags].concat();
+        t.ok("g++", Ld::Bald, &args("merged"));
+        t.ok("g++", Ld::Gnu, &args("gnu"));
+        t.expect("merged", "score=3\n");
+        assert_eq!(distinct("merged").len(), distinct("gnu").len(), "{flags:?}");
+    }
+}

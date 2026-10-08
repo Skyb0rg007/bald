@@ -41,6 +41,8 @@ pub struct CommonArgs<'arg> {
     pub entry: String,
     /// Whether `-e` named the entry, rather than the format's default.
     pub entry_explicit: bool,
+    /// `--thumb-entry`: the entry address has its Thumb bit set.
+    pub thumb_entry: bool,
     /// Whether a script's `ENTRY` named it.
     pub entry_from_script: bool,
     pub strip_all: bool,
