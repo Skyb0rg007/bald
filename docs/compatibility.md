@@ -228,7 +228,9 @@ their own sections below.
   + 0x10). Symbols get the section ld gives them, constant subexpressions
   fold as ld's parser folds them, comparisons are unsigned, `/` and `%`
   signed, and `ALIGN` takes any alignment. A name read above the assignment
-  that defines it has its final value. Expression functions include
+  that defines it has its final value. The location counter starts at 0,
+  and a 32-bit output truncates script values to 32 bits as ld writes them
+  (the vDSO's `vvar_start = . - 4 * PAGE_SIZE`). Expression functions include
   `LOG2CEIL`, `NEXT` and `BLOCK`.
 - `FORCE_GROUP_ALLOCATION` is refused under `-r`, like
   `--force-group-allocation`; a final link allocates groups anyway.

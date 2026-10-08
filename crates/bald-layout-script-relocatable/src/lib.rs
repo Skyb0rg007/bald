@@ -22,12 +22,14 @@ pub struct Symbols {
 }
 
 /// Address the output sections of `bin` as ld's `-r` walk does, replay the
-/// script's section bodies there, and evaluate its symbols.
+/// script's section bodies there, and evaluate its symbols. `address_mask`
+/// truncates the values to the output's address size, as ld writes them.
 pub fn assign(
     sc: &Sections,
     bin: &mut Bin<'_>,
     resolution: &Resolution<'_>,
     page: u64,
+    address_mask: u64,
 ) -> Result<Symbols> {
     // A PROVIDE takes effect where something referenced the name and
     // nothing else defined it.
@@ -107,8 +109,10 @@ pub fn assign(
             bin.script_data = pass.replayed.data;
             bin.script_fills = pass.replayed.fills;
             bin.script_dots = pass.replayed.dots;
+            let mut values = pass.symbols;
+            values.values_mut().for_each(|v| *v &= address_mask);
             return Ok(Symbols {
-                values: pass.symbols,
+                values,
                 sections: pass.symbol_sections,
             });
         }

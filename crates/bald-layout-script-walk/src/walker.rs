@@ -213,7 +213,14 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             data_segment: Cell::new(None),
             placed: vec![false; outsecs.len()],
             assertion_failures: RefCell::new(Vec::new()),
-            dot: inputs.layout.base,
+            // A script's location counter starts at 0, as ld's does; only an
+            // INSERT script, read against the built-in layout, starts where
+            // that layout does.
+            dot: if inputs.assign_addresses {
+                0
+            } else {
+                inputs.layout.base
+            },
             current_region: None,
             overlay: Overlay::default(),
             outsecs,

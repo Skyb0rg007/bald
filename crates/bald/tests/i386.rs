@@ -423,6 +423,31 @@ fn i386_linker_script_places_a_fixed_image() {
     assert!(line.contains("08100000"), "{line}");
 }
 
+#[test]
+fn i386_script_symbols_wrap_to_32_bits() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    // The vDSO's idiom: pages below the image, from `.` at address 0. ld
+    // computes in 64 bits and writes the ELF32 value truncated.
+    let mut t = T::new();
+    t.cc("main.c", MAIN, false);
+    t.cc("helper.c", HELPER, false);
+    let script = t.path("vvar.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS {\n  vvar_start = . - 4 * (1 << 12);\n  vvar_data = vvar_start + 128;\n  \
+         . = 0x08100000;\n  .text : { *(.text*) }\n  .rodata : { *(.rodata*) }\n  \
+         .data : { *(.data*) }\n  .bss : { *(.bss*) *(COMMON) }\n}\n",
+    )
+    .expect("write script");
+    let exe = t.link_ok("vvar", &["-T", script.to_str().unwrap()]);
+    assert_eq!(sym_addr(&exe, "vvar_start"), 0xffff_c000);
+    assert_eq!(sym_addr(&exe, "vvar_data"), 0xffff_c080);
+    assert_eq!(run(&exe).status.code(), Some(42));
+}
+
 /// The 32-bit toolchain's own runtime, if this host has one: `/lib32` plus
 /// the gcc 32-bit start files. A dynamic i386 test needs all of it.
 fn glibc32() -> Option<(String, String)> {

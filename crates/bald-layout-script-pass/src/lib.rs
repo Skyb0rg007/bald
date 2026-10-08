@@ -233,6 +233,15 @@ pub fn assign(
                 .relro
                 .filter(|bounds| bounds.content_end > bounds.start)
                 .map(|bounds| (bounds.start, bounds.region_end - bounds.start));
+            // ld computes in 64 bits and writes an ELF32 value truncated: the
+            // vDSO's `vvar_start = . - 4 * PAGE_SIZE` at address 0 is
+            // 0xffffc000 there.
+            let mut pass = pass;
+            if arch.is_32bit() {
+                pass.symbols
+                    .values_mut()
+                    .for_each(|v| *v &= u64::from(u32::MAX));
+            }
             return Ok(Assigned {
                 plan: Plan {
                     segments: pass.segments,
