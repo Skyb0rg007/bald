@@ -249,9 +249,11 @@ On the quiet i9 (load below 1), 32 shards gave no gain anywhere. Paired
 ratios against 16 shards over fresh/reuse and fork/no-fork were: Chrome
 release x86-64 0.998-1.013, ClickHouse release 1.004-1.020, Clang release
 0.974-1.053 (wide intervals) and Chrome debug x86-64 0.979-1.024. Godot
-debug was 0.994-1.030. Chrome debug reuse was 2.1-2.4% slower and Godot
-debug reuse with fork 3.0% slower, all with intervals above 1. The shard
-count stays at 16 on both hosts.
+debug was 0.994-1.030. Chrome debug reuse (2.1-2.4%) and Godot debug reuse
+with fork (3.0%) were slower with intervals above 1. The same run's A/A
+controls reached 0.993-1.030 (Chrome release) and 0.974-1.053 (Godot debug),
+though, so treat those slowdowns as unconfirmed. The shard count stays at
+16 on both hosts.
 
 Gated on single-thread `instructions:u` (repeatable to 0.01%), the ICF table
 removes 1.01% of Chrome release x86-64's instructions; the other gate links
