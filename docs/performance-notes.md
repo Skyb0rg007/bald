@@ -323,3 +323,25 @@ Godot debug 15-24%, ClickHouse debug 19-26%, Firefox debug 5-9% slower. A
 better predictor exists (merge bytes per member byte: 2-6% where the hash is
 wasted, 33-69% where it is used), but its best case is the neutral result
 above, so the 1 GiB rule stays.
+
+## Stall-ranked prefetching (2026-10-08)
+
+Ranking functions by `cycle_activity.stalls_l2_miss` samples (P-cores, nine
+large links) instead of cycles pointed at loops that wait on scattered
+loads. Prefetching their upcoming loads, and reading a few cold headers once
+instead of per merge shard, shipped as 22 commits: resolution shards, COMDAT
+dedup, lazy-table build (plus a Bloom-bit test before the atomic write),
+member and section-name scans, object parsing, section classification, the
+copy-job preflight, symbol output, address assignment, GC marking and
+preparation. Paired wall time against main: ClickHouse release -3.5 to -4.9%
+in all cells (A/A 0.972-1.003), Chrome release x86-64 and arm64 -1.2 to -2.3%
+in all eight cells, Godot debug, Firefox debug and Chrome debug arm64 neutral.
+
+Not shipped: relocation-apply prefetching and an aarch64 page-indexed
+veneer-route table (`pf/output` on the i9) halved Chrome debug arm64's
+apply-section stall samples but were neutral to +1% wall time everywhere.
+ICF candidate, refinement and partition prefetches cut stalls 20-75% with
+flat or higher cycles: that work already overlaps its misses. Per-symbol
+stall samples need `-c 1000003` or more on 16 threads here
+(`perf_event_max_sample_rate` is 5000); smaller periods throttle and track
+wall time instead.
