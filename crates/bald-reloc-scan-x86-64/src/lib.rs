@@ -49,7 +49,7 @@ const RK_DTPOFF_SH: u8 = 5;
 const RK_ABSDIRECT: u8 = 6;
 const RK_MASK: u8 = 7;
 
-const fn build_rclass(pie: bool, shared: bool, symbols: bool) -> [u8; 256] {
+const fn build_rclass(pie: bool, shared: bool, symbols: bool, no_overflow: bool) -> [u8; 256] {
     let mut classes = [0u8; 256];
     macro_rules! set {
         ($relocation:expr, $bits:expr, $kind:expr) => {
@@ -125,31 +125,32 @@ const fn build_rclass(pie: bool, shared: bool, symbols: bool) -> [u8; 256] {
         set!(full[index], RC_FULL, RK_NONE);
         index += 1;
     }
+    // `-z noreloc-overflow`: a PIC image's R_X86_64_32 is a word the
+    // loader relocates, as R_X86_64_64's (GNU ld's R_X86_64_RELATIVE).
+    if pie && no_overflow {
+        let class = classes[R_X86_64_32 as usize];
+        classes[R_X86_64_32 as usize] =
+            (class & !(RC_PIE_ABS | RK_MASK << RK_SHIFT)) | RC_ABS64 | (RK_ABSREF << RK_SHIFT);
+    }
     classes
 }
 
-static RCLASS: [[[[u8; 256]; 2]; 2]; 2] = [
-    [
-        [
-            build_rclass(false, false, false),
-            build_rclass(false, false, true),
-        ],
-        [
-            build_rclass(false, true, false),
-            build_rclass(false, true, true),
-        ],
-    ],
-    [
-        [
-            build_rclass(true, false, false),
-            build_rclass(true, false, true),
-        ],
-        [
-            build_rclass(true, true, false),
-            build_rclass(true, true, true),
-        ],
-    ],
-];
+/// Class tables indexed by PIE, shared output, symbol need and
+/// `-z noreloc-overflow`.
+static RCLASS: [[[[[u8; 256]; 2]; 2]; 2]; 2] = build_rclasses();
+
+const fn build_rclasses() -> [[[[[u8; 256]; 2]; 2]; 2]; 2] {
+    let mut tables = [[[[[0u8; 256]; 2]; 2]; 2]; 2];
+    let mut bits = 0;
+    while bits < 16 {
+        let [pie, shared, symbols, no_overflow] =
+            [bits & 8 != 0, bits & 4 != 0, bits & 2 != 0, bits & 1 != 0];
+        tables[pie as usize][shared as usize][symbols as usize][no_overflow as usize] =
+            build_rclass(pie, shared, symbols, no_overflow);
+        bits += 1;
+    }
+    tables
+}
 
 /// The x86-64 part of the scan. `classes` is the class table for the link's
 /// output kind.
@@ -204,14 +205,6 @@ impl RelocScan for X86 {
         };
         if class & RC_KNOWN == 0 {
             return Err(unsupported_relocation(cx, rela));
-        }
-        // `-z noreloc-overflow`: a PIC image's R_X86_64_32 is a word the
-        // loader relocates, as R_X86_64_64's (GNU ld's R_X86_64_RELATIVE).
-        if self.options.no_reloc_overflow && self.options.pie && rtype == R_X86_64_32 {
-            let kind = RK_ABSREF << RK_SHIFT;
-            return Ok(Some(
-                (class & !(RC_PIE_ABS | RK_MASK << RK_SHIFT)) | RC_ABS64 | kind,
-            ));
         }
         Ok(Some(class))
     }
@@ -616,7 +609,8 @@ pub fn scan_file_x86_64(
     let scan = X86 {
         options,
         classes: &RCLASS[options.pie as usize][inputs.shared as usize]
-            [(options.has_interposable || inputs.has_ifuncs) as usize],
+            [(options.has_interposable || inputs.has_ifuncs) as usize]
+            [options.no_reloc_overflow as usize],
     };
     // A fully static link has no interposable symbol, so no scan can record
     // an import: only then is the repeat filter worth its table.
