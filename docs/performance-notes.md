@@ -198,6 +198,32 @@ CPU-bound in resolve and layout; Bald's lead there comes from writing
 allocated sections, so building GC edges lazily from the roots would save
 little.
 
+## Where Bald's lead comes from, and ICF
+
+With both linkers limited to 32 CPUs (devbox, `--no-fork`), Bald's user CPU is
+close to Mold's: Chrome release x86-64 9.4-10.1 against 11.2-11.4 s, ClickHouse
+release 5.7-5.9 against 5.9-6.2 s, Chrome debug arm64 29.5-30.0 against
+33.4-34.0 s. Kernel time accounts for most of the lead: 2.8-5.5 against 6.2-10.9 s, 2.8
+against 8.8-9.2 s, 11.6-12.1 against 37.5-38.3 s. Chrome release x86-64 was only
+0.64-0.78 against 0.67-0.82 s at that width. User-space wins therefore decide
+CPU-bound hosts like the i9.
+
+The user-cycle profile of Chrome release x86-64 is flat. The largest item is
+ICF (`build_candidate` 8%, with `merge_fragment`, `streams_equal` and
+`fde_index` about 12%). In wall time ICF takes 100-110 ms of the x86-64
+link (candidates 9 ms, indexes 6 ms, building 26-30 ms, refinement
+60-64 ms) and 135-150 ms on arm64. Mold's `icf` is 140 ms real, 4.1 CPU-s.
+`build_candidate` is bound by memory latency, with dependent loads per relocation
+(file globals, definition, defining symbol's `st_shndx`, candidate ID).
+About a quarter of refinement samples are rayon stealing and waiting. Its
+real work is the initial partition's exact comparisons.
+
+Skipping those comparisons (trusting the 64-bit seed, a diagnostic only)
+saved nothing on x86-64 and about 25 ms on arm64, and changed both outputs:
+the seed alone merges sections that the exact comparison keeps apart.
+Matching Mold's trusted digest would need one covering everything the
+comparison checks.
+
 ## Large-C++ candidates against Mold
 
 Each was screened on the large-C++ matrix with matched fork modes and
