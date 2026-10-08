@@ -64,6 +64,11 @@ pub fn handle<'arg>(
     diagnostics: &Diagnostics,
     flags: &mut Flags,
 ) -> Result<bool> {
+    // Every form below starts with one of these; an input path does not,
+    // and links name thousands.
+    if !arg.starts_with(['/', '-']) {
+        return Ok(false);
+    }
     let taken = if pe::handle(arg, state)? {
         let key = arg[1..].split(':').next().unwrap_or("");
         flags.native_subsystem |= key.eq_ignore_ascii_case("subsystem");
