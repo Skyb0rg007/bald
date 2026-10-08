@@ -17,6 +17,7 @@ bald-elf-sparc64-plt = { path = "../bald-elf-sparc64-plt" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-parallel-write = { path = "../bald-parallel-write" }
 
 [lints]
 workspace = true

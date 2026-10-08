@@ -74,6 +74,40 @@ pub struct Job {
 
 const _: [(); 32] = [(); std::mem::size_of::<Job>()];
 
+/// Prefetch hints for a worker walking `jobs` in order. Each job reads its
+/// object's section-table fields, then the section header (which may straddle
+/// two cache lines), then the section's bytes, each scattered over the
+/// inputs. Fetch them 24, 16 and (when `source`) 8 jobs ahead, so each stage
+/// finds the previous one's line cached.
+#[inline]
+pub fn prefetch_job_source(files: &[FileRef<'_>], jobs: &[Job], index: usize, source: bool) {
+    use bald_parallel_write::prefetch_read;
+    let file = |job: &Job| files.get(job.section.file().index()).copied();
+    let headers = |job: &Job| {
+        let file = file(job)?;
+        let index = job.section.section().index();
+        Some((file, file.sections.get(index)?, file.sections.get(index + 1)))
+    };
+    if let Some(file) = jobs.get(index + 24).and_then(file) {
+        prefetch_read(&file.sections);
+        prefetch_read(&file.decompressed);
+    }
+    if let Some((_, shdr, next)) = jobs.get(index + 16).and_then(headers) {
+        // A 64-byte header not aligned to its line ends in the line where
+        // the next header starts.
+        prefetch_read(shdr);
+        if let Some(next) = next {
+            prefetch_read(next);
+        }
+    }
+    if source
+        && let Some((file, shdr, _)) = jobs.get(index + 8).and_then(headers)
+        && let Some(first) = file.data.get(shdr.sh_offset as usize)
+    {
+        prefetch_read(first);
+    }
+}
+
 /// One contiguous run of copy jobs targeting the same output section.
 #[derive(Clone, Copy)]
 pub struct JobSpan {

@@ -8,6 +8,7 @@ use bald_input_cache_types::{SectionCopyRecord, SectionDeletion};
 use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::{MergeWrite, MergeWriteGroup, OutputSection};
 use bald_output_apply::apply_relocations;
+use bald_output_apply_types::prefetch_job_source;
 use bald_output_apply_types::{Job, JobGap, JobSpan, OutputRange, RelocationLayout};
 use bald_output_bytes::{copy_bytes, copy_bytes_unchecked};
 use bald_output_patch::DIGEST_CHUNK;
@@ -245,7 +246,8 @@ impl OrderedCopy<'_, '_, '_> {
             .collect();
         let run = || {
             pieces.par_iter().for_each(|&(span_index, start, end)| {
-                for job in &self.jobs[start..end] {
+                for (index, job) in self.jobs.iter().enumerate().take(end).skip(start) {
+                    prefetch_job_source(self.writer.files, self.jobs, index, true);
                     // SAFETY: run's preflight validated all retained jobs;
                     // these chunks partition their non-overlapping ranges.
                     unsafe { self.writer.run(job, None, None) };
@@ -381,14 +383,14 @@ pub(super) fn run(
             let section = &layout.relocation.outsecs[span.output_section.index()];
             let code = (section.flags & SHF_EXECINSTR != 0).then_some(arch);
             let range = span.range();
-            request.plan.jobs[range.clone()]
-                .par_iter()
-                .zip(&request.plan.job_gaps[range])
-                .for_each(|(job, &gap)| {
-                    // SAFETY: validate_jobs and validate_reused_gaps proved the
-                    // source lengths and the disjoint output/gap ranges above.
-                    unsafe { writer.run(job, Some((gap, code)), None) };
-                });
+            let jobs = &request.plan.jobs[range.clone()];
+            jobs.par_iter().enumerate().for_each(|(index, job)| {
+                prefetch_job_source(writer.files, jobs, index, true);
+                let gap = request.plan.job_gaps[range.start + index];
+                // SAFETY: validate_jobs and validate_reused_gaps proved the
+                // source lengths and the disjoint output/gap ranges above.
+                unsafe { writer.run(job, Some((gap, code)), None) };
+            });
         });
     } else if let Some(chunk_bytes) = request.plan.ordered_chunk_bytes {
         OrderedCopy {
@@ -446,7 +448,8 @@ fn validate_jobs(
         }
         consumed = job.output.end();
     }
-    jobs.par_iter().try_for_each(|job| -> Result<()> {
+    jobs.par_iter().enumerate().try_for_each(|(index, job)| -> Result<()> {
+        prefetch_job_source(files, jobs, index, false);
         let object = files
             .get(job.section.file().index())
             .with_internal_context(|| {
