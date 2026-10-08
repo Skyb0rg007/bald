@@ -23,12 +23,15 @@ pub struct Errata {
     pub a53_843419_adr: bool,
     /// 32-bit ARM's `--fix-cortex-a8` (see `bald_arm_a8`).
     pub cortex_a8: bool,
+    /// 32-bit ARM's `--fix-v4bx-interworking`: each marked `bx` branches to
+    /// a stub that interworks on an ARMv4 core (see `bald_arm_a8::v4bx`).
+    pub v4bx_interworking: bool,
     /// `--fix-cortex-a53-835769`.
     pub a53_835769: bool,
 }
 
 impl Errata {
     pub const fn any(self) -> bool {
-        self.a53_843419 || self.a53_835769 || self.cortex_a8
+        self.a53_843419 || self.a53_835769 || self.cortex_a8 || self.v4bx_interworking
     }
 }

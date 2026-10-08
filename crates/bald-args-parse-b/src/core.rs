@@ -222,10 +222,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             })
         }
         "--fix-v4bx" => state.optimization.arm.fix_v4bx = bald_args_elf::FixV4bx::Rewrite,
-        "--fix-v4bx-interworking" => bail!(
-            "--fix-v4bx-interworking is not implemented: bald writes no BX veneers \
-             (--fix-v4bx rewrites each BX as MOV PC)"
-        ),
+        "--fix-v4bx-interworking" => {
+            state.optimization.arm.fix_v4bx = bald_args_elf::FixV4bx::Interworking
+        }
         "--long-plt" => state.optimization.arm.long_plt = true,
         "--fix-arm1176" => state.optimization.arm.fix_arm1176 = true,
         "--fix-cortex-a8" => state.optimization.arm.fix_cortex_a8 = Some(true),

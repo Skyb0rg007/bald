@@ -335,6 +335,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             a53_843419_adr: args.elf.optimization.fix_cortex_a53_843419_adr,
             // Decided by layout, which knows the merged attributes.
             cortex_a8: false,
+            v4bx_interworking: args.elf.optimization.arm.fix_v4bx
+                == bald_args_elf::FixV4bx::Interworking,
             a53_835769: args.elf.optimization.fix_cortex_a53_835769,
         },
     };

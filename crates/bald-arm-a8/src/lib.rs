@@ -191,6 +191,42 @@ pub fn write(
     true
 }
 
+/// `--fix-v4bx-interworking`: the ARM `bx rN` at `site` (an R_ARM_V4BX)
+/// becomes `b<cond> stub`, and the stub, GNU ld's BX glue, returns in the
+/// target's state on a core without BX's interworking: `tst rN, #1;
+/// moveq pc, rN; bx rN`. Whether it was such a `bx`.
+pub fn write_v4bx(
+    out: &mut [u8],
+    site: usize,
+    site_address: u64,
+    stub: usize,
+    stub_address: u64,
+) -> bool {
+    let word = |at: usize| u32::from_le_bytes(out[at..at + 4].try_into().unwrap());
+    let insn = word(site);
+    if !is_v4bx_site(insn) {
+        return false;
+    }
+    let register = insn & 0xf;
+    let glue = [
+        0xe310_0001 | register << 16,
+        0x01a0_f000 | register,
+        0xe12f_ff10 | register,
+    ];
+    for (i, word) in glue.iter().enumerate() {
+        out[stub + i * 4..stub + i * 4 + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    let offset = stub_address.wrapping_sub(site_address + 8) as i64 >> 2;
+    let branch = (insn & 0xf000_0000) | 0x0a00_0000 | (offset as u32 & 0x00ff_ffff);
+    out[site..site + 4].copy_from_slice(&branch.to_le_bytes());
+    true
+}
+
+/// A `bx rN` (any condition, N not `pc`), as R_ARM_V4BX marks.
+pub fn is_v4bx_site(insn: u32) -> bool {
+    insn & 0x0fff_fff0 == 0x012f_ff10 && insn & 0xf != 0xf
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Branch, decode, encode};

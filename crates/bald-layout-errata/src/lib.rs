@@ -100,7 +100,7 @@ impl Patches {
     ) -> Result<bool> {
         let full = errata.a53_835769 && !self.scanned_835769;
         self.scanned_835769 |= errata.a53_835769;
-        self.stub_size = if errata.cortex_a8 {
+        self.stub_size = if errata.cortex_a8 || errata.v4bx_interworking {
             bald_arm_a8::STUB_SIZE
         } else {
             bald_aarch64_errata::STUB_SIZE
@@ -109,8 +109,15 @@ impl Patches {
             .par_iter()
             .enumerate()
             .map(|(file, obj)| {
-                if errata.cortex_a8 {
-                    scan_file_a8(file, obj, layout)
+                if errata.cortex_a8 || errata.v4bx_interworking {
+                    let mut sites = Vec::new();
+                    if errata.cortex_a8 {
+                        sites.extend(scan_file_a8(file, obj, layout)?);
+                    }
+                    if errata.v4bx_interworking {
+                        sites.extend(scan_file_v4bx(file, obj, layout)?);
+                    }
+                    Ok(sites)
                 } else {
                     scan_file(file, obj, layout, errata.a53_843419, full)
                 }
@@ -556,6 +563,7 @@ pub fn selected(arch: bald_elf::Arch, errata: Errata, cortex_a8: Option<bool>) -
         Arch::Aarch64 | Arch::Aarch64Be => errata,
         Arch::Arm | Arch::ArmBe => Errata {
             cortex_a8: cortex_a8 != Some(false),
+            v4bx_interworking: errata.v4bx_interworking,
             ..Errata::default()
         },
         _ => Errata::default(),
@@ -574,9 +582,38 @@ pub fn settled(errata: Errata, cortex_a8: Option<bool>, v7a: bool) -> Errata {
 /// How far a stub may be from its site: a Thumb-2 `b.w` for the Cortex-A8
 /// fix, else the target's branch.
 pub fn stub_range(errata: Errata, branch_range: i64) -> i64 {
-    if errata.cortex_a8 {
+    if errata.cortex_a8 || errata.v4bx_interworking {
         bald_arm_a8::BRANCH_RANGE
     } else {
         branch_range
     }
+}
+
+/// `--fix-v4bx-interworking` sites in one file: each R_ARM_V4BX marking a
+/// `bx` other than `bx pc` (which needs no glue).
+fn scan_file_v4bx(file: usize, obj: FileRef, layout: ErrataLayout<'_, '_>) -> Result<Vec<Site>> {
+    const R_ARM_V4BX: u32 = 40;
+    let mut sites = Vec::new();
+    for (section, placement) in layout.placements[file].iter().enumerate() {
+        if placement.out_sec.output_section().is_none()
+            || obj.sections[section].sh_flags & SHF_EXECINSTR == 0
+        {
+            continue;
+        }
+        let relocations = obj.relas_for(section)?;
+        if !relocations.iter().any(|rela| rela.rtype() == R_ARM_V4BX) {
+            continue;
+        }
+        let bytes = obj.section_bytes(section)?;
+        for rela in relocations.iter().filter(|rela| rela.rtype() == R_ARM_V4BX) {
+            let at = rela.r_offset as usize;
+            let insn = bytes
+                .get(at..at + 4)
+                .map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
+            if bald_arm_a8::is_v4bx_site(insn) {
+                sites.push(Site::new(file, section, at));
+            }
+        }
+    }
+    Ok(sites)
 }

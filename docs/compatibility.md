@@ -1034,7 +1034,8 @@ including for `-r` and `--emit-relocs`.
 
 
 - **Options**: `--thumb-entry=SYM`; `--fix-v4bx` (each marked `bx rn`
-  becomes `mov pc, rn`); `--long-plt`; `--use-blx` (always so for the ARMv5TE
+  becomes `mov pc, rn`) and `--fix-v4bx-interworking` (a branch to GNU ld's
+  glue, `tst rn, #1; moveq pc, rn; bx rn`, one per site); `--long-plt`; `--use-blx` (always so for the ARMv5TE
   and later code bald links); `--[no-]fix-arm1176` (GNU ld's default: no
   BLX immediate for ARMv5T to ARMv6K code but ARMv6T2, so a call changing
   state goes through a thunk; a pre-ARMv7 image's thunks end with `bx`,

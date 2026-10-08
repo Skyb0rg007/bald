@@ -699,6 +699,18 @@ fn thumb_entry_v4bx_and_long_plt() {
     t.bald_ok(&["--no-fork", "--fix-v4bx", "-o", "v4", "v4.o"]);
     let start = t.symbol("v4", "_start").unwrap();
     assert_eq!(text_word(&t, "v4", start + 12), 0xe1a0_f00e);
+    // --fix-v4bx-interworking sends it to GNU ld's glue, which interworks.
+    t.write(
+        "v4i.s",
+        "\t.syntax unified\n\t.arch armv4t\n\t.arm\n\t.globl _start\n_start:\n\
+         \tldr r3, =tf\n\tmov r0, #20\n\tmov lr, pc\n\tbx r3\n\tmov r7, #1\n\tsvc #0\n\
+         \t.thumb\n\t.type tf, %function\n\t.thumb_func\ntf:\n\tadds r0, r0, #22\n\tbx lr\n",
+    );
+    t.tool("as", &["--fix-v4bx", "v4i.s", "-o", "v4i.o"]);
+    t.bald_ok(&["--no-fork", "--fix-v4bx-interworking", "-o", "v4i", "v4i.o"]);
+    let start = t.symbol("v4i", "_start").unwrap();
+    assert_eq!(text_word(&t, "v4i", start + 12) & 0xff00_0000, 0xea00_0000);
+    assert_eq!(t.run("v4i", &[]).1, Some(42));
     // --long-plt: four-instruction entries, and the program still runs.
     t.write("hello.c", HELLO);
     t.cc(&["-o", "long", "hello.c", "-Wl,--long-plt"]);
