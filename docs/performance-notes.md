@@ -245,6 +245,23 @@ all user code (symbol, name, map and per-file table reads), with no faults.
 More shards only pay on huge release links, where the earlier screen also
 found other release links 0.4-2.5% slower.
 
+Gated on single-thread `instructions:u` (repeatable to 0.01%), the ICF table
+removes 1.01% of Chrome release x86-64's instructions; the other gate links
+do not use ICF. Single-thread cycles did not move (23.27 against 23.30 G, on a
+loaded host): building the table adds about the misses it saves.
+
+## Scheduler time in profiles
+
+In 40-worker pools, user-cycle profiles put 16-20% of large release links in
+Rayon and crossbeam: ClickHouse release 20.2% (12.9% `crossbeam_epoch` pinning),
+Chrome release x86-64 16.5% (11.1%). Debug links are 3-6%. That is the wide
+pools' deliberate 256-round idle search (see `third-party/rayon-core/BALD-PATCH.md`),
+with every steal pinning the epoch. It is not lost link work. Holding one pin
+across a steal sweep, or using `skip_empty_stealers` for ELF pools, did not
+change wall time. In 20 interleaved rounds on a loaded host all intervals
+included 1, and CPU time changed 0.97-1.03. Read this share as idle spinning
+before trying to remove it.
+
 ## Large-C++ candidates against Mold
 
 Each was screened on the large-C++ matrix with matched fork modes and
