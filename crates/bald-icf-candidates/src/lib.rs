@@ -1,7 +1,6 @@
 use bald_eh_frame_read::{Entry, Format, records_in};
 use bald_elf::{
-    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_CREL, SHT_GROUP, SHT_NULL,
-    SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, STT_SECTION,
+    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, STT_SECTION,
 };
 use bald_elf_abi::Rela;
 use bald_icf_relocations::{field, preserved};
@@ -60,15 +59,10 @@ impl FdeIndex {
 /// resolved to its target section. None when .eh_frame does not parse
 /// cleanly — an FDE we cannot attribute could belong to any section, so the
 /// whole file is then ineligible.
-pub fn fde_index(obj: &ObjectFile) -> Option<FdeIndex> {
+pub fn fde_index(obj: &ObjectFile, eh_frames: &[SectionId]) -> Option<FdeIndex> {
     let mut map: Vec<(u32, FdeRef)> = Vec::new();
-    for (ei, shdr) in obj.sections.iter().enumerate() {
-        if shdr.sh_type != SHT_PROGBITS
-            || shdr.sh_size == 0
-            || obj.section_name(shdr) != b".eh_frame"
-        {
-            continue;
-        }
+    for &section in eh_frames {
+        let ei = section.index();
         let bytes = obj.section_bytes(ei).ok()?;
         let relas = obj.relas_for(ei).ok()?;
         let relocations_sorted = relas
@@ -149,67 +143,117 @@ impl CandidateIds {
     }
 }
 
-pub struct CandidateLocations {
+/// Per-file exception-table index: `.gcc_except_table.<suffix>` by suffix,
+/// and whether a bare `.gcc_except_table` exists.
+pub type LsdaIndex<'link> = (FxHashMap<&'link [u8], SectionId>, bool);
+
+pub struct CandidateLocations<'link> {
     pub ids: CandidateIds,
     pub order: Vec<InputSectionId>,
+    /// Per file: its exception tables (see `LsdaIndex`).
+    pub lsda_indexes: Vec<LsdaIndex<'link>>,
+    /// Per file: its `.eh_frame` sections, for `fde_index`.
+    pub eh_frames: Vec<Vec<SectionId>>,
 }
 
-pub fn collect_candidates(
-    files: &[FileRef],
+/// One file's candidates, exception tables and unwind sections, from a single
+/// walk of its section headers. Files without candidates skip the rest: their
+/// exception and unwind tables are only read for their own candidates.
+struct FileScan<'link> {
+    candidates: Vec<SectionId>,
+    lsda: LsdaIndex<'link>,
+    eh_frames: Vec<SectionId>,
+}
+
+pub fn collect_candidates<'link>(
+    files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     mode: IcfMode,
     keep_unique: &FxHashSet<InputSectionId>,
-) -> CandidateLocations {
-    let per_file: Vec<Vec<SectionId>> = files
+) -> CandidateLocations<'link> {
+    let scans: Vec<FileScan<'link>> = files
         .par_iter()
         .enumerate()
         .map(|(fi, obj)| {
+            let mut scan = FileScan {
+                candidates: Vec::new(),
+                lsda: (FxHashMap::default(), false),
+                eh_frames: Vec::new(),
+            };
             let sig = if mode == IcfMode::Safe {
                 match addrsig_sections(obj) {
                     Some(s) => Some(s),
                     // No addrsig table: nothing in this object is provably
                     // address-insignificant.
-                    None => return Vec::new(),
+                    None => return scan,
                 }
             } else {
                 None
             };
             let dead = discarded[fi].as_deref();
-            obj.sections
-                .iter()
-                .enumerate()
-                .filter(|(si, s)| {
-                    // Whole-function .text sections, and under `all` also
-                    // whole-object read-only data. The name gates matter:
-                    // .init/.fini are fragments concatenated positionally,
-                    // and crtn.o's .fini epilogue is byte-identical to its
-                    // .init one. SHF_MERGE data has its own fragment-level
-                    // dedup and stays out. The header tests come first so
-                    // other sections' names are never read.
-                    if s.sh_type != SHT_PROGBITS
-                        || s.sh_flags & SHF_ALLOC == 0
-                        || s.sh_flags & SHF_WRITE != 0
-                        || s.sh_size == 0
-                    {
-                        return false;
-                    }
-                    let name = obj.section_name(s);
-                    let text = (name == b".text" || name.starts_with(b".text."))
-                        && s.sh_flags & SHF_EXECINSTR != 0;
-                    let rodata = mode == IcfMode::All
-                        && (name == b".rodata" || name.starts_with(b".rodata."))
-                        && s.sh_flags & (SHF_EXECINSTR | SHF_MERGE | SHF_TLS) == 0;
-                    (text || rodata)
-                        && !dead.is_some_and(|d| d[*si])
-                        // --keep-unique: named as something that must not
-                        // share an address with an identical twin.
-                        && !keep_unique.contains(&InputSectionId::from_usize_unchecked(fi, *si))
-                        && !sig.as_ref().is_some_and(|g| g[*si])
-                })
-                .map(|(si, _)| SectionId::from_usize_unchecked(si))
-                .collect()
+            for (si, s) in obj.sections.iter().enumerate() {
+                // Symbol, string, relocation, group and addrsig tables are
+                // none of the three; their names (relocation sections mirror
+                // their targets' long names, unmeasured at parse) are never
+                // read.
+                if !obj.sec_class.get(si).is_none_or(|class| class.named()) {
+                    continue;
+                }
+                let name = obj.section_name(s);
+                if let Some(suffix) = name.strip_prefix(b".gcc_except_table.") {
+                    scan.lsda
+                        .0
+                        .insert(suffix, SectionId::from_usize_unchecked(si));
+                    continue;
+                } else if name == b".gcc_except_table" {
+                    scan.lsda.1 = true;
+                    continue;
+                }
+                if s.sh_type != SHT_PROGBITS || s.sh_size == 0 {
+                    continue;
+                }
+                if name == b".eh_frame" {
+                    scan.eh_frames.push(SectionId::from_usize_unchecked(si));
+                    continue;
+                }
+                // Whole-function .text sections, and under `all` also
+                // whole-object read-only data. The name gates matter:
+                // .init/.fini are fragments concatenated positionally,
+                // and crtn.o's .fini epilogue is byte-identical to its
+                // .init one. SHF_MERGE data has its own fragment-level
+                // dedup and stays out.
+                let text = (name == b".text" || name.starts_with(b".text."))
+                    && s.sh_flags & SHF_EXECINSTR != 0;
+                let rodata = mode == IcfMode::All
+                    && (name == b".rodata" || name.starts_with(b".rodata."))
+                    && s.sh_flags & (SHF_EXECINSTR | SHF_MERGE | SHF_TLS) == 0;
+                if (text || rodata)
+                    && s.sh_flags & SHF_ALLOC != 0
+                    && s.sh_flags & SHF_WRITE == 0
+                    && !dead.is_some_and(|d| d[si])
+                    // --keep-unique: named as something that must not
+                    // share an address with an identical twin.
+                    && !keep_unique.contains(&InputSectionId::from_usize_unchecked(fi, si))
+                    && !sig.as_ref().is_some_and(|g| g[si])
+                {
+                    scan.candidates.push(SectionId::from_usize_unchecked(si));
+                }
+            }
+            if scan.candidates.is_empty() {
+                scan.lsda.0 = FxHashMap::default();
+                scan.eh_frames = Vec::new();
+            }
+            scan
         })
         .collect();
+    let mut per_file = Vec::with_capacity(files.len());
+    let mut lsda_indexes = Vec::with_capacity(files.len());
+    let mut eh_frames = Vec::with_capacity(files.len());
+    for scan in scans {
+        per_file.push(scan.candidates);
+        lsda_indexes.push(scan.lsda);
+        eh_frames.push(scan.eh_frames);
+    }
     // Number candidates in file order and fill each file's dense slots in
     // parallel.
     let mut starts = Vec::with_capacity(files.len());
@@ -252,47 +296,18 @@ pub fn collect_candidates(
     CandidateLocations {
         ids: CandidateIds { starts, ids },
         order,
+        lsda_indexes,
+        eh_frames,
     }
 }
 
-/// Map `.gcc_except_table.<suffix>` sections back to their matching
+/// `.gcc_except_table.<suffix>` sections map back to their matching
 /// `.text.<suffix>` candidate. A bare exception table makes a bare `.text`
 /// unattributable and therefore ineligible for folding.
-pub fn lsda_indexes<'link>(
-    files: &[FileRef<'link>],
-) -> Vec<(FxHashMap<&'link [u8], SectionId>, bool)> {
-    files
-        .par_iter()
-        .map(|obj| {
-            let mut map: FxHashMap<&'link [u8], SectionId> = FxHashMap::default();
-            let mut bare = false;
-            for (si, section) in obj.sections.iter().enumerate() {
-                // Relocation, symbol, string and group tables cannot be
-                // exception tables; their names (relocation sections mirror
-                // their long targets' names, and parse leaves them unmeasured)
-                // are never read.
-                if matches!(
-                    section.sh_type,
-                    SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_REL | SHT_CREL | SHT_GROUP
-                ) {
-                    continue;
-                }
-                let name = obj.section_name(section);
-                if let Some(suffix) = name.strip_prefix(b".gcc_except_table.") {
-                    map.insert(suffix, SectionId::from_usize_unchecked(si));
-                } else if name == b".gcc_except_table" {
-                    bare = true;
-                }
-            }
-            (map, bare)
-        })
-        .collect()
-}
-
 pub struct CandidateContext<'a> {
     pub relocations: RelocationContext<'a>,
     pub fde_indexes: &'a [Option<FdeIndex>],
-    pub lsda_indexes: &'a [(FxHashMap<&'a [u8], SectionId>, bool)],
+    pub lsda_indexes: &'a [LsdaIndex<'a>],
 }
 
 #[derive(Clone, Copy)]

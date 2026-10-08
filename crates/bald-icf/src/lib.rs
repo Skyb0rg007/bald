@@ -21,7 +21,7 @@ use anyhow::{Context, Result};
 use bald_elf::Arch;
 use bald_icf_candidates::{
     CandidateContext, GlobalTargets, RelocationContext, build_candidate, collect_candidates,
-    fde_index, lsda_indexes,
+    fde_index,
 };
 use bald_icf_refine::refine_classes;
 use bald_icf_types::{Cand, Folds, IcfMode};
@@ -51,11 +51,11 @@ pub fn compute(
     if locations.order.len() < 2 {
         return Ok(Vec::new());
     }
-    // ".gcc_except_table.<suffix>" per file, keyed by suffix; the bare
-    // ".gcc_except_table" (no -ffunction-sections) is unattributable, so
-    // its presence makes the file's monolithic ".text" ineligible.
-    let fde_indexes: Vec<_> = files.par_iter().map(|obj| fde_index(obj)).collect();
-    let lsda_indexes = lsda_indexes(files);
+    let fde_indexes: Vec<_> = files
+        .par_iter()
+        .zip(&locations.eh_frames)
+        .map(|(obj, eh_frames)| fde_index(obj, eh_frames))
+        .collect();
     let globals = GlobalTargets::new(resolution.globals.len());
     let context = CandidateContext {
         relocations: RelocationContext {
@@ -66,7 +66,7 @@ pub fn compute(
             arch,
         },
         fde_indexes: &fde_indexes,
-        lsda_indexes: &lsda_indexes,
+        lsda_indexes: &locations.lsda_indexes,
     };
     let candidates: Vec<Option<Cand>> = locations
         .order
