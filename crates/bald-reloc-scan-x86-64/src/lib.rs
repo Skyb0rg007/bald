@@ -205,6 +205,14 @@ impl RelocScan for X86 {
         if class & RC_KNOWN == 0 {
             return Err(unsupported_relocation(cx, rela));
         }
+        // `-z noreloc-overflow`: a PIC image's R_X86_64_32 is a word the
+        // loader relocates, as R_X86_64_64's (GNU ld's R_X86_64_RELATIVE).
+        if self.options.no_reloc_overflow && self.options.pie && rtype == R_X86_64_32 {
+            let kind = RK_ABSREF << RK_SHIFT;
+            return Ok(Some(
+                (class & !(RC_PIE_ABS | RK_MASK << RK_SHIFT)) | RC_ABS64 | kind,
+            ));
+        }
         Ok(Some(class))
     }
 
@@ -232,6 +240,16 @@ impl RelocScan for X86 {
             let Some(global) = s.interposable() else {
                 return Ok(0);
             };
+            // Bound by the loader, it would take a symbolic 32-bit record.
+            if s.rtype() == R_X86_64_32 && class & RC_ABS64 != 0 {
+                bail!(
+                    "{}: R_X86_64_32 against interposable `{}` under -z noreloc-overflow \
+                     would need a symbolic 32-bit dynamic relocation, which bald does not \
+                     write",
+                    s.cx.obj.name,
+                    symbol_name(s.cx.obj, s.rela)
+                );
+            }
             match (class >> RK_SHIFT) & RK_MASK {
                 RK_DIRECT => out.import(global, ImportKind::Direct),
                 RK_ABSREF => out.import(global, ImportKind::AbsRef),

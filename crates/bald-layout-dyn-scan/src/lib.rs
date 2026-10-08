@@ -63,6 +63,7 @@ pub struct ScanOptions<'a> {
     pub arch: Arch,
     pub pie: bool,
     pub arm: bald_args_elf::ArmOptions,
+    pub x86_no_reloc_overflow: bool,
     pub prepare: ScanPrepareOptions<'a>,
 }
 
@@ -454,6 +455,7 @@ pub fn scan_pre(
         x86: X86ScanOptions {
             has_interposable,
             pie: pic,
+            no_reloc_overflow: opts.x86_no_reloc_overflow,
         },
         arm: opts.arm,
     };

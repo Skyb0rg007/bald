@@ -866,4 +866,7 @@ pub struct ZFlags {
     pub call_nop: CallNop,
     /// `-z report-relative-reloc`: list each R_*_RELATIVE record (x86).
     pub report_relative: bool,
+    /// `-z noreloc-overflow`: an x86-64 R_X86_64_32 a position-independent
+    /// output cannot resolve becomes R_X86_64_RELATIVE, as GNU ld makes it.
+    pub no_reloc_overflow: bool,
 }

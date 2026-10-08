@@ -69,8 +69,11 @@ their own sections below.
   `-z mark-plt` (DT_X86_64_PLT/PLTSZ/PLTENT, JUMP_SLOT addends naming the
   PLT entry, GLIBC_2.36 on libc); `-z start-stop-gc`; a shared library's
   own `.interp` gets PT_INTERP.
-- Every GNU ld 2.42 `-z` keyword is accepted and acts as in ld except
-  `-z noreloc-overflow` (refused). `--sort-section=name|alignment` sorts the input sections of
+- Every GNU ld 2.42 `-z` keyword is accepted and acts as in ld.
+  `-z noreloc-overflow` turns a position-independent image's R_X86_64_32 to
+  its own data into R_X86_64_RELATIVE, as ld does; against an interposable
+  symbol (ld's symbolic R_X86_64_32) and with `-z pack-relative-relocs` it is
+  refused. `--sort-section=name|alignment` sorts the input sections of
   each output section, or rewrites a script's input descriptions by ld's
   rule.
 - An entry symbol nothing defines is ld's warning, not an error: a number

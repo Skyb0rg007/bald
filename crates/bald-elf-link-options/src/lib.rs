@@ -319,6 +319,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         e_flags,
         gnu_osabi,
         x86_call_nop: args.elf.linking.z_flags.call_nop,
+        x86_no_reloc_overflow: args.elf.linking.z_flags.no_reloc_overflow,
         arm: args.elf.optimization.arm,
         page_size: args
             .elf

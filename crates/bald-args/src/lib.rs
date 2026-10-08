@@ -275,6 +275,10 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
             }
         }
     }
+    // RELR records only word-aligned places; R_X86_64_32 fields need not be.
+    if state.elf_link.z.flags.no_reloc_overflow && state.elf_link.z.pack_relative_relocs {
+        bail!("-z noreloc-overflow cannot be combined with -z pack-relative-relocs");
+    }
     if let (order @ (SectionOrder::SortByName | SectionOrder::SortByAlignment), Some(sections)) = (
         state.elf_layout.section_order,
         state.script.script_sections.as_mut(),

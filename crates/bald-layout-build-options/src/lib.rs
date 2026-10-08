@@ -200,6 +200,7 @@ where
         arch: opts.target.arch,
         pie: opts.image.pie,
         arm: opts.target.arm,
+        x86_no_reloc_overflow: opts.target.x86_no_reloc_overflow,
         prepare: bald_layout_dyn_scan::ScanPrepareOptions {
             shared: opts.image.shared,
             export_dynamic: opts.dynamic.export_dynamic,

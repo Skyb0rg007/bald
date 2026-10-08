@@ -202,6 +202,9 @@ pub struct ScanCommonInputs<'a> {
 pub struct X86ScanOptions {
     pub has_interposable: bool,
     pub pie: bool,
+    /// `-z noreloc-overflow`: R_X86_64_32 is an absolute word the loader
+    /// relocates (R_X86_64_RELATIVE), not a refusal.
+    pub no_reloc_overflow: bool,
 }
 
 /// Instruction-relaxation decision for GOT-relative relocations.

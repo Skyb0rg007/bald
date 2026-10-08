@@ -23,6 +23,7 @@ pub struct TargetOptions {
     pub e_flags: u32,
     pub gnu_osabi: bool,
     pub x86_call_nop: bald_args_elf::CallNop,
+    pub x86_no_reloc_overflow: bool,
     pub arm: bald_args_elf::ArmOptions,
     pub page_size: u64,
     pub relax: bool,
