@@ -20,8 +20,8 @@
 use anyhow::{Context, Result};
 use bald_elf::Arch;
 use bald_icf_candidates::{
-    CandidateContext, RelocationContext, build_candidate, collect_candidates, fde_index,
-    lsda_indexes,
+    CandidateContext, GlobalTargets, RelocationContext, build_candidate, collect_candidates,
+    fde_index, lsda_indexes,
 };
 use bald_icf_refine::refine_classes;
 use bald_icf_types::{Cand, Folds, IcfMode};
@@ -56,11 +56,13 @@ pub fn compute(
     // its presence makes the file's monolithic ".text" ineligible.
     let fde_indexes: Vec<_> = files.par_iter().map(|obj| fde_index(obj)).collect();
     let lsda_indexes = lsda_indexes(files);
+    let globals = GlobalTargets::new(resolution.globals.len());
     let context = CandidateContext {
         relocations: RelocationContext {
             files,
             resolution,
             candidate_ids: &locations.ids,
+            globals: &globals,
             arch,
         },
         fde_indexes: &fde_indexes,

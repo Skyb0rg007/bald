@@ -11,6 +11,7 @@ use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::hash::Hasher;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 
@@ -299,7 +300,146 @@ pub struct RelocationContext<'a> {
     pub files: &'a [FileRef<'a>],
     pub resolution: &'a Resolution<'a>,
     pub candidate_ids: &'a CandidateIds,
+    pub globals: &'a GlobalTargets,
     pub arch: Arch,
+}
+
+/// Each referenced global's target before its addend, filled the first time
+/// a candidate's relocation reaches it. Later references read one record
+/// instead of chasing the definition into the defining object's symbol and
+/// section tables. Globals no candidate references are never touched, so
+/// (unlike a table built for every global) the zeroed allocation costs
+/// nothing for them.
+///
+/// Per global: a tag word (ready bit, kind, merge section-symbol bit and the
+/// candidate or section identity) and a value word. Concurrent fillers write
+/// identical words, so a reader that sees the ready bit reads a valid value.
+pub struct GlobalTargets(Vec<AtomicU64>);
+
+const READY: u64 = 1 << 63;
+const KIND_SHIFT: u32 = 61;
+const KIND_CAND: u64 = 0;
+const KIND_MERGE: u64 = 1;
+const KIND_SECTION: u64 = 2;
+const KIND_GLOBAL: u64 = 3;
+const IS_SECTION_SYMBOL: u64 = 1 << 60;
+/// Section indexes at or above this are not cached (they would overlap the
+/// flag bits); such references resolve through the slow path every time.
+const SECTION_LIMIT: u32 = 1 << 28;
+
+const _: () = assert!(
+    std::mem::size_of::<u64>() == std::mem::size_of::<AtomicU64>()
+        && std::mem::align_of::<u64>() == std::mem::align_of::<AtomicU64>()
+);
+
+impl GlobalTargets {
+    pub fn new(globals: usize) -> Self {
+        // A zeroed vector comes from zeroed pages; only the entries that
+        // candidates reference are ever touched.
+        let mut words = std::mem::ManuallyDrop::new(vec![0u64; globals * 2]);
+        let (pointer, length, capacity) = (words.as_mut_ptr(), words.len(), words.capacity());
+        // SAFETY: AtomicU64 has u64's size, alignment and bit validity (checked
+        // above), so the allocation is a valid Vec<AtomicU64> with the same
+        // layout; `words` is never dropped.
+        Self(unsafe { Vec::from_raw_parts(pointer.cast::<AtomicU64>(), length, capacity) })
+    }
+}
+
+fn encode_section(kind: u64, section: InputSectionId, is_section: bool) -> Option<u64> {
+    (section.section().get() < SECTION_LIMIT).then(|| {
+        kind << KIND_SHIFT
+            | if is_section { IS_SECTION_SYMBOL } else { 0 }
+            | u64::from(section.section().get()) << 32
+            | u64::from(section.file().get())
+    })
+}
+
+fn decode_section(tag: u64) -> InputSectionId {
+    InputSectionId::from_u32(tag as u32, (tag >> 32) as u32 & (SECTION_LIMIT - 1))
+}
+
+/// A reference to `global` (index `id`) before its addend, as a target
+/// record: kind tag and value.
+fn resolve_global(context: &RelocationContext<'_>, id: usize) -> (u64, u64) {
+    let global = KIND_GLOBAL << KIND_SHIFT;
+    let Definition::Section(reference) = context.resolution.globals[id].def else {
+        return (global, 0);
+    };
+    let object = &context.files[reference.file.index()];
+    let symbol = &object.symbols[reference.sym.index()];
+    let Some(section) = object.sym_real_section(reference.sym.index()) else {
+        return (global, 0);
+    };
+    let target = InputSectionId::new(reference.file, section);
+    let value = symbol.st_value;
+    let tag = if let Some(candidate) = context.candidate_ids.get(target) {
+        Some(KIND_CAND << KIND_SHIFT | candidate.index() as u64)
+    } else if object.sections[section.index()].sh_flags & SHF_MERGE != 0 {
+        encode_section(KIND_MERGE, target, symbol.sym_type() == STT_SECTION)
+    } else {
+        encode_section(KIND_SECTION, target, false)
+    };
+    // An uncacheable section index keeps its full identity in an unready tag.
+    tag.map_or((!READY, value), |tag| (tag | READY, value))
+}
+
+fn global_target(context: &RelocationContext<'_>, id: usize, addend: u64) -> Target {
+    let slots = &context.globals.0[id * 2..id * 2 + 2];
+    let mut tag = slots[0].load(Ordering::Acquire);
+    let value;
+    if tag & READY != 0 {
+        value = slots[1].load(Ordering::Relaxed);
+    } else {
+        let resolved = resolve_global(context, id);
+        if resolved.0 & READY != 0 {
+            slots[1].store(resolved.1, Ordering::Relaxed);
+            slots[0].store(resolved.0, Ordering::Release);
+        } else {
+            return slow_global_target(context, id, addend);
+        }
+        (tag, value) = resolved;
+    }
+    match tag >> KIND_SHIFT & 3 {
+        KIND_CAND => Target::Cand(
+            CandidateId::from_usize_unchecked(tag as u32 as usize),
+            value.wrapping_add(addend),
+        ),
+        KIND_MERGE => merge_target(
+            decode_section(tag),
+            value,
+            tag & IS_SECTION_SYMBOL != 0,
+            addend,
+        ),
+        KIND_SECTION => Target::Section(decode_section(tag), value.wrapping_add(addend)),
+        _ => Target::Global(id as u32, addend),
+    }
+}
+
+/// The uncached resolution, for a definition whose section index does not fit
+/// a tag.
+#[cold]
+fn slow_global_target(context: &RelocationContext<'_>, id: usize, addend: u64) -> Target {
+    let Definition::Section(reference) = context.resolution.globals[id].def else {
+        return Target::Global(id as u32, addend);
+    };
+    let object = &context.files[reference.file.index()];
+    let symbol = &object.symbols[reference.sym.index()];
+    let Some(section) = object.sym_real_section(reference.sym.index()) else {
+        return Target::Global(id as u32, addend);
+    };
+    let target = InputSectionId::new(reference.file, section);
+    if let Some(candidate) = context.candidate_ids.get(target) {
+        Target::Cand(candidate, symbol.st_value.wrapping_add(addend))
+    } else if object.sections[section.index()].sh_flags & SHF_MERGE != 0 {
+        merge_target(
+            target,
+            symbol.st_value,
+            symbol.sym_type() == STT_SECTION,
+            addend,
+        )
+    } else {
+        Target::Section(target, symbol.st_value.wrapping_add(addend))
+    }
 }
 
 fn relocation_target(
@@ -311,64 +451,33 @@ fn relocation_target(
     let symbol_index = SymbolId::from_u32(rela.sym()).index();
     let symbol = obj.symbols.get(symbol_index)?;
     let addend = rela.r_addend as u64;
-    // Resolve to (file, section, st_value, is_section_symbol), or a stable
-    // target identity. `is_section` decides whether a merge addend selects the
-    // fragment (section symbol) or is an addressing artifact applied after a
-    // named symbol.
-    let section_target = if symbol_index < obj.first_global {
-        match obj.sym_real_section(symbol_index) {
-            Some(section) => Ok((
-                InputSectionId::new(file, section),
-                symbol.st_value,
-                symbol.sym_type() == STT_SECTION,
-            )),
-            None => Err(Target::Absolute(symbol.st_value, addend)),
-        }
-    } else {
+    if symbol_index >= obj.first_global {
         let global = context.resolution.file_globals[file.index()][symbol_index - obj.first_global];
-        match context.resolution.globals[global.index()].def {
-            Definition::Section(reference) => {
-                let defining_object = &context.files[reference.file.index()];
-                let defining_symbol = &defining_object.symbols[reference.sym.index()];
-                match defining_object.sym_real_section(reference.sym.index()) {
-                    Some(section) => Ok((
-                        InputSectionId::new(reference.file, section),
-                        defining_symbol.st_value,
-                        defining_symbol.sym_type() == STT_SECTION,
-                    )),
-                    None => Err(Target::Global(global.get(), addend)),
-                }
-            }
-            _ => Err(Target::Global(global.get(), addend)),
-        }
+        return Some(global_target(context, global.index(), addend));
+    }
+    let Some(section) = obj.sym_real_section(symbol_index) else {
+        return Some(Target::Absolute(symbol.st_value, addend));
     };
-
-    Some(match section_target {
-        Ok((target, value, is_section)) => {
-            let anchor = value.wrapping_add(addend);
-            match context.candidate_ids.get(target) {
-                Some(candidate) => Target::Cand(candidate, anchor),
-                None => {
-                    let section =
-                        &context.files[target.file().index()].sections[target.section().index()];
-                    if section.sh_flags & SHF_MERGE != 0 {
-                        // Named symbol: fragment at st_value, addend is the
-                        // addressing correction. Section symbol: addend
-                        // selects the fragment.
-                        let (fragment_offset, extra) = if is_section {
-                            (value.wrapping_add(addend), 0)
-                        } else {
-                            (value, addend)
-                        };
-                        Target::Merge(target, fragment_offset, extra)
-                    } else {
-                        Target::Section(target, anchor)
-                    }
-                }
-            }
+    let target = InputSectionId::new(file, section);
+    let value = symbol.st_value;
+    Some(match context.candidate_ids.get(target) {
+        Some(candidate) => Target::Cand(candidate, value.wrapping_add(addend)),
+        None if obj.sections[section.index()].sh_flags & SHF_MERGE != 0 => {
+            merge_target(target, value, symbol.sym_type() == STT_SECTION, addend)
         }
-        Err(target) => target,
+        None => Target::Section(target, value.wrapping_add(addend)),
     })
+}
+
+/// A merge-section target. A section symbol's addend selects the fragment; a
+/// named symbol's fragment is at its value, and the addend is the addressing
+/// correction applied after it.
+fn merge_target(section: InputSectionId, value: u64, is_section: bool, addend: u64) -> Target {
+    if is_section {
+        Target::Merge(section, value.wrapping_add(addend), 0)
+    } else {
+        Target::Merge(section, value, addend)
+    }
 }
 
 /// Content hashes only route exact ICF comparisons. Hash contiguous bytes in
