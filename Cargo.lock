@@ -1893,6 +1893,7 @@ dependencies = [
  "bald-layout-bin-types",
  "bald-layout-dyn",
  "bald-layout-placement",
+ "bald-layout-script-merge",
  "bald-layout-types",
  "bald-performance-policy",
  "bald-resolve-types",
@@ -2080,6 +2081,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-records",
+ "bald-layout-script-merge",
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-io",
@@ -2684,6 +2686,23 @@ dependencies = [
  "bald-reloc-scan-loongarch64",
  "bald-resolve-types",
  "rayon",
+]
+
+[[package]]
+name = "bald-layout-script-merge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-arithmetic",
+ "bald-elf",
+ "bald-error",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-bin-merge-scan",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-script-types",
+ "rustc-hash",
 ]
 
 [[package]]

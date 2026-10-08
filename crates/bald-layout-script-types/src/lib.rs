@@ -128,6 +128,33 @@ pub enum ScriptItem {
     /// here claims, as ld's patterns claim the sections of its own internal
     /// input: its bytes go here, at whatever size it has by then.
     Synthetic { name: &'static [u8] },
+    /// The deduplicated contents of the SHF_MERGE inputs of one class
+    /// (flags, entry size and alignment) in this section, where the first of
+    /// them stood: ld merges them into that one.
+    Merged { block: u32, align: u64, size: u64 },
+}
+
+/// Where a script walk's replay put the blocks binning laid out ahead of
+/// it, which their contents' offsets are rebased onto.
+#[derive(Clone, Debug, Default)]
+pub struct BlockBases {
+    /// (output section, offset) of the common symbols' block.
+    pub commons: Option<(OutputSectionId, u64)>,
+    /// (merged block, offset in its section).
+    pub merged: Vec<(u32, u64)>,
+}
+
+/// One merged block of a script section, as binning laid it out.
+#[derive(Clone, Debug)]
+pub struct ScriptMergeBlock {
+    pub out_sec: OutputSectionId,
+    /// Its offset in the section when its fragment maps were built.
+    pub base: u64,
+    /// Its members' fragment maps, by index in the link's merge maps.
+    pub maps: std::ops::Range<usize>,
+    /// Its group in the merge write plan, when the plan writes merges, and
+    /// the block-relative offset of that group's first write.
+    pub group: Option<(usize, u32)>,
 }
 
 /// The body of one script output section, ready to replay.
@@ -168,6 +195,8 @@ pub struct ReplayOut {
     pub commons_base: Option<u64>,
     /// (linker-made output section, offset) for each `Synthetic` item.
     pub synthetic: Vec<(OutputSectionId, u64)>,
+    /// (block, offset) for each `Merged` item.
+    pub merged: Vec<(u32, u64)>,
     /// The section's size.
     pub size: u64,
 }

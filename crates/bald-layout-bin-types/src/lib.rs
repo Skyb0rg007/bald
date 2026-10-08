@@ -5,7 +5,9 @@ use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_merge_dedup::{PreDedup, Prescanned};
 use bald_layout_merge_types::{FragMap, LinkOrderTarget, MergeWritePlan, OutputSectionId};
 use bald_layout_placement::Placement;
-use bald_layout_script_types::{OutSecs, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite};
+use bald_layout_script_types::{
+    OutSecs, ScriptDataSite, ScriptDot, ScriptMergeBlock, ScriptSecPlan, ScriptWrite,
+};
 use bald_layout_types::{LinkWarning, MetadataLayout};
 
 /// Everything phase 1 decides.
@@ -28,6 +30,9 @@ pub struct Bin<'link> {
     /// address layout gives it. A replacing script re-runs these; an INSERT
     /// script keeps the offsets binning already wrote from them.
     pub script_plans: Vec<ScriptSecPlan>,
+    /// The merged blocks of script sections, to move where layout's replay
+    /// puts them.
+    pub script_merge: Vec<ScriptMergeBlock>,
     /// The provisional replay: where each symbol assignment, data command
     /// and fill landed with the sections at the offsets binning assumed.
     pub script_dots: Vec<ScriptDot>,
@@ -77,6 +82,7 @@ impl<'link> Bin<'link> {
             common_offsets: self.common_offsets.clone(),
             common_sec: self.common_sec,
             script_plans: self.script_plans.clone(),
+            script_merge: self.script_merge.clone(),
             script_dots: self.script_dots.clone(),
             script_data: self.script_data.clone(),
             script_fills: self.script_fills.clone(),

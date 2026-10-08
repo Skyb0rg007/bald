@@ -1,0 +1,20 @@
+[package]
+name = "bald-layout-script-merge"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-arithmetic = { path = "../bald-arithmetic" }
+bald-elf = { path = "../bald-elf" }
+bald-error = { path = "../bald-error" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+
+[lints]
+workspace = true

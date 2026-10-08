@@ -305,6 +305,13 @@ pub fn replay_script_section(
                 out.synthetic.push((made.id, start));
                 rel = start + made.size;
             }
+            ScriptItem::Merged { block, align, size } => {
+                let a = plan.subalign.unwrap_or(align).max(1);
+                let start = align_up(sec_addr + rel, a) - sec_addr;
+                pad(rel, start, &fill, &mut out);
+                out.merged.push((block, start));
+                rel = start + size;
+            }
             ScriptItem::Commons { align, size } => {
                 let start = align_up(sec_addr + rel, align.max(1)) - sec_addr;
                 pad(rel, start, &fill, &mut out);
@@ -315,6 +322,39 @@ pub fn replay_script_section(
     }
     out.size = rel;
     Ok(out)
+}
+
+/// Replay every script section once, at offset zero: an INSERT script keeps
+/// exactly these offsets (the ordinary layout aligns the section itself),
+/// and a replacing script re-runs the same replay against the address it
+/// hands out. Sizes the sections and rebases `common_offsets` onto the
+/// commons' block; the replays' symbol, data and fill sites, and merged
+/// blocks, come back together.
+pub fn replay_all(
+    plans: &[ScriptSecPlan],
+    outsecs: &mut [OutputSection],
+    placements: &mut [&mut [Placement]],
+    common_offsets: &mut [(bald_input_types::GlobalId, u64)],
+) -> Result<ReplayOut> {
+    let mut all = ReplayOut::default();
+    let made = linker_made(outsecs);
+    for plan in plans {
+        let mut out = replay_script_section(plan, 0, &made, placements, None)?;
+        let osec = &mut outsecs[plan.out_sec.index()];
+        osec.size = out.size;
+        if let Some(base) = out.commons_base {
+            for (_, off) in common_offsets.iter_mut() {
+                *off += base;
+            }
+        }
+        all.dots.append(&mut out.dots);
+        all.data.append(&mut out.data);
+        if !osec.is_nobits() {
+            all.fills.append(&mut out.fills);
+        }
+        all.merged.append(&mut out.merged);
+    }
+    Ok(all)
 }
 
 /// One round of splitmix64: a mixing function good enough to shuffle with

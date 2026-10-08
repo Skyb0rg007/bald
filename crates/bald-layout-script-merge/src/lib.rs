@@ -1,0 +1,423 @@
+//! SHF_MERGE inputs inside script sections, merged as GNU ld merges them
+//! (BFD's `merge.c`): within one output section, the inputs of one class —
+//! the same merge flags, entry size and alignment — become one block of
+//! distinct entries, in input order (files, then sections), where the
+//! script placed the first of them. A string that ends another one is kept only as that
+//! other string's tail.
+
+use anyhow::Result;
+use bald_arithmetic::align_up_pow2 as align_up;
+use bald_elf::{SHF_EXECINSTR, SHF_MERGE, SHF_STRINGS};
+use bald_error::InternalErrorExt as _;
+use bald_input_storage::LinkStorage;
+use bald_input_types::{FileRef, InputSectionId};
+use bald_layout_merge_types::{
+    FragMap, MergeFrag, MergeMapId, MergeWrite, MergeWritePlan, OutputSection, OutputSectionId,
+};
+use bald_layout_placement::{MERGE_SEC, Placement};
+use bald_layout_script_types::{ScriptItem, ScriptMergeBlock, ScriptSecPlan};
+use rustc_hash::FxHashMap;
+use std::cmp::Ordering;
+
+/// A block whose contents are known but not yet its offset.
+pub struct PendingBlock<'link> {
+    out_sec: OutputSectionId,
+    /// Each member and its fragments, at offsets relative to the block.
+    members: Vec<(InputSectionId, Vec<MergeFrag>)>,
+    writes: Vec<MergeWrite<'link>>,
+}
+
+/// The inputs of one class in one section, with their items.
+struct Class<'link> {
+    members: Vec<(usize, InputSectionId, &'link [u8])>,
+    entsize: u64,
+    align: u64,
+    strings: bool,
+}
+
+/// Merge the mergeable inputs of every plan: the item of each class's first
+/// input becomes the block, the others' items go, and every member's
+/// placement names its fragment map, numbered from `first_map` in the
+/// order [`finish`] builds them. A relocatable link merges nothing, as
+/// in ld.
+pub fn plan<'link>(
+    files: &[FileRef<'link>],
+    outsecs: &[OutputSection],
+    plans: &mut [ScriptSecPlan],
+    placements: &mut [&mut [Placement]],
+    first_map: usize,
+    relocatable: bool,
+) -> Result<Vec<PendingBlock<'link>>> {
+    let mut blocks = Vec::new();
+    if relocatable {
+        return Ok(blocks);
+    }
+    let mut next_map = first_map;
+    for plan in plans.iter_mut() {
+        let output = &outsecs[plan.out_sec.index()];
+        // Code would be padded around by the code fill, which knows nothing
+        // of merged blocks; ld merges there too, but no compiler puts
+        // mergeable data in code.
+        if output.is_nobits() || output.flags & SHF_EXECINSTR != 0 {
+            continue;
+        }
+        let mut classes: FxHashMap<(u64, u64, u64), usize> = FxHashMap::default();
+        let mut found: Vec<Class<'link>> = Vec::new();
+        let mut gone = vec![false; plan.items.len()];
+        for (index, item) in plan.items.iter().enumerate() {
+            let ScriptItem::Input {
+                section, advance, ..
+            } = *item
+            else {
+                continue;
+            };
+            let obj = files[section.file().index()];
+            let shndx = section.section().index();
+            let shdr = &obj.sections[shndx];
+            if shdr.sh_flags & SHF_MERGE == 0 {
+                continue;
+            }
+            let data = obj.section_bytes(shndx)?;
+            let align = shdr.sh_addralign.max(1);
+            let entsize = shdr.sh_entsize;
+            let strings = shdr.sh_flags & SHF_STRINGS != 0;
+            // ld's sanity check: characters narrower than the alignment
+            // must be a power of two wide, and the alignment must divide
+            // wider entries.
+            if advance != data.len() as u64
+                || !bald_layout_bin_merge_scan::is_mergeable(
+                    shdr,
+                    data,
+                    !obj.relas_for(shndx)?.is_empty(),
+                )
+                || (entsize < align && (!entsize.is_power_of_two() || !strings))
+                || (entsize > align && !entsize.is_multiple_of(align))
+            {
+                continue;
+            }
+            let key = (shdr.sh_flags & (SHF_MERGE | SHF_STRINGS), entsize, align);
+            let class = *classes.entry(key).or_insert_with(|| {
+                found.push(Class {
+                    members: Vec::new(),
+                    entsize,
+                    align,
+                    strings,
+                });
+                found.len() - 1
+            });
+            found[class].members.push((index, section, data));
+        }
+        for mut class in found {
+            // ld merges a class in input order, files then sections, into
+            // the first of them, wherever the script placed that one.
+            class.members.sort_by_key(|&(_, section, _)| section);
+            let item = class.members[0].0;
+            for &(other, _, _) in &class.members[1..] {
+                gone[other] = true;
+            }
+            let (block, size) = merge(plan.out_sec, &class)?;
+            for &(_, section, _) in &class.members {
+                let placement = placements
+                    .get_mut(section.file().index())
+                    .and_then(|file| file.get_mut(section.section().index()))
+                    .internal_context("internal error: merged input section is missing")?;
+                *placement = Placement {
+                    out_sec: MERGE_SEC,
+                    offset: 0,
+                };
+                placement.set_merge_map(MergeMapId::from_usize_unchecked(next_map));
+                next_map += 1;
+            }
+            plan.items[item] = ScriptItem::Merged {
+                block: u32::try_from(blocks.len())
+                    .internal_context("internal error: too many merged blocks")?,
+                align: class.align,
+                size,
+            };
+            blocks.push(block);
+        }
+        let mut index = 0;
+        plan.items.retain(|_| {
+            index += 1;
+            !gone[index - 1]
+        });
+    }
+    Ok(blocks)
+}
+
+struct Entry<'link> {
+    bytes: &'link [u8],
+    align: u64,
+    offset: u64,
+    /// The kept string this one is the tail of.
+    tail_of: Option<usize>,
+}
+
+/// One class's block and its size.
+fn merge<'link>(
+    out_sec: OutputSectionId,
+    class: &Class<'link>,
+) -> Result<(PendingBlock<'link>, u64)> {
+    let Class {
+        ref members,
+        entsize,
+        align,
+        strings,
+        ..
+    } = *class;
+    let mut entries: Vec<Entry<'link>> = Vec::new();
+    let mut index: FxHashMap<&'link [u8], usize> = FxHashMap::default();
+    let mut pieces: Vec<Vec<(u32, usize)>> = Vec::with_capacity(members.len());
+    // ld pads the block as the inputs were padded, if every one was.
+    let mut padded = true;
+    for &(_, _, data) in members {
+        padded &= (data.len() as u64).is_multiple_of(align);
+        let mut list = Vec::new();
+        let mut at = 0;
+        while at < data.len() {
+            // `is_mergeable` admits strings of single-byte characters only,
+            // each ending in a NUL, the last one included.
+            let len = if strings {
+                data[at..]
+                    .iter()
+                    .position(|&b| b == 0)
+                    .map_or(data.len() - at, |n| n + 1)
+            } else {
+                entsize as usize
+            };
+            let bytes = &data[at..at + len];
+            // An entry is aligned as its offset in the input was, up to the
+            // input's alignment.
+            let low = (at as u64) & (at as u64).wrapping_neg();
+            let elt = if low == 0 || low > align { align } else { low };
+            let entry = *index.entry(bytes).or_insert_with(|| {
+                entries.push(Entry {
+                    bytes,
+                    align: elt,
+                    offset: 0,
+                    tail_of: None,
+                });
+                entries.len() - 1
+            });
+            entries[entry].align = entries[entry].align.max(elt);
+            list.push((at as u32, entry));
+            at += len;
+        }
+        pieces.push(list);
+    }
+    if strings {
+        merge_tails(&mut entries, entsize);
+    }
+    let mut size = 0;
+    for entry in entries.iter_mut().filter(|e| e.tail_of.is_none()) {
+        size = align_up(size, entry.align);
+        entry.offset = size;
+        size += entry.bytes.len() as u64;
+    }
+    for i in 0..entries.len() {
+        if let Some(whole) = entries[i].tail_of {
+            entries[i].offset = entries[whole].offset
+                + (entries[whole].bytes.len() - entries[i].bytes.len()) as u64;
+        }
+    }
+    if padded {
+        size = align_up(size, align);
+    }
+    if size > u64::from(u32::MAX) {
+        return Err(bald_error::unsupported(
+            "a script section's merged block is larger than 4 GiB",
+        ));
+    }
+    let mut written = vec![false; entries.len()];
+    let members = members
+        .iter()
+        .zip(pieces)
+        .map(|(&(_, section, data), list)| {
+            let frags = list
+                .iter()
+                .enumerate()
+                .map(|(i, &(in_off, entry))| {
+                    let end = list.get(i + 1).map_or(data.len() as u32, |&(next, _)| next);
+                    let owned = entries[entry].tail_of.is_none() && !written[entry];
+                    written[entry] |= owned;
+                    MergeFrag {
+                        in_off,
+                        out_off: entries[entry].offset as u32,
+                        len: end - in_off,
+                        owned,
+                        shard: 0,
+                    }
+                })
+                .collect();
+            (section, frags)
+        })
+        .collect();
+    let writes = entries
+        .iter()
+        .filter(|e| e.tail_of.is_none())
+        .map(|e| MergeWrite::new(e.bytes, e.offset as u32))
+        .collect();
+    Ok((
+        PendingBlock {
+            out_sec,
+            members,
+            writes,
+        },
+        size,
+    ))
+}
+
+/// ld's `merge_strings`: sort the strings by their reversed text, and a
+/// string that ends the one after it, at an offset its alignment allows,
+/// becomes that one's tail.
+fn merge_tails<'link>(entries: &mut [Entry<'link>], entsize: u64) {
+    if entries.is_empty() {
+        return;
+    }
+    let first = entries[0].align;
+    let common = entries.iter().all(|e| e.align == first);
+    let by_tail_alignment = common && first > entsize;
+    let text = |e: &Entry<'link>| -> &'link [u8] { &e.bytes[..e.bytes.len() - entsize as usize] };
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (a, b) = (&entries[a], &entries[b]);
+        let (ta, tb) = (text(a), text(b));
+        let mask = a.align as usize - 1;
+        let by_alignment = if by_tail_alignment {
+            (ta.len() & mask).cmp(&(tb.len() & mask))
+        } else {
+            Ordering::Equal
+        };
+        by_alignment
+            .then_with(|| ta.iter().rev().cmp(tb.iter().rev()))
+            .then(ta.len().cmp(&tb.len()))
+    });
+    let mut whole = order[order.len() - 1];
+    for &candidate in order[..order.len() - 1].iter().rev() {
+        let (w, c) = (&entries[whole], &entries[candidate]);
+        if w.align >= c.align
+            && w.bytes.len() > c.bytes.len()
+            && ((w.bytes.len() - c.bytes.len()) as u64).is_multiple_of(c.align)
+            && w.bytes.ends_with(c.bytes)
+        {
+            entries[candidate].tail_of = Some(whole);
+        } else {
+            whole = candidate;
+        }
+    }
+}
+
+/// Build the fragment maps of `blocks`, now that the replay put them at
+/// `bases`, after the link's other maps (`merge` must hold `first_map` of
+/// them), and add their writes when the link writes merges from a plan.
+pub fn finish<'link>(
+    storage: &'link LinkStorage,
+    blocks: Vec<PendingBlock<'link>>,
+    bases: &[(u32, u64)],
+    outsecs: &[OutputSection],
+    merge: &mut Vec<FragMap<'link>>,
+    merge_inputs: &mut Vec<InputSectionId>,
+    merge_writes: &mut MergeWritePlan<'link>,
+) -> Result<Vec<ScriptMergeBlock>> {
+    let mut done = Vec::with_capacity(blocks.len());
+    for (id, block) in blocks.into_iter().enumerate() {
+        let base = bases
+            .iter()
+            .find(|&&(b, _)| b as usize == id)
+            .map(|&(_, base)| base)
+            .internal_context("internal error: a merged block was not replayed")?;
+        let start = merge.len();
+        for (section, frags) in &block.members {
+            merge.push(rebased(storage, block.out_sec, frags, base)?);
+            merge_inputs.push(*section);
+        }
+        let group = match block.writes.first() {
+            Some(first) if !merge_writes.is_empty() => {
+                let first = first.out_off;
+                let writes = block
+                    .writes
+                    .iter()
+                    .map(|w| shifted(*w, base))
+                    .collect::<Result<_>>()?;
+                let size = outsecs[block.out_sec.index()].size;
+                Some((merge_writes.push_group(block.out_sec, writes, size)?, first))
+            }
+            _ => None,
+        };
+        done.push(ScriptMergeBlock {
+            out_sec: block.out_sec,
+            base,
+            maps: start..merge.len(),
+            group,
+        });
+    }
+    Ok(done)
+}
+
+/// Move the blocks a later replay put somewhere else than binning's.
+pub fn rebase<'link>(
+    storage: &'link LinkStorage,
+    blocks: &[ScriptMergeBlock],
+    bases: &[(u32, u64)],
+    outsecs: &[OutputSection],
+    merge: &mut [FragMap<'link>],
+    merge_writes: &mut MergeWritePlan<'link>,
+) -> Result<()> {
+    for &(id, base) in bases {
+        let block = blocks
+            .get(id as usize)
+            .internal_context("internal error: a replay names a missing merged block")?;
+        if base == block.base {
+            continue;
+        }
+        for map in &mut merge[block.maps.clone()] {
+            let frags: Vec<MergeFrag> = map
+                .fragments()
+                .iter()
+                .map(|f| MergeFrag {
+                    out_off: f.out_off - block.base as u32,
+                    ..*f
+                })
+                .collect();
+            *map = rebased(storage, block.out_sec, &frags, base)?;
+        }
+        if let Some((group, first)) = block.group {
+            let first = u32::try_from(base + u64::from(first))
+                .internal_context("internal error: merged block offset overflows")?;
+            merge_writes.move_group(group, first, outsecs[block.out_sec.index()].size)?;
+        }
+    }
+    Ok(())
+}
+
+fn rebased<'link>(
+    storage: &'link LinkStorage,
+    out_sec: OutputSectionId,
+    frags: &[MergeFrag],
+    base: u64,
+) -> Result<FragMap<'link>> {
+    let base =
+        u32::try_from(base).internal_context("internal error: merged block offset overflows")?;
+    let frags = frags
+        .iter()
+        .map(|f| {
+            Ok(MergeFrag {
+                out_off: f
+                    .out_off
+                    .checked_add(base)
+                    .internal_context("internal error: merged fragment offset overflows")?,
+                ..*f
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let table = storage.with_arena(|arena| arena.copy_slice(&frags));
+    Ok(FragMap::new(storage, out_sec, table, false))
+}
+
+fn shifted(mut write: MergeWrite<'_>, base: u64) -> Result<MergeWrite<'_>> {
+    write.out_off = u32::try_from(base)
+        .ok()
+        .and_then(|base| write.out_off.checked_add(base))
+        .internal_context("internal error: merged write offset overflows")?;
+    Ok(write)
+}

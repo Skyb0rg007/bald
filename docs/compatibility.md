@@ -262,6 +262,13 @@ their own sections below.
   inside `.text` with no header of its own, and the kernel's
   `.notes : { *(.note.*) }` gathers its build ID. Output sections left empty
   are dropped, their symbols moving to the section before them.
+- Mergeable inputs (SHF_MERGE strings and constants) a script places are
+  merged as ld merges them: per output section and class (flags, entry
+  size, alignment), in input order, into one block where the script put the
+  first input of the class, with duplicates kept once and a string ending
+  another kept as its tail. The kernel's `.rodata` is byte-identical to
+  ld's; a fuzzer compares against ld. Not merged: orphans of a replacing
+  script, and mergeable inputs in code sections.
 - `NOCROSSREFS` is enforced, including the one `OVERLAY` implies.
 - `OUTPUT_FORMAT` for another machine and `CREATE_OBJECT_SYMBOLS` are refused.
 - Pattern matching is indexed and binning stays parallel.

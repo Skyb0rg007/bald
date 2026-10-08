@@ -240,7 +240,7 @@ struct AssignedAddresses {
     segments: Vec<Segment>,
     vaddr: u64,
     file_data_end: u64,
-    common_sec_base: Option<(OutputSectionId, u64)>,
+    block_bases: bald_layout_script_types::BlockBases,
     script_writes: Vec<ScriptWrite>,
     script_syms: FxHashMap<Vec<u8>, u64>,
     script_sym_sections: FxHashMap<Vec<u8>, SymbolSection>,
@@ -282,7 +282,7 @@ fn assign_addresses(
     let mut script_phdrs = None;
     let mut script_regions = Vec::new();
     let mut script_relro = None;
-    let mut common_sec_base = None;
+    let mut block_bases = Default::default();
 
     let (script_syms, script_sym_sections) = if let Some(plan) = script_plan {
         segments = plan.segments;
@@ -293,7 +293,7 @@ fn assign_addresses(
         script_relro = plan.relro;
         script_data = plan.replayed.data;
         script_fills = plan.replayed.fills;
-        common_sec_base = plan.replayed.commons_base;
+        block_bases = plan.replayed.bases;
         (plan.symbols, plan.symbol_sections)
     } else {
         layout_builtin_segments(BuiltinLayout {
@@ -367,7 +367,7 @@ fn assign_addresses(
         segments,
         vaddr,
         file_data_end: off,
-        common_sec_base,
+        block_bases,
         script_writes: script_fills,
         script_syms,
         script_sym_sections,
@@ -550,7 +550,7 @@ fn ordered_addresses(
         segments: ordered.segments,
         vaddr: ordered.vaddr,
         file_data_end: off,
-        common_sec_base: None,
+        block_bases: Default::default(),
         script_writes: Vec::new(),
         script_syms: ordered.symbols,
         script_sym_sections: FxHashMap::default(),
@@ -640,6 +640,7 @@ pub fn prepare<'link>(
         script_data,
         script_fills,
         has_eh_frame: _,
+        script_merge: _,
         metadata,
         stack_exec,
         link_warnings,
@@ -827,7 +828,7 @@ pub fn prepare<'link>(
         mut segments,
         vaddr,
         file_data_end,
-        common_sec_base,
+        block_bases,
         script_writes,
         script_syms,
         script_sym_sections,
@@ -963,7 +964,7 @@ pub fn prepare<'link>(
             by_name,
             common_offsets,
             common_sec,
-            common_sec_base,
+            block_bases,
             vaddr,
             script_syms,
             script_sym_sections,

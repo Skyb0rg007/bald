@@ -27,10 +27,10 @@ use bald_layout_bin_merge_finish::{MergeDedupContext, finish_merge_dedup};
 use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
 #[cfg(test)]
 use bald_layout_bin_names::{output_name, output_name_from};
-use bald_layout_bin_script::replay_script_section;
 use bald_layout_bin_types::{Bin, BinCore};
 use bald_layout_merge_types::{FragMap, MergeRoot};
 use bald_layout_placement::Deletions;
+use bald_layout_script_merge as script_merge;
 use bald_layout_script_types::ScriptItem;
 use bald_layout_types::{MetadataLayout, MetadataSection};
 use bald_resolve_types::{Definition, Resolution};
@@ -488,29 +488,32 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         sframe,
     };
 
-    // Replay every script section once here, at offset zero: an INSERT
-    // script keeps exactly these offsets (the ordinary layout aligns the
-    // section itself), and a replacing script re-runs the same replay
-    // against the address it hands out.
-    let mut script_dots = Vec::new();
-    let mut script_data = Vec::new();
-    let mut script_fills = Vec::new();
-    let made = bald_layout_bin_script::linker_made(&outsecs.secs);
-    for plan in &script_plans {
-        let mut out = replay_script_section(plan, 0, &made, &mut placements, None)?;
-        let osec = &mut outsecs.secs[plan.out_sec.index()];
-        osec.size = out.size;
-        if let Some(base) = out.commons_base {
-            for (_, off) in common_offsets.iter_mut() {
-                *off += base;
-            }
-        }
-        script_dots.append(&mut out.dots);
-        script_data.append(&mut out.data);
-        if !osec.is_nobits() {
-            script_fills.append(&mut out.fills);
-        }
-    }
+    // Script sections merge their mergeable inputs where they placed them,
+    // as ld does, and are then replayed once at offset zero.
+    let pending = script_merge::plan(
+        files,
+        &outsecs.secs,
+        &mut script_plans,
+        &mut placements,
+        merge.len(),
+        relocatable,
+    )?;
+    let replayed = bald_layout_bin_script::replay_all(
+        &script_plans,
+        &mut outsecs.secs,
+        &mut placements,
+        &mut common_offsets,
+    )?;
+    let (mut merge, mut merge_inputs, mut merge_writes) = (merge, merge_inputs, merge_writes);
+    let script_merge = script_merge::finish(
+        storage,
+        pending,
+        &replayed.merged,
+        &outsecs.secs,
+        &mut merge,
+        &mut merge_inputs,
+        &mut merge_writes,
+    )?;
 
     Ok(Bin {
         outsecs,
@@ -523,9 +526,10 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         common_offsets,
         common_sec,
         link_order_targets,
-        script_dots,
-        script_data,
-        script_fills,
+        script_merge,
+        script_dots: replayed.dots,
+        script_data: replayed.data,
+        script_fills: replayed.fills,
         metadata,
         stack_exec,
         link_warnings,

@@ -2115,3 +2115,57 @@ fn linker_made_sections_go_where_script_patterns_claim_them() {
     let out = run(&exe);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "42\n");
 }
+
+#[test]
+fn script_sections_merge_strings_and_constants_like_ld() {
+    if !x86_64_host() {
+        return;
+    }
+    // ld merges a class of mergeable inputs (flags, entry size, alignment)
+    // in input order into the first of them, wherever the script placed
+    // that one: `b.o`'s strings come first in the script but join `a.o`'s.
+    // A duplicate string or constant is kept once, and a string ending
+    // another becomes its tail. Bytes and symbols are ld's.
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".globl _start, hello\n_start: mov $60, %eax\n xor %edi, %edi\n syscall\n\
+         .section .rodata.str1.1,\"aMS\",@progbits,1\nhello: .asciz \"hello\"\n\
+         .asciz \"world\"\n.section .rodata.cst4,\"aM\",@progbits,4\n.long 7\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    t.compile(
+        "b.s",
+        ".globl hello2, lo, eight\n.section .rodata.str1.1,\"aMS\",@progbits,1\n\
+         hello2: .asciz \"hello\"\nlo: .asciz \"lo\"\n\
+         .section .rodata.cst4,\"aM\",@progbits,4\n.long 7\neight: .long 8\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "m.ld",
+        "SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) }\n\
+           .rodata 0x500000 : { LONG(0x11111111) b.o(.rodata.str1.1) LONG(0x22222222)\n\
+             a.o(.rodata.*) b.o(.rodata.cst4) }\n}\n",
+    );
+    let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let bin = t.path("rodata.bin");
+    output_ok(
+        Command::new("objcopy")
+            .args(["-O", "binary", "--only-section=.rodata"])
+            .arg(&exe)
+            .arg(&bin),
+        "objcopy",
+    );
+    let mut want = vec![0x11, 0x11, 0x11, 0x11, 0x22, 0x22, 0x22, 0x22];
+    want.extend_from_slice(b"hello\0world\0");
+    want.extend_from_slice(&[7, 0, 0, 0, 8, 0, 0, 0]);
+    assert_eq!(std::fs::read(&bin).unwrap(), want);
+    assert_eq!(symbol_value(&exe, "hello"), Some(0x500008));
+    assert_eq!(symbol_value(&exe, "hello2"), Some(0x500008));
+    assert_eq!(symbol_value(&exe, "lo"), Some(0x50000b));
+    assert_eq!(symbol_value(&exe, "eight"), Some(0x500018));
+    assert_eq!(run(&exe).status.code(), Some(0));
+}

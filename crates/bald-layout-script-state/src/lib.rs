@@ -357,8 +357,7 @@ pub struct Replayed {
     pub dots: Vec<ScriptDot>,
     pub data: Vec<ScriptDataSite>,
     pub fills: Vec<ScriptWrite>,
-    /// (output section, offset) of the common symbols' block.
-    pub commons_base: Option<(OutputSectionId, u64)>,
+    pub bases: bald_layout_script_types::BlockBases,
 }
 
 /// One command of the script, or one output section to place, in the order

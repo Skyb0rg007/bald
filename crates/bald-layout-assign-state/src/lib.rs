@@ -86,7 +86,7 @@ pub struct PreparedSymbols {
     pub by_name: FxHashMap<Vec<u8>, OutputSectionId>,
     pub common_offsets: Vec<(GlobalId, u64)>,
     pub common_sec: Option<OutputSectionId>,
-    pub common_sec_base: Option<(OutputSectionId, u64)>,
+    pub block_bases: bald_layout_script_types::BlockBases,
     pub vaddr: u64,
     pub script_syms: FxHashMap<Vec<u8>, u64>,
     /// The section ld gives each script symbol; a name missing here (a

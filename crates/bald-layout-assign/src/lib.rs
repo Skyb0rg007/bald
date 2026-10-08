@@ -48,7 +48,7 @@ pub struct AssignInputs<'a, 'link> {
 pub fn assign_addresses<'link>(
     inputs: AssignInputs<'_, 'link>,
     resolution: &mut Resolution<'link>,
-    bin: Bin<'link>,
+    mut bin: Bin<'link>,
     shape: DynShape,
 ) -> Result<Layout<'link>> {
     let AssignInputs {
@@ -60,6 +60,7 @@ pub fn assign_addresses<'link>(
         folds,
         incremental_recording,
     } = inputs;
+    let script_merge = std::mem::take(&mut bin.script_merge);
     let Prepared {
         mut layout,
         symbols,
@@ -72,6 +73,16 @@ pub fn assign_addresses<'link>(
         shape,
         options.sections,
         &deletions,
+    )?;
+    // A script's merged blocks move where the final replay put them.
+    let sections = &mut layout.sections;
+    bald_layout_script_merge::rebase(
+        storage,
+        &script_merge,
+        &symbols.block_bases.merged,
+        &sections.outsecs,
+        &mut sections.merge,
+        &mut sections.merge_writes,
     )?;
     let prep = prepare_globals(GlobalPrepRequest {
         vaddr: symbols.vaddr,
@@ -86,7 +97,7 @@ pub fn assign_addresses<'link>(
         resolution,
         dyn_info: &mut layout.synthetic.dyn_info,
         common_sec: symbols.common_sec,
-        common_sec_base: symbols.common_sec_base,
+        common_sec_base: symbols.block_bases.commons,
         common_offsets: &symbols.common_offsets,
         order: &layout.sections.order,
         tls: layout.synthetic.tls,
