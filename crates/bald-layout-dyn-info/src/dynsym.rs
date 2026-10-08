@@ -6,6 +6,7 @@ use bald_args_elf::HashStyle;
 use bald_input_types::{DynamicSymbolId, GlobalId};
 use bald_layout_dyn_common::{dynamic_symbol_hashes, split_symver};
 use bald_layout_types::{CopyRelocation, DynStringOffset, DynamicSymbolHash, DynsymMap, GlobalSet};
+use bald_parallel_write::UninitVec;
 use bald_resolve_types::Resolution;
 
 pub(super) struct BuiltSymbols {
@@ -175,20 +176,38 @@ fn build_large(
     // workers write it directly: zero-filling hundreds of MiB first was a
     // serial pass of its own, page faults included.
     let base = symbols.dynstr.as_mut_ptr() as usize;
-    symbols.hashes = names
-        .par_iter()
-        .zip(offsets.par_iter())
-        .map(|(&name, &offset)| {
-            // SAFETY: the prefix sum assigned each name a distinct range
-            // inside the reserved capacity.
-            unsafe {
-                let destination = (base as *mut u8).add(offset.index());
-                std::ptr::copy_nonoverlapping(name.as_ptr(), destination, name.len());
-                destination.add(name.len()).write(0);
+    // Names sit scattered across the inputs' string tables and this is
+    // usually their first read since resolution, so each worker walks a run
+    // of names in order and fetches a few ahead.
+    const RUN: usize = 4096;
+    const AHEAD: usize = 8;
+    let mut hashes = UninitVec::<DynamicSymbolHash>::new(names.len());
+    let hashes_out = hashes.writer();
+    names
+        .par_chunks(RUN)
+        .zip(offsets.par_chunks(RUN))
+        .enumerate()
+        .for_each(|(run, (names, offsets))| {
+            for (index, (&name, &offset)) in names.iter().zip(offsets).enumerate() {
+                if let Some(ahead) = names.get(index + AHEAD) {
+                    prefetch_read(ahead.as_ptr());
+                }
+                // SAFETY: the prefix sum assigned each name a distinct range
+                // inside the reserved capacity, and runs partition the
+                // hash slots.
+                unsafe {
+                    let destination = (base as *mut u8).add(offset.index());
+                    std::ptr::copy_nonoverlapping(name.as_ptr(), destination, name.len());
+                    destination.add(name.len()).write(0);
+                    hashes_out.write(
+                        run * RUN + index,
+                        dynamic_symbol_hashes(name, policy.hash_style).into(),
+                    );
+                }
             }
-            dynamic_symbol_hashes(name, policy.hash_style).into()
-        })
-        .collect();
+        });
+    // SAFETY: every slot was written above.
+    symbols.hashes = unsafe { hashes.assume_init() };
     // SAFETY: every byte of `start..next` was written above.
     unsafe { symbols.dynstr.set_len(next) };
     let first_index = symbols.dynsyms.len() as u32 + 1;
@@ -277,4 +296,17 @@ fn insert_participating(
             .map
             .insert(global, DynamicSymbolId::from_u32(index as u32 + 1));
     }
+}
+
+/// A prefetch hint for the cache line at `address`.
+#[inline(always)]
+fn prefetch_read(address: *const u8) {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: a prefetch hint; it never faults.
+    unsafe {
+        use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+        _mm_prefetch(address.cast(), _MM_HINT_T0);
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = address;
 }
