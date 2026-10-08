@@ -365,7 +365,11 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
             code_offset(layout.outsecs, patch.site),
             code_offset(layout.outsecs, patch.stub),
         ) {
-            bald_aarch64_errata::write(out, site, stub, patch);
+            // The ADR fix where one reaches; otherwise (and under `=adrp`)
+            // the stub, which layout reserved in either case.
+            if !(patch.adr && bald_aarch64_errata::adr_fix(out, site, patch.site)) {
+                bald_aarch64_errata::write(out, site, stub, patch);
+            }
         }
     }
 }

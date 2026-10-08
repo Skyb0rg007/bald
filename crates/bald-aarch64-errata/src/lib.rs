@@ -13,7 +13,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use bald_aarch64_encoding::patch_field;
+use bald_aarch64_encoding::{adr_immediate, patch_adr, patch_field};
 use bald_aarch64_errata_types::Patch;
 
 /// Bytes of one stub: the moved instruction and the branch back.
@@ -46,6 +46,35 @@ pub fn write(out: &mut [u8], site: usize, stub: usize, patch: Patch) {
     out[stub + 4..stub + 8].copy_from_slice(&back.to_le_bytes());
     let to_stub = branch(patch.site, patch.stub);
     out[site..site + 4].copy_from_slice(&to_stub.to_le_bytes());
+}
+
+/// GNU ld's ADR fix for erratum 843419: when the instruction at `site`
+/// (file offset; `address` in memory) ends a sequence whose ADRP's page is
+/// within an ADR's reach, the ADRP becomes that ADR — the same address in
+/// the register, and no ADRP left to trip the erratum. Whether it did.
+pub fn adr_fix(out: &mut [u8], site: usize, address: u64) -> bool {
+    for back in [8, 12] {
+        let (Some(at), Some(adrp_address)) =
+            (site.checked_sub(back), address.checked_sub(back as u64))
+        else {
+            continue;
+        };
+        let adrp = word(out, at);
+        if !matches!(adrp_address & 0xfff, 0xff8 | 0xffc)
+            || !is_843419_sequence(adrp, word(out, at + 4), word(out, site))
+        {
+            continue;
+        }
+        let page = (adrp_address & !0xfff).wrapping_add((adr_immediate(adrp) << 12) as u64);
+        let distance = page.wrapping_sub(adrp_address) as i64;
+        if !(-(1 << 20)..1 << 20).contains(&distance) {
+            return false;
+        }
+        let adr = patch_adr(0x1000_0000 | (adrp & 0x1f), distance);
+        out[at..at + 4].copy_from_slice(&adr.to_le_bytes());
+        return true;
+    }
+    false
 }
 
 /// `$x`/`$x.<n>` is `Some(true)`, `$d`/`$d.<n>` is `Some(false)`, and every
@@ -480,6 +509,7 @@ mod tests {
             Patch {
                 site: 0x1004,
                 stub: 0x1010,
+                adr: false,
             },
         );
         assert_eq!(word(&out, 4), 0x1400_0003);

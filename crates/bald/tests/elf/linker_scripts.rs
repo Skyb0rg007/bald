@@ -1210,11 +1210,7 @@ fn compatibility_flags_are_classified_by_effect() {
         // that links no dylib must say it is static.
         t.link_ok(&[flag, "-static"]);
     }
-    for flag in [
-        "--warn-backrefs",
-        "--be8",
-        "--bss-plt",
-    ] {
+    for flag in ["--warn-backrefs", "--be8", "--bss-plt"] {
         let (_, out) = t.link(&[flag, "-static"]);
         assert!(
             !out.status.success(),

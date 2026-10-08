@@ -922,9 +922,12 @@ thunk islands distributed through `.text`, so `.text` size is unbounded.
 - **`--fix-cortex-a53-843419`** (passed by Ubuntu's `aarch64-linux-gnu-gcc`)
   works as in lld: each code range of an executable section (between `$x` and
   `$d`; sections without mapping symbols are not scanned) is checked for an
-  ADRP at page offset 0xff8/0xffc followed by the erratum sequence, and the
-  final load/store moves to an 8-byte stub (`<insn>; b <next>`) replaced by a
-  `b`. Stubs follow the last input section of the output section, or the
+  ADRP at page offset 0xff8/0xffc followed by the erratum sequence. As in
+  GNU ld's default `full` form (and `=adr`), an ADRP whose page an ADR
+  reaches becomes that ADR; otherwise (and always under `=adrp`) the final
+  load/store moves to an 8-byte stub (`<insn>; b <next>`) replaced by a `b`.
+  Stub room is reserved for every site, so `=adr` does not shrink the image
+  as ld's does. Stubs follow the last input section of the output section, or the
   site's own section if out of range. Layout repeats until no new sites
   appear; patched sites stay patched. ADRP-to-ADR rewriting is not used; stubs
   have no `$x` or `__CortexA53843419_*` symbols.

@@ -554,6 +554,8 @@ pub struct OptimizationArgs {
     /// `--fix-cortex-a53-843419` and `--fix-cortex-a53-835769`: move the
     /// instructions those AArch64 errata need out of line.
     pub fix_cortex_a53_843419: bool,
+    /// Its `full` (the default) and `adr` forms try an ADR first.
+    pub fix_cortex_a53_843419_adr: bool,
     pub arm: ArmOptions,
     pub fix_cortex_a53_835769: bool,
     /// `-EB` / `-EL`: the byte order the command line asked for. The inputs

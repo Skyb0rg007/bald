@@ -193,7 +193,19 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // AArch64 Cortex-A53 errata fixes. Ubuntu's GCC passes the first
         // by default; other targets have nothing to fix.
-        "--fix-cortex-a53-843419" => state.optimization.fix_cortex_a53_843419 = true,
+        // `full` (the default) tries an ADR before the stub, `adr` only the
+        // ADR in GNU ld (bald keeps the stub for one out of reach), `adrp`
+        // only the stub.
+        s if s == "--fix-cortex-a53-843419" || s.starts_with("--fix-cortex-a53-843419=") => {
+            state.optimization.fix_cortex_a53_843419 = true;
+            state.optimization.fix_cortex_a53_843419_adr = match s.split_once('=') {
+                None | Some((_, "full" | "adr")) => true,
+                Some((_, "adrp")) => false,
+                Some((_, other)) => {
+                    bail!("--fix-cortex-a53-843419: expected full, adr or adrp, got `{other}'")
+                }
+            };
+        }
         // 32-bit ARM: how TARGET1 and TARGET2 read, and the ARMv4 rewrites.
         "--target1-rel" => state.optimization.arm.target1_rel = true,
         "--target1-abs" => state.optimization.arm.target1_rel = false,

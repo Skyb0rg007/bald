@@ -135,7 +135,7 @@ fn erratum_843419_moves_relocated_loads_to_stubs() {
     let t = A::new();
     let o = assemble(&t, "e843419.s", SEQUENCES);
     let plain = link(&t, "plain", &[&o], &[], None);
-    let fixed = link(&t, "fixed", &[&o], &["--fix-cortex-a53-843419"], None);
+    let fixed = link(&t, "fixed", &[&o], &["--fix-cortex-a53-843419=adrp"], None);
     for exe in [&plain, &fixed] {
         assert_eq!(sym_addr(exe, "site3") & 0xfff, 0x000);
         assert_eq!(sym_addr(exe, "site4") & 0xfff, 0x008);
@@ -181,7 +181,7 @@ fn erratum_843419_stubs_follow_linker_script_data() {
         &t,
         "fixed",
         &[&o],
-        &["--fix-cortex-a53-843419", "-T", script],
+        &["--fix-cortex-a53-843419=adrp", "-T", script],
         None,
     );
     let tail = sym_addr(&fixed, "tail");
@@ -248,7 +248,7 @@ value2: .quad 2
     let o = assemble(&t, "relayout.s", src);
     let plain = link(&t, "plain", &[&o], &[], None);
     assert_eq!(sym_addr(&plain, "site_b") & 0xfff, 0xff8);
-    let fixed = link(&t, "fixed", &[&o], &["--fix-cortex-a53-843419"], None);
+    let fixed = link(&t, "fixed", &[&o], &["--fix-cortex-a53-843419=adrp"], None);
     assert_eq!(sym_addr(&fixed, "site_b") & 0xfff, 0x000);
     assert_patched(
         &fixed,
@@ -308,7 +308,13 @@ value: .quad 40
 "#;
     let t = A::new();
     let o = assemble(&t, "reach.s", src);
-    let fixed = link(&t, "fixed", &[&o], &["--fix-cortex-a53-843419"], Some(8192));
+    let fixed = link(
+        &t,
+        "fixed",
+        &[&o],
+        &["--fix-cortex-a53-843419=adrp"],
+        Some(8192),
+    );
     let site = sym_addr(&fixed, "site");
     let stub = branch_target(&fixed, site);
     assert!(
@@ -367,5 +373,42 @@ value: .quad 0
     assert_eq!(word(&fixed, sym_addr(&fixed, "data") + 4), 0x9b05_1883);
     if let Some(status) = run(&fixed) {
         assert_eq!(status, 42);
+    }
+}
+
+#[test]
+fn erratum_843419_turns_a_reachable_adrp_into_adr_by_default() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    // GNU ld's `full` (its default) and `adr` forms: the ADRP of a sequence
+    // whose page an ADR reaches becomes that ADR, and nothing moves.
+    let t = A::new();
+    let o = assemble(&t, "e843419.s", SEQUENCES);
+    for flag in [
+        "--fix-cortex-a53-843419",
+        "--fix-cortex-a53-843419=full",
+        "--fix-cortex-a53-843419=adr",
+    ] {
+        let exe = link(&t, "adr", &[&o], &[flag], None);
+        for (site, adrp_back) in [("site3", 8), ("site4", 12)] {
+            let site = sym_addr(&exe, site);
+            assert_eq!(
+                word(&exe, site) & 0xffc0_0000,
+                0xf940_0000,
+                "{flag}: the load stays"
+            );
+            let adr = word(&exe, site - adrp_back);
+            assert_eq!(
+                adr & 0x9f00_0000,
+                0x1000_0000,
+                "{flag}: {adr:#010x} is no ADR"
+            );
+            assert_eq!(adr & 0x1f, 1);
+        }
+        if let Some(status) = run(&exe) {
+            assert_eq!(status, 42, "{flag}");
+        }
     }
 }

@@ -9,6 +9,9 @@
 pub struct Patch {
     pub site: u64,
     pub stub: u64,
+    /// Erratum 843419's ADR fix first (`--fix-cortex-a53-843419=full|adr`):
+    /// an ADRP whose page an ADR reaches becomes that ADR, and nothing moves.
+    pub adr: bool,
 }
 
 /// Which errata a link works around.
@@ -16,6 +19,8 @@ pub struct Patch {
 pub struct Errata {
     /// `--fix-cortex-a53-843419`.
     pub a53_843419: bool,
+    /// Its `full` and `adr` forms: an ADR where one reaches, as GNU ld does.
+    pub a53_843419_adr: bool,
     /// `--fix-cortex-a53-835769`.
     pub a53_835769: bool,
 }

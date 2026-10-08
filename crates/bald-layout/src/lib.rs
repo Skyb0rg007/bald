@@ -412,6 +412,9 @@ fn compute_inner<'link>(
         )?;
     }
     layout.relocations.erratum_patches = patches.resolve(files, ErrataLayout::of(&layout))?;
+    for patch in &mut layout.relocations.erratum_patches {
+        patch.adr = errata.a53_843419_adr;
+    }
     Ok(layout)
 }
 

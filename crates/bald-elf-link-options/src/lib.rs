@@ -331,6 +331,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         optimize_bb_jumps: args.elf.optimization.optimize_bb_jumps,
         errata: bald_aarch64_errata_types::Errata {
             a53_843419: args.elf.optimization.fix_cortex_a53_843419,
+            a53_843419_adr: args.elf.optimization.fix_cortex_a53_843419_adr,
             a53_835769: args.elf.optimization.fix_cortex_a53_835769,
         },
     };

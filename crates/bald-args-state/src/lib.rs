@@ -298,6 +298,7 @@ pub struct OptimizationState {
     pub opt_level: Option<u8>,
     pub optimize_bb_jumps: bool,
     pub fix_cortex_a53_843419: bool,
+    pub fix_cortex_a53_843419_adr: bool,
     pub arm: bald_args_elf::ArmOptions,
     pub fix_cortex_a53_835769: bool,
     /// `-EB` (true) / `-EL` (false): the byte order the command expects.
@@ -488,6 +489,7 @@ impl Default for OptimizationState {
             opt_level: None,
             optimize_bb_jumps: false,
             fix_cortex_a53_843419: false,
+            fix_cortex_a53_843419_adr: false,
             arm: bald_args_elf::ArmOptions {
                 merge_exidx: true,
                 ..Default::default()

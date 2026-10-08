@@ -258,7 +258,11 @@ impl Patches {
                         "Cortex-A53 erratum stub at {stub:#x} is out of range of {site:#x}"
                     )));
                 }
-                patches.push(Patch { site, stub });
+                patches.push(Patch {
+                    site,
+                    stub,
+                    adr: false,
+                });
                 stub += STUB_SIZE;
             }
         }
