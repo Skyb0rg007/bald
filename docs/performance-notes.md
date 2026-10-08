@@ -105,6 +105,33 @@ Other Chrome debug input-phase experiments, measured the same way:
 | Read cutoff 64 or 256 KiB instead of 16 KiB at 4 GiB of input, after removing `MADV_RANDOM` | Chrome debug x86-64 1.005 and 1.136, arm64 reused 1.079 and 1.224 | Keep 16 KiB |
 | A process-wide mutex around each input `mmap` | expand 418-438 ms against 250-288 ms | Keep the kernel's own `mmap_lock` serialization |
 
+## Output page dirtying on Linux 6.8 ext4
+
+Devbox's ext4 (Linux 6.8) dirties output pages one 4 KiB page at a time under
+one per-file lock. A probe that dirtied a clean, cached 6 GB file through a
+shared mapping peaked at about 4.3 GB/s from 4 threads up, with
+`MADV_POPULATE_WRITE` or plain stores alike. A reused output's cost then
+depends on whether its pages are still dirty from the previous link:
+ClickHouse debug (6 GB) took 1.22 s after a Bald link a second earlier,
+but 1.73 s after `sync` (write 0.7 against 1.3 s). Mold took 1.8 and 2.25 s.
+Back-to-back benchmark rounds see the dirty case, while a relink after the
+kernel's 30 s writeback sees the clean one. In the clean case both
+prepopulation (0-450 ms) and the writers (500-1500 ms) keep the lock busy, so
+Bald is within about 0.3 s of the 1.4 s floor. (On the i9 the slow ClickHouse
+links after Mold were a clock drop; see `--settle`.)
+
+Building `.gdb_index`'s symbol table beside the write instead of after it
+(provisional unit numbers, relabelled once the output's units are parsed;
+byte-identical) cut the post-write phase on Chrome debug arm64 from about
+400 to 270 ms, but saved nothing end to end. Paired against a plain build of
+the same source, libmergedlo debug fresh was 1.11-1.15 and every other case
+inconclusive; Chrome debug arm64 reused leaned 0.96. Beside a short reused
+write, the table outlasted the write. After a long one, the output's
+background unmap still re-dirtied its 4.8 GB under the same lock
+(`zap_pte_range` -> `block_dirty_folio`), and the index tail's page faults
+queued behind it; the 220 ms build used to hide that. The patch is kept on the
+local branch `experiment/gdb-index-early-symbols`.
+
 ## AArch64 range-extension thunks on Chrome
 
 Chrome arm64 release spends about 84 ms on thunks beyond one ordinary
