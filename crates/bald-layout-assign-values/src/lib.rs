@@ -650,12 +650,19 @@ pub fn assign_bulk_copies(
 
 /// A symbol defined to the value bald marks deferred-undefined symbols with
 /// would read as undefined; say so instead.
+#[inline(always)]
 fn reserved_check(name: &[u8], value: u64) -> Result<()> {
     if SymbolValue::is_reserved(value) {
-        anyhow::bail!(
-            "symbol `{}` is defined as {value:#x}, a value bald reserves internally",
-            String::from_utf8_lossy(name)
-        );
+        return Err(reserved_value(name, value));
     }
     Ok(())
+}
+
+#[cold]
+#[inline(never)]
+fn reserved_value(name: &[u8], value: u64) -> anyhow::Error {
+    anyhow::anyhow!(
+        "symbol `{}` is defined as {value:#x}, a value bald reserves internally",
+        String::from_utf8_lossy(name)
+    )
 }
