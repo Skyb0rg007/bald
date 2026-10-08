@@ -380,3 +380,59 @@ fn a_librarys_own_interp_section_gets_a_program_header() {
     );
     assert_eq!(run_here(&t, "libi.so"), "hi\n");
 }
+
+#[test]
+fn sort_section_orders_input_sections_by_name_or_alignment() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    write(
+        &t,
+        "s1.c",
+        "__attribute__((section(\".text.zeta\"))) void zeta(void) {}\n\
+         __attribute__((section(\".text.alpha\"), aligned(64))) void alpha(void) {}\n",
+    );
+    write(
+        &t,
+        "s2.c",
+        "__attribute__((section(\".text.mid\"), aligned(16))) void mid(void) {}\nvoid _start(void) {}\n",
+    );
+    write(&t, "s.lds", "SECTIONS { .text : { *(.text*) } }\n");
+    output_ok(
+        Command::new("cc").current_dir(t.dir.path()).args([
+            "-O0",
+            "-fno-pic",
+            "-fcf-protection=none",
+            "-c",
+            "s1.c",
+            "s2.c",
+        ]),
+        "cc",
+    );
+    let order = |args: &[&str]| {
+        output_ok(
+            Command::new(bald_executable())
+                .current_dir(t.dir.path())
+                .args(args)
+                .args(["s1.o", "s2.o", "-o", "out"]),
+            "bald",
+        );
+        let output = output_ok(Command::new("nm").arg("-n").arg(t.path("out")), "nm");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| line.split_whitespace().nth(2))
+            .filter(|name| ["zeta", "alpha", "mid", "_start"].contains(name))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    // GNU ld's results; a script's descriptions sort the same way.
+    for script in [&[][..], &["-T", "s.lds"]] {
+        let mut args = script.to_vec();
+        args.push("--sort-section=name");
+        assert_eq!(order(&args), "_start alpha mid zeta", "{args:?}");
+        args.pop();
+        args.extend(["--sort-section", "alignment"]);
+        assert_eq!(order(&args), "alpha mid zeta _start", "{args:?}");
+    }
+}

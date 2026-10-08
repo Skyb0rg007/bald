@@ -247,8 +247,14 @@ pub fn apply_section_order(
     // promised and is re-derived after this; the constructor arrays are left
     // alone for the same reason — their order is a contract, not an
     // accident.
+    let sort = matches!(
+        section_order,
+        bald_args_elf::SectionOrder::SortByName | bald_args_elf::SectionOrder::SortByAlignment
+    );
     if section_order != bald_args_elf::SectionOrder::Input && !relocatable {
-        if scripted {
+        // A script's own descriptions took `--sort-section` when parsed.
+        if scripted && sort {
+        } else if scripted {
             diagnostics.warn(format_args!(
                 "--reverse-sections/--shuffle-sections: the script's order governs, leaving it alone"
             ));
@@ -304,6 +310,18 @@ pub fn apply_section_order(
                             list.swap(i, j);
                         }
                     }
+                    // Stable, so equal keys keep their input order.
+                    bald_args_elf::SectionOrder::SortByName => list.sort_by(|a, b| {
+                        let name = |(_, s): &(u64, InputSectionId)| {
+                            let file = &files[s.file().index()];
+                            file.section_name(&file.sections[s.section().index()])
+                        };
+                        name(a).cmp(name(b))
+                    }),
+                    bald_args_elf::SectionOrder::SortByAlignment => list.sort_by_key(|&(_, s)| {
+                        let file = &files[s.file().index()];
+                        std::cmp::Reverse(file.sections[s.section().index()].sh_addralign)
+                    }),
                     bald_args_elf::SectionOrder::Input => {}
                 }
                 outsecs.secs[output_section.index()].size = lay_out(

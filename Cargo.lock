@@ -187,6 +187,7 @@ dependencies = [
  "bald-elf",
  "bald-error",
  "bald-layout-control",
+ "bald-script-sort-section",
  "bald-version-script",
 ]
 
@@ -6743,6 +6744,14 @@ dependencies = [
  "bald-script-expr",
  "bald-version-script",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-script-sort-section"
+version = "0.1.0"
+dependencies = [
+ "bald-script-sections",
+ "bald-version-script",
 ]
 
 [[package]]

@@ -475,7 +475,11 @@ fn formerly_silent_output_options_are_explicit() {
     );
     assert!(p(&["--enable-new-dtags", "o.o"]).is_ok());
     assert!(ok(&["--disable-new-dtags", "o.o"]).elf.dynamic.legacy_rpath);
-    assert!(p(&["--sort-section=name", "o.o"]).is_err());
+    assert_eq!(
+        ok(&["--sort-section=name", "o.o"]).elf.layout.section_order,
+        bald_args_elf::SectionOrder::SortByName
+    );
+    assert!(p(&["--sort-section=size", "o.o"]).is_err());
     assert_eq!(
         ok(&["--rpath-link=/tmp", "o.o"]).elf.dynamic.rpath_link,
         ["/tmp"]

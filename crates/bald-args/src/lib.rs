@@ -17,7 +17,7 @@ use bald_args_common::{CommonArgs, Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{
     Bsymbolic, DiagnosticsArgs, DynamicArgs, ElfArgs, LayoutArgs, LinkingArgs, OptimizationArgs,
-    OrphanHandling, OutputKind, ScriptArgs,
+    OrphanHandling, OutputKind, ScriptArgs, SectionOrder,
 };
 use bald_args_types::Args;
 
@@ -274,6 +274,12 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
                 next += 1;
             }
         }
+    }
+    if let (order @ (SectionOrder::SortByName | SectionOrder::SortByAlignment), Some(sections)) = (
+        state.elf_layout.section_order,
+        state.script.script_sections.as_mut(),
+    ) {
+        bald_script_sort_section::apply(sections, order == SectionOrder::SortByAlignment);
     }
     // ld builds `.eh_frame_hdr` only when asked (gcc asks for dynamic
     // links), and a replacing script lays out what ld's would.

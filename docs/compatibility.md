@@ -69,6 +69,11 @@ their own sections below.
   `-z mark-plt` (DT_X86_64_PLT/PLTSZ/PLTENT, JUMP_SLOT addends naming the
   PLT entry, GLIBC_2.36 on libc); `-z start-stop-gc`; a shared library's
   own `.interp` gets PT_INTERP.
+- Every GNU ld `-z` keyword is accepted and acts as in ld except
+  `-z noreloc-overflow`, `-z execute-only` and `-z norelro-nonalloc`
+  (refused). `--sort-section=name|alignment` sorts the input sections of
+  each output section, or rewrites a script's input descriptions by ld's
+  rule.
 - An entry symbol nothing defines is ld's warning, not an error: a number
   is the address, an executable otherwise starts at `.text`, and a shared
   library has no entry. The warning is skipped, as in ld, for the default

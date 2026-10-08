@@ -16,6 +16,11 @@ pub enum SectionOrder {
     Reverse,
     /// Shuffled deterministically from this seed.
     Shuffle(u64),
+    /// `--sort-section=name`: by input section name (a script's input
+    /// descriptions sort as GNU ld rewrites them).
+    SortByName,
+    /// `--sort-section=alignment`: strictest alignment first.
+    SortByAlignment,
 }
 
 /// `-N`/`-n`: the old a.out "magic" layouts, still how a boot image or a

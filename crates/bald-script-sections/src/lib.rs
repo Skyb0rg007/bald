@@ -945,6 +945,13 @@ impl Sections {
     }
 
     /// How the sections matched by this spec rank are ordered.
+    /// Reorder a spec's sections (`--sort-section`).
+    pub fn set_sort_kind(&mut self, rank: InputSpecId, kind: SortKind) {
+        if let Some(flags) = self.spec_flags.get_mut(rank.index()) {
+            flags.1 = kind;
+        }
+    }
+
     pub fn sort_kind(&self, rank: InputSpecId) -> SortKind {
         self.spec_flags
             .get(rank.index())

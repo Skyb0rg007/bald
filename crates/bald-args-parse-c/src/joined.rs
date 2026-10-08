@@ -127,8 +127,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 other => bail!("unsupported --compress-debug-sections mode: {other}"),
             };
         }
-        s if s.starts_with("--sort-section") => {
-            bail!("{s} is not implemented: section sorting changes input-section layout")
+        s if s == "--sort-section" || s.starts_with("--sort-section=") => {
+            let value = match s.strip_prefix("--sort-section=") {
+                Some(value) => value,
+                None => next(s)?,
+            };
+            state.elf_layout.section_order = match value {
+                "name" => bald_args_elf::SectionOrder::SortByName,
+                "alignment" => bald_args_elf::SectionOrder::SortByAlignment,
+                other => bail!("--sort-section: expected name or alignment, got `{other}'"),
+            };
         }
         s if s.starts_with("-rpath=") => state.common.rpath.push(s["-rpath=".len()..].to_string()),
         s if s.starts_with("--rpath=") => {
