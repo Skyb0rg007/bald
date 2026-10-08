@@ -142,11 +142,21 @@ recomputes stored pointers, so calling it twice does not add the base twice.
 Full/ThinLTO and partial-link inputs are supported, with legacy memory64/table32
 and table64 ABIs.
 
+As in wasm-ld 19 and later, shared and PIE links report undefined symbols
+under the same policies as any other link. Pass
+`--unresolved-symbols=import-dynamic` to import them for the loader:
+functions from `env` and data through mutable `GOT.mem` globals.
+`--allow-undefined`, `--allow-undefined-file`, `--import-undefined` (functions
+only) and `--warn-unresolved-symbols` (with a warning) import the symbols they
+accept the same way; `--unresolved-symbols=ignore-all` imports data and links
+functions as trapping stubs. Undefined weak symbols are imported without a
+policy.
+
 `-Bsymbolic` (`--Bsymbolic`) binds the module's own definitions locally,
 including data and function pointers that would otherwise use the GOT.
-Undefined symbols still import. It does not hide exports: live public weak
-definitions stay exported even with `--no-export-dynamic`, and hidden weak
-definitions stay hidden and collectable.
+Undefined symbols allowed by the policy still import. It does not hide
+exports: live public weak definitions stay exported even with
+`--no-export-dynamic`, and hidden weak definitions stay hidden and collectable.
 
 `--pie` (`-pie`) emits a dynamic main executable with the same GOT, dependency
 and LTO handling. The entry stays `_start` unless `--no-entry` or

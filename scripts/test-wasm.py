@@ -56,17 +56,10 @@ LLD_MAJOR = llvm_major(LLD)
 CLANG_MAJOR = llvm_major(CLANG)
 
 
-def lld_flags(flags):
-    """Keep wasm-ld 19+ on wasm-ld 18's PIC defaults, which bald implements.
-
-    wasm-ld 19 stopped importing undefined symbols from --shared and --pie
-    links unless --unresolved-symbols=import-dynamic is given.
-    """
-    names = {str(flag) for flag in flags}
-    if LLD_MAJOR >= 19 and names & {'--shared', '-shared', '--pie', '-pie'} and \
-            not any(name.startswith('--unresolved-symbols') for name in names):
-        return (*flags, '--unresolved-symbols=import-dynamic')
-    return flags
+# Like wasm-ld 19+, bald reports undefined symbols in --shared and --pie
+# links; tests that expect the loader to supply them ask for it. wasm-ld 18
+# imports them anyway and accepts the option.
+IMPORT_DYNAMIC = '--unresolved-symbols=import-dynamic'
 
 
 def differential_linkers(wide):
@@ -368,7 +361,7 @@ class WasmTests(unittest.TestCase):
 
     def link(self, objects, *flags, linker=BINARY):
         out = self.dir / ('bald.wasm' if linker == BINARY else 'lld.wasm')
-        run(linker, '--no-entry', *(flags if linker == BINARY else lld_flags(flags)), *objects, '-o', out)
+        run(linker, '--no-entry', *flags, *objects, '-o', out)
         return out
 
     def execute(self, path, expression, imports='{}'):
@@ -497,7 +490,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                 int result(void){return (__stack_high-__stack_low)+((unsigned long)__heap_base==131072 && (unsigned long)__wasm_first_page_end==65536);}
             ''','-fPIC',*lto)
             for inputs in [[obj],[self.partial([obj])]]:
-                out=self.link(inputs,'--pie','--import-memory','--export=result','--export=__wasm_call_ctors',
+                out=self.link(inputs,'--pie',IMPORT_DYNAMIC,'--import-memory','--export=result','--export=__wasm_call_ctors',
                     '--stack-first','-z','stack-size=65536','--initial-memory=262144')
                 self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]',
                     '{__heap_base:131072,__stack_low:65536,__stack_high:65577,__wasm_first_page_end:65536}'),[42,42])
@@ -524,7 +517,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
         for linker in [BINARY,LLD]:
             for inputs in [[obj], [self.partial([obj])]]:
                 for flags in [[],['--strip-all','--compress-relocations'],['--no-export-dynamic']]:
-                    out=self.link(inputs,'--shared','--export=__wasm_call_ctors','--export=result','--export=set','--export=__wasm_apply_data_relocs',*flags,linker=linker)
+                    out=self.link(inputs,'--shared',IMPORT_DYNAMIC,'--export=__wasm_call_ctors','--export=result','--export=set','--export=__wasm_apply_data_relocs',*flags,linker=linker)
                     self.assertEqual(self.shared_execute(out,
                         '[a.result(),b.result(),(a.set(7),a.result()),b.result(),(a.__wasm_apply_data_relocs(),a.result())]'),
                         [56,56,42,56,42])
@@ -549,7 +542,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                     for flags,expected in [([],42),(['-Bsymbolic'],52),
                             (['--Bsymbolic','--no-export-dynamic'],52),
                             (['-Bsymbolic','--strip-all','--compress-relocations'],52)]:
-                        out=self.link(inputs,'--shared','--export=result','--export=__wasm_call_ctors',*flags,linker=linker)
+                        out=self.link(inputs,'--shared',IMPORT_DYNAMIC,'--export=result','--export=__wasm_call_ctors',*flags,linker=linker)
                         if flags:
                             imports=json.loads(run(NODE,'-e',
                                 'console.log(JSON.stringify(WebAssembly.Module.imports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1])))))',out).stdout)
@@ -649,8 +642,51 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
         obj=self.obj('wide_side', 'extern int external; static int value=32; int *p=&value; int result(void){return *p+external;}',
             '--target=wasm64','-fPIC','-fvisibility=default')
         for linker in [BINARY,LLD]:
-            out=self.link([obj],'-mwasm64','--shared','--export=__wasm_call_ctors','--export=result',linker=linker)
+            out=self.link([obj],'-mwasm64','--shared',IMPORT_DYNAMIC,'--export=__wasm_call_ctors','--export=result',linker=linker)
             self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]',memory64=True),[42,42])
+
+    def test_pic_links_report_undefined_symbols(self):
+        # wasm-ld 19+ reports undefined symbols in --shared and --pie links
+        # under the usual policies; only import-dynamic asks the loader.
+        # wasm-ld 18 imports them regardless.
+        both=self.obj('pic_undefined','extern int callback(int); extern int external; int result(void){return callback(16)+external;}','-fPIC')
+        function=self.obj('pic_undefined_function','extern int callback(int); int result(void){return callback(21);}','-fPIC')
+        data=self.obj('pic_undefined_data','extern int external; int result(void){return external;}','-fPIC')
+        weak=self.obj('pic_undefined_weak','extern int callback(int) __attribute__((weak)); extern int external __attribute__((weak));'
+            'int result(void){return (callback?callback(16):0)+(&external?external:0);}','-fPIC')
+        listed=self.dir/'pic-undefined.txt';listed.write_text('callback\nexternal\n')
+        for mode in ['--shared','--pie']:
+            for linker in [BINARY,LLD]:
+                strict=linker==BINARY or LLD_MAJOR>=19
+                for obj,flags,success,warning in [
+                    (function,[],False,False),
+                    (data,[],False,False),
+                    (both,['--unresolved-symbols=report-all'],False,False),
+                    (both,['--error-unresolved-symbols'],False,False),
+                    (data,['--import-undefined'],False,False),
+                    (function,['--import-undefined'],True,False),
+                    (weak,[],True,False),
+                    (both,[IMPORT_DYNAMIC],True,False),
+                    (both,['--allow-undefined'],True,False),
+                    (both,['--unresolved-symbols=ignore-all'],True,False),
+                    (both,['--allow-undefined-file='+str(listed)],True,False),
+                    (both,['--warn-unresolved-symbols'],True,True),
+                    (data,['--warn-unresolved-symbols','--import-undefined'],True,True),
+                    (function,['--warn-unresolved-symbols','--import-undefined'],True,False),
+                    (both,['--warn-unresolved-symbols',IMPORT_DYNAMIC],True,False),
+                ]:
+                    out=self.dir/'pic-undefined.wasm';out.write_bytes(b'previous')
+                    result=run(linker,'--no-entry',mode,'--export=result',*flags,obj,'-o',out,ok=False)
+                    case=(mode,linker,obj.name,flags,result.stderr)
+                    self.assertEqual(result.returncode==0,success or not strict,case)
+                    self.assertEqual('undefined symbol:' in result.stderr,strict and (warning or not success),case)
+                    if not success and strict:
+                        self.assertEqual(out.read_bytes(),b'previous',case)
+                    if linker==BINARY:
+                        self.assertEqual(IMPORT_DYNAMIC in result.stderr,not success,case)
+                for obj,flags,expected in [(both,[IMPORT_DYNAMIC],42),(weak,[],42),(function,['--import-undefined'],42)]:
+                    out=self.link([obj],mode,*(['--import-memory'] if mode=='--pie' else []),'--export=result','--export=__wasm_call_ctors',*flags,linker=linker)
+                    self.assertEqual(self.shared_execute(out,"[a.result(),b.result()]"),[expected,expected],(mode,linker,obj.name,flags))
 
     def test_shared_rejects_non_pic_and_preserves_output(self):
         obj=self.obj('nonpic','int value=42; int result(void){return value;}')
@@ -1933,7 +1969,7 @@ int indirect(void){return ((int (*)(int))p)(21);}''',*flags)
                     partial=self.dir/'callback-partial.o'
                     run(linker,'-r',*(['-mwasm64'] if wide else []),*inputs,'-o',partial)
                     for objects in [inputs,[partial]]:
-                        out=self.link(objects,'--shared','--export=__wasm_call_ctors',*(['-mwasm64'] if wide else []),linker=linker)
+                        out=self.link(objects,'--shared',IMPORT_DYNAMIC,'--export=__wasm_call_ctors',*(['-mwasm64'] if wide else []),linker=linker)
                         self.assertEqual(self.shared_execute(out,'[a.direct(),a.indirect(),b.direct(),b.indirect()]',memory64=wide),[42,42,42,42])
 
     def test_signature_mismatch_address_only_import_keeps_direct_errors(self):

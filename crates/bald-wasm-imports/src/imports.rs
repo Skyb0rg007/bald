@@ -120,7 +120,21 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             ty: 0x7f,
         });
     }
-    let warn_unresolved = opts.warn_unresolved && !opts.ignore_undefined && !opts.import_dynamic;
+    // Shared and PIE links import what the loader can provide, but like
+    // wasm-ld 19+ they only accept an undefined symbol under the same
+    // policies as any other link, or under --unresolved-symbols=import-dynamic.
+    let dynamic = opts.import_dynamic || opts.pic();
+    let report_dynamic = opts.pic() && !opts.import_dynamic && !opts.ignore_undefined;
+    let mut dynamic_unresolved = Vec::new();
+    let mut check_dynamic = |symbol: &Symbol<'a>, object: &Object, allowed: bool| {
+        if report_dynamic && !allowed && !symbol.weak() {
+            dynamic_unresolved.push((
+                symbol.name,
+                format!("undefined symbol: {} (in {})", symbol.name, object.name),
+            ));
+        }
+    };
+    let warn_unresolved = opts.warn_unresolved && !opts.ignore_undefined && !dynamic;
     let mut warned = BTreeSet::new();
     let mut warn = |symbol: &Symbol, object: &Object| {
         if warn_unresolved && !symbol.weak() && warned.insert(symbol.name.to_owned()) {
@@ -137,7 +151,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         if !s.undefined() {
             continue;
         }
-        if let Some(&index) = shared_definitions.get(s.name) {
+        let shared = shared_definitions.get(s.name);
+        if let Some(&index) = shared {
             let library = &libraries[index];
             let export = &library.exports[s.name];
             ensure!(
@@ -253,19 +268,20 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             }
             (5, "__indirect_function_table") => {}
             (5, _) => {
-                if !(opts.allow_undefined
-                    || opts.import_dynamic
+                let allowed = shared.is_some()
+                    || opts.allow_undefined
                     || opts.allowed_undefined.contains(s.name)
-                    || o.tables[s.index as usize].module != "env")
-                {
+                    || o.tables[s.index as usize].module != "env";
+                if !(allowed || dynamic) {
                     unresolved_errors
                         .insert(format!("undefined symbol: {} (in {})", s.name, o.name));
                 }
+                check_dynamic(s, o, allowed);
             }
             (1, name) if linker_names.contains(name) => {}
             (1, _)
                 if (s.weak() && !opts.pic())
-                    || (!opts.import_dynamic
+                    || (!dynamic
                         && (opts.ignore_undefined
                             || warn_unresolved
                             || opts.allowed_undefined.contains(s.name))) =>
@@ -275,7 +291,12 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 }
                 values.insert(*r, 0);
             }
-            (1, _) if opts.import_dynamic => {
+            (1, _) if dynamic => {
+                check_dynamic(
+                    s,
+                    o,
+                    shared.is_some() || opts.allowed_undefined.contains(s.name),
+                );
                 let key = ("GOT.mem", s.name);
                 let index = *global_import_ids.entry(key).or_insert_with(|| {
                     let index = global_imports.len() as u32;
@@ -302,13 +323,23 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 weak_functions.push((*r, type_maps[r.0][o.imports[s.index as usize].ty as usize]));
             }
             (0, _)
-                if opts.allow_undefined
-                    || opts.import_dynamic
+                if dynamic
+                    || opts.allow_undefined
                     || opts.allowed_undefined.contains(s.name)
                     || stubs.contains_key(s.name)
                     || s.flags & 0x40 != 0
                     || o.imports[s.index as usize].module != "env" =>
             {
+                check_dynamic(
+                    s,
+                    o,
+                    shared.is_some()
+                        || opts.allow_undefined
+                        || opts.allowed_undefined.contains(s.name)
+                        || stubs.contains_key(s.name)
+                        || s.flags & 0x40 != 0
+                        || o.imports[s.index as usize].module != "env",
+                );
                 ensure!(
                     !s.weak() || opts.pic(),
                     "undefined weak function {} is unsupported",
@@ -329,11 +360,19 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 values.insert(*r, u64::from(index));
             }
             (2, _)
-                if opts.allow_undefined
-                    || opts.import_dynamic
+                if dynamic
+                    || opts.allow_undefined
                     || opts.allowed_undefined.contains(s.name)
                     || o.globals[s.index as usize].module != "env" =>
             {
+                check_dynamic(
+                    s,
+                    o,
+                    shared.is_some()
+                        || opts.allow_undefined
+                        || opts.allowed_undefined.contains(s.name)
+                        || o.globals[s.index as usize].module != "env",
+                );
                 let import = &o.globals[s.index as usize];
                 let ty = bald_wasm_value_types::remap_value(import.ty, &type_maps[r.0])?;
                 let key = (import.module, import.name);
@@ -356,11 +395,19 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 values.insert(*r, u64::from(index));
             }
             (4, _)
-                if opts.allow_undefined
-                    || opts.import_dynamic
+                if dynamic
+                    || opts.allow_undefined
                     || opts.allowed_undefined.contains(s.name)
                     || o.tag_imports[s.index as usize].module != "env" =>
             {
+                check_dynamic(
+                    s,
+                    o,
+                    shared.is_some()
+                        || opts.allow_undefined
+                        || opts.allowed_undefined.contains(s.name)
+                        || o.tag_imports[s.index as usize].module != "env",
+                );
                 let import = &o.tag_imports[s.index as usize];
                 let ty = type_maps[r.0][import.ty as usize];
                 let key = (import.module, import.name);
@@ -384,12 +431,26 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             }
         }
     }
+    let dynamic_errors = !opts.warn_unresolved && !dynamic_unresolved.is_empty();
+    for (name, message) in dynamic_unresolved {
+        if !opts.warn_unresolved {
+            unresolved_errors.insert(message);
+        } else if warned.insert(name.to_owned()) {
+            diagnostics.warn(format_args!("{message}"));
+        }
+    }
     ensure!(
         unresolved_errors.is_empty(),
-        "{}",
+        "{}{}",
         diagnostics
             .apply_error_limit(unresolved_errors.into_iter().collect())
-            .join("\n")
+            .join("\n"),
+        if dynamic_errors {
+            "\nnote: --shared and --pie links import undefined symbols only with \
+             --unresolved-symbols=import-dynamic"
+        } else {
+            ""
+        }
     );
     if opts.pic() {
         for (oi, ci) in live_code.iter() {

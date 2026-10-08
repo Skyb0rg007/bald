@@ -563,7 +563,6 @@ pub fn parse(
                 .get_or_insert_with(|| ("env".into(), "memory".into()));
             opts.export_memory = None;
         }
-        opts.import_dynamic = true;
         opts.import_table = true;
         opts.table_base = 0;
         opts.global_base = Some(0);
