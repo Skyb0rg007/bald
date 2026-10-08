@@ -164,9 +164,33 @@ layout.
 
 A sorted boundary list built once per output section, replacing
 `boundary_below`'s per-query scan of every placement, left layout unchanged
-(363-372 ms against 350-386 ms) and was not kept. Closing the remaining gap to Mold needs a
-single-pass placement that sizes sections and inserts thunks together, so
-that the planning assignment and island rebuild become one pass.
+(363-372 ms against 350-386 ms) and was not kept.
+
+Remeasured on 2026-10-08 (devbox, plain build of `0edbd555`), the steps are:
+
+| Step | Chrome release arm64 | Chrome debug arm64 |
+|---|---:|---:|
+| Planning assignment | 12 ms | 48 ms |
+| `veneer::plan` | 9 ms | 74 ms |
+| Island rebuild (the real layout) | 21 ms | 73 ms |
+| Routing | 5 ms | 18 ms |
+| Finalization | 7 ms | 36 ms |
+
+That is 33 and 176 ms beyond one assignment, against Mold's 56 ms on
+release. In the planning assignment, symbol values take about three
+quarters (`resolve_general` and the per-file local pass). On debug,
+`boundary_below` is 22% of `plan`. Finalization is mostly building the
+sharded site-to-veneer map (`VeneerRoutes::from_parts`). Routing is
+mostly `far_parts`.
+
+The sorted boundary list was retried for the debug link (one sorted list per
+calling section, binary-searched): outputs identical, layout 373-378 ms
+against 347-424 ms, release 292-303 against 279-290. Sorting every `.text`
+boundary costs what the repeated scans did, so it was dropped again. A
+single-pass placement can remove at most the planning assignment, about 2%
+of either link. Planning without symbol values would need the call
+targets' values computed separately, duplicating `resolve_general`'s IFUNC,
+`.eh_frame`-label and merge cases. Neither is worth its risk at that size.
 
 The 4-thread `w8-gc` scorecard row (closest rival Reld at 1.149x) is
 CPU-bound in resolve and layout; Bald's lead there comes from writing
