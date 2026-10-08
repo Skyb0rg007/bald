@@ -21,6 +21,7 @@ use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, Placement};
 use bald_layout_script_types::{EhFrameFragmentId, EhFrames, Frag, FragKind};
 use bald_layout_types::GotTarget;
+use bald_parallel_write::prefetch_read;
 use bald_resolve_types::Resolution;
 
 // DW_EH_PE pointer encodings
@@ -507,6 +508,7 @@ fn parse_section<'link>(
     // stream once instead of binary-searching the whole table for every CIE
     // and FDE; a large Rust object can have thousands of each.
     let mut next_rela = 0;
+    let file_placements: &[Placement] = &placements[section.file().index()][..];
     for entry in bald_eh_frame_read::records_in(data, obj.big_endian) {
         let record = match entry? {
             bald_eh_frame_read::Entry::Terminator { .. } => {
@@ -534,6 +536,20 @@ fn parse_section<'link>(
             next_rela += 1;
         }
         let record_relas = &relas[record_rela_start..next_rela];
+        // An FDE's pc_begin target symbol, and then its section's placement,
+        // are scattered reads: fetch them for the records ahead.
+        let target = |ahead: usize| {
+            obj.symbols
+                .get(relas.get(next_rela + ahead)?.sym() as usize)
+        };
+        if let Some(sym) = target(16) {
+            prefetch_read(sym);
+        }
+        if let Some(sym) = target(8)
+            && let Some(placement) = file_placements.get(usize::from(sym.st_shndx))
+        {
+            prefetch_read(placement);
+        }
 
         if cie_ptr == 0 {
             // CIE: dedup by content + resolved relocation targets.
