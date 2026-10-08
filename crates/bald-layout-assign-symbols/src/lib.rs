@@ -68,29 +68,63 @@ pub fn relocation_globals(
 
 /// Resolve globals in parallel while keeping the rare malformed-input error
 /// off Rayon's per-item result plumbing.
+///
+/// Each worker walks a run of globals in order. A global's definition
+/// symbol and its section placement are scattered reads (two dependent
+/// cache misses per global on a large link), so `prefetch` is asked to
+/// fetch them a few globals ahead: stage 0 for the symbol, `FAR` globals
+/// ahead, and stage 1 for what the then-cached symbol points at, `NEAR`
+/// globals ahead.
 #[inline]
-pub fn collect_global_records<'link, T, F>(
+pub fn collect_global_records<'link, T, F, P>(
     globals: &mut [Global<'link>],
     symbols_per_task: usize,
     resolve: F,
+    prefetch: P,
 ) -> Result<Vec<Option<T>>>
 where
     T: Send,
     F: Fn(usize, &mut Global<'link>) -> Result<Option<T>> + Sync,
+    P: Fn(&Global<'link>, PrefetchStage) + Sync,
 {
+    const FAR: usize = 16;
+    const NEAR: usize = 8;
+    let run = symbols_per_task.max(1024);
     let err = std::sync::Mutex::new(None);
-    let records = globals
-        .par_iter_mut()
-        .with_min_len(symbols_per_task)
+    let mut records = UninitVec::<Option<T>>::new(globals.len());
+    let out = records.writer();
+    globals
+        .par_chunks_mut(run)
         .enumerate()
-        .map(|(gidx, global)| match resolve(gidx, global) {
-            Ok(record) => record,
-            Err(e) => {
-                *err.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
-                None
+        .for_each(|(chunk_index, chunk)| {
+            let base = chunk_index * run;
+            for index in 0..chunk.len().min(FAR) {
+                prefetch(&chunk[index], PrefetchStage::Symbol);
             }
-        })
-        .collect();
+            for index in 0..chunk.len().min(NEAR) {
+                prefetch(&chunk[index], PrefetchStage::Placement);
+            }
+            for index in 0..chunk.len() {
+                if let Some(ahead) = chunk.get(index + FAR) {
+                    prefetch(ahead, PrefetchStage::Symbol);
+                }
+                if let Some(ahead) = chunk.get(index + NEAR) {
+                    prefetch(ahead, PrefetchStage::Placement);
+                }
+                let record = match resolve(base + index, &mut chunk[index]) {
+                    Ok(record) => record,
+                    Err(e) => {
+                        *err.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
+                        None
+                    }
+                };
+                // SAFETY: chunks partition the globals, so each index is
+                // written exactly once.
+                unsafe { out.write(base + index, record) };
+            }
+        });
+    // SAFETY: every slot was written above.
+    let records = unsafe { records.assume_init() };
     let error = err
         .into_inner()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -98,6 +132,16 @@ where
         return Err(e);
     }
     Ok(records)
+}
+
+/// Which of a global's scattered reads `collect_global_records` asks to
+/// prefetch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PrefetchStage {
+    /// The defining input symbol.
+    Symbol,
+    /// The placement of the symbol's section (the symbol is cached by now).
+    Placement,
 }
 
 /// Stable parallel compaction shared by the general global-symbol record and

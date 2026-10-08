@@ -177,6 +177,7 @@ pub fn assign_addresses<'link>(
                     }?;
                     Ok(record.filter(|_| keep_record(global)))
                 },
+                |global, stage| resolve_context.prefetch(global, stage),
             )?)
         } else {
             GlobalRecords::General(collect_global_records(
@@ -186,6 +187,7 @@ pub fn assign_addresses<'link>(
                     let record = resolve_context.resolve_general(index, global)?;
                     Ok(record.filter(|_| keep_record(global)))
                 },
+                |global, stage| resolve_context.prefetch(global, stage),
             )?)
         }
     } else {
