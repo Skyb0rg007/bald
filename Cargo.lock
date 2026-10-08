@@ -6633,6 +6633,7 @@ version = "0.1.0"
 dependencies = [
  "bald-input-name",
  "bald-input-types",
+ "bald-parallel-write",
  "bald-performance-policy",
  "bald-resolve-extract-types",
  "bald-resolve-types",

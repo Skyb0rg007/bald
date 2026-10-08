@@ -132,6 +132,11 @@ impl DefinitionRoutes {
     pub fn shard(&self, shard: usize) -> &[usize] {
         &self.indices[self.offsets[shard]..self.offsets[shard + 1]]
     }
+
+    /// The start of `shard`'s range, for walks that prefetch it ahead.
+    pub fn shard_start(&self, shard: usize) -> Option<&usize> {
+        self.offsets.get(shard)
+    }
 }
 
 #[cfg(test)]
