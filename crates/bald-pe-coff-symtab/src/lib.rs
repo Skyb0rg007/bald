@@ -5,8 +5,11 @@
 
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC};
-use bald_pe_write_plan::{OutSec, Placement};
+use bald_pe_names::names::NameMap;
+use bald_pe_write_plan::{Def, OutSec, Placement};
 use bald_pe_write_types::OutputSectionId;
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// What goes at the end of the image.
 pub struct Inputs<'a> {
@@ -18,63 +21,68 @@ pub struct Inputs<'a> {
     pub section_numbers: &'a [u16],
     /// Each input symbol's RVA (`u64::MAX` for none).
     pub local_rvas: &'a [Vec<u64>],
+    /// The definitions resolution chose: an input's external symbol is
+    /// listed only where it won, and the linker's own are listed too.
+    pub definitions: &'a NameMap<'a, Def>,
+    pub absolutes: &'a FxHashMap<&'a [u8], u64>,
+    /// Import address slots (`__imp_NAME`) and jump thunks (`NAME`) by name.
+    pub import_slots: &'a FxHashMap<String, u64>,
+    pub import_thunks: &'a FxHashMap<String, u64>,
     /// Whether to list symbols, or only hold long section names.
     pub symbols: bool,
+}
+
+/// Symbol records being written, with their string table.
+struct Table {
+    records: Vec<u8>,
+    strings: Vec<u8>,
+    count: u32,
+}
+
+impl Table {
+    fn push(&mut self, name: &[u8], value: u64, section: i16, kind: u16, class: u8) {
+        let mut record = [0u8; 18];
+        if name.len() <= 8 {
+            record[..name.len()].copy_from_slice(name);
+        } else {
+            record[4..8].copy_from_slice(&(self.strings.len() as u32).to_le_bytes());
+            self.strings.extend_from_slice(name);
+            self.strings.push(0);
+        }
+        record[8..12].copy_from_slice(&(value as u32).to_le_bytes());
+        record[12..14].copy_from_slice(&section.to_le_bytes());
+        record[14..16].copy_from_slice(&kind.to_le_bytes());
+        record[16] = class;
+        self.records.extend_from_slice(&record);
+        self.count += 1;
+    }
+}
+
+/// The output section holding `rva` and its number, if any.
+fn section_at(inputs: &Inputs<'_>, rva: u64) -> Option<(u64, i16)> {
+    inputs.order.iter().find_map(|&id| {
+        let out = &inputs.outsecs[id.index()];
+        (out.rva <= rva && rva < out.rva + out.size.max(1))
+            .then(|| (out.rva, inputs.section_numbers[id.index()] as i16))
+    })
 }
 
 /// Append the symbol and string tables to `file` and point the COFF header
 /// and long section names at them. Nothing when there is neither.
 pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>) {
-    let mut strings = vec![0u8; 4];
-    let mut records = Vec::new();
-    let mut count = 0u32;
+    let mut table = Table {
+        records: Vec::new(),
+        strings: vec![0u8; 4],
+        count: 0,
+    };
     if inputs.symbols {
-        for (oi, object) in inputs.objects.iter().enumerate() {
-            let mut index = 0;
-            while index < object.symbols.len() {
-                let symbol = &object.symbols[index];
-                let at = index;
-                index += 1 + usize::from(symbol.aux_count);
-                let class = symbol.storage_class;
-                // Section symbols, labels and compiler temporaries start
-                // with `.` or `$`. Auxiliary records are not copied.
-                if symbol.section_number <= 0
-                    || !(class == IMAGE_SYM_CLASS_EXTERNAL || class == IMAGE_SYM_CLASS_STATIC)
-                {
-                    continue;
-                }
-                let name = object.symbol_name(symbol);
-                let rva = inputs.local_rvas[oi][at];
-                if name.is_empty()
-                    || name.starts_with(b".")
-                    || name.starts_with(b"$")
-                    || rva == u64::MAX
-                {
-                    continue;
-                }
-                let placement = inputs.placements[oi][symbol.section_number as usize - 1];
-                let out = &inputs.outsecs[placement.out.index()];
-                let number = inputs.section_numbers[placement.out.index()];
-                if number == 0 || out.name.starts_with(b".debug_") {
-                    continue;
-                }
-                let mut record = [0u8; 18];
-                if name.len() <= 8 {
-                    record[..name.len()].copy_from_slice(name);
-                } else {
-                    record[4..8].copy_from_slice(&(strings.len() as u32).to_le_bytes());
-                    strings.extend_from_slice(name);
-                    strings.push(0);
-                }
-                record[8..12].copy_from_slice(&((rva - out.rva) as u32).to_le_bytes());
-                record[12..14].copy_from_slice(&number.to_le_bytes());
-                record[14..16].copy_from_slice(&symbol.sym_type.to_le_bytes());
-                record[16] = class;
-                records.extend_from_slice(&record);
-                count += 1;
-            }
-        }
+        symbols(inputs, &mut table);
     }
+    let Table {
+        records,
+        mut strings,
+        count,
+    } = table;
     let long_names: Vec<usize> = (0..inputs.order.len())
         .filter(|&k| inputs.outsecs[inputs.order[k].index()].name.len() > 8)
         .collect();
@@ -101,4 +109,103 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>) {
     file[coff + 12..coff + 16].copy_from_slice(&count.to_le_bytes());
     file.extend_from_slice(&records);
     file.extend_from_slice(&strings);
+}
+
+/// The inputs' named symbols where they stand in the image, then the
+/// linker's: its own definitions, absolute values and import entries.
+fn symbols(inputs: &Inputs<'_>, table: &mut Table) {
+    const IMAGE_SYM_ABSOLUTE: i16 = -1;
+    const FUNCTION: u16 = 0x20;
+    let mut listed: FxHashSet<&[u8]> = FxHashSet::default();
+    for (oi, object) in inputs.objects.iter().enumerate() {
+        let mut index = 0;
+        while index < object.symbols.len() {
+            let symbol = &object.symbols[index];
+            let at = index;
+            index += 1 + usize::from(symbol.aux_count);
+            let class = symbol.storage_class;
+            // Section symbols, labels and compiler temporaries start with
+            // `.` or `$`. Auxiliary records are not copied.
+            if symbol.section_number <= 0
+                || !(class == IMAGE_SYM_CLASS_EXTERNAL || class == IMAGE_SYM_CLASS_STATIC)
+            {
+                continue;
+            }
+            let name = object.symbol_name(symbol);
+            let rva = inputs.local_rvas[oi][at];
+            if name.is_empty()
+                || name.starts_with(b".")
+                || name.starts_with(b"$")
+                || rva == u64::MAX
+            {
+                continue;
+            }
+            // An external definition resolution passed over (a duplicate,
+            // or one the linker's own replaced) is not the symbol.
+            if class == IMAGE_SYM_CLASS_EXTERNAL
+                && !inputs
+                    .definitions
+                    .get(name)
+                    .is_some_and(|definition| definition.is_source(oi, at))
+            {
+                continue;
+            }
+            let placement = inputs.placements[oi][symbol.section_number as usize - 1];
+            let out = &inputs.outsecs[placement.out.index()];
+            let number = inputs.section_numbers[placement.out.index()];
+            if number == 0 || out.name.starts_with(b".debug_") {
+                continue;
+            }
+            table.push(name, rva - out.rva, number as i16, symbol.sym_type, class);
+            if class == IMAGE_SYM_CLASS_EXTERNAL {
+                listed.insert(name);
+            }
+        }
+    }
+    // The rest in name order, for a reproducible table: (name, value,
+    // section number, type).
+    let mut linker: Vec<(Vec<u8>, u64, i16, u16)> = Vec::new();
+    let mut place = |name: Vec<u8>, rva: u64, out: Option<OutputSectionId>, kind: u16| {
+        let in_out = out
+            .map(|id| {
+                (
+                    inputs.outsecs[id.index()].rva,
+                    inputs.section_numbers[id.index()] as i16,
+                )
+            })
+            .filter(|&(_, number)| number != 0);
+        if let Some((base, number)) = in_out.or_else(|| section_at(inputs, rva)) {
+            linker.push((name, rva - base, number, kind));
+        }
+    };
+    let synthetic: Vec<(&[u8], Def)> = inputs
+        .definitions
+        .par_iter()
+        .filter(|(name, definition)| definition.source().is_none() && !listed.contains(name))
+        .map(|(name, &definition)| (name, definition))
+        .collect();
+    for (name, definition) in synthetic {
+        place(name.to_vec(), definition.rva, Some(definition.out), 0);
+    }
+    for (name, &rva) in inputs.import_thunks {
+        if !listed.contains(name.as_bytes()) && !inputs.definitions.contains_key(name.as_bytes()) {
+            place(name.as_bytes().to_vec(), rva, None, FUNCTION);
+        }
+    }
+    for (name, &rva) in inputs.import_slots {
+        let slot = [b"__imp_".as_slice(), name.as_bytes()].concat();
+        if !listed.contains(slot.as_slice()) && !inputs.definitions.contains_key(&slot) {
+            place(slot, rva, None, 0);
+        }
+    }
+    for (&name, &value) in inputs.absolutes {
+        if !listed.contains(name) && !inputs.definitions.contains_key(name) {
+            linker.push((name.to_vec(), value, IMAGE_SYM_ABSOLUTE, 0));
+        }
+    }
+    linker.sort();
+    linker.dedup_by(|a, b| a.0 == b.0);
+    for (name, value, section, kind) in linker {
+        table.push(&name, value, section, kind, IMAGE_SYM_CLASS_EXTERNAL);
+    }
 }

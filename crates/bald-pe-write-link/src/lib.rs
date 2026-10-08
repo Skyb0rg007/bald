@@ -190,6 +190,9 @@ fn link_output<'a>(
     let mut warnings = std::mem::take(&mut symbols.warnings);
     phase("pe-symbol-resolve");
     let import_addresses = symbols::import_addresses(&prepared);
+    if opts.gnu_symbols {
+        bald_pe_gnu_symbols::define(&mut symbols, objects, &prepared, &import_addresses, opts);
+    }
     if opts.force_unresolved {
         for (name, object) in
             relocations::unresolved(objects, &prepared, &symbols, &import_addresses)
@@ -349,6 +352,10 @@ fn link_output<'a>(
             order: &prepared.order,
             section_numbers: &section_numbers,
             local_rvas: &symbols.local_rvas,
+            definitions: &symbols.definitions,
+            absolutes: &symbols.absolutes,
+            import_slots: &import_addresses.slots,
+            import_thunks: &import_addresses.thunks,
             symbols: opts.coff_symbols,
         },
     );

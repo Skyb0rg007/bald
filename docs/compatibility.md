@@ -797,12 +797,21 @@ with long names written `/N` into the string table. Their relocations
 apply (addresses as virtual addresses, section offsets), add no base
 relocations, and name address zero for code that COMDAT selection or
 `--gc-sections` dropped; debug information keeps nothing else alive. The
-image ends with a COFF symbol table of the inputs' named function and data
-symbols, so `nm`, `addr2line` and gdb read the image as they read GNU ld's
-(gdb resolves the same lines and breakpoints). `-S` drops the DWARF, `-s`
-the symbol table too. lld-link-style links keep both with `/DEBUG:DWARF`.
-GNU ld's table also lists section, file and linker-defined symbols; bald's
-does not.
+image ends with a COFF symbol table, so `nm`, `addr2line` and gdb read the
+image as they read GNU ld's (gdb resolves the same lines and breakpoints):
+the inputs' named function and data symbols (an external one only where
+resolution chose it), then the linker's own definitions, import thunks and
+`__imp_` slots. `-S` drops the DWARF, `-s` the symbol table too.
+lld-link-style links keep both with `/DEBUG:DWARF`. GNU ld's table also
+lists section and file symbols; bald's does not.
+
+GNU-style links define the symbols GNU ld's PE script and emulation do:
+`__data_start__`/`__data_end__`, `__bss_start__`/`__bss_end__`,
+`__IAT_start__`/`__IAT_end__`, the `___crt_x?_start__`/`_end__` and
+`___tls_start__`/`___tls_end__` markers, `__rt_psrelocs_start`/`_end`/
+`_size`, and the header settings as absolute values (`__dll__`,
+`__major_os_version__`, `__section_alignment__`, ...). Input definitions
+take precedence; `__end__` stays undefined, as in GNU ld.
 
 ### PDB
 

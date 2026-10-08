@@ -287,6 +287,7 @@ pub fn finish<'link>(
         guard_cf: pe_args.guard_cf,
         // lld-link's: on for x86 unless MinGW (GNU ld writes no table).
         safe_seh: i386 && pe_args.lld_link && pe_args.safe_seh.unwrap_or(true),
+        gnu_symbols: !pe_args.lld_link,
         // GNU ld's unless `-s`; lld-link's with /DEBUG:DWARF.
         coff_symbols: if pe_args.lld_link {
             pe_args.debug_dwarf

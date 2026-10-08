@@ -1,0 +1,15 @@
+[package]
+name = "bald-pe-gnu-symbols"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-coff = { path = "../bald-coff" }
+bald-pe-image-layout = { path = "../bald-pe-image-layout" }
+bald-pe-image-metadata = { path = "../bald-pe-image-metadata" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+
+[lints]
+workspace = true

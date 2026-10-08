@@ -742,3 +742,72 @@ fn mingw_images_keep_dwarf_and_a_symbol_table_as_gnu_ld_does() {
         );
     }
 }
+
+#[test]
+fn mingw_images_define_gnu_ld_script_symbols_and_list_the_winning_definitions() {
+    let gcc = "x86_64-w64-mingw32-gcc";
+    let have = |tool: &str| {
+        Command::new(tool)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    if !have(gcc) || (cfg!(not(windows)) && !have("wine")) {
+        eprintln!("skipping: x86_64 mingw-w64 and/or a PE runner not installed");
+        return;
+    }
+    let t = P::new();
+    // Sizes and settings that do not depend on where the linker put things.
+    std::fs::write(
+        t.path("r.c"),
+        "#include <stdio.h>\n\
+         extern char __data_start__[], __data_end__[], __bss_start__[], __bss_end__[];\n\
+         extern char __IAT_start__[], __IAT_end__[], ___crt_xi_start__[], ___crt_xi_end__[];\n\
+         extern char ___tls_start__[], ___tls_end__[], __section_alignment__[], __dll__[];\n\
+         int main(void) {\n\
+           printf(\"%d %d %d %d %d %d %d\\n\", (int)(__data_end__ - __data_start__),\n\
+                  (int)(__bss_end__ - __bss_start__), (int)(__IAT_end__ - __IAT_start__),\n\
+                  (int)(___crt_xi_end__ - ___crt_xi_start__), (int)(___tls_end__ - ___tls_start__),\n\
+                  (int)(size_t)__section_alignment__, (int)(size_t)__dll__);\n\
+           return 0;\n\
+         }\n",
+    )
+    .unwrap();
+    run(Command::new(gcc)
+        .current_dir(t.dir.path())
+        .args(["-c", "r.c"]));
+    gcc_link_with_bald(gcc, t.dir.path(), &["r.o", "-o", "bald.exe"]);
+    run(Command::new(gcc)
+        .current_dir(t.dir.path())
+        .args(["r.o", "-o", "ld.exe"]));
+    let output = |name: &str| {
+        let out = pe_command(&t.path(name))
+            .expect("PE runner")
+            .env("WINEPREFIX", t.path("wineprefix"))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    assert_eq!(output("bald.exe"), output("ld.exe"));
+    // The symbol table names the constructor list the program uses (the
+    // linker's, in `.ctors`), not libgcc's placeholder it replaced.
+    let image = t.path("bald.exe");
+    let names = run(Command::new("x86_64-w64-mingw32-nm").arg(&image));
+    let list = names
+        .lines()
+        .find_map(|line| line.strip_suffix(" __CTOR_LIST__"))
+        .and_then(|line| u64::from_str_radix(line.split_whitespace().next()?, 16).ok())
+        .unwrap();
+    let headers = run(Command::new("x86_64-w64-mingw32-objdump")
+        .arg("-h")
+        .arg(&image));
+    let ctors = headers
+        .lines()
+        .find_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            (fields.get(1) == Some(&".ctors")).then(|| u64::from_str_radix(fields[3], 16).ok())?
+        })
+        .unwrap();
+    assert_eq!(list, ctors);
+    assert_eq!(names.matches(" __CTOR_LIST__\n").count(), 1);
+}

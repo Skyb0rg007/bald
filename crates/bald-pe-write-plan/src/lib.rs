@@ -258,6 +258,9 @@ pub struct PeOptions {
     pub safe_seh: bool,
     /// A COFF symbol table at the end of the image, as GNU ld writes one.
     pub coff_symbols: bool,
+    /// Define GNU ld's PE script and emulation symbols (see
+    /// `bald_pe_gnu_symbols`).
+    pub gnu_symbols: bool,
     /// x86 `/noseh`.
     pub no_seh: bool,
     pub guard_longjmp: bool,
@@ -346,6 +349,7 @@ impl Default for PeOptions {
             call_graph_order: Vec::new(),
             safe_seh: false,
             coff_symbols: false,
+            gnu_symbols: false,
             no_seh: false,
             guard_cf: false,
             guard_longjmp: false,

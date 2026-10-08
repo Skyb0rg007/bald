@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-gnu-symbols = { path = "../bald-pe-gnu-symbols" }
 bald-pe-coff-symtab = { path = "../bald-pe-coff-symtab" }
 rustc-hash.workspace = true
 bald-pe-incr-state = { path = "../bald-pe-incr-state" }

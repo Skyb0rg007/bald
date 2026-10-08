@@ -1,0 +1,164 @@
+//! The symbols GNU ld's PE linker script and emulation define in every
+//! image: section bounds (`__data_start__`, `__bss_end__`, `__IAT_start__`,
+//! the `.CRT` and `.tls` markers, ...) and the header settings as absolute
+//! values (`__major_os_version__`, `__dll__`, ...). `__end__` stays
+//! undefined: GNU ld discards the empty section that would hold it. Programs may reference
+//! them, and GNU ld's symbol table lists them. A definition from the inputs
+//! or from bald itself takes precedence.
+
+use bald_coff::CoffObject;
+use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
+use bald_pe_write_plan::{Def, PeOptions};
+use bald_pe_write_prepare::Prepared;
+use bald_pe_write_types::OutputSectionId;
+
+/// The output section whose range `[start, end]` holds `rva`, first in
+/// layout order.
+fn section_at(prepared: &Prepared<'_>, rva: u64) -> Option<OutputSectionId> {
+    prepared.order.iter().copied().find(|id| {
+        let out = &prepared.outsecs[id.index()];
+        out.rva <= rva && rva <= out.rva + out.size
+    })
+}
+
+fn named(prepared: &Prepared<'_>, name: &[u8]) -> Option<OutputSectionId> {
+    prepared
+        .order
+        .iter()
+        .copied()
+        .find(|id| prepared.outsecs[id.index()].name == name)
+}
+
+pub fn define<'a>(
+    symbols: &mut Symbols<'a>,
+    objects: &'a [CoffObject<'a>],
+    prepared: &Prepared<'a>,
+    addresses: &ImportAddresses,
+    opts: &PeOptions,
+) {
+    let mut defined: Vec<(&'static [u8], u64, OutputSectionId)> = Vec::new();
+    // Bounds of whole output sections.
+    for (section, start, end) in [
+        (
+            b".data".as_slice(),
+            b"__data_start__".as_slice(),
+            b"__data_end__".as_slice(),
+        ),
+        (b".bss", b"__bss_start__", b"__bss_end__"),
+        (b".tls", b"___tls_start__", b"___tls_end__"),
+    ] {
+        if let Some(id) = named(prepared, section) {
+            let out = &prepared.outsecs[id.index()];
+            defined.push((start, out.rva, id));
+            defined.push((end, out.rva + out.size, id));
+        }
+    }
+    // The import address table.
+    let [_, _, iat, iat_size] =
+        bald_pe_image_metadata::metadata::import_directories(prepared, addresses);
+    if iat_size != 0
+        && let Some(id) = section_at(prepared, iat)
+    {
+        defined.push((b"__IAT_start__", iat, id));
+        defined.push((b"__IAT_end__", iat + iat_size, id));
+    }
+    // `.CRT`'s groups in script order; an empty group's markers stand
+    // where the previous group ended.
+    if let Some(crt) = named(prepared, b".CRT") {
+        let mut at = prepared.outsecs[crt.index()].rva;
+        for (group, start, end) in [
+            (
+                b".CRT$XC".as_slice(),
+                b"___crt_xc_start__".as_slice(),
+                Some(b"___crt_xc_end__".as_slice()),
+            ),
+            (b".CRT$XI", b"___crt_xi_start__", Some(b"___crt_xi_end__")),
+            (b".CRT$XL", b"___crt_xl_start__", None),
+            (b".CRT$XP", b"___crt_xp_start__", Some(b"___crt_xp_end__")),
+            (b".CRT$XT", b"___crt_xt_start__", Some(b"___crt_xt_end__")),
+        ] {
+            let mut range: Option<(u64, u64)> = None;
+            for (oi, object) in objects.iter().enumerate() {
+                for (si, section) in object.sections.iter().enumerate() {
+                    let placement = prepared.placements[oi][si];
+                    if placement.dropped
+                        || placement.out != crt
+                        || !object.section_name_at(si).starts_with(group)
+                    {
+                        continue;
+                    }
+                    let rva = prepared.outsecs[crt.index()].rva + placement.off;
+                    let size = u64::from(section.size_of_raw_data);
+                    range = Some(range.map_or((rva, rva + size), |(lo, hi)| {
+                        (lo.min(rva), hi.max(rva + size))
+                    }));
+                }
+            }
+            let (lo, hi) = range.unwrap_or((at, at));
+            defined.push((start, lo, crt));
+            if let Some(end) = end {
+                defined.push((end, hi, crt));
+            }
+            at = hi;
+        }
+    }
+    // The pseudo-relocation list bald built, under the script's names.
+    if let (Some(start), Some(end)) = (
+        symbols
+            .definitions
+            .get(b"__RUNTIME_PSEUDO_RELOC_LIST__")
+            .copied(),
+        symbols
+            .definitions
+            .get(b"__RUNTIME_PSEUDO_RELOC_LIST_END__")
+            .copied(),
+    ) {
+        defined.push((b"__rt_psrelocs_start", start.rva, start.out));
+        defined.push((b"__rt_psrelocs_end", end.rva, end.out));
+        symbols
+            .absolutes
+            .entry(b"__rt_psrelocs_size")
+            .or_insert(end.rva.saturating_sub(start.rva));
+    }
+    for (name, rva, out) in defined {
+        if !symbols.absolutes.contains_key(name) {
+            symbols
+                .definitions
+                .insert_if_absent(name, Def::synthetic(rva, out));
+        }
+    }
+    // The header settings, as the emulation defines them.
+    let characteristics = u64::from(opts.dll_characteristics)
+        | if opts.high_entropy_va { 0x20 } else { 0 }
+        | if opts.dynamic_base { 0x40 } else { 0 }
+        | if opts.nx_compat { 0x100 } else { 0 }
+        | if opts.guard_cf { 0x4000 } else { 0 };
+    for (name, value) in [
+        (b"__dll__".as_slice(), u64::from(opts.dll)),
+        (b"__dll_characteristics__", characteristics),
+        (b"__file_alignment__", u64::from(opts.file_alignment)),
+        (b"__section_alignment__", u64::from(opts.section_alignment)),
+        (b"__loader_flags__", 0),
+        (b"__major_image_version__", u64::from(opts.image_version.0)),
+        (b"__minor_image_version__", u64::from(opts.image_version.1)),
+        (b"__major_os_version__", u64::from(opts.os_version.0)),
+        (b"__minor_os_version__", u64::from(opts.os_version.1)),
+        (
+            b"__major_subsystem_version__",
+            u64::from(opts.subsystem_version.0),
+        ),
+        (
+            b"__minor_subsystem_version__",
+            u64::from(opts.subsystem_version.1),
+        ),
+        (b"__subsystem__", u64::from(opts.subsystem)),
+        (b"__size_of_stack_reserve__", opts.stack_reserve),
+        (b"__size_of_stack_commit__", opts.stack_commit),
+        (b"__size_of_heap_reserve__", opts.heap_reserve),
+        (b"__size_of_heap_commit__", opts.heap_commit),
+    ] {
+        if !symbols.definitions.contains_key(name) {
+            symbols.absolutes.entry(name).or_insert(value);
+        }
+    }
+}

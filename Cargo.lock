@@ -5364,8 +5364,11 @@ version = "0.1.0"
 dependencies = [
  "bald-coff",
  "bald-coff-types",
+ "bald-pe-names",
  "bald-pe-write-plan",
  "bald-pe-write-types",
+ "rayon",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -5629,6 +5632,18 @@ dependencies = [
  "hashbrown 0.15.5",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-gnu-symbols"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-pe-image-layout",
+ "bald-pe-image-metadata",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "bald-pe-write-types",
 ]
 
 [[package]]
@@ -6137,6 +6152,7 @@ dependencies = [
  "bald-coff-types",
  "bald-pdb-model",
  "bald-pe-coff-symtab",
+ "bald-pe-gnu-symbols",
  "bald-pe-image-layout",
  "bald-pe-image-metadata",
  "bald-pe-image-relocations",
