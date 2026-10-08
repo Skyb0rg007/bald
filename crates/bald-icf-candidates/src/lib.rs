@@ -1,6 +1,7 @@
 use bald_eh_frame_read::{Entry, Format, records_in};
 use bald_elf::{
-    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, STT_SECTION,
+    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_CREL, SHT_GROUP, SHT_NULL,
+    SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, STT_SECTION,
 };
 use bald_elf_abi::Rela;
 use bald_icf_relocations::{field, preserved};
@@ -182,7 +183,15 @@ pub fn collect_candidates(
                     // .init/.fini are fragments concatenated positionally,
                     // and crtn.o's .fini epilogue is byte-identical to its
                     // .init one. SHF_MERGE data has its own fragment-level
-                    // dedup and stays out.
+                    // dedup and stays out. The header tests come first so
+                    // other sections' names are never read.
+                    if s.sh_type != SHT_PROGBITS
+                        || s.sh_flags & SHF_ALLOC == 0
+                        || s.sh_flags & SHF_WRITE != 0
+                        || s.sh_size == 0
+                    {
+                        return false;
+                    }
                     let name = obj.section_name(s);
                     let text = (name == b".text" || name.starts_with(b".text."))
                         && s.sh_flags & SHF_EXECINSTR != 0;
@@ -190,10 +199,6 @@ pub fn collect_candidates(
                         && (name == b".rodata" || name.starts_with(b".rodata."))
                         && s.sh_flags & (SHF_EXECINSTR | SHF_MERGE | SHF_TLS) == 0;
                     (text || rodata)
-                        && s.sh_type == SHT_PROGBITS
-                        && s.sh_flags & SHF_ALLOC != 0
-                        && s.sh_flags & SHF_WRITE == 0
-                        && s.sh_size > 0
                         && !dead.is_some_and(|d| d[*si])
                         // --keep-unique: named as something that must not
                         // share an address with an identical twin.
@@ -261,6 +266,16 @@ pub fn lsda_indexes<'link>(
             let mut map: FxHashMap<&'link [u8], SectionId> = FxHashMap::default();
             let mut bare = false;
             for (si, section) in obj.sections.iter().enumerate() {
+                // Relocation, symbol, string and group tables cannot be
+                // exception tables; their names (relocation sections mirror
+                // their long targets' names, and parse leaves them unmeasured)
+                // are never read.
+                if matches!(
+                    section.sh_type,
+                    SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_REL | SHT_CREL | SHT_GROUP
+                ) {
+                    continue;
+                }
                 let name = obj.section_name(section);
                 if let Some(suffix) = name.strip_prefix(b".gcc_except_table.") {
                     map.insert(suffix, SectionId::from_usize_unchecked(si));
