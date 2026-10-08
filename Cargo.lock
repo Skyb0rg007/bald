@@ -367,6 +367,10 @@ name = "bald-arithmetic"
 version = "0.1.0"
 
 [[package]]
+name = "bald-arm-a8"
+version = "0.1.0"
+
+[[package]]
 name = "bald-arm-attributes"
 version = "0.1.0"
 dependencies = [
@@ -1873,6 +1877,7 @@ dependencies = [
  "anyhow",
  "bald-aarch64-errata-types",
  "bald-args-diagnostics",
+ "bald-arm-a8",
  "bald-bb-jumps",
  "bald-branch-chain",
  "bald-dynamic",
@@ -2636,6 +2641,7 @@ dependencies = [
  "bald-aarch64-errata",
  "bald-aarch64-errata-types",
  "bald-arithmetic",
+ "bald-arm-a8",
  "bald-elf",
  "bald-error",
  "bald-folded-sections",
@@ -2644,6 +2650,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-veneer-routes",
  "rayon",
 ]
 
@@ -5095,6 +5102,7 @@ dependencies = [
  "bald-aarch64-errata",
  "bald-aarch64-errata-types",
  "bald-arithmetic",
+ "bald-arm-a8",
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",

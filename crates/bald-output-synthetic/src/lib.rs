@@ -368,6 +368,12 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
             code_offset(layout.outsecs, patch.site),
             code_offset(layout.outsecs, patch.stub),
         ) {
+            // 32-bit ARM's Cortex-A8 stubs make the branch themselves. One
+            // out of reach keeps the branch as the relocation wrote it.
+            if layout.arch.is_arm() {
+                bald_arm_a8::write(out, site, patch.site, stub, patch.stub);
+                continue;
+            }
             // The ADR fix where one reaches; otherwise (and under `=adrp`)
             // the stub, which layout reserved in either case.
             if !(patch.adr && bald_aarch64_errata::adr_fix(out, site, patch.site)) {

@@ -152,6 +152,14 @@ pub fn cpu_arch(merged: &[u8], big: bool) -> u64 {
     parse(merged, big, &mut BTreeMap::new()).map_or(0, |parsed| int(&parsed, TAG_CPU_ARCH))
 }
 
+/// Whether the merged attributes describe ARMv7-A (Tag_CPU_arch v7 with the
+/// A profile or none), for which GNU ld fixes the Cortex-A8 erratum unasked.
+pub fn is_v7a(merged: &[u8], big: bool) -> bool {
+    parse(merged, big, &mut BTreeMap::new()).is_ok_and(|parsed| {
+        int(&parsed, TAG_CPU_ARCH) == 10 && matches!(int(&parsed, TAG_CPU_ARCH_PROFILE), 0 | 0x41)
+    })
+}
+
 /// The output's header flags: the inputs' merged `e_flags` with the float
 /// ABI GNU ld derives from the merged attributes — hard when arguments
 /// travel in VFP registers, soft otherwise. A shared library whose header

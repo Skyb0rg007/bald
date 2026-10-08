@@ -674,6 +674,8 @@ pub struct ArmOptions {
     /// `--[no-]fix-arm1176`: no BLX immediate for ARMv5T to ARMv6K code
     /// (ld's default), whose ARM1176 cores mispredict it.
     pub fix_arm1176: bool,
+    /// `--[no-]fix-cortex-a8`; None is ld's default, on for ARMv7-A.
+    pub fix_cortex_a8: Option<bool>,
 }
 
 impl ArmOptions {

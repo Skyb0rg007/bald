@@ -67,8 +67,9 @@ struct RetryOptions {
     pinned: bool,
     optimize_bb_jumps: bool,
     aarch64_branch_range: i64,
-    /// Cortex-A53 errata to fix; none in a relocatable link.
+    /// Errata to fix, and ARM's `--[no-]fix-cortex-a8` (None: by arch).
     errata: Errata,
+    cortex_a8: Option<bool>,
 }
 
 struct LayoutPlan<'a, 'link> {
@@ -81,6 +82,9 @@ fn layout_plan<'a, 'opts, 'link>(inputs: LayoutInputs<'a, 'opts, 'link>) -> Layo
 where
     'opts: 'a,
 {
+    let (relocatable, target) = (inputs.options.image.relocatable, &inputs.options.target);
+    let (errata, cortex_a8) =
+        errata::requested(relocatable, target.errata, target.arm.fix_cortex_a8);
     LayoutPlan {
         build_inputs: BuildInputs {
             storage: inputs.storage,
@@ -116,11 +120,8 @@ where
                 }
                 _ => inputs.options.target.aarch64_branch_range,
             },
-            errata: if inputs.options.image.relocatable {
-                Errata::default()
-            } else {
-                inputs.options.target.errata
-            },
+            errata,
+            cortex_a8,
         },
     }
 }
@@ -253,10 +254,7 @@ fn compute_inner<'link>(
     // several, so a long link keeps its copy of the binning and copies it
     // each time. A short one bins again only once a scan finds a site: most
     // find none, and copying for them cost more than the scan.
-    let errata = match retry.arch {
-        Arch::Aarch64 | Arch::Aarch64Be => retry.errata,
-        _ => Errata::default(),
-    };
+    let errata = errata::selected(retry.arch, retry.errata, retry.cortex_a8);
     // The relaxed layout re-bins only code, into a copy of this binning.
     let rebin = ((retry.arch.is_riscv() && retry.relax) || retry.loongarch.is_some())
         .then(|| {
@@ -365,6 +363,7 @@ fn compute_inner<'link>(
         &patches,
         relr_size_hint,
     )?;
+    let errata = errata::settled(errata, retry.cortex_a8, layout.target.arm_v7a);
     if !errata.any() {
         return Ok(layout);
     }
@@ -384,7 +383,7 @@ fn compute_inner<'link>(
                 relr_size_hint,
             )?,
         };
-        let range = retry.aarch64_branch_range;
+        let range = errata::stub_range(errata, retry.aarch64_branch_range);
         patches.plan(files, ErrataLayout::of(&layout), &prepared.bin, range)?;
         let stubs = Stubs {
             islands: &veneer::Islands::default(),

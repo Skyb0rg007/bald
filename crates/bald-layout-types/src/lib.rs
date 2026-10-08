@@ -667,6 +667,8 @@ pub struct TargetLayout {
     /// 32-bit ARM's merged Tag_CPU_arch (0 when none): what its branches
     /// and thunks may use.
     pub arm_cpu_arch: u64,
+    /// The merged attributes describe ARMv7-A (see `bald_arm_attributes`).
+    pub arm_v7a: bool,
 }
 
 pub struct ScriptLayout {

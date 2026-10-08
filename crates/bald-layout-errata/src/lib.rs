@@ -13,7 +13,7 @@
 //! so the set only grows and the fixed point is reached.
 
 use anyhow::Result;
-use bald_aarch64_errata::{STUB_SIZE, mapping_symbol, scan_835769, scan_843419};
+use bald_aarch64_errata::{mapping_symbol, scan_835769, scan_843419};
 use bald_aarch64_errata_types::{Errata, Patch};
 use bald_elf::{SHF_EXECINSTR, SHT_PROGBITS};
 use bald_input_types::{FileRef, InputSectionId};
@@ -28,6 +28,9 @@ use rayon::prelude::*;
 pub struct ErrataLayout<'view, 'link> {
     outsecs: &'view [OutputSection],
     placements: &'view [&'link mut [Placement]],
+    /// Symbol values and thunk routes, for the Cortex-A8 scan's targets.
+    values: &'view [&'link [bald_input_types::SymbolValue]],
+    veneer_route: &'view bald_veneer_routes::VeneerRoutes,
     /// ICF-folded sections share their representative's bytes and address.
     icf_folded: &'view bald_folded_sections::FoldedSections,
 }
@@ -37,6 +40,8 @@ impl<'view, 'link> ErrataLayout<'view, 'link> {
         Self {
             outsecs: &layout.sections.outsecs,
             placements: &layout.sections.placements,
+            values: &layout.symbols.values,
+            veneer_route: &layout.relocations.veneer_route,
             icf_folded: &layout.sections.icf_folded,
         }
     }
@@ -79,6 +84,8 @@ pub struct Patches {
     groups: Vec<Group>,
     /// Erratum 835769 depends on no address; one scan finds every site.
     scanned_835769: bool,
+    /// Bytes per stub: AArch64's 8, or 32-bit ARM's Cortex-A8 12.
+    stub_size: u64,
 }
 
 impl Patches {
@@ -93,10 +100,21 @@ impl Patches {
     ) -> Result<bool> {
         let full = errata.a53_835769 && !self.scanned_835769;
         self.scanned_835769 |= errata.a53_835769;
+        self.stub_size = if errata.cortex_a8 {
+            bald_arm_a8::STUB_SIZE
+        } else {
+            bald_aarch64_errata::STUB_SIZE
+        };
         let found = files
             .par_iter()
             .enumerate()
-            .map(|(file, obj)| scan_file(file, obj, layout, errata.a53_843419, full))
+            .map(|(file, obj)| {
+                if errata.cortex_a8 {
+                    scan_file_a8(file, obj, layout)
+                } else {
+                    scan_file(file, obj, layout, errata.a53_843419, full)
+                }
+            })
             .collect::<Result<Vec<_>>>()?;
         let known = self.sites.len();
         for site in found.into_iter().flatten() {
@@ -142,7 +160,7 @@ impl Patches {
         for (output, last) in outputs.into_iter().zip(last) {
             let osec = &layout.outsecs[output.index()];
             let bytes = |count: usize| {
-                bald_arithmetic::align_up_pow2(count as u64 * STUB_SIZE, osec.align.max(4))
+                bald_arithmetic::align_up_pow2(count as u64 * self.stub_size, osec.align.max(4))
             };
             let start = sites.partition_point(|&(o, ..)| o < output);
             let end = sites.partition_point(|&(o, ..)| o <= output);
@@ -158,7 +176,7 @@ impl Patches {
             let gap = binned.outsecs.secs[output.index()]
                 .size
                 .saturating_sub(binned_end);
-            let tail = osec.addr + anchor_end + gap + here.len() as u64 * STUB_SIZE;
+            let tail = osec.addr + anchor_end + gap + here.len() as u64 * self.stub_size;
             if here
                 .iter()
                 .all(|&(_, address, _)| tail.abs_diff(address) < reach)
@@ -168,7 +186,7 @@ impl Patches {
                     output,
                     sites: here.iter().map(|&(.., site)| site).collect(),
                     gap,
-                    bytes: here.len() as u64 * STUB_SIZE,
+                    bytes: here.len() as u64 * self.stub_size,
                 });
                 continue;
             }
@@ -263,7 +281,7 @@ impl Patches {
                     stub,
                     adr: false,
                 });
-                stub += STUB_SIZE;
+                stub += self.stub_size;
             }
         }
         patches.sort_unstable_by_key(|patch| patch.site);
@@ -389,6 +407,15 @@ fn scan_file(
 /// with repeats of one kind and a leading data symbol dropped. A section
 /// without mapping symbols has no code range.
 fn code_ranges(obj: FileRef, sections: &[usize]) -> Result<Vec<(usize, usize, usize)>> {
+    code_ranges_by(obj, sections, mapping_symbol)
+}
+
+/// `code_ranges`, with `mapping` saying which mapping symbols open code.
+fn code_ranges_by(
+    obj: FileRef,
+    sections: &[usize],
+    mapping: fn(&[u8]) -> Option<bool>,
+) -> Result<Vec<(usize, usize, usize)>> {
     let mut symbols: Vec<(usize, u64, bool)> = Vec::new();
     for (index, symbol) in obj
         .symbols
@@ -400,7 +427,7 @@ fn code_ranges(obj: FileRef, sections: &[usize]) -> Result<Vec<(usize, usize, us
         if obj.sym_name_tail(symbol).first() != Some(&b'$') {
             continue;
         }
-        let Some(code) = mapping_symbol(obj.sym_name(symbol)) else {
+        let Some(code) = mapping(obj.sym_name(symbol)) else {
             continue;
         };
         let Some(section) = obj.sym_real_section(index) else {
@@ -430,4 +457,126 @@ fn code_ranges(obj: FileRef, sections: &[usize]) -> Result<Vec<(usize, usize, us
         }
     }
     Ok(ranges)
+}
+
+/// 32-bit ARM's mapping symbols, as the Cortex-A8 scan reads them: `$t`
+/// opens Thumb code, `$a` and `$d` close it.
+fn thumb_mapping_symbol(name: &[u8]) -> Option<bool> {
+    match name {
+        [b'$', kind @ (b't' | b'a' | b'd')] => Some(*kind == b't'),
+        [b'$', kind @ (b't' | b'a' | b'd'), b'.', ..] => Some(*kind == b't'),
+        _ => None,
+    }
+}
+
+/// Cortex-A8 erratum sites in one file at the layout's addresses: branches
+/// in Thumb code that `bald_arm_a8::scan` finds and whose target lies in
+/// the page of their first halfword, as GNU ld decides. A branch the plan
+/// already sends through a thunk is left alone, as ld leaves one with a
+/// stub of its own.
+fn scan_file_a8(file: usize, obj: FileRef, layout: ErrataLayout<'_, '_>) -> Result<Vec<Site>> {
+    let mut code = Vec::new();
+    for (section, placement) in layout.placements[file].iter().enumerate() {
+        let Some(output) = placement.out_sec.output_section() else {
+            continue;
+        };
+        let shdr = &obj.sections[section];
+        if layout.outsecs[output.index()].flags & SHF_EXECINSTR != 0
+            && shdr.sh_type == SHT_PROGBITS
+            && shdr.sh_flags & SHF_EXECINSTR != 0
+        {
+            code.push(section);
+        }
+    }
+    let mut sites = Vec::new();
+    if code.is_empty() {
+        return Ok(sites);
+    }
+    let ranges = code_ranges_by(obj, &code, thumb_mapping_symbol)?;
+    for &(section, start, end) in &ranges {
+        let placement = layout.placements[file][section];
+        let Some(output) = placement.out_sec.output_section() else {
+            continue;
+        };
+        let base = layout.outsecs[output.index()].addr + placement.offset;
+        let bytes = obj.section_bytes(section)?;
+        let relocations = obj.relas_for(section)?;
+        bald_arm_a8::scan(bytes, base, start, end, |offset| {
+            let site = base + offset as u64;
+            if layout.veneer_route.get(site).is_some() {
+                return;
+            }
+            let insn = u32::from(u16::from_le_bytes([bytes[offset], bytes[offset + 1]])) << 16
+                | u32::from(u16::from_le_bytes([bytes[offset + 2], bytes[offset + 3]]));
+            // A relocated branch goes to its symbol (the addend carries the
+            // pipeline bias); a resolved one to what it encodes.
+            let target = match relocations
+                .iter()
+                .find(|rela| rela.r_offset == offset as u64)
+            {
+                Some(rela) => {
+                    let value = layout.values[file]
+                        .get(rela.sym() as usize)
+                        .map_or(0, |value| value.resolved_value());
+                    value.wrapping_add_signed(rela.r_addend).wrapping_add(4) & !1
+                }
+                None => match bald_arm_a8::decode(insn, site) {
+                    Some((_, target)) => target,
+                    None => return,
+                },
+            };
+            if site & !0xfff == target & !0xfff {
+                sites.push(Site::new(file, section, offset));
+            }
+        });
+    }
+    Ok(sites)
+}
+
+/// The errata a link asks to fix, and its `--[no-]fix-cortex-a8`: none in
+/// a relocatable link.
+pub fn requested(
+    relocatable: bool,
+    errata: Errata,
+    cortex_a8: Option<bool>,
+) -> (Errata, Option<bool>) {
+    if relocatable {
+        (Errata::default(), Some(false))
+    } else {
+        (errata, cortex_a8)
+    }
+}
+
+/// The errata a layout of `arch` keeps the binning for. 32-bit ARM's
+/// Cortex-A8 fix may depend on the merged attributes, known only once laid
+/// out, so it counts unless it is off.
+pub fn selected(arch: bald_elf::Arch, errata: Errata, cortex_a8: Option<bool>) -> Errata {
+    use bald_elf::Arch;
+    match arch {
+        Arch::Aarch64 | Arch::Aarch64Be => errata,
+        Arch::Arm | Arch::ArmBe => Errata {
+            cortex_a8: cortex_a8 != Some(false),
+            ..Errata::default()
+        },
+        _ => Errata::default(),
+    }
+}
+
+/// `selected`, once the layout says whether the image is ARMv7-A: GNU ld's
+/// default fixes the Cortex-A8 erratum only there.
+pub fn settled(errata: Errata, cortex_a8: Option<bool>, v7a: bool) -> Errata {
+    Errata {
+        cortex_a8: errata.cortex_a8 && cortex_a8.unwrap_or(v7a),
+        ..errata
+    }
+}
+
+/// How far a stub may be from its site: a Thumb-2 `b.w` for the Cortex-A8
+/// fix, else the target's branch.
+pub fn stub_range(errata: Errata, branch_range: i64) -> i64 {
+    if errata.cortex_a8 {
+        bald_arm_a8::BRANCH_RANGE
+    } else {
+        branch_range
+    }
 }

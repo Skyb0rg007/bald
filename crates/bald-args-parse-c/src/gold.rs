@@ -108,7 +108,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         ),
         // 32-bit ARM: bald applies neither erratum fix, and its PLT entries
         // are the short form unless `--long-plt` asks.
-        "--no-fix-cortex-a8" | "--no-long-plt" => {}
+        "--no-long-plt" => {}
         // 32-bit PowerPC: bald's PLT is the secure one, in executable
         // `.plt` stubs and a data `.got.plt` the loader rebases, as mold's.
         "--secure-plt" => {}

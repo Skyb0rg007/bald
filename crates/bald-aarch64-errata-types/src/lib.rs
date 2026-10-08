@@ -21,12 +21,14 @@ pub struct Errata {
     pub a53_843419: bool,
     /// Its `full` and `adr` forms: an ADR where one reaches, as GNU ld does.
     pub a53_843419_adr: bool,
+    /// 32-bit ARM's `--fix-cortex-a8` (see `bald_arm_a8`).
+    pub cortex_a8: bool,
     /// `--fix-cortex-a53-835769`.
     pub a53_835769: bool,
 }
 
 impl Errata {
     pub const fn any(self) -> bool {
-        self.a53_843419 || self.a53_835769
+        self.a53_843419 || self.a53_835769 || self.cortex_a8
     }
 }

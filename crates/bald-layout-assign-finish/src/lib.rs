@@ -229,6 +229,12 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 }
                 _ => 0,
             },
+            arm_v7a: match (arch, &metadata.riscv_attributes) {
+                (Arch::Arm | Arch::ArmBe, Some(attributes)) => {
+                    bald_arm_attributes::is_v7a(&attributes.value, arch.big_endian())
+                }
+                _ => false,
+            },
         },
         script: ScriptLayout {
             script_writes,

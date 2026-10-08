@@ -332,6 +332,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         errata: bald_aarch64_errata_types::Errata {
             a53_843419: args.elf.optimization.fix_cortex_a53_843419,
             a53_843419_adr: args.elf.optimization.fix_cortex_a53_843419_adr,
+            // Decided by layout, which knows the merged attributes.
+            cortex_a8: false,
             a53_835769: args.elf.optimization.fix_cortex_a53_835769,
         },
     };

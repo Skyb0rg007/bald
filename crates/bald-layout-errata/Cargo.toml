@@ -8,6 +8,8 @@ bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
 bald-folded-sections = { path = "../bald-folded-sections" }
 bald-aarch64-errata = { path = "../bald-aarch64-errata" }
 bald-arithmetic = { path = "../bald-arithmetic" }
+bald-arm-a8 = { path = "../bald-arm-a8" }
+bald-veneer-routes = { path = "../bald-veneer-routes" }
 bald-error = { path = "../bald-error" }
 bald-elf = { path = "../bald-elf" }
 bald-input-types = { path = "../bald-input-types" }

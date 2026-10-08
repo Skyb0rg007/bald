@@ -37,10 +37,6 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
         }
         // 32-bit ARM: bald's thunks are position-independent already.
         "--pic-veneer" => Ok(true),
-        "--fix-cortex-a8" => bail!(
-            "--fix-cortex-a8 is not implemented: bald does not rewrite Thumb-2 \
-                 branches for the Cortex-A8 erratum"
-        ),
         "--cmse-implib" | "--in-implib" => bail!(
             "{arg} is not implemented: bald does not build ARMv8-M security \
                  extension import libraries"

@@ -1035,7 +1035,11 @@ including for `-r` and `--emit-relocs`.
   and later code bald links); `--[no-]fix-arm1176` (GNU ld's default: no
   BLX immediate for ARMv5T to ARMv6K code but ARMv6T2, so a call changing
   state goes through a thunk; a pre-ARMv7 image's thunks end with `bx`,
-  which changes state on every core with Thumb); `--[no-]merge-exidx-entries` — the unwind
+  which changes state on every core with Thumb); `--[no-]fix-cortex-a8`
+  (GNU ld's default for ARMv7-A: a 32-bit Thumb-2 branch whose first
+  halfword ends a page, after a 32-bit non-branch, to a target in that page
+  goes through a stub elsewhere, found as ld finds them);
+  `--[no-]merge-exidx-entries` — the unwind
   table drops what GNU ld's walk drops (a CANTUNWIND after a CANTUNWIND
   always, an inline entry equal to the one before by default), so it says
   what ld's says, though it may be longer.

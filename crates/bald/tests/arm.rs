@@ -766,3 +766,38 @@ fn arm1176_fix_keeps_armv6_interworking_calls_off_blx() {
         assert_eq!(t.run("v6", &[]).1, Some(42), "{flags:?}");
     }
 }
+
+#[test]
+fn cortex_a8_erratum_branches_go_through_stubs_on_armv7a() {
+    let Some(t) = setup() else {
+        return;
+    };
+    // A 32-bit Thumb-2 branch whose first halfword ends a page, after a
+    // 32-bit non-branch, to a target in that page: GNU ld's default for
+    // ARMv7-A sends it through a stub; `--no-fix-cortex-a8` does not.
+    t.write(
+        "a8.s",
+        "\t.syntax unified\n\t.arch armv7-a\n\t.thumb\n\t.text\n\t.balign 4096\n\
+         \t.globl _start\n\t.type _start, %function\n\t.thumb_func\n_start:\n\tb.w 1f\n\
+         \t.org 0x800\n2:\tmovs r0, #42\n\tmovs r7, #1\n\tsvc #0\n\
+         \t.org 0xffa\n1:\tmov.w r1, #1\n\tb.w 2b\n",
+    );
+    t.tool("as", &["a8.s", "-o", "a8.o"]);
+    for (flags, fixed) in [(&[][..], true), (&["--no-fix-cortex-a8"][..], false)] {
+        let mut args = vec!["--no-fork", "-o", "a8", "a8.o"];
+        args.extend_from_slice(flags);
+        t.bald_ok(&args);
+        let start = t.symbol("a8", "_start").unwrap() & !1;
+        let code = t.view("objdump", &["-d"], "a8");
+        let site = code
+            .lines()
+            .find(|line| {
+                line.trim_start()
+                    .starts_with(&format!("{:x}:", start + 0xffe))
+            })
+            .unwrap();
+        let direct = site.contains(&format!("{:x}", start + 0x800));
+        assert_eq!(!direct, fixed, "{flags:?}: {site}");
+        assert_eq!(t.run("a8", &[]).1, Some(42), "{flags:?}");
+    }
+}
