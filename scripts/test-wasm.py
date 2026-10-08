@@ -69,6 +69,16 @@ def lld_flags(flags):
     return flags
 
 
+def differential_linkers(wide):
+    """Return the linkers whose wasm32 or wasm64 output a test can compare.
+
+    LLVM 19 made wasm64 indirect function tables 64-bit in clang and wasm-ld
+    together. An older clang still wraps call_indirect indices to i32, so a
+    newer wasm-ld turns its objects into invalid wasm64 modules.
+    """
+    return [BINARY] if wide and LLD_MAJOR >= 19 > CLANG_MAJOR else [BINARY, LLD]
+
+
 def uleb(value):
     out = bytearray()
     while value >= 128:
@@ -1804,11 +1814,11 @@ helper:
             bad=self.obj('partial_signature_bad','''extern int value(void);
 int bad(void){return value();} int (*volatile p)(void)=value;
 int indirect(void){return p();} int address(void){return p!=0;}''','-g',*target)
-            for producer in [BINARY,LLD]:
+            for producer in differential_linkers(wide):
                 partial=self.dir/'signature-partial.o'
                 result=run(producer,'-r',*link_flags,definition,bad,'-o',partial)
                 self.assertIn('function signature mismatch',result.stderr)
-                for consumer in [BINARY,LLD]:
+                for consumer in differential_linkers(wide):
                     for flags in [[],['--strip-all','--compress-relocations']]:
                         out=self.link([partial],*link_flags,*flags,'--export=value','--export=bad','--export=indirect','--export=address','--fatal-warnings',linker=consumer)
                         self.assertEqual(self.execute(out,'[e.value(41),e.address(),... [e.bad,e.indirect].map(f=>{try{f();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})]'),[42,1,True,True])
@@ -1825,7 +1835,7 @@ int indirect(void){return p();} int address(void){return p!=0;}''','-g',*target)
             compile_flags=['-fPIC','-fvisibility=default',*(['--target=wasm64-unknown-unknown'] if wide else [])]
             definition=self.obj('definition_pic','int value(int x){return x+1;}',*compile_flags)
             bad=self.obj('bad_pic','extern int value(void); int bad(void){return value();} int (*p)(void)=value; int indirect(void){return p();}',*compile_flags)
-            for linker in [BINARY,LLD]:
+            for linker in differential_linkers(wide):
                 out=self.link([definition,bad],'--shared','--export=__wasm_call_ctors',*(['-mwasm64'] if wide else []),linker=linker)
                 self.assertEqual(self.shared_execute(out,'[a.value(41),b.value(41),... [a.bad,a.indirect,b.bad,b.indirect].map(f=>{try{f();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})]',memory64=wide),[42,42,True,True,True,True])
 
@@ -1858,7 +1868,7 @@ void (*address(void))(void){return value;}''','-g')
 void (*volatile p)(void)=value;
 int indirect(void){return ((int (*)(int))p)(41);}
 void (*address(void))(void){return value;}''',*compile_flags)
-            for linker in [BINARY,LLD]:
+            for linker in differential_linkers(wide):
                 out=self.dir/'address-shared.wasm'
                 result=run(linker,'--no-entry','--shared','--export=__wasm_call_ctors',*(['-mwasm64'] if wide else []),caller,definition,'-o',out)
                 self.assertNotIn('signature mismatch',result.stderr)
@@ -1912,7 +1922,7 @@ int indirect(void){return ((int (*)(int))p)(41);}''')
 void (*volatile p)(void)=callback;
 int indirect(void){return ((int (*)(int))p)(21);}''',*flags)
             for inputs in [[address,direct],[direct,address]]:
-                for linker in [BINARY,LLD]:
+                for linker in differential_linkers(wide):
                     partial=self.dir/'callback-partial.o'
                     run(linker,'-r',*(['-mwasm64'] if wide else []),*inputs,'-o',partial)
                     for objects in [inputs,[partial]]:
@@ -3416,7 +3426,8 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
         ''', '--target=wasm64')
         b = self.obj('b', 'long sum(long *x) { return x[0] + x[1]; }', '--target=wasm64')
         for extra in [[], ['--strip-all', '--compress-relocations'], ['--stack-first']]:
-            self.compare([a, b], ['-mwasm64', '--export=result', *extra], 'Number(e.result())', 42)
+            self.compare([a, b], ['-mwasm64', '--export=result', *extra], 'Number(e.result())', 42,
+                linkers=differential_linkers(True))
         # Width is inferred when using the standalone backend without -m.
         out = self.link([a, b], '--export=result')
         self.assertEqual(self.execute(out, 'Number(e.result())'), 42)
