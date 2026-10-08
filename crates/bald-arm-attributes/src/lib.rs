@@ -146,6 +146,12 @@ pub fn merge_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> Result<
     Ok(object_attributes::write(b"aeabi", big, file, vendors))
 }
 
+/// The merged attributes' Tag_CPU_arch: the oldest architecture the image
+/// must run on (0 when no input said).
+pub fn cpu_arch(merged: &[u8], big: bool) -> u64 {
+    parse(merged, big, &mut BTreeMap::new()).map_or(0, |parsed| int(&parsed, TAG_CPU_ARCH))
+}
+
 /// The output's header flags: the inputs' merged `e_flags` with the float
 /// ABI GNU ld derives from the merged attributes — hard when arguments
 /// travel in VFP registers, soft otherwise. A shared library whose header

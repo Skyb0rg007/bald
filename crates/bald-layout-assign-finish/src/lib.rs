@@ -223,6 +223,12 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             gnu_osabi: opts.gnu_osabi,
             x86_call_nop: opts.x86_call_nop,
             arm: opts.arm,
+            arm_cpu_arch: match (arch, &metadata.riscv_attributes) {
+                (Arch::Arm | Arch::ArmBe, Some(attributes)) => {
+                    bald_arm_attributes::cpu_arch(&attributes.value, arch.big_endian())
+                }
+                _ => 0,
+            },
         },
         script: ScriptLayout {
             script_writes,

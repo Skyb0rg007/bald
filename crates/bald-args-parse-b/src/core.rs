@@ -209,8 +209,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // 32-bit ARM: how TARGET1 and TARGET2 read, and the ARMv4 rewrites.
         "--target1-rel" => state.optimization.arm.target1_rel = true,
         "--target1-abs" => state.optimization.arm.target1_rel = false,
-        s if s.starts_with("--target2=") => {
-            state.optimization.arm.target2 = Some(match &s["--target2=".len()..] {
+        s if s == "--target2" || s.starts_with("--target2=") => {
+            let value = match s.strip_prefix("--target2=") {
+                Some(value) => value,
+                None => next(s)?,
+            };
+            state.optimization.arm.target2 = Some(match value {
                 "rel" => bald_args_elf::ArmTarget2::Rel,
                 "abs" => bald_args_elf::ArmTarget2::Abs,
                 "got-rel" => bald_args_elf::ArmTarget2::GotRel,
@@ -223,6 +227,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
              (--fix-v4bx rewrites each BX as MOV PC)"
         ),
         "--long-plt" => state.optimization.arm.long_plt = true,
+        "--fix-arm1176" => state.optimization.arm.fix_arm1176 = true,
+        "--no-fix-arm1176" => state.optimization.arm.fix_arm1176 = false,
         "--merge-exidx-entries" => state.optimization.arm.merge_exidx = true,
         "--no-merge-exidx-entries" => state.optimization.arm.merge_exidx = false,
         // bald links ARMv5TE and later code, where BLX is always available.

@@ -259,7 +259,9 @@ fn apply_branch<const BE: bool>(
             let aligned = (v + 3) & !3;
             if thumb_target && fits(v, 25) {
                 encode(Field::ThumbBranch25, word, v as u32) | 0x1000_0000
-            } else if !thumb_target && fits(aligned, 25) {
+            } else if !thumb_target && fits(aligned, 25) && input.thunk.is_none() {
+                // BLX, unless the plan sent this call through a thunk
+                // (`--fix-arm1176` forbids the rewrite).
                 encode(Field::ThumbBranch25, word, aligned as u32) & !0x1000_0000
             } else {
                 let v = thunk(0)? + a - p;
@@ -278,10 +280,12 @@ fn apply_branch<const BE: bool>(
         }
         R_ARM_CALL => {
             let v = s + a - p;
-            if fits(v, 26) && thumb_target {
+            // BLX, unless the plan sent this call through a thunk
+            // (`--fix-arm1176` forbids the rewrite).
+            if fits(v, 26) && thumb_target && input.thunk.is_none() {
                 // BLX: the halfword bit of the displacement goes in H.
                 0xfa00_0000 | ((((v >> 1) & 1) as u32) << 24) | (((v >> 2) as u32) & 0x00ff_ffff)
-            } else if fits(v, 26) {
+            } else if fits(v, 26) && !thumb_target {
                 encode(Field::ArmBranch, 0xeb00_0000, v as u32)
             } else {
                 encode(Field::ArmBranch, 0xeb00_0000, (thunk(4)? + a - p) as u32)

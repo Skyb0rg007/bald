@@ -44,6 +44,8 @@ pub struct VeneerLayout<'a> {
     /// Cortex-A53 erratum stubs, written once the moved instructions are
     /// relocated in place.
     pub patches: &'a [bald_aarch64_errata_types::Patch],
+    /// 32-bit ARM thunks for a core before ARMv7 (see `BranchContext`).
+    pub arm_pre_v7: bool,
 }
 
 /// File offset of an address in executable code. Large non-allocated debug
@@ -324,8 +326,9 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
             continue;
         };
         if layout.arch.is_arm() {
-            let code = bald_elf_arm::branch::thunk_code(addr, target, layout.arch.big_endian());
-            out[o..o + 16].copy_from_slice(&code);
+            let big = layout.arch.big_endian();
+            let code = bald_elf_arm::branch::thunk_code(addr, target, big, layout.arm_pre_v7);
+            out[o..o + code.len()].copy_from_slice(&code);
             continue;
         }
         if layout.arch == Arch::Ppc32 {
@@ -545,6 +548,7 @@ mod tests {
                 veneers: &[Veneer::new(128, 4096)],
                 arch: Arch::Aarch64,
                 patches: &[],
+                arm_pre_v7: false,
             },
         );
         let words: Vec<u32> = bytes[..16]

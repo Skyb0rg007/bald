@@ -671,6 +671,9 @@ pub struct ArmOptions {
     /// `--[no-]merge-exidx-entries`: fold an unwind-index entry into the one
     /// before when they say the same (ld's default).
     pub merge_exidx: bool,
+    /// `--[no-]fix-arm1176`: no BLX immediate for ARMv5T to ARMv6K code
+    /// (ld's default), whose ARM1176 cores mispredict it.
+    pub fix_arm1176: bool,
 }
 
 impl ArmOptions {

@@ -1032,7 +1032,10 @@ including for `-r` and `--emit-relocs`.
 
 - **Options**: `--thumb-entry=SYM`; `--fix-v4bx` (each marked `bx rn`
   becomes `mov pc, rn`); `--long-plt`; `--use-blx` (always so for the ARMv5TE
-  and later code bald links); `--[no-]merge-exidx-entries` — the unwind
+  and later code bald links); `--[no-]fix-arm1176` (GNU ld's default: no
+  BLX immediate for ARMv5T to ARMv6K code but ARMv6T2, so a call changing
+  state goes through a thunk; a pre-ARMv7 image's thunks end with `bx`,
+  which changes state on every core with Thumb); `--[no-]merge-exidx-entries` — the unwind
   table drops what GNU ld's walk drops (a CANTUNWIND after a CANTUNWIND
   always, an inline entry equal to the one before by default), so it says
   what ld's says, though it may be longer.

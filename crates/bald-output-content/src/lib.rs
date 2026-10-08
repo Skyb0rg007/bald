@@ -70,6 +70,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                 veneers: &layout.relocations.veneers,
                 patches: &layout.relocations.erratum_patches,
                 arch: layout.target.arch,
+                arm_pre_v7: layout.target.arm_cpu_arch < 10,
             },
             got_sec: layout.synthetic.got_sec,
             iplt: layout.synthetic.ifunc_sections.map(|sections| IpltLayout {

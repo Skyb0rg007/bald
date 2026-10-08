@@ -22,6 +22,8 @@ pub fn of<'view, 'link>(
                 .map(|plt| &layout.sections.outsecs[plt.code.index()])
                 .map_or((0, 0), |plt| (plt.addr, plt.addr + plt.size)),
             shared: layout.dynamic.shared,
+            no_blx: arm_branch(layout).0,
+            pre_v7: arm_branch(layout).1,
         }),
         ppc32: (arch == Arch::Ppc32).then(|| Calls::of(resolution, layout)),
         shared_plt: bald_veneer_calls::SharedPlt::of(&resolution.file_globals, layout),
@@ -42,4 +44,10 @@ pub fn of<'view, 'link>(
             )
         }),
     }
+}
+
+/// 32-bit ARM's (no BLX, pre-ARMv7) for the merged Tag_CPU_arch.
+fn arm_branch(layout: &Layout<'_>) -> (bool, bool) {
+    let target = &layout.target;
+    bald_elf_arm::branch::BranchContext::for_arch(target.arm_cpu_arch, target.arm.fix_arm1176)
 }

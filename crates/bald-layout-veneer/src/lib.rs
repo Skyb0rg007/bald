@@ -150,7 +150,12 @@ impl Islands {
                     placement.offset += pads.map_or(0, |pads| pads.shift(offset, true));
                 }
             });
-            bin.outsecs.secs[output.index()].size += total;
+            // A group after the last section starts at its next word.
+            let size = bin.outsecs.secs[output.index()].size;
+            let padding = thunks
+                .and_then(|section| section.positions.last())
+                .map_or(0, |&last| last.saturating_sub(size));
+            bin.outsecs.secs[output.index()].size += total + padding;
         }
     }
 
@@ -299,7 +304,9 @@ fn boundary_below(
                 .max()
         })
         .max()
-        .max((end < limit && end.is_multiple_of(4)).then_some(end))
+        // After the last section, a Thumb one ending mid-word included: the
+        // group starts at the next word, past two bytes of padding.
+        .max(Some(end.next_multiple_of(4)).filter(|&end| end < limit))
 }
 
 fn preceding_shift(groups: &IslandSection, offset: u64, stride: u64) -> u64 {
@@ -413,9 +420,10 @@ pub fn plan(
             walk.far
         })
         .collect();
-    let stride = match layout.ppc32 {
-        Some(_) => bald_elf_ppc32::THUNK_SIZE,
-        None => VENEER_SIZE,
+    let stride = match (layout.ppc32.as_ref(), layout.arm) {
+        (Some(_), _) => bald_elf_ppc32::THUNK_SIZE,
+        (None, Some(arm)) => arm.thunk_size(),
+        (None, None) => VENEER_SIZE,
     };
     // Every far branch's target may be reached by a veneer, so each one
     // without a landing pad gets a pad up front.

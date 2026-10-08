@@ -492,6 +492,7 @@ impl Default for OptimizationState {
             fix_cortex_a53_843419_adr: false,
             arm: bald_args_elf::ArmOptions {
                 merge_exidx: true,
+                fix_arm1176: true,
                 ..Default::default()
             },
             fix_cortex_a53_835769: false,

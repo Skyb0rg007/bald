@@ -664,6 +664,9 @@ pub struct TargetLayout {
     pub x86_call_nop: bald_args_elf::CallNop,
     /// 32-bit ARM's relocation readings and instruction rewrites.
     pub arm: bald_args_elf::ArmOptions,
+    /// 32-bit ARM's merged Tag_CPU_arch (0 when none): what its branches
+    /// and thunks may use.
+    pub arm_cpu_arch: u64,
 }
 
 pub struct ScriptLayout {
