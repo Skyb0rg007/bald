@@ -426,22 +426,47 @@ where
                 // table for this object.
                 unsafe { arena.slice_zeroed_trusted_len(nref) }
             });
-            let mut di = 0usize;
-            for (w, &bits) in pre.referenced[fi].iter().enumerate() {
-                let mut b = bits;
-                while b != 0 {
-                    let i = w * 64 + b.trailing_zeros() as usize;
-                    b &= b - 1;
-                    if i < obj.symbols.len()
-                        && let Some((key, def)) = key_of(
+            let referenced = || {
+                pre.referenced[fi]
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(w, &bits)| {
+                        std::iter::successors(Some(bits).filter(|&b| b != 0), |&b| {
+                            Some(b & (b - 1)).filter(|&b| b != 0)
+                        })
+                        .map(move |b| w * 64 + b.trailing_zeros() as usize)
+                    })
+            };
+            // Each referenced symbol's key is found `AHEAD` symbols early,
+            // prefetching its cache slot and definition, and waits in a ring.
+            const AHEAD: usize = 8;
+            let lookup = |i: usize| {
+                let (key, def) = (i < obj.symbols.len())
+                    .then(|| {
+                        key_of(
                             FileId::from_usize_unchecked(fi),
                             SymbolId::from_usize_unchecked(i),
                         )
-                    {
-                        t[di] = cache.get(key, || definition_section(files, *def));
-                    }
-                    di += 1;
+                    })
+                    .flatten()?;
+                if let Some(slot) = cache.0.get(key) {
+                    prefetch_read(slot);
                 }
+                prefetch_read(def);
+                Some((key, def))
+            };
+            let mut ahead = referenced();
+            let mut ring = [None; AHEAD];
+            for slot in &mut ring {
+                *slot = ahead.next().and_then(lookup);
+            }
+            let mut di = 0usize;
+            for _ in referenced() {
+                let next = ahead.next().and_then(lookup);
+                if let Some((key, def)) = std::mem::replace(&mut ring[di % AHEAD], next) {
+                    t[di] = cache.get(key, || definition_section(files, *def));
+                }
+                di += 1;
             }
             debug_assert_eq!(di, nref);
             &*t
