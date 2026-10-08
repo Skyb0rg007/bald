@@ -2844,10 +2844,14 @@ counter:
                 '--thinlto-emit-imports-files',a,b,'-o',protected)
             self.assertEqual(protected.read_bytes(),b'preserve')
             self.assertEqual(set(listing.read_text().splitlines()),{str(a),str(b)})
+            backend_clang = str(Path(linker).with_name('clang')) if linker != BINARY and Path(linker).with_name('clang').is_file() else CLANG
+            # Clang reads only the summary index versions its own LLVM writes;
+            # an older one turns wasm-ld's index into an empty object.
+            if linker != BINARY and backend_clang == CLANG and CLANG_MAJOR != LLD_MAJOR:
+                continue
             generated=[]
             for obj in [a,b]:
                 native=obj.with_suffix('.native.o')
-                backend_clang = str(Path(linker).with_name('clang')) if linker != BINARY and Path(linker).with_name('clang').is_file() else CLANG
                 run(backend_clang,'--target=wasm32-unknown-unknown','-x','ir','-c',obj,
                     '-fthinlto-index='+str(obj)+'.thinlto.bc','-o',native)
                 generated.append(native)
