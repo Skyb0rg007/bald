@@ -305,17 +305,67 @@ impl<'a, 'link> GcGraphView<'a, 'link> {
     }
 }
 
-fn prepare_gc<'link, F>(
+/// Each global's GC target, filled the first time any file's referenced-symbol
+/// bitmap reaches it: most referenced globals (libc, runtime and common
+/// helpers) are named by many files, and a hit skips the definition and the
+/// defining symbol's section index, two dependent misses. Words: 0 unknown,
+/// `NO_TARGET` for a global with no input section, else the `GcTarget`.
+struct TargetCache(Vec<AtomicU64>);
+
+const NO_TARGET: u64 = u64::MAX;
+
+const _: () = assert!(
+    std::mem::size_of::<u64>() == std::mem::size_of::<AtomicU64>()
+        && std::mem::align_of::<u64>() == std::mem::align_of::<AtomicU64>()
+);
+
+impl TargetCache {
+    fn new(len: usize) -> Self {
+        // A zeroed vector comes from zeroed pages; only referenced globals'
+        // words are touched.
+        let mut words = std::mem::ManuallyDrop::new(vec![0u64; len]);
+        let (pointer, length, capacity) = (words.as_mut_ptr(), words.len(), words.capacity());
+        // SAFETY: AtomicU64 has u64's size, alignment and bit validity
+        // (checked above), so the allocation is a valid Vec<AtomicU64> of the
+        // same layout; `words` is never dropped.
+        Self(unsafe { Vec::from_raw_parts(pointer.cast::<AtomicU64>(), length, capacity) })
+    }
+
+    #[inline]
+    fn get(&self, key: usize, resolve: impl FnOnce() -> Option<InputSectionId>) -> GcTarget {
+        let Some(slot) = self.0.get(key) else {
+            return resolve().map_or(GcTarget(0), GcTarget::resolved);
+        };
+        match slot.load(Ordering::Relaxed) {
+            0 => {
+                let target = resolve().map_or(GcTarget(0), GcTarget::resolved);
+                slot.store(
+                    if target.0 == 0 { NO_TARGET } else { target.0 },
+                    Ordering::Relaxed,
+                );
+                target
+            }
+            NO_TARGET => GcTarget(0),
+            word => GcTarget(word),
+        }
+    }
+}
+
+/// `key_of` names a referenced global symbol's cache slot and its definition
+/// (not read on a cache hit); `None` leaves the symbol without a target.
+fn prepare_gc<'link, 'd, F>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
     pre: GcPre<'link>,
-    target_of: F,
+    keys: usize,
+    key_of: F,
 ) -> GcEarly<'link>
 where
-    F: Fn(FileId, SymbolId) -> Option<InputSectionId> + Sync,
+    F: Fn(FileId, SymbolId) -> Option<(usize, &'d Definition)> + Sync,
 {
     let live = Live::new(files);
     let mut worklist = Vec::new();
+    let cache = TargetCache::new(keys);
     // DENSE packed table (one slot per referenced global, in bit order —
     // matching the dense indices the edge words carry). A couple of MB total,
     // so the drain's random lookups stay cache-resident.
@@ -338,12 +388,12 @@ where
                     let i = w * 64 + b.trailing_zeros() as usize;
                     b &= b - 1;
                     if i < obj.symbols.len()
-                        && let Some(target) = target_of(
+                        && let Some((key, def)) = key_of(
                             FileId::from_usize_unchecked(fi),
                             SymbolId::from_usize_unchecked(i),
                         )
                     {
-                        t[di] = GcTarget::resolved(target);
+                        t[di] = cache.get(key, || definition_section(files, *def));
                     }
                     di += 1;
                 }
@@ -352,6 +402,8 @@ where
             &*t
         })
         .collect();
+    // The cache's pages are released off the critical path.
+    rayon::spawn(move || drop(cache));
     for &section in &pre.pinned {
         if live.mark(section) {
             worklist.push(section);
@@ -390,11 +442,18 @@ pub fn gc_early<'link>(
     pre: GcPre<'link>,
     entry: &str,
 ) -> GcEarly<'link> {
-    let mut early = prepare_gc(storage, files, pre, |file, symbol| {
+    // Cache keys: shard-global slots, laid out shard after shard.
+    let mut shard_base = Vec::with_capacity(mid.shard_out.len());
+    let mut keys = 0usize;
+    for shard in &mid.shard_out {
+        shard_base.push(keys);
+        keys += shard.globals.len();
+    }
+    let mut early = prepare_gc(storage, files, pre, keys, |file, symbol| {
         let obj = &files[file.index()];
-        (symbol.index() >= obj.first_global)
-            .then(|| mid.peek_def(file.index(), symbol.index() - obj.first_global))
-            .and_then(|def| definition_section(files, *def))
+        let local = symbol.index().checked_sub(obj.first_global)?;
+        let (shard, index) = mid.def_slot(file.index(), local);
+        Some((shard_base[shard] + index, mid.peek_def(file.index(), local)))
     });
     if let Some(&Definition::Section(r)) = mid.lookup_def(entry.as_bytes())
         && let Some(x) = files[r.file.index()].sym_real_section(r.sym.index())
@@ -615,12 +674,13 @@ pub fn collect_after_resolve<'link>(
 ) -> Option<Vec<MergeRoot>> {
     let files = inputs.files;
     let resolution = inputs.resolution;
-    let mut early = prepare_gc(storage, files, pre, |file, symbol| {
+    let keys = resolution.globals.len();
+    let mut early = prepare_gc(storage, files, pre, keys, |file, symbol| {
         let obj = &files[file.index()];
         let global = symbol.index().checked_sub(obj.first_global)?;
         let global_index = *resolution.file_globals.get(file.index())?.get(global)?;
-        let def = resolution.globals.get(global_index.index())?.def;
-        definition_section(files, def)
+        let def = &resolution.globals.get(global_index.index())?.def;
+        Some((global_index.index(), def))
     });
     gc_drain(&mut early, files);
     gc_finish(early, inputs)

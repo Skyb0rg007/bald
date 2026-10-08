@@ -396,6 +396,14 @@ impl ResolveMid<'_> {
         &self.shard_out[v.shard()].globals[v.local().index()].def
     }
 
+    /// Where the phase-2 definition `peek_def` returns lives: its shard and
+    /// its index in that shard's `globals`.
+    #[inline]
+    pub fn def_slot(&self, file: usize, local_idx: usize) -> (usize, usize) {
+        let v = self.file_globals[file][local_idx];
+        (v.shard(), v.local().index())
+    }
+
     /// Phase-2 lookup by name (shard-local probe). Section definitions are
     /// final; anything else may still be refined by the finish tail.
     pub fn lookup_def(&self, name: &[u8]) -> Option<&Definition> {
