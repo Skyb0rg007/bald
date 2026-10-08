@@ -18,7 +18,7 @@ use bald_layout_bin_names::{
 use bald_layout_bin_script::ContribRank;
 use bald_layout_placement::Deletions;
 use bald_layout_types::LinkWarning;
-use bald_parallel_write::assume_init_prefix;
+use bald_parallel_write::{assume_init_prefix, prefetch_read};
 
 use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
 
@@ -201,6 +201,15 @@ pub enum ActiveSet<'link> {
 }
 
 impl ActiveSet<'_> {
+    /// Section index of the `position`th active section.
+    #[inline]
+    pub fn section_at(&self, position: usize) -> Option<usize> {
+        match self {
+            ActiveSet::Packed(words) => words.get(position).map(|&word| (word >> 8) as usize),
+            ActiveSet::Wide(words) => words.get(position).map(|&word| (word >> 8) as usize),
+        }
+    }
+
     #[inline]
     pub fn iter(&self) -> ActiveIter<'_> {
         match self {
@@ -317,6 +326,20 @@ fn prepass_file<'link>(
     let mut oname_lookup = NameLookup::default();
     let mut script_names = Vec::new();
     for (shndx, shdr) in obj.sections.iter().enumerate() {
+        // The parse touched these headers and names long ago: fetch the
+        // header 16 sections ahead and, once it is cached, the name 8 ahead.
+        if let Some(ahead) = obj.sections.get(shndx + 16) {
+            prefetch_read(ahead);
+        }
+        if let Some(ahead) = obj.sections.get(shndx + 8)
+            && obj
+                .sec_class
+                .get(shndx + 8)
+                .is_some_and(|class| class.named())
+            && let Some(name) = obj.shstrtab.get(ahead.sh_name as usize)
+        {
+            prefetch_read(name);
+        }
         // These types are never placed, and their names are deliberately
         // left lazy by the parser. Test the structural verdict before asking
         // for a name; `.rela.*` alone mirrors ~12 MB of mangled names on W8.
@@ -504,7 +527,14 @@ pub fn pack_file<'link>(
     let mut merge_n = 0usize;
     let mut special_n = 0usize;
     let mut chunk_lookup = ChunkLookup::default();
-    for (shndx, p) in active.iter() {
+    for (position, (shndx, p)) in active.iter().enumerate() {
+        // Active sections are a sparse subset, so their headers (64 bytes,
+        // often straddling two lines) are fetched explicitly.
+        if let Some(ahead) = active.section_at(position + 8) {
+            for header in obj.sections.get(ahead..).unwrap_or_default().iter().take(2) {
+                prefetch_read(header);
+            }
+        }
         if comdat_mask.is_some_and(|m| m[shndx]) {
             continue; // gc-sections addition; classes[shndx] stays Dropped
         }
