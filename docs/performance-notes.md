@@ -287,3 +287,28 @@ rejected; runtime source and PGO stayed unchanged.
 Selective distinct-count sizing of merge tables was kept: it saves 492 MiB
 (3.30%) peak RSS on Blender debug with no clear latency change
 ([record](../scripts/results/merge-allocation-2026-09-21/README.md)).
+
+## Profile-tail campaign on the i9 (2026-10-08)
+
+Every item of devbox's profile list was tried on the quiet i9, judged first by
+single-thread `instructions:u` pinned to one P-core (`taskset`, `cpu_core`
+counter only: summing the hybrid counters unpinned mis-scales by up to 20%)
+with byte-identical output, then by paired wall time (`bench-large-cpp.py`,
+fresh/reuse x fork/no-fork). Instruction cuts mostly did not become time:
+
+| Change | Instructions | Wall time |
+|---|---|---|
+| ICF: lazily filled target cache for referenced globals, `memchr` fragment ends, one header walk, no `strlen` of relocation-section names; GC `.eh_frame` cursor and start/stop length mask | Chrome release -6.6% | Chrome release x86-64 -1.3 to -2.6%; neutral elsewhere |
+| Prefetching in global resolution, `.dynstr` and `.gdb_index` grouping; folded-global records dropped in place; lazy empty-section placement walk | ~0 | libmergedlo debug -6 to -8%, Chrome debug arm64 reuse -4 to -5%, Chrome release -2%, ClickHouse release -1.5 to -2.5% |
+| Both (shipped) | | Chrome release x86-64 and arm64 -3.2 to -4.6% in all cells, ClickHouse release about -2.5% |
+| Plain-relocation fast loop in `apply_section`, inline `section_bytes`/`relas_for` fast paths, `.eh_frame` relocation cursor (not shipped) | Godot -2.7%, Clang -4.9%, Chrome debug arm64 -6.7% (with ICF) | Neutral to +1-3% (Godot reuse, ClickHouse) |
+| Merge scan: sampled sketch, inlined second hash, pointer scatter, sized radix (not shipped) | Godot -7.7% | Neutral everywhere |
+| Inline short `memcmp`; dynamic-relocation and CREL tweaks (not shipped) | <0.1% or worse | not run |
+
+Godot debug and Clang release did not move for anything: those links are
+bound by memory latency, and the A/A spread on Clang release alone was
+0.90-1.20. Unshipped branches stay local on the i9 (`camp/reloc`,
+`camp/parse`, `camp/merge`). The merge scan computes its second hash on
+ClickHouse, Chrome and Chrome debug arm64 links that never read it; skipping it
+saved a further 0.9% of ClickHouse's instructions, but needs a per-section flag
+in the relink cache.
