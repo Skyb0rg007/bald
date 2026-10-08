@@ -9,7 +9,7 @@ use bald_elf::SHF_ALLOC;
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{DsoId, FileRef, GlobalId, SymbolValue};
-use bald_parallel_write::UninitVec;
+use bald_parallel_write::{UninitVec, prefetch_read};
 use bald_resolve_types::{
     Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
     Resolution, Shard, StrongReference, intern_extra, is_linker_defined, lookup_gidx,
@@ -282,6 +282,11 @@ fn alloc_output_names<'link>(files: &[FileRef<'link>]) -> Vec<&'link [u8]> {
 
 /// Bind names left undefined after object resolution to DSOs, synthetic
 /// linker definitions, deferred TLS, or the diagnostics pass.
+/// Section headers ahead of the start/stop name scan that are fetched.
+const HEADER_AHEAD: usize = 8;
+/// Section names ahead of the scan that are fetched (headers cached by then).
+const NAME_AHEAD: usize = 3;
+
 fn classify_undefined<'link>(
     globals: &mut [Global<'link>],
     candidates: &[GlobalId],
@@ -311,7 +316,19 @@ fn classify_undefined<'link>(
                     .par_iter()
                     .map(|object| {
                         let mut names = Vec::new();
-                        for section in object.sections {
+                        // The headers and names are cold input pages: fetch
+                        // headers a few ahead and, once a header is cached,
+                        // its name's first byte.
+                        for (index, section) in object.sections.iter().enumerate() {
+                            if let Some(ahead) = object.sections.get(index + HEADER_AHEAD) {
+                                prefetch_read(ahead);
+                            }
+                            if let Some(ahead) = object.sections.get(index + NAME_AHEAD)
+                                && ahead.sh_flags & SHF_ALLOC != 0
+                                && let Some(byte) = object.shstrtab.get(ahead.sh_name as usize)
+                            {
+                                prefetch_read(byte);
+                            }
                             if section.sh_flags & SHF_ALLOC != 0 {
                                 let name = object.section_name(section);
                                 // start_stop_target accepts only C identifiers.
