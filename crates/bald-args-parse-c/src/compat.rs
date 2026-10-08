@@ -37,10 +37,6 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
         }
         // 32-bit ARM: bald's thunks are position-independent already.
         "--pic-veneer" => Ok(true),
-        "--cmse-implib" | "--in-implib" => bail!(
-            "{arg} is not implemented: bald does not build ARMv8-M security \
-                 extension import libraries"
-        ),
         "--power10-stubs"
         | "--no-power10-stubs"
         | "--toc-optimize"

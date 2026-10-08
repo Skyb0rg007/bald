@@ -327,6 +327,14 @@ pub struct LinkingArgs {
     /// `--ignore-unresolved-symbol=SYM`: this name being undefined is not an
     /// error and not a warning.
     pub ignore_unresolved: Vec<String>,
+    /// `--cmse-implib`: `--out-implib` writes an ARMv8-M Secure Gateway
+    /// import library (see `bald_arm_cmse`).
+    pub cmse_implib: bool,
+    /// `--in-implib=FILE`: the Secure Gateway import library whose veneer
+    /// addresses this link keeps.
+    pub in_implib: Option<PathBuf>,
+    /// `--out-implib=FILE` under `--cmse-implib`.
+    pub out_implib: Option<PathBuf>,
     /// `--orphan-handling`: what a section the script never named does.
     pub orphan_handling: OrphanHandling,
     /// `--print-gc-sections`: report each section `--gc-sections` removed.

@@ -228,6 +228,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--long-plt" => state.optimization.arm.long_plt = true,
         "--fix-arm1176" => state.optimization.arm.fix_arm1176 = true,
         "--fix-cortex-a8" => state.optimization.arm.fix_cortex_a8 = Some(true),
+        "--cmse-implib" => state.elf_link.cmse_implib = true,
+        "--in-implib" => state.elf_link.in_implib = Some(next(arg)?.into()),
+        s if s.starts_with("--in-implib=") => state.elf_link.in_implib = Some(s[12..].into()),
         s if s.starts_with("--vfp11-denorm-fix=") => {
             use bald_aarch64_errata_types::Vfp11Fix;
             state.optimization.arm.vfp11 = match &s[19..] {

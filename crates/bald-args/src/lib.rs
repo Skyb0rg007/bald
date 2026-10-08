@@ -517,6 +517,8 @@ fn build_elf_args(
         verbose,
         gc_keep_exported,
         ignore_unresolved,
+        cmse_implib,
+        in_implib,
         export_dynamic,
         sysroot,
         spare_dynamic_tags,
@@ -662,6 +664,9 @@ fn build_elf_args(
             verbose,
             gc_keep_exported,
             ignore_unresolved,
+            cmse_implib,
+            in_implib,
+            out_implib: None,
             orphan_handling,
             print_gc_sections,
             z_flags: z.flags,
@@ -838,6 +843,10 @@ fn finish_parse<'arg>(
         separate_debug_file,
         aux_hash,
     );
+    let mut elf = elf;
+    if elf.linking.cmse_implib {
+        elf.linking.out_implib = pe.out_implib.clone();
+    }
     Ok(Args {
         common,
         macho,

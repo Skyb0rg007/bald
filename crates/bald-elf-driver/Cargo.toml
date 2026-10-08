@@ -11,6 +11,7 @@ bald-args-common = { path = "../bald-args-common" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 anyhow.workspace = true
+bald-arm-cmse = { path = "../bald-arm-cmse" }
 bald-error = { path = "../bald-error" }
 bald-elf-estimate = { path = "../bald-elf-estimate" }
 bald-env = { path = "../bald-env" }

@@ -1,0 +1,15 @@
+[package]
+name = "bald-arm-cmse"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-input-parse = { path = "../bald-input-parse" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

@@ -1111,7 +1111,16 @@ including for `-r` and `--emit-relocs`.
   not last in its IT block. Sites and veneer instructions are GNU ld's.
 - **Options.** Also accepted: `--target1-rel`/`--target1-abs`,
   `--target2=rel|abs|got-rel`, `--pic-veneer`, `--[no-]long-plt`. Refused
-  here: `--be8`, `--be32`. Refused by name: `--cmse-implib`, `--in-implib`.
+  here: `--be8`, `--be32`.
+- **ARMv8-M Security Extensions.** Each entry function `foo` whose object
+  also defines `__acle_se_foo` at the same address gets GNU ld's Secure
+  Gateway veneer (`sg; b.w __acle_se_foo`) in `.gnu.sgstubs` (32-byte
+  aligned and padded; place it with `--section-start` or a script), and
+  `foo` names the veneer in `.symtab`. GNU ld's checks on the symbols apply.
+  `--cmse-implib --out-implib=FILE` writes the import library of absolute
+  veneer symbols; `--in-implib=FILE` keeps an earlier library's veneer
+  addresses, adds new veneers after them, and refuses a moved
+  `.gnu.sgstubs`. Entry functions defined in archive members get no veneer.
 - **Not done:** mapping symbols (`$a`/`$t`/`$d`) for linker-made code, so
   disassemblers decode PLT stubs as ARM and erratum veneers in the state of
   the code before them. Input mapping symbols are kept.

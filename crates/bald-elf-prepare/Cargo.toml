@@ -7,6 +7,7 @@ edition.workspace = true
 bald-output-prepopulate = { path = "../bald-output-prepopulate" }
 bald-args-elf = { path = "../bald-args-elf" }
 anyhow.workspace = true
+bald-arm-cmse = { path = "../bald-arm-cmse" }
 bald-elf-archive-prepare = { path = "../bald-elf-archive-prepare" }
 bald-elf-driver-state = { path = "../bald-elf-driver-state" }
 bald-elf-reports = { path = "../bald-elf-reports" }

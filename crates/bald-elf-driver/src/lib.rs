@@ -96,7 +96,31 @@ pub fn link<'arg: 'link, 'link>(
         execution,
         cache_commit,
     )
+    .and_then(|()| cmse_import_library(output_transaction, args))
     .with_kind(ErrorKind::MalformedInput)
+}
+
+/// ARMv8-M Secure Gateway import libraries, read from and written beside
+/// the linked image (see `bald_arm_cmse`).
+fn cmse_import_library(
+    output_transaction: &OutputTransaction,
+    args: &LinkArgs<'_, '_>,
+) -> anyhow::Result<()> {
+    let linking = &args.elf.linking;
+    if linking.in_implib.is_none() && linking.out_implib.is_none() {
+        return Ok(());
+    }
+    let image = std::fs::read(output_transaction.resolve(&args.common.output))?;
+    let library = bald_arm_cmse::finish(
+        &image,
+        linking.in_implib.as_deref(),
+        linking.out_implib.as_deref(),
+    )?;
+    if let (Some(path), Some(library)) = (&linking.out_implib, library) {
+        std::fs::write(path, library)
+            .map_err(|error| anyhow::anyhow!("cannot write {}: {error}", path.display()))?;
+    }
+    Ok(())
 }
 
 fn link_inner<'arg: 'link, 'link>(

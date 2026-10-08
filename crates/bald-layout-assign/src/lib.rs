@@ -3,6 +3,7 @@ use bald_args_diagnostics::Diagnostics;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
+use bald_elf_abi::Sym;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SectionFold};
 use bald_layout_assign_finish::{FinishInputs, FinishOptions, finish};
@@ -286,6 +287,20 @@ pub fn assign_addresses<'link>(
     if options.unique_locals {
         number_locals(storage, &mut local_chunks);
     }
+    let mut global_syms = global_syms;
+    if prep.emit_symtab
+        && let Some(file) = files
+            .iter()
+            .position(|file| file.name == bald_arm_cmse::OBJECT_NAME)
+    {
+        claim_veneers(
+            storage,
+            &mut global_syms,
+            &mut local_chunks[file],
+            &mut local_idxs[file],
+            options.emit_relocs,
+        );
+    }
     let global_present: Vec<bool> = match &global_records {
         GlobalRecords::General(records) => records.iter().map(Option::is_some).collect(),
         GlobalRecords::Fast(records) => records.iter().map(Option::is_some).collect(),
@@ -369,5 +384,53 @@ fn number_locals<'link>(storage: &'link LinkStorage, chunks: &mut [SymChunk<'lin
             })
             .collect();
         *chunk = storage.retain(renamed).as_slice();
+    }
+}
+
+/// ARMv8-M entry functions: the global `foo` in `.symtab` names its Secure
+/// Gateway veneer, the generated object's local `foo`, as in GNU ld; the
+/// local goes unless `--emit-relocs` numbers it. Relocations keep the
+/// function's own address.
+fn claim_veneers<'link>(
+    storage: &'link LinkStorage,
+    globals: &mut [(Sym, &'link [u8])],
+    locals: &mut SymChunk<'link>,
+    indices: &mut &'link [u32],
+    emit_relocs: bool,
+) {
+    let veneers: rustc_hash::FxHashMap<&[u8], Sym> = locals
+        .iter()
+        .filter(|(sym, name)| sym.st_info & 0xf == 2 && !name.starts_with(b"$"))
+        .map(|&(sym, name)| (name, sym))
+        .collect();
+    let mut claimed = FxHashSet::default();
+    for (sym, name) in globals.iter_mut() {
+        if let Some(veneer) = veneers.get(name) {
+            sym.st_value = veneer.st_value;
+            sym.st_shndx = veneer.st_shndx;
+            sym.st_size = veneer.st_size;
+            claimed.insert(*name);
+        }
+    }
+    if emit_relocs || claimed.is_empty() {
+        return;
+    }
+    let keep: Vec<bool> = locals
+        .iter()
+        .map(|(_, name)| !claimed.contains(name))
+        .collect();
+    let kept: Vec<(Sym, &'link [u8])> = locals
+        .iter()
+        .zip(&keep)
+        .filter_map(|(local, &keep)| keep.then_some(*local))
+        .collect();
+    *locals = storage.retain(kept).as_slice();
+    if !indices.is_empty() {
+        let kept: Vec<u32> = indices
+            .iter()
+            .zip(&keep)
+            .filter_map(|(&index, &keep)| keep.then_some(index))
+            .collect();
+        *indices = storage.retain(kept).as_slice();
     }
 }

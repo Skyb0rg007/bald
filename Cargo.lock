@@ -398,6 +398,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-arm-cmse"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-input-parse",
+ "bald-input-storage",
+ "bald-input-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-arm-errata"
 version = "0.1.0"
 dependencies = [
@@ -829,6 +841,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-arm-cmse",
  "bald-elf-driver-inputs",
  "bald-elf-driver-state",
  "bald-elf-estimate",
@@ -1102,6 +1115,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-arm-cmse",
  "bald-elf-archive-prepare",
  "bald-elf-driver-state",
  "bald-elf-reports",
@@ -1932,7 +1946,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-arm-cmse",
  "bald-elf",
+ "bald-elf-abi",
  "bald-folded-sections",
  "bald-input-storage",
  "bald-input-types",

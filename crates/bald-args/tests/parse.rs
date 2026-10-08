@@ -1047,8 +1047,27 @@ fn arm_load_erratum_options_take_gnu_ld_values() {
     let arm = |flag| ok(&[flag, "a.o"]).elf.optimization.arm;
     assert_eq!(arm("--vfp11-denorm-fix=vector").vfp11, Vfp11Fix::Vector);
     assert_eq!(arm("--vfp11-denorm-fix=none").vfp11, Vfp11Fix::None);
-    assert_eq!(arm("--fix-stm32l4xx-629360").stm32l4xx, Stm32l4xxFix::Default);
-    assert_eq!(arm("--fix-stm32l4xx-629360=all").stm32l4xx, Stm32l4xxFix::All);
+    assert_eq!(
+        arm("--fix-stm32l4xx-629360").stm32l4xx,
+        Stm32l4xxFix::Default
+    );
+    assert_eq!(
+        arm("--fix-stm32l4xx-629360=all").stm32l4xx,
+        Stm32l4xxFix::All
+    );
     assert!(p(&["--vfp11-denorm-fix=both", "a.o"]).is_err());
     assert!(p(&["--fix-stm32l4xx-629360=some", "a.o"]).is_err());
+    let cmse = ok(&[
+        "--cmse-implib",
+        "--in-implib",
+        "old.o",
+        "--out-implib=new.o",
+        "a.o",
+    ]);
+    assert_eq!(cmse.elf.linking.in_implib, Some("old.o".into()));
+    assert_eq!(cmse.elf.linking.out_implib, Some("new.o".into()));
+    assert_eq!(
+        ok(&["--out-implib=new.o", "a.o"]).elf.linking.out_implib,
+        None
+    );
 }

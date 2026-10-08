@@ -9,7 +9,7 @@ use bald_output_io::OutputTransaction;
 
 pub fn uses_pe_only_options(args: &Args<'_>) -> bool {
     args.pe.pdb.is_some()
-        || args.pe.out_implib.is_some()
+        || (args.pe.out_implib.is_some() && !args.elf.linking.cmse_implib)
         || args.pe.output_def.is_some()
         || args.pe.export_all_symbols
         || !args.pe.exports.is_empty()

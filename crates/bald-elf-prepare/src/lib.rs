@@ -67,6 +67,14 @@ pub fn prepare_link_expanded<'link>(
         input_cache::veto_null(input_context.cache_recorder());
     }
     timer.phase("lto");
+    let mut raw = raw;
+    if !args.elf.output_kind.is_relocatable() {
+        bald_arm_cmse::append(
+            input_context.storage(),
+            args.elf.linking.in_implib.as_deref(),
+            &mut raw,
+        )?;
+    }
     let archive_options = bald_elf_archive_prepare::PreparationOptions {
         pipelines: bald_elf_archive_prepare::PipelineOptions {
             merge: !args.elf.output_kind.is_relocatable(),

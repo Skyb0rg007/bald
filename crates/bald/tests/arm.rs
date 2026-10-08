@@ -875,3 +875,141 @@ fn vfp11_and_stm32l4xx_fixes_move_their_sites_to_veneers() {
         "{err}"
     );
 }
+
+/// An ARMv8-M secure image's entry functions: `foo` and `bar` (and `baz`
+/// with `third`), each also defined as `__acle_se_NAME`.
+fn cmse_source(third: bool) -> String {
+    let mut names = vec!["foo", "bar"];
+    if third {
+        names.insert(0, "baz");
+    }
+    let mut source = String::from("\t.syntax unified\n\t.arch armv8-m.main\n\t.thumb\n\t.text\n");
+    for (k, name) in names.iter().enumerate() {
+        source += &format!(
+            "\t.globl {name}, __acle_se_{name}\n\t.type {name}, %function\n\
+             \t.type __acle_se_{name}, %function\n\t.thumb_func\n__acle_se_{name}:\n{name}:\n\
+             \tmovs r0, #{k}\n\tbxns lr\n\t.size {name}, .-{name}\n\
+             \t.size __acle_se_{name}, .-__acle_se_{name}\n"
+        );
+    }
+    source + "\t.globl plain\n\t.type plain, %function\n\t.thumb_func\nplain:\n\tbl foo\n\tbx lr\n"
+}
+
+/// The import library's symbols, sorted: `(name, value, size, section)`.
+fn implib_symbols(t: &Cross, name: &str) -> Vec<String> {
+    let mut symbols: Vec<String> = t
+        .readelf(&["-sW"], name)
+        .lines()
+        .filter(|line| line.contains(" GLOBAL "))
+        .map(|line| {
+            line.split_whitespace()
+                .skip(1)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    symbols.sort();
+    symbols
+}
+
+#[test]
+fn cmse_entry_functions_get_secure_gateway_veneers_and_import_libraries() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write("s.s", &cmse_source(false));
+    t.write("s2.s", &cmse_source(true));
+    t.tool("as", &["s.s", "-o", "s.o"]);
+    t.tool("as", &["s2.s", "-o", "s2.o"]);
+    let layout = [
+        "--section-start",
+        ".gnu.sgstubs=0x20000",
+        "-Ttext=0x10000",
+        "-e",
+        "plain",
+    ];
+    let link = |extra: &[&str]| {
+        let mut args = vec!["--no-fork", "--cmse-implib"];
+        args.extend_from_slice(&layout);
+        args.extend_from_slice(extra);
+        t.bald(&args)
+    };
+    assert!(
+        link(&["--out-implib=lib.o", "s.o", "-o", "s"])
+            .status
+            .success()
+    );
+    // `foo` names its veneer, `sg; b.w __acle_se_foo`; calls inside the
+    // image still go to the function.
+    let foo = t.symbol("s", "foo").unwrap();
+    assert_eq!(foo, 0x20001);
+    assert_eq!(text_word(&t, "s", 0x10008) & 0xffff, 0xf7ff);
+    let code = t.view("objdump", &["-d"], "s");
+    assert!(
+        code.contains("sg") && code.contains("b.w\t10000 <__acle_se_foo>"),
+        "{code}"
+    );
+    assert_eq!(
+        implib_symbols(&t, "lib.o"),
+        [
+            "00020001 8 FUNC GLOBAL DEFAULT ABS foo",
+            "00020009 8 FUNC GLOBAL DEFAULT ABS bar"
+        ]
+    );
+    // A later link keeps the old veneers where they were and adds `baz`
+    // after them; a different start address is refused.
+    assert!(
+        link(&[
+            "--in-implib=lib.o",
+            "--out-implib=new.o",
+            "s2.o",
+            "-o",
+            "s2"
+        ])
+        .status
+        .success()
+    );
+    let mut expected = implib_symbols(&t, "lib.o");
+    expected.push("00020011 8 FUNC GLOBAL DEFAULT ABS baz".into());
+    expected.sort();
+    assert_eq!(implib_symbols(&t, "new.o"), expected);
+    let moved = t.bald(&[
+        "--no-fork",
+        "--cmse-implib",
+        "--in-implib=lib.o",
+        "--section-start",
+        ".gnu.sgstubs=0x30000",
+        "-Ttext=0x10000",
+        "-e",
+        "plain",
+        "s2.o",
+        "-o",
+        "moved",
+    ]);
+    assert!(!moved.status.success());
+    // GNU ld writes the same libraries.
+    for (args, theirs, ours) in [
+        (
+            &["--out-implib=ld.o", "s.o", "-o", "s.ld"][..],
+            "ld.o",
+            "lib.o",
+        ),
+        (
+            &[
+                "--in-implib=lib.o",
+                "--out-implib=ld2.o",
+                "s2.o",
+                "-o",
+                "s2.ld",
+            ][..],
+            "ld2.o",
+            "new.o",
+        ),
+    ] {
+        let mut ld = vec!["--cmse-implib"];
+        ld.extend_from_slice(&layout);
+        ld.extend_from_slice(args);
+        t.tool("ld", &ld);
+        assert_eq!(implib_symbols(&t, theirs), implib_symbols(&t, ours));
+    }
+}
