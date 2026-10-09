@@ -669,6 +669,31 @@ fn range_extension_thunks_bridge_far_calls() {
     t.expect("far_dynamic", HELLO_OUT);
 }
 
+/// A thunk to a callee 8 GiB away, beyond the reach of an `addis`/`addi`
+/// pair from r2, builds the whole 64-bit offset from the TOC pointer.
+#[test]
+fn thunks_reach_callees_beyond_two_gigabytes_of_the_toc() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "far.s",
+        ".section .opd,\"aw\"\n.align 3\n.globl far\nfar: .quad .L.far,.TOC.@tocbase,0\n\
+         .globl _start\n_start: .quad .L._start,.TOC.@tocbase,0\n\
+         .section .fartext,\"ax\",@progbits\n.L.far: li 3, 42\nblr\n\
+         .text\n.L._start: bl far\nnop\nli 0, 1\nsc\n",
+    );
+    t.write(
+        "far.lds",
+        "SECTIONS {\n. = 0x10000000;\n.text : { *(.text) }\n. = ALIGN(0x10000);\n\
+         .opd : { *(.opd) }\n.got : { *(.got) *(.toc) }\n. = 0x200000000;\n\
+         .fartext : { *(.fartext) }\n}\n",
+    );
+    t.cc(&["-c", "far.s", "-o", "far.o"]);
+    t.bald_ok(&["far.o", "-T", "far.lds", "-o", "far"]);
+    assert_eq!(t.run("far", &[]).1, Some(42));
+}
+
 const SPIE: &str = r#"
 /* A freestanding static PIE that relocates itself, as rcrt1.o would. The
    kernel relocates the entry descriptor it reads, so r2 is right on entry. */

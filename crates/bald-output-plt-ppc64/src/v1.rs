@@ -11,7 +11,7 @@
 
 use bald_elf_ppc64::{
     BCTR, MTCTR_R12, PLT_GLINK, PLT_TAIL, STD_R2_40_R1, TOC_BIAS, V1_DESCRIPTOR, V1_PLT_RESOLVER,
-    ha, lo, v1_glink_offset,
+    ha, lo, r12_from_toc64, thunk_is_far, v1_glink_offset,
 };
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSection;
@@ -143,18 +143,27 @@ pub fn write_iplt_stub(
 
 /// A range-extension thunk at `addr` to `target`, a TOC caller's long
 /// branch, which is the only kind ELFv1 has: `addis r12, r2, x@toc@ha;
-/// addi r12, r12, x@toc@l; mtctr r12; bctr`.
-pub fn thunk_code(target: u64, toc: u64) -> [u8; 16] {
+/// addi r12, r12, x@toc@l; mtctr r12; bctr`, or for a far target
+/// (`thunk_is_far`) the whole 64-bit offset from r2 in two slots. With its
+/// length.
+pub fn thunk_code(addr: u64, target: u64, toc: u64) -> ([u8; 32], usize) {
     let v = target.wrapping_sub(toc);
-    let words = [
+    let [w0, w1, w2, w3, w4, w5] = r12_from_toc64(v);
+    let near = [
         0x3d82_0000 | u32::from(ha(v)),
         0x398c_0000 | u32::from(lo(v)),
         MTCTR_R12,
         BCTR,
     ];
-    let mut code = [0u8; 16];
+    let far = [w0, w1, w2, w3, w4, w5, MTCTR_R12, BCTR];
+    let words: &[u32] = if thunk_is_far(addr, target) {
+        &far
+    } else {
+        &near
+    };
+    let mut code = [0u8; 32];
     for (at, word) in code.as_chunks_mut::<4>().0.iter_mut().zip(words) {
         at.copy_from_slice(&word.to_be_bytes());
     }
-    code
+    (code, words.len() * 4)
 }

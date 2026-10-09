@@ -239,6 +239,40 @@ pub fn save_r2_branch_reaches(at: u64, target: u64) -> bool {
     (-(1 << 25)..(1 << 25)).contains(&v)
 }
 
+/// How far a thunk may be from its target before it stops reaching it with
+/// an `addis`/`addi` pair from r2 and loads the whole 64-bit offset from the
+/// TOC pointer instead (GNU ld and lld load the target from `.branch_lt`).
+/// A quarter of the pair's reach leaves the TOC pointer room to be a
+/// gigabyte from the thunk; the layout that sizes a thunk and the writer
+/// that fills it both ask `thunk_is_far`.
+pub const FAR_THUNK: u64 = 1 << 30;
+
+#[inline]
+pub fn thunk_is_far(at: u64, target: u64) -> bool {
+    at.abs_diff(target) >= FAR_THUNK
+}
+
+/// `r12 = r2 + v` for any 64-bit `v`: `lis r12, v@highest; ori r12, r12,
+/// v@higher; sldi r12, r12, 32; oris r12, r12, v@h; ori r12, r12, v@l;
+/// add r12, r12, r2`.
+pub const fn r12_from_toc64(v: u64) -> [u32; 6] {
+    [
+        0x3d80_0000 | highest(v) as u32,
+        0x618c_0000 | higher(v) as u32,
+        0x798c_07c6,
+        0x658c_0000 | hi(v) as u32,
+        0x618c_0000 | lo(v) as u32,
+        0x7d8c_1214,
+    ]
+}
+
+/// Does an `@ha`/`@l` pair reach `v`?
+#[inline]
+pub const fn fits_ha(v: i64) -> bool {
+    let v = v.wrapping_add(0x8000);
+    v >= i32::MIN as i64 && v <= i32::MAX as i64
+}
+
 /// The TP bias of variant-1 TLS on PowerPC: r13 points 0x7000 past the start
 /// of the thread's first TLS block, so a signed 16-bit offset reaches 4 KiB of
 /// the runtime's data before it and 60 KiB of the block.

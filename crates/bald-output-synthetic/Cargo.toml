@@ -11,6 +11,7 @@ bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
 bald-elf-arch-dynamic = { path = "../bald-elf-arch-dynamic" }
 bald-veneer-pads = { path = "../bald-veneer-pads" }
 bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
+bald-error = { path = "../bald-error" }
 anyhow.workspace = true
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }

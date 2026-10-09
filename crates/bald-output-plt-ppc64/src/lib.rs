@@ -15,7 +15,7 @@
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::{
     BCTR, MTCTR_R12, NOP, PLT_GLINK, PLT_RESOLVER, PLT_TAIL, R_PPC64_JMP_SLOT, STD_R2_24_R1,
-    TOC_BIAS, ha, lo, save_r2_branch_reaches,
+    TOC_BIAS, fits_ha, fits34, ha, lo, r12_from_toc64, save_r2_branch_reaches, thunk_is_far,
 };
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSection;
@@ -219,21 +219,27 @@ fn pla(at: u64, target: u64) -> [u32; 2] {
 }
 
 /// A range-extension or interworking thunk at `addr`, from its key (see
-/// `bald_reloc_scan_ppc64::calls`), and its length: 16 bytes, or 32 where
-/// the layout gave it two slots (`calls::thunk_slots`): an r2-saving thunk
-/// whose `b` cannot reach (`save_r2_branch_reaches`), and a Power10 thunk at
-/// 60 mod 64.
-pub fn thunk_code(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 32], usize) {
+/// `bald_reloc_scan_ppc64::calls`), and its length: 16 bytes, or more where
+/// the layout gave it more slots (`calls::thunk_slots`): 32 for an r2-saving
+/// thunk whose `b` cannot reach (`save_r2_branch_reaches`), a Power10 thunk
+/// at 60 mod 64 and a TOC caller's thunk to a far target (`thunk_is_far`),
+/// 48 for an r2-saving one to a far target.
+pub fn thunk_code(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 48], usize) {
     let toc_branch = |v: u64| {
         [
             0x3d82_0000 | u32::from(ha(v)),
             0x398c_0000 | u32::from(lo(v)),
         ]
     };
+    let far = thunk_is_far(addr, target);
+    let v = target.wrapping_sub(toc);
+    let [w0, w1, w2, w3, w4, w5] = r12_from_toc64(v);
     let words: &[u32] = match kind {
+        // The whole offset from r2 into r12; mtctr r12; bctr
+        0 if far => &[w0, w1, w2, w3, w4, w5, MTCTR_R12, BCTR],
         // addis r12, r2, x@toc@ha; addi r12, r12, x@toc@l; mtctr r12; bctr
         0 => {
-            let [addis, addi] = toc_branch(target.wrapping_sub(toc));
+            let [addis, addi] = toc_branch(v);
             &[addis, addi, MTCTR_R12, BCTR]
         }
         // pla r12, x@pcrel; mtctr r12; bctr
@@ -246,6 +252,21 @@ pub fn thunk_code(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 32], usi
             let [prefix, suffix] = pla(addr + 4, target);
             &[NOP, prefix, suffix, MTCTR_R12, BCTR, TRAP, TRAP, TRAP]
         }
+        // std r2, 24(r1), then the far form.
+        _ if far => &[
+            STD_R2_24_R1,
+            w0,
+            w1,
+            w2,
+            w3,
+            w4,
+            w5,
+            MTCTR_R12,
+            BCTR,
+            TRAP,
+            TRAP,
+            TRAP,
+        ],
         // std r2, 24(r1); b x
         _ if save_r2_branch_reaches(addr, target) => {
             &[STD_R2_24_R1, branch(addr + 4, target), TRAP, TRAP]
@@ -253,15 +274,31 @@ pub fn thunk_code(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 32], usi
         // std r2, 24(r1), then the TOC caller's long branch: r2 still holds
         // the caller's TOC pointer.
         _ => {
-            let [addis, addi] = toc_branch(target.wrapping_sub(toc));
+            let [addis, addi] = toc_branch(v);
             &[STD_R2_24_R1, addis, addi, MTCTR_R12, BCTR, TRAP, TRAP, TRAP]
         }
     };
-    let mut code = [0u8; 32];
+    let mut code = [0u8; 48];
     for (at, word) in code.as_chunks_mut::<4>().0.iter_mut().zip(words) {
         at.copy_from_slice(&word.to_le_bytes());
     }
     (code, words.len() * 4)
+}
+
+/// Does the thunk `thunk_code` writes reach its target? A `pla` reaches
+/// 8 GiB either way, and an `addis`/`addi` pair from r2 2 GiB from the TOC
+/// pointer, which a thunk within `FAR_THUNK` of its target can still miss
+/// when the TOC is far from the code.
+pub fn thunk_reaches(addr: u64, target: u64, kind: u64, toc: u64) -> bool {
+    match kind {
+        1 => {
+            let at = if addr % 64 == 60 { addr + 4 } else { addr };
+            fits34(target.wrapping_sub(at) as i64)
+        }
+        _ if thunk_is_far(addr, target) => true,
+        2 if save_r2_branch_reaches(addr, target) => true,
+        _ => fits_ha(target.wrapping_sub(toc) as i64),
+    }
 }
 
 #[cfg(test)]
@@ -306,5 +343,33 @@ mod tests {
             [NOP, pla(0x1040, 0x9000)[0], pla(0x1040, 0x9000)[1]]
         );
         assert_eq!(thunk_code(0x1030, 0x9000, 1, toc).1, 16);
+        // Far: the whole 64-bit offset from r2, std r2 first if it saves.
+        let far = 0x2_0000_0000;
+        let (code, len) = thunk_code(0x1000, far, 0, toc);
+        assert_eq!(len, 32);
+        assert_eq!(words(&code[..24]), r12_from_toc64(far - toc));
+        assert_eq!(thunk_code(0x1000, far, 2, toc).1, 48);
+        assert!(thunk_reaches(0x1000, far, 0, toc));
+        assert!(!thunk_reaches(0x1000, 0x1000 + (1 << 29), 0, 0x1_0000_0000));
+        assert!(!thunk_reaches(0x1000, 0x3_0000_0000, 1, toc));
+    }
+
+    /// The far form computes r2 + v for any v, as the instructions would.
+    #[test]
+    fn far_thunks_build_any_offset() {
+        for v in [
+            0u64,
+            1 << 40,
+            (-0x1234_5678_9abc_i64) as u64,
+            0x7fff_8000_ffff_8000,
+        ] {
+            let w = r12_from_toc64(v);
+            let mut r12 = (i64::from((w[0] & 0xffff) as u16 as i16) << 16) as u64;
+            r12 |= u64::from(w[1] & 0xffff);
+            r12 <<= 32;
+            r12 |= u64::from(w[3] & 0xffff) << 16;
+            r12 |= u64::from(w[4] & 0xffff);
+            assert_eq!(r12, v, "{v:#x}");
+        }
     }
 }

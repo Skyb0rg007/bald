@@ -61,6 +61,10 @@ impl VeneerLayout<'_> {
                 let (to, kind) = (target & !(1 << 63 | 3), target & 3);
                 bald_output_plt_ppc64::thunk_code(addr, to, kind, 0).1 as u64
             }
+            Arch::Ppc64V1 => {
+                let to = target & !(1 << 63 | 3);
+                bald_output_plt_ppc64::v1::thunk_code(addr, to, 0).1 as u64
+            }
             _ => 16,
         }
     }
@@ -366,14 +370,31 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
             out[o..o + code.len()].copy_from_slice(&code);
             continue;
         }
-        if layout.arch == Arch::Ppc64V1 {
-            let to = target & !(1 << 63 | 3);
-            out[o..o + 16].copy_from_slice(&bald_output_plt_ppc64::v1::thunk_code(to, toc));
-            continue;
-        }
-        if layout.arch == Arch::Ppc64 {
+        if layout.arch.is_ppc64() {
             let (to, kind) = (target & !(1 << 63 | 3), target & 3);
-            let (code, len) = bald_output_plt_ppc64::thunk_code(addr, to, kind, toc);
+            if !bald_output_plt_ppc64::thunk_reaches(addr, to, kind, toc) {
+                let how = if kind == 1 {
+                    "with a 34-bit PC-relative offset"
+                } else {
+                    "from the TOC pointer"
+                };
+                return Err(bald_error::message(
+                    bald_error::ErrorKind::MalformedInput,
+                    format!(
+                        "the ppc64 thunk at {addr:#x} cannot reach the call's target \
+                         {to:#x} {how}: it is out of range"
+                    ),
+                )
+                .into_anyhow());
+            }
+            let (code, len) = if layout.arch == Arch::Ppc64V1 {
+                let (code, len) = bald_output_plt_ppc64::v1::thunk_code(addr, to, toc);
+                let mut wide = [0; 48];
+                wide[..32].copy_from_slice(&code);
+                (wide, len)
+            } else {
+                bald_output_plt_ppc64::thunk_code(addr, to, kind, toc)
+            };
             out[o..o + len].copy_from_slice(&code[..len]);
             continue;
         }

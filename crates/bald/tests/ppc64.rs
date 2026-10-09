@@ -1260,3 +1260,70 @@ fn tls_offsets_to_a_shared_library_variable_are_refused() {
     }
     link_f(&p, "ie", "ld 3, v@got@tprel(2)\nadd 3, 3, v@tls", &[so], "");
 }
+
+/// A thunk to a callee 8 GiB away, beyond the reach of an `addis`/`addi`
+/// pair from r2, builds the whole 64-bit offset from the TOC pointer (GNU
+/// ld and lld load it from `.branch_lt`), saving r2 first for a callee that
+/// may clobber it. A Power10 caller's `pla` reaches 8 GiB; beyond that the
+/// call is refused, as lld refuses it.
+#[test]
+fn thunks_reach_callees_beyond_two_gigabytes_of_the_toc() {
+    let Some(p) = setup() else { return };
+    let script = |name: &str, far: &str| {
+        p.write(
+            name,
+            &format!(
+                "SECTIONS {{\n. = 0x10000000;\n.text : {{ *(.text) }}\n\
+                 . = ALIGN(0x10000);\n.got : {{ *(.got) *(.toc) }}\n. = {far};\n\
+                 .fartext : {{ *(.fartext) }}\n}}\n"
+            ),
+        )
+    };
+    let near = script("far.lds", "0x200000000");
+    let beyond = script("beyond.lds", "0x300000000");
+    let program = |name: &str, entry: &str, call: &str, flags: &[&str]| {
+        let src = p.write(
+            &format!("{name}.s"),
+            &format!(
+                ".abiversion 2\n.section .fartext,\"ax\",@progbits\n.globl far\n\
+                 .type far,@function\nfar:\n{entry}\nli 3, 42\nblr\n\
+                 .text\n.globl _start\n.type _start,@function\n_start:\n\
+                 0: addis 2, 12, .TOC.-0b@ha\naddi 2, 2, .TOC.-0b@l\n\
+                 .localentry _start, .-_start\n{call}\nli 0, 1\nsc\n"
+            ),
+        );
+        p.object(&src, flags)
+    };
+    let link = |obj: &Path, lds: &Path, out: &str| {
+        let exe = p.t.path(out);
+        let output = p.bald(&["-T", lds.to_str().unwrap()], &exe, &[obj]);
+        (output, exe)
+    };
+    for (name, entry) in [("toc", ""), ("save_r2", ".localentry far, 1")] {
+        let obj = program(name, entry, "bl far\nnop", &[]);
+        let (output, exe) = link(&obj, &near, name);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(p.run(&exe).0, Some(42), "{name}");
+    }
+    let obj = program(
+        "pcrel",
+        ".localentry far, 1",
+        "bl far@notoc",
+        &["-mcpu=power10"],
+    );
+    if p.power10 {
+        let (output, exe) = link(&obj, &near, "pcrel");
+        assert!(output.status.success());
+        assert_eq!(p.run(&exe).0, Some(42));
+    }
+    let (output, _) = link(&obj, &beyond, "pcrel_beyond");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && stderr.contains("34-bit PC-relative offset"),
+        "{stderr}"
+    );
+}

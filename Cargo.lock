@@ -5288,6 +5288,7 @@ dependencies = [
  "bald-elf-ppc32",
  "bald-elf-ppc64",
  "bald-elf-sparc64",
+ "bald-error",
  "bald-layout-merge-types",
  "bald-layout-records",
  "bald-layout-script-types",

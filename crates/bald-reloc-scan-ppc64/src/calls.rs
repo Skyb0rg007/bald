@@ -70,17 +70,21 @@ impl CallPlan {
 
 /// The 16-byte thunk slots the thunk `key` at `at` takes. Two for an
 /// r2-saving thunk whose `b` cannot reach (it reaches through r2 instead),
-/// and for a Power10 thunk whose `pla` would cross a 64-byte boundary, which
-/// a prefixed instruction may not (a `nop` moves it past). One otherwise.
+/// for a Power10 thunk whose `pla` would cross a 64-byte boundary, which a
+/// prefixed instruction may not (a `nop` moves it past), and for a TOC
+/// caller's thunk to a far target (`thunk_is_far`), which builds the whole
+/// 64-bit offset from r2; three for an r2-saving one to a far target. One
+/// otherwise.
 #[inline]
 pub fn thunk_slots(at: u64, key: u64) -> u64 {
     let (target, kind) = thunk_parts(key);
-    let wide = match kind {
-        THUNK_SAVE_R2 => !bald_elf_ppc64::save_r2_branch_reaches(at, target),
-        THUNK_PCREL => at % 64 == 60,
-        _ => false,
-    };
-    1 + u64::from(wide)
+    let far = bald_elf_ppc64::thunk_is_far(at, target);
+    match kind {
+        THUNK_SAVE_R2 if far => 3,
+        THUNK_SAVE_R2 => 1 + u64::from(!bald_elf_ppc64::save_r2_branch_reaches(at, target)),
+        THUNK_PCREL => 1 + u64::from(at % 64 == 60),
+        _ => 1 + u64::from(far),
+    }
 }
 
 /// `thunk_slots` for planning, from a group's address before the islands
@@ -89,16 +93,18 @@ pub fn thunk_slots(at: u64, key: u64) -> u64 {
 /// group's own entries and every island that can come between the thunk and
 /// its target. A Power10 thunk takes two in a group whose slots can fall at
 /// 60 mod 64: every slot is a multiple of 16 bytes, so only a group at 12
-/// mod 16 has any.
+/// mod 16 has any. And a thunk is planned as far from half the far
+/// distance: the islands cannot close the other half.
 #[inline]
 pub fn thunk_slots_bound(at: u64, key: u64) -> u64 {
     let (target, kind) = thunk_parts(key);
-    let wide = match kind {
-        THUNK_SAVE_R2 => at.abs_diff(target) >= 1 << 23,
-        THUNK_PCREL => at % 16 == 12,
-        _ => false,
-    };
-    1 + u64::from(wide)
+    let far = at.abs_diff(target) >= bald_elf_ppc64::FAR_THUNK / 2;
+    match kind {
+        THUNK_SAVE_R2 if far => 3,
+        THUNK_SAVE_R2 => 1 + u64::from(at.abs_diff(target) >= 1 << 23),
+        THUNK_PCREL => 1 + u64::from(at % 16 == 12),
+        _ => 1 + u64::from(far),
+    }
 }
 
 /// Decide a call; `None` when the callee's local-entry field is the reserved
@@ -173,6 +179,16 @@ mod tests {
         }
         assert_eq!(thunk_slots_bound(0x1000, save(0x1000 + (1 << 23))), 2);
         assert_eq!(thunk_slots_bound(0x1000, save(0x1000 + (1 << 22))), 1);
+        // A far target: the whole offset from r2, and std r2 before it.
+        let far = 0x1000 + bald_elf_ppc64::FAR_THUNK;
+        assert_eq!(thunk_slots(0x1000, far | THUNK_TOC), 2);
+        assert_eq!(thunk_slots(0x1004, far | THUNK_TOC), 1);
+        assert_eq!(thunk_slots(0x1000, save(far)), 3);
+        for at in [0x1000, far / 2, far / 2 + 0x1000] {
+            for key in [far | THUNK_TOC, save(far)] {
+                assert!(thunk_slots_bound(at, key) >= thunk_slots(at, key));
+            }
+        }
     }
 
     #[test]
