@@ -100,8 +100,13 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
     let (writes, uuid) = pages
         .sign(&image)
         .ok_or_else(|| String::from("the output's signature cannot be updated"))?;
-    bald_output_io::stage_for_patch(request.output, &file, request.transaction)
-        .map_err(|error| format!("the output cannot be staged: {error}"))?;
+    bald_output_io::stage_for_patch(
+        request.output,
+        &file,
+        request.transaction,
+        bald_output_io::OutputMode::Executable,
+    )
+    .map_err(|error| format!("the output cannot be staged: {error}"))?;
     for (at, bytes) in &writes {
         file.write_all_at(bytes, *at as u64)
             .map_err(|_| String::from("the output cannot be written"))?;

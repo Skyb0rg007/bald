@@ -97,8 +97,13 @@ fn write_staged(
     writes: &Writes,
 ) -> Result<(), String> {
     let transaction = bald_output_io::OutputTransaction::default();
-    bald_output_io::stage_for_patch(path, &file, &transaction)
-        .map_err(|error| format!("the output cannot be staged: {error}"))?;
+    bald_output_io::stage_for_patch(
+        path,
+        &file,
+        &transaction,
+        bald_output_io::OutputMode::Regular,
+    )
+    .map_err(|error| format!("the output cannot be staged: {error}"))?;
     writes
         .iter()
         .try_for_each(|(at, bytes)| {

@@ -622,13 +622,23 @@ fn check_moved(path: &Path, working: &Path, file: &std::fs::File) -> Result<()> 
 /// On Linux, an output another process has loaded is refused when it may not
 /// be overwritten (see `Staging::may_overwrite`): link it in full.
 /// Elsewhere nothing can tell, and a patch writes as before.
+/// An output a full link would not reuse in place (see
+/// `bald_output_stage::reusable_metadata`: a hard link's peer, an unusual
+/// mode) is refused too, so the full link gives it a fresh inode.
 pub fn stage_for_patch(
     path: &Path,
     file: &std::fs::File,
     transaction: &OutputTransaction,
+    mode: OutputMode,
 ) -> Result<()> {
     if cfg!(target_os = "linux") && !transaction.staging.may_overwrite(file) {
         bail!("{} is loaded by another process", path.display());
+    }
+    if !std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+        bald_output_stage::reusable_metadata(&metadata, mode == OutputMode::Executable)
+    }) || !bald_output_stage::reusable_handle(file)
+    {
+        bail!("{} is not reused in place", path.display());
     }
     // A rename refused (a PDB a debugger holds without delete sharing, an
     // unwritable directory) leaves the patch writing in place, as before.

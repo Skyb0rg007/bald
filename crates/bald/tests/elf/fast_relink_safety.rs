@@ -2,7 +2,7 @@
 
 //! ELF end-to-end tests: relinks the cache must not patch or reuse.
 
-use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_core::{TestDir, run};
 use bald_test_support_elf::elf_cache::{FAST_A_ASM, FAST_START_ASM, assert_verdict};
 use bald_test_support_elf::elf_harness::{link_image, x86_64_host};
 
@@ -45,4 +45,40 @@ fn relocatable_relinks_never_patch() {
     // Unchanged inputs still null-link.
     let (_, out) = t.link(&["--no-fork", "--stats", "-r"]);
     assert_verdict(&out, "null");
+}
+
+#[test]
+fn patch_links_leave_hard_link_peers_alone() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = fast_objects();
+    let (exe, out) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&out, "full");
+    let peer = t.path("peer");
+    std::fs::hard_link(&exe, &peer).unwrap();
+    edit_value(&t, 0x2b);
+    let (exe, out) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&out, "full");
+    assert_eq!(run(&exe).status.code(), Some(0x2b));
+    assert_eq!(
+        run(&peer).status.code(),
+        Some(0x2a),
+        "patched through a hard link"
+    );
+
+    // A full link would not keep an unusual executable mode in place either.
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let before = std::fs::read(&exe).unwrap();
+    edit_value(&t, 0x2c);
+    let (exe, out) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&out, "full");
+    assert_eq!(run(&exe).status.code(), Some(0x2c));
+    let mode = std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777;
+    assert_ne!(
+        mode, 0o700,
+        "patched an output whose mode a full link replaces"
+    );
+    assert_ne!(before, std::fs::read(&exe).unwrap());
 }

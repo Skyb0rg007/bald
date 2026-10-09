@@ -463,7 +463,12 @@ pub fn patch_output(
     let validated = validate_patch_plan(&map, plan)?;
     // Validation failure falls back to a full link without touching the old
     // output. Stage it only once this path is committed to mutation.
-    bald_output_io::stage_for_patch(path, &file, output_transaction)?;
+    bald_output_io::stage_for_patch(
+        path,
+        &file,
+        output_transaction,
+        bald_output_io::OutputMode::Executable,
+    )?;
     let refill = |map: &mut [u8], from: usize, to: usize| {
         if to <= from {
             return;

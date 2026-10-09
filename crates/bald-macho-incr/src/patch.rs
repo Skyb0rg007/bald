@@ -329,8 +329,13 @@ pub fn patch(
     phase("patch-sign");
 
     // Every change is proven: write it.
-    bald_output_io::stage_for_patch(request.output, &file, request.transaction)
-        .map_err(|error| format!("the output cannot be staged: {error}"))?;
+    bald_output_io::stage_for_patch(
+        request.output,
+        &file,
+        request.transaction,
+        bald_output_io::OutputMode::Executable,
+    )
+    .map_err(|error| format!("the output cannot be staged: {error}"))?;
     let io = |result: std::io::Result<()>| {
         result.map_err(|error| format!("cannot write the output: {error}"))
     };

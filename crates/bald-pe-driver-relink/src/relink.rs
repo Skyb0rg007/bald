@@ -761,9 +761,19 @@ fn commit(
             write_all_at(&cache_file, patch.bytes(), patch.offset() as u64)?;
         }
         // Staged, so a patch interrupted outright leaves neither torn.
-        bald_output_io::stage_for_patch(request.output, &file, request.output_transaction)?;
+        bald_output_io::stage_for_patch(
+            request.output,
+            &file,
+            request.output_transaction,
+            bald_output_io::OutputMode::Regular,
+        )?;
         if let Some((path, pdb, _)) = &pdb_file {
-            bald_output_io::stage_for_patch(path, pdb, request.output_transaction)?;
+            bald_output_io::stage_for_patch(
+                path,
+                pdb,
+                request.output_transaction,
+                bald_output_io::OutputMode::Regular,
+            )?;
         }
         write_mapped(&file, &c.writes, c.len)?;
         if let Some((_, pdb, writes)) = &pdb_file {
