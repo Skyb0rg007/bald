@@ -42,6 +42,29 @@ pub fn display_names(objects: &[CoffObject<'_>], paths: &[PathBuf]) -> Vec<Strin
         .collect()
 }
 
+/// Each object's PDB module and object file names, as lld-link writes them:
+/// an archive member's module is the member and its object the absolute
+/// archive path; any other object is its absolute path for both.
+pub fn pdb_names(objects: &[CoffObject<'_>], paths: &[PathBuf]) -> Vec<(String, String)> {
+    let inputs: FxHashSet<String> = paths.iter().map(|p| p.display().to_string()).collect();
+    let absolute = |path: &str| {
+        std::path::absolute(path).map_or_else(|_| path.to_owned(), |p| p.display().to_string())
+    };
+    objects
+        .iter()
+        .map(|object| match member_name(&object.name, &inputs) {
+            Some(member) => {
+                let archive = &object.name[..object.name.len() - member.len() - 2];
+                (member.to_owned(), absolute(archive))
+            }
+            None => {
+                let path = absolute(&object.name);
+                (path.clone(), path)
+            }
+        })
+        .collect()
+}
+
 /// `member` of an `archive(member)` object name, given the input paths.
 fn member_name<'n>(name: &'n str, inputs: &FxHashSet<String>) -> Option<&'n str> {
     if inputs.contains(name) {

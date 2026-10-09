@@ -1305,3 +1305,86 @@ fn tls_directory_carries_the_tls_alignment() {
         flags(&ours)
     );
 }
+
+/// The PDB as lld-link writes it: publics for each import's `__imp_` slot
+/// (data) and thunk (function); an archive member's module named for the
+/// member, its object for the absolute archive path; a plain object's
+/// module and object its absolute path.
+#[test]
+fn pdb_publics_and_module_names_match_lld_link() {
+    if !tools() || !has("lld-link") || !has("llvm-pdbutil") || !has("llvm-lib") {
+        eprintln!("skipping: tools, lld-link, llvm-lib or llvm-pdbutil unavailable");
+        return;
+    }
+    let t = P::new();
+    if t.import_lib("kernel32", &["ExitProcess", "GetLastError"])
+        .is_none()
+    {
+        eprintln!("skipping: llvm-dlltool unavailable");
+        return;
+    }
+    t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "k.c",
+        "void ExitProcess(unsigned); int helper(void);\n\
+         void entry(void) { ExitProcess(helper()); }\n",
+        &["-g", "-gcodeview"],
+    );
+    let helper = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "helper.c",
+        "int GetLastError(void); int helper(void) { return GetLastError(); }\n",
+        &["-g", "-gcodeview"],
+    );
+    t.llvm_lib("helper.lib", &[&helper]);
+    let dump = |linker: &Path, name: &str| {
+        let exe = t.path(&format!("{name}.exe"));
+        let pdb = t.path(&format!("{name}.pdb"));
+        run(Command::new(linker)
+            .current_dir(t.dir.path())
+            .args([
+                "/entry:entry",
+                "/subsystem:console",
+                "/nodefaultlib",
+                "/debug",
+            ])
+            .arg(format!("/out:{}", exe.display()))
+            .arg(format!("/pdb:{}", pdb.display()))
+            // Relative inputs: the PDB names them absolutely.
+            .args(["k.obj", "helper.lib", "kernel32.lib"]));
+        let publics: Vec<String> = run(Command::new("llvm-pdbutil")
+            .args(["dump", "--publics"])
+            .arg(&pdb))
+        .lines()
+        .filter_map(|line| {
+            let name = line.split('`').nth(1)?;
+            Some(name.to_owned())
+        })
+        .collect();
+        let modules = run(Command::new("llvm-pdbutil")
+            .args(["dump", "--modules"])
+            .arg(&pdb));
+        (publics, modules)
+    };
+    let [bald, lld] = linkers();
+    let (ours, our_modules) = dump(&bald, "ours");
+    let (theirs, their_modules) = dump(&lld, "theirs");
+    let sorted = |mut names: Vec<String>| {
+        names.sort();
+        names
+    };
+    let (ours, theirs) = (sorted(ours), sorted(theirs));
+    assert_eq!(ours, theirs);
+    for name in ["ExitProcess", "GetLastError", "__imp_ExitProcess"] {
+        assert!(ours.iter().any(|public| public == name), "{name}: {ours:?}");
+    }
+    let names = |modules: &str| {
+        modules
+            .lines()
+            .filter(|line| line.contains("Mod 000") || line.contains("Obj: "))
+            .take(4)
+            .map(|line| line.split('`').nth(1).unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&our_modules), names(&their_modules), "{our_modules}");
+}

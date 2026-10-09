@@ -174,6 +174,7 @@ fn collect_pdb_module<'a>(
 
     let mut module = Module {
         name: object.name.clone(),
+        dbi_name: None,
         symbols,
         types: &[],
         codeview_symbols: Vec::new(),
@@ -741,6 +742,7 @@ mod tests {
     fn empty_module() -> Module<'static> {
         Module {
             name: "object.o".to_string(),
+            dbi_name: None,
             symbols: Vec::new(),
             types: &[],
             codeview_symbols: Vec::new(),

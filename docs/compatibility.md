@@ -924,7 +924,11 @@ in TPI/IPI, remapped function/local/inline symbols, source checksums and
 relocated line tables. Type-server PDBs (`/Zi`) and precompiled types (`/Z7`
 with `/Yc`/`/Yu`) are supported; include the PCH provider object. PCH types
 use the scalar merger, and debug-type edits under PCH fall back to full links.
-`/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP` and embedded
+As in lld-link's PDBs, publics include import slots (`__imp_x`) and thunks,
+an archive member's module is named for the member and its object for the
+absolute archive path, and relative object and source paths are made
+absolute (unlike lld-link, bald emits thunks only for imports called
+directly). `/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP` and embedded
 `/NATVIS` are supported; LLVM and native DIA read the injected sources. Name
 and address indexes support CDB symbol lookup, source breakpoints, locals and
 stacks. Application-level debugger parity is not yet validated (see

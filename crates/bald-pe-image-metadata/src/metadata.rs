@@ -151,6 +151,7 @@ pub fn pdb(
     options: &bald_pe_write_plan::PeOptions,
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
+    imports: &ImportAddresses,
     section_numbers: &[u16],
     image: &[u8],
     phase: &mut dyn FnMut(&str),
@@ -189,6 +190,40 @@ pub fn pdb(
                 *name = source_path(base, name);
             }
         }
+    } else if let Ok(cwd) = std::env::current_dir() {
+        // lld-link makes relative source names absolute in the directory it
+        // links in; Windows-absolute ones stay as written.
+        let cwd = cwd.display().to_string();
+        for module in &mut modules {
+            for name in &mut module.sources {
+                absolute_source(&cwd, name);
+            }
+            for (_, name) in &mut module.checksum_names {
+                absolute_source(&cwd, name);
+            }
+        }
+    }
+    if let Some(names) = &options.pdb_names {
+        for (module, names) in modules.iter_mut().zip(names) {
+            module.dbi_name = Some(names.clone());
+        }
+    }
+    // lld-link's publics include each import's `__imp_` slot and its
+    // thunk, as linker-defined symbols.
+    let import_publics = import_publics(prepared, symbols, imports, section_numbers);
+    if let Some(module) = modules.last_mut() {
+        module.symbols.extend(
+            import_publics
+                .iter()
+                .map(
+                    |(name, section, offset, function)| bald_pdb_model::PublicSymbol {
+                        name: name.as_bytes(),
+                        section: *section,
+                        offset: *offset,
+                        function: *function,
+                    },
+                ),
+        );
     }
     phase("pe-pdb-collect-modules");
     // Keep module/input-section order while each object's contribution scan
@@ -307,6 +342,63 @@ pub fn exported_symbols(prepared: &Prepared<'_>, symbols: &Symbols<'_>) -> Vec<E
             }
         })
         .collect()
+}
+
+/// `name` made absolute in `cwd` unless it is absolute already, in POSIX
+/// or Windows style, as lld-link's pdbMakeAbsolute() leaves it.
+fn absolute_source(cwd: &str, name: &mut String) {
+    let bytes = name.as_bytes();
+    let windows_absolute = (bytes.len() > 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/'))
+        || name.starts_with("\\\\");
+    if name.is_empty() || windows_absolute || name.starts_with('/') {
+        return;
+    }
+    *name = source_path(cwd, name);
+}
+
+/// The PDB publics of import slots (`__imp_x`, data) and thunks (`x`,
+/// functions) that no input defines: (name, section, offset, function).
+fn import_publics(
+    prepared: &Prepared<'_>,
+    symbols: &Symbols<'_>,
+    imports: &ImportAddresses,
+    section_numbers: &[u16],
+) -> Vec<(String, u16, u32, bool)> {
+    let place = |rva: u64| {
+        prepared
+            .outsecs
+            .iter()
+            .zip(section_numbers)
+            .find(|&(section, &number)| {
+                number != 0 && section.rva <= rva && rva < section.rva + section.size.max(1)
+            })
+            .and_then(|(section, &number)| Some((number, u32::try_from(rva - section.rva).ok()?)))
+    };
+    let slots = imports.slots.iter().map(|(name, &rva)| {
+        let name = if name.starts_with("__imp_") {
+            name.clone()
+        } else {
+            format!("__imp_{name}")
+        };
+        (name, rva, false)
+    });
+    let thunks = imports
+        .thunks
+        .iter()
+        .map(|(name, &rva)| (name.clone(), rva, true));
+    let mut publics: Vec<_> = slots
+        .chain(thunks)
+        .filter(|(name, _, _)| symbols.definitions.get(name.as_bytes()).is_none())
+        .filter_map(|(name, rva, function)| {
+            let (section, offset) = place(rva)?;
+            Some((name, section, offset, function))
+        })
+        .collect();
+    publics.sort_unstable();
+    publics
 }
 
 pub fn source_path(base: &str, path: &str) -> String {

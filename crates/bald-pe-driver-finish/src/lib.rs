@@ -321,6 +321,10 @@ pub fn finish<'link>(
         gc_sections: gc_sections && !incremental,
         icf,
         map_names: (!map_files.is_empty()).then(|| bald_pe_map::display_names(&objects, &paths)),
+        pdb_names: pe_args
+            .pdb
+            .is_some()
+            .then(|| bald_pe_map::pdb_names(&objects, &paths)),
         map_demangle: pe_args.demangle,
         ..Default::default()
     };

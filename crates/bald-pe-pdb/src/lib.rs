@@ -275,9 +275,13 @@ fn dbi_stream(
             u16::try_from(module.sources.len())
                 .context("too many source files in one PDB module")?,
         );
-        modi.extend_from_slice(module.name.as_bytes());
+        let (module_name, obj_name) = module
+            .dbi_name
+            .as_ref()
+            .map_or((&module.name, &module.name), |(module, obj)| (module, obj));
+        modi.extend_from_slice(module_name.as_bytes());
         modi.push(0);
-        modi.extend_from_slice(module.name.as_bytes());
+        modi.extend_from_slice(obj_name.as_bytes());
         modi.push(0);
         pad4(&mut modi);
     }
@@ -477,6 +481,7 @@ pub fn fuzz_decoders(data: &[u8]) {
 
     let module = Module {
         name: "fuzz.obj".to_owned(),
+        dbi_name: None,
         symbols: Vec::new(),
         types: &[],
         codeview_symbols: vec![data.to_vec()],
@@ -554,6 +559,7 @@ mod tests {
             .into_iter()
             .map(|name| Module {
                 name: name.to_owned(),
+                dbi_name: None,
                 symbols: vec![],
                 types: &types,
                 codeview_symbols: vec![vec![10, 0, 8, 17, 0, 16, 0, 0, b'T', 0, 0, 0]],
@@ -622,6 +628,7 @@ mod tests {
         let modules: Vec<_> = (0..2)
             .map(|i| Module {
                 name: format!("{i}.obj"),
+                dbi_name: None,
                 symbols: vec![],
                 types: &[],
                 codeview_symbols: vec![],
@@ -703,6 +710,7 @@ mod tests {
         let name = vec![b'x'; usize::from(u16::MAX)];
         let module = Module {
             name: "object.o".to_string(),
+            dbi_name: None,
             symbols: vec![PublicSymbol {
                 name: &name,
                 section: 1,
@@ -729,6 +737,7 @@ mod tests {
     fn rejects_checksum_patches_outside_the_module_stream() {
         let module = Module {
             name: "object.o".to_string(),
+            dbi_name: None,
             symbols: Vec::new(),
             types: &[],
             codeview_symbols: Vec::new(),
@@ -750,6 +759,7 @@ mod tests {
     fn rejects_overflowing_checksum_patch_offsets() {
         let module = Module {
             name: "object.o".to_string(),
+            dbi_name: None,
             symbols: Vec::new(),
             types: &[],
             codeview_symbols: Vec::new(),

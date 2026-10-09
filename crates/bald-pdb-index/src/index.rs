@@ -457,6 +457,7 @@ mod tests {
     fn shared_record_allocation_preserves_public_prefix_and_global_offsets() {
         let module = Module {
             name: "public.obj".into(),
+            dbi_name: None,
             symbols: vec![bald_pdb_model::PublicSymbol {
                 name: b"entry",
                 section: 2,

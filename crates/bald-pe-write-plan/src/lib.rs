@@ -312,6 +312,9 @@ pub struct PeOptions {
     pub dll_name: String,
     /// Each object's name as the link map shows it; `Some` requests the map.
     pub map_names: Option<Vec<String>>,
+    /// Each object's PDB module and object file names, as lld-link's: the
+    /// absolute object path, or an archive member and the absolute archive.
+    pub pdb_names: Option<Vec<(String, String)>>,
     /// `/DEMANGLE` (the default) or `/DEMANGLE:NO`, for the map's names.
     pub map_demangle: bool,
 }
@@ -388,6 +391,7 @@ impl Default for PeOptions {
             dll: false,
             dll_name: "a.dll".into(),
             map_names: None,
+            pdb_names: None,
             map_demangle: true,
         }
     }

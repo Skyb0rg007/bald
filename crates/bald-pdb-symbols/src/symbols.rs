@@ -350,6 +350,7 @@ mod tests {
         input.extend(record(0x0006, 4));
         let mut module = Module {
             name: "scope.obj".into(),
+            dbi_name: None,
             symbols: vec![],
             types: &[],
             codeview_symbols: vec![input],

@@ -20,6 +20,9 @@ pub struct Contribution {
 
 pub struct Module<'a> {
     pub name: String,
+    /// The DBI module and object file names, when not `name` for both: an
+    /// archive member's module is the member, its object the archive.
+    pub dbi_name: Option<(String, String)>,
     pub symbols: Vec<PublicSymbol<'a>>,
     /// Complete embedded `.debug$T` section, including the C13 signature.
     pub types: &'a [u8],

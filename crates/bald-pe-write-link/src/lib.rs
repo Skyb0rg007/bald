@@ -438,6 +438,7 @@ fn link_output<'a>(
                 opts,
                 &prepared,
                 &symbols,
+                &import_addresses,
                 &section_numbers,
                 &file,
                 &mut phase,

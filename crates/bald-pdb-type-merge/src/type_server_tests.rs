@@ -51,6 +51,7 @@ mod tests {
     fn module(name: String, types: &[u8]) -> Module<'_> {
         Module {
             name,
+            dbi_name: None,
             types,
             symbols: vec![],
             codeview_symbols: vec![],

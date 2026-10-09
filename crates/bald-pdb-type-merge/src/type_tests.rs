@@ -95,6 +95,7 @@ mod tests {
     fn module(bytes: &[u8]) -> Module<'_> {
         Module {
             name: "types.obj".into(),
+            dbi_name: None,
             symbols: vec![],
             types: bytes,
             codeview_symbols: vec![],
