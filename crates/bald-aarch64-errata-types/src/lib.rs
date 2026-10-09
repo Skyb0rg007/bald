@@ -19,9 +19,11 @@ pub struct Patch {
 /// The kind of a patch's stub.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PatchKind {
-    /// AArch64's moved instruction, or 32-bit ARM's Cortex-A8 or v4bx stub.
+    /// AArch64's moved instruction, or 32-bit ARM's Cortex-A8 stub.
     #[default]
     Moved,
+    /// 32-bit ARM's `--fix-v4bx-interworking` glue (`bald_arm_a8::write_v4bx`).
+    V4bx,
     /// 32-bit ARM's VFP11 veneer (`bald_arm_errata::vfp11`).
     Vfp11,
     /// 32-bit ARM's STM32L4xx veneer (`bald_arm_errata::stm32l4xx`).

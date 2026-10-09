@@ -11,8 +11,10 @@ bald-aarch64-errata = { path = "../bald-aarch64-errata" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-arm-a8 = { path = "../bald-arm-a8" }
 bald-veneer-routes = { path = "../bald-veneer-routes" }
+bald-veneer-calls = { path = "../bald-veneer-calls" }
 bald-error = { path = "../bald-error" }
 bald-elf = { path = "../bald-elf" }
+bald-elf-arm = { path = "../bald-elf-arm" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

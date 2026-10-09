@@ -2,7 +2,10 @@
 //! (directly in scalar mode, after one unrelated instruction too in vector
 //! mode) by a VFP instruction overwriting one of its inputs. The first
 //! instruction moves to a veneer, so the branch to it separates the two.
-//! Only ARM code is scanned, as in GNU ld.
+//! Only ARM code is scanned, as in GNU ld. `big` code is BE32, as in
+//! `bald_arm_a8`, and veneers are written little-endian.
+
+use bald_arm_a8::{arm_reaches, put_word, word};
 
 /// Bytes of a veneer: the moved instruction and `b` back.
 pub const VENEER_SIZE: u64 = 8;
@@ -125,12 +128,18 @@ fn decode(insn: u32, mask: &mut u32, regs: &mut [u32; 3], count: &mut usize) -> 
 
 /// Call `f` with each offset in the ARM code `bytes[start..end]` whose
 /// instruction needs a veneer, as GNU ld's state machine finds them.
-pub fn scan(bytes: &[u8], start: usize, end: usize, vector: bool, mut f: impl FnMut(usize)) {
+pub fn scan(
+    bytes: &[u8],
+    (start, end): (usize, usize),
+    vector: bool,
+    big: bool,
+    mut f: impl FnMut(usize),
+) {
     let end = end.min(bytes.len());
     let (mut state, mut first, mut regs, mut count) = (0, 0, [0; 3], 0);
     let mut i = start;
     while i + 4 <= end {
-        let insn = u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+        let insn = word(bytes, i, big);
         let mut next = i + 4;
         let mut mask = 0;
         let (mut other, mut other_count) = ([0; 3], 0);
@@ -165,16 +174,12 @@ pub fn scan(bytes: &[u8], start: usize, end: usize, vector: bool, mut f: impl Fn
 /// Whether both branches reach.
 pub fn write(
     out: &mut [u8],
-    site: usize,
-    site_address: u64,
-    stub: usize,
-    stub_address: u64,
+    (site, site_address): (usize, u64),
+    (stub, stub_address): (usize, u64),
+    big: bool,
 ) -> bool {
     let reach = |from: u64, to: u64| {
-        let offset = to.wrapping_sub(from + 8) as i64;
-        (-(1 << 25)..1 << 25)
-            .contains(&offset)
-            .then_some((offset as u32 >> 2) & 0xff_ffff)
+        arm_reaches(from, to).then_some((to.wrapping_sub(from + 8) as u32 >> 2) & 0xff_ffff)
     };
     let (Some(there), Some(back)) = (
         reach(site_address, stub_address),
@@ -182,11 +187,10 @@ pub fn write(
     ) else {
         return false;
     };
-    let insn = u32::from_le_bytes(out[site..site + 4].try_into().unwrap());
-    out[stub..stub + 4].copy_from_slice(&insn.to_le_bytes());
-    out[stub + 4..stub + 8].copy_from_slice(&(0xea00_0000 | back).to_le_bytes());
-    out[site..site + 4]
-        .copy_from_slice(&((insn & 0xf000_0000) | 0x0a00_0000 | there).to_le_bytes());
+    let insn = word(out, site, big);
+    put_word(out, stub, insn, false);
+    put_word(out, stub + 4, 0xea00_0000 | back, false);
+    put_word(out, site, (insn & 0xf000_0000) | 0x0a00_0000 | there, big);
     true
 }
 
@@ -208,18 +212,18 @@ mod tests {
         let bytes = code(&[0xee20_0a81, 0xedd0_0a00, 0xe1a0_0000, 0xe1a0_0000]);
         let mut sites = [usize::MAX; 2];
         let mut n = 0;
-        scan(&bytes, 0, 16, false, |at| {
+        scan(&bytes, (0, 16), false, false, |at| {
             sites[n] = at;
             n += 1;
         });
         assert_eq!(&sites[..n], &[0]);
         // Vector mode needs the overwrite one instruction later, or never.
         n = 0;
-        scan(&bytes, 0, 16, true, |_| n += 1);
+        scan(&bytes, (0, 16), true, false, |_| n += 1);
         assert_eq!(n, 1);
         let bytes = code(&[0xee20_0a81, 0xe1a0_0000, 0xe1a0_0000, 0xedd0_0a00]);
         n = 0;
-        scan(&bytes, 0, 16, false, |_| n += 1);
+        scan(&bytes, (0, 16), false, false, |_| n += 1);
         assert_eq!(n, 0);
     }
 
@@ -227,7 +231,7 @@ mod tests {
     fn veneer_branches_both_ways() {
         let mut out = [0u8; 32];
         out[..4].copy_from_slice(&0x0e20_0a81u32.to_le_bytes());
-        assert!(write(&mut out, 0, 0x1000, 16, 0x1010));
+        assert!(write(&mut out, (0, 0x1000), (16, 0x1010), false));
         assert_eq!(
             u32::from_le_bytes(out[..4].try_into().unwrap()),
             0x0a00_0002

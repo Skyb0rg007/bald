@@ -1,8 +1,9 @@
 //! The STM32L4xx erratum 6.3.6.2: a Thumb-2 LDM or VLDM loading more than
 //! eight words may go wrong. Each such load (every one under `all`) moves to
-//! a veneer that splits it into loads of at most eight words.
+//! a veneer that splits it into loads of at most eight words. `big` code
+//! is BE32, as in `bald_arm_a8`, and veneers are written little-endian.
 
-use bald_arm_a8::{Branch, encode};
+use bald_arm_a8::{Branch, encode, halfword, put, thumb32};
 
 /// Bytes of the largest veneer: GNU ld's VLDM veneer (an LDM's takes 16).
 pub const VENEER_SIZE: u64 = 24;
@@ -42,13 +43,13 @@ fn needs_veneer(insn: u32, all: bool) -> bool {
 /// not last in it, which no branch can replace.
 pub fn scan(
     bytes: &[u8],
-    start: usize,
-    end: usize,
+    (start, end): (usize, usize),
     all: bool,
+    big: bool,
     mut f: impl FnMut(usize),
 ) -> Result<(), usize> {
     let end = end.min(bytes.len());
-    let halfword = |at: usize| u32::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
+    let halfword = |at: usize| halfword(bytes, at, big);
     let (mut i, mut in_it) = (start, 0u32);
     while i + 2 <= end {
         let first = halfword(i);
@@ -161,13 +162,20 @@ fn split(v: &mut Veneer<'_>, insn: u32, back: u64) -> Option<bool> {
         let mode = vldm_mode(insn);
         let first = ((insn >> 12) & 0xf) << 1 | (insn >> 22) & 1;
         let chunks = words.div_ceil(8);
-        for chunk in 0..chunks {
-            let count = if chunk + 1 < chunks {
+        let count = |chunk: u32| {
+            if chunk + 1 < chunks {
                 8
             } else {
                 words - chunk * 8
-            };
-            v.wide(vldm(rn, double, mode == 9, count, first + chunk * 8));
+            }
+        };
+        // Decrement-before loads the highest registers first, from the
+        // highest addresses down. (GNU ld loads the lowest ones first there,
+        // which puts each chunk's registers at the wrong addresses.)
+        let db = mode == 9;
+        for k in 0..chunks {
+            let chunk = if db { chunks - 1 - k } else { k };
+            v.wide(vldm(rn, double, db, count(chunk), first + chunk * 8));
         }
         if mode == 4 {
             v.wide(sub(rn, rn, 4 * words));
@@ -262,14 +270,12 @@ fn split(v: &mut Veneer<'_>, insn: u32, back: u64) -> Option<bool> {
 /// it. Whether it could.
 pub fn write(
     out: &mut [u8],
-    site: usize,
-    site_address: u64,
-    stub: usize,
-    stub_address: u64,
+    (site, site_address): (usize, u64),
+    (stub, stub_address): (usize, u64),
+    big: bool,
 ) -> bool {
-    let insn = u32::from(u16::from_le_bytes([out[site], out[site + 1]])) << 16
-        | u32::from(u16::from_le_bytes([out[site + 2], out[site + 3]]));
-    let Some((first, second)) = encode(Branch::B, site_address, stub_address) else {
+    let insn = thumb32(out, site, big);
+    let Some(branch) = encode(Branch::B, site_address, stub_address) else {
         return false;
     };
     let size = if is_vldm(insn) { 24 } else { 16 };
@@ -288,8 +294,7 @@ pub fn write(
     while veneer.at - stub < size {
         veneer.wide(0xf7f0_a000);
     }
-    out[site..site + 2].copy_from_slice(&first.to_le_bytes());
-    out[site + 2..site + 4].copy_from_slice(&second.to_le_bytes());
+    put(out, site, branch, big);
     true
 }
 
@@ -318,26 +323,44 @@ mod tests {
             found[n] = at;
             n += 1;
         };
-        assert_eq!(scan(&code, 0, 8, false, &mut f), Ok(()));
+        assert_eq!(scan(&code, (0, 8), false, false, &mut f), Ok(()));
         assert_eq!(&found[..n], &[0]);
         n = 0;
-        assert_eq!(scan(&code, 0, 8, true, |_| n += 1), Ok(()));
+        assert_eq!(scan(&code, (0, 8), true, false, |_| n += 1), Ok(()));
         assert_eq!(n, 2);
         // itt eq; ldmeq (long); ...: the load is not last in the block.
         code[..2].copy_from_slice(&0xbf04u16.to_le_bytes());
         thumb(&mut code, 2, 0xe890_1ffe);
-        assert_eq!(scan(&code, 0, 6, false, |_| ()), Err(2));
+        assert_eq!(scan(&code, (0, 6), false, false, |_| ()), Err(2));
     }
 
     #[test]
     fn a_long_ldm_splits_in_two() {
         let mut out = [0u8; 64];
         thumb(&mut out, 0, 0xe890_5ffe); // ldmia r0, {r1-r12, lr}
-        assert!(write(&mut out, 0, 0x8000, 32, 0x8020));
+        assert!(write(&mut out, (0, 0x8000), (32, 0x8020), false));
         assert_eq!(read(&out, 0), 0xf000_b80e); // b.w 0x8020
         assert_eq!(u16::from_le_bytes([out[32], out[33]]), 0x4607); // mov r7, r0
         assert_eq!(read(&out, 34), 0xe8b7_007e); // ldmia r7!, {r1-r6}
         assert_eq!(read(&out, 38), 0xe897_5f80); // ldmia r7, {r7-r12, lr}
         assert_eq!(u16::from_le_bytes([out[46], out[47]]), 0xde00); // udf, after b.w back
+    }
+
+    #[test]
+    fn a_long_vldmdb_loads_its_highest_registers_first() {
+        let mut out = [0u8; 64];
+        thumb(&mut out, 0, 0xed30_0a10); // vldmdb r0!, {s0-s15}
+        assert!(write(&mut out, (0, 0x8000), (32, 0x8020), false));
+        assert_eq!(read(&out, 32), 0xed30_4a08); // vldmdb r0!, {s8-s15}
+        assert_eq!(read(&out, 36), 0xed30_0a08); // vldmdb r0!, {s0-s7}
+    }
+
+    #[test]
+    fn a_big_endian_site_stays_big_endian_and_its_veneer_little() {
+        let mut out = [0u8; 64];
+        out[..4].copy_from_slice(&[0xe8, 0x90, 0x5f, 0xfe]); // BE32 ldmia r0, {r1-r12, lr}
+        assert!(write(&mut out, (0, 0x8000), (32, 0x8020), true));
+        assert_eq!(out[..4], [0xf0, 0x00, 0xb8, 0x0e]); // b.w 0x8020
+        assert_eq!(read(&out, 34), 0xe8b7_007e); // ldmia r7!, {r1-r6}
     }
 }

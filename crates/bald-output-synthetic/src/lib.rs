@@ -100,12 +100,12 @@ pub fn write(
     iplt: Option<IpltLayout<'_>>,
     veneers: VeneerLayout<'_>,
     notes: NoteLayout<'_>,
-) -> Result<(), Elf32RangeError> {
+) -> anyhow::Result<()> {
     write_debug_blobs(out, outsecs, debug_blobs);
     if let Some(iplt) = iplt {
         write_iplt(out, iplt)?;
     }
-    write_veneers(out, veneers);
+    write_veneers(out, veneers)?;
     write_notes(out, notes);
     Ok(())
 }
@@ -308,7 +308,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
     Ok(())
 }
 
-fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
+fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()> {
     // --- aarch64 range-extension veneers: adrp x16, target; add x16, x16,
     // #:lo12:target; br x16. Reached from an out-of-range CALL26/JUMP26 that
     // the applier redirected here; the stub bridges the remaining distance
@@ -369,21 +369,39 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
             code_offset(layout.outsecs, patch.site),
             code_offset(layout.outsecs, patch.stub),
         ) {
-            // 32-bit ARM's Cortex-A8 stubs make the branch themselves. One
-            // out of reach keeps the branch as the relocation wrote it.
+            // 32-bit ARM's stubs make the site's branch or load themselves.
+            // A big-endian site is still BE32 here (see `bald_arm_a8`).
             if layout.arch.is_arm() {
-                match patch.kind {
-                    PatchKind::Vfp11 => {
-                        bald_arm_errata::vfp11::write(out, site, patch.site, stub, patch.stub);
-                    }
-                    PatchKind::Stm32l4xx => {
-                        bald_arm_errata::stm32l4xx::write(out, site, patch.site, stub, patch.stub);
-                    }
-                    PatchKind::Moved => {
-                        if !bald_arm_a8::write_v4bx(out, site, patch.site, stub, patch.stub) {
-                            bald_arm_a8::write(out, site, patch.site, stub, patch.stub);
-                        }
-                    }
+                let (big, site, stub) = (
+                    layout.arch.big_endian(),
+                    (site, patch.site),
+                    (stub, patch.stub),
+                );
+                let (written, what) = match patch.kind {
+                    PatchKind::Vfp11 => (
+                        bald_arm_errata::vfp11::write(out, site, stub, big),
+                        "VFP11 erratum veneer",
+                    ),
+                    PatchKind::Stm32l4xx => (
+                        bald_arm_errata::stm32l4xx::write(out, site, stub, big),
+                        "STM32L4xx erratum veneer",
+                    ),
+                    PatchKind::V4bx => (
+                        bald_arm_a8::write_v4bx(out, site, stub, big),
+                        "--fix-v4bx-interworking glue",
+                    ),
+                    PatchKind::Moved => (
+                        bald_arm_a8::write(out, site, stub, big),
+                        "Cortex-A8 erratum stub",
+                    ),
+                };
+                if !written {
+                    anyhow::bail!(
+                        "cannot write the {what} at {:#x} for {:#x}: a branch is out of range \
+                         or the instruction is not the one scanned",
+                        patch.stub,
+                        patch.site
+                    );
                 }
                 continue;
             }
@@ -394,6 +412,7 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
             }
         }
     }
+    Ok(())
 }
 
 fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
@@ -569,7 +588,8 @@ mod tests {
                 patches: &[],
                 arm_pre_v7: false,
             },
-        );
+        )
+        .unwrap();
         let words: Vec<u32> = bytes[..16]
             .as_chunks::<4>()
             .0

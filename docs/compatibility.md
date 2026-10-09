@@ -1100,7 +1100,8 @@ including for `-r` and `--emit-relocs`.
   which changes state on every core with Thumb); `--[no-]fix-cortex-a8`
   (GNU ld's default for ARMv7-A: a 32-bit Thumb-2 branch whose first
   halfword ends a page, after a 32-bit non-branch, to a target in that page
-  goes through a stub elsewhere, found as ld finds them);
+  goes through a stub elsewhere, found as ld finds them, a call through
+  the PLT judged by its PLT entry; unlike ld, BE8 code is scanned too);
   `--[no-]merge-exidx-entries` — the unwind
   table drops what GNU ld's walk drops (a CANTUNWIND after a CANTUNWIND
   always, an inline entry equal to the one before by default), so it says
@@ -1145,7 +1146,11 @@ including for `-r` and `--emit-relocs`.
   one after) overwrites to a veneer; `--fix-stm32l4xx-629360[=default|all]`
   splits each Thumb-2 LDM/VLDM of more than eight words (every one under
   `all`) into loads of at most eight in a veneer, and refuses one that is
-  not last in its IT block. Sites and veneer instructions are GNU ld's.
+  not last in its IT block. Sites and veneer instructions are GNU ld's,
+  but for a long `vldmdb`, whose veneer loads its highest registers first
+  (GNU ld's loads the lowest first, from the wrong words). Big-endian (BE8)
+  code is scanned and patched as well. A stub out of branch range is an
+  error, not a site left unfixed.
 - **Options.** Also accepted: `--target1-rel`/`--target1-abs`,
   `--target2=rel|abs|got-rel`, `--pic-veneer`, `--[no-]long-plt`. Refused
   here: `--be8`, `--be32`.

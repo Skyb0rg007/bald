@@ -8,6 +8,11 @@
 //! A stub is written from the relocated branch, whatever routing (a
 //! range-extension thunk, a BL turned BLX) the relocation chose, so the
 //! fix composes with the rest of the link.
+//!
+//! A big-endian object's code is BE32, big-endian like its data, until the
+//! BE8 image's code is turned little-endian after these edits: `big` reads
+//! and writes a site in that order. Stubs, outside every input section, are
+//! written little-endian, as the linker writes all its own code.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -15,6 +20,8 @@
 pub const STUB_SIZE: u64 = 12;
 /// Reach of a Thumb-2 `b.w` in both directions.
 pub const BRANCH_RANGE: i64 = 1 << 24;
+/// Reach of an ARM `b` in both directions.
+pub const ARM_BRANCH_RANGE: i64 = 1 << 25;
 
 /// The 32-bit Thumb-2 branches the erratum concerns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,8 +36,38 @@ pub enum Branch {
     Bcc(u32),
 }
 
-fn halfword(bytes: &[u8], at: usize) -> u32 {
-    u32::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]))
+/// The Thumb halfword at `at`, big-endian under `big`.
+pub fn halfword(bytes: &[u8], at: usize, big: bool) -> u32 {
+    let pair = [bytes[at], bytes[at + 1]];
+    u32::from(if big {
+        u16::from_be_bytes(pair)
+    } else {
+        u16::from_le_bytes(pair)
+    })
+}
+
+/// The 32-bit Thumb instruction at `at`, first halfword high.
+pub fn thumb32(bytes: &[u8], at: usize, big: bool) -> u32 {
+    halfword(bytes, at, big) << 16 | halfword(bytes, at + 2, big)
+}
+
+/// The ARM instruction at `at`, big-endian under `big`.
+pub fn word(bytes: &[u8], at: usize, big: bool) -> u32 {
+    let word = bytes[at..at + 4].try_into().unwrap();
+    if big {
+        u32::from_be_bytes(word)
+    } else {
+        u32::from_le_bytes(word)
+    }
+}
+
+/// Store the ARM instruction `insn` at `at`, big-endian under `big`.
+pub fn put_word(out: &mut [u8], at: usize, insn: u32, big: bool) {
+    out[at..at + 4].copy_from_slice(&if big {
+        insn.to_be_bytes()
+    } else {
+        insn.to_le_bytes()
+    });
 }
 
 fn is_32bit(first: u32) -> bool {
@@ -49,9 +86,15 @@ pub fn branch(insn: u32) -> Option<Branch> {
 }
 
 /// Visit the offset of every branch in the Thumb code `start..end` of
-/// `bytes` (first byte at `address`) that meets the erratum's conditions
-/// but the target's.
-pub fn scan(bytes: &[u8], address: u64, start: usize, end: usize, mut f: impl FnMut(usize)) {
+/// `bytes` (first byte at `address`; big-endian under `big`) that meets the
+/// erratum's conditions but the target's.
+pub fn scan(
+    bytes: &[u8],
+    address: u64,
+    (start, end): (usize, usize),
+    big: bool,
+    mut f: impl FnMut(usize),
+) {
     let end = end.min(bytes.len());
     if (address + start as u64) & !0xfff == (address + end as u64) & !0xfff {
         return;
@@ -59,10 +102,10 @@ pub fn scan(bytes: &[u8], address: u64, start: usize, end: usize, mut f: impl Fn
     let (mut last_32bit, mut last_branch) = (false, false);
     let mut at = start;
     while at + 2 <= end {
-        let first = halfword(bytes, at);
+        let first = halfword(bytes, at, big);
         let wide = is_32bit(first) && at + 4 <= end;
         let kind = wide
-            .then(|| branch(first << 16 | halfword(bytes, at + 2)))
+            .then(|| branch(first << 16 | halfword(bytes, at + 2, big)))
             .flatten();
         if (address + at as u64) & 0xfff == 0xffe && kind.is_some() && last_32bit && !last_branch {
             f(at);
@@ -133,9 +176,22 @@ pub fn encode(kind: Branch, at: u64, target: u64) -> Option<(u16, u16)> {
     Some((first as u16, second as u16))
 }
 
-fn put(out: &mut [u8], at: usize, (first, second): (u16, u16)) {
-    out[at..at + 2].copy_from_slice(&first.to_le_bytes());
-    out[at + 2..at + 4].copy_from_slice(&second.to_le_bytes());
+/// Store a 32-bit Thumb instruction, big-endian under `big`.
+pub fn put(out: &mut [u8], at: usize, (first, second): (u16, u16), big: bool) {
+    let order = |half: u16| {
+        if big {
+            half.to_be_bytes()
+        } else {
+            half.to_le_bytes()
+        }
+    };
+    out[at..at + 2].copy_from_slice(&order(first));
+    out[at + 2..at + 4].copy_from_slice(&order(second));
+}
+
+/// Whether an ARM `b` at `from` reaches `to`.
+pub fn arm_reaches(from: u64, to: u64) -> bool {
+    (-ARM_BRANCH_RANGE..ARM_BRANCH_RANGE).contains(&(to.wrapping_sub(from + 8) as i64))
 }
 
 /// Send the relocated branch at `site` (file offset; `site_address` in
@@ -143,12 +199,11 @@ fn put(out: &mut [u8], at: usize, (first, second): (u16, u16)) {
 /// stub makes the branch and comes back. Whether it fit.
 pub fn write(
     out: &mut [u8],
-    site: usize,
-    site_address: u64,
-    stub: usize,
-    stub_address: u64,
+    (site, site_address): (usize, u64),
+    (stub, stub_address): (usize, u64),
+    big: bool,
 ) -> bool {
-    let insn = halfword(out, site) << 16 | halfword(out, site + 2);
+    let insn = thumb32(out, site, big);
     let Some((kind, target)) = decode(insn, site_address) else {
         return false;
     };
@@ -162,8 +217,8 @@ pub fn write(
             let back = encode(Branch::B, stub_address + 2, back);
             let taken = encode(Branch::B, stub_address + 6, target);
             if let (Some(back), Some(taken)) = (back, taken) {
-                put(&mut code, 2, back);
-                put(&mut code, 6, taken);
+                put(&mut code, 2, back, false);
+                put(&mut code, 6, taken, false);
                 code[10..12].copy_from_slice(&0xbf00u16.to_le_bytes());
                 true
             } else {
@@ -175,8 +230,8 @@ pub fn write(
             encode(Branch::B, stub_address + 4, back),
         ) {
             (Some(branch), Some(back)) => {
-                put(&mut code, 0, branch);
-                put(&mut code, 4, back);
+                put(&mut code, 0, branch, false);
+                put(&mut code, 4, back, false);
                 code[8..12].copy_from_slice(&[0x00, 0xbf, 0x00, 0xbf]);
                 true
             }
@@ -187,24 +242,22 @@ pub fn write(
         return false;
     };
     out[stub..stub + STUB_SIZE as usize].copy_from_slice(&code);
-    put(out, site, to_stub);
+    put(out, site, to_stub, big);
     true
 }
 
 /// `--fix-v4bx-interworking`: the ARM `bx rN` at `site` (an R_ARM_V4BX)
 /// becomes `b<cond> stub`, and the stub, GNU ld's BX glue, returns in the
 /// target's state on a core without BX's interworking: `tst rN, #1;
-/// moveq pc, rN; bx rN`. Whether it was such a `bx`.
+/// moveq pc, rN; bx rN`. Whether it was such a `bx` and the stub reaches.
 pub fn write_v4bx(
     out: &mut [u8],
-    site: usize,
-    site_address: u64,
-    stub: usize,
-    stub_address: u64,
+    (site, site_address): (usize, u64),
+    (stub, stub_address): (usize, u64),
+    big: bool,
 ) -> bool {
-    let word = |at: usize| u32::from_le_bytes(out[at..at + 4].try_into().unwrap());
-    let insn = word(site);
-    if !is_v4bx_site(insn) {
+    let insn = word(out, site, big);
+    if !is_v4bx_site(insn) || !arm_reaches(site_address, stub_address) {
         return false;
     }
     let register = insn & 0xf;
@@ -213,12 +266,12 @@ pub fn write_v4bx(
         0x01a0_f000 | register,
         0xe12f_ff10 | register,
     ];
-    for (i, word) in glue.iter().enumerate() {
-        out[stub + i * 4..stub + i * 4 + 4].copy_from_slice(&word.to_le_bytes());
+    for (i, &word) in glue.iter().enumerate() {
+        put_word(out, stub + i * 4, word, false);
     }
     let offset = stub_address.wrapping_sub(site_address + 8) as i64 >> 2;
     let branch = (insn & 0xf000_0000) | 0x0a00_0000 | (offset as u32 & 0x00ff_ffff);
-    out[site..site + 4].copy_from_slice(&branch.to_le_bytes());
+    put_word(out, site, branch, big);
     true
 }
 
@@ -229,7 +282,7 @@ pub fn is_v4bx_site(insn: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Branch, decode, encode};
+    use super::{Branch, decode, encode, write_v4bx};
 
     #[test]
     fn branches_round_trip() {
@@ -247,5 +300,16 @@ mod tests {
         let (first, second) = encode(Branch::Blx, 0x8ffe, 0x2_0000).unwrap();
         let insn = u32::from(first) << 16 | u32::from(second);
         assert_eq!(decode(insn, 0x8ffe), Some((Branch::Blx, 0x2_0000)));
+    }
+
+    #[test]
+    fn a_big_endian_bx_branches_to_little_endian_glue_in_reach() {
+        let mut out = [0u8; 32];
+        out[..4].copy_from_slice(&0xe12f_ff10u32.to_be_bytes()); // bx r0
+        assert!(write_v4bx(&mut out, (0, 0x1000), (16, 0x1010), true));
+        assert_eq!(out[..4], 0xea00_0002u32.to_be_bytes());
+        assert_eq!(out[16..20], 0xe310_0001u32.to_le_bytes()); // tst r0, #1
+        out[..4].copy_from_slice(&0xe12f_ff10u32.to_le_bytes());
+        assert!(!write_v4bx(&mut out, (0, 0x1000), (16, 0x300_1000), false));
     }
 }

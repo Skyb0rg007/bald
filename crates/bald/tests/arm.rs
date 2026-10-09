@@ -1013,3 +1013,236 @@ fn cmse_entry_functions_get_secure_gateway_veneers_and_import_libraries() {
         assert_eq!(implib_symbols(&t, theirs), implib_symbols(&t, ours));
     }
 }
+
+/// Run the big-endian `exe` under qemu-armeb: its exit status, or `None`
+/// when the host has no emulator for it.
+fn run_be(t: &Cross, exe: &str) -> Option<Option<i32>> {
+    ["qemu-armeb-static", "qemu-armeb"].iter().find_map(|qemu| {
+        let out = std::process::Command::new(qemu)
+            .arg(t.path(exe))
+            .output()
+            .ok()?;
+        Some(out.status.code())
+    })
+}
+
+/// Where the ARM `b` at `site` in `name` goes.
+fn arm_branch_target(t: &Cross, name: &str, site: u64) -> u64 {
+    let insn = text_word(t, name, site);
+    assert_eq!(insn & 0x0f00_0000, 0x0a00_0000, "{insn:#x} at {site:#x}");
+    site.wrapping_add(8)
+        .wrapping_add_signed(i64::from((insn << 8) as i32 >> 6))
+}
+
+/// ARM code multiplying and then overwriting an input (the VFP11 hazard) at
+/// `vmul`, and exiting 42 through a 2-byte Thumb function.
+const VFP11_ARM: &str = "\t.syntax unified\n\t.arch armv7-a\n\t.fpu vfpv3-d16\n\t.text\n\
+     \t.globl _start\n\t.type _start, %function\n\t.arm\n_start:\n\tldr r0, =floats\n\
+     \tvldr s1, [r0]\n\tvldr s2, [r0, #4]\n\t.globl vmul\nvmul:\tvmul.f32 s0, s1, s2\n\
+     \tvldr s1, [r0, #8]\n\tvadd.f32 s0, s0, s1\n\tvcvt.s32.f32 s0, s0\n\tvmov r0, s0\n\
+     \tblx tf\n\tmov r7, #1\n\tsvc #0\n\t.ltorg\n\t.data\nfloats:\t.float 2.0, 3.0, 36.0\n";
+const VFP11_THUMB: &str = "\t.syntax unified\n\t.arch armv7-a\n\t.thumb\n\t.text\n\
+     \t.globl tf\n\t.type tf, %function\n\t.thumb_func\ntf:\tbx lr\n";
+/// An ARMv4T `bx r0` at `_start + 4`, to Thumb code exiting 42.
+const V4BX: &str = "\t.syntax unified\n\t.arch armv4t\n\t.arm\n\t.globl _start\n_start:\n\
+     \tadr r0, tf+1\n\tbx r0\n\t.thumb\n\t.thumb_func\ntf:\tmovs r0, #42\n\tmovs r7, #1\n\
+     \tsvc #0\n";
+/// A Thumb `vldmdb` of sixteen words, whose first and last must be 0 and 15.
+const VLDMDB: &str = "\t.syntax unified\n\t.arch armv7-a\n\t.fpu vfpv3-d16\n\t.thumb\n\
+     \t.text\n\t.globl _start\n\t.type _start, %function\n\t.thumb_func\n_start:\n\
+     \tldr r0, =words_end\n\t.globl vldm\nvldm:\tvldmdb r0!, {s0-s15}\n\tvmov r1, s0\n\
+     \tvmov r2, s15\n\tsub r0, r2, r1\n\tadds r0, r0, #27\n\tmovs r7, #1\n\tsvc #0\n\
+     \t.ltorg\n\t.data\nwords:\n\t.irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n\
+     \t.word \\n\n\t.endr\nwords_end:\n";
+/// A Cortex-A8 erratum branch at `_start + 0xffe` to `_start + 0x800`.
+const A8: &str = "\t.syntax unified\n\t.arch armv7-a\n\t.thumb\n\t.text\n\t.balign 4096\n\
+     \t.globl _start\n\t.type _start, %function\n\t.thumb_func\n_start:\n\tb.w 1f\n\
+     \t.org 0x800\n2:\tmovs r0, #42\n\tmovs r7, #1\n\tsvc #0\n\
+     \t.org 0xffa\n1:\tmov.w r1, #1\n\tb.w 2b\n";
+
+#[test]
+fn erratum_stubs_after_a_thumb_halfword_start_word_aligned() {
+    let Some(t) = setup() else {
+        return;
+    };
+    // The 2-byte Thumb section ends the output section on a halfword: the
+    // ARM veneer and glue after it must still start on a word.
+    t.write("vfa.s", VFP11_ARM);
+    t.write("vft.s", VFP11_THUMB);
+    t.write("v4.s", V4BX);
+    t.write("v4t.s", VFP11_THUMB);
+    for name in ["vfa", "vft", "v4t"] {
+        t.tool("as", &[&format!("{name}.s"), "-o", &format!("{name}.o")]);
+    }
+    t.tool("as", &["--fix-v4bx", "v4.s", "-o", "v4.o"]);
+    for (exe, flag, objs, site) in [
+        (
+            "vf",
+            "--vfp11-denorm-fix=scalar",
+            ["vfa.o", "vft.o"],
+            "vmul",
+        ),
+        ("v4", "--fix-v4bx-interworking", ["v4.o", "v4t.o"], "_start"),
+    ] {
+        t.bald_ok(&["--no-fork", flag, "-o", exe, objs[0], objs[1]]);
+        let mut site = t.symbol(exe, site).unwrap();
+        if exe == "v4" {
+            site += 4;
+        }
+        let stub = arm_branch_target(&t, exe, site);
+        assert_eq!(stub % 4, 0, "{exe}: stub at {stub:#x}");
+        assert_eq!(t.run(exe, &[]).1, Some(42), "{exe}");
+    }
+}
+
+#[test]
+fn erratum_fixes_patch_be8_code_in_its_final_byte_order() {
+    let Some(t) = setup() else {
+        return;
+    };
+    // BE32 objects: each site is read and rewritten big-endian before the
+    // BE8 image's code turns little-endian; the stubs are little-endian.
+    t.write("vfa.s", VFP11_ARM);
+    t.write("vft.s", VFP11_THUMB);
+    t.write("v4.s", V4BX);
+    t.write("vd.s", VLDMDB);
+    t.write("a8.s", A8);
+    for name in ["vfa", "vft", "vd", "a8"] {
+        t.tool(
+            "as",
+            &["-EB", &format!("{name}.s"), "-o", &format!("{name}.o")],
+        );
+    }
+    t.tool("as", &["-EB", "--fix-v4bx", "v4.s", "-o", "v4.o"]);
+    let bw = |site: u32| site & 0xd000_f800 == 0x9000_f000;
+    for (exe, flags, objs, site) in [
+        (
+            "vf",
+            &["--vfp11-denorm-fix=scalar"][..],
+            &["vfa.o", "vft.o"][..],
+            "vmul",
+        ),
+        ("v4", &["--fix-v4bx-interworking"], &["v4.o"], "_start"),
+        ("vd", &["--fix-stm32l4xx-629360"], &["vd.o"], "vldm"),
+        ("a8", &[], &["a8.o"], "_start"),
+    ] {
+        let mut args = vec!["--no-fork", "--be8", "-o", exe];
+        args.extend_from_slice(flags);
+        args.extend_from_slice(objs);
+        t.bald_ok(&args);
+        let site = t.symbol(exe, site).unwrap() & !1;
+        match exe {
+            "vf" => assert_eq!(arm_branch_target(&t, exe, site) % 4, 0),
+            "v4" => assert_eq!(arm_branch_target(&t, exe, site + 4) % 4, 0),
+            "vd" => assert!(bw(text_word(&t, exe, site)), "{exe}"),
+            _ => {
+                let code = t.view("objdump", &["-d"], exe);
+                let line = code
+                    .lines()
+                    .find(|line| {
+                        line.trim_start()
+                            .starts_with(&format!("{:x}:", site + 0xffe))
+                    })
+                    .unwrap();
+                assert!(!line.contains(&format!("{:x}", site + 0x800)), "{line}");
+            }
+        }
+        if let Some(code) = run_be(&t, exe) {
+            assert_eq!(code, Some(42), "{exe}");
+        }
+    }
+}
+
+#[test]
+fn a_long_vldmdb_veneer_loads_each_register_from_its_own_word() {
+    let Some(t) = setup() else {
+        return;
+    };
+    // GNU ld's veneer loads s0-s7 from the highest words; the registers
+    // must come from the words a single `vldmdb` reads.
+    t.write("vd.s", VLDMDB);
+    t.tool("as", &["vd.s", "-o", "vd.o"]);
+    for flag in ["--fix-stm32l4xx-629360", "--fix-stm32l4xx-629360=all"] {
+        t.bald_ok(&["--no-fork", flag, "-o", "vd", "vd.o"]);
+        let site = t.symbol("vd", "vldm").unwrap() & !1;
+        assert_eq!(
+            text_word(&t, "vd", site) & 0xd000_f800,
+            0x9000_f000,
+            "{flag}"
+        );
+        assert_eq!(t.run("vd", &[]).1, Some(42), "{flag}");
+    }
+}
+
+#[test]
+fn folded_sections_get_no_erratum_stubs_of_their_own() {
+    let Some(t) = setup() else {
+        return;
+    };
+    // f1 and f2 are identical, each with a Cortex-A8 site; ICF keeps f1's.
+    t.write(
+        "icf.s",
+        "\t.syntax unified\n\t.arch armv7-a\n\t.thumb\n\t.macro F name\n\
+         \t.section .text.\\name,\"ax\",%progbits\n\t.balign 4096\n\t.globl \\name\n\
+         \t.type \\name, %function\n\t.thumb_func\n\\name:\n\tb.w 1f\n2:\tmovs r0, #21\n\
+         \tbx lr\n\t.org 0xffa\n1:\tmov.w r1, #1\n\tb.w 2b\n\t.endm\n\tF f1\n\tF f2\n\
+         \t.section .text.s,\"ax\",%progbits\n\t.globl _start\n\t.type _start, %function\n\
+         \t.thumb_func\n_start:\n\tbl f1\n\tmov r4, r0\n\tbl f2\n\tadd r0, r4\n\
+         \tmovs r7, #1\n\tsvc #0\n",
+    );
+    t.tool("as", &["icf.s", "-o", "icf.o"]);
+    t.bald_ok(&["--no-fork", "--icf=all", "-o", "icf", "icf.o"]);
+    let f1 = t.symbol("icf", "f1").unwrap() & !1;
+    // Each stub branches back after the site.
+    let back = format!("b.w\t{:x} ", f1 + 0x1002);
+    let code = t.view("objdump", &["-d"], "icf");
+    assert_eq!(code.matches(&back).count(), 1, "{code}");
+    assert_eq!(t.run("icf", &[]).1, Some(42));
+}
+
+#[test]
+fn cortex_a8_scan_follows_calls_through_the_plt() {
+    let Some(t) = setup() else {
+        return;
+    };
+    // `bl g` sits on the erratum's halfword and `g` in its page, but in a
+    // library the call goes to g's PLT entry, elsewhere: no stub, as in ld.
+    t.write(
+        "a8r.s",
+        "\t.syntax unified\n\t.arch armv7-a\n\t.thumb\n\t.section .text.a,\"ax\",%progbits\n\
+         \t.balign 4096\n\t.globl _start\n\t.type _start, %function\n\t.thumb_func\n_start:\n\
+         \tb.w 1f\n\t.org 0x800\n\t.globl g\n\t.type g, %function\n\t.thumb_func\n\
+         g:\tmovs r0, #42\n\tmovs r7, #1\n\tsvc #0\n\t.org 0xff6\n1:\tmov.w r1, #1\n\
+         \tmov.w r2, #1\n\tbl g\n\tnop\n",
+    );
+    t.tool("as", &["a8r.s", "-o", "a8r.o"]);
+    for (flags, stub) in [(&["-shared"][..], false), (&[][..], true)] {
+        let mut args = vec!["--no-fork", "-o", "a8r", "a8r.o"];
+        args.extend_from_slice(flags);
+        t.bald_ok(&args);
+        let site = (t.symbol("a8r", "_start").unwrap() & !1) + 0xffe;
+        let insn = text_word(&t, "a8r", site);
+        assert_eq!(
+            insn & 0xd000_f800 == 0x9000_f000,
+            stub,
+            "{flags:?}: {insn:#x}"
+        );
+    }
+}
+
+#[test]
+fn an_erratum_stub_out_of_branch_range_is_an_error() {
+    let Some(t) = setup() else {
+        return;
+    };
+    // The site's own section is longer than a `b.w` reaches, and the stub
+    // goes after it: GNU ld crashes, and bald used to leave the site alone.
+    t.write("far.s", &format!("{A8}\t.space 17 << 20\n"));
+    t.tool("as", &["far.s", "-o", "far.o"]);
+    let out = t.bald(&["--no-fork", "-o", "far", "far.o"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && err.contains("out of branch range"),
+        "{err}"
+    );
+}
