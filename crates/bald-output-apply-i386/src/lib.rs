@@ -82,14 +82,10 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         R_386_32 => write32(dst, off, (s + a) as u32),
         // A PC-relative field on i386 holds the displacement from the END of
         // the instruction; the assembler puts that adjustment (usually -4) in
-        // the field, and widening carried it here as the addend.
-        R_386_PC32 | R_386_PLT32 => {
-            let v = s + a - p;
-            if !check_range(v, 32, true) {
-                return Err(err("out of range (target too far)"));
-            }
-            write32(dst, off, v as u32);
-        }
+        // the field, and widening carried it here as the addend. Addresses
+        // wrap at 4 GiB, so every displacement reaches: none overflows (GNU
+        // ld and lld check none).
+        R_386_PC32 | R_386_PLT32 => write32(dst, off, (s + a - p) as u32),
         R_386_16 => {
             let v = s + a;
             if !check_range(v, 16, false) {

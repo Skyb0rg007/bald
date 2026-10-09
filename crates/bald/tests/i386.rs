@@ -1698,3 +1698,79 @@ getx:
 	ret
 	.section .note.GNU-stack,"",@progbits
 "#;
+
+/// i386 addresses wrap at 4 GiB, so a PC-relative call reaches anywhere:
+/// a displacement past 2 GiB either way is no overflow, as with GNU ld.
+#[test]
+fn i386_pc_relative_calls_wrap_around_the_address_space() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    let t = T::new();
+    let src = t.path("far.s");
+    std::fs::write(
+        &src,
+        ".text\n.globl _start\n_start: call farfn\nmovl $1, %eax\nxorl %ebx, %ebx\nint $0x80\n\
+         .section .far,\"ax\",@progbits\n.globl farfn\nfarfn: ret\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+    )
+    .expect("write");
+    let obj = t.path("far.o");
+    object32(&src, &obj, &[]);
+    for layout in [
+        &["--section-start=.far=0xf0000000"][..],
+        &["-Ttext=0xf0000000", "--section-start=.far=0x08049000"],
+    ] {
+        let bald = t.path("far-bald");
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", "elf_i386", "-o"])
+            .arg(&bald)
+            .args(layout)
+            .arg(&obj)
+            .output()
+            .expect("run bald");
+        assert!(
+            out.status.success(),
+            "{layout:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let ld = t.path("far-ld");
+        let status = Command::new("ld")
+            .args(["-m", "elf_i386", "-o"])
+            .arg(&ld)
+            .args(layout)
+            .arg(&obj)
+            .status()
+            .expect("ld");
+        assert!(status.success());
+        assert_eq!(
+            sym_addr(&bald, "farfn"),
+            sym_addr(&ld, "farfn"),
+            "{layout:?}"
+        );
+        // Each call lands on farfn, its displacement taken mod 2^32.
+        for path in [&bald, &ld] {
+            let start = sym_addr(path, "_start");
+            let call = read_at_va(path, start, 5);
+            let displacement = u32::from_le_bytes(call[1..5].try_into().unwrap());
+            let target = (start as u32).wrapping_add(5).wrapping_add(displacement);
+            assert_eq!(u64::from(target), sym_addr(path, "farfn"), "{layout:?}");
+        }
+    }
+    let exe = t.path("far-bald");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args([
+            "--no-fork",
+            "-m",
+            "elf_i386",
+            "--section-start=.far=0xf0000000",
+            "-o",
+        ])
+        .arg(&exe)
+        .arg(&obj)
+        .output()
+        .expect("run bald");
+    assert!(out.status.success());
+    assert_eq!(run(&exe).status.code(), Some(0));
+}
