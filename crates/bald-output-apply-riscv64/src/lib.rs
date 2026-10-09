@@ -34,7 +34,8 @@ use bald_elf::{
     R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S,
 };
 use bald_elf::{
-    R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20, R_RISCV_TLSDESC_LOAD_LO12,
+    R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20,
+    R_RISCV_TLSDESC_LOAD_LO12, SHF_ALLOC,
 };
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
@@ -226,6 +227,10 @@ pub fn apply_section<'link, const BE: bool>(
     // RV32 computes every address modulo 2^32, so nothing can overflow
     // there; RV64 checks each 32-bit field, as GNU ld and lld do.
     let rv64 = !layout.arch.is_32bit();
+    // GNU ld, lld and mold all truncate R_RISCV_32 silently; refuse that
+    // only where the program would run with the wrong value, and leave
+    // debug data (a DWARF32 address of code above 4 GiB) as they do.
+    let check_word = rv64 && obj.sections[shndx].sh_flags & SHF_ALLOC != 0;
 
     let sym_val = |idx: u32| -> Result<i64> {
         let i = idx as usize;
@@ -421,7 +426,7 @@ pub fn apply_section<'link, const BE: bool>(
         match rtype {
             R_RISCV_32 => {
                 let v = sym_val(rela.sym())? + rela.r_addend;
-                if rv64 && !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&v) {
+                if check_word && !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&v) {
                     return Err(err(&format!(
                         "is out of range: {v:#x} does not fit 32 bits"
                     )));

@@ -1878,6 +1878,14 @@ fn thirty_two_bit_fields_refuse_values_that_do_not_fit() {
         t.link_ok(&format!("{name}.near"), "_start", &[&object], &near);
     }
 
+    // Debug data keeps truncating, as GNU ld, lld and mold do: a DWARF32
+    // R_RISCV_32 naming code above 4 GiB must not fail the link.
+    let object = far(
+        "debug.s",
+        " .section .debug_info,\"\",@progbits\n .word farf",
+    );
+    t.link_ok("debug.far", "_start", &[&object], &place);
+
     // lui's %hi of 0x7ffff800 rounds up to 0x80000, which RV64 sign-extends
     // to -2 GiB; 0x7ffff7ff is the last address a lui/addi pair reaches.
     let object = t.cc(
