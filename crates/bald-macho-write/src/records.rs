@@ -231,7 +231,7 @@ pub(crate) fn local_symbols<'data>(
 ) -> Result<Vec<Event<'data>>> {
     let mut events = Vec::new();
     for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-        if symbol.is_stab() || !symbol.is_defined_sect() {
+        if symbol.is_stab() || !(symbol.is_defined_sect() || symbol.is_absolute()) {
             continue;
         }
         let name = object.sym_name(symbol);
@@ -242,6 +242,20 @@ pub(crate) fn local_symbols<'data>(
         if let Some((keep, patterns)) = input.local_symbols
             && bald_macho_core::matches_symbol_pattern(name, patterns) != keep
         {
+            continue;
+        }
+        // A local absolute symbol keeps its value, in no section, as lld
+        // lists it.
+        if symbol.is_absolute() {
+            let n_type = if symbol.is_ext() { N_ABS | N_PEXT } else { N_ABS };
+            events.push(symbol_named(
+                input,
+                object_id,
+                symbol_index,
+                n_type,
+                0,
+                symbol.n_value,
+            ));
             continue;
         }
         let section_id = object.sym_sect[symbol_index];

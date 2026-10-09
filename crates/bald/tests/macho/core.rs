@@ -939,3 +939,37 @@ fn macho_malformed_objects_are_rejected_without_crashing() {
         }
     }
 }
+
+/// Local and private-extern absolute symbols are listed as non-external
+/// with their values, as lld lists them; they were left out.
+#[test]
+fn local_absolute_symbols_are_listed() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 cross toolchain unavailable");
+        return;
+    }
+    let t = Md::new();
+    let o = t.cc(
+        "abs.s",
+        ".text\n.p2align 2\n.globl _main\n_main: ret\n\
+         .globl _abs\n_abs = 0x1234\n\
+         .private_extern _habs\n_habs = 0x5678\n\
+         _labs = 0x9abc\n\
+         .subsections_via_symbols\n",
+    );
+    let exe = t.link_ok(&[&o], &["-static", "-e", "_main"]);
+    let symbols = bald_test_support_macho::macho::nm_with(&["-m"], &exe);
+    for (name, line) in [
+        ("_abs", "0000000000001234 (absolute) external _abs"),
+        (
+            "_habs",
+            "0000000000005678 (absolute) non-external (was a private external) _habs",
+        ),
+        ("_labs", "0000000000009abc (absolute) non-external _labs"),
+    ] {
+        assert!(
+            symbols.lines().any(|l| l.trim() == line),
+            "{name} is not listed as `{line}`:\n{symbols}"
+        );
+    }
+}
