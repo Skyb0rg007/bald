@@ -12,7 +12,7 @@ use bald_macho::{
     LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH, X86_64_RELOC_BRANCH,
     X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_TLV,
 };
-use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId};
+use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, OutputSectionId};
 use bald_macho_names::NameId;
 
 const PAGEZERO_SIZE: u64 = 0x1_0000_0000;
@@ -681,6 +681,10 @@ pub struct Imports {
     /// Such a slot holds the symbol's linked address and is rebased rather
     /// than bound.
     pub local_got: FxHashMap<NameId, u64>,
+    /// `local_got` and `tlv` slots of non-external symbols, by the symbol:
+    /// two objects' locals may share a name, but not a slot.
+    pub local_got_symbol: FxHashMap<InputSymbolId, u64>,
+    pub tlv_symbol: FxHashMap<InputSymbolId, u64>,
 }
 
 /// How an import is referenced: a call needs a stub, a GOT load needs a slot.

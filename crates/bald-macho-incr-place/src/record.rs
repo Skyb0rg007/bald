@@ -111,6 +111,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
                     .got
                     .values()
                     .chain(link.imports.local_got.values())
+                    .chain(link.imports.local_got_symbol.values())
                     .copied())
                 .collect(),
                 8,

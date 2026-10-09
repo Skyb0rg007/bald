@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 use crate::addresses::ResolvedAddresses;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_macho_core::MachoPlacements;
-use bald_macho_ids::{DylibOrdinal, OutputSectionId, TlvpSlotId};
+use bald_macho_ids::{DylibOrdinal, InputSymbolId, OutputSectionId, TlvpSlotId};
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
 use bald_macho_names::{NameId, NameTable, diagnostic_symbol};
 
@@ -48,8 +48,11 @@ pub struct ImageSynthetics<'a> {
     pub got_names: &'a [NameId],
     pub local_got_names: &'a [NameId],
     pub local_got_def: &'a [Option<Def>],
+    /// The non-external symbol each local GOT slot is for.
+    pub local_got_owner: &'a [Option<InputSymbolId>],
     pub tlvp_names: &'a [NameId],
     pub tlvp_local: &'a [Option<Def>],
+    pub tlvp_owner: &'a [Option<InputSymbolId>],
 }
 
 pub struct BuiltImage {
@@ -77,6 +80,21 @@ struct LinkView<'a> {
 impl LinkView<'_> {
     fn address(&self, definition: Def) -> u64 {
         final_addr(self.out_secs, self.placements, self.objects, definition)
+    }
+
+    /// What a slot holds the address of: a non-external symbol's own
+    /// definition, else the name's resolved one, else the referencing
+    /// object's.
+    fn definition(
+        &self,
+        name: NameId,
+        local: Option<Def>,
+        owner: Option<InputSymbolId>,
+    ) -> Option<Def> {
+        if owner.is_some() {
+            return local;
+        }
+        self.globals.get(&name).copied().or(local)
     }
 }
 
@@ -111,8 +129,10 @@ pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
                 got_names,
                 local_got_names,
                 local_got_def,
+                local_got_owner,
                 tlvp_names,
                 tlvp_local,
+                tlvp_owner,
             },
         out_secs,
         addresses,
@@ -159,6 +179,7 @@ pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
             imported_names: got_names,
             local_names: local_got_names,
             local_definitions: local_got_def,
+            owners: local_got_owner,
         },
         addresses.local_got,
         &linked,
@@ -170,7 +191,7 @@ pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
     } = write_tlvp(
         &mut output,
         (synthetic.tlvp, addresses.tlvp),
-        (tlvp_names, tlvp_local),
+        (tlvp_names, tlvp_local, tlvp_owner),
         (import_ordinal, flat_ok),
         &linked,
     );
@@ -352,6 +373,7 @@ struct LocalGotEntries<'a> {
     imported_names: &'a [NameId],
     local_names: &'a [NameId],
     local_definitions: &'a [Option<Def>],
+    owners: &'a [Option<InputSymbolId>],
 }
 
 fn write_local_got(
@@ -368,12 +390,11 @@ fn write_local_got(
     let base_offset =
         linked.out_secs[section.index()].offset as u64 + (entries.imported_names.len() * 8) as u64;
     for (index, name) in entries.local_names.iter().enumerate() {
-        let Some(definition) = linked
-            .globals
-            .get(name)
-            .copied()
-            .or(entries.local_definitions[index])
-        else {
+        let Some(definition) = linked.definition(
+            *name,
+            entries.local_definitions[index],
+            entries.owners[index],
+        ) else {
             continue;
         };
         let address = linked.address(definition);
@@ -391,12 +412,12 @@ struct TlvpFixups {
 fn write_tlvp(
     output: &mut [u8],
     section_and_address: (Option<OutputSectionId>, u64),
-    names_and_definitions: (&[NameId], &[Option<Def>]),
+    names_and_definitions: (&[NameId], &[Option<Def>], &[Option<InputSymbolId>]),
     imports_and_mode: (&FxHashMap<NameId, DylibOrdinal>, bool),
     linked: &LinkView<'_>,
 ) -> TlvpFixups {
     let (section, section_address) = section_and_address;
-    let (names, local_definitions) = names_and_definitions;
+    let (names, local_definitions, owners) = names_and_definitions;
     let (import_ordinal, flat_ok) = imports_and_mode;
     let Some(section) = section else {
         return TlvpFixups {
@@ -409,11 +430,7 @@ fn write_tlvp(
     let mut imports = Vec::new();
     for (index, name) in names.iter().enumerate() {
         let field = (base_offset + (index * 8) as u64) as usize;
-        if let Some(definition) = linked
-            .globals
-            .get(name)
-            .copied()
-            .or(local_definitions[index])
+        if let Some(definition) = linked.definition(*name, local_definitions[index], owners[index])
         {
             let address = linked.address(definition);
             output[field..field + 8].copy_from_slice(&address.to_le_bytes());

@@ -210,6 +210,65 @@ fn subtractor_pairs_with_section_based_ends() {
     }
 }
 
+/// Two objects' non-external symbols of one name, reached through the GOT
+/// or a thread-local pointer, get a slot each: the slot of a local symbol
+/// is its own, not its name's.
+#[test]
+fn same_named_locals_get_their_own_slots() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 cross toolchain unavailable");
+        return;
+    }
+    let t = Md::new();
+    let got = |n: u32| {
+        t.cc(
+            &format!("g{n}.s"),
+            &format!(
+                ".section __TEXT,__text,regular,pure_instructions\n\
+                 .globl _f{n}\n_f{n}:\n adrp x0, _x@GOTPAGE\n\
+                 ldr x0, [x0, _x@GOTPAGEOFF]\n ret\n\
+                 .section __DATA,__data\n_x: .quad {n}\n\
+                 .subsections_via_symbols\n"
+            ),
+        )
+    };
+    let tlv = |n: u32| {
+        t.cc(
+            &format!("t{n}.c"),
+            &format!(
+                "static __thread int counter = {n};\n\
+                 int get{n}(void) {{ return counter; }}\n"
+            ),
+        )
+    };
+    let objects = [got(1), got(2), tlv(1), tlv(2)];
+    let objects: Vec<&std::path::Path> = objects.iter().map(|o| o.as_path()).collect();
+    let dylib = t.link_to_ok(
+        "libslots.dylib",
+        &objects,
+        &["-dylib", "-undefined", "dynamic_lookup"],
+    );
+    let d = std::fs::read(&dylib).unwrap();
+    let symbols = symbol_table(&d);
+    for (slots, name) in [("__got", "_x"), ("__thread_ptrs", "_counter")] {
+        let section = section(&d, slots).unwrap_or_else(|| panic!("no {slots}"));
+        let held: Vec<u64> = (0..section.size as usize / 8)
+            .map(|index| le64(&d, section.file_offset as usize + index * 8))
+            .collect();
+        let mut defined: Vec<u64> = (symbols.iter())
+            .filter(|symbol| symbol.name == name)
+            .map(|symbol| symbol.n_value)
+            .collect();
+        defined.sort_unstable();
+        let mut held_sorted = held.clone();
+        held_sorted.sort_unstable();
+        assert_eq!(
+            held_sorted, defined,
+            "{slots} holds {held:x?}, but the two {name} are at {defined:x?}"
+        );
+    }
+}
+
 /// A GOT slot for a LOCAL definition is filled: an "external" Mach-O
 /// relocation may still name a local symbol.
 #[test]

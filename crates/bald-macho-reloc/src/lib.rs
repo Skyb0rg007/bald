@@ -52,6 +52,29 @@ impl<'a> RelocContext<'a> {
         self.object_names.get(InputSymbolId::new(oi, symbol))
     }
 
+    /// The local GOT (`tlv: false`) or `__thread_ptrs` slot for `symbol`:
+    /// a non-external symbol's own, else the one for its name.
+    #[inline]
+    fn slot(&self, oi: ObjectId, symbol: SymbolId, tlv: bool) -> Option<u64> {
+        let sym = &self.objects[oi.index()].symbols[symbol.index()];
+        let imports = self.imports;
+        if sym.is_defined_sect() && !sym.is_ext() {
+            let id = InputSymbolId::new(oi, symbol);
+            let by_symbol = if tlv {
+                &imports.tlv_symbol
+            } else {
+                &imports.local_got_symbol
+            };
+            return by_symbol.get(&id).copied();
+        }
+        let by_name = if tlv {
+            &imports.tlv
+        } else {
+            &imports.local_got
+        };
+        by_name.get(&self.symbol_name(oi, symbol)).copied()
+    }
+
     /// The name an external symbol binds to when it is undefined here and
     /// one of the image's dylib imports.
     #[inline]
@@ -206,10 +229,7 @@ pub fn apply_relocs_arm64(
             match rtype {
                 ARM64_RELOC_GOT_LOAD_PAGE21
                 | ARM64_RELOC_GOT_LOAD_PAGEOFF12
-                | ARM64_RELOC_POINTER_TO_GOT => imports
-                    .local_got
-                    .get(&context.symbol_name(oi, symbol_id))
-                    .copied(),
+                | ARM64_RELOC_POINTER_TO_GOT => context.slot(oi, symbol_id, false),
                 _ => None,
             }
         } else {
@@ -220,10 +240,7 @@ pub fn apply_relocs_arm64(
         let tlv_target = if is_tlvp_reloc(Arch::Arm64, rtype)
             && let Some(symbol_id) = external_symbol_id
         {
-            imports
-                .tlv
-                .get(&context.symbol_name(oi, symbol_id))
-                .copied()
+            context.slot(oi, symbol_id, true)
         } else {
             None
         };
@@ -459,19 +476,13 @@ pub fn apply_relocs_x86_64(
             && let Some(symbol_id) = external_symbol_id
             && matches!(rtype, X86_64_RELOC_GOT | X86_64_RELOC_GOT_LOAD)
         {
-            import_target = imports
-                .local_got
-                .get(&context.symbol_name(oi, symbol_id))
-                .copied();
+            import_target = context.slot(oi, symbol_id, false);
         }
         // TLV reference resolves to the descriptor's __thread_ptrs slot.
         if rtype == X86_64_RELOC_TLV
             && let Some(symbol_id) = external_symbol_id
         {
-            import_target = imports
-                .tlv
-                .get(&context.symbol_name(oi, symbol_id))
-                .copied();
+            import_target = context.slot(oi, symbol_id, true);
         }
 
         match rtype {

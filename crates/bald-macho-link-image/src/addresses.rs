@@ -5,7 +5,7 @@ use bald_macho_input::MachoObject;
 use bald_macho_reloc_target::final_addr;
 use rustc_hash::FxHashMap;
 
-use bald_macho_ids::OutputSectionId;
+use bald_macho_ids::{InputSymbolId, OutputSectionId};
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
 use bald_macho_names::{NameId, NameTable, diagnostic_symbol};
 
@@ -36,7 +36,10 @@ pub struct AddressImports<'a> {
     pub objc_stub_names: &'a [NameId],
     pub got_names: &'a [NameId],
     pub local_got_names: &'a [NameId],
+    /// The non-external symbol each local GOT slot is for.
+    pub local_got_owner: &'a [Option<InputSymbolId>],
     pub tlvp_names: &'a [NameId],
+    pub tlvp_owner: &'a [Option<InputSymbolId>],
     pub all: rustc_hash::FxHashSet<NameId>,
 }
 
@@ -86,7 +89,9 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
                 objc_stub_names,
                 got_names,
                 local_got_names,
+                local_got_owner,
                 tlvp_names,
+                tlvp_owner,
                 all: import_all,
             },
         symbols:
@@ -123,14 +128,20 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
         imports.got.insert(*name, got + (index * 8) as u64);
     }
     let local_got = got + (got_names.len() * 8) as u64;
-    for (index, name) in local_got_names.iter().enumerate() {
-        imports
-            .local_got
-            .insert(*name, local_got + (index * 8) as u64);
+    for (index, (name, owner)) in local_got_names.iter().zip(local_got_owner).enumerate() {
+        let slot = local_got + (index * 8) as u64;
+        match owner {
+            Some(symbol) => imports.local_got_symbol.insert(*symbol, slot),
+            None => imports.local_got.insert(*name, slot),
+        };
     }
     let tlvp = section_addr(out_secs, synthetic.tlvp);
-    for (index, name) in tlvp_names.iter().enumerate() {
-        imports.tlv.insert(*name, tlvp + (index * 8) as u64);
+    for (index, (name, owner)) in tlvp_names.iter().zip(tlvp_owner).enumerate() {
+        let slot = tlvp + (index * 8) as u64;
+        match owner {
+            Some(symbol) => imports.tlv_symbol.insert(*symbol, slot),
+            None => imports.tlv.insert(*name, slot),
+        };
     }
     imports.names = import_all;
     let section_order = text_out.iter().chain(data_out).copied().collect::<Vec<_>>();
