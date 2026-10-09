@@ -3,7 +3,7 @@
 # Update these pins deliberately; benchmark runs must not follow a moving HEAD.
 set -eu
 REF=${BALD_REFERENCE:-/home/user/reference}
-MOLD_REV=b7d67b020e49dd6df00ccdd2d650df5141a4a914
+MOLD_REV=9fcf4a97d957a44e41f9881dd182dc1c59904ea9
 WILD_REV=6a9928141efe12ecc2a647e44c36913d5903e777
 RELD_REV=f9ca82acd7239999fef18848daa7723ae2ea5cf4
 
