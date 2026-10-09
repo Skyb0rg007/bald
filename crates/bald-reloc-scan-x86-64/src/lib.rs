@@ -24,7 +24,7 @@ use bald_layout_types::ImportKind;
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GotUse, ScanCommonInputs, ScanResult, X86ScanOptions,
     absolute_global, absolute_pc_error, classify_gotpcrel, gotpcrel_relaxable, gottpoff_relaxable,
-    target_of, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form,
+    pic_error, target_of, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_sections};
@@ -260,6 +260,23 @@ impl RelocScan for X86 {
                 );
             }
             match (class >> RK_SHIFT) & RK_MASK {
+                // Nothing could carry it out: the loader may bind the name
+                // elsewhere, and a PLT entry is not the data's address.
+                RK_DIRECT
+                    if s.shared()
+                        && matches!(
+                            s.rtype(),
+                            R_X86_64_PC32 | R_X86_64_PC64 | R_X86_64_PC16 | R_X86_64_PC8
+                        ) =>
+                {
+                    return Err(pic_error(
+                        rtype_name,
+                        s.cx.obj,
+                        s.rtype(),
+                        s.si(),
+                        "cannot bind to a preemptible symbol in a shared library",
+                    ));
+                }
                 RK_DIRECT => out.import(global, ImportKind::Direct),
                 RK_ABSREF => out.import(global, ImportKind::AbsRef),
                 RK_ABSDIRECT if section.writable && s.rtype() == R_X86_64_64 => {

@@ -537,3 +537,37 @@ fn pc_relative_reference_to_absolute_symbol_is_refused_in_pic_output() {
     }
     assert_success(&link("-no-pie", &direct));
 }
+
+/// `leaq dat(%rip)` in a shared library cannot reach a preemptible `dat`:
+/// the loader may bind the name elsewhere, and a PLT entry is not the
+/// data's address. GNU ld and lld refuse; -Bsymbolic binds it locally.
+#[test]
+fn pc_relative_reference_to_preemptible_symbol_is_refused_in_shared_library() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "direct.s",
+        ".text\n.globl f\nf: leaq dat(%rip), %rax\nret\n.data\n.globl dat\ndat: .quad 1\n",
+        &[],
+    );
+    let link = |extra: &[&str]| {
+        Command::new(bald_executable())
+            .args(["-shared", "-o"])
+            .arg(t.path("libdirect.so"))
+            .arg(&object)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let refused = link(&[]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success()
+            && stderr.contains("R_X86_64_PC32 against `dat` cannot bind to a preemptible symbol"),
+        "{stderr}"
+    );
+    assert_success(&link(&["-Bsymbolic"]));
+}
