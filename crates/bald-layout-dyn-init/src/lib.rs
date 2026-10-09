@@ -30,8 +30,8 @@ impl InitFiniLayout {
     }
 }
 
-/// DT_INIT and DT_FINI name the `-init`/`-fini` symbols when given and
-/// defined, else the `.init`/`.fini` sections. ppc64 ELFv1's loader calls
+/// DT_INIT and DT_FINI name the `-init`/`-fini` symbols when given (and are
+/// left out if nothing defines them), else the `.init`/`.fini` sections. ppc64 ELFv1's loader calls
 /// them through descriptors, so there they name `_init`'s and `_fini`'s by
 /// default, as GNU ld and mold do, and never a section, whose first bytes
 /// are code.
@@ -62,9 +62,11 @@ pub fn configure_init_fini(
         )
         .then(|| name.as_bytes().to_vec())
     };
+    // `-init`/`-fini` naming a symbol nothing defines leaves the tag out,
+    // as GNU ld and lld do, rather than falling back to `.init`/`.fini`.
     InitFiniLayout {
-        init: init_sec,
-        fini: fini_sec,
+        init: init_sec.filter(|_| init.is_none()),
+        fini: fini_sec.filter(|_| fini.is_none()),
         init_name: defined_symbol(init),
         fini_name: defined_symbol(fini),
         init_array,
