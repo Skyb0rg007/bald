@@ -58,7 +58,7 @@ use bald_reloc_scan::GF_INTERPOSABLE;
 use bald_reloc_scan_ppc64::{
     TlsForm, gd_form, ie_form, ld_form, marker_insn, pcrel_marker, section_has_tls_markers,
 };
-use bald_resolve_types::Resolution;
+use bald_resolve_types::{Definition, Resolution};
 
 // Fields in the ABI's byte order. A 16-bit field's relocation names the
 // halfword itself — the instruction's first in little-endian, its second in
@@ -204,6 +204,17 @@ impl Section<'_, '_> {
             self.resolution.file_globals[self.job.section.file().index()]
                 [sym - self.obj.first_global]
         })
+    }
+
+    /// Is `sym` defined in the file this section belongs to?
+    fn defined_here(&self, sym: usize) -> bool {
+        match self.global(sym) {
+            None => true,
+            Some(g) => matches!(
+                self.resolution.globals[g.index()].def,
+                Definition::Section(r) if r.file == self.job.section.file()
+            ),
+        }
     }
 
     fn flags(&self, sym: usize) -> u8 {
@@ -646,10 +657,33 @@ fn apply_call<A: Abi>(
         return Err(s.err(rtype, sym, &format!("branch is out of range: {v:#x}")));
     }
     patch::<A>(dst, off, 0x03ff_fffc, v as u32);
-    // A tail call (`b`) has no slot and needs none: the stub saved the r2
-    // its caller's caller will reload.
-    if plan.restore_r2 && off + 8 <= dst.len() && read32::<A>(dst, off + 4) == NOP {
-        write32::<A>(dst, off + 4, A::RESTORE_R2);
+    if !plan.restore_r2 {
+        return Ok(());
+    }
+    let next = (off + 8 <= dst.len()).then(|| read32::<A>(dst, off + 4));
+    match next {
+        // The `nop` compilers leave, and the `cror`s older ones did.
+        Some(NOP | CROR_15 | CROR_31) => write32::<A>(dst, off + 4, A::RESTORE_R2),
+        Some(next) if next == A::RESTORE_R2 => {}
+        // A tail call (`b`) has no slot and needs none: the stub saved the
+        // r2 its caller's caller will reload.
+        _ if read32::<A>(dst, off) & 1 == 0 => {}
+        // Older GCCs call a function recursively without a `nop` even when
+        // it is preemptible; like lld, allow it in the file defining it.
+        _ if s.defined_here(sym) => {}
+        _ => {
+            return Err(s.err(
+                rtype,
+                sym,
+                "is a call that lacks a `nop` after it, so can't restore the TOC \
+                 pointer (r2) the call's stub saves",
+            ));
+        }
     }
     Ok(())
 }
+
+/// `cror 15, 15, 15` and `cror 31, 31, 31`, which GCC once emitted in place
+/// of a call's `nop`.
+const CROR_15: u32 = 0x4def_7b82;
+const CROR_31: u32 = 0x4fff_fb82;

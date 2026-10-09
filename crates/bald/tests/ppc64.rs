@@ -1213,6 +1213,26 @@ fn relocation_fields_that_overflow_are_refused() {
     many("ie_over", "ld 3, SYM@got@tprel(2)", 8300, toc);
 }
 
+/// A call through a PLT stub, which saves r2, must leave the `nop` after it
+/// for the `ld r2, 24(r1)` that restores it: without one the caller runs on
+/// with the callee's TOC pointer, so GNU ld and lld refuse the call. A tail
+/// call needs none, and neither does a recursive call in the file that
+/// defines its callee (older GCCs emit those without one).
+#[test]
+fn calls_through_stubs_need_their_nop() {
+    let Some(p) = setup() else { return };
+    let want = "lacks a `nop` after it";
+    for (name, body, want) in [
+        ("nop", "bl ext\nnop", ""),
+        ("no_nop", "bl ext\nmr 0, 0", want),
+        ("last", "bl ext", want),
+        ("tail", "b ext", ""),
+        ("self", "bl f\nmr 0, 0", ""),
+    ] {
+        link_f(&p, name, body, &["-shared"], want);
+    }
+}
+
 /// A TP- or DTP-relative offset to a variable in a shared library's TLS
 /// block is not a link-time constant: refused, as GNU ld and lld refuse it,
 /// instead of written as an offset into the executable's own block.
