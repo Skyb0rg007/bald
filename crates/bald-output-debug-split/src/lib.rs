@@ -573,6 +573,13 @@ pub fn section<'a>(data: &'a [u8], name: &[u8]) -> Result<Option<(&'a [u8], u64)
     Ok(None)
 }
 
+/// Whether an allocated section of a written image covers `address`.
+pub fn maps_address(data: &[u8], address: u64) -> Result<bool> {
+    Ok(parse(data)?.shdrs.iter().any(|sh| {
+        sh.sh_flags & SHF_ALLOC != 0 && sh.sh_addr <= address && address - sh.sh_addr < sh.sh_size
+    }))
+}
+
 /// Rewrite an image with one non-allocated section added and, optionally,
 /// some dropped. `--gdb-index` uses this to put the index it built from the
 /// finished DWARF back into the file it read.

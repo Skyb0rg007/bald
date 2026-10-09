@@ -437,6 +437,43 @@ fn gdb_index_says_so_when_the_inputs_have_no_pubnames() {
     assert!(dump.contains("[  0]"), "{dump}");
 }
 
+/// `--gdb-index` indexes DWARF 5 `-gsplit-dwarf` skeleton units, whose
+/// header carries a dwo id, and keeps a range that starts at address 0 when
+/// code is placed there (only a discarded function's range is dropped).
+#[test]
+fn gdb_index_reads_split_dwarf5_units_and_code_at_zero() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let flags = [DEBUG_FLAGS, &["-gdwarf-5", "-gsplit-dwarf"]].concat();
+    t.compile("split.c", HELPER_START, &flags);
+    let (exe, out) = t.link(&["--gdb-index"]);
+    assert_success(&out);
+    assert_eq!(run(&exe).status.code(), Some(0));
+    let dump = readelf_stdout(&["--debug-dump=gdb_index"], &exe);
+    let addresses = |dump: &str| -> Vec<String> {
+        dump.lines()
+            .skip_while(|l| !l.starts_with("Address table"))
+            .skip(1)
+            .take_while(|l| !l.starts_with("Symbol table"))
+            .filter(|l| !l.trim().is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(addresses(&dump).len(), 1, "{dump}");
+
+    let mut t = TestDir::new();
+    t.compile("zero.c", HELPER_START, DEBUG_FLAGS);
+    let (exe, out) = t.link(&["--gdb-index", "-Ttext=0"]);
+    assert_success(&out);
+    let dump = readelf_stdout(&["--debug-dump=gdb_index"], &exe);
+    let ranges = addresses(&dump);
+    assert_eq!(ranges.len(), 1, "{dump}");
+    assert!(ranges[0].starts_with("0000000000000000 "), "{dump}");
+}
+
 /// `--gdb-index` reads the DWARF that `--compress-debug-sections` compressed
 /// in the output: the index matches the uncompressed link's.
 #[test]

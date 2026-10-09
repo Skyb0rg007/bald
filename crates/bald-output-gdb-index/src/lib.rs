@@ -39,6 +39,9 @@ pub struct DebugSections<'a> {
     pub types: &'a [u8],
     pub pubnames: &'a [u8],
     pub pubtypes: &'a [u8],
+    /// Code can sit at address 0, so a range starting there is real rather
+    /// than a discarded function's tombstone.
+    pub zero_is_mapped: bool,
 }
 
 /// A unit header, as far as the index cares about it.
@@ -60,6 +63,8 @@ struct Unit {
 }
 
 const DW_UT_TYPE: u8 = 0x02;
+const DW_UT_SKELETON: u8 = 0x04;
+const DW_UT_SPLIT_COMPILE: u8 = 0x05;
 const DW_UT_SPLIT_TYPE: u8 = 0x06;
 
 /// Walk the unit headers of `.debug_info` (or `.debug_types`).
@@ -100,6 +105,10 @@ fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
             addr_size = r.u8()?;
             abbrev_offset = r.offset(offset_size)?;
             type_unit = unit_type == DW_UT_TYPE || unit_type == DW_UT_SPLIT_TYPE;
+            // A -gsplit-dwarf unit names its .dwo by an 8-byte id here.
+            if unit_type == DW_UT_SKELETON || unit_type == DW_UT_SPLIT_COMPILE {
+                r.u64()?;
+            }
         } else {
             abbrev_offset = r.offset(offset_size)?;
             addr_size = r.u8()?;
@@ -152,8 +161,11 @@ fn unit_ranges(sections: &DebugSections<'_>, unit: &Unit) -> Result<Vec<(u64, u6
     let mut high_pc: Option<Value> = None;
     // (is the value an index into the rnglists offset table, the value)
     let mut ranges: Option<(bool, u64)> = None;
-    let mut addr_base = 8u64;
-    let mut rnglists_base = 12u64;
+    // Without DW_AT_addr_base/DW_AT_rnglists_base, the tables start after
+    // the first contribution's header, which a 64-bit unit's makes longer.
+    let dwarf64 = unit.offset_size == 8;
+    let mut addr_base = if dwarf64 { 16 } else { 8 };
+    let mut rnglists_base = if dwarf64 { 20 } else { 12 };
     for spec in attrs {
         let value = read_form(
             &mut r,
@@ -582,9 +594,13 @@ pub fn prepare<'a>(
                 .map(|(i, unit)| -> Result<Vec<(u64, u64, u32)>> {
                     let mut ranges = unit_ranges(sections, unit)?;
                     // Drop tombstones. A range naming a discarded section is
-                    // relocated to zero (GNU) or all ones (LLVM).
+                    // relocated to zero (GNU) or all ones (LLVM); zero is a
+                    // real address when the image maps it.
                     ranges.retain(|&(low, high)| {
-                        low != 0 && low != u64::MAX && low != u64::MAX - 1 && high > low
+                        (low != 0 || sections.zero_is_mapped)
+                            && low != u64::MAX
+                            && low != u64::MAX - 1
+                            && high > low
                     });
                     // Coalesce ranges which layout made contiguous. A -O0 C++
                     // unit can otherwise contribute hundreds of entries.

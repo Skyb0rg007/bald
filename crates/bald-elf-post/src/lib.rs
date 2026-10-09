@@ -56,7 +56,7 @@ fn index_sources(image: &[u8]) -> Result<[Cow<'_, [u8]>; 8]> {
 
 fn build_gdb_index<'a>(
     diagnostics: &Diagnostics,
-    sources: &'a [Cow<'a, [u8]>; 8],
+    (sources, zero_is_mapped): (&'a [Cow<'a, [u8]>; 8], bool),
     input_pubs: Option<&InputPubs<'a>>,
     size_hint: &(dyn Fn(usize) + Sync),
 ) -> Result<Option<gdb_index::Index<'a>>> {
@@ -79,6 +79,7 @@ fn build_gdb_index<'a>(
         types,
         pubnames,
         pubtypes,
+        zero_is_mapped,
     };
     if sections.info.is_empty() {
         diagnostics.warn(format_args!(
@@ -155,7 +156,8 @@ fn add_gdb_index_in_place(
         }
     };
     let sources = index_sources(&image)?;
-    let built = build_gdb_index(diagnostics, &sources, input_pubs, &size_hint);
+    let mapped = debug_split::maps_address(&image, 0)?;
+    let built = build_gdb_index(diagnostics, (&sources, mapped), input_pubs, &size_hint);
     // The prepared pages stay in the page cache; the index is written to
     // them through the tail mapping below.
     if let Some((control, _, _, _, preparing)) = prepared {
@@ -325,8 +327,16 @@ pub fn post_process_debug(
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
     let mut rewritten = false;
     if add_gdb_index
-        && let Some(index) = build_gdb_index(diagnostics, &index_sources(&image)?, None, &|_| {})?
-            .map(gdb_index::Index::into_vec)
+        && let Some(index) = build_gdb_index(
+            diagnostics,
+            (
+                &index_sources(&image)?,
+                debug_split::maps_address(&image, 0)?,
+            ),
+            None,
+            &|_| {},
+        )?
+        .map(gdb_index::Index::into_vec)
     {
         image = debug_split::add_section(&image, GDB_INDEX_REPLACES, b".gdb_index", &index)?;
         rewritten = true;
