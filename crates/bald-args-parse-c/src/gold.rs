@@ -95,9 +95,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--section-ordering-file"
         | "--weak-unresolved-symbols"
         | "--strip-debug-gdb"
-        | "--strip-debug-non-line"
-        | "--emit-stub-syms"
-        | "--no-emit-stub-syms" => bail!(
+        | "--strip-debug-non-line" => bail!(
             "{arg} is not implemented: a linker script's SECTIONS orders output \
                  sections, --unresolved-symbols decides what an unresolved reference \
                  does, and bald's --strip-debug is all-or-nothing"
@@ -116,24 +114,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             "--bss-plt is not implemented: bald writes only the secure PLT, whose \
                  `.plt` holds no code the loader patches"
         ),
-        "--plt-align"
-        | "--plt-localentry"
-        | "--no-plt-localentry"
-        | "--plt-static-chain"
-        | "--no-plt-static-chain"
-        | "--plt-thread-safe"
-        | "--no-plt-thread-safe"
-        | "--stub-group-multi"
-        | "--no-stub-group-multi"
-        | "--toc-sort"
-        | "--no-toc-sort"
-        | "--tls-optimize"
-        | "--no-tls-optimize"
-        | "--tls-get-addr-optimize"
-        | "--no-tls-get-addr-optimize"
-        | "--text-reorder"
-        | "--no-text-reorder" => return super::powerpc_option(arg),
-        s if s.starts_with("--plt-align=") => return super::powerpc_option(s),
+
         // --add-needed is --copy-dt-needed-entries under gold's name, and
         // gets the same warning rather than silence.
         "--add-needed" => diagnostics.warn(format_args!(

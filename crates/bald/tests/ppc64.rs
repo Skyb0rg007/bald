@@ -1351,3 +1351,26 @@ fn power10_initial_exec_add_into_another_register_moves_the_address() {
     let exe = p.build("ie_mr", GCC, &["-O2", "-mcpu=power10"], &[&main, &get]);
     assert_eq!(p.run(&exe).0, Some(77));
 }
+
+/// GNU ld's PowerPC tuning options change nothing bald writes and are
+/// accepted; those asking for stub code bald does not have are refused
+/// with a reason.
+#[test]
+fn powerpc_options_are_accepted_or_refused_with_a_reason() {
+    let Some(p) = setup() else { return };
+    for option in [
+        "--no-tls-get-addr-optimize",
+        "--tls-get-addr-optimize",
+        "--no-toc-optimize",
+        "--no-plt-align",
+        "--plt-align=5",
+        "--no-multi-toc",
+        "--no-toc-sort",
+        "--emit-stub-syms",
+        "--power10-stubs=auto",
+        "--no-plt-thread-safe",
+    ] {
+        link_f(&p, "opt", "bl ext\nnop", &["-shared", option], "");
+    }
+    link_f(&p, "chain", "nop", &["--plt-static-chain"], "static chain");
+}

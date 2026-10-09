@@ -23,12 +23,60 @@ use bald_args_values::{
     parse_u64, push_defsym,
 };
 
-/// Refuse a PowerPC-only option by name.
+/// GNU ld's PowerPC options: those that tune stub layout, name symbols, or
+/// turn optimizations bald does not do (or need not do) on or off are
+/// accepted and change nothing; those that ask for code bald's stubs do not
+/// have are refused. `Ok(false)` for any other option.
 fn powerpc_option(arg: &str) -> Result<bool> {
-    bail!(
-        "{arg} is not implemented: it is a PowerPC option, and bald targets \
-         x86-64, aarch64 and riscv64"
-    )
+    match arg {
+        "--plt-align"
+        | "--no-plt-align"
+        | "--plt-localentry"
+        | "--no-plt-localentry"
+        | "--no-plt-static-chain"
+        | "--no-plt-thread-safe"
+        | "--stub-group-multi"
+        | "--no-stub-group-multi"
+        | "--toc-sort"
+        | "--no-toc-sort"
+        | "--no-multi-toc"
+        | "--tls-optimize"
+        | "--no-tls-optimize"
+        | "--tls-get-addr-optimize"
+        | "--no-tls-get-addr-optimize"
+        | "--no-tls-get-addr-regsave"
+        | "--toc-optimize"
+        | "--no-toc-optimize"
+        | "--pcrel-optimize"
+        | "--no-pcrel-optimize"
+        | "--inline-optimize"
+        | "--no-inline-optimize"
+        | "--text-reorder"
+        | "--no-text-reorder"
+        | "--save-restore-funcs"
+        | "--emit-stub-syms"
+        | "--no-emit-stub-syms"
+        | "--power10-stubs"
+        | "--no-power10-stubs" => Ok(true),
+        s if s.starts_with("--plt-align=") || s.starts_with("--power10-stubs=") => Ok(true),
+        "--plt-static-chain" => bail!(
+            "--plt-static-chain is not implemented: bald's PowerPC PLT stubs do not \
+             load r11, the static chain"
+        ),
+        "--plt-thread-safe" => bail!(
+            "--plt-thread-safe is not implemented: bald's PowerPC PLT stubs are the \
+             plain form; link with -z now for calls that are safe to bind concurrently"
+        ),
+        "--tls-get-addr-regsave" => bail!(
+            "--tls-get-addr-regsave is not implemented: bald's __tls_get_addr calls \
+             go through the ordinary PLT stub"
+        ),
+        "--no-save-restore-funcs" => bail!(
+            "--no-save-restore-funcs is not implemented: bald provides the PowerPC \
+             register save and restore routines a link needs"
+        ),
+        _ => Ok(false),
+    }
 }
 
 pub struct State<'state, 'arg> {

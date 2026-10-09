@@ -37,13 +37,6 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
         }
         // 32-bit ARM: bald's thunks are position-independent already.
         "--pic-veneer" => Ok(true),
-        "--power10-stubs"
-        | "--no-power10-stubs"
-        | "--toc-optimize"
-        | "--no-toc-optimize"
-        | "--pcrel-optimize"
-        | "--no-pcrel-optimize" => super::powerpc_option(arg),
-        s if s.starts_with("--power10-stubs=") => super::powerpc_option(s),
-        _ => Ok(false),
+        _ => super::powerpc_option(arg),
     }
 }
