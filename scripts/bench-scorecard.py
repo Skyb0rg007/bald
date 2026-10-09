@@ -323,8 +323,9 @@ def host_controls() -> dict:
 
 
 def parent_cgroup() -> Path:
-    rel = Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1].lstrip("/")
-    parent = Path("/sys/fs/cgroup") / rel
+    parent = bench_manifest.current_cgroup()
+    if parent is None:
+        raise SystemExit("scorecard: cgroup v2 is required")
     needed = ("cgroup.procs", "cpu.stat")
     missing = [name for name in needed if not (parent / name).exists()]
     if missing or not os.access(parent, os.W_OK):

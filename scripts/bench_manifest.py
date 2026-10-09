@@ -262,6 +262,16 @@ def changed_file_identities(
     return changed
 
 
+def cgroup2_root() -> Path:
+    """Return the cgroup v2 mount: /sys/fs/cgroup on a unified host, or the
+    `unified` hierarchy that hybrid (v1 controllers) hosts mount beneath it."""
+    root = Path("/sys/fs/cgroup")
+    hybrid = root / "unified"
+    if not (root / "cgroup.procs").exists() and (hybrid / "cgroup.procs").exists():
+        return hybrid
+    return root
+
+
 def current_cgroup() -> Path | None:
     """Return this process's unified cgroup directory when cgroup v2 exists."""
     try:
@@ -272,7 +282,7 @@ def current_cgroup() -> Path | None:
     except (OSError, StopIteration):
         return None
     relative = entry.partition("::")[2].lstrip("/")
-    return Path("/sys/fs/cgroup") / relative
+    return cgroup2_root() / relative
 
 
 def cgroup_cpu_usec(cgroup: str | os.PathLike[str]) -> tuple[int, int, int]:
@@ -308,7 +318,7 @@ def linux_host_controls(cgroup: Path | None = None) -> dict[str, object]:
             return None
 
     cgroup_chain = []
-    root = Path("/sys/fs/cgroup")
+    root = cgroup2_root()
     current = cgroup.resolve() if cgroup is not None else None
     while current is not None:
         values = {
