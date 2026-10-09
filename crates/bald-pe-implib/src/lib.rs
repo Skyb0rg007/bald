@@ -11,7 +11,8 @@ use bald_coff_archive::{
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
 };
-use bald_pe_write_types::ExportSymbol;
+use bald_pe_write_types::{ExportSymbol, kill_at};
+use std::collections::HashSet;
 
 pub fn definition_file(dll_name: &str, exports: &[ExportSymbol]) -> Vec<u8> {
     let mut out = format!("LIBRARY {dll_name}\nEXPORTS\n");
@@ -40,18 +41,24 @@ pub fn definition_file(dll_name: &str, exports: &[ExportSymbol]) -> Vec<u8> {
 /// The symbol an import library offers for `export`: on i386 the C name
 /// with its leading underscore, which the member's NOPREFIX name type takes
 /// off again for the loader (`_add` imports `add`, `_mul@8` imports
-/// `mul@8`). C++ (`?`) and fastcall (`@`) names are decorated already.
-fn import_symbol(machine: u16, export: &ExportSymbol) -> (String, u16) {
+/// `mul@8`). C++ (`?`) and fastcall (`@`) names are decorated already, as
+/// are lld-link's MSVC stdcall exports (`_mul@8` imports `_mul@8`).
+fn import_symbol(machine: u16, export: &ExportSymbol, names: &HashSet<&str>) -> (String, u16) {
     let name = &export.name;
-    if machine != IMAGE_FILE_MACHINE_I386 || name.starts_with(['?', '@']) {
+    if machine != IMAGE_FILE_MACHINE_I386
+        || name.starts_with(['?', '@'])
+        || (name.starts_with('_') && name.contains('@') && export.symbol.as_ref() == Some(name))
+    {
         return (name.clone(), IMPORT_NAME_NAME);
     }
-    // `--kill-at`: the stdcall symbol, its decoration undone for the loader.
-    if let Some(symbol) = &export.symbol
-        && let Some(base) = symbol.strip_prefix('_')
-        && base.split_once('@').is_some_and(|(plain, _)| plain == name)
-    {
-        return (symbol.clone(), IMPORT_NAME_UNDECORATE);
+    // `--kill-at`: the stdcall or fastcall symbol, its decoration undone for
+    // the loader. An `--add-stdcall-alias` alias, whose decorated name is
+    // exported too, is the plain C name's.
+    if let Some(symbol) = &export.symbol {
+        let c_name = symbol.strip_prefix('_').unwrap_or(symbol);
+        if kill_at(c_name) == Some(name.as_str()) && !names.contains(c_name) {
+            return (symbol.clone(), IMPORT_NAME_UNDECORATE);
+        }
     }
     (format!("_{name}"), IMPORT_NAME_NOPREFIX)
 }
@@ -69,9 +76,10 @@ pub fn import_library(machine: u16, dll_name: &str, exports: &[ExportSymbol]) ->
         bail!("PE import-library DLL name contains a NUL byte");
     }
     let public: Vec<&ExportSymbol> = exports.iter().filter(|symbol| !symbol.private).collect();
+    let exported: HashSet<&str> = public.iter().map(|symbol| symbol.name.as_str()).collect();
     let names: Vec<(String, u16)> = public
         .iter()
-        .map(|symbol| import_symbol(machine, symbol))
+        .map(|symbol| import_symbol(machine, symbol, &exported))
         .collect();
     let members: Vec<Vec<u8>> = public
         .iter()

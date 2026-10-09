@@ -79,6 +79,21 @@ pub struct StdcallExports {
     /// `--enable-stdcall-fixup` (the default): an export of `name` may
     /// name the only `_name@N` defined.
     pub fixup: bool,
+    /// lld-link: `/EXPORT:` directives name symbols as MSVC writes them
+    /// (`_add`, `_mul@8`), and the export is lld-link's undecorate() of it.
+    pub msvc: bool,
+}
+
+/// GNU ld's `--kill-at` name of a stdcall or fastcall C name (`mul@8` and
+/// `@fm@8` are `mul` and `fm`, pe-dll.c's `lead_at`); C++ names and names
+/// without an `@N` suffix have none.
+pub fn kill_at(name: &str) -> Option<&str> {
+    if name.starts_with('?') {
+        return None;
+    }
+    let (plain, size) = name.strip_prefix('@').unwrap_or(name).rsplit_once('@')?;
+    (!plain.is_empty() && !size.is_empty() && size.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(plain)
 }
 
 impl Default for StdcallExports {
@@ -87,6 +102,7 @@ impl Default for StdcallExports {
             kill_at: false,
             add_alias: false,
             fixup: true,
+            msvc: false,
         }
     }
 }
@@ -105,4 +121,18 @@ pub struct ExportSymbol {
     pub private: bool,
     /// Loader destination for a forwarded export (`MODULE.symbol`).
     pub forwarder: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kill_at;
+
+    #[test]
+    fn kill_at_drops_stdcall_and_fastcall_decoration() {
+        assert_eq!(kill_at("mul@8"), Some("mul"));
+        assert_eq!(kill_at("@fm@8"), Some("fm"));
+        assert_eq!(kill_at("add"), None);
+        assert_eq!(kill_at("?f@@YAXXZ"), None);
+        assert_eq!(kill_at("a@b"), None);
+    }
 }

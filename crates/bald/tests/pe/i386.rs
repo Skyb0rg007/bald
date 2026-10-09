@@ -319,3 +319,67 @@ fn an_i386_load_configuration_finds_the_decorated_guard_symbols() {
         assert_eq!(fields(&ours), fields(&theirs), "{flags:?}");
     }
 }
+
+/// MSVC's `dllexport` directives name the decorated symbols (`/EXPORT:_add`,
+/// `/EXPORT:_mul@8`). lld-link exports `add` but `_mul@8` whole, and its
+/// import library offers `_add` through `__imp__add`.
+#[test]
+fn msvc_export_directives_export_lld_link_names() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let library = t.cc_flags(
+        TARGET,
+        "ex.c",
+        "__declspec(dllexport) int add(int a, int b) { return a + b; }\n\
+         __declspec(dllexport) int __stdcall mul(int a, int b) { return a * b; }\n\
+         __declspec(dllexport) int __fastcall fm(int a, int b) { return a - b; }\n",
+        &[],
+    );
+    let flags = ["/dll", "/noentry", "/safeseh:no"];
+    let dll = bald_link(
+        &t,
+        "ex.dll",
+        &[
+            &flags[..],
+            &[&format!("/implib:{}", t.path("ex.lib").display())],
+        ]
+        .concat(),
+        &[&library],
+    );
+    let theirs = t.path("theirs.dll");
+    run(Command::new("lld-link")
+        .args(["/nodefaultlib"])
+        .args(flags)
+        .arg(format!("/out:{}", theirs.display()))
+        .arg(format!("/implib:{}", t.path("theirs.lib").display()))
+        .arg(&library));
+    let exports = |image: &Path| {
+        readobj(&["--coff-exports"], image)
+            .lines()
+            .filter(|line| line.contains("Name:"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(exports(&dll), exports(&theirs));
+    let client = t.cc_flags(
+        TARGET,
+        "use.c",
+        "__declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
+         __declspec(dllimport) int add(int, int);\n\
+         __declspec(dllimport) int __stdcall mul(int, int);\n\
+         __declspec(dllimport) int __fastcall fm(int, int);\n\
+         void __cdecl entry(void) { ExitProcess(add(2, 3) + mul(4, 5) + fm(9, 1)); }\n",
+        &[],
+    );
+    let image = bald_link(
+        &t,
+        "use.exe",
+        &["/entry:entry", "/safeseh:no"],
+        &[&client, &t.path("ex.lib"), Path::new(KERNEL32)],
+    );
+    if let Some(code) = exit_code(&t, &image) {
+        assert_eq!(code, 33);
+    }
+}

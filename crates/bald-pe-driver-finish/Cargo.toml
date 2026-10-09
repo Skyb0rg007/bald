@@ -26,6 +26,7 @@ bald-pe-pdb = { path = "../bald-pe-pdb" }
 bald-pe-resources = { path = "../bald-pe-resources" }
 bald-pe-write-link = { path = "../bald-pe-write-link" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
 bald-timing = { path = "../bald-timing" }
 anyhow.workspace = true
 rayon.workspace = true

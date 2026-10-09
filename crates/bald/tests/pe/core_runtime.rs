@@ -556,8 +556,12 @@ fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
             .output()
             .is_ok_and(|o| o.status.success())
     };
-    if !have(gcc) || !have("i686-w64-mingw32-objdump") || (cfg!(not(windows)) && !have("wine")) {
-        eprintln!("skipping: i686 mingw-w64 and/or a PE runner not installed");
+    if !have(gcc)
+        || !have("i686-w64-mingw32-objdump")
+        || !have("llvm-nm")
+        || (cfg!(not(windows)) && !have("wine"))
+    {
+        eprintln!("skipping: i686 mingw-w64, llvm-nm and/or a PE runner not installed");
         return;
     }
     // GNU ld's i386 DLL: exports under C names (`add`, not `_add`), stdcall
@@ -568,13 +572,14 @@ fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
     std::fs::write(
         t.path("nd.c"),
         "int add(int a, int b) { return a + b; }\nint __stdcall mul(int a, int b) { return a * b; }\n\
-         int counter = 7;\n",
+         int __fastcall fm(int a, int b) { return a - b; }\nint counter = 7;\n",
     )
     .unwrap();
     std::fs::write(
         t.path("un.c"),
-        "#include <stdio.h>\nint add(int, int);\nint __stdcall mul(int, int);\nextern int counter;\n\
-         int main(void) { printf(\"%d %d %d\\n\", add(2, 3), mul(4, 5), counter); return 0; }\n",
+        "#include <stdio.h>\nint add(int, int);\nint __stdcall mul(int, int);\n\
+         int __fastcall fm(int, int);\nextern int counter;\n\
+         int main(void) { printf(\"%d %d %d %d\\n\", add(2, 3), mul(4, 5), fm(9, 1), counter); return 0; }\n",
     )
     .unwrap();
     run(Command::new(gcc)
@@ -600,11 +605,24 @@ fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
         gcc_link_with_bald(gcc, t.dir.path(), &args);
         exports(name)
     };
-    assert_eq!(dll(&[], "plain.dll"), ["add", "counter", "mul@8"]);
+    assert_eq!(dll(&[], "plain.dll"), ["@fm@8", "add", "counter", "mul@8"]);
+    // Fastcall's leading `@` goes with the `@N`, as GNU ld's lead_at has it;
+    // the aliases' import symbols are the plain C names'.
     assert_eq!(
-        dll(&["-Wl,--add-stdcall-alias"], "alias.dll"),
-        ["add", "counter", "mul", "mul@8"]
+        dll(
+            &["-Wl,--add-stdcall-alias", "-Wl,--out-implib,libalias.a"],
+            "alias.dll"
+        ),
+        ["@fm@8", "add", "counter", "fm", "mul", "mul@8"]
     );
+    let symbols = run(Command::new("llvm-nm").arg(t.path("libalias.a")));
+    let mut defined: Vec<&str> = symbols
+        .lines()
+        .filter_map(|line| line.strip_prefix("00000000 T "))
+        .filter(|name| !name.starts_with("__imp_"))
+        .collect();
+    defined.sort_unstable();
+    assert_eq!(defined, ["@fm@8", "_add", "_fm", "_mul", "_mul@8"]);
     let out = Command::new("i686-w64-mingw32-objdump")
         .arg("-p")
         .arg(t.path("plain.dll"))
@@ -616,7 +634,7 @@ fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
     );
     assert_eq!(
         dll(&["-Wl,--kill-at", "-Wl,--out-implib,libnd.dll.a"], "nd.dll"),
-        ["add", "counter", "mul"]
+        ["add", "counter", "fm", "mul"]
     );
     gcc_link_with_bald(gcc, t.dir.path(), &["un.o", "-L.", "-lnd", "-o", "un.exe"]);
     let out = pe_command(&t.path("un.exe"))
@@ -625,7 +643,7 @@ fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
         .current_dir(t.dir.path())
         .output()
         .unwrap();
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "5 20 7\r\n");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "5 20 8 7\r\n");
 }
 
 /// The `.debug_*` section names and COFF symbol count of `image`.
