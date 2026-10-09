@@ -15,6 +15,7 @@
 #   AR   $BENCH/archive-density 1200-member archive at 1/25/100% extraction
 #   CSEC $BENCH/custom-sections  one object with 12,288 custom output sections
 #   DSO  $BENCH/dso-rel   400 PIC C objects linked as a shared library
+#   RG   $BENCH/rg/run-with  ripgrep release link captured by Wild (held out)
 #   W6   $BENCH/mold-link.rsp     mold self-link (real 700-object link)
 #   W8   $BENCH/mold-fs-link.rsp  same + --gc-sections
 #   refs $BENCH/refs/     bald reference outputs for byte-identity checks
@@ -376,6 +377,33 @@ if missing:
 open(f"{rgd}/link.rsp", "w").write("\n".join(out) + "\n")
 print(f"==> W10: {len(out)} args, {len(os.listdir(rgd + '/obj'))} objects under {rgd}")
 PYEOF
+fi
+
+# --- RG: ripgrep release link (scorecard rust-release, held out) ----------
+# bench-scorecard.py replays a Wild WILD_SAVE_BASE capture of ripgrep's
+# release link from $BENCH/rg/run-with. The capture copies every input under
+# its own directory and addresses them through $D, so it survives the build
+# tree it came from; only the final binary's link (the largest object set)
+# is kept.
+WILD_REF="$REF/wild/target/release/wild"
+if [ -d "$REF/ripgrep" ] && [ -x "$WILD_REF" ] && [ ! -f "$BENCH/rg/run-with" ]; then
+    log "RG: capturing the ripgrep release link with Wild"
+    RG_SAVE="$BENCH/rg-save"
+    RG_TARGET="$REF/ripgrep/target-rg-capture"
+    rm -rf "$RG_SAVE" "$RG_TARGET"
+    ( cd "$REF/ripgrep" &&
+      PATH="$(dirname "$WILD_REF"):$PATH" \
+      RUSTFLAGS="-Clinker=clang -Clink-arg=--ld-path=wild" \
+      WILD_SAVE_BASE="$RG_SAVE/link" CARGO_TARGET_DIR="$RG_TARGET" \
+      cargo build --release >/dev/null 2>&1 )
+    RG_CAPTURE="$(for d in "$RG_SAVE"/link/*/; do
+                      [ -f "$d/run-with" ] || continue
+                      echo "$(grep -c '\.rcgu\.o\|\.rlib' "$d/run-with" || true) $d"
+                  done | sort -rn | head -1 | cut -d' ' -f2)"
+    [ -n "$RG_CAPTURE" ] || { echo "RG: no captured link" >&2; exit 1; }
+    mv "$RG_CAPTURE" "$BENCH/rg"
+    rm -rf "$RG_SAVE" "$RG_TARGET"
+    log "RG: $(grep -c '\.rcgu\.o\|\.rlib' "$BENCH/rg/run-with") objects and archives under $BENCH/rg"
 fi
 
 # --- W6 / W8: mold self-link response files -------------------------------

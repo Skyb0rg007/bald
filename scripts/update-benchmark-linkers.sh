@@ -5,6 +5,8 @@ set -eu
 REF=${BALD_REFERENCE:-/home/user/reference}
 MOLD_REV=9fcf4a97d957a44e41f9881dd182dc1c59904ea9
 WILD_REV=6a9928141efe12ecc2a647e44c36913d5903e777
+# ripgrep is a workload, not a linker: the W10 and rust-release links.
+RIPGREP_REV=af60c2de9d85e7f3d81c78601669468cf02dabab  # 15.1.0
 
 checkout() {
     name=$1 url=$2 revision=$3
@@ -28,3 +30,4 @@ checkout() {
 mkdir -p "$REF"
 checkout mold https://github.com/rui314/mold.git "$MOLD_REV"
 checkout wild https://github.com/wild-linker/wild.git "$WILD_REV"
+checkout ripgrep https://github.com/BurntSushi/ripgrep.git "$RIPGREP_REV"
