@@ -474,3 +474,49 @@ fn emitted_relocations_pin_their_offsets() {
     );
     relink(&t, &[], "patch");
 }
+
+/// A FIFO output is written through; with the cache on, the link must not
+/// reopen it afterwards to prove or snapshot it, which would block forever.
+#[cfg(unix)]
+#[test]
+fn cached_links_to_a_fifo_finish() {
+    if skip() {
+        return;
+    }
+    let t = two_objects(&[]);
+    let fifo = t.path("out.pipe");
+    if !Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        eprintln!("skipping: mkfifo unavailable");
+        return;
+    }
+    for _ in 0..2 {
+        let reader = std::thread::spawn({
+            let fifo = fifo.clone();
+            move || std::fs::read(fifo).unwrap()
+        });
+        let mut child = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .env("BALD_CACHE", t.path("pipe.cache"))
+            .args(["--wasm", "--no-entry", "-o"])
+            .arg(&fifo)
+            .args(&t.inputs)
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() > deadline {
+                let _ = child.kill();
+                panic!("link to a FIFO hung");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert!(status.success());
+        assert!(reader.join().unwrap().starts_with(b"\0asm"));
+    }
+}
