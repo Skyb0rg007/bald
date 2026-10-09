@@ -117,7 +117,10 @@ pub fn parse(changed: &[Changed]) -> Result<Vec<MachoObject<'static>>, Refusal> 
 }
 
 /// `old_bytes(address, len)` reads the image as it is; `new_imports` are
-/// the dylib ordinals of names the image does not import yet.
+/// the dylib ordinals of names the image does not import yet; `linker_held`
+/// says whether the image's own tables name a global's address (its entry
+/// point, its `-init`), which a patch does not rewrite.
+#[expect(clippy::too_many_arguments)]
 pub fn prepare(
     changed: &[Changed],
     parsed: Vec<MachoObject<'static>>,
@@ -126,6 +129,7 @@ pub fn prepare(
     old_bytes: &dyn Fn(u64, usize) -> Option<Vec<u8>>,
     new_imports: &FxHashMap<String, i64>,
     removed: &[usize],
+    linker_held: &dyn Fn(&str) -> bool,
 ) -> Result<Mini, Refusal> {
     let mut objects = parsed;
     if split.all {
@@ -556,12 +560,15 @@ pub fn prepare(
                     slot,
                     out_sec: out as u32,
                     pinned,
+                    // The copy folded into its old self still lands here.
+                    shared: reuse.is_some_and(|(changed, index)| old_atoms[changed][index].shared),
                 },
             ));
         }
     }
-    // A name an unchanged object uses, or that a GOT slot holds, keeps its
-    // address: those references are not revisited. A function that must
+    // A name an unchanged object uses, that a GOT slot holds, or that the
+    // linker's own tables name, keeps its address: those references are not
+    // revisited. A function that must
     // move leaves a thunk there, which every reference but a direct call
     // from its own object then takes, so that its address stays one.
     let mut thunks = Vec::new();
@@ -575,7 +582,10 @@ pub fn prepare(
         let global = state.global_at(index);
         let exported_weak =
             split.weak_exports && weak.chosen.contains(&name) && !weak.hidden.contains(&name);
-        let held = used(index) || local_got.contains_key(global.name) || exported_weak;
+        let held = used(index)
+            || local_got.contains_key(global.name)
+            || exported_weak
+            || linker_held(global.name);
         let addr = bald_macho_reloc_target::final_addr(&out_secs, &placements, &objects, def);
         // A name dead stripping dropped had no live reference to keep.
         if !held || addr == global.addr || global.addr == 0 {

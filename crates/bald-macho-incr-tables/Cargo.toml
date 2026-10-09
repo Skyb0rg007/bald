@@ -15,6 +15,7 @@ bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-incr-image = { path = "../bald-macho-incr-image" }
 bald-macho-incr-thunks = { path = "../bald-macho-incr-thunks" }
 bald-macho-incr-place = { path = "../bald-macho-incr-place" }
+bald-macho-incr-state = { path = "../bald-macho-incr-state" }
 bald-macho-link-util = { path = "../bald-macho-link-util" }
 bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-unwind = { path = "../bald-macho-unwind" }

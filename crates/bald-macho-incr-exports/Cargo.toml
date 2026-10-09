@@ -1,0 +1,15 @@
+[package]
+name = "bald-macho-incr-exports"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-dyld = { path = "../bald-macho-dyld" }
+bald-macho-exports = { path = "../bald-macho-exports" }
+bald-macho-incr-place = { path = "../bald-macho-incr-place" }
+bald-macho-incr-state = { path = "../bald-macho-incr-state" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

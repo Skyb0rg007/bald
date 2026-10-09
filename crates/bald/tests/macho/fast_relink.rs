@@ -5,7 +5,8 @@
 //! must leave exactly the bytes a full link writes.
 
 use bald_test_support_macho::macho::{
-    Md, assert_success, can_execute_macho, have_tools, nm_with, run, sdk_path,
+    Md, assert_success, can_execute_macho, exports_text, have_tools, nm_with, objdump, run,
+    sdk_path,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -335,6 +336,16 @@ fn incremental_links_record_where_every_name_is() {
 /// Link `inputs` incrementally to `dir/app`, with chained fixups (a macOS
 /// 14 target) or classic dyld opcodes (no platform version).
 fn link_incremental(p: &Project, inputs: &[&Path], chained: bool) -> (PathBuf, String) {
+    link_incremental_with(p, inputs, chained, &[])
+}
+
+/// [`link_incremental`] with `extra` arguments.
+fn link_incremental_with(
+    p: &Project,
+    inputs: &[&Path],
+    chained: bool,
+    extra: &[&str],
+) -> (PathBuf, String) {
     let out = p.t.path("inc/app");
     std::fs::create_dir_all(p.t.path("inc")).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
@@ -348,6 +359,7 @@ fn link_incremental(p: &Project, inputs: &[&Path], chained: bool) -> (PathBuf, S
         .args(["-lSystem", "-o"])
         .arg(&out)
         .args(inputs)
+        .args(extra)
         .env("BALD_CACHE", p.t.path("inc-cache"))
         .output()
         .unwrap();
@@ -969,4 +981,181 @@ fn a_full_link_refreshes_what_a_null_link_compares() {
     p.settle();
     let scale_o = p.object("scale.c", &scale(1));
     p.relink(&[&main, &scale_o, &offset_o], "122\n");
+}
+
+/// Each exported name and its address, by name.
+fn exports(image: &Path) -> Vec<(String, u64)> {
+    let mut exports: Vec<(String, u64)> = (exports_text(image).lines())
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let address = u64::from_str_radix(words.next()?.strip_prefix("0x")?, 16).ok()?;
+            Some((words.next()?.to_owned(), address))
+        })
+        .collect();
+    exports.sort();
+    exports
+}
+
+/// The external names the symbol table defines, and their addresses.
+fn defined_externals(image: &Path) -> Vec<(String, u64)> {
+    let mut names: Vec<(String, u64)> = (nm_with(&["-g", "--defined-only"], image).lines())
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let address = u64::from_str_radix(words.next()?, 16).ok()?;
+            Some((words.nth(1)?.to_owned(), address))
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// A patch exports the names its objects now define, where they now are,
+/// as a full link would: a new function, one that moved, one gone.
+#[test]
+fn incremental_patches_rewrite_the_export_trie() {
+    let Some(p) = Project::bare() else { return };
+    let main = p.object(
+        "main.c",
+        &MAIN.replace("#include <stdio.h>", "int printf(const char *, ...);"),
+    );
+    let offset_o = p.object("offset.c", &offset(2));
+    let check = |stats: &str, out: &Path, names: &[&str]| {
+        assert!(patched(stats), "{stats}");
+        let exported = exports(out);
+        assert_eq!(exported, defined_externals(out), "{stats}");
+        for name in names {
+            assert!(
+                exported.iter().any(|(export, _)| export == name),
+                "{name} is not exported: {exported:?}"
+            );
+        }
+    };
+    link_incremental(
+        &p,
+        &[&main, &p.object("scale.c", &scale(1)), &offset_o],
+        true,
+    );
+    p.settle();
+    let with_helper = "int helper(int x) { return x * 9; }\n\
+        int scale(int x) { return helper(x) * 3 + 1; }\n";
+    let (out, stats) = link_incremental(
+        &p,
+        &[&main, &p.object("scale.c", with_helper), &offset_o],
+        true,
+    );
+    check(&stats, &out, &["_helper", "_scale"]);
+    // Grown past its slot, `scale` moves; the trie names its new code.
+    p.settle();
+    let mut grown = String::from(
+        "int helper(int x) { return x * 9; }\nint scale(int x) { volatile int a = helper(x);\n",
+    );
+    for _ in 0..60 {
+        grown.push_str("a = a + 1;\n");
+    }
+    grown.push_str("return a; }\n");
+    let (out, stats) =
+        link_incremental(&p, &[&main, &p.object("scale.c", &grown), &offset_o], true);
+    check(&stats, &out, &["_helper", "_scale"]);
+    p.settle();
+    let (out, stats) = link_incremental(
+        &p,
+        &[&main, &p.object("scale.c", &scale(4)), &offset_o],
+        true,
+    );
+    check(&stats, &out, &["_scale"]);
+    assert!(!exports(&out).iter().any(|(name, _)| name == "_helper"));
+}
+
+/// The 32-bit little-endian word at file offset `at`.
+fn word_at(image: &Path, at: u64) -> u32 {
+    let bytes = std::fs::read(image).unwrap();
+    let at = at as usize;
+    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+}
+
+/// Where an arm64 `b` at `at` goes, if `word` is one.
+fn branch_target(at: u64, word: u32) -> Option<u64> {
+    (word & 0xfc00_0000 == 0x1400_0000).then(|| {
+        let offset = (((word & 0x03ff_ffff) << 6) as i32 >> 4) as i64;
+        at.wrapping_add_signed(offset)
+    })
+}
+
+/// The entry point and the `-init` function the image's own tables name
+/// keep reaching their functions when a patch moves them, through the
+/// thunk left at the old address; the rest of the old code traps.
+#[test]
+fn incremental_patches_keep_the_entry_and_init_and_trap_freed_code() {
+    let Some(p) = Project::bare() else { return };
+    const BASE: u64 = 0x1_0000_0000;
+    let body = |steps: usize| {
+        let mut source = String::from(
+            "int printf(const char *, ...);\nint scale(int x) { return x * 3; }\n\
+             int setup(void) { volatile int a = 1;\n",
+        );
+        for _ in 0..steps {
+            source.push_str("a = a + 1;\n");
+        }
+        source.push_str(
+            "return a; }\nint main(int argc, char **argv) { volatile int a = scale(argc);\n",
+        );
+        for _ in 0..steps {
+            source.push_str("a = a * 3;\n");
+        }
+        source.push_str("printf(\"%d\\n\", a); return 0; }\n");
+        source
+    };
+    let init = ["-init", "_setup"];
+    let (out, _) = link_incremental_with(&p, &[&p.object("main.c", &body(1))], true, &init);
+    let entry_of = |image: &Path| {
+        let headers = objdump(&["--macho", "--private-headers"], image);
+        (headers.lines())
+            .find_map(|line| line.trim().strip_prefix("entryoff "))
+            .unwrap()
+            .trim()
+            .parse::<u64>()
+            .unwrap()
+    };
+    let init_of = |image: &Path| {
+        let text = objdump(&["--macho", "-s", "-j", "__init_offsets"], image);
+        let line = (text.lines())
+            .find(|line| line.starts_with(' '))
+            .unwrap()
+            .to_owned();
+        let word = line.split_whitespace().nth(1).unwrap();
+        u64::from(u32::from_str_radix(word, 16).unwrap().swap_bytes())
+    };
+    let (entry, init_at) = (entry_of(&out), init_of(&out));
+    let old_main = bald_test_support_macho::macho::sym_addr(&out, "_main");
+    let old_setup = bald_test_support_macho::macho::sym_addr(&out, "_setup");
+    assert_eq!((BASE + entry, BASE + init_at), (old_main, old_setup));
+    p.settle();
+    let (out, stats) = link_incremental_with(&p, &[&p.object("main.c", &body(80))], true, &init);
+    assert!(patched(&stats), "{stats}");
+    let new_main = bald_test_support_macho::macho::sym_addr(&out, "_main");
+    let new_setup = bald_test_support_macho::macho::sym_addr(&out, "_setup");
+    assert_ne!(
+        (new_main, new_setup),
+        (old_main, old_setup),
+        "nothing moved"
+    );
+    for (offset, target) in [(entry_of(&out), new_main), (init_of(&out), new_setup)] {
+        let at = BASE + offset;
+        let reached = if at == target {
+            Some(target)
+        } else {
+            branch_target(at, word_at(&out, offset))
+        };
+        assert_eq!(
+            reached,
+            Some(target),
+            "{offset:#x} does not reach {target:#x}"
+        );
+    }
+    // `main`'s old code past its thunk traps.
+    if old_main != new_main {
+        for at in (12..64).step_by(4) {
+            assert_eq!(word_at(&out, old_main - BASE + at), 0, "old main + {at}");
+        }
+    }
 }

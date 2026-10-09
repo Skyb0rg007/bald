@@ -1,9 +1,9 @@
 //! Rebuild the link-edit data. The string table leads it in an incremental
 //! image and is only appended to, into zero padding it keeps; the export
-//! trie, which a patch never changes, and the padded function starts follow
-//! it, then the symbol table with the changed objects' entries replaced, and
-//! the small tables. While the names and starts fit their padding, the trie
-//! and the symbol table keep their offsets, and the overlay writes only the
+//! trie, rewritten only when the changed objects' exports change, and the
+//! padded function starts follow it, then the symbol table with the changed
+//! objects' entries replaced, and the small tables. While the names, trie and
+//! starts fit their room, the trie and the symbol table keep their offsets, and the overlay writes only the
 //! pages that change.
 
 use bald_macho::{N_STAB, N_TYPE, Nlist64};
@@ -37,6 +37,8 @@ pub struct SymbolOptions<'a> {
     pub debug_map: bool,
     pub exported: Option<&'a [String]>,
     pub unexported: Option<&'a [String]>,
+    /// `-alias` pairs, (real name, alias).
+    pub aliases: &'a [(String, String)],
 }
 
 /// Where the rebuilt link-edit data ends, 16-aligned: the signature
@@ -138,6 +140,7 @@ pub fn rebuild(
     dyld: &Dyld,
     options: SymbolOptions<'_>,
     slots: &[NewSlots],
+    new_exports: Option<&[u8]>,
 ) -> Result<Tail, String> {
     let base = image.base();
     let symtab = image.symtab;
@@ -319,6 +322,8 @@ pub fn rebuild(
         })
     };
     let (mut new_maps, mut new_locals) = (Vec::new(), Vec::new());
+    // An alias of a changed object's name is defined where that name is.
+    let mut alias_targets: FxHashMap<Vec<u8>, Nlist64> = FxHashMap::default();
     let built: Vec<bald_macho_write::ObjectSymbols> = {
         use rayon::prelude::*;
         (0..mini.objects.len())
@@ -336,9 +341,23 @@ pub fn rebuild(
             (&mut defined, built.defined),
         ] {
             for (name, mut symbol) in entries {
+                if !options.aliases.is_empty()
+                    && symbol.n_type & (N_STAB | bald_macho::N_EXT) == bald_macho::N_EXT
+                {
+                    alias_targets.insert(name.clone(), symbol);
+                }
                 symbol.n_strx = intern(name);
                 target.push(symbol);
             }
+        }
+    }
+    for (real, alias) in options.aliases {
+        if let Some(&symbol) = alias_targets.get(real.as_bytes()) {
+            defined.push(Nlist64 {
+                n_strx: intern(alias.as_bytes().to_vec()),
+                n_desc: 0,
+                ..symbol
+            });
         }
     }
     // New imports join the undefined symbols, at the end so that the
@@ -499,11 +518,10 @@ pub fn rebuild(
         .flatten()
         .copied()
         .collect();
-    // The export trie never changes; it is read only to move it.
-    let (exports_old, exports_len) = match image.dyld_info {
-        Some(info) => (u64::from(info.export.0), info.export.1 as usize),
-        None => (u64::from(image.exports.offset), image.exports.size as usize),
-    };
+    // The export trie: the patch's new one, else the image's, read only to
+    // move it.
+    let (exports_old, exports_len_old) = export_trie(image);
+    let exports_len = new_exports.map_or(exports_len_old, <[u8]>::len);
 
     let (rebase, bind, chained): (&[u8], &[u8], &[u8]) = match dyld {
         Dyld::Chained(chained) => (&[], &[], chained),
@@ -517,39 +535,53 @@ pub fn rebuild(
         None => Vec::new(),
     };
 
-    // Lay the tables out after the string table: the export trie, which a
-    // patch never changes, then the function starts, then the symbol table
-    // and the small tables. The string table and function starts keep zero
-    // padding for later patches. While the new names and starts fit in it,
-    // the trie and the symbol table stay where they are, and the overlay
-    // writes only the pages that differ.
+    // Lay the tables out after the string table: the export trie, then the
+    // function starts, then the symbol table and the small tables. The
+    // string table and function starts keep zero padding for later patches.
+    // While the new names, trie and starts fit in their room, the trie and
+    // the symbol table stay where they are, and the overlay writes only the
+    // pages that differ.
     let stroff = u64::from(symtab.stroff);
     let names_end = stroff + u64::from(used) + appended.len() as u64;
     let has_starts = image.function_starts.command != 0;
     let starts_old = u64::from(image.function_starts.offset);
     let symoff = u64::from(symtab.symoff);
-    let after_exports = (string_end.next_multiple_of(8) + exports_len as u64).next_multiple_of(8);
+    // The trie keeps its place while it fits before what follows it.
+    let exports_home = string_end.next_multiple_of(8);
+    let exports_room = if has_starts { starts_old } else { symoff };
+    let after_exports = (exports_home + exports_len as u64).next_multiple_of(8);
     let in_place = names_end <= string_end
-        && (exports_len == 0 || exports_old == string_end.next_multiple_of(8))
-        && if has_starts {
-            starts_old == after_exports && symoff >= starts_old + function_starts.len() as u64
-        } else {
-            symoff == after_exports
-        };
+        && (exports_len_old == 0 || exports_old == exports_home)
+        && after_exports <= exports_room
+        && (!has_starts || symoff >= starts_old + function_starts.len() as u64);
     let mut cursor = names_end;
     overlay
         .write(stroff + u64::from(used), &appended)
         .ok_or("the string table cannot be written")?;
     let (strsize, exports_at, starts_at, starts_size, symtab_at) = if in_place {
-        // Only the new names and the starts are written before the table.
-        let starts_size = if has_starts { symoff - starts_old } else { 0 };
-        let mut starts = function_starts;
-        starts.resize(starts_size as usize, 0);
-        cursor = starts_old;
-        let starts_at = put(overlay, &mut cursor, starts_old, &starts)?;
+        // Only the new names, a new trie and the starts are written before
+        // the table.
+        let exports_at = if exports_len == 0 { 0 } else { exports_home };
+        if let Some(trie) = new_exports {
+            cursor = exports_home;
+            put(overlay, &mut cursor, exports_home, trie)?;
+            overlay
+                .zero(cursor, exports_room - cursor)
+                .ok_or("the link-edit data cannot be written")?;
+        }
+        let (starts_at, starts_size) = if has_starts {
+            let starts_size = symoff - starts_old;
+            let mut starts = function_starts;
+            starts.resize(starts_size as usize, 0);
+            cursor = starts_old;
+            (put(overlay, &mut cursor, starts_old, &starts)?, starts_size)
+        } else {
+            cursor = exports_room;
+            (0, 0)
+        };
         (
             u64::from(symtab.strsize),
-            exports_old,
+            exports_at,
             starts_at,
             starts_size,
             symoff,
@@ -557,8 +589,11 @@ pub fn rebuild(
     } else {
         let used_size = names_end - stroff;
         let strsize = bald_macho_linkedit::incremental_strtab_size(used_size);
-        let exports = OutputImage::read_at(file, exports_old, exports_len)
-            .ok_or("the export trie cannot be read")?;
+        let exports = match new_exports {
+            Some(trie) => trie.to_vec(),
+            None => OutputImage::read_at(file, exports_old, exports_len)
+                .ok_or("the export trie cannot be read")?,
+        };
         let exports_at = u64::from(put(overlay, &mut cursor, stroff + strsize, &exports)?);
         let starts_size = if has_starts {
             bald_macho_linkedit::incremental_starts_size(function_starts.len() as u64)
@@ -660,6 +695,14 @@ pub fn rebuild(
         code_limit,
         strings_used: names_end - stroff,
     })
+}
+
+/// The image's export trie: its file offset and size.
+pub fn export_trie(image: &OutputImage) -> (u64, usize) {
+    match image.dyld_info {
+        Some(info) => (u64::from(info.export.0), info.export.1 as usize),
+        None => (u64::from(image.exports.offset), image.exports.size as usize),
+    }
 }
 
 /// `path` under a renamed object's new path: the whole name, or an archive's

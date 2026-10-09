@@ -116,7 +116,12 @@ By name bytes, since name IDs are per link:
    go through dyld (`MH_BINDS_TO_WEAK`) link in full.
 5. Copy each placed atom's input bytes, apply its relocations with a
    relocation context built from the recorded state, run its optimization
-   hints. Fill freed space with traps.
+   hints. Freed code is zeroed (`udf`, a trap) before the new atoms and
+   thunks are written, but for an atom another object's identical code was
+   folded into (ICF), whose bytes still serve that object.
+   The image's own tables also name addresses: its entry point (`LC_MAIN`)
+   and `-init` function hold their names' addresses as unchanged objects'
+   references do, so such a function that moves leaves a thunk too.
 6. Fixups: re-encode the chained-fixup chain of every page that held or
    now holds a changed object's pointer, walking each old chain as the file
    holds it (new atoms may already cover freed links). A bind to a new import appends
@@ -127,8 +132,11 @@ By name bytes, since name IDs are per link:
    names; the symbol table splices unchanged objects' runs with the
    changed objects' regenerated ones, and new imports join the end of the
    undefined symbols, where the new stub and GOT entries' indirect
-   entries name them; function starts, data in code, the
-   export trie, the indirect table and chained-fixup page starts follow.
+   entries name them; function starts, data in code, the indirect table
+   and chained-fixup page starts follow. The export trie is rebuilt when
+   the changed objects' exports (their names, `-alias` names of them, and
+   where they now are) differ from the entries it holds; a weak export that
+   would vanish, or an image's first weak export, links in full.
 9. Re-sign: page hashes are reused up to the first changed page; the UUID
    is derived from them as a full link derives it.
 

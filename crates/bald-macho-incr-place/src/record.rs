@@ -83,6 +83,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
                 slot,
                 out_sec: u32::try_from(placement.out_sec.index()).ok()?,
                 pinned: defines_external(object, &by_atom[atom_index]) || shared.contains(&id),
+                shared: shared.contains(&id),
             });
         }
         states.push(ObjectState {

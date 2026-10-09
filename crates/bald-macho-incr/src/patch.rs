@@ -25,6 +25,9 @@ pub struct PatchRequest<'a, 'link, 'cache> {
     pub split: Split,
     pub symbols: SymbolOptions<'a>,
     pub dylibs: crate::imports::DylibSearch<'a>,
+    /// Names whose address the image's own tables hold: its entry point
+    /// and `-init` function.
+    pub held: &'a [&'a str],
 }
 
 /// `phase` names each finished stage, for `--stats`.
@@ -154,6 +157,7 @@ pub fn patch(
             &old_bytes,
             &new_imports,
             &removed,
+            &|name| request.held.contains(&name),
         ) {
             Ok(mini) => break mini,
             Err(bald_macho_incr_place::place::Refusal::Fail(reason)) => return Err(reason),
@@ -230,10 +234,11 @@ pub fn patch(
     // The body's writes stay below the link-edit data, which is rebuilt
     // after them.
     let mut overlay = Overlay::new(&file, linkedit.fileoff);
-    // Lay the new atoms down. Old ones keep their bytes: nothing reaches
+    // Freed code traps; other old atoms keep their bytes: nothing reaches
     // them, and a literal may still serve another object's folded copy.
-    // Merged into runs first, so that whole pages need not be read: the
-    // reserve this patch fills, from each section's old cursor, held
+    bald_macho_incr_tables::trap::fill(&image, &mut overlay, &state, &mini)?;
+    // Lay the new atoms down, merged into runs first, so that whole pages
+    // need not be read: the reserve this patch fills, from each section's old cursor, held
     // nothing, so the gaps between its atoms are zeroed; elsewhere only
     // writes that touch merge.
     let fresh: Vec<(u64, u64)> = (0..state.section_count())
@@ -312,6 +317,19 @@ pub fn patch(
         }
     };
     bald_macho_incr_tables::unwind::rewrite(&mini, &image, &mut overlay, &relocated.frames)?;
+    let (trie_at, trie_len) = bald_macho_incr_linkedit::linkedit::export_trie(&image);
+    let trie =
+        OutputImage::read_at(&file, trie_at, trie_len).ok_or("the export trie cannot be read")?;
+    let exports = bald_macho_incr_exports::rewrite(&bald_macho_incr_exports::Request {
+        trie: &trie,
+        mini: &mini,
+        state: &state,
+        exported: request.symbols.exported,
+        unexported: request.symbols.unexported,
+        aliases: request.symbols.aliases,
+        base: image.base(),
+        weak_defines: header_flags & 0x8000 != 0,
+    })?;
     phase("patch-tables");
     let tail = bald_macho_incr_linkedit::linkedit::rebuild(
         &file,
@@ -323,6 +341,7 @@ pub fn patch(
         &dyld,
         request.symbols,
         &slots,
+        exports.as_deref(),
     )?;
     phase("patch-linkedit");
     let signature = bald_macho_incr_linkedit::sign::sign(&file, &image, &mut overlay, &tail)?;

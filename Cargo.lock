@@ -3717,6 +3717,7 @@ dependencies = [
  "bald-macho-dylib",
  "bald-macho-ids",
  "bald-macho-incr-changed",
+ "bald-macho-incr-exports",
  "bald-macho-incr-image",
  "bald-macho-incr-linkedit",
  "bald-macho-incr-place",
@@ -3748,6 +3749,18 @@ dependencies = [
  "bald-macho-patch-snapshot",
  "bald-rustc-unit-name",
  "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-incr-exports"
+version = "0.1.0"
+dependencies = [
+ "bald-macho-core",
+ "bald-macho-dyld",
+ "bald-macho-exports",
+ "bald-macho-incr-place",
+ "bald-macho-incr-state",
  "rustc-hash",
 ]
 
@@ -3851,6 +3864,7 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-incr-image",
  "bald-macho-incr-place",
+ "bald-macho-incr-state",
  "bald-macho-incr-thunks",
  "bald-macho-link-util",
  "bald-macho-names",

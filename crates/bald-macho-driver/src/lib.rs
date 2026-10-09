@@ -181,6 +181,13 @@ fn link_inner(
             }
             #[cfg(unix)]
             ForeignVerdict::Changed(changes) if map_file.is_none() => {
+                // An empty entry names `_main`, as ld64 has it.
+                let entry = (!shared && !macho_args.bundle).then_some(if entry.is_empty() {
+                    "_main"
+                } else {
+                    entry
+                });
+                let held: Vec<&str> = entry.into_iter().chain(init).collect();
                 let patched = if incremental {
                     bald_macho_incr::patch::patch(
                         &bald_macho_incr::patch::PatchRequest {
@@ -202,11 +209,13 @@ fn link_inner(
                                 debug_map: !(strip_debug || strip_all),
                                 exported: macho_args.exported_symbols.as_deref(),
                                 unexported: macho_args.unexported_symbols.as_deref(),
+                                aliases: &macho_args.aliases,
                             },
                             dylibs: bald_macho_incr::imports::DylibSearch {
                                 syslibroot: &macho_args.syslibroot,
                                 overrides: &macho_args.dylib_files,
                             },
+                            held: &held,
                         },
                         &changes,
                         &mut |name| timer.phase(name),

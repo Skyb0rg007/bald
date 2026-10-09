@@ -92,9 +92,12 @@ pub struct AtomState {
     pub out_sec: u32,
     /// It defines a name other objects may refer to, so it must stay put.
     pub pinned: bool,
+    /// Another object's identical atom was folded into it: its bytes serve
+    /// that object too.
+    pub shared: bool,
 }
 
-const MAGIC: &[u8; 8] = b"BMOINC06";
+const MAGIC: &[u8; 8] = b"BMOINC07";
 const HEADER: usize = 8 + 16 + 16 + 16 * 9;
 const SECTION: usize = 72;
 const GLOBAL: usize = 32;
@@ -196,7 +199,8 @@ impl IncrState {
                     atoms.extend_from_slice(&value.to_le_bytes());
                 }
                 atoms.extend_from_slice(&atom.out_sec.to_le_bytes());
-                atoms.extend_from_slice(&u32::from(atom.pinned).to_le_bytes());
+                let flags = u32::from(atom.pinned) | u32::from(atom.shared) << 1;
+                atoms.extend_from_slice(&flags.to_le_bytes());
             }
         }
         let tables = [
@@ -484,7 +488,8 @@ impl<'a> StateView<'a> {
                 size: u64_at(record, 16),
                 slot: u64_at(record, 24),
                 out_sec: u32_at(record, 32),
-                pinned: u32_at(record, 36) != 0,
+                pinned: u32_at(record, 36) & 1 != 0,
+                shared: u32_at(record, 36) & 2 != 0,
             }
         })
     }
@@ -550,6 +555,7 @@ mod tests {
                     slot: 0x80,
                     out_sec: 0,
                     pinned: true,
+                    shared: false,
                 }],
             }],
         };
