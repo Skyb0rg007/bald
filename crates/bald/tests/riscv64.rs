@@ -701,6 +701,83 @@ void _start(void){ set2(get1()); for(;;); }
     }
 }
 
+/// A script that assigns `__global_pointer$` itself (GNU ld's riscv
+/// scripts do) decides what the startup code loads into gp, so the
+/// relaxed accesses are measured from that value, not from bald's own.
+#[test]
+fn gp_relaxation_follows_a_scripts_global_pointer() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let d = t.cc(
+        "sgd.c",
+        "int g1 = 1;\nint get1(void){ return g1; }\n",
+        "medany",
+    );
+    let m = t.cc(
+        "sgm.c",
+        r#"
+int get1(void);
+void _start(void){
+    __asm__ volatile(".option push\n.option norelax\n"
+                     "1: auipc gp, %%pcrel_hi(__global_pointer$)\n"
+                     "   addi gp, gp, %%pcrel_lo(1b)\n"
+                     ".option pop" ::: "gp");
+    get1();
+    for(;;);
+}
+"#,
+        "medany",
+    );
+    // (script, must relax): bald's own anchor would be 0x700 past the
+    // script's value in the first, past `.bss` in the second.
+    for (i, (script, relax)) in [
+        (
+            "SECTIONS { . = 0x10000; .text : { *(.text*) } . = 0x400000;\n\
+             .data : { *(.sdata*) *(.data*) } .bss : { *(.sbss*) *(.bss*) }\n\
+             __global_pointer$ = ADDR(.data) + 0x100; }\n",
+            false,
+        ),
+        (
+            "SECTIONS { . = 0x10000; .text : { *(.text*) } . = 0x400000;\n\
+             .small : { *(.sdata*) *(.data*) }\n\
+             .bss : { *(.sbss*) *(.bss*) . += 0x4000; }\n\
+             __global_pointer$ = ADDR(.small) + 0x800; }\n",
+            true,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = t.path(&format!("gp{i}.ld"));
+        std::fs::write(&path, script).unwrap();
+        let exe = t.link_ok(
+            &format!("sgp{i}.elf"),
+            "_start",
+            &[&d, &m],
+            &["-T", path.to_str().unwrap()],
+        );
+        let gp = sym_addr(&exe, "__global_pointer$");
+        let dis = objdump(&exe, "get1");
+        let access = dis
+            .lines()
+            .find_map(|l| l.contains("\tlw\t").then(|| line_addr(l)).flatten())
+            .unwrap_or_else(|| panic!("no access in get1:\n{dis}"));
+        let insn = insn_at(&exe, access);
+        let relaxed = (insn >> 15) & 0x1f == 3;
+        assert!(relaxed || !relax, "get1 did not relax to gp:\n{dis}");
+        if relaxed {
+            assert_eq!(
+                (gp as i64 + lo_i(insn)) as u64,
+                sym_addr(&exe, "g1"),
+                "{script}:\n{dis}"
+            );
+        }
+    }
+}
+
 #[test]
 fn tls_initial_exec_got_slot() {
     // Initial-exec loads the TP-relative offset from a GOT slot

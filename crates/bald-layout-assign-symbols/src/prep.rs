@@ -59,6 +59,9 @@ pub struct GlobalPrepRequest<'a, 'link> {
     pub common_offsets: &'a [(GlobalId, u64)],
     pub order: &'a [OutputSectionId],
     pub tls: Option<TlsInfo>,
+    /// The value a linker script assigns `__global_pointer$`, if it does:
+    /// GNU ld's riscv scripts compute it from the small-data sections.
+    pub script_gp: Option<u64>,
     pub incremental_recording: bool,
 }
 
@@ -80,6 +83,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         common_offsets,
         order,
         tls,
+        script_gp,
         incremental_recording,
     } = request;
     let image_end = vaddr;
@@ -104,12 +108,15 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     // of `__global_pointer$` itself, and the relaxation pass, which may only
     // turn an absolute access into a gp-relative one when the link really
     // does define the register's contents.
-    let gp_anchor = by_name
-        .get(b".sdata".as_slice())
-        .or_else(|| by_name.get(b".data".as_slice()))
-        .map(|section| outsecs[section.index()].addr)
-        .unwrap_or(bss_start)
-        .wrapping_add(0x800);
+    // A script's own value is the one the startup code loads into `gp`.
+    let gp_anchor = script_gp.unwrap_or_else(|| {
+        by_name
+            .get(b".sdata".as_slice())
+            .or_else(|| by_name.get(b".data".as_slice()))
+            .map(|section| outsecs[section.index()].addr)
+            .unwrap_or(bss_start)
+            .wrapping_add(0x800)
+    });
     // Only when something referenced the name, because that reference is
     // what puts the value in `gp` at runtime: the startup code's
     // `la gp, __global_pointer$`. Nothing referencing it means nothing sets

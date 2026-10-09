@@ -103,6 +103,9 @@ pub fn assign_addresses<'link>(
         common_offsets: &symbols.common_offsets,
         order: &layout.sections.order,
         tls: layout.synthetic.tls,
+        script_gp: (symbols.script_syms)
+            .get(b"__global_pointer$".as_slice())
+            .copied(),
         incremental_recording,
     });
     // Check once per link, outside the per-global loop. Moving the Vec neither
