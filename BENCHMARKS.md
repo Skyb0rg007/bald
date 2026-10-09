@@ -126,8 +126,9 @@ fresh and reused ext4 outputs
 ## Current results
 
 These are dated snapshots, not promises about an arbitrary checkout or host.
-The scorecard and large-C++ results were measured on 2026-10-07 under the
-current measurement contract. The others (captured applications, PE/COFF,
+The scorecard and large-C++ results were measured under the current
+measurement contract: on the EPYC devbox on 2026-10-09, on the i9 on
+2026-10-07. The others (captured applications, PE/COFF,
 Mach-O, WebAssembly) predate it: their intervals are bootstraps of the
 median, some cases stopped after two rounds, verdicts used no practical
 margin, and suite-wide claims were not adjusted for multiple comparisons.
@@ -145,22 +146,24 @@ warm inputs. Five representative workloads also record
 native-default thread policy and 1/4/all-CPU scaling as diagnostics. There is
 no incremental comparison because no rival has a compatible incremental mode.
 
-2026-10-07, the first scorecard on ext4 and under the current statistics:
-the PGO build of `858753ba5` against Wild `6a992814`, Reld `f9ca82ac` and Mold
-3.0.0 `8de38c35` (all PGO; Mold with its default mimalloc and no LTO). One
-session per host. Bald wins all 42 headline comparisons on both hosts,
-individually and after Holm adjustment:
+Wild `6a992814`, Reld `f9ca82ac` and Mold 3.0.0 `8de38c35` (all PGO; Mold
+with its default mimalloc and no LTO), against the PGO build of `897ff1a8` on
+the EPYC (2026-10-09) and of `858753ba5` on the i9 (2026-10-07, the first
+scorecard on ext4 and under the current statistics). One session per host.
+Bald wins all 42 headline comparisons on both hosts, individually and after
+Holm adjustment:
 
 | Host | Population | `Wild/Bald` | `Reld/Bald` | `Mold/Bald` |
 |---|---|---:|---:|---:|
-| [AMD EPYC 9454P](scripts/results/scorecard-2026-10-07-devbox/README.md), 96 threads | PGO-trained (6) | **1.541** [1.505, 1.574] | **1.693** [1.652, 1.729] | **1.440** [1.407, 1.472] |
-| | Held out (8) | **1.538** [1.510, 1.565] | **1.711** [1.692, 1.732] | **1.516** [1.488, 1.545] |
+| [AMD EPYC 9454P](scripts/results/scorecard-2026-10-09-devbox/README.md), 96 threads | PGO-trained (6) | **1.543** [1.511, 1.577] | **1.711** [1.680, 1.745] | **1.464** [1.437, 1.494] |
+| | Held out (8) | **1.565** [1.524, 1.607] | **1.695** [1.642, 1.747] | **1.532** [1.492, 1.574] |
 | [Intel i9-14900K](scripts/results/scorecard-2026-10-07-i9/README.md), 32 threads | PGO-trained (6) | **1.334** [1.292, 1.372] | **1.468** [1.426, 1.513] | **1.345** [1.302, 1.388] |
 | | Held out (8) | **1.396** [1.359, 1.430] | **1.417** [1.373, 1.459] | **1.464** [1.423, 1.505] |
 
-The closest rows are w8-gc against Reld on the EPYC (lower bound 1.119) and
-w8-gc against Wild on the i9 (1.064). Bald's peak memory is above Wild's on 13
-of 14 rows on the EPYC and 11 on the i9, and below Mold's on every row on both.
+The closest rows are cxx-release against Mold on the EPYC (lower bound 1.171)
+and w8-gc against Wild on the i9 (1.064). Bald's peak memory is above Wild's on
+12 of 14 rows on the EPYC and 11 on the i9, and below Mold's on every row on
+both.
 Wild and Reld default to all CPUs without a jobserver, while Mold caps its
 default at 32 threads, so the native-default diagnostic is not aggregated into
 the headline.
@@ -170,8 +173,10 @@ linker: Bald's medians by 3.6% on the EPYC and 0.5% on the i9, the rivals' by
 2.5-6.2%; the margins moved by between -3% and +5%. The records keep both
 runs.
 
-Earlier runs, all on tmpfs and under the earlier statistics:
-[2026-10-03](scripts/results/scorecard-2026-10-03/README.md), Bald `796654ae`
+The EPYC's [2026-10-07 run](scripts/results/scorecard-2026-10-07-devbox/README.md)
+(`858753ba5`, same rivals) was 1.541x/1.693x/1.440x trained and
+1.538x/1.711x/1.516x held out. Earlier runs, all on tmpfs and under the
+earlier statistics: [2026-10-03](scripts/results/scorecard-2026-10-03/README.md), Bald `796654ae`
 against Mold `b7d67b02` and the same Wild and Reld (1.547x/1.787x/1.450x
 trained, 1.542x/1.778x/1.476x held out; the i9
 [the same day](scripts/results/scorecard-2026-10-03-i9/README.md):
@@ -212,23 +217,23 @@ the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
 
 ### Large C++ (Mold README corpus)
 
-2026-10-07, under the current statistics, against Mold 3.0.0 `8de38c35`
-with the PGO build of `858753ba5`. Published results need two sessions on the
-reference host; the i9 runs one as a cross-host check and leaves out
+Under the current statistics, against Mold 3.0.0 `8de38c35`: the PGO build
+of `897ff1a8` on the EPYC (2026-10-09), of `858753ba5` on the i9
+(2026-10-07). Published results need two sessions on the reference host; the i9 runs one as a cross-host check and leaves out
 TensorFlow debug, whose reused-output links are swap-bound there.
 
 | Host | Session | Cases | Won | Lost | Inconclusive | `Mold/Bald` | Record |
 |---|---|---:|---:|---:|---:|---:|---|
-| AMD EPYC 9454P, Linux 6.8, 96 threads | 1 | 84 | 84 | 0 | 0 | 1.666 | [2026-10-07](scripts/results/mold-qualification-2026-10-07-devbox/README.md) |
-| | 2 | 84 | 84 | 0 | 0 | 1.623 | |
+| AMD EPYC 9454P, Linux 6.8, 96 threads | 1 | 84 | 84 | 0 | 0 | 1.673 | [2026-10-09](scripts/results/mold-qualification-2026-10-09-devbox/README.md) |
+| | 2 | 84 | 84 | 0 | 0 | 1.632 | |
 | Intel Core i9-14900K, Linux 6.17 | 1 | 80 | 79 | 0 | 1 | 1.295 | [2026-10-07](scripts/results/mold-qualification-2026-10-07-i9/README.md) |
 
 Every win holds after Holm adjustment across the suite. No EPYC case changed
-verdict between sessions, but 16 of 84 first-session estimates lie outside
-the second session's interval (a median shift of 2%, up to 24% for one case):
+verdict between sessions, but 19 of 84 first-session estimates lie outside
+the second session's interval (a median shift of 1%, up to 29% for one case):
 read one session's intervals as within-session noise, not the whole
-uncertainty. The narrowest cases are Chrome release with a reused output on
-the EPYC (1.14-1.22) and Chrome debug arm64 on the i9 (1.05-1.16; the fresh,
+uncertainty. The narrowest cases are reused outputs of Chrome release and
+ClickHouse release on the EPYC (1.15-1.17) and Chrome debug arm64 on the i9 (1.05-1.16; the fresh,
 no-fork case is inconclusive at 1.052 [0.964, 1.147]). On the i9 the A/A
 control (Bald against a copy of itself) measured 0.982 [0.969, 0.995] on one
 workload: about 2% of order or position effect survives there, which the 1%
@@ -253,7 +258,13 @@ one branch at the wrong address
 Bald and `ld.lld` linking it correctly), so the earlier 84-case runs compared
 Bald against one wrong branch in that workload.
 
-Earlier runs, under the earlier statistics:
+Earlier runs:
+
+- [2026-10-07, EPYC](scripts/results/mold-qualification-2026-10-07-devbox/README.md),
+  PGO build of `858753ba5`, current statistics: 84 of 84 in both sessions,
+  1.666 and 1.623.
+
+Under the earlier statistics:
 
 - [2026-10-06](scripts/results/mold-qualification-2026-10-06-devbox/README.md),
   PGO build of `b2178154` against Mold 3.0.0: 84 of 84 won, 1.706; the i9
