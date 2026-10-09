@@ -193,13 +193,26 @@ pub fn pdb(
     } else if let Ok(cwd) = std::env::current_dir() {
         // lld-link makes relative source names absolute in the directory it
         // links in; Windows-absolute ones stay as written.
+        // Modules share most headers: resolve each name once.
         let cwd = cwd.display().to_string();
+        let mut resolved: FxHashMap<String, String> = FxHashMap::default();
+        let mut absolute = |name: &mut String| {
+            if is_absolute_source(name) {
+                return;
+            }
+            if let Some(path) = resolved.get(name.as_str()) {
+                name.clone_from(path);
+            } else {
+                let path = source_path(&cwd, name);
+                resolved.insert(std::mem::replace(name, path.clone()), path);
+            }
+        };
         for module in &mut modules {
             for name in &mut module.sources {
-                absolute_source(&cwd, name);
+                absolute(name);
             }
             for (_, name) in &mut module.checksum_names {
-                absolute_source(&cwd, name);
+                absolute(name);
             }
         }
     }
@@ -344,19 +357,16 @@ pub fn exported_symbols(prepared: &Prepared<'_>, symbols: &Symbols<'_>) -> Vec<E
         .collect()
 }
 
-/// `name` made absolute in `cwd` unless it is absolute already, in POSIX
-/// or Windows style, as lld-link's pdbMakeAbsolute() leaves it.
-fn absolute_source(cwd: &str, name: &mut String) {
+/// Whether lld-link's pdbMakeAbsolute() leaves `name` as it is: absolute in
+/// POSIX or Windows style, or empty.
+fn is_absolute_source(name: &str) -> bool {
     let bytes = name.as_bytes();
     let windows_absolute = (bytes.len() > 2
         && bytes[0].is_ascii_alphabetic()
         && bytes[1] == b':'
         && matches!(bytes[2], b'\\' | b'/'))
         || name.starts_with("\\\\");
-    if name.is_empty() || windows_absolute || name.starts_with('/') {
-        return;
-    }
-    *name = source_path(cwd, name);
+    name.is_empty() || windows_absolute || name.starts_with('/')
 }
 
 /// The PDB publics of import slots (`__imp_x`, data) and thunks (`x`,
