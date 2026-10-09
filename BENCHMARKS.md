@@ -178,6 +178,11 @@ leaned to Wild and Reld at four threads (0.921x, 0.933x; inconclusive). That
 run relaxed the free-space fraction to the session's allowance, measured
 memory by sampled RSS, and used its own ripgrep capture, so it is not a third
 reference host.
+A plain-build run on the same VM after PGO was switched off
+([record](scripts/results/scorecard-2026-10-09-cloud-plain/README.md),
+`cd3ea2d` against plain Wild and Mold) won 26 of 28 with no losses: Wild/Bald
+1.380x trained and 1.418x held out, Mold/Bald 2.453x and 2.504x;
+w10-rust-dbg and rust-release against Wild were inconclusive.
 
 Moving the outputs from tmpfs to ext4 (same day, same binaries) slowed every
 linker: Bald's medians by 3.6% on the EPYC and 0.5% on the i9, the rivals' by
