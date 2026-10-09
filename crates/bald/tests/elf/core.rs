@@ -902,7 +902,36 @@ fn entry_and_defsym_names_extract_archive_members() {
     ]);
     assert_eq!(run(&exe).status.code(), Some(7));
     assert_eq!(sym_addr(&exe, "aliased"), sym_addr(&exe, "alias_target"));
-    assert_eq!(sym_addr(&exe, "computed"), sym_addr(&exe, "expr_target") + 4);
+    assert_eq!(
+        sym_addr(&exe, "computed"),
+        sym_addr(&exe, "expr_target") + 4
+    );
+}
+
+#[test]
+fn archives_ignore_members_that_are_not_objects() {
+    if !x86_64_host() {
+        return;
+    }
+    // A README, an empty file, garbage and a BSD `__.SYMDEF` member: ld.bfd
+    // and mold skip them, lld warns.
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        &format!("{EXIT_HELPERS} extern int wanted(void); void _start(void) {{ exit(wanted()); }}"),
+        PLAIN,
+    );
+    let member = t.obj("wanted.c", "int wanted(void) { return 12; }", PLAIN);
+    let readme = write_file(&t, "README", b"hello\n".to_vec());
+    let empty = write_file(&t, "empty.o", Vec::new());
+    let junk = write_file(&t, "junk.o", b"garbage\x7fELF".to_vec());
+    let symdef = write_file(&t, "__.SYMDEF", b"x".to_vec());
+    t.archive(
+        "libjunk.a",
+        &[&readme, &empty, &member, &junk, &symdef],
+        "rcs",
+    );
+    assert_eq!(run(&t.link_ok(&[])).status.code(), Some(12));
 }
 
 #[test]

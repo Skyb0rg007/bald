@@ -562,7 +562,11 @@ fn expand_archive<'link>(
                 let recorder = cache::CacheRecorder::disabled();
                 return eager_unit(storage, recorder, member.name, member.data, None);
             }
-            if rlib && member.name.ends_with("(lib.rmeta)") {
+            // Neither ELF nor bitcode: a README, an empty file, a BSD
+            // `__.SYMDEF` index. ld.bfd and mold ignore such members (lld
+            // warns), and none can define a symbol, so it never extracts.
+            let foreign = !member.data.starts_with(b"\x7fELF") && !is_bitcode(member.data);
+            if foreign || (rlib && member.name.ends_with("(lib.rmeta)")) {
                 return Ok(RawInput::Member(storage.with_arena(|arena| {
                     arena.boxed(MemberUnit {
                         name: member.name,
