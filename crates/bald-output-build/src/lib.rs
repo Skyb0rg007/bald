@@ -56,7 +56,7 @@ pub fn compress_sections<'link>(
     resolution: &Resolution<'link>,
     layout: CompressionLayout<'_, 'link>,
     debug: bald_args_elf::DebugCompress,
-    rules: &[(bald_version_script::Pattern, bald_args_elf::DebugCompress)],
+    rules: &[(bald_symbol_pattern::Pattern, bald_args_elf::DebugCompress)],
 ) -> Result<Vec<DebugBlob>> {
     // What to do with one output section: `--compress-debug-sections` speaks
     // for `.debug*`, and a later `--compress-sections` rule overrides it —

@@ -215,6 +215,7 @@ dependencies = [
  "bald-call-graph-types",
  "bald-layout-control",
  "bald-script-sections",
+ "bald-symbol-pattern",
  "bald-version-script",
 ]
 
@@ -903,7 +904,7 @@ dependencies = [
  "bald-input-types",
  "bald-output-io",
  "bald-resolve-types",
- "bald-version-script",
+ "bald-symbol-pattern",
  "bytemuck",
  "rustc-hash",
 ]
@@ -1061,7 +1062,7 @@ dependencies = [
  "bald-error",
  "bald-input-types",
  "bald-layout-options",
- "bald-version-script",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -1384,7 +1385,7 @@ dependencies = [
  "bald-input-types",
  "bald-resolve-types",
  "bald-section-class",
- "bald-version-script",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -2282,7 +2283,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-resolve-types",
  "bald-script-sections",
- "bald-version-script",
+ "bald-symbol-pattern",
  "rayon",
  "rustc-hash",
 ]
@@ -2794,6 +2795,7 @@ dependencies = [
  "bald-elf",
  "bald-layout-control",
  "bald-script-sections",
+ "bald-symbol-pattern",
  "bald-version-script",
  "rustc-hash",
 ]
@@ -4794,7 +4796,7 @@ dependencies = [
  "bald-output-bytes",
  "bald-parallel-write",
  "bald-resolve-types",
- "bald-version-script",
+ "bald-symbol-pattern",
  "bytemuck",
  "rayon",
  "rustc-hash",
@@ -5691,7 +5693,7 @@ dependencies = [
  "bald-input-probe",
  "bald-input-storage",
  "bald-pe-extract-types",
- "bald-version-script",
+ "bald-symbol-pattern",
  "rayon",
  "rustc-hash",
 ]
@@ -7027,7 +7029,7 @@ dependencies = [
  "bald-script-expr",
  "bald-script-parse-state",
  "bald-script-sections",
- "bald-version-script",
+ "bald-symbol-pattern",
 ]
 
 [[package]]
@@ -7061,7 +7063,7 @@ dependencies = [
  "bald-id",
  "bald-script-decls",
  "bald-script-expr",
- "bald-version-script",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -7070,7 +7072,7 @@ name = "bald-script-sort-section"
 version = "0.1.0"
 dependencies = [
  "bald-script-sections",
- "bald-version-script",
+ "bald-symbol-pattern",
 ]
 
 [[package]]
@@ -7119,6 +7121,13 @@ version = "0.1.0"
 dependencies = [
  "bald-output-stage",
  "libc",
+]
+
+[[package]]
+name = "bald-symbol-pattern"
+version = "0.1.0"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -7239,8 +7248,8 @@ name = "bald-version-script"
 version = "0.1.0"
 dependencies = [
  "bald-error",
+ "bald-symbol-pattern",
  "cpp_demangle",
- "memchr",
  "rustc-hash",
 ]
 

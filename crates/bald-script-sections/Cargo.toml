@@ -8,7 +8,7 @@ bald-error = { path = "../bald-error" }
 bald-id = { path = "../bald-id" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-script-decls = { path = "../bald-script-decls" }
-bald-version-script = { path = "../bald-version-script" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 rustc-hash.workspace = true
 
 [lints]

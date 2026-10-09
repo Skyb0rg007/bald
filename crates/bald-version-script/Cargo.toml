@@ -5,8 +5,8 @@ edition.workspace = true
 
 [dependencies]
 bald-error = { path = "../bald-error" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 rustc-hash.workspace = true
-memchr.workspace = true
 cpp_demangle.workspace = true
 
 [lints]

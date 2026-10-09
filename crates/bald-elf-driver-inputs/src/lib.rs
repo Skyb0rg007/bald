@@ -374,9 +374,9 @@ pub fn expand_undefined_globs<'link>(
     if undefined_globs.is_empty() {
         return out;
     }
-    let patterns: Vec<bald_version_script::Pattern> = undefined_globs
+    let patterns: Vec<bald_symbol_pattern::Pattern> = undefined_globs
         .iter()
-        .map(|p| bald_version_script::Pattern::parse(p))
+        .map(|p| bald_symbol_pattern::Pattern::parse(p))
         .collect();
     let mut seen: rustc_hash::FxHashSet<&[u8]> = Default::default();
     for syms in lazy_symbols {

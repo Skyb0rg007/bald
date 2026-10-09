@@ -386,7 +386,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             .layout
             .unique
             .as_deref()
-            .map(bald_version_script::Pattern::parse),
+            .map(bald_symbol_pattern::Pattern::parse),
         balanced_order: &args.elf.optimization.balanced_order,
         call_graph_profile_sort: args.elf.optimization.call_graph_profile_sort,
         call_graph_order: &args.elf.optimization.call_graph_order,
@@ -406,7 +406,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                 .layout
                 .compress_rules
                 .iter()
-                .map(|(glob, scheme)| (bald_version_script::Pattern::parse(glob), *scheme))
+                .map(|(glob, scheme)| (bald_symbol_pattern::Pattern::parse(glob), *scheme))
                 .collect()
         },
         strip_debug: args.common.strip_debug || args.common.strip_all,

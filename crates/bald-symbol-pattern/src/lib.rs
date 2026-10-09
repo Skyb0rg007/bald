@@ -1,0 +1,244 @@
+//! Shell-style symbol-name patterns, as version scripts, dynamic lists and
+//! linker scripts spell them: `*`, `?` and `[...]` classes.
+
+/// A symbol-name pattern from a `global:`/`local:` list.
+#[derive(Debug, Clone)]
+pub enum Pattern {
+    /// A literal name, matched exactly (the common case).
+    Exact(String),
+    /// `prefix*`: the shape almost every real pattern has — `.text.*`,
+    /// `_ZTS*`, `crtbegin*`. Matching it is a `starts_with`, where running
+    /// the general matcher over it measured 8.6% of a link whose script was
+    /// GNU ld's own.
+    Prefix(String),
+    /// `*suffix`.
+    Suffix(String),
+    /// `*` alone: everything.
+    Any,
+    /// Literal runs separated only by stars; searched with byte substrings.
+    StarGlob(StarGlob),
+    /// Anything else: `?` or character classes.
+    Glob(String),
+}
+
+impl Pattern {
+    pub fn parse(s: &str) -> Pattern {
+        let b = s.as_bytes();
+        if !b.iter().any(|c| matches!(c, b'*' | b'?' | b'[')) {
+            return Pattern::Exact(s.to_string());
+        }
+        if b == b"*" {
+            return Pattern::Any;
+        }
+        // One trailing or leading `*` and no other metacharacter: the two
+        // shapes worth special-casing, and between them nearly every
+        // pattern a script or version script contains.
+        let plain = |part: &[u8]| !part.iter().any(|c| matches!(c, b'*' | b'?' | b'['));
+        if b[b.len() - 1] == b'*' && plain(&b[..b.len() - 1]) {
+            return Pattern::Prefix(s[..s.len() - 1].to_string());
+        }
+        if b[0] == b'*' && plain(&b[1..]) {
+            return Pattern::Suffix(s[1..].to_string());
+        }
+        if !b.iter().any(|c| matches!(c, b'?' | b'[')) {
+            return Pattern::StarGlob(StarGlob::new(s));
+        }
+        Pattern::Glob(s.to_string())
+    }
+    pub fn matches(&self, name: &[u8]) -> bool {
+        match self {
+            Pattern::Exact(s) => s.as_bytes() == name,
+            Pattern::Prefix(p) => name.starts_with(p.as_bytes()),
+            Pattern::Suffix(p) => name.ends_with(p.as_bytes()),
+            Pattern::Any => true,
+            Pattern::StarGlob(g) => g.matches(name),
+            Pattern::Glob(g) => glob_match(g.as_bytes(), name),
+        }
+    }
+
+    /// Is this a wildcard rather than a literal name? The exact names are
+    /// answered by hash lookup elsewhere; these are the ones scanned.
+    pub fn is_wildcard(&self) -> bool {
+        !matches!(self, Pattern::Exact(_))
+    }
+
+    /// The pattern's literal text, for callers indexing on its prefix.
+    pub fn text(&self) -> &str {
+        match self {
+            Pattern::Exact(s) | Pattern::Prefix(s) | Pattern::Suffix(s) | Pattern::Glob(s) => s,
+            Pattern::StarGlob(g) => &g.text,
+            Pattern::Any => "*",
+        }
+    }
+}
+
+/// A star-only glob with its middle runs' substring searchers built once:
+/// every exported name is tested against every such pattern, and building a
+/// searcher per test dominated classification (TensorFlow: 1.5M names, 24
+/// `*literal*` patterns).
+#[derive(Debug, Clone)]
+pub struct StarGlob {
+    text: String,
+    prefix: usize,
+    suffix: usize,
+    pieces: Vec<memchr::memmem::Finder<'static>>,
+}
+
+impl StarGlob {
+    fn new(text: &str) -> StarGlob {
+        let mut pieces = text.as_bytes().split(|&byte| byte == b'*');
+        let prefix = pieces.next().unwrap_or_default().len();
+        let suffix = pieces.next_back().unwrap_or_default().len();
+        StarGlob {
+            text: text.to_string(),
+            prefix,
+            suffix,
+            pieces: pieces
+                .filter(|piece| !piece.is_empty())
+                .map(|piece| memchr::memmem::Finder::new(piece).into_owned())
+                .collect(),
+        }
+    }
+
+    /// Stars cannot consume bytes needed by the anchored prefix or suffix.
+    /// Within that remaining range, the earliest match of each literal leaves
+    /// the most room for all later literals, so no backtracking is needed.
+    fn matches(&self, name: &[u8]) -> bool {
+        let text = self.text.as_bytes();
+        let Some(mut remaining) = name
+            .strip_prefix(&text[..self.prefix])
+            .and_then(|s| s.strip_suffix(&text[text.len() - self.suffix..]))
+        else {
+            return false;
+        };
+        for piece in &self.pieces {
+            let Some(at) = piece.find(remaining) else {
+                return false;
+            };
+            remaining = &remaining[at + piece.needle().len()..];
+        }
+        true
+    }
+}
+
+/// Shell-style glob match supporting `*`, `?`, and `[...]` classes.
+fn glob_match(pat: &[u8], s: &[u8]) -> bool {
+    // Iterative backtracking matcher (handles `*` without recursion blowups).
+    let (mut pi, mut si) = (0usize, 0usize);
+    let (mut star_p, mut star_s): (Option<usize>, usize) = (None, 0);
+    while si < s.len() {
+        if pi < pat.len() && (pat[pi] == b'?' || pat[pi] == s[si]) {
+            pi += 1;
+            si += 1;
+        } else if pi < pat.len() && pat[pi] == b'[' {
+            if let Some((matched, next)) = match_class(&pat[pi..], s[si]) {
+                if matched {
+                    pi += next;
+                    si += 1;
+                } else if let Some(sp) = star_p {
+                    pi = sp + 1;
+                    star_s += 1;
+                    si = star_s;
+                } else {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        } else if pi < pat.len() && pat[pi] == b'*' {
+            star_p = Some(pi);
+            star_s = si;
+            pi += 1;
+        } else if let Some(sp) = star_p {
+            pi = sp + 1;
+            star_s += 1;
+            si = star_s;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat.len() && pat[pi] == b'*' {
+        pi += 1;
+    }
+    pi == pat.len()
+}
+
+/// Match a `[...]` class at the front of `pat` against byte `c`. Returns
+/// `(matched, bytes_consumed)` or None if the class is malformed.
+fn match_class(pat: &[u8], c: u8) -> Option<(bool, usize)> {
+    debug_assert_eq!(pat[0], b'[');
+    let mut i = 1;
+    let negate = pat.get(i) == Some(&b'!') || pat.get(i) == Some(&b'^');
+    if negate {
+        i += 1;
+    }
+    let mut matched = false;
+    let start = i;
+    while i < pat.len() && (pat[i] != b']' || i == start) {
+        if i + 2 < pat.len() && pat[i + 1] == b'-' && pat[i + 2] != b']' {
+            if pat[i] <= c && c <= pat[i + 2] {
+                matched = true;
+            }
+            i += 3;
+        } else {
+            if pat[i] == c {
+                matched = true;
+            }
+            i += 1;
+        }
+    }
+    if i >= pat.len() {
+        return None; // unterminated class
+    }
+    Some((matched ^ negate, i + 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn literal_star_patterns_match_general_globs() {
+        // Exhaustive short patterns and arbitrary-byte names cover anchoring,
+        // empty/repeated stars, overlapping literal runs and non-UTF-8 names.
+        let words = |alphabet: &[u8], limit: usize| {
+            let mut all = vec![Vec::new()];
+            let mut layer = vec![Vec::new()];
+            for _ in 0..limit {
+                layer = layer
+                    .iter()
+                    .flat_map(|word| {
+                        alphabet.iter().map(move |&b| {
+                            let mut next = word.clone();
+                            next.push(b);
+                            next
+                        })
+                    })
+                    .collect();
+                all.extend(layer.clone());
+            }
+            all
+        };
+        for pat in words(b"ab*", 5) {
+            let pattern = Pattern::parse(std::str::from_utf8(&pat).unwrap());
+            for name in words(&[b'a', b'b', 0xff], 4) {
+                assert_eq!(
+                    pattern.matches(&name),
+                    glob_match(&pat, &name),
+                    "pattern {pat:?}, name {name:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn glob_matching() {
+        assert!(glob_match(b"*", b"anything"));
+        assert!(glob_match(b"foo_*", b"foo_bar"));
+        assert!(!glob_match(b"foo_*", b"bar_foo"));
+        assert!(glob_match(b"a?c", b"abc"));
+        assert!(glob_match(b"[a-c]x", b"bx"));
+        assert!(!glob_match(b"[a-c]x", b"dx"));
+        assert!(glob_match(b"_ZN*", b"_ZN3fooEv"));
+    }
+}

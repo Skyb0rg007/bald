@@ -26,7 +26,7 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-sections = { path = "../bald-script-sections" }
-bald-version-script = { path = "../bald-version-script" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 
 [lints]

@@ -6,7 +6,7 @@
 //! the crt files.
 
 use bald_script_sections::{Command, SecCommand, Sections, SortKind};
-use bald_version_script::Pattern;
+use bald_symbol_pattern::Pattern;
 
 pub fn apply(sections: &mut Sections, by_alignment: bool) {
     let by = if by_alignment {

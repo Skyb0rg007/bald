@@ -6,7 +6,7 @@ use bald_script_parse_state::{Parser, Result, section_flag};
 use bald_script_sections::{
     DataCommand, FileSort, Fill, InputSpec, InputSpecId, SecCommand, SortKind,
 };
-use bald_version_script::Pattern;
+use bald_symbol_pattern::Pattern;
 
 /// How deeply an expression may nest. GNU ld's parser gives up somewhere
 /// past ten thousand levels; this is far beyond any real script, and leaves

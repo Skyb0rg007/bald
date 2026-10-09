@@ -11,6 +11,7 @@ bald-call-graph-types = { path = "../bald-call-graph-types" }
 bald-elf = { path = "../bald-elf" }
 bald-layout-control = { path = "../bald-layout-control" }
 bald-script-sections = { path = "../bald-script-sections" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-version-script = { path = "../bald-version-script" }
 
 bald-balanced-order-types = { path = "../bald-balanced-order-types" }

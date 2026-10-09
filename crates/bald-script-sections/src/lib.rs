@@ -1,6 +1,6 @@
 use bald_script_decls::{AddressOverrides, Insert, MemoryRegion, PhdrDecl};
 use bald_script_expr::{Assign, Expr};
-use bald_version_script::Pattern;
+use bald_symbol_pattern::Pattern;
 
 bald_id::define_u32_id! {
     /// Document-order identity of an input-section specification.

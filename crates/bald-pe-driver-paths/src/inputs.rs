@@ -69,7 +69,7 @@ pub fn optional_includes(
     }
     let patterns: Vec<_> = globs
         .iter()
-        .map(|glob| bald_version_script::Pattern::parse(glob))
+        .map(|glob| bald_symbol_pattern::Pattern::parse(glob))
         .collect();
     let mut library = rustc_hash::FxHashSet::default();
     let mut matched = Vec::new();

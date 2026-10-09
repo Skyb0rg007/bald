@@ -19,7 +19,7 @@ pub struct BinOptions<'a> {
     pub execstack: Option<bool>,
     pub relocatable: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
-    pub unique: Option<&'a bald_version_script::Pattern>,
+    pub unique: Option<&'a bald_symbol_pattern::Pattern>,
     pub unique_orphans: bool,
     pub incremental: bool,
     pub page_size: u64,

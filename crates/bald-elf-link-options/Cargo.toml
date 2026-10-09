@@ -20,7 +20,7 @@ bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
 bald-elf-sh4 = { path = "../bald-elf-sh4" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-options = { path = "../bald-layout-options" }
-bald-version-script = { path = "../bald-version-script" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 
 [lints]
 workspace = true

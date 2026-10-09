@@ -626,10 +626,10 @@ impl OptimizationArgs {
         if self.remap_inputs.is_empty() {
             return None;
         }
-        let rules: Vec<(bald_version_script::Pattern, PathBuf)> = self
+        let rules: Vec<(bald_symbol_pattern::Pattern, PathBuf)> = self
             .remap_inputs
             .iter()
-            .map(|(from, to)| (bald_version_script::Pattern::parse(from), to.into()))
+            .map(|(from, to)| (bald_symbol_pattern::Pattern::parse(from), to.into()))
             .collect();
         Some(Box::new(move |path: &Path| {
             let name = path.to_string_lossy();

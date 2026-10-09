@@ -7,7 +7,7 @@ edition.workspace = true
 bald-script-expr = { path = "../bald-script-expr" }
 bald-script-parse-state = { path = "../bald-script-parse-state" }
 bald-script-sections = { path = "../bald-script-sections" }
-bald-version-script = { path = "../bald-version-script" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 
 [lints]
 workspace = true
