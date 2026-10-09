@@ -17,11 +17,16 @@ use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Global, Resolution};
 
 /// Where a label inside an input .eh_frame landed in the rebuilt .eh_frame:
-/// the first of that section's records at or after `offset`, else the
-/// output terminator. crtbeginT's __EH_FRAME_BEGIN__, which static startup
-/// code hands to __register_frame_info, is one such label. Left at zero it is
-/// unreachable from a program linked high — LoongArch's text starts at
-/// 0x120000000, beyond a pcalau12i's ±2 GiB.
+/// the first record at or after `offset` in that section or, past its last
+/// one, in the sections after it (records are laid out in input-section
+/// order, as ld lays the sections out), else the output terminator.
+/// crtbeginT's __EH_FRAME_BEGIN__, which static startup code hands to
+/// __register_frame_info, is one such label, at the start of an empty
+/// section: it names the records of the objects linked after it. Its code
+/// refers to it through the section symbol, `mov $.eh_frame, %edi`, which is
+/// the label at offset zero. Left at zero it is unreachable from a program
+/// linked high — LoongArch's text starts at 0x120000000, beyond a
+/// pcalau12i's ±2 GiB.
 pub fn eh_frame_label(
     layout: &PreparedLayout<'_>,
     section: InputSectionId,
@@ -37,7 +42,6 @@ pub fn eh_frame_label(
     let out_off = eh
         .frags
         .get(at)
-        .filter(|f| f.section == section)
         .map_or(eh.size.saturating_sub(4), |f| f.out_off);
     Some(layout.sections.outsecs[eh_sec.index()].addr + out_off)
 }

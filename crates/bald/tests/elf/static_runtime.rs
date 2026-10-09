@@ -651,6 +651,58 @@ int main() {
 }
 
 #[test]
+fn glibc_static_cxx_exceptions_without_eh_frame_hdr() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // Without the search table, libgcc finds the frames only through what
+    // crtbeginT registers: `mov $.eh_frame, %edi`, its empty .eh_frame's
+    // section symbol, which must name the records linked after it. At zero
+    // the unwinder found nothing and the throw aborted.
+    if !glibc_static_available() {
+        eprintln!("skipping: glibc static not installed");
+        return;
+    }
+    let t = TestDir::new();
+    let src = t.path("exc.cpp");
+    std::fs::write(
+        &src,
+        r#"
+#include <cstdio>
+#include <stdexcept>
+__attribute__((noinline)) int f(int x) { if (x > 100) throw std::runtime_error("thrown"); return x; }
+int main(int argc, char **) {
+    try { f(argc * 1000); } catch (const std::exception &e) { std::printf("%s\n", e.what()); return 33; }
+    return 1;
+}
+"#,
+    )
+    .unwrap();
+    let obj = t.path("exc.o");
+    output_ok(
+        Command::new("g++")
+            .args(["-O1", "-c", "-o"])
+            .arg(&obj)
+            .arg(&src),
+        "g++",
+    );
+    let bdir = bald_as_ld(&t);
+    let exe = t.path("out");
+    output_ok(
+        Command::new("g++")
+            .arg(format!("-B{}", bdir.display()))
+            .args(["-static", "-Wl,--no-eh-frame-hdr", "-o"])
+            .arg(&exe)
+            .arg(&obj),
+        "g++ -B<bald> -static",
+    );
+    let res = run(&exe);
+    assert_eq!(String::from_utf8_lossy(&res.stdout), "thrown\n");
+    assert_eq!(res.status.code(), Some(33));
+}
+
+#[test]
 fn gcc_driver_uses_bald_as_ld() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");

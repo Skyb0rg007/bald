@@ -141,7 +141,6 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
         placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC
     });
     if !undefined
-        && symbol_type != STT_SECTION
         && let Some((section, placement)) = placed
         && placement.out_sec == EH_FRAME_SEC
         && let Some(address) = eh_frame_label(
