@@ -299,10 +299,10 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     };
 
     let content_view = bald_parallel_write::SharedMut::new(content);
-    let dyn_eh_side = || -> Result<()> {
+    let dyn_eh_side = || -> Result<bald_output_plt::RelAddends> {
         // SAFETY: this arm writes only synthetic dynamic and EH sections.
         let out = unsafe { content_view.as_mut_slice() };
-        write_dynamic(
+        let addends = write_dynamic(
             cache,
             out,
             files,
@@ -343,7 +343,8 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 eh: &layout.synthetic.eh,
                 values: &layout.symbols.values,
             },
-        )
+        )?;
+        Ok(addends)
     };
     let content_side = || -> Result<()> {
         // SAFETY: this arm owns input content and its padding ranges.
@@ -430,6 +431,9 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             );
             // SAFETY: the tail arm writes only at or past `symtab_off`.
             let content = unsafe { content_view.as_mut_slice() };
+            // REL addends go in places the copy and GOT writers also fill:
+            // store them now, after both, so one write lands last.
+            let dyn_eh_res = dyn_eh_res.map(|addends| addends.apply(content, layout.target.arch));
             if let Some(prepared) = prepared
                 && content_res.is_ok()
                 && dyn_eh_res.is_ok()

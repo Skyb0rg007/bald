@@ -4320,6 +4320,7 @@ dependencies = [
  "bald-output-image-edits",
  "bald-output-io",
  "bald-output-patch",
+ "bald-output-plt",
  "bald-output-policy",
  "bald-output-prepare",
  "bald-output-prepopulate",

@@ -21,7 +21,7 @@ use bald_layout_types::GotEntry;
 use bald_layout_types::GotTable;
 use bald_layout_types::GotTarget;
 use bald_layout_types::IfuncSections;
-use bald_output_plt::put_reloc;
+use bald_output_plt::{RelAddends, put_reloc};
 use bald_resolve_types::{Definition, Resolution};
 
 #[derive(Clone, Copy)]
@@ -40,11 +40,13 @@ pub(super) struct RelocationLayout<'view, 'link> {
     pub tls_base: u64,
     pub pie: bool,
     pub shared: bool,
+    pub addends: &'view RelAddends,
 }
 
 impl RelocationLayout<'_, '_> {
     fn put(&self, out: &mut [u8], offset: &mut usize, relocation: Rela) -> Result<()> {
-        Ok(put_reloc(out, self.arch, self.outsecs, offset, relocation)?)
+        let addends = Some((self.outsecs, self.addends));
+        Ok(put_reloc(out, self.arch, addends, offset, relocation)?)
     }
 }
 

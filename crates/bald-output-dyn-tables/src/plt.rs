@@ -76,16 +76,7 @@ pub fn write(
             // .got.plt[0] = &.dynamic, as on x86-64; [1] and [2] are the
             // loader's.
             write_word(out, Arch::X86, got_plt.offset as usize, dynamic_addr);
-            write_plt_i386(
-                out,
-                symbols,
-                plt,
-                got_plt,
-                rela_plt,
-                outsecs,
-                pic,
-                sections.ibt,
-            )?;
+            write_plt_i386(out, symbols, plt, got_plt, rela_plt, pic, sections.ibt)?;
         }
         Arch::Ppc32 => write_plt_ppc32(out, symbols, plt, got_plt, rela_plt, dynamic_addr)?,
         Arch::S390x => {
@@ -110,7 +101,7 @@ pub fn write(
             write_word(out, arch, got_plt.offset as usize, dynamic_addr);
             let big = arch.big_endian();
             let long = sections.entry_size == 20;
-            write_plt_arm(out, symbols, plt, got_plt, rela_plt, outsecs, big, long)?;
+            write_plt_arm(out, symbols, plt, got_plt, rela_plt, big, long)?;
         }
         _ if sections.ibt => {
             let mark = layout.mark_plt;

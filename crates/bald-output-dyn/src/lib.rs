@@ -43,7 +43,8 @@ pub struct DynamicLayout<'a, 'link> {
 }
 
 /// Write .interp, .dynsym/.dynstr/.hash, the lazy-binding PLT and .got.plt,
-/// the dynamic relocation tables, and .dynamic.
+/// the dynamic relocation tables, and .dynamic. Returns the REL addends to
+/// store once the section contents are written.
 pub fn write_dynamic<'link>(
     cache: bald_input_cache_state::CacheRecorder<'link>,
     out: &mut [u8],
@@ -51,9 +52,10 @@ pub fn write_dynamic<'link>(
     resolution: &Resolution<'link>,
     layout: DynamicLayout<'_, 'link>,
     interp_path: &str,
-) -> Result<()> {
+) -> Result<bald_output_plt::RelAddends> {
+    let addends = bald_output_plt::RelAddends::default();
     let Some(dynamic) = layout.dynamic else {
-        return Ok(());
+        return Ok(addends);
     };
     let metadata = &dynamic.metadata;
     let sections = &dynamic.layout;
@@ -130,6 +132,7 @@ pub fn write_dynamic<'link>(
         tls_base: layout.tls_vaddr,
         pie: layout.pie,
         shared: layout.shared,
+        addends: &addends,
     };
     let relocation_info = relocs::RelocationInfo {
         rela_dyn_sec: sections.rela_dyn_sec,
@@ -218,7 +221,7 @@ pub fn write_dynamic<'link>(
     if layout.arch.big_endian() {
         swap_tables(out, layout.arch, layout.outsecs, sections);
     }
-    Ok(())
+    Ok(addends)
 }
 
 /// Turn every table written above into a big-endian target's byte order.

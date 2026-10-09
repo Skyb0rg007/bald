@@ -37,17 +37,12 @@ impl PltSymbols<'_> {
 /// each entry jumps through its own slot, and — until the loader has filled
 /// that slot — lands back in its own second instruction, which pushes the
 /// relocation index and falls into PLT0.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the i386 PLT depends on both its addressing form and its IBT form"
-)]
 pub fn write_plt_i386(
     out: &mut [u8],
     symbols: PltSymbols<'_>,
     plt: &OutputSection,
     gp: &OutputSection,
     rp: &OutputSection,
-    outsecs: &[OutputSection],
     pic: bool,
     ibt: bool,
 ) -> Result<(), Elf32RangeError> {
@@ -60,7 +55,7 @@ pub fn write_plt_i386(
         let slot_addr = gp.addr + (3 + i as u64) * 4;
         let r = symbols.jump_slot(Arch::X86, gidx, slot_addr, 0);
         let mut at = (rp.offset + i as u64 * 8) as usize;
-        put_reloc(out, Arch::X86, outsecs, &mut at, r)?;
+        put_reloc(out, Arch::X86, None, &mut at, r)?;
     }
     Ok(())
 }
@@ -304,7 +299,7 @@ pub fn write_plt_riscv64(
             plt.addr,
         );
         let r = symbols.jump_slot(arch, gidx, slot_addr, 0);
-        put_reloc(out, arch, &[], &mut at, r)?;
+        put_reloc(out, arch, None, &mut at, r)?;
     }
     Ok(())
 }
@@ -402,7 +397,7 @@ pub fn write_plt_loongarch(
         let slot = (gp.offset + (reserved + i as u64) * word) as usize;
         write_word(out, arch, slot, plt.addr);
         let r = symbols.jump_slot(arch, gidx, slot_addr, 0);
-        put_reloc(out, arch, &[], &mut at, r)?;
+        put_reloc(out, arch, None, &mut at, r)?;
     }
     Ok(())
 }
@@ -426,7 +421,6 @@ pub fn write_plt_arm(
     plt: &OutputSection,
     gp: &OutputSection,
     rp: &OutputSection,
-    outsecs: &[OutputSection],
     big: bool,
     long: bool,
 ) -> anyhow::Result<()> {
@@ -475,7 +469,7 @@ pub fn write_plt_arm(
         );
         let r = symbols.jump_slot(Arch::Arm, gidx, slot, 0);
         let mut at = (rp.offset + i as u64 * 8) as usize;
-        put_reloc(out, arch, outsecs, &mut at, r)?;
+        put_reloc(out, arch, None, &mut at, r)?;
     }
     Ok(())
 }
@@ -661,7 +655,7 @@ pub fn write_plt_ppc32(
         write_word(out, Arch::Ppc32, (gp.offset + slot) as usize, plt.addr);
         let r = symbols.jump_slot(Arch::Ppc32, gidx, gp.addr + slot, 0);
         let mut off = (rp.offset + i as u64 * 12) as usize;
-        put_reloc(out, Arch::Ppc32, &[], &mut off, r)?;
+        put_reloc(out, Arch::Ppc32, None, &mut off, r)?;
     }
     Ok(())
 }
@@ -682,12 +676,33 @@ fn addr_to_offset(outsecs: &[OutputSection], addr: u64) -> Option<usize> {
         .map(|o| (o.offset + (addr - o.addr)) as usize)
 }
 
-/// Write one dynamic relocation at the target's width, and — for i386's REL
-/// — put the addend where REL keeps it: in the slot itself.
+/// i386's and ARM's REL addends, which go in the places themselves. Those
+/// places are copied data or GOT slots that other writers fill at the same
+/// time, so the addends are stored after them (`apply`), not beside them.
+#[derive(Default)]
+pub struct RelAddends(std::sync::Mutex<Vec<(usize, u32)>>);
+
+impl RelAddends {
+    /// Store the addends; run after every writer of section contents.
+    pub fn apply(self, out: &mut [u8], arch: Arch) {
+        let addends = self
+            .0
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for (at, addend) in addends {
+            if at + 4 <= out.len() {
+                bald_elf_byteorder::write(out, at, 4, arch.big_endian(), addend.into());
+            }
+        }
+    }
+}
+
+/// Write one dynamic relocation at the target's width, and — for a REL
+/// target — record the addend for its place in `addends`.
 pub fn put_reloc(
     out: &mut [u8],
     arch: Arch,
-    outsecs: &[OutputSection],
+    addends: Option<(&[OutputSection], &RelAddends)>,
     off: &mut usize,
     r: Rela,
 ) -> Result<(), Elf32RangeError> {
@@ -700,14 +715,15 @@ pub fn put_reloc(
         let rel = Rel32::try_from(&r)?;
         out[*off..*off + 8].copy_from_slice(bytemuck::bytes_of(&rel));
         *off += 8;
-        // In the target's order: the place is a GOT slot or data, which
-        // their writers put in that order directly, so either may land last.
         if r.r_addend != 0
+            && let Some((outsecs, addends)) = addends
             && let Some(at) = addr_to_offset(outsecs, r.r_offset)
-            && at + 4 <= out.len()
         {
-            let big = arch.big_endian();
-            bald_elf_byteorder::write(out, at, 4, big, r.r_addend as u32 as u64);
+            addends
+                .0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push((at, r.r_addend as u32));
         }
     }
     Ok(())

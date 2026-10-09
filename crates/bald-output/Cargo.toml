@@ -34,6 +34,7 @@ bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-build = { path = "../bald-output-build" }
 bald-output-content = { path = "../bald-output-content" }
 bald-output-dyn = { path = "../bald-output-dyn" }
+bald-output-plt = { path = "../bald-output-plt" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-output-prepare = { path = "../bald-output-prepare" }
