@@ -117,8 +117,13 @@ pub fn patch<D: AsRef<[u8]>>(
     // Archives a patch reads to pull in new members, mapped once when it
     // needs them; they outlive the objects that borrow them.
     let mut maps: Vec<Option<memmap2::Mmap>> = Vec::new();
-    // The relink cache has proven the output is the one this state describes.
     let mut state = State::decode(encoded).ok_or("the re-placing state is unreadable")?;
+    // The relink cache proves the output is the last link's; the state may
+    // be older, if a link failed to replace it.
+    let chunks = image::chunk_hashes(output);
+    if image::digest_of(output.len(), &chunks) != state.image_hash {
+        return Err("the re-placing state does not describe the output".into());
+    }
     let image = image::Image::new(output);
     let headers = Headers::parse(output).ok_or("the output's headers are unreadable")?;
     if !matches!(
@@ -292,7 +297,7 @@ pub fn patch<D: AsRef<[u8]>>(
             state.moved.insert(key, pin);
         }
     }
-    finish(state, objects, &headers, image, pdb, phase).map_err(|mut miss| {
+    finish(state, objects, &headers, image, &chunks, pdb, phase).map_err(|mut miss| {
         if miss.cold.is_empty() {
             miss.cold = cold;
         }
@@ -307,6 +312,7 @@ fn finish(
     objects: Vec<(usize, bald_coff::CoffObject<'_>)>,
     headers: &Headers,
     mut image: image::Image<'_>,
+    chunks: &[u128],
     pdb: Option<PdbInput<'_>>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Patched, Miss> {
@@ -408,6 +414,7 @@ fn finish(
         }
         state.objects[index].detail = Some(layout.detail);
     }
+    state.image_hash = image.digest(chunks);
     let (writes, len) = image.into_writes();
     Ok(Patched {
         writes,

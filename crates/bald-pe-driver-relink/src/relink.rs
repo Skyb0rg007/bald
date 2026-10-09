@@ -288,15 +288,33 @@ pub fn state_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBu
     Some(path.into())
 }
 
-pub fn save_state(context: &InputContext<'_>, bytes: &[u8]) {
+/// Drop the re-placing state before a full link writes the image: should
+/// the link fail to write a new one, no patch reads the old.
+pub fn forget_state(context: &InputContext<'_>) {
     if let Some(path) = state_path(context.cache_read()) {
-        save_within(&path, bytes, STATE_LIMIT);
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Save a full link's re-placing state, or say why it could not be.
+pub fn save_state(context: &InputContext<'_>, bytes: &[u8]) -> Result<(), String> {
+    if let Some(path) = state_path(context.cache_read()) {
+        if bytes.len() > STATE_LIMIT {
+            let _ = std::fs::remove_file(&path);
+        } else if save_bytes(&path, bytes).is_none() {
+            let _ = std::fs::remove_file(&path);
+            return Err(format!(
+                "cannot write the incremental link state {}",
+                path.display()
+            ));
+        }
     }
     if let Some(path) = churn_path(context.cache_read())
         && let Some(args) = bald_input_cache_state::args_identity(context.cache_read())
     {
         let _ = save_bytes(&path, &args.churn_args_hash().to_le_bytes());
     }
+    Ok(())
 }
 
 /// Where the arguments' hash without rustc's codegen-unit objects is kept

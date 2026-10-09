@@ -395,6 +395,7 @@ pub fn finish<'link>(
             }
         }
     }
+    relink::forget_state(input_context);
     let linked = std::thread::scope(|scope| -> Result<_> {
         if let Some(sender) = archive_sender {
             let (paths, datas, delay_load) = (&paths, &datas, &pe_args.delay_load);
@@ -479,8 +480,10 @@ pub fn finish<'link>(
             bald_output_io::OutputMode::Executable,
         )?;
     }
-    if let Some(bytes) = &linked.incremental_state {
-        relink::save_state(input_context, bytes);
+    if let Some(bytes) = &linked.incremental_state
+        && let Err(why) = relink::save_state(input_context, bytes)
+    {
+        diagnostics.warn(format_args!("{why}"));
     }
     if let Some(bytes) = &linked.incremental {
         relink::save_patch(input_context, bytes);

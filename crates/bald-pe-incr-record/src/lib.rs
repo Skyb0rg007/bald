@@ -263,8 +263,8 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
     State {
         machine: inputs.machine,
         image_base: inputs.image_base,
-        // The relink cache proves the output's identity; no hash is needed.
-        image_hash: [0; 16],
+        // A patch checks the output is this image: the state may outlive it.
+        image_hash: bald_pe_incr_image::image::digest(inputs.image),
         outputs,
         names,
         added: Vec::new(),

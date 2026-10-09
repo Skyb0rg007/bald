@@ -251,3 +251,33 @@ fn grouped_table_entries_keep_their_place() {
         "must keep its place in its table",
     );
 }
+
+/// A re-placing state left from an earlier link (a full link that failed
+/// to replace it) does not describe the output, and is not used.
+#[test]
+fn stale_re_placing_states_are_refused() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = cc(&t, "m.c", "int f(int);int entry(void){return f(3);}");
+    let pad = cc(
+        &t,
+        "pad.c",
+        "int pad(int x){volatile int k=x;for(int i=0;i<9;i++)k+=i*x;return k;}",
+    );
+    let a = cc(&t, "a.c", "int f(int x){return x+1;}");
+    link(&t, &[&main, &a]);
+    let state = t.path("app.exe.bald-cache.pe-incr");
+    let old = fs::read(&state).unwrap();
+    link(&t, &[&pad, &main, &a]);
+    fs::write(&state, old).unwrap();
+    cc(&t, "a.c", "int f(int x){return x+8;}");
+    // The in-place patch, whose snapshot proves the output, may still apply.
+    let out = link(&t, &[&pad, &main, &a]);
+    assert!(
+        stderr(&out).contains("re-placing: the re-placing state does not describe the output"),
+        "{}",
+        stderr(&out)
+    );
+}

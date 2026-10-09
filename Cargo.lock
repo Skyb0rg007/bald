@@ -5962,6 +5962,10 @@ dependencies = [
 [[package]]
 name = "bald-pe-incr-image"
 version = "0.1.0"
+dependencies = [
+ "rayon",
+ "twox-hash",
+]
 
 [[package]]
 name = "bald-pe-incr-place"
@@ -5999,6 +6003,7 @@ dependencies = [
  "bald-pdb-incremental-edits",
  "bald-pdb-incremental-state",
  "bald-pe-comdat",
+ "bald-pe-incr-image",
  "bald-pe-incr-state",
  "bald-pe-names",
  "bald-pe-write-plan",

@@ -71,7 +71,13 @@ reference keeps its address:
   size, since the loader rejects gaps between sections. `.reloc` stays the
   last section, so it can grow.
 * The re-placing state (`<cache>.pe-incr`) records:
-  * per output section: RVA, file offset, size, reserve start and end;
+  * a digest of the image (a hash of its 1 MiB chunks' hashes), which a
+    patch checks and brings up to date: a state a full link failed to
+    replace is not used. A full link deletes the old state before it
+    writes the image, and warns when it cannot write the new one;
+  * per output section: RVA, file offset, size, reserve start and end
+    (none for one no input filled, which the image lacks: a section
+    that would be its first contribution links in full);
   * every external definition, absolute and import slot/thunk, by a
     128-bit hash of its name, with a bit saying whether anything but its
     definer uses it;
@@ -170,8 +176,9 @@ whichever commits removes the other's state, since its proofs no longer
 hold. `BALD_INTERNAL_TEST_PE_REPLACE=0` keeps patches in place. Neither patch fsyncs:
 full links do not either, and the next link proves the outputs by
 identity. The output, the PDB and large changed inputs are mapped, not
-read, and the image is patched through a page overlay, so a patch reads
-and writes what it changes.
+read, and the image is patched through a page overlay, so a patch writes
+what it changes; it reads the whole image once, to check the state's
+digest, and hashes again only the chunks it changed.
 
 ## Milestones
 

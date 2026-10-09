@@ -1,10 +1,39 @@
 //! The output image as a patch sees it: the old file, mapped, under the
 //! pages the patch has written. Only those pages are copied, so a patch of
 //! a 200 MB image reads and writes what it changes.
+use rayon::prelude::*;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 const PAGE: usize = 4096;
+
+/// An image digest hashes chunks of this many bytes, in parallel; a patch
+/// hashes again only the chunks it changed.
+const CHUNK: usize = 1 << 20;
+
+fn hash(bytes: &[u8]) -> u128 {
+    twox_hash::XxHash3_128::oneshot(bytes)
+}
+
+/// Each chunk's hash, for `digest_of` and `Image::digest`.
+pub fn chunk_hashes(bytes: &[u8]) -> Vec<u128> {
+    bytes.par_chunks(CHUNK).map(hash).collect()
+}
+
+/// An image's digest from its length and chunk hashes: what binds a
+/// re-placing state to the image it describes.
+pub fn digest_of(len: usize, chunks: &[u128]) -> [u8; 16] {
+    let mut bytes = (len as u64).to_le_bytes().to_vec();
+    for chunk in chunks {
+        bytes.extend_from_slice(&chunk.to_le_bytes());
+    }
+    hash(&bytes).to_le_bytes()
+}
+
+/// `bytes`' digest (`digest_of`).
+pub fn digest(bytes: &[u8]) -> [u8; 16] {
+    digest_of(bytes.len(), &chunk_hashes(bytes))
+}
 
 pub struct Image<'a> {
     base: &'a [u8],
@@ -124,6 +153,34 @@ impl<'a> Image<'a> {
         self.len = len;
     }
 
+    /// The patched image's digest (`digest_of`), given the unpatched
+    /// file's chunk hashes: only chunks the patch changed are read.
+    pub fn digest(&self, base_chunks: &[u128]) -> [u8; 16] {
+        let count = self.len.div_ceil(CHUNK);
+        let chunks: Vec<u128> = (0..count)
+            .into_par_iter()
+            .map(|index| {
+                let start = index * CHUNK;
+                let end = (start + CHUNK).min(self.len);
+                let same_extent = end <= self.base.len()
+                    && (start + CHUNK).min(self.base.len()) == end
+                    && base_chunks.len() > index;
+                let untouched = self
+                    .pages
+                    .range(start / PAGE..end.div_ceil(PAGE))
+                    .next()
+                    .is_none();
+                if same_extent && untouched {
+                    base_chunks[index]
+                } else {
+                    self.read(start, end - start)
+                        .map_or(0, |bytes| hash(&bytes))
+                }
+            })
+            .collect();
+        digest_of(self.len, &chunks)
+    }
+
     /// The changed pages as writes, adjacent pages merged, and the length.
     pub fn into_writes(self) -> (Vec<(usize, Vec<u8>)>, usize) {
         let mut writes: Vec<(usize, Vec<u8>)> = Vec::new();
@@ -175,5 +232,32 @@ mod tests {
         expected[4090..4100].fill(0xaa);
         expected[10_000..10_003].fill(0xbb);
         assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn patched_digest_matches_the_written_file() {
+        let base: Vec<u8> = (0..3 * CHUNK as u32 + 77).map(|i| (i * 7) as u8).collect();
+        let chunks = chunk_hashes(&base);
+        assert_eq!(digest_of(base.len(), &chunks), digest(&base));
+        for (write, len) in [
+            (Some(CHUNK + 5), base.len()),
+            (None, base.len() + 9000),
+            (Some(10), 2 * CHUNK - 3),
+            (None, base.len()),
+        ] {
+            let mut image = Image::new(&base);
+            image.resize(len);
+            if let Some(at) = write {
+                image.write(at, &[0xee; 300]).unwrap();
+            }
+            let patched = image.digest(&chunks);
+            let (writes, len) = image.into_writes();
+            let mut out = base.clone();
+            out.resize(len, 0);
+            for (at, bytes) in writes {
+                out[at..at + bytes.len()].copy_from_slice(&bytes);
+            }
+            assert_eq!(patched, digest(&out));
+        }
     }
 }
