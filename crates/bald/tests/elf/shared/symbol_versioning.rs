@@ -333,3 +333,59 @@ fn hidden_and_script_local_definitions_are_local_in_symtab() {
     );
     assert_eq!(symtab_binding(&relocatable, "hid").0, "GLOBAL");
 }
+
+#[test]
+fn relocatable_links_keep_unprovided_versioned_references() {
+    if !versioning_host() {
+        return;
+    }
+    let t = TestDir::new();
+    // glibc compat pinning: `ld -r` leaves memcpy@GLIBC_2.2.5 undefined for
+    // the final link to bind, as GNU ld and lld do.
+    let source = "#include <string.h>\n\
+        __asm__(\".symver memcpy, memcpy@GLIBC_2.2.5\");\n\
+        void *cp(void *d, const void *s, size_t n) { return memcpy(d, s, n); }\n\
+        int main(void) { char b[3]; return cp(b, \"ok\", 3) == b ? 0 : 1; }\n";
+    let object = compile_with(&t, "cc", &["-fPIC"], "pin.c", source);
+    let relocated = t.path("pin-r.o");
+    let output = Command::new(bald_executable())
+        .arg("-r")
+        .arg(&object)
+        .arg("-o")
+        .arg(&relocated)
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let symbols = readelf_stdout(&["-sW"], &relocated);
+    assert!(
+        symbols
+            .lines()
+            .any(|line| line.contains(" UND ") && line.ends_with(" memcpy@GLIBC_2.2.5")),
+        "{symbols}"
+    );
+    let exe = t.path("pin");
+    let output = with_bald("cc", &t)
+        .arg("-o")
+        .arg(&exe)
+        .arg(&relocated)
+        .output()
+        .unwrap();
+    assert_success(&output);
+    assert!(run(&exe).status.success());
+    // A shared library still cannot import it unversioned, even when told
+    // to ignore unresolved symbols: ld and lld refuse it too.
+    let error = link_versioned(
+        &t,
+        "ignored.c",
+        "#include <string.h>\n\
+         __asm__(\".symver memcpy, memcpy@GLIBC_NOPE\");\n\
+         void *cp(void *d, const void *s, size_t n) { return memcpy(d, s, n); }\n",
+        "",
+        &["-nostdlib", "-Wl,--unresolved-symbols=ignore-all"],
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("undefined symbol: memcpy@GLIBC_NOPE"),
+        "{error}"
+    );
+}

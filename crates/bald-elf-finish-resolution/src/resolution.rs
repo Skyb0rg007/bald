@@ -335,6 +335,7 @@ pub fn run<'link>(
             undef_action: resolve.undef_action,
             ignore_unresolved: resolve.ignore_unresolved,
             require_defined: resolve.require_defined,
+            shared: resolve.shared && !resolve.relocatable,
         },
     )?;
     if let Some(before) = before_gc {

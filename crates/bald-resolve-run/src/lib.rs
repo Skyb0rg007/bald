@@ -88,6 +88,9 @@ pub struct UndefinedDiagnosticInputs<'a, 'link> {
     /// `--require-defined` names; a forced reference outside this list is a
     /// plain `-u`, which may stay undefined.
     pub require_defined: &'a [String],
+    /// A shared library (not `-r`) cannot import an unprovided
+    /// `name@VERSION`, so no unresolved-symbols policy waives it.
+    pub shared: bool,
 }
 
 struct MergedResolution<'link> {
@@ -484,8 +487,9 @@ fn classify_undefined<'link>(
         } else if (global.visibility == 0 || inputs.relocatable)
             && inputs.shared
             // A versioned reference names a version no provider defined,
-            // so it cannot become an import (its verneed has no file).
-            && memchr::memchr(b'@', global.name).is_none()
+            // so it cannot become an import (its verneed has no file). A
+            // relocatable output keeps it undefined, versioned, as ld does.
+            && (inputs.relocatable || memchr::memchr(b'@', global.name).is_none())
             // `-z defs` refuses undefined symbols unless the refusal is
             // waived, and a waived one is the loader's to bind, as in ld; a
             // weak reference is never refused.
@@ -702,6 +706,9 @@ fn diagnose_undefined<'link>(
             StrongReference::Forced => "--require-defined",
             StrongReference::File(file) => inputs.files[file.index()].name,
         };
+        // Like ld and lld: a shared library has no version requirement to
+        // record an unprovided `name@VERSION` against, whatever the policy.
+        let unwaivable = inputs.shared && memchr::memchr(b'@', global.name).is_some();
         let ignored = match inputs.unresolved {
             Unresolved::IgnoreAll => true,
             Unresolved::IgnoreInObjectFiles => {
@@ -712,7 +719,7 @@ fn diagnose_undefined<'link>(
             .ignore_unresolved
             .iter()
             .any(|name| name.as_bytes() == global.name);
-        if ignored {
+        if ignored && !unwaivable {
             continue;
         }
         let text = format!(
@@ -721,6 +728,7 @@ fn diagnose_undefined<'link>(
             referenced_by
         );
         match inputs.undef_action {
+            _ if unwaivable => errors.push(text),
             UndefAction::Fail => errors.push(text),
             UndefAction::Warn => warnings.push(text),
             UndefAction::ReportOnly => reports.push(text),

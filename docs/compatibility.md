@@ -203,8 +203,10 @@ their own sections below.
   ns::A`, `non-virtual thunk to ns::B::f()`, `std::string`, `> >`), or the
   raw name when it does not demangle. A shared library's
   `.symver` definition must name a version its script declares, and a
-  reference to `name@VER` that nothing provides is an error even when weak
-  (both as in GNU ld and lld).
+  reference to `name@VER` that nothing provides is an error even when weak,
+  and in a shared library even under `--unresolved-symbols=ignore-all` or
+  `--warn-unresolved-symbols` (both as in GNU ld and lld); `-r` keeps it
+  undefined for the final link.
 - In executables and shared libraries, `.symtab` writes definitions with
   hidden or internal visibility, `_GLOBAL_OFFSET_TABLE_`, and globals a
   version script localizes as `STB_LOCAL` (before `sh_info`, keeping their
