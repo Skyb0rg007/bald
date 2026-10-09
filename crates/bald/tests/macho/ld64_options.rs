@@ -895,6 +895,41 @@ fn no_pie_makes_an_x86_64_executable_fixed() {
     assert!(error.contains("not supported by bald"), "{error}");
 }
 
+/// A fixed image needs no rebase, so `-no_pie` lets an absolute pointer
+/// sit in `__TEXT`, where a rebase would be a text relocation; it holds the
+/// link-time address, and a pointer to an import is still bound, as with
+/// ld64.lld.
+#[test]
+fn no_pie_allows_absolute_pointers_in_text() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let object = t.cc_for(
+        "x86_64-apple-macos11",
+        "text_pointer.s",
+        ".section __TEXT,__const\n.globl _tab\n_tab: .quad _main\n\
+         .section __DATA,__data\n_dp: .quad _printf\n\
+         .text\n.globl _main\n_main: movl $0, %eax\n ret\n",
+    );
+    let (_, output) = ld64_link(&t, "x86_64", "pie", &[&object, &stub], &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && stderr.contains("text relocation"),
+        "a PIE linked a rebase in __TEXT: {stderr}"
+    );
+    let (path, output) = ld64_link(&t, "x86_64", "fixed", &[&object, &stub], &["-no_pie"]);
+    assert_success(&output, "bald -no_pie");
+    let image = std::fs::read(&path).unwrap();
+    let tab = section(&image, "__const").expect("no __TEXT,__const");
+    assert_eq!(
+        u64::from_le_bytes(image[tab.file_offset as usize..][..8].try_into().unwrap()),
+        sym_addr(&path, "_main"),
+        "_tab does not hold _main's address"
+    );
+    let fixups = fixups_text(&path);
+    assert!(fixups.contains("_printf"), "_dp is not bound:\n{fixups}");
+}
+
 /// `-dyld_env` is LC_DYLD_ENVIRONMENT, for executables only, and
 /// `-allowable_client` LC_SUB_CLIENT, in a dylib.
 #[test]

@@ -54,6 +54,9 @@ pub struct DyldMode {
     pub output: OutputMode,
     pub chained: bool,
     pub arm64e: bool,
+    /// `-no_pie`: the image loads where it was linked, so nothing is
+    /// rebased; binds still apply.
+    pub no_pie: bool,
 }
 
 pub struct DyldInput<'a> {
@@ -135,6 +138,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
                 output: output_mode,
                 chained,
                 arm64e,
+                no_pie,
             },
     } = input;
     let dylib = output_mode.is_dylib_like();
@@ -193,6 +197,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
             image_base: base,
             text_vmsize,
             weak_defs,
+            no_pie,
         })?;
         // A GOT slot for a coalescible weak definition is weak-bound; dyld
         // then points it at whichever image's copy wins.
@@ -213,9 +218,12 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
                 addend: 0,
             });
         }
-        let slot_rebases = (tlvp_rebases.iter().map(|&(_, address)| address)).chain(
-            (local_got_rebases.iter().copied()).filter(|address| !weak_slots.contains_key(address)),
-        );
+        let slot_rebases = (tlvp_rebases.iter().map(|&(_, address)| address))
+            .chain(
+                (local_got_rebases.iter().copied())
+                    .filter(|address| !weak_slots.contains_key(address)),
+            )
+            .filter(|_| !no_pie);
         for slot_address in slot_rebases {
             let (segment, segment_base) = segment_of(slot_address);
             rebases.push(Rebase {

@@ -136,6 +136,8 @@ pub fn relocate(mini: &Mini, image: &OutputImage) -> Result<Relocated, String> {
         image_base: text.vmaddr,
         text_vmsize: text.vmsize,
         weak_defs: &no_weak,
+        // An image linked -no_pie is not patchable.
+        no_pie: false,
     })
     .map_err(|error| error.to_string())?;
     if !weak_binds.is_empty() {

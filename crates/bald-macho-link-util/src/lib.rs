@@ -128,6 +128,9 @@ pub struct RebaseInputs<'a> {
     /// Weak definitions of this image that dyld coalesces: a pointer to one
     /// is weak-bound rather than rebased.
     pub weak_defs: &'a FxHashSet<NameId>,
+    /// `-no_pie`: the image loads where it was linked, so a pointer into it
+    /// needs no rebase, wherever it is; binds and weak binds still apply.
+    pub no_pie: bool,
 }
 
 /// The in-image pointers dyld fixes up at load time.
@@ -149,6 +152,7 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
         image_base,
         text_vmsize,
         weak_defs,
+        no_pie,
     } = input;
     let data_vmaddr = image_base + text_vmsize;
     // Each object's entries depend on it alone; keep object order.
@@ -204,6 +208,9 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
                             if auth.is_none() && weak_defs.contains(&name) {
                                 weak_name = Some(obj.sym_name(&obj.symbols[symbol_id.index()]));
                             }
+                        }
+                        if no_pie && !bound && weak_name.is_none() {
+                            continue; // written in place, never slid
                         }
                         let field_addr = out_addr + r.r_address as u64;
                         // dyld fixes up 8-byte pointers in writable segments

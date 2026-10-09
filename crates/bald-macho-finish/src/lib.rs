@@ -207,6 +207,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                             output: config.mode,
                             chained: config.chained,
                             arm64e: config.arm64e,
+                            no_pie: context.policies.emit.commands.header.no_pie,
                         },
                     })
                 },
