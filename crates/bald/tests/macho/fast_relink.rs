@@ -46,6 +46,33 @@ impl Project {
         })
     }
 
+    /// A project linking against a stand-in libSystem, where no SDK is
+    /// installed: its sources declare what they call rather than include it.
+    fn bare() -> Option<Self> {
+        if !have_tools() {
+            eprintln!("skipping: arm64 toolchain unavailable");
+            return None;
+        }
+        let t = Md::new();
+        let sdk = match sdk_path() {
+            Some(sdk) => sdk,
+            None => {
+                let lib = t.path("sdk/usr/lib");
+                std::fs::create_dir_all(&lib).unwrap();
+                std::fs::write(
+                    lib.join("libSystem.tbd"),
+                    "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
+                     install-name: '/usr/lib/libSystem.B.dylib'\ncurrent-version: 1319\n\
+                     exports:\n  - targets: [ arm64-macos ]\n    \
+                     symbols: [ _printf, dyld_stub_binder ]\n...\n",
+                )
+                .unwrap();
+                t.path("sdk").to_str()?.to_owned()
+            }
+        };
+        Some(Self { t, sdk })
+    }
+
     /// Compile `src` to `name` (a `.c`), with a debug map's worth of DWARF.
     fn object(&self, name: &str, src: &str) -> PathBuf {
         self.t.cc_with(name, src, &["-g", "-O1"])
@@ -918,4 +945,28 @@ fn incremental_patch_keeps_absolute_symbols_absolute() {
         fresh_fixups.contains("00001234 00000000"),
         "_p does not hold _abs:\n{fresh_fixups}"
     );
+}
+
+/// A full link records its inputs anew: relinking the inputs of the link
+/// before it is not a null link that keeps the output it replaced.
+#[test]
+fn a_full_link_refreshes_what_a_null_link_compares() {
+    let Some(p) = Project::bare() else { return };
+    let main = p.object(
+        "main.c",
+        &MAIN.replace("#include <stdio.h>", "int printf(const char *, ...);"),
+    );
+    let offset_o = p.object("offset.c", &offset(2));
+    let scale_o = p.object("scale.c", &scale(1));
+    p.relink(&[&main, &scale_o, &offset_o], "122\n");
+    p.settle();
+    let grown = p.object(
+        "scale.c",
+        "int scale(int x) { return x * 3 + 1 + (x > 9 ? x / 7 : 0); }\n",
+    );
+    let stats = p.relink(&[&main, &grown, &offset_o], "127\n");
+    assert!(!patched(&stats), "{stats}");
+    p.settle();
+    let scale_o = p.object("scale.c", &scale(1));
+    p.relink(&[&main, &scale_o, &offset_o], "122\n");
 }

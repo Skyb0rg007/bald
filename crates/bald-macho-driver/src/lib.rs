@@ -245,6 +245,10 @@ fn link_inner(
         }
     }
 
+    // The stored notes describe the inputs of the link that wrote them; a
+    // full link re-records them all, or a later link proves itself null
+    // against the notes of an output this one replaced.
+    bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
     let LoadedInputs {
         mut paths,
         duplicate_archives,
