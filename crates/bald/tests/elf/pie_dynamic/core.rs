@@ -230,3 +230,85 @@ int main() { printf("v=%d\n", g.v); return g.v == 88 ? 0 : 1; }
     assert_eq!(String::from_utf8_lossy(&res.stdout), "v=88\n");
     assert_eq!(res.status.code(), Some(0));
 }
+
+/// A section aligned beyond the page keeps its alignment at run time: its
+/// PT_LOAD's p_align says so, as in lld, and the segment's file offset is
+/// congruent to its address modulo it (which `-z noseparate-code`, sharing
+/// file pages between segments, would otherwise break).
+#[test]
+fn over_page_aligned_data_stays_aligned_in_pie_and_shared_library() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !glibc_static_available() {
+        eprintln!("skipping: glibc not installed");
+        return;
+    }
+    let t = TestDir::new();
+    let lib = t.path("big.c");
+    std::fs::write(
+        &lib,
+        "_Alignas(1 << 20) char big[16] = {1};\n\
+         long misalign(void) { return (long)big & ((1 << 20) - 1); }\n",
+    )
+    .unwrap();
+    let main = t.path("main.c");
+    std::fs::write(
+        &main,
+        "long misalign(void);\nint main(void) { return misalign() != 0; }\n",
+    )
+    .unwrap();
+    let load_aligns = |image: &std::path::Path| -> Vec<String> {
+        let out = Command::new("readelf")
+            .arg("-lW")
+            .arg(image)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|line| line.trim_start().starts_with("LOAD"))
+            .map(|line| line.split_whitespace().last().unwrap().to_string())
+            .collect()
+    };
+    for (name, extra) in [
+        ("pie", &[][..]),
+        ("pie-shared-pages", &["-Wl,-z,noseparate-code"][..]),
+    ] {
+        let exe = t.path(name);
+        output_ok(
+            with_bald("gcc", &t)
+                .args(["-O1", "-fPIE", "-pie", "-o"])
+                .arg(&exe)
+                .args([&main, &lib])
+                .args(extra),
+            "link",
+        );
+        assert!(load_aligns(&exe).iter().any(|align| align == "0x100000"));
+        for _ in 0..4 {
+            assert!(run(&exe).status.success(), "{name}: `big` is misaligned");
+        }
+    }
+    let so = t.path("libbig.so");
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O1", "-fPIC", "-shared", "-o"])
+            .arg(&so)
+            .arg(&lib),
+        "link",
+    );
+    assert!(load_aligns(&so).iter().any(|align| align == "0x100000"));
+    let user = t.path("user");
+    output_ok(
+        with_bald("gcc", &t)
+            .arg("-o")
+            .arg(&user)
+            .arg(&main)
+            .arg(&so)
+            .arg(format!("-Wl,-rpath,{}", t.dir.path().display())),
+        "link",
+    );
+    for _ in 0..4 {
+        assert!(run(&user).status.success(), "shared: `big` is misaligned");
+    }
+}

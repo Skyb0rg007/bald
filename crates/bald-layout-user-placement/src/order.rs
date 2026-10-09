@@ -385,6 +385,7 @@ fn load_segments(
             },
             filesz: if first.nobits { 0 } else { first.size },
             memsz: first.size,
+            align: 0,
         };
         // A segment holding only the headers covers no section; its range
         // of the order is never read.

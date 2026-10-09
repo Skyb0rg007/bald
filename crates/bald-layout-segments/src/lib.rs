@@ -83,6 +83,7 @@ fn empty_segment(flags: u32, pos: usize) -> Segment {
         offset: 0,
         filesz: 0,
         memsz: 0,
+        align: 0,
     }
 }
 

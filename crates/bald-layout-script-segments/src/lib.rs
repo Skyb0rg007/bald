@@ -147,6 +147,7 @@ pub fn layout(
                 offset: 0,
                 filesz: headers_size,
                 memsz: headers_size,
+                align: 0,
             });
             headers_in_first = false;
         }
@@ -177,6 +178,7 @@ pub fn layout(
             offset: segment_offset,
             filesz: 0,
             memsz: 0,
+            align: 0,
         };
         for &(position, s) in group {
             let o = &mut outsecs[s];

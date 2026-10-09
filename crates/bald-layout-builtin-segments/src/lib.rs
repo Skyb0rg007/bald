@@ -110,7 +110,20 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
             *vaddr = addr;
         }
         let placed_addr = placed_addr.map(|(addr, _)| addr);
-        let (seg_vaddr, seg_off) = if seg_idx == 0 && placed_addr.is_none() && !headerless {
+        let leads_headers = seg_idx == 0 && placed_addr.is_none() && !headerless;
+        // A section aligned beyond the page (`_Alignas(1 << 20)`) keeps that
+        // alignment at run time only if p_align says so, and the loader then
+        // wants the offset congruent to the address modulo it, as lld lays
+        // it out. -N/-n images promise no alignment at all.
+        let widest = order[seg.first..=seg.last]
+            .iter()
+            .map(|section| outsecs[section.index()].align)
+            .max()
+            .unwrap_or(1);
+        if magic == Magic::Normal && widest > page && !leads_headers {
+            *off += vaddr.wrapping_sub(*off) & (widest - 1);
+        }
+        let (seg_vaddr, seg_off) = if leads_headers {
             (base, 0)
         } else {
             (*vaddr, *off)
@@ -118,6 +131,14 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
         seg.vaddr = seg_vaddr;
         seg.paddr = seg_vaddr;
         seg.offset = seg_off;
+        seg.align = if magic == Magic::Normal
+            && widest > page
+            && seg_vaddr.wrapping_sub(seg_off) & (widest - 1) == 0
+        {
+            widest
+        } else {
+            0
+        };
         let mut prev_relro = false;
         let mut wrote_writable = false;
         for &sec in &order[seg.first..=seg.last] {

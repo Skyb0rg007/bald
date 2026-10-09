@@ -206,6 +206,7 @@ mod tests {
             offset: 0,
             filesz: 0,
             memsz: 0,
+            align: 0,
         }
     }
 

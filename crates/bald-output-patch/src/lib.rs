@@ -161,8 +161,13 @@ pub fn write_elf_headers(
         p_filesz: seg.filesz,
         p_memsz: seg.memsz,
         // 1 under -N/-n: nothing in the image is page-separated, and saying
-        // otherwise would claim an alignment the file does not have.
-        p_align: layout.load_align,
+        // otherwise would claim an alignment the file does not have. A
+        // section aligned beyond the page raises it, as in lld.
+        p_align: if layout.load_align == 1 {
+            1
+        } else {
+            layout.load_align.max(seg.align)
+        },
     }));
     if let Some(relro) = layout.relro {
         phdrs.push(readonly_phdr(
