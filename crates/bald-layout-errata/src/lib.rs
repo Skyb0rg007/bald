@@ -822,3 +822,66 @@ fn scan_file_loads(
     }
     Ok(sites)
 }
+
+/// Mapping symbols for 32-bit ARM's erratum stubs, which no input object
+/// describes: `$a` for the ARM ones (VFP11 veneers, `--fix-v4bx-interworking`
+/// glue) and `$t` for the Thumb ones (STM32L4xx veneers, Cortex-A8 stubs), as
+/// GNU ld marks its veneers, so a disassembler or a BE8 byte swap reads a stub
+/// placed after code of the other state right. They join `.symtab` last
+/// among the locals, so `--emit-relocs` entries naming a global move past
+/// them. Nothing is added to a stripped or `--discard-all` symbol table.
+pub fn map_stubs<'link>(
+    layout: &mut Layout<'link>,
+    storage: &'link bald_input_storage::LinkStorage,
+    discard_locals: bool,
+) {
+    let symtab = &layout.symbols.symtab;
+    if !layout.target.arch.is_arm()
+        || discard_locals
+        || layout.relocations.erratum_patches.is_empty()
+        || (symtab.local_chunks.is_empty() && symtab.global_syms.is_empty())
+    {
+        return;
+    }
+    let outsecs = &layout.sections.outsecs;
+    let shndx = bald_layout_segments::header_indices(outsecs, &layout.sections.order);
+    let mut symbols: Vec<(bald_elf_abi::Sym, &'link [u8])> = Vec::new();
+    for patch in &layout.relocations.erratum_patches {
+        let name: &'static [u8] = match patch.kind {
+            PatchKind::Vfp11 | PatchKind::V4bx => b"$a",
+            PatchKind::Stm32l4xx | PatchKind::Moved => b"$t",
+        };
+        let Some(section) = outsecs.iter().position(|s| {
+            s.flags & SHF_EXECINSTR != 0 && (s.addr..s.addr + s.size).contains(&patch.stub)
+        }) else {
+            continue;
+        };
+        let symbol = bald_elf_abi::Sym {
+            st_name: 0,
+            st_info: 0, // STB_LOCAL, STT_NOTYPE
+            st_other: 0,
+            st_shndx: shndx[section],
+            st_value: patch.stub,
+            st_size: 0,
+        };
+        symbols.push((symbol, name));
+    }
+    if symbols.is_empty() {
+        return;
+    }
+    let first_global = 1 + symtab.local_chunks.iter().map(|c| c.len()).sum::<usize>() as u64;
+    let added = symbols.len() as u64;
+    for table in &mut layout.relocations.emit_relocs {
+        for rela in &mut table.entries {
+            let sym = u64::from(rela.sym());
+            if sym >= first_global {
+                rela.r_info = ((sym + added) << 32) | u64::from(rela.rtype());
+            }
+        }
+    }
+    let symtab = &mut layout.symbols.symtab;
+    if symtab.local_idxs.len() == symtab.local_chunks.len() && !symtab.local_idxs.is_empty() {
+        symtab.local_idxs.push(&[]);
+    }
+    symtab.local_chunks.push(storage.retain(symbols).as_slice());
+}

@@ -1182,7 +1182,8 @@ fn erratum_stubs_after_a_thumb_halfword_start_word_aligned() {
         return;
     };
     // The 2-byte Thumb section ends the output section on a halfword: the
-    // ARM veneer and glue after it must still start on a word.
+    // ARM veneer and glue after it must still start on a word, and say they
+    // are ARM code.
     t.write("vfa.s", VFP11_ARM);
     t.write("vft.s", VFP11_THUMB);
     t.write("v4.s", V4BX);
@@ -1207,6 +1208,16 @@ fn erratum_stubs_after_a_thumb_halfword_start_word_aligned() {
         }
         let stub = arm_branch_target(&t, exe, site);
         assert_eq!(stub % 4, 0, "{exe}: stub at {stub:#x}");
+        // After Thumb code, the ARM stub needs its own `$a`.
+        let symbols = t.readelf(&["-s"], exe);
+        assert!(
+            symbols.lines().any(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                fields.last() == Some(&"$a")
+                    && fields.get(1).and_then(|v| u64::from_str_radix(v, 16).ok()) == Some(stub)
+            }),
+            "{exe}: no $a at {stub:#x}\n{symbols}"
+        );
         assert_eq!(t.run(exe, &[]).1, Some(42), "{exe}");
     }
 }

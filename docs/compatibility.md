@@ -1289,9 +1289,12 @@ including for `-r` and `--emit-relocs`.
   veneer symbols (from the layout, so `-s` does not empty it); `--in-implib=FILE` keeps an earlier library's veneer
   addresses, adds new veneers after them, and refuses a moved
   `.gnu.sgstubs`. Entry functions defined in archive members get no veneer.
-- **Not done:** mapping symbols (`$a`/`$t`/`$d`) for linker-made code, so
-  disassemblers decode PLT stubs as ARM and erratum veneers in the state of
-  the code before them. Input mapping symbols are kept.
+- **Mapping symbols.** Input mapping symbols are kept. Erratum stubs get
+  their own, as GNU ld's veneers do: `$a` for VFP11 veneers and
+  `--fix-v4bx-interworking` glue, `$t` for STM32L4xx veneers and Cortex-A8
+  stubs (not under `-s` or `--discard-all`). **Not done:** mapping
+  symbols for the PLT and range-extension thunks, which disassemblers then
+  decode in the state of the code before them.
 
 Tests (`crates/bald/tests/arm.rs`) run armhf glibc C and C++ programs under
 `qemu-arm`: all image kinds, lazy binding, ARM/Thumb calls and tail calls
