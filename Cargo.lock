@@ -6336,6 +6336,7 @@ dependencies = [
  "bald-pe-export",
  "bald-pe-import",
  "bald-pe-range-thunks",
+ "bald-pe-section-discovery",
  "bald-pe-section-gc",
  "bald-pe-section-icf",
  "bald-pe-section-plan",
