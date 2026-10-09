@@ -285,7 +285,11 @@ fn inject_explicit_definitions<'link>(
                 && let Some(index) = lookup_gidx(shards, name_hash_keys, name.as_bytes())
             {
                 let visibility = &mut globals[index.index()].visibility;
-                *visibility = if *visibility == 0 { 2 } else { (*visibility).min(2) };
+                *visibility = if *visibility == 0 {
+                    2
+                } else {
+                    (*visibility).min(2)
+                };
             }
         }
         // -u/--require-defined is a strong reference in its own right.

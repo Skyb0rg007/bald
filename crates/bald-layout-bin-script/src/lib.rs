@@ -655,7 +655,10 @@ pub fn apply_script_order(
         // `: ALIGN(n)` raises the output section's own alignment. The
         // `.name ALIGN(n) :` spelling only rounds the address, as in ld,
         // unless an INSERT script's ordinary layout has nothing else to go by.
-        let declared = os.align.iter().chain(os.alignments().filter(|_| insert_mode));
+        let declared = os
+            .align
+            .iter()
+            .chain(os.alignments().filter(|_| insert_mode));
         for e in declared {
             if let Ok(a) = bald_script_expr::eval(e, &cenv) {
                 sec_align = sec_align.max(power_of_two(a));

@@ -1,5 +1,4 @@
 use anyhow::Result;
-use rayon::prelude::*;
 use bald_args_elf::{SymbolPolicy, UndefAction, Unresolved};
 use bald_elf_driver_inputs::load_just_symbols;
 use bald_input_types::FileRef;
@@ -8,6 +7,7 @@ use bald_resolve_types as resolve_types;
 use bald_script_expr::Assign;
 use bald_script_sections::{Command, SecCommand, Sections};
 use bald_timing::Timer;
+use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
 pub struct ResolveOptions<'a> {

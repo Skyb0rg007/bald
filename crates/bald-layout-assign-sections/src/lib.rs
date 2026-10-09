@@ -639,7 +639,9 @@ pub fn prepare<'link>(
                         .control
                         .script_separate_code(matches!(arch, Arch::X86_64 | Arch::X86)),
                     load_headers: sc.reads_headers_size()
-                        || dyn_info.as_ref().is_some_and(|d| d.layout.interp_phdr.is_some()),
+                        || dyn_info
+                            .as_ref()
+                            .is_some_and(|d| d.layout.interp_phdr.is_some()),
                 },
                 &mut outsecs,
                 &script_plans,

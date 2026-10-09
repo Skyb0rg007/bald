@@ -1,5 +1,5 @@
-use bald_script_expr::{Assign, Expr};
 use bald_script_decls::{AddressOverrides, Insert, MemoryRegion, PhdrDecl};
+use bald_script_expr::{Assign, Expr};
 use bald_version_script::Pattern;
 
 bald_id::define_u32_id! {
@@ -839,7 +839,8 @@ impl Sections {
 
     /// Does the script read `SIZEOF_HEADERS`? ld then loads the headers.
     pub fn reads_headers_size(&self) -> bool {
-        let reads = |e: &Expr, out: &mut Vec<&str>| out.extend(e.reads_headers_size().then_some(""));
+        let reads =
+            |e: &Expr, out: &mut Vec<&str>| out.extend(e.reads_headers_size().then_some(""));
         !self.refs(reads).is_empty()
     }
 
@@ -968,12 +969,15 @@ impl Sections {
     /// The output section description of this name, if the script has one
     /// the link kept.
     pub fn output(&self, name: &[u8]) -> Option<&OutputSection> {
-        self.commands.iter().enumerate().find_map(|(ci, c)| match c {
-            Command::Output(os) if os.name.as_bytes() == name && !self.dropped(ci) => {
-                Some(os.as_ref())
-            }
-            _ => None,
-        })
+        self.commands
+            .iter()
+            .enumerate()
+            .find_map(|(ci, c)| match c {
+                Command::Output(os) if os.name.as_bytes() == name && !self.dropped(ci) => {
+                    Some(os.as_ref())
+                }
+                _ => None,
+            })
     }
 
     /// Does any spec in the script use KEEP? (Lets gc skip the whole check.)

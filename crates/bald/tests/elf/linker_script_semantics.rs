@@ -56,7 +56,11 @@ fn contents(exe: &Path, section: &str) -> Vec<u8> {
         .arg(exe.with_extension("bin"))
         .output()
         .expect("objcopy");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     std::fs::read(exe.with_extension("bin")).unwrap()
 }
 
@@ -135,7 +139,10 @@ fn alignments_round_as_ld_rounds_them() {
     );
     let aligns = readelf_ok(&["-SW"], &exe);
     let align = |name: &str| -> u64 {
-        let line = aligns.lines().find(|l| l.contains(&format!(" {name} "))).unwrap();
+        let line = aligns
+            .lines()
+            .find(|l| l.contains(&format!(" {name} ")))
+            .unwrap();
         line.split_whitespace().last().unwrap().parse().unwrap()
     };
     assert_eq!(
@@ -255,7 +262,10 @@ fn program_headers_are_loaded_below_a_script_that_leaves_no_room() {
         eprintln!("skipping: no system ld to take the default script from");
         return;
     };
-    let out = std::process::Command::new(ld).arg("--verbose").output().unwrap();
+    let out = std::process::Command::new(ld)
+        .arg("--verbose")
+        .output()
+        .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     let Some(script) = text
         .split("==================================================")
@@ -281,14 +291,31 @@ fn program_headers_are_loaded_below_a_script_that_leaves_no_room() {
         .unwrap();
     assert_success(&build);
     let r = bald_test_support_base::elf_core::run(&exe);
-    assert_eq!(r.status.code(), Some(3), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        r.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&r.stderr)
+    );
     let phdrs = readelf_ok(&["-lW"], &exe);
     let field = |line: &str, i: usize| {
-        u64::from_str_radix(line.split_whitespace().nth(i).unwrap().trim_start_matches("0x"), 16)
-            .unwrap()
+        u64::from_str_radix(
+            line.split_whitespace()
+                .nth(i)
+                .unwrap()
+                .trim_start_matches("0x"),
+            16,
+        )
+        .unwrap()
     };
-    let phdr = phdrs.lines().find(|l| l.trim_start().starts_with("PHDR")).unwrap();
-    let load = phdrs.lines().find(|l| l.trim_start().starts_with("LOAD")).unwrap();
+    let phdr = phdrs
+        .lines()
+        .find(|l| l.trim_start().starts_with("PHDR"))
+        .unwrap();
+    let load = phdrs
+        .lines()
+        .find(|l| l.trim_start().starts_with("LOAD"))
+        .unwrap();
     // The first LOAD maps file offset 0, and the PT_PHDR is where it puts
     // the table.
     assert_eq!(field(load, 1), 0, "{phdrs}");
@@ -315,7 +342,10 @@ fn program_headers_are_loaded_below_a_script_that_leaves_no_room() {
         &[],
     );
     let phdrs = readelf_ok(&["-lW"], &exe);
-    let load = phdrs.lines().find(|l| l.trim_start().starts_with("LOAD")).unwrap();
+    let load = phdrs
+        .lines()
+        .find(|l| l.trim_start().starts_with("LOAD"))
+        .unwrap();
     assert_eq!((field(load, 1), field(load, 2)), (0, 0x400000), "{phdrs}");
 }
 
@@ -353,7 +383,14 @@ fn header_only_phdrs_segments_describe_the_loaded_headers() {
         let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
         assert_eq!(
             (hex(f[1]), hex(f[2]), hex(f[3]), hex(f[4]), hex(f[5]), f[6]),
-            (offset, 0x400000 + offset, 0x400000 + offset, size, size, "R"),
+            (
+                offset,
+                0x400000 + offset,
+                0x400000 + offset,
+                size,
+                size,
+                "R"
+            ),
             "{phdrs}"
         );
     }
@@ -381,19 +418,38 @@ fn command_line_addresses_reach_a_script_layout() {
     };
     let cases: [(&[&str], [u64; 4]); 5] = [
         (&[], [0x400000, 0x400001, 0x400009, 0x400011]),
-        (&["-Ttext=0x500000"], [0x500000, 0x500001, 0x500009, 0x500011]),
-        (&["-Tdata=0x600000"], [0x400000, 0x400001, 0x600000, 0x600008]),
-        (&["-Tbss=0x700000"], [0x400000, 0x400001, 0x400009, 0x700000]),
-        (&["-Ttext-segment=0x800000"], [0x800000, 0x800001, 0x800009, 0x800011]),
+        (
+            &["-Ttext=0x500000"],
+            [0x500000, 0x500001, 0x500009, 0x500011],
+        ),
+        (
+            &["-Tdata=0x600000"],
+            [0x400000, 0x400001, 0x600000, 0x600008],
+        ),
+        (
+            &["-Tbss=0x700000"],
+            [0x400000, 0x400001, 0x400009, 0x700000],
+        ),
+        (
+            &["-Ttext-segment=0x800000"],
+            [0x800000, 0x800001, 0x800009, 0x800011],
+        ),
     ];
     for (i, (args, want)) in cases.into_iter().enumerate() {
         let exe = link_ok(&t, &format!("seg{i}"), script, args);
         assert_eq!(addresses(&exe), want, "{args:?}");
     }
     let (out, output) = t.link(&["-pie", "-Ttext-segment=0x800000"]);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let phdrs = readelf_ok(&["-lW"], &out);
-    let load = phdrs.lines().find(|l| l.trim_start().starts_with("LOAD")).unwrap();
+    let load = phdrs
+        .lines()
+        .find(|l| l.trim_start().starts_with("LOAD"))
+        .unwrap();
     assert!(load.contains("0x0000000000800000"), "{phdrs}");
 }
 
@@ -406,7 +462,11 @@ fn script_symbols_take_their_visibility_into_dynamic_output() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile("u.c", "extern int ph;\nlong f(void) { return (long)&ph; }\n", &["-fPIC"]);
+    t.compile(
+        "u.c",
+        "extern int ph;\nlong f(void) { return (long)&ph; }\n",
+        &["-fPIC"],
+    );
     for (i, script) in [
         "HIDDEN(h = 3); PROVIDE_HIDDEN(ph = 4); g = 5;\n",
         "SECTIONS { .text : { *(.text) } .data : { *(.data) } }\n\

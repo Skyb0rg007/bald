@@ -110,7 +110,12 @@ pub fn scan_prepare(
     // exports them alike: `g = 5;` in a shared library's script is in
     // its .dynsym. (HIDDEN ones are hidden by now.)
     let script_defined: FxHashSet<&[u8]> = script
-        .map(|sc| sc.symbols().iter().map(|(name, ..)| name.as_bytes()).collect())
+        .map(|sc| {
+            sc.symbols()
+                .iter()
+                .map(|(name, ..)| name.as_bytes())
+                .collect()
+        })
         .unwrap_or_default();
     // An executable given only a dynamic list exports exactly the symbols the
     // list names: a selective --export-dynamic.

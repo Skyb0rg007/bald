@@ -174,9 +174,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         } else {
             ehdr_size(arch)
         };
-        let load = out.iter().find(|p| {
-            p.p_type == PT_LOAD && p.p_offset <= start && end <= p.p_offset + p.p_filesz
-        });
+        let load = out
+            .iter()
+            .find(|p| p.p_type == PT_LOAD && p.p_offset <= start && end <= p.p_offset + p.p_filesz);
         let (vaddr, paddr) = load.map_or((0, 0), |load| {
             (
                 load.p_vaddr + (start - load.p_offset),
