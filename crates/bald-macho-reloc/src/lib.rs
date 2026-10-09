@@ -327,12 +327,21 @@ pub fn apply_relocs_arm64(
                     section_in_addr(objects, oi, r)
                 };
                 let mut output = relocation_field(out, field, r.field_width(), &obj.name)?;
-                let implicit = output.read().wrapping_sub(baseline);
+                // A 4-byte field's addend is signed, as lld reads it.
+                let implicit = output.read_signed().cast_unsigned().wrapping_sub(baseline);
                 let mut v = s.wrapping_add(implicit);
                 if implicit != 0
                     && let Some(a) = symbol_plus(implicit)
                 {
                     v = a;
+                }
+                // A 4-byte field takes a signed 32-bit value, as lld checks.
+                if r.field_width() == 4 && i32::try_from(v as i64).is_err() {
+                    bail!(
+                        "{}: relocation UNSIGNED at {p:#x} is out of range: {v:#x} does not \
+                         fit a signed 32-bit field",
+                        obj.name
+                    );
                 }
                 output.write(v);
             }
@@ -513,12 +522,24 @@ pub fn apply_relocs_x86_64(
                 let s = reloc_target(&target_context, oi, r)?;
                 let mut output = relocation_field(out, field, w, &obj.name)?;
                 // Non-extern fields hold the target's in-object address; rebase.
+                // A 4-byte field's addend is signed, as lld reads it.
+                let field_value = output.read_signed().cast_unsigned();
                 let implicit = if r.is_extern() {
-                    output.read() // extern: addend is in the field
+                    field_value // extern: addend is in the field
                 } else {
-                    output.read().wrapping_sub(section_in_addr(objects, oi, r))
+                    field_value.wrapping_sub(section_in_addr(objects, oi, r))
                 };
-                output.write(s.wrapping_add(implicit));
+                let v = s.wrapping_add(implicit);
+                // A 4-byte field takes an unsigned 32-bit value, as lld checks.
+                if w == 4 && u32::try_from(v).is_err() {
+                    bail!(
+                        "{}: relocation UNSIGNED at {:#x} is out of range: {v:#x} does not \
+                         fit an unsigned 32-bit field",
+                        obj.name,
+                        out_addr + r.r_address as u64
+                    );
+                }
+                output.write(v);
             }
             X86_64_RELOC_BRANCH
             | X86_64_RELOC_SIGNED

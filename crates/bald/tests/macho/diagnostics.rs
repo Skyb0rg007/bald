@@ -643,3 +643,66 @@ fn section_based_got_relocation_is_an_error() {
         "a section-based GOT relocation linked:\n{error}"
     );
 }
+
+/// A 4-byte absolute field takes what fits 32 bits, signed on arm64 and
+/// unsigned on x86-64, as lld checks; anything else was truncated. Its
+/// addend is signed, so a small negative one still fits.
+#[test]
+fn absolute_32_bit_field_out_of_range_is_an_error() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: no arm64 Mach-O clang");
+        return;
+    }
+    let t = Md::new();
+    // The absolute symbols are defined apart, or the assembler folds them.
+    let far = |arch: &str, target: &str| {
+        t.cc_for(
+            target,
+            &format!("far-{arch}.s"),
+            ".globl _abs\n_abs = 0x1234\n.globl _far\n_far = 0x100000040\n",
+        )
+    };
+    let source = |main: &str, field: &str| {
+        format!(
+            ".section __TEXT,__text,regular,pure_instructions\n\
+             .globl _main\n_main: {main}\n\
+             .section __DATA,__data\n.globl _q\n_q: .long {field}\n\
+             .subsections_via_symbols\n"
+        )
+    };
+    let fits = t.cc("fits.s", &source("ret", "_abs - 0x2000"));
+    let out = t.link_to_ok(
+        "fits.out",
+        &[&fits, &far("arm64", ARM64)],
+        &["-static", "-e", "_main"],
+    );
+    let image = std::fs::read(&out).unwrap();
+    let q = bald_test_support_macho::image::section(&image, "__data").expect("no __data");
+    assert_eq!(
+        &image[q.file_offset as usize..][..4],
+        &(0x1234i32 - 0x2000).to_le_bytes(),
+        "_abs - 0x2000 is not stored in place"
+    );
+    for (index, (arch, target, main, field)) in [
+        ("arm64", ARM64, "ret", "_far"),
+        ("arm64", ARM64, "ret", "_main"),
+        ("x86_64", "x86_64-apple-macos11", "retq", "_main"),
+        ("x86_64", "x86_64-apple-macos11", "retq", "_far"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let o = t.cc_for(target, &format!("{arch}-{index}.s"), &source(main, field));
+        let far = far(arch, target);
+        let (_, output) = t.link_to(
+            &format!("{arch}-{index}.out"),
+            &[&o, &far],
+            &["-static", "-e", "_main", "-arch", arch],
+        );
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && error.contains("is out of range"),
+            "{arch}: .long {field} linked:\n{error}"
+        );
+    }
+}
