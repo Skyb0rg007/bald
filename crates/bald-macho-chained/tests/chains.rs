@@ -9,7 +9,11 @@ use bald_macho_ids::DylibOrdinal;
 const TAGGED: u64 = 0x8000_0000_0000_1234;
 
 fn span(offset: u64, size: u64) -> SegmentSpan {
-    SegmentSpan { offset, size }
+    SegmentSpan {
+        offset,
+        size,
+        file_offset: offset,
+    }
 }
 
 fn rebase(offset: u64, target: u64) -> Fixup {
@@ -369,10 +373,36 @@ fn rejects_zero_or_unencodable_page_sizes() {
 
 #[test]
 fn rejects_page_counts_that_do_not_fit_the_format() {
-    let mut image = vec![];
-    let segments = [span(0, u64::from(u16::MAX) + 1)];
-    let error = build(&mut image, &segments, &mut [], &[], 1, false).unwrap_err();
+    let last = u64::from(u16::MAX) + 1;
+    let mut image = vec![0u8; last as usize + 8];
+    let segments = [span(0, last + 8)];
+    let mut fixups = [rebase(0, 0), rebase(last, 0)];
+    let error = build(&mut image, &segments, &mut fixups, &[], 1, false).unwrap_err();
     assert!(error.message().contains("exceeding u16"), "{error}");
+}
+
+/// A segment's page starts run through its last page with a fixup, as lld
+/// writes them, so a large zerofill tail costs nothing; and a slot is
+/// written where its segment's data is in the file, not at its runtime
+/// offset.
+#[test]
+fn pages_stop_at_the_last_fixup_and_slots_land_at_file_offsets() {
+    let mut image = vec![0u8; 0x8000];
+    let segments = [SegmentSpan {
+        offset: 0x4000_0000,
+        size: 0x4000_0000,
+        file_offset: 0x4000,
+    }];
+    let mut fixups = one_rebase(0x4000_0010);
+    let blob = build(&mut image, &segments, &mut fixups, &[], 0x4000, false).unwrap();
+    assert_ne!(
+        u64_at(&image, 0x4010),
+        0,
+        "the slot is not at its file offset"
+    );
+    let (_, starts, ..) = hdr(&blob);
+    let segment_info = starts as usize + u32_at(&blob, starts as usize + 4) as usize;
+    assert_eq!(u16_at(&blob, segment_info + 20), 1, "page_count");
 }
 
 #[test]

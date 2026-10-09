@@ -464,7 +464,11 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
             .context("Mach-O data-segment sizes exceed u64")
     })?;
 
-    // File offsets: __TEXT at 0, __DATA right after, __LINKEDIT after __DATA.
+    // File offsets: __TEXT at 0, then each data segment's file content in
+    // turn, then __LINKEDIT. Zerofill sections come last in their segment
+    // and take no file space, as with ld64 and lld: a segment's file size
+    // stops at its last initialised section, dyld zero-fills the rest of its
+    // vm size, and the next segment's file data follows directly.
     for &i in &text_out {
         let i = i.index();
         let offset = out_secs[i]
@@ -475,54 +479,50 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
             u32::try_from(offset).context("Mach-O text-section file offset exceeds u32")?;
     }
     let data_fileoff = text_filesize;
-    for &i in &data_out {
-        let i = i.index();
-        if out_secs[i].zerofill {
-            out_secs[i].offset = 0;
-        } else {
+    let mut fileoff = data_fileoff;
+    let mut data_segs: Vec<SegOut> = Vec::with_capacity(data_groups.len());
+    for ((name, members), &(vmaddr, vmsize, filesz)) in
+        data_seg_names.iter().zip(&data_groups).zip(&seg_spans)
+    {
+        for &i in members {
+            let i = i.index();
+            if out_secs[i].zerofill {
+                out_secs[i].offset = 0;
+                continue;
+            }
             let offset = out_secs[i]
                 .addr
-                .checked_sub(data_vmaddr)
-                .and_then(|offset| data_fileoff.checked_add(offset))
+                .checked_sub(vmaddr)
+                .and_then(|offset| fileoff.checked_add(offset))
                 .context("Mach-O data-section file offset exceeds u64")?;
             out_secs[i].offset =
                 u32::try_from(offset).context("Mach-O data-section file offset exceeds u32")?;
         }
-    }
-    // The emitted segments, which layout above has now fixed.
-    let mut data_segs: Vec<SegOut> = data_seg_names
-        .iter()
-        .zip(data_groups.iter())
-        .zip(seg_spans.iter())
-        .map(
-            |((name, members), &(vmaddr, vmsize, filesz))| -> Result<SegOut> {
-                let fileoff = vmaddr
-                    .checked_sub(data_vmaddr)
-                    .and_then(|offset| data_fileoff.checked_add(offset))
-                    .context("Mach-O data-segment file offset exceeds u64")?;
-                Ok(SegOut {
-                    name: name.clone(),
-                    vmaddr,
-                    vmsize,
-                    fileoff,
-                    // The CONTENT size, not the vm size: the file backs only
-                    // the initialised part and dyld zero-fills the rest.
-                    filesize: checked_align_up(filesz, page, "data-segment file size")?,
-                    maxprot: VM_PROT_READ | VM_PROT_WRITE,
-                    initprot: VM_PROT_READ | VM_PROT_WRITE,
-                    // SG_READ_ONLY: dyld applies this segment's fixups and then drops
-                    // write permission. It stays RW in the load command because the
-                    // fixups have to land first.
-                    flags: if name == "__DATA_CONST" {
-                        SG_READ_ONLY
-                    } else {
-                        0
-                    },
-                    members: members.clone(),
-                })
+        // The CONTENT size, not the vm size: the file backs only the
+        // initialised part and dyld zero-fills the rest.
+        let filesize = checked_align_up(filesz, page, "data-segment file size")?;
+        data_segs.push(SegOut {
+            name: name.clone(),
+            vmaddr,
+            vmsize,
+            fileoff,
+            filesize,
+            maxprot: VM_PROT_READ | VM_PROT_WRITE,
+            initprot: VM_PROT_READ | VM_PROT_WRITE,
+            // SG_READ_ONLY: dyld applies this segment's fixups and then drops
+            // write permission. It stays RW in the load command because the
+            // fixups have to land first.
+            flags: if name == "__DATA_CONST" {
+                SG_READ_ONLY
+            } else {
+                0
             },
-        )
-        .collect::<Result<_>>()?;
+            members: members.clone(),
+        });
+        fileoff = fileoff
+            .checked_add(filesize)
+            .context("Mach-O data-segment file offset exceeds u64")?;
+    }
     // -segprot overrides the defaults, including __DATA_CONST's.
     for (name, mx, ip) in opts.segprot {
         for sg in data_segs.iter_mut().filter(|s| &s.name == name) {
@@ -532,13 +532,10 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
     }
     validate_output_segment_capacity(dylib, data_segs.len())?;
 
-    // __LINKEDIT's file offset must clear __DATA's WHOLE vm span, not just
-    // the part with file content: otherwise the loader maps link-edit bytes
-    // over the zerofill range as the initial contents of __bss. Like ld64,
-    // keep the file-to-vm delta constant across segments.
-    let linkedit_fileoff = data_fileoff
-        .checked_add(data_vmsize)
-        .context("Mach-O __LINKEDIT file offset exceeds u64")?;
+    // __LINKEDIT follows the last file-backed data. The file padding up to
+    // each segment's page-aligned file size is zero, so the part of a page
+    // that zerofill shares with initialised data maps as zeros.
+    let linkedit_fileoff = fileoff;
     Ok(ImageLayout {
         text_out,
         data_out,

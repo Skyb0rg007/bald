@@ -60,16 +60,7 @@ pub fn build(
         ))
     })?;
 
-    // One page_start entry per page. Besides bounding allocation for malformed
-    // inputs, this is the actual on-disk limit: page_count is a u16.
     for seg in segments {
-        let pages = seg.size.div_ceil(page_size);
-        if pages > u64::from(u16::MAX) {
-            return Err(unsupported(format!(
-                "segment of {} bytes needs {pages} chained-fixup pages, exceeding u16",
-                seg.size,
-            )));
-        }
         seg.offset.checked_add(seg.size).ok_or_else(|| {
             invariant(format!(
                 "chained-fixup segment {:#x}+{:#x} overflows its address range",
@@ -176,12 +167,6 @@ pub fn build(
                 fixups[fixup_cursor].offset
             )));
         }
-        let n_pages = usize::from(
-            u16::try_from(seg.size.div_ceil(page_size))
-                .map_err(|_| unsupported("chained-fixup page count exceeds u16"))?,
-        );
-        let mut starts = vec![DYLD_CHAINED_PTR_START_NONE; n_pages];
-        let mut any = false;
         let seg_end = seg.offset + seg.size;
         let segment_start = fixup_cursor;
         while fixups
@@ -190,6 +175,22 @@ pub fn build(
         {
             fixup_cursor += 1;
         }
+        // One page_start entry per page through the last with a fixup, as
+        // lld writes: the pages of a large zerofill tail need none, and
+        // page_count is a u16.
+        let n_pages = match fixup_cursor.checked_sub(1) {
+            Some(last) if last >= segment_start => {
+                (fixups[last].offset - seg.offset) / page_size + 1
+            }
+            _ => 0,
+        };
+        let n_pages = usize::from(u16::try_from(n_pages).map_err(|_| {
+            unsupported(format!(
+                "segment fixups span {n_pages} chained-fixup pages, exceeding u16"
+            ))
+        })?);
+        let mut starts = vec![DYLD_CHAINED_PTR_START_NONE; n_pages];
+        let mut any = false;
         let mut i = segment_start;
         while i < fixup_cursor {
             let page = (fixups[i].offset - seg.offset) / page_size;
@@ -260,9 +261,14 @@ pub fn build(
                 } else {
                     pack(prepared, next)?
                 };
-                let at = usize::try_from(f.offset).map_err(|_| {
-                    invariant(format!("fixup offset {:#x} does not fit usize", f.offset))
-                })?;
+                // The slot's place in the file, which differs from its
+                // runtime offset after a segment with zerofill sections.
+                let at = (f.offset - seg.offset)
+                    .checked_add(seg.file_offset)
+                    .and_then(|at| usize::try_from(at).ok())
+                    .ok_or_else(|| {
+                        invariant(format!("fixup offset {:#x} does not fit usize", f.offset))
+                    })?;
                 // A fixup site outside the image means the layout and the
                 // relocation set disagree — refuse rather than panic.
                 let Some(end) = at.checked_add(8).filter(|&end| end <= image.len()) else {

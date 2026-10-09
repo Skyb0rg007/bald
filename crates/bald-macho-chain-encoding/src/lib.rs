@@ -112,6 +112,9 @@ pub struct SegmentSpan {
     pub offset: u64,
     /// Segment size in memory, used only to size the page-start array.
     pub size: u64,
+    /// Where the segment's data starts in the file, which a segment after
+    /// one with zerofill sections has lower than its runtime offset.
+    pub file_offset: u64,
 }
 
 /// An imported symbol, in the order the `Bind` fixups index it.

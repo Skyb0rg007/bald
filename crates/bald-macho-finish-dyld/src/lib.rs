@@ -448,19 +448,27 @@ fn build_chained(output: &mut [u8], input: ChainedInput<'_>) -> Result<Vec<u8>> 
 
     let mut spans = Vec::new();
     if !dylib {
-        spans.push(SegmentSpan { offset: 0, size: 0 });
+        spans.push(SegmentSpan {
+            offset: 0,
+            size: 0,
+            file_offset: 0,
+        });
     }
     spans.push(SegmentSpan {
         offset: 0,
         size: text_vmsize,
+        file_offset: 0,
     });
     spans.extend(data_segments.iter().map(|segment| SegmentSpan {
         offset: segment.vmaddr - base,
         size: segment.vmsize,
+        file_offset: segment.fileoff,
     }));
     spans.push(SegmentSpan {
         offset: data_vmaddr - base + data_vmsize,
         size: 0,
+        file_offset: (data_segments.last())
+            .map_or(data_fileoff, |segment| segment.fileoff + segment.filesize),
     });
     bald_macho_chained::build(output, &spans, &mut fixups, &imports, page, arm64e)
         .map_err(anyhow::Error::msg)

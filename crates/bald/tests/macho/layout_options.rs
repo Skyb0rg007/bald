@@ -908,3 +908,72 @@ fn folds_survive_their_representative_being_discarded() {
     let exe = t.link_ok(&[&main, &first, &second], &sdk.with(&["-O2"]));
     assert_eq!(exit_code(&exe), Some(12));
 }
+
+/// Zerofill takes no file space, as with ld64 and lld: a segment's file
+/// size stops at its initialised data, the next segment's data follows it
+/// in the file, and __LINKEDIT follows the last. A 1 GiB `__bss` costs
+/// nothing on disk, and the pointers after it, rebased classically or
+/// chained, land in the right place.
+#[test]
+fn zerofill_takes_no_file_space() {
+    if !bald_test_support_macho::macho::have_tools() {
+        eprintln!("skipping: arm64 cross toolchain unavailable");
+        return;
+    }
+    let t = Md::new();
+    let o = t.cc(
+        "bss.s",
+        ".text\n.p2align 2\n.globl _f\n_f: ret\n\
+         .section __DATA,__data\n.p2align 3\n_d: .quad _f\n\
+         .zerofill __DATA,__bss,_huge,0x40000000,4\n\
+         .section __ZZZ,__ptrs\n.p2align 3\n.globl _z\n_z: .quad _huge + 8\n .quad _ext\n\
+         .subsections_via_symbols\n",
+    );
+    for version in ["11", "13"] {
+        let dylib = t.link_to_ok(
+            &format!("libbss{version}.dylib"),
+            &[&o],
+            &[
+                "-dylib",
+                "-platform_version",
+                "macos",
+                version,
+                version,
+                "-undefined",
+                "dynamic_lookup",
+            ],
+        );
+        let image = std::fs::read(&dylib).unwrap();
+        assert!(image.len() < 1 << 20, "{version}: {} bytes", image.len());
+        let segs = segments(&image);
+        let seg = |name: &str| segs.iter().find(|s| s.name == name).unwrap();
+        let (data, zzz, linkedit) = (seg("__DATA"), seg("__ZZZ"), seg("__LINKEDIT"));
+        assert!(data.vmsize > 1 << 30 && data.filesize <= 0x4000, "{data:?}");
+        assert_eq!(zzz.fileoff, data.fileoff + data.filesize, "{version}");
+        assert_eq!(linkedit.fileoff, zzz.fileoff + zzz.filesize, "{version}");
+        let ptrs = section(&image, "__ptrs").unwrap();
+        assert_eq!(u64::from(ptrs.file_offset), zzz.fileoff, "{version}");
+        let huge = sym_addr(&dylib, "_huge");
+        let pointer =
+            u64::from_le_bytes(image[ptrs.file_offset as usize..][..8].try_into().unwrap());
+        // A classic rebase leaves the address, a chained one its image
+        // offset in the low 36 bits: the same in a dylib based at 0.
+        assert_eq!(
+            pointer & 0xf_ffff_ffff,
+            huge + 8,
+            "{version}: _z does not point 8 bytes into _huge: {pointer:#x}"
+        );
+        let bind = u64::from_le_bytes(
+            image[ptrs.file_offset as usize + 8..][..8]
+                .try_into()
+                .unwrap(),
+        );
+        if version == "13" {
+            assert_ne!(
+                bind >> 63,
+                0,
+                "the second slot is no chained bind: {bind:#x}"
+            );
+        }
+    }
+}

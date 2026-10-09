@@ -448,17 +448,18 @@ fn bss_reads_as_zero_at_startup() {
     }
 }
 
-/// Every mapped segment's file offset tracks its vm address by the same
-/// delta; a zerofill gap that breaks this maps the next segment's bytes into
-/// bss.
+/// Each mapped segment's file data follows the previous segment's, and no
+/// segment maps more of the file than its own data: zerofill takes no file
+/// space (as with ld64 and lld), so the file bytes a segment maps are never
+/// another segment's, which would then show through as its bss.
 #[test]
-fn segments_keep_file_and_vm_offsets_in_lockstep() {
+fn segment_file_ranges_follow_one_another() {
     if !have_tools() {
         eprintln!("skipping: arm64 cross toolchain unavailable");
         return;
     }
     let t = Md::new();
-    // Initialised data and a large bss make a zerofill gap in __DATA.
+    // Initialised data and a large bss make a zerofill tail in __DATA.
     let o = t.cc(
         "lock.c",
         "int init_data[64] = {1,2,3,4};\n\
@@ -477,19 +478,20 @@ fn segments_keep_file_and_vm_offsets_in_lockstep() {
         mapped.len() >= 2,
         "expected several mapped segments, got {mapped:?}"
     );
-    let delta = mapped[0].vmaddr - mapped[0].fileoff;
-    for s in &mapped {
+    let data = mapped.iter().find(|s| s.name == "__DATA").unwrap();
+    assert!(
+        data.filesize < 300_000,
+        "__DATA's bss takes file space: {data:?}"
+    );
+    for pair in mapped.windows(2) {
+        let (before, after) = (pair[0], pair[1]);
+        assert!(before.filesize <= before.vmsize, "{before:?}");
         assert_eq!(
-            s.vmaddr - s.fileoff,
-            delta,
-            "segment {} breaks file/vm lockstep: vmaddr {:#x} fileoff {:#x} \
-             (delta {:#x}, expected {:#x}) — the zerofill gap before it maps this \
-             segment's file bytes into the previous segment's bss",
-            s.name,
-            s.vmaddr,
-            s.fileoff,
-            s.vmaddr - s.fileoff,
-            delta
+            after.fileoff,
+            before.fileoff + before.filesize,
+            "segment {} does not follow {}'s file data: {mapped:?}",
+            after.name,
+            before.name
         );
     }
 }
