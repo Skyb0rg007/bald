@@ -41,7 +41,9 @@ impl RelocScan for I386 {
     /// import stays a symbolic dynamic relocation.
     type Section<'a> = bool;
 
-    const DEBUG: bool = true;
+    // Debug sections are not scanned: a reference from one needs nothing
+    // from the link, and a PC-relative one there is no PIC hazard.
+    const DEBUG: bool = false;
     // A reference to an STT_GNU_IFUNC symbol resolves to a canonical .iplt
     // stub whose .igot slot the resolver fills.
     const IFUNC: Ifunc = Ifunc::CollectAllocated;

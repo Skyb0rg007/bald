@@ -1393,3 +1393,49 @@ int main() {
     }
 }
 
+/// A debug section's PC-relative words need nothing from the link, even to
+/// an absolute or an undefined weak symbol in a PIC image: they get ld's
+/// values, and no refusal.
+#[test]
+fn i386_debug_sections_take_pc_relative_words_in_pic_output() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    let t = T::new();
+    let src = t.path("debug.s");
+    std::fs::write(
+        &src,
+        ".text\n.globl f\n.type f,@function\nf: ret\n.data\n.globl gdat\ngdat: .long 0\n\
+         .section .debug_info,\"\",@progbits\n\
+         .long gdat - .\n.long absym - .\n.long f - .\n.long wundef - .\n\
+         .weak wundef\n.globl absym\n.set absym, 0x1234\n",
+    )
+    .expect("write");
+    let obj = t.path("debug.o");
+    object32(&src, &obj, &[]);
+    for kind in ["-pie", "-shared"] {
+        let bald = t.path(&format!("bald{kind}"));
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", "elf_i386", kind, "-e", "f", "-o"])
+            .arg(&bald)
+            .arg(&obj)
+            .output()
+            .expect("run bald");
+        assert!(
+            out.status.success(),
+            "{kind}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let ld = t.path(&format!("ld{kind}"));
+        let status = Command::new("ld")
+            .args(["-m", "elf_i386", kind, "-e", "f", "-o"])
+            .arg(&ld)
+            .arg(&obj)
+            .status()
+            .expect("ld");
+        assert!(status.success());
+        let words = |path: &Path| readelf_clean(&["-x", ".debug_info"], path);
+        assert_eq!(words(&bald), words(&ld), "{kind}");
+    }
+}
