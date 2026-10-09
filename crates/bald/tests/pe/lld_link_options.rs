@@ -80,13 +80,30 @@ fn link_both(t: &P, name: &str, args: &[&str], input: &Path) -> (Headers, Option
         .args(args)
         .arg(format!("/out:{}", bald.display()))
         .arg(input));
-    let lld = has("lld-link").then(|| {
-        let lld = t.path(&format!("{name}.lld"));
-        run(Command::new("lld-link")
+    let lld = has("lld-link").then(|| t.path(&format!("{name}.lld")));
+    let lld = lld.filter(|lld| {
+        let output = Command::new("lld-link")
             .args(["/nologo", "/nodefaultlib", "/timestamp:0"])
             .args(args)
             .arg(format!("/out:{}", lld.display()))
-            .arg(input));
+            .arg(input)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // An older lld-link takes an option it predates for an input file.
+        if let Some(option) = args
+            .iter()
+            .find(|option| stderr.contains(&format!("could not open '{option}'")))
+        {
+            eprintln!(
+                "skipping: lld-link comparison for {args:?}: this lld-link predates {option}"
+            );
+            return false;
+        }
+        assert!(output.status.success(), "lld-link {args:?}: {stderr}");
+        true
+    });
+    let lld = lld.map(|lld| {
         assert_eq!(
             debug_directory(&bald),
             debug_directory(&lld),
