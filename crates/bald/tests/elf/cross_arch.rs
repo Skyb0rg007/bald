@@ -7,6 +7,7 @@ use bald_test_support_base::elf_tools::{available, readelf, readelf_stdout};
 use bald_test_support_dynamic::elf_cross_dynamic::{
     EXC_CPP, cross_cxx_exceptions, cross_dso_polymorphism, gc_keeps_definitions_dsos_reference,
     interpose_intra_dso_call, nopie_dynamic_lazy_binding,
+    protected_function_pointer_in_writable_data,
 };
 use bald_test_support_elf::elf_harness::{driver, write_file, x86_64_host};
 
@@ -180,4 +181,19 @@ fn gc_keeps_definitions_dsos_reference_aarch64() {
 #[test]
 fn gc_keeps_definitions_dsos_reference_riscv64() {
     on(RISCV64, gc_keeps_definitions_dsos_reference);
+}
+
+#[test]
+fn protected_function_pointer_in_writable_data_native() {
+    on(NATIVE, protected_function_pointer_in_writable_data);
+}
+
+#[test]
+fn protected_function_pointer_in_writable_data_aarch64() {
+    on(AARCH64, protected_function_pointer_in_writable_data);
+}
+
+#[test]
+fn protected_function_pointer_in_writable_data_riscv64() {
+    on(RISCV64, protected_function_pointer_in_writable_data);
 }

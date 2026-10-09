@@ -67,7 +67,8 @@ their own sections below.
   undefined references extract archive members; on x86-64 an executable's
   function pointer in writable data to an import stays a symbolic dynamic
   relocation and a call gets a plain PLT entry (canonical PLT entries only
-  for address-taking code), and a default-visibility IFUNC in a shared
+  for address-taking code; on AArch64 and RISC-V a writable pointer is
+  symbolic too, as in lld), and a default-visibility IFUNC in a shared
   library is preemptible and exported as an IFUNC. Also: every note in a
   `.note.gnu.property` section counts; `-F` is `--filter` for ELF; `-z defs`
   allows weak and `--unresolved-symbols=ignore-all` undefined references; a

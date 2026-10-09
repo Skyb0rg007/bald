@@ -10,7 +10,7 @@ use bald_elf::{
     R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32,
     R_RISCV_SUB64, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20, R_RISCV_TLSDESC_ADD_LO12,
     R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20, R_RISCV_TLSDESC_LOAD_LO12, R_RISCV_TPREL_ADD,
-    R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S,
+    R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, SHF_WRITE,
 };
 use bald_elf_abi::Rela;
 use bald_input_types::{FileId, ObjectFile};
@@ -71,13 +71,15 @@ impl<const RV32: bool> Riscv<RV32> {
 
 impl<const RV32: bool> RelocScan for Riscv<RV32> {
     type Class = u32;
-    type Section<'a> = ();
+    /// Whether the section is writable: there a word pointing at an import
+    /// stays a symbolic dynamic relocation, as in lld and GNU ld.
+    type Section<'a> = bool;
 
     const DEBUG: bool = true;
 
     #[inline(always)]
-    fn section(&self, _: &FileCx<'_>, _: usize, _: &[Rela]) -> Result<()> {
-        Ok(())
+    fn section(&self, cx: &FileCx<'_>, shndx: usize, _: &[Rela]) -> Result<bool> {
+        Ok(cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0)
     }
 
     /// These relocations cannot request a GOT entry or dynamic binding. In
@@ -132,17 +134,28 @@ impl<const RV32: bool> RelocScan for Riscv<RV32> {
     }
 
     #[inline(always)]
-    fn scan(&mut self, rtype: u32, s: &Site<'_>, _: &mut (), out: &mut Demands) -> Result<usize> {
+    fn scan(
+        &mut self,
+        rtype: u32,
+        s: &Site<'_>,
+        writable: &mut bool,
+        out: &mut Demands,
+    ) -> Result<usize> {
         let (alloc, shared) = (s.alloc, s.shared());
         let dso = s.dso();
         match rtype {
             // A data pointer to a DSO import: a symbolic dynamic
             // relocation (loader binds it; process-wide pointer equality).
+            // In an executable's read-only data no dynamic relocation may
+            // write it, so a function there takes a canonical PLT entry.
             kind if kind == Self::WORD
                 && alloc
                 && let Some(dso) = dso =>
             {
                 out.import(dso, ImportKind::AbsRef);
+                if !shared && !*writable {
+                    out.import(dso, ImportKind::Direct);
+                }
             }
             // GOT-relative address load: the code reads the symbol's
             // address from a GOT slot (auipc to the slot's page, then a

@@ -18,6 +18,7 @@ use bald_elf::{
     R_AARCH64_TLSGD_MOVW_G1, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
     R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, R_AARCH64_TLSLE_ADD_TPREL_HI12,
     R_AARCH64_TLSLE_ADD_TPREL_LO12, R_AARCH64_TLSLE_ADD_TPREL_LO12_NC, R_AARCH64_TSTBR14,
+    SHF_WRITE,
 };
 use bald_elf_abi::Rela;
 use bald_input_types::{FileId, ObjectFile, SymbolId};
@@ -93,11 +94,13 @@ struct Aarch64 {
 
 impl RelocScan for Aarch64 {
     type Class = u32;
-    type Section<'a> = ();
+    /// Whether the section is writable: there an ABS64 to an import stays
+    /// a symbolic dynamic relocation, as in lld and GNU ld.
+    type Section<'a> = bool;
 
     #[inline(always)]
-    fn section(&self, _: &FileCx<'_>, _: usize, _: &[Rela]) -> Result<()> {
-        Ok(())
+    fn section(&self, cx: &FileCx<'_>, shndx: usize, _: &[Rela]) -> Result<bool> {
+        Ok(cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0)
     }
 
     #[inline(always)]
@@ -112,14 +115,25 @@ impl RelocScan for Aarch64 {
     }
 
     #[inline(always)]
-    fn scan(&mut self, rtype: u32, s: &Site<'_>, _: &mut (), out: &mut Demands) -> Result<usize> {
+    fn scan(
+        &mut self,
+        rtype: u32,
+        s: &Site<'_>,
+        writable: &mut bool,
+        out: &mut Demands,
+    ) -> Result<usize> {
         let shared = s.shared();
         let dso = s.dso();
         match rtype {
             // ABS64 against a DSO import: a symbolic dynamic relocation
-            // (loader binds it; process-wide pointer equality).
+            // (loader binds it; process-wide pointer equality). In an
+            // executable's read-only data no dynamic relocation may write
+            // it, so a function there takes a canonical PLT entry instead.
             R_AARCH64_ABS64 if let Some(dso) = dso => {
                 out.import(dso, ImportKind::AbsRef);
+                if !shared && !*writable {
+                    out.import(dso, ImportKind::Direct);
+                }
             }
             // An absolute field narrower than a pointer, or an address
             // built by a MOVW sequence: no dynamic relocation can fill

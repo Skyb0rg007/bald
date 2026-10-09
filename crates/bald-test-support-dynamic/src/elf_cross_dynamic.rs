@@ -381,3 +381,77 @@ pub fn gc_keeps_definitions_dsos_reference(prefix: &str, qemu: &str, sysroot: &s
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// A non-PIC executable storing a library's protected function's address
+/// in writable data takes a symbolic dynamic relocation, as in lld, so the
+/// pointer equals the library's own; read-only data would need a canonical
+/// PLT entry, which a protected function cannot have, and is refused.
+pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sysroot: &str) {
+    let Some(gxx) = cross_gxx(prefix, qemu) else {
+        return;
+    };
+    let t = TestDir::new();
+    let bdir = bald_as_ld(&t);
+    let dir = t.dir.path();
+    cross_build(
+        &t,
+        &gxx,
+        &bdir,
+        (
+            "plib.cpp",
+            "extern \"C\" __attribute__((visibility(\"protected\"))) int pfun(void){ return 42; }\n\
+             extern \"C\" int ext(void){ return 7; }\n\
+             extern \"C\" void *lib_addr(void){ return (void *)pfun; }\n",
+        ),
+        "libplib.so",
+        &["-O2", "-fPIC", "-shared"],
+        &[],
+    );
+    let main = "#include <cstdio>\n\
+                extern \"C\" int pfun(void); extern \"C\" int ext(void);\n\
+                extern \"C\" void *lib_addr(void);\n\
+                void *ptr = (void *)pfun;\n\
+                void *const rext = (void *)ext;\n\
+                int main(){ printf(\"%d %d %d\\n\", ptr == lib_addr(), pfun(),\n\
+                ((int (*)(void))rext)()); return 0; }\n";
+    let libs = lib_args(dir, "plib");
+    let libs = libs.each_ref().map(String::as_str);
+    for flags in [["-O2", "-no-pie", "-fno-pie"], ["-O2", "-pie", "-fPIE"]] {
+        let exe = cross_build(
+            &t,
+            &gxx,
+            &bdir,
+            ("pmain.cpp", main),
+            "pmain.out",
+            &flags,
+            &libs,
+        );
+        let out = run_emulated(qemu, sysroot, &exe, dir);
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "1 42 7\n",
+            "{prefix} {flags:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let src = t.path("ro.cpp");
+    std::fs::write(
+        &src,
+        "extern \"C\" int pfun(void);\nvoid *const rp = (void *)pfun;\n\
+         int main(){ return rp == 0; }\n",
+    )
+    .unwrap();
+    let refused = Command::new(&gxx)
+        .arg(format!("-B{}", bdir.display()))
+        .args(["-O0", "-no-pie", "-fno-pie", "-o"])
+        .arg(t.path("ro.out"))
+        .arg(&src)
+        .args(libs)
+        .output()
+        .unwrap();
+    assert!(
+        !refused.status.success()
+            && String::from_utf8_lossy(&refused.stderr).contains("cannot preempt symbol `pfun'"),
+        "{prefix}: {refused:?}"
+    );
+}

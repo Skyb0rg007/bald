@@ -33,19 +33,26 @@ pub struct BaseRelativeDynamic<'a> {
     pub copies: &'a [CopyRelocation],
 }
 /// The PLT entries that are their functions' addresses, for the targets
-/// whose other entries are not (none on ppc64, the canonical ones on ppc32
-/// and x86-64, where an executable's call-only imports get plain entries).
+/// whose other entries are not (none on ppc64, the canonical ones on ppc32,
+/// x86-64, AArch64 and RISC-V, where an executable's call-only imports, or
+/// ones only writable data points at, get plain entries).
 pub fn canonical_plts(
     arch: Arch,
     metadata: Option<&DynamicMetadata>,
 ) -> FxHashMap<GlobalId, PltSlotId> {
-    match (arch, metadata) {
-        (Arch::Ppc32 | Arch::X86_64, Some(info)) => (info.plt_map.iter())
+    match metadata {
+        Some(info) if plain_plts(arch) => (info.plt_map.iter())
             .filter(|(global, _)| info.canonical_plts.contains(global))
             .map(|(&global, &slot)| (global, slot))
             .collect(),
         _ => FxHashMap::default(),
     }
+}
+
+/// Targets on which an executable's PLT entry is its function's address
+/// only when canonical (ppc64's never are).
+pub fn plain_plts(arch: Arch) -> bool {
+    matches!(arch, Arch::Ppc32 | Arch::X86_64) || arch.is_aarch64() || arch.is_riscv()
 }
 
 /// Build the per-global flag array used by relocation scanning.
