@@ -973,3 +973,42 @@ fn local_absolute_symbols_are_listed() {
         );
     }
 }
+
+/// An import every reference to is weak is N_WEAK_REF in the symbol table,
+/// as ld64 marks it, whichever fixup format binds it; a strong import is not.
+#[test]
+fn weak_import_symbols_carry_weak_ref() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 cross toolchain unavailable");
+        return;
+    }
+    let t = Md::new();
+    let lib = t.cc(
+        "lib.s",
+        ".text\n.globl _strong\n_strong: ret\n.globl _optional\n_optional: ret\n",
+    );
+    let lib = t.dylib_ok("libweakref.dylib", &[&lib]);
+    let user = t.cc(
+        "user.s",
+        ".text\n.p2align 2\n.globl _f\n_f:\n bl _strong\n ret\n\
+         .weak_reference _optional\n\
+         .section __DATA,__data\n.p2align 3\n.quad _optional\n",
+    );
+    for version in ["11", "13"] {
+        let out = t.link_to_ok(
+            &format!("libuser{version}.dylib"),
+            &[&user, &lib],
+            &["-dylib", "-platform_version", "macos", version, version],
+        );
+        let symbols = bald_test_support_macho::macho::nm_with(&["-m"], &out);
+        let line = |name: &str| {
+            symbols
+                .lines()
+                .find(|line| line.ends_with(&format!(" {name} (from libweakref)")))
+                .unwrap_or_else(|| panic!("{version}: no {name}:\n{symbols}"))
+                .to_owned()
+        };
+        assert!(line("_optional").contains("weak external"), "{symbols}");
+        assert!(!line("_strong").contains("weak external"), "{symbols}");
+    }
+}

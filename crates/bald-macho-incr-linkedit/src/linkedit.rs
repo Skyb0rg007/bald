@@ -291,6 +291,7 @@ pub fn rebuild(
         common_syms: &[],
         import_syms: &[],
         import_ordinal: &mini.import_ordinal,
+        weak_imports: &mini.weak_imports,
         globals: &mini.globals,
         hidden_weak: &mini.hidden_weak,
         header_symbol: options.header_symbol,

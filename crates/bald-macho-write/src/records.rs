@@ -247,7 +247,11 @@ pub(crate) fn local_symbols<'data>(
         // A local absolute symbol keeps its value, in no section, as lld
         // lists it.
         if symbol.is_absolute() {
-            let n_type = if symbol.is_ext() { N_ABS | N_PEXT } else { N_ABS };
+            let n_type = if symbol.is_ext() {
+                N_ABS | N_PEXT
+            } else {
+                N_ABS
+            };
             events.push(symbol_named(
                 input,
                 object_id,

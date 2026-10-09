@@ -245,6 +245,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                 tlvp_imports: &fixups.tlvp_imports,
                 stub_names: context.dynamic.stub_names,
                 got_names: context.dynamic.got_names,
+                weak_imports: context.dynamic.weak_imports,
                 tlvp_section: fixups.tlvp_sec,
                 stubs_section: fixups.stubs_sec,
                 got_section: fixups.got_sec,

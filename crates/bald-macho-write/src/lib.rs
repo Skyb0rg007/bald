@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_macho::{N_ABS, N_EXT, N_SECT, N_UNDF, Nlist64, REFERENCED_DYNAMICALLY};
+use bald_macho::{N_ABS, N_EXT, N_SECT, N_UNDF, N_WEAK_REF, Nlist64, REFERENCED_DYNAMICALLY};
 use bald_macho_commands::out_sec_number;
 use bald_macho_core::{Def, MachoPlacements, OutSec, matches_symbol_pattern};
 use bald_macho_ids::{
@@ -28,6 +28,9 @@ pub struct SymtabInputs<'a> {
     pub common_syms: &'a [(NameId, u64, u8)],
     pub import_syms: &'a [NameId],
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
+    /// Imports every reference to is weak: their undefined symbols carry
+    /// N_WEAK_REF, as ld64 sets it.
+    pub weak_imports: &'a FxHashSet<NameId>,
     pub globals: &'a FxHashMap<NameId, Def>,
     /// Weak names resolution found hidden; see `symbols::Plan::hidden_weak`.
     pub hidden_weak: &'a FxHashSet<NameId>,
@@ -124,8 +127,12 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
     let ndef = defined_end
         .checked_sub(nlocal)
         .context("Mach-O defined-symbol range precedes locals")?;
-    let import_index =
-        builder.write_imports(input.import_syms, input.import_ordinal, input.names)?;
+    let import_index = builder.write_imports(
+        input.import_syms,
+        input.import_ordinal,
+        input.weak_imports,
+        input.names,
+    )?;
 
     Ok(BuiltSymtab {
         nlists: builder.nlists,
@@ -374,6 +381,7 @@ impl<'data> SymtabBuilder<'data> {
         &mut self,
         imports: &[NameId],
         import_ordinals: &FxHashMap<NameId, DylibOrdinal>,
+        weak_imports: &FxHashSet<NameId>,
         names: &NameTable,
     ) -> Result<FxHashMap<NameId, OutputSymbolId>> {
         let mut import_index = FxHashMap::default();
@@ -409,7 +417,12 @@ impl<'data> SymtabBuilder<'data> {
                 n_strx,
                 n_type: N_UNDF | N_EXT,
                 n_sect: 0,
-                n_desc: ordinal << 8,
+                n_desc: (ordinal << 8)
+                    | if weak_imports.contains(&name) {
+                        N_WEAK_REF
+                    } else {
+                        0
+                    },
                 n_value: 0,
             });
         }
