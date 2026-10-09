@@ -157,8 +157,8 @@ their own sections below.
 
 - Dynamic and PIE executables: PT_INTERP, lazy PLT, GLOB_DAT/COPY
   (glibc alias sets honored), R_X86_64_RELATIVE, `.dynsym`,
-  `--hash-style=sysv|gnu|both`, DT_NEEDED, DT_FLAGS_1, `-rpath` (DT_RUNPATH),
-  `-E`/`--export-dynamic`.
+  `--hash-style=sysv|gnu|both` (`.gnu.hash` sized and ordered as lld does),
+  DT_NEEDED, DT_FLAGS_1, `-rpath` (DT_RUNPATH), `-E`/`--export-dynamic`.
 - Shared libraries (`-shared`): DT_SONAME, transitive DT_NEEDED, weak imports
   bound to 0. Exports are interposable by default (LD_PRELOAD and cross-DSO
   overrides behave as with GNU ld). `-Bsymbolic`/`-Bsymbolic-functions`
