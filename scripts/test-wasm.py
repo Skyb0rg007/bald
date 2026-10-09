@@ -3832,6 +3832,47 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                     found |= (4294967552).to_bytes(8, 'little') in payload
             self.assertTrue(found, '64-bit pointer relocation must retain high address bits')
 
+    def test_memory64_local_relative_above_four_gib(self):
+        # R_WASM_MEMORY_ADDR_LOCREL_I32 holds a distance, so data above
+        # 4 GiB must not trip the absolute-address range check.
+        obj = self.assembled('locrel', '''.section .data.x,"",@
+.globl x
+.p2align 3
+x:
+.int64 1
+.size x, 8
+.section .data.rel,"",@
+.globl rel
+.p2align 2
+rel:
+.int32 x-.
+.size rel, 4
+.functype run () -> (i64)
+.section .text.run,"",@
+.globl run
+.type run,@function
+run:
+.functype run () -> (i64)
+i64.const rel
+end_function
+''', '--target=wasm64')
+        for linker in [BINARY, LLD]:
+            out = self.link([obj], '-mwasm64', '--export=run', '--global-base=4294967296',
+                            '--initial-memory=4295098368', linker=linker)
+            data = out.read_bytes(); pos = 8; payload = None
+            while pos < len(data):
+                kind = data[pos]; size, start = read_leb(data, pos+1); pos = start+size
+                if kind == 11:
+                    _, cursor = read_leb(data, start); _, cursor = read_leb(data, cursor)
+                    _, cursor = read_leb(data, cursor+1, True)
+                    length, cursor = read_leb(data, cursor+1)
+                    payload = data[cursor:cursor+length]
+            self.assertEqual(len(payload), 12 if payload[:8] == (1).to_bytes(8, 'little') else 16, linker)
+            if payload[:8] == (1).to_bytes(8, 'little'):
+                self.assertEqual(payload[8:], (-8 & 0xffffffff).to_bytes(4, 'little'), linker)
+            else:
+                self.assertEqual(payload[:4], (8).to_bytes(4, 'little'), linker)
+
     def test_memory_width_mismatch_preserves_output(self):
         narrow = self.obj('narrow', 'int narrow(void) { return 42; }')
         wide = self.obj('wide', 'int wide(void) { return 42; }', '--target=wasm64')

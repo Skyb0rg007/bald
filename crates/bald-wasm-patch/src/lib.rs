@@ -189,13 +189,24 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                 // negative offset. An unsigned memarg offset cannot, and a
                 // 32-bit field cannot hold a wider memory64 address, so
                 // keep rejecting those out-of-range values.
-                let n = merged.map_or(i128::from(value) + i128::from(r.addend), i128::from);
+                let mut n = merged.map_or(i128::from(value) + i128::from(r.addend), i128::from);
+                // A place-relative field holds the distance to the target,
+                // so range-check that rather than the absolute address.
+                if r.kind == 23 && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined()) {
+                    let di = data_index.context("local-relative memory relocation outside data")?;
+                    n -= i128::from(
+                        data_addrs[oi][di].expect("missing data address") + r.offset as u64,
+                    );
+                }
                 ensure!(
                     match r.kind {
                         3 | 14 => (0..=i128::from(address_limit)).contains(&n),
                         4 | 5 | 11 | 21 | 23 if address_limit > u64::from(u32::MAX) => {
-                            (i128::from(if r.signed() { i32::MIN } else { 0 })
-                                ..=i128::from(u32::MAX))
+                            (i128::from(if r.signed() || r.kind == 23 {
+                                i32::MIN
+                            } else {
+                                0
+                            })..=i128::from(u32::MAX))
                                 .contains(&n)
                         }
                         _ => true,
@@ -231,12 +242,6 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                 && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined())
             {
                 value = value.wrapping_sub(tls_base);
-            }
-            if r.kind == 23 && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined()) {
-                let di = data_index.context("local-relative memory relocation outside data")?;
-                value = value.wrapping_sub(
-                    data_addrs[oi][di].expect("missing data address") + r.offset as u64,
-                );
             }
             if r.kind == 23 {
                 value &= u64::from(u32::MAX);
