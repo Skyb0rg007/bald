@@ -26,16 +26,14 @@ strace, perf, and GNU time.
 ## Arms
 
 `arms.json` maps arm names to explicit commands with a `{threads}`
-placeholder. `bald`, `wild`, `reld`, `mold`, and `lld` are required; `before`
-is the previous Bald build for regression checks. Reld must use
-`--engine=reld` (the many-core runner enforces it):
+placeholder. `bald`, `wild`, `mold`, and `lld` are required; `before`
+is the previous Bald build for regression checks:
 
 ```json
 {
   "bald": ["/path/to/new/bald", "--no-fork", "-m", "elf64lriscv", "--threads={threads}"],
   "before": ["/path/to/previous/bald", "--no-fork", "-m", "elf64lriscv", "--threads={threads}"],
   "wild": ["/path/to/wild", "--no-fork", "-m", "elf64lriscv", "--threads={threads}"],
-  "reld": ["/path/to/reld", "--engine=reld", "--no-fork", "-m", "elf64lriscv", "--threads={threads}"],
   "mold": ["/path/to/mold", "--no-fork", "-m", "elf64lriscv", "--threads={threads}"],
   "lld": ["/path/to/ld.lld", "-m", "elf64lriscv", "--threads={threads}"]
 }

@@ -83,9 +83,9 @@ class ScorecardTests(unittest.TestCase):
     def test_a_win_requires_both_passes_and_an_available_competitor(self):
         def value(t):return dict(elapsed_seconds=[t]*12,median_elapsed_seconds=t)
         def stage(t):return dict(cells=[dict(case='example',threads=16,results={'bald':value(t),'wild':value(1)})])
-        changed=MODULE.summarize({'primary':stage(.5),'confirmation':stage(2)},['bald','wild','reld'])
+        changed=MODULE.summarize({'primary':stage(.5),'confirmation':stage(2)},['bald','wild','mold'])
         self.assertEqual([r['classification'] for r in changed],['inconclusive','unavailable'])
-        wins=MODULE.summarize({'primary':stage(.5),'confirmation':stage(.6)},['bald','wild','reld'])
+        wins=MODULE.summarize({'primary':stage(.5),'confirmation':stage(.6)},['bald','wild','mold'])
         self.assertEqual([r['classification'] for r in wins],['win','unavailable'])
 
 if __name__=='__main__':unittest.main()

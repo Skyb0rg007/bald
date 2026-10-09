@@ -5,7 +5,6 @@ set -eu
 REF=${BALD_REFERENCE:-/home/user/reference}
 MOLD_REV=9fcf4a97d957a44e41f9881dd182dc1c59904ea9
 WILD_REV=6a9928141efe12ecc2a647e44c36913d5903e777
-RELD_REV=f9ca82acd7239999fef18848daa7723ae2ea5cf4
 
 checkout() {
     name=$1 url=$2 revision=$3
@@ -29,4 +28,3 @@ checkout() {
 mkdir -p "$REF"
 checkout mold https://github.com/rui314/mold.git "$MOLD_REV"
 checkout wild https://github.com/wild-linker/wild.git "$WILD_REV"
-checkout reld https://github.com/zackees/reld.git "$RELD_REV"

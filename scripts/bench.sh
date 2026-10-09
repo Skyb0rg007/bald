@@ -90,10 +90,6 @@ WILD=${WILD:-/home/user/reference/wild/target/release/wild}
 if [ -x "$WILD" ]; then
     bench wild out.wild "$WILD" -o out.wild -e _start ./*.o
 fi
-RELD=${RELD:-/home/user/reference/reld/target/release/reld}
-if [ -x "$RELD" ]; then
-    bench reld out.reld "$RELD" --engine=reld -o out.reld -e _start ./*.o
-fi
 MOLD=${MOLD:-/home/user/reference/mold/target/release/mold}
 if [ -x "$MOLD" ]; then
     bench mold out.mold "$MOLD" -o out.mold -e _start ./*.o

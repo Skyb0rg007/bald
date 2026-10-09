@@ -14,13 +14,11 @@ m = load_script('bench-many-core.py', 'scaling')
 class ScalingTests(unittest.TestCase):
     def test_missing_arm_or_fixed_thread_override_cannot_publish(self):
         manifest = {'cases': [{'name': 'tiny', 'arguments': {'bald': ['--threads={threads}'],
-                                                            'reld': ['--threads={threads}']}}]}
-        arms = {'bald': {'command': ['bald']}, 'reld': {'command': ['reld', '--engine=reld']}}
+                                                            'wild': ['--threads={threads}']}}]}
+        arms = {'bald': {'command': ['bald']}, 'wild': {'command': ['wild']}}
         m.validate_commands('wasm', manifest, arms)
         with self.assertRaisesRegex(ValueError, 'no command'):
-            m.validate_commands('wasm', manifest, {**arms, 'wild': {'command': ['wild']}})
-        with self.assertRaisesRegex(ValueError, 'engine'):
-            m.validate_commands('wasm', manifest, {**arms, 'reld': {'command': ['reld']}})
+            m.validate_commands('wasm', manifest, {**arms, 'mold': {'command': ['mold']}})
         with self.assertRaisesRegex(ValueError, 'placeholder'):
             m.validate_commands('wasm', manifest, {**arms, 'bald': {'command': ['bald', '--threads=8']}})
         with self.assertRaisesRegex(ValueError, 'policy'):

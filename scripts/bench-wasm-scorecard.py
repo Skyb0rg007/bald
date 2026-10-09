@@ -223,8 +223,8 @@ def main():
             p.error('unknown selected workload')
     if not manifest['cases']:
         p.error('empty corpus')
-    if not a.case and not {'bald', 'lld', 'wild', 'reld'} <= set(arms):
-        p.error('standard scorecard requires bald, lld, wild and reld arms; use --case for a labelled diagnostic')
+    if not a.case and not {'bald', 'lld', 'wild'} <= set(arms):
+        p.error('standard scorecard requires bald, lld and wild arms; use --case for a labelled diagnostic')
     try:
         scope = suite.campaign_scope(manifest['cases'], a.threads, a.samples, a.confirmation_samples,
                                      a.rss_samples, a.bootstraps, selected=bool(a.case), smoke=a.smoke,

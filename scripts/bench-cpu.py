@@ -5,7 +5,7 @@ Wall clock says who finishes first; it cannot say whether the loser is doing
 more work or the same work with less parallelism. Those need opposite fixes,
 so the distinction decides where to look.
 
-`/usr/bin/time` cannot answer it here: bald, wild, reld and mold all fork a child to
+`/usr/bin/time` cannot answer it here: bald, wild and mold all fork a child to
 carry the teardown (munmap of the arenas and the output mapping) off the
 critical path, and getrusage only accounts for children that were waited for.
 Measured that way wild reports 0.00s of CPU for a 25 ms link.
@@ -20,7 +20,7 @@ numerator and denominator cover the same interval.
 Usage: bench-cpu.py <workload>[,<workload>...] [runs] [arm[,arm...]]
 
 An arm is a linker name, optionally with a bald worker count: "bald",
-"bald@24", "wild", "reld", "mold". Default arms are bald,wild,reld,mold.
+"bald@24", "wild", "mold". Default arms are bald,wild,mold.
 
 Every arm is a cold full link: each sample has a fresh output and Bald's cache
 is disabled. This keeps total CPU comparisons from charging Bald for building
@@ -99,7 +99,7 @@ def run_one(cg, linker, wl, tag):
     base, _, threads = linker.partition("@")
     cmd = list(LINKERS[base])
     if threads:
-        # Wild spells it --thread-count; Bald and Reld accept --threads.
+        # Wild spells it --thread-count; Bald accepts --threads.
         option = "thread-count" if base == "wild" else "threads"
         cmd.append(f"--{option}={threads}")
     if needs_entry and base != "bald":

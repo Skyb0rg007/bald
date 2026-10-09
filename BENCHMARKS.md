@@ -14,13 +14,13 @@ uv run --script scripts/bench-scorecard.py
 
 It takes no workload, linker, run-count or thread-count options; a score is
 comparable only when the complete fixed matrix runs. It rebuilds Bald from the
-measured source tree and builds Wild, Reld and Mold, all as plain release
+measured source tree and builds Wild and Mold, all as plain release
 builds: PGO is switched off for every linker, so results compare unprofiled
 builds with unprofiled builds. Results recorded before 2026-10-09 compared PGO
 builds and are not comparable. Source and binary hashes are recorded in
-provenance. Reld runs with
-`--engine=reld`, so an unsupported request fails instead of silently measuring
-LLD.
+provenance. Reld was dropped from the matrix on 2026-10-09: on ELF it is built
+on Wild, so it mostly repeated Wild's result. Results recorded below that
+include a Reld column are history.
 
 ## Measurement contract
 
@@ -547,7 +547,7 @@ System V OSABI.
 
 ## Benchmark tools
 
-- `scripts/bench-scorecard.py`: canonical Bald/Wild/Reld/Mold fixed matrix.
+- `scripts/bench-scorecard.py`: canonical Bald/Wild/Mold fixed matrix.
 - `scripts/bench-captured-apps.py`: captured real-application links.
 - `scripts/bench-large-cpp.py`, `scripts/bench-corpus.py`,
   `scripts/bench-article.py`: large-C++ corpus (above).

@@ -38,14 +38,13 @@ def main():
     p.add_argument('--bald', type=Path)
     p.add_argument('--bald-backend', type=Path, help='matching packaged LLVM backend for --lto')
     p.add_argument('--wild', type=Path)
-    p.add_argument('--reld', type=Path)
     p.add_argument('--arms', type=Path, help='JSON arm dictionary, or existing manifest containing arms; exact commands and environment')
     p.add_argument('--scale', type=int, default=1, help='scale generated code and object counts; default is a bounded core corpus')
     p.add_argument('--lto', action='store_true', help='add full/ThinLTO inputs compiled by --clang')
     a = p.parse_args()
     if a.scale < 1:
         p.error('--scale must be positive')
-    if a.arms and any((a.bald, a.wild, a.reld, a.bald_backend)):
+    if a.arms and any((a.bald, a.wild, a.bald_backend)):
         p.error('--arms cannot be combined with linker path flags')
     tools = {name: executable(getattr(a, name)) for name in ['clang', 'cxx', 'ar', 'lld', 'node']}
     if a.rustc:
@@ -60,11 +59,10 @@ def main():
         if a.bald_backend:
             arms['bald']['command'].append('--lto-backend='+str(a.bald_backend.resolve()))
             arms['bald']['fingerprint_files'] = [str(path.resolve()) for path in a.bald_backend.iterdir() if path.is_file()]
-        for name in ['wild', 'reld']:
-            if getattr(a, name):
-                arms[name] = {'command': [executable(getattr(a, name)), '-flavor', 'wasm', '--no-fork'],
-                              'environment': {'WILD_EXPERIMENTAL_PLATFORMS': '1'},
-                              'omit_arguments': ['--strip-debug']}
+        if a.wild:
+            arms['wild'] = {'command': [executable(a.wild), '-flavor', 'wasm', '--no-fork'],
+                            'environment': {'WILD_EXPERIMENTAL_PLATFORMS': '1'},
+                            'omit_arguments': ['--strip-debug']}
     d = a.directory.resolve()
     d.mkdir(parents=True)  # A corpus is immutable once prepared.
     env = bench_env.controlled_environment()

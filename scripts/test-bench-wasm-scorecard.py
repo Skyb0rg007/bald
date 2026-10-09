@@ -96,8 +96,8 @@ class Scorecard(unittest.TestCase):
 
     def test_host_config_cannot_select_away_required_corpus_parts(self):
         config = {'tools': dict.fromkeys(['clang', 'cxx', 'ar', 'lld', 'node', 'rustc'], '/tool'),
-                  'arms': dict.fromkeys(['bald', 'lld', 'wild', 'reld'], {}),
-                  'capture_arms': dict.fromkeys(['bald', 'lld', 'wild', 'reld'], '-'),
+                  'arms': dict.fromkeys(['bald', 'lld', 'wild'], {}),
+                  'capture_arms': dict.fromkeys(['bald', 'lld', 'wild'], '-'),
                   'normal_manifest': '/normal.json', 'large_manifest': '/large.json',
                   'application_report': '/apps.json', 'sdk': '/sdk'}
         standard.validate_config(config)
@@ -133,10 +133,10 @@ class Scorecard(unittest.TestCase):
         primary = report()
         primary['cases'][0]['preflight']['lld'] = {'status': 'link-failed'}
         del primary['cases'][0]['results']['lld']
-        result = self.summarize(primary, copy.deepcopy(primary), arms=('bald', 'lld', 'reld'))
+        result = self.summarize(primary, copy.deepcopy(primary), arms=('bald', 'lld', 'wild'))
         self.assertEqual(len(result['confirmed_comparisons']), 2)
         self.assertTrue(all(x['classification'] == 'unavailable' for x in result['confirmed_comparisons']))
-        self.assertEqual(result['passes']['primary']['coverage'][0]['arms']['reld'], 'not-configured')
+        self.assertEqual(result['passes']['primary']['coverage'][0]['arms']['wild'], 'not-configured')
         self.assertFalse(result['passes']['primary']['aggregates'])
 
     def test_invalid_reference_fails_campaign(self):

@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
-"""Canonical Bald-versus-Wild-versus-Reld-versus-Mold scorecard.
+"""Canonical Bald-versus-Wild-versus-Mold scorecard.
 
 There are deliberately no workload, run-count, linker, or thread-count
 switches. A competitive result is only comparable when every invocation runs
@@ -15,7 +15,7 @@ the same matrix:
   the representative large workloads.
 
 Every competitive sample is a cold full link: it gets a unique output and
-BALD_CACHE=0. Incremental results are omitted because Wild, Reld, and Mold
+BALD_CACHE=0. Incremental results are omitted because Wild and Mold
 expose no compatible incremental-link mode. Seeded cyclic/reverse arm order is
 balanced and recorded per cell. Every output is run (or loaded and called for
 the DSO). Caller
@@ -67,10 +67,8 @@ BENCH = REF / "bench"
 MOLD_REPO = REF / "mold"
 MOLD_BUILD = MOLD_REPO / "build"
 WILD_REPO = REF / "wild"
-RELD_REPO = Path(os.environ.get("BALD_RELD_REPO", str(REF / "reld")))
 BALD = ROOT / "target" / "release" / "bald"
 WILD = WILD_REPO / "target" / "release" / "wild"
-RELD = RELD_REPO / "target" / "release" / "reld"
 # Rust Mold builds into its own target directory; a C++ checkout builds
 # beside it (scripts/build-reference-linker.sh).
 MOLD = (MOLD_REPO / "target" / "release" / "mold"
@@ -93,8 +91,8 @@ SCALING_ROUNDS = 8
 INTERIM_ALPHA = {4: 0.005, 8: 0.01}
 FINAL_ALPHA = 0.035
 BOOTSTRAPS = 4000
-LINKERS = ("bald", "wild", "reld", "mold")
-COMPETITORS = ("wild", "reld", "mold")
+LINKERS = ("bald", "wild", "mold")
+COMPETITORS = ("wild", "mold")
 LINKER_ENV_PREFIXES = bench_env.SCRUB_PREFIXES
 LINKER_ENV_EXACT = bench_env.SCRUB_EXACT
 CUSTOM_SECTION_COUNT = 12_288
@@ -132,10 +130,6 @@ def workspace_rust_version(manifest: Path, toml_module=tomllib) -> str:
 
 def wild_toolchain() -> str:
     return workspace_rust_version(WILD_REPO / "Cargo.toml")
-
-
-def reld_toolchain() -> str:
-    return workspace_rust_version(RELD_REPO / "Cargo.toml")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -228,10 +222,6 @@ def sha256(path: Path) -> str:
 def prepare() -> dict[str, str]:
     print("== preparing canonical corpus and linker artifacts ==", flush=True)
     env = build_env()
-    if not (RELD_REPO / "Cargo.toml").is_file():
-        raise SystemExit(
-            f"scorecard: no Reld checkout at {RELD_REPO}; run scripts/setup.sh"
-        )
     if not any((MOLD_REPO / name).is_file() for name in ("CMakeLists.txt", "Cargo.toml")):
         raise SystemExit(
             f"scorecard: no Mold checkout at {MOLD_REPO}; run scripts/setup.sh"
@@ -266,7 +256,6 @@ def prepare() -> dict[str, str]:
     fingerprints = {}
     for name, repo, binary, excluded in (
         ("wild", WILD_REPO, WILD, (WILD_REPO / "target",)),
-        ("reld", RELD_REPO, RELD, (RELD_REPO / "target",)),
         ("mold", MOLD_REPO, MOLD,
          (MOLD_BUILD, MOLD_REPO / "build-release", MOLD_REPO / "target")),
     ):
@@ -289,7 +278,6 @@ def prepare() -> dict[str, str]:
     return {
         "bald_source_sha256": bald_source_after,
         "wild_source_sha256": fingerprints["wild"],
-        "reld_source_sha256": fingerprints["reld"],
         "mold_source_sha256": fingerprints["mold"],
     }
 
@@ -413,14 +401,9 @@ def rss_monitor(
 
 def command(linker: str, wl: Workload, out: Path, threads: int | None,
             *, no_fork: bool = False) -> list[str]:
-    binaries = {"bald": BALD, "wild": WILD, "reld": RELD, "mold": MOLD}
+    binaries = {"bald": BALD, "wild": WILD, "mold": MOLD}
     binary = binaries[linker]
     cmd = [str(binary)]
-    if linker == "reld":
-        # Reld can route unsupported ELF requests to LLD. The scorecard is a
-        # comparison of its native forked-Wild engine, so fallback must never
-        # silently turn this arm into an LLD measurement.
-        cmd.append("--engine=reld")
     if no_fork:
         cmd.append("--no-fork")
     if threads is not None:
@@ -964,18 +947,12 @@ def main() -> int:
                                      text=True, check=True).stdout.strip(),
         "wild_rustc": subprocess.run(["rustup", "run", wild_toolchain(), "rustc", "--version", "--verbose"],
                                      capture_output=True, text=True, check=True).stdout.strip(),
-        "reld_rustc": subprocess.run(["rustup", "run", reld_toolchain(), "rustc", "--version", "--verbose"],
-                                     capture_output=True, text=True, check=True).stdout.strip(),
         "bald_git": git_identity(ROOT),
         "bald_source_sha256": preparation["bald_source_sha256"],
         "bald_sha256": sha256(BALD),
         "wild_git": git_identity(WILD_REPO),
         "wild_source_sha256": preparation["wild_source_sha256"],
         "wild_sha256": sha256(WILD),
-        "reld_git": git_identity(RELD_REPO),
-        "reld_source_sha256": preparation["reld_source_sha256"],
-        "reld_sha256": sha256(RELD),
-        "reld_engine": "native reld forced with --engine=reld",
         "mold_compiler": subprocess.run(
             (["rustup", "run", "stable", "rustc", "-Vv"]
              if (MOLD_REPO / "Cargo.toml").is_file() else ["clang++", "--version"]), capture_output=True,
@@ -1014,7 +991,7 @@ def main() -> int:
             "headline_thread_count": HEADLINE_THREADS,
             "native_default_scope": "representative scaling workloads only",
             "incremental_comparison": (
-                "omitted: Wild, Reld, and Mold expose no compatible incremental-link mode"
+                "omitted: Wild and Mold expose no compatible incremental-link mode"
             ),
             "input_page_cache": "warm",
             "validation": "behavioral-execution",
@@ -1050,10 +1027,9 @@ def main() -> int:
     print("\n== provenance ==")
     for key in ("timestamp_utc", "host", "kernel", "machine", "cpu", "available_cpus",
                 "cpu_affinity", "output_directory", "output_filesystem", "load_average_start",
-                "bald_rustc", "wild_rustc", "reld_rustc", "mold_compiler",
+                "bald_rustc", "wild_rustc", "mold_compiler",
                 "bald_git", "bald_source_sha256", "bald_sha256",
                 "wild_git", "wild_source_sha256", "wild_sha256",
-                "reld_git", "reld_source_sha256", "reld_sha256", "reld_engine",
                 "mold_git", "mold_source_sha256", "mold_sha256"):
         print(f"{key:>18}: {provenance[key]}")
     print(f"{'protocol':>18}: {provenance['protocol']}")

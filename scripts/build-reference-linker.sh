@@ -3,19 +3,19 @@
 # compared against the others without profile-guided optimisation on either
 # side. Prints the path of the built executable.
 #
-#   scripts/build-reference-linker.sh wild|reld|mold
+#   scripts/build-reference-linker.sh wild|mold
 #
-# Repositories come from BALD_WILD_REPO / BALD_RELD_REPO / BALD_MOLD_REPO
-# (default /home/user/reference/<name>). Wild and Reld build with the Rust
-# version their workspace declares; Mold builds with the Rust toolchain
+# Repositories come from BALD_WILD_REPO / BALD_MOLD_REPO
+# (default /home/user/reference/<name>). Wild builds with the Rust
+# version its workspace declares; Mold builds with the Rust toolchain
 # BALD_MOLD_TOOLCHAIN (default stable) or, for a C++ checkout, with CMake.
 set -eu
 
-NAME=${1:?usage: build-reference-linker.sh wild|reld|mold}
+NAME=${1:?usage: build-reference-linker.sh wild|mold}
 
 for name in $(env | sed 's/=.*//' | LC_ALL=C sort); do
     case "$name" in
-        BALD_WILD_REPO|BALD_RELD_REPO|BALD_MOLD_REPO|BALD_MOLD_TOOLCHAIN|BALD_MOLD_BUILD_JOBS|BALD_MOLD_CC|BALD_MOLD_CXX) ;;
+        BALD_WILD_REPO|BALD_MOLD_REPO|BALD_MOLD_TOOLCHAIN|BALD_MOLD_BUILD_JOBS|BALD_MOLD_CC|BALD_MOLD_CXX) ;;
         BALD_*|WILD_*|RELD_*|RAYON_*|OMP_*|GOMP_*|MALLOC_*|MIMALLOC_*|JEMALLOC_*|KMP_*|MOLD_*|DYLD_*|Malloc*|CARGO_BUILD_*|CARGO_PROFILE_*)
             unset "$name"
             ;;
@@ -41,13 +41,6 @@ case $NAME in
             cargo build --release --locked --bin wild) >&2
         echo "$REPO/target/release/wild"
         ;;
-    reld)
-        REPO=${BALD_RELD_REPO:-/home/user/reference/reld}
-        [ -f "$REPO/Cargo.toml" ] || { echo "build-reference-linker: no Reld checkout at $REPO" >&2; exit 1; }
-        (cd "$REPO" && rustup run "$(declared_rust_version "$REPO")" \
-            cargo build --release --locked --package reld --bin reld) >&2
-        echo "$REPO/target/release/reld"
-        ;;
     mold)
         REPO=${BALD_MOLD_REPO:-/home/user/reference/mold}
         JOBS=${BALD_MOLD_BUILD_JOBS:-$(nproc)}
@@ -71,7 +64,7 @@ case $NAME in
         fi
         ;;
     *)
-        echo "build-reference-linker: unknown linker '$NAME' (wild, reld or mold)" >&2
+        echo "build-reference-linker: unknown linker '$NAME' (wild or mold)" >&2
         exit 2
         ;;
 esac

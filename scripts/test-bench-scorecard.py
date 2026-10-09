@@ -39,7 +39,6 @@ def main() -> None:
     assert "incremental" not in runner_parameters
     assert "args_override" not in runner_parameters
     assert "out_override" not in runner_parameters
-    assert scorecard.RELD == scorecard.RELD_REPO / "target" / "release" / "reld"
     assert scorecard.WILD == scorecard.WILD_REPO / "target" / "release" / "wild"
     assert scorecard.MOLD.name == "mold"
     assert "pgo" not in str(scorecard.MOLD).lower()
@@ -165,7 +164,7 @@ def main() -> None:
     assert orders == bench_stats.balanced_pair_orders(15, "orders")
     assert abs(orders.count("AB") - orders.count("BA")) == 1
 
-    arms = ("bald", "wild", "reld", "mold")
+    arms = ("bald", "wild", "mold")
     for round_count in range(1, 20):
         scheduled = bench_stats.balanced_arm_orders(arms, round_count, "sizes")
         assert len(scheduled) == round_count
@@ -184,14 +183,6 @@ def main() -> None:
     workload = scorecard.Workload(
         "command-test", "test", Path("/tmp"), ("input.o",), ("exit", 0), True
     )
-    reld_command = scorecard.command(
-        "reld", workload, Path("/tmp/reld.out"), 4, no_fork=True
-    )
-    assert reld_command[:4] == [
-        str(scorecard.RELD), "--engine=reld", "--no-fork", "--threads=4"
-    ]
-    assert reld_command[-5:] == ["-e", "_start", "input.o", "-o", "/tmp/reld.out"]
-    assert "--incremental" not in reld_command
     wild_command = scorecard.command(
         "wild", workload, Path("/tmp/wild.out"), 4
     )
@@ -207,18 +198,17 @@ def main() -> None:
 
     class FakeRunner:
         def run(self, linker, _workload, _tag, _threads=None, **_kwargs):
-            wall = {"bald": 10.0, "wild": 20.0, "reld": 30.0, "mold": 40.0}[linker]
+            wall = {"bald": 10.0, "wild": 20.0, "mold": 40.0}[linker]
             return scorecard.Sample(
                 wall, wall, wall, wall, 0.0, wall, None, None, 1.0
             )
 
     cell = scorecard.benchmark_cell(FakeRunner(), workload, 3, None, "test")
     assert math.isclose(cell["comparisons"]["wild"]["speedup_over_bald"], 2.0)
-    assert math.isclose(cell["comparisons"]["reld"]["speedup_over_bald"], 3.0)
     assert math.isclose(cell["comparisons"]["mold"]["speedup_over_bald"], 4.0)
     assert math.isclose(cell["comparisons"]["wild"]["speedup_over_bald"], 2.0)
-    reld_aggregate = scorecard.aggregate_speedup([cell], "test", "reld")
-    assert math.isclose(reld_aggregate["geomean_over_bald"], 3.0)
+    mold_aggregate = scorecard.aggregate_speedup([cell], "test", "mold")
+    assert math.isclose(mold_aggregate["geomean_over_bald"], 4.0)
     fixed_cell = scorecard.benchmark_cell(
         FakeRunner(), workload, 3, scorecard.HEADLINE_THREADS, "headline"
     )

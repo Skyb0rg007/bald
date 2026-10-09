@@ -8,7 +8,7 @@ exactly that). Only the PMU can say whether a cycle retired or stalled.
 
 Two things make this harder than `perf stat -- linker`:
 
-1. **The fork.** bald, wild, reld and mold all fork a child to carry teardown off the
+1. **The fork.** bald, wild and mold all fork a child to carry teardown off the
    critical path, and `perf stat` stops counting when the process it launched
    exits. So the link runs in a cgroup and perf is pointed at the cgroup
    (`-a -G`), which counts every descendant for as long as they live. The

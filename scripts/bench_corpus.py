@@ -15,14 +15,12 @@ MOLD = "/home/user/reference/mold/target/release/mold"
 
 
 def reference_linkers(mold=MOLD):
-    """Return the bald/wild/reld/mold standings arms as command prefixes."""
+    """Return the bald/wild/mold standings arms as command prefixes."""
     return {
         "bald": [BALD],
         "wild": [os.environ.get(
             "WILD", "/home/user/reference/wild/target/release/wild"
         )],
-        "reld": [os.environ.get("RELD", "/home/user/reference/reld/target/release/reld"),
-                 "--engine=reld"],
         "mold": [mold],
     }
 

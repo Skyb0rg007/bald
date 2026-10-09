@@ -59,8 +59,6 @@ def configurations(rows):
 def validate_commands(backend, manifest, arms):
     for arm, config in arms.items():
         command = config['command'] if backend == 'wasm' else config
-        if arm == 'reld' and '--engine=reld' not in command:
-            raise ValueError('Reld must explicitly use --engine=reld')
         for case in manifest['cases']:
             if backend == 'wasm' and arm not in case['arguments']:
                 raise ValueError(f"{case['name']}: comparator {arm} has no command")

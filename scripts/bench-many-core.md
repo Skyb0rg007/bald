@@ -16,8 +16,6 @@ timing.
 
 - Use explicit, immutable linker paths and keep their source revisions, build
   recipes, and profiles.
-- Reld arms must pass `--engine=reld`, so an unsupported target fails instead
-  of silently using its LLD bridge. The runner rejects Reld arms without it.
 - An extra arm may keep an ordinary release build beside a PGO build. Report
   both; do not pick whichever row looks better.
 - RISC-V commands come from `--arms` (format in [bench-riscv.md](bench-riscv.md));
@@ -76,7 +74,7 @@ Scope limits:
 
 - Automatic results compare each linker's default pool-sizing policy, not equal
   worker counts.
-- Bald, Wild, and Reld run with `--no-fork`; results do not measure forked
+- Bald and Wild run with `--no-fork`; results do not measure forked
   caller latency.
 - SMT is reported separately from physical-core scaling.
 - RISC-V linkers run on the host; QEMU checks outputs outside timing.

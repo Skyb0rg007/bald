@@ -172,15 +172,6 @@ log "building wild (Rust $WILD_TOOLCHAIN, locked; benchmarks use this plain buil
     cargo build --release --locked --bin wild )
 "$REF/wild/target/release/wild" --version | head -1
 
-# --- build reld (cargo, release) ------------------------------------------
-RELD_TOOLCHAIN=$(uv run --managed-python --no-project python -c \
-    'import sys,tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["rust-version"])' \
-    "$REF/reld/Cargo.toml")
-log "building reld (Rust $RELD_TOOLCHAIN, locked)"
-( cd "$REF/reld" && rustup run "$RELD_TOOLCHAIN" \
-    cargo build --release --locked --package reld --bin reld )
-"$REF/reld/target/release/reld" --version | head -1
-
 # --- ld64.lld symlink (Mach-O flavor of LLD) ------------------------------
 # lld is a multiplexer selected by argv[0]; Ubuntu ships lld-NN but not the
 # ld64.lld alias, so the Mach-O differential test in tests/macho_core.rs

@@ -111,7 +111,7 @@ def main():
     if args.samples < 12 or args.confirmation_samples < 24:
         parser.error('at least 12 primary and 24 confirmation samples are required')
     arms = json.loads(args.arms.read_text())
-    assert {'bald','wild','reld','mold','lld'} <= arms.keys()
+    assert {'bald','wild','mold','lld'} <= arms.keys()
     args.directory.mkdir(parents=True, exist_ok=False)
     directory = args.directory.resolve();output = directory/'output.elf'
     env = bench_env.cold_link_environment()

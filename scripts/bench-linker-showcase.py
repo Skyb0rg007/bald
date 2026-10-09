@@ -513,7 +513,6 @@ def validate_linkers(scorecard) -> None:
     for name, binary in (
         ("Bald", scorecard.BALD),
         ("Wild", scorecard.WILD),
-        ("Reld", scorecard.RELD),
         ("Mold", scorecard.MOLD),
     ):
         if not binary.is_file():
@@ -640,10 +639,6 @@ def main() -> int:
             "wild_git": scorecard.git_identity(scorecard.WILD_REPO),
             "wild_source_sha256": preparation["wild_source_sha256"],
             "wild_sha256": scorecard.sha256(scorecard.WILD),
-            "reld_git": scorecard.git_identity(scorecard.RELD_REPO),
-            "reld_source_sha256": preparation["reld_source_sha256"],
-            "reld_sha256": scorecard.sha256(scorecard.RELD),
-            "reld_engine": "native reld forced with --engine=reld",
             "mold_git": scorecard.git_identity(scorecard.MOLD_REPO),
             "mold_source_sha256": preparation["mold_source_sha256"],
             "mold_sha256": scorecard.sha256(scorecard.MOLD),

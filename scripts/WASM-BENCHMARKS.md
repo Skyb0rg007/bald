@@ -3,7 +3,7 @@
 The standard scorecard has **49 required workloads**: 23 core cases (including
 Rust and full/ThinLTO), 15 captured application/stress cases, five large-code
 cases, and six Emscripten Lua/zlib/nlohmann-json variants across wasm32/wasm64.
-It compares Bald, LLD, Wild and Reld at **1, 8, 16 and automatic threads**, with
+It compares Bald, LLD and Wild at **1, 8, 16 and automatic threads**, with
 12 primary and 24 independent confirmation rounds. Every Bald output must pass
 its runtime contract. Unsupported comparator invocations stay visible in
 coverage.
@@ -152,7 +152,7 @@ python3 scripts/bench-wasm-scorecard.py \
   --reference bald --baseline before --case core-dense --case rust-ripgrep --threads 1 8 16 0
 ```
 
-`--map reld=-` leaves an arm explicitly unconfigured when the capture has no
+`--map wild=-` leaves an arm explicitly unconfigured when the capture has no
 invocation for it. Importing keeps runtime checks, exact arguments, input
 hashes and source scope; it does not reuse timing samples or invent missing
 arguments. Inputs and SDKs stay external: preserve their directories or

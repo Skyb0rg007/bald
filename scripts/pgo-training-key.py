@@ -151,7 +151,7 @@ def update_response(digest, response: Path, cwd: Path, seen: set[Path]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--linker-name", choices=("wild", "reld", "mold"), required=True)
+    parser.add_argument("--linker-name", choices=("wild", "mold"), required=True)
     parser.add_argument("--linker-repo", type=Path, required=True)
     parser.add_argument("--linker-pgo-root", type=Path, required=True)
     parser.add_argument("--bench", type=Path, required=True)

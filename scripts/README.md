@@ -16,7 +16,7 @@ paths, and the filename prefixes are the catalog (see [Families](#families)).
 | Prepare a Windows host | `scripts/setup-windows.ps1` | Bootstrap a bare Windows Server host, clone Bald, and install its PE development and benchmark toolchains. |
 | Compare native PE linkers | `scripts/bench-pe.ps1` | Run an order-balanced Windows comparison of candidate/baseline Bald, RAD, LLD, and MSVC link. |
 | Build the release linker | `scripts/build-release.sh` | Plain release build, the one the gate and benchmarks measure. PGO is switched off for now (see [pgo/README.md](../pgo/README.md)). |
-| Build a reference linker | `scripts/build-reference-linker.sh wild\|reld\|mold` | Plain release build of a rival for benchmarks, so neither side uses PGO. |
+| Build a reference linker | `scripts/build-reference-linker.sh wild\|mold` | Plain release build of a rival for benchmarks, so neither side uses PGO. |
 | Build with the PGO profile (disabled) | `scripts/build-pgo.sh` | Kept for when PGO returns; nothing else calls it. `scripts/pgo-select.sh` accepts a new profile. |
 | Gate performance | `scripts/perf-gate.sh CONTROL_BINARY` | Compare the current release build against a saved control, built with `build-release.sh`, on the maintained workload set. The recorded 2026-10-09 control was a PGO build ([record](results/gate-rebaseline-2026-10-09/README.md)); take a new plain-build control before using the gate. |
 | Measure Wasm final links | `uv run --script scripts/bench-wasm-final.py --help` | Replay captured final links with paired instruction/time measurements, A/A controls, memory samples, and exact output checks. |
@@ -30,7 +30,7 @@ paths, and the filename prefixes are the catalog (see [Families](#families)).
 | Qualify a build on one host | `scripts/bench-qualify.sh OUT BALD MOLD INPUTS REFERENCE` | One Mold README suite session (`SESSIONS=2` on the reference host for published results), then the scorecard; waits out compilers and resumes interrupted suites. |
 | Diagnose a Bald candidate on large C++ inputs | `uv run --script scripts/bench-article.py --help` | Paired same-output candidate/control measurements. |
 | Screen cross-target ELF links | `uv run --script scripts/generate-cross-elf-corpus.py --help`, then `scripts/bench-cross-elf.py --help` | Synthetic workloads for 20 ELF targets: TLS models, IFUNC, commons, weak refs, far calls and relaxation alignment, optional C++ and thunk-forcing padding. Times static/PIE/shared/dynamic links; `--verify` runs hosted outputs natively or under qemu and compares linkers. |
-| Run the benchmark suite | `scripts/bench.sh` | Synthetic workload comparison against installed linkers, including native-engine Reld when present. |
+| Run the benchmark suite | `scripts/bench.sh` | Synthetic workload comparison against installed linkers. |
 | Measure section-ordering effects | `uv run --script scripts/bench-section-ordering.py --help` | Compare SQLite/Lua startup, runtime, compressed size and full-link time; [recorded results](results/section-ordering-2026-09-19/README.md). |
 | Check real linked programs | `scripts/corpus-check.sh` | Self-host, sqlite, ICF, and loader/runtime checks when their corpora are available. |
 | Full differential fuzzing | `scripts/difftest.py` | Randomized ELF comparison with the reference linker. |
@@ -53,7 +53,7 @@ configuration. Short runs choose experiments; they do not establish wins.
 Reserve the full captured corpus and long paired runs against Mold and Wild
 for final qualification, and confirm remaining losses with targeted reruns.
 
-`scripts/update-benchmark-linkers.sh` checks out the Mold, Wild and Reld commits
+`scripts/update-benchmark-linkers.sh` checks out the Mold and Wild commits
 pinned in the script. It preserves build directories and refuses tracked
 local edits. To refresh, update the pins and rerun it; `setup.sh` uses the
 same pins for new environments.

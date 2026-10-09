@@ -28,8 +28,8 @@ def validate_config(config):
         raise ValueError('host config must contain exactly: '+', '.join(sorted(required)))
     if set(config['tools']) != {'clang', 'cxx', 'ar', 'lld', 'node', 'rustc'}:
         raise ValueError('tools must specify clang, cxx, ar, lld, node and rustc')
-    if not {'bald', 'lld', 'wild', 'reld'} <= set(config['arms']):
-        raise ValueError('standard scorecard requires bald, lld, wild and reld arms')
+    if not {'bald', 'lld', 'wild'} <= set(config['arms']):
+        raise ValueError('standard scorecard requires bald, lld and wild arms')
     if set(config['capture_arms']) != set(config['arms']):
         raise ValueError('capture_arms must map every configured arm to a source arm (or -)')
 
