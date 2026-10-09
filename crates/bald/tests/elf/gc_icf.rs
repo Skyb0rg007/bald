@@ -234,6 +234,76 @@ void _start(void) {{ exit(used(41)); }}"
     );
 }
 
+/// SHF_LINK_ORDER metadata (`__patchable_function_entries` and the like)
+/// lives exactly as long as the section it describes, as in lld: a dead
+/// function's entry goes, a live one's stays even with nothing referring to
+/// it, and `__start_`/`__stop_` references keep no entry (or its function)
+/// alive by themselves.
+#[test]
+fn gc_link_order_sections_follow_their_linked_section() {
+    if !x86_64_host() {
+        return;
+    }
+    const META: &str = r#"
+    .section .text.live,"ax",@progbits
+live: ret
+    .section .text.dead,"ax",@progbits
+dead: ret
+    .section meta,"awo",@progbits,_start
+    .quad _start
+    .section meta,"awo",@progbits,live
+    .quad live
+    .section meta,"awo",@progbits,dead
+    .quad dead
+"#;
+    // Exits with the number of `meta` entries the image kept.
+    let counted = format!(
+        "{META}
+    .section .text._start,\"ax\",@progbits
+    .globl _start
+_start: call live
+    lea __start_meta(%rip), %rsi
+    lea __stop_meta(%rip), %rdi
+    sub %rsi, %rdi
+    shr $3, %rdi
+    mov $60, %eax
+    syscall
+"
+    );
+    let mut t = TestDir::new();
+    t.compile("counted.s", &counted, &[]);
+    let exe = t.link_ok(&["--gc-sections"]);
+    assert_eq!(run(&exe).status.code(), Some(2));
+    assert!(!readelf_stdout(&["-sW"], &exe).contains(" dead"));
+
+    let unreferenced = format!(
+        "{META}
+    .section .text._start,\"ax\",@progbits
+    .globl _start
+_start: call live
+    xor %edi, %edi
+    mov $60, %eax
+    syscall
+"
+    );
+    let mut t = TestDir::new();
+    t.compile("unreferenced.s", &unreferenced, &[]);
+    let exe = t.link_ok(&["--gc-sections"]);
+    assert_eq!(run(&exe).status.code(), Some(0));
+    let sections = readelf_stdout(&["-SW"], &exe);
+    let meta = sections
+        .lines()
+        .find(|line| line.contains(" meta "))
+        .unwrap_or_else(|| panic!("live functions lost their entries:\n{sections}"));
+    // Name, type, address, offset, size.
+    let size = meta
+        .split_whitespace()
+        .skip_while(|f| *f != "meta")
+        .nth(4)
+        .unwrap();
+    assert_eq!(size, "000010", "{meta}");
+}
+
 #[test]
 fn shared_lib_keeps_local_dynamic_tls() {
     if !x86_64_host() {

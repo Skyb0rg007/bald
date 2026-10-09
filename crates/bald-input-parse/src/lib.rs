@@ -809,6 +809,8 @@ fn object_parse_impl<'link>(
     // Section GC needs each allocated section's name; its lengths were just
     // measured, so slicing it here is cheaper than GC's cold reread later.
     let gc_names = storage.gc_names_enabled();
+    // Only GC asks, so only a GC link pays to look; otherwise assume some.
+    let mut may_have_link_order = !gc_names;
     for ((class, shdr), length) in sec_class
         .iter_mut()
         .zip(headers.sections)
@@ -816,6 +818,7 @@ fn object_parse_impl<'link>(
     {
         *class = SectionClass::of(shdr);
         if gc_names && class.alloc() {
+            may_have_link_order |= shdr.sh_flags & bald_elf::SHF_LINK_ORDER != 0;
             let start = shdr.sh_name as usize;
             let name = length
                 .get()
@@ -887,6 +890,7 @@ fn object_parse_impl<'link>(
             merge_bytes,
             has_ifunc: symbols.has_ifunc,
             has_merge_symbol: symbols.has_merge_symbol,
+            may_have_link_order,
             versioned_globals: memchr::memchr(b'@', symbols.strtab).is_some(),
             decompressed,
         })

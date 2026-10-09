@@ -3,7 +3,7 @@
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bald_elf::SHF_ALLOC;
+use bald_elf::{SHF_ALLOC, SHF_LINK_ORDER};
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_input_storage::LinkStorage;
@@ -693,50 +693,62 @@ pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
                 let di = dense_idx(pre.referenced[f], pre.rank[f], i) as usize;
                 targets[f].get(di).and_then(|target| target.section())
             };
-            arm_fdes(pre, files, &tof)
+            let mut armed = arm_fdes(pre, files, &tof);
+            armed.groups.extend(link_order_edges(files));
+            armed
         },
         || {
             drain_pre(graph, live, worklist);
         },
     );
     *fdes = armed;
-    if files
-        .first()
-        .is_some_and(|file| file.e_machine == bald_elf::EM_ARM)
-    {
-        fdes.groups.push(arm_exidx_edges(files));
-    }
     fde_fixpoint(graph, live, fdes, worklist);
 }
 
-/// 32-bit ARM's `.ARM.exidx` sections hang off the code they describe the
-/// way an LSDA hangs off an FDE: live code keeps its unwind index (and so
-/// its `.ARM.extab`) alive, and an index alone keeps nothing.
-fn arm_exidx_edges(files: &[FileRef]) -> ArmedFdeGroup {
+/// SHF_LINK_ORDER sections (`__patchable_function_entries`, 32-bit ARM's
+/// `.ARM.exidx`) hang off the section they describe the way an LSDA hangs
+/// off an FDE: a live section keeps its dependents (and what they refer
+/// to) alive, and a dependent alone keeps nothing — as in lld, whose
+/// `__start_`/`__stop_` roots skip them too.
+fn link_order_edges(files: &[FileRef]) -> Vec<ArmedFdeGroup> {
     const SHT_ARM_EXIDX: u32 = 0x7000_0001;
-    let mut group = ArmedFdeGroup {
-        fdes: Vec::new(),
-        lsdas: Vec::new(),
-    };
-    for (fi, obj) in files.iter().enumerate() {
-        let file = FileId::from_usize_unchecked(fi);
-        for (index, section) in obj.sections.iter().enumerate() {
-            let link = section.sh_link as usize;
-            if section.sh_type != SHT_ARM_EXIDX || link == 0 || link >= obj.sections.len() {
-                continue;
+    files
+        .par_iter()
+        .enumerate()
+        // The parse noted which files have any; old ARM objects may leave
+        // `.ARM.exidx` without the flag.
+        .filter(|(_, obj)| obj.may_have_link_order || obj.e_machine == bald_elf::EM_ARM)
+        .filter_map(|(fi, obj)| {
+            let file = FileId::from_usize_unchecked(fi);
+            let mut group = ArmedFdeGroup {
+                fdes: Vec::new(),
+                lsdas: Vec::new(),
+            };
+            for (index, section) in obj.sections.iter().enumerate() {
+                // The dense class answers for the (many) unallocated
+                // sections without their headers.
+                if obj.sec_class.get(index).is_some_and(|class| !class.alloc()) {
+                    continue;
+                }
+                let link = section.sh_link as usize;
+                let dependent =
+                    section.sh_flags & SHF_LINK_ORDER != 0 || section.sh_type == SHT_ARM_EXIDX;
+                if !dependent || link == 0 || link >= obj.sections.len() {
+                    continue;
+                }
+                group.fdes.push(Fde {
+                    func: InputSectionId::new(file, SectionId::from_usize_unchecked(link)),
+                    lsda_start: group.lsdas.len() as u32,
+                    lsda_len: 1,
+                });
+                group.lsdas.push(InputSectionId::new(
+                    file,
+                    SectionId::from_usize_unchecked(index),
+                ));
             }
-            group.fdes.push(Fde {
-                func: InputSectionId::new(file, SectionId::from_usize_unchecked(link)),
-                lsda_start: group.lsdas.len() as u32,
-                lsda_len: 1,
-            });
-            group.lsdas.push(InputSectionId::new(
-                file,
-                SectionId::from_usize_unchecked(index),
-            ));
-        }
-    }
-    group
+            (!group.fdes.is_empty()).then_some(group)
+        })
+        .collect()
 }
 
 /// Inputs used to apply final-resolution roots and sweep the compact mark.
@@ -860,8 +872,9 @@ pub fn gc_finish<'link>(
                         }
                         let here = std::mem::replace(&mut ring[si % AHEAD], ahead.is_some());
                         let shdr = obj.sections.get(si).filter(|_| here)?;
-                        ssr.contains(&obj.section_name(shdr))
-                            .then_some(InputSectionId::from_usize_unchecked(fi, si))
+                        (shdr.sh_flags & SHF_LINK_ORDER == 0
+                            && ssr.contains(&obj.section_name(shdr)))
+                        .then_some(InputSectionId::from_usize_unchecked(fi, si))
                     })
                 })
                 .collect::<Vec<_>>(),
