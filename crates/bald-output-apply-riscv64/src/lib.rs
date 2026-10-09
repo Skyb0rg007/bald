@@ -35,7 +35,7 @@ use bald_elf::{
 };
 use bald_elf::{
     R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20,
-    R_RISCV_TLSDESC_LOAD_LO12, SHF_ALLOC,
+    R_RISCV_TLSDESC_LOAD_LO12, SHF_ALLOC, STB_WEAK,
 };
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
@@ -232,6 +232,15 @@ pub fn apply_section<'link, const BE: bool>(
     // debug data (a DWARF32 address of code above 4 GiB) as they do.
     let check_word = rv64 && obj.sections[shndx].sh_flags & SHF_ALLOC != 0;
 
+    // GNU ld's rewrite in a position-dependent image: an `auipc` whose
+    // target `t` is out of its reach from `p`, but whose absolute address a
+    // `lui` reaches (an undefined weak symbol's 0, from code linked above
+    // 2 GiB), becomes that `lui`, and its low part adds to 0, not the PC.
+    let pic = layout.shared || layout.pie;
+    let lui_instead = |t: i64, p: i64| -> bool {
+        rv64 && !pic && i32::try_from(t - p + 0x800).is_err() && i32::try_from(t + 0x800).is_ok()
+    };
+
     let sym_val = |idx: u32| -> Result<i64> {
         let i = idx as usize;
         if i >= obj.symbols.len() {
@@ -314,7 +323,10 @@ pub fn apply_section<'link, const BE: bool>(
             // gp-relative; the low part reads its value from here, so this
             // is where the base changes from the (gone) PC to gp.
             R_RISCV_PCREL_HI20 if deleted => sym_val(rela.sym())? + rela.r_addend - gp,
-            R_RISCV_PCREL_HI20 => sym_val(rela.sym())? + rela.r_addend - p,
+            R_RISCV_PCREL_HI20 => {
+                let t = sym_val(rela.sym())? + rela.r_addend;
+                if lui_instead(t, p) { t } else { t - p }
+            }
             R_RISCV_GOT_HI20 => slot_of(rela.sym(), GotEntry::Addr)? - p,
             R_RISCV_TLS_GOT_HI20 => slot_of(rela.sym(), GotEntry::TpOff)? - p,
             R_RISCV_TLS_GD_HI20 => slot_of(rela.sym(), GotEntry::TlsIndex)? - p,
@@ -493,8 +505,13 @@ pub fn apply_section<'link, const BE: bool>(
             // recovered from that same auipc's value.
             R_RISCV_PCREL_HI20 if deleted => {}
             R_RISCV_PCREL_HI20 => {
-                let v = hi20(sym_val(rela.sym())? + rela.r_addend - p)?;
-                let insn = set_hi20(read32(dst, off), v);
+                let t = sym_val(rela.sym())? + rela.r_addend;
+                let insn = if lui_instead(t, p) {
+                    // auipc rd -> lui rd
+                    set_hi20((read32(dst, off) & !0x7f) | 0x37, t)
+                } else {
+                    set_hi20(read32(dst, off), hi20(t - p)?)
+                };
                 write32(dst, off, insn);
             }
             // auipc to a GOT slot: the address's, or for TLS initial-exec and
@@ -529,6 +546,16 @@ pub fn apply_section<'link, const BE: bool>(
                     }
                     let rd = (read32(input, rela.r_offset as usize + 4) >> 7) & 0x1f;
                     write32(dst, off, set_jal(0x6f | (rd << 7), v)); // jal rd, target
+                } else if !pic && v + p == 0 && i32::try_from(v + 0x800).is_err() && {
+                    let sym = &obj.symbols[SymbolId::from_u32(rela.sym()).index()];
+                    sym.is_undef() && sym.binding() == STB_WEAK
+                } {
+                    // A call to an undefined weak function out of the
+                    // auipc's reach: GNU ld's `jalr rd, 0(zero)`, which
+                    // reaches 0 from anywhere.
+                    write32(dst, off, set_hi20(read32(dst, off), 0));
+                    let jalr = set_lo12_i(read32(dst, off + 4), 0);
+                    write32(dst, off + 4, set_rs1(jalr, 0));
                 } else {
                     let v = hi20(v)?;
                     write32(dst, off, set_hi20(read32(dst, off), v));

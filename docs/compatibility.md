@@ -1136,6 +1136,11 @@ HI20/LO12, PCREL_HI20/LO12 with auipc-label indirection, GOT_HI20, CALL_PLT,
 BRANCH/JAL and compressed forms, RELATIVE, ADD/SUB/SET; TLS LE, IE, GD
 (`__tls_get_addr` with `tls_index`); IFUNC.
 
+- In a position-dependent image, GNU ld's rewrites for targets beyond an
+  `auipc`'s reach: a PCREL_HI20 whose absolute address a `lui` reaches (an
+  undefined weak symbol's 0, from code linked above 2 GiB) becomes `lui`,
+  and a call to an undefined weak function becomes `jalr ra, 0(zero)`.
+
 - **Relaxation** matches GNU ld's coverage: `auipc+jalr` to `jal` (with
   R_RISCV_ALIGN fix-up), `tp`-relative access within 2 KB drops
   `lui`/`add tp`, and `gp`-relative access within 2 KB of

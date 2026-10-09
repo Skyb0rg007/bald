@@ -2088,3 +2088,46 @@ fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
         );
     }
 }
+
+/// An undefined weak symbol is 0, more than 2 GiB from code linked at
+/// 0x90000000. As GNU ld does in a position-dependent image, its `lla`'s
+/// `auipc` becomes `lui` (so the pair yields 0) and its `call` becomes
+/// `jalr ra, 0(zero)`, instead of a range error.
+#[test]
+fn undefined_weak_references_from_high_code_resolve_to_zero() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let object = t.cc(
+        "weak.s",
+        ".weak wf, wv\n.globl _start\n.text\n_start:\nlla a0, wv\nbeqz a0, 1f\n\
+         call wf\n1: li a7, 93\necall\n",
+        "medany",
+    );
+    for relax in ["--relax", "--no-relax"] {
+        let image = t.link_ok(
+            "weak.elf",
+            "_start",
+            &[&object],
+            &["-static", "-Ttext=0x90000000", relax],
+        );
+        let code = String::from_utf8_lossy(
+            &Command::new("llvm-objdump")
+                .arg("-d")
+                .arg(&image)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .into_owned();
+        assert!(code.contains("lui\ta0, 0x0"), "{code}");
+        assert!(code.contains("e7 00 00 00  \tjalr\tzero"), "{code}");
+        // The `lla` yields 0, so the program skips the call and exits 0.
+        if let Some((_, qemu)) = cross() {
+            let status = Command::new(qemu).arg(&image).status().unwrap();
+            assert_eq!(status.code(), Some(0), "{status:?}");
+        }
+    }
+}
