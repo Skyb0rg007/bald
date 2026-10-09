@@ -45,8 +45,8 @@ use bald_elf_ppc64::{
     R_PPC64_TPREL16_DS, R_PPC64_TPREL16_HA, R_PPC64_TPREL16_HI, R_PPC64_TPREL16_HIGH,
     R_PPC64_TPREL16_HIGHA, R_PPC64_TPREL16_HIGHER, R_PPC64_TPREL16_HIGHERA,
     R_PPC64_TPREL16_HIGHEST, R_PPC64_TPREL16_HIGHESTA, R_PPC64_TPREL16_LO, R_PPC64_TPREL16_LO_DS,
-    R_PPC64_TPREL34, R_PPC64_TPREL64, TOC_BIAS, V1, V2, fits34, ha, hi, higher, highera, highest,
-    highesta, lo, patch34, rtype_name,
+    R_PPC64_TPREL34, R_PPC64_TPREL64, TOC_BIAS, V1, V2, fits34, ha, halfword_field, hi, higher,
+    highera, highest, highesta, lo, patch34, reloc_width, rtype_name, toc_relative16,
 };
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_input_types::{InputSymbolId, ObjectFile, SectionId, SymbolId};
@@ -98,26 +98,6 @@ pub(crate) fn write_ds<A: Abi>(b: &mut [u8], o: usize, v: u64) {
     write16::<A>(b, o, (read16::<A>(b, o) & 3) | (v as u16 & 0xfffc));
 }
 
-/// How many bytes a relocation touches at its offset, for the bounds check
-/// ahead of it. The TLS markers rewrite the call and the `nop` after it.
-fn width(rtype: u32) -> usize {
-    match rtype {
-        R_PPC64_ADDR64 | R_PPC64_REL64 | R_PPC64_DTPREL64 | R_PPC64_TPREL64 => 8,
-        R_PPC64_PCREL34
-        | R_PPC64_GOT_PCREL34
-        | R_PPC64_PLT_PCREL34
-        | R_PPC64_PLT_PCREL34_NOTOC
-        | R_PPC64_TPREL34
-        | R_PPC64_DTPREL34
-        | R_PPC64_GOT_TLSGD_PCREL34
-        | R_PPC64_GOT_TLSLD_PCREL34
-        | R_PPC64_GOT_TPREL_PCREL34 => 8,
-        // The call and the `nop` after it.
-        R_PPC64_TLSGD | R_PPC64_TLSLD => 8,
-        _ => 4,
-    }
-}
-
 /// Per-section facts every relocation reads.
 pub(crate) struct Section<'a, 'link> {
     pub job: &'a Job,
@@ -134,9 +114,88 @@ impl Section<'_, '_> {
     fn err(&self, rtype: u32, sym: usize, what: &str) -> anyhow::Error {
         let name = rtype_name(rtype).map_or_else(|| format!("type {rtype}"), str::to_owned);
         anyhow::anyhow!(
-            "{}: relocation {name} against `{}` {what}",
+            "{}: relocation {name} against {} {what}",
             self.obj.name,
-            String::from_utf8_lossy(self.obj.sym_name(&self.obj.symbols[sym]))
+            self.describe(sym)
+        )
+    }
+
+    /// A symbol as an error names it: a section symbol, which has no name
+    /// of its own, by its section.
+    fn describe(&self, sym: usize) -> String {
+        let name = self.obj.sym_name(&self.obj.symbols[sym]);
+        match self.obj.sym_real_section(sym) {
+            Some(shndx) if name.is_empty() => {
+                let section = self
+                    .obj
+                    .sections
+                    .get(shndx.index())
+                    .map_or(&[][..], |shdr| self.obj.section_name(shdr));
+                format!("section `{}`", String::from_utf8_lossy(section))
+            }
+            _ => format!("`{}`", String::from_utf8_lossy(name)),
+        }
+    }
+
+    /// Fail unless `v`, shifted by `bias`, is in `range`: the field's reach.
+    fn check_biased(
+        &self,
+        rtype: u32,
+        sym: usize,
+        v: i64,
+        bias: i64,
+        range: std::ops::RangeInclusive<i64>,
+    ) -> Result<()> {
+        if range.contains(&v.wrapping_add(bias)) {
+            return Ok(());
+        }
+        let (lo, hi) = (range.start() - bias, range.end() - bias);
+        // A small-model TOC-relative access reaches 32 KiB either side of
+        // the TOC pointer, and a large TOC or GOT is what leaves it.
+        let hint = if toc_relative16(rtype) {
+            "; the TOC is too large for -mcmodel=small code: recompile it with \
+             -mcmodel=medium"
+        } else {
+            ""
+        };
+        Err(self.err(
+            rtype,
+            sym,
+            &format!("is out of range: {v} is not in [{lo}, {hi}]{hint}"),
+        ))
+    }
+
+    /// Fail unless `v` is in `range`.
+    pub(crate) fn check(
+        &self,
+        rtype: u32,
+        sym: usize,
+        v: i64,
+        range: std::ops::RangeInclusive<i64>,
+    ) -> Result<()> {
+        self.check_biased(rtype, sym, v, 0, range)
+    }
+
+    /// A signed 16-bit field.
+    pub(crate) fn check16(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
+        self.check(rtype, sym, v, -0x8000..=0x7fff)
+    }
+
+    /// An `@h` half: the value must be a signed 32-bit one, as GNU ld and
+    /// lld require of it.
+    pub(crate) fn check_hi(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
+        self.check(rtype, sym, v, i64::from(i32::MIN)..=i64::from(i32::MAX))
+    }
+
+    /// An `@ha` half: the value plus the carry its `@l` partner takes back
+    /// must be a signed 32-bit one.
+    pub(crate) fn check_ha(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
+        self.check_biased(
+            rtype,
+            sym,
+            v,
+            0x8000,
+            i64::from(i32::MIN)..=i64::from(i32::MAX),
         )
     }
 
@@ -263,20 +322,17 @@ fn apply_in<'link, A: Abi>(
         let off = rela.r_offset as usize;
         // Markers at an odd offset name the instruction a byte before them.
         let insn = marker_insn(rela.r_offset) as usize;
-        if insn
-            .checked_add(width(rtype))
+        // A plain 16-bit field touches its halfword alone, which may be
+        // data (`.short sym`) rather than half an instruction.
+        let start = if halfword_field(rtype) { off } else { insn };
+        if start
+            .checked_add(reloc_width(rtype))
             .is_none_or(|end| end > dst.len())
         {
             return Err(s.err(rtype, sym, "has out-of-bounds offset"));
         }
         let p = (job.addr + rela.r_offset) as i64;
         let mut markers = || *has_markers.get_or_insert_with(|| section_has_tls_markers(relas));
-        let check16 = |v: i64| -> Result<()> {
-            if !(-0x8000..0x8000).contains(&v) {
-                return Err(s.err(rtype, sym, &format!("is out of range: {v:#x}")));
-            }
-            Ok(())
-        };
         match rtype {
             // `R_PPC64_TOC` is an ELFv1 descriptor's TOC word, which names
             // `.TOC.` since the object was read.
@@ -460,15 +516,21 @@ fn apply_in<'link, A: Abi>(
                 };
                 let u = v as u64;
                 match rtype {
-                    // Unadjusted, full-width halves: the value must fit.
-                    R_PPC64_ADDR16 | R_PPC64_TOC16 | R_PPC64_REL16 | R_PPC64_GOT16
-                    | R_PPC64_TPREL16 | R_PPC64_DTPREL16 => {
-                        check16(v)?;
+                    // Unadjusted, full-width halves: the value must fit. An
+                    // address may be either signed or unsigned (`.short sym`),
+                    // as both GNU ld and lld accept.
+                    R_PPC64_ADDR16 => {
+                        s.check(rtype, sym, v, -0x8000..=0xffff)?;
+                        write16::<A>(dst, off, lo(u));
+                    }
+                    R_PPC64_TOC16 | R_PPC64_REL16 | R_PPC64_GOT16 | R_PPC64_TPREL16
+                    | R_PPC64_DTPREL16 => {
+                        s.check16(rtype, sym, v)?;
                         write16::<A>(dst, off, lo(u));
                     }
                     R_PPC64_ADDR16_DS | R_PPC64_TOC16_DS | R_PPC64_GOT16_DS
                     | R_PPC64_TPREL16_DS | R_PPC64_DTPREL16_DS => {
-                        check16(v)?;
+                        s.check16(rtype, sym, v)?;
                         if v & 3 != 0 {
                             return Err(s.err(rtype, sym, "is not 4-byte aligned"));
                         }
@@ -489,26 +551,24 @@ fn apply_in<'link, A: Abi>(
                     | R_PPC64_PLT16_LO | R_PPC64_TPREL16_LO | R_PPC64_DTPREL16_LO => {
                         write16::<A>(dst, off, lo(u))
                     }
-                    R_PPC64_ADDR16_HI
-                    | R_PPC64_TOC16_HI
-                    | R_PPC64_REL16_HI
-                    | R_PPC64_GOT16_HI
-                    | R_PPC64_PLT16_HI
-                    | R_PPC64_TPREL16_HI
-                    | R_PPC64_DTPREL16_HI
-                    | R_PPC64_ADDR16_HIGH
-                    | R_PPC64_TPREL16_HIGH
-                    | R_PPC64_DTPREL16_HIGH => write16::<A>(dst, off, hi(u)),
-                    R_PPC64_ADDR16_HA
-                    | R_PPC64_TOC16_HA
-                    | R_PPC64_REL16_HA
-                    | R_PPC64_GOT16_HA
-                    | R_PPC64_PLT16_HA
-                    | R_PPC64_TPREL16_HA
-                    | R_PPC64_DTPREL16_HA
-                    | R_PPC64_ADDR16_HIGHA
-                    | R_PPC64_TPREL16_HIGHA
-                    | R_PPC64_DTPREL16_HIGHA => write16::<A>(dst, off, ha(u)),
+                    R_PPC64_ADDR16_HI | R_PPC64_TOC16_HI | R_PPC64_REL16_HI | R_PPC64_GOT16_HI
+                    | R_PPC64_PLT16_HI | R_PPC64_TPREL16_HI | R_PPC64_DTPREL16_HI => {
+                        s.check_hi(rtype, sym, v)?;
+                        write16::<A>(dst, off, hi(u));
+                    }
+                    R_PPC64_ADDR16_HA | R_PPC64_TOC16_HA | R_PPC64_REL16_HA | R_PPC64_GOT16_HA
+                    | R_PPC64_PLT16_HA | R_PPC64_TPREL16_HA | R_PPC64_DTPREL16_HA => {
+                        s.check_ha(rtype, sym, v)?;
+                        write16::<A>(dst, off, ha(u));
+                    }
+                    // The `_HIGH` forms are bits 16-31 of a wider value,
+                    // whose other halves other relocations supply.
+                    R_PPC64_ADDR16_HIGH | R_PPC64_TPREL16_HIGH | R_PPC64_DTPREL16_HIGH => {
+                        write16::<A>(dst, off, hi(u))
+                    }
+                    R_PPC64_ADDR16_HIGHA | R_PPC64_TPREL16_HIGHA | R_PPC64_DTPREL16_HIGHA => {
+                        write16::<A>(dst, off, ha(u))
+                    }
                     R_PPC64_ADDR16_HIGHER | R_PPC64_TPREL16_HIGHER | R_PPC64_DTPREL16_HIGHER => {
                         write16::<A>(dst, off, higher(u))
                     }

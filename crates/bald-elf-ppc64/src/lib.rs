@@ -579,6 +579,66 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
     })
 }
 
+/// How many bytes a relocation touches at its offset, for the bounds check
+/// ahead of it. The TLS markers rewrite the call and the `nop` after it.
+pub fn reloc_width(rtype: u32) -> usize {
+    use bald_elf_ppc64_abi::R_PPC64_ADDR64;
+    match rtype {
+        R_PPC64_ADDR64 | R_PPC64_REL64 | R_PPC64_DTPREL64 | R_PPC64_TPREL64 => 8,
+        R_PPC64_PCREL34
+        | R_PPC64_GOT_PCREL34
+        | R_PPC64_PLT_PCREL34
+        | R_PPC64_PLT_PCREL34_NOTOC
+        | R_PPC64_TPREL34
+        | R_PPC64_DTPREL34
+        | R_PPC64_GOT_TLSGD_PCREL34
+        | R_PPC64_GOT_TLSLD_PCREL34
+        | R_PPC64_GOT_TPREL_PCREL34 => 8,
+        // The call and the `nop` after it.
+        R_PPC64_TLSGD | R_PPC64_TLSLD => 8,
+        _ if halfword_field(rtype) => 2,
+        _ => 4,
+    }
+}
+
+/// The relocations that only rewrite the 16-bit field at their offset.
+pub fn halfword_field(rtype: u32) -> bool {
+    matches!(
+        rtype,
+        R_PPC64_ADDR16
+            | R_PPC64_ADDR16_LO
+            | R_PPC64_ADDR16_HI
+            | R_PPC64_ADDR16_HA
+            | R_PPC64_ADDR16_HIGH
+            | R_PPC64_ADDR16_HIGHA
+            | R_PPC64_ADDR16_HIGHER
+            | R_PPC64_ADDR16_HIGHERA
+            | R_PPC64_ADDR16_HIGHEST
+            | R_PPC64_ADDR16_HIGHESTA
+            | R_PPC64_ADDR16_DS
+            | R_PPC64_ADDR16_LO_DS
+            | R_PPC64_REL16
+            | R_PPC64_REL16_LO
+            | R_PPC64_REL16_HI
+            | R_PPC64_REL16_HA
+    )
+}
+
+/// The 16-bit forms relative to the TOC pointer, which small-model code
+/// uses alone.
+pub fn toc_relative16(rtype: u32) -> bool {
+    matches!(
+        rtype,
+        R_PPC64_TOC16
+            | R_PPC64_TOC16_DS
+            | R_PPC64_GOT16
+            | R_PPC64_GOT16_DS
+            | R_PPC64_GOT_TLSGD16
+            | R_PPC64_GOT_TLSLD16
+            | R_PPC64_GOT_TPREL16_DS
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

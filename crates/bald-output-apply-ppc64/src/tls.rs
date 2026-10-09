@@ -20,11 +20,11 @@
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::{
-    ADD_R3_R3_R13, Abi, NOP, R_PPC64_GOT_TLSGD_PCREL34, R_PPC64_GOT_TLSGD16_HA,
-    R_PPC64_GOT_TLSGD16_HI, R_PPC64_GOT_TLSLD_PCREL34, R_PPC64_GOT_TLSLD16_HA,
-    R_PPC64_GOT_TLSLD16_HI, R_PPC64_GOT_TPREL_PCREL34, R_PPC64_GOT_TPREL16_DS,
-    R_PPC64_GOT_TPREL16_HA, R_PPC64_GOT_TPREL16_HI, R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_TLS, ha, hi,
-    lo, tls_d_form,
+    ADD_R3_R3_R13, Abi, NOP, R_PPC64_GOT_TLSGD_PCREL34, R_PPC64_GOT_TLSGD16,
+    R_PPC64_GOT_TLSGD16_HA, R_PPC64_GOT_TLSGD16_HI, R_PPC64_GOT_TLSLD_PCREL34, R_PPC64_GOT_TLSLD16,
+    R_PPC64_GOT_TLSLD16_HA, R_PPC64_GOT_TLSLD16_HI, R_PPC64_GOT_TPREL_PCREL34,
+    R_PPC64_GOT_TPREL16_DS, R_PPC64_GOT_TPREL16_HA, R_PPC64_GOT_TPREL16_HI,
+    R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_TLS, ha, hi, lo, tls_d_form,
 };
 use bald_layout_types::GotEntry;
 use bald_reloc_scan_ppc64::TlsForm;
@@ -60,7 +60,7 @@ pub(crate) fn general_dynamic<A: Abi>(
             if rtype == R_PPC64_GOT_TLSGD_PCREL34 {
                 return put34::<A>(s, dst, off, slot - p, rtype, sym);
             }
-            write16::<A>(dst, off, half(rtype, (slot - s.toc) as u64));
+            put_half::<A>(s, dst, rela, sym, slot - s.toc)?;
         }
         TlsForm::InitialExec => {
             let slot = s.slot(sym, GotEntry::TpOff)?;
@@ -69,8 +69,14 @@ pub(crate) fn general_dynamic<A: Abi>(
                     write_prefixed::<A>(dst, off, PLD_R3_PCREL);
                     put34::<A>(s, dst, off, slot - p, rtype, sym)?;
                 }
-                R_PPC64_GOT_TLSGD16_HA => write16::<A>(dst, off, ha((slot - s.toc) as u64)),
+                R_PPC64_GOT_TLSGD16_HA => {
+                    s.check_ha(rtype, sym, slot - s.toc)?;
+                    write16::<A>(dst, off, ha((slot - s.toc) as u64));
+                }
                 _ => {
+                    if rtype == R_PPC64_GOT_TLSGD16 {
+                        s.check16(rtype, sym, slot - s.toc)?;
+                    }
                     let ra = read32::<A>(dst, insn(off)) & 0x001f_0000;
                     write32::<A>(dst, insn(off), LD_R3 | ra);
                     write_ds::<A>(dst, off, (slot - s.toc) as u64);
@@ -85,7 +91,10 @@ pub(crate) fn general_dynamic<A: Abi>(
                     put34::<A>(s, dst, off, v, rtype, sym)?;
                 }
                 R_PPC64_GOT_TLSGD16_HA => write32::<A>(dst, insn(off), NOP),
-                _ => write32::<A>(dst, insn(off), ADDIS_R3_R13 | u32::from(ha(v as u64))),
+                _ => {
+                    s.check_ha(rtype, sym, v)?;
+                    write32::<A>(dst, insn(off), ADDIS_R3_R13 | u32::from(ha(v as u64)));
+                }
             }
         }
     }
@@ -133,8 +142,7 @@ pub(crate) fn local_dynamic<A: Abi>(
         if rtype == R_PPC64_GOT_TLSLD_PCREL34 {
             return put34::<A>(s, dst, off, slot - p, rtype, sym);
         }
-        write16::<A>(dst, off, half(rtype, (slot - s.toc) as u64));
-        return Ok(());
+        return put_half::<A>(s, dst, rela, sym, slot - s.toc);
     }
     match rtype {
         R_PPC64_GOT_TLSLD_PCREL34 => {
@@ -173,7 +181,14 @@ pub(crate) fn initial_exec<A: Abi>(
         if rtype == R_PPC64_GOT_TPREL_PCREL34 {
             return put34::<A>(s, dst, off, slot - p, rtype, sym);
         }
-        let v = (slot - s.toc) as u64;
+        let v = slot - s.toc;
+        match rtype {
+            R_PPC64_GOT_TPREL16_HA => s.check_ha(rtype, sym, v)?,
+            R_PPC64_GOT_TPREL16_HI => s.check_hi(rtype, sym, v)?,
+            R_PPC64_GOT_TPREL16_DS => s.check16(rtype, sym, v)?,
+            _ => {}
+        }
+        let v = v as u64;
         match rtype {
             R_PPC64_GOT_TPREL16_HA => write16::<A>(dst, off, ha(v)),
             R_PPC64_GOT_TPREL16_HI => write16::<A>(dst, off, hi(v)),
@@ -187,6 +202,7 @@ pub(crate) fn initial_exec<A: Abi>(
         R_PPC64_GOT_TPREL16_LO_DS | R_PPC64_GOT_TPREL16_DS => {
             // `ld rt, x@got@tprel@l(ra)` -> `addis rt, r13, x@tprel@ha`
             let rt = read32::<A>(dst, insn(off)) & 0x03e0_0000;
+            s.check_ha(rtype, sym, v)?;
             write32::<A>(dst, insn(off), 0x3c0d_0000 | rt | u32::from(ha(v as u64)));
         }
         R_PPC64_GOT_TPREL_PCREL34 => {
@@ -223,11 +239,31 @@ pub(crate) fn initial_exec<A: Abi>(
     Ok(())
 }
 
-/// The half a GOT-relative 16-bit TLS form names.
-fn half(rtype: u32, v: u64) -> u16 {
-    match rtype {
-        R_PPC64_GOT_TLSGD16_HA | R_PPC64_GOT_TLSLD16_HA => ha(v),
-        R_PPC64_GOT_TLSGD16_HI | R_PPC64_GOT_TLSLD16_HI => hi(v),
-        _ => lo(v),
-    }
+/// The half a GOT-relative 16-bit TLS form names, `v` being its slot's
+/// offset from the TOC pointer, after the check of the field's reach.
+fn put_half<A: Abi>(
+    s: &Section<'_, '_>,
+    dst: &mut [u8],
+    rela: &Rela,
+    sym: usize,
+    v: i64,
+) -> Result<()> {
+    let rtype = rela.rtype();
+    let half = match rtype {
+        R_PPC64_GOT_TLSGD16_HA | R_PPC64_GOT_TLSLD16_HA => {
+            s.check_ha(rtype, sym, v)?;
+            ha(v as u64)
+        }
+        R_PPC64_GOT_TLSGD16_HI | R_PPC64_GOT_TLSLD16_HI => {
+            s.check_hi(rtype, sym, v)?;
+            hi(v as u64)
+        }
+        R_PPC64_GOT_TLSGD16 | R_PPC64_GOT_TLSLD16 => {
+            s.check16(rtype, sym, v)?;
+            lo(v as u64)
+        }
+        _ => lo(v as u64),
+    };
+    write16::<A>(dst, rela.r_offset as usize, half);
+    Ok(())
 }

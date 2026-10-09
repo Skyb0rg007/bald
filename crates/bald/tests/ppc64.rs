@@ -1144,6 +1144,75 @@ fn link_f(p: &Ppc, name: &str, body: &str, args: &[&str], want: &str) {
     }
 }
 
+/// An `@ha` or `@h` half reaches a signed 32-bit value, a 16-bit field
+/// a signed 16-bit one (an address one may be unsigned too), and a
+/// small-model TOC-relative access 32 KiB either side of the TOC pointer:
+/// outside that, refused as GNU ld and lld refuse it, rather than
+/// truncated into a program that crashes. The `_HIGH` forms, which name
+/// bits of a 64-bit value, never overflow.
+#[test]
+fn relocation_fields_that_overflow_are_refused() {
+    let Some(p) = setup() else { return };
+    let big = "--defsym=big=0x123456789";
+    for (name, body, args, want) in [
+        ("ha", "lis 3, big@ha", &[big][..], "R_PPC64_ADDR16_HA"),
+        ("hi", "lis 3, big@h", &[big], "R_PPC64_ADDR16_HI"),
+        ("high", "lis 3, big@high\nlis 3, big@higha", &[big], ""),
+        ("ha_top", "lis 3, big@ha", &["--defsym=big=0x7fff7fff"], ""),
+        (
+            "ha_carry",
+            "lis 3, big@ha",
+            &["--defsym=big=0x7fff8000"],
+            "R_PPC64_ADDR16_HA",
+        ),
+        (
+            "tprel",
+            "addis 3, 13, t@tprel@ha\n\
+             .section .tbss,\"awT\",@nobits\n.space 0x90000000\nt: .space 8",
+            &[],
+            "R_PPC64_TPREL16_HA",
+        ),
+        (
+            "toc",
+            "addis 9, 2, far@toc@ha\nld 3, far@toc@l(9)\n\
+             .section .fardata,\"aw\"\nfar: .quad 42",
+            &["--section-start=.fardata=0x200000000"],
+            "R_PPC64_TOC16_HA",
+        ),
+        ("short", ".data\n.short big", &["--defsym=big=0xffff"], ""),
+        (
+            "short_neg",
+            ".data\n.short big",
+            &["--defsym=big=-0x8000"],
+            "",
+        ),
+        (
+            "short_over",
+            ".data\n.short big",
+            &["--defsym=big=0x10000"],
+            "R_PPC64_ADDR16",
+        ),
+    ] {
+        link_f(&p, name, body, args, want);
+    }
+    // Small-model TLS: more GOT slots than a 16-bit offset from r2 reaches.
+    let many = |name: &str, insn: &str, count: usize, want: &str| {
+        let mut body = String::new();
+        for i in 0..count {
+            body += &format!("{}\n", insn.replace("SYM", &format!("t{i}")));
+        }
+        body += ".section .tbss,\"awT\",@nobits\n";
+        for i in 0..count {
+            body += &format!("t{i}: .space 8\n");
+        }
+        link_f(&p, name, &body, &["-shared"], want);
+    };
+    many("gd_small", "addi 3, 2, SYM@got@tlsgd", 4000, "");
+    let toc = "the TOC is too large for -mcmodel=small code";
+    many("gd_over", "addi 3, 2, SYM@got@tlsgd", 4200, toc);
+    many("ie_over", "ld 3, SYM@got@tprel(2)", 8300, toc);
+}
+
 /// A TP- or DTP-relative offset to a variable in a shared library's TLS
 /// block is not a link-time constant: refused, as GNU ld and lld refuse it,
 /// instead of written as an offset into the executable's own block.
