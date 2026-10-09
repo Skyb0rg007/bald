@@ -3187,6 +3187,48 @@ end_function
             self.assertEqual(value, offset, linker)
             self.assertLess(value, 8, linker)
 
+    def test_explicit_import_name_exempts_undefined_globals(self):
+        # Like functions, globals need an explicit import name to be
+        # imported without an undefined-symbol policy; a module alone is not
+        # enough, and the env module is not special.
+        module_only = self.assembled('global_module_only', '''
+.globaltype gx, i32, immutable
+.import_module gx, foo
+.functype result () -> (i32)
+.section .text.result,"",@
+.globl result
+.type result,@function
+result:
+.functype result () -> (i32)
+global.get gx
+end_function
+''')
+        named = self.assembled('global_env_named', '''
+.globaltype gy, i32, immutable
+.import_module gy, env
+.import_name gy, bar
+.functype result () -> (i32)
+.section .text.result,"",@
+.globl result
+.type result,@function
+result:
+.functype result () -> (i32)
+global.get gy
+end_function
+''')
+        for linker in [BINARY, LLD]:
+            out = self.dir/'global-imports.wasm'
+            failed = run(linker, '--no-entry', '--export=result', module_only, '-o', out, ok=False)
+            self.assertNotEqual(failed.returncode, 0, linker)
+            self.assertIn('undefined symbol: gx', failed.stderr, linker)
+            out = self.link([module_only], '--export=result', '--allow-undefined', linker=linker)
+            self.assertEqual(self.execute(out, 'e.result()', '{foo:{gx:41}}'), 41)
+            out = self.link([named], '--export=result', linker=linker)
+            self.assertEqual(self.execute(out, 'e.result()', '{env:{bar:42}}'), 42)
+            out = self.link([named], '--experimental-pic', '--shared', '--export=result', linker=linker)
+            self.assertIn('env.bar', [i['module']+'.'+i['name'] for i in json.loads(run(NODE, '-e',
+                'console.log(JSON.stringify(WebAssembly.Module.imports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1])))))', out).stdout)])
+
     def test_tls_relocation_against_non_tls_data(self):
         obj = self.assembled('tls_non_tls', '''
 .functype result () -> (i32)

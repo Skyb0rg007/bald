@@ -271,7 +271,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 let allowed = shared.is_some()
                     || opts.allow_undefined
                     || opts.allowed_undefined.contains(s.name)
-                    || o.tables[s.index as usize].module != "env";
+                    || s.flags & 0x40 != 0;
                 if !(allowed || dynamic) {
                     unresolved_errors
                         .insert(format!("undefined symbol: {} (in {})", s.name, o.name));
@@ -360,11 +360,13 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 };
                 values.insert(*r, u64::from(index));
             }
+            // Globals, tags and tables follow the function policy: only an
+            // explicit import name (not a module alone) exempts them.
             (2, _)
                 if dynamic
                     || opts.allow_undefined
                     || opts.allowed_undefined.contains(s.name)
-                    || o.globals[s.index as usize].module != "env" =>
+                    || s.flags & 0x40 != 0 =>
             {
                 check_dynamic(
                     s,
@@ -372,7 +374,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     shared.is_some()
                         || opts.allow_undefined
                         || opts.allowed_undefined.contains(s.name)
-                        || o.globals[s.index as usize].module != "env",
+                        || s.flags & 0x40 != 0,
                 );
                 let import = &o.globals[s.index as usize];
                 let ty = bald_wasm_value_types::remap_value(import.ty, &type_maps[r.0])?;
@@ -399,7 +401,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 if dynamic
                     || opts.allow_undefined
                     || opts.allowed_undefined.contains(s.name)
-                    || o.tag_imports[s.index as usize].module != "env" =>
+                    || s.flags & 0x40 != 0 =>
             {
                 check_dynamic(
                     s,
@@ -407,7 +409,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     shared.is_some()
                         || opts.allow_undefined
                         || opts.allowed_undefined.contains(s.name)
-                        || o.tag_imports[s.index as usize].module != "env",
+                        || s.flags & 0x40 != 0,
                 );
                 let import = &o.tag_imports[s.index as usize];
                 let ty = type_maps[r.0][import.ty as usize];
