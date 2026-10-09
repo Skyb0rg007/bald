@@ -173,7 +173,7 @@ fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<Global
     // Which object defines each name, and which names another object uses.
     let definer = |def: &Def| match def {
         Def::Section { obj, .. } => obj.index() as u32,
-        Def::Common { .. } => u32::MAX,
+        Def::Common { .. } | Def::Absolute { .. } => u32::MAX,
     };
     let mut seen_outside: FxHashSet<NameId> = FxHashSet::default();
     for (object_index, object) in source.objects.iter().enumerate() {
@@ -205,7 +205,7 @@ fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<Global
                             && object.sym_sect[index] == sect
                     })
                 }
-                Def::Common { .. } => false,
+                Def::Common { .. } | Def::Absolute { .. } => false,
             };
             GlobalState {
                 name: name_string(link, name),

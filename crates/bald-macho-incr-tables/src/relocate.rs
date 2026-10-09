@@ -128,6 +128,7 @@ pub fn relocate(mini: &Mini, image: &OutputImage) -> Result<Relocated, String> {
         out_sections: &mini.out_secs,
         placements: &mini.placements,
         objects: &mini.objects,
+        globals: &mini.globals,
         object_names: &mini.object_names,
         imports: &mini.import_ordinal,
         text_segment_index,

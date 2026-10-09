@@ -6,7 +6,7 @@ use bald_macho::{
     S_THREAD_LOCAL_VARIABLES,
 };
 use bald_macho_chain_encoding::Auth;
-use bald_macho_core::{MachoPlacements, OutSec, SegOut};
+use bald_macho_core::{Def, MachoPlacements, OutSec, SegOut};
 use bald_macho_dyld::{Bind, Rebase, WeakBind};
 use bald_macho_ids::{AtomId, DylibOrdinal, InputSymbolId, ObjectId, OutputSegmentId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
@@ -108,6 +108,8 @@ pub struct RebaseInputs<'a> {
     pub out_sections: &'a [OutSec],
     pub placements: &'a MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
+    /// Resolved definitions: a pointer to an absolute one is not slid.
+    pub globals: &'a FxHashMap<NameId, Def>,
     pub object_names: &'a ObjectNames,
     pub imports: &'a FxHashMap<NameId, DylibOrdinal>,
     pub text_segment_index: OutputSegmentId,
@@ -130,6 +132,7 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
         out_sections,
         placements,
         objects,
+        globals,
         object_names,
         imports,
         text_segment_index,
@@ -171,6 +174,14 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
                             let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
                             if import_ord(obj, *r, name, imports).is_some() {
                                 continue; // bound, not rebased
+                            }
+                            // An absolute value does not move with the image.
+                            let symbol = &obj.symbols[symbol_id.index()];
+                            if symbol.is_absolute()
+                                || (!symbol.is_defined_sect()
+                                    && matches!(globals.get(&name), Some(Def::Absolute { .. })))
+                            {
+                                continue;
                             }
                             if auth.is_none() && weak_defs.contains(&name) {
                                 weak_name = Some(obj.sym_name(&obj.symbols[symbol_id.index()]));

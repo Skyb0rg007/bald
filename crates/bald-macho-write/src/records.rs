@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use rayon::prelude::*;
 
 use bald_macho::{
-    N_EXT, N_FUN, N_GSYM, N_OSO, N_PEXT, N_SECT, N_SO, N_WEAK_DEF, S_ATTR_PURE_INSTRUCTIONS,
+    N_ABS, N_EXT, N_FUN, N_GSYM, N_OSO, N_PEXT, N_SECT, N_SO, N_WEAK_DEF, S_ATTR_PURE_INSTRUCTIONS,
 };
 use bald_macho_core::Def;
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
@@ -318,7 +318,25 @@ pub(crate) fn defined_symbols<'data>(
 ) -> Result<Vec<Event<'data>>> {
     let mut events = Vec::new();
     for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-        if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
+        if symbol.is_stab() || !symbol.is_ext() {
+            continue;
+        }
+        // An absolute symbol keeps its value, in no section.
+        if symbol.is_absolute() {
+            if !symbol.is_private_ext() && is_exported(input, object.sym_name(symbol)) {
+                let n_type = N_ABS | N_EXT;
+                events.push(symbol_named(
+                    input,
+                    object_id,
+                    symbol_index,
+                    n_type,
+                    0,
+                    symbol.n_value,
+                ));
+            }
+            continue;
+        }
+        if !symbol.is_defined_sect() {
             continue;
         }
         let section_id = object.sym_sect[symbol_index];

@@ -87,17 +87,25 @@ fn defined_symbols(
         .map(|(object_index, object)| {
             (object.symbols.iter().enumerate())
                 .filter(|(_, symbol)| {
-                    !symbol.is_stab() && symbol.is_ext() && symbol.is_defined_sect()
+                    !symbol.is_stab()
+                        && symbol.is_ext()
+                        && (symbol.is_defined_sect() || symbol.is_absolute())
                 })
                 .map(|(symbol_index, symbol)| {
                     let name = object_names.get(InputSymbolId::from_indices_unchecked(
                         object_index,
                         symbol_index,
                     ));
-                    let definition = Def::Section {
-                        obj: ObjectId::from_usize_unchecked(object_index),
-                        sect: object.sym_sect[symbol_index],
-                        value: symbol.n_value,
+                    let definition = if symbol.is_absolute() {
+                        Def::Absolute {
+                            value: symbol.n_value,
+                        }
+                    } else {
+                        Def::Section {
+                            obj: ObjectId::from_usize_unchecked(object_index),
+                            sect: object.sym_sect[symbol_index],
+                            value: symbol.n_value,
+                        }
                     };
                     // A weak copy is hidden if private extern or auto-hidden.
                     let weak = symbol

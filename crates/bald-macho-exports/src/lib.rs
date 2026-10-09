@@ -53,6 +53,7 @@ pub fn collect<'a>(input: &ExportInputs<'a, '_>) -> Exports<'a> {
             addr: 0,
             weak: false,
             thread_local: false,
+            absolute: false,
         });
     }
     filter_exports(&mut exports, input.exported, input.unexported);
@@ -98,9 +99,22 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
             (object.symbols.iter().enumerate()).filter_map(move |(symbol_index, symbol)| {
                 if symbol.is_stab()
                     || !symbol.is_ext()
-                    || !symbol.is_defined_sect()
                     || (symbol.is_private_ext() && !symbol.is_weak_def())
                 {
+                    return None;
+                }
+                // An absolute symbol exports its value. ld64 and lld both
+                // write it less the image base, as they do every address.
+                if symbol.is_absolute() {
+                    return Some(Export {
+                        name: object.sym_name(symbol),
+                        addr: symbol.n_value.wrapping_sub(base),
+                        weak: false,
+                        thread_local: false,
+                        absolute: true,
+                    });
+                }
+                if !symbol.is_defined_sect() {
                     return None;
                 }
                 let section = object.sym_sect[symbol_index];
@@ -137,6 +151,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
                     weak: symbol.is_weak_def(),
                     thread_local: sections[placement.out_sec.index()].flags & SECTION_TYPE
                         == S_THREAD_LOCAL_VARIABLES,
+                    absolute: false,
                 })
             })
         })
@@ -146,6 +161,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
         addr: address - base,
         weak: false,
         thread_local: false,
+        absolute: false,
     }));
     for (real_name, alias) in aliases {
         if let Some(&definition) = names
@@ -157,6 +173,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
                 addr: final_addr(sections, placements, objects, definition) - base,
                 weak: false,
                 thread_local: false,
+                absolute: false,
             });
         }
     }

@@ -269,6 +269,49 @@ fn same_named_locals_get_their_own_slots() {
     }
 }
 
+/// An `N_ABS` symbol resolves to its value, which is not slid, and is
+/// exported as absolute, as ld64 and lld do.
+#[test]
+fn absolute_symbols_resolve_and_export() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 cross toolchain unavailable");
+        return;
+    }
+    let t = Md::new();
+    let definitions = t.cc(
+        "abs.s",
+        ".section __TEXT,__text,regular,pure_instructions\n\
+         .globl _f\n_f: ret\n\
+         .globl _abs\n_abs = 0x1234\n\
+         .subsections_via_symbols\n",
+    );
+    let user = t.cc(
+        "user.s",
+        ".section __DATA,__data\n.globl _p\n_p:\n.quad _abs\n.quad _f\n\
+         .subsections_via_symbols\n",
+    );
+    let dylib = t.link_to_ok("libabs.dylib", &[&definitions, &user], &["-dylib"]);
+    let d = std::fs::read(&dylib).unwrap();
+    let p = sym_addr(&dylib, "_p");
+    let data = section(&d, "__data").expect("no __data");
+    let at = data.file_offset as usize + (p - data.address) as usize;
+    assert_eq!(le64(&d, at), 0x1234, "a pointer to _abs does not hold its value");
+    let rebases = objdump(&["--macho", "--rebase"], &dylib);
+    assert!(
+        rebases.contains(&format!("{:#010x}", p + 8)) && !rebases.contains(&format!("{p:#010x}")),
+        "the pointer to _f must be rebased and the one to _abs not:\n{rebases}"
+    );
+    let exports = objdump(&["--macho", "--exports-trie"], &dylib);
+    assert!(
+        exports.contains("0x00001234  _abs [absolute]"),
+        "_abs is not exported as absolute:\n{exports}"
+    );
+    assert!(
+        nm(&dylib).contains("0000000000001234 A _abs"),
+        "_abs is not in the symbol table as absolute"
+    );
+}
+
 /// A GOT slot for a LOCAL definition is filled: an "external" Mach-O
 /// relocation may still name a local symbol.
 #[test]

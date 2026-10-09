@@ -24,6 +24,7 @@ pub fn final_addr(
             os.addr + pl.offset + (value - in_sec.addr)
         }
         Def::Common { addr } => addr,
+        Def::Absolute { value } => value,
     }
 }
 
@@ -123,6 +124,9 @@ pub fn reloc_target(
     if r.is_extern() {
         let symbol_id = SymbolId::from_raw(r.symbolnum());
         let sym = &obj.symbols[symbol_id.index()];
+        if sym.is_absolute() {
+            return Ok(sym.n_value);
+        }
         if sym.is_defined_sect() {
             if sym.is_weak_def()
                 && sym.is_ext()

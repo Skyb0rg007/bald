@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use bald_macho::{
     BIND_SPECIAL_DYLIB_FLAT_LOOKUP, BIND_SPECIAL_DYLIB_WEAK_LOOKUP, S_ATTR_PURE_INSTRUCTIONS,
 };
-use bald_macho_core::{Imports, MachoPlacements, OutSec, OutputMode, SegOut};
+use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, OutputMode, SegOut};
 use bald_macho_dyld::{self as macho_dyld, Bind, Rebase, WeakBind};
 use bald_macho_ids::{AtomId, DylibOrdinal, OutputSegmentId, TlvpSlotId};
 use bald_macho_input::MachoObject;
@@ -21,6 +21,7 @@ pub struct DyldContext<'a> {
     pub placements: &'a MachoPlacements,
     pub names: &'a NameTable<'a>,
     pub object_names: &'a ObjectNames,
+    pub globals: &'a FxHashMap<NameId, Def>,
     pub import_ordinals: &'a FxHashMap<NameId, DylibOrdinal>,
     pub weak_imports: &'a FxHashSet<NameId>,
     /// Exported weak definitions of this image that dyld may coalesce with
@@ -103,6 +104,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
                 placements,
                 names,
                 object_names,
+                globals,
                 import_ordinals,
                 weak_imports,
                 weak_defs,
@@ -183,6 +185,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
             out_sections: sections,
             placements,
             objects,
+            globals,
             object_names,
             imports: &import_set,
             text_segment_index: text_segment,

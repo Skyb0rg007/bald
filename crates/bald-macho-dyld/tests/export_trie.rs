@@ -68,6 +68,7 @@ fn shared_prefixes_and_uleb_boundaries_round_trip() {
             addr,
             weak,
             thread_local: false,
+            absolute: false,
         });
     }
     exports.reverse();

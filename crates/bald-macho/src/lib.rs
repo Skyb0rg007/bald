@@ -293,6 +293,7 @@ pub const UNWIND_SECOND_LEVEL_REGULAR: u32 = 2;
 
 pub const EXPORT_SYMBOL_FLAGS_KIND_REGULAR: u64 = 0x00;
 pub const EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL: u64 = 0x01;
+pub const EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE: u64 = 0x02;
 pub const EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION: u64 = 0x04;
 
 // --- Structures ------------------------------------------------------------
@@ -487,6 +488,10 @@ impl Nlist64 {
     }
     pub fn is_defined_sect(&self) -> bool {
         self.n_type_field() == N_SECT
+    }
+    /// `N_ABS`: defined as `n_value` itself, in no section.
+    pub fn is_absolute(&self) -> bool {
+        self.n_type_field() == N_ABS
     }
     pub fn is_weak_def(&self) -> bool {
         self.n_desc & N_WEAK_DEF != 0

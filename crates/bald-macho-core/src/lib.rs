@@ -646,6 +646,8 @@ pub enum Def {
     },
     /// A common (tentative) symbol, allocated in __common at this final address.
     Common { addr: u64 },
+    /// An `N_ABS` symbol: this value, which no slide moves.
+    Absolute { value: u64 },
 }
 
 /// Canonical output-section ordering: __TEXT first (code before const/cstring),

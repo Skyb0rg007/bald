@@ -8,9 +8,9 @@ use bald_macho::{
     BIND_OPCODE_DO_BIND, BIND_OPCODE_DONE, BIND_OPCODE_SET_ADDEND_SLEB,
     BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB, BIND_OPCODE_SET_DYLIB_SPECIAL_IMM,
     BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM,
-    BIND_OPCODE_SET_TYPE_IMM, BIND_TYPE_POINTER, EXPORT_SYMBOL_FLAGS_KIND_REGULAR,
-    EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION,
-    REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DONE,
+    BIND_OPCODE_SET_TYPE_IMM, BIND_TYPE_POINTER, EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE,
+    EXPORT_SYMBOL_FLAGS_KIND_REGULAR, EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL,
+    EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DONE,
     REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, REBASE_OPCODE_SET_TYPE_IMM, REBASE_TYPE_POINTER,
 };
 use bald_macho_chain_encoding::Auth;
@@ -166,6 +166,8 @@ pub struct Export<'a> {
     pub weak: bool,
     /// A thread-local variable's descriptor, which dyld binds differently.
     pub thread_local: bool,
+    /// An `N_ABS` symbol, whose `addr` is its value less the image base.
+    pub absolute: bool,
 }
 
 // --- Export trie -----------------------------------------------------------
@@ -317,6 +319,8 @@ fn build_trie<'a>(exports: &[&Export<'a>]) -> Vec<TrieNode<'a>> {
         };
         let kind = if export.thread_local {
             EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL
+        } else if export.absolute {
+            EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE
         } else {
             EXPORT_SYMBOL_FLAGS_KIND_REGULAR
         };
@@ -431,18 +435,21 @@ mod tests {
                 addr: 0x1000,
                 weak: false,
                 thread_local: false,
+                absolute: false,
             },
             Export {
                 name: b"_foobar",
                 addr: 0x2000,
                 weak: false,
                 thread_local: false,
+                absolute: false,
             },
             Export {
                 name: b"_baz",
                 addr: 0x3000,
                 weak: false,
                 thread_local: false,
+                absolute: false,
             },
         ]);
         assert!(!blob.is_empty());
@@ -536,6 +543,7 @@ mod tests {
                 addr: 0x100 * index as u64 + 0x4000,
                 weak: index % 3 == 0,
                 thread_local: false,
+                absolute: false,
             })
             .collect();
         let mut decoded = decode_trie(&encode_exports(exports));

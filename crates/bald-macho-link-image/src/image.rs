@@ -264,6 +264,10 @@ fn write_init(
                     + (value - linked.objects[obj.index()].sections[sect.index()].addr)
             }),
         Some(&Def::Common { addr }) => Some(addr),
+        Some(&Def::Absolute { .. }) => bail!(
+            "-init symbol `{}` is absolute, not code in this image",
+            diagnostic_symbol(name.as_bytes(), demangle)
+        ),
         None => None,
     };
     let Some(address) = address else {
@@ -400,7 +404,10 @@ fn write_local_got(
         let address = linked.address(definition);
         let field = (base_offset + (index * 8) as u64) as usize;
         output[field..field + 8].copy_from_slice(&address.to_le_bytes());
-        rebases.push(local_base + (index * 8) as u64);
+        // An absolute value does not move with the image.
+        if !matches!(definition, Def::Absolute { .. }) {
+            rebases.push(local_base + (index * 8) as u64);
+        }
     }
 }
 

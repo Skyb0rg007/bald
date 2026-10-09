@@ -179,6 +179,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                             placements: context.link.placements,
                             names: context.link.names,
                             object_names: context.link.object_names,
+                            globals: context.link.globals,
                             import_ordinals: context.dynamic.import_ordinal,
                             weak_imports: context.dynamic.weak_imports,
                             weak_defs: context.dynamic.weak_defs,
