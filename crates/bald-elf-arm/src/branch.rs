@@ -124,6 +124,15 @@ pub fn thunk_target(
     Some(if forced { dest | FORCED } else { dest })
 }
 
+/// Bytes of the thunk `thunk_code` writes for `target`.
+pub fn thunk_len(target: u64, pre_v7: bool) -> u64 {
+    if pre_v7 && target != TLSDESC_TRAMPOLINE {
+        20
+    } else {
+        16
+    }
+}
+
 /// The instructions of a thunk entry at `at` jumping to `target` (bit 0
 /// set for a Thumb target), or of the TLS descriptor trampoline. The code is
 /// little-endian in a big-endian (BE8) image too; its literal is data.

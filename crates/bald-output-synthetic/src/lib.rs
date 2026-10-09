@@ -49,6 +49,35 @@ pub struct VeneerLayout<'a> {
     pub arm_pre_v7: bool,
 }
 
+impl VeneerLayout<'_> {
+    /// Bytes `write` writes for `veneer`: code fill, which runs beside it,
+    /// must leave exactly these alone.
+    pub fn veneer_len(&self, veneer: &Veneer) -> u64 {
+        let (addr, target) = (veneer.address, veneer.target);
+        match self.arch {
+            arch if arch.is_arm() => bald_elf_arm::branch::thunk_len(target, self.arm_pre_v7),
+            Arch::Ppc32 => bald_elf_ppc32::THUNK_SIZE,
+            Arch::Ppc64 => {
+                let (to, kind) = (target & !(1 << 63 | 3), target & 3);
+                bald_output_plt_ppc64::thunk_code(addr, to, kind, 0).1 as u64
+            }
+            _ => 16,
+        }
+    }
+
+    /// Bytes `write` writes for an erratum patch's stub (see `veneer_len`).
+    pub fn patch_len(&self, patch: &bald_aarch64_errata_types::Patch) -> u64 {
+        if !self.arch.is_arm() {
+            return 8;
+        }
+        match patch.kind {
+            PatchKind::Moved | PatchKind::V4bx => bald_arm_a8::STUB_SIZE,
+            PatchKind::Vfp11 => bald_arm_errata::vfp11::VENEER_SIZE,
+            PatchKind::Stm32l4xx => bald_arm_errata::stm32l4xx::VENEER_SIZE,
+        }
+    }
+}
+
 /// File offset of an address in executable code. Large non-allocated debug
 /// sections also have address zero and can numerically cover a stub
 /// address; they never own executable code.
@@ -598,5 +627,88 @@ mod tests {
             .collect();
         assert_eq!(words, [0xb000_0010, 0x9100_0210, 0xd61f_0200, 0xd503_201f]);
         assert!(bytes[16..].iter().all(|&byte| byte == 0xa5));
+    }
+
+    /// The bytes code fill leaves alone for each veneer and erratum stub are
+    /// the ones written: a 20-byte pre-ARMv7 thunk or a 12-byte v4bx glue
+    /// counted as 16 or 8 had its last word turned into a no-op whenever
+    /// the fill ran after the writer beside it.
+    #[test]
+    fn veneer_and_patch_lengths_cover_what_is_written() {
+        use bald_aarch64_errata_types::Patch;
+        let sections = [OutputSection {
+            name: b".text".as_slice().into(),
+            flags: SHF_ALLOC | SHF_EXECINSTR,
+            sh_type: bald_elf::SHT_PROGBITS,
+            align: 4,
+            size: 256,
+            entsize: 0,
+            addr: 0x1000,
+            lma: 0x1000,
+            offset: 0,
+            rank: 0,
+            merged: false,
+        }];
+        // The highest byte at or after the stub (offset 64) that `write`
+        // touches, whatever was there before.
+        let written = |arch, pre_v7, veneers: &[Veneer], patches: &[Patch], site: &[u8]| {
+            let layout = VeneerLayout {
+                outsecs: &sections,
+                veneers,
+                arch,
+                patches,
+                arm_pre_v7: pre_v7,
+            };
+            let extent = [0xa5, 0x5a].map(|fill| {
+                let mut bytes = vec![fill; 256];
+                bytes[..site.len()].copy_from_slice(site);
+                write_veneers(&mut bytes, layout).unwrap();
+                bytes[64..]
+                    .iter()
+                    .rposition(|&b| b != fill)
+                    .map_or(0, |at| at + 1)
+            });
+            let len = veneers
+                .iter()
+                .map(|veneer| layout.veneer_len(veneer))
+                .chain(patches.iter().map(|patch| layout.patch_len(patch)))
+                .sum::<u64>();
+            (extent[0].max(extent[1]) as u64, len)
+        };
+        let tlsdesc = bald_elf_arm::branch::TLSDESC_TRAMPOLINE;
+        for (arch, pre_v7, target) in [
+            (Arch::Arm, true, 0x1001),
+            (Arch::Arm, false, 0x1001),
+            (Arch::Arm, true, tlsdesc),
+            (Arch::ArmBe, true, 0x1000),
+            (Arch::Ppc32, false, 0x1000),
+            (Arch::Ppc64, false, 0x1000),
+            (Arch::Ppc64, false, 0x1001),
+            (Arch::Ppc64V1, false, 0x1000),
+            (Arch::Aarch64, false, 0x1000),
+        ] {
+            let (extent, len) = written(arch, pre_v7, &[Veneer::new(0x1040, target)], &[], &[]);
+            assert_eq!(extent, len, "{arch:?} {pre_v7} {target:#x}");
+        }
+        let thumb = |insn: u32| {
+            [(insn >> 16) as u16, insn as u16]
+                .map(u16::to_le_bytes)
+                .concat()
+        };
+        for (kind, site) in [
+            (PatchKind::V4bx, 0xe12f_ff10u32.to_le_bytes().to_vec()), // bx r0
+            (PatchKind::Vfp11, 0xee20_0a20u32.to_le_bytes().to_vec()), // vmul.f32
+            (PatchKind::Stm32l4xx, thumb(0xecb0_0b10)),               // vldmia r0!, {d0-d7}
+            (PatchKind::Moved, thumb(0xf000_b800)),                   // b.w .+4
+        ] {
+            let patch = Patch {
+                site: 0x1000,
+                stub: 0x1040,
+                adr: false,
+                kind,
+            };
+            let (extent, len) = written(Arch::Arm, false, &[], &[patch], &site);
+            assert_eq!(extent, len, "{kind:?}");
+        }
     }
 }

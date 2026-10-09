@@ -748,6 +748,14 @@ fn exidx_entries_merge_as_gnu_ld_merges_them() {
     }
 }
 
+const ARMV6_ARM: &str = "\t.syntax unified\n\t.arch armv6\n\t.arm\n\t.globl _start\n_start:\n\
+     \tmov r0, #20\n\tbl tf\n\tmov r7, #1\n\tsvc #0\n\
+     \t.globl af\n\t.type af, %function\naf:\n\tadd r0, r0, #2\n\tbx lr\n";
+
+const ARMV6_THUMB: &str = "\t.syntax unified\n\t.arch armv6\n\t.thumb\n\t.globl tf\n\
+     \t.type tf, %function\n\t.thumb_func\ntf:\n\tpush {r4, lr}\n\tadds r0, r0, #20\n\
+     \tbl af\n\tpop {r4, pc}\n";
+
 #[test]
 fn arm1176_fix_keeps_armv6_interworking_calls_off_blx() {
     let Some(t) = setup() else {
@@ -756,17 +764,8 @@ fn arm1176_fix_keeps_armv6_interworking_calls_off_blx() {
     // GNU ld's default `--fix-arm1176`: ARMv6 (ARM1176) code changes state
     // through thunks, never a BLX immediate; the thunks end with `bx`, which
     // changes state before ARMv7 too. `--no-fix-arm1176` allows BLX.
-    t.write(
-        "v6a.s",
-        "\t.syntax unified\n\t.arch armv6\n\t.arm\n\t.globl _start\n_start:\n\
-         \tmov r0, #20\n\tbl tf\n\tmov r7, #1\n\tsvc #0\n\
-         \t.globl af\n\t.type af, %function\naf:\n\tadd r0, r0, #2\n\tbx lr\n",
-    );
-    t.write(
-        "v6t.s",
-        "\t.syntax unified\n\t.arch armv6\n\t.thumb\n\t.globl tf\n\t.type tf, %function\n\
-         \t.thumb_func\ntf:\n\tpush {r4, lr}\n\tadds r0, r0, #20\n\tbl af\n\tpop {r4, pc}\n",
-    );
+    t.write("v6a.s", ARMV6_ARM);
+    t.write("v6t.s", ARMV6_THUMB);
     t.tool("as", &["v6a.s", "-o", "v6a.o"]);
     t.tool("as", &["v6t.s", "-o", "v6t.o"]);
     for (flags, blx) in [(&[][..], false), (&["--no-fix-arm1176"][..], true)] {
@@ -777,6 +776,32 @@ fn arm1176_fix_keeps_armv6_interworking_calls_off_blx() {
         assert_eq!(code.contains("\tblx\t"), blx, "{flags:?}:\n{code}");
         assert_eq!(t.run("v6", &[]).1, Some(42), "{flags:?}");
     }
+}
+
+#[test]
+fn a_relink_over_an_old_image_matches_a_fresh_link() {
+    let Some(t) = setup() else {
+        return;
+    };
+    // The Thumb code ends on a halfword before the ARM1176 thunks; that
+    // halfword of padding held the old image's code, which stayed.
+    t.write("v6a.s", ARMV6_ARM);
+    t.write("v6t.s", ARMV6_THUMB);
+    t.tool("as", &["v6a.s", "-o", "v6a.o"]);
+    t.tool("as", &["v6t.s", "-o", "v6t.o"]);
+    t.bald_ok(&[
+        "--no-fork",
+        "--no-fix-arm1176",
+        "-o",
+        "v6",
+        "v6a.o",
+        "v6t.o",
+    ]);
+    t.bald_ok(&["--no-fork", "-o", "v6", "v6a.o", "v6t.o"]);
+    t.bald_ok(&["--no-fork", "-o", "fresh", "v6a.o", "v6t.o"]);
+    let read = |name| std::fs::read(t.path(name)).unwrap();
+    assert!(read("v6") == read("fresh"));
+    assert_eq!(t.run("v6", &[]).1, Some(42));
 }
 
 #[test]

@@ -130,8 +130,12 @@ pub fn write_code_fill(
         .stubs
         .veneers
         .iter()
-        .map(|veneer| (veneer.address, 16));
-    let patches = layout.stubs.patches.iter().map(|patch| (patch.stub, 8));
+        .map(|veneer| (veneer.address, layout.stubs.veneer_len(veneer)));
+    let patches = layout
+        .stubs
+        .patches
+        .iter()
+        .map(|patch| (patch.stub, layout.stubs.patch_len(patch)));
     let mut veneer_spans: Vec<(usize, usize)> = stubs
         .chain(patches)
         .filter_map(|(addr, len)| {
@@ -142,7 +146,7 @@ pub fn write_code_fill(
                     && addr - s.addr < s.size
             })?;
             let at = (sec.offset + (addr - sec.addr)) as usize;
-            Some((at, at + len))
+            Some((at, at + len as usize))
         })
         .collect();
     // A linker-made section a script pattern put inside an executable one
@@ -194,7 +198,7 @@ pub fn write_code_fill(
         let fill = |from: usize, to: usize| {
             if to > from {
                 let slice = unsafe { output.range(from..to) };
-                bald_elf_code_fill::code_fill(arch, slice);
+                bald_elf_code_fill::code_fill(arch, slice, from as u64);
             }
         };
         // Veneer spans are sorted and disjoint, so their ends ascend too.

@@ -89,18 +89,19 @@ impl<'link> JobWriter<'_, 'link> {
         let start = job.output.start();
         let end = job.output.end();
         if let Some((gap, code)) = gap {
-            let fill = |range: &mut [u8]| match code {
-                Some(arch) => bald_elf_code_fill::code_fill(arch, range),
+            let fill = |range: &mut [u8], at: usize| match code {
+                Some(arch) => bald_elf_code_fill::code_fill(arch, range, at as u64),
                 None => range.fill(0),
             };
             // SAFETY: validated jobs and their recorded gaps form disjoint,
             // in-bounds ranges, and this worker owns this job.
             unsafe {
                 if gap.leading() > 0 {
-                    fill(self.output.range(start - gap.leading()..start));
+                    let at = start - gap.leading();
+                    fill(self.output.range(at..start), at);
                 }
                 if gap.trailing() > 0 {
-                    fill(self.output.range(end..end + gap.trailing()));
+                    fill(self.output.range(end..end + gap.trailing()), end);
                 }
             }
         }

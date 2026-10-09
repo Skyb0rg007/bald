@@ -469,7 +469,7 @@ pub fn patch_output(
             return;
         }
         if exec_ranges.iter().any(|&(a, b)| from >= a && to <= b) {
-            bald_elf_code_fill::code_fill(arch, &mut map[from..to]);
+            bald_elf_code_fill::code_fill(arch, &mut map[from..to], from as u64);
         } else {
             map[from..to].fill(0);
         }

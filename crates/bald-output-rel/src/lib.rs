@@ -452,7 +452,7 @@ fn copy_section_contents(
                         .context("executable fill size exceeds usize")?;
                     let gap_range =
                         output_range(out.len(), gap_offset, gap_size, "executable alignment fill")?;
-                    bald_elf_code_fill::code_fill_object(arch, &mut out[gap_range]);
+                    bald_elf_code_fill::code_fill_object(arch, &mut out[gap_range], *gap);
                 }
                 *gap = (*gap).max(content_end);
             }
