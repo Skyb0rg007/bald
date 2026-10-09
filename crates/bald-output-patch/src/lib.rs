@@ -129,17 +129,36 @@ pub fn write_elf_headers(
             .phnum
             .checked_mul(phdr_len)
             .context("program-header table size overflows")?;
-        let table_addr = layout
-            .base
-            .checked_add(ehdr_len)
-            .context("program-header address overflows")?;
-        phdrs.push(readonly_phdr(
-            PT_PHDR,
-            ehdr_len,
-            table_addr,
-            table_size,
-            arch.word_size(),
-        ));
+        // The table is wherever the LOAD that maps it puts it. A script
+        // may leave the headers out of every LOAD, and then there is no
+        // address to give: an image with an interpreter needs one, which ld
+        // reports as this error; anything else goes without, as ld's
+        // shared libraries always do, its slot left PT_NULL.
+        let table_end = ehdr_len
+            .checked_add(table_size)
+            .context("program-header table size overflows")?;
+        let covering = layout.segments.iter().find(|seg| {
+            seg.offset <= ehdr_len && table_end <= seg.offset.saturating_add(seg.filesz)
+        });
+        match covering {
+            Some(seg) => phdrs.push(readonly_phdr(
+                PT_PHDR,
+                ehdr_len,
+                seg.vaddr + (ehdr_len - seg.offset),
+                table_size,
+                arch.word_size(),
+            )),
+            None if dynamic.interp.is_some() => {
+                return Err(bald_error::invalid_invocation(
+                    "PHDR segment not covered by LOAD segment: the script leaves no room \
+                     for the program headers below its first section",
+                ));
+            }
+            None => phdrs.push(Phdr {
+                p_type: PT_NULL,
+                ..bytemuck::Zeroable::zeroed()
+            }),
+        }
         if let Some(is) = dynamic.interp {
             phdrs.push(section_phdr(
                 layout.outsecs,
@@ -284,7 +303,7 @@ pub fn write_elf_headers(
         .collect();
     for phdr in phdrs
         .iter_mut()
-        .filter(|p| p.p_type != PT_LOAD && p.p_type != PT_GNU_STACK)
+        .filter(|p| !matches!(p.p_type, PT_LOAD | PT_GNU_STACK | PT_NULL))
     {
         if let Some(&(vaddr, _, paddr)) = loads
             .iter()

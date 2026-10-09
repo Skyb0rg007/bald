@@ -4,8 +4,10 @@
 //! symbols mean, checked against GNU ld's answers.
 
 use bald_test_support_base::elf_core::TestDir;
-use bald_test_support_elf::elf_harness::{readelf_ok, write_file, x86_64_host};
-use bald_test_support_elf::elf_script::{section_table, symbol_value};
+use bald_test_support_elf::elf_harness::{
+    assert_success, driver, readelf_ok, write_file, x86_64_host,
+};
+use bald_test_support_elf::elf_script::{section_table, symbol_value, system_ld};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -237,4 +239,68 @@ fn only_if_constraints_decide_the_whole_description() {
         let want: Vec<(String, u64)> = want.iter().map(|&(n, a)| (n.to_string(), a)).collect();
         assert_eq!(layout(&exe), want, "{descriptions}");
     }
+}
+
+/// ld's own default script with `+ SIZEOF_HEADERS` taken out leaves no
+/// room for the headers on the first section's page. A dynamic executable
+/// needs them loaded — the loader reads its PT_PHDR — so the first LOAD
+/// reaches a page lower to cover them, as ld's does, and the program runs.
+/// A shared library under a script with no room gets no PT_PHDR at all.
+#[test]
+fn program_headers_are_loaded_below_a_script_that_leaves_no_room() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to take the default script from");
+        return;
+    };
+    let out = std::process::Command::new(ld).arg("--verbose").output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let Some(script) = text
+        .split("==================================================")
+        .nth(1)
+    else {
+        eprintln!("skipping: could not find the default script in `ld --verbose`");
+        return;
+    };
+    let mut t = TestDir::new();
+    let script = write_file(&t, "nohdr.ld", script.replace(" + SIZEOF_HEADERS", ""));
+    let src = write_file(
+        &t,
+        "h.c",
+        "#include <stdio.h>\nint main(void){ printf(\"ok\\n\"); return 3; }\n",
+    );
+    let exe = t.path("h.out");
+    let build = driver(&t, "gcc")
+        .args(["-no-pie", "-O1", "-o"])
+        .arg(&exe)
+        .arg(&src)
+        .arg(format!("-Wl,-T,{}", script.display()))
+        .output()
+        .unwrap();
+    assert_success(&build);
+    let r = bald_test_support_base::elf_core::run(&exe);
+    assert_eq!(r.status.code(), Some(3), "{}", String::from_utf8_lossy(&r.stderr));
+    let phdrs = readelf_ok(&["-lW"], &exe);
+    let field = |line: &str, i: usize| {
+        u64::from_str_radix(line.split_whitespace().nth(i).unwrap().trim_start_matches("0x"), 16)
+            .unwrap()
+    };
+    let phdr = phdrs.lines().find(|l| l.trim_start().starts_with("PHDR")).unwrap();
+    let load = phdrs.lines().find(|l| l.trim_start().starts_with("LOAD")).unwrap();
+    // The first LOAD maps file offset 0, and the PT_PHDR is where it puts
+    // the table.
+    assert_eq!(field(load, 1), 0, "{phdrs}");
+    assert_eq!(field(phdr, 2), field(load, 2) + 0x40, "{phdrs}");
+
+    t.compile("lib.c", "int g(void) { return 4; }\n", &["-fPIC"]);
+    let lib = link_ok(
+        &t,
+        "lib.so",
+        "SECTIONS { .text : { *(.text) } .data : { *(.data) } }\n",
+        &["-shared"],
+    );
+    let phdrs = readelf_ok(&["-lW"], &lib);
+    assert!(!phdrs.contains("PHDR"), "{phdrs}");
 }

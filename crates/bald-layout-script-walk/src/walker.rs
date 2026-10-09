@@ -850,6 +850,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     bald_layout_script_segments::SegmentPolicy {
                         page: self.inputs.layout.page,
                         separate_code: self.inputs.layout.separate_code,
+                        load_headers: self.inputs.layout.load_headers,
                     },
                 )?;
                 let relro = match (self.data_segment.get(), self.relro_end.get()) {

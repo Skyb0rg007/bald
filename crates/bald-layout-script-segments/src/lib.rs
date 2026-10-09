@@ -18,6 +18,8 @@ use bald_layout_script_output::congruent;
 pub struct SegmentPolicy {
     pub page: u64,
     pub separate_code: bool,
+    /// The headers must be loaded (the image has a PT_PHDR).
+    pub load_headers: bool,
 }
 
 fn is_tbss(o: &OutputSection) -> bool {
@@ -123,11 +125,16 @@ pub fn layout(
     let mut offset = headers_size;
     let mut image_end = base;
     // The headers go in the first segment when the script left room for
-    // them below its first section on that page; under -z separate-code,
-    // with code first, they get a segment of their own instead, a page
-    // lower when they would otherwise share the code's page — ld's layout.
+    // them below its first section on that page — or, when they must be
+    // loaded, on the pages below it, so long as that does not wrap below
+    // address 0; under -z separate-code, with code first, they get a
+    // segment of their own instead, a page lower when they would otherwise
+    // share the code's page — ld's layout.
     let first = sections.first().map(|&(_, s)| &outsecs[s]);
-    let mut headers_in_first = first.is_some_and(|o| o.lma & (page - 1) >= headers_size);
+    let mut headers_in_first = first.is_some_and(|o| {
+        o.lma & (page - 1) >= headers_size
+            || (policy.load_headers && o.lma >= headers_size && o.addr >= headers_size)
+    });
     if headers_in_first
         && policy.separate_code
         && let Some(o) = first.filter(|o| o.flags & SHF_EXECINSTR != 0)

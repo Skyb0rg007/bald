@@ -326,6 +326,7 @@ fn assign_addresses(
                     base,
                     page,
                     separate_code: false,
+                    load_headers: false,
                 },
                 outsecs,
                 placements,
@@ -637,6 +638,9 @@ pub fn prepare<'link>(
                     separate_code: opts
                         .control
                         .script_separate_code(matches!(arch, Arch::X86_64 | Arch::X86)),
+                    load_headers: dyn_info
+                        .as_ref()
+                        .is_some_and(|d| d.layout.interp_phdr.is_some()),
                 },
                 &mut outsecs,
                 &script_plans,

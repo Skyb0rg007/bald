@@ -52,6 +52,7 @@ pub struct AssignInputs<'a> {
     pub base: u64,
     pub page: u64,
     pub separate_code: bool,
+    pub load_headers: bool,
 }
 
 fn dot_offsets(script_dots: &[ScriptDot]) -> FxHashMap<AssignId, u64> {
@@ -110,6 +111,7 @@ pub fn assign(
         base,
         page,
         separate_code,
+        load_headers,
     } = inputs;
     // A name in ADDR()/LOADADDR() has to exist before the walk starts: the
     // walk itself answers a not-yet-placed section from the previous pass,
@@ -200,6 +202,7 @@ pub fn assign(
                     base,
                     page,
                     separate_code,
+                    load_headers,
                 },
                 plans,
                 anchors,
