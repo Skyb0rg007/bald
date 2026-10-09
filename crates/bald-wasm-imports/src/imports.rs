@@ -91,20 +91,22 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let mut symbols = live_symbols.into_sorted_positions();
     // Like wasm-ld, PIC links import an undefined function only when code
     // calls it; taking its address goes through a GOT.func import alone.
-    let called_directly: hashbrown::HashSet<_> = if opts.pic() {
-        live_code
-            .iter()
-            .flat_map(|(oi, ci)| {
-                objects[oi]
-                    .relocs(&objects[oi].code[ci])
-                    .iter()
-                    .filter(|rel| rel.kind == 0)
-                    .map(move |rel| resolve((oi, rel.index())))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    } else {
-        Default::default()
+    // Built on first use: most links have no undefined function to ask about.
+    let called_directly = std::cell::OnceCell::new();
+    let called_directly = || {
+        called_directly.get_or_init(|| {
+            live_code
+                .iter()
+                .flat_map(|(oi, ci)| {
+                    objects[oi]
+                        .relocs(&objects[oi].code[ci])
+                        .iter()
+                        .filter(|rel| rel.kind == 0)
+                        .map(move |rel| resolve((oi, rel.index())))
+                        .collect::<Vec<_>>()
+                })
+                .collect::<hashbrown::HashSet<_>>()
+        })
     };
     let mut address_only = hashbrown::HashSet::new();
     let mut values = crate::values::SymbolValues::for_sorted_keys(objects.len(), &symbols);
@@ -371,7 +373,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     "undefined weak function {} is unsupported",
                     s.name
                 );
-                if opts.pic() && !called_directly.contains(r) {
+                if opts.pic() && !called_directly().contains(r) {
                     address_only.insert(*r);
                     continue;
                 }
@@ -471,7 +473,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     }
     // Such a function has no index of its own; GOT relocations use its
     // GOT.func import.
-    symbols.retain(|r| !address_only.contains(r));
+    if !address_only.is_empty() {
+        symbols.retain(|r| !address_only.contains(r));
+    }
     let dynamic_errors = !opts.warn_unresolved && !dynamic_unresolved.is_empty();
     for (name, message) in dynamic_unresolved {
         if !opts.warn_unresolved {
@@ -529,15 +533,17 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 // bald defines these functions itself, so like any local
                 // definition they need a GOT.func import only when a shared
                 // library exports them.
-                let synthetic = s.kind == 0
-                    && match s.name {
-                        "__wasm_call_ctors" | "__wasm_apply_data_relocs" => true,
-                        "__wasm_init_tls" => opts.shared_memory,
-                        _ => false,
-                    };
+                let synthetic = || {
+                    s.kind == 0
+                        && match s.name {
+                            "__wasm_call_ctors" | "__wasm_apply_data_relocs" => true,
+                            "__wasm_init_tls" => opts.shared_memory,
+                            _ => false,
+                        }
+                };
                 if matches!(s.kind, 0 | 1)
                     && !s.absolute()
-                    && ((s.undefined() && !synthetic)
+                    && ((s.undefined() && !synthetic())
                         || (opts.shared && !opts.symbolic && !s.local() && s.flags & 4 == 0))
                     && !dynamic_got.contains_key(&r)
                 {

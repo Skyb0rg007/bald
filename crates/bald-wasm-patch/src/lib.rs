@@ -100,13 +100,9 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                         .context("relocation to missing custom section")?,
                 ))
             } else {
-                let target = target.expect("symbol relocation target");
-                values.get(&target).copied().or_else(|| {
-                    // A function imported only by address has just its GOT entry.
-                    matches!(r.kind, 7 | 13)
-                        .then(|| got.get(&target).copied().map(u64::from))
-                        .flatten()
-                })
+                values
+                    .get(&target.expect("symbol relocation target"))
+                    .copied()
             };
             let mut value = match (value, tombstone) {
                 (Some(value), _) => value,
@@ -137,6 +133,13 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                     continue;
                 }
                 (None, None) if matches!(r.kind, 8 | 22) => r.addend as u64,
+                // A function imported only by address has just its GOT entry.
+                (None, None)
+                    if matches!(r.kind, 7 | 13)
+                        && let Some(&index) = target.and_then(|t| got.get(&t)) =>
+                {
+                    u64::from(index)
+                }
                 (None, None) => bail!("missing relocation value"),
             };
             ensure!(
@@ -196,24 +199,13 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                 // negative offset. An unsigned memarg offset cannot, and a
                 // 32-bit field cannot hold a wider memory64 address, so
                 // keep rejecting those out-of-range values.
-                let mut n = merged.map_or(i128::from(value) + i128::from(r.addend), i128::from);
-                // A place-relative field holds the distance to the target,
-                // so range-check that rather than the absolute address.
-                if r.kind == 23 && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined()) {
-                    let di = data_index.context("local-relative memory relocation outside data")?;
-                    n -= i128::from(
-                        data_addrs[oi][di].expect("missing data address") + r.offset as u64,
-                    );
-                }
+                let n = merged.map_or(i128::from(value) + i128::from(r.addend), i128::from);
                 ensure!(
                     match r.kind {
                         3 | 14 => (0..=i128::from(address_limit)).contains(&n),
-                        4 | 5 | 11 | 21 | 23 if address_limit > u64::from(u32::MAX) => {
-                            (i128::from(if r.signed() || r.kind == 23 {
-                                i32::MIN
-                            } else {
-                                0
-                            })..=i128::from(u32::MAX))
+                        4 | 5 | 11 | 21 if address_limit > u64::from(u32::MAX) => {
+                            (i128::from(if r.signed() { i32::MIN } else { 0 })
+                                ..=i128::from(u32::MAX))
                                 .contains(&n)
                         }
                         _ => true,
@@ -245,25 +237,63 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                     )
                 );
             }
-            // Debug info locates a TLS variable relative to __tls_base
-            // whenever each thread has its own block (wasm-ld's getVA).
-            let tls_relative = |t: (usize, usize)| {
-                let symbol = &objects[t.0].symbols[t.1];
-                debug
-                    && opts.shared_memory
-                    && symbol.kind == 1
-                    && symbol.flags & 0x100 != 0
-                    && matches!(r.kind, 4 | 5 | 11 | 14..=17)
-            };
-            if (matches!(r.kind, 21 | 25) || target.is_some_and(tls_relative))
+            if matches!(r.kind, 21 | 25)
                 && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined())
             {
                 value = value.wrapping_sub(tls_base);
+            }
+            if r.kind == 23 && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined()) {
+                let di = data_index.context("local-relative memory relocation outside data")?;
+                value = value.wrapping_sub(
+                    data_addrs[oi][di].expect("missing data address") + r.offset as u64,
+                );
+                // The field holds the distance to the target, so range-check
+                // that rather than the absolute address.
+                ensure!(
+                    address_limit <= u64::from(u32::MAX)
+                        || (i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&(value as i64)),
+                    "memory relocation overflow"
+                );
             }
             if r.kind == 23 {
                 value &= u64::from(u32::MAX);
             }
             r.write_value(field, truncate(r.width(), value))?;
+        }
+        if debug && opts.shared_memory {
+            self.tls_relative_debug(oi, c, bytes)?;
+        }
+        Ok(())
+    }
+    /// Debug info locates a TLS variable relative to __tls_base whenever
+    /// each thread has its own block (wasm-ld's getVA). Kept out of the
+    /// main loop: only shared-memory debug sections need it.
+    #[cold]
+    #[inline(never)]
+    fn tls_relative_debug(&self, oi: usize, c: &Chunk<'_>, bytes: &mut [u8]) -> Result<()> {
+        for r in self.objects[oi].relocs(c) {
+            if !matches!(r.kind, 5 | 16) {
+                continue;
+            }
+            let t = (self.resolve)((oi, r.index()));
+            let symbol = &self.objects[t.0].symbols[t.1];
+            if symbol.kind != 1
+                || symbol.flags & 0x100 == 0
+                || symbol.undefined()
+                || self.values.get(&t).is_none()
+            {
+                continue;
+            }
+            let field = &mut bytes[r.offset..r.offset + r.width()];
+            let value = if r.width() == 4 {
+                u64::from(u32::from_le_bytes(field.try_into()?))
+            } else {
+                u64::from_le_bytes(field.try_into()?)
+            };
+            r.write_value(
+                field,
+                truncate(r.width(), value.wrapping_sub(self.tls_base)),
+            )?;
         }
         Ok(())
     }
