@@ -8,7 +8,7 @@ in [Native Windows bootstrap](README.md#native-windows-bootstrap).
 ## Current result
 
 The [2026-09-30 application comparison](results/windows-2026-09-30/README.md)
-at `24e460be` covers the six public application workloads against RAD
+at `6320add1` covers the six public application workloads against RAD
 0.9.28-alpha (ordinary and large pages) and LLD 22.1.8 on a Ryzen 9 9900X.
 Bald leads the faster RAD configuration on median and mean for every
 workload, with every paired 95% interval in its favor, and wins 47 of 48
@@ -18,7 +18,7 @@ varied on that workload.
 
 Chromium was last measured in the
 [2026-09-09 comparison](results/windows-2026-09-09/final-full-link-summary.md)
-at `8ae38e3d` on a Ryzen 9 7950X: 16.02 s versus 28.29 s for RAD with large
+at `b1594806` on a Ryzen 9 7950X: 16.02 s versus 28.29 s for RAD with large
 pages. That run also covered the six applications and won all 56 pairs.
 
 The runs are fresh full links with `BALD_CACHE=0` and warm filesystem caches;

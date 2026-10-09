@@ -22,7 +22,7 @@ Read these records before retrying:
 ## Records
 
 The completed 2026-09-11 queue (original proposal at
-`c90046ba:WASM-PERFORMANCE-BACKLOG.md`):
+`b4031c1d:WASM-PERFORMANCE-BACKLOG.md`):
 
 - [Results and reproduction](scripts/results/wasm-2026-09-11/backlog-results.md)
 - [Exception retention analysis](scripts/results/wasm-2026-09-11/backlog-exceptions.md)

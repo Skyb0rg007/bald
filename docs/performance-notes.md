@@ -3,7 +3,7 @@
 Rejected or bounded experiments, kept so they are not retried blindly. The
 numbers are historical, not current scorecards; current measurement rules are
 in [BENCHMARKS.md](../BENCHMARKS.md). Original comments and workload context
-are recoverable with `git show 49ca9ba5:<source-path>`.
+are recoverable with `git show 25de46c9:<source-path>`.
 
 ## Relocation and output copying
 
@@ -74,7 +74,7 @@ debug-string deduplication. Bald writes the output in 90 ms against Mold's
 139 ms. ICF is about 115 ms, of which the dependency graph build is 15 ms and
 the refinement rounds 12 ms.
 
-Phase timings from before `b390a628` overstate allocation-heavy input phases
+Phase timings from before `2ea39386` overstate allocation-heavy input phases
 (relocation parsing about 5x on Chrome): `--stats`, `--time-trace` and route
 recording made every arena allocation update one shared atomic.
 
@@ -166,7 +166,7 @@ A sorted boundary list built once per output section, replacing
 `boundary_below`'s per-query scan of every placement, left layout unchanged
 (363-372 ms against 350-386 ms) and was not kept.
 
-Remeasured on 2026-10-08 (devbox, plain build of `0edbd555`), the steps are:
+Remeasured on 2026-10-08 (devbox, plain build of `705a1bff`), the steps are:
 
 | Step | Chrome release arm64 | Chrome debug arm64 |
 |---|---:|---:|

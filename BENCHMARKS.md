@@ -3,8 +3,8 @@
 This document defines how Bald is measured and summarizes the current
 results. Each result links to its record under `scripts/results/`, which keeps
 the raw data, provenance and every loss. Older rounds are in Git history
-(`git show 66bf338e:BENCHMARKS.md` for rounds 1-375,
-`git show 49ca9ba5:BENCHMARKS.md` for the macOS campaign).
+(`git show fea4df2e:BENCHMARKS.md` for rounds 1-375,
+`git show 25de46c9:BENCHMARKS.md` for the macOS campaign).
 
 Run the canonical scorecard with:
 
@@ -147,8 +147,8 @@ native-default thread policy and 1/4/all-CPU scaling as diagnostics. There is
 no incremental comparison because no rival has a compatible incremental mode.
 
 Wild `6a992814`, Reld `f9ca82ac` and Mold 3.0.0 `8de38c35` (all PGO; Mold
-with its default mimalloc and no LTO), against the PGO build of `897ff1a8` on
-the EPYC (2026-10-09) and of `858753ba5` on the i9 (2026-10-07, the first
+with its default mimalloc and no LTO), against the PGO build of `2c2b86da` on
+the EPYC (2026-10-09) and of `35949f297` on the i9 (2026-10-07, the first
 scorecard on ext4 and under the current statistics). One session per host.
 Bald wins all 42 headline comparisons on both hosts, individually and after
 Holm adjustment:
@@ -174,9 +174,9 @@ linker: Bald's medians by 3.6% on the EPYC and 0.5% on the i9, the rivals' by
 runs.
 
 The EPYC's [2026-10-07 run](scripts/results/scorecard-2026-10-07-devbox/README.md)
-(`858753ba5`, same rivals) was 1.541x/1.693x/1.440x trained and
+(`35949f297`, same rivals) was 1.541x/1.693x/1.440x trained and
 1.538x/1.711x/1.516x held out. Earlier runs, all on tmpfs and under the
-earlier statistics: [2026-10-03](scripts/results/scorecard-2026-10-03/README.md), Bald `796654ae`
+earlier statistics: [2026-10-03](scripts/results/scorecard-2026-10-03/README.md), Bald `4cea8a81`
 against Mold `b7d67b02` and the same Wild and Reld (1.547x/1.787x/1.450x
 trained, 1.542x/1.778x/1.476x held out; the i9
 [the same day](scripts/results/scorecard-2026-10-03-i9/README.md):
@@ -192,7 +192,7 @@ trained, 1.542x/1.778x/1.476x held out; the i9
 [2026-09-30](scripts/results/scorecard-2026-09-30/README.md)
 (same rivals) was 1.498x/1.740x/1.445x trained and 1.544x/1.761x/1.469x held
 out; [2026-09-28](scripts/results/scorecard-2026-09-28/README.md), Bald
-`04e5f705` against Wild `dc695e66`, Reld `92436c0a` and Mold `99d79c42`, was
+`34bdcc09` against Wild `dc695e66`, Reld `92436c0a` and Mold `99d79c42`, was
 1.431x/1.429x/1.420x trained and 1.533x/1.498x/1.457x held out.
 
 ### Captured applications
@@ -204,7 +204,7 @@ invocation, validates every output, then runs 12 pairs per link and 30-pair
 confirmation of every row that does not establish a win.
 
 [2026-10-09](scripts/results/captured-qualification-2026-10-09/README.md),
-the PGO build of `897ff1a8` on the EPYC devbox, ext4, default fork mode,
+the PGO build of `2c2b86da` on the EPYC devbox, ext4, default fork mode,
 against the scorecard's Mold 3.0.0 and Wild `6a992814` PGO builds, 95% t
 intervals with the 1% margin and Holm adjustment across all 288 comparisons:
 
@@ -221,13 +221,13 @@ link. Outputs are verified structurally (valid ELF, application exports
 against GNU ld), and three are run.
 
 The [2026-09-27 run](scripts/results/captured-qualification-2026-09-27/README.md)
-(`a86fd2f8`, the frozen 09-19 rivals, earlier statistics) was 143 of 144 won
+(`4e1f2169`, the frozen 09-19 rivals, earlier statistics) was 143 of 144 won
 against each, 2.078 and 2.818 non-LTO.
 
 ### Large C++ (Mold README corpus)
 
 Under the current statistics, against Mold 3.0.0 `8de38c35`: the PGO build
-of `897ff1a8` on the EPYC (2026-10-09), of `858753ba5` on the i9
+of `2c2b86da` on the EPYC (2026-10-09), of `35949f297` on the i9
 (2026-10-07). Published results need two sessions on the reference host; the i9 runs one as a cross-host check and leaves out
 TensorFlow debug, whose reused-output links are swap-bound there.
 
@@ -270,24 +270,24 @@ Bald against one wrong branch in that workload.
 Earlier runs:
 
 - [2026-10-07, EPYC](scripts/results/mold-qualification-2026-10-07-devbox/README.md),
-  PGO build of `858753ba5`, current statistics: 84 of 84 in both sessions,
+  PGO build of `35949f297`, current statistics: 84 of 84 in both sessions,
   1.666 and 1.623.
 
 Under the earlier statistics:
 
 - [2026-10-06](scripts/results/mold-qualification-2026-10-06-devbox/README.md),
-  PGO build of `b2178154` against Mold 3.0.0: 84 of 84 won, 1.706; the i9
+  PGO build of `34e06395` against Mold 3.0.0: 84 of 84 won, 1.706; the i9
   [the same day](scripts/results/mold-qualification-2026-10-06-i9/README.md):
   77 won, 7 inconclusive, 1.341 (its weakest case, ClickHouse debug reused
   with fork at 0.777, was the clock drop the settle pause now absorbs).
 - [2026-10-05, i9](scripts/results/mold-qualification-2026-10-05-i9/README.md),
-  PGO build of `02a6dd37`: 64 of 72 won, none lost, 1.359.
+  PGO build of `34c75483`: 64 of 72 won, none lost, 1.359.
 - [2026-10-04, i9](scripts/results/mold-qualification-2026-10-04-i9/README.md):
   51 won, 5 lost, 1.171.
 - [2026-10-03, i9](scripts/results/mold-qualification-2026-10-03-i9/README.md),
   before the hybrid-CPU fixes: 37 won, 31 lost, 1.043.
 - [2026-10-03](scripts/results/mold-qualification-2026-10-03/README.md), PGO
-  build of `796654ae` against Mold `b7d67b02`: 80 of 80 completed cases won,
+  build of `4cea8a81` against Mold `b7d67b02`: 80 of 80 completed cases won,
   1.676, lowest interval bound 1.106 (Chrome release x86-64, reused output, no
   fork).
 - [2026-10-02](scripts/results/mold-qualification-2026-10-02/README.md): 80 of 80, 1.525.
@@ -308,7 +308,7 @@ a full PDB, `BALD_CACHE=0` and warm inputs. Every output passed native runtime
 and LLDB debugger checks. Medians of eight balanced rounds; ratios are
 rival/Bald with 95% bootstrap intervals.
 
-[2026-09-30](scripts/results/windows-2026-09-30/README.md), Bald `24e460be`
+[2026-09-30](scripts/results/windows-2026-09-30/README.md), Bald `6320add1`
 against RAD 0.9.28-alpha (ordinary and large pages) and LLD 22.1.8 on a Ryzen
 9 9900X (24 logical CPUs). "Fastest RAD" is RAD's faster configuration for
 each workload. Bald wins every row, and 47 of 48 rounds against the faster RAD:
@@ -325,7 +325,7 @@ each workload. Bald wins every row, and 47 of 48 rounds against the faster RAD:
 Blender's one lost round is a slow sample: both large-page linkers varied on
 that workload. Chromium is not in this run. In the
 [2026-09-09 comparison](scripts/results/windows-2026-09-09/final-full-link-summary.md)
-(Bald `8ae38e3d`, Ryzen 9 7950X) it linked in 16.02 s against 28.29 s for RAD
+(Bald `b1594806`, Ryzen 9 7950X) it linked in 16.02 s against 28.29 s for RAD
 with large pages and 23.91 s for LLD. See the
 [Windows runbook](scripts/windows-perf.md) for workloads and rules.
 
