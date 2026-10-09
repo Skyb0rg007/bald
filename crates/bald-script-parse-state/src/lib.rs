@@ -1,7 +1,6 @@
-use bald_script_memory::MemoryRegion;
+use bald_script_decls::{Insert, MemoryRegion, PhdrDecl};
 use bald_script_sections::{
-    Command, FileSort, InputSpec, InputSpecId, Insert, OutputSection, PhdrDecl, SecCommand,
-    Sections, SortKind,
+    Command, FileSort, InputSpec, InputSpecId, OutputSection, SecCommand, Sections, SortKind,
 };
 use bald_script_types::{IncludeLoader, NoCrossRefs, Script};
 

@@ -1,5 +1,5 @@
 use bald_script_expr::{Assign, Expr};
-use bald_script_memory::MemoryRegion;
+use bald_script_decls::{AddressOverrides, Insert, MemoryRegion, PhdrDecl};
 use bald_version_script::Pattern;
 
 bald_id::define_u32_id! {
@@ -380,24 +380,6 @@ pub enum Command {
     Assert(Expr, String),
 }
 
-/// One `PHDRS` declaration: a program header the image will carry, named so
-/// output sections can be assigned to it.
-#[derive(Debug, Clone)]
-pub struct PhdrDecl {
-    pub name: String,
-    pub p_type: u32,
-    /// `FILEHDR` / `PHDRS`: the segment covers the ELF header and the
-    /// program header table, which is how a PT_LOAD comes to start at the
-    /// beginning of the file.
-    pub filehdr: bool,
-    pub phdrs: bool,
-    /// `FLAGS(n)`: explicit p_flags, rather than the permissions of the
-    /// sections that land in it.
-    pub flags: Option<Expr>,
-    /// `AT(expr)`: the segment's load address.
-    pub at: Option<Expr>,
-}
-
 impl Sections {
     /// The symbol assignments, when they are all this holds: no output
     /// section, `MEMORY`, `PHDRS` or `.` assignment. GNU ld adds such an
@@ -463,15 +445,6 @@ fn command_bloom(cmd: &Command) -> u64 {
         .fold(0, |acc, p| acc | pattern_bits(p))
 }
 
-/// `INSERT AFTER .data;` — the SECTIONS block adds to the built-in layout
-/// instead of replacing it.
-#[derive(Debug, Clone)]
-pub struct Insert {
-    /// After the named section, rather than before it.
-    pub after: bool,
-    pub section: String,
-}
-
 /// The `SECTIONS` command.
 #[derive(Debug, Default)]
 pub struct Sections {
@@ -508,6 +481,8 @@ pub struct Sections {
     index: SpecIndex,
     /// Whether any description is `ONLY_IF_RO` or `ONLY_IF_RW`.
     constrained: bool,
+    /// `-Ttext=`, `-Ttext-segment=` and the like.
+    overrides: AddressOverrides,
     /// Per command, whether the link dropped it for its constraint; unset
     /// until [`Sections::decide_constraints`] has seen every input.
     dropped: std::sync::OnceLock<Vec<bool>>,
@@ -591,6 +566,7 @@ impl Sections {
             bloom,
             index,
             constrained,
+            overrides: AddressOverrides::default(),
             dropped: std::sync::OnceLock::new(),
         }
     }
@@ -737,6 +713,15 @@ impl Sections {
     /// the script never had it.
     pub fn dropped(&self, command: usize) -> bool {
         self.dropped.get().is_some_and(|dropped| dropped[command])
+    }
+
+    /// The addresses the command line imposes on the layout.
+    pub fn overrides(&self) -> &AddressOverrides {
+        &self.overrides
+    }
+
+    pub fn set_overrides(&mut self, overrides: AddressOverrides) {
+        self.overrides = overrides;
     }
 
     /// What happens to a section no description named: nothing, or — under

@@ -1,6 +1,6 @@
-//! `MEMORY` regions: named address ranges a linker script allocates output
-//! sections from, and the attribute filters that pick a region for a
-//! section that names none.
+//! What a linker script declares beside its output section descriptions:
+//! `MEMORY` regions, `PHDRS` segments, `INSERT`, and the addresses the
+//! command line imposes on the layout.
 
 use bald_script_expr::Expr;
 
@@ -93,4 +93,57 @@ pub struct MemoryRegion {
     pub attributes: Option<MemoryAttributes>,
     pub origin: Expr,
     pub length: Expr,
+}
+
+/// `INSERT AFTER .data;` — the SECTIONS block adds to the built-in layout
+/// instead of replacing it.
+#[derive(Debug, Clone)]
+pub struct Insert {
+    /// After the named section, rather than before it.
+    pub after: bool,
+    pub section: String,
+}
+
+/// One `PHDRS` declaration: a program header the image will carry, named so
+/// output sections can be assigned to it.
+#[derive(Debug, Clone)]
+pub struct PhdrDecl {
+    pub name: String,
+    pub p_type: u32,
+    /// `FILEHDR` / `PHDRS`: the segment covers the ELF header and the
+    /// program header table, which is how a PT_LOAD comes to start at the
+    /// beginning of the file.
+    pub filehdr: bool,
+    pub phdrs: bool,
+    /// `FLAGS(n)`: explicit p_flags, rather than the permissions of the
+    /// sections that land in it.
+    pub flags: Option<Expr>,
+    /// `AT(expr)`: the segment's load address.
+    pub at: Option<Expr>,
+}
+
+/// Addresses the command line imposes on a script's layout: `-Ttext=`,
+/// `-Tdata=`, `-Tbss=` and `--section-start` place an output section, as
+/// ld's address statements do, and `-Ttext-segment=` and the others name
+/// what `SEGMENT_START("text-segment", ...)` reads.
+#[derive(Debug, Default, Clone)]
+pub struct AddressOverrides {
+    pub sections: Vec<(String, u64)>,
+    pub segments: Vec<(String, u64)>,
+}
+
+impl AddressOverrides {
+    /// The address the command line gives this output section.
+    pub fn section(&self, name: &[u8]) -> Option<u64> {
+        (self.sections.iter().rev())
+            .find(|(n, _)| n.as_bytes() == name)
+            .map(|&(_, address)| address)
+    }
+
+    /// The value `SEGMENT_START(name, ...)` takes from the command line.
+    pub fn segment(&self, name: &str) -> Option<u64> {
+        (self.segments.iter().rev())
+            .find(|(n, _)| n == name)
+            .map(|&(_, address)| address)
+    }
 }

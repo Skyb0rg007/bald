@@ -42,9 +42,9 @@ pub enum Expr {
     /// `ABSOLUTE(expr)`. Every value this evaluator produces is already
     /// absolute, so it only guards the expression from relocation.
     Absolute(Box<Expr>),
-    /// `SEGMENT_START("name", default)`: the default, since bald has no
-    /// `-Tname=` segment overrides beyond the ones layout applies itself.
-    SegmentStart(Box<Expr>),
+    /// `SEGMENT_START("name", default)`: what `-Tname=` (`-Ttext-segment=`
+    /// for "text-segment") said, else the default.
+    SegmentStart(String, Box<Expr>),
     /// `ASSERT(cond, "message")` used as an expression; evaluates to the
     /// condition, failing the link when it is zero.
     Assert(Box<Expr>, String),
@@ -160,6 +160,11 @@ pub trait Env {
     fn headers_size(&self) -> u64;
     fn max_page_size(&self) -> u64;
     fn common_page_size(&self) -> u64;
+    /// The address the command line gave a segment, which
+    /// `SEGMENT_START(name, ...)` reads instead of its default.
+    fn segment_start(&self, _name: &str) -> Option<u64> {
+        None
+    }
     /// An output section's alignment, if it has been placed.
     fn section_align(&self, name: &str) -> Option<u64> {
         self.section(name).map(|_| 1)
@@ -221,7 +226,7 @@ impl Expr {
             | Expr::LogicalNot(a)
             | Expr::Absolute(a)
             | Expr::Log2Ceil(a)
-            | Expr::SegmentStart(a)
+            | Expr::SegmentStart(_, a)
             | Expr::Assert(a, _)
             | Expr::DataSegmentEnd(a)
             | Expr::Chain(a, _) => (Some(a), None, None),

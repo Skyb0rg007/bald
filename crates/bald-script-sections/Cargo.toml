@@ -7,7 +7,7 @@ edition.workspace = true
 bald-error = { path = "../bald-error" }
 bald-id = { path = "../bald-id" }
 bald-script-expr = { path = "../bald-script-expr" }
-bald-script-memory = { path = "../bald-script-memory" }
+bald-script-decls = { path = "../bald-script-decls" }
 bald-version-script = { path = "../bald-version-script" }
 rustc-hash.workspace = true
 

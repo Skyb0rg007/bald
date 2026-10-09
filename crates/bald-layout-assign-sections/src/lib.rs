@@ -495,11 +495,11 @@ pub fn prepare<'link>(
         | Arch::Ppc32 => opts.arch.default_image_base(),
         _ => BASE_ADDR,
     };
-    let base: u64 = if pic {
-        0
-    } else {
-        opts.image_base.unwrap_or(default_base)
-    };
+    // A PIE or shared library is linked at 0 unless -Ttext-segment says
+    // otherwise, which ld honours for those too: the loader still moves it.
+    let base: u64 = opts
+        .image_base
+        .unwrap_or(if pic { 0 } else { default_base });
     let page = page_size;
     let Bin {
         outsecs,

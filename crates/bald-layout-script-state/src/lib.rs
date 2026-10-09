@@ -191,6 +191,9 @@ impl Env for LayoutEnv<'_> {
     fn dot(&self) -> u64 {
         self.dot
     }
+    fn segment_start(&self, name: &str) -> Option<u64> {
+        self.sc.overrides().segment(name)
+    }
     fn defers(&self, name: &str) -> bool {
         // Only a name this script assigns somewhere. The walk iterates to a
         // fixed point and compares the symbol values pass to pass, so a zero

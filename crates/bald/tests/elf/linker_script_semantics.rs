@@ -344,3 +344,41 @@ fn header_only_phdrs_segments_describe_the_loaded_headers() {
         );
     }
 }
+
+/// The command line's addresses reach a script's layout as they do ld's:
+/// `-Ttext=`/`-Tdata=`/`-Tbss=` place their section over the script's own
+/// address, `-Ttext-segment=` is what `SEGMENT_START("text-segment", ...)`
+/// reads, and a PIE without a script starts there too.
+#[test]
+fn command_line_addresses_reach_a_script_layout() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let script = "SECTIONS { . = SEGMENT_START(\"text-segment\", 0x400000);\n\
+         .text : { *(.text) } .rodata : { *(.rodata) } .data : { *(.data) }\n\
+         .bss : { *(.bss) } }\n";
+    let addresses = |exe: &Path| -> Vec<u64> {
+        let secs = section_table(exe);
+        [".text", ".rodata", ".data", ".bss"]
+            .map(|name| secs.iter().find(|s| s.0 == name).unwrap().1)
+            .to_vec()
+    };
+    let cases: [(&[&str], [u64; 4]); 5] = [
+        (&[], [0x400000, 0x400001, 0x400009, 0x400011]),
+        (&["-Ttext=0x500000"], [0x500000, 0x500001, 0x500009, 0x500011]),
+        (&["-Tdata=0x600000"], [0x400000, 0x400001, 0x600000, 0x600008]),
+        (&["-Tbss=0x700000"], [0x400000, 0x400001, 0x400009, 0x700000]),
+        (&["-Ttext-segment=0x800000"], [0x800000, 0x800001, 0x800009, 0x800011]),
+    ];
+    for (i, (args, want)) in cases.into_iter().enumerate() {
+        let exe = link_ok(&t, &format!("seg{i}"), script, args);
+        assert_eq!(addresses(&exe), want, "{args:?}");
+    }
+    let (out, output) = t.link(&["-pie", "-Ttext-segment=0x800000"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let phdrs = readelf_ok(&["-lW"], &out);
+    let load = phdrs.lines().find(|l| l.trim_start().starts_with("LOAD")).unwrap();
+    assert!(load.contains("0x0000000000800000"), "{phdrs}");
+}

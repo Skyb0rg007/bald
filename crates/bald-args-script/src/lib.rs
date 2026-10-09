@@ -304,3 +304,22 @@ pub fn load_dynamic_list(
     }
     Ok(())
 }
+
+/// `-Ttext=` and its kin place their section in a script's layout too, as
+/// ld's address statements do, and name a segment `SEGMENT_START` reads;
+/// `-Ttext-segment=` is that segment for "text-segment".
+pub fn set_address_overrides(
+    sections: &mut bald_script_sections::Sections,
+    starts: &[(String, u64)],
+    image_base: Option<u64>,
+) {
+    let segments = (starts.iter())
+        .filter(|(name, _)| matches!(name.as_str(), ".text" | ".data" | ".bss"))
+        .map(|(name, address)| (name[1..].to_string(), *address))
+        .chain(image_base.map(|address| ("text-segment".to_string(), address)))
+        .collect();
+    sections.set_overrides(bald_script_decls::AddressOverrides {
+        sections: starts.to_vec(),
+        segments,
+    });
+}

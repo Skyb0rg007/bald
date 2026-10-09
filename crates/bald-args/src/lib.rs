@@ -236,6 +236,10 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     ) {
         sections.set_common_page_size(size);
     }
+    if let Some(sections) = state.script.script_sections.as_mut() {
+        let starts = &state.elf_layout.section_start;
+        bald_args_script::set_address_overrides(sections, starts, state.common.image_base);
+    }
     match (
         state.elf_link.orphan_handling,
         state.script.script_sections.as_mut(),

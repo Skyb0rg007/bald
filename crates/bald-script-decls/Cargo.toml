@@ -1,5 +1,5 @@
 [package]
-name = "bald-script-memory"
+name = "bald-script-decls"
 version.workspace = true
 edition.workspace = true
 

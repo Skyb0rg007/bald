@@ -181,6 +181,7 @@ dependencies = [
  "bald-args-parse-b",
  "bald-args-parse-c",
  "bald-args-pe-options",
+ "bald-args-script",
  "bald-args-state",
  "bald-args-types",
  "bald-args-values",
@@ -324,6 +325,7 @@ dependencies = [
  "bald-chroot",
  "bald-error",
  "bald-script",
+ "bald-script-decls",
  "bald-script-sections",
  "bald-script-types",
  "bald-version-script",
@@ -6835,20 +6837,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-decls"
+version = "0.1.0"
+dependencies = [
+ "bald-error",
+ "bald-script-expr",
+]
+
+[[package]]
 name = "bald-script-expr"
 version = "0.1.0"
 dependencies = [
  "bald-arithmetic",
  "bald-error",
  "bald-id",
-]
-
-[[package]]
-name = "bald-script-memory"
-version = "0.1.0"
-dependencies = [
- "bald-error",
- "bald-script-expr",
 ]
 
 [[package]]
@@ -6876,7 +6878,7 @@ name = "bald-script-parse-state"
 version = "0.1.0"
 dependencies = [
  "bald-error",
- "bald-script-memory",
+ "bald-script-decls",
  "bald-script-sections",
  "bald-script-types",
 ]
@@ -6886,8 +6888,8 @@ name = "bald-script-parse-top"
 version = "0.1.0"
 dependencies = [
  "bald-error",
+ "bald-script-decls",
  "bald-script-expr",
- "bald-script-memory",
  "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-sections",
@@ -6900,8 +6902,8 @@ version = "0.1.0"
 dependencies = [
  "bald-error",
  "bald-id",
+ "bald-script-decls",
  "bald-script-expr",
- "bald-script-memory",
  "bald-version-script",
  "rustc-hash",
 ]

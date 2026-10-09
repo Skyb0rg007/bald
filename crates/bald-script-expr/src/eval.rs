@@ -317,8 +317,11 @@ impl Evaluator<'_> {
                 0 | 1 => 0,
                 v => u64::from(64 - (v - 1).leading_zeros()),
             }),
-            Expr::SegmentStart(d) => {
-                let d = self.eval(d)?.value;
+            Expr::SegmentStart(name, d) => {
+                let d = match env.segment_start(name) {
+                    Some(start) => start,
+                    None => self.eval(d)?.value,
+                };
                 self.rel_from_abs(d)
             }
             Expr::DataSegmentEnd(e) => self.eval(e)?,

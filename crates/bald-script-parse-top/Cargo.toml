@@ -8,7 +8,7 @@ bald-error = { path = "../bald-error" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-script-parse-expr = { path = "../bald-script-parse-expr" }
 bald-script-parse-state = { path = "../bald-script-parse-state" }
-bald-script-memory = { path = "../bald-script-memory" }
+bald-script-decls = { path = "../bald-script-decls" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-script-types = { path = "../bald-script-types" }
 

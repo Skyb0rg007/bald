@@ -620,11 +620,11 @@ impl<'a> ExprParser for Parser<'a> {
             }
             "SEGMENT_START" => {
                 self.expect("(")?;
-                self.string()?;
+                let segment = self.string()?;
                 self.expect(",")?;
                 let d = self.expr()?;
                 self.expect(")")?;
-                Ok(Expr::SegmentStart(Box::new(d)))
+                Ok(Expr::SegmentStart(segment, Box::new(d)))
             }
             "ASSERT" => {
                 let (e, msg) = self.assert_call()?;

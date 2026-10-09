@@ -293,9 +293,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let mut align = self.outsecs[section].align.max(1);
         let mut declared_align = 1;
         let vma_region;
+        // `-Ttext=` and `--section-start` replace the description's address,
+        // as ld's address statements do, and place an orphan too.
+        let start = script.overrides().section(&self.outsecs[section].name);
         if let Some(Command::Output(output)) = command.and_then(|index| script.commands.get(index))
         {
-            let fixed_address = output.has_fixed_addr();
+            let fixed_address = output.has_fixed_addr() || start.is_some();
             let explicit_region = output
                 .region
                 .as_deref()
@@ -317,7 +320,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             {
                 self.no_implicit_region(section)?;
             }
-            if let Some(address) = output.addr.as_ref().filter(|_| fixed_address) {
+            if let Some(start) = start {
+                self.dot = start;
+                vma_region = explicit_region;
+            } else if let Some(address) = output.addr.as_ref().filter(|_| fixed_address) {
                 self.dot = self.eval(address, self.dot)?;
                 vma_region = explicit_region;
             } else if output.overlay.is_some() && self.overlay.group == output.overlay {
@@ -341,6 +347,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }
             align = align.max(declared_align);
             self.outsecs[section].align = align;
+        } else if let Some(start) = start {
+            self.dot = start;
+            vma_region = None;
         } else if self.inputs.relocatable {
             // ld puts a `-r` link's orphans at address 0.
             self.dot = 0;
@@ -364,12 +373,14 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         // `.data 0x3001 :` or `.data ALIGN(4) :` — beyond a `: ALIGN(n)`
         // after the colon; its contents align against the address instead.
         if let Some(Command::Output(output)) = command.and_then(|index| script.commands.get(index))
-            && output.addr.is_some()
+            && (output.addr.is_some() || start.is_some())
         {
             align = match &output.align {
                 Some(expression) => power_of_two(self.eval(expression, self.dot)?),
                 None => 1,
             };
+        } else if start.is_some() {
+            align = 1;
         }
         let unaligned = self.dot;
         self.dot = align_up(self.dot, align);
