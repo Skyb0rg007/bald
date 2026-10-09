@@ -1,13 +1,103 @@
 use std::ops::Range;
 
 use anyhow::{Context, Result};
-use bald_elf::{Arch, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHF_EXECINSTR, SHT_NOBITS};
+use bald_elf::{
+    Arch, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHF_EXECINSTR, SHN_XINDEX, SHT_NOBITS,
+    SHT_PROGBITS,
+};
 use bald_elf_abi::{Ehdr, Shdr};
 use bald_layout_placement::EHDR_SIZE;
 
 /// The executable file ranges of an already-written output, and the machine
 /// it is for: what a patch needs to fill slack the way the writer did.
 pub fn patched_exec_ranges(map: &[u8]) -> Result<(Arch, Vec<(usize, usize)>)> {
+    let (ehdr, table) = section_table(map)?;
+    let arch = Arch::from_machine(ehdr.e_machine)
+        .ok_or_else(|| bald_error::unsupported("patched output has an unsupported ELF machine"))?;
+    if arch.is_32bit() {
+        return Err(bald_error::unsupported(
+            "32-bit incremental output patching is unsupported",
+        ));
+    }
+    let entry_size = std::mem::size_of::<Shdr>();
+    let mut ranges = Vec::new();
+    for bytes in table.chunks_exact(entry_size) {
+        let section: Shdr = bytemuck::pod_read_unaligned(bytes);
+        if section.sh_flags & SHF_EXECINSTR == 0 || section.sh_type == SHT_NOBITS {
+            continue;
+        }
+        let range_start = usize::try_from(section.sh_offset)
+            .context("patched output section offset does not fit in memory")?;
+        let range_end = section
+            .sh_offset
+            .checked_add(section.sh_size)
+            .and_then(|end| usize::try_from(end).ok())
+            .filter(|&end| end <= map.len())
+            .context("patched output has an invalid executable section range")?;
+        ranges.push((range_start, range_end));
+    }
+    Ok((arch, ranges))
+}
+
+/// The file ranges of the output sections that give their code sections
+/// --incremental slots: executable `.text*` ones (see
+/// `bald_layout_bin_names::incremental_pad_eligible`). A slot can only be
+/// trusted inside one; anywhere else the bytes after a section belong to
+/// whatever the layout put there.
+fn slotted_ranges(map: &[u8]) -> Result<Vec<Range<usize>>> {
+    let (ehdr, table) = section_table(map)?;
+    let entry_size = std::mem::size_of::<Shdr>();
+    let header = |index: usize| -> Option<Shdr> {
+        let bytes = table
+            .get(index.checked_mul(entry_size)?..)?
+            .get(..entry_size)?;
+        Some(bytemuck::pod_read_unaligned(bytes))
+    };
+    let shstrndx = match ehdr.e_shstrndx {
+        SHN_XINDEX => header(0).map_or(0, |first| first.sh_link as usize),
+        index => usize::from(index),
+    };
+    let names = header(shstrndx)
+        .and_then(|strtab| {
+            let start = usize::try_from(strtab.sh_offset).ok()?;
+            let end = start.checked_add(usize::try_from(strtab.sh_size).ok()?)?;
+            map.get(start..end)
+        })
+        .context("patched output has no section-name table")?;
+    let mut ranges = Vec::new();
+    for bytes in table.chunks_exact(entry_size) {
+        let section: Shdr = bytemuck::pod_read_unaligned(bytes);
+        let name = names.get(section.sh_name as usize..).unwrap_or_default();
+        if section.sh_flags & SHF_EXECINSTR != 0
+            && section.sh_type == SHT_PROGBITS
+            && name.starts_with(b".text")
+            && let Ok(start) = usize::try_from(section.sh_offset)
+            && let Some(end) = usize::try_from(section.sh_size)
+                .ok()
+                .and_then(|size| start.checked_add(size))
+        {
+            ranges.push(start..end);
+        }
+    }
+    Ok(ranges)
+}
+
+/// A patch that writes or fills a section's slot past its size must stay
+/// inside a slotted output section: elsewhere no slot was laid out, and the
+/// bytes there are a neighbour's.
+fn check_slot(slotted: &[Range<usize>], slot: &Range<usize>) -> Result<()> {
+    if slotted
+        .iter()
+        .any(|range| range.start <= slot.start && slot.end <= range.end)
+    {
+        Ok(())
+    } else {
+        anyhow::bail!("a patched section's slot lies outside the code sections given slots")
+    }
+}
+
+/// An already-written output's ELF header and section-header table.
+fn section_table(map: &[u8]) -> Result<(Ehdr, &[u8])> {
     let header_bytes = map
         .get(..usize::try_from(EHDR_SIZE).expect("ELF header size fits usize"))
         .context("patched output has a truncated ELF header")?;
@@ -19,13 +109,6 @@ pub fn patched_exec_ranges(map: &[u8]) -> Result<(Arch, Vec<(usize, usize)>)> {
         || ehdr.e_ident[6] != EV_CURRENT
     {
         anyhow::bail!("patched output is not a supported 64-bit ELF file");
-    }
-    let arch = Arch::from_machine(ehdr.e_machine)
-        .ok_or_else(|| bald_error::unsupported("patched output has an unsupported ELF machine"))?;
-    if arch.is_32bit() {
-        return Err(bald_error::unsupported(
-            "32-bit incremental output patching is unsupported",
-        ));
     }
     let entry_size = std::mem::size_of::<Shdr>();
     if ehdr.e_shoff == 0 || usize::from(ehdr.e_shentsize) != entry_size {
@@ -58,24 +141,7 @@ pub fn patched_exec_ranges(map: &[u8]) -> Result<(Arch, Vec<(usize, usize)>)> {
     let table = map
         .get(start..end)
         .context("patched output has a truncated section-header table")?;
-
-    let mut ranges = Vec::new();
-    for bytes in table.chunks_exact(entry_size) {
-        let section: Shdr = bytemuck::pod_read_unaligned(bytes);
-        if section.sh_flags & SHF_EXECINSTR == 0 || section.sh_type == SHT_NOBITS {
-            continue;
-        }
-        let range_start = usize::try_from(section.sh_offset)
-            .context("patched output section offset does not fit in memory")?;
-        let range_end = section
-            .sh_offset
-            .checked_add(section.sh_size)
-            .and_then(|end| usize::try_from(end).ok())
-            .filter(|&end| end <= map.len())
-            .context("patched output has an invalid executable section range")?;
-        ranges.push((range_start, range_end));
-    }
-    Ok((arch, ranges))
+    Ok((ehdr, table))
 }
 
 /// Native output bounds proven against the mapped file used for patching.
@@ -251,6 +317,14 @@ pub fn validate_patch_plan<'a>(
 
     let mut destinations = Vec::<Range<usize>>::new();
     let mut operations = Vec::new();
+    // Read only when some section is patched past its size.
+    let mut slotted: Option<Vec<Range<usize>>> = None;
+    let mut check_slot = |slot: Range<usize>| -> Result<()> {
+        if slotted.is_none() {
+            slotted = Some(slotted_ranges(map)?);
+        }
+        check_slot(slotted.as_deref().unwrap_or_default(), &slot)
+    };
     for patch_file in &plan.files {
         for section in &patch_file.secs {
             match &section.mode {
@@ -275,6 +349,9 @@ pub fn validate_patch_plan<'a>(
                     let owned_len = size.max(zero_to);
                     let owned_end =
                         checked_end(output_offset, owned_len, map.len(), "patch slot range")?;
+                    if zero_to > size {
+                        check_slot(output_offset..owned_end)?;
+                    }
                     if owned_len > 0 {
                         destinations.push(output_offset..owned_end);
                     }
@@ -326,6 +403,9 @@ pub fn validate_patch_plan<'a>(
                         map.len(),
                         "patch slot range",
                     )?;
+                    if zero_to > size {
+                        check_slot(output_offset..owned_end)?;
+                    }
                     if owned_end > output_offset {
                         destinations.push(output_offset..owned_end);
                     }
@@ -418,6 +498,7 @@ pub fn validate_patch_plan<'a>(
                         patch_file.data.len(),
                         "resized patch input range",
                     )?;
+                    check_slot(output_offset..slot_end)?;
                     if slot > 0 {
                         destinations.push(output_offset..slot_end);
                     }

@@ -133,6 +133,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     let relocatable = opts.relocatable;
     let scripted = opts.script.is_some();
     let build_id = opts.build_id;
+    let incremental = core_options.incremental;
     ordering::sort_init_priority(
         files,
         // A `-r` merging by name sorts the priorities it merged.
@@ -154,6 +155,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         deletions,
         &mut outsecs,
         &mut placements,
+        incremental,
     );
     // Data compression must not suppress profile-guided code locality.
     if !opts.balanced_order.orders_code() {
@@ -171,6 +173,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             deletions,
             &mut outsecs,
             &mut placements,
+            incremental,
         )?;
     }
     if opts.balanced_order.enabled() && !relocatable {
@@ -198,6 +201,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             &mut outsecs.secs,
             &mut script_plans,
             &link_order_inputs,
+            incremental,
         )?;
         if let Some(path) = opts.print_symbol_order {
             bald_layout_bin_order::write_symbol_order(
@@ -218,6 +222,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         deletions,
         &mut outsecs,
         &mut placements,
+        incremental,
     );
     let link_order_targets = ordering::apply_link_order(
         diagnostics,
@@ -227,6 +232,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &link_order_inputs,
         &mut outsecs,
         &mut placements,
+        incremental,
     );
     if !relocatable {
         let merge = opts.arm_merge_exidx;

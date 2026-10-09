@@ -38,6 +38,10 @@ pub(super) fn movable(file: &FileRef<'_>, section: usize, output: &OutputSection
         && !fixed(&output.name)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "placement keeps phase state and independent policies explicit"
+)]
 pub fn place(
     wanted: &mut [InputSectionId],
     files: &[FileRef],
@@ -46,9 +50,17 @@ pub fn place(
     outsecs: &mut [OutputSection],
     plans: &mut [ScriptSecPlan],
     link_order_inputs: &[InputSectionId],
+    incremental: bool,
 ) -> Result<()> {
     if plans.is_empty() {
-        bald_layout_bin_order::place_first(wanted, files, deletions, placements, outsecs);
+        bald_layout_bin_order::place_first(
+            wanted,
+            files,
+            deletions,
+            placements,
+            outsecs,
+            incremental,
+        );
         return Ok(());
     }
     let ranks: FxHashMap<_, _> = wanted
@@ -78,7 +90,14 @@ pub fn place(
                 .is_some_and(|out| !planned.contains(&out))
         })
         .collect();
-    bald_layout_bin_order::place_first(&orphans, files, deletions, placements, outsecs);
+    bald_layout_bin_order::place_first(
+        &orphans,
+        files,
+        deletions,
+        placements,
+        outsecs,
+        incremental,
+    );
     let positions: FxHashMap<_, _> = plans
         .iter()
         .flat_map(|plan| {

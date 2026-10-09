@@ -280,8 +280,9 @@ pub(super) fn bin<'link>(
                 out_sec: idx.into(),
                 offset: osec.size,
             };
+            // Its output section's name (under `--unique`, not `name`).
             let advance = if opts.incremental
-                && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, name)
+                && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, &osec.name)
             {
                 incremental_slot(sec_size)
             } else {

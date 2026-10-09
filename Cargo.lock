@@ -2366,6 +2366,7 @@ dependencies = [
  "bald-call-graph-types",
  "bald-elf",
  "bald-input-types",
+ "bald-layout-bin-names",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-output-io",

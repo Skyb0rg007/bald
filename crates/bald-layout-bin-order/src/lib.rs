@@ -22,6 +22,7 @@ pub fn place_first(
     deletions: &Deletions,
     placements: &mut [&mut [Placement]],
     outsecs: &mut [OutputSection],
+    incremental: bool,
 ) {
     let mut rank: FxHashMap<InputSectionId, usize> = FxHashMap::default();
     let mut touched: Vec<OutputSectionId> = Vec::new();
@@ -64,32 +65,55 @@ pub fn place_first(
                 section,
             )
         });
-        outsecs[out_idx.index()].size = lay_out(
+        let output = &outsecs[out_idx.index()];
+        let size = lay_out(
             files,
             deletions,
             placements,
             list.iter().map(|&(_, section)| section),
+            incremental.then_some(&output.name[..]),
         );
+        outsecs[out_idx.index()].size = size;
     }
 }
 
 /// Lay `sections` out back to back in this order, returning the total size.
+/// `slots` is the output section's name in an --incremental link: its code
+/// sections then advance by their slot, as the first layout gave them, so
+/// a later patch's slot tail is still theirs alone.
 pub fn lay_out(
     files: &[FileRef],
     deletions: &Deletions,
     placements: &mut [&mut [Placement]],
     sections: impl IntoIterator<Item = InputSectionId>,
+    slots: Option<&[u8]>,
 ) -> u64 {
     let mut size = 0u64;
     for section in sections {
-        let (sec_size, a) =
-            files[section.file().index()].section_geometry(section.section().index());
+        let file = &files[section.file().index()];
+        let (sec_size, a) = file.section_geometry(section.section().index());
         let sec_size = sec_size - deletions.total(section);
         size = align_up(size, a);
         placements[section.file().index()][section.section().index()].offset = size;
-        size += sec_size;
+        size += match slots {
+            Some(name) => {
+                let header = &file.sections[section.section().index()];
+                slot_advance(header.sh_type, header.sh_flags, name, sec_size)
+            }
+            None => sec_size,
+        };
     }
     size
+}
+
+/// How far an --incremental layout advances past a section of `size` bytes
+/// in the output section `out_name`: its slot when it gets one.
+pub fn slot_advance(sh_type: u32, sh_flags: u64, out_name: &[u8], size: u64) -> u64 {
+    if bald_layout_bin_names::incremental_pad_eligible(sh_type, sh_flags, out_name) {
+        bald_layout_bin_names::incremental_slot(size)
+    } else {
+        size
+    }
 }
 
 #[repr(C)]

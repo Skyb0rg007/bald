@@ -6,7 +6,9 @@ use bald_call_graph_sort as cgsort;
 use bald_call_graph_types::NamedCallGraphEdge;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_names::{InitPriority, init_priority};
-use bald_layout_bin_order::{collect_call_graph, lay_out, place_first, write_symbol_order};
+use bald_layout_bin_order::{
+    collect_call_graph, lay_out, place_first, slot_advance, write_symbol_order,
+};
 use bald_layout_bin_script::splitmix64;
 use bald_layout_merge_types::{LinkOrderTarget, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
@@ -77,11 +79,13 @@ pub fn sort_init_priority(
             // Stable by construction: ties (same priority) keep command-line /
             // section order via the (prio, file, shndx) key.
             contribs.sort_by_key(|&(section, prio)| (prio, section));
+            // No code goes here: nothing takes a slot.
             outsecs.secs[output_section.index()].size = lay_out(
                 files,
                 deletions,
                 placements,
                 contribs.iter().map(|&(section, _)| section),
+                None,
             );
         }
     }
@@ -102,6 +106,7 @@ pub fn apply_symbol_order(
     deletions: &Deletions,
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
+    incremental: bool,
 ) {
     // `--symbol-ordering-file`: the sections defining the named symbols go
     // first in their output section, in the order the file lists them;
@@ -135,6 +140,7 @@ pub fn apply_symbol_order(
             deletions,
             &mut placements[..],
             &mut outsecs.secs,
+            incremental,
         );
     }
 }
@@ -156,6 +162,7 @@ pub fn apply_call_graph_order(
     deletions: &Deletions,
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
+    incremental: bool,
 ) -> Result<()> {
     // Call-graph ordering. The objects of a profiled build carry the
     // measured call counts in `.llvm.call-graph-profile`; a build without a
@@ -220,6 +227,7 @@ pub fn apply_call_graph_order(
                 deletions,
                 &mut placements[..],
                 &mut outsecs.secs,
+                incremental,
             );
         }
     }
@@ -239,6 +247,7 @@ pub fn apply_section_order(
     deletions: &Deletions,
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
+    incremental: bool,
 ) {
     // `--reverse-sections` / `--shuffle-sections`: deliberately disturb
     // the order of input sections inside their output section, which is how
@@ -324,17 +333,24 @@ pub fn apply_section_order(
                     }),
                     bald_args_elf::SectionOrder::Input => {}
                 }
-                outsecs.secs[output_section.index()].size = lay_out(
+                let output = &outsecs.secs[output_section.index()];
+                let size = lay_out(
                     files,
                     deletions,
                     placements,
                     list.iter().map(|&(_, section)| section),
+                    incremental.then_some(&output.name[..]),
                 );
+                outsecs.secs[output_section.index()].size = size;
             }
         }
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "link ordering keeps phase state and independent policies explicit"
+)]
 pub fn apply_link_order(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
@@ -343,6 +359,7 @@ pub fn apply_link_order(
     link_order_inputs: &[InputSectionId],
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
+    incremental: bool,
 ) -> Vec<LinkOrderTarget> {
     // SHF_LINK_ORDER: the flag says this section's place in the output
     // must follow the place of the section its sh_link names. That is how
@@ -459,12 +476,20 @@ pub fn apply_link_order(
             }
             keyed.par_sort_unstable();
             // `lay_out`, with each section's (cold) header read in parallel.
+            let output_name = &outsecs.secs[out_idx.index()].name;
             let geometry: Vec<(u64, u64)> = keyed
                 .par_iter()
                 .map(|&(_, _, section)| {
-                    let (size, align) =
-                        files[section.file().index()].section_geometry(section.section().index());
-                    (size - deletions.total(section), align)
+                    let file = &files[section.file().index()];
+                    let (size, align) = file.section_geometry(section.section().index());
+                    let size = size - deletions.total(section);
+                    let header = &file.sections[section.section().index()];
+                    let advance = if incremental {
+                        slot_advance(header.sh_type, header.sh_flags, output_name, size)
+                    } else {
+                        size
+                    };
+                    (advance, align)
                 })
                 .collect();
             let mut size = 0u64;
