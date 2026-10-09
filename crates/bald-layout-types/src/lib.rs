@@ -45,6 +45,9 @@ pub enum GotEntry {
     Addr(GotTarget),
     /// The symbol's TP-relative offset (initial-exec, GOTTPOFF).
     TpOff(GotTarget),
+    /// That offset negated, for i386 code that subtracts it from the
+    /// thread pointer (R_386_TLS_IE_32, filled by R_386_TLS_TPOFF32).
+    NegTpOff(GotTarget),
     /// tls_index for general-dynamic __tls_get_addr calls (shared libraries).
     TlsIndex(GotTarget),
     /// tls_index for local-dynamic: module id + offset 0 (one per module).
@@ -59,7 +62,7 @@ impl GotEntry {
     /// word for an address or a TP offset, two for the pairs.
     fn size(self, word: u64) -> u64 {
         match self {
-            GotEntry::Addr(_) | GotEntry::TpOff(_) => word,
+            GotEntry::Addr(_) | GotEntry::TpOff(_) | GotEntry::NegTpOff(_) => word,
             GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) => word * 2,
         }
     }

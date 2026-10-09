@@ -1486,3 +1486,215 @@ fn i386_calls_to_preemptible_exports_go_through_the_plt() {
         assert_eq!(run(&exe).status.code(), Some(expected), "{options:?}");
     }
 }
+
+/// Each TLS form gives the code the offset the way it uses it: `@ntpoff`
+/// negative and `@tpoff` positive (local-exec), a `@gottpoff` slot negated
+/// and a `@gotntpoff` one not (initial-exec, R_386_TLS_TPOFF32 and
+/// R_386_TLS_TPOFF in a library). An executable relaxes `@indntpoff`, an
+/// absolute slot address, to local-exec, and the base-register GD form with
+/// its `nop` as GNU ld does; a library refuses both absolute forms, as lld
+/// does.
+#[test]
+#[cfg(unix)]
+fn i386_tls_offsets_take_the_sign_the_code_expects() {
+    if !tools() || glibc32().is_none() {
+        eprintln!("skipping: needs 32-bit x86 glibc");
+        return;
+    }
+    let t = T::new();
+    let programs = [
+        ("offsets.s", TLS_OFFSETS),
+        ("indntpoff.s", TLS_INDNTPOFF),
+        ("gdbase.s", TLS_GD_BASE),
+    ];
+    for (name, source) in programs {
+        for mode in ["-pie", "-no-pie", "-static"] {
+            let exe = driver_with_bald(&t, "gcc", name, source, &[mode], &[]).expect("cc -m32");
+            assert_eq!(run(&exe).status.code(), Some(0), "{name} {mode}");
+        }
+    }
+
+    // A library's own thread-local, through both initial-exec slots.
+    let src = t.path("ielib.s");
+    std::fs::write(&src, TLS_LIBRARY_IE).expect("write");
+    let obj = t.path("ielib.o");
+    object32(&src, &obj, &[]);
+    let lib = t.path("libie.so");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-m", "elf_i386", "-shared", "-o"])
+        .arg(&lib)
+        .arg(&obj)
+        .output()
+        .expect("run bald");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let records = readelf_clean(&["-r", "-W"], &lib);
+    assert!(records.contains("R_386_TLS_TPOFF32"), "{records}");
+    let exe = driver_with_bald(
+        &t,
+        "gcc",
+        "iemain.c",
+        "int getx(void);\nint main(void) { return getx() == 42 ? 0 : 1; }\n",
+        &[],
+        &[&lib],
+    )
+    .expect("cc -m32");
+    assert_eq!(run(&exe).status.code(), Some(0));
+
+    for (name, source, message) in [
+        (
+            "le.s",
+            ".section .tdata,\"awT\",@progbits\n.globl tv\ntv: .long 77\n\
+             .text\n.globl getle\ngetle: movl %gs:tv@ntpoff, %eax\nret\n",
+            "R_386_TLS_LE against `tv` cannot be used with -shared",
+        ),
+        (
+            "ie.s",
+            TLS_INDNTPOFF,
+            "R_386_TLS_IE against `tz` cannot be used in a position-independent output",
+        ),
+    ] {
+        let src = t.path(name);
+        std::fs::write(&src, source).expect("write");
+        let obj = src.with_extension("o");
+        object32(&src, &obj, &[]);
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", "elf_i386", "-shared", "-o"])
+            .arg(t.path("refused.so"))
+            .arg(&obj)
+            .output()
+            .expect("run bald");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains(message),
+            "{name}: {stderr}"
+        );
+    }
+}
+
+/// Stores 7 with `@ntpoff` and reads it back with `@tpoff` and `@gottpoff`,
+/// then reads a local with `@gotntpoff`; exits with the failing check.
+const TLS_OFFSETS: &str = r#"
+	.section .tbss,"awT",@nobits
+	.globl x
+	.align 4
+x:	.zero 4
+	.section .tdata,"awT",@progbits
+	.align 4
+y:	.long 0x1234
+	.text
+	.globl main
+	.type main,@function
+main:
+	pushl %ebx
+	call 1f
+1:	popl %ebx
+	addl $_GLOBAL_OFFSET_TABLE_+[.-1b], %ebx
+	# store 7 via LE (ntpoff)
+	movl $7, %gs:x@ntpoff
+	# read via LE_32 (@tpoff): addr = tp - tpoff
+	movl %gs:0, %eax
+	subl $x@tpoff, %eax
+	movl (%eax), %ecx
+	cmpl $7, %ecx
+	jne bad1
+	# read via IE_32 (@gottpoff): addr = tp - GOT[x]
+	movl %gs:0, %eax
+	subl x@gottpoff(%ebx), %eax
+	movl (%eax), %ecx
+	cmpl $7, %ecx
+	jne bad2
+	# read y via gotntpoff
+	movl y@gotntpoff(%ebx), %eax
+	movl %gs:(%eax), %ecx
+	cmpl $0x1234, %ecx
+	jne bad3
+	xorl %eax,%eax
+	popl %ebx
+	ret
+bad1: movl $1,%eax; popl %ebx; ret
+bad2: movl $2,%eax; popl %ebx; ret
+bad3: movl $3,%eax; popl %ebx; ret
+	.section .note.GNU-stack,"",@progbits
+"#;
+
+/// Reads a thread-local through its `@indntpoff` slot address.
+const TLS_INDNTPOFF: &str = r#"
+	.section .tdata,"awT",@progbits
+	.globl tz
+	.align 4
+tz: .long 31
+	.text
+	.globl main
+	.type main,@function
+main:
+	movl tz@indntpoff, %eax
+	movl %gs:(%eax), %eax
+	subl $31, %eax
+	ret
+	.section .note.GNU-stack,"",@progbits
+"#;
+
+/// The base-register general-dynamic form (`leal x@tlsgd(%ebx)`, the call
+/// and a `nop`) and a local-dynamic one.
+const TLS_GD_BASE: &str = r#"
+	.section .tdata,"awT",@progbits
+	.globl tx
+	.align 4
+tx: .long 55
+ty: .long 66
+	.text
+	.globl main
+	.type main,@function
+main:
+	pushl %ebx
+	pushl %esi
+	subl $8,%esp
+	call 1f
+1:	popl %ebx
+	addl $_GLOBAL_OFFSET_TABLE_+[.-1b], %ebx
+	leal tx@tlsgd(%ebx), %eax
+	call ___tls_get_addr@PLT
+	nop
+	movl (%eax), %esi
+	leal ty@tlsldm(%ebx), %eax
+	call ___tls_get_addr@PLT
+	movl ty@dtpoff(%eax), %eax
+	addl %esi, %eax
+	subl $121, %eax
+	addl $8,%esp
+	popl %esi
+	popl %ebx
+	ret
+	.section .note.GNU-stack,"",@progbits
+"#;
+
+/// A library reading its own thread-local through a `@gottpoff` slot and a
+/// `@gotntpoff` one: 42 if they agree.
+const TLS_LIBRARY_IE: &str = r#"
+	.section .tdata,"awT",@progbits
+	.align 4
+	.zero 8
+loc: .long 42
+	.text
+	.globl getx
+	.type getx,@function
+getx:
+	pushl %ebx
+	call 1f
+1:	popl %ebx
+	addl $_GLOBAL_OFFSET_TABLE_+[.-1b], %ebx
+	movl %gs:0, %eax
+	subl loc@gottpoff(%ebx), %eax
+	movl (%eax), %eax
+	movl loc@gotntpoff(%ebx), %ecx
+	cmpl %gs:(%ecx), %eax
+	je 2f
+	movl $0, %eax
+2:	popl %ebx
+	ret
+	.section .note.GNU-stack,"",@progbits
+"#;

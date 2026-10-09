@@ -117,7 +117,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
             GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex => word
                 .checked_mul(2)
                 .context("GOT TLS-index width overflows usize")?,
-            GotEntry::Addr(_) | GotEntry::TpOff(_) => word,
+            GotEntry::Addr(_) | GotEntry::TpOff(_) | GotEntry::NegTpOff(_) => word,
         };
         let offset = usize::try_from(got_offset).context("GOT entry offset exceeds usize")?;
         let end = offset
@@ -162,6 +162,15 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                         output,
                         output_offset(),
                         target_value(target).wrapping_sub(layout.tp_addr),
+                    );
+                }
+            }
+            GotEntry::NegTpOff(target) => {
+                if !(layout.shared || dynamic_target(target)) {
+                    put(
+                        output,
+                        output_offset(),
+                        layout.tp_addr.wrapping_sub(target_value(target)),
                     );
                 }
             }

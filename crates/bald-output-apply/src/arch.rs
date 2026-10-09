@@ -16,7 +16,7 @@ use bald_elf_abi::Rela;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::GotEntry;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
-use bald_reloc::got_target;
+use bald_reloc::{got_target, interposable_gidx};
 use bald_resolve_types::Resolution;
 
 use crate::{aarch64, i386, reloc_err};
@@ -189,7 +189,19 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
     // The GOT-relative forms name a slot allocated during the scan.
     let got_slot = match input.rtype {
         R_386_GOT32 | R_386_GOT32X => Some(slot_of(GotEntry::Addr)?),
-        R_386_TLS_IE | R_386_TLS_IE_32 | R_386_TLS_GOTIE => Some(slot_of(GotEntry::TpOff)?),
+        // An executable relaxes `@indntpoff` to local-exec for its own
+        // thread-local, as the scan decided: no slot.
+        R_386_TLS_IE
+            if !input.layout.shared
+                && input.layout.dynamic.as_ref().is_none_or(|dynamic| {
+                    let preemptible = dynamic.preemptible;
+                    interposable_gidx(input.obj, input.resolution, preemptible, target_id).is_none()
+                }) =>
+        {
+            None
+        }
+        R_386_TLS_IE | R_386_TLS_GOTIE => Some(slot_of(GotEntry::TpOff)?),
+        R_386_TLS_IE_32 => Some(slot_of(GotEntry::NegTpOff)?),
         R_386_TLS_GD | R_386_TLS_GD_32 => Some(slot_of(GotEntry::TlsIndex)?),
         R_386_TLS_LDM | R_386_TLS_LDM_32 => {
             Some(input.layout.got_addr + input.layout.got.offset_of(GotEntry::TlsLdIndex)?)

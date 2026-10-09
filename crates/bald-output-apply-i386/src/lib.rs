@@ -137,8 +137,11 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
             write32(dst, off, v as u32);
         }
         // Local-exec TLS: the variable's offset from the thread pointer,
-        // which on i386 (variant 2) is negative.
-        R_386_TLS_LE | R_386_TLS_LE_32 => write32(dst, off, (s + a - tp) as u32),
+        // which on i386 (variant 2) is negative (`@ntpoff`), or that offset
+        // negated, for code that subtracts it from the thread pointer
+        // (`@tpoff`).
+        R_386_TLS_LE => write32(dst, off, (s + a - tp) as u32),
+        R_386_TLS_LE_32 => write32(dst, off, (tp - s - a) as u32),
         // Local-dynamic offset within this module's TLS block. i386 keeps
         // every local-dynamic sequence, so this is always the DTP offset.
         R_386_TLS_LDO_32 => write32(dst, off, (s + a - tls_base) as u32),
@@ -148,6 +151,12 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         R_386_TLS_IE_32 | R_386_TLS_GOTIE => {
             let v = slot("R_386_TLS_IE_32")? - got + a;
             write32(dst, off, v as u32);
+        }
+        // Without a slot, an executable's own thread-local: the load of the
+        // offset becomes the offset itself (local-exec), as with GNU ld.
+        R_386_TLS_IE if got_slot.is_none() => {
+            ie_to_le(dst, off).ok_or_else(|| err("is not in a movl or addl GNU ld relaxes"))?;
+            write32(dst, off, (s + a - tp) as u32);
         }
         R_386_TLS_IE => {
             let v = slot("R_386_TLS_IE")? + a;
@@ -170,6 +179,29 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         }
     }
     Ok(())
+}
+
+/// Rewrite the instruction whose `@indntpoff` field is at `off` to take an
+/// immediate: `movl x@indntpoff, %eax` (a1), `movl x@indntpoff, %reg`
+/// (8b /r) or `addl x@indntpoff, %reg` (03 /r) become `movl $x, %eax` (b8),
+/// `movl $x, %reg` (c7 /0) and `addl $x, %reg` (81 /0), of the same length.
+fn ie_to_le(dst: &mut [u8], off: usize) -> Option<()> {
+    if off >= 1 && dst[off - 1] == 0xa1 {
+        dst[off - 1] = 0xb8;
+        return Some(());
+    }
+    let (opcode, modrm) = (*dst.get(off.checked_sub(2)?)?, dst[off - 1]);
+    // An absolute disp32 operand: mod 00, r/m 101.
+    if modrm & 0xc7 != 0x05 {
+        return None;
+    }
+    dst[off - 2] = match opcode {
+        0x8b => 0xc7,
+        0x03 => 0x81,
+        _ => return None,
+    };
+    dst[off - 1] = 0xc0 | (modrm >> 3 & 7);
+    Some(())
 }
 
 /// How many bytes a type writes, for the bounds check on a relocation near

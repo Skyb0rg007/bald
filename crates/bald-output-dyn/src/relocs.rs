@@ -274,8 +274,15 @@ fn write_tls(
     for &(entry, got_offset) in &layout.got.entries {
         let address = layout.got_addr + got_offset;
         match entry {
-            GotEntry::TpOff(target) => {
-                let relocation_type = r_tpoff64(layout.arch) as u64;
+            GotEntry::TpOff(target) | GotEntry::NegTpOff(target) => {
+                // i386's negated slot has its own type, and the loader adds
+                // the block's offset where it subtracts it for the other.
+                let negated = matches!(entry, GotEntry::NegTpOff(_));
+                let relocation_type = if negated {
+                    u64::from(bald_elf::R_386_TLS_TPOFF32)
+                } else {
+                    r_tpoff64(layout.arch) as u64
+                };
                 if let Some(symbol) =
                     dynamic_symbol(target, resolution, dynamic.preemptible, dynamic.dynsym_map)
                 {
@@ -295,9 +302,10 @@ fn write_tls(
                         Rela {
                             r_offset: address,
                             r_info: relocation_type,
-                            r_addend: target_value(target, resolution, layout.values)
+                            r_addend: (target_value(target, resolution, layout.values)
                                 .wrapping_sub(tls_base)
-                                as i64,
+                                as i64)
+                                .wrapping_mul(if negated { -1 } else { 1 }),
                         },
                     )?;
                 }

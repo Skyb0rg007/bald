@@ -659,8 +659,13 @@ Linux it adjusts those processes; Bald's own environment is unchanged.
 `.rel.dyn`/`.rel.plt` with in-place addends, `-r`, `--emit-relocs`,
 `-z pack-relative-relocs` (4-byte RELR words) and linker scripts. TLS covers
 LE, IE, GD and LD; executables relax GD/LD to LE in both the
-`call ___tls_get_addr@PLT` and `-fno-plt` forms (static links need no
-`___tls_get_addr`); shared libraries keep them. `R_386_SIZE32` is the
+`call ___tls_get_addr@PLT` (with the SIB `lea`, or the base-register one and
+its `nop`) and `-fno-plt` forms (static links need no `___tls_get_addr`);
+shared libraries keep them. `@gottpoff` (`R_386_TLS_IE_32`) slots hold the
+negated offset (`R_386_TLS_TPOFF32`); an executable relaxes `@indntpoff`
+(`R_386_TLS_IE`) to local-exec for its own thread-local, as GNU ld and lld do,
+and a PIC output refuses it otherwise. `R_386_TLS_LE`/`LE_32` are refused in
+a shared library, as by lld (GNU ld emits a dynamic `R_386_TLS_TPOFF`). `R_386_SIZE32` is the
 symbol's size, or a dynamic `R_386_SIZE32` when the loader binds the symbol,
 as on x86-64 (GNU ld; lld 18 has no SIZE32). `R_386_GOT32`/`GOT32X` without
 a base register is the slot's absolute address, refused in PIC output as by

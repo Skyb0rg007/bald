@@ -17,6 +17,9 @@ pub enum Call {
     /// `call ___tls_get_addr@PLT` (e8 rel32), after a 7-byte GD `lea`
     /// (`8d 04 1d`) or a 6-byte LD `lea` (`8d 83`).
     Direct,
+    /// `call ___tls_get_addr@PLT` and a `nop`, after a 6-byte GD `lea` of
+    /// `x@tlsgd(%reg)`: the psABI's other 12-byte GD form.
+    DirectNop,
     /// `call *___tls_get_addr@GOT(%ebx)` (ff 93 disp32), after a 6-byte
     /// `lea` (`8d 83`) — `-fno-plt` code.
     Indirect,
@@ -51,15 +54,19 @@ pub fn relaxable(sec: &[u8], relas: &[Rela], index: usize) -> Option<Call> {
                 .get(start + 1)
                 .is_some_and(|m| m & 0xf8 == 0x80 && m & 7 != 4)
     };
-    let lea_ok = match (gd, call) {
-        (true, Call::Direct) => off >= 3 && at(off - 3, &[0x8d, 0x04, 0x1d]),
-        _ => off >= 2 && base_lea(off - 2),
+    let call = match (gd, call) {
+        (true, Call::Direct) if off >= 3 && at(off - 3, &[0x8d, 0x04, 0x1d]) => call,
+        // GNU ld relaxes the base-register GD form only with the `nop`
+        // that pads it to the SIB form's length.
+        (true, Call::Direct) if off >= 2 && base_lea(off - 2) && at(off + 9, &[0x90]) => {
+            Call::DirectNop
+        }
+        (true, Call::Direct) => return None,
+        _ if off >= 2 && base_lea(off - 2) => call,
+        _ => return None,
     };
-    if !lea_ok {
-        return None;
-    }
     let call_ok = match call {
-        Call::Direct => at(off + 4, &[0xe8]) && next.r_offset == (off + 5) as u64,
+        Call::Direct | Call::DirectNop => at(off + 4, &[0xe8]) && next.r_offset == (off + 5) as u64,
         Call::Indirect => {
             let base = sec.get(off - 1).map_or(0, |m| m & 7);
             at(off + 4, &[0xff, 0x90 | base]) && next.r_offset == (off + 6) as u64
@@ -77,7 +84,7 @@ const LOAD_TP: [u8; 6] = [0x65, 0xa1, 0, 0, 0, 0];
 pub fn gd_to_le(dst: &mut [u8], off: usize, call: Call, tp_offset: i32) {
     let start = match call {
         Call::Direct => off - 3,
-        Call::Indirect => off - 2,
+        Call::DirectNop | Call::Indirect => off - 2,
     };
     dst[start..start + 6].copy_from_slice(&LOAD_TP);
     dst[start + 6..start + 8].copy_from_slice(&[0x81, 0xc0]); // add $imm32, %eax
@@ -91,7 +98,7 @@ pub fn ld_to_le(dst: &mut [u8], off: usize, call: Call, block_size: u32) {
     dst[start..start + 6].copy_from_slice(&LOAD_TP);
     match call {
         // sub $imm32, %eax (short form): 11 bytes in all.
-        Call::Direct => {
+        Call::Direct | Call::DirectNop => {
             dst[start + 6] = 0x2d;
             dst[start + 7..start + 11].copy_from_slice(&block_size.to_le_bytes());
         }

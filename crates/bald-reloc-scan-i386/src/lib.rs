@@ -76,7 +76,21 @@ impl RelocScan for I386 {
     ) -> Result<usize> {
         let shared = s.shared();
         match rtype {
-            R_386_NONE | R_386_GOTPC | R_386_TLS_LE | R_386_TLS_LE_32 | R_386_TLS_LDO_32 => {}
+            R_386_NONE | R_386_GOTPC | R_386_TLS_LDO_32 => {}
+            // A thread-local's offset from the thread pointer is known only
+            // in an executable: a library's TLS block goes wherever the
+            // loader puts it. lld refuses these; GNU ld would emit a
+            // dynamic R_386_TLS_TPOFF for the code to read.
+            R_386_TLS_LE | R_386_TLS_LE_32 if shared => {
+                return Err(bald_reloc_scan::pic_error(
+                    bald_elf_i386::rtype_name,
+                    s.cx.obj,
+                    rtype,
+                    s.si(),
+                    "cannot be used with -shared",
+                ));
+            }
+            R_386_TLS_LE | R_386_TLS_LE_32 => {}
             R_386_SIZE32 => out.size_word(s),
             // Relative to the PC, or to the GOT, which moves with the image
             // the same way. A PIC image cannot reach an absolute symbol
@@ -131,8 +145,28 @@ impl RelocScan for I386 {
                 out.got_address(s)
             }
             // Initial-exec: a GOT slot holding the TP-relative offset,
-            // filled by the loader for an imported thread-local.
-            R_386_TLS_IE | R_386_TLS_IE_32 | R_386_TLS_GOTIE => out.tp_offset(s),
+            // filled by the loader for an imported thread-local. `@indntpoff`
+            // names the slot by its absolute address, which a PIC image has
+            // not got: an executable's own thread-local relaxes to
+            // local-exec instead (GNU ld and lld), and lld refuses the rest.
+            R_386_TLS_IE if !shared && s.interposable().is_none() => {}
+            R_386_TLS_IE if s.cx.common.pic => {
+                return Err(bald_reloc_scan::pic_error(
+                    bald_elf_i386::rtype_name,
+                    s.cx.obj,
+                    rtype,
+                    s.si(),
+                    "cannot be used in a position-independent output",
+                ));
+            }
+            R_386_TLS_IE | R_386_TLS_GOTIE => out.tp_offset(s),
+            // `@gottpoff`: code subtracts the slot from the thread pointer,
+            // so it holds the offset negated.
+            R_386_TLS_IE_32 => out.slot(
+                GotEntry::NegTpOff(s.got_target()),
+                s.interposable(),
+                ImportKind::Tls,
+            ),
             // General dynamic: a two-word tls_index the loader fills,
             // read by __tls_get_addr.
             // An executable relaxes a local thread-local's sequence (and

@@ -94,7 +94,7 @@ pub fn configure_dynamic_flags(
         && got
             .entries
             .iter()
-            .any(|(entry, _)| matches!(entry, GotEntry::TpOff(_)))
+            .any(|(entry, _)| matches!(entry, GotEntry::TpOff(_) | GotEntry::NegTpOff(_)))
     {
         flags |= DF_STATIC_TLS;
     }

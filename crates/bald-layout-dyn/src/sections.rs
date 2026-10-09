@@ -313,7 +313,9 @@ fn count_tls_relocations(
     got.entries
         .iter()
         .map(|&(entry, _)| match entry {
-            GotEntry::TpOff(target) => u64::from(uses_dynsym(target) || shared),
+            GotEntry::TpOff(target) | GotEntry::NegTpOff(target) => {
+                u64::from(uses_dynsym(target) || shared)
+            }
             GotEntry::TlsIndex(target) => u64::from(loader) + u64::from(uses_dynsym(target)),
             GotEntry::TlsLdIndex => u64::from(loader),
             GotEntry::TlsDesc(_) => 1,
