@@ -1030,7 +1030,12 @@ image as they read GNU ld's (gdb resolves the same lines and breakpoints):
 the inputs' named function and data symbols (an external one only where
 resolution chose it), then the linker's own definitions, import thunks and
 `__imp_` slots. `-S` drops the DWARF, `-s` the symbol table too.
-lld-link-style links keep both with `/DEBUG:DWARF`. GNU ld's table also
+lld-link-style links apply `/DEBUG` values in order, as lld-link does:
+`/DEBUG` (`FULL`, `GHASH`, `NOGHASH`; `FASTLINK` warns and means `FULL`)
+writes a PDB and keeps the DWARF, `DWARF` keeps the DWARF and writes the
+symbol table, `SYMTAB` writes the symbol table, `NODWARF`/`NOSYMTAB` undo
+those, and `NONE` resets them all; `/PDB` without a PDB-writing `/DEBUG` is
+ignored. GNU ld's table also
 lists section and file symbols; bald's does not.
 
 GNU-style links define the symbols GNU ld's PE script and emulation do:

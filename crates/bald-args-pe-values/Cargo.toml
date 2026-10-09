@@ -1,0 +1,11 @@
+[package]
+name = "bald-args-pe-values"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-args-pe = { path = "../bald-args-pe" }
+
+[lints]
+workspace = true

@@ -42,7 +42,7 @@ pub fn optimization(state: &mut ParseState<'_>, explicit_ref: bool, explicit_icf
         // lld-link and link.exe: /OPT:REF unless /DEBUG, and /OPT:ICF with
         // REF. Bald's /INCREMENTAL keeps everything for later edits.
         if !explicit_ref {
-            state.elf_layout.gc_sections = !state.pe.debug && !state.pe.debug_dwarf;
+            state.elf_layout.gc_sections = !state.pe.debug_keep_sections;
         }
         if !explicit_icf && state.elf_layout.gc_sections {
             state.common.icf = IcfArg::All;

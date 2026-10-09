@@ -1,8 +1,10 @@
 //! MSVC/LLD-link spellings. Recognize known switches without stealing Unix paths.
 use anyhow::{Result, bail};
+use bald_args_diagnostics::Diagnostics;
+use bald_args_pe_values::{boolean, number, version_pair};
 use bald_args_state::ParseState;
 
-pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
+pub fn handle(arg: &str, state: &mut ParseState<'_>, diagnostics: &Diagnostics) -> Result<bool> {
     if matches!(arg, "--rsp-quoting=windows" | "--rsp-quoting=posix") {
         return Ok(true);
     }
@@ -72,40 +74,25 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
             })
         }
         "subsystem" => {
-            let value = required()?;
-            let (name, version) = value
-                .split_once(',')
-                .map_or((value, None), |(a, b)| (a, Some(b)));
-            // lld-link's names; DEFAULT leaves the subsystem to inference.
-            let lower = name.to_ascii_lowercase();
-            if !SUBSYSTEMS.contains(&lower.as_str()) {
-                bail!("unknown subsystem: {name}");
-            }
-            state.pe.subsystem = (lower != "default").then_some(lower);
+            let (name, version) = bald_args_pe_values::subsystem(required()?)?;
+            state.pe.subsystem = name;
             if let Some(version) = version {
-                state.pe.subsystem_version = version_pair(version)?;
+                state.pe.subsystem_version = version;
             }
         }
         "osversion" => state.pe.os_version = version_pair(required()?)?,
         "version" => state.pe.image_version = version_pair(required()?)?,
         "base" => state.common.image_base = Some(number(required()?)?),
         "stack" | "heap" => {
-            let value = required()?;
-            let (reserve, commit) = value
-                .split_once(',')
-                .map_or((value, None), |(a, b)| (a, Some(b)));
-            let reserve = number(reserve)?;
-            let commit = commit.map(number).transpose()?;
-            if key.eq_ignore_ascii_case("stack") {
-                state.pe.stack_reserve = reserve;
-                if let Some(commit) = commit {
-                    state.pe.stack_commit = commit;
-                }
+            let (reserve, commit) = bald_args_pe_values::size_pair(required()?)?;
+            let (reserve_field, commit_field) = if key.eq_ignore_ascii_case("stack") {
+                (&mut state.pe.stack_reserve, &mut state.pe.stack_commit)
             } else {
-                state.pe.heap_reserve = reserve;
-                if let Some(commit) = commit {
-                    state.pe.heap_commit = commit;
-                }
+                (&mut state.pe.heap_reserve, &mut state.pe.heap_commit)
+            };
+            *reserve_field = reserve;
+            if let Some(commit) = commit {
+                *commit_field = commit;
             }
         }
         "timestamp" => {
@@ -128,19 +115,9 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
                 state.pe.no_default_libraries = true;
             }
         }
-        "debug" => {
-            let value = value.unwrap_or("full");
-            if value.eq_ignore_ascii_case("none") {
-                state.pe.debug = false;
-                state.pe.pdb = None;
-            } else if matches!(value.to_ascii_lowercase().as_str(), "full" | "ghash") {
-                state.pe.debug = true;
-            } else if value.eq_ignore_ascii_case("dwarf") {
-                state.pe.debug_dwarf = true;
-            } else {
-                bail!("unsupported PE debug mode: {value}");
-            }
-        }
+        "debug" => bald_args_pe_values::debug(&mut state.pe, value, |message| {
+            diagnostics.warn(format_args!("{message}"))
+        })?,
         "wx" => state.common.fatal_warnings = boolean(value)?,
         "largeaddressaware" => state.pe.large_address_aware = Some(boolean(value)?),
         "cetcompat" => state.pe.cet_compat = boolean(value)?,
@@ -275,45 +252,3 @@ const SHARED_NAMES: &[&str] = &[
     "verbose",
     "version",
 ];
-
-/// The `/SUBSYSTEM` names lld-link accepts.
-const SUBSYSTEMS: &[&str] = &[
-    "boot_application",
-    "console",
-    "default",
-    "efi_application",
-    "efi_boot_service_driver",
-    "efi_rom",
-    "efi_runtime_driver",
-    "native",
-    "posix",
-    "windows",
-    "windowsce",
-    "xbox",
-];
-
-fn boolean(value: Option<&str>) -> Result<bool> {
-    match value.unwrap_or("yes").to_ascii_lowercase().as_str() {
-        "yes" => Ok(true),
-        "no" => Ok(false),
-        value => bail!("expected YES or NO, got {value}"),
-    }
-}
-
-pub(crate) fn number(value: &str) -> Result<u64> {
-    Ok(
-        if let Some(hex) = value
-            .strip_prefix("0x")
-            .or_else(|| value.strip_prefix("0X"))
-        {
-            u64::from_str_radix(hex, 16)?
-        } else {
-            value.parse()?
-        },
-    )
-}
-
-fn version_pair(value: &str) -> Result<(u16, u16)> {
-    let (major, minor) = value.split_once('.').unwrap_or((value, "0"));
-    Ok((major.parse()?, minor.parse()?))
-}

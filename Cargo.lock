@@ -316,8 +316,17 @@ dependencies = [
  "bald-args-parse-c",
  "bald-args-pe",
  "bald-args-pe-defaults",
+ "bald-args-pe-values",
  "bald-args-state",
  "bald-chroot",
+]
+
+[[package]]
+name = "bald-args-pe-values"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-pe",
 ]
 
 [[package]]

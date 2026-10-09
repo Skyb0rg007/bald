@@ -107,7 +107,7 @@ pub fn handle<'arg>(
             pe.function_pad_min = Some(match value {
                 // The machine's default, resolved once the machine is known.
                 None | Some("") => u32::MAX,
-                Some(text) => match crate::pe::number(text)
+                Some(text) => match bald_args_pe_values::number(text)
                     .ok()
                     .and_then(|n| u32::try_from(n).ok())
                 {
@@ -118,7 +118,7 @@ pub fn handle<'arg>(
         }
         "dependentloadflag" => {
             let text = value.unwrap_or("");
-            let parsed = crate::pe::number(text)
+            let parsed = bald_args_pe_values::number(text)
                 .ok()
                 .and_then(|n| u16::try_from(n).ok());
             match parsed {
@@ -222,9 +222,9 @@ pub fn handle<'arg>(
         }
         "aligncomm" => {
             let value = required()?;
-            let valid = value
-                .split_once(',')
-                .is_some_and(|(name, align)| !name.is_empty() && crate::pe::number(align).is_ok());
+            let valid = value.split_once(',').is_some_and(|(name, align)| {
+                !name.is_empty() && bald_args_pe_values::number(align).is_ok()
+            });
             if !valid {
                 bail!("/aligncomm: invalid argument: {value}");
             }

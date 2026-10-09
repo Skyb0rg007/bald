@@ -355,6 +355,78 @@ fn debug_directory_options_match_lld_link() {
     );
 }
 
+/// lld-link's /DEBUG values apply in turn: FULL (and NOGHASH, FASTLINK)
+/// writes a PDB and keeps DWARF, DWARF keeps DWARF and writes the symbol
+/// table, SYMTAB writes the symbol table, NODWARF and NOSYMTAB undo those,
+/// and NONE turns everything off.
+#[test]
+fn last_debug_option_decides_pdb_dwarf_and_symbol_table() {
+    if !tools() {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "dw.c",
+        "int main(void){ return 42; }\n",
+        &["-gdwarf"],
+    );
+    let facts = |image: &Path| {
+        let pdb = image.with_extension("pdb");
+        let facts = (
+            readobj(&["--sections"], image).contains(".debug_info"),
+            !readobj(&["--file-headers"], image).contains("SymbolCount: 0"),
+            pdb.exists(),
+        );
+        let _ = fs::remove_file(pdb);
+        facts
+    };
+    for (index, (options, expected)) in [
+        (&["/debug:dwarf", "/debug:none"][..], (false, false, false)),
+        (&["/debug:symtab", "/debug:none"][..], (false, false, false)),
+        (&["/debug:dwarf", "/debug"][..], (true, true, true)),
+        (&["/debug:dwarf,nosymtab"][..], (true, false, false)),
+        (&["/debug", "/debug:nodwarf"][..], (false, false, true)),
+        (&["/debug", "/debug:dwarf"][..], (true, true, true)),
+        (&["/debug:symtab"][..], (false, true, false)),
+        (&["/debug:noghash"][..], (true, false, true)),
+        (&["/debug:fastlink"][..], (true, false, true)),
+        (&["/pdb:x.pdb"][..], (false, false, false)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let out = t.path(&format!("d{index}.exe"));
+        let link = |mut command: Command| {
+            run(command
+                .args([
+                    "/nologo",
+                    "/nodefaultlib",
+                    "/entry:main",
+                    "/subsystem:console",
+                ])
+                .args(options)
+                .arg(format!("/out:{}", out.display()))
+                .arg(&object));
+            facts(&out)
+        };
+        assert_eq!(
+            link(bald_as_lld_link(t.dir.path())),
+            expected,
+            "{options:?}"
+        );
+        if has("lld-link") {
+            assert_eq!(
+                link(Command::new("lld-link")),
+                expected,
+                "lld-link {options:?}"
+            );
+        }
+    }
+    assert!(!t.path("x.pdb").exists());
+}
+
 /// /RELEASE writes the PE checksum; /Brepro replaces the timestamps with a
 /// hash of the image, the same for the same inputs.
 #[test]

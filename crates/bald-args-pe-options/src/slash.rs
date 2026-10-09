@@ -69,7 +69,7 @@ pub fn handle<'arg>(
     if !arg.starts_with(['/', '-']) {
         return Ok(false);
     }
-    let taken = if pe::handle(arg, state)? {
+    let taken = if pe::handle(arg, state, diagnostics)? {
         let key = arg[1..].split(':').next().unwrap_or("");
         flags.native_subsystem |= key.eq_ignore_ascii_case("subsystem");
         flags.explicit_os_version |= key.eq_ignore_ascii_case("osversion");
@@ -201,8 +201,12 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
     if state.pe.no_implib {
         state.pe.out_implib = None;
     }
+    // lld-link writes a PDB for /DEBUG[:FULL|GHASH|NOGHASH] only, and
+    // ignores /PDB otherwise.
     if state.pe.debug && state.pe.pdb.is_none() {
         state.pe.pdb = Some(state.common.output.with_extension("pdb"));
+    } else if state.pe.lld_link && !state.pe.debug {
+        state.pe.pdb = None;
     }
     // lld-link: a map without a file name goes beside the output, as `.map`.
     for map in [&mut state.pe.lld_map, &mut state.pe.map]

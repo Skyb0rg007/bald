@@ -86,7 +86,7 @@ pub fn finish<'link>(
         None if pe_args.lld_link => inferred_subsystem.context("subsystem must be defined")?,
         None => SUBSYSTEM_CONSOLE,
     };
-    // GNU ld keeps DWARF unless stripping; lld-link with /DEBUG:DWARF.
+    // GNU ld keeps DWARF unless stripping; lld-link with /DEBUG.
     if if pe_args.lld_link {
         pe_args.debug_dwarf
     } else {
@@ -293,9 +293,9 @@ pub fn finish<'link>(
         // lld-link's: on for x86 unless MinGW (GNU ld writes no table).
         safe_seh: i386 && pe_args.lld_link && pe_args.safe_seh.unwrap_or(true),
         gnu_symbols: !pe_args.lld_link,
-        // GNU ld's unless `-s`; lld-link's with /DEBUG:DWARF.
+        // GNU ld's unless `-s`; lld-link's with /DEBUG:DWARF or SYMTAB.
         coff_symbols: if pe_args.lld_link {
-            pe_args.debug_dwarf
+            pe_args.debug_symtab
         } else {
             !strip_all
         },

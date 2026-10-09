@@ -23,9 +23,15 @@ pub struct PeArgs {
     pub lto_cache: Option<PathBuf>,
     pub machine: Option<u16>,
     pub timestamp: u32,
+    /// lld-link's /DEBUG[:FULL|GHASH|NOGHASH]: write a PDB.
     pub debug: bool,
-    /// `/DEBUG:DWARF`: keep the inputs' DWARF sections in the image.
+    /// lld-link's /DEBUG (but NODWARF): keep the inputs' DWARF sections.
     pub debug_dwarf: bool,
+    /// lld-link's /DEBUG:DWARF or /DEBUG:SYMTAB: write the COFF symbol table.
+    pub debug_symtab: bool,
+    /// Some /DEBUG since the last /DEBUG:NONE turns lld-link's default
+    /// /OPT:REF off.
+    pub debug_keep_sections: bool,
     pub pdb_page_size: Option<u32>,
     pub pdb_alt_path: Option<String>,
     pub pdb_source_path: Option<PathBuf>,
@@ -208,6 +214,8 @@ impl Default for PeArgs {
             timestamp: 0,
             debug: false,
             debug_dwarf: false,
+            debug_symtab: false,
+            debug_keep_sections: false,
             pdb_page_size: None,
             pdb_alt_path: None,
             pdb_source_path: None,

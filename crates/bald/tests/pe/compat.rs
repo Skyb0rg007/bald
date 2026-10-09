@@ -506,7 +506,9 @@ _load_config_used:
         .arg(&code)
         .arg(&config);
         if pdb {
-            cmd.arg(format!("/PDB:{}", t.path("cfg.pdb").display()));
+            // lld-link ignores /PDB without /DEBUG.
+            cmd.arg("/DEBUG")
+                .arg(format!("/PDB:{}", t.path("cfg.pdb").display()));
         }
         run(&mut cmd);
         let directory = pe_data_directory(&output, 10);

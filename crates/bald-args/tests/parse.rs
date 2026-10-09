@@ -793,6 +793,30 @@ fn pe_lld_link_defaults_to_ref_and_icf_without_debug() {
     assert!(!ok(&["-o", "a.exe", "a.obj"]).elf.layout.gc_sections);
 }
 
+/// lld-link applies each /DEBUG value in turn and NONE resets them all;
+/// FASTLINK and NOGHASH are FULL, and /PDB names nothing without a PDB.
+#[test]
+fn pe_debug_values_apply_in_order() {
+    let args = ok(&["/debug:dwarf", "/debug:none", "/out:a.exe", "a.obj"]);
+    assert!(!args.pe.debug && !args.pe.debug_dwarf && !args.pe.debug_symtab);
+    assert!(args.elf.layout.gc_sections);
+    assert_eq!(args.common.icf, IcfArg::All);
+    let args = ok(&["/debug:dwarf", "/pdb:x.pdb", "a.obj"]);
+    assert!(!args.pe.debug && args.pe.debug_dwarf && args.pe.debug_symtab);
+    assert_eq!(args.pe.pdb, None);
+    for value in ["fastlink", "noghash", "GHASH", "full"] {
+        let flag = format!("/debug:{value}");
+        let argv = ["/debug:symtab,nosymtab", &flag, "/out:a.exe", "a.obj"];
+        let args = ok(&argv);
+        assert!(args.pe.debug && args.pe.debug_dwarf && !args.pe.debug_symtab);
+        assert_eq!(args.pe.pdb.as_deref(), Some(Path::new("a.pdb")), "{value}");
+    }
+    let args = ok(&["/debug:symtab", "a.obj"]);
+    assert!(!args.pe.debug && !args.pe.debug_dwarf && args.pe.debug_symtab);
+    assert!(!args.elf.layout.gc_sections);
+    assert!(p(&["/debug:bogus", "a.obj"]).is_err());
+}
+
 /// lld-link's /MANIFESTUAC settings, copied quotes and all, and the
 /// options it accepts and ignores (/DELAY:UNLOAD, /DELAY:NOBIND, /VERBOSE).
 #[test]
@@ -927,7 +951,6 @@ fn native_pe_rejects_invalid_values_and_unimplemented_modes() {
         "/TIMESTAMP:4294967296",
         "/MACHINE:ARM",
         "/SUBSYSTEM:CONSOLE,65536.0",
-        "/DEBUG:FASTLINK",
         "/INCREMENTAL:",
         "/INCREMENTAL:unexpected",
         "/FIXED:invalid",
