@@ -190,23 +190,7 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
         !(state.pe.fixed && state.pe.dynamic_base == Some(true)),
         "/FIXED must not be specified with /DYNAMICBASE"
     );
-    if state.pe.profile {
-        if !flags.explicit_ref {
-            state.elf_layout.gc_sections = true;
-        }
-        if !flags.explicit_icf {
-            state.common.icf = Default::default();
-        }
-    } else if state.pe.lld_link && !state.elf_link.incremental {
-        // lld-link and link.exe: /OPT:REF unless /DEBUG, and /OPT:ICF with
-        // REF. Bald's /INCREMENTAL keeps everything for later edits.
-        if !flags.explicit_ref {
-            state.elf_layout.gc_sections = !state.pe.debug && !state.pe.debug_dwarf;
-        }
-        if !flags.explicit_icf && state.elf_layout.gc_sections {
-            state.common.icf = IcfArg::All;
-        }
-    }
+    bald_args_pe_defaults::optimization(state, flags.explicit_ref, flags.explicit_icf);
     if !state.pe.order.is_empty() {
         anyhow::ensure!(
             state.optimization.call_graph_order.is_empty(),
