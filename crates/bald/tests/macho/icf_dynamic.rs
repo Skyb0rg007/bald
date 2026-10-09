@@ -144,10 +144,7 @@ fn macho_symbol_table_is_not_thinner_than_ld64s() {
         eprintln!("skipping: arm64 cross toolchain unavailable");
         return;
     }
-    let Some(sdk) = Sdk::probe() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
-        return;
-    };
+    let sdk = Sdk::or_stand_in();
     if !available("ld64.lld") {
         eprintln!("skipping: ld64.lld unavailable — symbol tables NOT compared");
         return;
@@ -569,6 +566,7 @@ fn rpath_is_emitted_and_dyld_finds_the_dylib() {
 fn icf_deep_local_chains_keep_distinct_leaves_and_fold_clones() {
     use std::fmt::Write as _;
     if !have_tools() {
+        eprintln!("skipping: arm64 toolchain unavailable");
         return;
     }
     let t = Md::new();

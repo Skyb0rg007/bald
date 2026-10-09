@@ -12,7 +12,7 @@ fn archive_relocations_are_validated_when_the_member_is_selected() {
         eprintln!("skipping: needs native Mach-O execution");
         return;
     }
-    let Some(sdk) = Sdk::probe() else {
+    let Some(sdk) = Sdk::find() else {
         return;
     };
     let t = Md::new();

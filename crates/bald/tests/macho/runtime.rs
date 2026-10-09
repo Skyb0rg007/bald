@@ -22,7 +22,7 @@ fn link_opt_hints(object: &Path) -> String {
 }
 
 /// Link `objects` with and without `-ignore_optimization_hints`, and check
-/// both programs return 42. Returns (optimized, unoptimized).
+/// both programs return 42 where the host runs them. Returns (optimized, unoptimized).
 fn link_with_and_without_hints(
     t: &Md,
     sdk: &Sdk,
@@ -35,8 +35,10 @@ fn link_with_and_without_hints(
         objects,
         &sdk.with(&["-ignore_optimization_hints"]),
     );
-    for executable in [&optimized, &unoptimized] {
-        assert_eq!(exit_code(executable), Some(42));
+    if can_execute_macho() {
+        for executable in [&optimized, &unoptimized] {
+            assert_eq!(exit_code(executable), Some(42));
+        }
     }
     (optimized, unoptimized)
 }
@@ -135,13 +137,11 @@ int main(void){
 
 #[test]
 fn arm64_linker_optimization_hints_relax_and_can_be_disabled() {
-    if !can_execute_macho() || !have_tools() {
-        eprintln!("skipping: not a macOS arm64 host with LLVM tools");
+    if !have_tools() {
+        eprintln!("skipping: arm64 toolchain unavailable");
         return;
     }
-    let Some(sdk) = Sdk::find() else {
-        return;
-    };
+    let sdk = Sdk::or_stand_in();
     let t = Md::new();
     let object = t.cc_with(
         "loh.c",
@@ -190,13 +190,11 @@ int main(void) { return *addr() + load() - 40; }
 
 #[test]
 fn arm64_local_got_hints_remove_indirection() {
-    if !can_execute_macho() || !have_tools() {
-        eprintln!("skipping: not a macOS arm64 host with LLVM tools");
+    if !have_tools() {
+        eprintln!("skipping: arm64 toolchain unavailable");
         return;
     }
-    let Some(sdk) = Sdk::find() else {
-        return;
-    };
+    let sdk = Sdk::or_stand_in();
     let t = Md::new();
     let uses_object = t.cc_with(
         "got-uses.c",
@@ -265,13 +263,11 @@ int main(void) {
 
 #[test]
 fn arm64_remaining_linker_hints_relax() {
-    if !can_execute_macho() || !have_tools() {
-        eprintln!("skipping: not a macOS arm64 host with LLVM tools");
+    if !have_tools() {
+        eprintln!("skipping: arm64 toolchain unavailable");
         return;
     }
-    let Some(sdk) = Sdk::find() else {
-        return;
-    };
+    let sdk = Sdk::or_stand_in();
     let t = Md::new();
     let object = t.cc_with(
         "remaining.s",

@@ -5,14 +5,13 @@
 //! must leave exactly the bytes a full link writes.
 
 use bald_test_support_macho::macho::{
-    Md, assert_success, can_execute_macho, exports_text, have_tools, nm_with, objdump, run,
-    sdk_path,
+    Md, Sdk, assert_success, can_execute_macho, exports_text, have_tools, nm_with, objdump, run,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const MAIN: &str = r#"
-#include <stdio.h>
+int printf(const char *, ...);
 int scale(int x);
 int offset(int x);
 int main(int argc, char **argv) {
@@ -32,10 +31,13 @@ fn offset(by: u32) -> String {
 
 struct Project {
     t: Md,
-    sdk: String,
+    sdk: Sdk,
 }
 
 impl Project {
+    /// A project linking against the SDK, or where none is installed a
+    /// stand-in libSystem: its sources declare what they call rather than
+    /// include it.
     fn new() -> Option<Self> {
         if !have_tools() {
             eprintln!("skipping: arm64 toolchain unavailable");
@@ -43,38 +45,21 @@ impl Project {
         }
         Some(Self {
             t: Md::new(),
-            sdk: sdk_path()?,
+            sdk: Sdk::or_stand_in(),
         })
     }
 
-    /// A project linking against a stand-in libSystem, where no SDK is
-    /// installed: its sources declare what they call rather than include it.
-    fn bare() -> Option<Self> {
-        if !have_tools() {
-            eprintln!("skipping: arm64 toolchain unavailable");
+    /// A project that needs the installed SDK: against the stand-in these
+    /// relinks fall back to full links (see each caller).
+    fn with_sdk() -> Option<Self> {
+        let p = Self::new()?;
+        if Sdk::probe().is_none() {
+            eprintln!(
+                "skipping: no macOS SDK (xcrun --show-sdk-path); the stand-in does not patch here"
+            );
             return None;
         }
-        let t = Md::new();
-        let sdk = match sdk_path() {
-            Some(sdk) => sdk,
-            None => {
-                let lib = t.path("sdk/usr/lib");
-                std::fs::create_dir_all(&lib).unwrap();
-                // By `-lSystem`, and by its install name.
-                for name in ["libSystem.tbd", "libSystem.B.tbd"] {
-                    std::fs::write(
-                        lib.join(name),
-                        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
-                         install-name: '/usr/lib/libSystem.B.dylib'\ncurrent-version: 1319\n\
-                         exports:\n  - targets: [ arm64-macos ]\n    \
-                         symbols: [ _printf, _puts, dyld_stub_binder ]\n...\n",
-                    )
-                    .unwrap();
-                }
-                t.path("sdk").to_str()?.to_owned()
-            }
-        };
-        Some(Self { t, sdk })
+        Some(p)
     }
 
     /// Compile `src` to `name` (a `.c`), with a debug map's worth of DWARF.
@@ -97,7 +82,7 @@ impl Project {
         let cache_path = self.t.path("relink-cache");
         let result = Command::new(env!("CARGO_BIN_EXE_bald"))
             .args(["--no-fork", "--stats", "-arch", "arm64", "-syslibroot"])
-            .arg(&self.sdk)
+            .arg(&self.sdk.path)
             .args(["-lSystem", "-o"])
             .arg(&out)
             .args(inputs)
@@ -242,11 +227,8 @@ fn a_missing_snapshot_links_in_full() {
 
 #[test]
 fn output_edits_that_restore_the_mtime_link_in_full() {
-    let Some(p) = Project::bare() else { return };
-    let main = p.object(
-        "main.c",
-        &MAIN.replace("#include <stdio.h>", "int printf(const char *, ...);"),
-    );
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
     let scale_o = p.object("scale.c", &scale(1));
     let offset_o = p.object("offset.c", &offset(2));
     p.relink(&[&main, &scale_o, &offset_o], "122\n");
@@ -277,7 +259,7 @@ fn incremental_images_keep_room_and_run() {
     let out = p.t.path("app");
     let link = Command::new(env!("CARGO_BIN_EXE_bald"))
         .args(["--incremental", "-arch", "arm64", "-syslibroot"])
-        .arg(&p.sdk)
+        .arg(&p.sdk.path)
         .args(["-lSystem", "-o"])
         .arg(&out)
         .args([&main, &scale_o, &offset_o])
@@ -316,7 +298,7 @@ fn incremental_links_record_where_every_name_is() {
             "arm64",
             "-syslibroot",
         ])
-        .arg(&p.sdk)
+        .arg(&p.sdk.path)
         .args(["-lSystem", "-o"])
         .arg(&out)
         .args([&main, &scale_o, &offset_o])
@@ -386,7 +368,7 @@ fn link_incremental_with(
     }
     let result = command
         .arg("-syslibroot")
-        .arg(&p.sdk)
+        .arg(&p.sdk.path)
         .args(["-lSystem", "-o"])
         .arg(&out)
         .args(inputs)
@@ -406,7 +388,7 @@ fn link_incremental_with(
 }
 
 fn incremental_edits_patch(chained: bool) {
-    let Some(p) = Project::new() else { return };
+    let Some(p) = Project::with_sdk() else { return };
     let main = p.object("main.c", MAIN);
     let scale_o = p.object("scale.c", &scale(1));
     let lib = p.archive("liboffset.a", &[&p.object("offset.c", &offset(2))]);
@@ -431,7 +413,7 @@ fn incremental_edits_patch(chained: bool) {
     p.settle();
     let scale_o = p.object(
         "scale.c",
-        "#include <stdio.h>\nint scale(int x) { printf(\"scaling %d\\n\", x); return x * 3 + 1; }\n",
+        "int printf(const char *, ...);\nint scale(int x) { printf(\"scaling %d\\n\", x); return x * 3 + 1; }\n",
     );
     let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
     check(&stats, &out, "scaling 41\n122\n", true);
@@ -440,7 +422,7 @@ fn incremental_edits_patch(chained: bool) {
     p.settle();
     let scale_o = p.object(
         "scale.c",
-        "#include <stdio.h>\n\
+        "int putchar(int);\nint puts(const char *);\n\
          int scale(int x) {\n\
              int (*volatile put)(int) = putchar;\n\
              puts(\"new import\");\n\
@@ -482,7 +464,7 @@ fn incremental_edits_patch(chained: bool) {
 /// Thread-local variables a patch adds, zero-initialised and not, beside one
 /// the image already has.
 fn incremental_thread_locals_patch(chained: bool) {
-    let Some(p) = Project::new() else { return };
+    let Some(p) = Project::with_sdk() else { return };
     let main = p.object("main.c", MAIN);
     let lib = p.archive(
         "liboffset.a",
@@ -524,7 +506,7 @@ fn incremental_thread_locals_patch(chained: bool) {
 /// moves, and its old address becomes a thunk that every reference to it
 /// shares, so its address stays one.
 fn incremental_moved_function_patch(chained: bool) {
-    const MAIN: &str = "#include <stdio.h>\n\
+    const MAIN: &str = "int printf(const char *, ...);\n\
         int scale(int x);\n\
         int same(void);\n\
         int (*volatile kept)(int) = scale;\n\
@@ -581,7 +563,7 @@ fn incremental_moved_function_patch_classic_images() {
 /// relink with nothing changed still skips the link.
 #[test]
 fn incremental_patches_an_output_the_build_deleted() {
-    let Some(p) = Project::new() else { return };
+    let Some(p) = Project::with_sdk() else { return };
     let main = p.object("main.c", MAIN);
     let lib = p.archive("liboffset.a", &[&p.object("offset.c", &offset(2))]);
     let scale_o = p.object("scale.c", &scale(1));
@@ -611,7 +593,7 @@ fn incremental_keeps_neighbouring_pointers_of_a_rewritten_atom() {
     let Some(p) = Project::new() else { return };
     let main = p.object(
         "main.c",
-        "#include <stdio.h>\nint a_sum(void);\nint b_sum(void);\n\
+        "int printf(const char *, ...);\nint a_sum(void);\nint b_sum(void);\n\
          int main(void) { printf(\"%d %d\\n\", a_sum(), b_sum()); return 0; }\n",
     );
     let b = p.object(
@@ -658,7 +640,7 @@ fn incremental_keeps_neighbouring_pointers_of_a_rewritten_atom() {
 /// exported ones alike: an image that only exports weak names patches.
 #[test]
 fn incremental_patches_weak_definitions() {
-    let main = "#include <stdio.h>\nint shared(void);\nint a_fn(void);\n\
+    let main = "int printf(const char *, ...);\nint shared(void);\nint a_fn(void);\n\
                 int main(void) { printf(\"%d %d\\n\", shared(), a_fn()); return 0; }\n";
     for hidden in [true, false] {
         let attribute = if hidden {
@@ -747,7 +729,7 @@ fn incremental_gives_a_new_got_load_its_entry() {
     let Some(p) = Project::new() else { return };
     let main = p.object(
         "main.c",
-        "#include <stdio.h>\nint b(void);\nint main(void) { printf(\"%d\\n\", b()); return 0; }\n",
+        "int printf(const char *, ...);\nint b(void);\nint main(void) { printf(\"%d\\n\", b()); return 0; }\n",
     );
     let a = p.object(
         "a.c",
@@ -994,11 +976,8 @@ fn incremental_patch_keeps_absolute_symbols_absolute() {
 /// before it is not a null link that keeps the output it replaced.
 #[test]
 fn a_full_link_refreshes_what_a_null_link_compares() {
-    let Some(p) = Project::bare() else { return };
-    let main = p.object(
-        "main.c",
-        &MAIN.replace("#include <stdio.h>", "int printf(const char *, ...);"),
-    );
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
     let offset_o = p.object("offset.c", &offset(2));
     let scale_o = p.object("scale.c", &scale(1));
     p.relink(&[&main, &scale_o, &offset_o], "122\n");
@@ -1044,11 +1023,8 @@ fn defined_externals(image: &Path) -> Vec<(String, u64)> {
 /// as a full link would: a new function, one that moved, one gone.
 #[test]
 fn incremental_patches_rewrite_the_export_trie() {
-    let Some(p) = Project::bare() else { return };
-    let main = p.object(
-        "main.c",
-        &MAIN.replace("#include <stdio.h>", "int printf(const char *, ...);"),
-    );
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
     let offset_o = p.object("offset.c", &offset(2));
     let check = |stats: &str, out: &Path, names: &[&str]| {
         assert!(patched(stats), "{stats}");
@@ -1117,7 +1093,7 @@ fn branch_target(at: u64, word: u32) -> Option<u64> {
 /// thunk left at the old address; the rest of the old code traps.
 #[test]
 fn incremental_patches_keep_the_entry_and_init_and_trap_freed_code() {
-    let Some(p) = Project::bare() else { return };
+    let Some(p) = Project::new() else { return };
     const BASE: u64 = 0x1_0000_0000;
     let body = |steps: usize| {
         let mut source = String::from(
@@ -1225,7 +1201,7 @@ fn file_offset(image: &Path, address: u64) -> u64 {
 /// once overwritten with the thunk's absolute address.
 #[test]
 fn incremental_moved_function_keeps_symbol_differences() {
-    let Some(p) = Project::bare() else { return };
+    let Some(p) = Project::new() else { return };
     let main = p.object(
         "main.c",
         "int g(int);\nextern long delta;\n\
@@ -1258,7 +1234,7 @@ fn incremental_moved_function_keeps_symbol_differences() {
 /// selected for it first) links in full.
 #[test]
 fn incremental_patches_select_archive_members_as_a_full_link() {
-    let Some(p) = Project::bare() else { return };
+    let Some(p) = Project::new() else { return };
     let main = p.object(
         "main.c",
         "int f1(int);\nint main(int argc, char **argv) { return f1(argc); }\n",
@@ -1358,7 +1334,7 @@ fn incremental_patch_changes_absolute_values_as_a_full_link() {
 /// failing with a branch out of range.
 #[test]
 fn incremental_links_too_much_code_for_room_without_it() {
-    let Some(p) = Project::bare() else { return };
+    let Some(p) = Project::new() else { return };
     let main = p.object(
         "main.c",
         "int far(int);\nint main(int argc, char **argv) { return far(argc); }\n",
@@ -1382,7 +1358,7 @@ fn incremental_links_too_much_code_for_room_without_it() {
 /// which a patch cannot do, so the edit links in full.
 #[test]
 fn incremental_patches_name_new_imports_and_drop_unused_ones_in_full() {
-    let Some(p) = Project::bare() else { return };
+    let Some(p) = Project::new() else { return };
     let main = p.object(
         "main.c",
         "int printf(const char *, ...);\nint f(int);\n\

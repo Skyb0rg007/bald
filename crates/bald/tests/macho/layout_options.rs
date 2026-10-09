@@ -4,21 +4,29 @@ use bald_test_support_macho::image::{
     LC_ID_DYLIB, Segment, dylib_commands, le32, macho_sections, section, section_size, segments,
 };
 use bald_test_support_macho::macho::{
-    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, have_clangxx, native_sdk, nm,
-    nm_has, objdump_d, sym_addr,
+    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, have_clangxx, have_tools,
+    native_sdk, nm, nm_has, objdump_d, sym_addr,
 };
 use std::{
     path::{Path, PathBuf},
     process::Command,
 };
 
-/// The SDK on a host that can run the result, under one skip notice.
-fn host_sdk() -> Option<Sdk> {
-    let sdk = can_execute_macho().then(Sdk::probe).flatten();
-    if sdk.is_none() {
-        eprintln!("skipping: not a macOS arm64 host with an SDK");
+/// The SDK, or where there is none a stand-in: these tests check the image
+/// everywhere and run it where the host can.
+fn link_sdk() -> Option<Sdk> {
+    if !have_tools() {
+        eprintln!("skipping: arm64 toolchain unavailable");
+        return None;
     }
-    sdk
+    Some(Sdk::or_stand_in())
+}
+
+/// `exe` exits with `want`, where this host can run it.
+fn check_exit(exe: &Path, want: i32) {
+    if can_execute_macho() {
+        assert_eq!(exit_code(exe), Some(want));
+    }
 }
 
 /// -dead_strip removes unreachable code but keeps the exception tables,
@@ -712,17 +720,17 @@ fn headerpad_size_is_hexadecimal() {
     assert!(!out.status.success(), "-headerpad zz was accepted");
 }
 
-fn dead_strip_run(t: &Md, sdk: &Sdk, objects: &[&Path]) -> (PathBuf, Option<i32>) {
+fn dead_strip_run(t: &Md, sdk: &Sdk, objects: &[&Path], want: i32) -> PathBuf {
     let exe = t.link_ok(objects, &sdk.with(&["-dead_strip"]));
-    let code = exit_code(&exe);
-    (exe, code)
+    check_exit(&exe, want);
+    exe
 }
 
 /// Dead stripping keeps only the copy of a weak function that resolution
 /// chose.
 #[test]
 fn dead_strip_keeps_only_the_chosen_weak_copy() {
-    let Some(sdk) = host_sdk() else {
+    let Some(sdk) = link_sdk() else {
         return;
     };
     let t = Md::new();
@@ -736,8 +744,7 @@ fn dead_strip_keeps_only_the_chosen_weak_copy() {
          __attribute__((noinline)) int g(void){ return f(); }",
     );
     let main = t.cc("main.c", "int g(void); int main(void){ return g(); }");
-    let (exe, code) = dead_strip_run(&t, &sdk, &[&main, &first, &second]);
-    assert_eq!(code, Some(0x12));
+    let exe = dead_strip_run(&t, &sdk, &[&main, &first, &second], 0x12);
     let text = objdump_d(&exe);
     assert!(
         !text.contains("#0x5678"),
@@ -750,7 +757,7 @@ fn dead_strip_keeps_only_the_chosen_weak_copy() {
 /// an addend of 3 as the third atom.
 #[test]
 fn dead_strip_does_not_read_addends_as_sections() {
-    let Some(sdk) = host_sdk() else {
+    let Some(sdk) = link_sdk() else {
         return;
     };
     let t = Md::new();
@@ -766,8 +773,7 @@ fn dead_strip_does_not_read_addends_as_sections() {
          \x20   .byte 1, 2, 3, 29, 5\n    .subsections_via_symbols\n",
     );
     let main = t.cc("main.c", "int live(void); int main(void){ return live(); }");
-    let (exe, code) = dead_strip_run(&t, &sdk, &[&main, &asm]);
-    assert_eq!(code, Some(29));
+    let exe = dead_strip_run(&t, &sdk, &[&main, &asm], 29);
     let text = objdump_d(&exe);
     for marker in ["#0x6666", "#0x7777"] {
         assert!(!text.contains(marker), "{marker} survived:\n{text}");
@@ -778,7 +784,7 @@ fn dead_strip_does_not_read_addends_as_sections() {
 /// one that is named stays.
 #[test]
 fn dead_strip_drops_unreferenced_commons() {
-    let Some(sdk) = host_sdk() else {
+    let Some(sdk) = link_sdk() else {
         return;
     };
     let t = Md::new();
@@ -791,8 +797,7 @@ fn dead_strip_drops_unreferenced_commons() {
         "extern int used_common;\n\
          int main(void){ used_common = 5; return used_common + 1; }",
     );
-    let (exe, code) = dead_strip_run(&t, &sdk, &[&main, &commons]);
-    assert_eq!(code, Some(6));
+    let exe = dead_strip_run(&t, &sdk, &[&main, &commons], 6);
     let symbols = nm(&exe);
     assert!(symbols.contains("_used_common"), "{symbols}");
     assert!(!symbols.contains("_unused_common"), "{symbols}");
@@ -804,7 +809,7 @@ fn dead_strip_drops_unreferenced_commons() {
 /// nothing.
 #[test]
 fn optimized_links_deduplicate_unobservable_functions() {
-    let Some(sdk) = host_sdk() else {
+    let Some(sdk) = link_sdk() else {
         return;
     };
     let t = Md::new();
@@ -841,7 +846,7 @@ fn optimized_links_deduplicate_unobservable_functions() {
         (vec![], false),
     ] {
         let exe = t.link_ok(&[&main, &functions], &sdk.with(&flags));
-        assert_eq!(exit_code(&exe), Some(0));
+        check_exit(&exe, 0);
         let address = |name: &str| sym_addr(&exe, name);
         assert_ne!(address("_h1"), address("_h2"), "{flags:?}");
         assert_eq!(address("_h3") == address("_h4"), folded, "{flags:?}");
@@ -870,7 +875,7 @@ fn weak_functions(functions: &[(&str, bool, u32)]) -> String {
 /// did not choose.
 #[test]
 fn unchosen_weak_copies_are_discarded_without_dead_stripping() {
-    let Some(sdk) = host_sdk() else {
+    let Some(sdk) = link_sdk() else {
         return;
     };
     let t = Md::new();
@@ -878,7 +883,7 @@ fn unchosen_weak_copies_are_discarded_without_dead_stripping() {
     let second = t.cc("second.S", &weak_functions(&[("_w", false, 0x5678)]));
     let main = t.cc("main.c", "int w(void); int main(void){ return w(); }");
     let exe = t.link_ok(&[&main, &first, &second], &sdk.libs());
-    assert_eq!(exit_code(&exe), Some(0x12));
+    check_exit(&exe, 0x12);
     let text = objdump_d(&exe);
     assert!(
         !text.contains("#0x5678"),
@@ -890,7 +895,8 @@ fn unchosen_weak_copies_are_discarded_without_dead_stripping() {
 /// member takes its place rather than every call branching to zero.
 #[test]
 fn folds_survive_their_representative_being_discarded() {
-    let Some(sdk) = host_sdk() else {
+    // Only running the program shows where the calls went.
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();

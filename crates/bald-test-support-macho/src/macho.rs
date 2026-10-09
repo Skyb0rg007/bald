@@ -223,6 +223,8 @@ pub fn sdk_path() -> Option<String> {
 pub struct Sdk {
     pub path: String,
     lib_dir: String,
+    /// The stand-in's directory, removed with it.
+    stand_in: Option<tempfile::TempDir>,
 }
 
 impl Sdk {
@@ -231,6 +233,7 @@ impl Sdk {
         sdk_path().map(|path| Sdk {
             lib_dir: format!("{path}/usr/lib"),
             path,
+            stand_in: None,
         })
     }
     /// The SDK, or a skip notice.
@@ -252,6 +255,71 @@ impl Sdk {
     /// `flags` followed by [`Sdk::libs`].
     pub fn with<'a>(&'a self, flags: &[&'a str]) -> Vec<&'a str> {
         flags.iter().copied().chain(self.libs()).collect()
+    }
+}
+
+/// What the stand-in libSystem exports: the C runtime these tests' sources
+/// declare (they cannot include headers without an SDK).
+const STAND_IN_SYSTEM: &[&str] = &[
+    "_printf",
+    "_puts",
+    "_putchar",
+    "_malloc",
+    "_free",
+    "_memcpy",
+    "_memset",
+    "_strlen",
+    "_strcmp",
+    "_exit",
+    "_abort",
+    "_atexit",
+    "_write",
+    "_dlopen",
+    "_dlsym",
+    "___stack_chk_fail",
+    "___stack_chk_guard",
+    "___cxa_atexit",
+    "__tlv_bootstrap",
+    "dyld_stub_binder",
+];
+
+impl Sdk {
+    /// A stand-in SDK in a temporary directory it owns:
+    /// `usr/lib/libSystem.tbd` (and `libSystem.B.tbd`, its install name's
+    /// stem) exporting the C runtime symbols tests declare. Enough to link
+    /// arm64 and x86_64 programs on any host; nothing here runs them.
+    pub fn stand_in() -> Sdk {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let lib = root.join("usr/lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let symbols = STAND_IN_SYSTEM.join(", ");
+        let tbd = format!(
+            "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\n\
+             install-name: '/usr/lib/libSystem.B.dylib'\ncurrent-version: 1319\n\
+             exports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    \
+             symbols: [ {symbols} ]\n...\n"
+        );
+        for name in ["libSystem.tbd", "libSystem.B.tbd"] {
+            std::fs::write(lib.join(name), &tbd).unwrap();
+        }
+        let path = root.to_str().unwrap().to_owned();
+        Sdk {
+            lib_dir: format!("{path}/usr/lib"),
+            path,
+            stand_in: Some(dir),
+        }
+    }
+
+    /// The installed SDK, or else [`Sdk::stand_in`]: for tests that only
+    /// link, so they run on hosts without Xcode too.
+    pub fn or_stand_in() -> Sdk {
+        Sdk::probe().unwrap_or_else(Sdk::stand_in)
+    }
+
+    /// Whether this is [`Sdk::stand_in`], which links but cannot run.
+    pub fn is_stand_in(&self) -> bool {
+        self.stand_in.is_some()
     }
 }
 

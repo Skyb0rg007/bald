@@ -488,30 +488,35 @@ fn got_slot_for_a_local_symbol_is_filled() {
 
 /// Every chained fixup sits in a writable segment, at a site inside a
 /// section, and a rebase names a real target. An 8-byte pointer in
-/// __TEXT,__const is what produced phantom rebases.
+/// __TEXT,__const once produced phantom rebases; it is now refused.
 #[test]
 fn chained_fixups_stay_in_writable_segments_and_point_somewhere_real() {
     if !have_tools() {
         eprintln!("skipping: arm64 cross toolchain unavailable");
         return;
     }
-    let Some(sdk) = Sdk::find() else {
-        return;
-    };
+    let sdk = Sdk::or_stand_in();
     let t = Md::new();
+    let text = ".section __TEXT,__text\n\
+                .globl _main\n\
+                _main: mov w0, #0\n ret\n\
+                .section __DATA,__data\n\
+                .p2align 3\n\
+                .globl _rw_ptr\n\
+                _rw_ptr: .quad _main\n";
+    // A pointer in __TEXT,__const needs a rebase dyld cannot apply there:
+    // bald refuses it as a text relocation, as ld64 does.
     let o = t.cc(
-        "p.S",
-        ".section __TEXT,__text\n\
-         .globl _main\n\
-         _main: mov w0, #0\n ret\n\
-         .section __TEXT,__const\n\
-         .p2align 3\n\
-         _ro_ptr: .quad _main\n\
-         .section __DATA,__data\n\
-         .p2align 3\n\
-         .globl _rw_ptr\n\
-         _rw_ptr: .quad _main\n",
+        "ro.S",
+        &format!("{text}.section __TEXT,__const\n.p2align 3\n_ro_ptr: .quad _main\n"),
     );
+    let (_, refused) = t.link(&[&o], &sdk.with(&["-fixup_chains"]));
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && stderr.contains("(a text relocation)"),
+        "{stderr}"
+    );
+    let o = t.cc("p.S", text);
     // Chained fixups explicitly: the default deployment target predates them.
     let exe = t.link_ok(&[&o], &sdk.with(&["-fixup_chains"]));
     let d = std::fs::read(&exe).unwrap();

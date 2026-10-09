@@ -859,6 +859,7 @@ fn chained_imports_preserve_wide_and_negative_addends() {
 fn thinlto_cache_and_retained_objects_support_incremental_debug_builds() {
     use bald_test_support_lto::cache_snapshot;
     if !can_execute_macho() {
+        eprintln!("skipping: requires a macOS arm64 host");
         return;
     }
     for mixed in [false, true] {
@@ -985,6 +986,7 @@ fn thinlto_cache_and_retained_objects_support_incremental_debug_builds() {
 #[test]
 fn mixed_lto_weak_definitions_follow_native_link_order() {
     if !can_execute_macho() {
+        eprintln!("skipping: requires a macOS arm64 host");
         return;
     }
     let t = Md::new();
@@ -1056,6 +1058,7 @@ fn mixed_lto_weak_definitions_follow_native_link_order() {
 #[test]
 fn lto_backend_options_change_macho_codegen() {
     if !can_execute_macho() {
+        eprintln!("skipping: requires a macOS arm64 host");
         return;
     }
     let t = Md::new();
@@ -1122,7 +1125,10 @@ fn lto_archives_supply_executable_entry_points_only_when_needed() {
         eprintln!("skipping: requires a macOS arm64 host");
         return;
     }
-    let Some(sdk) = sdk_path() else { return };
+    let Some(sdk) = sdk_path() else {
+        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+        return;
+    };
     for mode in ["full", "thin"] {
         for entry in ["main", "start", "_start"] {
             let t = Md::new();
@@ -1225,7 +1231,10 @@ fn lto_archive_metadata_keeps_dylib_exports_and_lazy_members() {
         eprintln!("skipping: requires a macOS arm64 host");
         return;
     }
-    let Some(sdk) = sdk_path() else { return };
+    let Some(sdk) = sdk_path() else {
+        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+        return;
+    };
     for (root_mode, member_mode) in [
         ("full", "full"),
         ("thin", "thin"),

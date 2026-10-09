@@ -30,12 +30,14 @@ fn private_headers(path: &Path) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// The SDK when the tools are here too; None, silently, otherwise.
+/// The SDK (or a stand-in, these tests only link) when the tools are here
+/// too; a skip notice otherwise.
 fn tools_and_sdk() -> Option<Sdk> {
     if !have_tools() {
+        eprintln!("skipping: no arm64 clang or LLVM tools");
         return None;
     }
-    Sdk::probe()
+    Some(Sdk::or_stand_in())
 }
 
 /// `-arch arm64 -syslibroot <sdk> -lSystem`.
@@ -49,7 +51,7 @@ fn link(dylib: bool, flags: &[&str]) -> Option<(Md, PathBuf)> {
         eprintln!("skipping: no arm64 clang or LLVM tools");
         return None;
     }
-    let sdk = Sdk::find()?;
+    let sdk = Sdk::or_stand_in();
     let t = Md::new();
     let object = if dylib {
         t.cc("lib.c", "int lib_fn(void) { return 1; }")
@@ -353,7 +355,7 @@ fn bundle_binds_to_its_loader() {
         eprintln!("skipping: not a macOS arm64 host");
         return;
     }
-    let Some(sdk) = Sdk::probe() else {
+    let Some(sdk) = Sdk::find() else {
         return;
     };
     let t = Md::new();
@@ -464,7 +466,7 @@ fn pagezero_size_moves_the_text_segment() {
 
     let t = Md::new();
     let object = t.cc("main.c", MAIN);
-    let sdk = Sdk::probe().unwrap();
+    let sdk = Sdk::or_stand_in();
     let flags = [&base(&sdk)[..], &["-pagezero_size", "0x1000"]].concat();
     let (exe, output) = t.link(&[&object], &flags);
     assert!(output.status.success());
@@ -494,9 +496,10 @@ fn archive_and_main(t: &Md) -> (PathBuf, PathBuf) {
 #[test]
 fn entry_and_forced_undefined_names() {
     if !can_execute_macho() {
+        eprintln!("skipping: not a macOS arm64 host");
         return;
     }
-    let Some(sdk) = Sdk::probe() else {
+    let Some(sdk) = Sdk::find() else {
         return;
     };
     let t = Md::new();
@@ -743,10 +746,7 @@ int main(void) { return opt_fn ? opt_fn() : 0; }",
 /// stripping or not.
 #[test]
 fn all_load_is_not_positional() {
-    if !can_execute_macho() {
-        return;
-    }
-    let Some(sdk) = Sdk::probe() else {
+    let Some(sdk) = tools_and_sdk() else {
         return;
     };
     let t = Md::new();
