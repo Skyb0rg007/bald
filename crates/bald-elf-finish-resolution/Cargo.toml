@@ -15,6 +15,7 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-args-common = { path = "../bald-args-common" }
 bald-script-sections = { path = "../bald-script-sections" }
+bald-script-expr = { path = "../bald-script-expr" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-elf = { path = "../bald-elf" }

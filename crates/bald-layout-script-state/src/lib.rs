@@ -194,8 +194,11 @@ impl Env for LayoutEnv<'_> {
     fn defers(&self, name: &str) -> bool {
         // Only a name this script assigns somewhere. The walk iterates to a
         // fixed point and compares the symbol values pass to pass, so a zero
-        // answered here is replaced — and noticed — on the next one.
-        self.sc.symbols().iter().any(|(n, _, _)| *n == name)
+        // answered here is replaced — and noticed — on the next one. Once
+        // the addresses are final (no ASSERT is deferred any more), every
+        // value is too: a name still without one was never defined, and
+        // reading it is the error it is in ld.
+        self.asserts.is_some() && self.sc.symbols().iter().any(|(n, _, _)| *n == name)
     }
     fn note_assert(&self, msg: &str) -> bool {
         match self.asserts {

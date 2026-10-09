@@ -189,6 +189,10 @@ name = "elf_linker_scripts"
 path = "tests/elf/linker_scripts.rs"
 
 [[test]]
+name = "elf_linker_script_semantics"
+path = "tests/elf/linker_script_semantics.rs"
+
+[[test]]
 name = "elf_metadata_diagnostics"
 path = "tests/elf/metadata_diagnostics.rs"
 

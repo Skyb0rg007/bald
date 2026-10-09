@@ -37,6 +37,8 @@ pub struct ResolveInputs<'a, 'link> {
     pub just_symbols: &'a [(Vec<u8>, u64)],
     /// Names assigned by a linker script: `(name, PROVIDE, HIDDEN)`.
     pub script_symbols: &'a [(&'a str, bool, bool)],
+    /// The names the script's own expressions read.
+    pub script_reads: &'a ScriptReads<'a>,
     /// `--physical-image-base` defines `__phys_start_X`/`__phys_stop_X`.
     pub phys_start_stop: bool,
 }
@@ -47,7 +49,21 @@ struct ExplicitDefinitionInputs<'a, 'link> {
     defsyms: &'a [(String, u64)],
     just_symbols: &'a [(Vec<u8>, u64)],
     script_symbols: &'a [(&'a str, bool, bool)],
+    script_reads: &'a ScriptReads<'a>,
     undefined: &'a [String],
+}
+
+/// The names a linker script's expressions read. A read is a reference as
+/// much as an object's relocation is: it takes up a `PROVIDE` of the name,
+/// as ld's symbol table sees it.
+#[derive(Default)]
+pub struct ScriptReads<'a> {
+    /// Read wherever the script stands: an assignment, a data command, an
+    /// address.
+    pub always: Vec<&'a str>,
+    /// Read by a `PROVIDE(name = ...)`, which only counts once that
+    /// `PROVIDE` is itself taken up.
+    pub provides: Vec<(&'a str, Vec<&'a str>)>,
 }
 
 #[derive(Clone, Copy)]
@@ -207,6 +223,7 @@ fn inject_explicit_definitions<'link>(
                 global.rank = RANK_STRONG;
             }
         }
+        let mut taken = FxHashSet::default();
         for &(name, provide, _hidden) in inputs.script_symbols {
             if provide {
                 let Some(index) = lookup_gidx(shards, name_hash_keys, name.as_bytes()) else {
@@ -216,6 +233,7 @@ fn inject_explicit_definitions<'link>(
                 if global.rank == RANK_UNDEF {
                     global.def = Definition::LinkerDefined;
                     global.rank = RANK_STRONG;
+                    taken.insert(name);
                 }
             } else {
                 let name = arena.aligned_copy(name.as_bytes());
@@ -223,6 +241,40 @@ fn inject_explicit_definitions<'link>(
                 let global = &mut globals[index.index()];
                 global.def = Definition::LinkerDefined;
                 global.rank = RANK_STRONG;
+            }
+        }
+        // Then the PROVIDEs only the script reads, directly or through
+        // another PROVIDE taken up: `PROVIDE(p = 7); q = p;` defines both.
+        let reads = inputs.script_reads;
+        let mut work: Vec<&str> = reads.always.clone();
+        for (name, read) in &reads.provides {
+            if taken.contains(name) {
+                work.extend(read);
+            }
+        }
+        let assigned: FxHashSet<&str> = (inputs.script_symbols.iter())
+            .filter(|(_, provide, _)| !provide)
+            .map(|(name, ..)| *name)
+            .collect();
+        while let Some(name) = work.pop() {
+            if taken.contains(name)
+                || assigned.contains(name)
+                || !reads.provides.iter().any(|(n, _)| *n == name)
+                || lookup_gidx(shards, name_hash_keys, name.as_bytes())
+                    .is_some_and(|index| globals[index.index()].rank != RANK_UNDEF)
+            {
+                continue;
+            }
+            let interned = arena.aligned_copy(name.as_bytes());
+            let index = intern_extra(shards, globals, name_hash_keys, interned);
+            let global = &mut globals[index.index()];
+            global.def = Definition::LinkerDefined;
+            global.rank = RANK_STRONG;
+            taken.insert(name);
+            for (n, read) in &reads.provides {
+                if *n == name {
+                    work.extend(read);
+                }
             }
         }
         // -u/--require-defined is a strong reference in its own right.
@@ -675,6 +727,7 @@ pub fn resolve_finish<'link>(
         symbols,
         just_symbols,
         script_symbols,
+        script_reads,
         phys_start_stop,
     } = inputs;
     let MergedResolution {
@@ -703,6 +756,7 @@ pub fn resolve_finish<'link>(
             defsyms,
             just_symbols,
             script_symbols,
+            script_reads,
             undefined: undefined_names,
         },
     );

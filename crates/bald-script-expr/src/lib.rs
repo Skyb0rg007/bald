@@ -292,6 +292,42 @@ impl Expr {
         self.collect_refs::<false>(out);
     }
 
+    /// Symbol names whose value this expression reads: [`Self::symbol_refs`]
+    /// without the names only `DEFINED()` asks about, which ld does not
+    /// count as a reference that takes up a `PROVIDE`. Nor does the read in
+    /// `DEFINED(p) ? p : 0`: that branch runs only once `p` is defined.
+    pub fn value_refs<'a>(&'a self, out: &mut Vec<&'a str>) {
+        self.guarded_refs(out, &mut Vec::new());
+    }
+
+    fn guarded_refs<'a>(&'a self, out: &mut Vec<&'a str>, defined: &mut Vec<&'a str>) {
+        match self {
+            Expr::Sym(n) if !defined.contains(&n.as_str()) => out.push(n),
+            Expr::Cond(c, a, b) => {
+                c.guarded_refs(out, defined);
+                let (guard, then, other) = match &**c {
+                    Expr::Defined(n) => (Some(n.as_str()), a, b),
+                    Expr::LogicalNot(e) => match &**e {
+                        Expr::Defined(n) => (Some(n.as_str()), b, a),
+                        _ => (None, a, b),
+                    },
+                    _ => (None, a, b),
+                };
+                defined.extend(guard);
+                then.guarded_refs(out, defined);
+                if guard.is_some() {
+                    defined.pop();
+                }
+                other.guarded_refs(out, defined);
+            }
+            _ => {
+                for child in self.children() {
+                    child.guarded_refs(out, defined);
+                }
+            }
+        }
+    }
+
     /// Output section names this expression asks the address of. A typo in
     /// one cannot be caught while evaluating — the walk answers a section it
     /// has not reached yet from the previous pass — so callers check the

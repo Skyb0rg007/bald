@@ -1,0 +1,105 @@
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: what a linker script's expressions, alignments and
+//! symbols mean, checked against GNU ld's answers.
+
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_elf::elf_harness::{write_file, x86_64_host};
+use bald_test_support_elf::elf_script::symbol_value;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+/// An object with a little of everything: code, read-only data, data, bss.
+const OBJECT: &str = ".text\n.globl _start\n_start: ret\n\
+    .section .rodata,\"a\"\n.quad 1\n.data\n.quad 2\n.bss\n.zero 8\n";
+
+/// Link `t`'s objects with `script` as `-T`, plus `args`.
+fn link(t: &TestDir, name: &str, script: &str, args: &[&str]) -> (PathBuf, Output) {
+    let script = write_file(t, &format!("{name}.ld"), script);
+    let mut all = vec!["-T", script.to_str().unwrap()];
+    all.extend(args);
+    let (out, output) = t.link(&all);
+    let named = t.path(name);
+    if output.status.success() {
+        std::fs::rename(&out, &named).unwrap();
+    }
+    (named, output)
+}
+
+fn link_ok(t: &TestDir, name: &str, script: &str, args: &[&str]) -> PathBuf {
+    let (out, output) = link(t, name, script, args);
+    assert!(
+        output.status.success(),
+        "bald failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    out
+}
+
+fn link_err(t: &TestDir, name: &str, script: &str, args: &[&str]) -> String {
+    let (_, output) = link(t, name, script, args);
+    assert!(!output.status.success(), "bald accepted {name}");
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn sym(exe: &Path, name: &str) -> u64 {
+    symbol_value(exe, name).unwrap_or_else(|| panic!("no symbol {name}"))
+}
+
+/// A section's raw contents.
+fn contents(exe: &Path, section: &str) -> Vec<u8> {
+    let out = std::process::Command::new("objcopy")
+        .args(["-O", "binary", "--only-section", section])
+        .arg(exe)
+        .arg(exe.with_extension("bin"))
+        .output()
+        .expect("objcopy");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    std::fs::read(exe.with_extension("bin")).unwrap()
+}
+
+/// A `PROVIDE` the script itself reads is taken up, as an object's
+/// reference would take it up, and so is one another taken `PROVIDE`
+/// reads; `DEFINED()` alone takes up nothing. A name nothing defines is an
+/// error to read, not a zero.
+#[test]
+fn provides_read_by_the_script_are_defined() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let exe = link_ok(
+        &t,
+        "provide",
+        "SECTIONS { .text : { *(.text) } .data : { *(.data) LONG(p) LONG(a) }\n\
+         PROVIDE(p = 7); q = p;\n\
+         PROVIDE(a = b + 1); PROVIDE(b = 5); PROVIDE(unread = 9);\n\
+         r = DEFINED(e) ? 1 : 2; PROVIDE(e = 3);\n\
+         s = DEFINED(f) ? f : 4; PROVIDE(f = 3); }\n",
+        &[],
+    );
+    assert_eq!((sym(&exe, "p"), sym(&exe, "q")), (7, 7));
+    assert_eq!((sym(&exe, "a"), sym(&exe, "b")), (6, 5));
+    assert_eq!((sym(&exe, "r"), sym(&exe, "s")), (2, 4));
+    for unused in ["unread", "e", "f"] {
+        assert_eq!(symbol_value(&exe, unused), None, "{unused}");
+    }
+    assert_eq!(contents(&exe, ".data")[8..], [7, 0, 0, 0, 6, 0, 0, 0]);
+    let overlay = link_ok(
+        &t,
+        "overlay",
+        "SECTIONS { .text : { *(.text) }\n\
+         OVERLAY 0x10000 : AT(0x20000) { .ov1 { *(.rodata) } .ov2 { *(.data) } }\n\
+         x = __load_start_ov1; y = __load_stop_ov1; }\n",
+        &[],
+    );
+    assert_eq!((sym(&overlay, "x"), sym(&overlay, "y")), (0x20000, 0x20008));
+    let error = link_err(
+        &t,
+        "undefined",
+        "SECTIONS { .text : { *(.text) } .data : { *(.data) LONG(nosuch) } }\n",
+        &[],
+    );
+    assert!(error.contains("undefined symbol `nosuch`"), "{error}");
+}

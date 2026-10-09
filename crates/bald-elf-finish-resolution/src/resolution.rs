@@ -4,6 +4,8 @@ use bald_elf_driver_inputs::load_just_symbols;
 use bald_input_types::FileRef;
 use bald_resolve_run as resolve_run;
 use bald_resolve_types as resolve_types;
+use bald_script_expr::Assign;
+use bald_script_sections::{Command, SecCommand, Sections};
 use bald_timing::Timer;
 
 #[derive(Clone, Copy)]
@@ -133,6 +135,7 @@ pub fn run<'link>(
             .order_symbols()
             .map(|name| (name, false, false)),
     );
+    let script_reads = resolve.script.map(script_reads).unwrap_or_default();
     let finish = |mid: bald_resolve_shards::ResolveMid<'link>| {
         resolve_run::resolve_finish(
             diagnostics,
@@ -151,6 +154,7 @@ pub fn run<'link>(
                 symbols: resolve.symbols,
                 just_symbols: &just_symbols,
                 script_symbols: &script_symbols,
+                script_reads: &script_reads,
                 phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
             },
         )
@@ -311,6 +315,42 @@ pub fn run<'link>(
 /// `-z start-stop-gc`: a `__start_`/`__stop_` whose sections were all
 /// collected names nothing, as in GNU ld: undefined, so a strong reference
 /// is an error and a weak one is zero.
+/// The names a script's expressions read, apart by whether a `PROVIDE`'s
+/// expression reads them. `DEFINED()` is not a read.
+fn script_reads(sections: &Sections) -> resolve_run::ScriptReads<'_> {
+    fn assignment<'a>(a: &'a Assign, reads: &mut resolve_run::ScriptReads<'a>) {
+        if a.provide && !a.is_dot() {
+            let mut read = Vec::new();
+            a.expr.value_refs(&mut read);
+            reads.provides.push((a.name.as_str(), read));
+        } else {
+            a.expr.value_refs(&mut reads.always);
+        }
+    }
+    let mut reads = resolve_run::ScriptReads::default();
+    for command in &sections.commands {
+        match command {
+            Command::Assign(a) => assignment(a, &mut reads),
+            Command::Assert(e, _) => e.value_refs(&mut reads.always),
+            Command::Output(os) => {
+                let exprs = [&os.addr, &os.align, &os.subalign, &os.at];
+                for e in exprs.into_iter().flatten() {
+                    e.value_refs(&mut reads.always);
+                }
+                for c in &os.body {
+                    match c {
+                        SecCommand::Assign(a) => assignment(a, &mut reads),
+                        SecCommand::Data(d) => d.expr.value_refs(&mut reads.always),
+                        SecCommand::Input(_) | SecCommand::Fill(_) => {}
+                    }
+                }
+            }
+            Command::Discard(_) => {}
+        }
+    }
+    reads
+}
+
 fn unbracket_collected(
     files: &[FileRef<'_>],
     discarded: &[Option<Vec<bool>>],
