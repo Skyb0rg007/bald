@@ -9,10 +9,8 @@ use bald_macho_incr_changed::{Changed, Changes, changed_objects};
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::Overlay;
 use bald_macho_incr_linkedit::linkedit::SymbolOptions;
-use bald_macho_incr_place::place::{Mini, Split};
-use bald_macho_incr_state::{
-    AtomState, GlobalState, IncrState, ObjectState, SectionState, StateView,
-};
+use bald_macho_incr_place::place::Split;
+use bald_macho_incr_state::StateView;
 use bald_macho_patch_snapshot::{MemberKind, MemberRecord, ObjectRecord, Snapshot};
 use bald_output_io::OutputTransaction;
 use std::path::Path;
@@ -239,6 +237,29 @@ pub fn patch(
             candidate.object.name
         ));
     }
+    // A full link drops an import nothing uses any more; a patch does not
+    // unbind one.
+    let mut uses: rustc_hash::FxHashMap<usize, i64> = rustc_hash::FxHashMap::default();
+    for &object in mini.old.iter().chain(&mini.removed) {
+        for import in state.import_refs(object) {
+            *uses.entry(import).or_default() -= 1;
+        }
+    }
+    for object in 0..mini.objects.len() {
+        for name in bald_macho_incr_next::mini_refs(&mini, object) {
+            if let Some(import) = state.import_index(&name) {
+                *uses.entry(import).or_default() += 1;
+            }
+        }
+    }
+    if let Some((&import, _)) = (uses.iter())
+        .find(|&(&import, &delta)| delta < 0 && i64::from(state.import_users(import)) + delta <= 0)
+    {
+        return Err(format!(
+            "nothing uses {} any more, which the image imports",
+            state.import_at(import).name
+        ));
+    }
     let slots = bald_macho_incr_slots::allocate(&mut mini, &|name| {
         std::str::from_utf8(name).is_ok_and(|name| state.import(name).is_some())
     })?;
@@ -424,7 +445,7 @@ pub fn patch(
         // The copy the next link restores if the output is deleted.
         bald_output_retain::retain(&retained_output, &retained_cache);
         let next = StateView::parse(&state_map).map(|state| {
-            next_state(
+            bald_macho_incr_next::next_state(
                 &state,
                 &mini,
                 &changed,
@@ -442,224 +463,6 @@ pub fn patch(
         }
     });
     Ok(())
-}
-
-/// The state after the patch: the changed objects' atoms and names, their
-/// definitions, and the sections' new cursors.
-fn next_state(
-    state: &StateView<'_>,
-    mini: &Mini,
-    changed: &[bald_macho_incr_changed::Changed],
-    renamed: &[(String, String)],
-    slots: &[bald_macho_incr_slots::NewSlots],
-    uuid: [u8; 16],
-    strings_used: u64,
-) -> IncrState {
-    let changed_index: rustc_hash::FxHashMap<usize, usize> = changed
-        .iter()
-        .enumerate()
-        .map(|(mini, object)| (object.index, mini))
-        .collect();
-    let renames: rustc_hash::FxHashMap<&str, &str> = renamed
-        .iter()
-        .map(|(old, new)| (old.as_str(), new.as_str()))
-        .collect();
-    let mut placed: Vec<Vec<AtomState>> = vec![Vec::new(); mini.objects.len()];
-    for &(object, _, atom) in &mini.placed {
-        placed[object].push(atom);
-    }
-    // The recorded objects, then those the patch adds; one an archive lost
-    // keeps its place, holding nothing.
-    let gone: rustc_hash::FxHashSet<usize> = mini.removed.iter().copied().collect();
-    let added = (changed.iter())
-        .filter(|object| object.index >= state.object_count())
-        .count();
-    let objects = (0..state.object_count() + added)
-        .map(|index| match changed_index.get(&index) {
-            Some(&mini_index) => ObjectState {
-                name: changed[mini_index].name.clone(),
-                atoms: std::mem::take(&mut placed[mini_index]),
-                refs: mini_refs(mini, mini_index),
-            },
-            None if gone.contains(&index) => ObjectState {
-                name: state.object_name(index).to_owned(),
-                atoms: Vec::new(),
-                refs: Vec::new(),
-            },
-            None => {
-                let name = state.object_name(index);
-                ObjectState {
-                    name: renames.get(name).map_or(name, |new| new).to_owned(),
-                    atoms: state.atoms(index).collect(),
-                    refs: state
-                        .refs(index)
-                        .map(|global| state.global_at(global).name.to_owned())
-                        .collect(),
-                }
-            }
-        })
-        .collect();
-    let old_definers: rustc_hash::FxHashSet<u32> = (changed.iter().map(|object| object.index))
-        .chain(mini.removed.iter().copied())
-        .map(|index| index as u32)
-        .collect();
-    // A name a changed object now defines, whatever defined it before: a
-    // weak one's dropped copy elsewhere loses its record.
-    let redefined: rustc_hash::FxHashSet<&[u8]> = (mini.globals.iter())
-        .filter(|(_, def)| matches!(def, bald_macho_core::Def::Section { .. }))
-        .map(|(&name, _)| mini.names.get(name))
-        .collect();
-    let mut globals: Vec<GlobalState> = (0..state.global_count())
-        .map(|index| state.global_at(index))
-        .filter(|global| {
-            !old_definers.contains(&global.definer) && !redefined.contains(global.name.as_bytes())
-        })
-        .map(|global| GlobalState {
-            name: global.name.to_owned(),
-            addr: global.addr,
-            definer: global.definer,
-            flags: global.flags,
-        })
-        .collect();
-    // The absolute names the changed objects define, which the globals
-    // above do not hold apart from the names they refer to.
-    for (object_index, object) in mini.objects.iter().enumerate() {
-        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_ext() || !symbol.is_absolute() {
-                continue;
-            }
-            let name =
-                mini.object_names
-                    .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
-                        object_index,
-                        symbol_index,
-                    ));
-            let spelled = String::from_utf8_lossy(mini.names.get(name)).into_owned();
-            let flags = state
-                .global(&spelled)
-                .map_or(GlobalState::SEEN_OUTSIDE, |global| global.flags);
-            globals.push(GlobalState {
-                name: spelled,
-                addr: symbol.n_value,
-                definer: changed[object_index].index as u32,
-                flags: flags | GlobalState::ABSOLUTE,
-            });
-        }
-    }
-    for (&name, &def) in &mini.globals {
-        let bald_macho_core::Def::Section { obj, .. } = def else {
-            continue;
-        };
-        let spelled = String::from_utf8_lossy(mini.names.get(name)).into_owned();
-        let mut flags = state
-            .global(&spelled)
-            .map_or(GlobalState::SEEN_OUTSIDE, |global| global.flags);
-        if mini.weak_defs.contains(&name) {
-            flags |= GlobalState::WEAK;
-        }
-        // A thunked function keeps its address, which the thunk holds.
-        let thunk = mini.thunks.iter().find(|thunk| thunk.name == name);
-        if thunk.is_some() {
-            flags |= GlobalState::THUNK;
-        }
-        globals.push(GlobalState {
-            addr: thunk.map_or_else(
-                || {
-                    bald_macho_reloc_target::final_addr(
-                        &mini.out_secs,
-                        &mini.placements,
-                        &mini.objects,
-                        def,
-                    )
-                },
-                |thunk| thunk.at,
-            ),
-            definer: changed[obj.index()].index as u32,
-            name: spelled,
-            flags,
-        });
-    }
-    IncrState {
-        uuid,
-        strings_used,
-        object_bytes: state.object_bytes,
-        sections: (0..state.section_count())
-            .map(|index| SectionState {
-                cursor: mini.cursors[index],
-                ..state.section(index)
-            })
-            .collect(),
-        globals,
-        imports: imports_after(state, slots),
-        local_got: (state.local_got())
-            .map(|(name, slot)| (name.to_owned(), slot))
-            .chain(
-                (slots.iter())
-                    .filter(|slot| slot.local.is_some())
-                    .map(|slot| (String::from_utf8_lossy(&slot.name).into_owned(), slot.got)),
-            )
-            .collect(),
-        objects,
-    }
-}
-
-/// The image's imports after the patch: its old ones, with any entries
-/// they gained, then the new ones.
-fn imports_after(
-    state: &StateView<'_>,
-    slots: &[bald_macho_incr_slots::NewSlots],
-) -> Vec<bald_macho_incr_state::ImportState> {
-    let gained: rustc_hash::FxHashMap<&[u8], &bald_macho_incr_slots::NewSlots> = slots
-        .iter()
-        .map(|slot| (slot.name.as_slice(), slot))
-        .collect();
-    let mut imports: Vec<bald_macho_incr_state::ImportState> = (state.imports())
-        .map(|import| {
-            let slot = gained.get(import.name.as_bytes());
-            bald_macho_incr_state::ImportState {
-                name: import.name.to_owned(),
-                ordinal: import.ordinal,
-                weak: import.weak,
-                stub: slot.and_then(|slot| slot.stub).unwrap_or(import.stub),
-                got: slot.map_or(import.got, |slot| slot.got),
-                tlv: import.tlv,
-                objc_stub: import.objc_stub,
-            }
-        })
-        .collect();
-    imports.extend(
-        (slots.iter())
-            .filter(|slot| !slot.known && slot.local.is_none())
-            .map(|slot| bald_macho_incr_state::ImportState {
-                name: String::from_utf8_lossy(&slot.name).into_owned(),
-                ordinal: slot.ordinal,
-                weak: slot.weak,
-                stub: slot.stub.unwrap_or(0),
-                got: slot.got,
-                tlv: 0,
-                objc_stub: 0,
-            }),
-    );
-    imports
-}
-
-/// The names a changed object refers to without defining them.
-fn mini_refs(mini: &Mini, object: usize) -> Vec<String> {
-    let symbols = &mini.objects[object].symbols;
-    let mut names: Vec<String> = (symbols.iter().enumerate())
-        .filter(|(_, symbol)| !symbol.is_stab() && symbol.is_ext() && !symbol.is_defined_sect())
-        .map(|(index, _)| {
-            let name =
-                mini.object_names
-                    .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
-                        object, index,
-                    ));
-            String::from_utf8_lossy(mini.names.get(name)).into_owned()
-        })
-        .collect();
-    names.sort_unstable();
-    names.dedup();
-    names
 }
 
 /// The same-size snapshot's file paths and member hashes, which find the

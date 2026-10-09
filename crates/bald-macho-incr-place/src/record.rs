@@ -150,7 +150,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
     })
 }
 
-/// The globals an object refers to and does not itself define.
+/// The globals and imports an object refers to and does not itself define.
 fn refs(object_index: usize, object: &MachoObject, link: &IncrementalSource<'_>) -> Vec<String> {
     let mut seen = FxHashSet::default();
     (object.symbols.iter().enumerate())
@@ -161,7 +161,10 @@ fn refs(object_index: usize, object: &MachoObject, link: &IncrementalSource<'_>)
                 SymbolId::from_usize_unchecked(symbol_index),
             ))
         })
-        .filter(|name| link.globals.contains_key(name) && seen.insert(*name))
+        .filter(|name| {
+            (link.globals.contains_key(name) || link.import_ordinal.contains_key(name))
+                && seen.insert(*name)
+        })
         .map(|name| name_string(link, name))
         .collect()
 }

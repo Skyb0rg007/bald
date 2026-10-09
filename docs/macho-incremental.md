@@ -88,7 +88,9 @@ By name bytes, since name IDs are per link:
    GOT load to an import without the entry it needs takes one from the
    table's reserve, and the stub is written there. New thread-local or
    Objective-C stub imports, new personalities, archive selection changes
-   and new output sections fall back.
+   and new output sections fall back, as does an edit that leaves an
+   import no object uses (a full link drops it); the state counts each
+   import's users for that.
 3. Liveness within the changed objects: roots are their atoms that were
    live, plus atoms an unchanged object references; follow their
    relocations. A reference to an atom the image does not hold falls back.
@@ -113,7 +115,9 @@ By name bytes, since name IDs are per link:
    calls from its own object go straight to the moved code. Data that would
    move still falls back.
    Weak definitions resolve as in the full link: the first strong copy,
-   else the first weak one, in link order. A changed object's copy that
+   else the first weak one, in link order. When a changed object's copy
+   won and another changed object's copy would now win, the patch falls
+   back: an unchanged object's losing copy may lie between them. A changed object's copy that
    lost is not placed, and its object's references reach the winner.
    Exported weak names keep their address (another image may have
    coalesced with them); only images whose own references to weak names

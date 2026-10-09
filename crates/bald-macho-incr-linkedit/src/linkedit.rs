@@ -382,7 +382,20 @@ pub fn rebuild(
     // New imports join the undefined symbols, at the end so that the
     // indirect table's entries keep naming theirs.
     let mut undefined_index: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
-    if slots.iter().any(|slot| slot.local.is_none()) {
+    // Imports the changed objects use that may have no symbol: new ones,
+    // bound only from data, and ones no object used before.
+    let unnamed: Vec<(Vec<u8>, i64, bool)> = (mini.imports.names.iter())
+        .filter_map(|&name| {
+            let bytes = mini.names.get(name);
+            let text = std::str::from_utf8(bytes).ok()?;
+            let known = state
+                .import_index(text)
+                .is_some_and(|index| state.import_users(index) != 0);
+            let ordinal = mini.import_ordinal.get(&name)?.raw();
+            (!known).then(|| (bytes.to_vec(), ordinal, mini.weak_imports.contains(&name)))
+        })
+        .collect();
+    if !unnamed.is_empty() || slots.iter().any(|slot| slot.local.is_none()) {
         for (index, symbol) in undefined.iter().enumerate() {
             let name = string(overlay, symbol.n_strx).ok_or("an import's name cannot be read")?;
             undefined_index.insert(name, index as u32);
@@ -393,17 +406,28 @@ pub fn rebuild(
     let missing: Vec<&NewSlots> = (slots.iter())
         .filter(|slot| slot.local.is_none() && !undefined_index.contains_key(&slot.name))
         .collect();
-    for slot in missing {
-        let ordinal = u16::try_from(slot.ordinal)
-            .ok()
-            .filter(|&ordinal| ordinal <= 0xff)
-            .ok_or("a new import's dylib ordinal does not fit")?;
-        undefined_index.insert(slot.name.clone(), undefined.len() as u32);
+    let missing: Vec<(Vec<u8>, i64, bool)> = (missing.into_iter())
+        .map(|slot| (slot.name.clone(), slot.ordinal, slot.weak))
+        .chain(unnamed)
+        .collect();
+    for (name, ordinal, weak) in missing {
+        if undefined_index.contains_key(&name) {
+            continue;
+        }
+        // As the full link writes it: a dylib's, else flat lookup.
+        let ordinal = match ordinal {
+            1.. => u16::try_from(ordinal)
+                .ok()
+                .filter(|&ordinal| ordinal <= 0xff)
+                .ok_or("a new import's dylib ordinal does not fit")?,
+            _ => 0xfe,
+        };
+        undefined_index.insert(name.clone(), undefined.len() as u32);
         undefined.push(Nlist64 {
-            n_strx: intern(slot.name.clone()),
+            n_strx: intern(name),
             n_type: bald_macho::N_EXT,
             n_sect: 0,
-            n_desc: (ordinal << 8) | if slot.weak { bald_macho::N_WEAK_REF } else { 0 },
+            n_desc: (ordinal << 8) | if weak { bald_macho::N_WEAK_REF } else { 0 },
             n_value: 0,
         });
     }
@@ -429,16 +453,18 @@ pub fn rebuild(
         dysymtab.indirect_count as usize * 4,
     )
     .ok_or("the indirect symbol table cannot be read")?;
+    // One naming a defined symbol, whose index moved too, links in full.
     let mut indirect: Vec<u32> = (indirect.as_chunks::<4>().0.iter())
         .map(|bytes| {
             let entry = u32::from_le_bytes(*bytes);
             if entry & INDIRECT_FLAGS != 0 {
-                entry
+                Some(entry)
             } else {
-                entry - old_undef + new_undef
+                entry.checked_sub(old_undef)?.checked_add(new_undef)
             }
         })
-        .collect();
+        .collect::<Option<_>>()
+        .ok_or("an indirect symbol entry names a defined symbol")?;
     // The new stub and GOT entries name their imports.
     let table_of = |name: &str| {
         image

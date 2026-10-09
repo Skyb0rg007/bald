@@ -60,14 +60,17 @@ impl Project {
             None => {
                 let lib = t.path("sdk/usr/lib");
                 std::fs::create_dir_all(&lib).unwrap();
-                std::fs::write(
-                    lib.join("libSystem.tbd"),
-                    "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
-                     install-name: '/usr/lib/libSystem.B.dylib'\ncurrent-version: 1319\n\
-                     exports:\n  - targets: [ arm64-macos ]\n    \
-                     symbols: [ _printf, dyld_stub_binder ]\n...\n",
-                )
-                .unwrap();
+                // By `-lSystem`, and by its install name.
+                for name in ["libSystem.tbd", "libSystem.B.tbd"] {
+                    std::fs::write(
+                        lib.join(name),
+                        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
+                         install-name: '/usr/lib/libSystem.B.dylib'\ncurrent-version: 1319\n\
+                         exports:\n  - targets: [ arm64-macos ]\n    \
+                         symbols: [ _printf, _puts, dyld_stub_binder ]\n...\n",
+                    )
+                    .unwrap();
+                }
                 t.path("sdk").to_str()?.to_owned()
             }
         };
@@ -1344,4 +1347,32 @@ fn incremental_links_too_much_code_for_room_without_it() {
         "{stats}"
     );
     std::fs::remove_file(out).unwrap();
+}
+
+/// An import a patch binds only from data gets an undefined symbol, as a
+/// full link gives it; one nothing uses any more is dropped by a full link,
+/// which a patch cannot do, so the edit links in full.
+#[test]
+fn incremental_patches_name_new_imports_and_drop_unused_ones_in_full() {
+    let Some(p) = Project::bare() else { return };
+    let main = p.object(
+        "main.c",
+        "int printf(const char *, ...);\nint f(int);\n\
+         int main(int argc, char **argv) { printf(\"%d\\n\", f(argc)); return 0; }\n",
+    );
+    let plain = "int f(int x) { return x + 1; }\n";
+    let (_, stats) = link_incremental(&p, &[&main, &p.object("a.c", plain)], false);
+    assert!(!patched(&stats), "{stats}");
+    p.settle();
+    let pointer = "int puts(const char *);\nint (*volatile put)(const char *) = puts;\n\
+                   int f(int x) { return x + (put != 0); }\n";
+    let (out, stats) = link_incremental(&p, &[&main, &p.object("a.c", pointer)], false);
+    assert!(patched(&stats), "{stats}");
+    let undefined = nm_with(&["-u"], &out);
+    assert!(undefined.contains("_puts"), "{undefined}");
+    p.settle();
+    let (out, stats) = link_incremental(&p, &[&main, &p.object("a.c", plain)], false);
+    assert!(!patched(&stats), "{stats}");
+    let undefined = nm_with(&["-u"], &out);
+    assert!(!undefined.contains("_puts"), "{undefined}");
 }

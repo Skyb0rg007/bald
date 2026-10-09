@@ -75,7 +75,7 @@ pub struct ImportState {
 pub struct ObjectState {
     pub name: String,
     pub atoms: Vec<AtomState>,
-    /// The globals it refers to and does not define, by name.
+    /// The globals and imports it refers to and does not define, by name.
     pub refs: Vec<String>,
 }
 
@@ -97,18 +97,20 @@ pub struct AtomState {
     pub shared: bool,
 }
 
-const MAGIC: &[u8; 8] = b"BMOINC07";
+const MAGIC: &[u8; 8] = b"BMOINC08";
 /// The XXH3-128 of everything before it ends the file.
 const CHECKSUM: usize = 16;
-const HEADER: usize = 8 + 16 + 16 + 16 * 9;
+const HEADER: usize = 8 + 16 + 16 + 16 * 10;
 const SECTION: usize = 72;
 const GLOBAL: usize = 32;
-const IMPORT: usize = 56;
+const IMPORT: usize = 64;
 const LOCAL_GOT: usize = 16;
-const OBJECT: usize = 32;
+const OBJECT: usize = 40;
 const ATOM: usize = 40;
 const REF: usize = 4;
 const DEF: usize = 4;
+const IMPORT_REF: usize = 4;
+const TABLES: usize = 9;
 
 impl IncrState {
     /// The flat form [`StateView`] reads in place: fixed-size records,
@@ -161,14 +163,26 @@ impl IncrState {
         }
         let mut imports_sorted: Vec<&ImportState> = self.imports.iter().collect();
         imports_sorted.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+        let import_of: std::collections::HashMap<&str, u32> = (imports_sorted.iter().enumerate())
+            .map(|(index, import)| (import.name.as_str(), index as u32))
+            .collect();
+        let mut import_users = vec![0u32; imports_sorted.len()];
+        for object in &self.objects {
+            for name in &object.refs {
+                if let Some(&index) = import_of.get(name.as_str()) {
+                    import_users[index as usize] += 1;
+                }
+            }
+        }
         let mut imports = Vec::with_capacity(self.imports.len() * IMPORT);
-        for import in imports_sorted {
+        for (import, users) in imports_sorted.into_iter().zip(import_users) {
             imports.extend_from_slice(&name(&import.name));
             imports.extend_from_slice(&import.ordinal.to_le_bytes());
             imports.extend_from_slice(&u64::from(import.weak).to_le_bytes());
             for value in [import.stub, import.got, import.tlv, import.objc_stub] {
                 imports.extend_from_slice(&value.to_le_bytes());
             }
+            imports.extend_from_slice(&u64::from(users).to_le_bytes());
         }
         let mut local_got = Vec::with_capacity(self.local_got.len() * LOCAL_GOT);
         for (local, slot) in &self.local_got {
@@ -179,6 +193,7 @@ impl IncrState {
         let mut atoms = Vec::new();
         let mut refs = Vec::new();
         let mut defs = Vec::new();
+        let mut import_refs = Vec::new();
         for (object, defined) in self.objects.iter().zip(&defines) {
             objects.extend_from_slice(&name(&object.name));
             objects.extend_from_slice(&((atoms.len() / ATOM) as u32).to_le_bytes());
@@ -195,6 +210,14 @@ impl IncrState {
             objects.extend_from_slice(&(defined.len() as u32).to_le_bytes());
             for index in defined {
                 defs.extend_from_slice(&index.to_le_bytes());
+            }
+            let used: Vec<u32> = (object.refs.iter())
+                .filter_map(|name| import_of.get(name.as_str()).copied())
+                .collect();
+            objects.extend_from_slice(&((import_refs.len() / IMPORT_REF) as u32).to_le_bytes());
+            objects.extend_from_slice(&(used.len() as u32).to_le_bytes());
+            for index in used {
+                import_refs.extend_from_slice(&index.to_le_bytes());
             }
             for atom in &object.atoms {
                 for value in [atom.key, atom.addr, atom.size, atom.slot] {
@@ -214,6 +237,7 @@ impl IncrState {
             (&atoms, atoms.len() / ATOM),
             (&refs, refs.len() / REF),
             (&defs, defs.len() / DEF),
+            (&import_refs, import_refs.len() / IMPORT_REF),
         ];
         let mut out = MAGIC.to_vec();
         out.extend_from_slice(&self.uuid);
@@ -270,7 +294,7 @@ pub struct StateView<'a> {
     pub uuid: [u8; 16],
     pub strings_used: u64,
     pub object_bytes: u64,
-    tables: [(&'a [u8], usize); 8],
+    tables: [(&'a [u8], usize); TABLES],
     names: &'a [u8],
 }
 
@@ -305,16 +329,18 @@ impl<'a> StateView<'a> {
             return None;
         }
         let uuid = bytes[8..24].try_into().ok()?;
-        let mut tables = [(&bytes[..0], 0); 8];
-        let widths = [SECTION, GLOBAL, IMPORT, LOCAL_GOT, OBJECT, ATOM, REF, DEF];
+        let mut tables = [(&bytes[..0], 0); TABLES];
+        let widths = [
+            SECTION, GLOBAL, IMPORT, LOCAL_GOT, OBJECT, ATOM, REF, DEF, IMPORT_REF,
+        ];
         for (index, width) in widths.into_iter().enumerate() {
             let at = usize::try_from(u64_at(bytes, 40 + index * 16)).ok()?;
             let count = usize::try_from(u64_at(bytes, 48 + index * 16)).ok()?;
             let end = at.checked_add(count.checked_mul(width)?)?;
             tables[index] = (bytes.get(at..end)?, count);
         }
-        let at = usize::try_from(u64_at(bytes, 40 + 8 * 16)).ok()?;
-        let len = usize::try_from(u64_at(bytes, 48 + 8 * 16)).ok()?;
+        let at = usize::try_from(u64_at(bytes, 40 + TABLES * 16)).ok()?;
+        let len = usize::try_from(u64_at(bytes, 48 + TABLES * 16)).ok()?;
         let names = bytes.get(at..at.checked_add(len)?)?;
         let view = (at + len == bytes.len()).then_some(Self {
             uuid,
@@ -339,9 +365,12 @@ impl<'a> StateView<'a> {
             within(self.object_run(object, 8), 5)
                 && within(self.object_run(object, 16), 6)
                 && within(self.object_run(object, 24), 7)
+                && within(self.object_run(object, 32), 8)
         }) && (0..count(5)).all(|atom| (u32_at(self.record(5, ATOM, atom), 32) as usize) < count(0))
             && (0..count(6)).all(|at| (u32_at(self.record(6, REF, at), 0) as usize) < count(1))
             && (0..count(7)).all(|at| (u32_at(self.record(7, DEF, at), 0) as usize) < count(1))
+            && (0..count(8))
+                .all(|at| (u32_at(self.record(8, IMPORT_REF, at), 0) as usize) < count(2))
     }
 
     fn record(&self, table: usize, width: usize, index: usize) -> &'a [u8] {
@@ -438,7 +467,32 @@ impl<'a> StateView<'a> {
         (start..start + count).map(|at| u32_at(self.record(6, REF, at), 0) as usize)
     }
 
-    fn import_at(&self, index: usize) -> Import<'a> {
+    /// The imports object `index` refers to, by index.
+    pub fn import_refs(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+        let (start, count) = self.object_run(index, 32);
+        (start..start + count).map(|at| u32_at(self.record(8, IMPORT_REF, at), 0) as usize)
+    }
+
+    /// How many objects refer to import `index`.
+    pub fn import_users(&self, index: usize) -> u32 {
+        u64_at(self.record(2, IMPORT, index), 56) as u32
+    }
+
+    /// The index of the import named `name`.
+    pub fn import_index(&self, name: &str) -> Option<usize> {
+        let (mut low, mut high) = (0, self.tables[2].1);
+        while low < high {
+            let middle = (low + high) / 2;
+            match self.import_at(middle).name.cmp(name) {
+                std::cmp::Ordering::Less => low = middle + 1,
+                std::cmp::Ordering::Greater => high = middle,
+                std::cmp::Ordering::Equal => return Some(middle),
+            }
+        }
+        None
+    }
+
+    pub fn import_at(&self, index: usize) -> Import<'a> {
         let record = self.record(2, IMPORT, index);
         Import {
             name: self.name(record),
@@ -458,17 +512,7 @@ impl<'a> StateView<'a> {
 
     /// The import named `name`, by binary search.
     pub fn import(&self, name: &str) -> Option<Import<'a>> {
-        let (mut low, mut high) = (0, self.tables[2].1);
-        while low < high {
-            let middle = (low + high) / 2;
-            let found = self.import_at(middle);
-            match found.name.cmp(name) {
-                std::cmp::Ordering::Less => low = middle + 1,
-                std::cmp::Ordering::Greater => high = middle,
-                std::cmp::Ordering::Equal => return Some(found),
-            }
-        }
-        None
+        self.import_index(name).map(|index| self.import_at(index))
     }
 
     /// Every internal name with a GOT slot, and the slot.
@@ -575,7 +619,7 @@ mod tests {
             local_got: vec![("_local".into(), 0x1_0001_0000)],
             objects: vec![ObjectState {
                 name: "main.o".into(),
-                refs: vec!["_main".into(), "_absent".into()],
+                refs: vec!["_main".into(), "_absent".into(), "_printf".into()],
                 atoms: vec![AtomState {
                     key: key(b"_main"),
                     addr: 0x1_0000_4000,
@@ -606,6 +650,8 @@ mod tests {
             view.refs(0).collect::<Vec<_>>(),
             [view.global_index("_main").unwrap()]
         );
+        assert_eq!(view.import_refs(0).collect::<Vec<_>>(), [0]);
+        assert_eq!(view.import_users(0), 1);
         for cut in 0..bytes.len() {
             assert!(StateView::parse(&bytes[..cut]).is_none());
         }

@@ -54,6 +54,18 @@ pub fn choose_weak<'state>(
                         .push((name, Def::Common { addr: global.addr }));
                     None
                 }
+                // A changed object's copy won. Another changed object's
+                // copy taking over may instead lose to an unchanged
+                // object's copy between them in link order, which the
+                // image does not record.
+                Some(global)
+                    if global.addr != 0
+                        && copies
+                            .first()
+                            .is_some_and(|&(object, _)| old[object] as u32 != global.definer) =>
+                {
+                    return Err(format!("another copy of weak {} would win", global.name));
+                }
                 _ => copies.first().copied(),
             }
         };

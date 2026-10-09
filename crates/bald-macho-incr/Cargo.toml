@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-macho-incr-changed = { path = "../bald-macho-incr-changed" }
 bald-macho-incr-exports = { path = "../bald-macho-incr-exports" }
+bald-macho-incr-next = { path = "../bald-macho-incr-next" }
 bald-macho-incr-slots = { path = "../bald-macho-incr-slots" }
 bald-output-retain = { path = "../bald-output-retain" }
 rayon.workspace = true
