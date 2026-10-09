@@ -411,6 +411,7 @@ fn link_full<'arg: 'link, 'link>(
         pool.install(|| {
             let prepared = prepare_link_expanded(
                 input_context,
+                diagnostics,
                 output_transaction,
                 args,
                 timer,
@@ -430,6 +431,7 @@ fn link_full<'arg: 'link, 'link>(
     } else {
         let prepared = prepare_link_expanded(
             input_context,
+            diagnostics,
             output_transaction,
             args,
             timer,
@@ -627,6 +629,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     post_pool.install(|| {
         let mut prepared = prepare_link_expanded(
             input_context,
+            diagnostics,
             output_transaction,
             args,
             timer,

@@ -17,6 +17,9 @@ bald-input-scan = { path = "../bald-input-scan" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-lto = { path = "../bald-lto" }
+bald-lto-abi = { path = "../bald-lto-abi" }
+bald-lto-resolution = { path = "../bald-lto-resolution" }
+bald-lto-wrap = { path = "../bald-lto-wrap" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-version-script = { path = "../bald-version-script" }

@@ -16,6 +16,7 @@ use bald_timing::Timer;
 
 pub fn prepare_link_expanded<'link>(
     input_context: &InputContext<'link>,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, '_>,
     timer: &mut Timer,
@@ -54,6 +55,8 @@ pub fn prepare_link_expanded<'link>(
                 exports_all: args.elf.output_kind.is_shared()
                     || args.elf.linking.export_dynamic
                     || args.elf.output_kind.is_relocatable(),
+                allow_multiple_definitions: args.common.allow_multiple_def,
+                demangle: diagnostics.demangles(),
                 dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
             },
             libraries: lto::LibraryOptions {

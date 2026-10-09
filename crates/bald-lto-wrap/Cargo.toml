@@ -1,0 +1,9 @@
+[package]
+name = "bald-lto-wrap"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -613,6 +613,21 @@ their own sections below.
 plugin and splices in the result. `--plugin-opt` passes plugin options. IR
 inputs without an available plugin are an error.
 
+- IR and native definitions compete as in GNU ld and lld: strong beats
+  common beats weak, so a native weak or common definition no longer
+  preempts a strong IR one. Two strong definitions (IR/IR or IR/native) are
+  a `duplicate symbol` error unless `--allow-multiple-definition` is given.
+  On a weak/weak tie the native copy wins (lld keeps the first in command-line
+  order). A member of an archive not known to load never preempts IR.
+- Plugin messages are printf-formatted. `LDPL_ERROR` fails the link, and
+  `LDPL_FATAL` ends it immediately, as in GNU ld.
+- `--wrap` with LLVMgold matches lld: the plugin gets the names through
+  `get_wrap_symbols` (no inlining), and calls full LTO bound inside the merged
+  module are redirected to `__wrap_` too. GCC's plugin has no such interface,
+  so its output is wrapped as GNU ld wraps it (undefined references only).
+- Same-named archive members get distinct module names (`lib.a(x.o)#2`), so
+  ThinLTO can link them.
+
 **GCC compiler processes.** GCC's LTO runs its whole-program and LTRANS
 stages as compiler processes the plugin starts through `lto-wrapper`. Bald
 substitutes a per-link proxy for `lto-wrapper`, and for executables and PIEs on

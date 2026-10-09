@@ -26,13 +26,11 @@ use bald_input_name::archive_member_is_excluded;
 use bald_input_parse::{parse_object, parse_relocatable_lto_object};
 use bald_input_scan::scan_lazy_symbols;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{LazySym, RawInput};
-use bald_lto::{
-    GeneratedInputs, InputFdPolicy, LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF,
-    LDPK_WEAKUNDEF, LDPO_DYN, LDPO_EXEC, LDPO_PIE, LDPO_REL, LDPR_PREEMPTED_IR, LDPR_PREEMPTED_REG,
-    LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_RESOLVED_DYN, LDPR_RESOLVED_EXEC,
-    LDPR_RESOLVED_IR, LDPR_UNDEF, LtoPlugin, PluginSym,
-};
+use bald_input_types::RawInput;
+use bald_lto::{GeneratedInputs, InputFdPolicy, LtoPlugin};
+use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF, LDPO_DYN, LDPO_EXEC, LDPO_PIE, LDPO_REL};
+use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions};
+use bald_lto_wrap::redirect_wrapped_references;
 
 use bald_gcc_lto_discovery::{default_llvm_plugin, default_lto_wrapper, default_plugin};
 
@@ -91,6 +89,8 @@ pub struct SymbolOptions<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
     pub exclude_libs: &'a [String],
     pub exports_all: bool,
+    pub allow_multiple_definitions: bool,
+    pub demangle: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
 }
@@ -151,6 +151,7 @@ struct PluginSetup<'link> {
 fn load_plugin<'link>(
     raw: &[RawInput<'link>],
     config: PluginOptions<'_>,
+    wrap: &[String],
 ) -> Result<PluginSetup<'link>> {
     // LLVM bitcode needs the LLVM plugin; GCC's would decline it.
     let llvm = raw
@@ -247,6 +248,7 @@ fn load_plugin<'link>(
         &config.output.display().to_string(),
         config.kind.plugin_type(),
         fd_policy,
+        wrap,
     )?;
     if config.save_temps {
         plugin.preserve_temporaries_on_drop();
@@ -261,19 +263,29 @@ fn load_plugin<'link>(
 
 /// Parse code-generated objects and materialize non-relocatable pass-through
 /// libraries into the final raw input stream.
+///
+/// `redirect_wrap` names the `--wrap` symbols whose same-object references
+/// LLVM left in place for the linker to redirect.
 fn integrate_generated<'link>(
     input_context: &InputContext<'link>,
     mut kept: Vec<RawInput<'link>>,
-    objects: Vec<PathBuf>,
-    libraries: Vec<String>,
-    extra_paths: Vec<PathBuf>,
+    generated: GeneratedInputs,
     output_kind: OutputKind,
     library_options: LibraryOptions<'_>,
+    redirect_wrap: &[String],
 ) -> Result<Vec<RawInput<'link>>> {
+    let GeneratedInputs {
+        objects,
+        libraries,
+        library_paths: extra_paths,
+    } = generated;
     let storage = input_context.storage();
     let parse_generated = |path: &PathBuf| -> Result<RawInput<'link>> {
-        let data = mmap_input(input_context, path)
+        let mut data = mmap_input(input_context, path)
             .with_context(|| format!("reading LTO-generated object {}", path.display()))?;
+        if let Some(rewritten) = redirect_wrapped_references(data, redirect_wrap) {
+            data = storage.retain(rewritten).as_slice();
+        }
         let name = storage.retain(path.display().to_string()).as_str();
         Ok(RawInput::Object(if output_kind.is_relocatable() {
             parse_relocatable_lto_object(storage, name, data)?
@@ -321,66 +333,11 @@ fn integrate_generated<'link>(
 
 struct ClaimedInputs<'link, 'names> {
     kept: Vec<RawInput<'link>>,
-    claimed: Vec<(usize, Vec<PluginSym>)>,
+    claimed: Vec<ClaimedFile<'link>>,
     excluded_symbols: ExcludedLtoSymbols,
     claimed_bytes: usize,
-    regular_definitions: FxHashSet<&'names [u8]>,
-    dynamic_definitions: FxHashSet<&'names [u8]>,
-    regular_references: FxHashSet<&'names [u8]>,
+    native: NativeSymbols<'names>,
     temporary_directory: Option<tempfile::TempDir>,
-}
-
-fn build_resolutions(
-    claimed: &[(usize, Vec<PluginSym>)],
-    regular_definitions: &FxHashSet<&[u8]>,
-    dynamic_definitions: &FxHashSet<&[u8]>,
-    regular_references: &FxHashSet<&[u8]>,
-    symbols: SymbolOptions<'_>,
-    preserve_all: bool,
-) -> Vec<(usize, Vec<c_int>)> {
-    // First strong IR definition in command-line order, otherwise first weak.
-    let mut prevailing: FxHashMap<&[u8], (usize, usize)> = Default::default();
-    for (claim_index, (_, symbols)) in claimed.iter().enumerate() {
-        for (symbol_index, symbol) in symbols.iter().enumerate() {
-            if !matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) {
-                continue;
-            }
-            let strong = symbol.kind == LDPK_DEF;
-            prevailing
-                .entry(symbol.name.as_slice())
-                .and_modify(|current| {
-                    let current_is_weak = claimed[current.0].1[current.1].kind != LDPK_DEF;
-                    if strong && current_is_weak {
-                        *current = (claim_index, symbol_index);
-                    }
-                })
-                .or_insert((claim_index, symbol_index));
-        }
-    }
-    let context = LtoResolutionContext {
-        prevailing: &prevailing,
-        regular_definitions,
-        dynamic_definitions,
-        regular_references,
-        exports_all: symbols.exports_all,
-        dynamic_list: symbols.dynamic_list,
-        version_script: symbols.version_script,
-        preserve_all,
-    };
-    claimed
-        .iter()
-        .enumerate()
-        .map(|(claim_index, (handle, symbols))| {
-            let values = symbols
-                .iter()
-                .enumerate()
-                .map(|(symbol_index, symbol)| {
-                    resolve_one(symbol, claim_index, symbol_index, &context)
-                })
-                .collect();
-            (*handle, values)
-        })
-        .collect()
 }
 
 struct BackendShape {
@@ -470,44 +427,47 @@ fn claim_inputs<'link: 'names, 'names>(
     let mut excluded_symbols = ExcludedLtoSymbols::default();
     let mut claimed_bytes = 0usize;
     let mut kept = Vec::with_capacity(raw_count - lto_count);
-    let mut regular_definitions: FxHashSet<&'names [u8]> = Default::default();
-    let mut dynamic_definitions: FxHashSet<&'names [u8]> = Default::default();
-    let mut regular_references: FxHashSet<&'names [u8]> = Default::default();
-    regular_references.insert(symbol_options.entry.as_bytes());
+    let mut native = NativeSymbols::default();
+    native.references.insert(symbol_options.entry.as_bytes());
     for undefined in symbol_options.undefined {
-        regular_references.insert(undefined.as_bytes());
+        native.references.insert(undefined.as_bytes());
     }
     // These names are rewritten or consumed after plugin resolution; keep
     // their IR definitions externally visible even without an ordinary ref.
     for wrapped in symbol_options.wrap {
-        regular_references.insert(wrapped.as_bytes());
+        native.references.insert(wrapped.as_bytes());
         for name in [format!("__wrap_{wrapped}"), format!("__real_{wrapped}")] {
-            regular_references.insert(storage.retain(name.into_bytes()).as_slice());
+            native
+                .references
+                .insert(storage.retain(name.into_bytes()).as_slice());
         }
     }
     for (_, target) in symbol_options.defsym_aliases {
-        regular_references.insert(target.as_bytes());
+        native.references.insert(target.as_bytes());
     }
     for name in (symbol_options.script.iter()).flat_map(|script| script.symbol_refs()) {
-        regular_references.insert(name.as_bytes());
+        native.references.insert(name.as_bytes());
     }
-    let mut record_regular = |symbol: LazySym<'link>| match symbol {
-        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => {
-            regular_definitions.insert(name);
-        }
-        LazySym::StrongUndef(name) => {
-            regular_references.insert(name);
-        }
-        LazySym::WeakUndef(_) => {}
-    };
+    // LLVM names a module by the name it was claimed under, and ThinLTO
+    // needs those names unique: two archive members can share one. GNU ld
+    // passes the member's archive offset for the plugin to append; these
+    // inputs are staged on their own, so a repeated name gets an ordinal.
+    let mut claim_names: FxHashMap<&str, usize> = FxHashMap::default();
     for (index, unit) in raw.into_iter().enumerate() {
+        let live = archive_live.map(|live| live[index]);
         match unit {
             RawInput::Lto(unit) => {
                 let handle = if gcc {
                     let name = extract(unit.name, unit.data, index)?;
                     plugin.claim(&name, unit.data)?
                 } else {
-                    plugin.claim(unit.name, unit.data)?
+                    let seen = claim_names.entry(unit.name).or_default();
+                    *seen += 1;
+                    if *seen == 1 {
+                        plugin.claim(unit.name, unit.data)?
+                    } else {
+                        plugin.claim(&format!("{}#{seen}", unit.name), unit.data)?
+                    }
                 };
                 if let Some(handle) = handle {
                     let symbols = plugin.take_symbols(handle);
@@ -519,26 +479,37 @@ fn claim_inputs<'link: 'names, 'names>(
                         }
                     }
                     claimed_bytes = claimed_bytes.saturating_add(unit.data.len());
-                    claimed.push((handle, symbols));
+                    claimed.push(ClaimedFile {
+                        handle,
+                        name: unit.name,
+                        symbols,
+                    });
                 } else {
                     if let Ok(symbols) = scan_lazy_symbols(storage, unit.name, unit.data) {
-                        symbols.iter().copied().for_each(&mut record_regular);
+                        let loaded = !unit.lazy || live == Some(true);
+                        for symbol in symbols {
+                            native.record(symbol, unit.name, loaded);
+                        }
                     }
                     kept.push(RawInput::Lto(unit));
                 }
             }
             RawInput::Member(unit) => {
-                if archive_live.is_none_or(|live| live[index]) {
-                    unit.syms.iter().copied().for_each(&mut record_regular);
+                // Without a selection, a member's references still count;
+                // its definitions only once it is known to load.
+                if live != Some(false) {
+                    for &symbol in unit.syms {
+                        native.record(symbol, unit.name, live == Some(true));
+                    }
                 }
                 kept.push(RawInput::Member(unit));
             }
             RawInput::Object(object) => {
-                object.for_each_lazy_symbol(&mut record_regular);
+                object.for_each_lazy_symbol(|symbol| native.record(symbol, object.name, true));
                 kept.push(RawInput::Object(object));
             }
             RawInput::Dso(dso) => {
-                dynamic_definitions.extend(dso.defs.keys().copied());
+                native.dynamic.extend(dso.defs.keys().copied());
                 kept.push(RawInput::Dso(dso));
             }
         }
@@ -548,9 +519,7 @@ fn claim_inputs<'link: 'names, 'names>(
         claimed,
         excluded_symbols,
         claimed_bytes,
-        regular_definitions,
-        dynamic_definitions,
-        regular_references,
+        native,
         temporary_directory,
     })
 }
@@ -592,7 +561,7 @@ pub fn run<'link: 'options, 'options>(
             excluded_symbols: ExcludedLtoSymbols::default(),
         });
     }
-    let setup = load_plugin(&raw, options.plugin)?;
+    let setup = load_plugin(&raw, options.plugin, options.symbols.wrap)?;
     // Declare the scoped resources before the plugin so error-path drop order
     // tears the plugin down while its child proxy and resolution file are
     // still available. Successful finish drops them explicitly below.
@@ -606,9 +575,7 @@ pub fn run<'link: 'options, 'options>(
         claimed,
         excluded_symbols,
         claimed_bytes,
-        regular_definitions: regular_defs,
-        dynamic_definitions: dynamic_defs,
-        regular_references: regular_refs,
+        native,
         temporary_directory,
     } = claim_inputs(
         storage,
@@ -632,17 +599,17 @@ pub fn run<'link: 'options, 'options>(
 
     let resolutions = build_resolutions(
         &claimed,
-        &regular_defs,
-        &dynamic_defs,
-        &regular_refs,
-        options.symbols,
-        options.plugin.kind.is_relocatable(),
-    );
-    let GeneratedInputs {
-        objects,
-        libraries,
-        library_paths,
-    } = finish_plugin(
+        &native,
+        ResolutionOptions {
+            exports_all: options.symbols.exports_all,
+            preserve_all: options.plugin.kind.is_relocatable(),
+            allow_multiple_definitions: options.symbols.allow_multiple_definitions,
+            demangle: options.symbols.demangle,
+            version_script: options.symbols.version_script,
+            dynamic_list: options.symbols.dynamic_list,
+        },
+    )?;
+    let generated = finish_plugin(
         &mut plugin,
         resolutions,
         options.plugin.kind.is_final_executable(),
@@ -657,11 +624,16 @@ pub fn run<'link: 'options, 'options>(
     let out = integrate_generated(
         input_context,
         kept,
-        objects,
-        libraries,
-        library_paths,
+        generated,
         options.plugin.kind,
         options.libraries,
+        // GCC ignores get_wrap_symbols and may already have inlined the
+        // wrapped function, so only LLVM's output is redirected.
+        if is_gcc_plugin {
+            &[]
+        } else {
+            options.symbols.wrap
+        },
     )?;
     // Only now that every generated object is mapped: under -save-temps GCC
     // can place a generated `.debug.temp.o` beside an extracted archive
@@ -672,70 +644,6 @@ pub fn run<'link: 'options, 'options>(
         plugin: Some(plugin),
         excluded_symbols,
     })
-}
-
-struct LtoResolutionContext<'a> {
-    prevailing: &'a FxHashMap<&'a [u8], (usize, usize)>,
-    regular_definitions: &'a FxHashSet<&'a [u8]>,
-    dynamic_definitions: &'a FxHashSet<&'a [u8]>,
-    regular_references: &'a FxHashSet<&'a [u8]>,
-    exports_all: bool,
-    preserve_all: bool,
-    version_script: Option<&'a bald_version_script::VersionScript>,
-    dynamic_list: Option<&'a bald_version_script::DynamicList>,
-}
-
-fn resolve_one(s: &PluginSym, ci: usize, si: usize, context: &LtoResolutionContext<'_>) -> c_int {
-    let LtoResolutionContext {
-        prevailing,
-        regular_definitions,
-        dynamic_definitions,
-        regular_references,
-        exports_all,
-        dynamic_list,
-        version_script,
-        preserve_all,
-    } = context;
-    let name = s.name.as_slice();
-    let reg = regular_definitions.contains(name);
-    match s.kind {
-        LDPK_UNDEF | LDPK_WEAKUNDEF => {
-            if reg {
-                LDPR_RESOLVED_EXEC
-            } else if prevailing.contains_key(name) {
-                LDPR_RESOLVED_IR
-            } else if dynamic_definitions.contains(name) {
-                LDPR_RESOLVED_DYN
-            } else {
-                LDPR_UNDEF
-            }
-        }
-        // A definition. A regular object always wins over IR.
-        LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON => {
-            if reg {
-                LDPR_PREEMPTED_REG
-            } else if prevailing.get(name) == Some(&(ci, si)) {
-                // Native references and partial links need the original symbol.
-                // Dynamic roots apply only to symbols the output can export.
-                let exportable = !matches!(s.visibility, 1 | 2)
-                    && version_script.is_none_or(|script| script.classify(name).is_some());
-                if *preserve_all
-                    || regular_references.contains(name)
-                    || (exportable
-                        && (*exports_all
-                            || dynamic_definitions.contains(name)
-                            || dynamic_list.is_some_and(|list| list.matches(name, false))))
-                {
-                    LDPR_PREVAILING_DEF
-                } else {
-                    LDPR_PREVAILING_DEF_IRONLY
-                }
-            } else {
-                LDPR_PREEMPTED_IR
-            }
-        }
-        _ => LDPR_UNDEF,
-    }
 }
 
 #[cfg(test)]
@@ -847,31 +755,6 @@ mod tests {
             "\t@/usr/bin/taskset -c 1-7 /usr/bin/g++ '-fltrans' '-o' \
              '/tmp/x.ltrans0.ltrans.o'"
         ));
-    }
-
-    #[test]
-    fn undefined_ir_symbol_reports_dynamic_resolution() {
-        let symbol = PluginSym {
-            name: b"from_dso".to_vec(),
-            kind: LDPK_UNDEF,
-            visibility: 0,
-            size: 0,
-            has_comdat: false,
-        };
-        let empty_map = FxHashMap::default();
-        let empty_set = FxHashSet::default();
-        let dynamic_defs = FxHashSet::from_iter([b"from_dso".as_slice()]);
-        let context = LtoResolutionContext {
-            prevailing: &empty_map,
-            regular_definitions: &empty_set,
-            dynamic_definitions: &dynamic_defs,
-            regular_references: &empty_set,
-            exports_all: false,
-            preserve_all: false,
-            version_script: None,
-            dynamic_list: None,
-        };
-        assert_eq!(resolve_one(&symbol, 0, 0, &context), LDPR_RESOLVED_DYN);
     }
 
     #[test]

@@ -28,6 +28,7 @@ mod exports;
 mod gnu_ld_semantics;
 mod ifunc_exports;
 mod lto_resolution;
+mod lto_symbol_rules;
 mod mold_regressions;
 mod options;
 mod parallel_symbols;

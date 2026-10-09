@@ -1126,6 +1126,7 @@ name = "bald-elf-prepare"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-args-elf",
  "bald-arm-cmse",
  "bald-elf-archive-prepare",
@@ -3081,6 +3082,9 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-lto",
+ "bald-lto-abi",
+ "bald-lto-resolution",
+ "bald-lto-wrap",
  "bald-performance-policy",
  "bald-resolve-extract",
  "bald-script-sections",
@@ -3179,7 +3183,15 @@ name = "bald-lto"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-lto-abi",
  "bald-lto-input-fd",
+ "libc",
+]
+
+[[package]]
+name = "bald-lto-abi"
+version = "0.1.0"
+dependencies = [
  "libc",
 ]
 
@@ -3198,6 +3210,22 @@ dependencies = [
  "anyhow",
  "bald-llvm-lto-types",
 ]
+
+[[package]]
+name = "bald-lto-resolution"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-input-types",
+ "bald-lto-abi",
+ "bald-version-script",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-lto-wrap"
+version = "0.1.0"
 
 [[package]]
 name = "bald-macho"

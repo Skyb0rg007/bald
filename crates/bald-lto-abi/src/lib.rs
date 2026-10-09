@@ -1,0 +1,134 @@
+//! The values of the GNU linker-plugin API (plugin-api.h) that the host
+//! exchanges with a plugin, and the symbol summary a plugin reports for a
+//! claimed file. Shared by the plugin host and the resolver that answers it.
+
+use std::ffi::c_int;
+#[cfg(unix)]
+use std::ffi::{CStr, c_char};
+
+// Symbol kinds (ld_plugin_symbol.def).
+pub const LDPK_DEF: u8 = 0;
+pub const LDPK_WEAKDEF: u8 = 1;
+pub const LDPK_UNDEF: u8 = 2;
+pub const LDPK_WEAKUNDEF: u8 = 3;
+pub const LDPK_COMMON: u8 = 4;
+
+// Resolutions (ld_plugin_symbol.resolution).
+pub const LDPR_UNDEF: c_int = 1;
+pub const LDPR_PREVAILING_DEF: c_int = 2;
+/// Prevailing definition referenced only by other IR — the plugin owns it and
+/// may internalize or dead-strip it if optimization makes it unreachable.
+pub const LDPR_PREVAILING_DEF_IRONLY: c_int = 3;
+pub const LDPR_PREEMPTED_REG: c_int = 4;
+pub const LDPR_PREEMPTED_IR: c_int = 5;
+pub const LDPR_RESOLVED_IR: c_int = 6;
+pub const LDPR_RESOLVED_EXEC: c_int = 7;
+pub const LDPR_RESOLVED_DYN: c_int = 8;
+
+/// ld_plugin_output_file_type.
+pub const LDPO_REL: c_int = 0;
+pub const LDPO_EXEC: c_int = 1;
+pub const LDPO_DYN: c_int = 2;
+pub const LDPO_PIE: c_int = 3;
+
+/// ld_plugin_level: the severity of a plugin message. An error fails the
+/// link once the plugin returns; a fatal message ends it on the spot, because
+/// the plugin does not expect control back.
+pub const LDPL_INFO: c_int = 0;
+pub const LDPL_WARNING: c_int = 1;
+pub const LDPL_ERROR: c_int = 2;
+pub const LDPL_FATAL: c_int = 3;
+
+/// One symbol reported by the plugin for a claimed file.
+pub struct PluginSym {
+    pub name: Vec<u8>,
+    pub kind: u8,
+    pub visibility: u8, // STV_* (already mapped from LDPV_*)
+    pub size: u64,
+    pub has_comdat: bool,
+}
+
+#[cfg(unix)]
+/// Integer and pointer words the message callback forwards to the formatter.
+pub type MessageWords = [usize; 8];
+
+/// Format a plugin message with the C library's printf.
+///
+/// # Safety
+/// `format` is a NUL-terminated printf format whose conversions consume
+/// only integer or pointer words from `words`, as the plugin's call does.
+#[cfg(unix)]
+pub unsafe fn format_message(format: *const c_char, words: MessageWords) -> String {
+    let [a0, a1, a2, a3, a4, a5, a6, a7] = words;
+    let mut buffer = vec![0u8; 256];
+    loop {
+        // SAFETY: `buffer` is writable for its length; the caller vouches
+        // for the format and its arguments.
+        let written = unsafe {
+            libc::snprintf(
+                buffer.as_mut_ptr().cast(),
+                buffer.len(),
+                format,
+                a0,
+                a1,
+                a2,
+                a3,
+                a4,
+                a5,
+                a6,
+                a7,
+            )
+        };
+        let Ok(written) = usize::try_from(written) else {
+            // SAFETY: as above, the format is NUL-terminated.
+            return unsafe { CStr::from_ptr(format) }
+                .to_string_lossy()
+                .into_owned();
+        };
+        if written < buffer.len() {
+            buffer.truncate(written);
+            return String::from_utf8_lossy(&buffer).into_owned();
+        }
+        buffer.resize(written + 1, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF};
+
+    #[test]
+    fn plugin_symbol_kind_values_match_the_gnu_abi() {
+        assert_eq!(
+            [
+                LDPK_DEF,
+                LDPK_WEAKDEF,
+                LDPK_UNDEF,
+                LDPK_WEAKUNDEF,
+                LDPK_COMMON,
+            ],
+            [0, 1, 2, 3, 4]
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn formats_messages_like_printf() {
+        let name = c"x.o";
+        let format = c"%s: %d %u %x %ld %lu %p %%";
+        let words = [
+            name.as_ptr() as usize,
+            -3i32 as u32 as usize,
+            7,
+            255,
+            -9i64 as usize,
+            42,
+            0,
+            0,
+        ];
+        // SAFETY: every conversion takes an integer word or a live string.
+        let text = unsafe { super::format_message(format.as_ptr(), words) };
+        assert!(text.starts_with("x.o: -3 7 ff -9 42 "), "{text}");
+        assert!(text.ends_with(" %"), "{text}");
+    }
+}

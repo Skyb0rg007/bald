@@ -15,6 +15,10 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
+
+#[cfg(all(unix, not(all(target_vendor = "apple", target_arch = "aarch64"))))]
+use bald_lto_abi::format_message;
+use bald_lto_abi::{LDPL_ERROR, LDPL_FATAL, LDPL_WARNING, PluginSym};
 use std::{cell::Cell, ptr};
 
 // The GNU plugin ABI is a Unix file-descriptor interface. Windows PE links
@@ -49,31 +53,7 @@ const LDPT_SET_EXTRA_LIBRARY_PATH: c_int = 16;
 const LDPT_GNU_LD_VERSION: c_int = 17;
 const LDPT_GET_VIEW: c_int = 18;
 const LDPT_GET_SYMBOLS_V2: c_int = 28;
-
-// Symbol kinds (ld_plugin_symbol.def).
-pub const LDPK_DEF: u8 = 0;
-pub const LDPK_WEAKDEF: u8 = 1;
-pub const LDPK_UNDEF: u8 = 2;
-pub const LDPK_WEAKUNDEF: u8 = 3;
-pub const LDPK_COMMON: u8 = 4;
-
-// Resolutions (ld_plugin_symbol.resolution).
-pub const LDPR_UNDEF: c_int = 1;
-pub const LDPR_PREVAILING_DEF: c_int = 2;
-/// Prevailing definition referenced only by other IR — the plugin owns it and
-/// may internalize or dead-strip it if optimization makes it unreachable.
-pub const LDPR_PREVAILING_DEF_IRONLY: c_int = 3;
-pub const LDPR_PREEMPTED_REG: c_int = 4;
-pub const LDPR_PREEMPTED_IR: c_int = 5;
-pub const LDPR_RESOLVED_IR: c_int = 6;
-pub const LDPR_RESOLVED_EXEC: c_int = 7;
-pub const LDPR_RESOLVED_DYN: c_int = 8;
-
-/// ld_plugin_output_file_type.
-pub const LDPO_REL: c_int = 0;
-pub const LDPO_EXEC: c_int = 1;
-pub const LDPO_DYN: c_int = 2;
-pub const LDPO_PIE: c_int = 3;
+const LDPT_GET_WRAP_SYMBOLS: c_int = 32;
 
 // --- ABI structs -------------------------------------------------------------
 
@@ -109,15 +89,6 @@ struct LdPluginTv {
 }
 
 // --- linker-side state -------------------------------------------------------
-
-/// One symbol reported by the plugin for a claimed file.
-pub struct PluginSym {
-    pub name: Vec<u8>,
-    pub kind: u8,
-    pub visibility: u8, // STV_* (already mapped from LDPV_*)
-    pub size: u64,
-    pub has_comdat: bool,
-}
 
 #[derive(Default)]
 struct Claims {
@@ -161,10 +132,21 @@ struct Hooks {
     cleanup: Option<CleanupHook>,
 }
 
+/// What the host tells the plugin outside any one file, and what the plugin
+/// reports back about the link as a whole.
+#[derive(Default)]
+struct HostState {
+    /// `--wrap` names for get_wrap_symbols; they point into `_strings`.
+    wrap_symbols: Vec<*const c_char>,
+    /// LDPL_ERROR messages, which fail the link once the plugin returns.
+    errors: Vec<String>,
+}
+
 struct CallbackContext {
     claims: *mut Claims,
     added_inputs: *mut AddedInputs,
     hooks: *mut Hooks,
+    host: *mut HostState,
 }
 
 /// A plugin keeps its link's state in its own globals (dlopen hands every
@@ -244,6 +226,14 @@ fn register_hook(register: impl FnOnce(&mut Hooks)) -> c_int {
         LDPS_OK
     })
     .unwrap_or(LDPS_ERR)
+}
+
+fn with_host_state<R>(f: impl FnOnce(&mut HostState) -> R) -> Option<R> {
+    with_active_context(|context| {
+        // SAFETY: the context contains the live `LtoPlugin::host` borrow
+        // installed for this call; see `with_active_claims`.
+        unsafe { f(&mut *context.host) }
+    })
 }
 
 fn ldpv_to_stv(v: c_int) -> u8 {
@@ -414,17 +404,88 @@ unsafe extern "C" fn cb_get_view(handle: *mut c_void, viewp: *mut *const c_void)
     .unwrap_or(LDPS_ERR)
 }
 
-/// The message callback is variadic in C; we accept only the fixed
-/// arguments and print the raw format string — good enough for the
-/// diagnostics the LTO plugins emit, without unstable c_variadic.
-unsafe extern "C" fn cb_message(_level: c_int, fmt: *const c_char) -> c_int {
-    if !fmt.is_null() {
-        eprintln!(
-            "bald: lto plugin: {}",
-            // SAFETY: plugin-api.h requires the non-null format argument to
-            // be a NUL-terminated C string for the duration of the callback.
-            unsafe { CStr::from_ptr(fmt) }.to_string_lossy()
-        );
+/// Hand LLVMgold the `--wrap` names, so it neither inlines a wrapped
+/// function nor binds references to it inside the merged module: the
+/// references must survive to be redirected to `__wrap_` after code
+/// generation.
+unsafe extern "C" fn cb_get_wrap_symbols(
+    count: *mut u64,
+    list: *mut *const *const c_char,
+) -> c_int {
+    if count.is_null() || list.is_null() {
+        return LDPS_ERR;
+    }
+    with_host_state(|host| {
+        // SAFETY: both out-pointers are non-null plugin-owned storage; the
+        // name array lives in the plugin's `HostState` until teardown.
+        unsafe {
+            *count = host.wrap_symbols.len() as u64;
+            *list = host.wrap_symbols.as_ptr();
+        }
+        LDPS_OK
+    })
+    .unwrap_or(LDPS_ERR)
+}
+
+/// plugin-api.h declares the message callback variadic, which stable Rust
+/// cannot define. On the C ABIs the GNU plugin interface runs on, unnamed
+/// integer and pointer arguments travel exactly where further named ones
+/// would (the first few in registers, then consecutive stack words), so the
+/// callback names eight words and hands them to the C library's own printf.
+/// The plugins pass strings and integers only. Apple's arm64 ABI puts every
+/// unnamed argument on the stack, so there the format is printed as is.
+#[cfg(all(unix, not(all(target_vendor = "apple", target_arch = "aarch64"))))]
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn cb_message(
+    level: c_int,
+    format: *const c_char,
+    a0: usize,
+    a1: usize,
+    a2: usize,
+    a3: usize,
+    a4: usize,
+    a5: usize,
+    a6: usize,
+    a7: usize,
+) -> c_int {
+    if format.is_null() {
+        return LDPS_ERR;
+    }
+    // SAFETY: the plugin passes a NUL-terminated format and the arguments
+    // it names, which sit in the forwarded words.
+    let text = unsafe { format_message(format, [a0, a1, a2, a3, a4, a5, a6, a7]) };
+    report_message(level, text)
+}
+
+#[cfg(not(all(unix, not(all(target_vendor = "apple", target_arch = "aarch64")))))]
+unsafe extern "C" fn cb_message(level: c_int, format: *const c_char) -> c_int {
+    if format.is_null() {
+        return LDPS_ERR;
+    }
+    // SAFETY: plugin-api.h requires a NUL-terminated format string.
+    let text = unsafe { CStr::from_ptr(format) }
+        .to_string_lossy()
+        .into_owned();
+    report_message(level, text)
+}
+
+/// Print or record a plugin message by its level, as GNU ld does: an error
+/// fails the link after the plugin returns, and a fatal message ends the
+/// process at once, since a plugin that reports one does not expect to
+/// continue (GCC's aborts, and LLVMgold carries on with an empty result).
+fn report_message(level: c_int, text: String) -> c_int {
+    match level {
+        LDPL_FATAL => {
+            eprintln!("bald: error: {text}");
+            std::process::exit(1);
+        }
+        LDPL_ERROR => {
+            if with_host_state(|host| host.errors.push(text.clone())).is_none() {
+                eprintln!("bald: error: {text}");
+            }
+        }
+        LDPL_WARNING => eprintln!("bald: warning: {text}"),
+        _ => eprintln!("bald: {text}"),
     }
     LDPS_OK
 }
@@ -452,6 +513,7 @@ pub struct LtoPlugin<'link> {
     claims: Claims,
     added_inputs: AddedInputs,
     hooks: Hooks,
+    host: HostState,
     /// CStrings the transfer vector points into; kept alive for the plugin.
     _strings: Vec<CString>,
     /// Staging descriptors retained for plugins that reread claimed inputs.
@@ -472,8 +534,18 @@ impl<'link> LtoPlugin<'link> {
             claims: ptr::from_mut(&mut self.claims),
             added_inputs: ptr::from_mut(&mut self.added_inputs),
             hooks: ptr::from_mut(&mut self.hooks),
+            host: ptr::from_mut(&mut self.host),
         };
         with_callback_context(&mut context, invoke)
+    }
+
+    /// Fail with the errors the plugin reported during its last call.
+    fn check_errors(&mut self) -> Result<()> {
+        let errors = std::mem::take(&mut self.host.errors);
+        if errors.is_empty() {
+            return Ok(());
+        }
+        bail!("{}", errors.join("\n"))
     }
 
     /// dlopen the plugin and run its onload with the transfer vector.
@@ -484,6 +556,7 @@ impl<'link> LtoPlugin<'link> {
         output_name: &str,
         output_type: c_int,
         input_fd_policy: InputFdPolicy,
+        wrap: &[String],
     ) -> Result<LtoPlugin<'link>> {
         let session = PLUGIN_SESSION
             .lock()
@@ -501,6 +574,7 @@ impl<'link> LtoPlugin<'link> {
             claims: Claims::default(),
             added_inputs: AddedInputs::default(),
             hooks: Hooks::default(),
+            host: HostState::default(),
             _strings: Vec::new(),
             _fds: Vec::new(),
             input_fd_policy,
@@ -535,11 +609,23 @@ impl<'link> LtoPlugin<'link> {
             };
 
         push_val(&mut tv, LDPT_API_VERSION, 1);
+        // Plugins parse options as the vector arrives and report bad ones
+        // through the message callback (LLVMgold aborts while it has none),
+        // so offer it first.
+        tv.push(LdPluginTv {
+            tag: LDPT_MESSAGE,
+            value: cb_message as *const () as usize,
+        });
         push_val(&mut tv, LDPT_GNU_LD_VERSION, 23900);
         push_val(&mut tv, LDPT_LINKER_OUTPUT, output_type);
         push_str(&mut tv, &mut plugin._strings, LDPT_OUTPUT_NAME, output_name)?;
         for opt in options {
             push_str(&mut tv, &mut plugin._strings, LDPT_OPTION, opt)?;
+        }
+        for name in wrap {
+            let name = CString::new(name.as_str())?;
+            plugin.host.wrap_symbols.push(name.as_ptr());
+            plugin._strings.push(name);
         }
         for (tag, callback) in [
             (
@@ -563,7 +649,7 @@ impl<'link> LtoPlugin<'link> {
                 cb_set_extra_library_path as *const (),
             ),
             (LDPT_GET_VIEW, cb_get_view as *const ()),
-            (LDPT_MESSAGE, cb_message as *const ()),
+            (LDPT_GET_WRAP_SYMBOLS, cb_get_wrap_symbols as *const ()),
         ] {
             tv.push(LdPluginTv {
                 tag,
@@ -584,6 +670,7 @@ impl<'link> LtoPlugin<'link> {
             // strings and callbacks remain live throughout the synchronous call.
             unsafe { onload(tv.as_ptr()) }
         });
+        plugin.check_errors()?;
         if rc != LDPS_OK {
             bail!("{path}: onload failed ({rc})");
         }
@@ -605,6 +692,7 @@ impl<'link> LtoPlugin<'link> {
         _output_name: &str,
         _output_type: c_int,
         input_fd_policy: InputFdPolicy,
+        _wrap: &[String],
     ) -> Result<LtoPlugin<'link>> {
         let _ = input_fd_policy;
         bail!("GNU LTO plugin {path} is unavailable on Windows")
@@ -648,6 +736,7 @@ impl<'link> LtoPlugin<'link> {
             unsafe { claim(&file, &mut claimed) }
         });
         self.claims.claiming = None;
+        self.check_errors()?;
         if rc != LDPS_OK {
             self.claims.input_fds[idx] = -1;
             bail!("{name}: LTO plugin claim_file failed ({rc})");
@@ -702,6 +791,7 @@ impl<'link> LtoPlugin<'link> {
             // the scoped callback context is installed by `invoke`.
             unsafe { all_read() }
         });
+        self.check_errors()?;
         if rc != LDPS_OK {
             bail!("LTO plugin compilation failed ({rc})");
         }
@@ -819,17 +909,21 @@ mod tests {
         let mut second_claims = Claims::default();
         let mut second_added_inputs = AddedInputs::default();
         let mut second_hooks = Hooks::default();
+        let mut first_host = HostState::default();
+        let mut second_host = HostState::default();
         let first_file = CString::new("first.o").unwrap();
         let second_file = CString::new("second.o").unwrap();
         let mut first_context = CallbackContext {
             claims: ptr::from_mut(&mut first_claims),
             added_inputs: ptr::from_mut(&mut first_added_inputs),
             hooks: ptr::from_mut(&mut first_hooks),
+            host: ptr::from_mut(&mut first_host),
         };
         let mut second_context = CallbackContext {
             claims: ptr::from_mut(&mut second_claims),
             added_inputs: ptr::from_mut(&mut second_added_inputs),
             hooks: ptr::from_mut(&mut second_hooks),
+            host: ptr::from_mut(&mut second_host),
         };
 
         assert_eq!(add_input_file(&first_file), LDPS_ERR);
@@ -873,19 +967,5 @@ mod tests {
             std::io::Error::last_os_error()
         );
         assert_ne!(flags & libc::FD_CLOEXEC, 0);
-    }
-
-    #[test]
-    fn plugin_symbol_kind_values_match_the_gnu_abi() {
-        assert_eq!(
-            [
-                LDPK_DEF,
-                LDPK_WEAKDEF,
-                LDPK_UNDEF,
-                LDPK_WEAKUNDEF,
-                LDPK_COMMON,
-            ],
-            [0, 1, 2, 3, 4]
-        );
     }
 }
