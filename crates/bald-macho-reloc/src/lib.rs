@@ -12,7 +12,10 @@ use bald_macho::{
     X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4,
     X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_TLV, X86_64_RELOC_UNSIGNED,
 };
-use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, Placement, is_tlvp_reloc};
+use bald_macho_core::{
+    Arch, Def, ImportRef, Imports, MachoPlacements, OutSec, Placement, import_ref_kind,
+    is_tlvp_reloc,
+};
 use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_loh::{relocation_field, relocation_field32};
@@ -114,6 +117,25 @@ fn subtractor_span(
     Ok(difference(to_addr, from_addr) - to_in + from_in)
 }
 
+/// A GOT reference must name a symbol: the slot is the symbol's. One named
+/// by section has no symbol to hold a slot for, and its field does not say
+/// where in the section it points (LLVM writes only the pc-relative bias,
+/// for an x86-64 `.cfi_personality` label). lld rejects it the same way;
+/// resolving it directly would hand the reader the target where it expects
+/// a pointer to it.
+fn got_extern(arch: Arch, obj: &MachoObject, sec: &MachoSection, r: RelocationInfo) -> Result<()> {
+    if r.is_extern() || !matches!(import_ref_kind(arch, r.r_type()), Some(ImportRef::Got)) {
+        return Ok(());
+    }
+    bail!(
+        "{}: GOT relocation must be extern, at offset {:#x} of {},{}",
+        obj.name,
+        r.r_address,
+        sec.segname,
+        sec.sectname
+    )
+}
+
 pub fn apply_relocs_arm64(
     out: &mut [u8],
     context: &RelocContext<'_>,
@@ -179,6 +201,7 @@ pub fn apply_relocs_arm64(
         // Dylib imports: a call goes through the symbol's stub, a GOT load
         // through its GOT slot, and a bare 64-bit pointer is bound by dyld at
         // load time (leave the field holding just the addend).
+        got_extern(Arch::Arm64, obj, sec, r)?;
         let external_symbol_id = r.is_extern().then(|| SymbolId::from_raw(r.symbolnum()));
         let import_name = external_symbol_id.and_then(|symbol| context.import_name(oi, symbol));
         let import_target = match (import_name, rtype) {
@@ -444,6 +467,7 @@ pub fn apply_relocs_x86_64(
 
         // Imports: a call goes through a stub, a GOT load through a GOT slot,
         // a bare pointer is bound by dyld (left for the bind).
+        got_extern(Arch::X86_64, obj, sec, r)?;
         let external_symbol_id = r.is_extern().then(|| SymbolId::from_raw(r.symbolnum()));
         let import_name = external_symbol_id.and_then(|symbol| context.import_name(oi, symbol));
         let mut import_target = match (import_name, rtype) {

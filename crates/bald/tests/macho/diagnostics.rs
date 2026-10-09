@@ -609,3 +609,37 @@ fn classic_fixups_beyond_segment_fifteen_are_an_error() {
         &["-dylib", "-platform_version", "macos", "13", "13"],
     );
 }
+
+/// x86-64 names a `.cfi_personality` label that has no symbol by section
+/// in a GOT relocation, whose field does not say where in the section it
+/// points. lld rejects it; resolving it directly put the personality
+/// function, not a pointer to it, where the unwinder reads a pointer.
+#[test]
+fn section_based_got_relocation_is_an_error() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: no arm64 Mach-O clang");
+        return;
+    }
+    let t = Md::new();
+    let o = t.cc_for(
+        "x86_64-apple-macos11",
+        "personality.s",
+        ".section __TEXT,__text,regular,pure_instructions\n\
+         Lpersonality: retq\n\
+         .globl _f\n_f:\n .cfi_startproc\n .cfi_personality 155, Lpersonality\n\
+         pushq %rbp\n .cfi_def_cfa_offset 16\n .cfi_offset %rbp, -16\n\
+         movq %rsp, %rbp\n .cfi_def_cfa_register %rbp\n\
+         .cfi_escape 0x10, 0x03, 0x01, 0x30\n popq %rbp\n retq\n .cfi_endproc\n\
+         .subsections_via_symbols\n",
+    );
+    let (_, output) = t.link_to(
+        "personality.out",
+        &[&o],
+        &["-static", "-e", "_f", "-arch", "x86_64"],
+    );
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && error.contains("GOT relocation must be extern"),
+        "a section-based GOT relocation linked:\n{error}"
+    );
+}
