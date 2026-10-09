@@ -99,13 +99,19 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         .iter()
         .enumerate()
         .map(|(index, o)| {
-            let reserve = p.reserves.get(index).map_or((0, 0), |r| (r.0, r.0 + r.1));
+            // An output section no input filled is not in the image: it has
+            // no address, so no room to place anything in.
+            let reserve = p
+                .reserves
+                .get(index)
+                .filter(|_| o.rva != 0)
+                .map_or((0, 0), |r| (r.0, r.0 + r.1));
             OutputState {
                 name: o.name.clone(),
                 chars: o.chars,
                 rva: o.rva,
                 file_off: o.file_off,
-                size: o.size,
+                size: if o.rva == 0 { 0 } else { o.size },
                 reserve,
                 cursor: reserve.0,
             }
@@ -273,6 +279,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         objects,
         pdata,
         merges: merges(inputs),
+        groups: groups(inputs),
         modules: inputs.objects.len(),
         spare_used: 0,
         moved: Default::default(),
@@ -378,6 +385,49 @@ fn merges(inputs: &Inputs<'_, '_>) -> Vec<(Vec<u8>, u32)> {
     merges
 }
 
+/// The groups of data sections placed under two or more names
+/// (`State::groups`).
+fn groups(inputs: &Inputs<'_, '_>) -> Vec<Vec<u8>> {
+    // Each group's first name, and whether another name joined it.
+    type Seen<'a> = FxHashMap<&'a [u8], (&'a [u8], bool)>;
+    fn join<'a>(seen: &mut Seen<'a>, group: &'a [u8], name: &'a [u8], joined: bool) {
+        let entry = seen.entry(group).or_insert((name, false));
+        entry.1 |= joined || entry.0 != name;
+    }
+    let p = inputs.prepared;
+    let seen: Seen<'_> = inputs
+        .objects
+        .par_iter()
+        .zip(&p.placements)
+        .fold(Seen::default, |mut seen, (object, placements)| {
+            for (si, placement) in placements.iter().enumerate() {
+                if placement.dropped
+                    || object.sections[si].characteristics & IMAGE_SCN_CNT_CODE != 0
+                {
+                    continue;
+                }
+                let name = object.section_name_at(si);
+                if let Some(group) = bald_pe_incr_state::state::group_of(name) {
+                    join(&mut seen, group, name, false);
+                }
+            }
+            seen
+        })
+        .reduce(Seen::default, |mut a, b| {
+            for (group, (name, joined)) in b {
+                join(&mut a, group, name, joined);
+            }
+            a
+        });
+    let mut groups: Vec<Vec<u8>> = seen
+        .into_iter()
+        .filter(|(_, (_, joined))| *joined)
+        .map(|(group, _)| group.to_vec())
+        .collect();
+    groups.sort_unstable();
+    groups
+}
+
 /// Each object's contributions as runs no other object's interrupts:
 /// (output section, offset, length).
 fn runs(inputs: &Inputs<'_, '_>, hot: &[bool]) -> Vec<Vec<(u32, u64, u64)>> {
@@ -394,7 +444,10 @@ fn runs(inputs: &Inputs<'_, '_>, hot: &[bool]) -> Vec<Vec<(u32, u64, u64)>> {
                 .iter()
                 .enumerate()
                 .filter_map(move |(si, placement)| {
-                    if placement.dropped || placement.folded {
+                    if placement.dropped
+                        || placement.folded
+                        || exception_records(object.section_name_at(si))
+                    {
                         return None;
                     }
                     let header = &object.sections[si];
@@ -441,12 +494,19 @@ fn runs(inputs: &Inputs<'_, '_>, hot: &[bool]) -> Vec<Vec<(u32, u64, u64)>> {
     runs
 }
 
+/// `.pdata` sections: a patch sorts the image's exception table again, so
+/// their records have no place an object keeps, and freeing one by its old
+/// offset would wipe other objects' records.
+fn exception_records(name: &[u8]) -> bool {
+    name == b".pdata" || name.starts_with(b".pdata$")
+}
+
 fn detail(inputs: &Inputs<'_, '_>, oi: usize, object: &CoffObject<'_>) -> ObjectDetail {
     let p = inputs.prepared;
     let keys = section_keys(object, &p.comdats[oi]);
     let mut sections = Vec::new();
     for (si, placement) in p.placements[oi].iter().enumerate() {
-        if placement.dropped || placement.folded {
+        if placement.dropped || placement.folded || exception_records(object.section_name_at(si)) {
             continue;
         }
         let header = &object.sections[si];

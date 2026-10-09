@@ -228,6 +228,15 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
         } else {
             len
         };
+        // An output section no input filled in the full link is not in the
+        // image: it has no address, so only empty sections may join it.
+        if size != 0 && state.outputs[out as usize].rva == 0 {
+            return Err(format!(
+                "{} has no output section for {}",
+                object.name,
+                String::from_utf8_lossy(name)
+            ));
+        }
         // A section stays put only if its pinned definitions do: a jump at an
         // old address cannot share a slot with the code that replaced it.
         // Pinned addresses outside the slot are jumps an earlier patch left,
@@ -240,9 +249,18 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 })
             })
         };
+        let code = header.characteristics & IMAGE_SCN_CNT_CODE != 0;
+        // An entry of a table between markers keeps its place in the table.
+        let fixed = bald_pe_incr_state::state::fixed_position(name)
+            || (!code
+                && bald_pe_incr_state::state::group_of(name).is_some_and(|group| {
+                    state
+                        .groups
+                        .binary_search_by(|g| g.as_slice().cmp(group))
+                        .is_ok()
+                }));
         // Data holding a name another object gave up keeps the name's
         // address in that object's old slot, if it fits there.
-        let code = header.characteristics & IMAGE_SCN_CNT_CODE != 0;
         let adopted = section_pins
             .get(&si)
             .into_iter()
@@ -260,7 +278,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 let holds = section_pins[&si].iter().all(|&(value, rva)| {
                     rva == start + value || !(start..start + capacity).contains(&rva)
                 });
-                (!code && fits && holds).then_some((off, capacity))
+                (!code && !fixed && fits && holds).then_some((off, capacity))
             });
         let (off, capacity) = match previous {
             // An empty section needs only an address.
@@ -286,7 +304,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 spare_used = at + size;
                 (off + at, size)
             }
-            _ if bald_pe_incr_state::state::fixed_position(name) => {
+            _ if fixed => {
                 return Err(format!(
                     "{} would move its {} entry, which must keep its place in its table",
                     object.name,

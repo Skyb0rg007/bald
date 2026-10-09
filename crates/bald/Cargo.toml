@@ -373,6 +373,10 @@ name = "pe_fast_relink"
 path = "tests/pe/fast_relink.rs"
 
 [[test]]
+name = "pe_replace_refusals"
+path = "tests/pe/replace_refusals.rs"
+
+[[test]]
 name = "elf_library_search"
 path = "tests/elf/library_search.rs"
 

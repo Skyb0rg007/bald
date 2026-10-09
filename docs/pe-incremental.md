@@ -42,7 +42,9 @@ reference keeps its address:
   keeps its old copy when its object stops providing it, and a plain
   definition that becomes a COMDAT stays its object's.
 * Sections whose place in their output section is their meaning
-  (`.CRT$*` initializer tables, `.rtc$*`, `.tls$*`) never move: an edit
+  (`.CRT$*` initializer tables, `.rtc$*`, `.tls$*`, and any data section
+  of a `$` group the full link placed under two or more names, such as a
+  table's `$a` marker, `$m` entries and `$z` marker) never move: an edit
   that would move one links in full. A new C++ initializer takes one of
   the 32 null entries a full link leaves in `.CRT$XCV`, which sorts after
   the initializers and before the table's end; the CRT skips null ones.
@@ -80,6 +82,7 @@ reference keeps its address:
     as runs no other object's contribution interrupts (runs of sections
     that never move are kept apart);
   * section names a merge sent elsewhere (`.CRT` into `.rdata`);
+  * the `$` groups placed under two or more names (above);
   * per archive, its selection digest, its symbol index as (name, member)
     pairs and a digest of its import records and bitcode;
   * every name whose first definer among the archives is an import

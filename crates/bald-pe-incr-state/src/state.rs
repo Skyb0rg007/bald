@@ -2,7 +2,7 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCRB";
+const MAGIC: &[u8; 8] = b"BPEINCRC";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
@@ -35,6 +35,31 @@ pub fn fixed_position(name: &[u8]) -> bool {
     [b".CRT$".as_slice(), b".rtc$", b".tls$"]
         .iter()
         .any(|prefix| name.starts_with(prefix))
+}
+
+/// A grouped section's group: its name before its last `$`, if it has one.
+pub fn group_of(name: &[u8]) -> Option<&[u8]> {
+    let at = name.iter().rposition(|&b| b == b'$')?;
+    Some(&name[..at])
+}
+
+/// A digest of an object's `.drectve` sections, 0 when it has none.
+pub fn directives_digest(object: &bald_coff::CoffObject<'_>) -> u64 {
+    let mut bytes = Vec::new();
+    let mut any = false;
+    for (si, header) in object.sections.iter().enumerate() {
+        if object.section_name_at(si) == b".drectve" {
+            let data = object.section_data(header);
+            bytes.extend_from_slice(&(data.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(data);
+            any = true;
+        }
+    }
+    if any {
+        (twox_hash::XxHash3_128::oneshot(&bytes) as u64).max(1)
+    } else {
+        0
+    }
 }
 
 /// A 128-bit hash of a symbol name: names are not stored, only looked up.
@@ -147,6 +172,11 @@ pub struct State {
     /// Section names (before any `$`) a merge sent to an output section of
     /// another name, such as `.CRT` into `.rdata`.
     pub merges: Vec<(Vec<u8>, u32)>,
+    /// Sorted: the groups (`group_of`) of data sections the full link
+    /// placed under two or more names, such as a table's `$a` start marker,
+    /// its `$m` entries and its `$z` end marker. Their entries' places
+    /// between the markers are their meaning, like `fixed_position`'s.
+    pub groups: Vec<Vec<u8>>,
     /// How many of `objects` have PDB modules: those the full link linked.
     /// Objects patches pulled in after them have none.
     pub modules: usize,
@@ -540,6 +570,10 @@ impl State {
             blob(&mut out, name);
             put(&mut out, *o as usize);
         }
+        put(&mut out, self.groups.len());
+        for group in &self.groups {
+            blob(&mut out, group);
+        }
         out
     }
 
@@ -674,6 +708,10 @@ impl State {
         for _ in 0..c.count(2)? {
             merges.push((c.blob()?.to_vec(), u32::try_from(c.num()?).ok()?));
         }
+        let mut groups = Vec::new();
+        for _ in 0..c.count(8)? {
+            groups.push(c.blob()?.to_vec());
+        }
         c.is_done().then_some(State {
             machine,
             image_base,
@@ -693,6 +731,7 @@ impl State {
             objects,
             pdata,
             merges,
+            groups,
             modules,
             spare_used,
             moved: Default::default(),
@@ -773,6 +812,7 @@ mod tests {
             ],
             pdata: Some((0, 24)),
             merges: vec![(b".CRT".to_vec(), 1)],
+            groups: vec![b".rdata$reg".to_vec()],
             modules: 2,
             spare_used: 8,
             moved: Default::default(),

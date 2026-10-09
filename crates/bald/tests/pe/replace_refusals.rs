@@ -1,0 +1,206 @@
+//! Re-placing PE patches: what they must keep intact around a changed
+//! object, and the edits they must leave to a full link.
+use bald_test_support_pe::pe::{
+    P, assert_ok, pe_data_directory, read_at_rva, read_u32, readobj, stderr, tools,
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+const X64: &str = "x86_64-pc-windows-msvc";
+
+/// An incremental link of `objects` to `<name>.exe`, re-placing allowed.
+fn link_to(t: &P, name: &str, objects: &[&Path], extra: &[&str]) -> Output {
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args([
+            "--no-fork",
+            "--stats",
+            "/incremental",
+            "/entry:entry",
+            "/subsystem:console",
+            "/nodefaultlib",
+        ])
+        .arg(format!("/out:{}", t.path(&format!("{name}.exe")).display()))
+        .args(extra)
+        .args(objects)
+        .env_remove("BALD_CACHE")
+        .output()
+        .unwrap();
+    assert_ok(&out);
+    out
+}
+
+fn link(t: &P, objects: &[&Path]) -> Output {
+    link_to(t, "app", objects, &[])
+}
+
+/// A cacheless full link of the same inputs, to `scratch.exe`.
+fn scratch(t: &P, objects: &[&Path], extra: &[&str]) -> PathBuf {
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args([
+            "--no-fork",
+            "/incremental",
+            "/entry:entry",
+            "/subsystem:console",
+            "/nodefaultlib",
+        ])
+        .arg(format!("/out:{}", t.path("scratch.exe").display()))
+        .args(extra)
+        .args(objects)
+        .env("BALD_CACHE", "0")
+        .output()
+        .unwrap();
+    assert_ok(&out);
+    t.path("scratch.exe")
+}
+
+fn patched(out: &Output) -> bool {
+    stderr(out).contains("patch-link")
+}
+
+fn assert_patched(out: &Output, context: &str) {
+    assert!(patched(out), "{context}: {}", stderr(out));
+}
+
+fn assert_full(out: &Output, context: &str, reason: &str) {
+    assert!(
+        !patched(out) && stderr(out).contains(reason),
+        "{context}: {}",
+        stderr(out)
+    );
+}
+
+fn cc(t: &P, name: &str, src: &str) -> PathBuf {
+    t.cc_flags(X64, name, src, &[])
+}
+
+/// The exception table's records: (begin, end, unwind info).
+fn exception_records(exe: &Path) -> Vec<(u32, u32, u32)> {
+    let (rva, size) = pe_data_directory(exe, 3);
+    let table = read_at_rva(exe, u64::from(rva), size as usize);
+    table
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .map(|r| (read_u32(r, 0), read_u32(r, 4), read_u32(r, 8)))
+        .collect()
+}
+
+/// A first patch sorts the exception table again; a second, of another
+/// object, must not clear its old records by their full-link offsets,
+/// which by then hold other objects' records.
+#[test]
+fn second_patches_keep_other_objects_unwind_records() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let sink = cc(
+        &t,
+        "m.c",
+        "int fa(int);int fb(int);int sink(int x){return x;}\
+         __declspec(noinline) int deep(int x){volatile int k=x;return sink(k)+1;}\
+         int entry(void){return fa(3)+fb(3)+deep(1);}",
+    );
+    let object = |name: &str, n: u32| {
+        cc(
+            &t,
+            &format!("{name}.c"),
+            &format!(
+                "int sink(int);\
+                 __declspec(noinline) int {name}1(int x){{volatile int k=x;for(int i=0;i<{n};i++)k+=i;return sink(k);}}\
+                 __declspec(noinline) int {name}2(int x){{volatile int k=x;return sink(k*2+{name}1(x));}}\
+                 int f{name}(int x){{volatile int k=x;return sink({name}2(k)+1);}}"
+            ),
+        )
+    };
+    let a = object("a", 3);
+    let b = object("b", 3);
+    let objects: [&Path; 3] = [&sink, &a, &b];
+    link(&t, &objects);
+    object("b", 40);
+    assert_patched(&link(&t, &objects), "first patch");
+    object("a", 40);
+    assert_patched(&link(&t, &objects), "second patch");
+    let records = exception_records(&t.path("app.exe"));
+    assert!(
+        records
+            .iter()
+            .all(|&(begin, end, unwind)| begin != 0 && end > begin && unwind != 0),
+        "{records:x?}"
+    );
+    assert!(records.is_sorted(), "{records:x?}");
+    let fresh = exception_records(&scratch(&t, &objects, &[]));
+    assert_eq!(records.len(), fresh.len(), "{records:x?}\n{fresh:x?}");
+}
+
+/// A full link with no initialized or zeroed data has no `.data` or `.bss`:
+/// the first such data takes a full link, not a place over the headers.
+#[test]
+fn first_data_of_an_image_without_any_links_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = cc(&t, "m.c", "int f(int);int entry(void){return f(3)+f(4);}");
+    let a = cc(&t, "a.c", "int f(int x){return x+1;}");
+    link(&t, &[&main, &a]);
+    for (source, what) in [
+        (
+            "static int tab[4]={11,22,33,44};int f(int x){tab[x&3]+=x;return x+tab[x&3];}",
+            ".data",
+        ),
+        (
+            "static int tab[64];int f(int x){tab[x&3]+=x;return x+tab[x&3];}",
+            ".bss",
+        ),
+    ] {
+        cc(&t, "a.c", "int f(int x){return x+1;}");
+        link(&t, &[&main, &a]);
+        cc(&t, "a.c", source);
+        let out = link(&t, &[&main, &a]);
+        assert_full(&out, what, "has no output section");
+        let image = fs::read(t.path("app.exe")).unwrap();
+        assert_eq!(&image[..2], b"MZ", "{what}");
+        let sections = readobj(&["--sections"], &t.path("app.exe"));
+        assert!(sections.contains(&format!("Name: {what} ")), "{sections}");
+    }
+}
+
+/// An entry of a table between `$a` and `$z` markers that outgrows its
+/// place cannot move to the reserve, past the end marker.
+#[test]
+fn grouped_table_entries_keep_their_place() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = cc(
+        &t,
+        "m.c",
+        "#pragma section(\".rdata$reg$a\", read)\n#pragma section(\".rdata$reg$z\", read)\n\
+         __declspec(allocate(\".rdata$reg$a\")) const int reg_start = 0;\n\
+         __declspec(allocate(\".rdata$reg$z\")) const int reg_end = 0;\n\
+         int entry(void){int n=0;for(const volatile int*p=&reg_start+1;p<&reg_end;p++)n+=*p!=0;return n;}",
+    );
+    let entries = |n: usize| {
+        let mut source = String::from("#pragma section(\".rdata$reg$m\", read)\n");
+        for i in 1..=n {
+            source.push_str(&format!(
+                "__declspec(allocate(\".rdata$reg$m\")) const int e{i} = {i};\n"
+            ));
+        }
+        source.push_str("int keep(void){return e1;}\n");
+        cc(&t, "a.c", &source)
+    };
+    let a = entries(2);
+    link(&t, &[&main, &a]);
+    entries(40);
+    assert_full(
+        &link(&t, &[&main, &a]),
+        "grown table entry",
+        "must keep its place in its table",
+    );
+}
