@@ -187,6 +187,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--large-address-aware" => pe.large_address_aware = Some(true),
         "--disable-large-address-aware" => pe.large_address_aware = Some(false),
+        "--dll-search-prefix" => pe.dll_search_prefix = Some(next(arg)?.to_owned()),
+        s if s.starts_with("--dll-search-prefix=") => {
+            pe.dll_search_prefix = Some(s["--dll-search-prefix=".len()..].to_owned());
+        }
         "--enable-auto-import" => pe.auto_import = true,
         "--disable-auto-import" => {
             pe.auto_import = false;
@@ -205,7 +209,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         | "--compat-implib"
         | "--disable-long-section-names"
         | "--disable-reloc-section"
-        | "--dll-search-prefix"
         | "--enable-extra-pe-debug"
         | "--enable-extra-pep-debug"
         | "--enable-long-section-names"

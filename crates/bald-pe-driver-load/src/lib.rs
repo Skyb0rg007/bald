@@ -141,13 +141,24 @@ pub fn load<'link>(
                 let candidates: Vec<String> = match name.strip_prefix(':') {
                     Some(file) => vec![file.to_string()],
                     None if input.link_static => vec![format!("lib{name}.a")],
-                    None => vec![
-                        format!("lib{name}.dll.a"),
-                        format!("{name}.dll.a"),
-                        format!("lib{name}.a"),
-                        format!("{name}.lib"),
-                        format!("lib{name}.lib"),
-                    ],
+                    None => {
+                        let mut candidates = vec![
+                            format!("lib{name}.dll.a"),
+                            format!("{name}.dll.a"),
+                            format!("lib{name}.a"),
+                            format!("{name}.lib"),
+                            format!("lib{name}.lib"),
+                        ];
+                        // Then the DLL itself, which GNU ld links directly.
+                        if !pe_args.lld_link {
+                            if let Some(prefix) = &pe_args.dll_search_prefix {
+                                candidates.push(format!("{prefix}{name}.dll"));
+                            }
+                            candidates.push(format!("lib{name}.dll"));
+                            candidates.push(format!("{name}.dll"));
+                        }
+                        candidates
+                    }
                 };
                 // GNU ld skips a library for another machine and searches on.
                 let machine = pe_args.machine.filter(|_| !pe_args.lld_link);
@@ -222,9 +233,33 @@ pub fn load<'link>(
     let mut object_datas = Vec::with_capacity(datas.len());
     let mut object_modes = Vec::with_capacity(datas.len());
     let mut seen_archives = rustc_hash::FxHashMap::default();
+    let mut dlls = Vec::new();
+    let mut dll_cdecl = rustc_hash::FxHashSet::default();
     for ((path, data), mode) in paths.into_iter().zip(datas).zip(modes) {
         if coff::is_resource(data) {
             resource_paths.push(path);
+        } else if !pe_args.lld_link && bald_pe_dll_import::is_dll(data) {
+            // GNU ld imports from a DLL after loading every other input, so
+            // an archive anywhere on the command line defines a name first;
+            // a DLL whose export directory names a DLL already linked adds
+            // nothing (`pe_implied_import_dll`).
+            let imports = bald_pe_dll_import::import_library(data)
+                .with_context(|| format!("cannot import from {}", path.display()))?;
+            if let Some(imports) = imports
+                && !dlls.iter().any(|(name, _, _)| *name == imports.name)
+            {
+                // i386's undecorated exports, which a stdcall or fastcall
+                // reference may import.
+                dll_cdecl.extend(
+                    imports
+                        .exports
+                        .iter()
+                        .filter(|name| !name.contains('@'))
+                        .map(|name| format!("_{name}").into_bytes()),
+                );
+                let archive = input_context.storage().retain(imports.archive).as_slice();
+                dlls.push((imports.name, path, archive));
+            }
         } else {
             // Every archive uses the first definer in command-line order.
             // Repeated views of the same input cannot introduce a new member.
@@ -244,6 +279,11 @@ pub fn load<'link>(
             object_datas.push(data);
             object_modes.push(mode);
         }
+    }
+    for (_, path, archive) in dlls {
+        object_paths.push(path);
+        object_datas.push(archive);
+        object_modes.push(InputMode::default());
     }
     paths = object_paths;
     datas = object_datas;
@@ -321,7 +361,10 @@ pub fn load<'link>(
     let mut extraction_cache = ExtractionCache::default();
     let mut generated_slots: Vec<usize> = Vec::new();
     let mut auto_imports = auto_import::Aliases::default();
-    let mut stdcall_fixups = stdcall::Fixups::default();
+    let mut stdcall_fixups = stdcall::Fixups {
+        dll_cdecl,
+        ..stdcall::Fixups::default()
+    };
     let mut default_libraries = DefaultLibraryCache::default();
     for (path, data) in paths.iter().zip(&datas) {
         if coff_archive::is_archive(data) {
@@ -566,6 +609,16 @@ fn library_machine(mut read: impl FnMut(u64, &mut [u8]) -> Option<()>) -> Option
     };
     let mut head = [0; 8];
     read(0, &mut head)?;
+    // A PE image (a DLL, which GNU ld links directly) names its machine
+    // after the signature `e_lfanew` locates.
+    if head.starts_with(b"MZ") {
+        let mut at = [0; 4];
+        read(0x3c, &mut at)?;
+        read(u64::from(u32::from_le_bytes(at)), &mut head)?;
+        return head
+            .starts_with(b"PE\0\0")
+            .then(|| machine(&[head[4], head[5], 0, 0, 0, 0, 0, 0]))?;
+    }
     if &head != b"!<arch>\n" {
         return machine(&head);
     }

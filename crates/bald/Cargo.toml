@@ -345,6 +345,10 @@ name = "pe_core_runtime"
 path = "tests/pe/core_runtime.rs"
 
 [[test]]
+name = "pe_dll_inputs"
+path = "tests/pe/dll_inputs.rs"
+
+[[test]]
 name = "pe_exports"
 path = "tests/pe/exports.rs"
 

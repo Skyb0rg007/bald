@@ -102,8 +102,31 @@ fn decorated_base(symbol: &str, i386: bool) -> Option<(usize, usize)> {
     (!base.is_empty() && digits(size)).then_some((1, 1 + base.len()))
 }
 
+/// Whose rules name an import library's symbols.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Naming {
+    /// GNU ld's `--out-implib` for the DLL it links.
+    Gnu,
+    /// lld-link's `/implib`, whose exports name MSVC symbols.
+    Msvc,
+    /// GNU ld linking against a DLL directly (`pe_implied_import_dll`):
+    /// each export name is the symbol, with i386's leading underscore
+    /// unless it starts with `@`.
+    Dll,
+}
+
 pub fn import_library(machine: u16, dll_name: &str, exports: &[ExportSymbol]) -> Result<Vec<u8>> {
-    write_import_library(machine, dll_name, exports, false)
+    write_import_library(machine, dll_name, exports, Naming::Gnu)
+}
+
+/// The import library GNU ld makes of a DLL it links against directly.
+/// Each export's `ordinal` is its hint: its index in the DLL's name table.
+pub fn dll_import_library(
+    machine: u16,
+    dll_name: &str,
+    exports: &[ExportSymbol],
+) -> Result<Vec<u8>> {
+    write_import_library(machine, dll_name, exports, Naming::Dll)
 }
 
 /// lld-link's import library, whose exports name MSVC symbols.
@@ -112,14 +135,14 @@ pub fn lld_link_import_library(
     dll_name: &str,
     exports: &[ExportSymbol],
 ) -> Result<Vec<u8>> {
-    write_import_library(machine, dll_name, exports, true)
+    write_import_library(machine, dll_name, exports, Naming::Msvc)
 }
 
 fn write_import_library(
     machine: u16,
     dll_name: &str,
     exports: &[ExportSymbol],
-    msvc: bool,
+    naming: Naming,
 ) -> Result<Vec<u8>> {
     if !matches!(
         machine,
@@ -136,7 +159,15 @@ fn write_import_library(
     let exported: HashSet<&str> = public.iter().map(|symbol| symbol.name.as_str()).collect();
     let names: Vec<(String, u16)> = public
         .iter()
-        .map(|symbol| import_symbol(machine, symbol, &exported, msvc))
+        .map(|symbol| match naming {
+            // pe_process_import_defs: `U("")` prefixes all but a fastcall
+            // `@name@N`, and the hint/name entry carries the export name.
+            Naming::Dll if machine == IMAGE_FILE_MACHINE_I386 && !symbol.name.starts_with('@') => {
+                (format!("_{}", symbol.name), IMPORT_NAME_NOPREFIX)
+            }
+            Naming::Dll => (symbol.name.clone(), IMPORT_NAME_NAME),
+            _ => import_symbol(machine, symbol, &exported, naming == Naming::Msvc),
+        })
         .collect();
     // The descriptor members first, as lld-link /implib and llvm-dlltool
     // order them, then each import's short member and its symbol pair.

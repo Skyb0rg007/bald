@@ -60,6 +60,9 @@ pub struct PeArgs {
     pub manifest_dependencies: Vec<String>,
     pub directives: Vec<String>,
     pub ignore_env: bool,
+    /// GNU ld's `--dll-search-prefix`: `-lNAME` also finds `<prefix>NAME.dll`
+    /// ahead of `libNAME.dll` and `NAME.dll`.
+    pub dll_search_prefix: Option<String>,
     /// `/NOENTRY`: a DLL with no entry point (resources only, or no CRT).
     pub no_entry: bool,
     /// `/DEMANGLE[:NO]`: demangle names in the map (the default).
@@ -232,6 +235,7 @@ impl Default for PeArgs {
             manifest_dependencies: Vec::new(),
             directives: Vec::new(),
             ignore_env: false,
+            dll_search_prefix: None,
             no_entry: false,
             demangle: true,
             profile: false,

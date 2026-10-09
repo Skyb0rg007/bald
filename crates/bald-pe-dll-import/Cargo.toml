@@ -1,0 +1,16 @@
+[package]
+name = "bald-pe-dll-import"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-error = { path = "../bald-error" }
+bald-pe-implib = { path = "../bald-pe-implib" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+
+[dev-dependencies]
+bald-coff-archive = { path = "../bald-coff-archive" }
+
+[lints]
+workspace = true

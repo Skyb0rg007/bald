@@ -5613,6 +5613,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-dll-import"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff-archive",
+ "bald-error",
+ "bald-pe-implib",
+ "bald-pe-write-types",
+]
+
+[[package]]
 name = "bald-pe-driver"
 version = "0.1.0"
 dependencies = [
@@ -5699,6 +5710,7 @@ dependencies = [
  "bald-input-storage",
  "bald-llvm-lto",
  "bald-pe-definition",
+ "bald-pe-dll-import",
  "bald-pe-driver-directives",
  "bald-pe-driver-extract",
  "bald-pe-driver-lto",

@@ -843,13 +843,32 @@ ones, from COFF objects, import libraries and static archives.
   exported as DATA); `--enable-auto-image-base` derives a DLL's base from
   its output name as ld does; the 64-bit DLL default base is 0x180000000;
   `-lNAME` searches `libNAME.dll.a`, `NAME.dll.a`, `libNAME.a`, `NAME.lib`,
-  `libNAME.lib` (`-Bstatic`: `libNAME.a`; `-l:FILE`: the file); and
+  `libNAME.lib`, then `<prefix>NAME.dll` (with `--dll-search-prefix`),
+  `libNAME.dll` and `NAME.dll` (`-Bstatic`: `libNAME.a`; `-l:FILE`: the
+  file), skipping a library or DLL for another machine with ld's warning; and
   auto-import is on unless `--disable-auto-import`. x86 images take GNU
   ld's header defaults (OS version 4.0; subsystem version 5.2 on x86-64,
   4.0 on i386; image version 1.0 on i386; a 2 MiB stack reserve; the
   line-numbers-stripped flag) unless the command line sets them;
-  lld-link-style links and ARM64 keep lld's 6.0 versions and 1 MiB stack. Linking directly
-  against a `.dll` is not supported.
+  lld-link-style links and ARM64 keep lld's 6.0 versions and 1 MiB stack.
+- **Direct linking to a DLL** (MinGW links only; lld-link mode refuses a
+  `.dll` input as lld-link and link.exe do). A `.dll` named on the command
+  line or found by `-l` links as the import library GNU ld makes of it
+  (pe-dll.c's `pe_implied_import_dll`): every named export, imported by
+  name from the DLL its export directory names, with its name-table index
+  as the hint. An export is DATA (no thunk; reached through `__imp_` or
+  auto-import) when the address-table entry at its name index lies in the
+  DLL's `.data`, `.rdata` or `.bss`; forwarders are ordinary exports.
+  Exports with only an ordinal cannot be imported, as with ld. On i386 the
+  symbol is the export name with the leading underscore (`mul@8` is
+  `_mul@8`) except for fastcall `@name@N`, and a stdcall or fastcall
+  reference to an undecorated export (a `--kill-at` DLL) imports it through
+  the stdcall fixup, with ld's warnings. As in ld, a DLL's imports come
+  after every other input, so archives anywhere on the command line define
+  a name first, its descriptor follows the import libraries' in the import
+  directory, and a second DLL whose export directory names the same DLL
+  adds nothing. Incremental links record the DLL as an input: an unchanged
+  DLL keeps null links and patches, and a changed one links in full.
 - **Auto-import.** `--enable-auto-import` resolves references to DLL data
   without `dllimport` and emits MinGW v2 runtime pseudo-relocations (pointer
   addends and x86-64 relative references). Programs with live fixups must

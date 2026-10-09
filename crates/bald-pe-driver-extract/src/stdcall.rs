@@ -14,6 +14,11 @@ use std::sync::Arc;
 pub struct Fixups {
     /// Each fixup made, as (undefined, definition).
     pub made: Vec<(String, String)>,
+    /// The cdecl symbols (`_name`) of undecorated exports of DLLs linked
+    /// directly. GNU ld imports one when its stdcall or fastcall spelling
+    /// is undefined (pe-dll.c's `pe_find_cdecl_alias_match`), so it is a
+    /// fixup's definition as if defined already.
+    pub dll_cdecl: FxHashSet<Vec<u8>>,
 }
 
 /// `name` without its stdcall or fastcall decoration, as a cdecl symbol:
@@ -81,7 +86,9 @@ impl Fixups {
                 continue;
             }
             let target = match cdecl(name) {
-                Some(plain) => defined.binary_search(&plain.as_slice()).ok().map(|_| plain),
+                Some(plain) => (defined.binary_search(&plain.as_slice()).is_ok()
+                    || self.dll_cdecl.contains(&plain))
+                .then_some(plain),
                 None => decorated.get(name).map(|symbol| symbol.to_vec()),
             };
             let Some(target) = target else {

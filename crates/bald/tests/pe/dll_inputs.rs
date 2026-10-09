@@ -1,0 +1,435 @@
+//! GNU ld's direct linking to a DLL: a MinGW link names `foo.dll`, or finds
+//! it with `-lfoo`, where it would use an import library. Each test links the
+//! same command with GNU ld and bald and compares the import tables.
+
+use bald_test_support_pe::pe::{P, has, pe_command, run, run_err, stderr};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const BALD: &str = env!("CARGO_BIN_EXE_bald");
+
+/// A MinGW toolchain for `triple`: gcc, GNU ld and objdump.
+struct Mingw {
+    triple: &'static str,
+}
+
+impl Mingw {
+    fn find(triple: &'static str) -> Option<Self> {
+        ["gcc", "ld", "objdump"]
+            .iter()
+            .all(|tool| has(&format!("{triple}-{tool}")))
+            .then_some(Mingw { triple })
+    }
+
+    fn tool(&self, tool: &str) -> Command {
+        Command::new(format!("{}-{tool}", self.triple))
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        let out = run(self.tool("gcc").arg(format!("-print-file-name={name}")));
+        PathBuf::from(out.trim())
+    }
+
+    /// Compile `src` to `<name>.o`.
+    fn cc(&self, t: &P, name: &str, src: &str) -> PathBuf {
+        let source = t.path(&format!("{name}.c"));
+        std::fs::write(&source, src).unwrap();
+        let object = t.path(&format!("{name}.o"));
+        run(self
+            .tool("gcc")
+            .args(["-O1", "-c"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&object));
+        object
+    }
+
+    /// Build `<name>.dll` from `src`, with `extra` gcc arguments.
+    fn dll(&self, t: &P, name: &str, src: &str, extra: &[&str]) -> PathBuf {
+        let source = t.path(&format!("{name}.c"));
+        std::fs::write(&source, src).unwrap();
+        let dll = t.path(&format!("{name}.dll"));
+        run(self
+            .tool("gcc")
+            .arg("-shared")
+            .arg(&source)
+            .args(extra)
+            .arg("-o")
+            .arg(&dll));
+        dll
+    }
+
+    /// The command gcc's driver runs to link a console program, for GNU ld
+    /// or bald (`linker`), with `args` in place of the user's inputs.
+    fn link(&self, linker: &str, out: &Path, args: &[&std::ffi::OsStr]) -> Command {
+        let crt2 = self.file("crt2.o");
+        let crtbegin = self.file("crtbegin.o");
+        let mut command = Command::new(linker);
+        if linker == BALD {
+            command.arg("--no-fork").env_remove("BALD_CACHE");
+        }
+        let emulation = if self.triple.starts_with("i686") {
+            "i386pe"
+        } else {
+            "i386pep"
+        };
+        command
+            .args(["-m", emulation, "-Bdynamic", "-o"])
+            .arg(out)
+            .arg(&crt2)
+            .arg(&crtbegin)
+            .arg(format!("-L{}", crtbegin.parent().unwrap().display()))
+            .arg(format!("-L{}", crt2.parent().unwrap().display()))
+            .args(args);
+        for _ in 0..2 {
+            command.args([
+                "-lmingw32",
+                "-lgcc",
+                "-lgcc_eh",
+                "-lmoldname",
+                "-lmingwex",
+                "-lmsvcrt",
+                "-lkernel32",
+            ]);
+        }
+        command.arg(self.file("crtend.o"));
+        command
+    }
+
+    /// Link with GNU ld (`ld.exe`) and bald (`bald.exe`), which must both
+    /// succeed importing the same entries; returns bald's image and both
+    /// linkers' stderr.
+    fn link_both(&self, t: &P, args: &[&std::ffi::OsStr]) -> (PathBuf, String, String) {
+        let reference = t.path("ld.exe");
+        let gnu = output(&mut self.link(&format!("{}-ld", self.triple), &reference, args));
+        let image = t.path("bald.exe");
+        let bald = output(&mut self.link(BALD, &image, args));
+        // DLL order follows ld's sort of archive paths, which bald does not
+        // mimic for import libraries.
+        let sorted = |image: &Path| {
+            let mut tables = self.imports(image);
+            tables.sort();
+            tables
+        };
+        assert_eq!(sorted(&image), sorted(&reference));
+        (image, gnu, bald)
+    }
+
+    /// Each imported DLL in table order, with its (hint, name) entries.
+    fn imports(&self, image: &Path) -> Vec<(String, Vec<(u32, String)>)> {
+        let dump = run(self.tool("objdump").arg("-p").arg(image));
+        let mut tables: Vec<(String, Vec<(u32, String)>)> = Vec::new();
+        let mut inside = false;
+        for line in dump.lines() {
+            if line.starts_with("The Import Tables") {
+                inside = true;
+            } else if inside && line.starts_with("The ") {
+                break;
+            } else if let Some(dll) = line.trim().strip_prefix("DLL Name: ").filter(|_| inside) {
+                tables.push((dll.to_owned(), Vec::new()));
+            } else if inside
+                && line.starts_with('\t')
+                && let Some((_, entry)) = line[1..].split_once('\t')
+                && let Some((hint, name)) = entry.trim().split_once(char::is_whitespace)
+                && let Ok(hint) = hint.parse()
+            {
+                tables
+                    .last_mut()
+                    .unwrap()
+                    .1
+                    .push((hint, name.trim().to_owned()));
+            }
+        }
+        // Lookup-table order within a DLL is the linker's own.
+        for (_, entries) in &mut tables {
+            entries.sort();
+        }
+        tables
+    }
+}
+
+fn output(command: &mut Command) -> String {
+    let out: Output = command.output().unwrap();
+    assert!(out.status.success(), "{command:?}: {}", stderr(&out));
+    stderr(&out)
+}
+
+fn os<'a>(args: &'a [&'a str]) -> Vec<&'a std::ffi::OsStr> {
+    args.iter().map(std::ffi::OsStr::new).collect()
+}
+
+/// Run `image` (beside its DLLs) and check its exit code.
+fn assert_exit(image: &Path, expected: i32) {
+    let Some(mut command) = pe_command(image) else {
+        return;
+    };
+    let status = command.output().unwrap().status;
+    assert_eq!(status.code(), Some(expected), "{}", image.display());
+}
+
+const LIBRARY: &str = r"
+__declspec(dllexport) int value = 40;
+__declspec(dllexport) const int constant = 1;
+__declspec(dllexport) int add(int a, int b) { return a + b; }
+__declspec(dllexport) int __stdcall mul(int a, int b) { return a * b; }
+__declspec(dllexport) int __fastcall difference(int a, int b) { return a - b; }
+int by_ordinal(void) { return 2; }
+";
+
+const DEFINITION: &str = "EXPORTS
+value DATA
+constant DATA
+add
+mul
+difference
+by_ordinal @9 NONAME
+";
+
+/// `value` and `constant` are DATA (in .data and .rdata), reached by
+/// auto-import; the result is 42.
+const PROGRAM: &str = r"
+extern int value;
+extern const int constant;
+int add(int, int);
+int __stdcall mul(int, int);
+int __fastcall difference(int, int);
+int main(void) { return add(value, constant) + mul(1, 1) + difference(1, 1) - 0; }
+";
+
+#[test]
+fn dll_inputs_import_like_gnu_ld() {
+    let Some(mingw) = Mingw::find("x86_64-w64-mingw32") else {
+        eprintln!("skipping: x86_64 MinGW gcc/binutils not installed");
+        return;
+    };
+    let t = P::new();
+    let definition = t.path("lib.def");
+    std::fs::write(&definition, DEFINITION).unwrap();
+    let dll = mingw.dll(&t, "provider", LIBRARY, &[definition.to_str().unwrap()]);
+    let main = mingw.cc(&t, "main", PROGRAM);
+    let args = [main.as_os_str(), dll.as_os_str()];
+    let (image, ..) = mingw.link_both(&t, &args);
+    let imports = mingw.imports(&image);
+    // After every import library's DLL, as ld imports from a DLL once all
+    // other inputs are loaded.
+    assert_eq!(imports, mingw.imports(&t.path("ld.exe")));
+    let (name, entries) = imports.last().unwrap();
+    assert_eq!(name, "provider.dll");
+    // Hints index the name table.
+    let names = ["add", "constant", "difference", "mul", "value"];
+    assert_eq!(
+        *entries,
+        names
+            .iter()
+            .enumerate()
+            .map(|(hint, name)| (hint as u32, (*name).to_owned()))
+            .collect::<Vec<_>>()
+    );
+    assert_exit(&image, 42);
+
+    // ld imports only named exports: one only an ordinal names is undefined.
+    let ordinal = mingw.cc(
+        &t,
+        "ordinal",
+        "int by_ordinal(void); int main(void) { return by_ordinal(); }",
+    );
+    let args = [ordinal.as_os_str(), dll.as_os_str()];
+    let error = run_err(&mut mingw.link(BALD, &t.path("ordinal.exe"), &args));
+    assert!(error.contains("undefined symbol `by_ordinal`"), "{error}");
+    run_err(&mut mingw.link(
+        &format!("{}-ld", mingw.triple),
+        &t.path("ordinal-ld.exe"),
+        &args,
+    ));
+
+    // lld-link links import libraries only, as link.exe does.
+    let error = run_err(
+        Command::new(BALD)
+            .args(["--no-fork", "/machine:x64", "/entry:main", "/nodefaultlib"])
+            .arg(format!("/out:{}", t.path("lld.exe").display()))
+            .arg(&main)
+            .arg(&dll),
+    );
+    assert!(error.contains("neither a supported COFF object nor an archive"));
+}
+
+#[test]
+fn library_search_prefers_import_libraries_then_dlls() {
+    let Some(mingw) = Mingw::find("x86_64-w64-mingw32") else {
+        eprintln!("skipping: x86_64 MinGW gcc/binutils not installed");
+        return;
+    };
+    let t = P::new();
+    let main = mingw.cc(
+        &t,
+        "main",
+        "int add(int, int); int main(void) { return add(40, 2); }",
+    );
+    let source = "__declspec(dllexport) int add(int a, int b) { return a + b; }";
+    // Each DLL's export directory names it, so the import table tells
+    // which file the search took.
+    let place = |dir: &str, name: &str, extra: &[&str]| {
+        let dir = t.path(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let built = mingw.dll(&t, name, source, extra);
+        std::fs::rename(built, dir.join(format!("{name}.dll"))).unwrap();
+    };
+    // The import library is real.dll's.
+    let implib = format!(
+        "-Wl,--out-implib,{}",
+        t.path("implib/libfoo.dll.a").display()
+    );
+    place("implib", "real", &[&implib]);
+    place("implib", "foo", &[]);
+    place("lib", "foo", &[]);
+    place("lib", "libfoo", &[]);
+    place("prefix", "libfoo", &[]);
+    place("prefix", "cygfoo", &[]);
+    place("plain", "foo", &[]);
+    let cases: [(&str, &[&str], &str); 5] = [
+        ("implib", &[], "real.dll"),
+        ("lib", &[], "libfoo.dll"),
+        ("prefix", &[], "libfoo.dll"),
+        ("prefix", &["--dll-search-prefix=cyg"], "cygfoo.dll"),
+        ("plain", &[], "foo.dll"),
+    ];
+    for (dir, extra, expected) in cases {
+        let search = format!("-L{}", t.path(dir).display());
+        let mut args = vec![main.as_os_str(), std::ffi::OsStr::new(&search)];
+        args.extend(os(extra));
+        args.push("-lfoo".as_ref());
+        let (image, ..) = mingw.link_both(&t, &args);
+        assert_eq!(
+            mingw.imports(&image).last().unwrap().0,
+            expected,
+            "{dir} {extra:?}"
+        );
+    }
+    // -Bstatic searches libfoo.a only.
+    let search = format!("-L{}", t.path("plain").display());
+    let static_args = ["-Bstatic", &search, "-lfoo"];
+    let args = os(&static_args);
+    let error = run_err(&mut mingw.link(BALD, &t.path("static.exe"), &args));
+    assert!(error.contains("cannot find -lfoo"), "{error}");
+
+    // A DLL for another machine is skipped, as an archive would be.
+    if let Some(i686) = Mingw::find("i686-w64-mingw32") {
+        let dir = t.path("mixed");
+        std::fs::create_dir_all(&dir).unwrap();
+        let wrong = i686.dll(&t, "wrong", source, &[]);
+        std::fs::rename(wrong, dir.join("libfoo.dll")).unwrap();
+        std::fs::copy(t.path("plain/foo.dll"), dir.join("foo.dll")).unwrap();
+        let search = format!("-L{}", dir.display());
+        let args = [main.as_os_str(), search.as_ref(), "-lfoo".as_ref()];
+        let (image, gnu, bald) = mingw.link_both(&t, &args);
+        let warning = format!("skipping incompatible {}/libfoo.dll", dir.display());
+        assert!(gnu.contains(&warning), "{gnu}");
+        assert!(bald.contains(&warning), "{bald}");
+        assert_eq!(mingw.imports(&image).last().unwrap().0, "foo.dll");
+    }
+}
+
+#[test]
+fn i386_dll_exports_take_gnu_ld_names() {
+    let Some(mingw) = Mingw::find("i686-w64-mingw32") else {
+        eprintln!("skipping: i686 MinGW gcc/binutils not installed");
+        return;
+    };
+    let t = P::new();
+    let main = mingw.cc(&t, "main", PROGRAM);
+    // gcc exports `mul@8` and `@difference@8` decorated; `--kill-at` drops
+    // the decoration, and a stdcall or fastcall reference then imports the
+    // plain name through a stdcall fixup.
+    for (name, extra) in [("decorated", &[][..]), ("killed", &["-Wl,--kill-at"][..])] {
+        let dll = mingw.dll(&t, name, LIBRARY, extra);
+        let (image, gnu, bald) = mingw.link_both(&t, &[main.as_os_str(), dll.as_os_str()]);
+        let imports = mingw.imports(&image);
+        let entries: Vec<&str> = imports
+            .last()
+            .unwrap()
+            .1
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .collect();
+        if name == "decorated" {
+            assert_eq!(
+                entries,
+                ["@difference@8", "add", "constant", "mul@8", "value"]
+            );
+        } else {
+            assert_eq!(entries, ["add", "constant", "difference", "mul", "value"]);
+            for warning in [
+                "resolving _mul@8 by linking to _mul",
+                "resolving @difference@8 by linking to _difference",
+            ] {
+                assert!(gnu.contains(warning), "{gnu}");
+                assert!(bald.contains(warning), "{bald}");
+            }
+        }
+        assert_exit(&image, 42);
+    }
+}
+
+/// An incremental link names the DLL among its inputs: unchanged, it links
+/// null; changed, in full.
+#[test]
+fn incremental_links_follow_dll_changes() {
+    let Some(mingw) = Mingw::find("x86_64-w64-mingw32") else {
+        eprintln!("skipping: x86_64 MinGW gcc/binutils not installed");
+        return;
+    };
+    let t = P::new();
+    let source = "__declspec(dllexport) int add(int a, int b) { return a + b; }\n";
+    let dll = mingw.dll(&t, "provider", source, &[]);
+    let entry = |body: &str| {
+        mingw.cc(
+            &t,
+            "entry",
+            &format!("int add(int, int); int sub(int, int); int entry(void) {{ return {body}; }}"),
+        )
+    };
+    let object = entry("add(40, 2)");
+    let link = || {
+        let out = Command::new(BALD)
+            .args(["--no-fork", "-m", "i386pep", "-e", "entry", "--incremental"])
+            .arg("--stats")
+            .arg("-o")
+            .arg(t.path("app.exe"))
+            .arg(&object)
+            .arg(&dll)
+            .env_remove("BALD_CACHE")
+            .output()
+            .unwrap();
+        stderr(&out)
+    };
+    link();
+    assert!(link().contains("null-link"));
+    assert_exit(&t.path("app.exe"), 42);
+    // A new export is a new DLL: the link reads it again.
+    std::fs::write(
+        t.path("provider.c"),
+        format!("{source}__declspec(dllexport) int sub(int a, int b) {{ return a - b; }}\n"),
+    )
+    .unwrap();
+    mingw.dll(
+        &t,
+        "provider",
+        &std::fs::read_to_string(t.path("provider.c")).unwrap(),
+        &[],
+    );
+    entry("sub(add(40, 3), 1)");
+    let log = link();
+    assert!(
+        !log.contains("null-link") && !log.contains("patch-link"),
+        "{log}"
+    );
+    assert_exit(&t.path("app.exe"), 42);
+    let tables = mingw.imports(&t.path("app.exe"));
+    assert_eq!(
+        tables.last().unwrap(),
+        &(
+            "provider.dll".to_owned(),
+            vec![(0, "add".to_owned()), (1, "sub".to_owned())]
+        )
+    );
+}

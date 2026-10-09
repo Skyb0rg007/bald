@@ -43,6 +43,10 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
         let Some(data) = changed.get(path).map(AsRef::as_ref) else {
             continue;
         };
+        // A DLL linked directly stands for the import library made of it.
+        if data.starts_with(b"MZ") {
+            return Err(format!("{path}, a DLL linked directly, changed").into());
+        }
         let archive = bald_coff_archive::Archive::parse(data)
             .map_err(|_| format!("{path} is no longer a readable archive"))?;
         let (new_digest, new_selection) = bald_pe_incr_archive::digest_and_selection(&archive);
