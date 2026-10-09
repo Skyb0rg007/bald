@@ -577,7 +577,17 @@ their own sections below.
   nanosecond mtime, inode and ctime all match what the cache recorded. When
   only the times or inode moved, an XXH3 content check decides. Inputs
   changed within a timestamp tick of being read are always content-checked
-  on the next link.
+  on the next link. Cached parse tables are served only to an input whose
+  inode and ctime are also unchanged, and each cache entry carries checksums
+  of its tables and patch data: a cache damaged on disk is ignored entry by
+  entry, never trusted. Auxiliary files (`-T` scripts and their `INCLUDE`s,
+  version scripts, dynamic lists, `--symbol-ordering-file`,
+  `--retain-symbols-file`, call-graph and remap files) are part of the
+  command identity by content. A direct input renamed to a same-length path
+  with identical bytes still null-links or patches, unless its name can reach
+  the output: a renamed shared library, thin archive or linker script, or a
+  link with a script input spec naming files, `--exclude-libs`,
+  `--remap-inputs` or `-b binary` inputs, gets a full link.
 - Fast paths are taken only when the result is byte-identical to a full
   relink.
 - **Null links.** When nothing changed (including byte-identical inputs with
@@ -591,7 +601,9 @@ their own sections below.
   windows are re-applied, and the content-hash build-id is recomputed. Size
   drift, symbol or relocation changes and merge-string edits fall back to a
   full link, as does any case where a full link is cheaper. The cached
-  architecture is part of the proof.
+  architecture is part of the proof. `-r` outputs are never patched, and a
+  patch that would write through a hard link (or into an output whose mode a
+  full link replaces) falls back to a full link.
 - **`--incremental`** lays out `.text`-class sections in growth slots (a
   1-1.5-2 ladder, about 22–33% headroom). A function that grows or shrinks
   within its slot and keeps its relocation set (type, symbol, addend) is
@@ -604,7 +616,10 @@ their own sections below.
   AArch64 and riscv64 resizes transplant only raw ABS/PREL integer fields; a
   riscv64 section that relaxation shrank, or that carries
   `R_RISCV_RELAX`/`R_RISCV_ALIGN`, is not resized. Growth slots enlarge the
-  file.
+  file. Sections reordered by `--symbol-ordering-file`, call-graph ordering,
+  `--sort-section`, `--shuffle-sections` or `--reverse-sections` keep their
+  slots; slots exist only in executable `.text*` output sections, so a
+  script that routes `.text*` inputs elsewhere patches same-size edits only.
 
 ### LTO
 
