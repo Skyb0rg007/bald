@@ -333,6 +333,57 @@ pub fn source_path(base: &str, path: &str) -> String {
     parts.join("/")
 }
 
+/// lld-link's setTlsAlignment(): the TLS directory's Characteristics carry
+/// the largest alignment of the `.tls` input sections, which the loader
+/// gives each thread's copy.
+pub fn set_tls_alignment(
+    file: &mut [u8],
+    objects: &[CoffObject<'_>],
+    prepared: &Prepared<'_>,
+    directory: &bald_pe_write_plan::Def,
+    i386: bool,
+) {
+    let Some(&tls) = prepared.out_index.get(b".tls".as_slice()) else {
+        return;
+    };
+    let align = prepared
+        .placements
+        .iter()
+        .zip(objects)
+        .flat_map(|(placements, object)| {
+            placements
+                .iter()
+                .zip(&object.sections)
+                .filter(|(placement, _)| {
+                    !placement.dropped && !placement.folded && placement.out == tls
+                })
+                .map(|(_, header)| {
+                    bald_coff_types::align_of_characteristics(header.characteristics)
+                })
+        })
+        .max()
+        .unwrap_or(0)
+        .min(8192);
+    let section = &prepared.outsecs[directory.out.index()];
+    let Some(at) = (directory.rva + if i386 { 20 } else { 36 })
+        .checked_sub(section.rva)
+        .and_then(|offset| usize::try_from(section.file_off + offset).ok())
+    else {
+        return;
+    };
+    let Some(field) = file.get_mut(at..at + 4) else {
+        return;
+    };
+    let bits = if align == 0 {
+        0
+    } else {
+        (align.trailing_zeros() + 1) << 20
+    };
+    let value = u32::from_le_bytes(field.try_into().unwrap());
+    let value = (value & !bald_coff_types::IMAGE_SCN_ALIGN_MASK) | bits;
+    field.copy_from_slice(&value.to_le_bytes());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

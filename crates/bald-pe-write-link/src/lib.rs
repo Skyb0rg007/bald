@@ -262,6 +262,9 @@ fn link_output<'a>(
         .definitions
         .get(tls_name)
         .map_or([0, 0], |definition| [definition.rva, tls_size]);
+    if let Some(definition) = symbols.definitions.get(tls_name) {
+        metadata::set_tls_alignment(&mut file, objects, &prepared, definition, i386);
+    }
     let entry_rva = match symbols.definitions.get(opts.entry.as_bytes()) {
         Some(definition) => definition.rva,
         None if opts.dll && !opts.require_entry => 0,

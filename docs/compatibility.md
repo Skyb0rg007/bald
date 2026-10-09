@@ -831,7 +831,8 @@ ones, from COFF objects, import libraries and static archives.
   ABI-incompatible live objects.
 - The exception directory (`.pdata`) is registered and sorted for SEH and C++
   unwinding. The TLS directory points at `_tls_used` when present
-  (`__declspec(thread)`).
+  (`__declspec(thread)`), its Characteristics carrying the largest `.tls`
+  input alignment as lld-link's do (GNU ld leaves them 0).
 - Instruction graphs and PE directories match `lld-link` across imports,
   common/weak symbols, COMDAT deduplication and archive extraction. Images
   are not byte-identical because section layout differs.

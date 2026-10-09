@@ -1270,3 +1270,38 @@ int hidden(void){return 11;}
         assert!(error.contains("section attribute"), "{error}");
     }
 }
+
+/// lld-link's setTlsAlignment(): the TLS directory's Characteristics carry
+/// the largest `.tls` input alignment, for the loader's per-thread copies.
+#[test]
+fn tls_directory_carries_the_tls_alignment() {
+    if !tools() || !has("lld-link") {
+        eprintln!("skipping: tools or lld-link unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc(
+        "tls.c",
+        "__declspec(thread) __declspec(align(64)) char big[100] = {1};\n\
+         unsigned _tls_index;\n\
+         struct dir { void *start, *end, *index, *callbacks; unsigned zero, flags; };\n\
+         const struct dir _tls_used = {0};\n\
+         int entry(void) { volatile char *p = big; return p[1]; }\n",
+    );
+    let flags = |image: &Path| {
+        let dump = readobj(&["--coff-tls-directory"], image);
+        dump[dump.find("Characteristics").expect("a TLS directory")..]
+            .lines()
+            .take(2)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let ours = t.link_bald("tls.exe", "entry", &[&object]);
+    let theirs = t.link_lld("tls_lld.exe", "entry", &[&object]);
+    assert_eq!(flags(&ours), flags(&theirs));
+    assert!(
+        flags(&ours)[1].contains("IMAGE_SCN_ALIGN_64BYTES"),
+        "{:?}",
+        flags(&ours)
+    );
+}
