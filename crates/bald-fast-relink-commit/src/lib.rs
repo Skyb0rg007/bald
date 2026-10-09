@@ -1,7 +1,9 @@
 //! Cache and output bookkeeping committed after a fast-relink proof is accepted.
 
 use bald_fast_relink_plan::{CacheRenamePlan, CacheUpdatePlan, FastPatchPlan, ForeignChanges};
-use bald_input_cache_format::{CacheHeader, CacheHeaderPatch, note_stamp_field_offset};
+use bald_input_cache_format::{
+    CacheEntryRecord, CacheHeader, CacheHeaderPatch, note_stamp_field_offset,
+};
 use bald_input_cache_io::{open_loaded_cache, stat_id, stat_path, touch_modified, write_at};
 use bald_input_cache_patch::{PatchMode, PatchPlan};
 use bald_input_cache_state::{CacheCommit, mark_fast_relink_committed, settle_output_best_effort};
@@ -139,6 +141,18 @@ fn write_note_time(
         )
 }
 
+fn write_entry_time(
+    write: &mut impl FnMut(usize, &[u8]) -> bool,
+    entry_mtime_off: usize,
+    time: NoteTime,
+) -> bool {
+    write(entry_mtime_off, &time.mtime_ns.to_le_bytes())
+        & write(
+            CacheEntryRecord::stamp_field_offset(entry_mtime_off),
+            &time.stamp.to_le_bytes(),
+        )
+}
+
 /// Write each repaired input timestamp through `write(offset, bytes)`.
 fn write_repair_fields(
     plan: &CacheUpdatePlan,
@@ -153,7 +167,7 @@ fn write_repair_fields(
         };
         valid &= write_note_time(write, repair.note_mtime_off, time);
         if let Some(offset) = repair.entry_mtime_off {
-            valid &= write(offset, &time.mtime_ns.to_le_bytes());
+            valid &= write_entry_time(write, offset, time);
         }
     }
     valid
@@ -186,7 +200,7 @@ fn write_patch_fields(plan: &PatchPlan, write: &mut impl FnMut(usize, &[u8]) -> 
     for patch_file in &plan.files {
         if let Some(time) = current_time(patch_file.verified_time, &patch_file.path) {
             valid &= write_note_time(write, patch_file.note_mtime_off, time);
-            valid &= write(patch_file.entry_mtime_off, &time.mtime_ns.to_le_bytes());
+            valid &= write_entry_time(write, patch_file.entry_mtime_off, time);
         }
         valid &= write(
             patch_file.note_chash_off,

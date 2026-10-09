@@ -206,6 +206,7 @@ pub struct Record<'link> {
     pub path: &'link str,
     pub size: u64,
     pub mtime_ns: u64,
+    pub stamp: u32,
     pub nsyms: u32,
     pub first_global: u32,
     pub strtab_len: u64,

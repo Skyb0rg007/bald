@@ -145,6 +145,11 @@ pub fn lookup<'link>(
     let e = loaded.index.get(key.path.as_bytes())?;
     (e.size == size
         && e.mtime_ns == key.mtime_ns
+        // Size and mtime survive `cp -p`, `rsync -a` and `tar x` over an
+        // edited file; the stamp (inode and ctime) does not. The tables are
+        // derived from bytes the probe below does not cover (string table,
+        // relocations, merge sections), so a moved stamp is a miss.
+        && e.stamp == key.stamp
         && e.nsyms == nsyms
         && e.first_global == first_global
         && e.strtab_len == strtab_len
@@ -258,6 +263,7 @@ pub fn record<'link>(
             path: key.path,
             size: data.len() as u64,
             mtime_ns: key.mtime_ns,
+            stamp: key.stamp,
             nsyms,
             first_global,
             strtab_len,
@@ -539,6 +545,7 @@ fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Resu
             path_len: r.path.len(),
             size: r.size,
             mtime_ns: r.mtime_ns,
+            stamp: r.stamp,
             symbol_count: r.nsyms,
             first_global: r.first_global,
             string_table_len: r.strtab_len,

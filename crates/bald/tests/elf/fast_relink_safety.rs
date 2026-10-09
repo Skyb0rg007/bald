@@ -221,3 +221,51 @@ fn incremental_patches_keep_reordered_neighbours() {
         assert_eq!(run(&exe).status.code(), Some(0x31), "{option}");
     }
 }
+
+#[test]
+fn same_size_same_mtime_rewrites_never_reuse_cached_tables() {
+    if !x86_64_host() {
+        return;
+    }
+    // Two objects whose symbol tables are byte-identical: only the string
+    // table says which name is which function.
+    let mut t = TestDir::new();
+    let swap = |first: &str, second: &str| {
+        format!(
+            ".text\n.globl {first}\n{first}: mov $1, %eax\nret\n\
+             .globl {second}\n{second}: mov $2, %eax\nret\n"
+        )
+    };
+    let one = t.obj("y1.s", &swap("aaa1", "aaa2"), &[]);
+    let two = t.obj("y2.s", &swap("aaa2", "aaa1"), &[]);
+    t.compile(
+        "start.s",
+        ".globl _start\n_start: call aaa1\nmov %eax, %edi\nmov $60, %eax\nsyscall\n",
+        &[],
+    );
+    let object = t.path("y.o");
+    t.objects.push(object.clone());
+    let mtime = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    // `cp -p`: rewrite in place, then put the old mtime back.
+    let place = |from: &std::path::Path| {
+        std::fs::write(&object, std::fs::read(from).unwrap()).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&object)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+    };
+    place(&one);
+    let (exe, out) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&out, "full");
+    assert_eq!(run(&exe).status.code(), Some(1));
+    // A full link for another reason, so the cached tables are consulted.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let (exe, out) = t.link(&["--no-fork", "--stats", "--build-id=sha1"]);
+    assert_verdict(&out, "full");
+    assert_eq!(run(&exe).status.code(), Some(1));
+    place(&two);
+    let (exe, _) = t.link(&["--no-fork", "--stats", "--build-id=sha1"]);
+    assert_eq!(run(&exe).status.code(), Some(2), "bound to the old names");
+}

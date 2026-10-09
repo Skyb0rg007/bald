@@ -347,15 +347,14 @@ pub fn record_file_probe(context: &InputContext<'_>, path: &Path) -> Result<()> 
     Ok(())
 }
 
-/// `mmap_input` plus the file's mtime in nanoseconds, for the warm-relink
-/// cache key. The fstat is on the already-open fd (no path walk) and is
+/// `mmap_input` plus the file's timestamps, for the warm-relink cache key. The fstat is on the already-open fd (no path walk) and is
 /// skipped on cache-disabled tiny-object-shaped links. Large-file-shaped
 /// links deliberately use it as their one size lookup; that size is passed
 /// to mmap so it never becomes a second statx.
 pub fn mmap_input_meta<'link>(
     context: &InputContext<'link>,
     path: &Path,
-) -> Result<(&'link [u8], u64)> {
+) -> Result<(&'link [u8], NoteTime)> {
     mmap_input_meta_mode(context, path, false)
 }
 
@@ -366,7 +365,7 @@ pub fn mmap_input_meta_hinted<'link>(
     context: &InputContext<'link>,
     path: &Path,
     size_hint: usize,
-) -> Result<(&'link [u8], u64)> {
+) -> Result<(&'link [u8], NoteTime)> {
     mmap_input_meta_impl(context, path, false, Some(size_hint))
 }
 
@@ -374,7 +373,7 @@ pub fn mmap_input_meta_mode<'link>(
     context: &InputContext<'link>,
     path: &Path,
     prefer_known_len: bool,
-) -> Result<(&'link [u8], u64)> {
+) -> Result<(&'link [u8], NoteTime)> {
     mmap_input_meta_impl(context, path, prefer_known_len, None)
 }
 
@@ -383,7 +382,7 @@ fn mmap_input_meta_impl<'link>(
     path: &Path,
     prefer_known_len: bool,
     size_hint: Option<usize>,
-) -> Result<(&'link [u8], u64)> {
+) -> Result<(&'link [u8], NoteTime)> {
     let path = &*remapped(context, path);
     let file = File::open(context.resolve(path))
         .with_context(|| format!("cannot open {}", path.display()))?;
@@ -406,7 +405,6 @@ fn mmap_input_meta_impl<'link>(
             false,
         ),
     };
-    let mtime_ns = time.mtime_ns;
     let known_len = meta.as_ref().and_then(|m| usize::try_from(m.len()).ok());
     let (data, content_hash) =
         mmap_opened_hinted(context, path, &file, known_len, meta.as_ref(), size_hint)?;
@@ -420,7 +418,13 @@ fn mmap_input_meta_impl<'link>(
         racy,
         content_hash,
     );
-    Ok((data, mtime_ns))
+    // What a cache entry may record: a racy identity (a write may yet land
+    // in the same timestamp tick) is recorded so that it never matches.
+    let key_time = NoteTime {
+        stamp: if racy { !time.stamp } else { time.stamp },
+        ..time
+    };
+    Ok((data, key_time))
 }
 
 /// `--remap-inputs`: a rule set that rewrites an input path just before it is

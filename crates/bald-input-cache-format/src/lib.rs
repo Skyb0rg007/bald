@@ -54,6 +54,9 @@ const ENTRIES_OFFSET: usize = HEADER_LEN + KEYS_LEN;
 
 const ENTRY_PATH_OFF: usize = 0;
 const ENTRY_PATH_LEN: usize = 8;
+/// The input's `NoteTime::stamp` (ino and ctime): with size and mtime, what
+/// lets its cached tables be served without reading it again.
+const ENTRY_STAMP: usize = 12;
 const ENTRY_SIZE: usize = 16;
 const ENTRY_MTIME: usize = 24;
 const ENTRY_NSYMS: usize = 32;
@@ -239,6 +242,7 @@ pub struct CacheEntryRecord {
     pub path_len: usize,
     pub size: u64,
     pub mtime_ns: u64,
+    pub stamp: u32,
     pub symbol_count: u32,
     pub first_global: u32,
     pub string_table_len: u64,
@@ -278,6 +282,7 @@ impl CacheEntryRecord {
                 path_len: rd_u32(entry, ENTRY_PATH_LEN)? as usize,
                 size: rd_u64(entry, ENTRY_SIZE)?,
                 mtime_ns: rd_u64(entry, ENTRY_MTIME)?,
+                stamp: rd_u32(entry, ENTRY_STAMP)?,
                 symbol_count: rd_u32(entry, ENTRY_NSYMS)?,
                 first_global: rd_u32(entry, ENTRY_FIRST_GLOBAL)?,
                 string_table_len: rd_u64(entry, ENTRY_STRTAB_LEN)?,
@@ -305,6 +310,7 @@ impl CacheEntryRecord {
         put_u32(entry, ENTRY_PATH_LEN, u32::try_from(self.path_len).ok()?);
         put_u64(entry, ENTRY_SIZE, self.size);
         put_u64(entry, ENTRY_MTIME, self.mtime_ns);
+        put_u32(entry, ENTRY_STAMP, self.stamp);
         put_u32(entry, ENTRY_NSYMS, self.symbol_count);
         put_u32(entry, ENTRY_FIRST_GLOBAL, self.first_global);
         put_u64(entry, ENTRY_STRTAB_LEN, self.string_table_len);
@@ -346,6 +352,11 @@ impl CacheEntryRecord {
 
     pub fn mtime_field_offset(entry_offset: usize) -> Option<usize> {
         entry_offset.checked_add(ENTRY_MTIME)
+    }
+
+    /// An entry's stamp field, from its mtime field.
+    pub fn stamp_field_offset(mtime_field_offset: usize) -> usize {
+        mtime_field_offset - ENTRY_MTIME + ENTRY_STAMP
     }
 }
 
@@ -609,11 +620,13 @@ impl<'a> CacheNotesCursor<'a> {
 pub struct Key<'link> {
     pub path: &'link str,
     pub mtime_ns: u64,
+    pub stamp: u32,
 }
 
 pub struct EntryView<'link> {
     pub size: u64,
     pub mtime_ns: u64,
+    pub stamp: u32,
     pub nsyms: u32,
     pub first_global: u32,
     pub strtab_len: u64,
@@ -774,6 +787,7 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
             EntryView {
                 size: entry.size,
                 mtime_ns: entry.mtime_ns,
+                stamp: entry.stamp,
                 nsyms: entry.symbol_count,
                 first_global: entry.first_global,
                 strtab_len: entry.string_table_len,
@@ -880,6 +894,7 @@ mod wire_format_tests {
             path_len: 9,
             size: 101,
             mtime_ns: 202,
+            stamp: 212,
             symbol_count: 303,
             first_global: 4,
             string_table_len: 505,

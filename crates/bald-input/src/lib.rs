@@ -22,6 +22,7 @@ use bald_input_archive as archive;
 use bald_input_cache_format::Key;
 use bald_input_cache_state as cache;
 use bald_input_elf32 as elf32;
+use bald_input_name::NoteTime;
 
 use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
 
@@ -527,10 +528,14 @@ fn expand_object<'link>(
     input_context: &InputContext<'link>,
     path: &'link str,
     data: &'link [u8],
-    mtime_ns: u64,
+    time: NoteTime,
 ) -> Result<RawGroup<'link>> {
     let recorder = input_context.cache_recorder();
-    let key = recorder.is_enabled().then_some(Key { path, mtime_ns });
+    let key = recorder.is_enabled().then_some(Key {
+        path,
+        mtime_ns: time.mtime_ns,
+        stamp: time.stamp,
+    });
     let unit = eager_unit(input_context.storage(), recorder, path, data, key)?;
     Ok(RawGroup::One(unit, data.len() as u64))
 }
@@ -700,10 +705,10 @@ fn expand_path<'link>(
     if depth > 8 {
         bail!("{path}: linker scripts nested too deeply");
     }
-    let (data, mtime_ns) =
+    let (data, time) =
         mmap_input_meta_mode(context.input, Path::new(path), context.prefer_known_len)?;
     match detect_kind(data) {
-        Kind::Object => expand_object(context.input, path, data, mtime_ns),
+        Kind::Object => expand_object(context.input, path, data, time),
         Kind::Archive => expand_archive(context.input, path, data, false, whole_archive),
         Kind::ThinArchive => expand_archive(context.input, path, data, true, whole_archive),
         Kind::SharedObject => expand_shared_object(
