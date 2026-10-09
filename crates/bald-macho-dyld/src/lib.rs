@@ -13,7 +13,7 @@ use bald_macho::{
     EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DONE,
     REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, REBASE_OPCODE_SET_TYPE_IMM, REBASE_TYPE_POINTER,
 };
-use bald_macho_chain_encoding::Auth;
+use bald_macho_chain_encoding::{Auth, DiagnosticResult, unsupported};
 use bald_macho_ids::{DylibOrdinal, OutputSegmentId};
 use rayon::prelude::*;
 
@@ -28,12 +28,25 @@ pub struct Rebase {
     pub auth: Option<Auth>,
 }
 
+/// `opcode` naming segment `seg` in its 4-bit immediate, which reaches
+/// only the first 16 segments.
+fn with_segment(opcode: u8, seg: OutputSegmentId) -> DiagnosticResult<u8> {
+    let raw = seg.raw();
+    if raw > 0x0f {
+        return Err(unsupported(format!(
+            "a pointer in segment {raw} needs a rebase or bind, but the classic dyld \
+             opcodes name only segments 0 to 15; target a release with chained fixups"
+        )));
+    }
+    Ok(opcode | raw)
+}
+
 /// Encode a rebase opcode stream for a set of pointer locations. All are
 /// REBASE_TYPE_POINTER; we sort by (seg, offset) and emit one run.
-pub fn encode_rebase(mut rebases: Vec<Rebase>) -> Vec<u8> {
+pub fn encode_rebase(mut rebases: Vec<Rebase>) -> DiagnosticResult<Vec<u8>> {
     let mut out = Vec::new();
     if rebases.is_empty() {
-        return out;
+        return Ok(out);
     }
     rebases.sort_by_key(|r| (r.seg, r.seg_off));
     out.push(REBASE_OPCODE_SET_TYPE_IMM | REBASE_TYPE_POINTER);
@@ -41,7 +54,10 @@ pub fn encode_rebase(mut rebases: Vec<Rebase>) -> Vec<u8> {
     let mut cur_off = 0u64;
     for r in &rebases {
         if Some(r.seg) != cur_seg || r.seg_off != cur_off {
-            out.push(REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | r.seg.raw());
+            out.push(with_segment(
+                REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB,
+                r.seg,
+            )?);
             uleb(&mut out, r.seg_off);
             cur_seg = Some(r.seg);
             cur_off = r.seg_off;
@@ -54,7 +70,7 @@ pub fn encode_rebase(mut rebases: Vec<Rebase>) -> Vec<u8> {
     while out.len() % 8 != 0 {
         out.push(0);
     }
-    out
+    Ok(out)
 }
 
 /// One imported symbol to bind at a pointer location.
@@ -71,10 +87,10 @@ pub struct Bind {
 }
 
 /// Encode a bind opcode stream (non-lazy binds; one DO_BIND per location).
-pub fn encode_bind(binds: &[Bind]) -> Vec<u8> {
+pub fn encode_bind(binds: &[Bind]) -> DiagnosticResult<Vec<u8>> {
     let mut out = Vec::new();
     if binds.is_empty() {
-        return out;
+        return Ok(out);
     }
     out.push(BIND_OPCODE_SET_TYPE_IMM | BIND_TYPE_POINTER);
     let mut cur_ord = None;
@@ -105,7 +121,10 @@ pub fn encode_bind(binds: &[Bind]) -> Vec<u8> {
             sleb(&mut out, b.addend);
             cur_addend = b.addend;
         }
-        out.push(BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | b.seg.raw());
+        out.push(with_segment(
+            BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB,
+            b.seg,
+        )?);
         uleb(&mut out, b.seg_off);
         out.push(BIND_OPCODE_DO_BIND);
     }
@@ -113,7 +132,7 @@ pub fn encode_bind(binds: &[Bind]) -> Vec<u8> {
     while out.len() % 8 != 0 {
         out.push(0);
     }
-    out
+    Ok(out)
 }
 
 /// One location holding a pointer to a weak definition that dyld must
@@ -127,10 +146,10 @@ pub struct WeakBind {
 
 /// Encode the weak-bind opcode stream. dyld merges the streams of all images
 /// by symbol name, so each stream must be sorted by name.
-pub fn encode_weak_bind(mut binds: Vec<WeakBind>) -> Vec<u8> {
+pub fn encode_weak_bind(mut binds: Vec<WeakBind>) -> DiagnosticResult<Vec<u8>> {
     let mut out = Vec::new();
     if binds.is_empty() {
-        return out;
+        return Ok(out);
     }
     binds.sort_by(|a, b| (&a.name, a.seg, a.seg_off).cmp(&(&b.name, b.seg, b.seg_off)));
     out.push(BIND_OPCODE_SET_TYPE_IMM | BIND_TYPE_POINTER);
@@ -148,7 +167,10 @@ pub fn encode_weak_bind(mut binds: Vec<WeakBind>) -> Vec<u8> {
             sleb(&mut out, bind.addend);
             addend = bind.addend;
         }
-        out.push(BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | bind.seg.raw());
+        out.push(with_segment(
+            BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB,
+            bind.seg,
+        )?);
         uleb(&mut out, bind.seg_off);
         out.push(BIND_OPCODE_DO_BIND);
     }
@@ -156,7 +178,7 @@ pub fn encode_weak_bind(mut binds: Vec<WeakBind>) -> Vec<u8> {
     while out.len() % 8 != 0 {
         out.push(0);
     }
-    out
+    Ok(out)
 }
 
 /// A symbol to export: name and its address relative to the image base.

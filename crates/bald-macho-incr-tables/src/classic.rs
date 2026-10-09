@@ -196,7 +196,7 @@ pub fn restream(
         }
     }
     Ok((
-        bald_macho_dyld::encode_rebase(rebases),
-        bald_macho_dyld::encode_bind(&binds),
+        bald_macho_dyld::encode_rebase(rebases).map_err(|error| error.to_string())?,
+        bald_macho_dyld::encode_bind(&binds).map_err(|error| error.to_string())?,
     ))
 }

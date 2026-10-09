@@ -227,7 +227,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
         if chained {
             all_rebases = rebases;
         } else {
-            rebase_blob = macho_dyld::encode_rebase(rebases);
+            rebase_blob = macho_dyld::encode_rebase(rebases)?;
         }
 
         let mut binds = Vec::new();
@@ -278,8 +278,8 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
             }));
             all_binds = binds;
         } else {
-            bind_blob = macho_dyld::encode_bind(&binds);
-            weak_bind_blob = macho_dyld::encode_weak_bind(weak_binds);
+            bind_blob = macho_dyld::encode_bind(&binds)?;
+            weak_bind_blob = macho_dyld::encode_weak_bind(weak_binds)?;
         }
     }
 

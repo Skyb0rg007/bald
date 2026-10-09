@@ -578,3 +578,34 @@ fn chained_rebase_target_out_of_range_is_an_error() {
         );
     }
 }
+
+/// Classic rebase and bind opcodes name a segment in a 4-bit immediate: a
+/// pointer in the seventeenth segment or later cannot be described, and
+/// OR-ing its index in corrupted the opcode. Chained fixups have no such
+/// limit.
+#[test]
+fn classic_fixups_beyond_segment_fifteen_are_an_error() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: no arm64 Mach-O clang");
+        return;
+    }
+    let t = Md::new();
+    let mut source =
+        String::from(".section __TEXT,__text,regular,pure_instructions\n.globl _f\n_f: ret\n");
+    for segment in 1..=16 {
+        source.push_str(&format!(".section __SEG{segment},__d\n.quad _f\n"));
+    }
+    let o = t.cc("segments.s", &source);
+    let classic = ["-dylib", "-platform_version", "macos", "11", "11"];
+    let (_, output) = t.link_to("libclassic.dylib", &[&o], &classic);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && error.contains("segments 0 to 15"),
+        "a rebase in segment 16 linked with classic opcodes:\n{error}"
+    );
+    t.link_to_ok(
+        "libchained.dylib",
+        &[&o],
+        &["-dylib", "-platform_version", "macos", "13", "13"],
+    );
+}
