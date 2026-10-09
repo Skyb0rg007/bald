@@ -1028,6 +1028,48 @@ void _start(void) { exit(compressed_fn() * 2); }
 }
 
 #[test]
+fn legacy_zdebug_string_sections_take_debug_names() {
+    if !x86_64_host() {
+        return;
+    }
+    // -gz=zlib-gnu writes `.zdebug_*` sections, decompressed at parse. The
+    // merged string sections were still named `.zdebug_str` and
+    // `.zdebug_line_str`, split from a plain input's `.debug_str`.
+    let mut t = TestDir::new();
+    let gnu = t.compile(
+        "gnu.c",
+        "int gnu_fn(void) { return 21; }",
+        &plain_with(&["-g"]),
+    );
+    // The assembler keeps a section uncompressed unless that saves space;
+    // objcopy always renames.
+    let compressed = Command::new("objcopy")
+        .arg("--compress-debug-sections=zlib-gnu")
+        .arg(&gnu)
+        .status();
+    if !compressed.is_ok_and(|status| status.success()) {
+        eprintln!("skipping: objcopy cannot write zlib-gnu sections");
+        return;
+    }
+    assert!(readelf_stdout(&["-SW"], &gnu).contains(".zdebug_str"));
+    t.compile(
+        "plain.c",
+        r#"
+extern int gnu_fn(void);
+void _start(void) { __asm__ volatile("syscall" :: "a"(60), "D"(gnu_fn() * 2)); }
+"#,
+        &plain_with(&["-g"]),
+    );
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(42));
+    let text = readelf_stdout(&["-SW"], &exe);
+    assert!(!text.contains(".zdebug_"), "legacy names kept:\n{text}");
+    assert_eq!(text.matches(".debug_str ").count(), 1, "{text}");
+    let loc = addr2line(&exe, "gnu_fn");
+    assert!(loc.contains("gnu.c:1"), "addr2line resolved to: {loc}");
+}
+
+#[test]
 fn tlsdesc_relaxed_to_local_exec() {
     if !x86_64_host() {
         return;

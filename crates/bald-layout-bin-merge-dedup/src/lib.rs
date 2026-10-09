@@ -22,7 +22,7 @@ use bald_layout_bin_merge_core::{
 use bald_layout_bin_merge_scan::{
     MergePipeline, scan_merge_sections_dispatch, scan_merge_sections_dispatch_pipelined,
 };
-use bald_layout_bin_names::output_name;
+use bald_layout_bin_names::{decompressed_debug_suffix, output_name};
 use bald_layout_merge_types::{MergeFrag, MergeWrite};
 use bald_parallel_write::{SharedInit, UninitVec, assume_init_mut};
 
@@ -455,7 +455,14 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                 // the content compare keeps two spellings of one name in one
                 // group (the dedup below MUST group exactly as get_sec's
                 // by-content map will).
-                let oname = output_name(obj.section_name(shdr));
+                // A legacy `.zdebug_*` section was decompressed at parse
+                // and is named `.debug_*`, as the placement pass names it.
+                let raw_name = obj.section_name(shdr);
+                let index = section.section().index();
+                let oname = match decompressed_debug_suffix(obj, index, raw_name) {
+                    Some(suffix) => output_name(storage.retain([b".debug_", suffix].concat())),
+                    None => output_name(raw_name),
+                };
                 let align = shdr.sh_addralign.max(1);
                 let local = match stats.iter().position(|n| same_name(n.name, oname)) {
                     Some(i) => i,
