@@ -35,6 +35,20 @@ pub fn scan_file_i386(
 
 struct I386;
 
+/// The refusal for an `R_386_16`/`R_386_8` in PIC output, out of line so
+/// the scan loop keeps its `Site` in registers.
+#[cold]
+#[inline(never)]
+fn narrow_pic_error(obj: &ObjectFile, rtype: u32, si: usize) -> anyhow::Error {
+    bald_reloc_scan::pic_error(
+        bald_elf_i386::rtype_name,
+        obj,
+        rtype,
+        si,
+        "cannot be used in a position-independent output",
+    )
+}
+
 impl RelocScan for I386 {
     type Class = u32;
     /// Whether the section is writable: an absolute word there to an
@@ -116,8 +130,14 @@ impl RelocScan for I386 {
                     out.import(g, ImportKind::AbsRef);
                 }
             }
+            // No dynamic relocation fills a narrow absolute field, so a PIC
+            // image cannot point one at anything that moves (lld: "cannot be
+            // used against local symbol").
             R_386_16 | R_386_8 => {
-                if let Some(g) = s.dso().filter(|_| !shared) {
+                if s.cx.common.pic && s.moves() {
+                    return Err(narrow_pic_error(s.cx.obj, rtype, s.si()));
+                }
+                if let Some(g) = s.dso() {
                     out.import(g, ImportKind::Direct);
                 }
             }

@@ -122,6 +122,17 @@ pub(super) fn classify(
                     policy.arch,
                 )?;
                 match slot {
+                    // An i386 PIE's PLT entries jump through %ebx, which only
+                    // PIC callers set up: non-PIC code's call there (or
+                    // address built from it) crashes. lld refuses it too.
+                    Slot::Plt { .. }
+                        if policy.pie && policy.arch == Arch::X86 && flags.direct() =>
+                    {
+                        bail!(
+                            "symbol '{}' cannot be preempted; recompile with -fPIE",
+                            String::from_utf8_lossy(global.name)
+                        )
+                    }
                     Slot::Plt { canonical: true } => canonical_unless_protected(
                         dsos,
                         resolution,

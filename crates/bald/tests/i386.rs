@@ -183,18 +183,35 @@ fn relink(linker: &str, bald_args: &[&str], partial: &Path, exe: &Path) {
 /// Link `inputs` with bald into a dynamic 32-bit glibc program, the way
 /// `gcc -m32` would, with `options` besides.
 fn link_glibc32(
-    (gcc32, lib32): &(String, String),
+    glibc: &(String, String),
     exe: &Path,
     pie: bool,
     options: &[&str],
     inputs: &[&Path],
 ) {
+    let out = try_link_glibc32(glibc, exe, pie, options, inputs);
+    assert!(
+        out.status.success(),
+        "bald failed ({}):\n{}",
+        if pie { "pie" } else { "no-pie" },
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// `link_glibc32`, returning bald's output whether or not it succeeded.
+fn try_link_glibc32(
+    (gcc32, lib32): &(String, String),
+    exe: &Path,
+    pie: bool,
+    options: &[&str],
+    inputs: &[&Path],
+) -> Output {
     let (crt1, begin, end) = if pie {
         ("Scrt1.o", "crtbeginS.o", "crtendS.o")
     } else {
         ("crt1.o", "crtbegin.o", "crtend.o")
     };
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    Command::new(env!("CARGO_BIN_EXE_bald"))
         .args([
             "--no-fork",
             "-m",
@@ -218,13 +235,7 @@ fn link_glibc32(
         .arg(format!("{gcc32}/{end}"))
         .arg(format!("{lib32}/crtn.o"))
         .output()
-        .expect("run bald");
-    assert!(
-        out.status.success(),
-        "bald failed ({}):\n{}",
-        if pie { "pie" } else { "no-pie" },
-        String::from_utf8_lossy(&out.stderr)
-    );
+        .expect("run bald")
 }
 
 fn sections(path: &Path) -> String {
@@ -1911,4 +1922,80 @@ fn i386_pointers_to_ifuncs_in_pic_output_hold_the_resolved_function() {
         String::from_utf8_lossy(&cc.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "101 102 1\n");
+}
+
+/// Non-PIC code calls an import with a plain R_386_PC32, which in an
+/// executable lands on a PLT entry. A PIE's PLT entries jump through %ebx,
+/// which only PIC callers set up, so the program would crash (bald used to
+/// link it silently): refused as lld does. The same code links and runs as a
+/// position-dependent executable, and -fPIE code as a PIE.
+#[test]
+fn i386_non_pic_calls_into_a_shared_library_are_refused_in_a_pie() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    let Some(glibc) = glibc32() else {
+        eprintln!("skipping: no 32-bit glibc runtime on this host");
+        return;
+    };
+    let t = T::new();
+    let src = t.path("m.c");
+    std::fs::write(
+        &src,
+        "#include <stdio.h>\n#include <stdlib.h>\n\
+         int main(void){ char *p = getenv(\"PATH\"); puts(p ? \"ok\" : \"null\"); return 0; }\n",
+    )
+    .expect("write");
+    let (nopie, pie) = (t.path("nopie.o"), t.path("pie.o"));
+    object32(&src, &nopie, &["-O1", "-fno-pie"]);
+    object32(&src, &pie, &["-O1", "-fPIE"]);
+
+    let out = try_link_glibc32(&glibc, &t.path("bad"), true, &[], &[&nopie]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success()
+            && stderr.contains("symbol 'getenv' cannot be preempted; recompile with -fPIE"),
+        "{stderr}"
+    );
+    for (exe, is_pie, obj) in [("fixed", false, &nopie), ("pie", true, &pie)] {
+        let exe = t.path(exe);
+        link_glibc32(&glibc, &exe, is_pie, &[], &[obj]);
+        let ran = run(&exe);
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "ok\n", "{exe:?}");
+    }
+}
+
+/// No dynamic relocation fills a 16- or 8-bit absolute field, so a PIC image
+/// cannot point one at its own data: refused, as by lld. bald used to write
+/// the link-time address, wrong once the image is loaded elsewhere.
+#[test]
+fn i386_narrow_absolute_fields_are_refused_in_pic_output() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    for (name, insn, rtype) in [
+        ("abs16", "movw $foo, %ax", "R_386_16"),
+        ("abs8", "movb $foo, %al", "R_386_8"),
+    ] {
+        let mut t = T::new();
+        t.cc(
+            &format!("{name}.s"),
+            &format!(".text\n.globl _start\n_start:\n{insn}\nret\n.data\nfoo: .long 0\n"),
+            false,
+        );
+        for kind in ["-pie", "-shared"] {
+            let (_, out) = t.link("out", &[kind]);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success()
+                    && stderr.contains(&format!(
+                        "{rtype} against `section .data` cannot be used in a position-independent output"
+                    )),
+                "{name} {kind}: {stderr}"
+            );
+        }
+        t.link_ok("fixed", &["-Ttext=0x10", "-Tdata=0x40"]);
+    }
 }

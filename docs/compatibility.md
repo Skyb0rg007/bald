@@ -733,7 +733,15 @@ writable data, as with GNU ld; only an executable's read-only reference gets
 a canonical PLT entry or a copy. For the same reason a PIC image's pointer
 to its own IFUNC, in data or in a GOT slot, is the resolver's answer
 (`R_386_IRELATIVE` at the word; a GOT load reuses the `.igot` slot), as with
-GNU ld, rather than the canonical `.iplt` stub. Tests run against the host's 32-bit glibc: executables,
+GNU ld, rather than the canonical `.iplt` stub. Non-PIC code's PC-relative
+(`R_386_PC32`/`PC16`/`PC8`) or `R_386_GOTOFF` reference to a shared library's
+function is refused in a PIE ("symbol 'f' cannot be preempted; recompile with
+-fPIE", as by lld), since the PLT entry it would land on needs %ebx; GNU ld,
+and lld under `-z notext`, emit a dynamic `R_386_PC32` text relocation
+instead, which bald does not (`-z notext` does not lift this refusal). A PIC
+output refuses `R_386_16`/`R_386_8` against anything that moves, as lld does.
+`R_386_32` in read-only sections of a PIC output stays a DT_TEXTREL
+relocation by default (GNU ld; lld needs `-z notext`). Tests run against the host's 32-bit glibc: executables,
 bald-built shared libraries loaded by gcc- and bald-linked programs,
 unwinding, and IFUNC in static and dynamic links.
 
