@@ -2496,3 +2496,71 @@ fn implicit_script_assignments_define_absolute_symbols_like_ld() {
     assert_eq!(symbol_value(&exe, "absolute"), Some(0x1235));
     assert_eq!(run(&exe).status.code(), Some(0));
 }
+
+/// Relinking over an existing output reuses its file: every byte no writer
+/// stores must still read as in a fresh link. A script that nests `.got.plt`
+/// in `.data` and `.plt` in `.text` left the old file's bytes in the
+/// reserved `.got.plt` words and zeros (not no-ops) before the nested `.plt`.
+#[test]
+fn relinking_over_garbage_matches_a_fresh_link_with_nested_sections() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let Ok(verbose) = Command::new("ld").arg("--verbose").output() else {
+        eprintln!("skipping: no GNU ld for its default script");
+        return;
+    };
+    let verbose = String::from_utf8_lossy(&verbose.stdout);
+    let Some(script) = verbose
+        .split("==================================================")
+        .nth(1)
+    else {
+        eprintln!("skipping: ld --verbose printed no script");
+        return;
+    };
+    let script = script
+        .replace("  .plt            : { *(.plt) *(.iplt) }\n", "")
+        .replace(
+            "    *(.text .stub .text.* .gnu.linkonce.t.*)",
+            "    *(.plt) *(.iplt)\n    *(.text .stub .text.* .gnu.linkonce.t.*)",
+        )
+        .replace("  .got            : { *(.got) *(.igot) }\n", "")
+        .replace("  .got.plt        : { *(.got.plt) *(.igot.plt) }\n", "")
+        .replace(
+            "    *(.data .data.* .gnu.linkonce.d.*)",
+            "    *(.data .data.* .gnu.linkonce.d.*)\n    *(.got) *(.igot) *(.got.plt) *(.igot.plt)",
+        );
+    let script_path = write_file(&t, "nested.ld", &script);
+    let src = write_file(
+        &t,
+        "p.c",
+        "#include <stdio.h>\n#include <stdlib.h>\n\
+         int main(int c, char **v){puts(v[0]); printf(\"%d\\n\", c); return abs(-c) - c;}\n",
+    );
+    let exe = t.path("p.out");
+    let link = || {
+        let out = driver(&t, "gcc")
+            .env("BALD_CACHE", "0")
+            .args(["-no-pie", "-o"])
+            .arg(&exe)
+            .arg(&src)
+            .arg(format!("-Wl,-T,{}", script_path.display()))
+            .output()
+            .unwrap();
+        assert_success(&out);
+        std::fs::read(&exe).unwrap()
+    };
+    let fresh = link();
+    for len in [fresh.len(), fresh.len() + 8192, fresh.len() / 2] {
+        let garbage: Vec<u8> = (0..len).map(|i| ((i * 167) ^ (i >> 8)) as u8 | 1).collect();
+        std::fs::write(&exe, garbage).unwrap();
+        assert!(
+            link() == fresh,
+            "relinking over {len} garbage bytes changed the output"
+        );
+    }
+    let sections = readelf_ok(&["-SW"], &exe);
+    assert!(!sections.contains(" .got.plt "), "{sections}");
+    assert_eq!(run(&exe).status.code(), Some(0));
+}

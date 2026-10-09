@@ -412,3 +412,36 @@ fn erratum_843419_turns_a_reachable_adrp_into_adr_by_default() {
         }
     }
 }
+
+#[test]
+fn unused_843419_stubs_read_the_same_over_a_reused_output() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    // The ADR fix leaves its reserved stub unused: zero in a fresh file, and
+    // once kept a reused file's bytes (or the reused path's no-op padding).
+    let t = A::new();
+    let o = assemble(&t, "e843419.s", SEQUENCES);
+    let args = ["--fix-cortex-a53-843419", "--fix-cortex-a53-835769"];
+    let fresh = std::fs::read(link(&t, "reused", &[&o], &args, None)).unwrap();
+    let garbage: Vec<u8> = (0..fresh.len() + 4096)
+        .map(|i| ((i * 167) ^ (i >> 8)) as u8)
+        .collect();
+    std::fs::write(t.path("reused"), garbage).unwrap();
+    // Without the input cache the relink writes the whole reused file.
+    let relink = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .env("BALD_CACHE", "0")
+        .args(["--no-fork", "-static", "-e", "_start", "-o"])
+        .arg(t.path("reused"))
+        .args(args)
+        .arg(&o)
+        .output()
+        .unwrap();
+    assert!(relink.status.success());
+    let relinked = std::fs::read(t.path("reused")).unwrap();
+    assert!(
+        relinked == fresh,
+        "relinking over an existing file changed the output"
+    );
+}

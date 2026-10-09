@@ -674,6 +674,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         spans,
         job_gaps,
         upfront,
+        upfront_code,
     } = open_plan?;
     let bald_output_prepare::OpenedOutput {
         file,
@@ -777,6 +778,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         reused,
         streaming_write,
         upfront: &upfront,
+        upfront_code: (&upfront_code, layout.target.arch),
     })?;
     let out: &mut [u8] = &mut map[..total_size as usize];
 

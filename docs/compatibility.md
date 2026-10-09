@@ -997,7 +997,7 @@ thunk islands distributed through `.text`, so `.text` size is unbounded.
   reaches becomes that ADR; otherwise (and always under `=adrp`) the final
   load/store moves to an 8-byte stub (`<insn>; b <next>`) replaced by a `b`.
   Stub room is reserved for every site, so `=adr` does not shrink the image
-  as ld's does. Stubs follow the last input section of the output section, or the
+  as ld's does; an unused stub reads as zeros, as in ld's stub section. Stubs follow the last input section of the output section, or the
   site's own section if out of range. Layout repeats until no new sites
   appear; patched sites stay patched. ADRP-to-ADR rewriting is not used; stubs
   have no `$x` or `__CortexA53843419_*` symbols.
@@ -1169,7 +1169,9 @@ including for `-r` and `--emit-relocs`.
   not last in its IT block. Sites and veneer instructions are GNU ld's,
   but for a long `vldmdb`, whose veneer loads its highest registers first
   (GNU ld's loads the lowest first, from the wrong words). Big-endian (BE8)
-  code is scanned and patched as well. A stub out of branch range is an
+  code is scanned and patched as well. Every veneer slot is the 24 bytes a
+  VLDM's takes; an LDM's 16-byte veneer is followed by UDF to fill it (GNU
+  ld packs the shorter veneer). A stub out of branch range is an
   error, not a site left unfixed.
 - **Options.** Also accepted: `--target1-rel`/`--target1-abs`,
   `--target2=rel|abs|got-rel`, `--pic-veneer`, `--[no-]long-plt`. Refused

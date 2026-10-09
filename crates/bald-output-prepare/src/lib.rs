@@ -46,6 +46,9 @@ pub struct OpenPlan {
     pub spans: Vec<JobSpan>,
     pub job_gaps: Vec<JobGap>,
     pub upfront: Vec<(u64, u64)>,
+    /// Reused-output padding in executable sections that no job's own gap
+    /// reaches (it lies beside a nested section): code fill, as fresh.
+    pub upfront_code: Vec<(u64, u64)>,
 }
 
 /// An opened output, with the mapping its preparation made, if any.
@@ -103,6 +106,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
     };
     let mut job_gaps = Vec::with_capacity(jobs.len());
     let mut upfront = Vec::new();
+    let mut upfront_code = Vec::new();
     // Sections a script nested inside another (linker-made sections a
     // pattern claimed) are written by their own writers: padding fills
     // around the copy jobs must leave them alone.
@@ -127,6 +131,11 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         }
         if reused {
             let output = &job_layout.outsecs[span.output_section.index()];
+            let pieces_to = if output.flags & bald_elf::SHF_EXECINSTR != 0 {
+                &mut upfront_code
+            } else {
+                &mut upfront
+            };
             let mut previous_end = usize::try_from(output.offset)
                 .context("output-section offset exceeds address space")?;
             let output_end = output
@@ -152,7 +161,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                         }
                         _ => 0,
                     };
-                    upfront.extend(pieces);
+                    pieces_to.extend(pieces);
                     leading
                 };
                 job_gaps.push(JobGap::new(
@@ -176,7 +185,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                     }
                     _ => 0,
                 };
-                upfront.extend(pieces);
+                pieces_to.extend(pieces);
                 last.set_trailing(
                     u32::try_from(trailing)
                         .context("reused output gap exceeds the supported 4 GiB limit")?,
@@ -211,6 +220,9 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         if tail_start > cursor {
             upfront.push((cursor, tail_start));
         }
+        // A nested section's writer need not store every byte of it (the
+        // reserved .got.plt words): start it from zeros, as a fresh file.
+        upfront.extend(nested);
         // A contiguous retained merge stream overwrites every byte in its
         // range. Omit that range from synthetic-section clearing; ordinary
         // copy padding remains fused with the existing per-job writers.
@@ -230,6 +242,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
             })
             .collect();
         upfront = subtract_covered(upfront, covered);
+        upfront_code.sort_unstable();
     }
     Ok(OpenPlan {
         output,
@@ -237,6 +250,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         spans,
         job_gaps,
         upfront,
+        upfront_code,
     })
 }
 
@@ -324,6 +338,7 @@ pub struct MapRequest<'a> {
     pub reused: bool,
     pub streaming_write: bool,
     pub upfront: &'a [(u64, u64)],
+    pub upfront_code: (&'a [(u64, u64)], bald_elf::Arch),
 }
 
 pub struct Population {
@@ -359,6 +374,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         reused,
         streaming_write,
         upfront,
+        upfront_code: (upfront_code, arch),
     } = request;
     let mapped_len = usize::try_from(total_size).context("output file exceeds address space")?;
     let content_len = usize::try_from(symtab_off).context("symbol table exceeds address space")?;
@@ -369,6 +385,9 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     }
     let upfront_ranges = reused
         .then(|| validate_upfront_ranges(upfront, mapped_len))
+        .transpose()?;
+    let code_ranges = reused
+        .then(|| validate_upfront_ranges(upfront_code, mapped_len))
         .transpose()?;
     let prepared_covers_output = prepared_map
         .as_ref()
@@ -462,6 +481,9 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
             // disjoint, in-bounds chunks.
             unsafe { output.range(start..end).fill(0) };
         });
+        for (start, end) in code_ranges.into_iter().flatten() {
+            bald_elf_code_fill::code_fill(arch, &mut map[start..end], start as u64);
+        }
     }
 
     Ok(MappedOutput {
@@ -554,6 +576,7 @@ mod tests {
             reused: false,
             streaming_write: true,
             upfront: &[],
+            upfront_code: (&[], bald_elf::Arch::X86_64),
         })
         .unwrap();
         assert_eq!(map[8191], 42);
@@ -577,6 +600,7 @@ mod tests {
             reused: false,
             streaming_write: true,
             upfront: &[],
+            upfront_code: (&[], bald_elf::Arch::X86_64),
         });
         assert!(result.is_err());
     }

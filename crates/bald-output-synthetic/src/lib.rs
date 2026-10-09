@@ -435,8 +435,11 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
                 continue;
             }
             // The ADR fix where one reaches; otherwise (and under `=adrp`)
-            // the stub, which layout reserved in either case.
-            if !(patch.adr && bald_aarch64_errata::adr_fix(out, site, patch.site)) {
+            // the stub, which layout reserved in either case. An unused
+            // stub stays zero, as GNU ld leaves it, over a reused output too.
+            if patch.adr && bald_aarch64_errata::adr_fix(out, site, patch.site) {
+                out[stub..stub + bald_aarch64_errata::STUB_SIZE as usize].fill(0);
+            } else {
                 bald_aarch64_errata::write(out, site, stub, patch);
             }
         }
@@ -699,6 +702,7 @@ mod tests {
             (PatchKind::V4bx, 0xe12f_ff10u32.to_le_bytes().to_vec()), // bx r0
             (PatchKind::Vfp11, 0xee20_0a20u32.to_le_bytes().to_vec()), // vmul.f32
             (PatchKind::Stm32l4xx, thumb(0xecb0_0b10)),               // vldmia r0!, {d0-d7}
+            (PatchKind::Stm32l4xx, thumb(0xe890_1ffe)),               // ldmia r0, {r1-r12}
             (PatchKind::Moved, thumb(0xf000_b800)),                   // b.w .+4
         ] {
             let patch = Patch {

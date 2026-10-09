@@ -5049,6 +5049,7 @@ dependencies = [
  "anyhow",
  "bald-bucket-sort",
  "bald-elf",
+ "bald-elf-code-fill",
  "bald-error",
  "bald-input-cache-state",
  "bald-input-storage",

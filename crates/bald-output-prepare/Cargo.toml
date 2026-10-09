@@ -7,6 +7,7 @@ edition.workspace = true
 bald-output-prepopulate = { path = "../bald-output-prepopulate" }
 bald-bucket-sort = { path = "../bald-bucket-sort" }
 bald-elf = { path = "../bald-elf" }
+bald-elf-code-fill = { path = "../bald-elf-code-fill" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-output-policy = { path = "../bald-output-policy" }
 anyhow.workspace = true

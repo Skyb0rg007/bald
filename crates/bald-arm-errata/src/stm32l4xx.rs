@@ -278,7 +278,9 @@ pub fn write(
     let Some(branch) = encode(Branch::B, site_address, stub_address) else {
         return false;
     };
-    let size = if is_vldm(insn) { 24 } else { 16 };
+    // An LDM's veneer takes 16 bytes, but every slot is the VLDM's size;
+    // UDF fills the whole slot, so no byte of it keeps an earlier output's.
+    let size = VENEER_SIZE as usize;
     let mut veneer = Veneer {
         out: &mut *out,
         at: stub,

@@ -16,6 +16,7 @@ use bald_test_support_dynamic::elf_cross_dynamic::{
 };
 use bald_test_support_dynamic::preemption::{Reference, Target, check_preemptible_references};
 use std::path::Path;
+use std::process::Command;
 
 fn setup() -> Option<Cross> {
     Cross::glibc(
@@ -881,7 +882,24 @@ fn vfp11_and_stm32l4xx_fixes_move_their_sites_to_veneers() {
     ] {
         let mut args = vec!["--no-fork", "-o", "fix", "fix.o"];
         args.extend_from_slice(flags);
-        t.bald_ok(&args);
+        // Without the input cache each link writes the whole file. Relinking
+        // over a garbage-filled one gives the same bytes: an LDM's veneer is
+        // shorter than its slot, which UDF fills.
+        let link = || {
+            let out = Command::new(bald_test_support_base::bald_executable())
+                .current_dir(t.path(""))
+                .env("BALD_CACHE", "0")
+                .args(&args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{flags:?}: link failed");
+            std::fs::read(t.path("fix")).unwrap()
+        };
+        let _ = std::fs::remove_file(t.path("fix"));
+        let fresh = link();
+        let garbage = (0..fresh.len() + 4096).map(|i| ((i * 167) ^ (i >> 8)) as u8);
+        std::fs::write(t.path("fix"), garbage.collect::<Vec<u8>>()).unwrap();
+        assert!(link() == fresh, "{flags:?}: reused output differs");
         let vmul = t.symbol("fix", "vmul").unwrap();
         let ldm = t.symbol("fix", "ldm9").unwrap() & !1;
         assert_eq!(b(text_word(&t, "fix", vmul)), vfp11, "{flags:?}");
