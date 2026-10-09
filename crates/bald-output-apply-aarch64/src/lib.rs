@@ -270,17 +270,18 @@ pub fn apply<const BE: bool>(
             patch_at(dst, off, 10, 12, ((sa & 0xfff) >> 4) as u32);
         }
         // B / BL: 26-bit word offset from P (±128MB). A `bl __tls_get_addr`
-        // that a general-dynamic rewrite replaced is left as it wrote it.
+        // that a general-dynamic rewrite replaced is left as it wrote it;
+        // the instruction is read once for both, so a branch pays only the
+        // compare.
         R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {
             let insn = read32(dst, off);
-            if tlsgd::replaced_call(insn) {
-                return Ok(());
-            }
             let v = sa - p;
-            if v & 0x3 != 0 || !(-(1 << 27)..(1 << 27)).contains(&v) {
-                return Err(err("branch target out of ±128MB range"));
+            if !tlsgd::replaced_call(insn) {
+                if v & 0x3 != 0 || !(-(1 << 27)..(1 << 27)).contains(&v) {
+                    return Err(err("branch target out of ±128MB range"));
+                }
+                write32(dst, off, patch(insn, 0, 26, (v >> 2) as u32));
             }
-            write32(dst, off, patch(insn, 0, 26, (v >> 2) as u32));
         }
         // B.cond / CBZ: 19-bit word offset at bits 23:5 (±1MB).
         R_AARCH64_CONDBR19 => {

@@ -227,12 +227,7 @@ impl RelocScan for Aarch64 {
             | R_AARCH64_TLSGD_ADR_PAGE21
             | R_AARCH64_TLSGD_ADD_LO12_NC
             | R_AARCH64_TLSGD_MOVW_G1
-            | R_AARCH64_TLSGD_MOVW_G0_NC => {
-                out.general_dynamic(s);
-                if !shared {
-                    return tlsgd_relaxable(s, rtype);
-                }
-            }
+            | R_AARCH64_TLSGD_MOVW_G0_NC => return general_dynamic(*s, out),
             // A call to an imported function — or, in a shared library, to
             // a preemptible export of this library — routes through a PLT
             // entry so the loader can bind (and interpose) it; a call to a
@@ -289,6 +284,20 @@ fn pc_relative_error(s: Site<'_>, shared: bool) -> anyhow::Error {
         rtype_name(s.rtype()),
         symbol_name(s.cx.obj, s.si()),
     ))
+}
+
+/// A traditional general-dynamic relocation's demands, and how many
+/// relocations after it an executable's rewrite consumes. Out of line, and
+/// given the site by value: borrowing it here would make the loop build
+/// every relocation's site in memory.
+#[cold]
+#[inline(never)]
+fn general_dynamic(s: Site<'_>, out: &mut Demands) -> Result<usize> {
+    out.general_dynamic(&s);
+    if s.shared() {
+        return Ok(0);
+    }
+    tlsgd_relaxable(&s, s.rtype())
 }
 
 /// Check that an executable's general-dynamic sequence has the shape GNU ld
