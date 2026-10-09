@@ -1380,3 +1380,70 @@ fn incremental_patches_name_new_imports_and_drop_unused_ones_in_full() {
     let undefined = nm_with(&["-u"], &out);
     assert!(!undefined.contains("_puts"), "{undefined}");
 }
+
+/// The `__got` words that hold `addr`, rebased: chained entries keep the
+/// target in their low 36 bits, as an address or as an offset from the
+/// image base; classic ones hold the address itself.
+fn got_holds(image: &Path, addr: u64) -> bool {
+    let data = std::fs::read(image).unwrap();
+    let got = bald_test_support_macho::image::section(&data, "__got").expect("a __got section");
+    let at = got.file_offset as usize;
+    (data[at..at + got.size as usize].as_chunks::<8>().0.iter()).any(|&word| {
+        let word = u64::from_le_bytes(word);
+        let target = word & 0xf_ffff_ffff;
+        word >> 63 == 0 && (word == addr || target == addr || target + 0x1_0000_0000 == addr)
+    })
+}
+
+/// A data pointer another object loads through a local GOT entry, removed
+/// and then defined again at a new address: the entry a patch stopped
+/// defining must not keep the first address.
+fn incremental_readded_got_data_patch(chained: bool) {
+    let Some(p) = Project::bare() else { return };
+    let source = |on: bool| {
+        let s = format!(
+            "int d = 7;\n__attribute__((noinline)) int g(int x) {{ return x * 3 + d; }}\n{}",
+            if on { "int (*fp)(int) = g;\n" } else { "" }
+        );
+        let m = format!(
+            "int printf(const char *, ...);\nint g(int);\n{}\
+             int main(int c, char **v) {{ int t = g(c); {} printf(\"%d\\n\", t); return 0; }}\n",
+            if on { "extern int (*fp)(int);\n" } else { "" },
+            if on { "t += fp(3);" } else { "" }
+        );
+        (p.object("s.c", &s), p.object("m.c", &m))
+    };
+    let mut first = true;
+    for on in [true, false, true, false, true] {
+        let (s, m) = source(on);
+        let (out, stats) = link_incremental(&p, &[&m, &s], chained);
+        assert_eq!(patched(&stats), !first, "{stats}");
+        first = false;
+        if on {
+            let fp = bald_test_support_macho::macho::sym_addr(&out, "_fp");
+            assert!(
+                got_holds(&out, fp),
+                "no GOT entry holds _fp at {fp:#x}\n{stats}"
+            );
+        }
+        if can_execute_macho() {
+            let expect = if on { "26\n" } else { "10\n" };
+            assert_eq!(
+                String::from_utf8_lossy(&run(&out).stdout),
+                expect,
+                "{stats}"
+            );
+        }
+        p.settle();
+    }
+}
+
+#[test]
+fn incremental_readded_got_data_patch_chained_images() {
+    incremental_readded_got_data_patch(true);
+}
+
+#[test]
+fn incremental_readded_got_data_patch_classic_images() {
+    incremental_readded_got_data_patch(false);
+}

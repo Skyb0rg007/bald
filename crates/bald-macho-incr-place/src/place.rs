@@ -342,8 +342,17 @@ pub fn prepare(
         });
     }
     // A defined name loaded through the GOT needs the slot the image has.
+    // The slot holds the recorded address, which the name keeps or a thunk
+    // stands for (below); a slot whose name has no live record holds an
+    // address the patch does not know.
     for &name in globals.keys() {
         if let Some(&slot) = local_got.get(text(name).as_str()) {
+            if !global_of(name).is_some_and(|global| global.addr != 0) {
+                return fail(format!(
+                    "the GOT entry for {} holds an address the image no longer records",
+                    text(name)
+                ));
+            }
             imports.local_got.insert(name, slot);
         }
     }

@@ -144,6 +144,20 @@ pub fn next_state(
             flags,
         });
     }
+    // A slot keeps its name while the image defines it: one a patch stops
+    // defining holds an address the next patch must not trust, so a later
+    // definition takes a new slot.
+    let defined: rustc_hash::FxHashSet<&str> =
+        globals.iter().map(|global| global.name.as_str()).collect();
+    let local_got = (state.local_got())
+        .filter(|(name, _)| defined.contains(name))
+        .map(|(name, slot)| (name.to_owned(), slot))
+        .chain(
+            (slots.iter())
+                .filter(|slot| slot.local.is_some())
+                .map(|slot| (String::from_utf8_lossy(&slot.name).into_owned(), slot.got)),
+        )
+        .collect();
     IncrState {
         uuid,
         strings_used,
@@ -156,14 +170,7 @@ pub fn next_state(
             .collect(),
         globals,
         imports: imports_after(state, mini, slots),
-        local_got: (state.local_got())
-            .map(|(name, slot)| (name.to_owned(), slot))
-            .chain(
-                (slots.iter())
-                    .filter(|slot| slot.local.is_some())
-                    .map(|slot| (String::from_utf8_lossy(&slot.name).into_owned(), slot.got)),
-            )
-            .collect(),
+        local_got,
         objects,
     }
 }
