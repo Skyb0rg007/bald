@@ -5,7 +5,7 @@ use bald_fast_relink_plan::ForeignChanges;
 use bald_input_cache_io::write_all_at;
 use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;
-use bald_macho_incr_changed::{Changes, changed_objects};
+use bald_macho_incr_changed::{Changed, Changes, changed_objects};
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::Overlay;
 use bald_macho_incr_linkedit::linkedit::SymbolOptions;
@@ -76,9 +76,10 @@ pub fn patch(
     let Changes {
         objects: mut changed,
         removed,
-        archives,
+        mut archives,
         renamed,
         unlinked_defines,
+        mut candidates,
     } = changed_objects(request.context, &state, &snapshot, changes)?;
     // An edit large enough that patching would not beat a full link links
     // in full, which also restores the reserves.
@@ -161,10 +162,29 @@ pub fn patch(
         ) {
             Ok(mini) => break mini,
             Err(bald_macho_incr_place::place::Refusal::Fail(reason)) => return Err(reason),
-            Err(bald_macho_incr_place::place::Refusal::More { pull, imports }) => {
+            Err(bald_macho_incr_place::place::Refusal::More { pull, mut imports }) => {
                 rounds += 1;
                 if rounds > 4 {
                     return Err("the changed objects keep needing more".into());
+                }
+                // A member an archive gained is selected by what it defines.
+                for candidate in &mut candidates {
+                    if candidate.object.index != usize::MAX
+                        || !(candidate.defines.iter()).any(|name| imports.contains(name))
+                    {
+                        continue;
+                    }
+                    imports.retain(|name| !candidate.defines.contains(name));
+                    candidate.object.index = state.object_count()
+                        + (changed.iter())
+                            .filter(|object| object.index >= state.object_count())
+                            .count();
+                    changed.push(Changed {
+                        index: candidate.object.index,
+                        name: candidate.object.name.clone(),
+                        data: candidate.object.data,
+                    });
+                    archives[candidate.archive].1[candidate.member].unlinked = None;
                 }
                 if let Some(name) = imports.iter().find(|name| unlinked_defines.contains(*name)) {
                     return Err(format!(
@@ -211,6 +231,14 @@ pub fn patch(
             }
         }
     };
+    if let Some(candidate) = (candidates.iter())
+        .find(|candidate| candidate.object.index == usize::MAX && candidate.selection_unknown)
+    {
+        return Err(format!(
+            "whether a full link selects {}, which nothing needs, is not known",
+            candidate.object.name
+        ));
+    }
     let slots = bald_macho_incr_slots::allocate(&mut mini, &|name| {
         std::str::from_utf8(name).is_ok_and(|name| state.import(name).is_some())
     })?;
@@ -642,11 +670,12 @@ fn update_snapshot(
                         .recorded
                         .and_then(|index| was.get_mut(index)?.take())
                         .map_or_else(
-                            || {
-                                MemberKind::Linked(ObjectRecord {
+                            || match member.unlinked {
+                                Some(symbols) => MemberKind::Unlinked { symbols },
+                                None => MemberKind::Linked(ObjectRecord {
                                     structure: 0,
                                     sections: Vec::new(),
-                                })
+                                }),
                             },
                             |member| member.kind,
                         );

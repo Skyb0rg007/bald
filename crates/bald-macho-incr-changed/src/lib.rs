@@ -23,6 +23,25 @@ pub struct ArchiveMember {
     pub content: u64,
     /// The recorded member it is, if any.
     pub recorded: Option<usize>,
+    /// A new member the patch leaves out, as a full link would select no
+    /// member nothing needs: the hash of the names that decide that.
+    pub unlinked: Option<u64>,
+}
+
+/// A member an archive gained. A full link selects it only if it defines
+/// a name the link needs, which the patch learns as it places the changed
+/// objects.
+pub struct Candidate {
+    pub object: Changed,
+    /// The external names it defines.
+    pub defines: Vec<String>,
+    /// Its archive recorded no member the link left out, as under
+    /// `-all_load`, or it holds Objective-C data, which `-ObjC` loads:
+    /// whether an unneeded one is selected is not known.
+    pub selection_unknown: bool,
+    /// Its archive in [`Changes::archives`] and its place there.
+    pub archive: usize,
+    pub member: usize,
 }
 
 pub struct Changes {
@@ -41,6 +60,8 @@ pub struct Changes {
     /// Names that archive members the link left out now define: one of
     /// them newly needed would select its member, so it is no import.
     pub unlinked_defines: rustc_hash::FxHashSet<String>,
+    /// Members the archives gained, linked only once needed.
+    pub candidates: Vec<Candidate>,
 }
 
 /// The objects `changes` changed. Every recorded object is found by name
@@ -57,7 +78,7 @@ pub fn changed_objects(
     };
     let mut objects = Vec::new();
     let mut removed = Vec::new();
-    let mut added = 0;
+    let mut candidates = Vec::new();
     let mut archives = Vec::new();
     let mut unlinked_defines = rustc_hash::FxHashSet::default();
     let mut renamed: Vec<(String, String)> = (changes.cache.rename.iter())
@@ -131,18 +152,43 @@ pub fn changed_objects(
                     .ok_or_else(|| "an archive member lies outside its archive".into())
             };
             let Some(recorded_index) = recorded else {
-                // A new member, placed as a new object: a patch adds it.
+                // A new member: a candidate the patch links once needed.
+                let defines: Vec<String> =
+                    bald_macho_input::archive::scan_archive_symbols(member.name, member.data)
+                        .ok()
+                        .flatten()
+                        .ok_or("an archive's new member cannot be read")?
+                        .defined
+                        .iter()
+                        .map(|name| String::from_utf8_lossy(name).into_owned())
+                        .collect();
+                // Selection may take it over the dylib the image binds to.
+                if let Some(name) = defines.iter().find(|name| state.import(name).is_some()) {
+                    return Err(format!(
+                        "an archive's new member defines {name}, which the image imports"
+                    ));
+                }
+                let all_linked = !(file.members.iter())
+                    .any(|member| matches!(member.kind, MemberKind::Unlinked { .. }));
+                candidates.push(Candidate {
+                    object: Changed {
+                        // Numbered when it is linked.
+                        index: usize::MAX,
+                        name: member.name.to_owned(),
+                        data: bytes()?,
+                    },
+                    defines,
+                    selection_unknown: all_linked
+                        || member.data.windows(7).any(|window| window == b"__objc_"),
+                    archive: archives.len(),
+                    member: now_members.len(),
+                });
                 now_members.push(ArchiveMember {
                     name: now,
                     content: hash,
                     recorded: None,
+                    unlinked: Some(selection_symbols(member.name, member.data)),
                 });
-                objects.push(Changed {
-                    index: state.object_count() + added,
-                    name: member.name.to_owned(),
-                    data: bytes()?,
-                });
-                added += 1;
                 continue;
             };
             matched[recorded_index] = true;
@@ -151,6 +197,7 @@ pub fn changed_objects(
                 name: now.clone(),
                 content: hash,
                 recorded: Some(recorded_index),
+                unlinked: None,
             });
             let old = format!("{}({})", changed.cache_path, recorded.name);
             if hash == recorded.content {
@@ -178,6 +225,13 @@ pub fn changed_objects(
                             if state.import(&name).is_some() {
                                 return Err(format!(
                                     "an archive member the link left out now defines {name}, which the image imports"
+                                ));
+                            }
+                            // Selection may now take it over the member or
+                            // archive that defines the name.
+                            if state.global(&name).is_some() {
+                                return Err(format!(
+                                    "an archive member the link left out now defines {name}, which the image defines"
                                 ));
                             }
                             unlinked_defines.insert(name.into_owned());
@@ -208,5 +262,6 @@ pub fn changed_objects(
         archives,
         renamed,
         unlinked_defines,
+        candidates,
     })
 }

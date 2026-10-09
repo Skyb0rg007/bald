@@ -1220,3 +1220,38 @@ fn incremental_moved_function_keeps_symbol_differences() {
     let delta = i64::from_le_bytes(bytes[at as usize..at as usize + 8].try_into().unwrap());
     assert_eq!(delta, symbol("_g") as i64 - symbol("_h") as i64);
 }
+
+/// Archive selection after a patch is what a full link's would be: a member
+/// the archive gains that nothing needs stays out, and a member the link
+/// left out that now defines a name the image has (and so might be
+/// selected for it first) links in full.
+#[test]
+fn incremental_patches_select_archive_members_as_a_full_link() {
+    let Some(p) = Project::bare() else { return };
+    let main = p.object(
+        "main.c",
+        "int f1(int);\nint main(int argc, char **argv) { return f1(argc); }\n",
+    );
+    let x3 = p.object("x3.c", "int f3(int x) { return x + 3; }\n");
+    let x1 = |add: u32| p.object("x1.c", &format!("int f1(int x) {{ return x + {add}; }}\n"));
+    let (_, stats) = link_incremental(&p, &[&main, &p.archive("libx.a", &[&x3, &x1(1)])], true);
+    assert!(!patched(&stats), "{stats}");
+    p.settle();
+    let unneeded = p.object("x4.c", "int f4(int x) { return x * 4; }\n");
+    let lib = p.archive("libx.a", &[&x3, &x1(2), &unneeded]);
+    let (out, stats) = link_incremental(&p, &[&main, &lib], true);
+    assert!(patched(&stats), "{stats}");
+    let names = nm_with(&["-g", "--defined-only"], &out);
+    assert!(
+        !names.contains("_f4"),
+        "an unneeded member was linked:\n{names}"
+    );
+    p.settle();
+    let x3 = p.object(
+        "x3.c",
+        "int f3(int x) { return x + 3; }\nint f1(int x) { return x + 333; }\n",
+    );
+    let lib = p.archive("libx.a", &[&x3, &x1(2), &unneeded]);
+    let (_, stats) = link_incremental(&p, &[&main, &lib], true);
+    assert!(!patched(&stats), "{stats}");
+}
