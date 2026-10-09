@@ -24,6 +24,7 @@ mod cet;
 mod clang_lto;
 mod corpus_exports;
 mod crel;
+mod dyn_layout;
 mod exports;
 mod gnu_ld_semantics;
 mod ifunc_exports;

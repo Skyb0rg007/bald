@@ -46,16 +46,14 @@ pub fn allocate(
             .ok_or_else(|| {
                 bald_error::internal("internal error: COPY relocation global is out of range")
             })?;
-        let source_value = source
+        let (source_value, alignment) = source
             .defs
             .get(global.name)
-            .map(|symbol| symbol.value)
-            .unwrap_or(0);
+            .map_or((0, 1), |symbol| (symbol.value, 1u64 << symbol.align_log2));
         if let Some(&shared_offset) = by_source.get(&(dso, source_value)) {
             copy.address = shared_offset;
             continue;
         }
-        let alignment = if metadata.size >= 32 { 32 } else { 16 };
         let section = &mut outsecs.secs[bss.index()];
         section.align = section.align.max(alignment);
         section.size = align_up(section.size, alignment);

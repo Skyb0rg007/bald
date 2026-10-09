@@ -1,0 +1,69 @@
+//! Dynamic-section and dynamic-symbol layout details matched to GNU ld and
+//! lld: copy-relocation slots, dynamic flags, symbolic binding.
+
+use super::*;
+use bald_test_support_dynamic::driver::with_bald_in_dir;
+
+fn write(t: &TestDir, name: &str, source: &str) {
+    std::fs::write(t.path(name), source).unwrap();
+}
+
+/// The `--dyn-syms` value of the defined symbol `name`.
+fn dynsym_value(image: &Path, name: &str) -> u64 {
+    let syms = readelf_stdout(&["--dyn-syms", "-W"], image);
+    let line = syms
+        .lines()
+        .find(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            fields.len() >= 8 && fields[7] == name && fields[6] != "UND"
+        })
+        .unwrap_or_else(|| panic!("{name} not defined:\n{syms}"));
+    u64::from_str_radix(line.split_whitespace().nth(1).unwrap(), 16).unwrap()
+}
+
+/// Run `exe` in the test directory, where its `./lib*.so` needs live.
+fn run_in(t: &TestDir, exe: &Path) -> Output {
+    Command::new(exe)
+        .current_dir(t.dir.path())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn copy_relocated_data_keeps_its_shared_library_alignment() {
+    if !elf_x86_64_host() || !glibc_static_available() {
+        return;
+    }
+    // A copy keeps the alignment of the library's section, capped by the
+    // trailing zeros of the definition's address (lld): a 64-byte vector
+    // and a page-aligned buffer, which a fixed 16/32 broke.
+    let t = TestDir::new();
+    write(
+        &t,
+        "al.c",
+        "int pad1 = 1;\n__attribute__((aligned(64))) float v[16] = {1};\n\
+         __attribute__((aligned(4096))) char page[4096] = {2};\n",
+    );
+    write(
+        &t,
+        "ale.c",
+        "extern int pad1; extern char page[4096]; extern float v[16];\n\
+         int main(void) { return pad1 + page[0] + (int)v[0] - 4; }\n",
+    );
+    with_bald_in_dir(&t, "gcc", &["-shared", "-fPIC", "al.c", "-o", "libal.so"]);
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &["-no-pie", "-fno-pic", "ale.c", "-o", "ale", "./libal.so"],
+    );
+    let exe = t.path("ale");
+    assert_eq!(run_in(&t, &exe).status.code(), Some(0));
+    let relocs = readelf_stdout(&["-rW"], &exe);
+    assert_eq!(relocs.matches("R_X86_64_COPY").count(), 3, "{relocs}");
+    assert_eq!(dynsym_value(&exe, "v") % 64, 0, "v lost its alignment");
+    assert_eq!(
+        dynsym_value(&exe, "page") % 4096,
+        0,
+        "page lost its alignment"
+    );
+}
