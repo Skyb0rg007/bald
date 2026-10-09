@@ -94,9 +94,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 _ => bail!("--threads: expected a positive count, got {v}"),
             }
         }
-        "-v" | "--version" | "-V" => {
-            return Ok(ParseAction::Print(PrintRequest::Version));
-        }
+        "--version" => return Ok(ParseAction::Print(PrintRequest::Version)),
+        // GNU ld's -v and -V print the version and go on to link; only a
+        // command line without inputs stops there.
+        "-v" | "-V" => state.common.print_version = true,
         "--help" => {
             return Ok(ParseAction::Print(PrintRequest::Help));
         }

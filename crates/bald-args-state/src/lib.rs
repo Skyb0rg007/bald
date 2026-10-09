@@ -167,6 +167,8 @@ pub struct CommonState {
     pub relocatable: bool,
     /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).
     pub chroot: Option<PathBuf>,
+    /// `-v`/`-V`: print the version, then link any inputs named.
+    pub print_version: bool,
 }
 
 pub struct ElfLayoutState {
@@ -366,6 +368,7 @@ impl Default for CommonState {
             entry_from_script: false,
             relocatable: false,
             chroot: None,
+            print_version: false,
         }
     }
 }

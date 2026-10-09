@@ -43,11 +43,28 @@ fn printed(args: &[&str]) -> String {
 }
 
 #[test]
+fn dash_v_with_inputs_still_links() {
+    for flag in ["-v", "-V"] {
+        let ControlFlow::Continue(args) = parse([flag, "main.o", "-o", "out"].into_iter()).unwrap()
+        else {
+            panic!("{flag} with an input stopped before linking");
+        };
+        assert_eq!(paths(&args), ["F:main.o"]);
+    }
+}
+
+#[test]
 fn informational_options_return_output_without_terminating_the_process() {
     assert_eq!(
         printed(&["--version", "--definitely-not-an-option"]),
-        format!("bald {}\n", env!("CARGO_PKG_VERSION"))
+        format!(
+            "bald {} (compatible with GNU linkers)\n",
+            env!("CARGO_PKG_VERSION")
+        )
     );
+    // GNU ld's -v without inputs only prints the version.
+    assert_eq!(printed(&["-v"]), printed(&["--version"]));
+    assert_eq!(printed(&["-V", "-o", "out"]), printed(&["--version"]));
     assert!(printed(&["--help"]).starts_with("bald — a fast ELF linker\n"));
     assert_eq!(
         printed(&["--target-help"]),

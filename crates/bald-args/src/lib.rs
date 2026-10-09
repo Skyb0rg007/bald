@@ -25,7 +25,7 @@ use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
     OptimizationState, ParseAction, ParseState, PrintRequest, ScriptState,
 };
-use bald_args_values::{HELP, canonical_option, expand_sysroot_path};
+use bald_args_values::{VERSION, canonical_option, expand_sysroot_path, print_text};
 
 /// `Continue` carries a link to execute; `Break` carries the complete stdout
 /// response requested by an informational option such as `--help`.
@@ -58,7 +58,16 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
         chroot,
         &mut joined::JoinedValues::new(&mut argv),
     )? {
-        ControlFlow::Continue(state) => finish_parse(diagnostics, state).map(ControlFlow::Continue),
+        ControlFlow::Continue(state) => {
+            if state.common.print_version {
+                if state.input.inputs.is_empty() {
+                    return Ok(ControlFlow::Break(print_text(PrintRequest::Version)));
+                }
+                use std::io::Write as _;
+                let _ = writeln!(std::io::stdout(), "{VERSION}");
+            }
+            finish_parse(diagnostics, state).map(ControlFlow::Continue)
+        }
         ControlFlow::Break(request) => Ok(ControlFlow::Break(print_text(request))),
     }
 }
@@ -180,24 +189,6 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     }
     slash::finish(&mut state, pe_flags)?;
     Ok(ControlFlow::Continue(state))
-}
-
-fn print_text(request: PrintRequest) -> String {
-    let text = match request {
-        PrintRequest::Help => HELP.to_string(),
-        PrintRequest::Version => format!("bald {}", env!("CARGO_PKG_VERSION")),
-        PrintRequest::TargetHelp => "bald: no target-specific options; see --help".to_string(),
-        PrintRequest::OutputFormat => if cfg!(target_arch = "aarch64") {
-            "elf64-littleaarch64"
-        } else if cfg!(target_arch = "riscv64") {
-            "elf64-littleriscv"
-        } else {
-            "elf64-x86-64"
-        }
-        .to_string(),
-        PrintRequest::Sysroot(path) => path.display().to_string(),
-    };
-    format!("{text}\n")
 }
 
 struct FinalizedPaths {
@@ -420,6 +411,7 @@ fn build_common_args<'arg>(
         entry_from_script,
         relocatable,
         chroot,
+        print_version: _,
     } = state;
     CommonArgs {
         inputs,

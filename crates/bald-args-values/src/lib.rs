@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{BuildId, DebugCompress, HashStyle, MemtagMode, OrphanHandling, Unresolved};
-use bald_args_state::ZOptions;
+use bald_args_state::{PrintRequest, ZOptions};
 use bald_elf::{
     DF_1_GLOBAL, DF_1_INITFIRST, DF_1_INTERPOSE, DF_1_LOADFLTR, DF_1_NODEFLIB, DF_1_NODELETE,
     DF_1_NODUMP, DF_1_NOOPEN, DF_1_ORIGIN, DF_ORIGIN,
@@ -872,4 +872,33 @@ OPTIONS:
     --chroot <dir>  Look up absolute paths under <dir>
     --repro         Write a reproducer tar to <output>.repro.tar
     -run <cmd> ...  Run a build with bald standing in for ld (first argument only)
-    -v, --version   Print version";
+    --version       Print version and exit
+    -v, -V          Print version, then link any inputs";
+
+/// The version line. Like mold's and lld's, it says "compatible with GNU
+/// linkers": meson's linker detection and libtool's `$LD -v | grep GNU`
+/// look for "GNU" to use GNU ld's options.
+pub const VERSION: &str = concat!(
+    "bald ",
+    env!("CARGO_PKG_VERSION"),
+    " (compatible with GNU linkers)"
+);
+
+/// The stdout response to an informational option.
+pub fn print_text(request: PrintRequest) -> String {
+    let text = match request {
+        PrintRequest::Help => HELP.to_string(),
+        PrintRequest::Version => VERSION.to_string(),
+        PrintRequest::TargetHelp => "bald: no target-specific options; see --help".to_string(),
+        PrintRequest::OutputFormat => if cfg!(target_arch = "aarch64") {
+            "elf64-littleaarch64"
+        } else if cfg!(target_arch = "riscv64") {
+            "elf64-littleriscv"
+        } else {
+            "elf64-x86-64"
+        }
+        .to_string(),
+        PrintRequest::Sysroot(path) => path.display().to_string(),
+    };
+    format!("{text}\n")
+}
