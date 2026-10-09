@@ -949,6 +949,8 @@ const _: [(); 2 * std::mem::size_of::<usize>()] = [(); std::mem::size_of::<RawIn
 pub struct ExpandedInputs<'link> {
     pub units: Vec<RawInput<'link>>,
     pub object_bytes: u64,
+    /// Input files that turned out to be linker scripts, in link order.
+    pub scripts: Vec<bald_input_script::ImplicitScript>,
 }
 
 /// Payload of `RawInput::Lto`, arena-boxed so the enum stays two words —

@@ -321,9 +321,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-args-elf",
  "bald-args-values",
  "bald-chroot",
  "bald-error",
+ "bald-input-script",
  "bald-script",
  "bald-script-decls",
  "bald-script-expr",
@@ -846,6 +848,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-args-script",
  "bald-elf-driver-inputs",
  "bald-elf-driver-state",
  "bald-elf-estimate",
@@ -1516,7 +1519,6 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-error",
- "bald-input-abs-object",
  "bald-input-archive",
  "bald-input-cache-format",
  "bald-input-cache-state",
@@ -1528,25 +1530,14 @@ dependencies = [
  "bald-input-parse",
  "bald-input-prefetch",
  "bald-input-scan",
+ "bald-input-script",
  "bald-input-storage",
  "bald-input-types",
  "bald-performance-policy",
- "bald-script",
- "bald-script-expr",
- "bald-script-types",
  "bytemuck",
  "getrandom",
  "rayon",
  "windows-sys",
-]
-
-[[package]]
-name = "bald-input-abs-object"
-version = "0.1.0"
-dependencies = [
- "bald-elf",
- "bald-elf-abi",
- "bytemuck",
 ]
 
 [[package]]
@@ -1881,6 +1872,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-script"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-error",
+ "bald-script",
+ "bald-script-expr",
+ "bald-script-types",
+]
+
+[[package]]
 name = "bald-input-storage"
 version = "0.1.0"
 dependencies = [
@@ -1903,6 +1905,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-input-name",
  "bald-input-relocations",
+ "bald-input-script",
  "bald-input-storage",
  "bald-parallel-write",
  "bald-section-class",

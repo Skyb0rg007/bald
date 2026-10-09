@@ -45,7 +45,7 @@ pub enum FileSort {
 }
 
 /// One `*(...)` input section description.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct InputSpec {
     /// Position of this spec in the whole script, in document order: the
     /// sort key that makes `*(.text.hot) *(.text)` place every hot section
@@ -112,7 +112,7 @@ struct SpecAt {
 /// the handful that could possibly claim it. Patterns too short to key on,
 /// and the ones with no literal prefix at all, are candidates for
 /// everything.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct SpecIndex {
     buckets: rustc_hash::FxHashMap<u16, Vec<SpecAt>>,
     always: Vec<SpecAt>,
@@ -278,7 +278,7 @@ fn file_match(pat: &Pattern, file: &str) -> bool {
 }
 
 /// A command inside an output section's body.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum SecCommand {
     Assign(Assign),
     Input(InputSpec),
@@ -291,7 +291,7 @@ pub enum SecCommand {
 }
 
 /// One `BYTE`/`SHORT`/`LONG`/`QUAD` command.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct DataCommand {
     /// Position among the script's data commands, in document order:
     /// binning records where each one lands, layout evaluates it there.
@@ -309,7 +309,7 @@ pub struct Fill {
 }
 
 /// `.name ADDR : ALIGN(n) { ... }`
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct OutputSection {
     pub name: String,
     /// Explicit start address (`.text 0x1000 : { ... }`).
@@ -370,7 +370,7 @@ impl OutputSection {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Command {
     Assign(Assign),
     Output(Box<OutputSection>),
@@ -446,7 +446,7 @@ fn command_bloom(cmd: &Command) -> u64 {
 }
 
 /// The `SECTIONS` command.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Sections {
     pub commands: Vec<Command>,
     /// Per-rank flags, indexed by `InputSpec::rank`: (keep, section order,

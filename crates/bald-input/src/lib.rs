@@ -14,6 +14,7 @@ use bald_input_libsearch::{LibrarySearch, probe};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
 use bald_input_parse::{parse_object, parse_object_or_lto};
 use bald_input_scan::{MemberScan, is_bitcode, scan_member_retained};
+use bald_input_script::ImplicitScript;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{ExpandedInputs, LtoUnit, MemberUnit, RawInput};
 
@@ -193,42 +194,52 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         0
     };
     let mut out = Vec::with_capacity(cap);
+    let mut scripts = Vec::new();
     for g in groups {
-        g?.push_into(&mut out);
+        g?.push_into(&mut out, &mut scripts);
     }
     let removed = bald_input_dedup::repeated_members(&mut out, object_bytes);
     Ok(ExpandedInputs {
         units: out,
         object_bytes: object_bytes.saturating_sub(removed),
+        scripts,
     })
 }
 
 /// Result of expanding one path: almost always a single unit (an object), so
 /// the common case carries it inline instead of heap-allocating a Vec per
-/// input file. Archives and linker scripts return the general form.
+/// input file. Archives return the general form, and linker scripts that
+/// with what they ask of the link besides their files.
 enum RawGroup<'link> {
     One(RawInput<'link>, u64),
     Many(Vec<RawInput<'link>>, u64),
+    Script(Vec<RawInput<'link>>, u64, Vec<ImplicitScript>),
 }
 
 impl<'link> RawGroup<'link> {
     fn len(&self) -> usize {
         match self {
             RawGroup::One(_, _) => 1,
-            RawGroup::Many(v, _) => v.len(),
+            RawGroup::Many(v, _) | RawGroup::Script(v, _, _) => v.len(),
         }
     }
 
-    fn push_into(self, out: &mut Vec<RawInput<'link>>) {
+    fn push_into(self, out: &mut Vec<RawInput<'link>>, scripts: &mut Vec<ImplicitScript>) {
         match self {
             RawGroup::One(r, _) => out.push(r),
             RawGroup::Many(v, _) => out.extend(v),
+            RawGroup::Script(v, _, s) => {
+                out.extend(v);
+                scripts.extend(s);
+            }
         }
     }
 
     fn object_bytes(&self) -> u64 {
         match self {
-            RawGroup::One(_, bytes) | RawGroup::Many(_, bytes) => *bytes,
+            RawGroup::One(_, bytes) | RawGroup::Many(_, bytes) | RawGroup::Script(_, bytes, _) => {
+                *bytes
+            }
         }
     }
 }
@@ -603,29 +614,31 @@ fn expand_input_script<'link>(
     context: &ExpansionContext<'_, 'link>,
     depth: u32,
 ) -> Result<RawGroup<'link>> {
-    let Some(script) =
-        parse_input_script(data).with_context(|| format!("{path}: invalid linker script"))?
+    let Some(mut script) =
+        bald_input_script::parse(data).with_context(|| format!("{path}: invalid linker script"))?
     else {
         bail!("{path}: unrecognized file type");
     };
+    let mut scripts = vec![bald_input_script::directives(path, &mut script)?];
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
-    if let Some(sections) = &script.sections {
-        let Some(assignments) = sections.only_assignments() else {
-            bail!(
-                "{path}: this linker script has a SECTIONS command; pass it as \
-                 `-T {path}` so its layout applies"
-            );
-        };
-        let object = absolute_symbols(path, &assignments)?;
-        let object = context.input.storage().retain(object).as_slice();
-        object_bytes += object.len() as u64;
-        units.push(RawInput::Object(parse_object(
-            context.input.storage(),
-            path,
-            object,
-        )?));
-    }
+    // SEARCH_DIR adds to the end of the path, for this script's libraries
+    // and the ones the scripts it names name.
+    let (dirs, libraries, searched);
+    let context = match script.search_dirs.is_empty() {
+        true => context,
+        false => {
+            dirs = (context.libraries.dirs().iter().cloned())
+                .chain(script.search_dirs.iter().map(PathBuf::from))
+                .collect::<Vec<_>>();
+            libraries = LibrarySearch::new(&dirs);
+            searched = ExpansionContext {
+                libraries: &libraries,
+                ..*context
+            };
+            &searched
+        }
+    };
     let parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
     for entry in script.inputs {
         let resolved = if let Some(lib) = entry.path.strip_prefix("-l") {
@@ -663,9 +676,9 @@ fn expand_input_script<'link>(
             depth + 1,
         )?;
         object_bytes = object_bytes.saturating_add(group.object_bytes());
-        group.push_into(&mut units);
+        group.push_into(&mut units, &mut scripts);
     }
-    Ok(RawGroup::Many(units, object_bytes))
+    Ok(RawGroup::Script(units, object_bytes, scripts))
 }
 
 fn expand_path<'link>(
@@ -713,26 +726,6 @@ fn expand_path<'link>(
     }
 }
 
-/// A text input that is not an object, archive or shared object: a linker
-/// script. Parsed in full (`bald_script`) so a real script's braces and
-/// commands are understood, but only its INPUT/GROUP file list is used from
-/// here — a script that also lays out the image has to arrive through `-T`,
-/// where layout can see it. Returns None for text that parses but contains no
-/// script commands, or for data that cannot be a script. Syntax and feature
-/// errors remain errors so their precise parser diagnostics are not replaced
-/// by a generic "unrecognized file type" message.
-fn parse_input_script(data: &[u8]) -> Result<Option<bald_script_types::Script>> {
-    // Scripts are text and small; the bound keeps a stray binary out of the
-    // parser rather than describing any real script.
-    if data.len() > (1 << 20) || !data.is_ascii() {
-        return Ok(None);
-    }
-    let text = std::str::from_utf8(data).expect("ASCII input is valid UTF-8");
-    let script = bald_script::parse(text).map_err(bald_error::Error::into_anyhow)?;
-    let empty = script.inputs.is_empty() && script.sections.is_none() && script.entry.is_none();
-    Ok((!empty).then_some(script))
-}
-
 enum Kind {
     Object,
     Archive,
@@ -770,71 +763,4 @@ fn detect_kind(data: &[u8]) -> Kind {
         };
     }
     Kind::Unknown
-}
-
-/// The object an implicit script's `name = value;` lines define, the last
-/// assignment to a name winning as in ld. Values must be constants: what
-/// such a script defines is not tied to any section.
-fn absolute_symbols(path: &str, assignments: &[&bald_script_expr::Assign]) -> Result<Vec<u8>> {
-    let mut symbols: Vec<bald_input_abs_object::Absolute<'_>> = Vec::new();
-    for assignment in assignments {
-        if assignment.provide {
-            bail!("{path}: PROVIDE in an implicit linker script is not supported");
-        }
-        let folded = bald_script_expr::eval::fold_constants(assignment.expr.clone())
-            .map_err(bald_error::Error::into_anyhow)?;
-        let bald_script_expr::Expr::Num(value) = folded else {
-            bail!(
-                "{path}: `{}` is not a constant; an implicit linker script's \
-                 assignments must be",
-                assignment.name
-            );
-        };
-        symbols.retain(|s| s.name != assignment.name);
-        symbols.push(bald_input_abs_object::Absolute {
-            name: &assignment.name,
-            value,
-            hidden: assignment.hidden,
-        });
-    }
-    Ok(bald_input_abs_object::object(&symbols))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn input_script_preserves_as_needed_scope() {
-        let script = parse_input_script(
-            b"OUTPUT_FORMAT(\"elf64-x86-64\") GROUP(\"a path.o\" AS_NEEDED(libx.so liby.so) elf-helper.o)",
-        )
-        .unwrap()
-        .unwrap();
-        let got: Vec<_> = script
-            .inputs
-            .iter()
-            .map(|entry| (entry.path.as_str(), entry.as_needed))
-            .collect();
-        assert_eq!(
-            got,
-            [
-                ("a path.o", false),
-                ("libx.so", true),
-                ("liby.so", true),
-                ("elf-helper.o", false),
-            ]
-        );
-    }
-
-    #[test]
-    fn input_script_preserves_syntax_errors() {
-        for malformed in [&b"GROUP(a.o AS_NEEDED(libx.so)"[..], &b"GROUP a.o"[..]] {
-            let error = parse_input_script(malformed).unwrap_err().to_string();
-            assert!(
-                error.contains("expected"),
-                "parser diagnostic was lost: {error}"
-            );
-        }
-    }
 }

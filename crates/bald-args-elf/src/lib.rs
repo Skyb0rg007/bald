@@ -213,6 +213,7 @@ impl OutputKind {
 ///
 /// Keeping the validated output discriminant at the root makes the image
 /// shape visible without granting every phase access to unrelated settings.
+#[derive(Clone)]
 pub struct ElfArgs {
     pub output_kind: OutputKind,
     pub layout: LayoutArgs,
@@ -224,6 +225,7 @@ pub struct ElfArgs {
 }
 
 /// Section and whole-image layout controls.
+#[derive(Clone)]
 pub struct LayoutArgs {
     /// Discard unreferenced sections.
     pub gc_sections: bool,
@@ -328,6 +330,7 @@ pub struct ContentOptions {
 }
 
 /// Input selection and symbol-resolution controls.
+#[derive(Clone)]
 pub struct LinkingArgs {
     /// Forbid shared objects; prefer .a in -l search.
     pub static_mode: bool,
@@ -414,6 +417,7 @@ pub struct LinkingArgs {
 }
 
 /// Dynamic symbol and loader metadata controls.
+#[derive(Clone)]
 pub struct DynamicArgs {
     /// Link-time-only search paths for indirect shared-library dependencies.
     pub rpath_link: Vec<String>,
@@ -473,6 +477,7 @@ pub struct DynamicArgs {
 }
 
 /// Optional reports, diagnostics, and side outputs.
+#[derive(Clone)]
 pub struct DiagnosticsArgs {
     /// Executable stack and RWX-segment diagnostics. Warning is the default,
     /// as in ld; the error forms fail the link.
@@ -522,6 +527,7 @@ pub struct DiagnosticsArgs {
 }
 
 /// Validated linker-script state retained for layout.
+#[derive(Clone)]
 pub struct ScriptArgs {
     /// `-T`/`--script`: the SECTIONS command of a linker script — which
     /// output section each input section joins, in what order, at what
@@ -542,6 +548,7 @@ pub struct ScriptArgs {
 }
 
 /// Optional transformations and target-specific optimizations.
+#[derive(Clone)]
 pub struct OptimizationArgs {
     /// `--use-android-relr-tags`: spell the RELR tags the way Android's
     /// loader learned them, before the generic ABI adopted the feature.
@@ -868,7 +875,7 @@ pub struct SymbolPolicy {
 
 /// The `-z` requests that are not simple booleans: bits for the loader and
 /// the stack size.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ZFlags {
     /// Reject links that require a COPY relocation.
     pub no_copy_reloc: bool,

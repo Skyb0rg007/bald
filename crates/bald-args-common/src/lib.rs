@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 /// A positional input: an object/archive path, or a library reference.
 /// Order is preserved because it determines symbol-resolution precedence.
+#[derive(Clone)]
 pub enum InputKind<'arg> {
     /// Command-line paths borrow the owned argument buffer; generated paths
     /// own their text.
@@ -12,6 +13,7 @@ pub enum InputKind<'arg> {
 }
 
 /// Per-input switches captured at the position where an input appeared.
+#[derive(Clone)]
 pub struct Input<'arg> {
     pub kind: InputKind<'arg>,
     /// True only for a plain positional file token from the command line.
@@ -34,6 +36,7 @@ pub enum IcfArg {
 
 /// Arguments shared by multiple output formats or consumed by the top-level
 /// link coordinator.
+#[derive(Clone)]
 pub struct CommonArgs<'arg> {
     pub inputs: Vec<Input<'arg>>,
     pub lib_dirs: Vec<PathBuf>,

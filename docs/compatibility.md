@@ -56,7 +56,7 @@ their own sections below.
   including GNU ld). Behaviors
   matched to GNU ld along the way: `.preinit_array` (DT_PREINIT_ARRAY in
   executables, `__preinit_array_start`/`end`, refused in a DSO); an implicit
-  linker script's constant assignments define absolute symbols; any
+  linker script's assignments define symbols; any
   power-of-two `-z max-page-size`; a command-line shared library's strong
   undefined references extract archive members; on x86-64 an executable's
   function pointer in writable data to an import stays a symbolic dynamic
@@ -335,6 +335,17 @@ their own sections below.
   next section without one continues where the location counter was.
 - `NOCROSSREFS` is enforced, including the one `OVERLAY` implies.
 - `OUTPUT_FORMAT` for another machine and `CREATE_OBJECT_SYMBOLS` are refused.
+- A script given as an input file rather than with `-T` (an implicit
+  script) adds to the link as in ld: `INPUT`/`GROUP` files, `ENTRY` (unless
+  `-e` names one), `EXTERN` as `-u`, `SEARCH_DIR` for the libraries it names,
+  and its assignments outside `SECTIONS`, `PROVIDE` and expressions over the
+  link's symbols included, as top-level script assignments: like a `-T`
+  script's, an absolute one may be reached PC-relative from a PIE.
+  `OUTPUT_FORMAT`/`OUTPUT_ARCH` there are ignored; a `-r` link takes only
+  constant assignments from one.
+- `ADDR`, `LOADADDR`, `SIZEOF` and `ALIGNOF` of a section that does not exist
+  are ld's "undefined section" error only where they are evaluated: an
+  untaken `?:` arm or an unused `PROVIDE` may name anything.
 - Pattern matching is indexed and binning stays parallel.
 
 ### Layout control

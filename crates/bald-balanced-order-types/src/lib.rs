@@ -8,7 +8,7 @@ pub enum Compression {
     Both,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct BalancedOrder {
     pub compression: Compression,
     pub startup: bool,

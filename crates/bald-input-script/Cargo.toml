@@ -1,0 +1,14 @@
+[package]
+name = "bald-input-script"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-error = { path = "../bald-error" }
+bald-script = { path = "../bald-script" }
+bald-script-expr = { path = "../bald-script-expr" }
+bald-script-types = { path = "../bald-script-types" }
+
+[lints]
+workspace = true

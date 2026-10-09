@@ -347,8 +347,24 @@ pub fn add_defsym_assignments(
         assigned.push(name.clone());
         assigns.push((name, Expr::Sym(target)));
     }
+    let assigns = (assigns.into_iter())
+        .map(|(name, expr)| Assign {
+            id: AssignId::from_u32(0),
+            name,
+            expr,
+            provide: false,
+            hidden: false,
+        })
+        .collect();
+    Ok(append_assignments(sections, assigns))
+}
+
+/// Add assignments outside SECTIONS to the `-T` script, or, without one,
+/// to a script of their own that adds to the linker's own layout the way
+/// an INSERT script does. Returns whether it made that script.
+fn append_assignments(sections: &mut Option<Sections>, assigns: Vec<Assign>) -> bool {
     if assigns.is_empty() {
-        return Ok(false);
+        return false;
     }
     let synthetic = sections.is_none();
     let sections = sections.get_or_insert_with(|| {
@@ -370,16 +386,83 @@ pub fn add_defsym_assignments(
         Command::Discard(_) | Command::Assert(..) => vec![],
     });
     let first = ids.max().map_or(0, |id| id + 1);
-    for (id, (name, expr)) in (first..).zip(assigns) {
+    for (id, assign) in (first..).zip(assigns) {
         sections.commands.push(Command::Assign(Assign {
             id: AssignId::from_u32(id),
-            name,
-            expr,
-            provide: false,
-            hidden: false,
+            ..assign
         }));
     }
-    Ok(synthetic)
+    synthetic
+}
+
+/// The options once what linker scripts read as inputs asked of the link
+/// is applied, if one asked anything: an ENTRY, an EXTERN, an assignment.
+/// A plain GROUP script, libc.so's, asks nothing and costs no copy.
+pub fn implicit_script_args<'arg>(
+    args: &bald_args_elf::LinkArgs<'_, 'arg>,
+    scripts: &mut Vec<bald_input_script::ImplicitScript>,
+) -> Result<Option<(bald_args_common::CommonArgs<'arg>, bald_args_elf::ElfArgs)>> {
+    scripts.retain(|s| s.entry.is_some() || !s.externs.is_empty() || !s.assignments.is_empty());
+    if scripts.is_empty() {
+        return Ok(None);
+    }
+    let (mut common, mut elf) = (args.common.clone(), args.elf.clone());
+    apply_implicit_scripts(&mut common, &mut elf, std::mem::take(scripts))?;
+    Ok(Some((common, elf)))
+}
+
+/// Apply what linker scripts read as input files asked of the link, in
+/// link order, as ld applies an implicit script when it loads it: ENTRY
+/// (unless `-e` named the entry), EXTERN as `-u`, and the assignments as
+/// top-level script assignments — `--defsym`'s, with PROVIDE and HIDDEN.
+/// A `-r` link takes constants only, as numeric `--defsym`s.
+pub fn apply_implicit_scripts(
+    common: &mut bald_args_common::CommonArgs<'_>,
+    elf: &mut bald_args_elf::ElfArgs,
+    scripts: Vec<bald_input_script::ImplicitScript>,
+) -> Result<()> {
+    let mut assigns = Vec::new();
+    for script in scripts {
+        if let Some(entry) = script.entry
+            && !common.entry_explicit
+        {
+            common.entry = entry;
+            common.entry_from_script = true;
+        }
+        elf.dynamic.undefined.extend(script.externs);
+        if !common.relocatable {
+            assigns.extend(script.assignments);
+            continue;
+        }
+        for assign in script.assignments {
+            let path = &script.path;
+            let folded = bald_script_expr::eval::fold_constants(assign.expr)
+                .map_err(bald_error::Error::into_anyhow)?;
+            match folded {
+                Expr::Num(value) if !assign.provide && !assign.hidden => {
+                    elf.dynamic.defsyms.retain(|(name, _)| *name != assign.name);
+                    elf.dynamic.defsyms.push((assign.name, value));
+                }
+                _ => bail!(
+                    "{path}: `{}`: a -r link takes only constant assignments from \
+                     an implicit linker script",
+                    assign.name
+                ),
+            }
+        }
+    }
+    let mut sections = elf
+        .script
+        .script_sections
+        .take()
+        .map(std::sync::Arc::unwrap_or_clone);
+    if append_assignments(&mut sections, assigns) {
+        elf.script.defsyms_only = true;
+        let starts = &elf.layout.section_start;
+        set_address_overrides(sections.as_mut().unwrap(), starts, common.image_base);
+    }
+    elf.script.script_sections = sections.map(std::sync::Arc::new);
+    Ok(())
 }
 
 /// ld loads the inputs in its statement walk's order: a `-T` script ahead

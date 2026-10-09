@@ -4,8 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-script-expr = { path = "../bald-script-expr" }
-bald-input-abs-object = { path = "../bald-input-abs-object" }
+bald-input-script = { path = "../bald-input-script" }
 bald-ar = { path = "../bald-ar" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
@@ -15,8 +14,6 @@ bald-elf = { path = "../bald-elf" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-args-common = { path = "../bald-args-common" }
-bald-script = { path = "../bald-script" }
-bald-script-types = { path = "../bald-script-types" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-scan = { path = "../bald-input-scan" }

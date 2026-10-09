@@ -8,6 +8,8 @@ bald-chroot = { path = "../bald-chroot" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-args-common = { path = "../bald-args-common" }
+bald-args-elf = { path = "../bald-args-elf" }
+bald-input-script = { path = "../bald-input-script" }
 bald-args-values = { path = "../bald-args-values" }
 bald-script = { path = "../bald-script" }
 bald-script-expr = { path = "../bald-script-expr" }

@@ -2564,3 +2564,82 @@ fn relinking_over_garbage_matches_a_fresh_link_with_nested_sections() {
     assert!(!sections.contains(" .got.plt "), "{sections}");
     assert_eq!(run(&exe).status.code(), Some(0));
 }
+
+/// An implicit script's other commands apply as ld applies them: ENTRY
+/// names the entry, EXTERN pulls an archive member as `-u` does,
+/// SEARCH_DIR finds a library the same script names, OUTPUT_FORMAT and
+/// OUTPUT_ARCH are accepted, PROVIDE defines only what the link references,
+/// and an assignment may read the link's symbols.
+#[test]
+fn implicit_script_commands_apply_like_ld() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let stack = ".section .note.GNU-stack,\"\",@progbits\n";
+    t.compile(
+        "main.s",
+        &format!(
+            ".globl _start, go\n_start: ud2\ngo: mov $60, %eax\n xor %edi, %edi\n syscall\n\
+             .data\n.quad wanted\n.quad derived\n{stack}"
+        ),
+        &[],
+    );
+    let pulled = t.obj(
+        "pulled.s",
+        &format!(".globl pulled\npulled: ret\n{stack}"),
+        &[],
+    );
+    t.archive("libpull.a", &[&pulled], "rc");
+    let found = t.obj(
+        "found.s",
+        &format!(".globl found\nfound: ret\n{stack}"),
+        &[],
+    );
+    let dir = t.path("dir");
+    std::fs::create_dir(&dir).unwrap();
+    output_ok(
+        Command::new("ar")
+            .arg("rc")
+            .arg(dir.join("libfound.a"))
+            .arg(&found),
+        "ar",
+    );
+    let script = write_file(
+        &t,
+        "commands.ld",
+        &format!(
+            "OUTPUT_FORMAT(\"elf64-x86-64\") OUTPUT_ARCH(i386:x86-64)\nENTRY(go)\n\
+             EXTERN(pulled found)\nSEARCH_DIR({})\nINPUT(-lfound)\n\
+             PROVIDE(wanted = 0x77);\nPROVIDE(unwanted = 1);\nderived = pulled + 1;\n",
+            dir.display()
+        ),
+    );
+    let format = write_file(&t, "format.ld", "OUTPUT_FORMAT(elf64-x86-64)\n");
+    let exe = t.link_ok(&[script.to_str().unwrap(), format.to_str().unwrap()]);
+    assert_eq!(run(&exe).status.code(), Some(0));
+    let pulled = symbol_value(&exe, "pulled").expect("EXTERN pulled the member");
+    assert!(symbol_value(&exe, "found").is_some());
+    assert_eq!(symbol_value(&exe, "wanted"), Some(0x77));
+    assert_eq!(symbol_value(&exe, "unwanted"), None);
+    assert_eq!(symbol_value(&exe, "derived"), Some(pulled + 1));
+}
+
+/// In a PIE, code may reach an implicit script's absolute symbol relative
+/// to the PC, as it may a `-T` script's or a `--defsym`'s: ld and lld
+/// accept it.
+#[test]
+fn implicit_script_absolutes_are_script_symbols_in_pie() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "p.s",
+        ".globl _start\n_start: call ext\n leaq ext2(%rip), %rax\n",
+        &[],
+    );
+    let script = write_file(&t, "abs.ld", "ext = 0x1234; ext2 = 0x2000;\n");
+    let exe = t.link_ok(&["-pie", script.to_str().unwrap()]);
+    assert_eq!(symbol_value(&exe, "ext2"), Some(0x2000));
+}

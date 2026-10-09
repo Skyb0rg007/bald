@@ -367,8 +367,13 @@ fn link_full<'arg: 'link, 'link>(
         workers,
         args.common.strip_debug || args.common.strip_all,
     )?;
-    let expanded = expand_inputs(input_context, args, input_estimate.prefer_known_len)?;
+    let mut expanded = expand_inputs(input_context, args, input_estimate.prefer_known_len)?;
     timer.phase("expand");
+    let scripted = bald_args_script::implicit_script_args(args, &mut expanded.scripts)?;
+    let scripted = scripted
+        .as_ref()
+        .map(|(common, elf)| LinkArgs { common, elf });
+    let args = scripted.as_ref().unwrap_or(args);
     let mut raw = expanded.units;
     append_dependent_libraries(
         input_context,
@@ -562,7 +567,12 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         let expanded = expand_inputs(input_context, args, input_estimate.prefer_known_len);
         (compact_arena, expanded)
     });
-    let expanded = expanded?;
+    let mut expanded = expanded?;
+    let scripted = bald_args_script::implicit_script_args(args, &mut expanded.scripts)?;
+    let scripted = scripted
+        .as_ref()
+        .map(|(common, elf)| LinkArgs { common, elf });
+    let args = scripted.as_ref().unwrap_or(args);
     // Measure the fixed-width expansion itself before dropping its executor.
     // The following `expand` boundary preserves the routing objective: it is
     // still after bootstrap teardown, while this sample can diagnose whether
