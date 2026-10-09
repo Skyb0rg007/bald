@@ -314,7 +314,7 @@ pub fn canonical_option(arg: &str) -> Option<String> {
     TO_DOUBLE.contains(&name).then(|| format!("--{rest}"))
 }
 
-pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
+pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result<()> {
     match kw {
         "execstack" => z.execstack = Some(true),
         "noexecstack" => z.execstack = Some(false),
@@ -506,7 +506,9 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
             }
             z.common_page_size = Some(v);
         }
-        other => bail!("unknown -z option: {other}"),
+        // GNU ld and lld warn and go on; a newer compiler driver may pass
+        // keywords this linker predates.
+        other => diagnostics.warn(format_args!("-z {other} ignored")),
     }
     Ok(())
 }

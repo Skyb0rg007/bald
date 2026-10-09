@@ -188,6 +188,15 @@ fn output_kind_flags() {
         ok(&["-pie", "-no-pie", "a.o"]).elf.output_kind,
         OutputKind::Executable
     ); // last wins
+    // -shared and -pie: the last wins, as in GNU ld.
+    assert_eq!(
+        ok(&["-shared", "-pie", "a.o"]).elf.output_kind,
+        OutputKind::Pie
+    );
+    assert_eq!(
+        ok(&["-pie", "-shared", "a.o"]).elf.output_kind,
+        OutputKind::Shared
+    );
     assert!(p(&["-r", "-shared", "a.o"]).is_err());
     assert!(p(&["-r", "-pie", "a.o"]).is_err());
     assert!(ok(&["-static", "a.o"]).elf.linking.static_mode);
@@ -303,8 +312,8 @@ fn z_keywords_spaced_and_glued() {
     assert_ne!(a.elf.linking.z_flags.dt_flags_1 & DF_1_GROUP, 0);
     assert_ne!(a.elf.linking.z_flags.dt_flags_1 & DF_1_ORIGIN, 0);
     assert_ne!(a.elf.linking.z_flags.dt_flags & DF_ORIGIN, 0);
-    // Unknown -z keywords are errors rather than silently ignored typos.
-    assert!(p(&["-z", "somethingelse", "a.o"]).is_err());
+    // Unknown -z keywords warn (see metadata_diagnostics) and link on.
+    assert!(p(&["-z", "somethingelse", "a.o"]).is_ok());
 }
 
 #[test]
@@ -340,6 +349,24 @@ fn bstatic_bdynamic_is_positional() {
     // -static remains the global mode and marks every -l static.
     let c = ok(&["-static", "-lz"]);
     assert!(c.elf.linking.static_mode);
+    // HP-UX's -a, joined as getopt allows.
+    let d = ok(&["-aarchive", "-lx", "-ashared", "-ly"]);
+    assert!(d.common.inputs[0].link_static);
+    assert!(!d.common.inputs[1].link_static);
+}
+
+#[test]
+fn joined_short_options_take_their_values() {
+    let a = ok(&["-usym", "-R/no/such/dir", "a.o"]);
+    assert_eq!(a.elf.dynamic.undefined, ["sym"]);
+    assert_eq!(a.common.rpath, ["/no/such/dir"]);
+    // An existing file is --just-symbols, joined or not.
+    let file = std::env::current_exe().unwrap();
+    let joined = format!("-R{}", file.display());
+    let argv = [joined.as_str(), "a.o"];
+    let b = ok(&argv);
+    assert_eq!(b.elf.linking.just_symbols, [file.display().to_string()]);
+    assert!(p(&["-aelsewhere", "a.o"]).is_err());
 }
 
 #[test]

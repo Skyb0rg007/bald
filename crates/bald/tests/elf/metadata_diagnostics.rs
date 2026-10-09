@@ -465,12 +465,15 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
     );
     assert_eq!(run(&exe).status.code(), Some(0));
 
-    // An unknown keyword is rejected rather than silently swallowing a typo.
+    // An unknown keyword warns, as in GNU ld and lld, rather than failing
+    // the link or silently swallowing a typo.
     let mut t2 = TestDir::new();
     t2.compile("zz.s", ".globl _start\n_start:\n ret\n", &[]);
     let (_, out) = t2.link(&["-z", "bogus-keyword"]);
+    assert!(out.status.success());
+    assert_stderr_has(&out, "-z bogus-keyword ignored");
+    let (_, out) = t2.link(&["-z", "bogus-keyword", "--fatal-warnings"]);
     assert!(!out.status.success());
-    assert_stderr_has(&out, "unknown -z option: bogus-keyword");
 }
 
 /// `--orphan-handling` reports a section the script never named — the check

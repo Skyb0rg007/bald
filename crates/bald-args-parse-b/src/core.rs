@@ -130,10 +130,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // the `-m <emu>` or joined `-m<emu>` spelling).
         "-m" => emulation(&mut state, next("-m")?)?,
         s if s.starts_with("-m") && s.len() > 2 => emulation(&mut state, &s[2..])?,
-        "-z" => handle_z(next("-z")?, &mut state.elf_link.z)?,
+        "-z" => handle_z(diagnostics, next("-z")?, &mut state.elf_link.z)?,
         // Glued -z form (`-znoexecstack`) some drivers emit.
         s if s.starts_with("-z") && s.len() > 2 => {
-            handle_z(&s[2..], &mut state.elf_link.z)?
+            handle_z(diagnostics, &s[2..], &mut state.elf_link.z)?
         }
         "--pack-dyn-relocs" => pack_dyn_relocs(state.elf_link, next(arg)?)?,
         s if s.starts_with("--pack-dyn-relocs=") => {

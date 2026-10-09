@@ -482,6 +482,9 @@ their own sections below.
 - `--version` prints `bald <version> (compatible with GNU linkers)` and
   exits; the "GNU" is what meson and libtool look for. `-v` and `-V` print
   the same line and, as in GNU ld, go on to link any inputs.
+- As getopt allows, short options take joined values (`-uSYM`, `-RPATH`,
+  `-aarchive`). An unknown `-z` keyword warns and is ignored, and of
+  `-shared` and `-pie` the last given wins, both as in GNU ld.
 - `--copy-dt-needed-entries` and `--add-needed` warn; bald resolves against
   the link line only.
 - mold spellings `--nopie`, `--no-build-id`, `--dc`, `--dp` work.

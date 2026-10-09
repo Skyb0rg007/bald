@@ -213,6 +213,22 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 state.input.push_file(rest);
             }
         }
+        // getopt's joined short options, once no long option matched:
+        // `-uSYM`, `-RPATH` and `-aKEYWORD`.
+        s if s.starts_with("-u") && s.len() > 2 => {
+            state.elf_dynamic.undefined.push(s[2..].to_string())
+        }
+        s if s.starts_with("-R") && s.len() > 2 => {
+            // As for `-R PATH`: an existing file is --just-symbols.
+            let path = std::path::Path::new(&s[2..]);
+            if bald_chroot::resolve(state.common.chroot.as_deref(), path).is_file() {
+                state.elf_link.just_symbols.push(s[2..].to_string());
+            } else {
+                state.common.rpath.push(s[2..].to_string());
+            }
+        }
+        "-aarchive" => state.input.link_static = true,
+        "-ashared" | "-adefault" => state.input.link_static = false,
         s if s.starts_with('-') => bail!("unknown flag: {s}"),
         _ => {
             let input = state

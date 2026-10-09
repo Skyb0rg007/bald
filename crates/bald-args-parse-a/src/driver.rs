@@ -107,13 +107,18 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // steer subsequent -l between lib<name>.a and lib<name>.so.
         "-Bstatic" | "-dn" | "-non_shared" => state.input.link_static = true,
         "-Bdynamic" | "-dy" | "-call_shared" => state.input.link_static = false,
-        // Also undoes ld64's -no_pie.
+        // Also undoes ld64's -no_pie. -pie and -shared each undo the other:
+        // GNU ld takes the last (lld refuses the pair).
         "-pie" | "--pic-executable" => {
             state.elf_layout.pie = true;
             state.macho.no_pie = false;
+            state.common.shared = false;
         }
         "-no-pie" | "--no-pie" | "-nopie" | "--nopie" => state.elf_layout.pie = false,
-        "-shared" | "--shared" | "-Bshareable" | "--dll" => state.common.shared = true,
+        "-shared" | "--shared" | "-Bshareable" | "--dll" => {
+            state.common.shared = true;
+            state.elf_layout.pie = false;
+        }
         // Not positional: ld64 loads every archive in full, wherever the
         // flag appears.
         "-all_load" => state.macho.all_load = true,
