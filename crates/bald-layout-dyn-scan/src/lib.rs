@@ -312,20 +312,16 @@ pub fn scan_prepare(
         // Nearly every DSO name misses the regular-definition table. Probe
         // them all in parallel, then admit the hits serially in DSO order,
         // which is the export order.
-        let names: Vec<&[u8]> = dsos
-            .iter()
-            .flat_map(|dso| {
-                let refs = dso
-                    .refs
-                    .iter()
-                    .filter(|reference| reference.kind != bald_dynamic::DsoRefKind::Needed);
-                (dso.defs.keys().copied()).chain(refs.map(|reference| reference.name))
-            })
-            .collect();
-        let found: Vec<Option<GlobalId>> = names
-            .par_iter()
-            .map(|name| resolution.lookup_idx(name))
-            .collect();
+        // `--gc-sections` may have probed the same list already.
+        let names = bald_dynamic::export_candidate_names(dsos);
+        let found: Vec<Option<GlobalId>> = if resolution.dso_name_globals.len() == names.len() {
+            resolution.dso_name_globals.clone()
+        } else {
+            names
+                .par_iter()
+                .map(|name| resolution.lookup_idx(name))
+                .collect()
+        };
         for gidx in found.into_iter().flatten() {
             consider(gidx);
         }

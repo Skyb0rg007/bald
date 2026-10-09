@@ -887,6 +887,7 @@ pub fn resolve_finish<'link>(
         positional_history,
         strong_dynamic_references,
         absolute_assigned: Vec::new(),
+        dso_name_globals: Vec::new(),
         globals,
     })
 }

@@ -121,6 +121,20 @@ pub struct SharedObject<'link> {
     pub aarch64_features: u32,
 }
 
+/// Every name the shared libraries define or reference, in library order:
+/// an executable exports its regular definition of any of them. Both
+/// `--gc-sections` and the dynamic export scan walk this one list.
+pub fn export_candidate_names<'link>(dsos: &[SharedObject<'link>]) -> Vec<&'link [u8]> {
+    dsos.iter()
+        .flat_map(|dso| {
+            let refs = (dso.refs.iter())
+                .filter(|reference| reference.kind != DsoRefKind::Needed)
+                .map(|reference| reference.name);
+            dso.defs.keys().copied().chain(refs)
+        })
+        .collect()
+}
+
 impl<'link> SharedObject<'link> {
     /// lld's `getAlignment`: the alignment an executable's copy of `symbol`
     /// keeps, the trailing zeros of its address capped by its section's

@@ -7,7 +7,7 @@ use bald_elf::{SHF_ALLOC, SHF_LINK_ORDER};
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileId, FileRef, InputSectionId, SectionId, SymbolId};
+use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId, SymbolId};
 use bald_layout_merge_types::MergeRoot;
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Resolution};
@@ -243,12 +243,12 @@ pub fn exported_section_roots(
 fn dynamic_reference_roots(
     files: &[FileRef],
     resolution: &Resolution,
-    names: &[&[u8]],
+    globals: &[Option<GlobalId>],
 ) -> Vec<InputSectionId> {
-    names
+    globals
         .par_iter()
-        .filter_map(|name| {
-            let g = resolution.lookup(name)?;
+        .filter_map(|&global| {
+            let g = &resolution.globals[global?.index()];
             let Definition::Section(r) = g.def else {
                 return None;
             };
@@ -786,10 +786,10 @@ pub struct GcInputs<'a, 'link> {
     pub entry: &'a str,
     pub undefined: &'a [String],
     pub keep_exported: bool,
-    /// Names input shared libraries reference or define. Without
-    /// `keep_exported`, the regular definitions of these are the exports
-    /// an executable must keep (`malloc` that libc calls back into).
-    pub dynamic_names: &'a [&'link [u8]],
+    /// The globals named by what input shared libraries reference or
+    /// define. Without `keep_exported`, their regular definitions are the
+    /// exports an executable must keep (`malloc` that libc calls back into).
+    pub dynamic_globals: &'a [Option<GlobalId>],
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     /// `-z start-stop-gc`: `__start_`/`__stop_` references keep nothing.
     pub start_stop_gc: bool,
@@ -835,7 +835,7 @@ pub fn gc_finish<'link>(
         entry,
         undefined,
         keep_exported,
-        dynamic_names,
+        dynamic_globals,
         version_script,
         start_stop_gc,
         script,
@@ -853,7 +853,7 @@ pub fn gc_finish<'link>(
     let mut late_roots: Vec<InputSectionId> = if keep_exported {
         exported_section_roots(files, resolution, version_script)
     } else {
-        dynamic_reference_roots(files, resolution, dynamic_names)
+        dynamic_reference_roots(files, resolution, dynamic_globals)
     };
     if let Some(sc) = script {
         late_roots.extend(script_keep_roots(files, sc));

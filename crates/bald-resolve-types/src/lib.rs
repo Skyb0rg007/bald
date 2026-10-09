@@ -314,6 +314,10 @@ pub struct Resolution<'link> {
     /// that does not move with the image (`x = 0x5000;`, `--defsym
     /// x=a-b`), ascending: nothing relocates a pointer to one.
     pub absolute_assigned: Vec<GlobalId>,
+    /// The global each of `bald_dynamic::export_candidate_names` resolves
+    /// to, when `--gc-sections` has already looked them all up; empty
+    /// otherwise. The dynamic export scan reuses it.
+    pub dso_name_globals: Vec<Option<GlobalId>>,
 }
 
 impl<'link> Resolution<'link> {
