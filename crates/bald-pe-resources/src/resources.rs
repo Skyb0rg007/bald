@@ -182,7 +182,10 @@ pub fn default_manifest(objects: &[CoffObject<'_>], opts: &PeArgs) -> Result<Str
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">",
     );
     if opts.manifest_uac {
-        xml.push_str("<trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges><requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\"/></requestedPrivileges></security></trustInfo>");
+        xml.push_str(&format!(
+            "<trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges><requestedExecutionLevel level={} uiAccess={}/></requestedPrivileges></security></trustInfo>",
+            opts.manifest_level, opts.manifest_ui_access
+        ));
     }
     let directives = objects
         .iter()

@@ -193,12 +193,12 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
         "manifestfile" => state.pe.manifest_file = Some(required()?.into()),
         "manifestdependency" => state.pe.manifest_dependencies.push(required()?.to_owned()),
         "manifestinput" => state.pe.manifest_inputs.push(required()?.into()),
-        "manifestuac" => {
-            if !required()?.eq_ignore_ascii_case("no") {
-                bail!("unsupported manifest UAC mode: {arg}");
-            }
-            state.pe.manifest_uac = false;
-        }
+        "manifestuac" => state
+            .pe
+            .set_manifest_uac(required()?)
+            .map_err(|option| anyhow::anyhow!("/MANIFESTUAC: invalid option {option}"))?,
+        // lld-link takes these and does nothing more with them.
+        "delay" | "verbose" => {}
         "lldignoreenv" => {
             no_value()?;
             state.pe.ignore_env = true;
@@ -272,6 +272,7 @@ const SHARED_NAMES: &[&str] = &[
     "pdb",
     "stack",
     "subsystem",
+    "verbose",
     "version",
 ];
 

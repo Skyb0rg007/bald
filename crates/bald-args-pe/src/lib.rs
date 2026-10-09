@@ -47,6 +47,10 @@ pub struct PeArgs {
     pub manifest_embed: bool,
     pub manifest_id: Option<u16>,
     pub manifest_uac: bool,
+    /// `/MANIFESTUAC:level=... uiAccess=...`, quotes and all, as lld-link
+    /// copies them into the manifest.
+    pub manifest_level: String,
+    pub manifest_ui_access: String,
     pub manifest_inputs: Vec<PathBuf>,
     /// `/MANIFEST`: write the manifest beside the image, to `manifest_file`
     /// or `<output>.manifest`, for a later `mt.exe` step.
@@ -160,6 +164,32 @@ pub struct PeArgs {
     pub full_path_rsp: Option<PathBuf>,
 }
 
+impl PeArgs {
+    /// lld-link's parseManifestUAC(): `NO`, or `level=` and `uiAccess=`
+    /// settings separated by spaces. An unknown setting is the error.
+    pub fn set_manifest_uac(&mut self, value: &str) -> Result<(), String> {
+        if value.eq_ignore_ascii_case("no") {
+            self.manifest_uac = false;
+            return Ok(());
+        }
+        let mut rest = value;
+        loop {
+            rest = rest.trim_start();
+            if rest.is_empty() {
+                return Ok(());
+            }
+            let (key, tail) = rest.split_at(rest.find('=').map_or(0, |at| at + 1));
+            let (setting, next) = tail.split_once(' ').unwrap_or((tail, ""));
+            match key.to_ascii_lowercase().as_str() {
+                "level=" => self.manifest_level = setting.to_owned(),
+                "uiaccess=" => self.manifest_ui_access = setting.to_owned(),
+                _ => return Err(rest.to_owned()),
+            }
+            rest = next;
+        }
+    }
+}
+
 impl Default for PeArgs {
     fn default() -> Self {
         Self {
@@ -194,6 +224,8 @@ impl Default for PeArgs {
             manifest_embed: false,
             manifest_id: None,
             manifest_uac: true,
+            manifest_level: "\"asInvoker\"".to_owned(),
+            manifest_ui_access: "\"false\"".to_owned(),
             manifest_inputs: Vec::new(),
             manifest_side_by_side: false,
             manifest_file: None,

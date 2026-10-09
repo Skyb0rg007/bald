@@ -793,6 +793,24 @@ fn pe_lld_link_defaults_to_ref_and_icf_without_debug() {
     assert!(!ok(&["-o", "a.exe", "a.obj"]).elf.layout.gc_sections);
 }
 
+/// lld-link's /MANIFESTUAC settings, copied quotes and all, and the
+/// options it accepts and ignores (/DELAY:UNLOAD, /DELAY:NOBIND, /VERBOSE).
+#[test]
+fn pe_manifest_uac_settings_and_ignored_options() {
+    let args = ok(&[
+        "/manifestuac:level='requireAdministrator' uiAccess='true'",
+        "a.obj",
+    ]);
+    assert!(args.pe.manifest_uac);
+    assert_eq!(args.pe.manifest_level, "'requireAdministrator'");
+    assert_eq!(args.pe.manifest_ui_access, "'true'");
+    assert!(!ok(&["/MANIFESTUAC:NO", "a.obj"]).pe.manifest_uac);
+    assert!(p(&["/manifestuac:bogus", "a.obj"]).is_err());
+    for option in ["/delay:unload", "/DELAY:NOBIND", "/verbose", "/verbose:lib"] {
+        assert!(p(&[option, "a.obj"]).is_ok(), "{option}");
+    }
+}
+
 #[test]
 fn llvm_backend_options_preserve_arguments_and_validate_optimization_levels() {
     let args = ok(&[

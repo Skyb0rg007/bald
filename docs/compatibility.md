@@ -891,7 +891,10 @@ ones, from COFF objects, import libraries and static archives.
   `/MANIFESTDEPENDENCY` values from the command line and objects) beside
   the image, or to `/MANIFESTFILE`, for a later `mt.exe` step, as CMake's
   Windows executable links expect. `/MANIFEST:EMBED[,ID=n]` embeds it
-  instead; `/MANIFEST:NO` writes none.
+  instead; `/MANIFEST:NO` writes none. `/MANIFESTUAC:level=... uiAccess=...`
+  settings go into it as written, and `/MANIFESTUAC:NO` leaves them out.
+- `/DELAY:UNLOAD`, `/DELAY:NOBIND` and `/VERBOSE` are accepted and, as by
+  lld-link, otherwise ignored.
 
 ### DWARF and the COFF symbol table
 
