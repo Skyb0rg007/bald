@@ -1,9 +1,9 @@
 use bald_cache_gc_codec::GcPreParts;
 use bald_env::CacheMode;
-use bald_input_cache_format::{CacheHeader, Loaded, MergeScanSec, load};
+use bald_input_cache_format::{CacheHeader, CacheOutputIdentity, Loaded, MergeScanSec, load};
 use bald_input_cache_io::{mtime_moves_at_writeback, open_loaded_cache, touch_modified, write_at};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SectionDeletion, SymbolSlot};
-use bald_input_name::{MetadataIdentity, NameHashKeys};
+use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
     CacheRecordId, DynamicSymbolId, GsymMeta, SectionNameLength, SymbolTableId,
@@ -259,7 +259,7 @@ struct CacheRecording<'link> {
 }
 
 /// Record the settled output's identity (see `settled_output`).
-pub fn record_settled_output(cache: CacheCommit<'_>, identity: MetadataIdentity) {
+pub fn record_settled_output(cache: CacheCommit<'_>, identity: CacheOutputIdentity) {
     if let Some(session) = cache.0 {
         let _ = session.status.settled_output.set(identity);
     }
@@ -267,7 +267,7 @@ pub fn record_settled_output(cache: CacheCommit<'_>, identity: MetadataIdentity)
 
 /// The output's identity as settled before the build system was released,
 /// if it was: teardown records this one, not whatever the output is by then.
-pub fn settled_output(cache: CacheRead<'_>) -> Option<MetadataIdentity> {
+pub fn settled_output(cache: CacheRead<'_>) -> Option<CacheOutputIdentity> {
     cache
         .0
         .and_then(|session| session.status.settled_output.get().copied())
@@ -279,7 +279,7 @@ struct CacheStatus {
     fast_relink_committed: AtomicBool,
     stale: AtomicBool,
     /// The output's identity, recorded before the build system was released.
-    settled_output: std::sync::OnceLock<MetadataIdentity>,
+    settled_output: std::sync::OnceLock<CacheOutputIdentity>,
 }
 
 /// Output facts published by independent write tasks. They share one small

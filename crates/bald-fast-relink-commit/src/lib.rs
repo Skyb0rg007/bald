@@ -1,7 +1,9 @@
 //! Cache and output bookkeeping committed after a fast-relink proof is accepted.
 
 use bald_fast_relink_plan::{CacheRenamePlan, CacheUpdatePlan, FastPatchPlan, ForeignChanges};
-use bald_input_cache_format::{CacheEntryRecord, CacheHeader, CacheHeaderPatch};
+use bald_input_cache_format::{
+    CacheEntryRecord, CacheHeader, CacheHeaderPatch, CacheOutputIdentity,
+};
 use bald_input_cache_io::{open_loaded_cache, stat_id, stat_path, touch_modified, write_at};
 use bald_input_cache_notes::note_stamp_field_offset;
 use bald_input_cache_patch::{PatchMode, PatchPlan};
@@ -26,10 +28,14 @@ pub fn commit_null(cache: CacheCommit<'_>, plan: &CacheUpdatePlan) -> std::io::R
         touch_modified(out)?;
         if fields_valid && let (Some(file), Ok(metadata)) = (&cache_file, std::fs::metadata(out)) {
             let mtime_ns = stat_id(&metadata).mtime_ns;
-            // The output mtime is the null-link commit marker. Leave its old
-            // value intact when an earlier field failed so the next run
+            let ctime_ns = bald_input_name::change_time_ns(&metadata);
+            // The output times are the null-link commit marker. Leave their
+            // old values intact when an earlier field failed so the next run
             // rejects this cache instead of accepting a partial update.
-            write_commit_marker_best_effort(file, CacheHeader::output_mtime_patch(mtime_ns));
+            write_commit_marker_best_effort(
+                file,
+                CacheHeader::output_times_patch(mtime_ns, ctime_ns),
+            );
         }
     }
     mark_fast_relink_committed(cache);
@@ -66,7 +72,8 @@ pub fn commit_patch(cache: CacheCommit<'_>, plan: &FastPatchPlan) {
         return;
     }
     settle_output_best_effort(cache);
-    if let Some((_, identity)) = stat_path(out) {
+    if let Some((md, identity)) = stat_path(out) {
+        let identity = CacheOutputIdentity::of(&md, identity);
         // The output identity is the final commit marker. A failed write
         // leaves the previous identity in place and forces a safe miss.
         write_commit_marker_best_effort(&file, CacheHeader::output_identity_patch(identity));
@@ -105,7 +112,8 @@ pub fn commit_foreign(cache: CacheCommit<'_>, plan: &ForeignChanges) {
         return;
     }
     settle_output_best_effort(cache);
-    if let Some((_, identity)) = stat_path(out) {
+    if let Some((md, identity)) = stat_path(out) {
+        let identity = CacheOutputIdentity::of(&md, identity);
         write_commit_marker_best_effort(&file, CacheHeader::output_identity_patch(identity));
     }
 }
@@ -278,7 +286,8 @@ fn commit_patch_mapped(
         fields_valid &= write_field(rename_args.offset(), rename_args.bytes());
     }
     settle_output_best_effort(cache_session);
-    if fields_valid && let Some((_, identity)) = stat_path(out) {
+    if fields_valid && let Some((md, identity)) = stat_path(out) {
+        let identity = CacheOutputIdentity::of(&md, identity);
         // The output identity is the commit marker. Write it after every
         // per-input field so a rejected/truncated cache mapping leaves the
         // old identity behind and forces a safe full link next time.

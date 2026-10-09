@@ -60,7 +60,10 @@ pub fn patch(
     let identity = bald_input_cache_io::stat_file(&file).ok_or("the output cannot be read")?;
     // A restored copy of the output is a new file with the old contents.
     let same_file = changes.cache.output_restored
-        || (identity.inode, identity.device) == (loaded.out_ino, loaded.out_dev);
+        || ((identity.inode, identity.device) == (loaded.out_ino, loaded.out_dev)
+            && file
+                .metadata()
+                .is_ok_and(|md| bald_input_name::change_time_ns(&md) == loaded.out_ctime_ns));
     if !same_file || (identity.size, identity.mtime_ns) != (loaded.out_size, loaded.out_mtime_ns) {
         return Err("the output changed".into());
     }

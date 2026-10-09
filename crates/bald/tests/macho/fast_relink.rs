@@ -241,6 +241,34 @@ fn a_missing_snapshot_links_in_full() {
 }
 
 #[test]
+fn output_edits_that_restore_the_mtime_link_in_full() {
+    let Some(p) = Project::bare() else { return };
+    let main = p.object(
+        "main.c",
+        &MAIN.replace("#include <stdio.h>", "int printf(const char *, ...);"),
+    );
+    let scale_o = p.object("scale.c", &scale(1));
+    let offset_o = p.object("offset.c", &offset(2));
+    p.relink(&[&main, &scale_o, &offset_o], "122\n");
+    let stats = p.relink(&[&main, &scale_o, &offset_o], "122\n");
+    assert!(stats.contains("null-link"), "{stats}");
+    // One byte changed in place, the mtime put back (`touch -r`): only the
+    // ctime tells.
+    let output = p.t.path("cached/app");
+    let mtime = std::fs::metadata(&output).unwrap().modified().unwrap();
+    let mut bytes = std::fs::read(&output).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    p.settle();
+    std::fs::write(&output, &bytes).unwrap();
+    let file = std::fs::File::options().write(true).open(&output).unwrap();
+    file.set_modified(mtime).unwrap();
+    drop(file);
+    let stats = p.relink(&[&main, &scale_o, &offset_o], "122\n");
+    assert!(!stats.contains("null-link") && !patched(&stats), "{stats}");
+}
+
+#[test]
 fn incremental_images_keep_room_and_run() {
     let Some(p) = Project::new() else { return };
     let main = p.object("main.c", MAIN);

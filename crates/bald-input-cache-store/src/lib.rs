@@ -18,7 +18,7 @@ use bald_input_cache_state::{
     settled_output,
 };
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, eh_records, fingerprint_for_cache, probe_hash};
-use bald_input_name::{MetadataIdentity, NoteTime, note_time};
+use bald_input_name::{NoteTime, note_time};
 use bald_input_types::{CacheRecordId, GsymMeta, SectionNameLength};
 
 struct CacheLayout(usize);
@@ -82,19 +82,19 @@ pub fn settle_output_before_release(cache: CacheCommit<'_>) {
     if let Some((md, identity)) = stat_path(out)
         && md.is_file()
     {
-        record_settled_output(cache, identity);
+        record_settled_output(cache, CacheOutputIdentity::of(&md, identity));
     }
 }
 
 /// The output identity to record: the one settled before release, or else
 /// the output's identity after settling it now, which later callers reuse
 /// rather than settle (and so move) the output again.
-fn output_identity(cache: CacheCommit<'_>, out: &Path) -> Option<MetadataIdentity> {
+fn output_identity(cache: CacheCommit<'_>, out: &Path) -> Option<CacheOutputIdentity> {
     settled_output(cache.read()).or_else(|| {
         settle_output_best_effort(cache);
         let identity = stat_path(out)
             .filter(|(md, _)| md.is_file())
-            .map(|(_, identity)| identity)?;
+            .map(|(md, identity)| CacheOutputIdentity::of(&md, identity))?;
         record_settled_output(cache, identity);
         Some(identity)
     })
@@ -517,7 +517,7 @@ fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Resu
     // stalled in memory compaction for seconds.
     let mut image = memmap2::MmapMut::map_anon(total.max(1))?;
     let buf = &mut image[..total];
-    let output = out_stat.map(CacheOutputIdentity::from).unwrap_or_default();
+    let output = out_stat.unwrap_or_default();
     let build_id = output_metadata.build_id();
     let build_id_offset = build_id.map_or(0, |record| record.descriptor_offset());
     let build_id_len = build_id.map_or(0, |record| record.descriptor_len());

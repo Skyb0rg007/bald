@@ -323,3 +323,36 @@ fn damaged_caches_are_ignored() {
         }
     }
 }
+
+#[test]
+fn output_edits_that_restore_the_mtime_relink() {
+    if !x86_64_host() {
+        return;
+    }
+    // Patch one byte of the output in place and put its mtime back, as
+    // `touch -r` or a timestamp-preserving tool would: size, mtime, inode and
+    // device all match the cache, only the ctime moved.
+    let t = fast_objects();
+    let (_, out) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&out, "full");
+    let (exe, out) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&out, "null");
+    let reference = std::fs::read(&exe).unwrap();
+    let mtime = std::fs::metadata(&exe).unwrap().modified().unwrap();
+    let mut edited = reference.clone();
+    let last = edited.len() - 1;
+    edited[last] ^= 1;
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let file = std::fs::File::options().write(true).open(&exe).unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&file, &edited[last..], last as u64).unwrap();
+    file.set_modified(mtime).unwrap();
+    drop(file);
+    let (exe, out) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&out, "full");
+    assert!(
+        std::fs::read(&exe).unwrap() == reference,
+        "kept the edited output"
+    );
+    let (_, out) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&out, "null");
+}

@@ -13,22 +13,25 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 
-const MAGIC: &[u8; 8] = b"BALDHCB\0";
+const MAGIC: &[u8; 8] = b"BALDHCC\0";
 /// Cache header: [0..8] magic, [8..12] entry len, [12..16] GsymMeta size,
 /// [16..24] entry count, [24..32] total file len, [32..40] args hash
-/// (0 = null path disabled), [40..48] output size, [48..56] output
-/// mtime_ns, [56..64] output ino, [64..72] output dev, [72..80] notes
+/// (0 = null path disabled), [40..72] reserved, [72..80] notes
 /// blob offset, [80..88] notes blob len, [88..96] build-id descriptor
 /// offset in the output, [96..100] its length, [100..101] its kind,
 /// [101..102] incremental mode, [102..103] recent fast-relink hint,
 /// [104..112] linker identity (see `exe_identity`), [112..120] command
-/// identity with direct input paths replaced by positional markers.
-const HEADER_LEN: usize = 120;
+/// identity with direct input paths replaced by positional markers,
+/// [120..160] the output's identity: size, mtime_ns, ctime_ns, ino, dev
+/// (one contiguous field, rewritten last as a commit marker; a null link
+/// rewrites the two times).
+const HEADER_LEN: usize = 160;
 const HEADER_ARGS: usize = 32;
-const HEADER_OUT_SIZE: usize = 40;
-const HEADER_OUT_MTIME: usize = 48;
-const HEADER_OUT_INO: usize = 56;
-const HEADER_OUT_DEV: usize = 64;
+const HEADER_OUT_SIZE: usize = 120;
+const HEADER_OUT_MTIME: usize = 128;
+const HEADER_OUT_CTIME: usize = 136;
+const HEADER_OUT_INO: usize = 144;
+const HEADER_OUT_DEV: usize = 152;
 const HEADER_NOTES_OFF: usize = 72;
 const HEADER_NOTES_LEN: usize = 80;
 const HEADER_BUILD_ID_OFF: usize = 88;
@@ -81,32 +84,60 @@ const ENTRY_MERGESCAN_LEN: usize = 128;
 const ENTRY_PATCH_OFF: usize = 136;
 const ENTRY_PATCH_LEN: usize = 144;
 
+/// The output as a link left it: its identity, and its ctime, which an
+/// in-place edit moves even when it puts the mtime back.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CacheOutputIdentity {
     size: u64,
     mtime_ns: u64,
     inode: u64,
     device: u64,
+    ctime_ns: u64,
 }
 
-impl From<MetadataIdentity> for CacheOutputIdentity {
-    fn from(identity: MetadataIdentity) -> Self {
+impl CacheOutputIdentity {
+    pub fn new(identity: MetadataIdentity, ctime_ns: u64) -> Self {
         Self {
             size: identity.size,
             mtime_ns: identity.mtime_ns,
             inode: identity.inode,
             device: identity.device,
+            ctime_ns,
         }
     }
-}
 
-impl CacheOutputIdentity {
-    fn encode(self) -> [u8; 32] {
-        let mut bytes = [0u8; 32];
-        bytes[0..8].copy_from_slice(&self.size.to_le_bytes());
-        bytes[8..16].copy_from_slice(&self.mtime_ns.to_le_bytes());
-        bytes[16..24].copy_from_slice(&self.inode.to_le_bytes());
-        bytes[24..32].copy_from_slice(&self.device.to_le_bytes());
+    /// The output at `metadata` (see `bald_input_cache_io::stat_path`).
+    pub fn of(metadata: &std::fs::Metadata, identity: MetadataIdentity) -> Self {
+        Self::new(identity, bald_input_name::change_time_ns(metadata))
+    }
+
+    pub fn identity(self) -> MetadataIdentity {
+        MetadataIdentity {
+            size: self.size,
+            mtime_ns: self.mtime_ns,
+            inode: self.inode,
+            device: self.device,
+        }
+    }
+
+    pub fn ctime_ns(self) -> u64 {
+        self.ctime_ns
+    }
+
+    fn encode(self) -> [u8; 40] {
+        let mut bytes = [0u8; 40];
+        for (i, value) in [
+            self.size,
+            self.mtime_ns,
+            self.ctime_ns,
+            self.inode,
+            self.device,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            bytes[i * 8..i * 8 + 8].copy_from_slice(&value.to_le_bytes());
+        }
         bytes
     }
 }
@@ -155,6 +186,7 @@ impl CacheHeader {
                 mtime_ns: rd_u64(data, HEADER_OUT_MTIME)?,
                 inode: rd_u64(data, HEADER_OUT_INO)?,
                 device: rd_u64(data, HEADER_OUT_DEV)?,
+                ctime_ns: rd_u64(data, HEADER_OUT_CTIME)?,
             },
             notes_offset: usize::try_from(rd_u64(data, HEADER_NOTES_OFF)?).ok()?,
             notes_len: usize::try_from(rd_u64(data, HEADER_NOTES_LEN)?).ok()?,
@@ -185,7 +217,7 @@ impl CacheHeader {
         put_u64(data, 24, data.len() as u64);
         put_u64(data, HEADER_ARGS, self.args_hash);
         put_u64(data, HEADER_RENAME_ARGS, self.rename_args_hash);
-        data[HEADER_OUT_SIZE..HEADER_OUT_SIZE + 32].copy_from_slice(&self.output.encode());
+        data[HEADER_OUT_SIZE..HEADER_OUT_SIZE + 40].copy_from_slice(&self.output.encode());
         put_u64(data, HEADER_NOTES_OFF, self.notes_offset as u64);
         put_u64(data, HEADER_NOTES_LEN, self.notes_len as u64);
         put_u64(data, HEADER_BUILD_ID_OFF, self.build_id_offset);
@@ -207,12 +239,16 @@ impl CacheHeader {
         CacheHeaderPatch::new(HEADER_RENAME_ARGS, value.to_le_bytes())
     }
 
-    pub fn output_identity_patch(identity: impl Into<CacheOutputIdentity>) -> CacheHeaderPatch<32> {
-        CacheHeaderPatch::new(HEADER_OUT_SIZE, identity.into().encode())
+    pub fn output_identity_patch(identity: CacheOutputIdentity) -> CacheHeaderPatch<40> {
+        CacheHeaderPatch::new(HEADER_OUT_SIZE, identity.encode())
     }
 
-    pub fn output_mtime_patch(value: u64) -> CacheHeaderPatch<8> {
-        CacheHeaderPatch::new(HEADER_OUT_MTIME, value.to_le_bytes())
+    /// The output's mtime and ctime, which a null link's touch moves.
+    pub fn output_times_patch(mtime_ns: u64, ctime_ns: u64) -> CacheHeaderPatch<16> {
+        let mut bytes = [0u8; 16];
+        bytes[..8].copy_from_slice(&mtime_ns.to_le_bytes());
+        bytes[8..].copy_from_slice(&ctime_ns.to_le_bytes());
+        CacheHeaderPatch::new(HEADER_OUT_MTIME, bytes)
     }
 
     pub fn recent_relink_patch(value: bool) -> CacheHeaderPatch<1> {
@@ -469,6 +505,7 @@ pub struct Loaded<'link> {
     pub out_mtime_ns: u64,
     pub out_ino: u64,
     pub out_dev: u64,
+    pub out_ctime_ns: u64,
     pub notes: &'link [u8],
     /// Absolute file offset of `notes`, for in-place field repairs.
     pub notes_off: usize,
@@ -650,6 +687,7 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
         out_mtime_ns: header.output.mtime_ns,
         out_ino: header.output.inode,
         out_dev: header.output.device,
+        out_ctime_ns: header.output.ctime_ns,
         notes,
         notes_off,
         base: data.as_ptr() as usize,
@@ -715,6 +753,7 @@ mod wire_format_tests {
                 mtime_ns: 0x44,
                 inode: 0x55,
                 device: 0x66,
+                ctime_ns: 0x77,
             },
             notes_offset: data_offset,
             notes_len: 64,
@@ -763,11 +802,16 @@ mod wire_format_tests {
             })
         );
         assert_eq!(rd_u64(&data, 32), Some(header.args_hash));
-        assert_eq!(rd_u64(&data, 40), Some(header.output.size));
+        assert_eq!(rd_u64(&data, HEADER_OUT_SIZE), Some(header.output.size));
+        assert_eq!(
+            rd_u64(&data, HEADER_OUT_CTIME),
+            Some(header.output.ctime_ns)
+        );
         assert_eq!(rd_u64(&data, entry_offset + 24), Some(entry.mtime_ns));
 
-        let patch = CacheHeader::output_mtime_patch(909);
+        let patch = CacheHeader::output_times_patch(909, 919);
         data[patch.offset()..patch.offset() + patch.bytes().len()].copy_from_slice(patch.bytes());
-        assert_eq!(CacheHeader::decode(&data).unwrap().output.mtime_ns, 909);
+        let output = CacheHeader::decode(&data).unwrap().output;
+        assert_eq!((output.mtime_ns, output.ctime_ns), (909, 919));
     }
 }

@@ -179,6 +179,34 @@ fn null_touch_changed_input_and_side_output_recovery() {
 }
 
 #[test]
+fn output_edits_that_restore_the_mtime_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let o = t.cc("entry.c", "int entry(void){return 42;}");
+    assert!(!null(&link(&t, &o, &[])));
+    assert!(null(&link(&t, &o, &[])));
+    let image = read(&t, "app.exe");
+    // One byte changed in place, the mtime put back (`touch -r`): only the
+    // ctime tells (Windows keeps none in the metadata bald reads).
+    let output = t.path("app.exe");
+    let mtime = fs::metadata(&output).unwrap().modified().unwrap();
+    let mut edited = image.clone();
+    let last = edited.len() - 1;
+    edited[last] ^= 1;
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&output, &edited).unwrap();
+    set_mtime(&output, mtime);
+    let relinked = link(&t, &o, &[]);
+    if cfg!(unix) {
+        assert_full(&relinked, "edited output");
+        assert_eq!(read(&t, "app.exe"), image);
+        assert!(null(&link(&t, &o, &[])));
+    }
+}
+
+#[test]
 fn missing_library_candidate_appearing_invalidates_null() {
     if !tools() {
         return;

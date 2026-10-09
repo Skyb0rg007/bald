@@ -58,7 +58,10 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
         loaded.out_mtime_ns,
         loaded.out_ino,
         loaded.out_dev,
-    ) {
+    ) || !file
+        .metadata()
+        .is_ok_and(|md| bald_input_name::change_time_ns(&md) == loaded.out_ctime_ns)
+    {
         return Err("the output changed".into());
     }
     let image = OutputImage::read(&file)

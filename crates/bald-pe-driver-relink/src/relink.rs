@@ -835,8 +835,10 @@ fn commit(
             ))
             .is_some_and(|(p, b)| save_bytes(&p, &b).is_some());
         timer.phase("pe-patch-proof");
-        if valid && let Some((_, id)) = stat_path(request.output) {
-            let identity_patch = CacheHeader::output_identity_patch(id);
+        if valid && let Some((md, id)) = stat_path(request.output) {
+            let identity_patch = CacheHeader::output_identity_patch(
+                bald_input_cache_format::CacheOutputIdentity::of(&md, id),
+            );
             write_all_at(
                 &cache_file,
                 identity_patch.bytes(),

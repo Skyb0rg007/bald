@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-name = { path = "../bald-input-name" }
 bald-macho-incr-changed = { path = "../bald-macho-incr-changed" }
 bald-macho-incr-exports = { path = "../bald-macho-incr-exports" }
 bald-macho-incr-next = { path = "../bald-macho-incr-next" }

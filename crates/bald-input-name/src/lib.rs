@@ -451,6 +451,23 @@ pub fn metadata_identity(md: &std::fs::Metadata) -> MetadataIdentity {
     }
 }
 
+/// A file's status-change time (ctime) in nanoseconds: what an in-place
+/// write that restores the mtime (`touch -r`, `cp -p`) still moves. Windows
+/// metadata carries none, so there it is zero and checks fall back to the
+/// rest of the identity.
+#[cfg(unix)]
+pub fn change_time_ns(md: &std::fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    (md.ctime() as u64)
+        .wrapping_mul(1_000_000_000)
+        .wrapping_add(md.ctime_nsec() as u64)
+}
+
+#[cfg(windows)]
+pub fn change_time_ns(_md: &std::fs::Metadata) -> u64 {
+    0
+}
+
 #[cfg(windows)]
 pub fn metadata_identity(md: &std::fs::Metadata) -> MetadataIdentity {
     use std::os::windows::fs::MetadataExt;

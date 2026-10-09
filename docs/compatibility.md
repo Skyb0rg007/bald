@@ -615,8 +615,9 @@ their own sections below.
 - **Null links.** When nothing changed (including byte-identical inputs with
   new timestamps), the link validates the stored proof (command-line hash,
   every opened file's identity, every failed library-search probe, the
-  output's stat) and stops. Repeated warm invocations reuse the retained
-  worker pool.
+  output's size, mtime, ctime, inode and device, so an in-place edit that
+  puts the mtime back still relinks; Windows has no ctime to check) and
+  stops. Repeated warm invocations reuse the retained worker pool.
 - **Shape-preserving patches** (x86-64, AArch64 and riscv64). A changed object
   with identical section table, symbols, relocations and merge/eh_frame
   content is patched in place: new bytes are copied to their slots, relocation

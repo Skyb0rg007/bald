@@ -185,6 +185,30 @@ fn edited_outputs_and_side_reports_relink_in_full() {
 }
 
 #[test]
+fn output_edits_that_restore_the_mtime_relink_in_full() {
+    if skip() {
+        return;
+    }
+    let t = two_objects(&[]);
+    relink(&t, &[], "full");
+    relink(&t, &[], "null");
+    // One byte changed in place, the mtime put back (`touch -r`): only the
+    // ctime tells.
+    let output = t.path("out.wasm");
+    let mtime = std::fs::metadata(&output).unwrap().modified().unwrap();
+    let mut bytes = std::fs::read(&output).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&output, &bytes).unwrap();
+    let file = std::fs::File::options().write(true).open(&output).unwrap();
+    file.set_modified(mtime).unwrap();
+    drop(file);
+    relink(&t, &[], "full");
+    relink(&t, &[], "null");
+}
+
+#[test]
 fn a_library_found_earlier_on_the_search_path_relinks() {
     if skip() {
         return;

@@ -196,7 +196,11 @@ fn output_is_current(loaded: &Loaded<'_>, output: &std::path::Path) -> bool {
         inode: loaded.out_ino,
         device: loaded.out_dev,
     };
-    metadata.is_file() && identity == expected
+    // The ctime catches an in-place edit that put the mtime back (`touch
+    // -r`, a tool preserving timestamps); zero where the platform has none.
+    metadata.is_file()
+        && identity == expected
+        && bald_input_name::change_time_ns(&metadata) == loaded.out_ctime_ns
 }
 
 /// Whether the previous invocation completed a null or patch relink.
