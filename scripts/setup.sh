@@ -168,6 +168,8 @@ WILD_TOOLCHAIN=$(uv run --managed-python --no-project python -c \
     'import sys,tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["rust-version"])' \
     "$REF/wild/Cargo.toml")
 log "building wild (Rust $WILD_TOOLCHAIN, locked; benchmarks use this plain build)"
+# `rustup run` does not install a missing toolchain.
+rustup toolchain install --profile minimal "$WILD_TOOLCHAIN"
 ( cd "$REF/wild" && rustup run "$WILD_TOOLCHAIN" \
     cargo build --release --locked --bin wild )
 "$REF/wild/target/release/wild" --version | head -1
