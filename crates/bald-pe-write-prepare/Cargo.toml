@@ -20,6 +20,7 @@ bald-pe-import = { path = "../bald-pe-import" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
 bald-pe-write-sections = { path = "../bald-pe-write-sections" }
+bald-pe-section-discovery = { path = "../bald-pe-section-discovery" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }
 bald-pe-range-thunks = { path = "../bald-pe-range-thunks" }
 

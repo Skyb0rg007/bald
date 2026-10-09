@@ -1388,3 +1388,47 @@ fn pdb_publics_and_module_names_match_lld_link() {
     };
     assert_eq!(names(&our_modules), names(&their_modules), "{our_modules}");
 }
+
+/// lld-link keeps GCC's `.gcc_except_table` and `.data2` in sections of
+/// their own; only GNU ld's script moves them into `.text` and `.data`.
+#[test]
+fn lld_link_keeps_gnu_script_sections_apart() {
+    if !tools() || !has("lld-link") {
+        eprintln!("skipping: tools or lld-link unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc(
+        "gnu_sections.s",
+        ".text\n.globl entry\nentry:\n ret\n\
+         .section .gcc_except_table,\"dr\"\n.byte 5\n\
+         .section .data2,\"dw\"\n.byte 6\n",
+    );
+    let sections = |image: &Path| {
+        let mut names: Vec<String> = readobj(&["--sections"], image)
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("Name: "))
+            .map(|name| name.split(' ').next().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let image = t.path("gnu_sections.exe");
+    run(Command::new(bald_executable())
+        .args([
+            "--no-fork",
+            "/entry:entry",
+            "/subsystem:console",
+            "/nodefaultlib",
+        ])
+        .arg(format!("/out:{}", image.display()))
+        .arg(&object));
+    let ours = sections(&image);
+    assert!(ours.iter().any(|name| name == ".data2"), "{ours:?}");
+    assert!(
+        ours.iter().any(|name| name.starts_with(".gcc_exc")),
+        "{ours:?}"
+    );
+    let theirs = sections(&t.link_lld("gnu_sections_lld.exe", "entry", &[&object]));
+    assert_eq!(ours.len(), theirs.len(), "{ours:?} {theirs:?}");
+}

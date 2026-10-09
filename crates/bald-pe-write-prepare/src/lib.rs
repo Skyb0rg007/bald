@@ -153,7 +153,10 @@ pub fn prepare_timed<'a>(
             export_all: opts.exports.all_symbols,
             filter: opts.exports.filter,
         },
-        opts.guard_cf,
+        bald_pe_section_discovery::DiscoveryOptions {
+            guard_cf: opts.guard_cf,
+            lld_link: opts.exports.stdcall.msvc,
+        },
         opts.slotted,
         opts.call_graph,
         phase,

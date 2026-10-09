@@ -21,11 +21,22 @@ fn output_section(name: &[u8]) -> OutSec {
     }
 }
 
+/// How contributions are grouped into output sections.
+#[derive(Clone, Copy, Default)]
+pub struct DiscoveryOptions {
+    /// `/GUARD:CF`: code sections align to 16 bytes.
+    pub guard_cf: bool,
+    /// lld-link: only GCC's `name.suffix` spellings join `name`, as lld's
+    /// getOutputSectionName() takes them; GNU ld's script also moves
+    /// `.gcc_except_table` into `.text` and `.data2` into `.data`.
+    pub lld_link: bool,
+}
+
 pub fn discover<'a>(
     objects: &'a [CoffObject<'a>],
     comdat_kept: &[Vec<bool>],
     folds: &FxHashMap<InputSectionRef, InputSectionRef>,
-    guard_cf: bool,
+    DiscoveryOptions { guard_cf, lld_link }: DiscoveryOptions,
 ) -> Discovered<'a> {
     // Classify contributions per object in parallel, then merge the handful of
     // output-section names per object in object order.
@@ -43,7 +54,7 @@ pub fn discover<'a>(
                     pl[si].dropped = true;
                     continue;
                 }
-                let (cn, mut key) = gnu_placement(o.section_name_at(si)).unwrap_or((
+                let (cn, mut key) = gnu_placement(o.section_name_at(si), lld_link).unwrap_or((
                     canonical(o.section_name_at(si)),
                     bald_pe_section_order::name_key(o.section_name_at(si)),
                 ));
@@ -143,7 +154,7 @@ pub fn discover<'a>(
 /// GNU ld's default PE script places sections GCC names in the ELF style:
 /// the output section, and a sort key for the contribution (a name key, or
 /// one of the two below). `None` leaves the COFF `$` grouping to decide.
-fn gnu_placement(name: &[u8]) -> Option<(&'static [u8], u64)> {
+fn gnu_placement(name: &[u8], lld_link: bool) -> Option<(&'static [u8], u64)> {
     // Every `.eh_frame*` in input order: crtbegin's opens the table and
     // crtend's zero terminates it, the per-function fragments between. No
     // name's key starts with a zero byte.
@@ -152,6 +163,11 @@ fn gnu_placement(name: &[u8]) -> Option<(&'static [u8], u64)> {
     const LAST: u64 = u64::MAX;
     let key = || bald_pe_section_order::name_key(name);
     let prefixed = |prefix: &[u8]| name.starts_with(prefix);
+    if lld_link
+        && (prefixed(b".gcc_except_table") || matches!(name, b".gcc_exc" | b".data2" | b".jcr"))
+    {
+        return None;
+    }
     Some(if prefixed(b".text.") || prefixed(b".gnu.linkonce.t.") {
         (b".text", key())
     } else if prefixed(b".gcc_except_table") || name == b".gcc_exc" {

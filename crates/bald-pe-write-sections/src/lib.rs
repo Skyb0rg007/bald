@@ -13,7 +13,7 @@ pub fn plan_with_security_timed<'a>(
     objects: &'a [CoffObject<'a>],
     gc: Option<GcOptions<'_>>,
     icf: IcfOptions<'_>,
-    guard_cf: bool,
+    discovery: bald_pe_section_discovery::DiscoveryOptions,
     slotted: Option<&rustc_hash::FxHashSet<String>>,
     call_graph: CallGraphOptions<'_>,
     phase: &mut dyn FnMut(&str),
@@ -53,7 +53,7 @@ pub fn plan_with_security_timed<'a>(
     };
     phase("pe-icf");
     let mut discovered =
-        bald_pe_section_discovery::discover(objects, &comdat_kept, &folds, guard_cf);
+        bald_pe_section_discovery::discover(objects, &comdat_kept, &folds, discovery);
     phase("pe-section-discovery");
     discovered.contributions = bald_pe_section_order::order(
         objects,
@@ -63,5 +63,12 @@ pub fn plan_with_security_timed<'a>(
         call_graph,
         phase,
     )?;
-    bald_pe_section_placement::place(objects, discovered, comdat_info, folds, guard_cf, slotted)
+    bald_pe_section_placement::place(
+        objects,
+        discovered,
+        comdat_info,
+        folds,
+        discovery.guard_cf,
+        slotted,
+    )
 }
