@@ -391,8 +391,9 @@ fn copy_section_contents(
 ) -> Result<()> {
     let outsecs = &bin.outsecs.secs;
     // Fill alignment gaps in executable sections with instructions rather
-    // than zero bytes, which can desynchronise objtool's decoder.
-    let mut filled = vec![0u64; outsecs.len()];
+    // than zero bytes, which can desynchronise objtool's decoder. Inputs
+    // need not come in offset order: find the gaps once all are placed.
+    let mut code: Vec<(usize, u64, u64)> = Vec::new();
     for (file_index, object) in files.iter().enumerate() {
         let placements = bin.placements.get(file_index).with_context(|| {
             format!(
@@ -443,23 +444,13 @@ fn copy_section_contents(
                 "input-section contents",
             )?;
             if output_section.flags & SHF_EXECINSTR != 0 {
-                let gap = filled
-                    .get_mut(output_index)
-                    .context("relocatable executable-fill state is missing an output section")?;
-                if placement.offset > *gap {
-                    let gap_offset = add(section_offset, *gap, "executable fill offset")?;
-                    let gap_size = usize::try_from(placement.offset - *gap)
-                        .context("executable fill size exceeds usize")?;
-                    let gap_range =
-                        output_range(out.len(), gap_offset, gap_size, "executable alignment fill")?;
-                    bald_elf_code_fill::code_fill_object(arch, &mut out[gap_range], *gap);
-                }
-                *gap = (*gap).max(content_end);
+                code.push((output_index, placement.offset, content_end));
             }
             out[destination].copy_from_slice(bytes);
         }
     }
-    Ok(())
+    bald_elf_code_fill::fill_gaps(arch, out, code, &layout.sections)
+        .context("executable alignment fill exceeds the relocatable output")
 }
 
 fn write_synthetic_sections(bin: &Bin<'_>, layout: &OutputLayout, out: &mut [u8]) -> Result<()> {

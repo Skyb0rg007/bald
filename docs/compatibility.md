@@ -1159,7 +1159,8 @@ including for `-r` and `--emit-relocs`.
   alignment only if all inputs preserve it). `e_flags` state the hard/soft float ABI
   that the merged `Tag_ABI_VFP_args` describes; mixing VFP-register and core-register argument passing
   fails naming the input.
-- **Layout.** Non-PIE base 0x10000; 64 KiB segment alignment (mold's).
+- **Layout.** Non-PIE base 0x10000; 64 KiB segment alignment (mold's). Code
+  padding is zeros, as in GNU ld (an ARM `nop` would also follow Thumb code).
 - **Erratum veneers** (off by default, as in GNU ld):
   `--vfp11-denorm-fix=scalar|vector` moves an ARM-code FMAC/DS-pipeline
   VFP instruction whose input the next instruction (or, in vector mode, the

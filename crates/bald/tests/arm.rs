@@ -1457,3 +1457,42 @@ fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries
         t.bald_ok(&["-shared", "-Bsymbolic", "branch.o", "-o", "branch.so"]);
     }
 }
+
+#[test]
+fn code_padding_is_zero_as_in_gnu_ld() {
+    let Some(t) = setup() else {
+        return;
+    };
+    // A 2-byte Thumb function, then ARM code aligned to 8: GNU ld pads with
+    // zeros. An ARM no-op there sat after Thumb code, and in a relocatable
+    // armeb object it was byte-reversed from the gap's start.
+    t.write(
+        "ta.s",
+        "\t.syntax unified\n\t.text\n\t.thumb\n\t.globl ta\n\t.type ta,%function\nta:\tnop\n",
+    );
+    t.write(
+        "ab.s",
+        "\t.syntax unified\n\t.text\n\t.arm\n\t.p2align 3\n\t.globl ab\n\
+         \t.type ab,%function\nab:\tbx lr\n",
+    );
+    for (suffix, endian, emulation) in [
+        ("le", "-mlittle-endian", "armelf_linux_eabi"),
+        ("be", "-mbig-endian", "armelfb_linux_eabi"),
+    ] {
+        let (ta, ab) = (format!("ta{suffix}.o"), format!("ab{suffix}.o"));
+        t.tool("as", &[endian, "ta.s", "-o", &ta]);
+        t.tool("as", &[endian, "ab.s", "-o", &ab]);
+        let mut links = vec![(format!("r{suffix}"), vec!["-r"])];
+        if suffix == "le" {
+            links.push((format!("x{suffix}"), vec!["-e", "ta"]));
+        }
+        for (out, flags) in links {
+            let mut args = vec!["--no-fork", "-m", emulation, "-o", &out, &ta, &ab];
+            args.extend(flags);
+            t.bald_ok(&args);
+            let text = t.section(&out, ".text").unwrap().0;
+            assert_eq!(text_word(&t, &out, text + 4), 0, "{out}: padding");
+            assert_ne!(text_word(&t, &out, text + 8), 0, "{out}: ab");
+        }
+    }
+}

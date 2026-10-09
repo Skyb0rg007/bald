@@ -42,18 +42,20 @@ pub fn code_fill(arch: Arch, dst: &mut [u8], at: u64) {
                 at += nop.len();
             }
         }
+        // 32-bit ARM code is padded with zeros, as GNU ld pads it: an ARM
+        // no-op would sit after Thumb code too, and in a relocatable armeb
+        // (BE32) object its bytes would also be in the wrong order.
+        Arch::Arm | Arch::ArmBe => dst.fill(0),
         // Fixed-width instructions: a whole number of no-ops, and anything
         // left over is zeroed: the output may be an old image's mapping.
         // Their big-endian forms too: aarch64 and RISC-V instructions are
-        // little-endian in either, and a BE8 armeb image's code is.
+        // little-endian in either.
         Arch::Aarch64
         | Arch::Aarch64Be
         | Arch::Riscv64
         | Arch::Riscv32
         | Arch::Riscv64Be
         | Arch::Riscv32Be
-        | Arch::Arm
-        | Arch::ArmBe
         | Arch::LoongArch64
         | Arch::LoongArch32
         | Arch::Ppc64
@@ -61,9 +63,6 @@ pub fn code_fill(arch: Arch, dst: &mut [u8], at: u64) {
         | Arch::Ppc32 => {
             let nop: [u8; 4] = match arch {
                 Arch::Aarch64 | Arch::Aarch64Be => 0xd503_201fu32.to_le_bytes(),
-                // ARM `nop`. Padding between Thumb functions is never
-                // executed either; mapping symbols tell a reader what it is.
-                Arch::Arm | Arch::ArmBe => 0xe320_f000u32.to_le_bytes(),
                 Arch::LoongArch64 | Arch::LoongArch32 => la::NOP.to_le_bytes(),
                 Arch::Ppc64 => bald_elf_ppc64::NOP.to_le_bytes(),
                 Arch::Ppc64V1 => bald_elf_ppc64::NOP.to_be_bytes(),
@@ -141,36 +140,48 @@ fn unaligned_lead(dst: &mut [u8], at: u64, width: u64) -> (&mut [u8], &mut [u8])
     (lead, rest)
 }
 
-/// `code_fill` for a relocatable output, whose code is in the objects'
-/// order: an armeb object is BE32, and only a final `--be8` link turns its
-/// instructions little-endian.
-pub fn code_fill_object(arch: Arch, dst: &mut [u8], at: u64) {
-    code_fill(arch, dst, at);
-    if arch == Arch::ArmBe {
-        let (chunks, tail) = dst.as_chunks_mut::<4>();
-        tail.fill(0);
-        for c in chunks {
-            c.reverse();
+/// Fill the gaps before and between executable contents in a relocatable
+/// output. `contents` are (output section, start, end) within the section,
+/// in any order (an input may be placed before one copied earlier);
+/// `offsets` are the sections' file offsets. `None` if a gap is out of range.
+pub fn fill_gaps(
+    arch: Arch,
+    out: &mut [u8],
+    mut contents: Vec<(usize, u64, u64)>,
+    offsets: &[u64],
+) -> Option<()> {
+    contents.sort_unstable();
+    let mut reached = (usize::MAX, 0);
+    for (section, start, end) in contents {
+        let at = if reached.0 == section { reached.1 } else { 0 };
+        if start > at {
+            let from = usize::try_from(offsets.get(section)?.checked_add(at)?).ok()?;
+            let to = from.checked_add(usize::try_from(start - at).ok()?)?;
+            code_fill(arch, out.get_mut(from..to)?, at);
         }
+        reached = (section, at.max(end));
     }
+    Some(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::code_fill;
+    use super::{code_fill, fill_gaps};
     use bald_elf::Arch;
 
     #[test]
     fn no_ops_start_on_an_instruction_boundary_and_partial_ones_are_zeroed() {
         let mut gap = [0xff; 6];
-        code_fill(Arch::Arm, &mut gap, 0x100b6);
-        assert_eq!(gap, [0, 0, 0x00, 0xf0, 0x20, 0xe3]);
+        code_fill(Arch::Aarch64, &mut gap, 0x100b6);
+        assert_eq!(gap, [0, 0, 0x1f, 0x20, 0x03, 0xd5]);
         let mut gap = [0xff; 6];
-        code_fill(Arch::Arm, &mut gap, 0x100b8);
-        assert_eq!(gap, [0x00, 0xf0, 0x20, 0xe3, 0, 0]);
-        let mut gap = [0xff; 2];
-        code_fill(Arch::Arm, &mut gap, 0x100b6);
-        assert_eq!(gap, [0, 0]);
+        code_fill(Arch::Aarch64, &mut gap, 0x100b8);
+        assert_eq!(gap, [0x1f, 0x20, 0x03, 0xd5, 0, 0]);
+        for arch in [Arch::Arm, Arch::ArmBe] {
+            let mut gap = [0xff; 6];
+            code_fill(arch, &mut gap, 0x100b6);
+            assert_eq!(gap, [0; 6]);
+        }
         let mut gap = [0xff; 4];
         code_fill(Arch::Sh4, &mut gap, 1);
         assert_eq!(gap, [0, 0x09, 0x00, 0]);
@@ -180,5 +191,17 @@ mod tests {
         let mut gap = [0xff; 3];
         code_fill(Arch::X86_64, &mut gap, 3);
         assert_eq!(gap, [0x0f, 0x1f, 0x00]);
+    }
+
+    #[test]
+    fn relocatable_gaps_are_found_whatever_order_inputs_were_copied_in() {
+        // The second input is copied first: no-ops must not start from 0.
+        let mut out = [0xaa; 16];
+        assert_eq!(
+            fill_gaps(Arch::Aarch64, &mut out, vec![(0, 8, 12), (0, 0, 2)], &[0]),
+            Some(())
+        );
+        assert_eq!(out[..8], [0xaa, 0xaa, 0, 0, 0x1f, 0x20, 0x03, 0xd5]);
+        assert_eq!(out[8..], [0xaa; 8]);
     }
 }
