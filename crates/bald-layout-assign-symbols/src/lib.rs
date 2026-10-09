@@ -17,7 +17,7 @@ use bald_resolve_types::{Global, Resolution};
 
 pub type NamedSymbol<'link> = (Sym, &'link [u8]);
 pub type CachedSymbolOrigin = Option<InputSymbolId>;
-pub type CompactedGlobalRecords<'link> = (Vec<NamedSymbol<'link>>, Vec<CachedSymbolOrigin>);
+pub type CompactedGlobalRecords<'link> = (Vec<NamedSymbol<'link>>, Vec<CachedSymbolOrigin>, usize);
 
 #[cold]
 fn unsupported_section_index(shndx: u16) -> anyhow::Error {
@@ -161,41 +161,60 @@ pub enum PrefetchStage {
 
 /// Stable parallel compaction shared by the general global-symbol record and
 /// the narrower giant-table record. `split` projects either representation to
-/// the final symbol plus its optional incremental-cache origin.
+/// the final symbol plus its optional incremental-cache origin. Records
+/// `local` selects (globals made `STB_LOCAL`) are placed first, as ELF wants
+/// every local before `sh_info`; each group keeps resolution order. Returns
+/// the symbols, their origins and how many are local.
 #[inline]
-pub fn compact_global_records<'link, T, F>(
+pub fn compact_global_records<'link, T, F, L>(
     records: &[Option<T>],
     record_origins: bool,
+    local: L,
     split: F,
 ) -> CompactedGlobalRecords<'link>
 where
     T: Copy + Sync,
-    F: Fn(T) -> (NamedSymbol<'link>, CachedSymbolOrigin) + Sync,
+    F: Fn(T, bool) -> (NamedSymbol<'link>, CachedSymbolOrigin) + Sync,
+    L: Fn(&T) -> bool + Sync,
 {
     const CCHUNK: usize = 4096;
-    let counts: Vec<usize> = records
+    let counts: Vec<(usize, usize)> = records
         .par_chunks(CCHUNK)
-        .map(|c| c.iter().filter(|o| o.is_some()).count())
+        .map(|c| {
+            c.iter()
+                .flatten()
+                .fold((0, 0), |(present, locals), record| {
+                    (present + 1, locals + usize::from(local(record)))
+                })
+        })
         .collect();
-    let mut starts: Vec<usize> = Vec::with_capacity(counts.len());
-    let mut acc = 0usize;
-    for &count in &counts {
-        starts.push(acc);
-        acc += count;
+    let n_locals: usize = counts.iter().map(|&(_, locals)| locals).sum();
+    let mut starts: Vec<(usize, usize)> = Vec::with_capacity(counts.len());
+    let (mut local_at, mut global_at) = (0usize, n_locals);
+    for &(present, locals) in &counts {
+        starts.push((local_at, global_at));
+        local_at += locals;
+        global_at += present - locals;
     }
-    let n_globals = acc;
+    let n_globals = global_at;
     let mut syms = UninitVec::<NamedSymbol<'link>>::new(n_globals);
     let mut origins =
         UninitVec::<CachedSymbolOrigin>::new(if record_origins { n_globals } else { 0 });
     let sym_out = syms.writer();
     let origin_out = origins.writer();
-    records
-        .par_chunks(CCHUNK)
-        .zip(starts.par_iter())
-        .for_each(|(chunk, &start)| {
-            for (i, entry) in (start..).zip(chunk.iter().flatten()) {
-                let (sym, origin) = split(*entry);
-                // SAFETY: i stays inside this chunk's reserved run, and the
+    records.par_chunks(CCHUNK).zip(starts.par_iter()).for_each(
+        |(chunk, &(mut local_at, mut global_at))| {
+            for entry in chunk.iter().flatten() {
+                let is_local = local(entry);
+                let i = if is_local {
+                    local_at += 1;
+                    local_at - 1
+                } else {
+                    global_at += 1;
+                    global_at - 1
+                };
+                let (sym, origin) = split(*entry, is_local);
+                // SAFETY: i stays inside this chunk's reserved runs, and the
                 // runs are disjoint.
                 unsafe {
                     sym_out.write(i, sym);
@@ -204,12 +223,13 @@ where
                     }
                 }
             }
-        });
+        },
+    );
     // SAFETY: every symbol slot was initialized exactly once above; origins
     // has the same property when enabled and is empty otherwise.
     let syms = unsafe { syms.assume_init() };
     let origins = unsafe { origins.assume_init() };
-    (syms, origins)
+    (syms, origins, n_locals)
 }
 
 // Callers already need the effective section and its placement for dropped,

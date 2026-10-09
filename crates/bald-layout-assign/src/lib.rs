@@ -3,6 +3,7 @@ use bald_args_diagnostics::Diagnostics;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
+use bald_elf::STB_LOCAL;
 use bald_elf_abi::Sym;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SectionFold};
@@ -17,7 +18,7 @@ use bald_layout_assign_symbols::{
 };
 use bald_layout_assign_values::{
     GlobalRecords, GlobalResolveContext, GlobalResolvePolicy, assign_bulk_copies,
-    defined_in_folded, filter_global_records,
+    defined_in_folded, filter_global_records, is_local_record, localize_script_records,
 };
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
@@ -35,6 +36,7 @@ pub struct AssignOptions<'a> {
     pub discard_locals: bool,
     pub unique_locals: bool,
     pub retain_symbols: Option<&'a [Vec<u8>]>,
+    pub version_script: Option<&'a bald_version_script::VersionScript>,
 }
 
 pub struct AssignInputs<'a, 'link> {
@@ -241,6 +243,13 @@ pub fn assign_addresses<'link>(
         };
         filter_global_records(&mut global_records, retain, &needed);
     }
+    // Script-localized definitions are local in `.symtab`, as hidden ones
+    // are (`is_local_record`).
+    if prep.emit_symtab
+        && let Some(script) = options.version_script
+    {
+        localize_script_records(&mut global_records, &resolution.globals, script);
+    }
     let file_symbol_context = FileSymbolContext {
         storage,
         files,
@@ -256,20 +265,32 @@ pub fn assign_addresses<'link>(
     // Compact globals concurrently with the per-file value/local-symbol
     // pass. Both are stable indexed scatters, preserving the established
     // file-then-resolution output order byte for byte.
-    let ((global_syms, global_origins), per_file) = rayon::join(
+    let local = |mut symbol: Sym, is_local: bool| {
+        if is_local {
+            symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 0xf);
+        }
+        symbol
+    };
+    let ((global_syms, global_origins, local_globals), per_file) = rayon::join(
         || {
             if !prep.emit_symtab {
-                return (Vec::new(), Vec::new());
+                return (Vec::new(), Vec::new(), 0);
             }
             match &global_records {
-                GlobalRecords::General(records) => {
-                    compact_global_records(records, prep.record_origins, |record| {
-                        ((record.symbol, record.name), record.origin)
-                    })
-                }
-                GlobalRecords::Fast(records) => compact_global_records(records, false, |record| {
-                    ((record.symbol, record.name), None)
-                }),
+                GlobalRecords::General(records) => compact_global_records(
+                    records,
+                    prep.record_origins,
+                    |record| is_local_record(&record.symbol, record.name),
+                    |record, is_local| {
+                        ((local(record.symbol, is_local), record.name), record.origin)
+                    },
+                ),
+                GlobalRecords::Fast(records) => compact_global_records(
+                    records,
+                    false,
+                    |record| is_local_record(&record.symbol, record.name),
+                    |record, is_local| ((local(record.symbol, is_local), record.name), None),
+                ),
             }
         },
         || build_file_symbols(&file_symbol_context),
@@ -304,9 +325,16 @@ pub fn assign_addresses<'link>(
             options.emit_relocs,
         );
     }
-    let global_present: Vec<bool> = match &global_records {
-        GlobalRecords::General(records) => records.iter().map(Option::is_some).collect(),
-        GlobalRecords::Fast(records) => records.iter().map(Option::is_some).collect(),
+    // Only --emit-relocs numbers globals by resolution index.
+    let present = |symbol: &Sym, name: &[u8]| 1 + u8::from(is_local_record(symbol, name));
+    let global_present: Vec<u8> = match &global_records {
+        _ if emit_reloc_secs.is_empty() || !prep.emit_symtab => Vec::new(),
+        GlobalRecords::General(records) => (records.iter())
+            .map(|r| r.as_ref().map_or(0, |r| present(&r.symbol, r.name)))
+            .collect(),
+        GlobalRecords::Fast(records) => (records.iter())
+            .map(|r| r.as_ref().map_or(0, |r| present(&r.symbol, r.name)))
+            .collect(),
     };
     let EmitRelocOutput {
         emit_relocs,
@@ -341,6 +369,7 @@ pub fn assign_addresses<'link>(
         prepared: layout,
         local_chunks,
         global_syms,
+        local_globals,
         local_idxs,
         global_origins,
         emit_relocs,

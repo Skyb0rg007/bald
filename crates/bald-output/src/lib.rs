@@ -584,6 +584,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
     let SymtabPlan {
         local_chunks,
         global_syms,
+        local_globals,
         local_idxs,
         global_origins,
     } = &layout.symbols.symtab;
@@ -649,7 +650,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         (
             (1 + n_locals as u64 + global_syms.len() as u64) * sym_size(layout.target.arch),
             (1 + names) as u64,
-            (1 + n_locals) as u32,
+            (1 + n_locals + local_globals) as u32,
         )
     };
 

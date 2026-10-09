@@ -27,6 +27,7 @@ bald-layout-assign-relocs = { path = "../bald-layout-assign-relocs" }
 bald-layout-assign-symbols = { path = "../bald-layout-assign-symbols" }
 bald-layout-dyn = { path = "../bald-layout-dyn" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-version-script = { path = "../bald-version-script" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 
 [lints]

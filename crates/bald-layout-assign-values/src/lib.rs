@@ -3,8 +3,8 @@ use bald_script_expr::eval::SymbolSection;
 use rustc_hash::FxHashSet;
 
 use bald_elf::{
-    SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_WEAK, STT_GNU_IFUNC,
-    STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
+    SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK,
+    STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
 };
 use bald_elf_abi::Sym;
 use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolValue};
@@ -683,4 +683,55 @@ fn reserved_value(name: &[u8], value: u64) -> anyhow::Error {
         "symbol `{}` is defined as {value:#x}, a value bald reserves internally",
         String::from_utf8_lossy(name)
     )
+}
+
+/// Whether a global's `.symtab` record is written `STB_LOCAL`, as GNU ld
+/// and lld write it: a definition with hidden or internal visibility, the
+/// GOT symbol (which both define hidden), or one
+/// [`localize_script_records`] marked. Its visibility stays, as in lld (GNU
+/// ld writes it default). Relocatable output, which keeps such symbols
+/// global for the next link, never comes here.
+#[inline]
+pub fn is_local_record(symbol: &Sym, name: &[u8]) -> bool {
+    // Cheapest tests first: this runs for every global record of a link.
+    let visibility = symbol.st_other & 3;
+    (visibility == 1
+        || visibility == 2
+        || symbol.st_info >> 4 == STB_LOCAL
+        || (name.len() == 21 && name == b"_GLOBAL_OFFSET_TABLE_"))
+        && !symbol.is_undef()
+}
+
+/// Mark the definitions the version script localizes `STB_LOCAL`.
+pub fn localize_script_records(
+    records: &mut GlobalRecords<'_>,
+    globals: &[Global<'_>],
+    script: &bald_version_script::VersionScript,
+) {
+    use rayon::prelude::*;
+    let localize = |index: usize, symbol: &mut Sym, name: &[u8]| {
+        if !symbol.is_undef()
+            && script
+                .classify_global(globals, index, name, false)
+                .is_none()
+        {
+            symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 0xf);
+        }
+    };
+    match records {
+        GlobalRecords::General(records) => {
+            (records.par_iter_mut().enumerate()).for_each(|(index, record)| {
+                if let Some(record) = record {
+                    localize(index, &mut record.symbol, record.name);
+                }
+            })
+        }
+        GlobalRecords::Fast(records) => {
+            (records.par_iter_mut().enumerate()).for_each(|(index, record)| {
+                if let Some(record) = record {
+                    localize(index, &mut record.symbol, record.name);
+                }
+            })
+        }
+    }
 }

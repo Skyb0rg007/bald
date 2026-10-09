@@ -107,6 +107,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
         discard_locals: opts.sections.discard_locals,
         unique_locals: opts.sections.unique_locals,
         retain_symbols: opts.symbols.retain_symbols,
+        version_script: opts.symbols.version_script,
     }
 }
 

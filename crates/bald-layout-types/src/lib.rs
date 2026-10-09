@@ -638,6 +638,9 @@ pub type SymChunk<'link> = &'link [(Sym, &'link [u8])];
 pub struct SymtabPlan<'link> {
     pub local_chunks: Vec<SymChunk<'link>>,
     pub global_syms: Vec<(Sym, &'link [u8])>,
+    /// How many leading `global_syms` are `STB_LOCAL` (hidden or localized
+    /// by the version script): they count toward `.symtab`'s `sh_info`.
+    pub local_globals: usize,
     /// Patch-support origins, populated only while incremental recording is
     /// active: input indices parallel to local chunks and global records.
     pub local_idxs: Vec<&'link [u32]>,

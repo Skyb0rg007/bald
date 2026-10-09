@@ -194,6 +194,12 @@ their own sections below.
   `.symver` definition must name a version its script declares, and a
   reference to `name@VER` that nothing provides is an error even when weak
   (both as in GNU ld and lld).
+- In executables and shared libraries, `.symtab` writes definitions with
+  hidden or internal visibility, `_GLOBAL_OFFSET_TABLE_`, and globals a
+  version script localizes as `STB_LOCAL` (before `sh_info`, keeping their
+  visibility as lld does; GNU ld resets it to default, and keeps hidden
+  symbols global unless they would have been dynamic). `-r` output keeps
+  them global for the next link.
 - `-z relro`, `-z now` (PT_GNU_RELRO), `--build-id`, `-z defs`/`--no-undefined`,
   `-init`/`-fini`, `-z max-page-size`.
 - Undefined weak references are left for the loader (in `.dynsym`) whenever

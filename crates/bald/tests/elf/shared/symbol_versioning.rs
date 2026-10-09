@@ -239,3 +239,97 @@ fn extern_cpp_patterns_match_libiberty_special_names() {
          WEAK _ZTIN2ns1AE@@V1\nWEAK _ZTSN2ns1AE@@V1\nWEAK _ZTTN2ns1BE@@V1\nWEAK _ZTVN2ns1AE@@V1"
     );
 }
+
+/// `.symtab` binding of `name` and the table's `sh_info`.
+fn symtab_binding(path: &std::path::Path, name: &str) -> (String, usize, usize) {
+    let symbols = readelf_stdout(&["-sW"], path);
+    let symtab = symbols
+        .split("Symbol table '.symtab'")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no .symtab:\n{symbols}"));
+    let line = symtab
+        .lines()
+        .find(|line| line.split_whitespace().nth(7) == Some(name))
+        .unwrap_or_else(|| panic!("{name} missing:\n{symtab}"));
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    let index: usize = fields[0].trim_end_matches(':').parse().unwrap();
+    let sections = readelf_stdout(&["-SW"], path);
+    let info = sections
+        .lines()
+        .find(|line| line.contains(" .symtab "))
+        .and_then(|line| line.split_whitespace().rev().nth(1)?.parse().ok())
+        .unwrap();
+    (fields[4].to_owned(), index, info)
+}
+
+#[test]
+fn hidden_and_script_local_definitions_are_local_in_symtab() {
+    if !versioning_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let source = "__attribute__((visibility(\"hidden\"))) int hid(void) { return 1; }\n\
+        __attribute__((visibility(\"internal\"))) int intern(void) { return 2; }\n\
+        __attribute__((visibility(\"protected\"))) int prot(void) { return 3; }\n\
+        int loc1(void) { return 4; }\n\
+        int pub(void) { return hid() + intern() + prot() + loc1(); }\n\
+        int main(void) { return pub() - 10; }\n";
+    let object = compile_with(&t, "cc", &["-fPIC", "-O0"], "local.c", source);
+    let script = t.path("local.map");
+    std::fs::write(&script, "V1 { global: pub; main; local: loc*; };\n").unwrap();
+    let script = format!("-Wl,--version-script={}", script.display());
+    for (output, extra) in [("local.exe", &[][..]), ("liblocal.so", &["-shared"][..])] {
+        let path = t.path(output);
+        output_ok(
+            with_bald("cc", &t)
+                .args(extra)
+                .arg("-o")
+                .arg(&path)
+                .arg(&object)
+                .arg(&script)
+                .arg("-Wl,--emit-relocs"),
+            "link",
+        );
+        // As in GNU ld and lld: hidden, internal and script-local definitions
+        // are locals, all before sh_info; the rest stay global.
+        for (name, binding) in [
+            ("hid", "LOCAL"),
+            ("intern", "LOCAL"),
+            ("loc1", "LOCAL"),
+            ("prot", "GLOBAL"),
+            ("pub", "GLOBAL"),
+            ("main", "GLOBAL"),
+        ] {
+            let (bound, index, info) = symtab_binding(&path, name);
+            assert_eq!(bound, binding, "{output}: {name}");
+            assert_eq!(
+                index < info,
+                binding == "LOCAL",
+                "{output}: {name} at {index}, sh_info {info}"
+            );
+        }
+        // --emit-relocs records still name the symbols they did.
+        let relocations = readelf_stdout(&["-rW"], &path);
+        for name in ["hid", "intern", "loc1", "prot"] {
+            assert!(
+                relocations
+                    .lines()
+                    .any(|line| line.contains(&format!(" {name} - 4"))),
+                "{output}: no relocation names {name}:\n{relocations}"
+            );
+        }
+        if output == "local.exe" {
+            assert_eq!(run(&path).status.code(), Some(0));
+        }
+    }
+    // A relocatable output keeps them global for the next link.
+    let relocatable = t.path("local.r.o");
+    output_ok(
+        Command::new(bald_test_support_base::bald_executable())
+            .args(["-r", "-o"])
+            .arg(&relocatable)
+            .arg(&object),
+        "bald -r",
+    );
+    assert_eq!(symtab_binding(&relocatable, "hid").0, "GLOBAL");
+}

@@ -2048,6 +2048,7 @@ dependencies = [
  "bald-layout-types",
  "bald-performance-policy",
  "bald-resolve-types",
+ "bald-version-script",
  "rayon",
  "rustc-hash",
 ]
@@ -2201,6 +2202,8 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-expr",
  "bald-script-sections",
+ "bald-version-script",
+ "rayon",
  "rustc-hash",
 ]
 

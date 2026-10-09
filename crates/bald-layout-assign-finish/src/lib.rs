@@ -50,6 +50,8 @@ pub struct FinishInputs<'a, 'link> {
     pub prepared: PreparedLayout<'link>,
     pub local_chunks: Vec<SymChunk<'link>>,
     pub global_syms: Vec<(Sym, &'link [u8])>,
+    /// Leading `global_syms` made local (hidden or script-localized).
+    pub local_globals: usize,
     pub local_idxs: Vec<&'link [u32]>,
     pub global_origins: Vec<Option<InputSymbolId>>,
     pub emit_relocs: Vec<OutputRelocationSection>,
@@ -69,6 +71,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         prepared,
         local_chunks,
         global_syms,
+        local_globals,
         local_idxs,
         global_origins,
         emit_relocs,
@@ -146,6 +149,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
     let symtab = SymtabPlan {
         local_chunks,
         global_syms,
+        local_globals,
         local_idxs,
         global_origins,
     };

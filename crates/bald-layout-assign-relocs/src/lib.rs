@@ -28,7 +28,9 @@ pub struct EmitRelocInputs<'a, 'link> {
     pub sec_shndx: &'a [u16],
     pub local_chunks: &'a [SymChunk<'link>],
     pub local_idxs: &'a [&'link [u32]],
-    pub global_present: &'a [bool],
+    /// Per resolved global: 0 absent from `.symtab`, 1 global, 2 made local
+    /// (written first among the global records).
+    pub global_present: &'a [u8],
     pub placements: &'a [&'link mut [Placement]],
     pub merge: &'a [FragMap<'link>],
 }
@@ -95,11 +97,22 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
     // gidx -> its slot among the globals, which follow every local.
     let first_global_out = (1 + n_file_locals + section_syms.len()) as u32;
     let mut global_sym: Vec<u32> = vec![0; resolution.globals.len()];
-    let mut slot = 0u32;
+    let mut local_slot = 0u32;
+    let mut slot = global_present
+        .iter()
+        .filter(|&&present| present == 2)
+        .count() as u32;
     for (gidx, &present) in global_present.iter().enumerate() {
-        if present {
-            global_sym[gidx] = first_global_out + slot;
-            slot += 1;
+        match present {
+            1 => {
+                global_sym[gidx] = first_global_out + slot;
+                slot += 1;
+            }
+            2 => {
+                global_sym[gidx] = first_global_out + local_slot;
+                local_slot += 1;
+            }
+            _ => {}
         }
     }
     // file -> the base of its locals, for the binary search below.
