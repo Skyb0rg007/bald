@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 tempfile.workspace = true
+twox-hash.workspace = true
 
 [lints]
 workspace = true

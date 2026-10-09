@@ -3848,6 +3848,7 @@ name = "bald-macho-incr-state"
 version = "0.1.0"
 dependencies = [
  "tempfile",
+ "twox-hash",
 ]
 
 [[package]]

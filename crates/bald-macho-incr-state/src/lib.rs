@@ -98,6 +98,8 @@ pub struct AtomState {
 }
 
 const MAGIC: &[u8; 8] = b"BMOINC07";
+/// The XXH3-128 of everything before it ends the file.
+const CHECKSUM: usize = 16;
 const HEADER: usize = 8 + 16 + 16 + 16 * 9;
 const SECTION: usize = 72;
 const GLOBAL: usize = 32;
@@ -229,6 +231,8 @@ impl IncrState {
             out.extend_from_slice(table);
         }
         out.extend_from_slice(&names);
+        let checksum = twox_hash::XxHash3_128::oneshot(&out);
+        out.extend_from_slice(&checksum.to_le_bytes());
         out
     }
 
@@ -290,9 +294,14 @@ pub struct Import<'a> {
 }
 
 impl<'a> StateView<'a> {
-    /// `None` unless `bytes` is a complete state of this version.
+    /// `None` unless `bytes` is a complete, intact state of this version
+    /// whose every run and index lies within its tables.
     pub fn parse(bytes: &'a [u8]) -> Option<Self> {
-        if bytes.len() < HEADER || &bytes[..8] != MAGIC {
+        if bytes.len() < HEADER + CHECKSUM || &bytes[..8] != MAGIC {
+            return None;
+        }
+        let (bytes, checksum) = bytes.split_at(bytes.len() - CHECKSUM);
+        if twox_hash::XxHash3_128::oneshot(bytes).to_le_bytes() != checksum {
             return None;
         }
         let uuid = bytes[8..24].try_into().ok()?;
@@ -307,13 +316,32 @@ impl<'a> StateView<'a> {
         let at = usize::try_from(u64_at(bytes, 40 + 8 * 16)).ok()?;
         let len = usize::try_from(u64_at(bytes, 48 + 8 * 16)).ok()?;
         let names = bytes.get(at..at.checked_add(len)?)?;
-        (at + len == bytes.len()).then_some(Self {
+        let view = (at + len == bytes.len()).then_some(Self {
             uuid,
             strings_used: u64_at(bytes, 24),
             object_bytes: u64_at(bytes, 32),
             tables,
             names,
-        })
+        })?;
+        view.valid().then_some(view)
+    }
+
+    /// Every object's runs lie within their tables, and every index and
+    /// section number they hold names an entry: the accessors index freely.
+    fn valid(&self) -> bool {
+        let count = |table: usize| self.tables[table].1;
+        let within = |(start, len): (usize, usize), table: usize| {
+            start
+                .checked_add(len)
+                .is_some_and(|end| end <= count(table))
+        };
+        (0..self.object_count()).all(|object| {
+            within(self.object_run(object, 8), 5)
+                && within(self.object_run(object, 16), 6)
+                && within(self.object_run(object, 24), 7)
+        }) && (0..count(5)).all(|atom| (u32_at(self.record(5, ATOM, atom), 32) as usize) < count(0))
+            && (0..count(6)).all(|at| (u32_at(self.record(6, REF, at), 0) as usize) < count(1))
+            && (0..count(7)).all(|at| (u32_at(self.record(7, DEF, at), 0) as usize) < count(1))
     }
 
     fn record(&self, table: usize, width: usize, index: usize) -> &'a [u8] {
@@ -580,6 +608,12 @@ mod tests {
         );
         for cut in 0..bytes.len() {
             assert!(StateView::parse(&bytes[..cut]).is_none());
+        }
+        // Any flipped bit is caught, not read as another state.
+        for at in 0..bytes.len() {
+            let mut flipped = bytes.clone();
+            flipped[at] ^= 0x10;
+            assert!(StateView::parse(&flipped).is_none(), "byte {at}");
         }
     }
 }
