@@ -318,6 +318,9 @@ pub fn build_dynamic_shape(
         dynamic.metadata().is_some(),
         opts.output.shared,
         !dsos.is_empty(),
+        dynamic
+            .metadata()
+            .is_some_and(|metadata| !metadata.plt_syms.is_empty()),
         opts.output.arch,
     );
     let dyn_info = dynamic.into_metadata().map(|metadata| {

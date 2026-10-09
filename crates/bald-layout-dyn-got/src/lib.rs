@@ -15,7 +15,16 @@ pub struct IfuncRouting {
 }
 
 impl IfuncRouting {
-    pub fn new(has_dynamic_info: bool, shared: bool, has_dsos: bool, arch: Arch) -> Self {
+    /// `has_plt`: the image has PLT entries, and so the `.got.plt` that
+    /// DT_JMPREL comes with; without them the records go in `.rel[a].dyn`,
+    /// which a loader always reads.
+    pub fn new(
+        has_dynamic_info: bool,
+        shared: bool,
+        has_dsos: bool,
+        has_plt: bool,
+        arch: Arch,
+    ) -> Self {
         // ARM's loader resolves nothing but JUMP_SLOT and TLS_DESC lazily,
         // glibc's LoongArch loader accepts only JUMP_SLOT in the lazily bound
         // table ("unexpected PLT reloc type 0x0c"), and its PowerPC ones bind
@@ -25,6 +34,7 @@ impl IfuncRouting {
         // SPARC's loader rewrites `.plt` at start-up whenever JMPREL is
         // present, which it would do to a `.plt` that does not exist.
         let jmprel = loader_present
+            && has_plt
             && !matches!(arch, Arch::Arm | Arch::ArmBe | Arch::Sparc64 | Arch::Ppc32)
             && !arch.is_ppc64()
             && !arch.is_loongarch();
