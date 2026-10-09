@@ -1403,8 +1403,10 @@ object claiming ELFv1 is refused.
 - **Calls.** Same-module `bl` enters the local entry point (from
   `STO_PPC64_LOCAL`, kept in output symbols). Calls leaving the module
   (imports, preemptible exports, IFUNCs) use a stub that saves r2 at
-  `24(r1)`; the following `nop` becomes `ld r2, 24(r1)`. Calls to undefined
-  weak functions branch to themselves.
+  `24(r1)`; the following `nop` (or `cror 15,15,15`/`31,31,31`) becomes
+  `ld r2, 24(r1)`. A `bl` through a stub with no `nop` is refused, as by GNU
+  ld and lld, except a recursive call in the callee's own file. Calls to
+  undefined weak functions branch to themselves.
 - **PLT.** `.plt` holds the shared `mtctr r12; bctr`, mold's lazy resolver
   and one glink stub per entry; `DT_PPC64_GLINK` points 32 bytes before the
   first. `DT_PPC64_OPT` is 0 (no `__tls_get_addr_opt` or local-entry PLT
@@ -1431,12 +1433,25 @@ object claiming ELFv1 is refused.
   callers via r2 (`addis`/`addi`/`mtctr`/`bctr`), Power10 via `pla`. r2-saving
   thunks out of `b` range take a second 16-byte slot (as mold's 24-byte
   thunks); `pla` thunks that would straddle a 64-byte boundary get a `nop`.
+  A thunk 1 GiB or more from its target builds the whole 64-bit offset from
+  r2 (`lis`/`ori`/`sldi`/`oris`/`ori`/`add`, two slots, three with the r2
+  save) where GNU ld and lld load it from `.branch_lt`; a thunk that cannot
+  reach (a `pla` beyond ±8 GiB) is refused.
 - **Relocations**: medium and small code model 16-bit TOC, GOT, TP and DTP
   halves (`_LO`, `_HI`, `_HA`, `_DS`, `_HIGH*`), `REL24`/`REL14`, `REL16*`,
   `ADDR16*`, `ADDR32`/`ADDR64`, `REL32`/`REL64`, inline-PLT markers, and
   Power10 `PCREL34`, `GOT_PCREL34`, `PLT_PCREL34`, `TPREL34`, `DTPREL34`.
-  Others are refused by name, as are LE forms in shared libraries and
-  absolute forms against a shared library's function.
+  Others are refused by name, as are LE forms in shared libraries, TP- and
+  DTP-relative forms against a shared library's variable, and absolute
+  forms against a shared library's function. Fields are range-checked as
+  lld checks them: `@ha`/`@h` values (plus 0x8000 for `@ha`) must fit 32
+  signed bits, 16-bit fields 16 signed bits (`ADDR16` signed or unsigned);
+  the `_HIGH*` forms are unchecked.
+- **Options.** GNU ld's PowerPC tuning options (`--[no-]tls-get-addr-optimize`,
+  `--[no-]toc-optimize`, `--[no-]plt-align`, `--no-multi-toc`,
+  `--emit-stub-syms`, ...) are accepted and change nothing;
+  `--plt-static-chain`, `--plt-thread-safe`, `--tls-get-addr-regsave` and
+  `--no-save-restore-funcs` are refused.
 - **`-Os` save/restore routines** (`_savegpr0_N`, `_restgpr0_N`,
   `_savegpr1_N`, `_restgpr1_N`, `_savefpr_N`, `_restfpr_N`, `_savevr_N`,
   `_restvr_N`) come from a synthetic archive member taken on demand.
