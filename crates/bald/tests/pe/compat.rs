@@ -1432,3 +1432,32 @@ fn lld_link_keeps_gnu_script_sections_apart() {
     let theirs = sections(&t.link_lld("gnu_sections_lld.exe", "entry", &[&object]));
     assert_eq!(ours.len(), theirs.len(), "{ours:?} {theirs:?}");
 }
+
+/// lld-link on Unix creates its image executable (0777 less the umask),
+/// with or without a PDB written beside it.
+#[cfg(unix)]
+#[test]
+fn pe_images_are_created_executable() {
+    use std::os::unix::fs::PermissionsExt;
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("mode.c", "int entry(void) { return 42; }\n");
+    for (name, extra) in [("plain.exe", None), ("debug.exe", Some("/debug"))] {
+        let image = t.path(name);
+        run(Command::new(bald_executable())
+            .args([
+                "--no-fork",
+                "/entry:entry",
+                "/subsystem:console",
+                "/nodefaultlib",
+            ])
+            .args(extra)
+            .arg(format!("/out:{}", image.display()))
+            .arg(&object));
+        let mode = std::fs::metadata(&image).unwrap().permissions().mode();
+        assert_ne!(mode & 0o111, 0, "{name}: {mode:o}");
+    }
+}

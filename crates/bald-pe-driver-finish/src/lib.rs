@@ -374,7 +374,7 @@ pub fn finish<'link>(
             output,
             image,
             output_transaction,
-            bald_output_io::OutputMode::Regular,
+            bald_output_io::OutputMode::Executable,
         )
     };
     if input_context.cache_recorder().is_enabled() {
@@ -476,7 +476,7 @@ pub fn finish<'link>(
             output,
             &linked.image,
             output_transaction,
-            bald_output_io::OutputMode::Regular,
+            bald_output_io::OutputMode::Executable,
         )?;
     }
     if let Some(bytes) = &linked.incremental_state {
