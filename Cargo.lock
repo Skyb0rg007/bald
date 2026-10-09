@@ -1945,6 +1945,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-itanium-demangle"
+version = "0.1.0"
+dependencies = [
+ "bald-itanium-demangle-ast",
+ "bald-itanium-demangle-expr",
+ "bald-itanium-demangle-print",
+ "ruzstd",
+]
+
+[[package]]
+name = "bald-itanium-demangle-ast"
+version = "0.1.0"
+
+[[package]]
+name = "bald-itanium-demangle-expr"
+version = "0.1.0"
+dependencies = [
+ "bald-itanium-demangle-ast",
+ "bald-itanium-demangle-parse",
+]
+
+[[package]]
+name = "bald-itanium-demangle-parse"
+version = "0.1.0"
+dependencies = [
+ "bald-itanium-demangle-ast",
+]
+
+[[package]]
+name = "bald-itanium-demangle-print"
+version = "0.1.0"
+dependencies = [
+ "bald-itanium-demangle-ast",
+]
+
+[[package]]
 name = "bald-layout"
 version = "0.1.0"
 dependencies = [
@@ -7260,8 +7296,8 @@ name = "bald-version-script"
 version = "0.1.0"
 dependencies = [
  "bald-error",
+ "bald-itanium-demangle",
  "bald-symbol-pattern",
- "cpp_demangle",
  "memchr",
  "rustc-hash",
 ]

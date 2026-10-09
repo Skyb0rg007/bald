@@ -1,0 +1,810 @@
+//! Print an Itanium name's component tree as GNU libiberty does: where
+//! qualifiers, return types and pointers go, how template parameters and
+//! packs resolve, and the special names' prefixes. Expressions print in
+//! `bald-itanium-demangle`, reached through [`Printer::new`]'s hook.
+
+use bald_itanium_demangle_ast::{BUILTINS, Id, Kind, LiteralStyle, Tree, operator_info};
+
+/// A modifier waiting to be printed: libiberty's `d_print_mod`.
+#[derive(Clone, Copy)]
+struct Mod {
+    node: Id,
+    printed: bool,
+    templates: Option<usize>,
+    next: Option<usize>,
+}
+
+/// A template whose arguments are in scope: libiberty's `d_print_template`.
+#[derive(Clone, Copy)]
+struct Scope {
+    decl: Id,
+    next: Option<usize>,
+}
+
+const MAX_RECURSION: usize = 1024;
+
+/// Substitutions can make a short name print exponentially long; a name
+/// past this is refused (real ones stay far below: LLVM's longest is 11 KB).
+const MAX_OUTPUT: usize = 1 << 20;
+
+pub struct Printer<'t, 'a> {
+    pub tree: &'t Tree<'a>,
+    pub out: Vec<u8>,
+    last_char: u8,
+    pub failed: bool,
+    expression: fn(&mut Printer<'t, 'a>, Id),
+    modifiers: Option<usize>,
+    mods: Vec<Mod>,
+    templates: Option<usize>,
+    scopes: Vec<Scope>,
+    current_template: Option<Id>,
+    pack_index: i64,
+    lambda_arg: u32,
+    stack: Vec<Id>,
+    printing: Vec<u8>,
+    saved: std::collections::HashMap<Id, Option<usize>>,
+}
+
+impl<'t, 'a> Printer<'t, 'a> {
+    /// A printer for `tree`, printing expression components with
+    /// `expression`.
+    pub fn new(tree: &'t Tree<'a>, expression: fn(&mut Printer<'t, 'a>, Id)) -> Self {
+        Printer {
+            tree,
+            out: Vec::new(),
+            last_char: 0,
+            failed: false,
+            expression,
+            modifiers: None,
+            mods: Vec::new(),
+            templates: None,
+            scopes: Vec::new(),
+            current_template: None,
+            pack_index: 0,
+            lambda_arg: 0,
+            stack: Vec::new(),
+            printing: vec![0; tree.nodes.len()],
+            saved: std::collections::HashMap::new(),
+        }
+    }
+
+    /// The printed text, or `None` if printing failed.
+    pub fn finish(self) -> Option<String> {
+        (!self.failed).then(|| String::from_utf8_lossy(&self.out).into_owned())
+    }
+
+    pub fn s(&mut self, text: &str) {
+        self.bytes(text.as_bytes());
+    }
+
+    pub fn bytes(&mut self, text: &[u8]) {
+        if let Some(&last) = text.last() {
+            self.last_char = last;
+        }
+        self.out.extend_from_slice(text);
+    }
+
+    pub fn c(&mut self, c: u8) {
+        self.last_char = c;
+        self.out.push(c);
+    }
+
+    /// The last character appended. Like libiberty's, it survives dropping
+    /// an empty pack's ", ", which is why `X<A, B<C>>` prints `>>` there.
+    pub fn last(&self) -> u8 {
+        self.last_char
+    }
+
+    pub fn num(&mut self, n: i64) {
+        self.s(&n.to_string());
+    }
+
+    pub fn kind(&self, id: Id) -> Kind {
+        self.tree.kind(id)
+    }
+
+    pub fn left(&self, id: Id) -> Option<Id> {
+        self.tree.left(id)
+    }
+
+    pub fn right(&self, id: Id) -> Option<Id> {
+        self.tree.right(id)
+    }
+
+    fn push_mod(&mut self, node: Id) -> usize {
+        self.mods.push(Mod {
+            node,
+            printed: false,
+            templates: self.templates,
+            next: self.modifiers,
+        });
+        self.modifiers = Some(self.mods.len() - 1);
+        self.mods.len() - 1
+    }
+
+    fn push_scope(&mut self, decl: Id) {
+        self.scopes.push(Scope {
+            decl,
+            next: self.templates,
+        });
+        self.templates = Some(self.scopes.len() - 1);
+    }
+
+    pub fn comp(&mut self, id: Option<Id>) {
+        let Some(id) = id else {
+            self.failed = true;
+            return;
+        };
+        if self.failed {
+            return;
+        }
+        if self.printing[id as usize] > 1
+            || self.stack.len() > MAX_RECURSION
+            || self.out.len() > MAX_OUTPUT
+        {
+            self.failed = true;
+            return;
+        }
+        self.printing[id as usize] += 1;
+        self.stack.push(id);
+        self.inner(id);
+        self.stack.pop();
+        self.printing[id as usize] -= 1;
+    }
+
+    fn special(&mut self, prefix: &str, id: Id) {
+        self.s(prefix);
+        self.comp(self.left(id));
+    }
+
+    fn inner(&mut self, id: Id) {
+        let node = *self.tree.node(id);
+        match node.kind {
+            Kind::Name | Kind::SubStd => {
+                let text = self.tree.text(id).to_vec();
+                self.bytes(&text);
+            }
+            Kind::TaggedName => {
+                self.comp(node.left);
+                self.s("[abi:");
+                self.comp(node.right);
+                self.c(b']');
+            }
+            Kind::StructuredBinding => {
+                self.c(b'[');
+                let mut list = node.left;
+                while let Some(item) = list {
+                    self.comp(self.left(item));
+                    list = self.right(item);
+                    if list.is_some() {
+                        self.s(", ");
+                    }
+                }
+                self.c(b']');
+            }
+            Kind::QualName | Kind::LocalName => {
+                self.comp(node.left);
+                self.s("::");
+                let Some(mut local) = node.right else {
+                    self.failed = true;
+                    return;
+                };
+                if self.kind(local) == Kind::DefaultArg {
+                    self.default_arg(local);
+                    local = match self.left(local) {
+                        Some(l) => l,
+                        None => return self.fail(),
+                    };
+                }
+                self.comp(Some(local));
+            }
+            Kind::TypedName => self.typed_name(id),
+            Kind::Template => {
+                let hold_current = self.current_template;
+                self.current_template = Some(id);
+                let hold = self.modifiers.take();
+                self.comp(node.left);
+                self.template_args(node.right);
+                self.modifiers = hold;
+                self.current_template = hold_current;
+            }
+            Kind::TemplateParam => {
+                if self.lambda_arg > 0 {
+                    self.s("auto:");
+                    self.num(node.num + 1);
+                    return;
+                }
+                let Some(arg) = self.lookup(id) else {
+                    return self.fail();
+                };
+                let Some(scope) = self.templates else {
+                    return self.fail();
+                };
+                let hold = self.templates;
+                self.templates = self.scopes[scope].next;
+                self.comp(Some(arg));
+                self.templates = hold;
+            }
+            Kind::TparmObj => self.special("template parameter object for ", id),
+            Kind::Ctor => self.comp(node.left),
+            Kind::Dtor => {
+                self.c(b'~');
+                self.comp(node.left);
+            }
+            Kind::Vtable => self.special("vtable for ", id),
+            Kind::Vtt => self.special("VTT for ", id),
+            Kind::ConstructionVtable => {
+                self.s("construction vtable for ");
+                self.comp(node.left);
+                self.s("-in-");
+                self.comp(node.right);
+            }
+            Kind::Typeinfo => self.special("typeinfo for ", id),
+            Kind::TypeinfoName => self.special("typeinfo name for ", id),
+            Kind::TypeinfoFn => self.special("typeinfo fn for ", id),
+            Kind::Thunk => self.special("non-virtual thunk to ", id),
+            Kind::VirtualThunk => self.special("virtual thunk to ", id),
+            Kind::CovariantThunk => self.special("covariant return thunk to ", id),
+            Kind::JavaClass => self.special("java Class for ", id),
+            Kind::Guard => self.special("guard variable for ", id),
+            Kind::TlsInit => self.special("TLS init function for ", id),
+            Kind::TlsWrapper => self.special("TLS wrapper function for ", id),
+            Kind::Reftemp => {
+                self.s("reference temporary #");
+                self.comp(node.right);
+                self.s(" for ");
+                self.comp(node.left);
+            }
+            Kind::HiddenAlias => self.special("hidden alias for ", id),
+            Kind::TransactionClone => self.special("transaction clone for ", id),
+            Kind::NonTransactionClone => self.special("non-transaction clone for ", id),
+            Kind::GlobalConstructors => self.special("global constructors keyed to ", id),
+            Kind::GlobalDestructors => self.special("global destructors keyed to ", id),
+            Kind::Restrict | Kind::Volatile | Kind::Const => {
+                // A qualifier already pending (an array's, or one a template
+                // argument repeats: `const T` with `T = int const`) prints
+                // once.
+                let mut m = self.modifiers;
+                while let Some(index) = m {
+                    let entry = self.mods[index];
+                    if !entry.printed {
+                        if !self.kind(entry.node).is_cv() {
+                            break;
+                        }
+                        if self.kind(entry.node) == node.kind {
+                            self.comp(node.left);
+                            return;
+                        }
+                    }
+                    m = entry.next;
+                }
+                self.modifier(id, None);
+            }
+            Kind::Reference | Kind::RvalueReference => self.reference(id),
+            Kind::VendorTypeQual
+            | Kind::Pointer
+            | Kind::Complex
+            | Kind::Imaginary
+            | Kind::RestrictThis
+            | Kind::VolatileThis
+            | Kind::ConstThis
+            | Kind::ReferenceThis
+            | Kind::RvalueReferenceThis
+            | Kind::TransactionSafe
+            | Kind::Noexcept
+            | Kind::ThrowSpec => self.modifier(id, None),
+            Kind::Builtin => self.s(BUILTINS[node.num as usize].0),
+            Kind::ExtendedBuiltin => {
+                self.s("_Float");
+                self.num(node.num);
+                let suffix = self.tree.text(id).to_vec();
+                self.bytes(&suffix);
+            }
+            Kind::VendorType => self.comp(node.left),
+            Kind::FunctionType => {
+                if let Some(ret) = node.left {
+                    let m = self.push_mod(id);
+                    self.comp(Some(ret));
+                    self.modifiers = self.mods[m].next;
+                    if self.mods[m].printed {
+                        return;
+                    }
+                    self.c(b' ');
+                }
+                let mods = self.modifiers;
+                self.function_type(id, mods);
+            }
+            Kind::ArrayType => self.array(id),
+            Kind::PtrmemType | Kind::VectorType => {
+                let m = self.push_mod(id);
+                self.comp(node.right);
+                if !self.mods[m].printed {
+                    self.print_mod(id);
+                }
+                self.modifiers = self.mods[m].next;
+            }
+            Kind::ArgList | Kind::TemplateArgList => {
+                if node.left.is_some() {
+                    self.comp(node.left);
+                }
+                if node.right.is_some() {
+                    self.s(", ");
+                    let len = self.out.len();
+                    self.comp(node.right);
+                    // An empty pack prints nothing; drop its separator.
+                    if self.out.len() == len {
+                        self.out.truncate(len - 2);
+                    }
+                }
+            }
+            Kind::InitializerList => {
+                if node.left.is_some() {
+                    self.comp(node.left);
+                }
+                self.c(b'{');
+                self.comp(node.right);
+                self.c(b'}');
+            }
+            Kind::Operator => {
+                let (_, name, _) = operator_info(node.num);
+                self.s("operator");
+                if name.as_bytes()[0].is_ascii_lowercase() {
+                    self.c(b' ');
+                }
+                self.s(name.strip_suffix(' ').unwrap_or(name));
+            }
+            Kind::ExtendedOperator => {
+                self.s("operator ");
+                self.comp(node.left);
+            }
+            Kind::Conversion => {
+                self.s("operator ");
+                self.conversion(id);
+            }
+            Kind::Number => self.num(node.num),
+            Kind::Decltype => {
+                self.s("decltype (");
+                self.comp(node.left);
+                self.c(b')');
+            }
+            Kind::Lambda => {
+                self.s("{lambda(");
+                self.lambda_arg += 1;
+                self.comp(node.left);
+                self.lambda_arg -= 1;
+                self.s(")#");
+                self.num(node.num + 1);
+                self.c(b'}');
+            }
+            Kind::UnnamedType => {
+                self.s("{unnamed type#");
+                self.num(node.num + 1);
+                self.c(b'}');
+            }
+            Kind::Friend => {
+                self.comp(node.left);
+                self.s("[friend]");
+            }
+            Kind::Clone => {
+                self.comp(node.left);
+                self.s(" [clone ");
+                self.comp(node.right);
+                self.c(b']');
+            }
+            _ => (self.expression)(self, id),
+        }
+    }
+
+    pub fn fail(&mut self) {
+        self.failed = true;
+    }
+
+    fn default_arg(&mut self, id: Id) {
+        self.s("{default arg#");
+        self.num(self.tree.node(id).num + 1);
+        self.s("}::");
+    }
+
+    fn template_args(&mut self, args: Option<Id>) {
+        if self.last() == b'<' {
+            self.c(b' ');
+        }
+        self.c(b'<');
+        self.comp(args);
+        // Avoid `>>`, which C++ once read as a shift.
+        if self.last() == b'>' {
+            self.c(b' ');
+        }
+        self.c(b'>');
+    }
+
+    fn typed_name(&mut self, id: Id) {
+        let hold = self.modifiers.take();
+        let mut pushed = Vec::new();
+        let mut typed = self.left(id);
+        while let Some(t) = typed {
+            pushed.push(self.push_mod(t));
+            if !self.kind(t).is_function_qualifier() {
+                break;
+            }
+            typed = self.left(t);
+        }
+        let Some(mut typed) = typed else {
+            return self.fail();
+        };
+        // Qualifiers on a local class's member apply to the function too.
+        if self.kind(typed) == Kind::LocalName {
+            let Some(mut local) = self.right(typed) else {
+                return self.fail();
+            };
+            if self.kind(local) == Kind::DefaultArg {
+                local = match self.left(local) {
+                    Some(l) => l,
+                    None => return self.fail(),
+                };
+            }
+            let mut current = Some(local);
+            while let Some(q) = current.filter(|&q| self.kind(q).is_function_qualifier()) {
+                let top = *pushed.last().expect("pushed the name");
+                let copy = Mod {
+                    next: Some(top),
+                    ..self.mods[top]
+                };
+                self.mods.push(copy);
+                let new = self.mods.len() - 1;
+                self.modifiers = Some(new);
+                self.mods[top].node = q;
+                self.mods[top].printed = false;
+                self.mods[top].templates = self.templates;
+                pushed.push(new);
+                current = self.left(q);
+            }
+            if current.is_none() {
+                return self.fail();
+            }
+            typed = current.expect("checked");
+        }
+        let template = self.kind(typed) == Kind::Template;
+        let hold_templates = self.templates;
+        if template {
+            self.push_scope(typed);
+        }
+        self.comp(self.right(id));
+        if template {
+            self.templates = hold_templates;
+        }
+        for &m in pushed.iter().rev() {
+            if !self.mods[m].printed {
+                self.c(b' ');
+                let node = self.mods[m].node;
+                self.print_mod(node);
+            }
+        }
+        self.modifiers = hold;
+    }
+
+    fn reference(&mut self, id: Id) {
+        let mut dc = id;
+        let mut inner = None;
+        let mut restore = None;
+        let Some(mut sub) = self.left(dc) else {
+            return self.fail();
+        };
+        if self.lambda_arg == 0 && self.kind(sub) == Kind::TemplateParam {
+            match self.saved.get(&sub) {
+                None => {
+                    self.saved.insert(sub, self.templates);
+                }
+                Some(&scope) => {
+                    // Reentered as a substitution outside its own subtree:
+                    // resolve with the templates of its first traversal.
+                    let top = self.stack.len() - 1;
+                    let found = (self.stack.iter().enumerate())
+                        .any(|(i, &d)| d == sub || (d == dc && i != top));
+                    if !found {
+                        restore = Some(self.templates);
+                        self.templates = scope;
+                    }
+                }
+            }
+            let Some(arg) = self.lookup(sub) else {
+                if let Some(t) = restore {
+                    self.templates = t;
+                }
+                return self.fail();
+            };
+            sub = arg;
+        }
+        // Reference collapsing: & + && = &.
+        let sub_kind = self.kind(sub);
+        if sub_kind == Kind::Reference || sub_kind == self.kind(dc) {
+            dc = sub;
+        } else if sub_kind == Kind::RvalueReference {
+            inner = self.left(sub);
+        }
+        self.modifier(dc, inner);
+        if let Some(t) = restore {
+            self.templates = t;
+        }
+    }
+
+    fn modifier(&mut self, id: Id, inner: Option<Id>) {
+        let m = self.push_mod(id);
+        let inner = inner.or(self.left(id));
+        self.comp(inner);
+        if !self.mods[m].printed {
+            self.print_mod(id);
+        }
+        self.modifiers = self.mods[m].next;
+    }
+
+    /// The template argument a template parameter names, indexing into a
+    /// pack by the expansion being printed.
+    pub fn lookup(&mut self, param: Id) -> Option<Id> {
+        let arg = self.lookup_raw(param)?;
+        if self.kind(arg) == Kind::TemplateArgList {
+            return index_arg(self.tree, Some(arg), self.pack_index);
+        }
+        Some(arg)
+    }
+
+    /// The argument a template parameter names, a whole pack for a pack.
+    pub fn lookup_raw(&self, param: Id) -> Option<Id> {
+        let scope = self.templates?;
+        let decl = self.scopes[scope].decl;
+        index_arg(self.tree, self.right(decl), self.tree.node(param).num)
+    }
+
+    fn array(&mut self, id: Id) {
+        let hold = self.modifiers;
+        let first = self.push_mod(id);
+        let mut copies = Vec::new();
+        let mut p = hold;
+        while let Some(index) = p {
+            let entry = self.mods[index];
+            if !self.kind(entry.node).is_cv() {
+                break;
+            }
+            if !entry.printed {
+                let copy = Mod {
+                    next: self.modifiers,
+                    ..entry
+                };
+                self.mods.push(copy);
+                self.modifiers = Some(self.mods.len() - 1);
+                self.mods[index].printed = true;
+                copies.push(self.mods.len() - 1);
+            }
+            p = entry.next;
+        }
+        self.comp(self.right(id));
+        self.modifiers = hold;
+        if self.mods[first].printed {
+            return;
+        }
+        for &copy in copies.iter().rev() {
+            let node = self.mods[copy].node;
+            self.print_mod(node);
+        }
+        let mods = self.modifiers;
+        self.array_type(id, mods);
+    }
+
+    fn mod_list(&mut self, mods: Option<usize>, suffix: bool) {
+        let Some(index) = mods else { return };
+        if self.failed {
+            return;
+        }
+        let entry = self.mods[index];
+        if entry.printed || (!suffix && self.kind(entry.node).is_function_qualifier()) {
+            return self.mod_list(entry.next, suffix);
+        }
+        self.mods[index].printed = true;
+        let hold = self.templates;
+        self.templates = entry.templates;
+        match self.kind(entry.node) {
+            Kind::FunctionType => {
+                self.function_type(entry.node, entry.next);
+                self.templates = hold;
+                return;
+            }
+            Kind::ArrayType => {
+                self.array_type(entry.node, entry.next);
+                self.templates = hold;
+                return;
+            }
+            Kind::LocalName => {
+                let hold_mods = self.modifiers.take();
+                self.comp(self.left(entry.node));
+                self.modifiers = hold_mods;
+                self.s("::");
+                let Some(mut dc) = self.right(entry.node) else {
+                    return self.fail();
+                };
+                if self.kind(dc) == Kind::DefaultArg {
+                    self.default_arg(dc);
+                    dc = match self.left(dc) {
+                        Some(l) => l,
+                        None => return self.fail(),
+                    };
+                }
+                while self.kind(dc).is_function_qualifier() {
+                    dc = match self.left(dc) {
+                        Some(l) => l,
+                        None => return self.fail(),
+                    };
+                }
+                self.comp(Some(dc));
+                self.templates = hold;
+                return;
+            }
+            _ => {}
+        }
+        self.print_mod(entry.node);
+        self.templates = hold;
+        self.mod_list(entry.next, suffix);
+    }
+
+    fn print_mod(&mut self, id: Id) {
+        match self.kind(id) {
+            Kind::Restrict | Kind::RestrictThis => self.s(" restrict"),
+            Kind::Volatile | Kind::VolatileThis => self.s(" volatile"),
+            Kind::Const | Kind::ConstThis => self.s(" const"),
+            Kind::TransactionSafe => self.s(" transaction_safe"),
+            Kind::Noexcept | Kind::ThrowSpec => {
+                self.s(if self.kind(id) == Kind::Noexcept {
+                    " noexcept"
+                } else {
+                    " throw"
+                });
+                if let Some(right) = self.right(id) {
+                    self.c(b'(');
+                    self.comp(Some(right));
+                    self.c(b')');
+                }
+            }
+            Kind::VendorTypeQual => {
+                self.c(b' ');
+                self.comp(self.right(id));
+            }
+            Kind::Pointer => self.c(b'*'),
+            Kind::ReferenceThis => self.s(" &"),
+            Kind::Reference => self.c(b'&'),
+            Kind::RvalueReferenceThis => self.s(" &&"),
+            Kind::RvalueReference => self.s("&&"),
+            Kind::Complex => self.s(" _Complex"),
+            Kind::Imaginary => self.s(" _Imaginary"),
+            Kind::PtrmemType => {
+                if self.last() != b'(' {
+                    self.c(b' ');
+                }
+                self.comp(self.left(id));
+                self.s("::*");
+            }
+            Kind::TypedName => self.comp(self.left(id)),
+            Kind::VectorType => {
+                self.s(" __vector(");
+                self.comp(self.left(id));
+                self.c(b')');
+            }
+            _ => self.comp(Some(id)),
+        }
+    }
+
+    fn function_type(&mut self, id: Id, mods: Option<usize>) {
+        let (mut need_paren, mut need_space) = (false, false);
+        let mut p = mods;
+        while let Some(index) = p {
+            let entry = self.mods[index];
+            if entry.printed {
+                break;
+            }
+            match self.kind(entry.node) {
+                Kind::Pointer | Kind::Reference | Kind::RvalueReference => need_paren = true,
+                Kind::Restrict
+                | Kind::Volatile
+                | Kind::Const
+                | Kind::VendorTypeQual
+                | Kind::Complex
+                | Kind::Imaginary
+                | Kind::PtrmemType => {
+                    need_space = true;
+                    need_paren = true;
+                }
+                _ => {}
+            }
+            if need_paren {
+                break;
+            }
+            p = entry.next;
+        }
+        if need_paren {
+            if !need_space && self.last() != b'(' && self.last() != b'*' {
+                need_space = true;
+            }
+            if need_space && self.last() != b' ' {
+                self.c(b' ');
+            }
+            self.c(b'(');
+        }
+        let hold = self.modifiers.take();
+        self.mod_list(mods, false);
+        if need_paren {
+            self.c(b')');
+        }
+        self.c(b'(');
+        if let Some(params) = self.right(id) {
+            self.comp(Some(params));
+        }
+        self.c(b')');
+        self.mod_list(mods, true);
+        self.modifiers = hold;
+    }
+
+    fn array_type(&mut self, id: Id, mods: Option<usize>) {
+        let mut need_space = true;
+        if mods.is_some() {
+            let mut need_paren = false;
+            let mut p = mods;
+            while let Some(index) = p {
+                let entry = self.mods[index];
+                if !entry.printed {
+                    if self.kind(entry.node) == Kind::ArrayType {
+                        need_space = false;
+                    } else {
+                        need_paren = true;
+                        need_space = true;
+                    }
+                    break;
+                }
+                p = entry.next;
+            }
+            if need_paren {
+                self.s(" (");
+            }
+            self.mod_list(mods, false);
+            if need_paren {
+                self.c(b')');
+            }
+        }
+        if need_space {
+            self.c(b' ');
+        }
+        self.c(b'[');
+        if let Some(dim) = self.left(id) {
+            self.comp(Some(dim));
+        }
+        self.c(b']');
+    }
+
+    /// A conversion operator's type, with the enclosing template's
+    /// arguments in scope.
+    fn conversion(&mut self, id: Id) {
+        let hold = self.templates;
+        if let Some(current) = self.current_template {
+            self.push_scope(current);
+        }
+        self.comp(self.left(id));
+        self.templates = hold;
+    }
+
+    /// The `pack_index`-th argument of `pack` while printing an expansion.
+    pub fn with_pack_index(&mut self, index: i64) -> i64 {
+        std::mem::replace(&mut self.pack_index, index)
+    }
+
+    pub fn literal_style(&self, ty: Id) -> Option<LiteralStyle> {
+        let node = self.tree.node(ty);
+        (node.kind == Kind::Builtin).then(|| BUILTINS[node.num as usize].1)
+    }
+}
+
+/// The `index`-th entry of a template argument list.
+pub fn index_arg(tree: &Tree<'_>, mut list: Option<Id>, index: i64) -> Option<Id> {
+    for _ in 0..index {
+        list = tree.right(list?);
+    }
+    let list = list?;
+    (tree.kind(list) == Kind::TemplateArgList).then_some(())?;
+    tree.left(list)
+}

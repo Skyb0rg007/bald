@@ -1,0 +1,250 @@
+//! Expressions: template arguments, `decltype`, array bounds and literals.
+
+use bald_itanium_demangle_ast::{Id, Kind, NULLPTR, operator_info};
+use bald_itanium_demangle_parse::{Parser, R};
+
+use crate::mangled_name;
+
+pub(crate) fn expression(p: &mut Parser<'_>) -> R<Id> {
+    let was_expression = p.is_expression;
+    p.is_expression = true;
+    let ret = expression_1(p);
+    p.is_expression = was_expression;
+    ret
+}
+
+pub(crate) fn expression_1(p: &mut Parser<'_>) -> R<Id> {
+    p.enter()?;
+    let result = expression_2(p);
+    p.leave(result)
+}
+
+fn expression_2(p: &mut Parser<'_>) -> R<Id> {
+    let (c, next) = (p.peek(), p.peek_next());
+    match (c, next) {
+        (b'L', _) => expr_primary(p),
+        (b'T', _) => p.template_param(),
+        (b's', b'r') => unresolved_name(p),
+        (b's', b'p') => {
+            p.pos += 2;
+            let e = expression_1(p)?;
+            Some(p.add(Kind::PackExpansion, Some(e), None))
+        }
+        (b'f', b'p') => {
+            p.pos += 2;
+            let index = if p.check(b'T') {
+                0
+            } else {
+                p.compact_number()?.checked_add(1)?
+            };
+            Some(p.numbered(Kind::FunctionParam, None, index))
+        }
+        (b'0'..=b'9', _) | (b'o', b'n') => {
+            if c == b'o' {
+                p.pos += 2;
+            }
+            let name = p.unqualified_name(None)?;
+            if p.peek() == b'I' {
+                let args = p.template_args()?;
+                return Some(p.add(Kind::Template, Some(name), Some(args)));
+            }
+            Some(name)
+        }
+        (b'i' | b't', b'l') => {
+            p.pos += 2;
+            let ty = if c == b't' { Some(p.ty()?) } else { None };
+            if p.peek() == 0 || p.peek_next() == 0 {
+                return None;
+            }
+            let list = exprlist(p, b'E')?;
+            Some(p.add(Kind::InitializerList, ty, Some(list)))
+        }
+        _ => operator_expression(p),
+    }
+}
+
+/// `sr`: `A::x` was once `sr1A1x` and is now `sr1AE1x`. The new
+/// spelling is tried first; [`crate::parse`] retries with the old one if
+/// the name then fails to parse, as libiberty does.
+fn unresolved_name(p: &mut Parser<'_>) -> R<Id> {
+    p.pos += 2;
+    let c = p.peek();
+    let scope = if p.unresolved_state != 0
+        && (c.is_ascii_digit() || c.is_ascii_lowercase() || matches!(c, b'C' | b'U' | b'L'))
+    {
+        p.unresolved_state = -1;
+        // libiberty goes on without a scope when the prefix fails.
+        let prefix = p.prefix(false);
+        p.check(b'E');
+        prefix
+    } else {
+        p.ty()
+    };
+    let mut name = p.unqualified_name(scope)?;
+    if p.peek() == b'I' {
+        let args = p.template_args()?;
+        name = p.add(Kind::Template, Some(name), Some(args));
+    }
+    Some(name)
+}
+
+fn operator_expression(p: &mut Parser<'_>) -> R<Id> {
+    let op = p.operator_name()?;
+    let node = *p.tree.node(op);
+    let code = (node.kind == Kind::Operator).then(|| operator_info(node.num).0);
+    if code == Some("st") {
+        let ty = p.ty()?;
+        return Some(p.add(Kind::Unary, Some(op), Some(ty)));
+    }
+    let args = match node.kind {
+        Kind::Operator => operator_info(node.num).2,
+        Kind::ExtendedOperator => node.num as u8,
+        Kind::Cast => 1,
+        _ => return None,
+    };
+    match args {
+        0 => Some(p.add(Kind::Nullary, Some(op), None)),
+        1 => {
+            // pp_ and mm_ are the prefix spellings.
+            let suffix = matches!(code, Some("pp" | "mm")) && !p.check(b'_');
+            let operand = if node.kind == Kind::Cast && p.check(b'_') {
+                exprlist(p, b'E')?
+            } else if code == Some("sP") {
+                template_args_1(p)?
+            } else {
+                expression_1(p)?
+            };
+            let operand = if suffix {
+                p.add(Kind::BinaryArgs, Some(operand), Some(operand))
+            } else {
+                operand
+            };
+            Some(p.add(Kind::Unary, Some(op), Some(operand)))
+        }
+        2 => {
+            let code = code?;
+            let left = if matches!(code, "dc" | "sc" | "cc" | "rc") {
+                p.ty()?
+            } else if code.starts_with('f') {
+                p.operator_name()?
+            } else if code == "di" {
+                p.unqualified_name(None)?
+            } else {
+                expression_1(p)?
+            };
+            let right = if code == "cl" {
+                exprlist(p, b'E')?
+            } else if matches!(code, "dt" | "pt") {
+                let (c, next) = (p.peek(), p.peek_next());
+                if (c == b'g' && next == b's') || (c == b's' && next == b'r') {
+                    expression_1(p)?
+                } else {
+                    let mut name = p.unqualified_name(None)?;
+                    if p.peek() == b'I' {
+                        let args = p.template_args()?;
+                        name = p.add(Kind::Template, Some(name), Some(args));
+                    }
+                    name
+                }
+            } else {
+                expression_1(p)?
+            };
+            let args = p.add(Kind::BinaryArgs, Some(left), Some(right));
+            Some(p.add(Kind::Binary, Some(op), Some(args)))
+        }
+        3 => {
+            let code = code?;
+            let (first, second, third);
+            if matches!(code, "qu" | "dX") {
+                first = Some(expression_1(p)?);
+                second = Some(expression_1(p)?);
+                third = Some(expression_1(p)?);
+            } else if code.starts_with('f') {
+                first = Some(p.operator_name()?);
+                second = Some(expression_1(p)?);
+                third = Some(expression_1(p)?);
+            } else if matches!(code, "nw" | "na") {
+                first = Some(exprlist(p, b'_')?);
+                second = Some(p.ty()?);
+                third = if p.check(b'E') {
+                    None
+                } else if p.peek() == b'p' && p.peek_next() == b'i' {
+                    p.pos += 2;
+                    Some(exprlist(p, b'E')?)
+                } else if p.peek() == b'i' && p.peek_next() == b'l' {
+                    Some(expression_1(p)?)
+                } else {
+                    return None;
+                };
+            } else {
+                return None;
+            }
+            let arg2 = p.add(Kind::TrinaryArg2, second, third);
+            let arg1 = p.add(Kind::TrinaryArg1, first, Some(arg2));
+            Some(p.add(Kind::Trinary, Some(op), Some(arg1)))
+        }
+        _ => None,
+    }
+}
+
+/// Template arguments without the opening `I`, for `sP`.
+fn template_args_1(p: &mut Parser<'_>) -> R<Id> {
+    if p.check(b'E') {
+        return Some(p.add(Kind::TemplateArgList, None, None));
+    }
+    let mut args = Vec::new();
+    loop {
+        args.push(p.template_arg()?);
+        if p.check(b'E') {
+            break;
+        }
+    }
+    Some(p.list(Kind::TemplateArgList, args))
+}
+
+fn exprlist(p: &mut Parser<'_>, terminator: u8) -> R<Id> {
+    if p.check(terminator) {
+        return Some(p.add(Kind::ArgList, None, None));
+    }
+    let mut items = Vec::new();
+    loop {
+        items.push(expression_1(p)?);
+        if p.check(terminator) {
+            break;
+        }
+    }
+    Some(p.list(Kind::ArgList, items))
+}
+
+pub(crate) fn expr_primary(p: &mut Parser<'_>) -> R<Id> {
+    if !p.check(b'L') {
+        return None;
+    }
+    let ret = if matches!(p.peek(), b'_' | b'Z') {
+        mangled_name(p, false)?
+    } else {
+        let ty = p.ty()?;
+        let node = *p.tree.node(ty);
+        if node.kind == Kind::Builtin && node.num == NULLPTR && p.check(b'E') {
+            return Some(ty);
+        }
+        let kind = if p.check(b'n') {
+            Kind::LiteralNeg
+        } else {
+            Kind::Literal
+        };
+        let start = p.pos;
+        while p.peek() != b'E' {
+            if p.peek() == 0 {
+                return None;
+            }
+            p.pos += 1;
+        }
+        if p.pos == start {
+            return None;
+        }
+        let value = p.name_from(start, p.pos - start);
+        p.add(kind, Some(ty), Some(value))
+    };
+    p.check(b'E').then_some(ret)
+}

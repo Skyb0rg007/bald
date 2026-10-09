@@ -1,0 +1,10 @@
+[package]
+name = "bald-itanium-demangle-parse"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-itanium-demangle-ast = { path = "../bald-itanium-demangle-ast" }
+
+[lints]
+workspace = true

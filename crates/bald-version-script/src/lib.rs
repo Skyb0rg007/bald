@@ -441,15 +441,13 @@ impl VersionScript {
         Some((!hidden).then_some(ExportVersion::Node(index)))
     }
 
-    /// The text `extern "C++"` patterns match: the demangled name, or the
+    /// The text `extern "C++"` patterns match: the demangled name, spelled as
+    /// GNU ld's libiberty spells it (`vtable for A`, `std::string`), or the
     /// name itself when it does not demangle (GNU ld and lld both fall back,
     /// so `extern "C++" { main; }` matches `main`).
     fn demangle(&self, name: &[u8]) -> Option<Vec<u8>> {
         self.has_cpp.then(|| {
-            cpp_demangle::Symbol::new(name)
-                .ok()
-                .and_then(|symbol| symbol.demangle().ok())
-                .map_or_else(|| name.to_vec(), String::into_bytes)
+            bald_itanium_demangle::demangle(name).map_or_else(|| name.to_vec(), String::into_bytes)
         })
     }
 

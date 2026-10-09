@@ -8,7 +8,7 @@ bald-error = { path = "../bald-error" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 memchr.workspace = true
 rustc-hash.workspace = true
-cpp_demangle.workspace = true
+bald-itanium-demangle = { path = "../bald-itanium-demangle" }
 
 [lints]
 workspace = true

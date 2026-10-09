@@ -1,0 +1,7 @@
+[package]
+name = "bald-itanium-demangle-ast"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true

@@ -206,3 +206,36 @@ fn extern_cpp_patterns_fall_back_to_names_that_do_not_demangle() {
         "GLOBAL main_api@@V"
     );
 }
+
+#[test]
+fn extern_cpp_patterns_match_libiberty_special_names() {
+    if !versioning_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let source = "namespace ns {\n\
+        struct A { virtual ~A(); virtual int f(); };\n\
+        struct B : virtual A { int f() override; };\n\
+        struct C { virtual int g(); };\n\
+        struct D : C, A { int f() override; };\n\
+        A::~A() {}\n\
+        int A::f() { return 1; }\n\
+        int B::f() { return 2; }\n\
+        int C::g() { return 3; }\n\
+        int D::f() { return 4; }\n\
+        }\n\
+        int helper() { return 0; }\n";
+    // Spelled as GNU ld's demangler spells them (`vtable for X`, not
+    // `{vtable(X)}`), so GNU ld exports exactly these.
+    let script = "V1 { global: extern \"C++\" {\n\
+        \"vtable for ns::A\"; \"typeinfo for ns::A\"; \"typeinfo name for ns::A\";\n\
+        \"VTT for ns::B\"; \"virtual thunk to ns::B::f()\";\n\
+        \"non-virtual thunk to ns::D::f()\"; ns::A::*;\n\
+        }; local: *; };\n";
+    assert_eq!(
+        link_versioned(&t, "special.cc", source, script, &[]).unwrap(),
+        "GLOBAL _ZN2ns1A1fEv@@V1\nGLOBAL _ZN2ns1AD0Ev@@V1\nGLOBAL _ZN2ns1AD1Ev@@V1\n\
+         GLOBAL _ZN2ns1AD2Ev@@V1\nGLOBAL _ZThn8_N2ns1D1fEv@@V1\nGLOBAL _ZTv0_n32_N2ns1B1fEv@@V1\n\
+         WEAK _ZTIN2ns1AE@@V1\nWEAK _ZTSN2ns1AE@@V1\nWEAK _ZTTN2ns1BE@@V1\nWEAK _ZTVN2ns1AE@@V1"
+    );
+}

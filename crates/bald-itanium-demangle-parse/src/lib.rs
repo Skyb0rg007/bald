@@ -1,0 +1,979 @@
+//! Itanium C++ names and types, parsed into a [`Tree`] following GNU
+//! libiberty's grammar decisions (which component each production makes,
+//! and which become substitution candidates) so that printing it spells
+//! the name as GNU ld does. Expressions and special names, which recurse
+//! back into these, are `bald-itanium-demangle-expr`'s, reached through
+//! [`Hooks`].
+
+use bald_itanium_demangle_ast::{
+    BFLOAT16, CHAR8, DECIMAL32, FLOAT_N, HALF, Id, Kind, NULLPTR, Node, STANDARD_SUBSTITUTIONS,
+    Text, Tree, operator,
+};
+
+/// Deeper nesting than this is refused rather than risking the stack.
+const MAX_DEPTH: u32 = 256;
+
+/// The productions `bald-itanium-demangle-expr` supplies: expressions call
+/// back into types and names, so the grammar spans the two crates.
+pub struct Hooks {
+    pub expression: fn(&mut Parser<'_>) -> R<Id>,
+    pub expr_primary: fn(&mut Parser<'_>) -> R<Id>,
+    pub special_name: fn(&mut Parser<'_>) -> R<Id>,
+}
+
+pub struct Parser<'a> {
+    pub tree: Tree<'a>,
+    pub pos: usize,
+    subs: Vec<Id>,
+    last_name: Option<Id>,
+    pub is_expression: bool,
+    is_conversion: bool,
+    /// 1 to try `sr`'s current spelling, -1 once tried, 0 for the old one.
+    pub unresolved_state: i8,
+    hooks: Hooks,
+    depth: u32,
+}
+
+/// The parse failed; the name is not demangled.
+pub type R<T> = Option<T>;
+
+impl<'a> Parser<'a> {
+    pub fn new(input: &'a [u8], unresolved_state: i8, hooks: Hooks) -> Parser<'a> {
+        Parser {
+            tree: Tree::new(input),
+            pos: 0,
+            subs: Vec::new(),
+            last_name: None,
+            is_expression: false,
+            is_conversion: false,
+            unresolved_state,
+            depth: 0,
+            hooks,
+        }
+    }
+
+    pub fn expression(&mut self) -> R<Id> {
+        (self.hooks.expression)(self)
+    }
+
+    pub fn expr_primary(&mut self) -> R<Id> {
+        (self.hooks.expr_primary)(self)
+    }
+
+    pub fn rest(&self) -> &'a [u8] {
+        &self.tree.input[self.pos.min(self.tree.input.len())..]
+    }
+
+    pub fn peek(&self) -> u8 {
+        self.tree.input.get(self.pos).copied().unwrap_or(0)
+    }
+
+    pub fn peek_next(&self) -> u8 {
+        if self.peek() == 0 {
+            return 0;
+        }
+        self.tree.input.get(self.pos + 1).copied().unwrap_or(0)
+    }
+
+    /// Take the next byte; 0 at the end, which stays put.
+    pub fn bump(&mut self) -> u8 {
+        let c = self.peek();
+        if c != 0 {
+            self.pos += 1;
+        }
+        c
+    }
+
+    pub fn check(&mut self, c: u8) -> bool {
+        if self.peek() == c {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn add(&mut self, kind: Kind, left: Option<Id>, right: Option<Id>) -> Id {
+        self.tree.add(kind, left, right)
+    }
+
+    pub fn name_from(&mut self, start: usize, len: usize) -> Id {
+        self.tree.push(Node {
+            kind: Kind::Name,
+            left: None,
+            right: None,
+            num: 0,
+            text: Text::Input(start as u32, len as u32),
+        })
+    }
+
+    pub fn static_name(&mut self, kind: Kind, text: &'static str) -> Id {
+        self.tree.push(Node {
+            kind,
+            left: None,
+            right: None,
+            num: 0,
+            text: Text::Static(text),
+        })
+    }
+
+    pub fn numbered(&mut self, kind: Kind, left: Option<Id>, num: i64) -> Id {
+        self.tree.push(Node {
+            kind,
+            left,
+            right: None,
+            num,
+            text: Text::None,
+        })
+    }
+
+    fn add_substitution(&mut self, id: Id) {
+        self.subs.push(id);
+    }
+
+    /// Guard a recursive production against runaway nesting.
+    pub fn enter(&mut self) -> R<()> {
+        self.depth += 1;
+        (self.depth <= MAX_DEPTH).then_some(())
+    }
+
+    pub fn leave<T>(&mut self, value: R<T>) -> R<T> {
+        self.depth -= 1;
+        value
+    }
+
+    pub fn encoding(&mut self, top_level: bool) -> R<Id> {
+        self.enter()?;
+        let result = self.encoding_inner(top_level);
+        self.leave(result)
+    }
+
+    fn encoding_inner(&mut self, top_level: bool) -> R<Id> {
+        if matches!(self.peek(), b'G' | b'T') {
+            return (self.hooks.special_name)(self);
+        }
+        let name = self.name()?;
+        if matches!(self.peek(), 0 | b'E') {
+            return Some(name);
+        }
+        let function = self.bare_function_type(self.has_return_type(name))?;
+        // A local name's own return type would read as the enclosing one's.
+        if !top_level
+            && self.tree.kind(name) == Kind::LocalName
+            && self.tree.kind(function) == Kind::FunctionType
+        {
+            self.tree.node_mut(function).left = None;
+        }
+        Some(self.add(Kind::TypedName, Some(name), Some(function)))
+    }
+
+    fn has_return_type(&self, id: Id) -> bool {
+        match self.tree.kind(id) {
+            Kind::LocalName => self.tree.right(id).is_some_and(|r| self.has_return_type(r)),
+            Kind::Template => self
+                .tree
+                .left(id)
+                .is_some_and(|l| !self.is_ctor_dtor_or_conversion(l)),
+            kind if kind.is_function_qualifier() => {
+                self.tree.left(id).is_some_and(|l| self.has_return_type(l))
+            }
+            _ => false,
+        }
+    }
+
+    fn is_ctor_dtor_or_conversion(&self, id: Id) -> bool {
+        match self.tree.kind(id) {
+            Kind::QualName | Kind::LocalName => self
+                .tree
+                .right(id)
+                .is_some_and(|r| self.is_ctor_dtor_or_conversion(r)),
+            Kind::Ctor | Kind::Dtor | Kind::Conversion => true,
+            _ => false,
+        }
+    }
+
+    pub fn name(&mut self) -> R<Id> {
+        self.enter()?;
+        let result = self.name_inner();
+        self.leave(result)
+    }
+
+    fn name_inner(&mut self) -> R<Id> {
+        match self.peek() {
+            b'N' => self.nested_name(),
+            b'Z' => self.local_name(),
+            b'U' => self.unqualified_name(None),
+            b'S' => {
+                let (dc, subst) = if self.peek_next() != b't' {
+                    (self.substitution(false)?, true)
+                } else {
+                    self.pos += 2;
+                    let std = self.static_name(Kind::Name, "std");
+                    (self.unqualified_name(Some(std))?, false)
+                };
+                if self.peek() != b'I' {
+                    return Some(dc);
+                }
+                if !subst {
+                    self.add_substitution(dc);
+                }
+                let args = self.template_args()?;
+                Some(self.add(Kind::Template, Some(dc), Some(args)))
+            }
+            _ => {
+                let dc = self.unqualified_name(None)?;
+                if self.peek() != b'I' {
+                    return Some(dc);
+                }
+                self.add_substitution(dc);
+                let args = self.template_args()?;
+                Some(self.add(Kind::Template, Some(dc), Some(args)))
+            }
+        }
+    }
+
+    fn nested_name(&mut self) -> R<Id> {
+        if !self.check(b'N') {
+            return None;
+        }
+        let qualifiers = self.cv_qualifiers(true)?;
+        let ref_qualifier = self.ref_qualifier_kind();
+        let prefix = self.prefix(true)?;
+        let mut ret = self.wrap(qualifiers, prefix);
+        if let Some(kind) = ref_qualifier {
+            ret = self.add(kind, Some(ret), None);
+        }
+        self.check(b'E').then_some(ret)
+    }
+
+    /// Wrap `inner` in the qualifier chain `qualifiers`, outermost first.
+    pub fn wrap(&mut self, qualifiers: Vec<(Kind, Option<Id>)>, inner: Id) -> Id {
+        let mut ret = inner;
+        for (kind, right) in qualifiers.into_iter().rev() {
+            ret = self.add(kind, Some(ret), right);
+        }
+        ret
+    }
+
+    fn ref_qualifier_kind(&mut self) -> Option<Kind> {
+        let kind = match self.peek() {
+            b'R' => Kind::ReferenceThis,
+            b'O' => Kind::RvalueReferenceThis,
+            _ => return None,
+        };
+        self.pos += 1;
+        Some(kind)
+    }
+
+    /// `[r] [V] [K]` and the `D` qualifiers, outermost first.
+    pub fn cv_qualifiers(&mut self, member_fn: bool) -> R<Vec<(Kind, Option<Id>)>> {
+        let mut out = Vec::new();
+        loop {
+            let c = self.peek();
+            let kind_and_right = match c {
+                b'r' | b'V' | b'K' => {
+                    self.pos += 1;
+                    let kind = match (c, member_fn) {
+                        (b'r', false) => Kind::Restrict,
+                        (b'r', true) => Kind::RestrictThis,
+                        (b'V', false) => Kind::Volatile,
+                        (b'V', true) => Kind::VolatileThis,
+                        (b'K', false) => Kind::Const,
+                        _ => Kind::ConstThis,
+                    };
+                    (kind, None)
+                }
+                b'D' if matches!(self.peek_next(), b'x' | b'o' | b'O' | b'w') => {
+                    self.pos += 1;
+                    match self.bump() {
+                        b'x' => (Kind::TransactionSafe, None),
+                        b'o' => (Kind::Noexcept, None),
+                        b'O' => {
+                            let e = self.expression()?;
+                            if !self.check(b'E') {
+                                return None;
+                            }
+                            (Kind::Noexcept, Some(e))
+                        }
+                        _ => {
+                            let list = self.parmlist()?;
+                            if !self.check(b'E') {
+                                return None;
+                            }
+                            (Kind::ThrowSpec, Some(list))
+                        }
+                    }
+                }
+                _ => break,
+            };
+            out.push(kind_and_right);
+        }
+        if !member_fn && self.peek() == b'F' {
+            for (kind, _) in &mut out {
+                *kind = match *kind {
+                    Kind::Restrict => Kind::RestrictThis,
+                    Kind::Volatile => Kind::VolatileThis,
+                    Kind::Const => Kind::ConstThis,
+                    other => other,
+                };
+            }
+        }
+        Some(out)
+    }
+
+    pub fn prefix(&mut self, substable: bool) -> R<Id> {
+        let mut ret: Option<Id> = None;
+        loop {
+            let c = self.peek();
+            if c == 0 {
+                return None;
+            }
+            if c == b'D' && matches!(self.peek_next(), b'T' | b't') {
+                if ret.is_some() {
+                    return None;
+                }
+                ret = Some(self.ty()?);
+            } else if c == b'I' {
+                let left = ret?;
+                let args = self.template_args()?;
+                ret = Some(self.add(Kind::Template, Some(left), Some(args)));
+            } else if c == b'T' {
+                if ret.is_some() {
+                    return None;
+                }
+                ret = Some(self.template_param()?);
+            } else if c == b'M' {
+                self.pos += 1;
+                continue;
+            } else if c == b'S' {
+                if ret.is_some() {
+                    return None;
+                }
+                ret = Some(self.substitution(true)?);
+                continue;
+            } else {
+                ret = Some(self.unqualified_name(ret)?);
+            }
+            if self.peek() == b'E' {
+                break;
+            }
+            if substable {
+                self.add_substitution(ret?);
+            }
+        }
+        ret
+    }
+
+    pub fn unqualified_name(&mut self, scope: Option<Id>) -> R<Id> {
+        let friend = self.check(b'F');
+        let c = self.peek();
+        let mut ret = if c.is_ascii_digit() {
+            self.source_name()?
+        } else if c.is_ascii_lowercase() {
+            let was_expression = self.is_expression;
+            if c == b'o' && self.peek_next() == b'n' {
+                self.pos += 2;
+                self.is_expression = false;
+            }
+            let op = self.operator_name();
+            self.is_expression = was_expression;
+            let op = op?;
+            if self.tree.kind(op) == Kind::Operator
+                && bald_itanium_demangle_ast::operator_info(self.tree.node(op).num).0 == "li"
+            {
+                let name = self.source_name()?;
+                self.add(Kind::Unary, Some(op), Some(name))
+            } else {
+                op
+            }
+        } else if c == b'D' && self.peek_next() == b'C' {
+            self.pos += 2;
+            let mut list: Option<Id> = None;
+            let mut names = Vec::new();
+            loop {
+                names.push(self.source_name()?);
+                if self.check(b'E') {
+                    break;
+                }
+            }
+            for name in names.into_iter().rev() {
+                list = Some(self.add(Kind::ArgList, Some(name), list));
+            }
+            self.add(Kind::StructuredBinding, list, None)
+        } else if c == b'C' || c == b'D' {
+            self.ctor_dtor_name()?
+        } else if c == b'L' {
+            self.pos += 1;
+            let name = self.source_name()?;
+            self.discriminator()?;
+            name
+        } else if c == b'U' {
+            match self.peek_next() {
+                b'l' => self.lambda()?,
+                b't' => self.unnamed_type()?,
+                _ => return None,
+            }
+        } else {
+            return None;
+        };
+        if friend {
+            ret = self.add(Kind::Friend, Some(ret), None);
+        }
+        if self.peek() == b'B' {
+            ret = self.abi_tags(ret)?;
+        }
+        Some(match scope {
+            Some(scope) => self.add(Kind::QualName, Some(scope), Some(ret)),
+            None => ret,
+        })
+    }
+
+    fn abi_tags(&mut self, mut dc: Id) -> R<Id> {
+        let hold = self.last_name;
+        while self.check(b'B') {
+            let tag = self.source_name()?;
+            dc = self.add(Kind::TaggedName, Some(dc), Some(tag));
+        }
+        self.last_name = hold;
+        Some(dc)
+    }
+
+    fn source_name(&mut self) -> R<Id> {
+        let len = self.number()?;
+        if len <= 0 {
+            return None;
+        }
+        let ret = self.identifier(len as usize)?;
+        self.last_name = Some(ret);
+        Some(ret)
+    }
+
+    fn identifier(&mut self, len: usize) -> R<Id> {
+        let start = self.pos;
+        if self.tree.input.len() - start < len {
+            return None;
+        }
+        self.pos += len;
+        let name = &self.tree.input[start..start + len];
+        if len >= 10
+            && name.starts_with(b"_GLOBAL_")
+            && matches!(name[8], b'.' | b'_' | b'$')
+            && name[9] == b'N'
+        {
+            return Some(self.static_name(Kind::Name, "(anonymous namespace)"));
+        }
+        Some(self.name_from(start, len))
+    }
+
+    /// `[n] <digits>`, 0 when there are no digits (libiberty's rule), and a
+    /// failure past `i32::MAX`.
+    pub fn number(&mut self) -> R<i64> {
+        let negative = self.check(b'n');
+        let mut value: i64 = 0;
+        while self.peek().is_ascii_digit() {
+            value = value * 10 + i64::from(self.bump() - b'0');
+            if value > i64::from(i32::MAX) {
+                return None;
+            }
+        }
+        Some(if negative { -value } else { value })
+    }
+
+    pub fn compact_number(&mut self) -> R<i64> {
+        let num = match self.peek() {
+            b'_' => 0,
+            b'n' => return None,
+            _ => self.number()?.checked_add(1)?,
+        };
+        (num >= 0 && self.check(b'_')).then_some(num)
+    }
+
+    fn discriminator(&mut self) -> R<()> {
+        if self.peek() != b'_' {
+            return Some(());
+        }
+        self.pos += 1;
+        let double = self.check(b'_');
+        let discriminator = self.number()?;
+        if discriminator < 0 || (double && discriminator >= 10 && !self.check(b'_')) {
+            return None;
+        }
+        Some(())
+    }
+
+    fn ctor_dtor_name(&mut self) -> R<Id> {
+        let last = self.last_name;
+        match self.peek() {
+            b'C' => {
+                let inheriting = self.peek_next() == b'I';
+                if inheriting {
+                    self.pos += 1;
+                }
+                if !matches!(self.peek_next(), b'1'..=b'5') {
+                    return None;
+                }
+                self.pos += 2;
+                if inheriting {
+                    self.ty()?;
+                }
+                Some(self.add(Kind::Ctor, Some(last?), None))
+            }
+            b'D' => {
+                if !matches!(self.peek_next(), b'0' | b'1' | b'2' | b'4' | b'5') {
+                    return None;
+                }
+                self.pos += 2;
+                Some(self.add(Kind::Dtor, Some(last?), None))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn operator_name(&mut self) -> R<Id> {
+        let (c1, c2) = (self.bump(), self.bump());
+        if c1 == b'v' && c2.is_ascii_digit() {
+            let name = self.source_name()?;
+            return Some(self.numbered(Kind::ExtendedOperator, Some(name), i64::from(c2 - b'0')));
+        }
+        if c1 == b'c' && c2 == b'v' {
+            let was_conversion = self.is_conversion;
+            self.is_conversion = !self.is_expression;
+            let ty = self.ty();
+            let kind = if self.is_conversion {
+                Kind::Conversion
+            } else {
+                Kind::Cast
+            };
+            self.is_conversion = was_conversion;
+            return Some(self.add(kind, Some(ty?), None));
+        }
+        let index = operator(&[c1, c2])?;
+        Some(self.numbered(Kind::Operator, None, index))
+    }
+
+    fn local_name(&mut self) -> R<Id> {
+        if !self.check(b'Z') {
+            return None;
+        }
+        let function = self.encoding(false)?;
+        if !self.check(b'E') {
+            return None;
+        }
+        let name = if self.peek() == b's' {
+            self.pos += 1;
+            self.discriminator()?;
+            self.static_name(Kind::Name, "string literal")
+        } else {
+            let mut default_arg = None;
+            if self.check(b'd') {
+                default_arg = Some(self.compact_number()?);
+            }
+            let name = self.name()?;
+            if !matches!(self.tree.kind(name), Kind::Lambda | Kind::UnnamedType) {
+                self.discriminator()?;
+            }
+            match default_arg {
+                Some(num) => self.numbered(Kind::DefaultArg, Some(name), num),
+                None => name,
+            }
+        };
+        if self.tree.kind(function) == Kind::TypedName
+            && let Some(ft) = self.tree.right(function)
+            && self.tree.kind(ft) == Kind::FunctionType
+        {
+            self.tree.node_mut(ft).left = None;
+        }
+        Some(self.add(Kind::LocalName, Some(function), Some(name)))
+    }
+
+    fn lambda(&mut self) -> R<Id> {
+        self.pos += 2;
+        let params = self.parmlist()?;
+        if !self.check(b'E') {
+            return None;
+        }
+        let num = self.compact_number()?;
+        // Unlike an unnamed type, a closure type is a candidate only as the
+        // name it ends.
+        Some(self.numbered(Kind::Lambda, Some(params), num))
+    }
+
+    fn unnamed_type(&mut self) -> R<Id> {
+        self.pos += 2;
+        let num = self.compact_number()?;
+        let ret = self.numbered(Kind::UnnamedType, None, num);
+        self.add_substitution(ret);
+        Some(ret)
+    }
+
+    pub fn parmlist(&mut self) -> R<Id> {
+        let mut types = Vec::new();
+        loop {
+            let c = self.peek();
+            if matches!(c, 0 | b'E' | b'.') {
+                break;
+            }
+            if matches!(c, b'R' | b'O') && self.peek_next() == b'E' {
+                break;
+            }
+            types.push(self.ty()?);
+        }
+        if types.is_empty() {
+            return None;
+        }
+        // A lone `void` is an empty parameter list.
+        if types.len() == 1 && self.is_builtin(types[0], b'v') {
+            return Some(self.add(Kind::ArgList, None, None));
+        }
+        Some(self.list(Kind::ArgList, types))
+    }
+
+    pub fn list(&mut self, kind: Kind, items: Vec<Id>) -> Id {
+        let mut list = None;
+        for item in items.into_iter().rev() {
+            list = Some(self.add(kind, Some(item), list));
+        }
+        list.expect("a list has an item")
+    }
+
+    fn is_builtin(&self, id: Id, letter: u8) -> bool {
+        let node = self.tree.node(id);
+        node.kind == Kind::Builtin && node.num == i64::from(letter - b'a')
+    }
+
+    fn bare_function_type(&mut self, mut has_return_type: bool) -> R<Id> {
+        if self.check(b'J') {
+            has_return_type = true;
+        }
+        let ret = if has_return_type {
+            Some(self.ty()?)
+        } else {
+            None
+        };
+        let params = self.parmlist()?;
+        Some(self.add(Kind::FunctionType, ret, Some(params)))
+    }
+
+    fn function_type(&mut self) -> R<Id> {
+        if !self.check(b'F') {
+            return None;
+        }
+        self.check(b'Y');
+        let mut ret = self.bare_function_type(true)?;
+        if let Some(kind) = self.ref_qualifier_kind() {
+            ret = self.add(kind, Some(ret), None);
+        }
+        self.check(b'E').then_some(ret)
+    }
+
+    pub fn ty(&mut self) -> R<Id> {
+        self.enter()?;
+        let result = self.ty_inner();
+        self.leave(result)
+    }
+
+    fn ty_inner(&mut self) -> R<Id> {
+        let c = self.peek();
+        if matches!(c, b'r' | b'V' | b'K')
+            || (c == b'D' && matches!(self.peek_next(), b'x' | b'o' | b'O' | b'w'))
+        {
+            let qualifiers = self.cv_qualifiers(false)?;
+            let inner = if self.peek() == b'F' {
+                self.function_type()?
+            } else {
+                self.ty()?
+            };
+            // A ref-qualifier moves outside the cv-qualifiers, so they print
+            // in the right order.
+            let ret = match self.tree.kind(inner) {
+                Kind::ReferenceThis | Kind::RvalueReferenceThis => {
+                    let function = self.tree.left(inner)?;
+                    let qualified = self.wrap(qualifiers, function);
+                    self.tree.node_mut(inner).left = Some(qualified);
+                    inner
+                }
+                _ => self.wrap(qualifiers, inner),
+            };
+            self.add_substitution(ret);
+            return Some(ret);
+        }
+        let mut can_subst = true;
+        let ret = match c {
+            b'a'..=b'j' | b'l'..=b'o' | b's' | b't' | b'v'..=b'z' => {
+                self.pos += 1;
+                can_subst = false;
+                self.numbered(Kind::Builtin, None, i64::from(c - b'a'))
+            }
+            b'u' => {
+                self.pos += 1;
+                let name = self.source_name()?;
+                self.add(Kind::VendorType, Some(name), None)
+            }
+            b'F' => self.function_type()?,
+            b'0'..=b'9' | b'N' | b'Z' => self.name()?,
+            b'A' => self.array_type()?,
+            b'M' => {
+                self.pos += 1;
+                let class = self.ty()?;
+                let member = self.ty()?;
+                self.add(Kind::PtrmemType, Some(class), Some(member))
+            }
+            b'T' => {
+                let mut ret = self.template_param()?;
+                if self.peek() == b'I' {
+                    if !self.is_conversion {
+                        self.add_substitution(ret);
+                        let args = self.template_args()?;
+                        ret = self.add(Kind::Template, Some(ret), Some(args));
+                    } else {
+                        let (pos, subs, nodes, last) = (
+                            self.pos,
+                            self.subs.len(),
+                            self.tree.nodes.len(),
+                            self.last_name,
+                        );
+                        let args = self.template_args();
+                        if args.is_some() && self.peek() == b'I' {
+                            self.add_substitution(ret);
+                            ret = self.add(Kind::Template, Some(ret), args);
+                        } else {
+                            self.pos = pos;
+                            self.subs.truncate(subs);
+                            self.tree.nodes.truncate(nodes);
+                            self.last_name = last;
+                        }
+                    }
+                }
+                ret
+            }
+            b'S' => {
+                let next = self.peek_next();
+                if next.is_ascii_digit() || next == b'_' || next.is_ascii_uppercase() {
+                    let mut ret = self.substitution(false)?;
+                    if self.peek() == b'I' {
+                        let args = self.template_args()?;
+                        ret = self.add(Kind::Template, Some(ret), Some(args));
+                    } else {
+                        can_subst = false;
+                    }
+                    ret
+                } else {
+                    let ret = self.name()?;
+                    if self.tree.kind(ret) == Kind::SubStd {
+                        can_subst = false;
+                    }
+                    ret
+                }
+            }
+            b'O' | b'P' | b'R' | b'C' | b'G' => {
+                self.pos += 1;
+                let kind = match c {
+                    b'O' => Kind::RvalueReference,
+                    b'P' => Kind::Pointer,
+                    b'R' => Kind::Reference,
+                    b'C' => Kind::Complex,
+                    _ => Kind::Imaginary,
+                };
+                let inner = self.ty()?;
+                self.add(kind, Some(inner), None)
+            }
+            b'U' => {
+                self.pos += 1;
+                let mut qualifier = self.source_name()?;
+                if self.peek() == b'I' {
+                    let args = self.template_args()?;
+                    qualifier = self.add(Kind::Template, Some(qualifier), Some(args));
+                }
+                let inner = self.ty()?;
+                self.add(Kind::VendorTypeQual, Some(inner), Some(qualifier))
+            }
+            b'D' => {
+                self.pos += 1;
+                can_subst = false;
+                let builtin = |p: &mut Self, index: i64| p.numbered(Kind::Builtin, None, index);
+                match self.bump() {
+                    b'T' | b't' => {
+                        let e = self.expression()?;
+                        if self.bump() != b'E' {
+                            return None;
+                        }
+                        can_subst = true;
+                        self.add(Kind::Decltype, Some(e), None)
+                    }
+                    b'p' => {
+                        let inner = self.ty()?;
+                        can_subst = true;
+                        self.add(Kind::PackExpansion, Some(inner), None)
+                    }
+                    b'a' => self.static_name(Kind::Name, "auto"),
+                    b'c' => self.static_name(Kind::Name, "decltype(auto)"),
+                    b'f' => builtin(self, DECIMAL32),
+                    b'd' => builtin(self, DECIMAL32 + 1),
+                    b'e' => builtin(self, DECIMAL32 + 2),
+                    b'h' => builtin(self, HALF),
+                    b'u' => builtin(self, CHAR8),
+                    b's' => builtin(self, CHAR8 + 1),
+                    b'i' => builtin(self, CHAR8 + 2),
+                    b'n' => builtin(self, NULLPTR),
+                    b'F' => {
+                        let n = self.number()?;
+                        if self.peek() == b'b' {
+                            if n != 16 {
+                                return None;
+                            }
+                            self.pos += 1;
+                            builtin(self, BFLOAT16)
+                        } else {
+                            let suffix = match self.bump() {
+                                b'x' => "x",
+                                b'_' => "",
+                                _ => return None,
+                            };
+                            let id = self.numbered(Kind::ExtendedBuiltin, None, n);
+                            self.tree.node_mut(id).text = Text::Static(suffix);
+                            let _ = FLOAT_N;
+                            id
+                        }
+                    }
+                    b'v' => {
+                        can_subst = true;
+                        self.vector_type()?
+                    }
+                    _ => return None,
+                }
+            }
+            // Anything else is a class name, operators and all.
+            _ => self.name()?,
+        };
+        if can_subst {
+            self.add_substitution(ret);
+        }
+        Some(ret)
+    }
+
+    fn array_type(&mut self) -> R<Id> {
+        self.pos += 1;
+        let dim = self.dimension()?;
+        if !self.check(b'_') {
+            return None;
+        }
+        let element = self.ty()?;
+        Some(self.add(Kind::ArrayType, dim, Some(element)))
+    }
+
+    /// An array or vector bound: none, digits, or an expression.
+    fn dimension(&mut self) -> R<Option<Id>> {
+        let c = self.peek();
+        if c == b'_' {
+            return Some(None);
+        }
+        if c.is_ascii_digit() {
+            let start = self.pos;
+            while self.peek().is_ascii_digit() {
+                self.pos += 1;
+            }
+            return Some(Some(self.name_from(start, self.pos - start)));
+        }
+        Some(Some(self.expression()?))
+    }
+
+    fn vector_type(&mut self) -> R<Id> {
+        let dim = if self.check(b'_') {
+            Some(self.expression()?)
+        } else {
+            let n = self.dimension()?;
+            n?;
+            n
+        };
+        if !self.check(b'_') {
+            return None;
+        }
+        let element = self.ty()?;
+        Some(self.add(Kind::VectorType, dim, Some(element)))
+    }
+
+    pub fn template_param(&mut self) -> R<Id> {
+        if !self.check(b'T') {
+            return None;
+        }
+        let index = self.compact_number()?;
+        Some(self.numbered(Kind::TemplateParam, None, index))
+    }
+
+    pub fn template_args(&mut self) -> R<Id> {
+        self.enter()?;
+        let result = self.template_args_inner();
+        self.leave(result)
+    }
+
+    fn template_args_inner(&mut self) -> R<Id> {
+        let hold = self.last_name;
+        if !matches!(self.peek(), b'I' | b'J') {
+            return None;
+        }
+        self.pos += 1;
+        if self.check(b'E') {
+            return Some(self.add(Kind::TemplateArgList, None, None));
+        }
+        let mut args = Vec::new();
+        loop {
+            args.push(self.template_arg()?);
+            if self.check(b'E') {
+                break;
+            }
+        }
+        self.last_name = hold;
+        Some(self.list(Kind::TemplateArgList, args))
+    }
+
+    pub fn template_arg(&mut self) -> R<Id> {
+        match self.peek() {
+            b'X' => {
+                self.pos += 1;
+                let e = self.expression()?;
+                self.check(b'E').then_some(e)
+            }
+            b'L' => self.expr_primary(),
+            b'I' | b'J' => self.template_args(),
+            _ => self.ty(),
+        }
+    }
+
+    fn substitution(&mut self, prefix: bool) -> R<Id> {
+        if !self.check(b'S') {
+            return None;
+        }
+        let c = self.bump();
+        if c == b'_' || c.is_ascii_digit() || c.is_ascii_uppercase() {
+            let mut id: usize = 0;
+            if c != b'_' {
+                let mut c = c;
+                loop {
+                    let digit = match c {
+                        b'0'..=b'9' => c - b'0',
+                        b'A'..=b'Z' => c - b'A' + 10,
+                        _ => return None,
+                    };
+                    id = id.checked_mul(36)?.checked_add(usize::from(digit))?;
+                    c = self.bump();
+                    if c == b'_' {
+                        break;
+                    }
+                }
+                id += 1;
+            }
+            return self.subs.get(id).copied();
+        }
+        let verbose = prefix && matches!(self.peek(), b'C' | b'D');
+        let &(_, simple, full, last) = STANDARD_SUBSTITUTIONS.iter().find(|s| s.0 == c)?;
+        if !last.is_empty() {
+            self.last_name = Some(self.static_name(Kind::SubStd, last));
+        }
+        let mut dc = self.static_name(Kind::SubStd, if verbose { full } else { simple });
+        if self.peek() == b'B' {
+            dc = self.abi_tags(dc)?;
+            self.add_substitution(dc);
+        }
+        Some(dc)
+    }
+}

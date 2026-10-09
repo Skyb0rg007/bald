@@ -1,0 +1,15 @@
+[package]
+name = "bald-itanium-demangle"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-itanium-demangle-ast = { path = "../bald-itanium-demangle-ast" }
+bald-itanium-demangle-expr = { path = "../bald-itanium-demangle-expr" }
+bald-itanium-demangle-print = { path = "../bald-itanium-demangle-print" }
+
+[dev-dependencies]
+ruzstd.workspace = true
+
+[lints]
+workspace = true

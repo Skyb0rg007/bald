@@ -1,0 +1,223 @@
+//! The Itanium grammar's expressions, special names and entry point, on top
+//! of `bald-itanium-demangle-parse`'s names and types: which components each
+//! production makes follows GNU libiberty, so the printed name matches GNU
+//! ld's.
+
+mod expr;
+
+use bald_itanium_demangle_ast::{Id, Kind, Tree};
+use bald_itanium_demangle_parse::{Hooks, Parser, R};
+
+use expr::{expr_primary, expression};
+
+/// Parse `name` (a whole symbol: `_Z...`, or GNU's `_GLOBAL_[._$][ID]_`
+/// constructor and destructor names). Returns the tree and its root.
+pub fn parse(name: &[u8]) -> Option<(Tree<'_>, Id)> {
+    match parse_with(name, 1) {
+        Ok(parsed) => Some(parsed),
+        Err(-1) => parse_with(name, 0).ok(),
+        Err(_) => None,
+    }
+}
+
+/// One attempt; a failure reports whether `sr`'s new spelling was tried.
+fn parse_with(name: &[u8], unresolved_state: i8) -> Result<(Tree<'_>, Id), i8> {
+    let hooks = Hooks {
+        expression,
+        expr_primary,
+        special_name,
+    };
+    let mut p = Parser::new(name, unresolved_state, hooks);
+    let root = root(&mut p);
+    match root {
+        Some(root) if p.pos == name.len() => Ok((p.tree, root)),
+        _ => Err(p.unresolved_state),
+    }
+}
+
+fn root(p: &mut Parser<'_>) -> R<Id> {
+    let name = p.tree.input;
+    if name.starts_with(b"_Z") {
+        return mangled_name(p, true);
+    }
+    if !(name.len() > 10
+        && name.starts_with(b"_GLOBAL_")
+        && matches!(name[8], b'.' | b'_' | b'$')
+        && matches!(name[9], b'D' | b'I')
+        && name[10] == b'_')
+    {
+        return None;
+    }
+    let kind = if name[9] == b'I' {
+        Kind::GlobalConstructors
+    } else {
+        Kind::GlobalDestructors
+    };
+    p.pos = 11;
+    let inner = if p.rest().starts_with(b"_Z") {
+        mangled_name(p, false)?
+    } else {
+        let start = p.pos;
+        if start == name.len() {
+            return None;
+        }
+        p.pos = name.len();
+        p.name_from(start, name.len() - start)
+    };
+    Some(p.tree.add(kind, Some(inner), None))
+}
+
+pub(crate) fn mangled_name(p: &mut Parser<'_>, top_level: bool) -> R<Id> {
+    // A nested `L_Z...E` literal may drop the underscore (old G++).
+    if !p.check(b'_') && top_level {
+        return None;
+    }
+    if !p.check(b'Z') {
+        return None;
+    }
+    let mut encoding = p.encoding(top_level)?;
+    if top_level {
+        while p.peek() == b'.'
+            && (p.peek_next().is_ascii_lowercase()
+                || p.peek_next() == b'_'
+                || p.peek_next().is_ascii_digit())
+        {
+            encoding = clone_suffix(p, encoding);
+        }
+    }
+    Some(encoding)
+}
+
+fn clone_suffix(p: &mut Parser<'_>, encoding: Id) -> Id {
+    let input = p.tree.input;
+    let start = p.pos;
+    let mut end = start;
+    let at = |i: usize| input.get(i).copied().unwrap_or(0);
+    if at(end) == b'.'
+        && (at(end + 1).is_ascii_lowercase() || at(end + 1).is_ascii_digit() || at(end + 1) == b'_')
+    {
+        end += 2;
+        while at(end).is_ascii_lowercase() || at(end).is_ascii_digit() || at(end) == b'_' {
+            end += 1;
+        }
+    }
+    while at(end) == b'.' && at(end + 1).is_ascii_digit() {
+        end += 2;
+        while at(end).is_ascii_digit() {
+            end += 1;
+        }
+    }
+    p.pos = end;
+    let suffix = p.name_from(start, end - start);
+    p.add(Kind::Clone, Some(encoding), Some(suffix))
+}
+
+fn special_name(p: &mut Parser<'_>) -> R<Id> {
+    let (kind, c) = (p.bump(), p.bump());
+    let unary =
+        |p: &mut Parser<'_>, kind: Kind, operand: R<Id>| Some(p.add(kind, Some(operand?), None));
+    match (kind, c) {
+        (b'T', b'V') => {
+            let t = p.ty();
+            unary(p, Kind::Vtable, t)
+        }
+        (b'T', b'T') => {
+            let t = p.ty();
+            unary(p, Kind::Vtt, t)
+        }
+        (b'T', b'I') => {
+            let t = p.ty();
+            unary(p, Kind::Typeinfo, t)
+        }
+        (b'T', b'S') => {
+            let t = p.ty();
+            unary(p, Kind::TypeinfoName, t)
+        }
+        (b'T', b'F') => {
+            let t = p.ty();
+            unary(p, Kind::TypeinfoFn, t)
+        }
+        (b'T', b'J') => {
+            let t = p.ty();
+            unary(p, Kind::JavaClass, t)
+        }
+        (b'T', b'h') => {
+            call_offset(p, b'h')?;
+            let e = p.encoding(false);
+            unary(p, Kind::Thunk, e)
+        }
+        (b'T', b'v') => {
+            call_offset(p, b'v')?;
+            let e = p.encoding(false);
+            unary(p, Kind::VirtualThunk, e)
+        }
+        (b'T', b'c') => {
+            call_offset(p, 0)?;
+            call_offset(p, 0)?;
+            let e = p.encoding(false);
+            unary(p, Kind::CovariantThunk, e)
+        }
+        (b'T', b'C') => {
+            let derived = p.ty()?;
+            if p.number()? < 0 || !p.check(b'_') {
+                return None;
+            }
+            let base = p.ty()?;
+            Some(p.add(Kind::ConstructionVtable, Some(base), Some(derived)))
+        }
+        (b'T', b'H') => {
+            let n = p.name();
+            unary(p, Kind::TlsInit, n)
+        }
+        (b'T', b'W') => {
+            let n = p.name();
+            unary(p, Kind::TlsWrapper, n)
+        }
+        (b'T', b'A') => {
+            let a = p.template_arg();
+            unary(p, Kind::TparmObj, a)
+        }
+        (b'G', b'V') => {
+            let n = p.name();
+            unary(p, Kind::Guard, n)
+        }
+        (b'G', b'R') => {
+            let name = p.name()?;
+            let n = p.number()?;
+            let number = p.numbered(Kind::Number, None, n);
+            Some(p.add(Kind::Reftemp, Some(name), Some(number)))
+        }
+        (b'G', b'A') => {
+            let e = p.encoding(false);
+            unary(p, Kind::HiddenAlias, e)
+        }
+        (b'G', b'T') => {
+            let kind = if p.bump() == b'n' {
+                Kind::NonTransactionClone
+            } else {
+                Kind::TransactionClone
+            };
+            let e = p.encoding(false);
+            unary(p, kind, e)
+        }
+        _ => None,
+    }
+}
+
+fn call_offset(p: &mut Parser<'_>, c: u8) -> R<()> {
+    let c = if c == 0 { p.bump() } else { c };
+    match c {
+        b'h' => {
+            p.number()?;
+        }
+        b'v' => {
+            p.number()?;
+            if !p.check(b'_') {
+                return None;
+            }
+            p.number()?;
+        }
+        _ => return None,
+    }
+    p.check(b'_').then_some(())
+}
