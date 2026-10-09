@@ -606,6 +606,15 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 _ => None,
             });
         let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
+        // ld cannot move the location counter past the top of the address
+        // space either: it would wrap to the bottom, which is backwards.
+        if !is_tbss(&self.outsecs[section]) && address.checked_add(size).is_none() {
+            return Err(bald_error::invalid_invocation(format!(
+                "linker script: cannot move location counter backwards: section `{}' at \
+                 {address:#x} of size {size:#x} runs past the end of the address space",
+                String::from_utf8_lossy(&self.outsecs[section].name)
+            )));
+        }
         let nobits = self.outsecs[section].sh_type == SHT_NOBITS;
         let allocated = self.outsecs[section].flags & SHF_ALLOC != 0;
         let overlay_group = output.and_then(|output| output.overlay);

@@ -283,12 +283,15 @@ mod tests {
                 result = DEFINED(guard)
                     ? ABSOLUTE(ALIGN(value, 16) + ADDR(.text))
                     : LOADADDR(.data) + value;
-                other = ALIGN(ADDR(.text)) + SIZEOF(.ignored) + ORIGIN(RAM);
+                other = ALIGN(ADDR(.text)) + SIZEOF(.sized) + ORIGIN(RAM);
             }",
         );
         let sections = script.sections.unwrap();
         assert_eq!(sections.symbol_refs(), ["guard", "value", "value"]);
-        assert_eq!(sections.address_refs(), [".text", ".data", ".text"]);
+        assert_eq!(
+            sections.address_refs(),
+            [".text", ".data", ".text", ".sized"]
+        );
     }
 
     #[test]

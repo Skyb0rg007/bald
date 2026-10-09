@@ -338,7 +338,8 @@ impl Expr {
         }
     }
 
-    /// Output section names this expression asks the address of. A typo in
+    /// Output section names this expression asks the address, size or
+    /// alignment of. A typo in
     /// one cannot be caught while evaluating — the walk answers a section it
     /// has not reached yet from the previous pass — so callers check the
     /// names against the real output sections first.
@@ -350,7 +351,9 @@ impl Expr {
     /// The const parameter specializes leaf selection without a runtime mode.
     fn collect_refs<'a, const ADDRESSES: bool>(&'a self, out: &mut Vec<&'a str>) {
         match self {
-            Expr::Addr(n) | Expr::LoadAddr(n) if ADDRESSES => out.push(n),
+            Expr::Addr(n) | Expr::LoadAddr(n) | Expr::SizeOf(n) | Expr::AlignOf(n) if ADDRESSES => {
+                out.push(n)
+            }
             Expr::Sym(n) | Expr::Defined(n) if !ADDRESSES => out.push(n),
             _ => {
                 for child in self.children() {

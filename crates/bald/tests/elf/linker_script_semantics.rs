@@ -434,3 +434,48 @@ fn script_symbols_take_their_visibility_into_dynamic_output() {
         }
     }
 }
+
+/// What ld refuses, bald refuses: the size of a section that does not
+/// exist, and a section that runs the location counter past the top of
+/// the address space (a wrap to the bottom, which is backwards).
+#[test]
+fn undefined_sections_and_wrapping_dots_are_errors() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    for (name, script, want) in [
+        (
+            "sizeof",
+            "SECTIONS { .text : { *(.text) } x = SIZEOF(.nonexistent); }\n",
+            "undefined section `.nonexistent'",
+        ),
+        (
+            "alignof",
+            "SECTIONS { .text : { *(.text) } x = ALIGNOF(.nonexistent); }\n",
+            "undefined section `.nonexistent'",
+        ),
+        (
+            "wrap",
+            "SECTIONS { . = 0xfffffffffffffff0; .text : { *(.text) . += 0x20; } }\n",
+            "cannot move location counter backwards",
+        ),
+        (
+            "top",
+            "SECTIONS { . = 0xfffffffffffffff0; .text : { *(.text) . += 0xf; } }\n",
+            "cannot move location counter backwards",
+        ),
+    ] {
+        let error = link_err(&t, name, script, &[]);
+        assert!(error.contains(want), "{name}: {error}");
+    }
+    // A section the script describes is defined even when it ends up empty.
+    let exe = link_ok(
+        &t,
+        "empty",
+        "SECTIONS { .text : { *(.text) } .none : { *(.none) } x = SIZEOF(.none); }\n",
+        &[],
+    );
+    assert_eq!(sym(&exe, "x"), 0);
+}
