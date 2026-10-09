@@ -241,6 +241,19 @@ pub fn prepare(
         .keys()
         .filter_map(|&name| global_index(name))
         .collect();
+    // Other objects hold an absolute value where they use it, not an
+    // address a thunk could keep.
+    for (&name, def) in &globals {
+        if let (Def::Absolute { value }, Some(index)) = (def, global_index(name)) {
+            let global = state.global_at(index);
+            if global.flags & GlobalState::ABSOLUTE != 0 && global.addr != *value && used(index) {
+                return fail(format!(
+                    "{} changes its absolute value, which other objects use",
+                    global.name
+                ));
+            }
+        }
+    }
     for index in old_all.iter().flat_map(|&object| state.defines(object)) {
         let global = state.global_at(index);
         if !defined.contains(&index) && used(index) {

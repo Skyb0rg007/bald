@@ -1255,3 +1255,69 @@ fn incremental_patches_select_archive_members_as_a_full_link() {
     let (_, stats) = link_incremental(&p, &[&main, &lib], true);
     assert!(!patched(&stats), "{stats}");
 }
+
+/// An absolute symbol whose value changes: other objects hold the old value
+/// where they use it, so the edit links in full; one nothing else uses
+/// patches, leaving one symbol and one export with the new value.
+#[test]
+fn incremental_patch_changes_absolute_values_as_a_full_link() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 toolchain unavailable");
+        return;
+    }
+    let t = Md::new();
+    let definitions = |used: u32, lone: u32| {
+        t.cc(
+            "abs.s",
+            &format!(
+                ".section __TEXT,__text,regular,pure_instructions\n\
+                 .globl _f\n_f: ret\n.globl _abs\n_abs = {used:#x}\n\
+                 .globl _lone\n_lone = {lone:#x}\n.subsections_via_symbols\n"
+            ),
+        )
+    };
+    let user = t.cc(
+        "user.s",
+        ".section __DATA,__data\n.globl _p\n_p: .quad _abs\n.subsections_via_symbols\n",
+    );
+    let link = |inputs: &[&Path]| {
+        let out = t.path("libabs.dylib");
+        let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--incremental", "--no-fork", "--stats", "-dylib"])
+            .args(["-install_name", "/usr/lib/libabs.dylib"])
+            .args(["-platform_version", "macos", "14.0", "14.0", "-o"])
+            .arg(&out)
+            .args(inputs)
+            .env("BALD_CACHE", t.path("cache"))
+            .output()
+            .unwrap();
+        assert_success(&result, "bald --incremental");
+        (out, String::from_utf8_lossy(&result.stderr).into_owned())
+    };
+    let values = |image: &Path, name: &str| {
+        let symbols: Vec<String> = (nm_with(&[], image).lines())
+            .filter(|line| line.ends_with(&format!(" {name}")))
+            .map(|line| line.split_whitespace().next().unwrap().to_owned())
+            .collect();
+        let exports: Vec<String> = (exports_text(image).lines())
+            .filter(|line| line.split_whitespace().nth(1) == Some(name))
+            .map(|line| line.split_whitespace().next().unwrap().to_owned())
+            .collect();
+        (symbols, exports)
+    };
+    link(&[&definitions(0x1234, 0x10), &user]);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let (out, stats) = link(&[&definitions(0x1234, 0x20), &user]);
+    assert!(patched(&stats), "{stats}");
+    assert_eq!(
+        values(&out, "_lone"),
+        (
+            vec!["0000000000000020".to_owned()],
+            vec!["0x00000020".to_owned()]
+        )
+    );
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let (out, stats) = link(&[&definitions(0x5678, 0x20), &user]);
+    assert!(!patched(&stats), "{stats}");
+    assert_eq!(values(&out, "_abs").0, ["0000000000005678"]);
+}

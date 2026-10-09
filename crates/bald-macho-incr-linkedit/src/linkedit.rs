@@ -19,6 +19,7 @@ use std::fs::File;
 const N_SO: u8 = 0x64;
 const N_OSO: u8 = 0x66;
 const N_SECT: u8 = 0xe;
+const N_ABS: u8 = 0x2;
 const INDIRECT_FLAGS: u32 = 0xC000_0000;
 
 /// The new fixups: a chained-fixups blob, or the classic rebase and bind
@@ -269,10 +270,28 @@ pub fn rebuild(
             locals.push(symbol);
         }
     }
-    let mut defined: Vec<Nlist64> = (symbols[nlocal..nlocal + ndef].iter())
-        .filter(|symbol| !(symbol.n_type & N_TYPE == N_SECT && in_old(symbol.n_value)))
-        .copied()
+    // An absolute name the changed objects defined, which no address
+    // places, goes by name: they write it again if they still define it.
+    let absolute: FxHashSet<&[u8]> = (mini.old.iter().chain(&mini.removed))
+        .flat_map(|&object| state.defines(object))
+        .map(|index| state.global_at(index))
+        .filter(|global| global.flags & bald_macho_incr_state::GlobalState::ABSOLUTE != 0)
+        .map(|global| global.name.as_bytes())
         .collect();
+    let mut defined = Vec::with_capacity(ndef);
+    for symbol in &symbols[nlocal..nlocal + ndef] {
+        let stale = match symbol.n_type & N_TYPE {
+            N_SECT => in_old(symbol.n_value),
+            N_ABS if !absolute.is_empty() => {
+                let name = string(overlay, symbol.n_strx).ok_or("a name cannot be read")?;
+                absolute.contains(name.as_slice())
+            }
+            _ => false,
+        };
+        if !stale {
+            defined.push(*symbol);
+        }
+    }
     let mut undefined = symbols[nlocal + ndef..].to_vec();
 
     // The changed objects' entries, as the full link writes them, with

@@ -521,6 +521,31 @@ fn next_state(
             flags: global.flags,
         })
         .collect();
+    // The absolute names the changed objects define, which the globals
+    // above do not hold apart from the names they refer to.
+    for (object_index, object) in mini.objects.iter().enumerate() {
+        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+            if symbol.is_stab() || !symbol.is_ext() || !symbol.is_absolute() {
+                continue;
+            }
+            let name =
+                mini.object_names
+                    .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
+                        object_index,
+                        symbol_index,
+                    ));
+            let spelled = String::from_utf8_lossy(mini.names.get(name)).into_owned();
+            let flags = state
+                .global(&spelled)
+                .map_or(GlobalState::SEEN_OUTSIDE, |global| global.flags);
+            globals.push(GlobalState {
+                name: spelled,
+                addr: symbol.n_value,
+                definer: changed[object_index].index as u32,
+                flags: flags | GlobalState::ABSOLUTE,
+            });
+        }
+    }
     for (&name, &def) in &mini.globals {
         let bald_macho_core::Def::Section { obj, .. } = def else {
             continue;
