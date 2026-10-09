@@ -168,7 +168,7 @@ pub fn assign(
     // layout is finished when a pass reproduces its predecessor exactly.
     let mut prev: FxHashMap<Vec<u8>, SectionSnapshot> = FxHashMap::default();
     let mut last: Option<SettledState> = None;
-    let mut prev_relro_len: Option<u64> = None;
+    let mut prev_relro_len: Option<(u64, u64)> = None;
     // A symbol an expression names can itself move between passes — the
     // input section holding it is placed by the same walk — so each pass
     // starts by re-reading where they landed.
@@ -284,7 +284,9 @@ pub fn assign(
         }
         nseg = pass.segments.len() as u64;
         // The CONTENT length, not the padded one.
-        prev_relro_len = pass.relro.map(|bounds| bounds.content_end - bounds.start);
+        prev_relro_len = pass
+            .relro
+            .map(|bounds| (bounds.content_end - bounds.start, bounds.align));
         prev = snapshots(outsecs);
         last = Some(SettledState {
             segment_count,

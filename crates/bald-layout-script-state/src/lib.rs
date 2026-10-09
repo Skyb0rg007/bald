@@ -73,7 +73,7 @@ pub struct LayoutEnv<'a> {
     /// region was on the previous pass.
     pub relro_end: &'a std::cell::Cell<Option<(u64, u64)>>,
     pub dataseg: &'a std::cell::Cell<Option<u64>>,
-    pub prev_relro_len: Option<u64>,
+    pub prev_relro_len: Option<(u64, u64)>,
     pub headers_size: u64,
     pub page: u64,
 }
@@ -333,7 +333,7 @@ impl Env for LayoutEnv<'_> {
     fn note_data_segment(&self, addr: u64) {
         self.dataseg.set(Some(addr));
     }
-    fn relro_len(&self) -> Option<u64> {
+    fn relro_len(&self) -> Option<(u64, u64)> {
         self.prev_relro_len
     }
     fn region(&self, name: &str) -> Option<(u64, u64)> {
@@ -387,6 +387,8 @@ pub struct RelroBounds {
     pub start: u64,
     pub content_end: u64,
     pub region_end: u64,
+    /// The largest alignment of a section in the region.
+    pub align: u64,
 }
 
 /// Everything one iteration of the linker-script layout walk decided.
@@ -434,7 +436,7 @@ pub struct PassInputs<'a> {
     pub anchors: &'a [i64],
     pub dots: &'a FxHashMap<AssignId, u64>,
     pub previous_sections: &'a FxHashMap<Vec<u8>, SectionSnapshot>,
-    pub previous_relro_len: Option<u64>,
+    pub previous_relro_len: Option<(u64, u64)>,
     /// The symbols the previous pass assigned, so a name read above the
     /// assignment that defines it has its value, as it does in ld.
     pub previous_symbols: Option<ScriptSymbols<'a>>,

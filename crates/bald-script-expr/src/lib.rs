@@ -138,11 +138,12 @@ pub trait Env {
     fn note_relro_end(&self, _raw: u64, _rounded: u64) {}
     /// Record where `DATA_SEGMENT_ALIGN` started the data segment.
     fn note_data_segment(&self, _addr: u64) {}
-    /// How long the RELRO region turned out to be on the previous pass.
+    /// How long the RELRO region turned out to be on the previous pass,
+    /// and the largest alignment of a section in it.
     /// With it, `DATA_SEGMENT_ALIGN` can start the data segment so the
     /// region ends exactly on a page boundary, which is the whole point of
     /// the command and what saves the padding ld's output does not have.
-    fn relro_len(&self) -> Option<u64> {
+    fn relro_len(&self) -> Option<(u64, u64)> {
         None
     }
     /// A false `ASSERT`. Returning true (the default) makes it the error it
@@ -205,9 +206,17 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
                 // The region's length is known from the last pass: start the
                 // data segment on a fresh page, then push it just far enough
                 // that the region ends flush against a page boundary.
-                Some(len) => {
+                // Rounded down to the region's largest alignment, so the
+                // sections inside lie exactly as they did, and the length
+                // holds: ld moves each section back by a multiple of its
+                // alignment for the same reason. Pushed by an amount the
+                // alignment absorbs, the region would creep a few bytes a
+                // pass until it spilled onto the next page, and back.
+                Some((len, align)) => {
                     let start = align_up(dot, max);
-                    start + (common - (start.wrapping_add(len) & (common - 1))) % common
+                    let flush =
+                        start + (common - (start.wrapping_add(len) & (common - 1))) % common;
+                    start + ((flush - start) & !(align.clamp(1, max) - 1))
                 }
                 // Nothing known yet: ld's plain form keeps the page offset,
                 // so the file offset does not move.

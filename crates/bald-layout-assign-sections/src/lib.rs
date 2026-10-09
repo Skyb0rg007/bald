@@ -351,7 +351,8 @@ fn assign_addresses(
         )?);
     }
     let (relro_addr, relro_size) = match (script_relro, relro_start) {
-        (Some(region), _) => region,
+        (Some(region), _) if relro_enabled => region,
+        (Some(_), _) => (0, 0),
         (None, Some(start)) => (start, align_up(relro_end, page) - start),
         (None, None) => (0, 0),
     };
@@ -585,8 +586,12 @@ pub fn prepare<'link>(
     // into existence: `DATA_SEGMENT_RELRO_END` is how a script says where
     // one ends, and without it there is none.
     let replacing_script = opts.script.filter(|sc| sc.insert().is_none());
-    let relro_enabled =
-        relro && dyn_info.is_some() && replacing_script.is_none_or(|sc| sc.marks_relro_end());
+    // A script's region counts in a static image too, as in ld.
+    let relro_enabled = relro
+        && match replacing_script {
+            Some(sc) => sc.marks_relro_end(),
+            None => dyn_info.is_some(),
+        };
     // Program headers that are not LOAD segments: PT_GNU_STACK [+ PT_TLS]
     // [+ PT_GNU_EH_FRAME] [+ PT_NOTE] [+ PT_GNU_PROPERTY] [+ PT_GNU_SFRAME]
     // [+ PT_GNU_RELRO],
@@ -805,9 +810,18 @@ pub fn prepare<'link>(
         .unwrap_or((0, 0));
 
     let (tls, tp_addr) = tls_layout(&outsecs, arch);
+    // The note runs are positions in the order, which dropping the empty
+    // sections shifts.
+    let note_runs: Vec<_> = (note_groups.iter())
+        .map(|&(first, last)| (order[first], order[last]))
+        .collect();
     bald_layout_segments::drop_empty_sections(&outsecs, &mut order, opts.script, || {
         fed_sections(&outsecs, &placements)
     });
+    let position = |id| order.iter().position(|&o| o == id);
+    let note_groups: Vec<_> = (note_runs.into_iter())
+        .filter_map(|(first, last)| Some((position(first)?, position(last)?)))
+        .collect();
 
     Ok(Prepared {
         layout: PreparedLayout {

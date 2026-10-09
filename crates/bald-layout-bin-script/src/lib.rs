@@ -224,6 +224,18 @@ pub fn replay_script_section(
             });
         }
     };
+    // A linker-made section described under its own name keeps its own
+    // contents at its start (binning lists them there or nowhere), so when
+    // another linker-made section comes first in the description — ld's
+    // `-z now` scripts write `.got : { *(.got.plt) *(.igot.plt) *(.got) }`
+    // — the rest starts after them rather than on top of them.
+    let own = linker_made.iter().find(|made| made.id == plan.out_sec);
+    if let Some(own) = own
+        && !(plan.items.iter())
+            .any(|item| matches!(*item, ScriptItem::Synthetic { name } if name == own.name))
+    {
+        rel = own.size;
+    }
     for item in &plan.items {
         match *item {
             ScriptItem::Input {
@@ -904,8 +916,8 @@ pub fn linker_made_type(name: &[u8]) -> u32 {
         b".gnu.version_d" => SHT_GNU_VERDEF,
         b".gnu.version_r" => SHT_GNU_VERNEED,
         b".dynamic" => SHT_DYNAMIC,
-        b".rela.dyn" | b".rela.plt" => SHT_RELA,
-        b".rel.dyn" | b".rel.plt" => SHT_REL,
+        b".rela.dyn" | b".rela.plt" | b".rela.iplt" => SHT_RELA,
+        b".rel.dyn" | b".rel.plt" | b".rel.iplt" => SHT_REL,
         b".relr.dyn" => SHT_RELR,
         // ld's merged property note is not typed when it reaches the output
         // section, which then takes PROGBITS from its flags.

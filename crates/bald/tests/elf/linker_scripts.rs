@@ -587,6 +587,86 @@ fn linker_script_handles_gnu_lds_own_default_script() {
     );
 }
 
+/// GNU ld's default script for each kind of output, given back to it with
+/// `-T`, links a program that runs: the PIE script's
+/// `__executable_start = SEGMENT_START(...)` is relocated, the static one's
+/// `.rela.iplt` lands between `__rela_iplt_start` and `__rela_iplt_end` (the
+/// IFUNCs glibc resolves before `main`), `-z now`'s `.got : { *(.got.plt)
+/// ... *(.got) }` keeps the GOT's slots apart, and DATA_SEGMENT_ALIGN
+/// settles where the RELRO region's alignment would otherwise make it
+/// creep a few bytes a pass until it spilled onto the next page.
+#[test]
+fn gnu_lds_default_scripts_for_every_output_kind_link_programs_that_run() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to take the default scripts from");
+        return;
+    };
+    let t = TestDir::new();
+    let src = write_file(
+        &t,
+        "p.c",
+        "#include <stdio.h>\n#include <string.h>\n\
+         extern char __executable_start[];\nchar *start = __executable_start;\n\
+         __thread int tv = 2;\nstatic int ctor;\n\
+         __attribute__((constructor)) static void c(void) { ctor = 1; }\n\
+         int main(int argc, char **argv) {\n\
+         printf(\"ok %d %d %d %d\\n\", tv, ctor, strlen(argv[0]) > 0,\n\
+         start == __executable_start);\n  return 3;\n}\n",
+    );
+    let script = |name: &str, mode: &[&str]| {
+        let out = Command::new(ld)
+            .args(mode)
+            .arg("--verbose")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let script = text
+            .split("==================================================")
+            .nth(1)?;
+        Some(write_file(&t, name, script))
+    };
+    let static_glibc = glibc_static_available();
+    for (name, mode, flags) in [
+        ("pie", &["-pie"][..], &["-pie"][..]),
+        ("pie-now", &["-pie", "-z", "now"], &["-pie", "-Wl,-z,now"]),
+        (
+            "now",
+            &["-z", "relro", "-z", "now"],
+            &["-no-pie", "-Wl,-z,relro,-z,now"],
+        ),
+        ("static", &["-static"], &["-static"]),
+        ("static-pie", &["-pie"], &["-static-pie"]),
+    ] {
+        if flags[0].starts_with("-static") && !static_glibc {
+            continue;
+        }
+        let Some(script) = script(&format!("{name}.ld"), mode) else {
+            eprintln!("skipping: could not find the default script in `ld --verbose`");
+            return;
+        };
+        let exe = t.path(name);
+        let build = driver(&t, "gcc")
+            .args(flags)
+            .args(["-O1", "-o"])
+            .arg(&exe)
+            .arg(&src)
+            .arg(format!("-Wl,-T,{}", script.display()))
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let r = run(&exe);
+        assert_eq!(r.status.code(), Some(3), "{name}: {r:?}");
+        assert_eq!(String::from_utf8_lossy(&r.stdout), "ok 2 1 1 1\n", "{name}");
+    }
+}
+
 #[test]
 fn linker_script_errors_name_what_they_cannot_do() {
     let t = TestDir::new();
@@ -2608,7 +2688,7 @@ fn implicit_script_commands_apply_like_ld() {
     let script = write_file(
         &t,
         "commands.ld",
-        &format!(
+        format!(
             "OUTPUT_FORMAT(\"elf64-x86-64\") OUTPUT_ARCH(i386:x86-64)\nENTRY(go)\n\
              EXTERN(pulled found)\nSEARCH_DIR({})\nINPUT(-lfound)\n\
              PROVIDE(wanted = 0x77);\nPROVIDE(unwanted = 1);\nderived = pulled + 1;\n",

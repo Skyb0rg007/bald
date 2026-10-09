@@ -513,6 +513,10 @@ pub const LINKER_MADE: &[(&[u8], u64)] = &[
     (b".relr.dyn", SHF_ALLOC),
     (b".rela.plt", SHF_ALLOC),
     (b".rel.plt", SHF_ALLOC),
+    // A static image's IRELATIVE records, which ld's scripts place inside
+    // `.rela.plt` (or `.rela.dyn`) between `__rela_iplt_start`/`end`.
+    (b".rela.iplt", SHF_ALLOC),
+    (b".rel.iplt", SHF_ALLOC),
     (b".plt", SHF_ALLOC | SHF_EXECINSTR),
     (b".iplt", SHF_ALLOC | SHF_EXECINSTR),
     (b".eh_frame_hdr", SHF_ALLOC),

@@ -880,6 +880,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                         start,
                         content_end,
                         region_end,
+                        align: (self.outsecs.iter())
+                            .filter(|o| o.flags & SHF_ALLOC != 0)
+                            .filter(|o| (start..content_end).contains(&o.addr))
+                            .map(|o| o.align)
+                            .max()
+                            .unwrap_or(1),
                     }),
                     _ => None,
                 };
