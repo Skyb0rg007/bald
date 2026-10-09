@@ -217,9 +217,12 @@ pub(crate) fn initial_exec<A: Abi>(
             let pcrel = rela.r_offset & 3 == 1;
             let insn = read32::<A>(dst, insn_at);
             // After a `paddi` the register already holds the address, so an
-            // `add` has nothing left to do.
+            // `add rt, ra, r13` only has to move it to rt: `mr rt, ra`, or
+            // nothing when they are the same register (lld's rewrite).
             if pcrel && insn >> 26 == 31 && (insn >> 1) & 0x3ff == 266 {
-                write32::<A>(dst, insn_at, NOP);
+                let (rt, ra) = ((insn >> 21) & 31, (insn >> 16) & 31);
+                let mr = 0x7c00_0378 | ra << 21 | rt << 16 | ra << 11;
+                write32::<A>(dst, insn_at, if rt == ra { NOP } else { mr });
                 return Ok(());
             }
             let Some((op, ds)) = tls_d_form(insn) else {

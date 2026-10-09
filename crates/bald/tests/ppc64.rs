@@ -1327,3 +1327,27 @@ fn thunks_reach_callees_beyond_two_gigabytes_of_the_toc() {
         "{stderr}"
     );
 }
+
+/// A Power10 initial-exec access rewritten to local-exec: the `paddi`
+/// leaves the address in the loaded register, and an `add rt, ra, r13`
+/// into another register becomes `mr rt, ra` rather than a `nop` that
+/// leaves rt unset.
+#[test]
+fn power10_initial_exec_add_into_another_register_moves_the_address() {
+    let Some(p) = setup() else { return };
+    if !p.power10 {
+        return;
+    }
+    let get = p.write(
+        "get.s",
+        ".abiversion 2\n.section .tdata,\"awT\",@progbits\n.p2align 3\n.globl y\ny: .quad 77\n\
+         .text\n.globl get\n.type get,@function\nget:\n.localentry get,1\nli 4, 0\n\
+         pld 9, y@got@tprel@pcrel\nadd 4, 9, y@tls@pcrel\nld 3, 0(4)\nblr\n",
+    );
+    let main = p.write(
+        "main.c",
+        "long get(void);\nint main(void) { return get(); }\n",
+    );
+    let exe = p.build("ie_mr", GCC, &["-O2", "-mcpu=power10"], &[&main, &get]);
+    assert_eq!(p.run(&exe).0, Some(77));
+}
