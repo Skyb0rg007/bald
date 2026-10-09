@@ -10,12 +10,13 @@ use bald_elf::{
     R_X86_64_SIZE64, SHF_EXECINSTR, SHF_WRITE, STT_GNU_IFUNC, STT_SECTION,
 };
 use bald_input_types::{
-    FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
+    DynamicSymbolId, FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId,
+    SymbolId, SymbolValue,
 };
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_types::{
-    CopyRelocation, DynamicMetadata, GlobalSet, GotEntry, GotTable, GotTarget, PltSlotId,
+    CopyRelocation, DynamicMetadata, DynsymMap, GlobalSet, GotEntry, GotTable, GotTarget, PltSlotId,
 };
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, target_of,
@@ -672,4 +673,36 @@ pub fn relr_addresses(
     }
     addrs.par_sort_unstable();
     Ok(addrs)
+}
+
+/// The dynamic symbol a GOT slot's record names: the target's, when the
+/// loader binds it (an import or a preemptible export).
+pub fn got_target_dynsym(
+    target: GotTarget,
+    resolution: &Resolution,
+    preemptible: &GlobalSet,
+    dynsym_map: &DynsymMap,
+) -> Option<DynamicSymbolId> {
+    let GotTarget::Global(global_index) = target else {
+        return None;
+    };
+    let loader_bound = matches!(
+        resolution.globals[global_index.index()].def,
+        Definition::Dynamic { .. }
+    ) || preemptible.contains(&global_index);
+    loader_bound.then(|| dynsym_map.index(global_index))
+}
+
+/// A GOT slot target's link-time value.
+pub fn got_target_value(
+    target: GotTarget,
+    resolution: &Resolution,
+    values: &[&[SymbolValue]],
+) -> u64 {
+    match target {
+        GotTarget::Global(global_index) => resolution.globals[global_index.index()]
+            .value
+            .resolved_value(),
+        GotTarget::Local(file, symbol) => values[file.index()][symbol.index()].resolved_value(),
+    }
 }

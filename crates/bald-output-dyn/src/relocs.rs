@@ -8,8 +8,7 @@ use rayon::prelude::*;
 use bald_elf::{Arch, STT_SECTION};
 use bald_elf_abi::Rela;
 use bald_input_types::{
-    DynamicSymbolId, FileId, FileRef, GlobalId, InputSymbolId, SectionRelocationId, SymbolId,
-    SymbolValue,
+    FileId, FileRef, GlobalId, InputSymbolId, SectionRelocationId, SymbolId, SymbolValue,
 };
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::MERGE_SEC;
@@ -23,7 +22,7 @@ use bald_layout_types::GotTarget;
 use bald_layout_types::IfuncSections;
 use bald_layout_types::IpltTable;
 use bald_output_plt::{RelAddends, put_reloc};
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::Resolution;
 
 #[derive(Clone, Copy)]
 pub(super) struct RelocationLayout<'view, 'link> {
@@ -249,31 +248,6 @@ fn write_ifunc_records(
     Ok(())
 }
 
-fn dynamic_symbol(
-    target: GotTarget,
-    resolution: &Resolution,
-    preemptible: &GlobalSet,
-    dynsym_map: &DynsymMap,
-) -> Option<DynamicSymbolId> {
-    let GotTarget::Global(global_index) = target else {
-        return None;
-    };
-    let loader_bound = matches!(
-        resolution.globals[global_index.index()].def,
-        Definition::Dynamic { .. }
-    ) || preemptible.contains(&global_index);
-    loader_bound.then(|| dynsym_map.index(global_index))
-}
-
-fn target_value(target: GotTarget, resolution: &Resolution, values: &[&[SymbolValue]]) -> u64 {
-    match target {
-        GotTarget::Global(global_index) => resolution.globals[global_index.index()]
-            .value
-            .resolved_value(),
-        GotTarget::Local(file, symbol) => values[file.index()][symbol.index()].resolved_value(),
-    }
-}
-
 fn write_tls(
     out: &mut [u8],
     resolution: &Resolution,
@@ -294,9 +268,12 @@ fn write_tls(
                 } else {
                     r_tpoff64(layout.arch) as u64
                 };
-                if let Some(symbol) =
-                    dynamic_symbol(target, resolution, dynamic.preemptible, dynamic.dynsym_map)
-                {
+                if let Some(symbol) = bald_reloc::got_target_dynsym(
+                    target,
+                    resolution,
+                    dynamic.preemptible,
+                    dynamic.dynsym_map,
+                ) {
                     layout.put(
                         out,
                         offset,
@@ -313,9 +290,12 @@ fn write_tls(
                         Rela {
                             r_offset: address,
                             r_info: relocation_type,
-                            r_addend: (target_value(target, resolution, layout.values)
-                                .wrapping_sub(tls_base)
-                                as i64)
+                            r_addend: (bald_reloc::got_target_value(
+                                target,
+                                resolution,
+                                layout.values,
+                            )
+                            .wrapping_sub(tls_base) as i64)
                                 .wrapping_mul(if negated { -1 } else { 1 }),
                         },
                     )?;
@@ -323,9 +303,12 @@ fn write_tls(
             }
             GotEntry::TlsIndex(target) => {
                 let dtpmod = r_dtpmod(layout.arch) as u64;
-                if let Some(symbol) =
-                    dynamic_symbol(target, resolution, dynamic.preemptible, dynamic.dynsym_map)
-                {
+                if let Some(symbol) = bald_reloc::got_target_dynsym(
+                    target,
+                    resolution,
+                    dynamic.preemptible,
+                    dynamic.dynsym_map,
+                ) {
                     layout.put(
                         out,
                         offset,
@@ -369,7 +352,7 @@ fn write_tls(
                 },
             )?,
             GotEntry::TlsDesc(target) => {
-                let (symbol, addend) = match dynamic_symbol(
+                let (symbol, addend) = match bald_reloc::got_target_dynsym(
                     target,
                     resolution,
                     dynamic.preemptible,
@@ -378,8 +361,8 @@ fn write_tls(
                     Some(symbol) => ((symbol.get() as u64) << 32, 0),
                     None => (
                         0,
-                        target_value(target, resolution, layout.values).wrapping_sub(tls_base)
-                            as i64,
+                        bald_reloc::got_target_value(target, resolution, layout.values)
+                            .wrapping_sub(tls_base) as i64,
                     ),
                 };
                 layout.put(
