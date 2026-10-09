@@ -462,8 +462,10 @@ impl X86 {
             return Ok(());
         }
         let obj = s.cx.obj;
+        // A shared library's symbol moves too: a copy or canonical PLT entry
+        // lands at a base-relative address (GNU ld refuses it as well).
         let base_relative = match s.gidx {
-            Some(_) => s.flags & GF_BASE_REL != 0,
+            Some(_) => s.flags & (GF_BASE_REL | GF_DYNAMIC) != 0,
             None => {
                 s.si < obj.first_global && s.si < obj.symbols.len() && {
                     let symbol = &obj.symbols[s.si];

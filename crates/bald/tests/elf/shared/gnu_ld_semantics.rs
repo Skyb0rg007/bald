@@ -623,3 +623,40 @@ fn canonical_plt_for_protected_function_is_refused() {
     );
     run_here(&t, "pic");
 }
+
+/// A 32-bit absolute reference to a shared library's variable cannot be
+/// carried out in a PIE: the copy it would need sits at a base-relative
+/// address no dynamic relocation fills into the field. GNU ld refuses it;
+/// a position-dependent executable takes it.
+#[test]
+fn pie_refuses_32_bit_absolute_reference_to_dso_data() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    write(&t, "l.c", "int dv = 5;\n");
+    write(
+        &t,
+        "m.s",
+        ".text\n.globl main\nmain: movl $dv, %eax\nmovl (%rax), %eax\nret\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+    );
+    with_bald_in_dir(&t, "gcc", &["-fPIC", "-shared", "l.c", "-o", "libl.so"]);
+    let refused = with_bald("gcc", &t)
+        .current_dir(t.dir.path())
+        .args(["-pie", "m.s", "-L.", "-ll", "-o", "pie"])
+        .output()
+        .unwrap();
+    assert!(
+        !refused.status.success()
+            && String::from_utf8_lossy(&refused.stderr)
+                .contains("absolute relocation R_X86_64_32 against `dv` cannot be used"),
+        "{refused:?}"
+    );
+    with_bald_in_dir(&t, "gcc", &["-no-pie", "m.s", "-L.", "-ll", "-o", "nopie"]);
+    let status = Command::new(t.path("nopie"))
+        .env("LD_LIBRARY_PATH", t.dir.path())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(5));
+}
