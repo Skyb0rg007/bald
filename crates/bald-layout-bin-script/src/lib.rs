@@ -589,10 +589,13 @@ pub fn apply_script_order(
             bald_script_sections::Place::Discard => None,
         })
         .collect();
-    for cmd in sc.commands.iter() {
+    for (ci, cmd) in sc.commands.iter().enumerate() {
         let Command::Output(os) = cmd else {
             continue;
         };
+        if sc.dropped(ci) {
+            continue;
+        }
         let writes_bytes = os.body.iter().any(|c| matches!(c, SecCommand::Data(_)));
         // A body that only moves the location counter reserves space: the
         // kernel's `.orc_lookup` is `{ orc_lookup = .; . += <expr>;

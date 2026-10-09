@@ -180,3 +180,61 @@ fn memory_regions_may_reach_the_top_of_the_address_space() {
     );
     assert!(error.contains("will not fit in region"), "{error}");
 }
+
+/// The allocated sections of an image, in address order, with addresses.
+fn layout(exe: &Path) -> Vec<(String, u64)> {
+    let mut secs: Vec<(String, u64)> = section_table(exe)
+        .into_iter()
+        .filter(|s| s.0.starts_with('.') && !s.0.contains("tab") && s.0 != ".comment")
+        .map(|s| (s.0, s.1))
+        .collect();
+    secs.sort_by_key(|s| s.1);
+    secs
+}
+
+/// `ONLY_IF_RO`/`ONLY_IF_RW` decide a description as a whole, as ld does:
+/// one writable input among those it would take drops an `ONLY_IF_RO`
+/// description entirely, and its inputs fall to the descriptions after it,
+/// or become orphans. The layouts are GNU ld's.
+#[test]
+fn only_if_constraints_decide_the_whole_description() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let cases: [(&str, &[(&str, u64)]); 5] = [
+        (
+            ".ro : ONLY_IF_RO { *(.rodata) *(.data) }",
+            &[(".text", 0), (".rodata", 1), (".data", 9), (".bss", 0x11)],
+        ),
+        (
+            ".rw : ONLY_IF_RW { *(.rodata) } .rw2 : ONLY_IF_RW { *(.rodata) *(.data) }",
+            &[(".text", 0), (".rw2", 1), (".bss", 0x11)],
+        ),
+        (
+            ".data : ONLY_IF_RO { *(.rodata) *(.data) } \
+             .data2 : ONLY_IF_RW { *(.rodata) *(.data) }",
+            &[(".text", 0), (".data2", 1), (".bss", 0x11)],
+        ),
+        (
+            ".data : ONLY_IF_RO { *(.data) } .rodata : { *(.rodata) }",
+            &[(".text", 0), (".rodata", 1), (".data", 9), (".bss", 0x11)],
+        ),
+        (
+            ".eh : ONLY_IF_RO { *(.rodata) *(.data) } .rodata : { *(.rodata) } \
+             .eh : ONLY_IF_RW { *(.rodata) *(.data) }",
+            &[(".text", 0), (".rodata", 1), (".eh", 9), (".bss", 0x11)],
+        ),
+    ];
+    for (i, (descriptions, want)) in cases.into_iter().enumerate() {
+        let exe = link_ok(
+            &t,
+            &format!("only{i}"),
+            &format!("SECTIONS {{ .text : {{ *(.text) }} {descriptions} }}\n"),
+            &[],
+        );
+        let want: Vec<(String, u64)> = want.iter().map(|&(n, a)| (n.to_string(), a)).collect();
+        assert_eq!(layout(&exe), want, "{descriptions}");
+    }
+}

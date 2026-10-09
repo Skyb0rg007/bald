@@ -183,6 +183,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
 
     fn handle_command(&mut self, index: usize) -> Result<()> {
+        if self.inputs.layout.sections.dropped(index) {
+            return Ok(());
+        }
         match &self.inputs.layout.sections.commands[index] {
             Command::Assign(assignment) => {
                 if self.unused_provide(assignment) {
@@ -406,9 +409,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         };
         let declared = script.commands[..=anchor.min(script.commands.len() - 1)]
             .iter()
+            .enumerate()
             .rev()
-            .find_map(|command| match command {
-                Command::Output(output) => Some(output.region.as_deref()),
+            .find_map(|(index, command)| match command {
+                Command::Output(output) if !script.dropped(index) => Some(output.region.as_deref()),
                 _ => None,
             })
             .flatten();

@@ -135,7 +135,7 @@ pub fn positions(
                 });
             }
             Entry::Command(ci) => match &commands[ci] {
-                Command::Output(os) => (os.name.as_bytes(), &os.body),
+                Command::Output(os) if !sc.dropped(ci) => (os.name.as_bytes(), &os.body),
                 _ => return None,
             },
         };
@@ -177,15 +177,17 @@ pub fn positions(
     let mut class_anchor: [Option<Entry>; 7] = [None; 7];
     let mut class_last: [Option<Entry>; 7] = [None; 7];
     let script_names = |name: &[u8]| {
-        commands
-            .iter()
-            .any(|c| matches!(c, Command::Output(os) if os.name.as_bytes() == name))
+        commands.iter().enumerate().any(|(ci, c)| {
+            matches!(c, Command::Output(os) if os.name.as_bytes() == name) && !sc.dropped(ci)
+        })
     };
     for (index, class) in CLASSES.iter().enumerate() {
         if let Some((name, _)) = class.anchor() {
-            class_anchor[index] = commands
-                .iter()
-                .position(|c| matches!(c, Command::Output(os) if os.name.as_bytes() == name))
+            class_anchor[index] = (commands.iter().enumerate())
+                .position(|(ci, c)| {
+                    matches!(c, Command::Output(os) if os.name.as_bytes() == name)
+                        && !sc.dropped(ci)
+                })
                 .map(Entry::Command);
         }
     }

@@ -1,4 +1,5 @@
 use bald_script_expr::{Assign, Expr};
+use bald_script_memory::MemoryRegion;
 use bald_version_script::Pattern;
 
 bald_id::define_u32_id! {
@@ -70,6 +71,10 @@ pub struct InputSpec {
 }
 
 impl InputSpec {
+    fn matches(&self, file: &str, section: &[u8], flags: u64) -> bool {
+        self.matches_flags(flags) && self.matches_section(section) && self.matches_file(file)
+    }
+
     fn matches_file(&self, file: &str) -> bool {
         if self.exclude.iter().any(|p| file_match(p, file)) {
             return false;
@@ -458,96 +463,6 @@ fn command_bloom(cmd: &Command) -> u64 {
         .fold(0, |acc, p| acc | pattern_bits(p))
 }
 
-const MEMORY_READ_ONLY: u8 = 1 << 0;
-const MEMORY_WRITABLE: u8 = 1 << 1;
-const MEMORY_EXECUTABLE: u8 = 1 << 2;
-const MEMORY_ALLOCATABLE: u8 = 1 << 3;
-const MEMORY_INITIALIZED: u8 = 1 << 4;
-
-/// A `MEMORY` region's `(rwxail)` filter for output sections that do not name
-/// a region explicitly. Attributes before `!` are alternatives to accept;
-/// attributes after it are alternatives to reject, as in GNU ld.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MemoryAttributes {
-    accept: u8,
-    reject: u8,
-}
-
-impl MemoryAttributes {
-    pub fn parse(text: &str) -> Result<Self, bald_error::Diagnostic> {
-        let mut accept = 0u8;
-        let mut reject = 0u8;
-        let mut inverted = false;
-        for ch in text.bytes() {
-            if ch == b'!' {
-                if inverted {
-                    return Err("MEMORY attributes contain more than one `!`".into());
-                }
-                inverted = true;
-                continue;
-            }
-            let bit = match ch.to_ascii_lowercase() {
-                b'r' => MEMORY_READ_ONLY,
-                b'w' => MEMORY_WRITABLE,
-                b'x' => MEMORY_EXECUTABLE,
-                b'a' => MEMORY_ALLOCATABLE,
-                b'i' | b'l' => MEMORY_INITIALIZED,
-                _ => {
-                    return Err(format!(
-                        "unknown MEMORY attribute `{}` (expected r, w, x, a, i, l or !)",
-                        char::from(ch)
-                    )
-                    .into());
-                }
-            };
-            if inverted {
-                reject |= bit;
-            } else {
-                accept |= bit;
-            }
-        }
-        if accept == 0 && reject == 0 {
-            return Err("MEMORY attribute list is empty".into());
-        }
-        Ok(Self { accept, reject })
-    }
-
-    fn matches(
-        self,
-        writable: bool,
-        allocatable: bool,
-        executable: bool,
-        initialized: bool,
-    ) -> bool {
-        let mut attributes = if writable {
-            MEMORY_WRITABLE
-        } else {
-            MEMORY_READ_ONLY
-        };
-        if allocatable {
-            attributes |= MEMORY_ALLOCATABLE;
-        }
-        if executable {
-            attributes |= MEMORY_EXECUTABLE;
-        }
-        if initialized {
-            attributes |= MEMORY_INITIALIZED;
-        }
-        attributes & self.accept != 0 && attributes & self.reject == 0
-    }
-}
-
-/// One `MEMORY` region: a named address range output sections are
-/// allocated from, and whose exhaustion is an error rather than a silent
-/// overlap.
-#[derive(Debug, Clone)]
-pub struct MemoryRegion {
-    pub name: String,
-    pub attributes: Option<MemoryAttributes>,
-    pub origin: Expr,
-    pub length: Expr,
-}
-
 /// `INSERT AFTER .data;` — the SECTIONS block adds to the built-in layout
 /// instead of replacing it.
 #[derive(Debug, Clone)]
@@ -591,6 +506,11 @@ pub struct Sections {
     bloom: u64,
     /// Section name -> the specs that could claim it.
     index: SpecIndex,
+    /// Whether any description is `ONLY_IF_RO` or `ONLY_IF_RW`.
+    constrained: bool,
+    /// Per command, whether the link dropped it for its constraint; unset
+    /// until [`Sections::decide_constraints`] has seen every input.
+    dropped: std::sync::OnceLock<Vec<bool>>,
 }
 
 const SHF_WRITE: u64 = 0x1;
@@ -655,6 +575,9 @@ impl Sections {
     ) -> Self {
         let bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
         let index = SpecIndex::build(&commands);
+        let constrained = commands
+            .iter()
+            .any(|c| matches!(c, Command::Output(os) if os.only_if_write.is_some()));
         Self {
             commands,
             spec_flags,
@@ -667,6 +590,8 @@ impl Sections {
             common_page_size: 0x1000,
             bloom,
             index,
+            constrained,
+            dropped: std::sync::OnceLock::new(),
         }
     }
 
@@ -699,38 +624,119 @@ impl Sections {
         if self.bloom & name_bit(section) == 0 {
             return None;
         }
-        let writable = flags & 0x1 != 0;
+        let writable = flags & SHF_WRITE != 0;
+        let dropped = self.dropped.get();
         for at in self.index.candidates(section) {
-            let cmd = &self.commands[at.cmd_index];
-            let (spec, place) = match cmd {
-                Command::Discard(specs) => (&specs[at.item_index], Place::Discard),
-                Command::Output(os) => {
-                    if os.only_if_write.is_some_and(|w| w != writable) {
+            let Some((spec, os)) = self.spec_at(at) else {
+                continue;
+            };
+            let place = match os {
+                None => Place::Discard,
+                Some(os) => {
+                    // Until the link decides the description as a whole,
+                    // each section answers for itself.
+                    let skip = match dropped {
+                        Some(dropped) => dropped[at.cmd_index],
+                        None => os.only_if_write.is_some_and(|w| w != writable),
+                    };
+                    if skip {
                         continue;
                     }
-                    let SecCommand::Input(spec) = &os.body[at.item_index] else {
-                        continue;
-                    };
-                    (
-                        spec,
-                        Place::Into {
-                            name: os.name.as_bytes(),
-                            rank: spec.rank,
-                            sort: spec.sort,
-                            keep: spec.keep,
-                        },
-                    )
+                    Place::Into {
+                        name: os.name.as_bytes(),
+                        rank: spec.rank,
+                        sort: spec.sort,
+                        keep: spec.keep,
+                    }
                 }
-                _ => continue,
             };
             // Candidates arrive in document order, so the first spec that
             // really matches is the one that claims the section.
-            if spec.matches_flags(flags) && spec.matches_section(section) && spec.matches_file(file)
-            {
+            if spec.matches(file, section, flags) {
                 return Some(place);
             }
         }
         None
+    }
+
+    /// The input spec a candidate names, and its output section description
+    /// (None for `/DISCARD/`).
+    fn spec_at(&self, at: SpecAt) -> Option<(&InputSpec, Option<&OutputSection>)> {
+        match &self.commands[at.cmd_index] {
+            Command::Discard(specs) => Some((&specs[at.item_index], None)),
+            Command::Output(os) => match &os.body[at.item_index] {
+                SecCommand::Input(spec) => Some((spec, Some(os))),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The `ONLY_IF_RO`/`ONLY_IF_RW` descriptions an input section meets,
+    /// in document order, before the description that claims it whatever
+    /// its flags; None for a section that meets none. Feed every input's
+    /// answer to [`Self::decide_constraints`].
+    pub fn constrained_matches(&self, file: &str, section: &[u8], flags: u64) -> Option<Vec<u32>> {
+        if !self.constrained || self.bloom & name_bit(section) == 0 {
+            return None;
+        }
+        let mut met: Vec<u32> = Vec::new();
+        for at in self.index.candidates(section) {
+            let Some((spec, os)) = self.spec_at(at) else {
+                continue;
+            };
+            if !spec.matches(file, section, flags) {
+                continue;
+            }
+            match os {
+                Some(os) if os.only_if_write.is_some() => {
+                    let index = at.cmd_index as u32;
+                    if met.last() != Some(&index) {
+                        met.push(index);
+                    }
+                }
+                _ => break,
+            }
+        }
+        (!met.is_empty()).then_some(met)
+    }
+
+    /// Keep or drop each `ONLY_IF_RO`/`ONLY_IF_RW` description as ld does,
+    /// for the description as a whole: one writable input among those it
+    /// would take drops an `ONLY_IF_RO`, and none drops an `ONLY_IF_RW`.
+    /// A dropped description's inputs fall to the descriptions after it,
+    /// or become orphans. `met` holds, for each input section that meets a
+    /// constrained description, whether it is writable and the answer of
+    /// [`Self::constrained_matches`].
+    pub fn decide_constraints(&self, met: &[(bool, Vec<u32>)]) {
+        let mut dropped = vec![false; self.commands.len()];
+        for (index, command) in self.commands.iter().enumerate() {
+            let Command::Output(os) = command else {
+                continue;
+            };
+            let Some(want_write) = os.only_if_write else {
+                continue;
+            };
+            // An input counts if every constrained description before this
+            // one that could have taken it was dropped.
+            let any_writable = met.iter().any(|(writable, descriptions)| {
+                *writable
+                    && descriptions
+                        .iter()
+                        .take_while(|&&d| d as usize != index)
+                        .all(|&d| dropped[d as usize])
+                    && descriptions.contains(&(index as u32))
+            });
+            dropped[index] = any_writable != want_write;
+        }
+        let _ = self.dropped.set(dropped);
+    }
+
+    /// Whether the link dropped this command, an `ONLY_IF_RO`/`ONLY_IF_RW`
+    /// description whose inputs did not qualify: ld then acts as though
+    /// the script never had it.
+    pub fn dropped(&self, command: usize) -> bool {
+        self.dropped.get().is_some_and(|dropped| dropped[command])
     }
 
     /// What happens to a section no description named: nothing, or — under
@@ -797,10 +803,11 @@ impl Sections {
     fn symbol_assignments(&self) -> impl Iterator<Item = &Assign> {
         self.commands
             .iter()
-            .flat_map(|cmd| {
+            .enumerate()
+            .flat_map(|(ci, cmd)| {
                 let (top, body): (Option<&Assign>, &[SecCommand]) = match cmd {
                     Command::Assign(a) => (Some(a), &[]),
-                    Command::Output(os) => (None, &os.body),
+                    Command::Output(os) if !self.dropped(ci) => (None, &os.body),
                     _ => (None, &[]),
                 };
                 top.into_iter().chain(body.iter().filter_map(|c| match c {
@@ -967,10 +974,13 @@ impl Sections {
             .unwrap_or_default()
     }
 
-    /// The output section description of this name, if the script has one.
+    /// The output section description of this name, if the script has one
+    /// the link kept.
     pub fn output(&self, name: &[u8]) -> Option<&OutputSection> {
-        self.commands.iter().find_map(|c| match c {
-            Command::Output(os) if os.name.as_bytes() == name => Some(os.as_ref()),
+        self.commands.iter().enumerate().find_map(|(ci, c)| match c {
+            Command::Output(os) if os.name.as_bytes() == name && !self.dropped(ci) => {
+                Some(os.as_ref())
+            }
             _ => None,
         })
     }

@@ -6844,6 +6844,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-memory"
+version = "0.1.0"
+dependencies = [
+ "bald-error",
+ "bald-script-expr",
+]
+
+[[package]]
 name = "bald-script-parse"
 version = "0.1.0"
 dependencies = [
@@ -6868,6 +6876,7 @@ name = "bald-script-parse-state"
 version = "0.1.0"
 dependencies = [
  "bald-error",
+ "bald-script-memory",
  "bald-script-sections",
  "bald-script-types",
 ]
@@ -6878,6 +6887,7 @@ version = "0.1.0"
 dependencies = [
  "bald-error",
  "bald-script-expr",
+ "bald-script-memory",
  "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-sections",
@@ -6891,6 +6901,7 @@ dependencies = [
  "bald-error",
  "bald-id",
  "bald-script-expr",
+ "bald-script-memory",
  "bald-version-script",
  "rustc-hash",
 ]

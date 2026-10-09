@@ -1,4 +1,5 @@
 use anyhow::Result;
+use rayon::prelude::*;
 use bald_args_elf::{SymbolPolicy, UndefAction, Unresolved};
 use bald_elf_driver_inputs::load_just_symbols;
 use bald_input_types::FileRef;
@@ -117,6 +118,12 @@ pub fn run<'link>(
         mut discarded,
         gc_work,
     } = request;
+    // Every input is known now and nothing has been placed yet: decide the
+    // ONLY_IF_RO/ONLY_IF_RW descriptions, which ld does for a description
+    // as a whole.
+    if let Some(sections) = resolve.script {
+        decide_constraints(sections, files);
+    }
     let empty_deletions = bald_layout_placement::Deletions::default();
     let overlap_gc = gc.enabled
         && resolve.defsyms.is_empty()
@@ -315,6 +322,20 @@ pub fn run<'link>(
 /// `-z start-stop-gc`: a `__start_`/`__stop_` whose sections were all
 /// collected names nothing, as in GNU ld: undefined, so a strong reference
 /// is an error and a weak one is zero.
+fn decide_constraints(sections: &Sections, files: &[FileRef<'_>]) {
+    let met: Vec<(bool, Vec<u32>)> = files
+        .par_iter()
+        .flat_map_iter(|file| {
+            file.sections.iter().filter_map(move |shdr| {
+                sections
+                    .constrained_matches(file.name, file.section_name(shdr), shdr.sh_flags)
+                    .map(|met| (shdr.sh_flags & bald_elf::SHF_WRITE != 0, met))
+            })
+        })
+        .collect();
+    sections.decide_constraints(&met);
+}
+
 /// The names a script's expressions read, apart by whether a `PROVIDE`'s
 /// expression reads them. `DEFINED()` is not a read.
 fn script_reads(sections: &Sections) -> resolve_run::ScriptReads<'_> {

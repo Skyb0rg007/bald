@@ -102,9 +102,10 @@ pub fn orphans<'a>(
         .filter(|(i, _)| fed.get(*i).copied().unwrap_or(false))
         .map(|(_, o)| o)
         .filter(|o| {
-            !sc.commands.iter().any(
-                |cmd| matches!(cmd, Command::Output(os) if os.name.as_bytes() == o.name.as_ref()),
-            )
+            !sc.commands.iter().enumerate().any(|(ci, cmd)| {
+                matches!(cmd, Command::Output(os) if os.name.as_bytes() == o.name.as_ref())
+                    && !sc.dropped(ci)
+            })
         })
         .map(|o| o.name.as_ref())
         .collect()
@@ -176,7 +177,7 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec
         .iter()
         .enumerate()
         .filter_map(|(ci, cmd)| match cmd {
-            Command::Output(os) => Some((ci as i64, os.name.as_bytes())),
+            Command::Output(os) if !sc.dropped(ci) => Some((ci as i64, os.name.as_bytes())),
             _ => None,
         })
         .map(

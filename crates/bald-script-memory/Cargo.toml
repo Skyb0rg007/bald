@@ -1,0 +1,11 @@
+[package]
+name = "bald-script-memory"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-error = { path = "../bald-error" }
+bald-script-expr = { path = "../bald-script-expr" }
+
+[lints]
+workspace = true

@@ -1,9 +1,8 @@
 use bald_script_expr::{Assign, AssignId, BinOp, Expr};
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Acc, Parser, Result, phdr_type};
-use bald_script_sections::{
-    Command, Insert, MemoryAttributes, MemoryRegion, OutputSection, PhdrDecl, SecCommand,
-};
+use bald_script_memory::{MemoryAttributes, MemoryRegion};
+use bald_script_sections::{Command, Insert, OutputSection, PhdrDecl, SecCommand};
 use bald_script_types::{NoCrossRefs, ScriptInput};
 
 pub trait TopParser {

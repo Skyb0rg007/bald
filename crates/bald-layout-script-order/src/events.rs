@@ -13,9 +13,10 @@ pub fn events(
 ) -> Vec<Event> {
     let commands = &sections.commands;
     let output_command = |name: &[u8]| {
-        commands.iter().position(
-            |command| matches!(command, Command::Output(output) if output.name.as_bytes() == name),
-        )
+        commands.iter().enumerate().position(|(index, command)| {
+            matches!(command, Command::Output(output) if output.name.as_bytes() == name)
+                && !sections.dropped(index)
+        })
     };
     let mut events = Vec::new();
     // Commands run where the sections around them say: an orphan anchored
