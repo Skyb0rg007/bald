@@ -441,16 +441,16 @@ impl VersionScript {
         Some((!hidden).then_some(ExportVersion::Node(index)))
     }
 
-    /// The text `extern "C++"` patterns match: the demangled name.
+    /// The text `extern "C++"` patterns match: the demangled name, or the
+    /// name itself when it does not demangle (GNU ld and lld both fall back,
+    /// so `extern "C++" { main; }` matches `main`).
     fn demangle(&self, name: &[u8]) -> Option<Vec<u8>> {
-        self.has_cpp
-            .then(|| {
-                cpp_demangle::Symbol::new(name)
-                    .ok()
-                    .and_then(|symbol| symbol.demangle().ok())
-                    .map(String::into_bytes)
-            })
-            .flatten()
+        self.has_cpp.then(|| {
+            cpp_demangle::Symbol::new(name)
+                .ok()
+                .and_then(|symbol| symbol.demangle().ok())
+                .map_or_else(|| name.to_vec(), String::into_bytes)
+        })
     }
 
     /// Every exact `global:` name with its node's version name, for
@@ -883,6 +883,18 @@ mod tests {
         assert_eq!(vs.classify(b"_ZN2ns5exactEi"), node(0));
         assert_eq!(vs.classify(b"_ZN2ns6hiddenEi"), None);
         assert_eq!(vs.classify(b"plain_c_name"), None);
+    }
+
+    #[test]
+    fn extern_cpp_patterns_match_names_that_do_not_demangle() {
+        let vs = VersionScript::parse(
+            r#"V { global: extern "C++" { main; "c_api"; plain_*; }; local: *; };"#,
+        )
+        .unwrap();
+        assert_eq!(vs.classify(b"main"), node(0));
+        assert_eq!(vs.classify(b"c_api"), node(0));
+        assert_eq!(vs.classify(b"plain_one"), node(0));
+        assert_eq!(vs.classify(b"other"), None);
     }
 
     #[test]

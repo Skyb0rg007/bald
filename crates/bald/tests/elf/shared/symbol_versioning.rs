@@ -192,3 +192,17 @@ fn one_name_has_one_default_version() {
         "GLOBAL bar@@V2\nGLOBAL callbar@@V1"
     );
 }
+
+#[test]
+fn extern_cpp_patterns_fall_back_to_names_that_do_not_demangle() {
+    if !versioning_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let source = "int main_api(void) { return 1; }\nint other(void) { return 2; }\n";
+    let script = "V { global: extern \"C++\" { main_api; }; local: *; };\n";
+    assert_eq!(
+        link_versioned(&t, "plain.c", source, script, &[]).unwrap(),
+        "GLOBAL main_api@@V"
+    );
+}
