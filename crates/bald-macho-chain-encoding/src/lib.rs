@@ -128,8 +128,8 @@ pub struct Import {
 ///   rebase: target:36  high8:8  reserved:7  next:12  bind:1 (0)
 ///   bind:   ordinal:24 addend:8 reserved:19 next:12  bind:1 (1)
 /// ```
-pub fn pack(kind: PreparedFixupKind, next: u64) -> u64 {
-    match kind {
+pub fn pack(kind: PreparedFixupKind, next: u64) -> DiagnosticResult<u64> {
+    Ok(match kind {
         // `high8` is not padding: the format splits a rebase target into 36
         // low bits and the TOP BYTE, because a pointer may carry a tag there.
         // libc++ puts one in `type_info::__type_name` to mark a name as
@@ -138,6 +138,7 @@ pub fn pack(kind: PreparedFixupKind, next: u64) -> u64 {
         // checked downcast and, before that, silently changes what RTTI means.
         PreparedFixupKind::Rebase { target } => {
             let high8 = (target >> 56) & 0xFF;
+            rebase_target_fits(target, 36)?;
             (target & 0xF_FFFF_FFFF) | (high8 << 36) | (next << 51)
         }
         PreparedFixupKind::Bind { record, addend } => {
@@ -146,34 +147,60 @@ pub fn pack(kind: PreparedFixupKind, next: u64) -> u64 {
             let a = addend.cast_unsigned() & 0xFF;
             (u64::from(record.raw()) & 0xFF_FFFF) | (a << 24) | (next << 51) | (1 << 63)
         }
+    })
+}
+
+/// A rebase target is a runtime offset with `bits` low bits and, outside
+/// an authenticated slot, a top-byte tag: anything between is lost, as for
+/// a pointer below the image base, whose offset wraps.
+fn rebase_target_fits(target: u64, bits: u32) -> DiagnosticResult<()> {
+    let between = target & ((1 << 56) - 1);
+    if between >> bits != 0 {
+        return Err(unsupported(format!(
+            "chained rebase target {target:#x} does not fit the pointer format's \
+             {bits}-bit offset"
+        )));
     }
+    Ok(())
 }
 
 /// The arm64e layouts. Different from the plain 64-bit ones in every field
 /// that matters: `next` is 11 bits rather than 12, `bind` moves to bit 62 to
 /// make room for `auth` at 63, and an authenticated slot spends its upper half
 /// on the key and discriminator instead of on the target or the addend.
-pub fn pack_arm64e(kind: PreparedFixupKind, auth: Option<Auth>, next: u64) -> u64 {
+pub fn pack_arm64e(
+    kind: PreparedFixupKind,
+    auth: Option<Auth>,
+    next: u64,
+) -> DiagnosticResult<u64> {
     let tail = (next << 51) | ((matches!(kind, PreparedFixupKind::Bind { .. }) as u64) << 62);
-    match (kind, auth) {
+    Ok(match (kind, auth) {
         // As above: arm64e keeps 43 low bits and the same top byte, at 43.
         (PreparedFixupKind::Rebase { target }, None) => {
             let high8 = (target >> 56) & 0xFF;
+            rebase_target_fits(target, 43)?;
             (target & 0x7FF_FFFF_FFFF) | (high8 << 43) | tail
         }
         (PreparedFixupKind::Bind { record, addend }, None) => {
             let a = addend.cast_unsigned() & 0x7_FFFF;
             (u64::from(record.raw()) & 0xFFFF) | (a << 32) | tail
         }
+        // 32 bits of target and no top byte: dyld signs the pointer, and
+        // the signature takes the bits a tag would.
         (PreparedFixupKind::Rebase { target }, Some(au)) => {
-            (target & 0xFFFF_FFFF) | auth_bits(au) | tail
+            if target >> 32 != 0 {
+                return Err(unsupported(format!(
+                    "authenticated chained rebase target {target:#x} does not fit 32 bits"
+                )));
+            }
+            target | auth_bits(au) | tail
         }
         // An authenticated bind has no addend field: the space is the
         // discriminator. dyld signs whatever the symbol resolves to.
         (PreparedFixupKind::Bind { record, .. }, Some(au)) => {
             u64::from(record.raw()) | auth_bits(au) | tail
         }
-    }
+    })
 }
 
 /// An authenticated arm64e slot's upper half: discriminator, address
@@ -233,5 +260,22 @@ mod tests {
         assert_eq!(ordinal8_bits(DylibOrdinal::from_raw(-15)), 0xf1);
         assert_eq!(ordinal16_bits(DylibOrdinal::from_raw(-1)), 0xffff);
         assert_eq!(ordinal16_bits(DylibOrdinal::from_raw(-15)), 0xfff1);
+    }
+
+    #[test]
+    fn rebase_targets_must_fit_their_field() {
+        let rebase = |target| PreparedFixupKind::Rebase { target };
+        // The top byte travels as high8; the bits between have no field.
+        let tagged = 0xab00_0000_0000_4000;
+        assert_eq!(pack(rebase(tagged), 0).unwrap(), 0xab << 36 | 0x4000);
+        assert!(pack(rebase(1 << 36), 0).is_err());
+        // A pointer below the image base: its offset wraps.
+        assert!(pack(rebase(0u64.wrapping_sub(8)), 0).is_err());
+        assert!(pack_arm64e(rebase(1 << 42), None, 0).is_ok());
+        assert!(pack_arm64e(rebase(1 << 43), None, 0).is_err());
+        let auth = Some(Auth::default());
+        assert!(pack_arm64e(rebase(0xffff_ffff), auth, 0).is_ok());
+        assert!(pack_arm64e(rebase(1 << 32), auth, 0).is_err());
+        assert!(pack_arm64e(rebase(tagged), auth, 0).is_err());
     }
 }

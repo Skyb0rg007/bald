@@ -544,3 +544,37 @@ fn misaligned_scaled_pageoff12_is_an_error() {
         "a misaligned 64-bit PAGEOFF12 load linked:\n{error}"
     );
 }
+
+/// A chained rebase holds a 36-bit image offset and a top-byte tag; a
+/// pointer below the image or beyond 64 GiB of it does not fit, and was
+/// truncated.
+#[test]
+fn chained_rebase_target_out_of_range_is_an_error() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: no arm64 Mach-O clang");
+        return;
+    }
+    let t = Md::new();
+    for (name, pointer) in [
+        ("below", "_f - 0x200000000"),
+        ("beyond", "_f + 0x1000000000"),
+    ] {
+        let o = t.cc(
+            &format!("{name}.s"),
+            &format!(
+                ".section __TEXT,__text,regular,pure_instructions\n\
+                 .globl _f\n_f: ret\n.section __DATA,__data\n.quad {pointer}\n"
+            ),
+        );
+        let (_, output) = t.link_to(
+            &format!("lib{name}.dylib"),
+            &[&o],
+            &["-dylib", "-platform_version", "macos", "13", "13"],
+        );
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && error.contains("does not fit"),
+            "{name}: an out-of-range chained rebase linked:\n{error}"
+        );
+    }
+}

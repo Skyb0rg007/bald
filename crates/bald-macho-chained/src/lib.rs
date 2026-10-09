@@ -256,9 +256,9 @@ pub fn build(
                     }
                 };
                 let v = if arm64e {
-                    pack_arm64e(prepared, f.auth, next)
+                    pack_arm64e(prepared, f.auth, next)?
                 } else {
-                    pack(prepared, next)
+                    pack(prepared, next)?
                 };
                 let at = usize::try_from(f.offset).map_err(|_| {
                     invariant(format!("fixup offset {:#x} does not fit usize", f.offset))

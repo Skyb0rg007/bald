@@ -145,15 +145,8 @@ pub fn rechain(
         let page = page_of(*address)
             .ok_or("a changed object's pointer is where the image has no fixups")?;
         let packed = match fixup {
-            Fixup::Rebase { target } => {
-                // 36 bits of target, and the top byte a pointer may carry as
-                // a tag (libc++ marks non-unique type names so); nothing
-                // between.
-                if (*target >> 36) & 0xF_FFFF != 0 {
-                    return Err("a rebase target is out of reach".into());
-                }
-                pack(PreparedFixupKind::Rebase { target: *target }, 0)
-            }
+            Fixup::Rebase { target } => pack(PreparedFixupKind::Rebase { target: *target }, 0)
+                .map_err(|_| "a rebase target is out of reach")?,
             Fixup::Bind { weak: true, .. } => {
                 return Err("a changed object weakly imports a symbol".into());
             }
@@ -169,6 +162,7 @@ pub fn rechain(
                     },
                     0,
                 )
+                .map_err(|error| error.to_string())?
             }
         };
         pages.entry(page).or_default().push((*address, packed));
