@@ -680,6 +680,11 @@ fn cached_elf_relink(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>)
     // the layout can still need new stubs (or leave stale ones).
     let errata = &args.elf.optimization;
     match verdict {
+        // A relocatable output's sections are written from their inputs'
+        // relocations and symbols, not from slots the patcher can rewrite.
+        FastVerdict::Patch(_) if args.elf.output_kind.is_relocatable() => {
+            FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
+        }
         FastVerdict::Patch(_) if args.elf.optimization.balanced_order.enabled() => {
             FastVerdict::Full(FastRelinkMiss::OrderingInputsChanged)
         }
