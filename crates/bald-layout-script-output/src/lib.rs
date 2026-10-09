@@ -5,7 +5,7 @@ use std::cell::Cell;
 use anyhow::Result;
 use rustc_hash::FxHashMap;
 
-use bald_elf::{PT_LOAD, SHF_ALLOC};
+use bald_elf::{PF_R, PT_LOAD, PT_PHDR, SHF_ALLOC};
 use bald_elf_abi::Phdr;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::ehdr_size;
@@ -71,6 +71,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
     let prev = FxHashMap::default();
     let regions: Vec<Region> = Vec::new();
     let mut out = Vec::with_capacity(decls.len());
+    let mut headers_only = Vec::new();
     for (di, d) in decls.iter().enumerate() {
         let secs = &members[di];
         let mut vaddr: Option<u64> = None;
@@ -99,7 +100,11 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         let mut offset = offset.unwrap_or(0);
         // FILEHDR/PHDRS extend the segment back over the headers, which sit
         // at the very start of the file.
-        if d.filehdr || d.phdrs {
+        if secs.is_empty() && (d.filehdr || d.phdrs) {
+            // Only the headers: placed below, once the LOAD that holds them
+            // is known.
+            headers_only.push(out.len());
+        } else if d.filehdr || d.phdrs {
             let head_off = if d.filehdr { 0 } else { ehdr_size(arch) };
             let head_len = if d.phdrs {
                 headers_size
@@ -139,6 +144,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         if let Some(e) = &d.flags {
             flags = bald_script_expr::eval(e, &env)
                 .map_err(|m| anyhow::anyhow!("PHDRS FLAGS: {m}"))? as u32;
+        } else if secs.is_empty() && d.p_type == PT_PHDR {
+            // ld's default for the segment that describes the table.
+            flags = PF_R;
         }
         out.push(Phdr {
             p_type: d.p_type,
@@ -154,6 +162,35 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
                 _ => align,
             },
         });
+    }
+    // A segment of nothing but headers — `headers PT_PHDR PHDRS;` — is
+    // where the LOAD that maps them puts them, and holds the table (and
+    // the ELF header with FILEHDR) and nothing more.
+    for index in headers_only {
+        let d = &decls[index];
+        let start = if d.filehdr { 0 } else { ehdr_size(arch) };
+        let end = if d.phdrs {
+            headers_size
+        } else {
+            ehdr_size(arch)
+        };
+        let load = out.iter().find(|p| {
+            p.p_type == PT_LOAD && p.p_offset <= start && end <= p.p_offset + p.p_filesz
+        });
+        let (vaddr, paddr) = load.map_or((0, 0), |load| {
+            (
+                load.p_vaddr + (start - load.p_offset),
+                load.p_paddr + (start - load.p_offset),
+            )
+        });
+        let phdr = &mut out[index];
+        if d.at.is_none() {
+            phdr.p_paddr = paddr;
+        }
+        phdr.p_vaddr = vaddr;
+        phdr.p_offset = start;
+        phdr.p_filesz = end - start;
+        phdr.p_memsz = end - start;
     }
     Ok(out)
 }

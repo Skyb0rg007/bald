@@ -304,3 +304,43 @@ fn program_headers_are_loaded_below_a_script_that_leaves_no_room() {
     let phdrs = readelf_ok(&["-lW"], &lib);
     assert!(!phdrs.contains("PHDR"), "{phdrs}");
 }
+
+/// A PHDRS segment of nothing but headers sits where the LOAD holding the
+/// headers puts them, spans the table (and the ELF header only with
+/// FILEHDR), and a PT_PHDR is readable by default — GNU ld's values.
+#[test]
+fn header_only_phdrs_segments_describe_the_loaded_headers() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    for (i, (filehdr, offset, size)) in [("", 0x40, 3 * 56), ("FILEHDR", 0, 0x40 + 3 * 56)]
+        .into_iter()
+        .enumerate()
+    {
+        let exe = link_ok(
+            &t,
+            &format!("phdrs{i}"),
+            &format!(
+                "PHDRS {{ headers PT_PHDR {filehdr} PHDRS; text PT_LOAD FILEHDR PHDRS; \
+                 data PT_LOAD; }}\n\
+                 SECTIONS {{ . = 0x400000 + SIZEOF_HEADERS; .text : {{ *(.text) }} :text \
+                 .data : {{ *(.data) }} :data }}\n"
+            ),
+            &[],
+        );
+        let phdrs = readelf_ok(&["-lW"], &exe);
+        let line = phdrs
+            .lines()
+            .find(|l| l.trim_start().starts_with("PHDR"))
+            .unwrap();
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
+        assert_eq!(
+            (hex(f[1]), hex(f[2]), hex(f[3]), hex(f[4]), hex(f[5]), f[6]),
+            (offset, 0x400000 + offset, 0x400000 + offset, size, size, "R"),
+            "{phdrs}"
+        );
+    }
+}
