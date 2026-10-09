@@ -3072,6 +3072,19 @@ counter:
                 self.assertEqual(self.execute(out, '[e.get(300),e.get(302),e.via(350),e.via(351)]'),
                                  [1, 3, 1, 2], (wide, linker))
 
+    def test_apply_data_relocs_reference_after_memory_init(self):
+        # Zeroing imported .bss adds __wasm_init_memory before
+        # __wasm_apply_data_relocs; a call to the latter must not reach it.
+        obj = self.obj('apply_relocs', '''
+            extern void __wasm_apply_data_relocs(void);
+            int zeros[10]; int x=5; int *px=&x;
+            void reapply(void){__wasm_apply_data_relocs();}
+            void set(int v){zeros[1]=v;}
+            int get(void){return zeros[1]+*px;}''', '-fPIC', '-mbulk-memory')
+        for linker in [BINARY, LLD]:
+            out = self.link([obj], '--experimental-pic', '--shared', '--export=reapply', '--export=set', '--export=get', linker=linker)
+            self.assertEqual(self.shared_execute(out, '[a.get(),(a.set(10),a.reapply(),a.get())]'), [5, 15], linker)
+
     def test_debug_relocations_against_dead_symbols_use_tombstones(self):
         # wasm-ld writes -2 into .debug_ranges/.debug_loc and -1 into other
         # DWARF sections for collected functions and data.

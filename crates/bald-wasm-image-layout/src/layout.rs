@@ -126,11 +126,71 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         ref mut values,
         want_ctors,
         ref weak_functions,
+        synthetic_object,
         weak_start,
         ..
     } = input;
     let resolve =
         |r| resolution_cache.resolve(r, || bald_wasm_resolution::link::resolve(objects, defs, r));
+    let emit_ctors = want_ctors || !constructors.is_empty();
+    let mut wrappers = Vec::new();
+    let mut wrapper_ids = HashMap::new();
+    if !want_ctors && (!constructors.is_empty() || dtors.is_some()) {
+        for &r in exports.values() {
+            if objects[r.0].symbols[r.1].kind != 0 || wrapper_ids.contains_key(&r) {
+                continue;
+            }
+            let input_ty = function_type_index(objects, r)?;
+            let ty = type_maps[r.0][input_ty as usize];
+            let params = objects[r.0].type_info.function(input_ty)?.params().len() as u32;
+            let mut body = vec![0];
+            if emit_ctors {
+                body.push(0x10);
+                uint(&mut body, ctors_id);
+            }
+            for p in 0..params {
+                body.push(0x20);
+                uint(&mut body, p);
+            }
+            body.push(0x10);
+            uint(&mut body, values[&r].try_into()?);
+            if let Some(dtor) = dtors {
+                body.push(0x10);
+                uint(&mut body, values[&dtor].try_into()?);
+            }
+            body.push(0x0b);
+            wrapper_ids.insert(r, ctors_id + u32::from(emit_ctors) + wrappers.len() as u32);
+            wrappers.push((ty, body));
+        }
+    }
+    let initialize_imported_bss = opts.import_memory.is_some()
+        && !opts.emit_relocs
+        && features.contains_key("bulk-memory")
+        && (!commons.is_empty()
+            || data.iter().any(|&(oi, di)| {
+                let d = &objects[oi].data[di];
+                (d.tls || objects[oi].data_names[di].starts_with(".bss"))
+                    && d.bytes.iter().all(|&b| b == 0)
+            }));
+    let emit_memory_init = opts.shared_memory || initialize_imported_bss;
+    let init_memory_id = ctors_id + u32::from(emit_ctors) + wrappers.len() as u32;
+    let data_relocs_id = init_memory_id + u32::from(emit_memory_init);
+    let global_relocs_id = data_relocs_id + 1;
+    // Synthetic function ids follow the input functions in one fixed order;
+    // references to __wasm_apply_data_relocs take its id from here, before
+    // any relocation turns the value into a table slot.
+    if opts.pic() {
+        for &r in symbols {
+            let s = &objects[r.0].symbols[r.1];
+            if r.0 != synthetic_object
+                && s.kind == 0
+                && s.undefined()
+                && s.name == "__wasm_apply_data_relocs"
+            {
+                values.insert(r, u64::from(data_relocs_id));
+            }
+        }
+    }
     let chunks = functions
         .iter()
         .map(|&(oi, ci)| (oi, &objects[oi].code[ci]))
@@ -239,50 +299,6 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         values.insert(r, u64::from(index));
     }
     let table_ids = crate::values::TableIndices::new(&table_functions, opts.table_base);
-    let emit_ctors = want_ctors || !constructors.is_empty();
-    let mut wrappers = Vec::new();
-    let mut wrapper_ids = HashMap::new();
-    if !want_ctors && (!constructors.is_empty() || dtors.is_some()) {
-        for &r in exports.values() {
-            if objects[r.0].symbols[r.1].kind != 0 || wrapper_ids.contains_key(&r) {
-                continue;
-            }
-            let input_ty = function_type_index(objects, r)?;
-            let ty = type_maps[r.0][input_ty as usize];
-            let params = objects[r.0].type_info.function(input_ty)?.params().len() as u32;
-            let mut body = vec![0];
-            if emit_ctors {
-                body.push(0x10);
-                uint(&mut body, ctors_id);
-            }
-            for p in 0..params {
-                body.push(0x20);
-                uint(&mut body, p);
-            }
-            body.push(0x10);
-            uint(&mut body, values[&r].try_into()?);
-            if let Some(dtor) = dtors {
-                body.push(0x10);
-                uint(&mut body, values[&dtor].try_into()?);
-            }
-            body.push(0x0b);
-            wrapper_ids.insert(r, ctors_id + u32::from(emit_ctors) + wrappers.len() as u32);
-            wrappers.push((ty, body));
-        }
-    }
-    let initialize_imported_bss = opts.import_memory.is_some()
-        && !opts.emit_relocs
-        && features.contains_key("bulk-memory")
-        && (!commons.is_empty()
-            || data.iter().any(|&(oi, di)| {
-                let d = &objects[oi].data[di];
-                (d.tls || objects[oi].data_names[di].starts_with(".bss"))
-                    && d.bytes.iter().all(|&b| b == 0)
-            }));
-    let emit_memory_init = opts.shared_memory || initialize_imported_bss;
-    let init_memory_id = ctors_id + u32::from(emit_ctors) + wrappers.len() as u32;
-    let data_relocs_id = init_memory_id + u32::from(emit_memory_init);
-    let global_relocs_id = data_relocs_id + 1;
     let emit_global_relocs = opts.pic() && local_got_count != 0;
     let function_count = u32::from(emit_global_relocs)
         + u32::from(opts.pic())

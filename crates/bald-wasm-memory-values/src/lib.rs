@@ -95,7 +95,8 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
         } else if s.undefined() {
             match (s.kind, s.name) {
                 (0, "__wasm_call_ctors") => Some(u64::from(ctors_id)),
-                (0, "__wasm_apply_data_relocs") if opts.pic() => Some(u64::from(ctors_id + 1)),
+                // image-layout assigns __wasm_apply_data_relocs, whose id
+                // depends on the synthetic functions before it.
                 (0, "__wasm_init_tls") if opts.shared_memory => Some(u64::from(tls_id)),
                 (1, _) if opts.pic() => None,
                 (1, name) => linker_value(name),
