@@ -21,13 +21,13 @@ use bald_elf_s390x::{
     R_390_8, R_390_12, R_390_16, R_390_20, R_390_32, R_390_GOT12, R_390_GOT16, R_390_GOT20,
     R_390_GOT32, R_390_GOT64, R_390_GOTENT, R_390_GOTOFF16, R_390_GOTOFF32, R_390_GOTOFF64,
     R_390_GOTPC, R_390_GOTPCDBL, R_390_GOTPLT12, R_390_GOTPLT16, R_390_GOTPLT20, R_390_GOTPLT32,
-    R_390_GOTPLT64, R_390_NONE, R_390_PC12DBL, R_390_PC16, R_390_PC16DBL, R_390_PC24DBL,
-    R_390_PC32, R_390_PC32DBL, R_390_PC64, R_390_PLT12DBL, R_390_PLT16DBL, R_390_PLT24DBL,
-    R_390_PLT32, R_390_PLT32DBL, R_390_PLT64, R_390_PLTOFF16, R_390_PLTOFF32, R_390_PLTOFF64,
-    R_390_TLS_GD32, R_390_TLS_GD64, R_390_TLS_GDCALL, R_390_TLS_GOTIE12, R_390_TLS_GOTIE20,
-    R_390_TLS_GOTIE32, R_390_TLS_GOTIE64, R_390_TLS_IE32, R_390_TLS_IE64, R_390_TLS_IEENT,
-    R_390_TLS_LDCALL, R_390_TLS_LDM32, R_390_TLS_LDM64, R_390_TLS_LDO32, R_390_TLS_LDO64,
-    R_390_TLS_LE32, R_390_TLS_LE64, R_390_TLS_LOAD,
+    R_390_GOTPLT64, R_390_GOTPLTENT, R_390_NONE, R_390_PC12DBL, R_390_PC16, R_390_PC16DBL,
+    R_390_PC24DBL, R_390_PC32, R_390_PC32DBL, R_390_PC64, R_390_PLT12DBL, R_390_PLT16DBL,
+    R_390_PLT24DBL, R_390_PLT32, R_390_PLT32DBL, R_390_PLT64, R_390_PLTOFF16, R_390_PLTOFF32,
+    R_390_PLTOFF64, R_390_TLS_GD32, R_390_TLS_GD64, R_390_TLS_GDCALL, R_390_TLS_GOTIE12,
+    R_390_TLS_GOTIE20, R_390_TLS_GOTIE32, R_390_TLS_GOTIE64, R_390_TLS_IE32, R_390_TLS_IE64,
+    R_390_TLS_IEENT, R_390_TLS_LDCALL, R_390_TLS_LDM32, R_390_TLS_LDM64, R_390_TLS_LDO32,
+    R_390_TLS_LDO64, R_390_TLS_LE32, R_390_TLS_LE64, R_390_TLS_LOAD,
 };
 use bald_reloc_scan::TlsForm;
 
@@ -130,6 +130,8 @@ pub(crate) fn apply(
         | R_390_PLTOFF64 | R_390_GOTPC | R_390_TLS_LE64 | R_390_TLS_GD64 | R_390_TLS_LDM64
         | R_390_TLS_LDO64 | R_390_TLS_GOTIE64 | R_390_TLS_IE64 => 8,
         R_390_TLS_GDCALL | R_390_TLS_LDCALL => 6,
+        // The last three bytes of `bprp`/`bprpl`.
+        R_390_PC24DBL | R_390_PLT24DBL => 3,
         _ => 4,
     };
     if off.checked_add(width).is_none_or(|end| end > dst.len()) {
@@ -167,15 +169,14 @@ pub(crate) fn apply(
         R_390_12 => put12(dst, off, unsigned(s + a, 12)?),
         R_390_16 => put(dst, off, 2, unsigned(s + a, 16)? as u64),
         R_390_20 => put20(dst, off, unsigned(s + a, 20)?),
-        R_390_32 | R_390_PLT32 => put(dst, off, 4, unsigned(s + a, 32)? as u64),
+        R_390_32 => put(dst, off, 4, unsigned(s + a, 32)? as u64),
         R_390_PC16 => put(dst, off, 2, signed(s + a - p, 16)? as u64),
-        R_390_PC32 => put(dst, off, 4, signed(s + a - p, 32)? as u64),
+        R_390_PC32 | R_390_PLT32 => put(dst, off, 4, signed(s + a - p, 32)? as u64),
         R_390_PC64 | R_390_PLT64 => put(dst, off, 8, (s + a - p) as u64),
         R_390_PC12DBL | R_390_PLT12DBL => put12(dst, off, dbl(s + a - p, 12)?),
         R_390_PC16DBL | R_390_PLT16DBL => put(dst, off, 2, dbl(s + a - p, 16)? as u64),
         R_390_PC24DBL | R_390_PLT24DBL => {
-            let v = dbl(s + a - p, 24)? as u64 & 0xff_ffff;
-            put(dst, off, 4, (get(dst, off, 4) & 0xff00_0000) | v);
+            put(dst, off, 3, dbl(s + a - p, 24)? as u64 & 0xff_ffff);
         }
         R_390_PC32DBL => put(dst, off, 4, dbl(s + a - p, 32)? as u64),
         R_390_PLT32DBL => {
@@ -228,6 +229,9 @@ pub(crate) fn apply(
             }
             put(dst, off, 4, dbl(slot()? + a - p, 32)? as u64);
         }
+        // Like the other GOTPLT forms, the address slot: loading it gives
+        // the function's address all the same.
+        R_390_GOTPLTENT => put(dst, off, 4, dbl(slot()? + a - p, 32)? as u64),
         R_390_TLS_LE32 => put(dst, off, 4, (s + a - tp) as u64),
         R_390_TLS_LE64 => put(dst, off, 8, (s + a - tp) as u64),
         R_390_TLS_GOTIE12 => {
@@ -311,6 +315,17 @@ mod tests {
         let mut lgrl = [0xc4, 0x18, 0, 0, 0, 0];
         apply(&mut lgrl, input(R_390_GOTENT, 0x3000, 2, 0x1002), &err).unwrap();
         assert_eq!(lgrl, [0xc0, 0x10, 0, 0, 0x10, 0x00]);
+        // bprp's 24-bit field is its last three bytes; the next
+        // instruction keeps its first.
+        let mut bprp = [0xc5, 0xf0, 0x06, 0, 0, 0, 0xa7, 0x29];
+        let mut at = input(R_390_PC24DBL, 0x2000, 3, 0x1003);
+        at.offset = 3;
+        apply(&mut bprp, at, &err).unwrap();
+        assert_eq!(bprp, [0xc5, 0xf0, 0x06, 0x00, 0x08, 0x00, 0xa7, 0x29]);
+        // R_390_PLT32 is L + A - P.
+        let mut word = [0; 6];
+        apply(&mut word, input(R_390_PLT32, 0x1000, 0, 0x1002), &err).unwrap();
+        assert_eq!(word, [0, 0, 0xff, 0xff, 0xff, 0xfe]);
         // Odd distances cannot be expressed in halfwords.
         let mut odd = [0xc0, 0xe5, 0, 0, 0, 0];
         assert!(apply(&mut odd, input(R_390_PC32DBL, 0x2001, 2, 0x1002), &err).is_err());

@@ -279,3 +279,52 @@ fn pc_relative_reference_to_absolute_symbol_is_refused_in_pie() {
     );
     t.bald_ok(&["-e", "f", "abs.o", "-o", "nopie"]);
 }
+
+/// Fields GCC and hand-written assembly put in front of an import: the
+/// address `larl %rN, f@PLT` takes in a fixed-position executable is the
+/// canonical PLT entry the library sees too (GNU ld's), `R_390_PLT32` is
+/// PC-relative like `R_390_PLT64`, `R_390_GOTPLTENT` reaches a slot holding
+/// the function, and the 24-bit field of `bprp` fills the instruction's last
+/// three bytes, not the next instruction's first.
+#[test]
+fn function_addresses_and_plt_relative_fields_reach_the_import() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "lib.c",
+        "int f(void) { return 7; }\nvoid *lib_addr(void) { return (void *)f; }\n",
+    );
+    t.write(
+        "main.c",
+        r#"#include <stdio.h>
+int f(void); void *lib_addr(void); void *got_f(void); void *near(void);
+extern int rel; extern long rel64;
+asm(".data\n.globl rel, rel64\nrel: .long f@PLT - .\nrel64: .quad f@PLT - .\n"
+    ".text\n.globl got_f\ngot_f: lgrl %r2, f@GOTPLT\nbr %r14\n"
+    ".globl near\nnear: bprp 15, 1f, 2f\n1: larl %r2, 2f\nbr %r14\n2: br %r14\n");
+int main(void) {
+  int (*p)(void) = (int (*)(void))((char *)&rel + rel);
+  int (*q)(void) = (int (*)(void))((char *)&rel64 + rel64);
+  int (*g)(void) = (int (*)(void))got_f();
+  printf("%d %d %d %d %d\n", lib_addr() == (void *)f, p(), q(), g(), near() != 0);
+  return 0;
+}
+"#,
+    );
+    t.cc(&["-fPIC", "-shared", "-O2", "lib.c", "-o", "libl.so"]);
+    for mode in ["-no-pie", "-pie"] {
+        let exe = format!("main{mode}");
+        t.cc(&[
+            "-march=zEC12",
+            "-O2",
+            mode,
+            "main.c",
+            "-L.",
+            "-ll",
+            "-o",
+            &exe,
+        ]);
+        t.expect(&exe, "1 7 7 7 1\n");
+    }
+}

@@ -1549,7 +1549,14 @@ from glibc C and C++, following mold's `arch-s390x.cc`.
   fields against movable targets are refused in PIC output, as are
   PC-relative references to preemptible symbols from shared libraries.
   `lgrl` via `R_390_GOTENT` of a link-time PC-relative symbol becomes `larl`.
-  `R_390_GOTPLTENT` is refused (mold also lacks it).
+  `R_390_GOTPLTENT` (which mold lacks) loads the address slot, like the other
+  `GOTPLT` forms; GNU ld uses the lazily bound `.got.plt` slot, which holds
+  the same function once bound. `R_390_PLT32` is `L + A - P`, and
+  `PC24DBL`/`PLT24DBL` fill the last three bytes of `bprp`.
+  In a fixed-position executable, a PC-relative reference to a library's
+  function other than a `brasl`/`brcl` call (`larl f` or `larl f@PLT`)
+  publishes a canonical PLT entry, as GNU ld does, so function pointers
+  compare equal across the library boundary.
 - **PLT/GOT.** mold's 48-byte PLT0 and 16-byte entries; lazy slots point at
   PLT0. `.got` has three reserved words with `_DYNAMIC` first
   (`_GLOBAL_OFFSET_TABLE_`); `.got.plt[0]` is `_DYNAMIC`. COPY, canonical PLT,

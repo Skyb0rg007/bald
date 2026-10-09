@@ -16,17 +16,17 @@ use bald_elf_s390x::{
     R_390_8, R_390_12, R_390_16, R_390_20, R_390_32, R_390_GOT12, R_390_GOT16, R_390_GOT20,
     R_390_GOT32, R_390_GOT64, R_390_GOTENT, R_390_GOTOFF16, R_390_GOTOFF32, R_390_GOTOFF64,
     R_390_GOTPC, R_390_GOTPCDBL, R_390_GOTPLT12, R_390_GOTPLT16, R_390_GOTPLT20, R_390_GOTPLT32,
-    R_390_GOTPLT64, R_390_NONE, R_390_PC12DBL, R_390_PC16, R_390_PC16DBL, R_390_PC24DBL,
-    R_390_PC32, R_390_PC32DBL, R_390_PC64, R_390_PLT12DBL, R_390_PLT16DBL, R_390_PLT24DBL,
-    R_390_PLT32, R_390_PLT32DBL, R_390_PLT64, R_390_PLTOFF16, R_390_PLTOFF32, R_390_PLTOFF64,
-    R_390_TLS_GD32, R_390_TLS_GD64, R_390_TLS_GDCALL, R_390_TLS_GOTIE12, R_390_TLS_GOTIE20,
-    R_390_TLS_GOTIE32, R_390_TLS_GOTIE64, R_390_TLS_IE32, R_390_TLS_IE64, R_390_TLS_IEENT,
-    R_390_TLS_LDCALL, R_390_TLS_LDM32, R_390_TLS_LDM64, R_390_TLS_LDO32, R_390_TLS_LDO64,
-    R_390_TLS_LE32, R_390_TLS_LE64, R_390_TLS_LOAD, rtype_name,
+    R_390_GOTPLT64, R_390_GOTPLTENT, R_390_NONE, R_390_PC12DBL, R_390_PC16, R_390_PC16DBL,
+    R_390_PC24DBL, R_390_PC32, R_390_PC32DBL, R_390_PC64, R_390_PLT12DBL, R_390_PLT16DBL,
+    R_390_PLT24DBL, R_390_PLT32, R_390_PLT32DBL, R_390_PLT64, R_390_PLTOFF16, R_390_PLTOFF32,
+    R_390_PLTOFF64, R_390_TLS_GD32, R_390_TLS_GD64, R_390_TLS_GDCALL, R_390_TLS_GOTIE12,
+    R_390_TLS_GOTIE20, R_390_TLS_GOTIE32, R_390_TLS_GOTIE64, R_390_TLS_IE32, R_390_TLS_IE64,
+    R_390_TLS_IEENT, R_390_TLS_LDCALL, R_390_TLS_LDM32, R_390_TLS_LDM64, R_390_TLS_LDO32,
+    R_390_TLS_LDO64, R_390_TLS_LE32, R_390_TLS_LE64, R_390_TLS_LOAD, rtype_name,
 };
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::GotEntry;
+use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
@@ -91,6 +91,26 @@ impl RelocScan for S390x {
             R_390_8 | R_390_12 | R_390_16 | R_390_20 | R_390_32 => {
                 out.absolute_field(s, pic, rtype_name)?;
             }
+            // `larl %rN, f` (or `f@PLT`, which GCC emits for a function's
+            // address in non-PIC code) in an executable: an import needs a
+            // canonical PLT entry, as GNU ld gives one, so the address
+            // equals what its library sees. Direct makes the entry (or a
+            // copy, for data) and AbsRef publishes it.
+            R_390_PC12DBL | R_390_PC16 | R_390_PC16DBL | R_390_PC24DBL | R_390_PC32
+            | R_390_PC32DBL | R_390_PC64
+                if !pic && let Some(g) = s.dso() =>
+            {
+                out.import(g, ImportKind::Direct);
+                out.import(g, ImportKind::AbsRef);
+            }
+            R_390_PLT32DBL
+                if !pic
+                    && let Some(g) = s.dso()
+                    && takes_address(s) =>
+            {
+                out.import(g, ImportKind::Direct);
+                out.import(g, ImportKind::AbsRef);
+            }
             R_390_PC12DBL | R_390_PC16 | R_390_PC16DBL | R_390_PC24DBL | R_390_PC32
             | R_390_PC32DBL | R_390_PC64 => out.pc_relative(s, rtype_name)?,
             // Calls, and PLT-relative words.
@@ -100,7 +120,7 @@ impl RelocScan for S390x {
             // forms as plain GOT references, and so does this.
             R_390_GOT12 | R_390_GOT16 | R_390_GOT20 | R_390_GOT32 | R_390_GOT64
             | R_390_GOTPLT12 | R_390_GOTPLT16 | R_390_GOTPLT20 | R_390_GOTPLT32
-            | R_390_GOTPLT64 | R_390_GOTENT => out.got_address(s),
+            | R_390_GOTPLT64 | R_390_GOTENT | R_390_GOTPLTENT => out.got_address(s),
             // Relative to the GOT itself: only its address is needed.
             R_390_GOTOFF16 | R_390_GOTOFF32 | R_390_GOTOFF64 | R_390_GOTPC | R_390_GOTPCDBL => {}
             // The slot's absolute address: nothing relocates it.
@@ -145,4 +165,18 @@ impl RelocScan for S390x {
         }
         Ok(0)
     }
+}
+
+/// Whether the instruction holding a `R_390_PLT32DBL` field is anything but
+/// a call or jump (`brasl`, `brcl`): `larl` and the PC-relative loads use
+/// the target's address.
+fn takes_address(s: &Site<'_>) -> bool {
+    let off = s.rela.r_offset as usize;
+    let Some(op) = off
+        .checked_sub(2)
+        .and_then(|start| s.section_bytes().ok()?.get(start..off))
+    else {
+        return false;
+    };
+    !(op[0] == 0xc0 && matches!(op[1] & 0x0f, 4 | 5))
 }
