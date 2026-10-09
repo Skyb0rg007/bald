@@ -71,12 +71,16 @@ pub fn object(machine: u16, directives: &[String]) -> Result<Vec<u8>> {
             "invalid quote or NUL in PE directive"
         );
         // COFF directive tokenization retains spaces inside double quotes.
+        // Backslashes before the closing quote would escape it, so a value's
+        // trailing run is doubled, as Windows command-line quoting does.
         let (key, value) = directive
             .split_once(':')
             .context("directive requires a value")?;
+        let trailing = value.len() - value.trim_end_matches('\\').len();
         data.extend_from_slice(key.as_bytes());
         data.extend_from_slice(b":\"");
         data.extend_from_slice(value.as_bytes());
+        data.extend(std::iter::repeat_n(b'\\', trailing));
         data.extend_from_slice(b"\" ");
     }
     let size = u32::try_from(data.len())?;
@@ -104,17 +108,19 @@ mod tests {
                 "/include:root".into(),
                 "/alternatename:old=new".into(),
                 "/defaultlib:C:\\Program Files\\a.lib".into(),
+                "/defaultlib:dir\\".into(),
+                "/include:after".into(),
             ],
         )
         .unwrap();
         let parsed = bald_coff::CoffObject::parse("<command line>", &bytes).unwrap();
         assert_eq!(
             parsed.directive_values(b"include").collect::<Vec<_>>(),
-            [b"root"]
+            [b"root".as_slice(), b"after"]
         );
         assert_eq!(
             parsed.directive_values(b"defaultlib").collect::<Vec<_>>(),
-            [b"C:\\Program Files\\a.lib"]
+            [b"C:\\Program Files\\a.lib".as_slice(), b"dir\\"]
         );
     }
 
