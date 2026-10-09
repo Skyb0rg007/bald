@@ -335,6 +335,12 @@ their own sections below.
   next section without one continues where the location counter was.
 - `NOCROSSREFS` is enforced, including the one `OVERLAY` implies.
 - `OUTPUT_FORMAT` for another machine and `CREATE_OBJECT_SYMBOLS` are refused.
+- GNU ld's default scripts for every output kind (`ld --verbose` with
+  `-pie`, `-shared`, `-static`, `-z now`, ...) link programs that run on
+  x86-64, i386, AArch64 and RISC-V. Under a `-z now` script's
+  `.got : { *(.got.plt) *(.igot.plt) *(.got) *(.igot) }` the GOT's own
+  slots come first and `.got.plt` after them (ld puts `.got.plt` first). A
+  script's `__global_pointer$` is the gp riscv relaxation measures from.
 - A script given as an input file rather than with `-T` (an implicit
   script) adds to the link as in ld: `INPUT`/`GROUP` files, `ENTRY` (unless
   `-e` names one), `EXTERN` as `-u`, `SEARCH_DIR` for the libraries it names,
