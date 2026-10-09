@@ -411,3 +411,7 @@ workspace = true
 [[test]]
 name = "pe_i386"
 path = "tests/pe/i386.rs"
+
+[[test]]
+name = "determinism"
+path = "tests/determinism/main.rs"
