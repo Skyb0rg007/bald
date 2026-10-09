@@ -138,6 +138,7 @@ pub fn patch<D: AsRef<[u8]>>(
             state.objects.push(bald_pe_incr_state::state::ObjectState {
                 name: name.clone(),
                 digest: [0; 16],
+                directives: 0,
                 detail: Some(bald_pe_incr_state::state::ObjectDetail {
                     sections: Vec::new(),
                     pinned: Vec::new(),
@@ -251,6 +252,7 @@ pub fn patch<D: AsRef<[u8]>>(
                 state.objects.push(bald_pe_incr_state::state::ObjectState {
                     name,
                     digest: bald_pe_write_plan::coff_content_digest(&object),
+                    directives: 0,
                     detail: Some(bald_pe_incr_state::state::ObjectDetail {
                         sections: Vec::new(),
                         pinned: Vec::new(),

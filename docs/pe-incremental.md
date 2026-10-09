@@ -75,8 +75,11 @@ reference keeps its address:
   * every external definition, absolute and import slot/thunk, by a
     128-bit hash of its name, with a bit saying whether anything but its
     definer uses it;
+  * per object: a digest of its `.drectve` sections. A changed object
+    whose directives (exports, aliases) changed links in full;
   * per hot object: its content digest; its sections (key, output
-    section, offset, length, slot); its pinned definitions (name, RVA,
+    section, offset, length, slot; not `.pdata`, whose records the patch
+    sorts again and removes by code range); its pinned definitions (name, RVA,
     whether code); the extent of its old ranges;
   * per other object: its content digest and where its contributions lie,
     as runs no other object's contribution interrupts (runs of sections

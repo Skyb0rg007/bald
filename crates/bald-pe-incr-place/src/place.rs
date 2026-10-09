@@ -144,6 +144,10 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
         .map(|p| (p.key, p))
         .collect();
     let own: rustc_hash::FxHashSet<u128> = detail.pinned.iter().map(|p| p.key).collect();
+    // Exports, aliases and other directives are the full link's to apply.
+    if bald_pe_incr_state::state::directives_digest(object) != state.objects[oi].directives {
+        return Err(format!("{}'s directives changed", object.name));
+    }
     // The image's headers point at these; their data cannot move or change.
     for name in [b"_load_config_used".as_slice(), b"_tls_used"] {
         if object

@@ -119,6 +119,9 @@ pub struct Pinned {
 pub struct ObjectState {
     pub name: String,
     pub digest: [u8; 16],
+    /// Its directives' digest (`directives_digest`): a patch cannot apply
+    /// changed exports, aliases or other directives.
+    pub directives: u64,
     /// Only for hot objects: a patch may lay these out again.
     pub detail: Option<ObjectDetail>,
     /// For other objects: where their contributions lie, as runs of
@@ -529,6 +532,7 @@ impl State {
         for object in &self.objects {
             blob(&mut out, object.name.as_bytes());
             out.extend_from_slice(&object.digest);
+            out.extend_from_slice(&object.directives.to_le_bytes());
             let Some(detail) = &object.detail else {
                 put(&mut out, 0);
                 put(&mut out, object.ranges.len());
@@ -653,6 +657,7 @@ impl State {
         for _ in 0..count {
             let name = std::str::from_utf8(c.blob()?).ok()?.to_owned();
             let digest = c.array::<16>()?;
+            let directives = u64::from_le_bytes(c.array::<8>()?);
             let detail = if c.flag()? {
                 let n = c.count(40)?;
                 let mut sections = Vec::with_capacity(n);
@@ -693,6 +698,7 @@ impl State {
             objects.push(ObjectState {
                 name,
                 digest,
+                directives,
                 detail,
                 ranges,
             });
@@ -786,6 +792,7 @@ mod tests {
                 ObjectState {
                     name: "a.lib(m.obj)".into(),
                     digest: [2; 16],
+                    directives: 0x1234,
                     detail: Some(ObjectDetail {
                         sections: vec![SectionState {
                             key: b".text\0#0".to_vec(),
@@ -806,6 +813,7 @@ mod tests {
                 ObjectState {
                     name: "b.obj".into(),
                     digest: [3; 16],
+                    directives: 0,
                     detail: None,
                     ranges: vec![(0, 0x100, 0x40), (1, 8, 16)],
                 },

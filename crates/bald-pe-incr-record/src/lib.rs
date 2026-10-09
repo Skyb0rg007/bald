@@ -243,6 +243,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         .map(|(oi, (object, ranges))| ObjectState {
             name: object.name.clone(),
             digest: inputs.digests[oi],
+            directives: bald_pe_incr_state::state::directives_digest(object),
             detail: hot[oi].then(|| detail(inputs, oi, object)),
             ranges: if hot[oi] {
                 Vec::new()

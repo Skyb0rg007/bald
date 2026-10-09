@@ -169,6 +169,53 @@ fn first_data_of_an_image_without_any_links_in_full() {
     }
 }
 
+/// A changed object's directives (exports, aliases) are the full link's
+/// to apply: the re-placing patch would drop them.
+#[test]
+fn changed_directives_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = cc(
+        &t,
+        "m.c",
+        "int f(int);int hook_a(void){return 100;}int hook_b(void){return 200;}\
+         int entry(void){return f(3);}",
+    );
+    let alias = |target: &str| {
+        cc(
+            &t,
+            "a.c",
+            &format!(
+                "int hook(void);\n#pragma comment(linker, \"/alternatename:hook={target}\")\n\
+                 int f(int x){{return x+hook();}}"
+            ),
+        )
+    };
+    let a = alias("hook_a");
+    link(&t, &[&main, &a]);
+    alias("hook_b");
+    assert_full(&link(&t, &[&main, &a]), "alias", "directives changed");
+
+    let t = P::new();
+    let main = cc(&t, "m.c", "int f(int);int entry(void){return f(3);}");
+    let a = cc(
+        &t,
+        "a.c",
+        "int f(int x){return x+1;}int h(int x){return x+2;}",
+    );
+    link(&t, &[&main, &a]);
+    cc(
+        &t,
+        "a.c",
+        "int f(int x){return x+1;}__declspec(dllexport) int h(int x){return x+2;}",
+    );
+    assert_full(&link(&t, &[&main, &a]), "export", "directives changed");
+    let exports = readobj(&["--coff-exports"], &t.path("app.exe"));
+    assert!(exports.contains("Name: h"), "{exports}");
+}
+
 /// An entry of a table between `$a` and `$z` markers that outgrows its
 /// place cannot move to the reserve, past the end marker.
 #[test]
