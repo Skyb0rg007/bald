@@ -389,3 +389,28 @@ fn relocatable_links_keep_unprovided_versioned_references() {
         "{error}"
     );
 }
+
+#[test]
+fn version_script_nodes_inherit_across_files() {
+    if !versioning_host() {
+        return;
+    }
+    let t = TestDir::new();
+    // The scripts merge before their nodes are checked, as in GNU ld and
+    // lld: VER_2 in the second file may name VER_1 from the first.
+    let second = t.path("second.map");
+    std::fs::write(&second, "VER_2 { global: f2; } VER_1;\n").unwrap();
+    let flag = format!("-Wl,--version-script={}", second.display());
+    let symbols = link_versioned(
+        &t,
+        "inherit.c",
+        "int f1(void) { return 1; }\nint f2(void) { return 2; }\n",
+        "VER_1 { global: f1; local: *; };\n",
+        &[&flag],
+    )
+    .unwrap();
+    assert!(symbols.contains("GLOBAL f1@@VER_1"), "{symbols}");
+    assert!(symbols.contains("GLOBAL f2@@VER_2"), "{symbols}");
+    let readelf = readelf_stdout(&["-VW"], &t.path("inherit.c.so"));
+    assert!(readelf.contains("Parent 1: VER_1"), "{readelf}");
+}

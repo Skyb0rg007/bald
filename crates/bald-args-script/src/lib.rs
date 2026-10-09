@@ -214,7 +214,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     for text in script.version {
         // Same grammar as --version-script, and it merges with one.
-        bald_version_script::VersionScript::parse(&text)
+        bald_version_script::VersionScript::check_syntax(&text)
             .with_context(|| format!("{path}: VERSION"))?;
         state.version_text.push(text);
     }
@@ -282,9 +282,10 @@ pub fn load_version_script(
         .with_context(|| format!("cannot read version script {path}"))?;
     // The null-link fast path must relink when the content changes.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
-    // Parsed here only to report the error against the file it came from;
-    // the accumulated text is parsed as one script below.
-    bald_version_script::VersionScript::parse(&text).with_context(|| path.to_string())?;
+    // Parsed here only to report a syntax error against the file it came
+    // from; the accumulated text is parsed and validated as one script
+    // later, so a node may inherit from another file's, as in ld and lld.
+    bald_version_script::VersionScript::check_syntax(&text).with_context(|| path.to_string())?;
     text_out.push(text);
     Ok(())
 }

@@ -168,6 +168,15 @@ impl VersionScript {
             .map_err(|error| bald_error::message(error.kind(), error.message()))
     }
 
+    /// Check one file's grammar only: several scripts merge into one, and a
+    /// node may inherit from a node of an earlier file, so the checks on
+    /// the nodes as a whole wait for [`Self::parse`] of the merged text.
+    pub fn check_syntax(text: &str) -> bald_error::Result<()> {
+        Self::parse_inner(text)
+            .map(drop)
+            .map_err(|error| bald_error::message(error.kind(), error.message()))
+    }
+
     /// GNU ld's checks on the nodes as a whole: an anonymous node stands
     /// alone, names are unique, a parent precedes its child, and no name
     /// is both global and local.
