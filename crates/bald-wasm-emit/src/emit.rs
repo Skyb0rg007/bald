@@ -175,14 +175,22 @@ impl Final<'_, '_> {
         let mut symbol_ids =
             values::IndexedValues::new(self.objects.iter().map(|o| o.symbols.len()));
         let mut symtab = vec![];
-        uint(
-            &mut symtab,
-            (self.symbols.len() + custom_sections.len()).try_into()?,
-        );
-        for (index, &r) in self.symbols.iter().enumerate() {
-            symbol_ids.insert(r, index);
+        // Each input keeps its own undefined symbol for a name the link
+        // supplies (__stack_pointer, an import); like wasm-ld, list it once.
+        let mut undefined_ids = HashMap::new();
+        let mut count = 0;
+        for &r in self.symbols {
             let s = &self.objects[r.0].symbols[r.1];
             let value = self.values[&r];
+            if s.undefined() {
+                if let Some(&id) = undefined_ids.get(&(s.kind, s.name, value)) {
+                    symbol_ids.insert(r, id);
+                    continue;
+                }
+                undefined_ids.insert((s.kind, s.name, value), count);
+            }
+            symbol_ids.insert(r, count);
+            count += 1;
             let mut flags = s.flags;
             if s.common() {
                 flags &= !3;
@@ -226,13 +234,16 @@ impl Final<'_, '_> {
         }
         let mut section_symbols = HashMap::new();
         for (i, (label, &section)) in custom_sections.iter().enumerate() {
-            section_symbols.insert(label.as_str(), self.symbols.len() + i);
+            section_symbols.insert(label.as_str(), count + i);
             symtab.push(3);
             uint(&mut symtab, 2);
             uint(&mut symtab, section);
         }
+        let mut table = vec![];
+        uint(&mut table, (count + custom_sections.len()).try_into()?);
+        table.extend_from_slice(&symtab);
         let mut linking = vec![2, 8];
-        blob(&mut linking, &symtab);
+        blob(&mut linking, &table);
         let mut info = vec![];
         uint(&mut info, data_offsets.len().try_into()?);
         for &(oi, di) in self.passive_data {

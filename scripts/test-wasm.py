@@ -2983,6 +2983,18 @@ counter:
                 generated.append(native)
             self.assertEqual(self.execute(self.link(generated,'--export=result',linker=linker),'e.result(20)'),42)
 
+    def test_emit_relocations_list_shared_undefined_symbols_once(self):
+        # Each input declares its own __stack_pointer and imported function;
+        # like wasm-ld, the retained symbol table names each once.
+        a = self.obj('stack_a', 'int b(int); int ext(int); int a(int x){volatile int buf[4]; buf[0]=x; return b(buf[0])+ext(x);}')
+        b = self.obj('stack_b', 'int ext(int); int b(int x){volatile int buf[4]; buf[1]=x; return buf[1]+ext(1);}')
+        for linker in [BINARY, LLD]:
+            out = self.link([a, b], '--export=a', '--emit-relocs', '--allow-undefined', linker=linker)
+            dump = run('llvm-readobj', '--symbols', '--relocations', out).stdout
+            for symbol in ['__stack_pointer', 'ext']:
+                self.assertEqual(len(re.findall(rf'^\s+Name: {symbol}$', dump, re.M)), 1, (linker, symbol))
+            self.assertEqual(self.execute(out, 'e.a(20)', '{env:{ext:x=>1}}'), 22)
+
     def test_emit_relocations(self):
         for wide in [False, True]:
             self.node_flags = MEMORY64_NODE_FLAGS if wide else []
