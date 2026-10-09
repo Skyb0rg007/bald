@@ -1,7 +1,21 @@
 #!/bin/bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# Cloud-agent setup scripts often run as a COPY of this file from outside the
+# checkout (so $0-relative paths break); locate the repo instead: alongside
+# $0 if that works, else the git toplevel of the cwd, else the standard
+# clone path.
+ROOT=""
+for cand in "$(dirname "$0")/.." \
+            "$(git rev-parse --show-toplevel 2>/dev/null)" \
+            /home/user/bald; do
+    [ -n "$cand" ] && [ -f "$cand/scripts/bench-setup.sh" ] \
+        && { ROOT="$(cd "$cand" && pwd)"; break; }
+done
+[ -n "$ROOT" ] || {
+    echo "setup: cannot find the bald checkout; run from inside it" >&2
+    exit 1
+}
 command -v uv >/dev/null 2>&1 || {
     echo "setup: uv is required; install it before running this script" >&2
     exit 1
@@ -19,16 +33,18 @@ log() { echo "==> $*"; }
 
 # --- reference checkouts --------------------------------------------------
 BALD_REFERENCE="$REF" "$ROOT/scripts/update-benchmark-linkers.sh"
-[ -d "$REF/reld/.git" ] || git clone --depth 1 https://github.com/zackees/reld.git "$REF/reld"
 
 # --- apt packages ---------------------------------------------------------
 # Everything the test suite and benchmarks need beyond the base image:
 #   hyperfine        benchmark driver (scripts/bench*.sh)
 #   lld              lld-link reference for PE differential tests
 #   llvm             llvm-lib / llvm-dlltool for PE archive and import cases
+#   llvm-dev         LLVM headers/llvm-config for the native LTO helper below
 #   mingw-w64        Windows CRT + headers/import libs, so the PE backend can
 #                    link a real CRT program (tests/pe.rs end-to-end test)
 #   wine64 / wine    runs the linked PE executables under the same test
+#   wine32:i386      runs the PE32 output of the i386 PE tests (installed
+#                    separately below, since it needs the i386 architecture)
 #   musl-tools       musl-gcc + libc.a for the static-archive benchmark
 #                    workload (scripts/bench-scorecard.py)
 #   g++-aarch64-linux-gnu / g++-riscv64-linux-gnu
@@ -39,7 +55,7 @@ BALD_REFERENCE="$REF" "$ROOT/scripts/update-benchmark-linkers.sh"
 #   valgrind         callgrind instruction/cache profiles — the perf work's
 #                    deterministic judge on noisy containers
 #   strace           records the actual files opened by untimed provenance links
-APT_PKGS=(hyperfine lld llvm mingw-w64 musl-tools valgrind strace
+APT_PKGS=(hyperfine lld llvm llvm-dev mingw-w64 musl-tools valgrind strace
           g++-aarch64-linux-gnu g++-riscv64-linux-gnu qemu-user-static)
 # Wine's package name differs across releases; prefer wine64, fall back to wine.
 command -v wine >/dev/null 2>&1 || command -v wine64 >/dev/null 2>&1 || APT_PKGS+=(wine64)
@@ -57,6 +73,18 @@ if [ "${#MISSING_APT[@]}" -gt 0 ]; then
              $SUDO apt-get install -y "${MISSING_APT[@]}"; }
 else
     log "apt packages already present: ${APT_PKGS[*]}"
+fi
+# --- wine32 (i386 PE tests) -----------------------------------------------
+# Adding wine32 to an existing 64-bit-only ~/.wine can break that prefix
+# (every program exits 53); the tests use their own prefixes, so only a
+# hand-made default prefix is at risk.
+if ! dpkg -s wine32:i386 >/dev/null 2>&1; then
+    log "installing wine32:i386"
+    { dpkg --print-foreign-architectures | grep -qx i386 \
+          || $SUDO dpkg --add-architecture i386; } \
+        && $SUDO apt-get update -qq \
+        && $SUDO apt-get install -y wine32:i386 \
+        || log "could not install wine32:i386 (i386 PE tests will fail)"
 fi
 command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 \
     && x86_64-w64-mingw32-gcc --version | head -1 || log "mingw-w64 not found"
@@ -77,10 +105,33 @@ done
 # QEMU_CPU=max makes the emulated CPU advertise `sha2` so the crypto path (not
 # the scalar fallback) is exercised. The cross-linkers and qemu-user-static are
 # installed above because the ELF runtime tests depend on them too.
+# x86_64-pc-windows-msvc is for `cargo check --target x86_64-pc-windows-msvc
+# --workspace`, which catches Unix-only APIs before they break Windows builds.
 if command -v rustup >/dev/null 2>&1; then
-    rustup target add aarch64-unknown-linux-gnu >/dev/null 2>&1 \
-        && log "rust target aarch64-unknown-linux-gnu ready" \
-        || log "could not add rust target aarch64-unknown-linux-gnu"
+    for target in aarch64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+        (cd "$ROOT" && rustup target add "$target" >/dev/null 2>&1) \
+            && log "rust target $target ready" \
+            || log "could not add rust target $target"
+    done
+fi
+
+# --- native LTO helper ----------------------------------------------------
+# Cargo does not build libbald-lto; without it native_lto_* fail with
+# "missing native LTO helper" and pe_options_debug cannot run LTO links.
+# native_lto_* load target/debug/libbald-lto.so; pe_options_debug needs the
+# versioned libbald-lto-NN.so beside the bald executable. `cargo clean`
+# removes both, so rerun these two commands after it.
+LLVM_CONFIG="$(command -v llvm-config-18 || command -v llvm-config || true)"
+LTO_DIR="${CARGO_TARGET_DIR:-$ROOT/target}/debug"
+if [ -n "$LLVM_CONFIG" ]; then
+    log "building native LTO helper with $LLVM_CONFIG"
+    { uv run --managed-python --no-project python "$ROOT/scripts/build-lto-adapter.py" \
+          --llvm-config "$LLVM_CONFIG" --output "$LTO_DIR/libbald-lto.so" \
+      && uv run --managed-python --no-project python "$ROOT/scripts/build-lto-adapter.py" \
+          --llvm-config "$LLVM_CONFIG" --install-dir "$LTO_DIR"; } \
+        || log "native LTO helper build failed (LTO tests will fail)"
+else
+    log "llvm-config not found; native LTO tests will fail"
 fi
 
 # --- build mold (cmake/ninja, release) ------------------------------------
@@ -151,20 +202,7 @@ command -v ld64.lld >/dev/null 2>&1 && ld64.lld --version | head -1 || true
 # --- benchmark workloads + byte-identity references ------------------------
 # Everything the perf harness needs (workload objects, the mold self-link
 # response files, reference outputs) regenerates from scripts/bench-setup.sh.
-# Cloud-agent setup scripts often run as a COPY of this file from outside the
-# checkout (so $0-relative paths break); locate the repo instead: alongside
-# $0 if that works, else the git toplevel of the cwd, else the standard
-# clone path.
-BENCH_SETUP=""
-for cand in "$(dirname "$0")/bench-setup.sh" \
-            "$(git rev-parse --show-toplevel 2>/dev/null)/scripts/bench-setup.sh" \
-            /home/user/bald/scripts/bench-setup.sh; do
-    [ -f "$cand" ] && { BENCH_SETUP="$cand"; break; }
-done
-if [ -n "$BENCH_SETUP" ]; then
-    bash "$BENCH_SETUP" || log "bench-setup failed (benchmarks unavailable; tests unaffected)"
-else
-    log "bench-setup.sh not found (benchmarks unavailable; tests unaffected)"
-fi
+bash "$ROOT/scripts/bench-setup.sh" \
+    || log "bench-setup failed (benchmarks unavailable; tests unaffected)"
 
 log "environment ready"

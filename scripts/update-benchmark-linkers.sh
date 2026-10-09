@@ -9,15 +9,17 @@ RELD_REV=f9ca82acd7239999fef18848daa7723ae2ea5cf4
 
 checkout() {
     name=$1 url=$2 revision=$3
-    repo=$REF/$name
+    repo=$REF/$name fresh=
+    # A --no-checkout clone reports every file as a staged deletion, so only
+    # an existing checkout can carry tracked changes worth protecting.
     if [ ! -d "$repo/.git" ]; then
         git clone --no-checkout "$url" "$repo"
-    fi
-    if [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]; then
+        fresh=1
+    elif [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]; then
         echo "update-benchmark-linkers: tracked changes in $repo; refusing checkout" >&2
         exit 1
     fi
-    if [ "$(git -C "$repo" rev-parse HEAD)" != "$revision" ]; then
+    if [ -n "$fresh" ] || [ "$(git -C "$repo" rev-parse HEAD)" != "$revision" ]; then
         git -C "$repo" fetch --depth 1 "$url" "$revision"
         git -C "$repo" checkout --detach "$revision"
     fi
