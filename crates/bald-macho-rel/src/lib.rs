@@ -58,6 +58,10 @@ pub fn build(
             .map(|object| (object.name.as_str(), object.cputype)),
     )?;
     bald_macho_atoms::split_atoms(objects);
+    // An x86-64 FDE's pc_begin and LSDA hold resolved in-object distances
+    // with no relocation; give them explicit pairs before the sections move,
+    // as a final link does.
+    bald_macho_eh_prune::implicit::explicit_frame_pointers(objects);
     let objects: &[MachoObject] = objects;
 
     let merged_globals = merge_globals(objects, demangle)?;

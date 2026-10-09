@@ -4154,6 +4154,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-atoms",
  "bald-macho-core",
+ "bald-macho-eh-prune",
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-literal-fold",

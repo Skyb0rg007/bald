@@ -355,6 +355,58 @@ fn x86_64_compact_unwind_modes_and_frames() {
     }
 }
 
+/// `-r` gives an x86-64 FDE's in-place pc_begin a relocation before
+/// merging moves the sections, as a final link does: copied as it is, the
+/// second object's FDEs point wherever their in-object distance lands, and
+/// the final link finds no FDE for its DWARF-mode functions.
+#[test]
+fn x86_64_relocatable_output_keeps_fde_pointers() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 cross toolchain unavailable");
+        return;
+    }
+    let t = Md::new();
+    let object = |name: &str| {
+        t.cc_for(
+            "x86_64-apple-macos11",
+            &format!("{name}.s"),
+            &format!(
+                ".section __TEXT,__text,regular,pure_instructions\n\
+                 .globl _{name}_leaf\n_{name}_leaf:\n .cfi_startproc\n retq\n .cfi_endproc\n\
+                 .globl _{name}\n_{name}:\n .cfi_startproc\n pushq %rbp\n\
+                 .cfi_def_cfa_offset 16\n .cfi_offset %rbp, -16\n movq %rsp, %rbp\n\
+                 .cfi_def_cfa_register %rbp\n .cfi_escape 0x10, 0x03, 0x01, 0x30\n\
+                 popq %rbp\n retq\n .cfi_endproc\n\
+                 .subsections_via_symbols\n"
+            ),
+        )
+    };
+    let (a, b) = (object("a"), object("b"));
+    let partial = t.link_to_ok("ab.o", &[&a, &b], &["-r", "-arch", "x86_64"]);
+    let exe = t.link_ok(&[&partial], &["-static", "-e", "_a", "-arch", "x86_64"]);
+    let d = std::fs::read(&exe).unwrap();
+    let entries = unwind_entries(&exe);
+    let base = sym_addr(&exe, "__mh_execute_header");
+    let eh = section(&d, "__eh_frame").expect("no __eh_frame");
+    for name in ["_a", "_b"] {
+        let offset = sym_addr(&exe, name) - base;
+        let encoding = entries
+            .iter()
+            .find(|&&(at, _)| at == offset)
+            .unwrap_or_else(|| panic!("no entry for {name}: {entries:x?}"))
+            .1;
+        assert_eq!(encoding >> 24, 4, "{name} is not DWARF mode");
+        let fde = u64::from(encoding & 0x00ff_ffff);
+        let field = eh.file_offset as usize + fde as usize + 8;
+        let pc_begin = (eh.address + fde + 8).wrapping_add(le64(&d, field));
+        assert_eq!(
+            pc_begin,
+            sym_addr(&exe, name),
+            "{name}'s entry names the FDE at {fde:#x}, for {pc_begin:#x}"
+        );
+    }
+}
+
 /// A function without a compact-unwind record gets an encoding-0 entry,
 /// rather than inheriting the unwind of the function before it.
 #[test]
