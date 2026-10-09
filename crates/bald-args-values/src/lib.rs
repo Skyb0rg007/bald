@@ -436,6 +436,10 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         s if s.starts_with("bti-report") => {
             z.flags.cet.bti_report = Some(feature_report(s, &s["bti-report".len()..])?);
         }
+        s if s.starts_with("gcs-report-dynamic") => {
+            z.flags.cet.gcs_report_dynamic =
+                Some(feature_report(s, &s["gcs-report-dynamic".len()..])?);
+        }
         s if s.starts_with("gcs-report") => {
             z.flags.cet.gcs_report = Some(feature_report(s, &s["gcs-report".len()..])?);
         }
@@ -502,8 +506,8 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
     Ok(())
 }
 
-/// The `=none|warning|error` of `-z bti-report` or `-z gcs-report`; GNU ld
-/// reads the bare option as `=warning`.
+/// The `=none|warning|error` of `-z bti-report`, `-z gcs-report` or `-z
+/// gcs-report-dynamic`; GNU ld reads the bare option as `=warning`.
 fn feature_report(option: &str, value: &str) -> Result<bald_args_elf::CetReport> {
     use bald_args_elf::CetReport;
     Ok(match value {

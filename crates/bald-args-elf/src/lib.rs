@@ -795,6 +795,9 @@ pub struct CetOptions {
     pub gcs: Option<bool>,
     /// `-z gcs-report=`; `None` when not given.
     pub gcs_report: Option<CetReport>,
+    /// `-z gcs-report-dynamic=`: shared libraries lacking the GCS bit;
+    /// `None` when not given.
+    pub gcs_report_dynamic: Option<CetReport>,
     /// `-z ibt`: mark the output IBT-compatible whatever the inputs say.
     pub ibt: bool,
     /// `-z shstk`: mark the output shadow-stack compatible.

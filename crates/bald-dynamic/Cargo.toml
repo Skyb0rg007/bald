@@ -8,6 +8,7 @@ anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true
 bytemuck.workspace = true
+bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-storage = { path = "../bald-input-storage" }

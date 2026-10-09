@@ -35,6 +35,7 @@ bald-elf-post = { path = "../bald-elf-post" }
 bald-elf-section-edits = { path = "../bald-elf-section-edits" }
 bald-elf-reports = { path = "../bald-elf-reports" }
 bald-gc-pre = { path = "../bald-gc-pre" }
+bald-gnu-properties = { path = "../bald-gnu-properties" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-load = { path = "../bald-input-load" }
 bald-layout = { path = "../bald-layout" }

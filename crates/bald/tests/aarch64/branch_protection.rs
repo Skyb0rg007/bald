@@ -311,6 +311,73 @@ fn gcs_options_set_clear_and_report_the_bit() {
 }
 
 #[test]
+fn gcs_report_dynamic_names_unmarked_libraries() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    // libx.so is marked BTI, PAC and GCS; liby.so only BTI.
+    let (main, marked) = inputs(&t, Some(BTI | GCS));
+    let lib = object(
+        &t,
+        "liby.s",
+        Some(BTI),
+        ".text\n.globl why\n.type why, %function\nwhy:\n    bti c\n    ret\n",
+    );
+    let unmarked = t.path("liby.so");
+    bald_ok(&unmarked, &["-shared", "-soname", "liby.so"], &[&lib]);
+    let stderr =
+        |output: std::process::Output| String::from_utf8_lossy(&output.stderr).into_owned();
+    let missing = "liby.so: -z gcs-report-dynamic: missing GNU_PROPERTY_AARCH64_FEATURE_1_GCS";
+
+    // Off by default, as in GNU ld.
+    let exe = t.path("dynamic");
+    let quiet = stderr(bald_ok(&exe, &["-no-pie"], &[&main, &marked, &unmarked]));
+    assert!(!quiet.contains("gcs-report-dynamic"), "{quiet}");
+
+    // `-z gcs=always` implies `warning`, whatever `-z gcs-report` says.
+    for args in [
+        &["-z", "gcs=always"][..],
+        &["-z", "gcs=always", "-z", "gcs-report=none"],
+    ] {
+        let all = [&["-no-pie"][..], args].concat();
+        let warned = stderr(bald_ok(&exe, &all, &[&main, &marked, &unmarked]));
+        assert!(warned.contains(missing), "{args:?}: {warned}");
+        assert!(!warned.contains("libx.so"), "{args:?}: {warned}");
+    }
+    bald_ok(
+        &exe,
+        &[
+            "-no-pie",
+            "-z",
+            "gcs=always",
+            "-z",
+            "gcs-report-dynamic=none",
+            "--fatal-warnings",
+        ],
+        &[&main, &marked, &unmarked],
+    );
+
+    let failed = Command::new(bald_test_support_base::bald_executable())
+        .args([
+            "--no-fork",
+            "-no-pie",
+            "-z",
+            "gcs-report-dynamic=error",
+            "-o",
+        ])
+        .arg(t.path("refused"))
+        .args([&main, &marked, &unmarked])
+        .output()
+        .unwrap();
+    let refused = String::from_utf8_lossy(&failed.stderr);
+    assert!(!failed.status.success(), "{refused}");
+    assert!(refused.contains(missing), "{refused}");
+    assert!(!refused.contains("libx.so"), "{refused}");
+}
+
+#[test]
 fn bti_ifunc_stubs_open_with_a_pad() {
     if !tools() {
         eprintln!("skipping: tools unavailable");

@@ -523,6 +523,15 @@ pub fn finish_link_expanded<'link>(
     .map_err(bald_error::Error::into_anyhow)?;
     timer.phase("layout");
 
+    // After the objects' reports, which the property merge in layout gives.
+    if arch.is_aarch64() {
+        bald_gnu_properties::report_dynamic(
+            diagnostics,
+            dsos.iter().map(|dso| (&*dso.name, dso.aarch64_features)),
+            args.elf.linking.z_flags.cet,
+        )?;
+    }
+
     if args.elf.linking.z_flags.no_copy_reloc
         && layout
             .dynamic

@@ -15,9 +15,10 @@ use bald_elf::{
     GNU_PROPERTY_X86_FEATURE_1_AND, GNU_PROPERTY_X86_FEATURE_1_IBT,
     GNU_PROPERTY_X86_FEATURE_1_LAM_U48, GNU_PROPERTY_X86_FEATURE_1_LAM_U57,
     GNU_PROPERTY_X86_FEATURE_1_SHSTK, GNU_PROPERTY_X86_ISA_1_NEEDED, GNU_PROPERTY_X86_ISA_1_USED,
+    parse_gnu_properties,
 };
 use bald_input_types::{FileRef, InputSectionId};
-use bald_layout_bin_attrs::{is_and_property, is_or_property, parse_gnu_properties};
+use bald_layout_bin_attrs::{is_and_property, is_or_property};
 use bald_layout_records::GnuProperty;
 
 /// Merge every input's program properties. Feature bits like CET's IBT/SHSTK
@@ -128,7 +129,8 @@ pub fn merge(
         }
     }
     if report {
-        report_missing(diagnostics, files, &feature_bits, &reports)?;
+        let names = files.iter().map(|file| file.name);
+        report_missing(diagnostics, names.zip(feature_bits), &reports)?;
     }
     let mut props: Vec<GnuProperty> = props
         .into_iter()
@@ -206,20 +208,46 @@ fn feature_reports(cet: CetOptions, x86: bool, aarch64: bool) -> (u32, Vec<Featu
     (GNU_PROPERTY_AARCH64_FEATURE_1_AND, reports)
 }
 
-/// Name each input object that lacks a reported feature bit, in input order.
-fn report_missing(
+/// `-z gcs-report-dynamic`, which `-z gcs=always` implies as `warning` (as
+/// in GNU ld and mold, whatever `-z gcs-report` says): name each shared
+/// library, given with its GNU_PROPERTY_AARCH64_FEATURE_1_AND bits, whose
+/// `.note.gnu.property` lacks GNU_PROPERTY_AARCH64_FEATURE_1_GCS.
+pub fn report_dynamic<'a>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    files: &[FileRef<'_>],
-    feature_bits: &[u32],
+    dsos: impl IntoIterator<Item = (&'a str, u32)>,
+    cet: CetOptions,
+) -> Result<()> {
+    let implied = if cet.gcs == Some(true) {
+        CetReport::Warning
+    } else {
+        CetReport::None
+    };
+    let report = cet.gcs_report_dynamic.unwrap_or(implied);
+    if report == CetReport::None {
+        return Ok(());
+    }
+    let name = "GNU_PROPERTY_AARCH64_FEATURE_1_GCS";
+    let option = "gcs-report-dynamic";
+    report_missing(
+        diagnostics,
+        dsos,
+        &[(GNU_PROPERTY_AARCH64_FEATURE_1_GCS, name, option, report)],
+    )
+}
+
+/// Name each input that lacks a reported feature bit, in input order.
+fn report_missing<'a>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    inputs: impl IntoIterator<Item = (&'a str, u32)>,
     reports: &[FeatureReport],
 ) -> Result<()> {
     let mut errors = Vec::new();
-    for (file, &bits) in files.iter().zip(feature_bits) {
+    for (file, bits) in inputs {
         for &(bit, name, option, report) in reports {
             if bits & bit != 0 {
                 continue;
             }
-            let message = format!("{}: -z {option}: missing {name}", file.name);
+            let message = format!("{file}: -z {option}: missing {name}");
             match report {
                 CetReport::Warning => diagnostics.warn(format_args!("{message}")),
                 CetReport::Error => errors.push(message),

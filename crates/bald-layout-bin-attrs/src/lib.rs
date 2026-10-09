@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use bald_elf::{
     GNU_PROPERTY_UINT32_AND_HI, GNU_PROPERTY_UINT32_AND_LO, GNU_PROPERTY_UINT32_OR_HI,
     GNU_PROPERTY_UINT32_OR_LO, GNU_PROPERTY_X86_AND_HI, GNU_PROPERTY_X86_AND_LO,
-    GNU_PROPERTY_X86_OR_HI, GNU_PROPERTY_X86_OR_LO, NT_GNU_PROPERTY_TYPE_0,
+    GNU_PROPERTY_X86_OR_HI, GNU_PROPERTY_X86_OR_LO,
 };
 use bald_input_types::{FileRef, InputSectionId};
 
@@ -493,50 +493,6 @@ pub fn merge_riscv_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> R
         }
     }
     encode_riscv_attributes(&attributes, &vendors, big)
-}
-
-/// Parse the properties out of one input .note.gnu.property section:
-/// (pr_type, value) pairs for the 4-byte-payload properties we can merge.
-/// Malformed or unusual notes contribute nothing — dropping a property is
-/// always safe (it only disables an optional hardening/ISA annotation).
-/// `big`: the note is a big-endian target's, words and all.
-pub fn parse_gnu_properties(data: &[u8], big: bool) -> Vec<(u32, u32)> {
-    let u32le = |off: usize| {
-        bald_binary_read::read_u32_le(data, off).map(|v| if big { v.swap_bytes() } else { v })
-    };
-    let mut props = Vec::new();
-    // A section may hold several notes (glibc's abi-note.o has one for the
-    // ISA level and one for the CET features); GNU ld reads them all.
-    let mut note = 0usize;
-    while let (Some(namesz), Some(descsz), Some(ntype)) =
-        (u32le(note), u32le(note + 4), u32le(note + 8))
-    {
-        let desc = note + 16;
-        let next = desc + (descsz as usize).next_multiple_of(4);
-        if namesz != 4
-            || ntype != NT_GNU_PROPERTY_TYPE_0
-            || data.get(note + 12..desc) != Some(b"GNU\0")
-        {
-            note = next;
-            continue;
-        }
-        let desc_end = (desc + descsz as usize).min(data.len());
-        let mut pos = desc;
-        while pos + 8 <= desc_end {
-            let (Some(pr_type), Some(pr_datasz)) = (u32le(pos), u32le(pos + 4)) else {
-                break;
-            };
-            if pr_datasz == 4
-                && let Some(v) = u32le(pos + 8)
-            {
-                props.push((pr_type, v));
-            }
-            // Payload padded to 8 bytes in ELF64 property notes.
-            pos += 8 + (pr_datasz as usize).div_ceil(8) * 8;
-        }
-        note = next;
-    }
-    props
 }
 
 /// AND-merged properties: guarantees that must hold for every input object

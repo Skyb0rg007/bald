@@ -678,6 +678,7 @@ name = "bald-dynamic"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-encoding",
  "bald-elf",
  "bald-elf-abi",
  "bald-error",
@@ -938,6 +939,7 @@ dependencies = [
  "bald-elf-section-edits",
  "bald-error",
  "bald-gc-pre",
+ "bald-gnu-properties",
  "bald-input-load",
  "bald-input-types",
  "bald-layout",

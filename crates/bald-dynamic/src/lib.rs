@@ -7,10 +7,12 @@
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
+use bald_aarch64_encoding::GNU_PROPERTY_AARCH64_FEATURE_1_AND;
 use bald_elf::{
-    Arch, DT_NEEDED, DT_RPATH, DT_RUNPATH, DT_SONAME, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ET_DYN,
-    SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERSYM, SHT_STRTAB, STB_LOCAL, STB_WEAK,
-    STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, VER_NDX_GLOBAL, VERSYM_HIDDEN,
+    Arch, DT_NEEDED, DT_RPATH, DT_RUNPATH, DT_SONAME, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB,
+    EM_AARCH64, ET_DYN, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERSYM, SHT_NOTE,
+    SHT_STRTAB, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, VER_NDX_GLOBAL,
+    VERSYM_HIDDEN, parse_gnu_properties,
 };
 use bald_elf_abi::{Dyn, Ehdr, Shdr, Sym, Verdaux, Verdef, valid_section_header_entsize};
 use bald_input_storage::LinkStorage;
@@ -108,6 +110,10 @@ pub struct SharedObject<'link> {
     /// Processor-specific ELF flags used when a DSO selects the target and to
     /// enforce RISC-V ABI compatibility across every input kind.
     pub e_flags: u32,
+    /// An AArch64 library's GNU_PROPERTY_AARCH64_FEATURE_1_AND bits, which
+    /// `-z gcs-report-dynamic` checks; zero for other machines. Fits in the
+    /// padding after `e_flags`.
+    pub aarch64_features: u32,
 }
 
 fn cast_slice<'link, T: bytemuck::Pod>(
@@ -416,6 +422,7 @@ impl<'link> SharedObject<'link> {
             elf32: ehdr.e_ident[bald_elf::EI_WIDENED_ELF32] == bald_elf::ELFCLASS32,
             big_endian: ehdr.e_ident[bald_elf::EI_TRANSCODED_MSB] == bald_elf::ELFDATA2MSB,
             e_flags: ehdr.e_flags,
+            aarch64_features: aarch64_features(data, sections, ehdr),
             defs,
             strong_undefs,
             needed,
@@ -424,6 +431,26 @@ impl<'link> SharedObject<'link> {
             as_needed,
         })
     }
+}
+
+/// The GNU_PROPERTY_AARCH64_FEATURE_1_AND bits of an AArch64 library's
+/// property notes (any SHT_NOTE section, whatever its name); zero for other
+/// machines or a library without them.
+fn aarch64_features(data: &[u8], sections: &[Shdr], ehdr: &Ehdr) -> u32 {
+    if ehdr.e_machine != EM_AARCH64 {
+        return 0;
+    }
+    let big = ehdr.e_ident[bald_elf::EI_TRANSCODED_MSB] == bald_elf::ELFDATA2MSB;
+    sections
+        .iter()
+        .filter(|shdr| shdr.sh_type == SHT_NOTE)
+        .filter_map(|shdr| {
+            let start = usize::try_from(shdr.sh_offset).ok()?;
+            data.get(start..start.checked_add(usize::try_from(shdr.sh_size).ok()?)?)
+        })
+        .flat_map(|note| parse_gnu_properties(note, big))
+        .filter(|&(kind, _)| kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND)
+        .fold(0, |bits, (_, value)| bits | value)
 }
 
 fn parse_versym<'link>(

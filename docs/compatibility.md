@@ -1005,8 +1005,9 @@ thunk islands distributed through `.text`, so `.text` size is unbounded.
   force-bti` marks the output BTI and warns for each input lacking it;
   `-z bti-report[=none|warning|error]` reports those inputs (bare means
   `warning`, as in GNU ld). `-z gcs=always|never|implicit` forces, clears
-  or merges the GCS bit; `-z gcs-report=` reports inputs lacking it.
-  `-z gcs-report-dynamic` is not supported.
+  or merges the GCS bit; `-z gcs-report=` reports inputs lacking it, and
+  `-z gcs-report-dynamic=` the shared libraries lacking it (`warning` under
+  `-z gcs=always`, otherwise `none`, as in GNU ld).
 
 ## RISC-V ELF
 
