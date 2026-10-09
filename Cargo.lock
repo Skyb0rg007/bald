@@ -1320,7 +1320,7 @@ dependencies = [
  "bald-fast-relink-plan",
  "bald-input-cache-state",
  "bald-script-sections",
- "bald-version-script",
+ "bald-symbol-pattern",
 ]
 
 [[package]]

@@ -5,7 +5,7 @@ use bald_fast_relink_cache::{fast_relink, foreign_relink};
 use bald_fast_relink_plan::{FastVerdict, ForeignVerdict};
 use bald_input_cache_state::CacheRead;
 use bald_script_sections::{Command, FileSort, InputSpec, SecCommand, Sections};
-use bald_version_script::Pattern;
+use bald_symbol_pattern::Pattern;
 use std::borrow::Cow;
 
 pub fn direct_input_paths<'view, 'arg: 'view>(
