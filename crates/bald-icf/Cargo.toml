@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-elf = { path = "../bald-elf" }
 bald-icf-candidates = { path = "../bald-icf-candidates" }
 bald-icf-refine = { path = "../bald-icf-refine" }

@@ -88,7 +88,15 @@ pub fn apply(
             )
         })?;
     }
-    compute_icf(options.icf, files, dsos, resolution, discarded, arch)
+    compute_icf(
+        diagnostics,
+        options.icf,
+        files,
+        dsos,
+        resolution,
+        discarded,
+        arch,
+    )
 }
 
 fn report_why_live(
@@ -124,6 +132,7 @@ fn report_why_live(
 }
 
 fn compute_icf(
+    diagnostics: &Diagnostics,
     options: IcfOptions<'_>,
     files: &[FileRef<'_>],
     dsos: &[bald_dynamic::SharedObject<'_>],
@@ -158,6 +167,7 @@ fn compute_icf(
         keep_unique: &keep_unique,
         exported: &exported,
         ignore_data_address_equality: options.ignore_data_address_equality,
+        diagnostics,
     };
     let folds = bald_icf::compute(files, discarded, resolution, mode, arch, &policy)?;
     if options.print_sections {

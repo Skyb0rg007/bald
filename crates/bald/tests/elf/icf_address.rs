@@ -352,3 +352,51 @@ f2: .cfi_startproc
 ";
     assert_eq!(fold_pair(&t, "order", asm), Some(0));
 }
+
+#[test]
+fn safe_icf_ignores_an_addrsig_table_relinked_by_ld_r() {
+    if !x86_64_host() || !have("clang") || !have("ld") {
+        return;
+    }
+    // GNU ld -r keeps .llvm_addrsig with sh_link 0 and its symbol indexes
+    // stale; trusting it would fold f1 and f2, whose addresses are compared.
+    let t = TestDir::new();
+    let both = clang(
+        &t,
+        "both",
+        &format!(
+            "int f1(int x) {{ return x * 5 + 2; }}\nint f2(int x) {{ return x * 5 + 2; }}\n\
+             int (*volatile p1)(int) = f1, (*volatile p2)(int) = f2;\n\
+             {START}void _start(void){{ exit(p1 == p2); }}\n"
+        ),
+        &["-ffunction-sections", "-faddrsig"],
+    );
+    let relinked = t.path("relinked.o");
+    output_ok(
+        Command::new("ld")
+            .arg("-r")
+            .arg("-o")
+            .arg(&relinked)
+            .arg(&both),
+        "ld -r",
+    );
+    if !readelf_stdout(&["-SW"], &relinked).contains("llvm_addrsig") {
+        eprintln!("skipping: ld -r dropped .llvm_addrsig");
+        return;
+    }
+    let out = t.path("out");
+    let output = output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "--icf=safe", "-o"])
+            .arg(&out)
+            .arg(&relinked),
+        "bald",
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("--icf=safe conservatively ignores SHT_LLVM_ADDRSIG"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(run(&out).status.code(), Some(0));
+}

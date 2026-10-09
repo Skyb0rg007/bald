@@ -1,7 +1,7 @@
 use bald_eh_frame_read::{Entry, Format, records_in};
 use bald_elf::{
-    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_X86_64_UNWIND,
-    STT_SECTION,
+    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_SYMTAB,
+    SHT_X86_64_UNWIND, STT_SECTION,
 };
 use bald_elf_abi::Rela;
 use bald_icf_relocations::{field, preserved};
@@ -26,6 +26,8 @@ const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 pub struct AddressSignificance {
     starts: Vec<usize>,
     bits: Vec<AtomicU64>,
+    /// (file, section index, sh_link) of each table ignored as stale.
+    stale: Vec<(FileId, usize, u32)>,
 }
 
 impl AddressSignificance {
@@ -40,11 +42,12 @@ impl AddressSignificance {
             starts.push(slots);
             slots += obj.sections.len();
         }
-        let significance = Self {
+        let mut significance = Self {
             starts,
             bits: (0..slots.div_ceil(64)).map(|_| AtomicU64::new(0)).collect(),
+            stale: Vec::new(),
         };
-        files.par_iter().enumerate().for_each(|(fi, obj)| {
+        let stale = files.par_iter().enumerate().filter_map(|(fi, obj)| {
             let file = FileId::from_usize_unchecked(fi);
             let mark_symbol = |index: usize| {
                 if index < obj.first_global {
@@ -61,7 +64,12 @@ impl AddressSignificance {
                     significance.mark(InputSectionId::new(reference.file, section));
                 }
             };
-            match addrsig_symbols(obj) {
+            let (symbols, stale) = match addrsig_symbols(obj) {
+                Addrsig::Symbols(symbols) => (Some(symbols), None),
+                Addrsig::Stale(section, link) => (None, Some((file, section, link))),
+                Addrsig::Missing => (None, None),
+            };
+            match symbols {
                 Some(symbols) => symbols.into_iter().for_each(mark_symbol),
                 None => {
                     for section in 0..obj.sections.len() {
@@ -70,11 +78,20 @@ impl AddressSignificance {
                     (obj.first_global..obj.symbols.len()).for_each(mark_symbol);
                 }
             }
+            stale
         });
+        let stale = stale.collect();
+        significance.stale = stale;
         for &section in exported {
             significance.mark(section);
         }
         significance
+    }
+
+    /// The SHT_LLVM_ADDRSIG tables ignored because their sh_link does not
+    /// name the symbol table, as (file, section index, sh_link).
+    pub fn stale_tables(&self) -> &[(FileId, usize, u32)] {
+        &self.stale
     }
 
     fn slot(&self, section: InputSectionId) -> usize {
@@ -92,26 +109,50 @@ impl AddressSignificance {
     }
 }
 
-/// The symbol indexes in a file's SHT_LLVM_ADDRSIG table; None without a
-/// table, or with one that does not decode (then nothing in the file is
-/// provably address-insignificant).
-fn addrsig_symbols(obj: &ObjectFile) -> Option<Vec<usize>> {
-    let (idx, _) = obj
+enum Addrsig {
+    /// The symbol indexes the table lists.
+    Symbols(Vec<usize>),
+    /// A table whose sh_link (here with its section index) is not the symbol
+    /// table: `ld -r` and objcopy keep the section but not its indexes.
+    Stale(usize, u32),
+    /// No table, or one that does not decode.
+    Missing,
+}
+
+/// A file's SHT_LLVM_ADDRSIG table. Without a usable one nothing in the file
+/// is provably address-insignificant.
+fn addrsig_symbols(obj: &ObjectFile) -> Addrsig {
+    let Some((idx, table)) = obj
         .sections
         .iter()
         .enumerate()
-        .find(|(_, s)| s.sh_type == SHT_LLVM_ADDRSIG)?;
-    let data = obj.section_bytes(idx).ok()?;
+        .find(|(_, s)| s.sh_type == SHT_LLVM_ADDRSIG)
+    else {
+        return Addrsig::Missing;
+    };
+    let link = table.sh_link;
+    if obj
+        .sections
+        .get(link as usize)
+        .is_none_or(|symtab| link == 0 || symtab.sh_type != SHT_SYMTAB)
+    {
+        return Addrsig::Stale(idx, link);
+    }
+    let Ok(data) = obj.section_bytes(idx) else {
+        return Addrsig::Missing;
+    };
     let mut symbols = Vec::new();
     let mut pos = 0usize;
     while pos < data.len() {
         // ULEB128 symbol index.
-        let v = bald_binary_read::leb128::read_uleb128(data, &mut pos).ok()?;
+        let Ok(v) = bald_binary_read::leb128::read_uleb128(data, &mut pos) else {
+            return Addrsig::Missing;
+        };
         if (v as usize) < obj.symbols.len() {
             symbols.push(v as usize);
         }
     }
-    Some(symbols)
+    Addrsig::Symbols(symbols)
 }
 
 /// A file's FDEs grouped by the section they describe, in record order.

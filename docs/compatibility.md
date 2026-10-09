@@ -220,7 +220,8 @@ their own sections below.
   duplicate FDEs; `all` also folds read-only data. As in lld, a section's
   address is significant when any input's `SHT_LLVM_ADDRSIG` names a symbol
   in it, when an input without that table names one, or when it defines an
-  exported symbol. `safe` folds no such section; `all` may merge address-significant
+  exported symbol; a table whose `sh_link` is not the symbol table (`ld -r`,
+  objcopy) counts as none, with lld's warning under `safe`. `safe` folds no such section; `all` may merge address-significant
   functions but not data, unless `--ignore-data-address-equality`. Off by
   default. `--print-icf-sections`
   reports folds; `--keep-unique` excludes a section. As in Mold, `.symtab`

@@ -1417,6 +1417,7 @@ name = "bald-icf"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-elf",
  "bald-icf-candidates",
  "bald-icf-refine",

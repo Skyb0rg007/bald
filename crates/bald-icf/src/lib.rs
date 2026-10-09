@@ -20,6 +20,7 @@
 //! stays unfolded under `all` too, unless `--ignore-data-address-equality`.
 
 use anyhow::{Context, Result};
+use bald_args_diagnostics::Diagnostics;
 use bald_elf::Arch;
 use bald_icf_candidates::{
     AddressSignificance, CandidateContext, GlobalTargets, RelocationContext, build_candidate,
@@ -41,6 +42,7 @@ pub struct AddressPolicy<'a> {
     /// may compare.
     pub exported: &'a [InputSectionId],
     pub ignore_data_address_equality: bool,
+    pub diagnostics: &'a Diagnostics,
 }
 
 pub fn compute(
@@ -63,6 +65,17 @@ pub fn compute(
     // shared, so the significance walk would decide nothing.
     let significant = (mode == IcfMode::Safe || !policy.ignore_data_address_equality)
         .then(|| AddressSignificance::new(files, resolution, policy.exported));
+    if mode == IcfMode::Safe
+        && let Some(significant) = &significant
+    {
+        for &(file, section, link) in significant.stale_tables() {
+            policy.diagnostics.warn(format_args!(
+                "{}: --icf=safe conservatively ignores SHT_LLVM_ADDRSIG [index {section}] with \
+                 sh_link={link} (likely created using objcopy or ld -r)",
+                files[file.index()].name
+            ));
+        }
+    }
     let locations = collect_candidates(
         files,
         discarded,
