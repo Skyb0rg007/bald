@@ -2,13 +2,13 @@ use std::ops::Range;
 
 /// Align `value` to a nonzero power of two.
 ///
-/// Callers use this after validating their format's alignment and aggregate
-/// size limits. Overflow therefore remains an internal invariant violation in
-/// debug builds and is compiled to the usual two instructions in release.
+/// A malformed input's addresses or alignments can push this past
+/// `u64::MAX`; it wraps in every build, as release builds always did, rather
+/// than panicking in debug ones. Callers that must not wrap check sizes first.
 #[inline(always)]
 pub const fn align_up_pow2(value: u64, alignment: u64) -> u64 {
     debug_assert!(alignment.is_power_of_two());
-    (value + alignment - 1) & !(alignment - 1)
+    value.wrapping_add(alignment - 1) & !(alignment - 1)
 }
 
 /// Align with the wrapping arithmetic required by linker-script expressions.

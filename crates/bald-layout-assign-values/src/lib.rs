@@ -327,7 +327,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 | (symbol.st_other & self.prep.other_mask),
                             st_shndx: shndx,
                             st_value: if symbol.sym_type() == STT_TLS {
-                                global.value.resolved_value() - self.prep.tls_vaddr
+                                global
+                                    .value
+                                    .resolved_value()
+                                    .wrapping_sub(self.prep.tls_vaddr)
                             } else {
                                 global.value.resolved_value()
                             },
@@ -538,7 +541,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         st_other: global.visibility() | (symbol.st_other & self.prep.other_mask),
                         st_shndx: self.prep.sec_shndx[placement.out_sec.output_index()],
                         st_value: if symbol.sym_type() == STT_TLS {
-                            value - self.prep.tls_vaddr
+                            value.wrapping_sub(self.prep.tls_vaddr)
                         } else {
                             value
                         },

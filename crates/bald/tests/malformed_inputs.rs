@@ -91,3 +91,50 @@ fn elf_got_relocation_in_debug_info_is_rejected() {
         }
     }
 }
+
+/// Relocation sums past the 64-bit range: release builds always wrapped,
+/// as ELF arithmetic does, but debug builds panicked on the overflow.
+#[test]
+fn elf_relocation_sums_wrap_instead_of_overflowing() {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("wrap.s");
+    std::fs::write(
+        &source,
+        ".globl _start\n_start: mov $60, %eax\n syscall\n\
+         .section .tbss,\"awT\",@nobits\n.globl tl\ntl: .zero 8\n\
+         .data\n.quad _start + 0x7fffffffffffffff\n.quad tl@tpoff - 0x7fffffffffffffff - 1\n",
+    )
+    .unwrap();
+    let object = dir.path().join("wrap.o");
+    let Ok(assembled) = Command::new("as")
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .status()
+    else {
+        eprintln!("skipping: no assembler");
+        return;
+    };
+    assert!(assembled.success());
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .arg("--no-fork")
+        .arg(&object)
+        .arg("-o")
+        .arg(dir.path().join("wrap"))
+        .env("BALD_CACHE", "0")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let image = std::fs::read(dir.path().join("wrap")).unwrap();
+    // `_start + i64::MAX` wrapped: _start's address with the top bit set.
+    let start = 0x401000u64;
+    let wrapped = start.wrapping_add(0x7fff_ffff_ffff_ffff).to_le_bytes();
+    assert!(image.windows(8).any(|window| window == wrapped));
+}

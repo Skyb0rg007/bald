@@ -273,10 +273,12 @@ pub fn section_sym_value(
     let osec = &outsecs[p.out_sec.output_index()];
     // A symbol's position within a relaxed section moves down by the bytes
     // deleted before it (identity for every non-relaxed section).
-    Ok(osec.addr
-        + p.offset
-        + deletions.remap(
+    // A malformed st_value wraps, as it always did in release builds.
+    Ok(osec
+        .addr
+        .wrapping_add(p.offset)
+        .wrapping_add(deletions.remap(
             InputSectionId::new(origin.file, SectionId::from_usize_unchecked(shndx)),
             sym.st_value,
-        ))
+        )))
 }

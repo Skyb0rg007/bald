@@ -38,10 +38,10 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
     } = input;
 
     match kind {
-        Kind::Absolute64 => write64_at_off(dst, off, (s + a) as u64),
-        Kind::PcRelative64 => write64_at_off(dst, off, (s + a - p) as u64),
+        Kind::Absolute64 => write64_at_off(dst, off, s.wrapping_add(a) as u64),
+        Kind::PcRelative64 => write64_at_off(dst, off, s.wrapping_add(a).wrapping_sub(p) as u64),
         Kind::Absolute32 => {
-            let v = s + a;
+            let v = s.wrapping_add(a);
             if v as u64 > u32::MAX as u64 {
                 return Err(reloc_err(
                     obj,
@@ -53,7 +53,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             write32_at_off(dst, off, v as u32);
         }
         Kind::Signed32 => {
-            let v = s + a;
+            let v = s.wrapping_add(a);
             check_i32(v)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_32S"))?;
             write32_at_off(dst, off, v as u32);
@@ -72,7 +72,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 shared_dyn,
                 layout.outsecs,
             );
-            let mut v = sv + a - p;
+            let mut v = sv.wrapping_add(a).wrapping_sub(p);
             // PLT32 denotes an address-insignificant code reference. Preserve
             // PC32 data/address references even when their bytes resemble a jump.
             if rtype == bald_elf::R_X86_64_PLT32
@@ -97,7 +97,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             write32_at_off(dst, off, v as u32);
         }
         Kind::Absolute16 => {
-            let v = s + a;
+            let v = s.wrapping_add(a);
             if v as u64 > u16::MAX as u64 {
                 return Err(reloc_err(
                     obj,
@@ -109,7 +109,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             dst[off..off + 2].copy_from_slice(&(v as u16).to_le_bytes());
         }
         Kind::PcRelative16 => {
-            let v = s + a - p;
+            let v = s.wrapping_add(a).wrapping_sub(p);
             if v < i16::MIN as i64 || v > i16::MAX as i64 {
                 return Err(reloc_err(
                     obj,
@@ -121,7 +121,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             dst[off..off + 2].copy_from_slice(&(v as i16).to_le_bytes());
         }
         Kind::Absolute8 => {
-            let v = s + a;
+            let v = s.wrapping_add(a);
             if v as u64 > u8::MAX as u64 {
                 return Err(reloc_err(
                     obj,
@@ -133,7 +133,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             dst[off] = v as u8;
         }
         Kind::PcRelative8 => {
-            let v = s + a - p;
+            let v = s.wrapping_add(a).wrapping_sub(p);
             if v < i8::MIN as i64 || v > i8::MAX as i64 {
                 return Err(reloc_err(
                     obj,

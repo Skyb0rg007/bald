@@ -101,19 +101,29 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result
         Kind::TpOffset32 => put_i32(
             dst,
             input,
-            symbol + addend - thread_pointer,
+            symbol.wrapping_add(addend).wrapping_sub(thread_pointer),
             "TP offset out of range",
         )?,
-        Kind::TpOffset64 => write64_at_off(dst, off, (symbol + addend - thread_pointer) as u64),
+        Kind::TpOffset64 => write64_at_off(
+            dst,
+            off,
+            (symbol.wrapping_add(addend).wrapping_sub(thread_pointer)) as u64,
+        ),
         Kind::DtpOffset32 => put_i32(
             dst,
             input,
-            symbol + addend - dynamic_thread_pointer,
+            symbol
+                .wrapping_add(addend)
+                .wrapping_sub(dynamic_thread_pointer),
             "DTP offset out of range",
         )?,
-        Kind::DtpOffset64 => {
-            write64_at_off(dst, off, (symbol + addend - dynamic_thread_pointer) as u64)
-        }
+        Kind::DtpOffset64 => write64_at_off(
+            dst,
+            off,
+            (symbol
+                .wrapping_add(addend)
+                .wrapping_sub(dynamic_thread_pointer)) as u64,
+        ),
         _ => unreachable!(),
     }
     Ok(())
@@ -150,12 +160,17 @@ fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> 
         return put_i32(
             dst,
             input,
-            symbol - thread_pointer,
+            symbol.wrapping_sub(thread_pointer),
             "TP offset out of range",
         );
     }
     let slot = got_entry(input, GotEntry::TpOff)?;
-    put_i32(dst, input, slot + addend - place, "GOT out of range")
+    put_i32(
+        dst,
+        input,
+        slot.wrapping_add(addend).wrapping_sub(place),
+        "GOT out of range",
+    )
 }
 
 #[inline(always)]
@@ -178,7 +193,12 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
     // A shared library keeps the general-dynamic sequence and its tls_index.
     if layout.shared {
         let slot = got_entry(input, GotEntry::TlsIndex)?;
-        put_i32(dst, input, slot + addend - place, "GOT out of range")?;
+        put_i32(
+            dst,
+            input,
+            slot.wrapping_add(addend).wrapping_sub(place),
+            "GOT out of range",
+        )?;
         return Ok(false);
     }
     if !tlsgd_relaxable(src, rela.r_offset) {
@@ -202,7 +222,7 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
         // GD → LE: mov %fs:0,%rax; add $x@tpoff,%rax.
         const LE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x81, 0xc0];
         dst[off - 4..off + 8].copy_from_slice(&LE);
-        let value = symbol - thread_pointer;
+        let value = symbol.wrapping_sub(thread_pointer);
         check_i32(value).map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
         write32(dst, off + 8, value as u32);
     }
@@ -231,7 +251,7 @@ fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool
         put_i32(
             dst,
             input,
-            entry as i64 + addend - place,
+            (entry as i64).wrapping_add(addend).wrapping_sub(place),
             "GOT out of range",
         )?;
         return Ok(false);
@@ -280,7 +300,12 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
 
     if layout.shared {
         let slot = got_entry(input, GotEntry::TlsDesc)?;
-        return put_i32(dst, input, slot + addend - place, "GOT out of range");
+        return put_i32(
+            dst,
+            input,
+            slot.wrapping_add(addend).wrapping_sub(place),
+            "GOT out of range",
+        );
     }
     let apx = rtype == bald_elf::R_X86_64_CODE_4_GOTPC32_TLSDESC;
     if !tlsdesc_relaxable(src, rela.r_offset, apx) {
@@ -299,7 +324,7 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
         put_i32(
             dst,
             input,
-            slot + addend - place,
+            slot.wrapping_add(addend).wrapping_sub(place),
             "GOT TP offset out of range",
         )?;
     } else {
@@ -316,7 +341,7 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
         put_i32(
             dst,
             input,
-            symbol - thread_pointer,
+            symbol.wrapping_sub(thread_pointer),
             "TP offset out of range",
         )?;
     }
