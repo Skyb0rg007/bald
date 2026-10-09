@@ -519,6 +519,8 @@ pub const LINKER_MADE: &[(&[u8], u64)] = &[
     (b".rel.iplt", SHF_ALLOC),
     (b".plt", SHF_ALLOC | SHF_EXECINSTR),
     (b".iplt", SHF_ALLOC | SHF_EXECINSTR),
+    // ppc64's PLT code; its `.plt` is the slot table.
+    (b".glink", SHF_ALLOC | SHF_EXECINSTR),
     (b".eh_frame_hdr", SHF_ALLOC),
     (b".eh_frame", SHF_ALLOC),
     (b".dynamic", SHF_ALLOC | SHF_WRITE),

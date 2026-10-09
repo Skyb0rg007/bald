@@ -1,17 +1,16 @@
 use bald_elf::{
-    Arch, DF_TEXTREL, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_ANDROID_RELR, SHT_DYNAMIC,
-    SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH,
-    SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
+    Arch, DF_TEXTREL, SHF_ALLOC, SHF_WRITE, SHT_ANDROID_RELR, SHT_DYNAMIC, SHT_DYNSYM,
+    SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_PROGBITS, SHT_REL,
+    SHT_RELA, SHT_RELR, SHT_STRTAB,
 };
-use bald_elf_arch_dynamic::{plt_entry_size, plt0_size};
 use bald_layout_dyn_got::IfuncRouting;
 use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini};
+use bald_layout_dyn_plt::{PltLayout, PltProtection, configure_plt_relocations};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::sym_size;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{
     DynInfo, DynamicLayout, DynamicMetadata, GlobalSet, GotEntry, GotTable, GotTarget, IpltTable,
-    PltSections,
 };
 use bald_resolve_types::{Definition, Resolution};
 
@@ -55,12 +54,6 @@ struct VersionSections {
 struct RelocationSections {
     dynamic: Option<OutputSectionId>,
     relative: Option<OutputSectionId>,
-}
-
-#[derive(Clone, Copy, Default)]
-struct PltLayout {
-    relocations: Option<OutputSectionId>,
-    sections: Option<PltSections>,
 }
 
 pub(super) fn configure_dynamic_sections(
@@ -371,121 +364,6 @@ fn configure_dynamic_relocations(
         None
     };
     RelocationSections { dynamic, relative }
-}
-
-/// What the PLT's entries guard against: landing pads (IBT, BTI) and
-/// AArch64 pointer authentication.
-#[derive(Clone, Copy)]
-struct PltProtection {
-    pads: bool,
-    pac: bool,
-    /// ARM `--long-plt`: four ARM instructions reach any `.got.plt` slot.
-    arm_long: bool,
-}
-
-fn configure_plt_relocations(
-    metadata: &DynamicMetadata,
-    outsecs: &mut OutSecs,
-    iplt: &IpltTable,
-    routing: IfuncRouting,
-    arch: Arch,
-    protection: PltProtection,
-) -> PltLayout {
-    let ibt = protection.pads;
-    let word = arch.word_size();
-    let rel_bytes = arch.reloc_entry_size();
-    let ifunc_count = if routing.in_jmprel {
-        iplt.keys.len() as u64
-    } else {
-        0
-    };
-    if metadata.plt_syms.is_empty() && ifunc_count == 0 {
-        return PltLayout::default();
-    }
-
-    let (name, section_type) = if arch.uses_rela() {
-        (b".rela.plt".as_slice(), SHT_RELA)
-    } else {
-        (b".rel.plt".as_slice(), SHT_REL)
-    };
-    let rela_plt = outsecs.get_sec(name, SHF_ALLOC, section_type);
-    let section = &mut outsecs.secs[rela_plt.index()];
-    section.align = word;
-    section.size = (metadata.plt_syms.len() as u64 + ifunc_count) * rel_bytes;
-
-    if metadata.plt_syms.is_empty() {
-        return PltLayout {
-            relocations: Some(rela_plt),
-            sections: None,
-        };
-    }
-    let plt_count = metadata.plt_syms.len() as u64;
-    // SPARC's loader binds a symbol by rewriting its PLT entry's code, so its
-    // `.plt` is writable.
-    let sparc = arch == Arch::Sparc64;
-    let plt_flags = SHF_ALLOC | SHF_EXECINSTR | if sparc { SHF_WRITE } else { 0 };
-    let plt = outsecs.get_sec(b".plt", plt_flags, SHT_PROGBITS);
-    let section = &mut outsecs.secs[plt.index()];
-    section.align = 16;
-    // An ARM entry opens with a 4-byte Thumb stub; the entry's address, which
-    // is also an import's canonical address, is the ARM code after it.
-    let stub = if arch.is_arm() { 4 } else { 0 };
-    let header_size = match arch {
-        Arch::X86_64 if ibt => 32,
-        // ppc64's header carries a lazy-binding stub per entry, and its call
-        // stubs are repeated for Power10 callers after the ordinary ones.
-        Arch::Ppc64 => bald_elf_ppc64::plt_header_size(plt_count),
-        Arch::Ppc64V1 => bald_elf_ppc64::v1_plt_header_size(plt_count),
-        _ => plt0_size(arch) + stub,
-    };
-    // AArch64's `bti c` and `autia1716` do not fit the 16-byte entry; like
-    // GNU ld, every entry then takes 24 bytes.
-    let aarch64 = arch.is_aarch64();
-    let entry_size = if aarch64 && (protection.pads || protection.pac) {
-        24
-    } else if arch.is_arm() && protection.arm_long {
-        20
-    } else {
-        plt_entry_size(arch)
-    };
-    section.size = header_size - stub + plt_count * entry_size;
-    section.size += u64::from(arch == Arch::Ppc64) * bald_elf_ppc64::plt_notoc_shift(plt_count);
-    // It doubles as the `.got.plt` the other targets keep: DT_PLTGOT names it.
-    if sparc {
-        section.align = 256;
-        return PltLayout {
-            relocations: Some(rela_plt),
-            sections: Some(PltSections {
-                code: plt,
-                got: plt,
-                relocations: rela_plt,
-                header_size,
-                entry_size,
-                ibt: false,
-                pac: false,
-            }),
-        };
-    }
-    let got_plt = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
-    let section = &mut outsecs.secs[got_plt.index()];
-    section.align = word;
-    section.size = match arch {
-        // Descriptors, not words.
-        Arch::Ppc64V1 => bald_elf_ppc64::v1_got_plt_size(plt_count),
-        _ => (arch.got_plt_reserved() + plt_count) * word,
-    };
-    PltLayout {
-        relocations: Some(rela_plt),
-        sections: Some(PltSections {
-            code: plt,
-            got: got_plt,
-            relocations: rela_plt,
-            header_size,
-            entry_size,
-            ibt: ibt && (aarch64 || matches!(arch, Arch::X86_64 | Arch::X86)),
-            pac: protection.pac && aarch64,
-        }),
-    }
 }
 
 #[expect(

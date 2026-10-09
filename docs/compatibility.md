@@ -1524,8 +1524,11 @@ object claiming ELFv1 is refused.
   `ld r2, 24(r1)`. A `bl` through a stub with no `nop` is refused, as by GNU
   ld and lld, except a recursive call in the callee's own file. Calls to
   undefined weak functions branch to themselves.
-- **PLT.** `.plt` holds the shared `mtctr r12; bctr`, mold's lazy resolver
-  and one glink stub per entry; `DT_PPC64_GLINK` points 32 bytes before the
+- **PLT.** As in GNU ld, the code is `.glink` (which ld's scripts put in
+  `.text`) and `.plt` is the writable slot table the loader fills (RELRO
+  under `-z now`; other targets call it `.got.plt`). `.glink` holds the
+  shared `mtctr r12; bctr`, mold's lazy resolver and one glink stub per
+  entry; `DT_PPC64_GLINK` points 32 bytes before the
   first. `DT_PPC64_OPT` is 0 (no `__tls_get_addr_opt` or local-entry PLT
   optimization), except that images with a Power10 PLT call set the
   multi-TOC bit (2), as GNU ld does. Imports get no canonical PLT entry;
@@ -1606,8 +1609,9 @@ code (monomorphized by ABI), plus ELFv1 specifics following mold's
   `R_PPC64_RELATIVE` in PIC output. COMDAT descriptors in ungrouped `.opd`
   resolve like weak symbols. `DT_PPC64_OPD`/`DT_PPC64_OPDSZ` are not written.
 - **Calls and PLT.** Cross-module calls use a 16-byte stub that saves r2 at
-  `40(r1)` and points r11 at the `.got.plt` slot; a shared tail loads entry
-  and TOC; the caller's `nop` becomes `ld r2, 40(r1)`. `.got.plt` holds one
+  `40(r1)` and points r11 at the `.plt` slot; a shared tail loads entry
+  and TOC; the caller's `nop` becomes `ld r2, 40(r1)`. The stubs are
+  `.glink` and the slots `.plt`, GNU ld's names. `.plt` holds one
   descriptor per import after a reserved one (`R_PPC64_JMP_SLOT` copies the
   callee descriptor). Lazy glink stubs (`li r0, index; b resolver`, or
   `lis`/`ori` from 0x8000) sit 32 bytes past `DT_PPC64_GLINK`; mold's resolver

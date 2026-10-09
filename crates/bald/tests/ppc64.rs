@@ -194,6 +194,15 @@ fn section(path: &Path, name: &str) -> Option<(u64, u64)> {
         .map(|(_, addr, size)| (addr, size))
 }
 
+/// The `readelf -S` flag letters of section `name`.
+fn section_flags(path: &Path, name: &str) -> Option<String> {
+    tool(readelf(), &["-SW"], path).lines().find_map(|line| {
+        let rest = line.trim_start().strip_prefix('[')?.split_once(']')?.1;
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        (fields.first() == Some(&name)).then(|| fields.get(6).map(|f| f.to_string()))?
+    })
+}
+
 fn dynamic_tag(path: &Path, tag: &str) -> Option<u64> {
     tool(readelf(), &["-dW"], path).lines().find_map(|line| {
         let rest = line.split_once(&format!("({tag})"))?.1;
@@ -297,7 +306,10 @@ fn dynamic_executables_run_eagerly_and_lazily_bound() {
     ] {
         let exe = p.build(out, GCC, flags, &[&src]);
         p.expect(&exe, HELLO_OUT);
-        let (plt, _) = section(&exe, ".plt").expect(".plt");
+        // GNU ld's names: the stubs are `.glink`, the slots `.plt`.
+        let (plt, _) = section(&exe, ".glink").expect(".glink");
+        let flags = section_flags(&exe, ".plt").expect(".plt");
+        assert_eq!(flags, "WA", "{out}: .plt holds the slots");
         assert_eq!(
             dynamic_tag(&exe, "PPC64_GLINK"),
             Some(plt + 28),
@@ -1373,4 +1385,39 @@ fn powerpc_options_are_accepted_or_refused_with_a_reason() {
         link_f(&p, "opt", "bl ext\nnop", &["-shared", option], "");
     }
     link_f(&p, "chain", "nop", &["--plt-static-chain"], "static chain");
+}
+
+/// GNU ld's own `-pie -z now` script, given back with -T, puts `*(.plt)` in
+/// the RELRO data and `*(.glink)` in `.text`: bald's PLT sections carry
+/// GNU's names, so its stubs stay executable code and the slots read-only
+/// after relocation.
+#[test]
+fn gnu_default_now_script_places_glink_and_plt() {
+    let Some(p) = setup() else { return };
+    let script = Command::new(format!("{PREFIX}ld"))
+        .args(["--verbose", "-pie", "-z", "now"])
+        .output();
+    let Ok(script) = script else {
+        eprintln!("skipping: no {PREFIX}ld");
+        return;
+    };
+    let text = String::from_utf8_lossy(&script.stdout);
+    let body: Vec<&str> = text
+        .lines()
+        .skip_while(|line| !line.starts_with("======"))
+        .skip(1)
+        .take_while(|line| !line.starts_with("======"))
+        .collect();
+    let lds = p.write("now.ld", &body.join("\n"));
+    let src = p.write("hello.c", HELLO);
+    let script_arg = format!("-Wl,-T,{}", lds.display());
+    let exe = p.build(
+        "hello_script",
+        GCC,
+        &["-O2", "-pie", "-Wl,-z,now", &script_arg],
+        &[&src],
+    );
+    p.expect(&exe, HELLO_OUT);
+    assert_eq!(section_flags(&exe, ".plt").as_deref(), Some("WA"));
+    assert!(section(&exe, ".glink").is_none(), ".glink belongs in .text");
 }

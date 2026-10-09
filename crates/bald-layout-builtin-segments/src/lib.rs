@@ -5,14 +5,15 @@
 use anyhow::Result;
 use bald_args_elf::Magic;
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{PF_W, SHF_TLS, SHF_WRITE};
+use bald_elf::{PF_W, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_user_placement as user_placement;
 
-/// Whether an output section belongs to the RELRO run.
-pub fn is_relro(name: &[u8], now: bool) -> bool {
+/// Whether an output section belongs to the RELRO run. Under `-z now` the
+/// PLT's slots do: `.got.plt`, or ppc64's data `.plt` (not SPARC's code).
+pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
     matches!(
         name,
         b".preinit_array"
@@ -23,7 +24,9 @@ pub fn is_relro(name: &[u8], now: bool) -> bool {
             | b".toc"
             | b".got2"
             | b".data.rel.ro"
-    ) || (now && name == b".got.plt")
+    ) || (now
+        && (name == b".got.plt"
+            || (name == b".plt" && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE)))
 }
 
 pub struct BuiltinLayout<'a, 'opts> {
@@ -151,8 +154,9 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
             }
             // A read-only section (`-z rodynamic`'s `.dynamic`) is protected
             // already and does not belong in the RELRO run.
-            let this_relro =
-                relro_enabled && section.flags & SHF_WRITE != 0 && is_relro(&section.name, now);
+            let this_relro = relro_enabled
+                && section.flags & SHF_WRITE != 0
+                && is_relro(&section.name, section.flags, now);
             if prev_relro && !this_relro {
                 let aligned = align_up(*vaddr, page);
                 *off += aligned - *vaddr;
@@ -191,8 +195,9 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
 
 /// The sections GNU ld's default script puts between `DATA_SEGMENT_ALIGN`
 /// and `DATA_SEGMENT_RELRO_END`.
-pub fn is_ld_relro(name: &[u8], now: bool) -> bool {
-    is_relro(name, now) || matches!(name, b".tdata" | b".tbss" | b".ctors" | b".dtors" | b".jcr")
+pub fn is_ld_relro(name: &[u8], flags: u64, now: bool) -> bool {
+    is_relro(name, flags, now)
+        || matches!(name, b".tdata" | b".tbss" | b".ctors" | b".dtors" | b".jcr")
 }
 
 /// Where GNU ld starts a data segment under RELRO
@@ -208,7 +213,7 @@ fn relro_base(
     let relro: Vec<&OutputSection> = sections
         .iter()
         .map(|section| &outsecs[section.index()])
-        .take_while(|section| is_ld_relro(&section.name, now))
+        .take_while(|section| is_ld_relro(&section.name, section.flags, now))
         .collect();
     // A `.tbss` takes no address space in the segment.
     let size = |section: &OutputSection| {

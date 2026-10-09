@@ -40,7 +40,8 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
         },
         (false, true) => match name {
             b".init" => 20,
-            b".plt" => 21,
+            // ppc64's PLT code is `.glink`.
+            b".plt" | b".glink" => 21,
             b".text" => 22,
             b".fini" => 26,
             _ => 24,
@@ -73,7 +74,10 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
                     // ppc32 `-fPIC` code's address tables: filled by the
                     // loader, then read-only, as in GNU ld's RELRO.
                     b".got2" => 32,
+                    // ppc64's `.plt` is its `.got.plt` (SPARC's, code too,
+                    // is not).
                     b".got.plt" => 33,
+                    b".plt" if !x => 33,
                     b".data" => 35,
                     _ => 36,
                 }

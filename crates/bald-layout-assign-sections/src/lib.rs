@@ -404,7 +404,7 @@ fn ordered_layout(
             execute_only: opts.execute_only,
             extra_phdrs,
             headers_size: &|phnum| ehdr_size(arch) + phnum * phdr_size(arch),
-            relro: &|s| relro_enabled && is_relro(&s.name, opts.now),
+            relro: &|s| relro_enabled && is_relro(&s.name, s.flags, opts.now),
             dynamic,
         },
         outsecs,
@@ -755,11 +755,14 @@ pub fn prepare<'link>(
                     && outsecs.iter().any(|section| {
                         section.flags & SHF_ALLOC != 0
                             && section.size > 0
-                            && (bald_layout_builtin_segments::is_ld_relro(&section.name, opts.now)
-                                || matches!(
-                                    &section.name[..],
-                                    b".eh_frame" | b".gcc_except_table" | b".exception_ranges"
-                                ))
+                            && (bald_layout_builtin_segments::is_ld_relro(
+                                &section.name,
+                                section.flags,
+                                opts.now,
+                            ) || matches!(
+                                &section.name[..],
+                                b".eh_frame" | b".gcc_except_table" | b".exception_ranges"
+                            ))
                     }),
                 relro_enabled,
             },

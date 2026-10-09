@@ -192,7 +192,7 @@ fn dynamic_executables_run_eagerly_and_lazily_bound() {
     ] {
         t.cc(&[&["-O2", "hello.c", "-o", exe], flags].concat());
         t.expect(exe, HELLO_OUT);
-        let (plt, _) = t.section(exe, ".plt").expect(".plt");
+        let (plt, _) = t.section(exe, ".glink").expect(".glink");
         assert_eq!(t.dynamic_tag(exe, "PPC64_GLINK"), Some(plt + 28), "{exe}");
         assert_eq!(t.dynamic_tag(exe, "PPC64_OPT"), None, "{exe}");
         let (opd, opd_size) = t.section(exe, ".opd").expect(".opd");
@@ -203,13 +203,13 @@ fn dynamic_executables_run_eagerly_and_lazily_bound() {
                 "{exe}: DT_{tag} is not a descriptor"
             );
         }
-        // `.got.plt` holds a descriptor per import after the reserved one.
-        let (_, got_plt) = t.section(exe, ".got.plt").expect(".got.plt");
+        // `.plt` holds a descriptor per import after the reserved one.
+        let (_, got_plt) = t.section(exe, ".plt").expect(".plt");
         let slots = symbolic_relocations(&t, exe)
             .iter()
             .filter(|r| r.starts_with("R_PPC64_JMP_SLOT"))
             .count() as u64;
-        assert!(got_plt >= 24 * (slots + 1), "{exe}: .got.plt too small");
+        assert!(got_plt >= 24 * (slots + 1), "{exe}: .plt too small");
     }
     let (out, code) = t.run("lazy", &[("LD_BIND_NOT", "1")]);
     assert_eq!((out.as_str(), code), (HELLO_OUT, Some(0)));

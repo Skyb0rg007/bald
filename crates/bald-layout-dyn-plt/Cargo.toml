@@ -1,0 +1,16 @@
+[package]
+name = "bald-layout-dyn-plt"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf = { path = "../bald-elf" }
+bald-elf-arch-dynamic = { path = "../bald-elf-arch-dynamic" }
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
+bald-layout-dyn-got = { path = "../bald-layout-dyn-got" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+
+[lints]
+workspace = true
