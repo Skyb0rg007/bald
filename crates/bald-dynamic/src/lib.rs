@@ -448,7 +448,14 @@ fn aarch64_features(data: &[u8], sections: &[Shdr], ehdr: &Ehdr) -> u32 {
             let start = usize::try_from(shdr.sh_offset).ok()?;
             data.get(start..start.checked_add(usize::try_from(shdr.sh_size).ok()?)?)
         })
-        .flat_map(|note| parse_gnu_properties(note, big))
+        // A corrupt note is not trusted: the library then lacks the bits.
+        // AArch64 libraries are LP64 (ELFCLASS64).
+        .flat_map(|note| {
+            parse_gnu_properties(note, big, false, |kind| {
+                kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND
+            })
+            .unwrap_or_default()
+        })
         .filter(|&(kind, _)| kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND)
         .fold(0, |bits, (_, value)| bits | value)
 }

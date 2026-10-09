@@ -522,6 +522,44 @@ fn build_attributes_give_feature_bits() {
 }
 
 #[test]
+fn corrupt_property_notes_are_not_trusted() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    // GNU ld warns about a note running past its section, a property past
+    // its note, or a feature word of another size, and ignores the file's
+    // properties, so the output is not marked for code they describe.
+    let t = A::new();
+    let start = attributed(&t, "_start", Some(BTI | PAC | GCS), None);
+    for (name, note, complaint) in [
+        ("descsz", ".long 4, 0x100, 5", "size: 0x100"),
+        ("datasz", ".long 4, 16, 5", "type (0xc0000000) datasz: 0x5"),
+    ] {
+        let datasz = if name == "datasz" { 5 } else { 4 };
+        let body = format!(
+            ".section .note.gnu.property,\"a\"\n.p2align 3\n{note}\n.asciz \"GNU\"\n\
+             .long 0xc0000000, {datasz}, 7, 0\n.text\n.globl {name}\n{name}: ret\n"
+        );
+        let object = clang_object(
+            &t.path(&format!("{name}.s")),
+            &body,
+            &["-target", "aarch64-linux-gnu"],
+        );
+        let exe = t.path(name);
+        let output = bald_ok(&exe, &["-static", "-e", "_start"], &[&start, &object]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&format!(
+                "{name}.o: corrupt GNU_PROPERTY_TYPE (5) {complaint}"
+            )),
+            "{stderr}"
+        );
+        assert_eq!(features(&exe), 0, "{name}");
+    }
+}
+
+#[test]
 fn bti_ifunc_stubs_open_with_a_pad() {
     if !tools() {
         eprintln!("skipping: tools unavailable");

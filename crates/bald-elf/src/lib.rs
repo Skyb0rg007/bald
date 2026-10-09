@@ -507,6 +507,8 @@ pub const PT_GNU_SFRAME: u32 = 0x6474_e554;
 // .note.gnu.property program properties.
 pub const NT_GNU_PROPERTY_TYPE_0: u32 = 5;
 pub const GNU_PROPERTY_UINT32_AND_LO: u32 = 0xb000_0000;
+/// The first processor-specific property type.
+pub const GNU_PROPERTY_LOPROC: u32 = 0xc000_0000;
 pub const GNU_PROPERTY_UINT32_AND_HI: u32 = 0xb000_7fff;
 pub const GNU_PROPERTY_UINT32_OR_LO: u32 = 0xb000_8000;
 pub const GNU_PROPERTY_UINT32_OR_HI: u32 = 0xb000_ffff;
@@ -783,10 +785,19 @@ pub const R_RISCV_SUB_ULEB128: u32 = 61;
 
 /// Parse the properties out of one input .note.gnu.property section:
 /// (pr_type, value) pairs for the 4-byte-payload properties we can merge.
-/// Malformed or unusual notes contribute nothing — dropping a property is
+/// Notes of other owners and properties of other sizes contribute nothing.
+/// A corrupt note — a descriptor or property running past its end, or a
+/// property `four_byte` names with another size — is an error describing it,
+/// in GNU ld's words: ld then ignores every property of the file, which is
 /// always safe (it only disables an optional hardening/ISA annotation).
-/// `big`: the note is a big-endian target's, words and all.
-pub fn parse_gnu_properties(data: &[u8], big: bool) -> Vec<(u32, u32)> {
+/// `big`: the note is a big-endian target's, words and all; `elf32`: an
+/// ELFCLASS32 file's, whose properties are padded to 4 bytes, not 8.
+pub fn parse_gnu_properties(
+    data: &[u8],
+    big: bool,
+    elf32: bool,
+    four_byte: impl Fn(u32) -> bool,
+) -> Result<Vec<(u32, u32)>, String> {
     let u32le = |off: usize| {
         let word = u32::from_le_bytes(data.get(off..off.checked_add(4)?)?.try_into().ok()?);
         Some(if big { word.swap_bytes() } else { word })
@@ -799,7 +810,7 @@ pub fn parse_gnu_properties(data: &[u8], big: bool) -> Vec<(u32, u32)> {
         (u32le(note), u32le(note + 4), u32le(note + 8))
     {
         let desc = note + 16;
-        let next = desc + (descsz as usize).next_multiple_of(4);
+        let next = desc.saturating_add((descsz as usize).next_multiple_of(4));
         if namesz != 4
             || ntype != NT_GNU_PROPERTY_TYPE_0
             || data.get(note + 12..desc) != Some(b"GNU\0")
@@ -807,21 +818,35 @@ pub fn parse_gnu_properties(data: &[u8], big: bool) -> Vec<(u32, u32)> {
             note = next;
             continue;
         }
-        let desc_end = (desc + descsz as usize).min(data.len());
+        let corrupt_size = || format!("corrupt GNU_PROPERTY_TYPE ({ntype}) size: {descsz:#x}");
+        let desc_end = desc
+            .checked_add(descsz as usize)
+            .filter(|&end| end <= data.len())
+            .ok_or_else(corrupt_size)?;
         let mut pos = desc;
-        while pos + 8 <= desc_end {
+        while pos < desc_end {
             let (Some(pr_type), Some(pr_datasz)) = (u32le(pos), u32le(pos + 4)) else {
-                break;
+                return Err(corrupt_size());
             };
+            let payload = desc_end - (pos + 8).min(desc_end);
+            if pos + 8 > desc_end
+                || pr_datasz as usize > payload
+                || (pr_datasz != 4 && four_byte(pr_type))
+            {
+                return Err(format!(
+                    "corrupt GNU_PROPERTY_TYPE ({ntype}) type ({pr_type:#x}) datasz: {pr_datasz:#x}"
+                ));
+            }
             if pr_datasz == 4
                 && let Some(v) = u32le(pos + 8)
             {
                 props.push((pr_type, v));
             }
-            // Payload padded to 8 bytes in ELF64 property notes.
-            pos += 8 + (pr_datasz as usize).div_ceil(8) * 8;
+            // Payload padded to the class's word.
+            let align = if elf32 { 4 } else { 8 };
+            pos += 8 + (pr_datasz as usize).next_multiple_of(align);
         }
         note = next;
     }
-    props
+    Ok(props)
 }

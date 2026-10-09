@@ -11,7 +11,7 @@ use bald_aarch64_encoding::{
 };
 use bald_args_elf::{CetOptions, CetReport};
 use bald_elf::{
-    GNU_PROPERTY_1_NEEDED, GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS,
+    GNU_PROPERTY_1_NEEDED, GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS, GNU_PROPERTY_LOPROC,
     GNU_PROPERTY_X86_FEATURE_1_AND, GNU_PROPERTY_X86_FEATURE_1_IBT,
     GNU_PROPERTY_X86_FEATURE_1_LAM_U48, GNU_PROPERTY_X86_FEATURE_1_LAM_U57,
     GNU_PROPERTY_X86_FEATURE_1_SHSTK, GNU_PROPERTY_X86_ISA_1_NEEDED, GNU_PROPERTY_X86_ISA_1_USED,
@@ -51,12 +51,28 @@ pub fn merge(
     };
     // Every object's note is cold: read and parse them in parallel (Chrome
     // arm64: 10 ms on one thread), then merge in input order.
+    // Payloads of other sizes in the properties merged as 4-byte words make a
+    // note corrupt; the processor-specific ones are only the target's.
+    let four_byte = |kind: u32| {
+        if aarch64 && kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND {
+            return true;
+        }
+        (x86 || kind < GNU_PROPERTY_LOPROC) && (is_and_property(kind) || is_or_property(kind))
+    };
     let parsed = property_inputs
         .par_iter()
         .map(|&section| -> Result<Vec<(u32, u32)>> {
             let file = &files[section.file().index()];
             let data = file.section_bytes(section.section().index())?;
-            Ok(parse_gnu_properties(data, file.big_endian))
+            // As GNU ld does, warn and ignore the file's properties.
+            Ok(
+                parse_gnu_properties(data, file.big_endian, file.elf32, four_byte).unwrap_or_else(
+                    |corrupt| {
+                        diagnostics.warn(format_args!("{}: {corrupt}", file.name));
+                        Vec::new()
+                    },
+                ),
+            )
         })
         .collect::<Vec<_>>();
     // Each AArch64 object's GNU_PROPERTY_AARCH64_FEATURE_1_AND, `None` for

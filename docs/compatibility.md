@@ -1017,7 +1017,9 @@ thunk islands distributed through `.text`, so `.text` size is unbounded.
   defaults to `warning` under `-z gcs=always`, otherwise `none`. The output
   (and a `-r` output) gets merged build attributes, as GNU ld 2.46 writes
   them: an `aeabi_feature_and_bits` subsection matching the merged
-  property; other subsections (`aeabi_pauthabi`) are dropped.
+  property; other subsections (`aeabi_pauthabi`) are dropped. A corrupt
+  property note (running past its section, or a feature word of another
+  size) draws GNU ld's warning, and the object's properties are ignored.
 
 ## RISC-V ELF
 
