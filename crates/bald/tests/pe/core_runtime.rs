@@ -951,3 +951,70 @@ fn mingw_programs_see_their_arguments() {
         );
     }
 }
+
+/// GNU ld links against bald's import libraries: each short import it turns
+/// into an object referring to `__IMPORT_DESCRIPTOR_<dll>`, which must come
+/// with the descriptor and terminators lld-link /implib writes. Names on
+/// either side of the DLL's keep the lookup table's terminator last.
+#[test]
+fn gnu_ld_links_against_bald_import_libraries() {
+    if cfg!(not(windows)) && Command::new("wine").arg("--version").output().is_err() {
+        eprintln!("skipping: no PE runner");
+        return;
+    }
+    for arch in ["x86_64", "i686"] {
+        let gcc = format!("{arch}-w64-mingw32-gcc");
+        if Command::new(&gcc).arg("--version").output().is_err() {
+            eprintln!("skipping {arch}: mingw-w64 not installed");
+            continue;
+        }
+        let t = P::new();
+        std::fs::write(
+            t.path("lib.c"),
+            "int aaa(int a) { return a + 1; }\nint zzz(int a) { return a * 2; }\nint counter = 7;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            t.path("use.c"),
+            "#include <stdio.h>\nint aaa(int);\nint zzz(int);\n\
+             __declspec(dllimport) extern int counter;\n\
+             int main(void) { printf(\"%d %d %d\\n\", aaa(1), zzz(5), counter); return 0; }\n",
+        )
+        .unwrap();
+        run(Command::new(&gcc)
+            .current_dir(t.dir.path())
+            .args(["-c", "lib.c", "use.c"]));
+        gcc_link_with_bald(
+            &gcc,
+            t.dir.path(),
+            &[
+                "-shared",
+                "lib.o",
+                "-o",
+                "mid.dll",
+                "-Wl,--out-implib,libmid.a",
+            ],
+        );
+        run(Command::new(&gcc)
+            .current_dir(t.dir.path())
+            .args(["use.o", "-L.", "-lmid", "-o", "gnu.exe"]));
+        gcc_link_with_bald(
+            &gcc,
+            t.dir.path(),
+            &["use.o", "-L.", "-lmid", "-o", "bald.exe"],
+        );
+        for exe in ["gnu.exe", "bald.exe"] {
+            let out = pe_command(&t.path(exe))
+                .expect("PE runner")
+                .env("WINEPREFIX", t.path("wineprefix"))
+                .current_dir(t.dir.path())
+                .output()
+                .unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                "2 10 7\r\n",
+                "{arch} {exe}"
+            );
+        }
+    }
+}

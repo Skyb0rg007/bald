@@ -13,6 +13,7 @@ use bald_coff_types::{
 };
 use bald_pe_write_types::{ExportSymbol, kill_at};
 use std::collections::HashSet;
+mod descriptor;
 
 pub fn definition_file(dll_name: &str, exports: &[ExportSymbol]) -> Vec<u8> {
     let mut out = format!("LIBRARY {dll_name}\nEXPORTS\n");
@@ -81,69 +82,53 @@ pub fn import_library(machine: u16, dll_name: &str, exports: &[ExportSymbol]) ->
         .iter()
         .map(|symbol| import_symbol(machine, symbol, &exported))
         .collect();
-    let members: Vec<Vec<u8>> = public
-        .iter()
-        .zip(&names)
-        .map(|(symbol, name)| short_import(machine, dll_name, symbol, name))
-        .collect::<Result<_>>()?;
-    let symbol_count = public
-        .len()
-        .checked_mul(2)
-        .context("PE import-library symbol count overflows usize")?;
-    let symbol_count_u32 =
-        u32::try_from(symbol_count).context("PE import-library symbol count exceeds u32")?;
-    let names_size = names.iter().try_fold(0usize, |total, (name, _)| {
-        let pair_size = name
-            .len()
-            .checked_mul(2)
-            .and_then(|size| size.checked_add("__imp_".len() + 2))
-            .context("PE import-library symbol-name storage overflows usize")?;
+    // The descriptor members first, as lld-link /implib and llvm-dlltool
+    // order them, then each import's short member and its symbol pair.
+    let mut members = Vec::with_capacity(public.len() + 3);
+    let mut index_symbols = Vec::with_capacity(public.len() * 2 + 3);
+    for (member, symbol) in descriptor::members(machine, dll_name)? {
+        index_symbols.push((symbol, members.len()));
+        members.push(member);
+    }
+    for (symbol, name) in public.iter().zip(&names) {
+        index_symbols.push((name.0.clone().into_bytes(), members.len()));
+        index_symbols.push((format!("__imp_{}", name.0).into_bytes(), members.len()));
+        members.push(short_import(machine, dll_name, symbol, name)?);
+    }
+    let symbol_count =
+        u32::try_from(index_symbols.len()).context("PE import-library symbol count exceeds u32")?;
+    let index_size = index_symbols.iter().try_fold(4usize, |total, (name, _)| {
         total
-            .checked_add(pair_size)
-            .context("PE import-library symbol-name storage overflows usize")
+            .checked_add(name.len() + 5)
+            .context("PE import-library index size overflows usize")
     })?;
-    let index_size = symbol_count
-        .checked_mul(4)
-        .and_then(|offsets| offsets.checked_add(4))
-        .and_then(|size| size.checked_add(names_size))
-        .context("PE import-library index size overflows usize")?;
-    let first_member_end = 8usize
-        .checked_add(60)
-        .and_then(|size| size.checked_add(index_size))
-        .and_then(|size| size.checked_add(index_size & 1))
-        .context("PE import-library first-member range overflows usize")?;
+    // Every member is named for the DLL, as lld-link's are: GNU ld sorts
+    // `.idata$*` contributions by archive member name, and the lookup
+    // table's terminator must follow the DLL's imports.
+    let member_name = format!("{dll_name}/");
     let mut member_offsets = Vec::with_capacity(members.len());
-    let mut cursor = first_member_end;
+    let mut cursor = 8 + 60 + index_size + (index_size & 1);
     for member in &members {
         member_offsets
             .push(u32::try_from(cursor).context("PE import-library member offset exceeds u32")?);
         cursor = cursor
-            .checked_add(60)
-            .and_then(|offset| offset.checked_add(member.len()))
-            .and_then(|offset| offset.checked_add(member.len() & 1))
+            .checked_add(60 + member.len() + (member.len() & 1))
             .context("PE import-library member range overflows usize")?;
     }
-
     let mut index = Vec::with_capacity(index_size);
-    index.extend_from_slice(&symbol_count_u32.to_be_bytes());
-    for &offset in &member_offsets {
-        index.extend_from_slice(&offset.to_be_bytes());
-        index.extend_from_slice(&offset.to_be_bytes());
+    index.extend_from_slice(&symbol_count.to_be_bytes());
+    for &(_, member) in &index_symbols {
+        index.extend_from_slice(&member_offsets[member].to_be_bytes());
     }
-    for (name, _) in &names {
-        index.extend_from_slice(name.as_bytes());
-        index.push(0);
-        index.extend_from_slice(b"__imp_");
-        index.extend_from_slice(name.as_bytes());
+    for (name, _) in &index_symbols {
+        index.extend_from_slice(name);
         index.push(0);
     }
-
     let mut out = Vec::with_capacity(cursor);
     out.extend_from_slice(b"!<arch>\n");
     push_member(&mut out, "/", &index)?;
-    for ((name, _), member) in names.iter().zip(members) {
-        let display = format!("{name}/");
-        push_member(&mut out, &display, &member)?;
+    for member in &members {
+        push_member(&mut out, &member_name, member)?;
     }
     debug_assert_eq!(out.len(), cursor);
     Ok(out)

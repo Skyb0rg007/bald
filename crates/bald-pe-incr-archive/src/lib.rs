@@ -302,12 +302,30 @@ mod tests {
                 forwarder: None,
             })
             .collect();
-        let data = bald_pe_implib::import_library(
+        let mut data = bald_pe_implib::import_library(
             bald_coff_types::IMAGE_FILE_MACHINE_AMD64,
             "example.dll",
             &exports,
         )
         .unwrap();
+        // Its members all share the DLL's name, as lld-link's do; name
+        // each for itself so the index has keys.
+        let mut at = 8;
+        for i in 0.. {
+            if at >= data.len() {
+                break;
+            }
+            let size: usize = std::str::from_utf8(&data[at + 48..at + 58])
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            if i > 0 {
+                let name = format!("m{i}/{:<16}", "");
+                data[at..at + 16].copy_from_slice(&name.as_bytes()[..16]);
+            }
+            at += 60 + size + (size & 1);
+        }
         let archive = bald_coff_archive::Archive::parse(&data).unwrap();
         assert!(!archive.index.is_empty());
         let (digest, selection) = digest_and_selection(&archive);
