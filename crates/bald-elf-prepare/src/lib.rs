@@ -84,6 +84,7 @@ pub fn prepare_link_expanded<'link>(
         },
         roots: bald_elf_archive_prepare::Roots {
             undefined: &args.elf.dynamic.undefined,
+            extract_only: &extraction_roots(args),
             undefined_glob: &args.elf.dynamic.undefined_glob,
             wrap: &args.elf.dynamic.wrap,
         },
@@ -134,4 +135,43 @@ pub fn prepare_link_expanded<'link>(
         excluded_lto_symbols,
         layout_prepopulate,
     )
+}
+
+/// The names besides `-u` that extract archive members before any input
+/// refers to them: the entry symbol, and every symbol a `--defsym` or script
+/// expression reads. GNU ld and lld enter all of them as undefined. Names a
+/// script assigns itself, and those only `DEFINED()` tests, are not roots;
+/// nor is the default entry of a shared library or under a replacing `-T`
+/// script, which GNU ld leaves alone.
+fn extraction_roots(args: &LinkArgs<'_, '_>) -> Vec<String> {
+    let mut roots = Vec::new();
+    if args.elf.output_kind.is_relocatable() {
+        return roots;
+    }
+    let common = &args.common;
+    let script = args.elf.script.script_sections.as_deref();
+    // The default entry comes from GNU ld's built-in script.
+    let default_script = script.is_none_or(|script| script.insert().is_some());
+    let entry_root = common.entry_explicit
+        || common.entry_from_script
+        || (default_script && !args.elf.output_kind.is_shared());
+    if entry_root && !common.entry.is_empty() {
+        roots.push(common.entry.clone());
+    }
+    let aliases = args.elf.dynamic.defsym_aliases.iter();
+    roots.extend(aliases.map(|(_, target)| target.clone()));
+    if let Some(script) = script {
+        let assigned: std::collections::HashSet<&str> = script
+            .symbols()
+            .into_iter()
+            .map(|(name, ..)| name)
+            .collect();
+        let reads = script.value_refs().into_iter();
+        roots.extend(
+            reads
+                .filter(|name| !assigned.contains(name))
+                .map(str::to_string),
+        );
+    }
+    roots
 }

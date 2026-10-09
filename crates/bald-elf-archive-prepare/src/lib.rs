@@ -30,6 +30,9 @@ pub struct PipelineOptions {
 pub struct Roots<'a> {
     pub undefined: &'a [String],
     pub undefined_glob: &'a [String],
+    /// Names that extract members like `-u` but are not `-u` symbols: the
+    /// entry and what `--defsym` and script expressions read.
+    pub extract_only: &'a [String],
     pub wrap: &'a [String],
 }
 
@@ -239,12 +242,16 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         options.roots.undefined_glob,
         population.units().iter().filter_map(P::lazy_symbols),
     );
+    let roots: Vec<String> = (undefined.iter())
+        .chain(options.roots.extract_only)
+        .cloned()
+        .collect();
     // `take` makes the selector closure own a mutable slot rather than the
     // borrow itself, so it can run beside the eager-object GC scan.
     let mut select = || {
         population.select_live(
             storage,
-            &undefined,
+            &roots,
             options.roots.wrap,
             pre.as_ref(),
             (merge_pipeline.is_some() || gc_pipeline.is_some())

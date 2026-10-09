@@ -26,8 +26,10 @@ their own sections below.
   and lld, a reference extracts the first archive member (command-line, then
   member order) that defines its symbol, even when a member another reference
   pulled in later defines it too: a later weak definition loses to it, and a
-  later strong one is a duplicate. `-L`/`-l` search, `--whole-archive`,
-  `--exclude-libs`.
+  later strong one is a duplicate. Besides `-u`, the entry symbol (`-e`,
+  `ENTRY`, or `_start` for an executable under the built-in layout) and every
+  symbol a `--defsym` or script expression reads extract members, as in GNU
+  ld. `-L`/`-l` search, `--whole-archive`, `--exclude-libs`.
 - `--start-lib`/`--end-lib` treat objects like archive members (rustc's rlib
   convention); `--whole-archive` overrides them.
 - `-b binary` embeds a data file with `_binary_<name>_start`/`_end`/`_size`

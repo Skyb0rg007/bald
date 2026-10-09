@@ -855,6 +855,12 @@ impl Sections {
         self.refs(Expr::symbol_refs)
     }
 
+    /// [`Self::symbol_refs`] without the names only `DEFINED()` asks about
+    /// (see [`Expr::value_refs`]).
+    pub fn value_refs(&self) -> Vec<&str> {
+        self.refs(Expr::value_refs)
+    }
+
     fn refs<'a>(&'a self, f: impl Fn(&'a Expr, &mut Vec<&'a str>) + Copy) -> Vec<&'a str> {
         let mut out = Vec::new();
         for cmd in &self.commands {

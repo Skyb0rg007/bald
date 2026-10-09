@@ -876,6 +876,36 @@ fn archive_members_defining_one_symbol_strongly_collide() {
 }
 
 #[test]
+fn entry_and_defsym_names_extract_archive_members() {
+    if !x86_64_host() {
+        return;
+    }
+    // GNU ld and lld enter the entry symbol and the names --defsym reads as
+    // undefined, so archive members that define them are extracted.
+    let mut t = TestDir::new();
+    t.compile("main.c", "int unrelated;", PLAIN);
+    let entry = t.obj(
+        "entry.c",
+        &format!("{EXIT_HELPERS} void my_entry(void) {{ exit(7); }}"),
+        PLAIN,
+    );
+    let alias = t.obj("alias.c", "int alias_target(void) { return 1; }", PLAIN);
+    let expr = t.obj("expr.c", "int expr_target(void) { return 2; }", PLAIN);
+    t.archive("libroots.a", &[&entry, &alias, &expr], "rcs");
+    let exe = t.link_ok(&[
+        "-e",
+        "my_entry",
+        "--defsym",
+        "aliased=alias_target",
+        "--defsym",
+        "computed=expr_target+4",
+    ]);
+    assert_eq!(run(&exe).status.code(), Some(7));
+    assert_eq!(sym_addr(&exe, "aliased"), sym_addr(&exe, "alias_target"));
+    assert_eq!(sym_addr(&exe, "computed"), sym_addr(&exe, "expr_target") + 4);
+}
+
+#[test]
 fn common_symbol_upgraded_by_archive_definition() {
     if !x86_64_host() {
         return;
