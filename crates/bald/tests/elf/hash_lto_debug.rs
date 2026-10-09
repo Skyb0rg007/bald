@@ -86,18 +86,17 @@ fn build_id_styles_control_length_and_value() {
         Some(40),
         "sha1 => 20 bytes"
     );
-    let md5 = link_via_gcc(&t, "m.c", src, &["-Wl,--build-id=md5"]);
-    assert_eq!(
-        build_id_of(&md5).map(|s| s.len()),
-        Some(32),
-        "md5 => 16 bytes"
-    );
-    let uuid = link_via_gcc(&t, "u.c", src, &["-Wl,--build-id=uuid"]);
-    assert_eq!(
-        build_id_of(&uuid).map(|s| s.len()),
-        Some(32),
-        "uuid => 16 bytes"
-    );
+    // Every link writes `out`: read each id before the next link.
+    let id = |flags: &[&str]| build_id_of(&link_via_gcc(&t, "m.c", src, flags));
+    let md5 = id(&["-Wl,--build-id=md5"]);
+    assert_eq!(md5.as_ref().map(|s| s.len()), Some(32), "md5 => 16 bytes");
+    let uuid = id(&["-Wl,--build-id=uuid"]);
+    assert_eq!(uuid.as_ref().map(|s| s.len()), Some(32), "uuid => 16 bytes");
+    // A uuid is random, as in lld: not md5's content hash, and new on every
+    // link of the same command (which must not take the cache's null path).
+    assert_ne!(uuid, md5);
+    assert_ne!(id(&["-Wl,--build-id=uuid"]), uuid, "uuid repeated");
+    assert_eq!(id(&["-Wl,--build-id=md5"]), md5);
     // Explicit descriptor emitted verbatim (reproducible builds pin the id).
     let hex = link_via_gcc(
         &t,

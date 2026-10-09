@@ -71,13 +71,16 @@ pub enum UndefAction {
 /// The .note.gnu.build-id descriptor to emit.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum BuildId {
-    /// A content hash of the output, this many bytes (sha1 => 20, md5/uuid
+    /// A content hash of the output, this many bytes (sha1 => 20, md5
     /// => 16). bald's hash is non-cryptographic — a build-id need only be a
     /// stable, well-distributed identifier — so the style just sets the length.
     Hash(usize),
     /// An explicit descriptor supplied as `--build-id=0x<hex>`, emitted
     /// verbatim (for reproducible builds that pin the id).
     Hex(Vec<u8>),
+    /// `--build-id=uuid`: 16 random bytes, drawn afresh for every link as in
+    /// lld, emitted verbatim.
+    Uuid(Vec<u8>),
 }
 
 /// Output debug-section compression, from `--compress-debug-sections`.
@@ -98,7 +101,7 @@ impl BuildId {
     pub fn len(&self) -> usize {
         match self {
             BuildId::Hash(n) => *n,
-            BuildId::Hex(b) => b.len(),
+            BuildId::Hex(b) | BuildId::Uuid(b) => b.len(),
         }
     }
     pub fn is_empty(&self) -> bool {

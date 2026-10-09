@@ -527,7 +527,7 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
     };
     let kind = match build_id {
         bald_args_elf::BuildId::Hash(_) => bald_cache_metadata_types::BuildIdKind::Hash,
-        bald_args_elf::BuildId::Hex(_) => bald_cache_metadata_types::BuildIdKind::Hex,
+        _ => bald_cache_metadata_types::BuildIdKind::Hex,
     };
     let descriptor_len = build_id.len().min(bald_layout_types::BUILD_ID_LEN);
     cache::record_build_id(
@@ -539,7 +539,7 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
         ),
     );
     match build_id {
-        bald_args_elf::BuildId::Hex(bytes) => {
+        bald_args_elf::BuildId::Hex(bytes) | bald_args_elf::BuildId::Uuid(bytes) => {
             out[descriptor..descriptor + bytes.len()].copy_from_slice(bytes.as_slice());
         }
         bald_args_elf::BuildId::Hash(_) => {

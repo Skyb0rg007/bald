@@ -185,7 +185,12 @@ fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
 pub fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
     Ok(match style {
         "none" => None,
-        "md5" | "uuid" => Some(BuildId::Hash(16)),
+        "md5" => Some(BuildId::Hash(16)),
+        "uuid" => {
+            let mut bytes = vec![0; 16];
+            getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("--build-id=uuid: {e}"))?;
+            Some(BuildId::Uuid(bytes))
+        }
         s if s.starts_with("0x") || s.starts_with("0X") => {
             let hex = &s[2..];
             if hex.is_empty() || hex.len() % 2 != 0 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {

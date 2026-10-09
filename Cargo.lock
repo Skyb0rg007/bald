@@ -364,6 +364,7 @@ dependencies = [
  "bald-args-state",
  "bald-elf",
  "bald-layout-control",
+ "getrandom",
 ]
 
 [[package]]

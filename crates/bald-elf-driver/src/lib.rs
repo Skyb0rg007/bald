@@ -3,7 +3,7 @@
 use anyhow::Result;
 use bald_args_common::IcfArg;
 use bald_args_diagnostics::Diagnostics;
-use bald_args_elf::{DebugCompress, LinkArgs};
+use bald_args_elf::{BuildId, DebugCompress, LinkArgs};
 use bald_elf_driver_inputs::append_dependent_libraries;
 use bald_elf_driver_state::TwoStagePlan;
 use bald_elf_estimate::{InputEstimate, PrimedSizes, input_bytes_estimate};
@@ -116,8 +116,8 @@ fn link_inner<'arg: 'link, 'link>(
         automatic_route,
     } = execution;
     let automatic_route_deferred = input_estimate.is_none();
-    // Side outputs make an invocation the null path can't reproduce by
-    // doing nothing; a link that produces them never stores a null key.
+    // Side outputs (and a random build ID) make an invocation the null path
+    // can't reproduce by doing nothing; such a link never stores a null key.
     // `.gdb_index` is built inside the output before the link completes, so
     // an unchanged output still carries it; only patches must rebuild it.
     if args.common.map_file.is_some()
@@ -125,6 +125,7 @@ fn link_inner<'arg: 'link, 'link>(
         || args.elf.diagnostics.separate_debug_file.is_some()
         || args.elf.linking.in_implib.is_some()
         || args.elf.linking.out_implib.is_some()
+        || matches!(args.elf.layout.build_id, Some(BuildId::Uuid(_)))
     {
         input_cache::veto_null(input_context.cache_recorder());
     }
