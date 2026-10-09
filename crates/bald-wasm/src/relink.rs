@@ -10,6 +10,7 @@ use bald_input_cache_state::{CacheCommit, CacheSession};
 use bald_input_load::InputContext;
 use bald_input_name::MetadataIdentity;
 use bald_input_storage::LinkStorage;
+use bald_wasm_incr_snapshot::OutputStamp;
 use bald_wasm_options::Options;
 
 /// Whether this link keeps a relink cache: under `--incremental`, or when
@@ -118,11 +119,14 @@ pub fn try_fast(
     let verdict = bald_fast_relink_cache::foreign_relink(cache.read(), &Vec::new);
     match verdict {
         ForeignVerdict::Null(plan) => {
-            let before = cache.read().loaded().map(|loaded| MetadataIdentity {
-                size: loaded.out_size,
-                mtime_ns: loaded.out_mtime_ns,
-                inode: loaded.out_ino,
-                device: loaded.out_dev,
+            let before = cache.read().loaded().map(|loaded| OutputStamp {
+                identity: MetadataIdentity {
+                    size: loaded.out_size,
+                    mtime_ns: loaded.out_mtime_ns,
+                    inode: loaded.out_ino,
+                    device: loaded.out_dev,
+                },
+                ctime_ns: loaded.out_ctime_ns,
             });
             if bald_fast_relink_commit::commit_null(cache, &plan).is_ok() {
                 if let Some(before) = before {

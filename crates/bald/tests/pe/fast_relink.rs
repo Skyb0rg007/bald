@@ -204,6 +204,22 @@ fn output_edits_that_restore_the_mtime_link_in_full() {
         assert_eq!(read(&t, "app.exe"), image);
         assert!(null(&link(&t, &o, &[])));
     }
+    // The same for the PDB, a side output the cache proves separately.
+    let pdb_path = t.path("app.pdb");
+    let pdb = read(&t, "app.pdb");
+    let mtime = fs::metadata(&pdb_path).unwrap().modified().unwrap();
+    let mut edited = pdb.clone();
+    let last = edited.len() - 1;
+    edited[last] ^= 1;
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&pdb_path, &edited).unwrap();
+    set_mtime(&pdb_path, mtime);
+    let relinked = link(&t, &o, &[]);
+    if cfg!(unix) {
+        assert_full(&relinked, "edited PDB");
+        assert_eq!(read(&t, "app.pdb"), pdb);
+        assert!(null(&link(&t, &o, &[])));
+    }
 }
 
 #[test]

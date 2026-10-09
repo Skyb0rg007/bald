@@ -36,6 +36,7 @@ struct TransactionState {
     status: TransactionStatus,
     touched: Vec<TrackedOutput>,
     displaced: Vec<DisplacedOutput>,
+    after_publish: Vec<Box<dyn FnOnce() + Send>>,
 }
 
 /// Exact output files owned by one link invocation.
@@ -160,7 +161,10 @@ impl OutputTransaction {
     pub fn publish(&self) -> Result<()> {
         let mut state = self.state();
         let TransactionState {
-            touched, displaced, ..
+            touched,
+            displaced,
+            after_publish,
+            ..
         } = &mut *state;
         for output in touched.iter_mut() {
             let Some(working) = output.working.take() else {
@@ -181,7 +185,19 @@ impl OutputTransaction {
                 }
             }
         }
+        let after_publish = std::mem::take(after_publish);
+        drop(state);
+        for record in after_publish {
+            record();
+        }
         Ok(())
+    }
+
+    /// Run `record` once every output is in place at its path, after the
+    /// next successful `publish`: what it reads (a ctime the rename moves)
+    /// is then what a later link will see. It does not run on rollback.
+    pub fn after_publish(&self, record: impl FnOnce() + Send + 'static) {
+        self.state().after_publish.push(Box::new(record));
     }
 
     /// Publish every tracked output and make it durable from the

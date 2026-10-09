@@ -4,13 +4,12 @@
 use bald_fast_relink_plan::{ChangedInput, ForeignChanges};
 use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;
-use bald_input_name::MetadataIdentity;
 use bald_wasm_incr_fingerprint::{
     content, definitions, padded, plain_code, relocations, slot, structure_for, windows,
 };
 use bald_wasm_incr_snapshot::{
-    ChunkRecord, CodeRecord, FileKind, FileRecord, MemberKind, MemberRecord, ObjectRecord, Place,
-    Snapshot, path_beside,
+    ChunkRecord, CodeRecord, FileKind, FileRecord, MemberKind, MemberRecord, ObjectRecord,
+    OutputStamp, Place, Snapshot, path_beside,
 };
 use bald_wasm_object::object::{Chunk, Object, Reloc};
 use bald_wasm_options::Options;
@@ -42,6 +41,8 @@ pub fn patch(
         .open(&opts.output)
         .map_err(|_| String::from("the output cannot be opened"))?;
     let identity = bald_input_cache_io::stat_file(&file)
+        .zip(file.metadata().ok())
+        .map(|(identity, metadata)| OutputStamp::of(&metadata, identity))
         .ok_or_else(|| String::from("the output cannot be read"))?;
     if identity != snapshot.output {
         return Err("the patch snapshot describes another output".into());
@@ -50,7 +51,7 @@ pub fn patch(
     let mut patch = Patch {
         opts,
         output: &mut file,
-        size: identity.size,
+        size: identity.identity.size,
         writes: &mut writes,
     };
     for changed in &changes.files {
@@ -65,7 +66,7 @@ pub fn patch(
     }
     if writes
         .iter()
-        .any(|(at, bytes)| at.saturating_add(bytes.len() as u64) > identity.size)
+        .any(|(at, bytes)| at.saturating_add(bytes.len() as u64) > identity.identity.size)
     {
         return Err("a patch lies outside the output".into());
     }
@@ -73,8 +74,8 @@ pub fn patch(
     bald_fast_relink_commit::commit_foreign(cache, changes);
     // The snapshot names the output as the commit left it.
     match bald_input_cache_io::stat_path(&opts.output) {
-        Some((_, identity)) => {
-            snapshot.output = identity;
+        Some((metadata, identity)) => {
+            snapshot.output = OutputStamp::of(&metadata, identity);
             if snapshot.save(&snapshot_path).is_none() {
                 let _ = std::fs::remove_file(&snapshot_path);
             }
@@ -374,13 +375,15 @@ fn patch_chunk(
 
 /// After a null link moved the output's timestamp: the snapshot follows it,
 /// if it described the output as it was (`before`).
-pub fn follow_null(cache: CacheCommit<'_>, output: &std::path::Path, before: MetadataIdentity) {
+pub fn follow_null(cache: CacheCommit<'_>, output: &std::path::Path, before: OutputStamp) {
     let Some(cache_path) = cache.cache_path() else {
         return;
     };
     let path = path_beside(cache_path);
     match bald_input_cache_io::stat_path(output) {
-        Some((_, after)) => bald_wasm_incr_snapshot::follow(&path, before, after),
+        Some((metadata, after)) => {
+            bald_wasm_incr_snapshot::follow(&path, before, OutputStamp::of(&metadata, after))
+        }
         None => {
             let _ = std::fs::remove_file(&path);
         }
@@ -407,6 +410,7 @@ fn shared_output(output: &std::path::Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_input_name::MetadataIdentity;
 
     fn output(name: &str) -> (std::path::PathBuf, MetadataIdentity) {
         let path =

@@ -45,12 +45,61 @@ fn clone(_from: &Path, _to: &Path) -> bool {
     false
 }
 
+/// The kept copy's stamp: its size, mtime, inode, device and ctime as
+/// cloned. Size and mtime alone survive an in-place edit that puts the
+/// mtime back; the ctime does not (Windows has none: there the copy is a
+/// hard link of the output, whose own identity the cache checks).
+fn stamp(path: &Path) -> Option<[u8; 40]> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let identity = bald_input_name::metadata_identity(&metadata);
+    let mut bytes = [0u8; 40];
+    for (i, value) in [
+        identity.size,
+        identity.mtime_ns,
+        identity.inode,
+        identity.device,
+        bald_input_name::change_time_ns(&metadata),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        bytes[i * 8..i * 8 + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    Some(bytes)
+}
+
+fn stamp_path(kept: &Path) -> PathBuf {
+    let mut path = kept.as_os_str().to_owned();
+    path.push(".stamp");
+    PathBuf::from(path)
+}
+
+/// Copy `output` to `kept` and record the copy's stamp beside it.
+fn keep(output: &Path, kept: &Path) {
+    let stamp_at = stamp_path(kept);
+    let _ = std::fs::remove_file(&stamp_at);
+    let _ = std::fs::remove_file(kept);
+    if clone(output, kept)
+        && !cfg!(windows)
+        && stamp(kept).is_none_or(|bytes| std::fs::write(&stamp_at, bytes).is_err())
+    {
+        let _ = std::fs::remove_file(kept);
+    }
+}
+
+/// Whether `kept` is still the copy `keep` made. On Windows the copy is a
+/// hard link that every touch of the output moves too, and the cache's own
+/// checks are what prove it.
+fn intact(kept: &Path) -> bool {
+    cfg!(windows) || {
+        stamp(kept).is_some_and(|now| std::fs::read(stamp_path(kept)).is_ok_and(|then| then == now))
+    }
+}
+
 /// Keep a copy of `output` beside `cache`, replacing any older one. Where
 /// a copy would cost a full write, there is none.
 pub fn retain(output: &Path, cache: &Path) {
-    let kept = path_beside(cache);
-    let _ = std::fs::remove_file(&kept);
-    clone(output, &kept);
+    keep(output, &path_beside(cache));
 }
 
 /// Put the kept copy back at `output`, which must be gone, if it is the
@@ -65,23 +114,47 @@ pub fn restore(output: &Path, cache: &Path, size: u64, mtime_ns: u64) -> bool {
     };
     // The cache measures times as this helper does (from 1601 on Windows).
     let kept_mtime = bald_input_name::metadata_identity(&metadata).mtime_ns;
-    metadata.len() == size && kept_mtime == mtime_ns && clone(&kept, output)
+    metadata.len() == size && kept_mtime == mtime_ns && intact(&kept) && clone(&kept, output)
 }
 
 /// Drop the kept copy, when the cache it belongs to is no longer good.
 pub fn forget(cache: &Path) {
-    let _ = std::fs::remove_file(path_beside(cache));
+    let kept = path_beside(cache);
+    let _ = std::fs::remove_file(stamp_path(&kept));
+    let _ = std::fs::remove_file(kept);
 }
 
 /// Keep a copy of a side output, such as a PDB, beside `cache` under `suffix`.
 pub fn retain_side(output: &Path, cache: &Path, suffix: &str) {
-    let kept = named_beside(cache, suffix);
-    let _ = std::fs::remove_file(&kept);
-    clone(output, &kept);
+    keep(output, &named_beside(cache, suffix));
 }
 
 /// Put a side output's kept copy back at `output` if it is gone. The caller
 /// proves the result is the side output it recorded before using it.
 pub fn restore_side(output: &Path, cache: &Path, suffix: &str) -> bool {
-    std::fs::symlink_metadata(output).is_err() && clone(&named_beside(cache, suffix), output)
+    let kept = named_beside(cache, suffix);
+    std::fs::symlink_metadata(output).is_err() && intact(&kept) && clone(&kept, output)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_edit_that_restores_the_mtime_is_not_intact() {
+        let dir = std::env::temp_dir().join(format!("bald-retain-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let kept = dir.join("kept");
+        std::fs::write(&kept, b"the output as linked").unwrap();
+        std::fs::write(stamp_path(&kept), stamp(&kept).unwrap()).unwrap();
+        assert!(intact(&kept));
+        let mtime = std::fs::metadata(&kept).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&kept, b"the output as edited").unwrap();
+        let file = std::fs::File::options().write(true).open(&kept).unwrap();
+        file.set_modified(mtime).unwrap();
+        drop(file);
+        assert!(!intact(&kept));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

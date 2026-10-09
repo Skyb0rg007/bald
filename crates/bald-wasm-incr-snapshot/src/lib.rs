@@ -12,10 +12,49 @@ pub mod record;
 
 use bald_input_name::MetadataIdentity;
 
+/// An output as a link left it: its identity, and its ctime, which an
+/// in-place edit moves even when it puts the mtime back (zero on Windows).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputStamp {
+    pub identity: MetadataIdentity,
+    pub ctime_ns: u64,
+}
+
+impl OutputStamp {
+    pub fn of(metadata: &std::fs::Metadata, identity: MetadataIdentity) -> Self {
+        Self {
+            identity,
+            ctime_ns: bald_input_name::change_time_ns(metadata),
+        }
+    }
+
+    fn words(self) -> [u64; 5] {
+        let MetadataIdentity {
+            size,
+            mtime_ns,
+            inode,
+            device,
+        } = self.identity;
+        [size, mtime_ns, inode, device, self.ctime_ns]
+    }
+
+    fn from_words([size, mtime_ns, inode, device, ctime_ns]: [u64; 5]) -> Self {
+        Self {
+            identity: MetadataIdentity {
+                size,
+                mtime_ns,
+                inode,
+                device,
+            },
+            ctime_ns,
+        }
+    }
+}
+
 /// Everything a patch needs to know about the link that wrote the output.
 pub struct Snapshot {
     /// The output as this snapshot left it: a patch refuses any other.
-    pub output: MetadataIdentity,
+    pub output: OutputStamp,
     pub files: Vec<FileRecord>,
 }
 
@@ -94,20 +133,14 @@ pub enum Place {
     At(u64),
 }
 
-const MAGIC: &[u8; 8] = b"BWAPATC2";
+const MAGIC: &[u8; 8] = b"BWAPATC3";
 const DEAD: u64 = u64::MAX;
 const FIXED: u64 = u64::MAX - 1;
 
 impl Snapshot {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Writer(MAGIC.to_vec());
-        let MetadataIdentity {
-            size,
-            mtime_ns,
-            inode,
-            device,
-        } = self.output;
-        for value in [size, mtime_ns, inode, device] {
+        for value in self.output.words() {
             out.u64(value);
         }
         out.len(self.files.len());
@@ -150,12 +183,11 @@ impl Snapshot {
     /// `None` for anything but a complete snapshot of this version.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut input = Reader(bytes.strip_prefix(MAGIC.as_slice())?);
-        let output = MetadataIdentity {
-            size: input.u64()?,
-            mtime_ns: input.u64()?,
-            inode: input.u64()?,
-            device: input.u64()?,
-        };
+        let mut words = [0u64; 5];
+        for word in &mut words {
+            *word = input.u64()?;
+        }
+        let output = OutputStamp::from_words(words);
         let mut files = Vec::with_capacity(input.len()?);
         for _ in 0..files.capacity() {
             let path = input.str()?;
@@ -235,7 +267,7 @@ impl Snapshot {
 /// the output as it is now (`after`), as when a null link moved its
 /// timestamp: only the identity field changes, so only it is rewritten.
 /// The snapshot is removed when it described some other output.
-pub fn follow(path: &std::path::Path, before: MetadataIdentity, after: MetadataIdentity) {
+pub fn follow(path: &std::path::Path, before: OutputStamp, after: OutputStamp) {
     use std::io::{Read as _, Seek as _, Write as _};
     let followed = (|| -> Option<()> {
         let mut file = std::fs::OpenOptions::new()
@@ -243,21 +275,18 @@ pub fn follow(path: &std::path::Path, before: MetadataIdentity, after: MetadataI
             .write(true)
             .open(path)
             .ok()?;
-        let mut head = [0u8; 40];
+        let mut head = [0u8; 48];
         file.read_exact(&mut head).ok()?;
-        let identity =
-            |at: usize| u64::from_le_bytes(head[at..at + 8].try_into().unwrap_or_default());
-        let recorded = MetadataIdentity {
-            size: identity(8),
-            mtime_ns: identity(16),
-            inode: identity(24),
-            device: identity(32),
-        };
-        if head[..8] != MAGIC[..] || recorded != before {
+        let mut words = [0u64; 5];
+        for (i, word) in words.iter_mut().enumerate() {
+            let at = 8 + i * 8;
+            *word = u64::from_le_bytes(head[at..at + 8].try_into().unwrap_or_default());
+        }
+        if head[..8] != MAGIC[..] || OutputStamp::from_words(words) != before {
             return None;
         }
-        let mut field = Writer(Vec::with_capacity(32));
-        for value in [after.size, after.mtime_ns, after.inode, after.device] {
+        let mut field = Writer(Vec::with_capacity(40));
+        for value in after.words() {
             field.u64(value);
         }
         file.seek(std::io::SeekFrom::Start(8)).ok()?;
@@ -339,12 +368,7 @@ mod tests {
     fn snapshots_round_trip_and_reject_truncation() {
         let chunk = |content, place| ChunkRecord { content, place };
         let snapshot = Snapshot {
-            output: MetadataIdentity {
-                size: 1,
-                mtime_ns: 2,
-                inode: 3,
-                device: 4,
-            },
+            output: OutputStamp::from_words([1, 2, 3, 4, 5]),
             files: vec![
                 FileRecord {
                     path: "lib.a".into(),

@@ -5,7 +5,6 @@ use crate::{
     ChunkRecord, CodeRecord, FileKind, FileRecord, MemberKind, MemberRecord, ObjectRecord, Place,
 };
 use bald_input_fingerprint::probe_hash;
-use bald_input_name::MetadataIdentity;
 use bald_wasm_incr_fingerprint::{
     content, definitions, offsets, plain_code, relocations, structure_for,
 };
@@ -111,7 +110,10 @@ pub fn record_output(
     placed: Vec<Placed>,
 ) -> Option<Snapshot> {
     let file = std::fs::File::open(output).ok()?;
-    let identity = bald_input_cache_io::stat_file(&file)?;
+    let identity = crate::OutputStamp::of(
+        &file.metadata().ok()?,
+        bald_input_cache_io::stat_file(&file)?,
+    );
     // SAFETY: a read-only view of the output this link just wrote, whose
     // section framing alone is read.
     let image = unsafe { memmap2::Mmap::map(&file) }.ok()?;
@@ -122,7 +124,7 @@ pub fn record_output(
 /// (`identity`).
 pub fn record(
     image: &[u8],
-    identity: MetadataIdentity,
+    identity: crate::OutputStamp,
     files: &[InputFile<'_>],
     placed: Vec<Placed>,
 ) -> Option<Snapshot> {

@@ -24,23 +24,21 @@ fn proof_path(cache: CacheCommit<'_>) -> Option<PathBuf> {
     path.push(".pe-outputs");
     Some(path.into())
 }
-fn output_proof(
-    transaction: &bald_output_io::OutputTransaction,
-    paths: &[PathBuf],
-) -> Option<Vec<u8>> {
-    let mut bytes = b"BPEOUT\0\0".to_vec();
+/// The side outputs at `paths` as they are now, published: the proof records
+/// their ctime, which the rename into place moves, so it is taken after it.
+fn output_proof(paths: &[PathBuf]) -> Option<Vec<u8>> {
+    let mut bytes = b"BPEOUT\0\x01".to_vec();
     for path in paths {
         let name = path.to_str()?;
         bytes.extend_from_slice(&u32::try_from(name.len()).ok()?.to_le_bytes());
         bytes.extend_from_slice(name.as_bytes());
-        // A side output is at its working file until the link publishes it;
-        // the rename keeps every field the proof records.
-        if let Some((metadata, id)) = stat_path(&transaction.resolve(path)) {
+        if let Some((metadata, id)) = stat_path(path) {
             if !metadata.is_file() {
                 return None;
             }
             bytes.push(1);
-            for value in [id.size, id.mtime_ns, id.inode, id.device] {
+            let ctime_ns = bald_input_name::change_time_ns(&metadata);
+            for value in [id.size, id.mtime_ns, id.inode, id.device, ctime_ns] {
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
         } else if !path.exists() {
@@ -70,10 +68,7 @@ pub fn try_relink(
     }
     let valid = proof_path(cache)
         .and_then(|path| read_bounded(&path, 1 << 20))
-        .zip(output_proof(
-            request.output_transaction,
-            &request.side_outputs(),
-        ))
+        .zip(output_proof(&request.side_outputs()))
         .is_some_and(|(old, now)| old == now);
     if !valid {
         if stats {
@@ -155,12 +150,21 @@ pub fn record_outputs<'a>(
     let Some(path) = proof_path(cache) else {
         return;
     };
-    if output_proof(transaction, paths)
-        .and_then(|bytes| save_bytes(&path, &bytes))
-        .is_none()
-    {
+    // No proof until the outputs are published: a link that stops before
+    // then leaves the next one to link in full.
+    if std::fs::remove_file(&path).is_err() && path.exists() {
         veto_null(context.cache_recorder());
+        return;
     }
+    let paths = paths.to_vec();
+    transaction.after_publish(move || {
+        if output_proof(&paths)
+            .and_then(|bytes| save_bytes(&path, &bytes))
+            .is_none()
+        {
+            let _ = std::fs::remove_file(&path);
+        }
+    });
 }
 
 fn hot_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
@@ -828,11 +832,9 @@ fn commit(
         for (at, bytes) in &c.repairs {
             valid &= write_all_at(&cache_file, bytes, *at as u64).is_ok();
         }
+        // Published above: the proof sees the side outputs in place.
         valid &= proof_path(c.cache)
-            .zip(output_proof(
-                request.output_transaction,
-                &request.side_outputs(),
-            ))
+            .zip(output_proof(&request.side_outputs()))
             .is_some_and(|(p, b)| save_bytes(&p, &b).is_some());
         timer.phase("pe-patch-proof");
         if valid && let Some((md, id)) = stat_path(request.output) {
