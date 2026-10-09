@@ -376,6 +376,10 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 name(rtype)
             )));
         }
+        // A DTP-relative offset to a local is this module's: nothing to ask.
+        if dtp_relative(rtype) && (rela.sym() as usize) < cx.obj.first_global {
+            return Ok(None);
+        }
         Ok((!inert(rtype)).then_some(rtype))
     }
 

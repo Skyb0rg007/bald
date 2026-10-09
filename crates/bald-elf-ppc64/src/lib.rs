@@ -613,8 +613,12 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
     })
 }
 
-/// How many bytes a relocation touches at its offset, for the bounds check
-/// ahead of it. The TLS markers rewrite the call and the `nop` after it.
+/// How many bytes from its instruction a relocation may touch, for the
+/// bounds check ahead of it. The TLS markers rewrite the call and the `nop`
+/// after it. A plain 16-bit field (`halfword_field`) touches its halfword
+/// alone, which may be data at the end of a section rather than half an
+/// instruction, so a field that fails this check may still be in bounds.
+#[inline]
 pub fn reloc_width(rtype: u32) -> usize {
     use bald_elf_ppc64_abi::R_PPC64_ADDR64;
     match rtype {
@@ -630,7 +634,6 @@ pub fn reloc_width(rtype: u32) -> usize {
         | R_PPC64_GOT_TPREL_PCREL34 => 8,
         // The call and the `nop` after it.
         R_PPC64_TLSGD | R_PPC64_TLSLD => 8,
-        _ if halfword_field(rtype) => 2,
         _ => 4,
     }
 }
@@ -660,6 +663,7 @@ pub fn halfword_field(rtype: u32) -> bool {
 
 /// The 16-bit forms relative to the TOC pointer, which small-model code
 /// uses alone.
+#[inline]
 pub fn toc_relative16(rtype: u32) -> bool {
     matches!(
         rtype,

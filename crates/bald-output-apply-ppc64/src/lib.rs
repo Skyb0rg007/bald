@@ -137,7 +137,35 @@ impl Section<'_, '_> {
         }
     }
 
-    /// Fail unless `v`, shifted by `bias`, is in `range`: the field's reach.
+    /// The error for `v`, shifted by `bias`, outside `range`: the field's
+    /// reach.
+    #[cold]
+    #[inline(never)]
+    fn range_err(
+        &self,
+        rtype: u32,
+        sym: usize,
+        v: i64,
+        bias: i64,
+        range: std::ops::RangeInclusive<i64>,
+    ) -> anyhow::Error {
+        let (lo, hi) = (range.start() - bias, range.end() - bias);
+        // A small-model TOC-relative access reaches 32 KiB either side of
+        // the TOC pointer, and a large TOC or GOT is what leaves it.
+        let hint = if toc_relative16(rtype) {
+            "; the TOC is too large for -mcmodel=small code: recompile it with \
+             -mcmodel=medium"
+        } else {
+            ""
+        };
+        self.err(
+            rtype,
+            sym,
+            &format!("is out of range: {v} is not in [{lo}, {hi}]{hint}"),
+        )
+    }
+
+    #[inline]
     fn check_biased(
         &self,
         rtype: u32,
@@ -149,23 +177,11 @@ impl Section<'_, '_> {
         if range.contains(&v.wrapping_add(bias)) {
             return Ok(());
         }
-        let (lo, hi) = (range.start() - bias, range.end() - bias);
-        // A small-model TOC-relative access reaches 32 KiB either side of
-        // the TOC pointer, and a large TOC or GOT is what leaves it.
-        let hint = if toc_relative16(rtype) {
-            "; the TOC is too large for -mcmodel=small code: recompile it with \
-             -mcmodel=medium"
-        } else {
-            ""
-        };
-        Err(self.err(
-            rtype,
-            sym,
-            &format!("is out of range: {v} is not in [{lo}, {hi}]{hint}"),
-        ))
+        Err(self.range_err(rtype, sym, v, bias, range))
     }
 
     /// Fail unless `v` is in `range`.
+    #[inline]
     pub(crate) fn check(
         &self,
         rtype: u32,
@@ -177,18 +193,21 @@ impl Section<'_, '_> {
     }
 
     /// A signed 16-bit field.
+    #[inline]
     pub(crate) fn check16(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
         self.check(rtype, sym, v, -0x8000..=0x7fff)
     }
 
     /// An `@h` half: the value must be a signed 32-bit one, as GNU ld and
     /// lld require of it.
+    #[inline]
     pub(crate) fn check_hi(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
         self.check(rtype, sym, v, i64::from(i32::MIN)..=i64::from(i32::MAX))
     }
 
     /// An `@ha` half: the value plus the carry its `@l` partner takes back
     /// must be a signed 32-bit one.
+    #[inline]
     pub(crate) fn check_ha(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
         self.check_biased(
             rtype,
@@ -334,11 +353,12 @@ fn apply_in<'link, A: Abi>(
         // Markers at an odd offset name the instruction a byte before them.
         let insn = marker_insn(rela.r_offset) as usize;
         // A plain 16-bit field touches its halfword alone, which may be
-        // data (`.short sym`) rather than half an instruction.
-        let start = if halfword_field(rtype) { off } else { insn };
-        if start
+        // data (`.short sym`) at the end of a section rather than half an
+        // instruction: asked only when the instruction is out of bounds.
+        if insn
             .checked_add(reloc_width(rtype))
             .is_none_or(|end| end > dst.len())
+            && !(halfword_field(rtype) && off.checked_add(2).is_some_and(|end| end <= dst.len()))
         {
             return Err(s.err(rtype, sym, "has out-of-bounds offset"));
         }
