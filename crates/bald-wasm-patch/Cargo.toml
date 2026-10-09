@@ -9,6 +9,7 @@ bald-wasm-values = { path = "../bald-wasm-values" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-compress = { path = "../bald-wasm-compress" }
 bald-wasm-options = { path = "../bald-wasm-options" }
+bald-wasm-segments = { path = "../bald-wasm-segments" }
 anyhow.workspace = true
 hashbrown.workspace = true
 bald-ragged-table = { path = "../bald-ragged-table" }

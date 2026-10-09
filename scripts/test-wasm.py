@@ -3134,6 +3134,47 @@ end_function
             self.assertEqual(self.execute(out, 'e.result()'), 42)
             self.assertEqual(self.custom_sections(out)['mysec'], bytes(8), linker)
 
+    def test_tls_relocation_against_non_tls_data(self):
+        obj = self.assembled('tls_non_tls', '''
+.functype result () -> (i32)
+.section .text.result,"",@
+.globl result
+.type result,@function
+result:
+.functype result () -> (i32)
+i32.const x@TLSREL
+i32.const t@TLSREL
+i32.add
+end_function
+.section .tdata.t,"T",@
+.globl t
+.p2align 2
+t:
+.int32 1
+.size t, 4
+.section .data.x,"",@
+.globl x
+.p2align 2
+x:
+.int32 5
+.size x, 4
+.section .custom_section.target_features,"",@
+.int8 2
+.int8 43
+.int8 7
+.ascii "atomics"
+.int8 43
+.int8 11
+.ascii "bulk-memory"
+''')
+        for linker in [BINARY, LLD]:
+            out = self.dir/'tls-non-tls.wasm'
+            failed = run(linker, '--no-entry', '--export=result', '--shared-memory', '--max-memory=131072', obj, '-o', out, ok=False)
+            self.assertNotEqual(failed.returncode, 0, linker)
+            self.assertIn('relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against `x` in non-TLS section: .data',
+                          failed.stderr, linker)
+            self.link([obj], '--export=result', linker=linker)
+
     def test_tls_in_unshared_memory(self):
         a = self.obj('a', '_Thread_local int value=21; int result(void) { return value*2; }', '-matomics', '-mbulk-memory', '-ftls-model=local-exec')
         # LLVM 18 mishandles single-thread TLS; LLVM 22 and bald return 42.

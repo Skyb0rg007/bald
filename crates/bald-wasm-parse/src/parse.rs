@@ -429,7 +429,11 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                     let flags = sub.u32()?;
                     ensure!(flags & !7 == 0, "unsupported data segment flags");
                     o.data_strings[di] = flags & 1 != 0;
-                    d.tls = flags & 2 != 0;
+                    // Like wasm-ld, imply TLS from the segment name: LLVM
+                    // 13 objects and LLD partial links omit the flag.
+                    let name = o.data_names[di];
+                    d.tls =
+                        flags & 2 != 0 || name.starts_with(".tdata") || name.starts_with(".tbss");
                     d.retain = flags & 4 != 0;
                 }
             }
@@ -574,18 +578,6 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
             _ => bail!("unsupported linking subsection {id}"),
         }
         sub.finish()?;
-    }
-    // LLD partial objects can carry TLS only on data symbols, omitting the
-    // segment flag after merging .tdata/.tbss into one output segment.
-    for symbol in &o.symbols {
-        if symbol.kind == 1
-            && symbol.flags & 0x100 != 0
-            && !symbol.undefined()
-            && !symbol.common()
-            && !symbol.absolute()
-        {
-            o.data[symbol.index as usize].tls = true;
-        }
     }
     for &ty in o.tags.iter().chain(o.tag_imports.iter().map(|i| &i.ty)) {
         ensure!(

@@ -7881,6 +7881,7 @@ dependencies = [
  "bald-wasm-compress",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-segments",
  "bald-wasm-strings",
  "bald-wasm-values",
  "hashbrown 0.15.5",
