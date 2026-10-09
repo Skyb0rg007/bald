@@ -172,3 +172,73 @@ fn copies_of_one_library_address_share_one_copy_relocation() {
         "{syms}"
     );
 }
+
+#[test]
+fn init_and_fini_naming_undefined_symbols_leave_the_tags_out() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // GNU ld and lld write no DT_INIT/DT_FINI for an -init/-fini symbol
+    // nothing defines, rather than falling back to .init/.fini.
+    let t = TestDir::new();
+    write(&t, "a.c", "int f(void) { return 1; }\n");
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &[
+            "-shared",
+            "-fPIC",
+            "a.c",
+            "-o",
+            "l.so",
+            "-Wl,-init,nosuch,-fini,nosuch2",
+        ],
+    );
+    let dynamic = readelf_stdout(&["-d"], &t.path("l.so"));
+    assert!(
+        !dynamic.contains("(INIT)") && !dynamic.contains("(FINI)"),
+        "{dynamic}"
+    );
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &["-shared", "-fPIC", "a.c", "-o", "d.so", "-Wl,-init,f"],
+    );
+    let dynamic = readelf_stdout(&["-d"], &t.path("d.so"));
+    assert!(
+        dynamic.contains("(INIT)") && dynamic.contains("(FINI)"),
+        "{dynamic}"
+    );
+}
+
+#[test]
+fn init_array_entry_size_is_a_word() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    write(
+        &t,
+        "m.c",
+        "static void c(void) {}\nvoid (*const ctor)(void) __attribute__((section(\".init_array\"), used)) = c;\n\
+         int main(void) { return 0; }\n",
+    );
+    let built = with_bald("gcc", &t)
+        .current_dir(t.dir.path())
+        .args(["-m32", "m.c", "-o", "m32"])
+        .output()
+        .unwrap();
+    if !built.status.success() {
+        eprintln!("skipping: no 32-bit x86 toolchain");
+        return;
+    }
+    let sections = readelf_stdout(&["-SW"], &t.path("m32"));
+    let line = sections
+        .lines()
+        .find(|line| line.contains(" INIT_ARRAY "))
+        .unwrap_or_else(|| panic!("{sections}"));
+    // [Nr] Name Type Addr Off Size ES ...
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    let es = fields[fields.iter().position(|f| *f == "INIT_ARRAY").unwrap() + 4];
+    assert_eq!(es, "04", "{line}");
+}

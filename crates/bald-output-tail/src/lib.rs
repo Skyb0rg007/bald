@@ -497,8 +497,8 @@ pub fn write_tail(
                 // sh_info = number of Verdef entries.
                 SHT_GNU_VERDEF => (dynstr_shndx, verdef_count, 0),
                 // The arrays are tables of pointers, and ld says so:
-                // an entry size of 8 is what a reader uses to walk one.
-                SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY => (0, 0, 8),
+                // an entry size of one word is what a reader uses to walk one.
+                SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY => (0, 0, word),
                 _ => (0, 0, 0),
             };
             // SHF_LINK_ORDER survives into the output, pointing at the
