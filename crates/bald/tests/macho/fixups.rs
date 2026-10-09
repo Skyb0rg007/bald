@@ -316,9 +316,10 @@ fn absolute_symbols_resolve_and_export() {
     );
 }
 
-/// An `-alias` of an absolute symbol is exported absolute too, and one of a
-/// symbol in no placed section is not exported, as its target is not;
-/// neither has an image offset (in an executable, computing one underflowed).
+/// An `-alias` of an absolute symbol is exported and listed absolute too,
+/// and one of a symbol in no placed section is not exported, as its target
+/// is not; neither has an image offset (in an executable, computing one
+/// underflowed).
 #[test]
 fn aliases_export_what_their_targets_do() {
     if !have_tools() {
@@ -354,6 +355,11 @@ fn aliases_export_what_their_targets_do() {
     assert!(
         !exports.contains("_x") && !exports.contains("_y"),
         "an unplaced symbol or its alias is exported:\n{exports}"
+    );
+    let symbols = nm(&dylib);
+    assert!(
+        symbols.contains("0000000000001234 A _abs_alias"),
+        "the alias of _abs is not in the symbol table as absolute:\n{symbols}"
     );
 }
 

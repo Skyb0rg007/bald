@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_macho::{N_EXT, N_SECT, N_UNDF, Nlist64, REFERENCED_DYNAMICALLY};
+use bald_macho::{N_ABS, N_EXT, N_SECT, N_UNDF, Nlist64, REFERENCED_DYNAMICALLY};
 use bald_macho_commands::out_sec_number;
 use bald_macho_core::{Def, MachoPlacements, OutSec, matches_symbol_pattern};
 use bald_macho_ids::{
@@ -353,7 +353,9 @@ impl<'data> SymtabBuilder<'data> {
             let mut progressed = false;
             for (real, alias) in pending {
                 if let Some(&(section, address)) = self.defined_at.get(real.as_bytes()) {
-                    self.push_symbol(alias.as_bytes(), N_SECT | N_EXT, section, address)?;
+                    // An absolute target is in no section, NO_SECT.
+                    let kind = if section == 0 { N_ABS } else { N_SECT };
+                    self.push_symbol(alias.as_bytes(), kind | N_EXT, section, address)?;
                     self.defined_at.insert(alias.as_bytes(), (section, address));
                     progressed = true;
                 } else {

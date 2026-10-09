@@ -323,6 +323,10 @@ pub(crate) fn defined_symbols<'data>(
         }
         // An absolute symbol keeps its value, in no section.
         if symbol.is_absolute() {
+            // Section 0, NO_SECT, marks it absolute for alias emission.
+            if !input.aliases.is_empty() {
+                events.push(Event::Defined(object.sym_name(symbol), 0, symbol.n_value));
+            }
             if !symbol.is_private_ext() && is_exported(input, object.sym_name(symbol)) {
                 let n_type = N_ABS | N_EXT;
                 events.push(symbol_named(
