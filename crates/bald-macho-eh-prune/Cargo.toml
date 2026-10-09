@@ -4,10 +4,12 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }
 bald-macho = { path = "../bald-macho" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-unwind = { path = "../bald-macho-unwind" }
 rayon.workspace = true
 rustc-hash.workspace = true
 

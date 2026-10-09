@@ -6,16 +6,18 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_macho::{
-    RelocationInfo, UNWIND_DWARF_OFFSET_MASK, UNWIND_HAS_LSDA, UNWIND_IS_NOT_FUNCTION_START,
-    UNWIND_MODE_DWARF, UNWIND_MODE_MASK, UNWIND_PERSONALITY_MASK, UNWIND_PERSONALITY_SHIFT,
+    RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_ATTR_SOME_INSTRUCTIONS, UNWIND_ARM64_MODE_DWARF,
+    UNWIND_DWARF_OFFSET_MASK, UNWIND_HAS_LSDA, UNWIND_IS_NOT_FUNCTION_START, UNWIND_MODE_MASK,
+    UNWIND_PERSONALITY_MASK, UNWIND_PERSONALITY_SHIFT, UNWIND_X86_64_MODE_DWARF,
 };
-use bald_macho_core::{Def, Imports, MachoPlacements, OutSec};
+use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec};
 use bald_macho_ids::{
     InputSectionId, InputSymbolId, ObjectId, OutputSectionId, PersonalityId, SymbolId,
 };
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc_target::{final_addr, section_out_addr};
+use bald_macho_unwind::{Fde, UnwindEntry};
 
 struct CuResolver<'a> {
     out_secs: &'a [OutSec],
@@ -60,8 +62,17 @@ impl CuResolver<'_> {
     }
 }
 
+/// The compact-unwind mode that defers to an `__eh_frame` FDE.
+pub fn dwarf_mode(arch: Arch) -> u32 {
+    match arch {
+        Arch::Arm64 => UNWIND_ARM64_MODE_DWARF,
+        Arch::X86_64 => UNWIND_X86_64_MODE_DWARF,
+    }
+}
+
 /// Inputs needed to synthesize the final `__unwind_info` section.
 pub struct UnwindInfoInputs<'a> {
+    pub arch: Arch,
     pub unwind_sec: OutputSectionId,
     pub out_secs: &'a [OutSec],
     pub placements: &'a MachoPlacements,
@@ -69,9 +80,8 @@ pub struct UnwindInfoInputs<'a> {
     pub imports: &'a Imports,
     pub object_names: &'a ObjectNames,
     pub personality_indices: &'a FxHashMap<NameId, PersonalityId>,
-    /// Each FDE's function address and offset, sorted by address, with
-    /// one entry per address.
-    pub fde_offsets: &'a [(u64, u32)],
+    /// Each FDE, sorted by function address, with one entry per address.
+    pub fde_offsets: &'a [Fde],
     pub base: u64,
 }
 
@@ -84,7 +94,7 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
         objects,
         ..
     } = inputs;
-    use bald_macho_unwind::{UnwindEntry, encode};
+    use bald_macho_unwind::encode;
     let personalities = personalities(inputs)?;
     // Each object's records resolve independently; concatenating them in
     // object order keeps the stable sort and first-wins dedup below exact.
@@ -94,15 +104,11 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
         .map(|(oi, _)| object_entries(inputs, oi))
         .collect::<Result<Vec<_>>>()?;
     let end_off = per_object.iter().map(|(_, end)| *end).max().unwrap_or(0);
-    let mut entries: Vec<UnwindEntry> = per_object
+    let entries: Vec<UnwindEntry> = per_object
         .into_iter()
         .flat_map(|(entries, _)| entries)
         .collect();
-    entries.sort_by_key(|e| e.func_off);
-    // Folded functions share an address and each kept its own record; the
-    // encoder needs strictly increasing offsets, and equivalent code has
-    // equivalent unwind, so keep the first.
-    entries.dedup_by_key(|e| e.func_off);
+    let (entries, end_off) = complete_entries(inputs, entries, end_off)?;
     let blob = encode(&entries, &personalities, end_off)?;
     let section = out_secs
         .get(unwind_sec.index())
@@ -124,6 +130,92 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
         .context("Mach-O unwind output range exceeds the image")?
         .copy_from_slice(&blob);
     Ok(())
+}
+
+/// Whether an entry says anything: encoding 0 without an LSDA is "no
+/// unwind information", what the end of a function starts.
+fn is_empty(entry: &UnwindEntry) -> bool {
+    entry.encoding == 0 && entry.lsda_off.is_none()
+}
+
+/// Every function's entry, sorted and one per address, from `entries` (the
+/// compact-unwind records' and the encoding-0 entries at their ends), and
+/// the new end offset.
+///
+/// A lookup takes the last entry at or before the pc, so a function without
+/// an entry of its own would inherit the encoding, personality and LSDA of
+/// the function before it. As ld64 and lld do, a function with only an FDE
+/// gets a DWARF-mode entry naming it, and the end of each function starts
+/// an encoding-0 entry, which the next function's own entry overrides where
+/// they meet.
+pub fn complete_entries(
+    inputs: &UnwindInfoInputs<'_>,
+    mut entries: Vec<UnwindEntry>,
+    mut end_off: u32,
+) -> Result<(Vec<UnwindEntry>, u32)> {
+    let &UnwindInfoInputs {
+        arch,
+        out_secs,
+        fde_offsets,
+        base,
+        ..
+    } = inputs;
+    let mut covered: Vec<u32> = (entries.iter())
+        .filter(|entry| !is_empty(entry))
+        .map(|entry| entry.func_off)
+        .collect();
+    covered.sort_unstable();
+    let code = |address: u64| {
+        out_secs.iter().any(|section| {
+            section.flags & (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS) != 0
+                && (section.addr..section.addr + section.size).contains(&address)
+        })
+    };
+    for fde in fde_offsets {
+        // An FDE of a function that was not placed names no code.
+        if !code(fde.address) {
+            continue;
+        }
+        let Some(func_off) = (fde.address.checked_sub(base)).and_then(|o| u32::try_from(o).ok())
+        else {
+            continue;
+        };
+        if covered.binary_search(&func_off).is_ok() {
+            continue;
+        }
+        // An offset the field cannot hold leaves the unwinder to search
+        // from the start of `__eh_frame`, as lld does.
+        let hint = if fde.offset & !UNWIND_DWARF_OFFSET_MASK == 0 {
+            fde.offset
+        } else {
+            0
+        };
+        entries.push(UnwindEntry {
+            func_off,
+            encoding: dwarf_mode(arch) | hint,
+            lsda_off: None,
+        });
+        if let Some(end) = u32::try_from(fde.length)
+            .ok()
+            .and_then(|length| func_off.checked_add(length))
+        {
+            end_off = end_off.max(end);
+            entries.push(UnwindEntry {
+                func_off: end,
+                encoding: 0,
+                lsda_off: None,
+            });
+        }
+    }
+    // A function's own entry wins over the end of the one before it.
+    // Folded functions share an address and each kept its own record; the
+    // encoder needs strictly increasing offsets, and equivalent code has
+    // equivalent unwind, so keep the first.
+    entries.sort_by_key(|entry| (entry.func_off, is_empty(entry)));
+    entries.dedup_by_key(|entry| entry.func_off);
+    // Nothing follows the last function.
+    entries.retain(|entry| entry.func_off < end_off || !is_empty(entry));
+    Ok((entries, end_off))
 }
 
 /// The personality array: the image offset of each discovered
@@ -160,12 +252,9 @@ pub fn personalities(inputs: &UnwindInfoInputs<'_>) -> Result<Vec<u32>> {
 
 /// Object `oi`'s unwind entries, from its `__compact_unwind` records, and
 /// where its last function ends.
-pub fn object_entries(
-    inputs: &UnwindInfoInputs<'_>,
-    oi: usize,
-) -> Result<(Vec<bald_macho_unwind::UnwindEntry>, u32)> {
-    use bald_macho_unwind::UnwindEntry;
+pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<UnwindEntry>, u32)> {
     let &UnwindInfoInputs {
+        arch,
         out_secs,
         placements,
         objects,
@@ -258,14 +347,14 @@ pub fn object_entries(
             // A DWARF-mode entry defers to an FDE, and its low 24 bits,
             // which the compiler leaves zero, hold that FDE's offset in
             // __eh_frame.
-            if encoding & UNWIND_MODE_MASK == UNWIND_MODE_DWARF {
+            if encoding & UNWIND_MODE_MASK == dwarf_mode(arch) {
                 let function_address = func_off
                     .checked_add(base)
                     .context("Mach-O compact-unwind function address overflows u64")?;
                 let found = fde_at
-                    .binary_search_by_key(&function_address, |&(address, _)| address)
+                    .binary_search_by_key(&function_address, |fde| fde.address)
                     .ok()
-                    .map(|index| fde_at[index].1);
+                    .map(|index| fde_at[index].offset);
                 let Some(o) = found else {
                     bail!(
                         "{}: no __eh_frame FDE for DWARF compact-unwind function at {:#x}",
@@ -288,6 +377,11 @@ pub fn object_entries(
                 func_off,
                 encoding,
                 lsda_off,
+            });
+            entries.push(UnwindEntry {
+                func_off: function_end,
+                encoding: 0,
+                lsda_off: None,
             });
         }
     }

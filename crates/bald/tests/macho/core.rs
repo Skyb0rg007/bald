@@ -1,7 +1,7 @@
 //! Mach-O backend tests: core.
 
 use bald_test_support_macho::image::{
-    LC_BUILD_VERSION, LC_CODE_SIGNATURE, be32, le32, load_commands,
+    LC_BUILD_VERSION, LC_CODE_SIGNATURE, be32, le32, le64, load_commands, section,
 };
 use bald_test_support_macho::macho::{
     Md, exports_text, file_headers, fixups_text, have_ld64, have_tools, ld64, nm, objdump,
@@ -261,6 +261,135 @@ fn unwind_info_generated_from_compact_unwind() {
         entries >= 3,
         "expected ≥3 unwind entries, got {entries}:\n{text}"
     );
+}
+
+/// `__unwind_info`'s second-level entries, as (image offset, encoding).
+fn unwind_entries(image: &std::path::Path) -> Vec<(u64, u32)> {
+    let text = objdump(&["--macho", "--unwind-info"], image);
+    text.lines()
+        .filter(|line| line.contains("encoding"))
+        .filter_map(|line| {
+            let hex = |key: &str| -> Option<u64> {
+                let at = line.find(key)? + key.len();
+                let digits: String = line[at..]
+                    .trim_start_matches("0x")
+                    .chars()
+                    .take_while(char::is_ascii_hexdigit)
+                    .collect();
+                u64::from_str_radix(&digits, 16).ok()
+            };
+            let value = line.rsplit("=0x").next()?;
+            Some((
+                hex("function offset=0x")?,
+                u32::from_str_radix(value.trim(), 16).ok()?,
+            ))
+        })
+        .collect()
+}
+
+/// x86-64 numbers its compact-unwind modes differently from arm64: DWARF
+/// is 4 there, and 3 is a frameless function with a large stack. A
+/// DWARF-mode entry gets its FDE's offset, a function with only an FDE
+/// gets a DWARF-mode entry of its own, and FDE pointers the assembler
+/// resolved in place are relocated, with and without dead stripping.
+#[test]
+fn x86_64_compact_unwind_modes_and_frames() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 cross toolchain unavailable");
+        return;
+    }
+    let t = Md::new();
+    // `.cfi_escape` makes a frame compact unwind cannot describe.
+    let dwarf_frame = " .cfi_startproc\n pushq %rbp\n .cfi_def_cfa_offset 16\n\
+                       .cfi_offset %rbp, -16\n movq %rsp, %rbp\n\
+                       .cfi_def_cfa_register %rbp\n .cfi_escape 0x10, 0x03, 0x01, 0x30\n\
+                       popq %rbp\n retq\n .cfi_endproc\n";
+    let source = format!(
+        ".section __TEXT,__text,regular,pure_instructions\n\
+         .globl _dead\n_dead:\n{dwarf_frame}\
+         .globl _f\n_f:\n{dwarf_frame}\
+         .globl _g\n_g:\n .cfi_startproc\n retq\n .cfi_endproc\n\
+         .globl _big\n_big:\n .cfi_startproc\n subq $100008, %rsp\n\
+         .cfi_def_cfa_offset 100016\n addq $100008, %rsp\n retq\n .cfi_endproc\n\
+         .globl _main\n_main:\n .cfi_startproc\n pushq %rbp\n .cfi_def_cfa_offset 16\n\
+         .cfi_offset %rbp, -16\n movq %rsp, %rbp\n .cfi_def_cfa_register %rbp\n\
+         callq _f\n callq _g\n callq _big\n popq %rbp\n retq\n .cfi_endproc\n\
+         .subsections_via_symbols\n"
+    );
+    let o = t.cc_for("x86_64-apple-macos11", "x.s", &source);
+    for flags in [&[][..], &["-dead_strip"][..]] {
+        let mut args = vec!["-static", "-e", "_main", "-arch", "x86_64"];
+        args.extend_from_slice(flags);
+        let exe = t.link_ok(&[&o], &args);
+        let d = std::fs::read(&exe).unwrap();
+        let entries = unwind_entries(&exe);
+        let base = sym_addr(&exe, "__mh_execute_header");
+        let eh = section(&d, "__eh_frame").expect("no __eh_frame");
+        let encoding = |name: &str| -> u32 {
+            let offset = sym_addr(&exe, name) - base;
+            entries
+                .iter()
+                .find(|&&(at, _)| at == offset)
+                .unwrap_or_else(|| panic!("{flags:?}: no entry for {name}: {entries:x?}"))
+                .1
+        };
+        assert_eq!(encoding("_big") >> 24, 3, "{flags:?}: _big lost STACK_IND");
+        assert_eq!(
+            encoding("_main") >> 24,
+            1,
+            "{flags:?}: _main lost RBP_FRAME"
+        );
+        for name in ["_f", "_g"] {
+            let encoding = encoding(name);
+            assert_eq!(encoding >> 24, 4, "{flags:?}: {name} is not DWARF mode");
+            // The FDE at the offset the entry names describes the function.
+            let fde = u64::from(encoding & 0x00ff_ffff);
+            let field = eh.file_offset as usize + fde as usize + 8;
+            let pc_begin = (eh.address + fde + 8).wrapping_add(le64(&d, field));
+            assert_eq!(
+                pc_begin,
+                sym_addr(&exe, name),
+                "{flags:?}: {name}'s entry names the FDE at {fde:#x}, for {pc_begin:#x}"
+            );
+        }
+    }
+}
+
+/// A function without a compact-unwind record gets an encoding-0 entry,
+/// rather than inheriting the unwind of the function before it.
+#[test]
+fn function_without_compact_unwind_gets_no_unwind_entry() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 cross toolchain unavailable");
+        return;
+    }
+    let t = Md::new();
+    let o = t.cc(
+        "gap.s",
+        ".section __TEXT,__text,regular,pure_instructions\n\
+         .globl _a\n_a:\n .cfi_startproc\n stp x29, x30, [sp, #-16]!\n mov x29, sp\n\
+         .cfi_def_cfa w29, 16\n .cfi_offset w30, -8\n .cfi_offset w29, -16\n\
+         ldp x29, x30, [sp], #16\n ret\n .cfi_endproc\n\
+         .globl _b\n_b:\n ret\n\
+         .globl _c\n_c:\n .cfi_startproc\n ret\n .cfi_endproc\n\
+         .subsections_via_symbols\n",
+    );
+    let dylib = t.dylib_ok("libgap.dylib", &[&o]);
+    let entries = unwind_entries(&dylib);
+    let at = |name: &str| sym_addr(&dylib, name);
+    let encoding = |name: &str| {
+        entries
+            .iter()
+            .find(|&&(offset, _)| offset == at(name))
+            .map(|&(_, encoding)| encoding)
+    };
+    assert_eq!(encoding("_a"), Some(0x0400_0000), "{entries:x?}");
+    assert_eq!(
+        encoding("_b"),
+        Some(0),
+        "_b inherits _a's unwind: {entries:x?}"
+    );
+    assert_eq!(encoding("_c"), Some(0x0200_0000), "{entries:x?}");
 }
 
 #[test]

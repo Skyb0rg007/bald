@@ -8,7 +8,7 @@ use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::Overlay;
 use bald_macho_incr_place::place::Mini;
 use bald_macho_names::NameId;
-use bald_macho_unwind::UnwindEntry;
+use bald_macho_unwind::{Fde, UnwindEntry};
 use rustc_hash::FxHashMap;
 
 const REGULAR_PAGE: u32 = 2;
@@ -114,17 +114,24 @@ pub fn rewrite(
     let eh_frame = (mini.out_secs.iter())
         .find(|section| section.segname == "__TEXT" && section.sectname == "__eh_frame")
         .map_or(0, |section| section.addr);
-    let mut fde_offsets: Vec<(u64, u32)> = (frames.iter())
+    let mut fde_offsets: Vec<Fde> = (frames.iter())
         .flat_map(|(address, bytes)| {
             let shift = (address - eh_frame) as u32;
             bald_macho_unwind::fde_offsets(bytes, *address)
                 .into_iter()
-                .map(move |(function, offset)| (function, offset + shift))
+                .map(move |fde| Fde {
+                    offset: fde.offset + shift,
+                    ..fde
+                })
         })
         .collect();
-    fde_offsets.sort_by_key(|&(function, _)| function);
-    fde_offsets.dedup_by_key(|&mut (function, _)| function);
+    fde_offsets.sort_by_key(|fde| fde.address);
+    fde_offsets.dedup_by_key(|fde| fde.address);
+    let arch = read_u32_le(&image.head, 4)
+        .and_then(|cputype| bald_macho_core::Arch::from_cputype(cputype as i32))
+        .ok_or("the image is for an unsupported architecture")?;
     let inputs = bald_macho_unwind_write::UnwindInfoInputs {
+        arch,
         unwind_sec: OutputSectionId::from_usize_unchecked(out),
         out_secs: &mini.out_secs,
         placements: &mini.placements,
@@ -142,8 +149,8 @@ pub fn rewrite(
         entries.extend(added);
         end = end.max(object_end);
     }
-    entries.sort_by_key(|entry| entry.func_off);
-    entries.dedup_by_key(|entry| entry.func_off);
+    let (entries, end) = bald_macho_unwind_write::complete_entries(&inputs, entries, end)
+        .map_err(|error| error.to_string())?;
     let blob = bald_macho_unwind::encode(&entries, &personalities, end)
         .map_err(|error| error.to_string())?;
     if blob.len() > section.size as usize {

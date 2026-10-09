@@ -222,8 +222,18 @@ impl UnwindLayout {
     }
 }
 
-/// Offset of each function's FDE within `__eh_frame`, keyed by function
-/// address, as `(function address, FDE offset)` pairs.
+/// An FDE in the output `__eh_frame`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fde {
+    /// The function it describes: `pc_begin`.
+    pub address: u64,
+    /// Its offset in `__eh_frame`.
+    pub offset: u32,
+    /// The function's length: `pc_range`.
+    pub length: u64,
+}
+
+/// Each function's FDE within `__eh_frame`, in section order.
 ///
 /// A compact-unwind entry in DWARF mode (`*_MODE_DWARF`) carries the offset of
 /// the function's FDE in the low 24 bits of its encoding, and the compiler
@@ -234,12 +244,12 @@ impl UnwindLayout {
 /// Malformed input is skipped rather than reported: this augments unwind data
 /// that is already optional, so a section we cannot parse should cost missing
 /// entries, not the link.
-pub fn fde_offsets(eh: &[u8], eh_addr: u64) -> Vec<(u64, u32)> {
+pub fn fde_offsets(eh: &[u8], eh_addr: u64) -> Vec<Fde> {
     // FDE pointer encoding per CIE, by the CIE's offset in the section, in
     // section order. Mach-O keeps one CIE per object, so a large link has
     // thousands: FDEs find theirs by binary search.
     let mut cie_enc: Vec<(usize, u8)> = Vec::new();
-    let mut out: Vec<(u64, u32)> = Vec::new();
+    let mut out: Vec<Fde> = Vec::new();
     for entry in bald_eh_frame_read::records(eh) {
         // Each input __eh_frame section may carry its own zero terminator,
         // and the output concatenates several such sections (plus alignment
@@ -267,11 +277,19 @@ pub fn fde_offsets(eh: &[u8], eh_addr: u64) -> Vec<(u64, u32)> {
                 && let Some(&(_, enc)) = cie_enc.get(index)
             {
                 let at = record.id_offset() + 4;
-                if let Some(func) = read_encoded(eh, at, enc, eh_addr) {
+                if let Some(address) = read_encoded(eh, at, enc, eh_addr) {
                     let Ok(offset) = u32::try_from(record.offset()) else {
                         break;
                     };
-                    out.push((func, offset));
+                    // `pc_range` has `pc_begin`'s format, as a plain value.
+                    let length = encoded_size(enc)
+                        .and_then(|size| read_encoded(eh, at + size, enc & 0x0f, eh_addr))
+                        .unwrap_or(0);
+                    out.push(Fde {
+                        address,
+                        offset,
+                        length,
+                    });
                 }
             }
         }
@@ -283,6 +301,21 @@ pub fn fde_offsets(eh: &[u8], eh_addr: u64) -> Vec<(u64, u32)> {
 /// `body` starts at the version byte. Returns None unless the CIE has a `z`
 /// augmentation, which is the only form that describes its own encodings.
 fn parse_cie_fde_encoding(body: &[u8]) -> Option<u8> {
+    cie_encodings(body)?.fde
+}
+
+/// How a CIE's FDEs encode their pointers.
+pub struct CieEncodings {
+    /// `pc_begin` and `pc_range`, from the `R` augmentation.
+    pub fde: Option<u8>,
+    /// The LSDA pointer in each FDE's augmentation data, from `L`.
+    pub lsda: Option<u8>,
+}
+
+/// The pointer encodings a CIE names. `body` starts at the version byte.
+/// Returns None unless the CIE has a `z` augmentation, which is the only
+/// form that describes its own encodings.
+pub fn cie_encodings(body: &[u8]) -> Option<CieEncodings> {
     let mut i = 0usize;
     let version = *body.first()?;
     i += 1;
@@ -304,27 +337,37 @@ fn parse_cie_fde_encoding(body: &[u8]) -> Option<u8> {
     }
     let aug_len = usize::try_from(uleb(body, &mut i)?).ok()?;
     let aug_end = i.checked_add(aug_len)?;
+    let mut encodings = CieEncodings {
+        fde: None,
+        lsda: None,
+    };
     for c in &aug[1..] {
         match c {
-            b'L' => i += 1,                      // LSDA encoding
-            b'R' => return body.get(i).copied(), // FDE pointer encoding
+            b'L' => {
+                encodings.lsda = Some(*body.get(i)?);
+                i += 1;
+            }
+            b'R' => {
+                encodings.fde = Some(*body.get(i)?);
+                i += 1;
+            }
             b'P' => {
                 let enc = *body.get(i)?;
                 i += 1;
                 i += encoded_size(enc)?;
             }
             b'S' | b'B' | b'G' => {}
-            _ => return None,
+            _ => break,
         }
         if i > aug_end {
             return None;
         }
     }
-    None
+    Some(encodings)
 }
 
 /// Size in bytes of a DWARF pointer with this encoding, for fixed-width forms.
-fn encoded_size(enc: u8) -> Option<usize> {
+pub fn encoded_size(enc: u8) -> Option<usize> {
     match enc & 0x0f {
         0x00 | 0x04 | 0x0c => Some(8), // absptr, udata8, sdata8
         0x02 | 0x0a => Some(2),        // udata2, sdata2
@@ -452,8 +495,16 @@ mod tests {
         assert_eq!(
             fde_offsets(&eh, section_addr),
             vec![
-                (section_addr + 0x1000, first),
-                (section_addr + 0x2000, second)
+                Fde {
+                    address: section_addr + 0x1000,
+                    offset: first,
+                    length: 4
+                },
+                Fde {
+                    address: section_addr + 0x2000,
+                    offset: second,
+                    length: 4
+                }
             ]
         );
     }

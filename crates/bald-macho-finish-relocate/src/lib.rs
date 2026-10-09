@@ -10,6 +10,7 @@ use bald_macho_input::MachoObject;
 use bald_macho_loh::apply_optimization_hints_arm64;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc::{RelocContext, apply_relocs_arm64, apply_relocs_x86_64};
+use bald_macho_unwind::Fde;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct RelocateInput<'a> {
@@ -204,6 +205,7 @@ fn rewrite_tls_descriptor_offsets(output: &mut [u8], sections: &[OutSec]) -> Res
 }
 
 pub struct UnwindInput<'a> {
+    pub arch: Arch,
     pub output: &'a mut [u8],
     pub sections: &'a [OutSec],
     pub placements: &'a MachoPlacements,
@@ -215,11 +217,11 @@ pub struct UnwindInput<'a> {
     pub base: u64,
 }
 
-/// Each FDE's function address and offset in the output `__eh_frame`, by
-/// address, the last FDE winning for an address. Every input's part starts
-/// a run of whole records, so the parts are read in parallel; walking the
-/// section's record chain on one thread was most of writing unwind info.
-fn fde_offsets(bytes: &[u8], section: &OutSec) -> Vec<(u64, u32)> {
+/// Each FDE in the output `__eh_frame`, by function address, the last FDE
+/// winning for an address. Every input's part starts a run of whole
+/// records, so the parts are read in parallel; walking the section's record
+/// chain on one thread was most of writing unwind info.
+fn fde_offsets(bytes: &[u8], section: &OutSec) -> Vec<Fde> {
     use rayon::prelude::*;
     let mut starts: Vec<usize> = (section.parts.iter())
         .map(|&(_, offset)| offset as usize)
@@ -230,7 +232,7 @@ fn fde_offsets(bytes: &[u8], section: &OutSec) -> Vec<(u64, u32)> {
     if starts.first() != Some(&0) {
         starts.insert(0, 0);
     }
-    let runs: Vec<Vec<(u64, u32, usize)>> = (0..starts.len())
+    let runs: Vec<Vec<(Fde, usize)>> = (0..starts.len())
         .into_par_iter()
         .map(|run| {
             let start = starts[run];
@@ -238,24 +240,27 @@ fn fde_offsets(bytes: &[u8], section: &OutSec) -> Vec<(u64, u32)> {
             bald_macho_unwind::fde_offsets(&bytes[start..end], section.addr + start as u64)
                 .into_iter()
                 .enumerate()
-                .map(|(index, (address, offset))| (address, offset + start as u32, index))
+                .map(|(index, fde)| {
+                    let offset = fde.offset + start as u32;
+                    (Fde { offset, ..fde }, index)
+                })
                 .collect()
         })
         .collect();
-    let mut all: Vec<(u64, u32, usize, usize)> = (runs.into_iter().enumerate())
+    let mut all: Vec<(Fde, usize, usize)> = (runs.into_iter().enumerate())
         .flat_map(|(run, entries)| {
             entries
                 .into_iter()
-                .map(move |(address, offset, index)| (address, offset, run, index))
+                .map(move |(fde, index)| (fde, run, index))
         })
         .collect();
     // By address, then section order, keeping each address's last FDE.
-    all.par_sort_unstable_by_key(|&(address, _, run, index)| (address, run, index));
-    let mut out: Vec<(u64, u32)> = Vec::with_capacity(all.len());
-    for (address, offset, _, _) in all {
+    all.par_sort_unstable_by_key(|&(fde, run, index)| (fde.address, run, index));
+    let mut out: Vec<Fde> = Vec::with_capacity(all.len());
+    for (fde, _, _) in all {
         match out.last_mut() {
-            Some(last) if last.0 == address => last.1 = offset,
-            _ => out.push((address, offset)),
+            Some(last) if last.address == fde.address => *last = fde,
+            _ => out.push(fde),
         }
     }
     out
@@ -263,6 +268,7 @@ fn fde_offsets(bytes: &[u8], section: &OutSec) -> Vec<(u64, u32)> {
 
 pub fn write_unwind(input: UnwindInput<'_>) -> Result<()> {
     let UnwindInput {
+        arch,
         output,
         sections,
         placements,
@@ -278,7 +284,7 @@ pub fn write_unwind(input: UnwindInput<'_>) -> Result<()> {
     };
     // pc_begin is meaningful only after relocation, so read FDEs from the
     // output __eh_frame section rather than the original objects.
-    let fde_offsets: Vec<(u64, u32)> = sections
+    let fde_offsets: Vec<Fde> = sections
         .iter()
         .find(|section| section.sectname == "__eh_frame" && !section.zerofill)
         .map(|section| -> Result<_> {
@@ -299,6 +305,7 @@ pub fn write_unwind(input: UnwindInput<'_>) -> Result<()> {
     bald_macho_unwind_write::write_unwind_info(
         output,
         &bald_macho_unwind_write::UnwindInfoInputs {
+            arch,
             unwind_sec: unwind_section,
             out_secs: sections,
             placements,

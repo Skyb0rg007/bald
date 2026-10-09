@@ -6,6 +6,8 @@ use bald_macho_input::MachoObject;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+pub mod implicit;
+
 /// Drop the `__eh_frame` entries describing functions that were stripped.
 ///
 /// The section holds no symbols to cut at, so it is one atom rooted whole;

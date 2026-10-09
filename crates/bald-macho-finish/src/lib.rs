@@ -160,6 +160,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                         weak_defs: context.dynamic.weak_defs,
                     })?;
                     write_unwind(UnwindInput {
+                        arch: config.arch,
                         output: &mut image.out,
                         sections: &image.out_secs,
                         placements: context.link.placements,

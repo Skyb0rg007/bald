@@ -3279,6 +3279,7 @@ dependencies = [
 name = "bald-macho-discover"
 version = "0.1.0"
 dependencies = [
+ "bald-eh-frame-read",
  "bald-macho",
  "bald-macho-core",
  "bald-macho-ids",
@@ -3464,10 +3465,12 @@ dependencies = [
 name = "bald-macho-eh-prune"
 version = "0.1.0"
 dependencies = [
+ "bald-binary-read",
  "bald-eh-frame-read",
  "bald-macho",
  "bald-macho-ids",
  "bald-macho-input",
+ "bald-macho-unwind",
  "rayon",
  "rustc-hash",
 ]

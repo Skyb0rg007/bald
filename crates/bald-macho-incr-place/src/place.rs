@@ -133,6 +133,7 @@ pub fn prepare(
     } else {
         bald_macho_atoms::split_weak_functions(&mut objects, false);
     }
+    bald_macho_eh_prune::implicit::explicit_frame_pointers(&mut objects);
     let old: Vec<usize> = changed.iter().map(|object| object.index).collect();
     // The recorded objects this patch replaces: the changed ones, then the
     // ones an archive lost, whose slots and names it takes over too.

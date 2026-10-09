@@ -38,6 +38,7 @@ pub struct Discovery {
     pub local_got_def: Vec<Option<Def>>,
     pub pers_names: Vec<NameId>,
     pub pers_idx: FxHashMap<NameId, PersonalityId>,
+    /// An upper bound on the `__unwind_info` entries.
     pub cu_entry_count: usize,
     pub cu_lsda_count: usize,
     pub tlvp_names: Vec<NameId>,
@@ -69,6 +70,16 @@ fn section_def(obj: &MachoObject, object_id: ObjectId, symbol_id: SymbolId) -> O
         sect: obj.sym_sect[symbol_id.index()],
         value: sym.n_value,
     })
+}
+
+/// The FDEs in an `__eh_frame` section.
+fn fde_count(bytes: &[u8]) -> usize {
+    bald_eh_frame_read::records(bytes)
+        .map_while(Result::ok)
+        .filter(
+            |entry| matches!(entry, bald_eh_frame_read::Entry::Record(record) if record.is_fde()),
+        )
+        .count()
 }
 
 pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
@@ -399,6 +410,11 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
             let mut lsdas = 0usize;
             let mut personalities: Vec<(NameId, SymbolId)> = Vec::new();
             for sec in &obj.sections {
+                if sec.sectname == "__eh_frame" {
+                    // A function with only an FDE gets a DWARF-mode entry,
+                    // and its end an encoding-0 one.
+                    entries += 2 * fde_count(obj.section_bytes(sec));
+                }
                 if sec.sectname != "__compact_unwind" {
                     continue;
                 }
@@ -440,7 +456,9 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                         .unwrap_or(true)
                 };
                 let live_records: Vec<bool> = (0..record_count).map(record_live).collect();
-                entries += live_records.iter().filter(|&&live| live).count();
+                // Each record's entry, and the encoding-0 entry its
+                // function's end starts.
+                entries += 2 * live_records.iter().filter(|&&live| live).count();
                 for r in &sec.relocs {
                     let within = (r.r_address as u64) % 32;
                     let record = ((r.r_address as u64) / 32) as usize;
@@ -785,7 +803,7 @@ mod tests {
                     flat_ok: false,
                     weak_defs: &FxHashSet::default(),
                 });
-                assert_eq!(discovery.cu_entry_count, expected);
+                assert_eq!(discovery.cu_entry_count, 2 * expected);
                 assert_eq!(discovery.cu_lsda_count, expected);
             }
         }
