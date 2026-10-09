@@ -984,7 +984,10 @@ fn gnu_ld_links_against_bald_import_libraries() {
         let t = P::new();
         std::fs::write(
             t.path("lib.c"),
-            "int aaa(int a) { return a + 1; }\nint zzz(int a) { return a * 2; }\nint counter = 7;\n",
+            // GCC marks a dllexported variable `-export:"counter",data`.
+            "__declspec(dllexport) int aaa(int a) { return a + 1; }\n\
+             __declspec(dllexport) int zzz(int a) { return a * 2; }\n\
+             __declspec(dllexport) int counter = 7;\n",
         )
         .unwrap();
         std::fs::write(

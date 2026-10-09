@@ -43,7 +43,7 @@ pub struct CoffObject<'a> {
     relocations: Vec<RelocationTable<'a>>,
 }
 
-type Directive<'a> = (&'a [u8], Option<&'a [u8]>);
+use bald_coff_directives::Directive;
 
 #[derive(Clone, Copy)]
 struct SectionName {
@@ -327,7 +327,7 @@ impl<'a> CoffObject<'a> {
                 (&string[..end], cached)
             };
             if section_name == b".drectve" {
-                append_directives(section_bytes(data, section), &mut directives);
+                bald_coff_directives::append(section_bytes(data, section), &mut directives);
             }
             droppable_sections.push(if section_is_droppable(section, section_name) {
                 // DWARF, which an image keeps only when asked (`keep_dwarf`).
@@ -530,51 +530,6 @@ fn section_bytes<'a>(data: &'a [u8], section: &SectionHeader) -> &'a [u8] {
         section.size_of_raw_data as usize,
     )
     .unwrap_or(&[])
-}
-
-fn append_directives<'a>(data: &'a [u8], directives: &mut Vec<Directive<'a>>) {
-    // `.drectve` is a command-line fragment. Whitespace separates options
-    // only outside quotes: clang emits, for example,
-    // `/FAILIFMISMATCH:"name=a value with spaces"`.
-    let mut at = 0;
-    while at < data.len() {
-        while at < data.len() && (data[at].is_ascii_whitespace() || data[at] == 0) {
-            at += 1;
-        }
-        let start = at;
-        let mut quoted = false;
-        while at < data.len() {
-            match data[at] {
-                b'"' => quoted = !quoted,
-                0 if !quoted => break,
-                byte if !quoted && byte.is_ascii_whitespace() => break,
-                _ => {}
-            }
-            at += 1;
-        }
-        let token = &data[start..at];
-        if token.is_empty() {
-            continue;
-        }
-        let Some(rest) = token
-            .strip_prefix(b"/")
-            .or_else(|| token.strip_prefix(b"-"))
-        else {
-            continue;
-        };
-        let (name, mut value) = match rest.iter().position(|&byte| byte == b':') {
-            Some(colon) => (&rest[..colon], Some(&rest[colon + 1..])),
-            None => (rest, None),
-        };
-        if let Some(quoted) = value
-            && quoted.len() >= 2
-            && quoted.first() == Some(&b'"')
-            && quoted.last() == Some(&b'"')
-        {
-            value = Some(&quoted[1..quoted.len() - 1]);
-        }
-        directives.push((name, value));
-    }
 }
 
 /// Parse the global `/ALTERNATENAME:from=to` map from live COFF objects.

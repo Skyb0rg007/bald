@@ -617,6 +617,7 @@ dependencies = [
  "bald-ar",
  "bald-binary-read",
  "bald-coff-archive",
+ "bald-coff-directives",
  "bald-coff-types",
  "bald-error",
  "memchr",
@@ -634,6 +635,10 @@ dependencies = [
  "memchr",
  "rustc-hash",
 ]
+
+[[package]]
+name = "bald-coff-directives"
+version = "0.1.0"
 
 [[package]]
 name = "bald-coff-types"
