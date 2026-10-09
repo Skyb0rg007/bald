@@ -52,15 +52,20 @@ pub fn inflate(ch_type: u32, size: u64, stream: &[u8]) -> Result<Vec<u8>> {
         }
         ELFCOMPRESS_ZSTD => {
             use std::io::Read;
-            let dec = ruzstd::decoding::StreamingDecoder::new(stream)
-                .map_err(|e| anyhow!("zstd: {e}"))?;
             let mut out = Vec::new();
-            // Stop one byte beyond the declared size. `read_to_end` without
-            // this bound lets a malformed stream expand without limit before
-            // the size-mismatch check below gets a chance to reject it.
-            dec.take(size + 1)
-                .read_to_end(&mut out)
-                .map_err(|e| anyhow!("zstd: {e}"))?;
+            // A stream may hold several frames (a parallel compressor writes
+            // one per chunk); lld and binutils decode them all.
+            let mut rest = stream;
+            while !rest.is_empty() && out.len() as u64 <= size {
+                let dec = ruzstd::decoding::StreamingDecoder::new(&mut rest)
+                    .map_err(|e| anyhow!("zstd: {e}"))?;
+                // Stop one byte beyond the declared size. `read_to_end`
+                // without this bound lets a malformed stream expand without
+                // limit before the size-mismatch check below rejects it.
+                dec.take(size + 1 - out.len() as u64)
+                    .read_to_end(&mut out)
+                    .map_err(|e| anyhow!("zstd: {e}"))?;
+            }
             out
         }
         other => bail!("unknown compression type {other}"),
@@ -89,4 +94,26 @@ pub fn section_data<'link>(
     }
     bald_binary_read::slice_u64(data, shdr.sh_offset, shdr.sh_size)
         .with_context(|| format!("{name}: section {idx} data out of bounds"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ELFCOMPRESS_ZSTD, inflate};
+
+    #[test]
+    fn zstd_streams_decode_every_frame() {
+        // `zstd` output for "hello " and "world!", concatenated; each frame
+        // carries a content checksum.
+        let frames = [
+            0x28, 0xb5, 0x2f, 0xfd, 0x04, 0x58, 0x31, 0x00, 0x00, 0x68, 0x65, 0x6c, 0x6c, 0x6f,
+            0x20, 0xd2, 0x3b, 0xe1, 0xa9, 0x28, 0xb5, 0x2f, 0xfd, 0x04, 0x58, 0x31, 0x00, 0x00,
+            0x77, 0x6f, 0x72, 0x6c, 0x64, 0x21, 0x26, 0x27, 0xbb, 0xcc,
+        ];
+        assert_eq!(
+            inflate(ELFCOMPRESS_ZSTD, 12, &frames).unwrap(),
+            b"hello world!"
+        );
+        assert!(inflate(ELFCOMPRESS_ZSTD, 6, &frames).is_err());
+        assert!(inflate(ELFCOMPRESS_ZSTD, 13, &frames).is_err());
+    }
 }
