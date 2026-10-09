@@ -1,7 +1,6 @@
 //! The fused-relocation half of output writing: apply_relocations runs
 //! inside each parallel copy job.
 
-
 mod arch;
 
 use anyhow::{Result, bail};
