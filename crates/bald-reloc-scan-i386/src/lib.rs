@@ -7,6 +7,7 @@ use bald_elf::{
     R_386_TLS_GD_32, R_386_TLS_GD_CALL, R_386_TLS_GD_POP, R_386_TLS_GD_PUSH, R_386_TLS_GOTIE,
     R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32, R_386_TLS_LDM_CALL,
     R_386_TLS_LDM_POP, R_386_TLS_LDM_PUSH, R_386_TLS_LDO_32, R_386_TLS_LE, R_386_TLS_LE_32,
+    SHF_WRITE,
 };
 use bald_elf_abi::Rela;
 use bald_input_types::{FileId, ObjectFile};
@@ -36,7 +37,9 @@ struct I386;
 
 impl RelocScan for I386 {
     type Class = u32;
-    type Section<'a> = ();
+    /// Whether the section is writable: an absolute word there to an
+    /// import stays a symbolic dynamic relocation.
+    type Section<'a> = bool;
 
     const DEBUG: bool = true;
     // A reference to an STT_GNU_IFUNC symbol resolves to a canonical .iplt
@@ -44,8 +47,8 @@ impl RelocScan for I386 {
     const IFUNC: Ifunc = Ifunc::CollectAllocated;
 
     #[inline(always)]
-    fn section(&self, _: &FileCx<'_>, _: usize, _: &[Rela]) -> Result<()> {
-        Ok(())
+    fn section(&self, cx: &FileCx<'_>, shndx: usize, _: &[Rela]) -> Result<bool> {
+        Ok(cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0)
     }
 
     #[inline(always)]
@@ -62,7 +65,13 @@ impl RelocScan for I386 {
     }
 
     #[inline(always)]
-    fn scan(&mut self, rtype: u32, s: &Site<'_>, _: &mut (), out: &mut Demands) -> Result<usize> {
+    fn scan(
+        &mut self,
+        rtype: u32,
+        s: &Site<'_>,
+        writable: &mut bool,
+        out: &mut Demands,
+    ) -> Result<usize> {
         let shared = s.shared();
         match rtype {
             R_386_NONE | R_386_GOTPC | R_386_TLS_LE | R_386_TLS_LE_32 | R_386_TLS_LDO_32 => {}
@@ -76,18 +85,24 @@ impl RelocScan for I386 {
             R_386_PC32 | R_386_PC16 | R_386_PC8 | R_386_GOTOFF => {
                 out.pc_relative(s, bald_elf_i386::rtype_name)?;
             }
-            // A direct absolute reference to an import from an executable:
-            // the linker supplies the address out of its own image — a
-            // canonical PLT for a function, a copy relocation for data —
-            // exactly as it does on x86-64.
-            R_386_32 | R_386_16 | R_386_8 => {
+            // An absolute word naming an import or a preemptible export.
+            // The loader binds it by name (a symbolic R_386_32) in a PIC
+            // image, whose PLT entries are %ebx-relative and so no address
+            // another module can call, and in writable data, as GNU ld
+            // does. Only an executable's read-only reference takes the
+            // linker's own address for an import: a canonical PLT entry
+            // for a function, a copy for data.
+            R_386_32 => {
+                if s.cx.common.pic || *writable {
+                    out.absolute_word(s);
+                } else if let Some(g) = s.dso() {
+                    out.import(g, ImportKind::Direct);
+                    out.import(g, ImportKind::AbsRef);
+                }
+            }
+            R_386_16 | R_386_8 => {
                 if let Some(g) = s.dso().filter(|_| !shared) {
                     out.import(g, ImportKind::Direct);
-                    if rtype == R_386_32 {
-                        out.import(g, ImportKind::AbsRef);
-                    }
-                } else if shared && rtype == R_386_32 {
-                    out.absolute_word(s);
                 }
             }
             // A call through the PLT: an import, or an export of this

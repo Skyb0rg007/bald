@@ -272,11 +272,13 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
         } else {
             Slot::None
         })
-    } else if arch == Arch::X86_64 && !candidate.flags.direct() {
-        // GNU ld's x86-64 rule: a pointer in writable data is no reason for
-        // a canonical stub (that would break pointer equality with a DSO
+    } else if matches!(arch, Arch::X86_64 | Arch::X86) && !candidate.flags.direct() {
+        // GNU ld's x86 rule: a pointer in writable data is no reason for a
+        // canonical stub (that would break pointer equality with a DSO
         // binding its protected functions locally); it stays a symbolic
-        // dynamic relocation, and a call gets an ordinary PLT entry.
+        // dynamic relocation, and a call gets an ordinary PLT entry. An
+        // i386 PIE's every absolute word is one of these: its PLT entries
+        // jump through %ebx, which only its own PIC callers set up.
         Ok(if candidate.flags.plt_call() {
             Slot::Plt { canonical: false }
         } else {

@@ -1215,3 +1215,138 @@ fn i386_size32_and_got32_without_a_base_register_run_like_ld() {
         );
     }
 }
+
+/// Compile and link `source` with `driver` (gcc or g++) and bald as its
+/// `ld`, `-m32` and `options` besides; `None` when the compiler cannot
+/// build it (no 32-bit C++ runtime, say).
+#[cfg(unix)]
+fn driver_with_bald(
+    t: &T,
+    driver: &str,
+    name: &str,
+    source: &str,
+    options: &[&str],
+    inputs: &[&Path],
+) -> Option<PathBuf> {
+    let bin = bald_ld_dir(t);
+    let src = t.path(name);
+    std::fs::write(&src, source).expect("write source");
+    let exe = src.with_extension(format!("{}.out", options.join("").replace(['-', ','], "")));
+    // Compile alone first: only a link failure is bald's.
+    let obj = exe.with_extension("o");
+    let compiled = Command::new(driver)
+        .arg("-m32")
+        .args(options)
+        .arg("-c")
+        .arg("-o")
+        .arg(&obj)
+        .arg(&src)
+        .output()
+        .ok()?;
+    if !compiled.status.success() {
+        return None;
+    }
+    let out = Command::new(driver)
+        .arg(format!("-B{}", bin.display()))
+        .arg("-m32")
+        .args(options)
+        .arg("-o")
+        .arg(&exe)
+        .arg(&obj)
+        .args(inputs)
+        .arg(format!("-Wl,-rpath,{}", t.dir.path().display()))
+        .output()
+        .expect("run the compiler driver");
+    assert!(
+        out.status.success(),
+        "{driver} {options:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Some(exe)
+}
+
+/// An absolute word naming a library function: in a PIE the loader binds
+/// it by name (R_386_32), since a PLT entry there jumps through %ebx and no
+/// other module could call it, and so does an executable's writable data,
+/// which keeps a protected function's address the library's own. libc
+/// calls back through each pointer (qsort, atexit).
+#[test]
+#[cfg(unix)]
+fn i386_pointers_to_library_functions_are_bound_by_the_loader() {
+    if !tools() || glibc32().is_none() {
+        eprintln!("skipping: needs 32-bit x86 glibc");
+        return;
+    }
+    let t = T::new();
+    let program = r#"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pwd.h>
+static int (*cmp)(const void *, const void *) = (int (*)(const void *, const void *))strcmp;
+void (*ep)(void) = endpwent;
+int main(void) {
+    char a[3][4] = {"cc", "aa", "bb"};
+    qsort(a, 3, 4, cmp);
+    atexit(ep);
+    printf("%s %s %s\n", a[0], a[1], a[2]);
+    return 0;
+}
+"#;
+    for options in [
+        &["-O1", "-pie", "-fPIE"][..],
+        &["-O1", "-no-pie", "-fno-pie"],
+    ] {
+        let exe =
+            driver_with_bald(&t, "gcc", "callback.c", program, options, &[]).expect("cc -m32");
+        let ran = run(&exe);
+        assert_eq!(
+            (
+                String::from_utf8_lossy(&ran.stdout).as_ref(),
+                ran.status.code()
+            ),
+            ("aa bb cc\n", Some(0)),
+            "{options:?}"
+        );
+        let records = readelf_clean(&["-r", "-W"], &exe);
+        assert!(
+            records
+                .lines()
+                .any(|line| line.contains("R_386_32") && line.contains("endpwent")),
+            "{options:?}: {records}"
+        );
+    }
+
+    // A protected function's address, taken in an executable's data.
+    let lib = t.path("libprot.so");
+    let src = t.path("prot.c");
+    std::fs::write(
+        &src,
+        "__attribute__((visibility(\"protected\"))) int pfun(void) { return 42; }\n\
+         void *lib_addr(void) { return (void *)pfun; }\n",
+    )
+    .expect("write");
+    let cc = Command::new("cc")
+        .args(["-m32", "-O1", "-fPIC", "-shared", "-o"])
+        .arg(&lib)
+        .arg(&src)
+        .output()
+        .expect("cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let exe = driver_with_bald(
+        &t,
+        "gcc",
+        "protmain.c",
+        "#include <stdio.h>\nint pfun(void); void *lib_addr(void);\nvoid *ptr = (void *)pfun;\n\
+         int main(void) { printf(\"%d\\n\", ptr == lib_addr()); return 0; }\n",
+        &["-no-pie", "-fno-pie"],
+        &[&lib],
+    )
+    .expect("cc -m32");
+    assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "1\n");
+}
+

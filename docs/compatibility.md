@@ -664,7 +664,11 @@ LE, IE, GD and LD; executables relax GD/LD to LE in both the
 symbol's size, or a dynamic `R_386_SIZE32` when the loader binds the symbol,
 as on x86-64 (GNU ld; lld 18 has no SIZE32). `R_386_GOT32`/`GOT32X` without
 a base register is the slot's absolute address, refused in PIC output as by
-GNU ld and lld. Tests run against the host's 32-bit glibc: executables,
+GNU ld and lld. An `R_386_32` word naming an import is a symbolic dynamic
+`R_386_32` in a PIE or a shared library (an i386 PIC PLT entry jumps through
+%ebx, so its address is no use to another module) and in an executable's
+writable data, as with GNU ld; only an executable's read-only reference gets
+a canonical PLT entry or a copy. Tests run against the host's 32-bit glibc: executables,
 bald-built shared libraries loaded by gcc- and bald-linked programs,
 unwinding, and IFUNC in static and dynamic links.
 
