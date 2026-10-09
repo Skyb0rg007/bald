@@ -17,6 +17,7 @@ bald-parallel-write = { path = "../bald-parallel-write" }
 rayon.workspace = true
 bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
 bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
+bald-pe-range-thunks = { path = "../bald-pe-range-thunks" }
 
 [lints]
 workspace = true

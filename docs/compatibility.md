@@ -995,7 +995,11 @@ explicit `BALD_CACHE` path sets the cache location.
 
 ARM64 uses the same pipeline (machine inferred from objects) with
 ADRP/ADD/LDR page-relative pairs, BRANCH26/19/14, ADDR64/ADDR32NB, an
-`adrp`/`ldr`/`br` import thunk and 8-byte RUNTIME_FUNCTIONs. It is verified
+`adrp`/`ldr`/`br` import thunk and 8-byte RUNTIME_FUNCTIONs. Branches that
+may not reach their targets go through `adrp`/`add`/`br` thunks in islands
+inside `.text`, right after the input section that needs them, as lld-link
+places its thunks; later branches to the same target share an island's
+thunk while it is in reach. It is verified
 with `llvm-readobj` and against `lld-link`; ARM64 execution on a native
 Windows loader is not yet tested (a qemu carrier runs emitted code,
 relocations and an import thunk).

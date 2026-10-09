@@ -4,8 +4,7 @@ use bald_parallel_write::SharedMut;
 use bald_pe_write_plan::Placement;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::{
-    RelocInput, RelocTargetContext, apply_reloc, arm64_branch_bits, arm64_branch_offset_fits,
-    fits_signed, resolve_target, write_arm64_range_thunk,
+    RelocInput, RelocTargetContext, apply_reloc, arm64_branch_bits, resolve_target,
 };
 use bald_pe_write_types::RelocationSite;
 use rayon::prelude::*;
@@ -245,44 +244,21 @@ fn maybe_write_range_thunk(
     site_rva: u64,
     target_rva: u64,
 ) -> Result<u64> {
-    let Some(bits) = prepared
+    match prepared
         .arm64
         .then(|| arm64_branch_bits(reloc_type))
         .flatten()
-    else {
-        return Ok(target_rva);
-    };
-    let delta = i64::try_from(i128::from(target_rva) - i128::from(site_rva))
-        .context("PE ARM64 branch delta exceeds i64")?;
-    if delta & 3 != 0 || fits_signed(delta, bits) {
-        return Ok(target_rva);
+    {
+        Some(bits) => bald_pe_range_thunks::route(
+            file,
+            &prepared.arm64_range_thunks,
+            &prepared.outsecs,
+            (location, bits),
+            site_rva,
+            target_rva,
+        ),
+        None => Ok(target_rva),
     }
-    let &(thunk_out, thunk_offset) = prepared
-        .arm64_range_thunks
-        .get(&location)
-        .context("ARM64 branch relocation is out of range and has no thunk")?;
-    let thunk_rva = prepared.outsecs[thunk_out.index()].rva + thunk_offset;
-    let thunk_delta = i64::try_from(i128::from(thunk_rva) - i128::from(site_rva))
-        .context("PE ARM64 range-thunk delta exceeds i64")?;
-    if !arm64_branch_offset_fits(thunk_delta, bits) {
-        bail!("ARM64 range-extension thunk is out of range of its branch");
-    }
-    let thunk_file = usize::try_from(
-        prepared.outsecs[thunk_out.index()]
-            .file_off
-            .checked_add(thunk_offset)
-            .context("PE range-thunk file offset overflows u64")?,
-    )
-    .context("PE range-thunk file offset exceeds usize")?;
-    let thunk_end = thunk_file
-        .checked_add(12)
-        .filter(|&end| end <= file.len())
-        .context("PE range-thunk extends past the output image")?;
-    // SAFETY: range-thunk planning appends one distinct 12-byte slot per
-    // relocation site after all input contributions in the text section.
-    let thunk = unsafe { file.range(thunk_file..thunk_end) };
-    write_arm64_range_thunk(thunk, 0, thunk_rva, target_rva)?;
-    Ok(thunk_rva)
 }
 
 fn apply_by_section(

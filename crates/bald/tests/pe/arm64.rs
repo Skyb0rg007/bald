@@ -360,6 +360,46 @@ fn arm64_far_call_executes_through_veneer() {
     assert_eq!(code, 42, "far BL did not execute through its veneer");
 }
 
+/// Thunks sit in islands inside `.text`, after the contribution whose
+/// branches need them, as lld-link's do: a CBZ (+/-1 MiB) and a TBZ (+/-32
+/// KiB) across 1.5 MiB of code each reach their targets, where thunks at
+/// the end of `.text` would be out of their range. Two branches to one
+/// target share a thunk.
+#[test]
+fn arm64_range_thunks_sit_next_to_their_branches() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_target(
+        "aarch64-pc-windows-msvc",
+        "islands.s",
+        ".text\n.globl entry\nentry:\n mov x0, #0\n cbnz x0, far1\n cbz x0, far1\n\
+         mov w0, #1\n ret\n\
+         .section .text$z,\"xr\"\n.space 0x180000\n.globl far1\nfar1:\n mov w1, #0\n\
+         tbz w1, #0, far2\n mov w0, #2\n ret\n\
+         .section .text$zz,\"xr\"\n.space 0x180000\n.globl far2\nfar2:\n mov w0, #42\n ret\n",
+    );
+    let exe = t.link_bald("islands.exe", "entry", &[&object]);
+    let (_, text) = pe_section(&exe, b".text");
+    // entry's 20 bytes, then one shared thunk for far1.
+    let thunks = (0..text.len() / 4)
+        .filter(|&word| read_u32(&text, word * 4) == 0xd61f_0200)
+        .count();
+    assert_eq!(thunks, 2, "one thunk per target per island");
+    assert_eq!(
+        read_u32(&text, 28),
+        0xd61f_0200,
+        "far1's thunk follows entry"
+    );
+    let Some(code) = run_arm64_pe_payload(&t, &exe, false) else {
+        eprintln!("skipping: qemu-aarch64-static or cross-binutils unavailable");
+        return;
+    };
+    assert_eq!(code, 42, "the branches did not run through their islands");
+}
+
 #[test]
 fn arm64_branch_to_misaligned_symbol_is_rejected() {
     if !tools() {

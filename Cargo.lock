@@ -5852,6 +5852,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-pe-comdat",
  "bald-pe-image-layout",
+ "bald-pe-range-thunks",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
@@ -6117,6 +6118,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-range-thunks"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-arithmetic",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-parallel-write",
+ "bald-pe-section-plan",
+ "bald-pe-write-plan",
+ "bald-pe-write-reloc",
+ "bald-pe-write-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-resources"
 version = "0.1.0"
 dependencies = [
@@ -6318,6 +6335,7 @@ dependencies = [
  "bald-pe-comdat",
  "bald-pe-export",
  "bald-pe-import",
+ "bald-pe-range-thunks",
  "bald-pe-section-gc",
  "bald-pe-section-icf",
  "bald-pe-section-plan",

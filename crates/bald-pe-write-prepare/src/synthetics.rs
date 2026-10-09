@@ -10,12 +10,11 @@ use bald_coff_types::{
 };
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{DebugPlan, OutSec, codeview_guid_and_digests};
-use bald_pe_write_reloc::arm64_branch_bits;
-use bald_pe_write_types::{OutputSectionId, RelocationSite};
+use bald_pe_write_types::OutputSectionId;
 
 use crate::{IdataSection, SyntheticOptions, exports::ExportPlan, imports::ImportPlan};
 
-type RangeThunks = FxHashMap<RelocationSite, (OutputSectionId, u64)>;
+use bald_pe_range_thunks::RangeThunks;
 
 pub(super) struct SyntheticPlan {
     pub delay_layout: Option<crate::DelayLayout>,
@@ -36,7 +35,7 @@ pub(super) fn plan(
     imports: &ImportPlan<'_>,
     exports: &ExportPlan,
 ) -> Result<SyntheticPlan> {
-    let (thunk_base, mut text_idx) = reserve_import_thunks(
+    let (mut thunk_base, mut text_idx) = reserve_import_thunks(
         sections,
         &imports.thunk_syms,
         if opts.guard_cf {
@@ -56,6 +55,7 @@ pub(super) fn plan(
             sections,
             &mut text_idx,
             opts.section_alignment as u64,
+            &mut thunk_base,
         )?
     } else {
         FxHashMap::default()
@@ -254,56 +254,13 @@ fn reserve_arm64_range_thunks(
     sections: &mut SectionPlan<'_>,
     text_idx: &mut Option<OutputSectionId>,
     section_align: u64,
+    thunk_base: &mut u64,
 ) -> Result<RangeThunks> {
-    let mut sites = Vec::new();
-    for (object_index, object) in objects.iter().enumerate() {
-        for section_index in 0..object.sections.len() {
-            let placement = sections.placements[object_index][section_index];
-            if placement.dropped || placement.folded {
-                continue;
-            }
-            for (relocation_index, relocation) in object.relocs(section_index).enumerate() {
-                if let Some(bits) = arm64_branch_bits(relocation.rtype) {
-                    sites.push((
-                        RelocationSite::from_indices_unchecked(
-                            object_index,
-                            section_index,
-                            relocation_index,
-                        ),
-                        bits,
-                    ));
-                }
-            }
-        }
-    }
-
-    // Overestimating alignment gaps may reserve unused trap-filled slots;
-    // underestimating them could silently wrap a branch.
-    let thunk_bytes = (sites.len() as u64)
-        .checked_mul(12)
-        .context("too many ARM64 range-extension thunks")?;
-    let virtual_upper = thunk_bytes
-        .checked_add(if text_idx.is_none() { section_align } else { 0 })
-        .context("PE virtual image size overflow")?;
-    let virtual_upper = sections
-        .outsecs
-        .iter()
-        .try_fold(virtual_upper, |span, section| {
-            span.checked_add(section.size)
-                .and_then(|value| value.checked_add(section_align.max(section.align)))
-                .context("PE virtual image size overflow")
-        })?;
-    let sites: Vec<_> = sites
-        .into_iter()
-        .filter(|&(_, bits)| virtual_upper >= (1u64 << (bits - 1)))
-        .collect();
+    let extra = if text_idx.is_none() { section_align } else { 0 };
+    let sites = bald_pe_range_thunks::sites(objects, sections, extra, section_align)?;
     if sites.is_empty() {
         return Ok(FxHashMap::default());
     }
-
-    let thunk_bytes = (sites.len() as u64)
-        .checked_mul(12)
-        .context("too many ARM64 range-extension thunks")?;
     let index = *text_idx.get_or_insert_with(|| {
         add_output_section(
             sections,
@@ -314,15 +271,8 @@ fn reserve_arm64_range_thunks(
             true,
         )
     });
-    let base = align_up(sections.outsecs[index.index()].size, 4);
-    let mut thunks = FxHashMap::default();
-    for (slot, (site, _)) in sites.into_iter().enumerate() {
-        thunks.insert(site, (index, base + slot as u64 * 12));
-    }
+    let thunks = bald_pe_range_thunks::place(objects, sections, index, sites, thunk_base)?;
     let output = &mut sections.outsecs[index.index()];
-    output.size = base
-        .checked_add(thunk_bytes)
-        .context("ARM64 range-extension thunk size overflow")?;
     output.align = output.align.max(4);
     output.chars |= IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ;
     output.has_raw = true;

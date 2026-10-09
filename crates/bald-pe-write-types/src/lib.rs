@@ -69,6 +69,16 @@ impl RelocationSite {
 
 const _: [(); 12] = [(); std::mem::size_of::<RelocationSite>()];
 
+/// An ARM64 range-extension thunk a branch goes through: its 12-byte slot
+/// in an output section. Branches to one target share a slot, and exactly
+/// one of them writes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RangeThunk {
+    pub out: OutputSectionId,
+    pub off: u64,
+    pub write: bool,
+}
+
 /// GNU ld's i386 stdcall export options.
 #[derive(Clone, Copy, Debug)]
 pub struct StdcallExports {
@@ -117,7 +127,11 @@ where
             .find(|symbol| symbol.starts_with(prefix.as_bytes()))
     };
     if !i386 {
-        return if gnu { None } else { find(format!("?{name}@@Y")) };
+        return if gnu {
+            None
+        } else {
+            find(format!("?{name}@@Y"))
+        };
     }
     let c_name = name.strip_prefix('_')?;
     find(format!("{name}@"))

@@ -1,0 +1,301 @@
+//! ARM64 range-extension thunk islands for PE images, placed as lld-link
+//! places its thunks: right after the input section whose branches need
+//! them, inside `.text`, so a branch reaches its thunk whatever the size of
+//! the image. A later branch to the same target reuses an earlier island's
+//! thunk while that one is still in its reach.
+
+use anyhow::{Context, Result, bail};
+use rustc_hash::FxHashMap;
+
+use bald_arithmetic::align_up_pow2 as align_up;
+use bald_coff::CoffObject;
+use bald_coff_types::{
+    IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, align_of_characteristics,
+};
+use bald_parallel_write::SharedMut;
+use bald_pe_section_plan::SectionPlan;
+use bald_pe_write_plan::OutSec;
+use bald_pe_write_reloc::{
+    arm64_branch_bits, arm64_branch_offset_fits, fits_signed, write_arm64_range_thunk,
+};
+use bald_pe_write_types::{OutputSectionId, RangeThunk, RelocationSite};
+
+pub type RangeThunks = FxHashMap<RelocationSite, RangeThunk>;
+
+const THUNK_SIZE: u64 = 12;
+
+/// A branch that may need a thunk: its object, section and relocation
+/// index, offset in its section, range bits and target.
+pub struct Site<'a> {
+    object: usize,
+    section: usize,
+    relocation: usize,
+    offset: u64,
+    bits: u32,
+    target: Target<'a>,
+}
+
+/// What a thunk jumps to: the relocation's symbol, by name when external,
+/// and the branch's own immediate (its addend).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Target<'a> {
+    Name(&'a [u8], u32),
+    Local(usize, usize, u32),
+    /// A symbol index past the table: its own thunk.
+    Unique(RelocationSite),
+}
+
+/// Branches that may not reach their target in an image of the planned
+/// size. Overestimating the size only reserves unused slots.
+pub fn sites<'a>(
+    objects: &'a [CoffObject<'a>],
+    sections: &SectionPlan<'_>,
+    extra: u64,
+    section_align: u64,
+) -> Result<Vec<Site<'a>>> {
+    let mut sites = Vec::new();
+    for (object_index, object) in objects.iter().enumerate() {
+        for (section_index, header) in object.sections.iter().enumerate() {
+            let placement = sections.placements[object_index][section_index];
+            if placement.dropped || placement.folded {
+                continue;
+            }
+            let data = object.section_data(header);
+            for (relocation_index, relocation) in object.relocs(section_index).enumerate() {
+                let Some(bits) = arm64_branch_bits(relocation.rtype) else {
+                    continue;
+                };
+                let at = relocation.virtual_address as usize;
+                let instruction = data
+                    .get(at..at + 4)
+                    .map_or(0, |bytes| u32::from_le_bytes(bytes.try_into().unwrap()));
+                let immediate = match bits {
+                    28 => instruction & 0x03ff_ffff,
+                    _ => instruction & 0x00ff_ffe0,
+                };
+                let site = RelocationSite::from_indices_unchecked(
+                    object_index,
+                    section_index,
+                    relocation_index,
+                );
+                let index = relocation.symbol.index();
+                let target = match object.symbols.get(index) {
+                    Some(symbol)
+                        if matches!(
+                            symbol.storage_class,
+                            IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                        ) =>
+                    {
+                        Target::Name(object.symbol_name(symbol), immediate)
+                    }
+                    Some(_) => Target::Local(object_index, index, immediate),
+                    None => Target::Unique(site),
+                };
+                sites.push(Site {
+                    object: object_index,
+                    section: section_index,
+                    relocation: relocation_index,
+                    offset: u64::from(relocation.virtual_address),
+                    bits,
+                    target,
+                });
+            }
+        }
+    }
+    if sites.is_empty() {
+        return Ok(sites);
+    }
+    let thunk_bytes = (sites.len() as u64)
+        .checked_mul(THUNK_SIZE * 2)
+        .context("too many ARM64 range-extension thunks")?;
+    let upper =
+        sections
+            .outsecs
+            .iter()
+            .try_fold(thunk_bytes.saturating_add(extra), |span, section| {
+                span.checked_add(section.size)
+                    .and_then(|value| value.checked_add(section_align.max(section.align)))
+                    .context("PE virtual image size overflow")
+            })?;
+    sites.retain(|site| upper >= 1u64 << (site.bits - 1));
+    Ok(sites)
+}
+
+/// Place each site's thunk in `text`: after the `text` contribution holding
+/// the branch, or shared with an earlier island in reach. Later `text`
+/// contributions and `tail` (the import thunks reserved past the inputs)
+/// move up by the islands before them. Branches from other sections get
+/// their thunks at the end of `text`.
+pub fn place(
+    objects: &[CoffObject<'_>],
+    sections: &mut SectionPlan<'_>,
+    text: OutputSectionId,
+    sites: Vec<Site<'_>>,
+    tail: &mut u64,
+) -> Result<RangeThunks> {
+    // Contributions to `text`, in address order, with their sites.
+    let mut contributions: Vec<(u64, usize, usize)> = Vec::new();
+    let mut by_section: FxHashMap<(usize, usize), Vec<Site<'_>>> = FxHashMap::default();
+    let mut elsewhere = Vec::new();
+    for site in sites {
+        let placement = sections.placements[site.object][site.section];
+        if placement.out == text {
+            by_section
+                .entry((site.object, site.section))
+                .or_default()
+                .push(site);
+        } else {
+            elsewhere.push(site);
+        }
+    }
+    let mut max_align = 4;
+    for (object_index, placements) in sections.placements.iter().enumerate() {
+        for (section_index, placement) in placements.iter().enumerate() {
+            if placement.dropped || placement.folded || placement.out != text {
+                continue;
+            }
+            let header = &objects[object_index].sections[section_index];
+            max_align = max_align.max(align_of_characteristics(header.characteristics));
+            if by_section.contains_key(&(object_index, section_index)) {
+                contributions.push((placement.off, object_index, section_index));
+            }
+        }
+    }
+    contributions.sort_unstable();
+
+    let mut thunks = RangeThunks::default();
+    // The latest slot for each target, final offset in `text`.
+    let mut latest: FxHashMap<Target<'_>, u64> = FxHashMap::default();
+    // (original insertion offset, bytes inserted there), ascending.
+    let mut islands: Vec<(u64, u64)> = Vec::new();
+    let mut shift = 0u64;
+    for (offset, object_index, section_index) in contributions {
+        let header = &objects[object_index].sections[section_index];
+        let start = offset + shift;
+        let end = offset + u64::from(header.size_of_raw_data);
+        let island = align_up(end + shift, 4);
+        let mut slots: FxHashMap<Target<'_>, u64> = FxHashMap::default();
+        for site in by_section.remove(&(object_index, section_index)).unwrap() {
+            let at = start + site.offset;
+            // Keep a margin for the islands this one's reuse cannot see.
+            let reach = (1u64 << (site.bits - 1)) - (1u64 << (site.bits - 4));
+            let key =
+                RelocationSite::from_indices_unchecked(site.object, site.section, site.relocation);
+            if let Some(&slot) = latest.get(&site.target)
+                && at - slot < reach
+                && !slots.contains_key(&site.target)
+            {
+                thunks.insert(key, thunk(text, slot, false));
+                continue;
+            }
+            let next = island + slots.len() as u64 * THUNK_SIZE;
+            let slot = *slots.entry(site.target).or_insert(next);
+            thunks.insert(key, thunk(text, slot, slot == next));
+        }
+        if slots.is_empty() {
+            continue;
+        }
+        let used = island - (end + shift) + slots.len() as u64 * THUNK_SIZE;
+        let inserted = align_up(used, max_align);
+        for (target, slot) in slots {
+            latest.insert(target, slot);
+        }
+        islands.push((end, inserted));
+        shift = shift
+            .checked_add(inserted)
+            .context("ARM64 range-extension thunks overflow .text")?;
+    }
+
+    if !islands.is_empty() {
+        let moved = |off: u64| -> u64 {
+            islands
+                .iter()
+                .take_while(|&&(at, _)| at <= off)
+                .map(|&(_, size)| size)
+                .sum()
+        };
+        for placements in &mut sections.placements {
+            for placement in placements {
+                if !placement.dropped && placement.out == text {
+                    placement.off += moved(placement.off);
+                }
+            }
+        }
+        *tail += moved(*tail);
+    }
+    let output = &mut sections.outsecs[text.index()];
+    output.size = output
+        .size
+        .checked_add(shift)
+        .context("ARM64 range-extension thunks overflow .text")?;
+
+    if !elsewhere.is_empty() {
+        let base = align_up(output.size, 4);
+        let mut slots: FxHashMap<Target<'_>, u64> = FxHashMap::default();
+        for site in elsewhere {
+            let next = base + slots.len() as u64 * THUNK_SIZE;
+            let slot = *slots.entry(site.target).or_insert(next);
+            thunks.insert(
+                RelocationSite::from_indices_unchecked(site.object, site.section, site.relocation),
+                thunk(text, slot, slot == next),
+            );
+        }
+        output.size = base + slots.len() as u64 * THUNK_SIZE;
+    }
+    Ok(thunks)
+}
+
+/// The address a branch at `site_rva` to `target_rva` goes to: the target
+/// when in reach, else its thunk. The site that writes a shared thunk writes
+/// it even when it reaches the target itself.
+pub fn route(
+    file: SharedMut<'_, u8>,
+    thunks: &RangeThunks,
+    outsecs: &[OutSec],
+    (location, bits): (RelocationSite, u32),
+    site_rva: u64,
+    target_rva: u64,
+) -> Result<u64> {
+    let thunk = thunks.get(&location);
+    if let Some(&RangeThunk {
+        out,
+        off,
+        write: true,
+    }) = thunk
+    {
+        let thunk_rva = outsecs[out.index()].rva + off;
+        let thunk_file = usize::try_from(
+            outsecs[out.index()]
+                .file_off
+                .checked_add(off)
+                .context("PE range-thunk file offset overflows u64")?,
+        )
+        .context("PE range-thunk file offset exceeds usize")?;
+        let thunk_end = thunk_file
+            .checked_add(THUNK_SIZE as usize)
+            .filter(|&end| end <= file.len())
+            .context("PE range-thunk extends past the output image")?;
+        // SAFETY: `place` gives each slot one writing site, in an island no
+        // input contribution overlaps.
+        let bytes = unsafe { file.range(thunk_file..thunk_end) };
+        write_arm64_range_thunk(bytes, 0, thunk_rva, target_rva)?;
+    }
+    let delta = i64::try_from(i128::from(target_rva) - i128::from(site_rva))
+        .context("PE ARM64 branch delta exceeds i64")?;
+    if delta & 3 != 0 || fits_signed(delta, bits) {
+        return Ok(target_rva);
+    }
+    let &RangeThunk { out, off, .. } =
+        thunk.context("ARM64 branch relocation is out of range and has no thunk")?;
+    let thunk_rva = outsecs[out.index()].rva + off;
+    let thunk_delta = i64::try_from(i128::from(thunk_rva) - i128::from(site_rva))
+        .context("PE ARM64 range-thunk delta exceeds i64")?;
+    if !arm64_branch_offset_fits(thunk_delta, bits) {
+        bail!("ARM64 range-extension thunk is out of range of its branch");
+    }
+    Ok(thunk_rva)
+}
+
+fn thunk(out: OutputSectionId, off: u64, write: bool) -> RangeThunk {
+    RangeThunk { out, off, write }
+}

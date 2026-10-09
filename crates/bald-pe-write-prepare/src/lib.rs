@@ -55,7 +55,7 @@ pub struct Prepared<'a> {
     pub text_idx: Option<OutputSectionId>,
     pub edata_idx: Option<OutputSectionId>,
     pub debug_plan: Option<DebugPlan>,
-    pub arm64_range_thunks: FxHashMap<RelocationSite, (OutputSectionId, u64)>,
+    pub arm64_range_thunks: FxHashMap<RelocationSite, bald_pe_write_types::RangeThunk>,
     pub order: Vec<OutputSectionId>,
     /// Per output section, the empty tail an incremental link leaves for a
     /// re-placing patch: (offset in the section, length). Empty elsewhere.
