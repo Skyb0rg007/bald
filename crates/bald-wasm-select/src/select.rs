@@ -27,6 +27,7 @@ pub fn select_comdats<'a>(
             .iter_mut()
             .chain(o.data.iter_mut())
             .chain(o.defined_globals.iter_mut())
+            .chain(o.custom.iter_mut().map(|custom| &mut custom.chunk))
         {
             c.discarded = false;
         }
@@ -39,6 +40,13 @@ pub fn select_comdats<'a>(
                     1 => o.code[index as usize - o.imports.len()].discarded = discard,
                     2 => o.defined_globals[index as usize - o.globals.len()].discarded = discard,
                     3 => o.discarded_tags[index as usize - o.tag_imports.len()] = discard,
+                    // Linker metadata sections (name, producers, ...) are not
+                    // input chunks and have nothing to discard.
+                    5 => {
+                        for custom in o.custom.iter_mut().filter(|c| c.section == index as usize) {
+                            custom.chunk.discarded = discard;
+                        }
+                    }
                     _ => unreachable!(),
                 }
             }

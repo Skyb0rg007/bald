@@ -130,7 +130,8 @@ impl Strings {
         if opts.optimize != 0 {
             for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
                 for custom in &object.custom {
-                    if opts.keep_custom(&custom.name)
+                    if !custom.chunk.discarded
+                        && opts.keep_custom(&custom.name)
                         && matches!(
                             custom.name.as_str(),
                             ".debug_str" | ".debug_str.dwo" | ".debug_line_str"

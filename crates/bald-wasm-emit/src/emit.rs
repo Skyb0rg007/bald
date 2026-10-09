@@ -288,11 +288,16 @@ impl Final<'_, '_> {
                     new.addend = u64::try_from(rel.addend)
                         .ok()
                         .and_then(|offset| self.custom_strings.address((oi, input_section), offset))
-                        .map_or(
-                            i128::from(self.custom_offsets[&(oi, input_section)])
-                                + i128::from(rel.addend),
-                            i128::from,
-                        )
+                        .map_or_else(
+                            || {
+                                // A losing COMDAT section has no output offset.
+                                self.custom_offsets
+                                    .get(&(oi, input_section))
+                                    .map(|&offset| i128::from(offset) + i128::from(rel.addend))
+                                    .context("relocation to discarded custom section")
+                            },
+                            |address| Ok(i128::from(address)),
+                        )?
                         .try_into()?;
                 } else {
                     let target = (self.resolve)((oi, rel.index()));

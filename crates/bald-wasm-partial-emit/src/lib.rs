@@ -276,7 +276,7 @@ pub fn emit(
     let mut custom_ids = HashMap::new();
     for &(oi, object) in &live {
         for custom in &object.custom {
-            if !opts.keep_custom(&custom.name) {
+            if custom.chunk.discarded || !opts.keep_custom(&custom.name) {
                 continue;
             }
             let (bytes, relocs) = patcher.patch(oi, &custom.chunk, None, true)?;

@@ -366,7 +366,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     let mut custom_sizes = BTreeMap::<String, u32>::new();
     for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for custom in &object.custom {
-            if !opts.keep_custom(&custom.name) {
+            if custom.chunk.discarded || !opts.keep_custom(&custom.name) {
                 continue;
             }
             if let Some(offset) = custom_strings.address((oi, custom.section), 0) {

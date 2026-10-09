@@ -74,7 +74,10 @@ pub fn protected_objects(
     let mut protected = vec![false; objects.len()];
     for oi in active {
         for custom in &objects[oi].custom {
-            if !custom.name.starts_with(".debug_") || !opts.keep_custom(&custom.name) {
+            if custom.chunk.discarded
+                || !custom.name.starts_with(".debug_")
+                || !opts.keep_custom(&custom.name)
+            {
                 continue;
             }
             protected[oi] = true;

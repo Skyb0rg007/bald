@@ -463,6 +463,9 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                                 3 =>
                                     (index as usize) >= o.tag_imports.len()
                                         && (index as usize) < o.tag_imports.len() + o.tags.len(),
+                                // A custom section, e.g. a -fdebug-types-section
+                                // .debug_info unit.
+                                5 => sections.get(index as usize) == Some(&0),
                                 _ => false,
                             },
                             "unsupported or invalid COMDAT member kind {kind}"

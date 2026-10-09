@@ -3106,6 +3106,30 @@ counter:
                 self.assertIn(b'\xfe\xff\xff\xff', sections[0]['.debug_loc'])
             self.assertIn(b'\xff\xff\xff\xff', sections[0]['.debug_line'])
 
+    def test_debug_type_unit_comdat_sections(self):
+        # -fdebug-types-section puts each type unit in a COMDAT custom
+        # section; only the first copy of a type unit is kept.
+        header = 'struct Foo { int a; int b; };'
+        sources = [header+'inline int get(Foo f){return f.a+f.b;} int use(Foo f){return get(f);} extern "C" int result(void){Foo f{20,22}; return use(f);}',
+                   header+'int use2(Foo f){return f.a;}']
+        for dwarf in ['-gdwarf-4', '-gdwarf-5']:
+            objects = []
+            for i, source in enumerate(sources):
+                cc = self.dir/f'types_{i}.cc'
+                cc.write_text(source)
+                objects.append(cc.with_suffix('.o'))
+                run(CLANG, '--target=wasm32-unknown-unknown', '-O1', '-ffunction-sections', dwarf,
+                    '-fdebug-types-section', '-c', cc, '-o', objects[-1])
+            sections = []
+            for linker in [BINARY, LLD]:
+                out = self.link(objects, '--export=result', linker=linker)
+                self.assertEqual(self.execute(out, 'e.result()'), 42)
+                self.assertIn('No errors.', run('llvm-dwarfdump', '--verify', out).stdout)
+                sections.append(self.custom_sections(out))
+            for name, payload in sections[1].items():
+                if name.startswith('.debug_'):
+                    self.assertEqual(sections[0].get(name), payload, (dwarf, name))
+
     def test_table_index_relocation_in_custom_section(self):
         # A table-index relocation outside code and data does not give a
         # function a table slot; wasm-ld 18 writes 0 there.

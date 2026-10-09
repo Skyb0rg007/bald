@@ -140,10 +140,9 @@ pub fn plan<'view, 'a>(
         .filter(|&(oi, si)| {
             let s = &objects[oi].symbols[si];
             s.kind != 3
-                || objects[oi]
-                    .custom
-                    .iter()
-                    .any(|c| c.section == s.index as usize && opts.keep_custom(&c.name))
+                || objects[oi].custom.iter().any(|c| {
+                    c.section == s.index as usize && !c.chunk.discarded && opts.keep_custom(&c.name)
+                })
         })
         .collect();
     let tables = bald_wasm_tables::tables::Tables::layout(
