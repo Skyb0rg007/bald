@@ -185,8 +185,10 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             1 => {
                 let id = global_imports.len() as u32 + globals.len() as u32;
                 let mut init = Vec::new();
-                let value = if opts.pic() && s.flags & 0x100 != 0 {
-                    value - tls_base
+                // TLS exports are offsets from __tls_base whenever the
+                // module keeps a real TLS block, as in wasm-ld.
+                let value = if (opts.pic() || opts.shared_memory) && s.flags & 0x100 != 0 {
+                    value.wrapping_sub(tls_base)
                 } else {
                     value
                 };

@@ -3171,6 +3171,22 @@ end_function
             self.assertEqual(self.execute(out, 'e.result()'), 42)
             self.assertEqual(self.custom_sections(out)['mysec'], bytes(8), linker)
 
+    def test_shared_memory_tls_export_is_tls_offset(self):
+        # Exported TLS globals hold the offset from __tls_base whenever the
+        # module keeps a real TLS block, as wasm-ld does.
+        obj = self.obj('tls_export', '''
+            int pad=1; _Thread_local int first=1; _Thread_local int tv=7;
+            int get(void){return tv+pad+first;}
+            void *address(void){return &tv;}
+            void *base(void){return __builtin_wasm_tls_base();}''', '-matomics', '-mbulk-memory')
+        for linker in [BINARY, LLD]:
+            out = self.link([obj], '--shared-memory', '--max-memory=131072', '--export=get', '--export=address',
+                            '--export=base', '--export=tv', linker=linker)
+            self.assertEqual(self.execute(out, 'e.get()'), 9, linker)
+            offset, value = self.execute(out, '[e.address()-e.base(),e.tv.value]')
+            self.assertEqual(value, offset, linker)
+            self.assertLess(value, 8, linker)
+
     def test_tls_relocation_against_non_tls_data(self):
         obj = self.assembled('tls_non_tls', '''
 .functype result () -> (i32)
