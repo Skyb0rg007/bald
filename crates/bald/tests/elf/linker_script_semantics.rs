@@ -684,6 +684,26 @@ fn defsym_expressions_in_pie_relocate_what_moves_with_the_image() {
         &["-pie"],
     );
     assert!(!readelf_ok(&["-rW"], &exe).contains("R_X86_64_RELATIVE"));
+    // A segment's start and a region's origin are addresses in the image:
+    // GNU ld's default PIE script defines `__executable_start` this way.
+    for (name, script) in [
+        (
+            "segment",
+            "SECTIONS { PROVIDE (x = SEGMENT_START(\"text-segment\", 0));\n\
+             . = SEGMENT_START(\"text-segment\", 0) + SIZEOF_HEADERS;\n\
+             .text : { *(.text) } .data : { *(.data) } }\n",
+        ),
+        (
+            "origin",
+            "MEMORY { m : ORIGIN = 0x1000, LENGTH = 1M }\n\
+             x = ORIGIN(m) + 0x10;\n\
+             SECTIONS { .text : { *(.text) } > m .data : { *(.data) } > m }\n",
+        ),
+    ] {
+        let exe = link_ok(&t, name, script, &["-pie"]);
+        let relocs = readelf_ok(&["-rW"], &exe);
+        assert!(relocs.contains("R_X86_64_RELATIVE"), "{name}: {relocs}");
+    }
 }
 
 /// What a `--defsym` expression or alias reads survives `--gc-sections`, as

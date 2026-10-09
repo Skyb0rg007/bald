@@ -112,8 +112,14 @@ impl Env for Probe<'_, '_> {
     fn section(&self, _: &str) -> Option<(u64, u64)> {
         Some((self.base, PROBE))
     }
+    // A region's origin and a segment's start are addresses in the image,
+    // so they move with it: `__executable_start =
+    // SEGMENT_START("text-segment", 0)` needs its RELATIVE in a PIE.
     fn region(&self, _: &str) -> Option<(u64, u64)> {
-        Some((PROBE, PROBE))
+        Some((self.base, PROBE))
+    }
+    fn segment_start(&self, _: &str) -> Option<u64> {
+        Some(self.base)
     }
     fn headers_size(&self) -> u64 {
         PROBE
