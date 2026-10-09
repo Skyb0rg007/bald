@@ -278,12 +278,20 @@ pub fn run<'link>(
                 .collect();
             &with_roots
         };
+    let dynamic_names = gc_dynamic_names(gc, dsos);
     let (mut resolution, merge_roots) = match resolve_arm {
         ResolveArm::GcOverlapped { resolution, early } => {
             timer.phase("resolve");
             let merge_roots = bald_gc_mark::gc_finish(
                 early,
-                gc_inputs(gc, files, &resolution, &mut discarded, undefined),
+                gc_inputs(
+                    gc,
+                    files,
+                    &resolution,
+                    &mut discarded,
+                    undefined,
+                    &dynamic_names,
+                ),
             );
             (*resolution, merge_roots)
         }
@@ -293,7 +301,14 @@ pub fn run<'link>(
             let merge_roots = bald_gc_mark::collect_after_resolve(
                 input_context.storage(),
                 gc_pre,
-                gc_inputs(gc, files, &resolution, &mut discarded, undefined),
+                gc_inputs(
+                    gc,
+                    files,
+                    &resolution,
+                    &mut discarded,
+                    undefined,
+                    &dynamic_names,
+                ),
             );
             (resolution, merge_roots)
         }
@@ -415,12 +430,33 @@ fn unbracket_collected(
     }
 }
 
+/// The names input shared libraries reference or define, whose regular
+/// definitions an executable exports and so keeps; empty when the link
+/// keeps every export anyway or has no shared library.
+fn gc_dynamic_names<'link>(
+    gc: GcOptions<'_>,
+    dsos: &[bald_dynamic::SharedObject<'link>],
+) -> Vec<&'link [u8]> {
+    if !gc.enabled || gc.keep_exported {
+        return Vec::new();
+    }
+    dsos.iter()
+        .flat_map(|dso| {
+            let refs = (dso.refs.iter())
+                .filter(|reference| reference.kind != bald_dynamic::DsoRefKind::Needed)
+                .map(|reference| reference.name);
+            dso.defs.keys().copied().chain(refs)
+        })
+        .collect()
+}
+
 fn gc_inputs<'a, 'link>(
     options: GcOptions<'a>,
     files: &'a [FileRef<'link>],
     resolution: &'a resolve_types::Resolution<'link>,
     discarded: &'a mut [Option<Vec<bool>>],
     undefined: &'a [String],
+    dynamic_names: &'a [&'link [u8]],
 ) -> bald_gc_mark::GcInputs<'a, 'link> {
     bald_gc_mark::GcInputs {
         files,
@@ -429,6 +465,7 @@ fn gc_inputs<'a, 'link>(
         entry: options.entry,
         undefined,
         keep_exported: options.keep_exported,
+        dynamic_names,
         version_script: options.version_script,
         start_stop_gc: options.start_stop_gc,
         script: options.script,

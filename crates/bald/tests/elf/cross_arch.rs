@@ -5,8 +5,8 @@
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_tools::{available, readelf, readelf_stdout};
 use bald_test_support_dynamic::elf_cross_dynamic::{
-    EXC_CPP, cross_cxx_exceptions, cross_dso_polymorphism, interpose_intra_dso_call,
-    nopie_dynamic_lazy_binding,
+    EXC_CPP, cross_cxx_exceptions, cross_dso_polymorphism, gc_keeps_definitions_dsos_reference,
+    interpose_intra_dso_call, nopie_dynamic_lazy_binding,
 };
 use bald_test_support_elf::elf_harness::{driver, write_file, x86_64_host};
 
@@ -165,4 +165,19 @@ fn nopie_dynamic_lazy_binding_riscv64() {
 #[test]
 fn cxx_exceptions_unwind_and_catch_riscv64() {
     on(RISCV64, cross_cxx_exceptions);
+}
+
+#[test]
+fn gc_keeps_definitions_dsos_reference_native() {
+    on(NATIVE, gc_keeps_definitions_dsos_reference);
+}
+
+#[test]
+fn gc_keeps_definitions_dsos_reference_aarch64() {
+    on(AARCH64, gc_keeps_definitions_dsos_reference);
+}
+
+#[test]
+fn gc_keeps_definitions_dsos_reference_riscv64() {
+    on(RISCV64, gc_keeps_definitions_dsos_reference);
 }

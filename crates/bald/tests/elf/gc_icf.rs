@@ -1195,3 +1195,68 @@ fn icf_target_fields_keep_registers_and_implicit_addends() {
         }
     }
 }
+
+#[test]
+fn gc_sections_keeps_definitions_shared_libraries_bind_to() {
+    if !x86_64_host() || !glibc_static_available() {
+        eprintln!("skipping: needs an x86-64 glibc host");
+        return;
+    }
+    // libc calls back into the executable's malloc/free, and lib.so calls
+    // hook(): nothing in the executable references either, yet the loader
+    // binds the libraries' references to them. They must survive
+    // --gc-sections and be exported at their real addresses.
+    let t = TestDir::new();
+    let lib = write_file(
+        &t,
+        "lib.c",
+        "int hook(void); int call_hook(void) { return hook(); }",
+    );
+    let so = t.path("libhook.so");
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&so)
+            .arg(&lib),
+        "gcc/bald -shared",
+    );
+    let main = write_file(
+        &t,
+        "main.c",
+        r#"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static char pool[1 << 16]; static size_t used; static int calls;
+void *malloc(size_t n) { calls++; void *p = pool + used; used += (n + 15) & ~15; return p; }
+void free(void *p) { (void)p; }
+void *calloc(size_t a, size_t b) { void *p = malloc(a * b); memset(p, 0, a * b); return p; }
+void *realloc(void *p, size_t n) { void *q = malloc(n); if (p) memcpy(q, p, n); return q; }
+int hook(void) { return 40; }
+int call_hook(void);
+int main(void) { char *s = strdup("hi"); printf("%s %d\n", s, calls > 0); return call_hook() + 2; }
+"#,
+    );
+    let exe = t.path("out");
+    let dir = t.path("").display().to_string();
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-O2", "-ffunction-sections", "-Wl,--gc-sections", "-o"])
+            .arg(&exe)
+            .arg(&main)
+            .args(["-L", &dir, "-lhook"])
+            .arg(format!("-Wl,-rpath,{dir}")),
+        "gcc/bald --gc-sections",
+    );
+    let res = run(&exe);
+    assert_eq!(String::from_utf8_lossy(&res.stdout), "hi 1\n");
+    assert_eq!(res.status.code(), Some(42));
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &exe);
+    for name in ["malloc", "free", "hook"] {
+        let line = dynsyms
+            .lines()
+            .find(|line| line.split_whitespace().last() == Some(name))
+            .unwrap_or_else(|| panic!("{name} not exported:\n{dynsyms}"));
+        assert!(!line.contains(" ABS "), "{name} exported absolute: {line}");
+    }
+}

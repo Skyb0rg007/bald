@@ -329,3 +329,55 @@ pub fn nopie_dynamic_lazy_binding(prefix: &str, qemu: &str, sysroot: &str) {
     );
     assert_eq!(res.status.code(), Some(0));
 }
+
+/// `--gc-sections` keeps an executable's definitions that only a shared
+/// library references: the loader binds the library's `hook` and `exe_var`
+/// to them although no executable relocation reaches their sections.
+pub fn gc_keeps_definitions_dsos_reference(prefix: &str, qemu: &str, sysroot: &str) {
+    let Some(gxx) = cross_gxx(prefix, qemu) else {
+        return;
+    };
+    let t = TestDir::new();
+    let bdir = bald_as_ld(&t);
+    let dir = t.dir.path();
+    cross_build(
+        &t,
+        &gxx,
+        &bdir,
+        (
+            "glib.cpp",
+            "extern \"C\" int hook(void); extern \"C\" int exe_var;\n\
+             extern \"C\" int call_hook(void){ return hook() + exe_var; }\n",
+        ),
+        "libgclib.so",
+        &["-O2", "-fPIC", "-shared"],
+        &[],
+    );
+    let exe = cross_build(
+        &t,
+        &gxx,
+        &bdir,
+        (
+            "gmain.cpp",
+            "#include <cstdio>\nextern \"C\" int call_hook(void);\n\
+             extern \"C\" int hook(void){ return 40; }\n\
+             extern \"C\" { int exe_var = 2; }\n\
+             int main(){ printf(\"r=%d\\n\", call_hook()); return 0; }\n",
+        ),
+        "gmain.out",
+        &[
+            "-O2",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-Wl,--gc-sections",
+        ],
+        &lib_args(dir, "gclib").each_ref().map(String::as_str),
+    );
+    let out = run_emulated(qemu, sysroot, &exe, dir);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "r=42\n",
+        "{prefix}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

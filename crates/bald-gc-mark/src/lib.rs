@@ -236,6 +236,33 @@ pub fn exported_section_roots(
         .collect()
 }
 
+/// An executable exports the default/protected definitions whose names an
+/// input shared library references or defines, as GNU ld, lld and mold do:
+/// the loader binds the library's references to them even when no input
+/// relocation reaches their sections.
+fn dynamic_reference_roots(
+    files: &[FileRef],
+    resolution: &Resolution,
+    names: &[&[u8]],
+) -> Vec<InputSectionId> {
+    names
+        .par_iter()
+        .filter_map(|name| {
+            let g = resolution.lookup(name)?;
+            let Definition::Section(r) = g.def else {
+                return None;
+            };
+            if !matches!(g.visibility(), 0 | 3) {
+                return None;
+            }
+            let obj = &files[r.file.index()];
+            let si = obj.sym_real_section(r.sym.index())?;
+            (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0)
+                .then_some(InputSectionId::new(r.file, si))
+        })
+        .collect()
+}
+
 /// Mark state carried across the staged (resolve-overlapped) gc:
 /// `gc_early` builds it at the phase2/merge boundary, `gc_drain` runs the
 /// fixpoint concurrently with `resolve_finish`, and `gc_finish` applies
@@ -759,6 +786,10 @@ pub struct GcInputs<'a, 'link> {
     pub entry: &'a str,
     pub undefined: &'a [String],
     pub keep_exported: bool,
+    /// Names input shared libraries reference or define. Without
+    /// `keep_exported`, the regular definitions of these are the exports
+    /// an executable must keep (`malloc` that libc calls back into).
+    pub dynamic_names: &'a [&'link [u8]],
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     /// `-z start-stop-gc`: `__start_`/`__stop_` references keep nothing.
     pub start_stop_gc: bool,
@@ -804,6 +835,7 @@ pub fn gc_finish<'link>(
         entry,
         undefined,
         keep_exported,
+        dynamic_names,
         version_script,
         start_stop_gc,
         script,
@@ -821,7 +853,7 @@ pub fn gc_finish<'link>(
     let mut late_roots: Vec<InputSectionId> = if keep_exported {
         exported_section_roots(files, resolution, version_script)
     } else {
-        Vec::new()
+        dynamic_reference_roots(files, resolution, dynamic_names)
     };
     if let Some(sc) = script {
         late_roots.extend(script_keep_roots(files, sc));
