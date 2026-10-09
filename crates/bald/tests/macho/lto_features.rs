@@ -857,7 +857,7 @@ fn chained_imports_preserve_wide_and_negative_addends() {
 
 #[test]
 fn thinlto_cache_and_retained_objects_support_incremental_debug_builds() {
-    use bald_test_support_base::lto::cache_snapshot;
+    use bald_test_support_lto::cache_snapshot;
     if !can_execute_macho() {
         return;
     }

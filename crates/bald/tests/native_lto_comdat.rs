@@ -2,7 +2,7 @@
 use bald_llvm_lto::Session;
 use bald_llvm_lto::native::NativeInput;
 use bald_llvm_lto_types::CompileOptions;
-use bald_test_support_base::lto::{HELPER_FILE_NAME, llvm_toolchain, native_helper};
+use bald_test_support_lto::{HELPER_FILE_NAME, helper::native_helper, llvm_toolchain};
 use bald_test_support_pe::pe::read_at_rva;
 use std::{
     path::{Path, PathBuf},
@@ -59,7 +59,9 @@ fn link(binary: &Path, objects: &[PathBuf], output: &Path, bald: bool) -> Comman
 
 #[test]
 fn native_lto_comdat_rules_match_emitted_coff() {
-    let helper = native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
+    let Some(helper) = native_helper(Path::new(env!("CARGO_BIN_EXE_bald"))) else {
+        return;
+    };
     let (bin, lib) = llvm_toolchain();
     let clang = bin.join("clang");
     let readobj = bin.join("llvm-readobj");

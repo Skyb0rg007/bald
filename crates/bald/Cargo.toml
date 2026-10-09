@@ -22,6 +22,7 @@ bald-test-support-dynamic = { path = "../bald-test-support-dynamic" }
 bald-test-support-elf = { path = "../bald-test-support-elf" }
 bald-test-support-macho = { path = "../bald-test-support-macho" }
 bald-test-support-pe = { path = "../bald-test-support-pe" }
+bald-test-support-lto = { path = "../bald-test-support-lto" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-wasm = { path = "../bald-wasm" }
 bald-args-common = { path = "../bald-args-common" }

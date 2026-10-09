@@ -116,22 +116,14 @@ if command -v rustup >/dev/null 2>&1; then
 fi
 
 # --- native LTO helper ----------------------------------------------------
-# Cargo does not build libbald-lto; without it native_lto_* fail with
-# "missing native LTO helper" and pe_options_debug cannot run LTO links.
-# native_lto_* load target/debug/libbald-lto.so; pe_options_debug needs the
-# versioned libbald-lto-NN.so beside the bald executable. `cargo clean`
-# removes both, so rerun these two commands after it.
-LLVM_CONFIG="$(command -v llvm-config-18 || command -v llvm-config || true)"
-LTO_DIR="${CARGO_TARGET_DIR:-$ROOT/target}/debug"
-if [ -n "$LLVM_CONFIG" ]; then
-    log "building native LTO helper with $LLVM_CONFIG"
-    { uv run --managed-python --no-project python "$ROOT/scripts/build-lto-adapter.py" \
-          --llvm-config "$LLVM_CONFIG" --output "$LTO_DIR/libbald-lto.so" \
-      && uv run --managed-python --no-project python "$ROOT/scripts/build-lto-adapter.py" \
-          --llvm-config "$LLVM_CONFIG" --install-dir "$LTO_DIR"; } \
-        || log "native LTO helper build failed (LTO tests will fail)"
+# Cargo does not build libbald-lto. The LTO tests build it on first use
+# (bald-test-support-lto runs scripts/build-lto-adapter.py with llvm-config,
+# or $LLVM_CONFIG, into the profile directory beside bald) and skip with a
+# "skipping:" line when no shared LLVM SDK is installed.
+if command -v llvm-config >/dev/null 2>&1 || command -v llvm-config-18 >/dev/null 2>&1; then
+    log "llvm-config found; LTO tests will build the native helper on demand"
 else
-    log "llvm-config not found; native LTO tests will fail"
+    log "llvm-config not found; native LTO tests will skip"
 fi
 
 # --- build mold (cmake/ninja, release) ------------------------------------

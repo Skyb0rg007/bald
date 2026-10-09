@@ -1,6 +1,7 @@
 //! 32-bit x86 (PE32) links in lld-link's style: SafeSEH, the PDB, delayed
 //! imports and LTO, each against what lld-link writes.
 
+use bald_test_support_lto::helper::native_helper;
 use bald_test_support_pe::pe::{P, has, pe_command, readobj, run};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -199,6 +200,10 @@ fn delayed_imports_and_lto() {
     );
     if let Some(code) = exit_code(&t, &image) {
         assert_eq!(code, 42);
+    }
+    // bald finds libLTO itself, and the helper beside its executable.
+    if native_helper(Path::new(env!("CARGO_BIN_EXE_bald"))).is_none() {
+        return;
     }
     // LLVM bitcode alone names the machine, and so the entry's decoration.
     let bitcode = t.cc_flags(TARGET, "lto.c", PROGRAM, &["-flto"]);

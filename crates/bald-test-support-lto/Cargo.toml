@@ -1,0 +1,9 @@
+[package]
+name = "bald-test-support-lto"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

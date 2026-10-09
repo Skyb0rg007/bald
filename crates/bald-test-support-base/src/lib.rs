@@ -5,7 +5,6 @@ pub mod elf_core;
 pub mod elf_libc;
 pub mod elf_tools;
 pub mod fs;
-pub mod lto;
 pub mod python;
 
 /// Locate the `bald` binary Cargo builds alongside its integration tests.

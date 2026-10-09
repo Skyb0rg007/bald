@@ -1,3 +1,8 @@
+//! Native LTO test support: the LLVM toolchain, and the shared helper bald
+//! loads beside libLTO, built on demand into the target directory.
+
+pub mod helper;
+
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -44,22 +49,10 @@ pub const HELPER_FILE_NAME: &str = if cfg!(windows) {
     "libbald-lto.so"
 };
 
-/// Require the helper built with the test lane's llvm-config toolchain.
-pub fn native_helper(binary: &Path) -> PathBuf {
-    let path = std::env::var_os("BALD_TEST_LTO_ADAPTER")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| binary.with_file_name(HELPER_FILE_NAME));
-    assert!(
-        path.is_file(),
-        "missing native LTO helper {}: run scripts/build-lto-adapter.py with the matching llvm-config and --output, or set BALD_TEST_LTO_ADAPTER",
-        path.display()
-    );
-    path
-}
-
 /// What `llvm-config <arg>` prints, trimmed.
 pub fn llvm_config(arg: &str) -> String {
-    let output = Command::new("llvm-config").arg(arg).output().unwrap();
+    let program = llvm_config_program().expect("no llvm-config on PATH");
+    let output = Command::new(program).arg(arg).output().unwrap();
     assert!(
         output.status.success(),
         "llvm-config {arg}: {}",
@@ -81,4 +74,24 @@ pub fn llvm_toolchain() -> (PathBuf, PathBuf) {
         })
     };
     (bin, lib)
+}
+
+/// The `llvm-config` the test lane uses: `$LLVM_CONFIG`, else `llvm-config`,
+/// else the newest versioned `llvm-config-N` on PATH.
+pub fn llvm_config_program() -> Option<OsString> {
+    let runs = |program: &OsString| {
+        Command::new(program)
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    };
+    std::env::var_os("LLVM_CONFIG")
+        .into_iter()
+        .chain(std::iter::once("llvm-config".into()))
+        .chain(
+            (14..=30)
+                .rev()
+                .map(|major| format!("llvm-config-{major}").into()),
+        )
+        .find(runs)
 }

@@ -4,7 +4,7 @@ use std::{
     process::{Command, Output},
 };
 
-use bald_test_support_base::lto::{HELPER_FILE_NAME, llvm_toolchain, native_helper};
+use bald_test_support_lto::{HELPER_FILE_NAME, helper::native_helper, llvm_toolchain};
 
 fn success(command: &mut Command) -> Output {
     let output = command.output().unwrap();
@@ -14,7 +14,9 @@ fn success(command: &mut Command) -> Output {
 
 #[test]
 fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
-    let worker = native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
+    let Some(worker) = native_helper(Path::new(env!("CARGO_BIN_EXE_bald"))) else {
+        return;
+    };
     let (bin, library) = llvm_toolchain();
     let sdk = cfg!(target_os = "macos").then(|| {
         String::from_utf8(success(Command::new("xcrun").arg("--show-sdk-path")).stdout)

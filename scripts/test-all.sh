@@ -85,7 +85,10 @@ cargo build --release --locked -p bald || exit 1
 echo
 
 echo "== required native LTO helper =="
+# The LTO tests build their helper into the profile directory on demand;
+# this copy serves the scripts. Here a missing LLVM fails instead of skipping.
 python3 scripts/build-lto-adapter.py || exit 1
+export BALD_REQUIRE_NATIVE_LTO=1
 echo
 
 echo "== Mach-O relocation verifier =="

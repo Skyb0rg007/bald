@@ -1,5 +1,5 @@
 use super::{link_log, pdbutil};
-use bald_test_support_base::lto::cache_snapshot;
+use bald_test_support_lto::{cache_snapshot, helper::helper_for_library};
 use bald_test_support_pe::pe::{
     P, assert_runs_42, pe_command, pe_section_bytes, read_u32, readobj, run, run_err, tools,
 };
@@ -23,7 +23,7 @@ fn library() -> Option<PathBuf> {
         ] {
             let p = dir.join(name);
             if p.is_file() {
-                return Some(p);
+                return with_helper(p);
             }
         }
     }
@@ -35,7 +35,7 @@ fn library() -> Option<PathBuf> {
             for name in ["LTO.dll", "../lib/libLTO.so", "../lib/libLTO.dylib"] {
                 let p = bin.join(name);
                 if p.is_file() {
-                    return Some(p);
+                    return with_helper(p);
                 }
             }
         }
@@ -44,7 +44,19 @@ fn library() -> Option<PathBuf> {
         std::env::var_os("BALD_REQUIRE_PE_LTO").is_none(),
         "required compiler libLTO unavailable"
     );
-    eprintln!("skipping PE LTO: no compiler libLTO on PATH");
+    eprintln!("skipping: PE LTO: no compiler libLTO on PATH");
+    None
+}
+/// `library`, once bald can find a helper for it.
+fn with_helper(library: PathBuf) -> Option<PathBuf> {
+    let bald = Path::new(env!("CARGO_BIN_EXE_bald"));
+    if helper_for_library(bald, &library) {
+        return Some(library);
+    }
+    assert!(
+        std::env::var_os("BALD_REQUIRE_PE_LTO").is_none(),
+        "required native LTO helper unavailable"
+    );
     None
 }
 fn cc(t: &P, stem: &str, source: &str, target: &str, mode: &str) -> PathBuf {

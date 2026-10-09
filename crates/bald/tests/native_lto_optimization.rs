@@ -1,5 +1,5 @@
 //! Check optimization and symbol retention together, using actual machine code.
-use bald_test_support_base::lto::{llvm_toolchain, native_helper};
+use bald_test_support_lto::{helper::native_helper, llvm_toolchain};
 use bald_test_support_pe::pe::read_at_rva;
 use std::{
     path::{Path, PathBuf},
@@ -33,7 +33,9 @@ fn exported(path: &Path, name: &str, bin: &Path) -> u64 {
 }
 #[test]
 fn selected_definitions_optimize_without_losing_native_roots() {
-    let helper = native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
+    let Some(helper) = native_helper(Path::new(env!("CARGO_BIN_EXE_bald"))) else {
+        return;
+    };
     let (bin, lib) = llvm_toolchain();
     let tmp = tempfile::tempdir().unwrap();
     let path = |s: &str| tmp.path().join(s);
@@ -140,7 +142,9 @@ fn selected_definitions_optimize_without_losing_native_roots() {
 
 #[test]
 fn macho_lto_preserves_only_selected_archive_members_and_recompiles_late_roots() {
-    let helper = native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
+    let Some(helper) = native_helper(Path::new(env!("CARGO_BIN_EXE_bald"))) else {
+        return;
+    };
     let (bin, lib) = llvm_toolchain();
     let tmp = tempfile::tempdir().unwrap();
     let path = |s: &str| tmp.path().join(s);
