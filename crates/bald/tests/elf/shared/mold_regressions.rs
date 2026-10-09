@@ -35,7 +35,11 @@ fn default_version_definition_binds_plain_and_explicit_references() {
     t.archive("libprovider.a", &[&provider], "rcs");
     let exe = t.link_ok(&["-u", "implementation", "--gc-sections"]);
     assert_eq!(run(&exe).status.code(), Some(14));
-    let so = t.link_ok(&["-shared", "-u", "implementation"]);
+    // A shared library must declare the version it defines (GNU ld, lld).
+    let script = t.path("v.map");
+    std::fs::write(&script, "V1 {};\n").unwrap();
+    let script = format!("--version-script={}", script.display());
+    let so = t.link_ok(&["-shared", "-u", "implementation", &script]);
     let symbols = readelf_ok(&["--dyn-syms"], &so);
     assert_eq!(
         symbols

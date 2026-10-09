@@ -95,3 +95,23 @@ fn no_undefined_version_accepts_names_defined_by_symver() {
     let error = link_versioned(&t, "missing.c", source, script, &flags).unwrap_err();
     assert!(error.contains("undefined symbol `foo`"), "{error}");
 }
+
+#[test]
+fn symver_definition_needs_a_declared_version() {
+    if !versioning_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let source = "int foo_v3(void) { return 3; }\n\
+        __asm__(\".symver foo_v3,foo@@VER_X\");\n\
+        int bar(void) { return 10; }\n";
+    // Neither a script lacking the node nor no script at all declares VER_X.
+    for (name, script) in [("node.c", "VER_1 { global: bar; };\n"), ("none.c", "")] {
+        let error = link_versioned(&t, name, source, script, &[]).unwrap_err();
+        assert!(
+            error.contains("version node not found for symbol foo@@VER_X"),
+            "{error}"
+        );
+    }
+}
+

@@ -259,6 +259,37 @@ pub fn scan_prepare(
         }
     }
 
+    // A shared library cannot define a version nothing declares: GNU ld
+    // ("version node not found") and lld both refuse `foo@VER` when no
+    // version-script node is named VER, script or no script.
+    if shared {
+        let declared = |version: &[u8]| {
+            version_script.is_some_and(|script| {
+                (script.nodes.iter())
+                    .any(|node| node.name.as_deref().map(str::as_bytes) == Some(version))
+            })
+        };
+        if let Some(&global) = (explicit_ver.iter())
+            .filter(|(_, (version, _))| !declared(version))
+            .map(|(global, _)| global)
+            .min()
+        {
+            let g = &resolution.globals[global.index()];
+            let file = match g.def {
+                Definition::Section(r) => files[r.file.index()].name,
+                _ => "<internal>",
+            };
+            return Err(bald_error::message(
+                bald_error::ErrorKind::MalformedInput,
+                format!(
+                    "{file}: version node not found for symbol {} (no version script node defines its version)",
+                    String::from_utf8_lossy(g.name)
+                ),
+            )
+            .into_anyhow());
+        }
+    }
+
     // --no-undefined-version: every EXACT name a version script mentions
     // must correspond to a defined symbol (globs are exempt — they may
     // match nothing). rustc passes this on every dylib it links.
