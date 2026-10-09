@@ -22,8 +22,12 @@ their own sections below.
 - Zero-copy mmap parsing; parallel phases; fused parallel copy and relocate
   into the output mmap.
 - Archives (GNU and thin) are extracted lazily by a reachability fixpoint, so
-  circular archive dependencies link without `--start-group`. `-L`/`-l`
-  search, `--whole-archive`, `--exclude-libs`.
+  circular archive dependencies link without `--start-group`. As in GNU ld
+  and lld, a reference extracts the first archive member (command-line, then
+  member order) that defines its symbol, even when a member another reference
+  pulled in later defines it too: a later weak definition loses to it, and a
+  later strong one is a duplicate. `-L`/`-l` search, `--whole-archive`,
+  `--exclude-libs`.
 - `--start-lib`/`--end-lib` treat objects like archive members (rustc's rlib
   convention); `--whole-archive` overrides them.
 - `-b binary` embeds a data file with `_binary_<name>_start`/`_end`/`_size`

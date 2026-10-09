@@ -785,6 +785,96 @@ void _start(void) {{ exit(value()); }}"
     assert_eq!(run(&exe).status.code(), Some(6));
 }
 
+/// Objects that reference `bar` before `foo`, for archive-order tests: the
+/// first object's reference is queued first.
+fn bar_then_foo_objects(t: &mut TestDir) {
+    t.compile(
+        "main.c",
+        &format!(
+            "{EXIT_HELPERS} extern int bar(void); extern int use_foo(void);
+void _start(void) {{ exit(bar() + use_foo()); }}"
+        ),
+        PLAIN,
+    );
+    t.compile(
+        "use_foo.c",
+        "extern int foo(void); int use_foo(void) { return foo(); }",
+        PLAIN,
+    );
+}
+
+#[test]
+fn earlier_archive_strong_definition_beats_later_weak_member() {
+    if !x86_64_host() {
+        return;
+    }
+    // `bar` extracts a member of the later archive that defines `foo`
+    // weakly. GNU ld and lld still extract the earlier archive's strong
+    // `foo` for the reference queued before that member arrived.
+    let mut t = TestDir::new();
+    bar_then_foo_objects(&mut t);
+    let strong = t.obj("foo3.c", "int foo(void) { return 3; }", PLAIN);
+    let weak = t.obj(
+        "foobarw.c",
+        "__attribute__((weak)) int foo(void) { return 2; } int bar(void) { return 20; }",
+        PLAIN,
+    );
+    t.archive("libf3.a", &[&strong], "rcs");
+    t.archive("libfbw.a", &[&weak], "rcs");
+    assert_eq!(run(&t.link_ok(&[])).status.code(), Some(23));
+
+    // In one archive, the strong member comes first too.
+    let mut t = TestDir::new();
+    bar_then_foo_objects(&mut t);
+    let strong = t.obj("foo3.c", "int foo(void) { return 3; }", PLAIN);
+    let weak = t.obj(
+        "foobarw.c",
+        "__attribute__((weak)) int foo(void) { return 2; } int bar(void) { return 20; }",
+        PLAIN,
+    );
+    t.archive("libone.a", &[&strong, &weak], "rcs");
+    assert_eq!(run(&t.link_ok(&[])).status.code(), Some(23));
+
+    // The weak member's archive first: it provides `foo`, as in GNU ld.
+    let mut t = TestDir::new();
+    bar_then_foo_objects(&mut t);
+    let weak = t.obj(
+        "foobarw.c",
+        "__attribute__((weak)) int foo(void) { return 2; } int bar(void) { return 20; }",
+        PLAIN,
+    );
+    let strong = t.obj("foo3.c", "int foo(void) { return 3; }", PLAIN);
+    t.archive("libfbw.a", &[&weak], "rcs");
+    t.archive("libf3.a", &[&strong], "rcs");
+    assert_eq!(run(&t.link_ok(&[])).status.code(), Some(22));
+}
+
+#[test]
+fn archive_members_defining_one_symbol_strongly_collide() {
+    if !x86_64_host() {
+        return;
+    }
+    // `foo` extracts libf3.a's member and `bar` libfb.a's, which defines
+    // `foo` again: GNU ld and lld report the duplicate.
+    let mut t = TestDir::new();
+    bar_then_foo_objects(&mut t);
+    let foo = t.obj("foo3.c", "int foo(void) { return 3; }", PLAIN);
+    let both = t.obj(
+        "foobar2.c",
+        "int foo(void) { return 2; } int bar(void) { return 20; }",
+        PLAIN,
+    );
+    t.archive("libf3.a", &[&foo], "rcs");
+    t.archive("libfb.a", &[&both], "rcs");
+    let (_, out) = t.link(&[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "linked a duplicate foo");
+    assert!(
+        stderr.contains("duplicate symbol: foo"),
+        "unexpected error: {stderr}"
+    );
+}
+
 #[test]
 fn common_symbol_upgraded_by_archive_definition() {
     if !x86_64_host() {

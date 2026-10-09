@@ -1,16 +1,20 @@
 //! The archive-extraction worklist drain.
 //!
-//! The drain pops queued undefined references in FIFO order and extracts the
-//! member providing each one whose symbol is still undefined. Its result is
-//! defined by that serial order: a reference is skipped when a member
-//! extracted before it already defines the symbol. Large queues are drained
-//! speculatively instead. Every entry of a segment is decided in parallel
-//! against the state at its start; because definition states only rise and
-//! members only become live, a skip stays a skip. The first entry whose
-//! symbol an earlier claimed member of the same segment defines is the first
-//! point where the serial drain could differ, so everything before it is
-//! committed and the drain resumes there. The live set, `--why-extract`
-//! records and extraction order are those of the serial drain.
+//! The drain pops queued undefined references in FIFO order. A reference is
+//! queued only while its symbol has no definition, and it extracts the first
+//! member providing the symbol unless that member is already live, even when
+//! a member extracted after the reference was queued defines the symbol
+//! since. GNU ld and lld behave this way: an earlier archive's strong
+//! definition beats a weak one, or collides with a strong one, that another
+//! reference pulled in from a later archive. Its result is defined by that
+//! serial order. Large queues are drained speculatively instead: whether a
+//! reference extracts depends only on which members are live, so a segment's
+//! first reference to each member that is not live claims it, exactly as
+//! serially. The claimed members' references are found against the state
+//! at the segment start, and those that a member claimed no later in the
+//! segment defines are dropped, as the serial drain never queues them. The
+//! live set, `--why-extract` records and extraction order are those of the
+//! serial drain.
 
 use anyhow::Result;
 use rayon::prelude::*;
@@ -182,15 +186,14 @@ where
     }
     let entry = queue[position];
     let (state, any_member, real_member) = entry.entry.state_and_members();
+    // A plain reference was queued while its symbol had no definition; one
+    // raised since does not stop it from extracting the first provider.
     let member = if entry.upgrade_common {
         if state != COMMON_DEF {
             return Ok(());
         }
         real_member
     } else {
-        if state != NO_DEF {
-            return Ok(());
-        }
         Some(any_member)
     };
     let Some(member) = member else {
@@ -297,7 +300,7 @@ fn on_drain_pool<R: Send>(pool: Option<&rayon::ThreadPool>, work: impl FnOnce() 
     }
 }
 
-/// Drain a prefix of `range` in parallel and return the next queue position.
+/// Drain `range` in parallel and return the next queue position.
 #[expect(clippy::too_many_arguments)]
 fn speculate<'a, 'link, 'table, M, R, E>(
     pool: Option<&rayon::ThreadPool>,
@@ -318,31 +321,35 @@ where
     E: FnMut(usize, Option<Cause<'link>>),
 {
     let head = range.start;
+    let end = range.end;
     let segment = &queue[range];
-    let (claimed, commit) = {
+    let claimed = {
         let live: &[bool] = live;
-        on_drain_pool(pool, || plan_segment(members, segment, live))
+        on_drain_pool(pool, || claim_segment(segment, live))
     };
-    let committed = &claimed[..claimed.partition_point(|&(offset, _)| offset < commit)];
-    for &(offset, member) in committed {
+    for &(offset, member) in &claimed {
         live[member] = true;
         on_extract(member, causes.get(head + offset).copied());
     }
     let live: &[bool] = live;
     let found = on_drain_pool(pool, || -> Result<Vec<_>> {
-        let raised: Vec<Result<()>> = committed
-            .par_iter()
-            .map(|&(_, member)| members(member).map_or(Ok(()), raise_definitions))
-            .collect();
-        raised.into_iter().collect::<Result<()>>()?;
-        Ok(committed
+        // References are found before any claimed member's definitions are
+        // raised, so each sees the state at the segment start.
+        let mut found: Vec<_> = claimed
             .par_iter()
             .map(|&(_, member)| {
                 members(member).map_or_else(Default::default, |symbols| {
                     references(symbols, rename, want_why, member, live)
                 })
             })
-            .collect())
+            .collect();
+        let raised: Vec<Result<()>> = claimed
+            .par_iter()
+            .map(|&(_, member)| members(member).map_or(Ok(()), raise_definitions))
+            .collect();
+        raised.into_iter().collect::<Result<()>>()?;
+        drop_defined_earlier(members, &claimed, &mut found, want_why);
+        Ok(found)
     })?;
     append_runs(
         pool,
@@ -356,7 +363,7 @@ where
             .iter()
             .map(|(_, member_causes)| member_causes.as_slice()),
     );
-    Ok(head + commit)
+    Ok(end)
 }
 
 /// Append runs in order, copying them into their reserved ranges in
@@ -396,60 +403,102 @@ fn append_runs<'r, T: Copy + Send + Sync + 'r>(
     unsafe { out.set_len(start + total) };
 }
 
-/// Claimed (offset, member) pairs of a segment, and the offset of its first
-/// reference the serial drain could decide differently.
-fn plan_segment<'a, 'link, 'table, M>(
-    members: &M,
-    segment: &[QueueEntry<'table>],
-    live: &[bool],
-) -> (Vec<(usize, usize)>, usize)
-where
-    'link: 'a,
-    'table: 'a,
-    M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>> + Sync,
-{
-    // Tentative extractions against the state at the segment start.
+/// Claimed (offset, member) pairs of a segment: the first reference to
+/// each member that is not live extracts it, as in the serial drain.
+fn claim_segment(segment: &[QueueEntry<'_>], live: &[bool]) -> Vec<(usize, usize)> {
     let tentative: Vec<(usize, usize)> = segment
         .par_iter()
         .enumerate()
         .with_min_len(1024)
         .filter_map(|(offset, entry)| {
-            let (state, any_member, _) = entry.entry.state_and_members();
-            (state == NO_DEF && !live[any_member.index()]).then_some((offset, any_member.index()))
+            let (_, any_member, _) = entry.entry.state_and_members();
+            (!live[any_member.index()]).then_some((offset, any_member.index()))
         })
         .collect();
-    // The first reference to each member claims it; later ones see it live.
     let mut seen = FxHashSet::default();
-    let claimed: Vec<(usize, usize)> = tentative
+    tentative
         .into_iter()
         .filter(|&(_, member)| seen.insert(member))
-        .collect();
-    let claim_of: FxHashMap<usize, usize> = claimed
-        .iter()
-        .map(|&(offset, _)| (segment[offset].entry.key(), offset))
-        .collect();
-    // The first claimed reference whose symbol an earlier claimed member
-    // defines: the serial drain would skip it.
-    let conflict = claimed
+        .collect()
+}
+
+/// Drop each claimed member's references to symbols that it, or a member
+/// claimed before it, defines: the serial drain raises those definitions
+/// before it scans the reference. `found` is in claim order, and only
+/// symbols whose state rose in this segment can be affected.
+fn drop_defined_earlier<'a, 'link, 'table, M>(
+    members: &M,
+    claimed: &[(usize, usize)],
+    found: &mut [(Vec<QueueEntry<'table>>, Vec<Cause<'link>>)],
+    want_why: bool,
+) where
+    'link: 'a,
+    'table: 'a,
+    M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>> + Sync,
+{
+    let risen: FxHashSet<usize> = found
         .par_iter()
-        .filter_map(|&(offset, member)| {
-            let (symbols, resolved) = members(member)?;
-            symbols
+        .flat_map_iter(|(entries, _)| {
+            entries
                 .iter()
-                .zip(resolved)
-                .filter(|(symbol, _)| {
-                    matches!(
-                        symbol,
-                        LazySym::Common(_) | LazySym::Def(_) | LazySym::StrongDef(_)
-                    )
-                })
-                .filter_map(|(_, entry)| claim_of.get(&(*entry)?.key()).copied())
-                .filter(|&claim| claim > offset)
-                .min()
+                .filter(|entry| entry.entry.state_and_members().0 != NO_DEF)
+                .map(|entry| entry.entry.key())
         })
-        .min();
-    let commit = conflict.unwrap_or(segment.len());
-    (claimed, commit)
+        .collect();
+    if risen.is_empty() {
+        return;
+    }
+    let first_definer: FxHashMap<usize, usize> = claimed
+        .par_iter()
+        .enumerate()
+        .fold(FxHashMap::default, |mut first, (position, &(_, member))| {
+            let Some((symbols, resolved)) = members(member) else {
+                return first;
+            };
+            for (symbol, entry) in symbols.iter().zip(resolved) {
+                if !matches!(
+                    symbol,
+                    LazySym::Common(_) | LazySym::Def(_) | LazySym::StrongDef(_)
+                ) {
+                    continue;
+                }
+                if let Some(entry) = entry
+                    && risen.contains(&entry.key())
+                {
+                    first
+                        .entry(entry.key())
+                        .and_modify(|earliest: &mut usize| *earliest = (*earliest).min(position))
+                        .or_insert(position);
+                }
+            }
+            first
+        })
+        .reduce(FxHashMap::default, |mut left, right| {
+            for (key, position) in right {
+                left.entry(key)
+                    .and_modify(|earliest| *earliest = (*earliest).min(position))
+                    .or_insert(position);
+            }
+            left
+        });
+    found
+        .par_iter_mut()
+        .enumerate()
+        .for_each(|(position, (entries, member_causes))| {
+            let kept = |entry: &QueueEntry<'_>| {
+                first_definer
+                    .get(&entry.entry.key())
+                    .is_none_or(|&definer| definer > position)
+            };
+            if want_why {
+                let mut index = 0;
+                member_causes.retain(|_| {
+                    index += 1;
+                    kept(&entries[index - 1])
+                });
+            }
+            entries.retain(kept);
+        });
 }
 
 #[cold]

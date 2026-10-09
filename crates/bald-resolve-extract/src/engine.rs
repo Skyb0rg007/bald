@@ -107,6 +107,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         live,
     };
     seed_command_line(storage, name_hash_keys, undefined, want_why, &mut worklist);
+    let command_line_seeds = worklist.queue.len();
     let file_seeds = collect_eager_seeds(
         name_hash_keys,
         files,
@@ -121,6 +122,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         &mut worklist.queue,
         &mut worklist.causes,
     );
+    drop_defined_command_line_seeds(&mut worklist, command_line_seeds, want_why);
     drain_with_pipeline(
         storage,
         files,
@@ -195,6 +197,31 @@ fn seed_command_line<'link>(
         if want_why {
             worklist.causes.push((name, WhyReferrer::CommandLine));
         }
+    }
+}
+
+/// Drop command-line roots that an input defines. The drain extracts for
+/// every queued plain reference, so a root needs a provider only if no
+/// input defines its name, as for an object's references.
+fn drop_defined_command_line_seeds(worklist: &mut Worklist<'_, '_>, count: usize, want_why: bool) {
+    let keep: Vec<bool> = worklist.queue[..count]
+        .iter()
+        .map(|entry| entry.entry.state_and_members().0 == NO_DEF)
+        .collect();
+    if keep.iter().all(|&kept| kept) {
+        return;
+    }
+    let mut index = 0;
+    worklist.queue.retain(|_| {
+        index += 1;
+        keep.get(index - 1).copied().unwrap_or(true)
+    });
+    if want_why {
+        let mut index = 0;
+        worklist.causes.retain(|_| {
+            index += 1;
+            keep.get(index - 1).copied().unwrap_or(true)
+        });
     }
 }
 
