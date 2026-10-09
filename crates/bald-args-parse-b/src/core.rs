@@ -128,15 +128,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // Linker emulation. bald infers the target from the input objects,
         // so -m is only checked against the arches it supports (in either
         // the `-m <emu>` or joined `-m<emu>` spelling).
-        "-m" => {
-            let emulation = next("-m")?;
-            state.optimization.emulation_big_endian = check_emulation(emulation)?;
-            state.optimization.arm.bare_metal = matches!(emulation, "armelf" | "armelfb");
-        }
-        s if s.starts_with("-m") && s.len() > 2 => {
-            state.optimization.emulation_big_endian = check_emulation(&s[2..])?;
-            state.optimization.arm.bare_metal = matches!(&s[2..], "armelf" | "armelfb");
-        }
+        "-m" => emulation(&mut state, next("-m")?)?,
+        s if s.starts_with("-m") && s.len() > 2 => emulation(&mut state, &s[2..])?,
         "-z" => handle_z(next("-z")?, &mut state.elf_link.z)?,
         // Glued -z form (`-znoexecstack`) some drivers emit.
         s if s.starts_with("-z") && s.len() > 2 => {
@@ -284,4 +277,17 @@ fn opt_level(level: &str) -> Result<u8> {
         .parse::<u64>()
         .map(|level| level.min(3) as u8)
         .map_err(|_| anyhow::anyhow!("-O: expected a number, got {level:?}"))
+}
+
+/// `-m`: check the emulation, and take a PE one's machine (i386 or AMD64),
+/// which decides i386 name decoration and which libraries a search accepts.
+fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
+    state.optimization.emulation_big_endian = check_emulation(emulation)?;
+    state.optimization.arm.bare_metal = matches!(emulation, "armelf" | "armelfb");
+    match emulation {
+        "i386pe" => state.pe.machine = Some(0x014c),
+        "i386pep" => state.pe.machine = Some(0x8664),
+        _ => {}
+    }
+    Ok(())
 }

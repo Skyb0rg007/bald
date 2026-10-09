@@ -1083,3 +1083,86 @@ fn mingw_i386_references_take_the_stdcall_fixup() {
     let (ok, stderr) = link("-Wl,--disable-stdcall-fixup");
     assert!(!ok && stderr.contains("undefined symbol"), "{stderr}");
 }
+
+/// A GNU-style library search skips a library for the other machine, as
+/// GNU ld does ("skipping incompatible"), and an i386 link knows it is one
+/// from `-m i386pe` or its archives alone, and names its entry so.
+#[test]
+fn mingw_library_search_skips_other_machines() {
+    if cfg!(not(windows)) && Command::new("wine").arg("--version").output().is_err() {
+        eprintln!("skipping: no PE runner");
+        return;
+    }
+    let have = |gcc: &str| Command::new(gcc).arg("--version").output().is_ok();
+    if !have("x86_64-w64-mingw32-gcc") || !have("i686-w64-mingw32-gcc") {
+        eprintln!("skipping: mingw-w64 not installed");
+        return;
+    }
+    let t = P::new();
+    std::fs::write(t.path("foo.c"), "int foo(void) { return 7; }\n").unwrap();
+    std::fs::write(
+        t.path("main.c"),
+        "int foo(void);\nint main(void) { return foo(); }\n",
+    )
+    .unwrap();
+    std::fs::write(t.path("crt.c"), "int mainCRTStartup(void) { return 5; }\n").unwrap();
+    for (arch, other) in [("x86_64", "i686"), ("i686", "x86_64")] {
+        for (cc, dir) in [(arch, "own"), (other, "other")] {
+            let dir = t.path(&format!("{arch}-{dir}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            run(Command::new(format!("{cc}-w64-mingw32-gcc"))
+                .current_dir(&dir)
+                .args(["-c", "../foo.c"]));
+            run(Command::new(format!("{cc}-w64-mingw32-ar"))
+                .current_dir(&dir)
+                .args(["rcs", "libfoo.a", "foo.o"]));
+        }
+        let gcc = format!("{arch}-w64-mingw32-gcc");
+        run(Command::new(&gcc)
+            .current_dir(t.dir.path())
+            .args(["-c", "main.c"]));
+        let exe = format!("{arch}.exe");
+        let out = gcc_bald_command(
+            &gcc,
+            t.dir.path(),
+            &[
+                "main.o",
+                &format!("-L{arch}-other"),
+                &format!("-L{arch}-own"),
+                "-lfoo",
+                "-o",
+                &exe,
+            ],
+        )
+        .output()
+        .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{arch}: {stderr}");
+        assert!(stderr.contains("skipping incompatible"), "{arch}: {stderr}");
+        let code = pe_command(&t.path(&exe))
+            .expect("PE runner")
+            .env("WINEPREFIX", t.path("wineprefix"))
+            .current_dir(t.dir.path())
+            .status()
+            .unwrap()
+            .code();
+        assert_eq!(code, Some(7), "{arch}");
+    }
+    // The entry of an i386 link of an archive alone is `_mainCRTStartup`.
+    run(Command::new("i686-w64-mingw32-gcc")
+        .current_dir(t.dir.path())
+        .args(["-c", "crt.c"]));
+    run(Command::new("i686-w64-mingw32-ar")
+        .current_dir(t.dir.path())
+        .args(["rcs", "libcrt.a", "crt.o"]));
+    run(Command::new(bald_executable())
+        .current_dir(t.dir.path())
+        .args(["-o", "crt.exe", "libcrt.a"]));
+    let code = pe_command(&t.path("crt.exe"))
+        .expect("PE runner")
+        .env("WINEPREFIX", t.path("wineprefix"))
+        .status()
+        .unwrap()
+        .code();
+    assert_eq!(code, Some(5));
+}

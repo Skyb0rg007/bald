@@ -55,6 +55,7 @@ pub fn load<'link>(
     if !dll && (pe_args.output_def.is_some() || pe_args.export_all_symbols) {
         bail!("--output-def and --export-all-symbols require -shared/--dll");
     }
+    let mut warnings = Vec::new();
     let side_outputs = request.side_outputs();
     for (i, side) in side_outputs.iter().enumerate() {
         if side.as_path() == output {
@@ -148,10 +149,22 @@ pub fn load<'link>(
                         format!("lib{name}.lib"),
                     ],
                 };
+                // GNU ld skips a library for another machine and searches on.
+                let machine = pe_args.machine.filter(|_| !pe_args.lld_link);
                 let found = lib_dirs.iter().find_map(|d| {
                     for cand in &candidates {
                         let p = d.join(cand);
                         if bald_input_probe::exists(input_context.cache_recorder(), &p) {
+                            if machine.is_some_and(|machine| {
+                                library_file_machine(&input_context.resolve(&p))
+                                    .is_some_and(|found| found != machine)
+                            }) {
+                                warnings.push(format!(
+                                    "skipping incompatible {} when searching for -l{name}",
+                                    p.display()
+                                ));
+                                continue;
+                            }
                             return Some(p);
                         }
                     }
@@ -238,8 +251,8 @@ pub fn load<'link>(
     // spelled so (see `i386_entry`).
     let mut i386 = pe_args.machine == Some(bald_coff_types::IMAGE_FILE_MACHINE_I386)
         || datas.iter().any(|data| {
-            bald_coff::is_coff(data)
-                && data.get(..2) == Some(&bald_coff_types::IMAGE_FILE_MACHINE_I386.to_le_bytes())
+            (bald_coff::is_coff(data) || coff_archive::is_archive(data))
+                && library_data_machine(data) == Some(bald_coff_types::IMAGE_FILE_MACHINE_I386)
         });
     if i386 && !pe_args.no_entry {
         entry = i386_entry(&entry, requested_entry == "_start", dll, pe_args.lld_link);
@@ -506,7 +519,6 @@ pub fn load<'link>(
         .collect();
 
     // GNU ld warns of each fixup unless asked for them.
-    let mut warnings = Vec::new();
     if pe_args.stdcall.fixup_warnings && !stdcall_fixups.made.is_empty() {
         for (name, target) in &stdcall_fixups.made {
             warnings.push(format!("resolving {name} by linking to {target}"));
@@ -535,6 +547,66 @@ pub fn load<'link>(
         },
         compact_arena,
     ))
+}
+
+/// The machine of the first object a library holds, as GNU ld judges a
+/// library's compatibility: `u16::MAX` for ELF, `None` when unknown (LLVM
+/// bitcode, a linker script, no object, unreadable). `read` fills a buffer
+/// from an offset in the library.
+fn library_machine(mut read: impl FnMut(u64, &mut [u8]) -> Option<()>) -> Option<u16> {
+    let machine = |head: &[u8; 8]| {
+        let machine = match head {
+            [0x7f, b'E', b'L', b'F', ..] => return Some(u16::MAX),
+            // A short import or a bigobj names its machine after its signature.
+            [0, 0, 0xff, 0xff, _, _, low, high] | [low, high, ..] => {
+                u16::from_le_bytes([*low, *high])
+            }
+        };
+        // i386, ARMNT, AMD64, ARM64.
+        matches!(machine, 0x014c | 0x01c4 | 0x8664 | 0xaa64).then_some(machine)
+    };
+    let mut head = [0; 8];
+    read(0, &mut head)?;
+    if &head != b"!<arch>\n" {
+        return machine(&head);
+    }
+    let mut at = 8;
+    // Past the symbol indexes and the long-name table, if any.
+    for _ in 0..4 {
+        let mut header = [0; 60];
+        read(at, &mut header)?;
+        let name = std::str::from_utf8(&header[..16]).ok()?.trim_end();
+        let size: u64 = std::str::from_utf8(&header[48..58])
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        if !matches!(name, "/" | "//" | "/SYM64/") && !name.starts_with("__.SYMDEF") {
+            read(at + 60, &mut head)?;
+            return machine(&head);
+        }
+        at += 60 + size + (size & 1);
+    }
+    None
+}
+
+/// `library_machine` of the file at `path`, reading only what it needs.
+fn library_file_machine(path: &std::path::Path) -> Option<u16> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    library_machine(|at, buffer| {
+        file.seek(SeekFrom::Start(at)).ok()?;
+        file.read_exact(buffer).ok()
+    })
+}
+
+/// `library_machine` of a library in memory.
+fn library_data_machine(data: &[u8]) -> Option<u16> {
+    library_machine(|at, buffer| {
+        let at = usize::try_from(at).ok()?;
+        buffer.copy_from_slice(data.get(at..at.checked_add(buffer.len())?)?);
+        Some(())
+    })
 }
 
 /// Whether `main`, `wmain`, `WinMain` and `wWinMain` are defined, eagerly or
