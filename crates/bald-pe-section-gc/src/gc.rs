@@ -124,9 +124,15 @@ pub fn retain_reachable<'a>(
     phase: &mut dyn FnMut(&str),
 ) -> Result<Definitions<'a>> {
     // COMDAT selection propagates winners to associative metadata too.
-    // Debug records must never keep code or data alive through their relocations.
-    for (object, selected) in objects.iter().zip(kept.iter_mut()) {
+    // Debug records must never keep code or data alive through their
+    // relocations. Kept DWARF stays as selected, as GNU ld keeps debug
+    // sections whatever it collects.
+    let mut dwarf = Vec::new();
+    for (oi, (object, selected)) in objects.iter().zip(kept.iter_mut()).enumerate() {
         for (index, selected) in selected.iter_mut().enumerate() {
+            if *selected && object.is_kept_dwarf(index) {
+                dwarf.push(InputSectionRef::from_indices_unchecked(oi, index));
+            }
             *selected &= !object.is_droppable_section(index);
         }
     }
@@ -378,6 +384,9 @@ pub fn retain_reachable<'a>(
         for (kept, live) in kept.iter_mut().zip(live) {
             *kept &= live;
         }
+    }
+    for section in dwarf {
+        kept[section.object().index()][section.section().index()] = true;
     }
     Ok(bindings.definitions)
 }

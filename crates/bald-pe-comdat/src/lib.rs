@@ -453,8 +453,9 @@ fn resolve_comdat_associations(
     roles: &[Option<Comdat<'_>>],
     kept: &mut [bool],
 ) -> Result<()> {
+    // Kept DWARF goes the way of its COMDAT, as GNU ld's linkonce does.
     for (section, keep) in kept.iter_mut().enumerate() {
-        if object.is_droppable_section(section) {
+        if object.is_droppable_section(section) && !object.is_kept_dwarf(section) {
             *keep = false;
         }
     }

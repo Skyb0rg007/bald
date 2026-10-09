@@ -1166,3 +1166,59 @@ fn mingw_library_search_skips_other_machines() {
         .code();
     assert_eq!(code, Some(5));
 }
+
+/// A C++ inline function's `.debug_frame$<name>` is a COMDAT like its code:
+/// the copies that lose selection go with it, as GNU ld drops them, rather
+/// than leaving duplicate FDEs for address zero.
+#[test]
+fn mingw_dwarf_of_discarded_comdats_is_dropped() {
+    let gxx = "x86_64-w64-mingw32-g++";
+    let objdump = "x86_64-w64-mingw32-objdump";
+    let have = |tool: &str| Command::new(tool).arg("--version").output().is_ok();
+    if !have(gxx) || !have(objdump) {
+        eprintln!("skipping: x86_64 mingw-w64 not installed");
+        return;
+    }
+    let t = P::new();
+    std::fs::write(
+        t.path("a.cc"),
+        "inline int f(int x) { return x * 3; }\nint a(int x) { return f(x); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("b.cc"),
+        "inline int f(int x) { return x * 3; }\nint b(int x) { return f(x); }\n\
+         int a(int);\nint main() { return a(1) + b(2); }\n",
+    )
+    .unwrap();
+    run(Command::new(gxx)
+        .current_dir(t.dir.path())
+        .args(["-g", "-O0", "-c", "a.cc", "b.cc"]));
+    let frames = |image: &str| {
+        let out = run(Command::new(objdump)
+            .arg("--dwarf=frames")
+            .arg(t.path(image)));
+        let fdes: Vec<String> = out
+            .lines()
+            .filter(|line| line.contains(" FDE "))
+            .map(|line| line.split("pc=").nth(1).unwrap_or("").to_owned())
+            .collect();
+        fdes
+    };
+    for gc in [&[][..], &["-Wl,--gc-sections"]] {
+        let mut args = vec!["-g", "a.o", "b.o"];
+        args.extend_from_slice(gc);
+        let mut ours = args.clone();
+        ours.extend(["-o", "bald.exe"]);
+        gcc_link_with_bald(gxx, t.dir.path(), &ours);
+        let mut theirs = args.clone();
+        theirs.extend(["-o", "ld.exe"]);
+        run(Command::new(gxx).current_dir(t.dir.path()).args(&theirs));
+        let (ours, theirs) = (frames("bald.exe"), frames("ld.exe"));
+        assert_eq!(ours.len(), theirs.len(), "{gc:?}: {ours:?}");
+        assert!(
+            !ours.iter().any(|pc| pc.starts_with("0000000000000000")),
+            "{gc:?}: {ours:?}"
+        );
+    }
+}

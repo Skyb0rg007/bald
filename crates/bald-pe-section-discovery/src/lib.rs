@@ -39,7 +39,7 @@ pub fn discover<'a>(
             let mut contributions = Vec::new();
             let mut pl = vec![Placement::default(); o.sections.len()];
             for (si, sh) in o.sections.iter().enumerate() {
-                if (o.is_droppable_section(si) || !comdat_kept[oi][si]) && !o.is_kept_dwarf(si) {
+                if o.is_droppable_section(si) && !o.is_kept_dwarf(si) || !comdat_kept[oi][si] {
                     pl[si].dropped = true;
                     continue;
                 }
