@@ -648,13 +648,16 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if let Some(index) = lma_region
             && !nobits
         {
-            self.regions[index].cursor = lma + size;
+            self.regions[index].cursor = lma.saturating_add(size);
             region_fits(&self.regions[index], &self.outsecs[section].name)?;
         }
         self.current_region = vma_region;
         if let Some(index) = vma_region {
             let region = &self.regions[index];
-            if address < region.origin || address > region.origin + region.length {
+            // As ld checks it, by distance from the origin: a region may end
+            // at the very top of the address space, where origin + length
+            // does not fit in 64 bits.
+            if address < region.origin || address - region.origin > region.length {
                 return Err(bald_error::invalid_invocation(format!(
                     "linker script: address {address:#x} of section `{}' is not within region `{}'",
                     String::from_utf8_lossy(&self.outsecs[section].name),
@@ -663,7 +666,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }
             // `.tbss` takes no address space, in its region as anywhere.
             if !is_tbss(&self.outsecs[section]) {
-                self.regions[index].cursor = self.regions[index].cursor.max(address + size);
+                let end = address.saturating_add(size);
+                self.regions[index].cursor = self.regions[index].cursor.max(end);
             }
             region_fits(&self.regions[index], &self.outsecs[section].name)?;
         }

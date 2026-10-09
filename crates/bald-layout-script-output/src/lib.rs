@@ -267,13 +267,15 @@ pub fn symbol_free_data_writes(
 /// A region that has been spent past its LENGTH is an error where the
 /// script wrote it, not an overlap discovered when the image is flashed.
 pub fn region_fits(r: &Region, section: &[u8]) -> Result<()> {
-    if r.cursor > r.origin + r.length {
+    // In 128 bits: a region may end at the very top of the address space.
+    let end = u128::from(r.origin) + u128::from(r.length);
+    if u128::from(r.cursor) > end {
         return Err(bald_error::invalid_invocation(format!(
             "linker script: section `{}' will not fit in region `{}': \
              overflowed by {} bytes",
             String::from_utf8_lossy(section),
             r.name,
-            r.cursor - (r.origin + r.length)
+            u128::from(r.cursor) - end
         )));
     }
     Ok(())

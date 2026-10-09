@@ -141,3 +141,42 @@ fn alignments_round_as_ld_rounds_them() {
         [1, 16, 16, 1, 1, 8]
     );
 }
+
+/// A MEMORY region may end at the very top of the 64-bit address space, or
+/// span all of it: origin + length overflowing 64 bits is no overflow of
+/// the region. One that really is too small still is.
+#[test]
+fn memory_regions_may_reach_the_top_of_the_address_space() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    for (i, (origin, length)) in [
+        (0xffff_ffff_8000_0000u64, 0x8000_0000u64),
+        (0x1000, u64::MAX),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let exe = link_ok(
+            &t,
+            &format!("top{i}"),
+            &format!(
+                "MEMORY {{ m (rwx) : ORIGIN = {origin:#x}, LENGTH = {length:#x} }}\n\
+                 SECTIONS {{ .text : {{ *(.text) }} > m .data : {{ *(.data) }} > m }}\n"
+            ),
+            &[],
+        );
+        let secs = section_table(&exe);
+        assert_eq!(secs.iter().find(|s| s.0 == ".text").unwrap().1, origin);
+    }
+    let error = link_err(
+        &t,
+        "small",
+        "MEMORY { m (rwx) : ORIGIN = 0xffffffff80000000, LENGTH = 0x10 }\n\
+         SECTIONS { .text : { *(.text) } > m .data : { *(.data) . += 0x20; } > m }\n",
+        &[],
+    );
+    assert!(error.contains("will not fit in region"), "{error}");
+}
