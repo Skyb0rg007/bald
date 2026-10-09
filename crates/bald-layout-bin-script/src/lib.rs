@@ -254,9 +254,9 @@ pub fn replay_script_section(
             // Against the ABSOLUTE address: the script asked for a boundary
             // in the image, not for one relative to wherever the section
             // happened to land.
+            // Any multiple, as ld rounds: `. = ALIGN(12)` lands on one of 12.
             ScriptItem::Align(n) => {
-                let n = n.max(1);
-                let to = align_up(sec_addr + rel, n) - sec_addr;
+                let to = bald_script_expr::eval::align_n(sec_addr + rel, n) - sec_addr;
                 pad(rel, to, &fill, &mut out);
                 rel = to;
             }
@@ -639,18 +639,23 @@ pub fn apply_script_order(
         if os.noload {
             outsecs.secs[idx.index()].sh_type = SHT_NOBITS;
         }
+        // SUBALIGN and `: ALIGN(n)` are alignments, which ld rounds up to a
+        // power of two: SUBALIGN(12) aligns every input to 16.
         let subalign = match &os.subalign {
-            Some(e) => Some(
+            Some(e) => Some(power_of_two(
                 bald_script_expr::eval(e, &cenv)
                     .map_err(|e| anyhow::anyhow!("{}: SUBALIGN: {e}", os.name))?,
-            ),
+            )),
             None => None,
         };
         let mut sec_align = outsecs.secs[idx.index()].align;
-        // `: ALIGN(n)` raises the output section's own alignment.
-        for e in os.alignments() {
+        // `: ALIGN(n)` raises the output section's own alignment. The
+        // `.name ALIGN(n) :` spelling only rounds the address, as in ld,
+        // unless an INSERT script's ordinary layout has nothing else to go by.
+        let declared = os.align.iter().chain(os.alignments().filter(|_| insert_mode));
+        for e in declared {
             if let Ok(a) = bald_script_expr::eval(e, &cenv) {
-                sec_align = sec_align.max(a.max(1));
+                sec_align = sec_align.max(power_of_two(a));
             }
         }
         // Body commands plus everything its specs claimed: one allocation.
@@ -680,7 +685,7 @@ pub fn apply_script_order(
                         // real address — and raising it there would move a
                         // section the script placed by hand.
                         if insert_mode {
-                            sec_align = sec_align.max(n.max(1));
+                            sec_align = sec_align.max(power_of_two(n));
                         }
                     }
                     Some(bald_script_expr::DotStep::Advance(n)) => {
@@ -781,6 +786,12 @@ pub fn apply_script_order(
     }
     order_link_order_items(files, link_order_inputs, &mut plans)?;
     Ok(plans)
+}
+
+/// An alignment a script asked for, as ld takes it: rounded up to a power
+/// of two, with 0 meaning none.
+pub fn power_of_two(n: u64) -> u64 {
+    n.max(1).checked_next_power_of_two().unwrap_or(1 << 63)
 }
 
 /// Put a script section's SHF_LINK_ORDER inputs in the order of the sections

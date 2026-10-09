@@ -50,7 +50,7 @@ struct Evaluator<'a> {
 
 /// GNU ld's rounding, which takes any alignment, not only powers of two,
 /// in its wrapping arithmetic.
-fn align_n(value: u64, align: u64) -> u64 {
+pub fn align_n(value: u64, align: u64) -> u64 {
     if align <= 1 {
         return value;
     }

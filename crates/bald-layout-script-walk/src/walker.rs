@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 
 use anyhow::Result;
 use bald_arithmetic::align_up_pow2 as align_up;
+use bald_layout_bin_script::power_of_two;
 use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
@@ -333,7 +334,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             // ld's section alignment is the `: ALIGN(n)` after the colon; a
             // `.name ALIGN(n) :` is an address, evaluated above.
             if let Some(expression) = &output.align {
-                declared_align = self.eval(expression, self.dot)?.max(1);
+                declared_align = power_of_two(self.eval(expression, self.dot)?);
             }
             align = align.max(declared_align);
             self.outsecs[section].align = align;
@@ -363,7 +364,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             && output.addr.is_some()
         {
             align = match &output.align {
-                Some(expression) => self.eval(expression, self.dot)?.max(1),
+                Some(expression) => power_of_two(self.eval(expression, self.dot)?),
                 None => 1,
             };
         }

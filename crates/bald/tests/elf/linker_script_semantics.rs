@@ -4,8 +4,8 @@
 //! symbols mean, checked against GNU ld's answers.
 
 use bald_test_support_base::elf_core::TestDir;
-use bald_test_support_elf::elf_harness::{write_file, x86_64_host};
-use bald_test_support_elf::elf_script::symbol_value;
+use bald_test_support_elf::elf_harness::{readelf_ok, write_file, x86_64_host};
+use bald_test_support_elf::elf_script::{section_table, symbol_value};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -102,4 +102,42 @@ fn provides_read_by_the_script_are_defined() {
         &[],
     );
     assert!(error.contains("undefined symbol `nosuch`"), "{error}");
+}
+
+/// `ALIGN(n)` rounds to any multiple of n, while an alignment — SUBALIGN or
+/// `: ALIGN(n)` after the colon — is rounded up to a power of two, and an
+/// address `.name ALIGN(n) :` moves the section without raising its
+/// sh_addralign. The values are GNU ld's.
+#[test]
+fn alignments_round_as_ld_rounds_them() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let exe = link_ok(
+        &t,
+        "align",
+        "SECTIONS { . = 0x1000; .text : { *(.text) . = ALIGN(12); x = .; }\n\
+         .data : ALIGN(12) { *(.data) } .rodata : SUBALIGN(12) { *(.rodata) }\n\
+         .bss ALIGN(12) : { *(.bss) } .r2 ALIGN(16) : { *(.r2) . += 1; }\n\
+         .r3 : ALIGN(5) { . += 1; } }\n",
+        &[],
+    );
+    assert_eq!(sym(&exe, "x"), 0x1008);
+    let secs = section_table(&exe);
+    let addr = |name: &str| secs.iter().find(|s| s.0 == name).unwrap().1;
+    assert_eq!(
+        [".text", ".data", ".rodata", ".bss", ".r2", ".r3"].map(addr),
+        [0x1000, 0x1010, 0x1020, 0x102c, 0x1040, 0x1048]
+    );
+    let aligns = readelf_ok(&["-SW"], &exe);
+    let align = |name: &str| -> u64 {
+        let line = aligns.lines().find(|l| l.contains(&format!(" {name} "))).unwrap();
+        line.split_whitespace().last().unwrap().parse().unwrap()
+    };
+    assert_eq!(
+        [".text", ".data", ".rodata", ".bss", ".r2", ".r3"].map(align),
+        [1, 16, 16, 1, 1, 8]
+    );
 }
