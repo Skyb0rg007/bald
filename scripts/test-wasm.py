@@ -3106,6 +3106,26 @@ counter:
                 self.assertIn(b'\xfe\xff\xff\xff', sections[0]['.debug_loc'])
             self.assertIn(b'\xff\xff\xff\xff', sections[0]['.debug_line'])
 
+    def test_debug_tls_variable_locations(self):
+        # Like wasm-ld, DWARF locates a TLS variable relative to __tls_base
+        # with shared memory. Without it neither linker defines __tls_base,
+        # so the debug-only global reference gets the -1 tombstone.
+        source = '_Thread_local int tv = 3; int pad[64] = {1}; int run(void){ return tv + pad[0]; }'
+        for flags, link_flags in [(['-matomics', '-mbulk-memory'], ['--shared-memory', '--max-memory=131072']), ([], [])]:
+            obj = self.obj('dbgtls', source, '-g', *flags)
+            locations = []
+            for linker in [BINARY, LLD]:
+                out = self.link([obj], '--export=run', *link_flags, linker=linker)
+                dump = run('llvm-dwarfdump', '--name=tv', out).stdout
+                locations.append(re.search(r'DW_AT_location\s+\((.*)\)', dump).group(1))
+            if link_flags:
+                # bald numbers its synthetic globals differently; compare the address.
+                self.assertEqual(locations[0].split(', ', 1)[1], locations[1].split(', ', 1)[1])
+                self.assertIn('DW_OP_addr 0x0,', locations[0])
+            else:
+                self.assertEqual(locations[0].split(', ')[0], locations[1].split(', ')[0])
+                self.assertIn('0x3 0xffffffff,', locations[0])
+
     def test_debug_type_unit_comdat_sections(self):
         # -fdebug-types-section puts each type unit in a COMDAT custom
         # section; only the first copy of a type unit is kept.

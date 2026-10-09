@@ -110,16 +110,19 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                 // symbols get the section's tombstone, or their addend when
                 // it has none. wasm-ld always defines its synthetic globals;
                 // bald creates them on first use, so a debug-only reference
-                // (a frame base) keeps its addend, wasm-ld's index 0.
+                // (a frame base) keeps its addend, wasm-ld's index 0. Without
+                // shared memory neither linker defines __tls_base, so its
+                // references get the tombstone.
                 (None, Some(tombstone)) => {
                     let synthetic = target.is_some_and(|t| {
                         let symbol = &objects[t.0].symbols[t.1];
                         symbol.kind == 2
                             && symbol.undefined()
-                            && matches!(
-                                symbol.name,
-                                "__stack_pointer" | "__memory_base" | "__table_base" | "__tls_base"
-                            )
+                            && match symbol.name {
+                                "__stack_pointer" | "__memory_base" | "__table_base" => true,
+                                "__tls_base" => opts.shared_memory,
+                                _ => false,
+                            }
                     });
                     let value = if tombstone == 0 || synthetic {
                         r.addend as u64
@@ -238,7 +241,17 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                     )
                 );
             }
-            if matches!(r.kind, 21 | 25)
+            // Debug info locates a TLS variable relative to __tls_base
+            // whenever each thread has its own block (wasm-ld's getVA).
+            let tls_relative = |t: (usize, usize)| {
+                let symbol = &objects[t.0].symbols[t.1];
+                debug
+                    && opts.shared_memory
+                    && symbol.kind == 1
+                    && symbol.flags & 0x100 != 0
+                    && matches!(r.kind, 4 | 5 | 11 | 14..=17)
+            };
+            if (matches!(r.kind, 21 | 25) || target.is_some_and(tls_relative))
                 && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined())
             {
                 value = value.wrapping_sub(tls_base);
