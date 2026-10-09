@@ -392,6 +392,63 @@ fn function_without_compact_unwind_gets_no_unwind_entry() {
     assert_eq!(encoding("_c"), Some(0x0200_0000), "{entries:x?}");
 }
 
+/// A compact-unwind record whose fields name a symbol keeps the addend in
+/// the field, and one naming its personality by section, which would need a
+/// slot no symbol names, is refused rather than dropped. The assembler names
+/// `__compact_unwind` targets by section itself, so the section is renamed
+/// into place after assembly.
+#[test]
+fn compact_unwind_symbol_fields_keep_their_addends() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 cross toolchain unavailable");
+        return;
+    }
+    let t = Md::new();
+    let record = |name: &str, personality: &str| {
+        let o = t.cc_for(
+            "x86_64-apple-macos11",
+            &format!("{name}.s"),
+            &format!(
+                ".section __TEXT,__text,regular,pure_instructions\n\
+                 Lpersonality: retq\n\
+                 .globl _g\n_g:\n nop\n retq\n\
+                 .section __LD,__compact_unwinX\n\
+                 .quad _g+1\n.long 1\n.long 0x02000000\n.quad {personality}\n.quad 0\n\
+                 .subsections_via_symbols\n"
+            ),
+        );
+        let bytes = std::fs::read(&o).unwrap();
+        let at = bytes
+            .windows(16)
+            .position(|name| name == b"__compact_unwinX")
+            .expect("no section to rename");
+        let mut bytes = bytes;
+        bytes[at + 15] = b'd';
+        std::fs::write(&o, bytes).unwrap();
+        o
+    };
+    let o = record("addend", "0");
+    let dylib = t.link_to_ok("libaddend.dylib", &[&o], &["-dylib", "-arch", "x86_64"]);
+    let g = sym_addr(&dylib, "_g");
+    let entries = unwind_entries(&dylib);
+    assert!(
+        entries.contains(&(g + 1, 0x0200_0000)),
+        "no entry at _g+1 ({:#x}): {entries:x?}",
+        g + 1
+    );
+    let o = record("personality", "Lpersonality");
+    let (_, output) = t.link_to(
+        "libpersonality.dylib",
+        &[&o],
+        &["-dylib", "-arch", "x86_64"],
+    );
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && error.contains("personality by section"),
+        "a section-based personality linked:\n{error}"
+    );
+}
+
 #[test]
 fn platform_version_reaches_final_and_relocatable_load_commands() {
     if !have_tools() {

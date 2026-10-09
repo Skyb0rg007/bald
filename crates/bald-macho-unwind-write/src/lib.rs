@@ -38,10 +38,12 @@ impl CuResolver<'_> {
             let symbol_id = SymbolId::from_raw(r.symbolnum());
             let sym = obj.symbols.get(symbol_id.index())?;
             if sym.is_defined_sect() {
+                // The field holds the addend, as for any extern UNSIGNED.
+                let addend = read_u64_le(self.bytes, field_off)?;
                 let def = Def::Section {
                     obj: self.object_index,
                     sect: *obj.sym_sect.get(symbol_id.index())?,
-                    value: sym.n_value,
+                    value: sym.n_value.wrapping_add(addend),
                 };
                 final_addr(self.out_secs, self.placements, self.objects, def)
             } else {
@@ -314,7 +316,15 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
                 .checked_add(16)
                 .and_then(|offset| i64::try_from(offset).ok())
                 .context("Mach-O compact-unwind personality field exceeds i64")?;
-            if let Some(r) = reloc_at.get(&personality_field).filter(|r| r.is_extern()) {
+            let personality = reloc_at.get(&personality_field);
+            if personality.is_some_and(|r| !r.is_extern()) {
+                bail!(
+                    "{}: compact-unwind record {e} names its personality by section, \
+                     which is not supported",
+                    obj.name
+                );
+            }
+            if let Some(r) = personality {
                 let symbol_id = SymbolId::from_raw(r.symbolnum());
                 let name = object_names.get(InputSymbolId::new(
                     ObjectId::from_usize_unchecked(oi),
