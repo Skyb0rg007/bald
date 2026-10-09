@@ -91,7 +91,12 @@ pub(super) fn configure_dynamic_sections(
         0
     };
     let relacount = plan.counts.relative - relr_relative;
-    let dynamic_reloc_count = (metadata.glob_dat.len() + metadata.copies.len()) as u64
+    let copy_records = metadata
+        .copies
+        .iter()
+        .filter(|copy| !copy.duplicate)
+        .count();
+    let dynamic_reloc_count = (metadata.glob_dat.len() + copy_records) as u64
         + tls_reloc_count
         + relacount
         + irelative_count

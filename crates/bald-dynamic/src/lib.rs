@@ -19,7 +19,7 @@ use bald_input_storage::LinkStorage;
 
 #[derive(Clone, Copy)]
 pub struct DsoSym<'link> {
-    weak: bool,
+    pub weak: bool,
     /// STV_PROTECTED: the library binds it locally, so a copy in an
     /// executable would split it in two.
     pub protected: bool,

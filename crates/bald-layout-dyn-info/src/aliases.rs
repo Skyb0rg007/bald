@@ -44,6 +44,10 @@ pub(super) fn build_copy_aliases<'link>(
     type AddressAliases<'link> = FxHashMap<u64, Vec<(&'link [u8], bald_dynamic::DsoSym<'link>)>>;
     let mut by_dso: FxHashMap<DsoId, AddressAliases<'link>> = FxHashMap::default();
     let mut sources = Vec::new();
+    // Copies of one library address (`environ`, `__environ`) share a slot:
+    // the first one's aliases are the address's other names, and the later
+    // ones add none, so every name is exported once.
+    let mut copied_names: FxHashMap<(DsoId, u64), Vec<&'link [u8]>> = FxHashMap::default();
     for (copy_index, copy) in copies.iter().enumerate() {
         let global = &resolution.globals[copy.global.index()];
         let Some(metadata) = dynamic_metadata(copy.global, resolution, effective) else {
@@ -63,7 +67,11 @@ pub(super) fn build_copy_aliases<'link>(
                 source.name
             );
         }
-        sources.push((copy_index, dso, global.name, original.value));
+        let names = copied_names.entry((dso, original.value)).or_default();
+        names.push(split_symver(global.name).0);
+        if names.len() == 1 {
+            sources.push((copy_index, dso, global.name, original.value));
+        }
         by_dso
             .entry(dso)
             .or_default()
@@ -83,14 +91,16 @@ pub(super) fn build_copy_aliases<'link>(
     let mut pending = Vec::new();
     for (copy_index, dso, copy_name, address) in sources {
         let (copy_base, explicit_version) = split_symver(copy_name);
+        let copied = &copied_names[&(dso, address)];
         for &(name, symbol) in &by_dso[&dso][&address] {
             let explicit_base = name == copy_base
                 && explicit_version.is_some_and(|(version, _)| symbol.version == Some(version));
-            if name != copy_name && !explicit_base {
+            if name != copy_name && !explicit_base && !copied.contains(&name) {
                 pending.push((
                     name,
                     copy_index,
                     symbol.sym_type,
+                    symbol.weak,
                     symbol.size,
                     symbol.version.map(|version| (dso, version)),
                 ));
@@ -104,7 +114,7 @@ pub(super) fn build_copy_aliases<'link>(
     )?;
     let mut records = Vec::with_capacity(pending.len());
     let mut versions = Vec::with_capacity(pending.len());
-    for (name, copy_index, sym_type, size, version) in pending {
+    for (name, copy_index, sym_type, weak, size, version) in pending {
         let offset = DynStringOffset::from_usize_unchecked(tables.dynstr.len());
         if policy.cache_hashes {
             tables
@@ -117,6 +127,7 @@ pub(super) fn build_copy_aliases<'link>(
             name: offset,
             copy: CopyRelocationId::from_usize_unchecked(copy_index),
             sym_type,
+            weak,
             size,
         });
         versions.push(version);

@@ -222,6 +222,8 @@ pub struct CopyAlias {
     pub name: DynStringOffset,
     pub copy: CopyRelocationId,
     pub sym_type: u8,
+    /// The library defines the name WEAK, and the export keeps that.
+    pub weak: bool,
     pub size: u64,
 }
 
@@ -230,6 +232,9 @@ const _: [(); 24] = [(); std::mem::size_of::<CopyAlias>()];
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CopyRelocation {
     pub global: GlobalId,
+    /// An earlier copy already holds the same library data (`environ` and
+    /// `__environ`): this name shares its slot and writes no COPY record.
+    pub duplicate: bool,
     pub address: u64,
 }
 

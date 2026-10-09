@@ -192,7 +192,7 @@ fn write_imports_and_ifuncs(
             },
         )?;
     }
-    for copy in dynamic.copies {
+    for copy in dynamic.copies.iter().filter(|copy| !copy.duplicate) {
         layout.put(
             out,
             offset,

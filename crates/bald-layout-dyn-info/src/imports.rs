@@ -190,6 +190,7 @@ pub(super) fn classify(
             }
             Slot::Copy => imports.copies.push(CopyRelocation {
                 global: global_index,
+                duplicate: false,
                 address: 0,
             }),
             Slot::AbsImport => imports.abs_imports.push(global_index),

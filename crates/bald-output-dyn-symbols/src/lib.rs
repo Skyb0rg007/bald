@@ -277,7 +277,7 @@ pub fn write_symbols<'link>(
             .address;
         dynsyms.push(Sym {
             st_name: alias.name.get(),
-            st_info: (STB_GLOBAL << 4) | alias.sym_type,
+            st_info: (if alias.weak { STB_WEAK } else { STB_GLOBAL } << 4) | alias.sym_type,
             st_other: 0,
             st_shndx: bss_shndx,
             st_value: copy_value,

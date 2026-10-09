@@ -126,3 +126,49 @@ fn symbolic_binding_variants_match_lld() {
         );
     }
 }
+
+#[test]
+fn copies_of_one_library_address_share_one_copy_relocation() {
+    if !elf_x86_64_host() || !glibc_static_available() {
+        return;
+    }
+    // `environ` and `__environ` name one libc variable: like GNU ld and
+    // lld, one COPY record, each name exported once, and an alias nothing
+    // references keeps the library's WEAK binding.
+    let t = TestDir::new();
+    write(
+        &t,
+        "env.c",
+        "#include <stdlib.h>\nextern char **environ, **__environ;\n\
+         int main(void){ setenv(\"FOO\", \"bar\", 1);\n\
+         return environ == __environ && getenv(\"FOO\") ? 0 : 1; }\n",
+    );
+    with_bald_in_dir(&t, "gcc", &["-no-pie", "-fno-pic", "env.c", "-o", "env"]);
+    let exe = t.path("env");
+    assert_eq!(run_in(&t, &exe).status.code(), Some(0));
+    let relocs = readelf_stdout(&["-rW"], &exe);
+    assert_eq!(relocs.matches("_COPY").count(), 1, "{relocs}");
+    let syms = readelf_stdout(&["--dyn-syms", "-W"], &exe);
+    let defined: Vec<&str> = syms
+        .lines()
+        .filter(|line| line.contains("environ") && !line.contains(" UND "))
+        .collect();
+    for name in ["environ", "__environ", "_environ"] {
+        let lines: Vec<&&str> = defined
+            .iter()
+            .filter(|line| {
+                line.split_whitespace()
+                    .nth(7)
+                    .and_then(|n| n.split('@').next())
+                    == Some(name)
+            })
+            .collect();
+        assert_eq!(lines.len(), 1, "{name}:\n{syms}");
+    }
+    assert!(
+        defined
+            .iter()
+            .any(|line| line.contains("WEAK") && line.contains(" _environ")),
+        "{syms}"
+    );
+}

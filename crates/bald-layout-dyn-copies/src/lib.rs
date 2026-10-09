@@ -52,6 +52,7 @@ pub fn allocate(
             .map_or((0, 1), |symbol| (symbol.value, 1u64 << symbol.align_log2));
         if let Some(&shared_offset) = by_source.get(&(dso, source_value)) {
             copy.address = shared_offset;
+            copy.duplicate = true;
             continue;
         }
         let section = &mut outsecs.secs[bss.index()];
