@@ -359,25 +359,23 @@ pub fn apply_relocs_arm64(
                 } else {
                     // The imm12 of an unsigned-offset LDR/STR counts ACCESS UNITS,
                     // not bytes, so the byte offset has to be shifted down by the
-                    // access size. An ADD immediate counts bytes and is left alone.
-                    //
-                    // For the integer forms the shift is the size field alone. The
-                    // SIMD&FP forms (V, bit 26) extend it with opc<1> (bit 23): a
-                    // 128-bit `ldr q` encodes size = 00 with opc<1> = 1.
-                    let is_ldst = (insn & 0x3b00_0000) == 0x3900_0000;
-                    let scaled = if is_ldst {
-                        let size = (insn >> 30) & 3;
-                        let simd = (insn >> 26) & 1 == 1;
-                        let shift = if simd {
-                            (((insn >> 23) & 1) << 2) | size
-                        } else {
-                            size
-                        };
-                        off >> shift
-                    } else {
-                        off
-                    };
-                    output.write_le(bald_aarch64_encoding::patch_field(insn, 10, 12, scaled));
+                    // access size; one between units cannot be encoded, and lld
+                    // rejects it too. An ADD immediate counts bytes.
+                    let shift = bald_aarch64_encoding::imm12_scale(insn);
+                    if off & ((1 << shift) - 1) != 0 {
+                        bail!(
+                            "{}: {}-bit LDR/STR at {p:#x} to {s:#x} is not {}-byte aligned",
+                            obj.name,
+                            8 << shift,
+                            1 << shift
+                        );
+                    }
+                    output.write_le(bald_aarch64_encoding::patch_field(
+                        insn,
+                        10,
+                        12,
+                        off >> shift,
+                    ));
                 }
             }
             ARM64_RELOC_POINTER_TO_GOT => {

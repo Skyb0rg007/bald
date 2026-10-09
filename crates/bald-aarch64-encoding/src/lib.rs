@@ -28,6 +28,25 @@ pub const fn adr_immediate(instruction: u32) -> i64 {
     ((encoded as i64) << 43) >> 43
 }
 
+/// The log2 access size an unsigned-offset load or store scales its imm12
+/// by, or 0 for anything else (an ADD immediate counts bytes).
+///
+/// For the integer forms the shift is the size field alone. The SIMD&FP
+/// forms (V, bit 26) extend it with opc<1> (bit 23): a 128-bit `ldr q`
+/// encodes size = 00 with opc<1> = 1.
+#[inline(always)]
+pub const fn imm12_scale(instruction: u32) -> u32 {
+    if instruction & 0x3b00_0000 != 0x3900_0000 {
+        return 0;
+    }
+    let size = (instruction >> 30) & 3;
+    if (instruction >> 26) & 1 == 1 {
+        (((instruction >> 23) & 1) << 2) | size
+    } else {
+        size
+    }
+}
+
 /// `bti c`: a landing pad for calls and for `br x16`/`br x17`.
 pub const BTI_C: u32 = 0xd503_245f;
 /// `autia1716`: authenticate x17 with modifier x16 (a `-z pac-plt` entry).
@@ -65,6 +84,15 @@ mod tests {
         assert_eq!(patch_field(0xf940_0041, 10, 12, 3), 0xf940_0c41);
         assert_eq!(patch_field(0xf940_0c41, 10, 12, 0), 0xf940_0041);
         assert_eq!(patch_field(0, 0, 32, u32::MAX), u32::MAX);
+    }
+
+    #[test]
+    fn imm12_scales_by_access_size() {
+        // ADD x0, x1, #0; LDRB; LDR w; LDR x; LDR d; LDR q.
+        let scales = [0x9100_0020, 0x3940_0020, 0xb940_0020, 0xf940_0020];
+        assert_eq!(scales.map(imm12_scale), [0, 0, 2, 3]);
+        assert_eq!(imm12_scale(0xfd40_0020), 3);
+        assert_eq!(imm12_scale(0x3dc0_0020), 4);
     }
 
     #[test]

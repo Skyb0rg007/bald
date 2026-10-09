@@ -90,19 +90,15 @@ pub fn redirect(
                     let target = thunk.wrapping_add_signed(pending);
                     let insn = word(buffer)?;
                     let offset = (target & 0xfff) as u32;
-                    let is_ldst = insn & 0x3b00_0000 == 0x3900_0000;
-                    let scaled = if is_ldst {
-                        let size = (insn >> 30) & 3;
-                        let shift = if (insn >> 26) & 1 == 1 {
-                            (((insn >> 23) & 1) << 2) | size
-                        } else {
-                            size
-                        };
-                        offset >> shift
-                    } else {
-                        offset
-                    };
-                    let insn = bald_aarch64_encoding::patch_field(insn, 10, 12, scaled);
+                    let shift = bald_aarch64_encoding::imm12_scale(insn);
+                    if offset & ((1 << shift) - 1) != 0 {
+                        return Err(format!(
+                            "a load or store at {place:#x} reaches {target:#x}, \
+                             not {}-byte aligned",
+                            1 << shift
+                        ));
+                    }
+                    let insn = bald_aarch64_encoding::patch_field(insn, 10, 12, offset >> shift);
                     buffer[field..field + 4].copy_from_slice(&insn.to_le_bytes());
                 }
                 ARM64_RELOC_UNSIGNED if relocation.length() == 3 && !relocation.pcrel() => {

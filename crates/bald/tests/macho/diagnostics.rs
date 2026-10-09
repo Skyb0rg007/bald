@@ -515,3 +515,32 @@ fn ld64_map_and_demangle_reach_the_macho_link() {
         "-map/-demangle did not reach the Mach-O link:\n{error}"
     );
 }
+
+/// A load or store's PAGEOFF12 immediate counts access units, so a target
+/// between units cannot be encoded: an error, as in lld, not a truncation.
+#[test]
+fn misaligned_scaled_pageoff12_is_an_error() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: no arm64 Mach-O clang");
+        return;
+    }
+    let t = Md::new();
+    let source = |addend: u32| {
+        format!(
+            ".section __TEXT,__text,regular,pure_instructions\n\
+             .globl _main\n_main:\n adrp x1, _v@PAGE\n\
+             ldr x0, [x1, _v@PAGEOFF+{addend}]\n ret\n\
+             .section __DATA,__data\n.p2align 3\n.globl _v\n_v: .quad 1, 2\n\
+             .subsections_via_symbols\n"
+        )
+    };
+    let aligned = t.cc("aligned.s", &source(8));
+    t.link_to_ok("aligned.out", &[&aligned], &["-static"]);
+    let misaligned = t.cc("misaligned.s", &source(3));
+    let (_, output) = t.link_to("misaligned.out", &[&misaligned], &["-static"]);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && error.contains("is not 8-byte aligned"),
+        "a misaligned 64-bit PAGEOFF12 load linked:\n{error}"
+    );
+}
