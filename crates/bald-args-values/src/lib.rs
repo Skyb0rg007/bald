@@ -520,8 +520,8 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
             }
         }
         "norewrite-endbr" => z.flags.cet.rewrite_endbr = false,
-        "text" => z.flags.notext = false,
-        "notext" | "textoff" => z.flags.notext = true,
+        "text" => z.flags.notext = Some(false),
+        "notext" | "textoff" => z.flags.notext = Some(true),
         "rodynamic" => z.flags.rodynamic = true,
         "separate-loadable-segments" => z.separate_code = Some(SeparateCode::Loadable),
         "separate-code" => z.separate_code = Some(SeparateCode::Code),

@@ -888,10 +888,11 @@ pub struct ZFlags {
     /// `-z stack-size=N`: PT_GNU_STACK's p_memsz, the stack the loader
     /// should give this program.
     pub stack_size: Option<u64>,
-    /// `-z notext`: a dynamic relocation against a read-only section marks
-    /// the output DT_TEXTREL. Without it (`-z text`, the default, as in
-    /// ld.lld) such a relocation fails the link.
-    pub notext: bool,
+    /// `-z notext` (`Some(true)`): a dynamic relocation against a read-only
+    /// section marks the output DT_TEXTREL. `-z text` (`Some(false)`) makes
+    /// such a relocation fail the link, which is the default (as in ld.lld)
+    /// except on SH-4, whose own `Scrt1.o` needs text relocations.
+    pub notext: Option<bool>,
     /// `-z rodynamic`: `.dynamic` is read-only, so it carries no DT_DEBUG
     /// slot for a debugger to fill in.
     pub rodynamic: bool,

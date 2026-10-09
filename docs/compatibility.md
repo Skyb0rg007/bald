@@ -157,8 +157,9 @@ their own sections below.
   like legacy ones (GOT load to `lea`, IE and TLSDESC to LE). EVEX forms keep
   their GOT slots; an EVEX TLS descriptor in an executable is refused, as in
   mold.
-- Text relocations: `-z text` is the default on every ELF target, as in
-  ld.lld (GNU ld and mold default to `-z notext`). A dynamic relocation
+- Text relocations: `-z text` is the default on every ELF target except
+  SH-4, as in ld.lld (GNU ld and mold default to `-z notext`; SH-4 follows
+  them, see its section). A dynamic relocation
   (RELATIVE, symbolic, or i386 IRELATIVE) against a non-`SHF_WRITE` input
   section in a PIE, static PIE or shared library fails the link naming the
   site: "relocation R_X86_64_64 cannot be used against local symbol in
@@ -1469,9 +1470,10 @@ and `-r`, following mold's `arch-sh4.cc`. Inputs are ELFCLASS32.
   copy relocations (including the personality routine in non-PIC
   `.eh_frame`). In a PIE, addresses of imports are symbolic `R_SH_DIR32`
   dynamic relocations; GCC's literal pools in `.text`, and the toolchain's
-  own `Scrt1.o`, then need text relocations, so an SH-4 `-pie` link needs
-  `-z notext` (bald defaults to `-z text`; GNU ld and mold allow them
-  silently) and gets `DT_TEXTREL`.
+  own `Scrt1.o`, then need text relocations. Because the platform's own
+  startup file needs them, SH-4 defaults to `-z notext` (as GNU ld and mold
+  link it) and a PIE gets `DT_TEXTREL`; every other target defaults to
+  `-z text`, as in ld.lld. An explicit `-z text` still refuses them.
 - **TLS**: variant 1, 8-byte TCB; LE, IE (`TLS_TPOFF32`), GD/LD
   (`TLS_DTPMOD32`/`TLS_DTPOFF32`). No descriptors; executables keep GD/LD.
 - **Not supported**: IFUNC (no `IRELATIVE` in glibc's SH loader;

@@ -428,7 +428,15 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         dt_flags_1: args.elf.linking.z_flags.dt_flags_1,
         gnu_flags_1: args.elf.linking.z_flags.gnu_flags_1,
         dt_flags: args.elf.linking.z_flags.dt_flags,
-        text: !args.elf.linking.z_flags.notext,
+        // SH-4 PIEs need text relocations for the toolchain's own Scrt1.o and
+        // GCC's literal pools, so they default to `-z notext`, as GNU ld links
+        // them; everything else defaults to `-z text`, as in ld.lld.
+        text: !args
+            .elf
+            .linking
+            .z_flags
+            .notext
+            .unwrap_or(matches!(arch, Arch::Sh4 | Arch::Sh4Be)),
         rodynamic: args.elf.linking.z_flags.rodynamic,
         relro: args.elf.layout.relro,
         now: args.elf.layout.now,
