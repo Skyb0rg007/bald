@@ -315,12 +315,16 @@ pub fn replace_global_references(
 /// The publics stream (PSI) with these names' public records replaced:
 /// any old S_PUB32 of the same name leaves its hash and address map, and a
 /// new record, appended to the symbol records, takes its place in both.
+/// Which names' public symbols go.
+pub type Retired<'a> = &'a (dyn Fn(&[u8]) -> bool + Sync);
+
 pub fn replace_publics(
     psi: &[u8],
     global: &mut Vec<u8>,
     publics: &[bald_pdb_model::PublicSymbol<'_>],
+    retired: Option<Retired<'_>>,
 ) -> Result<Vec<u8>> {
-    if publics.is_empty() {
+    if publics.is_empty() && retired.is_none() {
         return Ok(psi.to_vec());
     }
     let hash_len = u32_at(psi, 0)? as usize;
@@ -334,7 +338,16 @@ pub fn replace_publics(
         .iter()
         .map(|b| u32::from_le_bytes(*b))
         .collect();
-    let names: Vec<&[u8]> = publics.iter().map(|p| p.name).collect();
+    let mut names: Vec<&[u8]> = publics.iter().map(|p| p.name).collect();
+    // Publics of names the image no longer defines go too.
+    if let Some(retired) = retired {
+        for &offset in &map {
+            let name = name(record_at(global, offset)?, 14)?;
+            if retired(name) {
+                names.push(name);
+            }
+        }
+    }
     let is_public = |record: &[u8]| u16_at(record, 2).is_ok_and(|kind| kind == 0x110e);
     let removed: FxHashSet<u32> = hash
         .remove_all(&names, global, is_public)
@@ -513,8 +526,14 @@ mod globals_hash_tests {
                 function: false,
             },
         ];
-        let replaced = replace_publics(&original, &mut global, &changed).unwrap();
-        entries.retain(|(name, _)| name != "public_5");
+        let replaced = replace_publics(
+            &original,
+            &mut global,
+            &changed,
+            Some(&|name: &[u8]| name == b"public_9"),
+        )
+        .unwrap();
+        entries.retain(|(name, _)| name != "public_5" && name != "public_9");
         entries.push(("public_5".into(), end));
         let fresh = end + named_record_size(b"public_5").unwrap() as u32;
         entries.push(("fresh".into(), fresh));

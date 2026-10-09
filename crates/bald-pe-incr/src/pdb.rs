@@ -37,6 +37,7 @@ pub fn update(
     image: &mut bald_pe_incr_image::image::Image<'_>,
     pdb: &[u8],
     page_size: Option<u32>,
+    retired: &rustc_hash::FxHashSet<u128>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<PdbWrites, String> {
     let guid_at = guid_offset(image.base(), headers).ok_or("the image has no CodeView record")?;
@@ -164,6 +165,9 @@ pub fn update(
         guid_input.extend_from_slice(&state.objects[*index].digest);
     }
     let guid = twox_hash::XxHash3_128::oneshot(&guid_input).to_le_bytes();
+    // Names the changed objects stopped defining lose their public symbols.
+    let retire = |name: &[u8]| retired.contains(&bald_pe_incr_state::state::name_key(name));
+    let retire = (!retired.is_empty()).then_some(&retire as bald_pdb_globals::globals::Retired<'_>);
     let changes: Vec<_> = modules
         .into_iter()
         .map(
@@ -174,6 +178,7 @@ pub fn update(
                 sizes: Vec::new(),
                 contributions: Some(contributions),
                 publics,
+                retired: retire,
             },
         )
         .collect();

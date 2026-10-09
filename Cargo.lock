@@ -5890,6 +5890,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-pdb-globals",
  "bald-pdb-incremental",
  "bald-pdb-incremental-edits",
  "bald-pdb-incremental-state",

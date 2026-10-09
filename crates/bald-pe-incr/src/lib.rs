@@ -203,6 +203,8 @@ pub fn patch<D: AsRef<[u8]>>(
         .map(|(index, _)| state.objects[*index].name.clone())
         .collect();
     let mut cold_given_up = Vec::new();
+    // Names the patch's objects stop defining, which nothing else used.
+    let mut retired = rustc_hash::FxHashSet::default();
     for (index, object) in &objects {
         if state.objects[*index].detail.is_none() {
             let rebuilt = cold::detail(&state, *index, object).map_err(|reason| Miss {
@@ -211,6 +213,7 @@ pub fn patch<D: AsRef<[u8]>>(
             })?;
             for key in rebuilt.gone {
                 state.add(key, Resolved::Gone);
+                retired.insert(key);
             }
             cold_given_up.extend(rebuilt.given_up);
             state.objects[*index].detail = Some(rebuilt.detail);
@@ -297,7 +300,12 @@ pub fn patch<D: AsRef<[u8]>>(
             state.moved.insert(key, pin);
         }
     }
-    finish(state, objects, &headers, image, &chunks, pdb, phase).map_err(|mut miss| {
+    let tables = Tables {
+        headers: &headers,
+        chunks: &chunks,
+        retired,
+    };
+    finish(state, objects, tables, image, pdb, phase).map_err(|mut miss| {
         if miss.cold.is_empty() {
             miss.cold = cold;
         }
@@ -305,14 +313,22 @@ pub fn patch<D: AsRef<[u8]>>(
     })
 }
 
+/// What `finish` needs besides the state and objects: the image's headers,
+/// its chunk hashes (`image::chunk_hashes`), and the names the patch
+/// retires.
+struct Tables<'a> {
+    headers: &'a Headers,
+    chunks: &'a [u128],
+    retired: rustc_hash::FxHashSet<u128>,
+}
+
 /// Lay the changed objects out, emit them, and rebuild the image's tables
 /// and the PDB.
 fn finish(
     mut state: State,
     objects: Vec<(usize, bald_coff::CoffObject<'_>)>,
-    headers: &Headers,
+    mut tables: Tables<'_>,
     mut image: image::Image<'_>,
-    chunks: &[u128],
     pdb: Option<PdbInput<'_>>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Patched, Miss> {
@@ -340,6 +356,7 @@ fn finish(
         let layout = place::place(&mut state, *index, object)?;
         for &key in &layout.gone_names {
             state.add(key, Resolved::Gone);
+            tables.retired.insert(key);
         }
         for (name, rva, out) in &layout.new_names {
             state.add(
@@ -352,9 +369,9 @@ fn finish(
         }
         layouts.push(layout);
     }
-    imports::bind(&mut state, headers, &objects, &layouts, &mut image)?;
+    imports::bind(&mut state, tables.headers, &objects, &layouts, &mut image)?;
     // Each output section's 1-based header number, for SECTION relocations.
-    let numbers = section_numbers(&state, headers);
+    let numbers = section_numbers(&state, tables.headers);
     phase("pe-replace-place");
     let mut bases = Vec::new();
     let mut pdata = Vec::new();
@@ -384,8 +401,8 @@ fn finish(
             &mut state, &objects, &layouts, &removed, &mut image, &mut bases,
         )?;
     }
-    rewrite_pdata(&mut state, headers, &mut image, &removed, &pdata)?;
-    bald_pe_incr_directories::relocs::rewrite(headers, &mut image, &removed, &bases)?;
+    rewrite_pdata(&mut state, tables.headers, &mut image, &removed, &pdata)?;
+    bald_pe_incr_directories::relocs::rewrite(tables.headers, &mut image, &removed, &bases)?;
     phase("pe-replace-tables");
     for (index, object) in &objects {
         state.objects[*index].digest = bald_pe_write_plan::coff_content_digest(object);
@@ -394,12 +411,13 @@ fn finish(
         .map(|pdb| {
             pdb::update(
                 &state,
-                headers,
+                tables.headers,
                 &objects,
                 &layouts,
                 &mut image,
                 pdb.bytes,
                 pdb.page_size,
+                &tables.retired,
                 phase,
             )
         })
@@ -414,7 +432,7 @@ fn finish(
         }
         state.objects[index].detail = Some(layout.detail);
     }
-    state.image_hash = image.digest(chunks);
+    state.image_hash = image.digest(tables.chunks);
     let (writes, len) = image.into_writes();
     Ok(Patched {
         writes,

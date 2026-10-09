@@ -155,7 +155,8 @@ reference keeps its address:
 7. PDB: an added object gets a DBI module record after the others and a
    new module stream, its source files in the DBI file information and
    any new strings in `/names`. Names the patch defines anew get public
-   symbols, replacing any of the same name. Then, as for every module:
+   symbols, replacing any of the same name; names the changed objects
+   stopped defining lose theirs. Then, as for every module:
    rebuild the changed modules' streams from their new layout and
    replace their section contributions in the DBI stream. Procedure
    references that no longer match one-for-one are dropped from the

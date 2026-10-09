@@ -1,7 +1,7 @@
 //! Re-placing PE patches: what they must keep intact around a changed
 //! object, and the edits they must leave to a full link.
 use bald_test_support_pe::pe::{
-    P, assert_ok, pe_data_directory, read_at_rva, read_u32, readobj, stderr, tools,
+    P, assert_ok, has, pe_data_directory, read_at_rva, read_u32, readobj, stderr, tools,
 };
 use std::{
     fs,
@@ -280,4 +280,40 @@ fn stale_re_placing_states_are_refused() {
         "{}",
         stderr(&out)
     );
+}
+
+/// A name a patch's object stops defining loses its PDB public symbol.
+#[test]
+fn removed_names_lose_their_public_symbols() {
+    if !tools() || !has("llvm-pdbutil") {
+        return;
+    }
+    let t = P::new();
+    let pdb = format!("/pdb:{}", t.path("app.pdb").display());
+    let extra = ["/debug:full", pdb.as_str()];
+    let flags = ["-g", "-gcodeview", "-O0"];
+    let main = t.cc_flags(
+        X64,
+        "m.c",
+        "int f(int);int entry(void){return f(3);}",
+        &flags,
+    );
+    let a = t.cc_flags(
+        X64,
+        "a.c",
+        "int f(int x){return x+1;}int unused_name(int x){return x*3;}",
+        &flags,
+    );
+    link_to(&t, "app", &[&main, &a], &extra);
+    t.cc_flags(X64, "a.c", "int f(int x){return x+2;}", &flags);
+    assert_patched(&link_to(&t, "app", &[&main, &a], &extra), "removed name");
+    let publics = Command::new("llvm-pdbutil")
+        .args(["dump", "-publics"])
+        .arg(t.path("app.pdb"))
+        .output()
+        .unwrap();
+    assert_ok(&publics);
+    let publics = String::from_utf8_lossy(&publics.stdout);
+    assert!(publics.contains("`f`"), "{publics}");
+    assert!(!publics.contains("unused_name"), "{publics}");
 }

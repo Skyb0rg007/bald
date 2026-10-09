@@ -909,6 +909,7 @@ impl Change {
             sizes: self.sizes.clone(),
             contributions: None,
             publics: Vec::new(),
+            retired: None,
         })
     }
 }

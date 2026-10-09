@@ -27,6 +27,8 @@ pub struct Change<'a> {
     /// Public symbols the patch defines anew, replacing any of the same
     /// name.
     pub publics: Vec<bald_pdb_model::PublicSymbol<'a>>,
+    /// Names whose public symbols go: the module no longer defines them.
+    pub retired: Option<bald_pdb_globals::globals::Retired<'a>>,
 }
 /// Reuses module streams and indexes, repairing type indices when needed.
 /// Global record identities, source tables and public RVAs must remain stable.
@@ -437,12 +439,15 @@ fn prepare_checked(
         .iter()
         .flat_map(|c| c.publics.iter().cloned())
         .collect();
-    if !publics.is_empty() {
+    let retiring = changes.iter().any(|c| c.retired.is_some());
+    if !publics.is_empty() || retiring {
+        let retired = |name: &[u8]| changes.iter().any(|c| c.retired.is_some_and(|f| f(name)));
         let psi_stream = usize::from(u16_at(&dbi, 16)?);
         let psi = bald_pdb_globals::globals::replace_publics(
             &stream(psi_stream)?,
             &mut global,
             &publics,
+            retiring.then_some(&retired as bald_pdb_globals::globals::Retired<'_>),
         )?;
         streams.insert(psi_stream, psi);
         phase("pe-patch-publics");
