@@ -12,7 +12,7 @@ pub fn append<'a>(data: &'a [u8], directives: &mut Vec<Directive<'a>>) {
     // GCC `-export:"dval",data`.
     let mut at = 0;
     while at < data.len() {
-        while at < data.len() && (data[at].is_ascii_whitespace() || data[at] == 0) {
+        while at < data.len() && separator(data[at]) {
             at += 1;
         }
         let (end, token) = token(data, at);
@@ -33,18 +33,24 @@ pub fn append<'a>(data: &'a [u8], directives: &mut Vec<Directive<'a>>) {
     }
 }
 
+/// lld's (LLVM's TokenizeWindowsCommandLine) separators.
+fn separator(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0)
+}
+
 /// The token starting at `start` and where it ends, Windows command-line
-/// quoting undone: quotes toggle and vanish, an odd run of backslashes
-/// before a quote makes it literal, and backslashes before a quote halve.
-/// Most tokens hold no quote and borrow; the rest are kept for the link's
-/// lifetime, as the object's own bytes are.
+/// quoting undone as LLVM's TokenizeWindowsCommandLine undoes it: quotes
+/// toggle and vanish, `""` inside quotes is one literal quote, an odd run of
+/// backslashes before a quote makes it literal, and backslashes before a
+/// quote halve. Most tokens hold no quote and borrow; the rest are kept for
+/// the link's lifetime, as the object's own bytes are.
 fn token(data: &[u8], start: usize) -> (usize, &[u8]) {
     let mut out: Option<Vec<u8>> = None;
     let mut quoted = false;
     let mut at = start;
     while at < data.len() {
         let byte = data[at];
-        if !quoted && (byte == 0 || byte.is_ascii_whitespace()) {
+        if !quoted && separator(byte) {
             break;
         }
         if byte == b'\\' {
@@ -66,8 +72,13 @@ fn token(data: &[u8], start: usize) -> (usize, &[u8]) {
             continue;
         }
         if byte == b'"' {
-            quoted = !quoted;
-            out.get_or_insert_with(|| data[start..at].to_vec());
+            let out = out.get_or_insert_with(|| data[start..at].to_vec());
+            if quoted && data.get(at + 1) == Some(&b'"') {
+                out.push(b'"');
+                at += 1;
+            } else {
+                quoted = !quoted;
+            }
         } else if let Some(out) = &mut out {
             out.push(byte);
         }
@@ -105,6 +116,27 @@ mod tests {
                 (b"export".as_slice(), Some(b"a b".as_slice())),
                 (b"x", Some(b"\"q\\r")),
                 (b"y", None),
+            ]
+        );
+    }
+
+    /// As LLVM's TokenizeWindowsCommandLine: `""` inside quotes is a quote,
+    /// outside them an empty quoted run; a form feed separates nothing.
+    #[test]
+    fn doubled_quotes_inside_quotes_are_literal() {
+        assert_eq!(
+            parse(b"/export:\"a\"\"b\"=f -x:\"\"c\"\"\"\" /y:d\x0ce"),
+            [
+                (b"export".as_slice(), Some(b"a\"b=f".as_slice())),
+                (b"x", Some(b"c\"")),
+                (b"y", Some(b"d\x0ce")),
+            ]
+        );
+        assert_eq!(
+            parse(b"/defaultlib:\"x\\\\\" /include:y"),
+            [
+                (b"defaultlib".as_slice(), Some(b"x\\".as_slice())),
+                (b"include", Some(b"y")),
             ]
         );
     }
