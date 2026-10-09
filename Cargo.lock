@@ -4588,6 +4588,7 @@ dependencies = [
  "bald-layout-types",
  "bald-output-apply-types",
  "bald-output-apply-util",
+ "bald-reloc",
  "bald-reloc-scan",
  "bald-reloc-scan-sparc64",
  "bald-resolve-types",

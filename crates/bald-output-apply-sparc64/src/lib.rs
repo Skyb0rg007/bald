@@ -479,12 +479,16 @@ fn lox10_tp(v: u64) -> u32 {
     bits(v, 9, 0) | LOX_SIGN
 }
 
-/// The size of the symbol's definition, for `R_SPARC_SIZE32`.
+/// The size of the symbol's definition, for `R_SPARC_SIZE32`: wherever it
+/// is defined (another object, a common symbol, or a shared library's
+/// `.dynsym`), as mold writes it statically.
 fn symbol_size(s: &Section<'_, '_>, sym: usize) -> u64 {
-    match s.global(sym).map(|g| s.resolution.globals[g.index()].def) {
-        Some(Definition::Dynamic { size, .. } | Definition::Common { size, .. }) => size,
-        _ => s.obj.symbols[sym].st_size,
-    }
+    bald_reloc::symbol_size(
+        s.layout.files,
+        s.obj,
+        s.resolution,
+        InputSymbolId::new(s.job.section.file(), SymbolId::from_usize_unchecked(sym)),
+    )
 }
 
 /// One member of a general-dynamic sequence:

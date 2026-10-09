@@ -12,6 +12,7 @@ bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
+bald-reloc = { path = "../bald-reloc" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-reloc-scan-sparc64 = { path = "../bald-reloc-scan-sparc64" }

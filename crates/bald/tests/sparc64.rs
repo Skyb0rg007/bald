@@ -502,3 +502,55 @@ fn cxx_exceptions_unwind_across_a_library_and_through_gc_icf_and_relocatable_lin
     t.gnu(&["partial.o", libstdcxx, "-o", "gnu-relinked"]);
     t.expect("gnu-relinked", "caught 35\n");
 }
+
+/// `R_SPARC_SIZE32` is the size of the symbol's definition, wherever that
+/// is: this object, another one, a common symbol, or a shared library's
+/// `.dynsym` (mold's static value; GNU ld 2.42 writes the address, and
+/// refuses a library's symbol).
+#[test]
+fn size32_is_the_size_of_the_definition_wherever_it_lives() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "szlib.s",
+        ".data\n.globl dsovar\n.type dsovar,#object\n.size dsovar, 24\ndsovar: .skip 24\n",
+    );
+    t.write(
+        "szother.s",
+        ".data\n.globl other\n.type other,#object\n.size other, 12\nother: .skip 12\n",
+    );
+    t.write(
+        "szmain.s",
+        ".data\n.globl own\n.type own,#object\n.size own, 40\nown: .skip 40\n\
+         .comm common_obj, 20, 8\n\
+         .globl sizes\nsizes: .word 0, 0, 0, 0, 0\n\
+         .reloc sizes, R_SPARC_SIZE32, own\n\
+         .reloc sizes+4, R_SPARC_SIZE32, other\n\
+         .reloc sizes+8, R_SPARC_SIZE32, other+2\n\
+         .reloc sizes+12, R_SPARC_SIZE32, common_obj\n\
+         .reloc sizes+16, R_SPARC_SIZE32, dsovar\n",
+    );
+    t.write(
+        "szcheck.c",
+        "#include <stdio.h>\nextern int sizes[];\nint main(void) {\n\
+         printf(\"%d %d %d %d %d\\n\", sizes[0], sizes[1], sizes[2], sizes[3], sizes[4]);\n\
+         return 0; }\n",
+    );
+    t.cc(&["-c", "szlib.s", "szother.s", "szmain.s"]);
+    t.cc(&["-shared", "szlib.o", "-o", "libsz.so"]);
+    for (exe, mode) in [("sznopie", "-no-pie"), ("szpie", "-pie")] {
+        t.cc(&[
+            mode,
+            "-fPIE",
+            "szcheck.c",
+            "szmain.o",
+            "szother.o",
+            "-L.",
+            "-lsz",
+            "-o",
+            exe,
+        ]);
+        t.expect(exe, "40 12 14 20 24\n");
+    }
+}

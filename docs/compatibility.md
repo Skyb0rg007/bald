@@ -1583,8 +1583,9 @@ RELA inputs.
   as are PC-relative references to preemptible symbols from shared libraries.
   Differences from mold: `WDISP16` uses bits 21:20 and 13:0 (GNU ld and the
   ISA; mold is wrong), and narrow absolute fields accept signed or unsigned
-  values (GNU ld). `SIZE32` is the symbol size (mold; GNU ld writes the
-  address). `GOTDATA_OP` loads of local, non-preemptible symbols relax to
+  values (GNU ld). `SIZE32` is the size of the symbol's definition,
+  wherever it lives, a shared library's `.dynsym` size included (mold; GNU
+  ld 2.42 writes the address and refuses a library's symbol). `GOTDATA_OP` loads of local, non-preemptible symbols relax to
   `add` (address) or `mov` (absolute).
 - **PLT.** No `.got.plt`: `.plt` is writable, 256-byte-aligned code that
   DT_PLTGOT names. The first four 32-byte entries are reserved for the loader
