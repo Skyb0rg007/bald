@@ -187,6 +187,86 @@ int total(void){int s=0; for(int i=0;i<6;i++) s+=fns[i](); return s;}
     );
 }
 
+/// Packed pointers at odd addresses: `.relr.dyn` can only describe
+/// word-aligned places, so these must stay R_X86_64_RELATIVE in `.rela.dyn`.
+const MISALIGNED_PROG: &str = r#"
+#include <stdio.h>
+__attribute__((visibility("hidden"))) char arr[4096];
+#pragma pack(push, 1)
+struct U { char c; void *p; };
+#pragma pack(pop)
+struct U un[3] = {{1, &arr[0]}, {1, &arr[1]}, {1, &arr[2]}};
+void *al[3] = {&arr[0], &arr[1], &arr[2]};
+long check(void) {
+    long s = 0;
+    for (int i = 0; i < 3; i++)
+        s += ((char *)un[i].p - arr) * 10 + ((char *)al[i] - arr);
+    return s;
+}
+"#;
+
+#[test]
+fn relr_keeps_misaligned_relative_sites_in_rela_dyn() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !relr_prereqs() {
+        eprintln!("skipping: gcc/readelf unavailable");
+        return;
+    }
+    let t = TestDir::new();
+    let lib = t.path("lib.c");
+    std::fs::write(&lib, MISALIGNED_PROG).unwrap();
+    let main = t.path("main.c");
+    std::fs::write(
+        &main,
+        "#include <stdio.h>\nlong check(void);\nint main(void) { printf(\"%ld\\n\", check()); }\n",
+    )
+    .unwrap();
+    let relr = ["-Wl,-z,pack-relative-relocs"];
+    let check = |image: &Path| {
+        let relocations = readelf_stdout(&["-r", "-W"], image);
+        let unpacked = relocations
+            .lines()
+            .filter(|line| line.contains("R_X86_64_RELATIVE"))
+            .count();
+        assert_eq!(unpacked, 3, "{}:\n{relocations}", image.display());
+        assert!(readelf_dynamic(image).contains("(RELR)"));
+    };
+
+    let exe = t.path("pie");
+    link(
+        &t,
+        "gcc",
+        &["-O1", "-pie", "-fPIE"],
+        &exe,
+        &lib,
+        &[main.to_str().unwrap(), relr[0]],
+    );
+    check(&exe);
+    let out = run(&exe);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "33\n");
+
+    let so = t.path("libmis.so");
+    link(&t, "gcc", &["-O1", "-shared", "-fPIC"], &so, &lib, &relr);
+    check(&so);
+    let user = t.path("user");
+    link(
+        &t,
+        "gcc",
+        &[],
+        &user,
+        &main,
+        &[
+            so.to_str().unwrap(),
+            &format!("-Wl,-rpath,{}", t.dir.path().display()),
+        ],
+    );
+    let out = run(&user);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "33\n");
+}
+
 #[test]
 fn compress_debug_sections_zlib_roundtrips() {
     if !elf_x86_64_host() {

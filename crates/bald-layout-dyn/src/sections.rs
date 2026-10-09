@@ -82,8 +82,9 @@ pub(super) fn configure_dynamic_sections(
     let loader = interp.is_some() || opts.shared;
     let tls_reloc_count =
         count_tls_relocations(&metadata.preemptible, resolution, got, opts.shared, loader);
-    let use_relr = plan.relr_ok && plan.counts.relative > 0;
-    let relr_relative = if use_relr { plan.counts.relative } else { 0 };
+    let packable = plan.counts.relative - plan.counts.relative_unpackable;
+    let use_relr = plan.relr_ok && packable > 0;
+    let relr_relative = if use_relr { packable } else { 0 };
     let irelative_count = if plan.ifunc.in_rela_dyn {
         iplt.keys.len() as u64
     } else {

@@ -436,6 +436,19 @@ pub struct RelrLayout<'view, 'link> {
     pub global_flags: &'view [u8],
     pub glob_dat: &'view [GlobalId],
     pub pie: bool,
+    /// The RELR entry size: 8 for ELFCLASS64, 4 for ELFCLASS32.
+    pub word: u64,
+}
+
+/// Whether a RELATIVE site `r_offset` bytes into an input section aligned to
+/// `align` can go in `.relr.dyn`, which only describes word-aligned places.
+/// Decided from the input section alone, as lld and mold do, so the
+/// `.rela.dyn` sizing sees the same split before addresses exist; the rest
+/// stay ordinary R_*_RELATIVE records.
+#[inline]
+pub fn relr_packable(align: u64, r_offset: u64, word: u64) -> bool {
+    // Both are powers of two (an alignment of 0 means 1).
+    align >= word && r_offset & (word - 1) == 0
 }
 
 /// Encoded `.relr.dyn` bytes for `layout`'s relative relocation sites, in
@@ -462,13 +475,14 @@ pub fn relr_size(
             global_flags: &layout.relocations.global_flags,
             glob_dat: &dynamic.metadata.glob_dat,
             pie: layout.image.pie,
+            word,
         },
     )?;
     Ok(bald_elf_relr::encode_relr_words(&mut addrs, word).len() as u64 * word)
 }
 
-/// The addresses of every R_*_RELATIVE dynamic relocation site, sorted,
-/// for RELR packing. Both `.relr.dyn` sizing and its content come from this
+/// The addresses of every R_*_RELATIVE dynamic relocation site that
+/// [`relr_packable`] admits, sorted, for RELR packing. Both `.relr.dyn` sizing and its content come from this
 /// one function so they cannot disagree. It mirrors the RELATIVE walks in
 /// `write_dynamic`, keeping only the site address: apply already wrote S+A in
 /// place, and the loader adds the bias.
@@ -490,15 +504,18 @@ pub fn relr_addresses(
                     let pl = &layout.placements[fi][shndx];
                     let osec = &layout.outsecs[pl.out_sec.output_index()];
                     let rela = &obj.relas_for(shndx)?[site.relocation().index()];
-                    if base_relative_target_cached(
-                        obj,
-                        resolution,
-                        layout.global_flags,
-                        InputSymbolId::new(
-                            FileId::from_usize_unchecked(fi),
-                            SymbolId::from_u32(rela.sym()),
-                        ),
-                    ) {
+                    let align = obj.sections[shndx].sh_addralign;
+                    if relr_packable(align, rela.r_offset, layout.word)
+                        && base_relative_target_cached(
+                            obj,
+                            resolution,
+                            layout.global_flags,
+                            InputSymbolId::new(
+                                FileId::from_usize_unchecked(fi),
+                                SymbolId::from_u32(rela.sym()),
+                            ),
+                        )
+                    {
                         addrs.push(osec.addr + pl.offset + rela.r_offset);
                     }
                 }

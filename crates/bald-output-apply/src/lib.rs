@@ -96,7 +96,13 @@ fn clear_dynamic_places(
             layout.global_flags,
             target,
         ) {
-            layout.pie && !unapplied.relr
+            layout.pie
+                && !(unapplied.relr
+                    && bald_reloc::relr_packable(
+                        obj.sections[section.index()].sh_addralign,
+                        rela.r_offset,
+                        layout.arch.word_size(),
+                    ))
         } else {
             bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target).is_some()
         };

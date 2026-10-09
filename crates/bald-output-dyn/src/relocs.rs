@@ -434,7 +434,13 @@ fn pie_file_relocations(
                     .resolved_value()
                     .wrapping_add(relocation.r_addend as u64),
             };
-            if !relr_active {
+            if !relr_active
+                || !bald_reloc::relr_packable(
+                    object.sections[section_index].sh_addralign,
+                    relocation.r_offset,
+                    layout.arch.word_size(),
+                )
+            {
                 found.relative.push(Rela {
                     r_offset: address,
                     r_info: r_relative(layout.arch) as u64,
@@ -626,6 +632,7 @@ pub(super) fn write_relr(
             global_flags: layout.global_flags,
             glob_dat: dynamic.glob_dat,
             pie: layout.pie,
+            word: layout.arch.word_size(),
         },
     )?;
     // Entries are machine words: four bytes in an ELFCLASS32 image.

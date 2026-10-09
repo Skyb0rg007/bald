@@ -12,6 +12,9 @@ use bald_resolve_types::{Definition, Resolution};
 #[derive(Clone, Copy, Default)]
 pub struct DynamicRelocCounts {
     pub relative: u64,
+    /// The `relative` sites `.relr.dyn` cannot hold (see
+    /// [`bald_reloc::relr_packable`]): they stay in `.rela.dyn` under RELR.
+    pub relative_unpackable: u64,
     pub symbolic: u64,
     /// The first dynamic relocation aimed at a section without SHF_WRITE:
     /// the output needs DT_TEXTREL, or `-z text` rejects it.
@@ -55,6 +58,7 @@ pub fn finalize_global_flags(
     }
 }
 
+#[expect(clippy::too_many_arguments)]
 pub fn count_abs64_dynamic_relocations(
     files: &[FileRef],
     resolution: &Resolution,
@@ -63,6 +67,7 @@ pub fn count_abs64_dynamic_relocations(
     global_flags: &[u8],
     abs64_sites: &[Vec<SectionRelocationId>],
     pic: bool,
+    relr_word: Option<u64>,
 ) -> Result<DynamicRelocCounts> {
     if !pic && !dynamic_present {
         return Ok(DynamicRelocCounts::default());
@@ -70,48 +75,54 @@ pub fn count_abs64_dynamic_relocations(
 
     // The scan already collected precisely the placed, allocated abs64 sites.
     // Count both possible dynamic forms while that compact list is hot.
-    let per_file: Vec<(u64, u64, Option<SectionRelocationId>)> =
-        par_collect_ok(files.par_iter().enumerate().map(
-            |(file_idx, object)| -> Result<(u64, u64, Option<SectionRelocationId>)> {
-                let (mut relative, mut symbolic, mut textrel) = (0, 0, None);
-                for &site in &abs64_sites[file_idx] {
-                    let rela =
-                        &object.relas_for(site.section().index())?[site.relocation().index()];
-                    let target = InputSymbolId::new(
-                        FileId::from_usize_unchecked(file_idx),
-                        SymbolId::from_u32(rela.sym()),
-                    );
-                    let base_relative =
-                        base_relative_target_cached(object, resolution, global_flags, target);
-                    let dynamic = if pic && base_relative {
-                        relative += 1;
-                        true
-                    } else if dynamic_present
-                        && !base_relative
-                        && interposable_gidx(object, resolution, preemptible, target).is_some()
-                    {
-                        symbolic += 1;
-                        true
-                    } else {
-                        false
-                    };
-                    if dynamic
-                        && textrel.is_none()
-                        && object.sections[site.section().index()].sh_flags & SHF_WRITE == 0
-                    {
-                        textrel = Some(site);
+    let per_file: Vec<DynamicRelocCounts> = par_collect_ok(files.par_iter().enumerate().map(
+        |(file_idx, object)| -> Result<DynamicRelocCounts> {
+            let mut counts = DynamicRelocCounts::default();
+            for &site in &abs64_sites[file_idx] {
+                let rela = &object.relas_for(site.section().index())?[site.relocation().index()];
+                let target = InputSymbolId::new(
+                    FileId::from_usize_unchecked(file_idx),
+                    SymbolId::from_u32(rela.sym()),
+                );
+                let base_relative =
+                    base_relative_target_cached(object, resolution, global_flags, target);
+                let dynamic = if pic && base_relative {
+                    counts.relative += 1;
+                    if let Some(word) = relr_word {
+                        counts.relative_unpackable += u64::from(!bald_reloc::relr_packable(
+                            object.sections[site.section().index()].sh_addralign,
+                            rela.r_offset,
+                            word,
+                        ));
                     }
+                    true
+                } else if dynamic_present
+                    && !base_relative
+                    && interposable_gidx(object, resolution, preemptible, target).is_some()
+                {
+                    counts.symbolic += 1;
+                    true
+                } else {
+                    false
+                };
+                if dynamic
+                    && counts.first_textrel.is_none()
+                    && object.sections[site.section().index()].sh_flags & SHF_WRITE == 0
+                {
+                    counts.first_textrel = Some((file_idx, site));
                 }
-                Ok((relative, symbolic, textrel))
-            },
-        ))?;
+            }
+            Ok(counts)
+        },
+    ))?;
 
     let mut counts = DynamicRelocCounts::default();
-    for (file_idx, (relative, symbolic, textrel)) in per_file.into_iter().enumerate() {
-        counts.relative += relative;
-        counts.symbolic += symbolic;
+    for file in per_file {
+        counts.relative += file.relative;
+        counts.relative_unpackable += file.relative_unpackable;
+        counts.symbolic += file.symbolic;
         if counts.first_textrel.is_none() {
-            counts.first_textrel = textrel.map(|site| (file_idx, site));
+            counts.first_textrel = file.first_textrel;
         }
     }
     Ok(counts)

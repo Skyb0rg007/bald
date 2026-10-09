@@ -287,6 +287,7 @@ pub fn build_dynamic_shape(
         &global_flags,
         &abs64_sites,
         pic,
+        relr.enabled.then(|| opts.output.arch.word_size()),
     )?;
     if opts.output.text
         && dynamic.metadata().is_some()
