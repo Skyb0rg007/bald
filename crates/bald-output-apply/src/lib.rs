@@ -404,15 +404,18 @@ fn apply_relocations_arch<
                 if branch { 4 } else { 0 },
             );
         }
-        if unallocated
-            && value == 0
+        if value == 0
             && !is_merge
             && obj
                 .sym_real_section(sym_idx)
                 .and_then(|section| file_placements.get(section.index()))
                 .is_some_and(|p| p.out_sec == bald_layout_placement::DROPPED)
         {
-            a = tombstone;
+            if unallocated {
+                a = tombstone;
+            } else {
+                bald_output_apply_routing::discarded_target(obj, shndx, sym_idx, rela.r_offset)?;
+            }
         }
         let mut s = value as i64;
         // A call to an undefined weak symbol the loader may still bind goes

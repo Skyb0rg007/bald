@@ -1,6 +1,6 @@
 //! Rare per-relocation decisions the applier's hot loop defers to: where a
-//! call to an undefined weak symbol goes, and whether an i386 GD/LD sequence
-//! was relaxed. Both run only on uncommon paths, so they live apart from the
+//! call to an undefined weak symbol goes, whether an i386 GD/LD sequence
+//! was relaxed, and whether a reference into a discarded section is allowed. Both run only on uncommon paths, so they live apart from the
 //! loop they would otherwise crowd.
 
 use bald_elf::Arch;
@@ -71,4 +71,37 @@ pub fn i386_relaxed_tls(
         }
     }
     bald_i386_tls::relaxable(src, relas, index)
+}
+
+/// A relocation in an allocated section names a local symbol of a section
+/// the link discarded (a COMDAT group whose kept copy is another file's):
+/// it has no address. ld.bfd and lld refuse it rather than write 0. As in
+/// lld, ppc's `.got2` and `.toc` may, and debug info is tombstoned instead.
+#[cold]
+#[inline(never)]
+pub fn discarded_target(
+    obj: &ObjectFile<'_>,
+    shndx: usize,
+    sym_idx: usize,
+    offset: u64,
+) -> anyhow::Result<()> {
+    let section = obj.section_name(&obj.sections[shndx]);
+    let sym = &obj.symbols[sym_idx];
+    if sym_idx >= obj.first_global || matches!(section, b".got2" | b".toc") {
+        return Ok(());
+    }
+    let what = match obj.sym_real_section(sym_idx) {
+        Some(target) if sym.sym_type() == bald_elf::STT_SECTION => {
+            obj.section_name(&obj.sections[target.index()])
+        }
+        _ => obj.sym_name(sym),
+    };
+    anyhow::bail!(
+        "relocation refers to a symbol in a discarded section: {}\n>>> defined in {}\n\
+         >>> referenced by {}:({}+{offset:#x})",
+        String::from_utf8_lossy(what),
+        obj.name,
+        obj.name,
+        String::from_utf8_lossy(section),
+    )
 }

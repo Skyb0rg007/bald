@@ -163,6 +163,58 @@ void _start(void) {{
 }
 
 #[test]
+fn references_into_a_discarded_comdat_copy_are_errors() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // `late.s` points a plain data section at a local label inside its copy
+    // of group `cf`. When `early.s`'s copy wins, the label has no address:
+    // ld.bfd and lld refuse the link rather than write 0. Debug info may
+    // still refer to the discarded copy.
+    let mut t = TestDir::new();
+    let early = t.compile(
+        "early.s",
+        ".globl _start\n_start: call cf\n mov $60, %eax\n syscall\n\
+         .section .text.cf,\"axG\",@progbits,cf,comdat\n.globl cf\ncf: ret\n",
+        &[],
+    );
+    let late = t.compile(
+        "late.s",
+        ".section .text.cf,\"axG\",@progbits,cf,comdat\n.globl cf\ncf: nop\nlab: ret\n\
+         .section .debug_info,\"\",@progbits\n.quad lab\n\
+         .section .data.ref,\"aw\",@progbits\n.quad lab\n",
+        &[],
+    );
+    let (_, out) = t.link(&[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "linked a reference to a discarded copy"
+    );
+    assert!(
+        stderr.contains("relocation refers to a symbol in a discarded section: lab"),
+        "unexpected error: {stderr}"
+    );
+    assert!(stderr.contains("referenced by") && stderr.contains("(.data.ref+0x0)"));
+
+    // With the referring file's copy kept, the link is fine.
+    let exe = t.path("kept");
+    let output = Command::new(bald_executable())
+        .arg("-o")
+        .arg(&exe)
+        .arg(&late)
+        .arg(&early)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn comdat_duplicate_copies_are_dropped_not_just_tolerated() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");

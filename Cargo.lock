@@ -4542,6 +4542,7 @@ dependencies = [
 name = "bald-output-apply-routing"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-s390x",
