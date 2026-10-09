@@ -111,6 +111,15 @@ pub trait Env {
     }
     /// An output section's address and size, if it has been placed.
     fn section(&self, name: &str) -> Option<(u64, u64)>;
+    /// Whether an output section of this name exists at all. A walk that
+    /// answers a section it has not reached yet from the previous pass
+    /// cannot tell a typo from a forward reference by `section` alone; ld
+    /// calls a name that is neither an undefined section, but only once
+    /// it evaluates the `ADDR`, `SIZEOF` or the like that names it: an
+    /// untaken `?:` arm or an unused `PROVIDE` may name anything.
+    fn section_exists(&self, _name: &str) -> bool {
+        true
+    }
     /// An output section's load address, if it has been placed.
     fn section_lma(&self, name: &str) -> Option<u64> {
         self.section(name).map(|(addr, _)| addr)
@@ -314,7 +323,7 @@ impl Expr {
 
     /// Symbol names this expression reads.
     pub fn symbol_refs<'a>(&'a self, out: &mut Vec<&'a str>) {
-        self.collect_refs::<false>(out);
+        self.collect_refs(out);
     }
 
     /// Symbol names whose value this expression reads: [`Self::symbol_refs`]
@@ -353,26 +362,13 @@ impl Expr {
         }
     }
 
-    /// Output section names this expression asks the address, size or
-    /// alignment of. A typo in
-    /// one cannot be caught while evaluating — the walk answers a section it
-    /// has not reached yet from the previous pass — so callers check the
-    /// names against the real output sections first.
-    pub fn address_refs<'a>(&'a self, out: &mut Vec<&'a str>) {
-        self.collect_refs::<true>(out);
-    }
-
     /// Walk both branches and retain reference order, including duplicates.
-    /// The const parameter specializes leaf selection without a runtime mode.
-    fn collect_refs<'a, const ADDRESSES: bool>(&'a self, out: &mut Vec<&'a str>) {
+    fn collect_refs<'a>(&'a self, out: &mut Vec<&'a str>) {
         match self {
-            Expr::Addr(n) | Expr::LoadAddr(n) | Expr::SizeOf(n) | Expr::AlignOf(n) if ADDRESSES => {
-                out.push(n)
-            }
-            Expr::Sym(n) | Expr::Defined(n) if !ADDRESSES => out.push(n),
+            Expr::Sym(n) | Expr::Defined(n) => out.push(n),
             _ => {
                 for child in self.children() {
-                    child.collect_refs::<ADDRESSES>(out);
+                    child.collect_refs(out);
                 }
             }
         }

@@ -113,21 +113,6 @@ pub fn assign(
         separate_code,
         load_headers,
     } = inputs;
-    // A name in ADDR()/LOADADDR()/SIZEOF()/ALIGNOF() has to exist before
-    // the walk starts: the walk itself answers a not-yet-placed section from
-    // the previous pass, so a misspelling would quietly evaluate to zero
-    // forever. ld calls it an undefined section.
-    for name in sc.address_refs() {
-        // `ALIGNOF(NEXT_SECTION)` names whatever section comes next.
-        let known = name == "NEXT_SECTION"
-            || outsecs.iter().any(|o| o.name.as_ref() == name.as_bytes())
-            || sc.names().any(|n| n == name.as_bytes());
-        if !known {
-            return Err(bald_error::invalid_invocation(format!(
-                "linker script: undefined section `{name}' referenced in expression: no output section of that name"
-            )));
-        }
-    }
     let dots = dot_offsets(script_dots);
     // What the linker appended to a script section after binning (a thunk
     // group past its last contribution): its size beyond what replaying the

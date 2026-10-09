@@ -268,8 +268,18 @@ impl Env for LayoutEnv<'_> {
                     .map(|section| (section.address, section.size))
             })
             // A forward reference on the first pass: zero now, the real
-            // address on the next one. `assign` checked the name exists.
+            // address on the next one. `section_exists` checked the name.
             .or(Some((0, 0)))
+    }
+    fn section_exists(&self, name: &str) -> bool {
+        // `ALIGNOF(NEXT_SECTION)` names whatever section comes next.
+        name == "NEXT_SECTION"
+            || self.prev.contains_key(name.as_bytes())
+            || self
+                .outsecs
+                .iter()
+                .any(|o| o.name.as_ref() == name.as_bytes())
+            || self.sc.names().any(|n| n == name.as_bytes())
     }
     fn section_lma(&self, name: &str) -> Option<u64> {
         self.placed_section(name)

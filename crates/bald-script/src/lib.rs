@@ -293,10 +293,6 @@ mod tests {
         );
         let sections = script.sections.unwrap();
         assert_eq!(sections.symbol_refs(), ["guard", "value", "value"]);
-        assert_eq!(
-            sections.address_refs(),
-            [".text", ".data", ".text", ".sized"]
-        );
     }
 
     #[test]

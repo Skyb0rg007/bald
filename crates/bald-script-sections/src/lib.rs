@@ -844,11 +844,6 @@ impl Sections {
         !self.refs(reads).is_empty()
     }
 
-    /// Every output section name the script takes the address of.
-    pub fn address_refs(&self) -> Vec<&str> {
-        self.refs(Expr::address_refs)
-    }
-
     /// Every symbol name the script's expressions read. The values come from
     /// the link — an object's `_start` is as good a name in a script as one
     /// the script assigned itself.

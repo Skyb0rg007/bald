@@ -538,6 +538,31 @@ fn undefined_sections_and_wrapping_dots_are_errors() {
         &[],
     );
     assert_eq!(sym(&exe, "x"), 0);
+    // ld reports an undefined section only where it evaluates the name: an
+    // untaken `?:` arm and an unused PROVIDE may name anything.
+    for (name, script) in [
+        (
+            "untaken",
+            "SECTIONS { .text : { *(.text) } x = DEFINED(nope) ? SIZEOF(.gone) : 4; }\n",
+        ),
+        (
+            "dot",
+            "SECTIONS { .text : { *(.text) . += DEFINED(nope) ? ALIGNOF(.gone) : 0; } }\n",
+        ),
+        (
+            "provide",
+            "SECTIONS { .text : { *(.text) } PROVIDE(unused = ADDR(.gone)); }\n",
+        ),
+    ] {
+        link_ok(&t, name, script, &[]);
+    }
+    let error = link_err(
+        &t,
+        "taken",
+        "SECTIONS { .text : { *(.text) } x = DEFINED(_start) ? LOADADDR(.gone) : 4; }\n",
+        &[],
+    );
+    assert!(error.contains("undefined section `.gone'"), "{error}");
 }
 
 /// A symbol's value and whether it is absolute (`st_shndx` ABS).

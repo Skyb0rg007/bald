@@ -184,6 +184,15 @@ impl Evaluator<'_> {
     #[inline(never)]
     fn leaf(&mut self, e: &Expr) -> Result<Val, Error> {
         let env = self.env;
+        if let Expr::Addr(name) | Expr::LoadAddr(name) | Expr::SizeOf(name) | Expr::AlignOf(name) =
+            e
+            && !env.section_exists(name)
+        {
+            return Err(format!(
+                "undefined section `{name}' referenced in expression: no output section of that name"
+            )
+            .into());
+        }
         Ok(match e {
             Expr::Num(n) => self.number(*n),
             Expr::Dot => self.rel_from_abs(env.dot()),
