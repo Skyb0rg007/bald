@@ -3,7 +3,7 @@
 mod link;
 mod relink;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 
 #[cfg(feature = "fuzzing")]
 use bald_wasm_parse::parse;
@@ -90,7 +90,7 @@ fn publish(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(std::path::Path::new("."));
-    let mut tmp = tempfile::NamedTempFile::new_in(parent).context("creating WebAssembly output")?;
+    let mut tmp = bald_wasm_output::output::temporary(parent)?;
     std::io::Write::write_all(&mut tmp, &bytes)?;
     // `-o /dev/null` and friends are written through, never replaced.
     if bald_special_output::is_special(&opts.output) {

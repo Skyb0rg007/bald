@@ -520,3 +520,52 @@ fn cached_links_to_a_fifo_finish() {
         assert!(reader.join().unwrap().starts_with(b"\0asm"));
     }
 }
+
+/// Like wasm-ld and the ELF outputs, every output is created 0755 less the
+/// umask, scratch, cached and relocatable alike, replacing an older mode.
+#[cfg(unix)]
+#[test]
+fn outputs_take_executable_mode_less_umask() {
+    use std::os::unix::fs::PermissionsExt;
+    if skip() {
+        return;
+    }
+    let t = two_objects(&[]);
+    std::fs::write(t.path("old.wasm"), b"").unwrap();
+    std::fs::set_permissions(t.path("old.wasm"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    for (umask, want) in [("022", 0o755), ("077", 0o700)] {
+        for (output, cache, extra) in [
+            ("plain.wasm", "0", "--no-entry"),
+            ("old.wasm", "0", "--no-entry"),
+            ("cached.wasm", "cached", "--no-entry"),
+            ("partial.o", "0", "-r"),
+        ] {
+            let out = t.path(output);
+            let _ = std::fs::remove_file(t.path("cached"));
+            if output != "old.wasm" {
+                let _ = std::fs::remove_file(&out);
+            }
+            let status = Command::new("sh")
+                .arg("-c")
+                .arg(format!("umask {umask} && exec \"$@\""))
+                .arg("sh")
+                .arg(env!("CARGO_BIN_EXE_bald"))
+                .args(["--wasm", extra, "-o"])
+                .arg(&out)
+                .args(&t.inputs)
+                .env(
+                    "BALD_CACHE",
+                    if cache == "0" {
+                        "0".into()
+                    } else {
+                        t.path(cache)
+                    },
+                )
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, want, "{output} under umask {umask}");
+        }
+    }
+}

@@ -16,8 +16,7 @@ impl Staged {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        let mut file =
-            tempfile::NamedTempFile::new_in(parent).context("creating WebAssembly output")?;
+        let mut file = temporary(parent)?;
         let mut sparse = bald_output_bytes::SparseFileWriter::new(file.as_file_mut())?;
         let mut writer = std::io::BufWriter::with_capacity(64 * 1024, &mut sparse);
         writer.write_all(prefix)?;
@@ -35,6 +34,22 @@ impl Staged {
         }
         publish(self.0, path)
     }
+}
+
+/// A temporary output in `parent`, created like the ELF outputs and
+/// wasm-ld's: mode 0755 less the umask, rather than tempfile's 0600.
+pub fn temporary(parent: &Path) -> Result<tempfile::NamedTempFile> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o755))
+    };
+    #[cfg(not(unix))]
+    let builder = &mut builder;
+    builder
+        .tempfile_in(parent)
+        .context("creating WebAssembly output")
 }
 
 /// Rename a finished temporary output to `path` without renaming over the
