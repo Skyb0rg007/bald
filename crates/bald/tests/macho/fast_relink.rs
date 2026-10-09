@@ -1321,3 +1321,27 @@ fn incremental_patch_changes_absolute_values_as_a_full_link() {
     assert!(!patched(&stats), "{stats}");
     assert_eq!(values(&out, "_abs").0, ["0000000000005678"]);
 }
+
+/// Code that incremental room would spread past an arm64 branch's reach
+/// (128 MiB) links without the room, as a plain link does, rather than
+/// failing with a branch out of range.
+#[test]
+fn incremental_links_too_much_code_for_room_without_it() {
+    let Some(p) = Project::bare() else { return };
+    let main = p.object(
+        "main.c",
+        "int far(int);\nint main(int argc, char **argv) { return far(argc); }\n",
+    );
+    let big = p.t.cc(
+        "big.s",
+        ".text\n.globl _filler\n_filler:\n.space 45*1024*1024\n\
+         .globl _filler2\n_filler2:\n.space 45*1024*1024\n\
+         .globl _far\n.p2align 2\n_far:\n    ret\n.subsections_via_symbols\n",
+    );
+    let (out, stats) = link_incremental(&p, &[&main, &big], true);
+    assert!(
+        stats.contains("too large to keep incremental room"),
+        "{stats}"
+    );
+    std::fs::remove_file(out).unwrap();
+}

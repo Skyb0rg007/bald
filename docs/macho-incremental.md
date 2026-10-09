@@ -59,6 +59,10 @@ fresh room.
   tables after it. When the padding runs out, a patch lays the tables out
   afresh, padded again.
 * The fork child records the state a patch needs (below).
+* Incremental layouts have no branch islands. When the room would spread
+  arm64 code past a branch's reach (an estimate past 120 MiB), or the
+  image past the size the writer takes, the link is laid out as a plain
+  one, records no state, and later links run in full.
 
 ## State recorded
 

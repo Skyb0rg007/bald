@@ -8,6 +8,8 @@ bald-output-retain = { path = "../bald-output-retain" }
 bald-macho-incr-place = { path = "../bald-macho-incr-place" }
 bald-macho-incr-linkedit = { path = "../bald-macho-incr-linkedit" }
 bald-macho = { path = "../bald-macho" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-input-types = { path = "../bald-input-types" }
 bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-macho-incr = { path = "../bald-macho-incr" }
 bald-macho-patch = { path = "../bald-macho-patch" }

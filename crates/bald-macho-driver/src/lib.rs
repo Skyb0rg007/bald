@@ -85,6 +85,29 @@ fn output_kind(shared: bool, bundle: bool) -> OutputKind {
     }
 }
 
+/// Whether `objects` laid out with incremental room stay within an arm64
+/// branch's reach (when `arm64`) and the image size the writer takes.
+fn incremental_fits(objects: &[bald_macho_input::MachoObject<'_>], arm64: bool) -> bool {
+    // Room for every function and the reserves past them, generously.
+    let (mut code, mut image) = (0u64, 0u64);
+    for object in objects {
+        let functions = (object.symbols.iter())
+            .filter(|symbol| !symbol.is_stab() && symbol.is_defined_sect())
+            .count() as u64;
+        for section in &object.sections {
+            let zerofill = matches!(section.flags & bald_macho::SECTION_TYPE, 0x1 | 0xc | 0x12);
+            if section.flags & bald_macho::S_ATTR_PURE_INSTRUCTIONS != 0 {
+                code += bald_input_types::incremental_slot_of(section.size);
+            } else if !zerofill {
+                image += section.size + section.size / 8;
+            }
+        }
+        code += functions * 48;
+    }
+    let code = code + code / 8;
+    !(arm64 && code > 120 << 20) && code + image < 448 << 20
+}
+
 #[cfg(unix)]
 fn ensure_executable(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -332,6 +355,16 @@ fn link_inner(
         return Ok(());
     }
 
+    // An incremental layout gives every function room to grow and has no
+    // branch islands: code it would spread past an arm64 branch's reach, or
+    // an image past the size the writer takes, is laid out as a plain link.
+    let incremental = incremental && {
+        let fits = incremental_fits(&objects, target_cputype == bald_macho::CPU_TYPE_ARM64);
+        if !fits && stats {
+            eprintln!("bald: the image is too large to keep incremental room; linked without it");
+        }
+        fits
+    };
     let parsed_dylibs = parse_dylibs(DylibRequest {
         input_context,
         record_paths: macho_args.dependency_info.is_some(),
