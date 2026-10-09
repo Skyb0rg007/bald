@@ -301,6 +301,45 @@ fn archive_members_patch() {
     relink(&t, &[], "full");
 }
 
+/// Archive members are known by name and position, not by offset: a member
+/// that changes size moves the ones after it without renaming them.
+#[test]
+fn archive_members_moved_by_an_earlier_member_patch() {
+    if skip() {
+        return;
+    }
+    let mut t = Relink::new(&[]);
+    t.add("main.c", MAIN_C, &["-O1"]);
+    let unused = |body: &str| format!("int unused(int x) {{ {body} }}\n");
+    let other = t.compile("unused.c", &unused("return x;"), &["-O1"]);
+    let value = t.compile("value.c", TABLE_C, &["-O1", "-DVALUE=1", "-DTABLE=1,2,3,4"]);
+    let archive = t.path("libvalue.a");
+    let pack = || {
+        let _ = std::fs::remove_file(&archive);
+        Command::new("llvm-ar")
+            .arg("rc")
+            .arg(&archive)
+            .args([&other, &value])
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    if !pack() {
+        eprintln!("skipping: llvm-ar unavailable");
+        return;
+    }
+    t.inputs.push(archive.to_string_lossy().into_owned());
+    relink(&t, &[], "full");
+    // The unlinked first member grows; the linked one after it moves.
+    t.compile(
+        "unused.c",
+        &unused("int y = x * 3; return y * y + x / 7;"),
+        &["-O1"],
+    );
+    t.compile("value.c", TABLE_C, &["-O1", "-DVALUE=2", "-DTABLE=1,2,3,4"]);
+    assert!(pack());
+    relink(&t, &[], "patch");
+}
+
 /// Where the image is not the inputs' bytes at their own places, a relink
 /// runs in full: a content-hash build ID, and size changes.
 #[test]

@@ -175,7 +175,9 @@ fn patch_file(
                 return Err("a changed archive gained or lost members".into());
             }
             for (member, recorded) in members.iter().zip(&mut record.members) {
-                if member.name != recorded.name {
+                // Members are named with their offset; an earlier member
+                // changing size moves a member without renaming it.
+                if member_name(name, member.name) != member_name(name, &recorded.name) {
                     return Err("a changed archive's members were renamed or reordered".into());
                 }
                 patch_member(patch, recorded, member.name, member.data)?;
@@ -183,6 +185,17 @@ fn patch_file(
             Ok(())
         }
     }
+}
+
+/// A member's name within `archive`, without the offset its unique name
+/// (`archive(at OFFSET:member)`) carries.
+fn member_name<'n>(archive: &str, unique: &'n str) -> &'n str {
+    unique
+        .strip_prefix(archive)
+        .and_then(|rest| rest.strip_prefix("(at "))
+        .and_then(|rest| rest.split_once(':'))
+        .filter(|(offset, _)| offset.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(unique, |(_, member)| member)
 }
 
 fn patch_member(
