@@ -977,6 +977,7 @@ dependencies = [
  "bald-output-prepopulate",
  "bald-output-records",
  "bald-output-rel",
+ "bald-output-rel-compress",
  "bald-output-rel-plan",
  "bald-output-unmap",
  "bald-performance-policy",
@@ -988,6 +989,7 @@ dependencies = [
  "bald-resolve-shards",
  "bald-resolve-types",
  "bald-script-sections",
+ "bald-symbol-pattern",
  "bald-timing",
  "rayon",
 ]
@@ -5231,6 +5233,7 @@ dependencies = [
  "bald-layout-types",
  "bald-output-io",
  "bald-output-rel-addends",
+ "bald-output-rel-compress",
  "bald-output-rel-plan",
  "bald-resolve-types",
  "bald-script-sections",
@@ -5250,6 +5253,16 @@ dependencies = [
  "bald-elf-i386",
  "bald-elf-sh4",
  "bald-layout-merge-types",
+]
+
+[[package]]
+name = "bald-output-rel-compress"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-debug-compress",
+ "bald-elf",
+ "rayon",
 ]
 
 [[package]]

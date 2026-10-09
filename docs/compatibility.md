@@ -233,7 +233,9 @@ their own sections below.
   strip.
 - `--compress-sections=<glob>=<zlib|zstd|none>` generalizes
   `--compress-debug-sections` to any non-allocated section; the last matching
-  rule wins.
+  rule wins. Both apply to `-r` output too, as in GNU ld and lld; a section
+  is kept compressed only if that makes it smaller. Dead code's addresses in
+  `.debug_ranges` and DWARF 4 `.debug_loc` become 1 (lld), elsewhere 0.
 - `--gdb-index` builds `.gdb_index` from the final image's DWARF. It matches
   `gdb-add-index` output (DWARF 3–5, type units, `--gc-sections` range lists,
   large C++ builds).

@@ -21,7 +21,6 @@ use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{DROPPED, ehdr_size, shdr_size, sym_size};
-use bald_layout_script_output::symbol_free_data_writes;
 use bald_layout_script_state::ScriptSymbols;
 use bald_output_rel_plan::{RelPlan, plan as plan_relocatable};
 use bald_resolve_types::Resolution;
@@ -364,13 +363,19 @@ fn layout_output(
 #[derive(Clone, Copy)]
 pub struct RelocatableOutput<'a> {
     pub path: &'a Path,
+    /// `--compress-debug-sections`/`--compress-sections`: the
+    /// `ELFCOMPRESS_*` type for a section name, if it is to be compressed.
+    pub compress: Option<&'a bald_output_rel_compress::Scheme<'a>>,
     pub transaction: &'a bald_output_io::OutputTransaction,
     pub script: Option<&'a Sections>,
     pub script_symbols: Option<ScriptSymbols<'a>>,
     pub symbols: bald_output_rel_plan::SymbolOptions,
 }
 
-fn create_output(output: RelocatableOutput<'_>, size: u64) -> Result<memmap2::MmapMut> {
+fn create_output(
+    output: &RelocatableOutput<'_>,
+    size: u64,
+) -> Result<(std::fs::File, memmap2::MmapMut)> {
     let (file, reused) = bald_output_io::open_regular_output(output.path, output.transaction)?;
     // The writer fills only section contents and tables; the alignment gaps
     // between them must read as zeros, not as an earlier file's bytes.
@@ -378,8 +383,9 @@ fn create_output(output: RelocatableOutput<'_>, size: u64) -> Result<memmap2::Mm
         file.set_len(0)?;
     }
     file.set_len(size)?;
-    unsafe { memmap2::MmapMut::map_mut(&file) }
-        .with_context(|| format!("cannot mmap output file {}", output.path.display()))
+    let map = unsafe { memmap2::MmapMut::map_mut(&file) }
+        .with_context(|| format!("cannot mmap output file {}", output.path.display()))?;
+    Ok((file, map))
 }
 
 fn copy_section_contents(
@@ -863,10 +869,19 @@ pub fn write<'link>(
     let (symbols, options) = (output.script_symbols, output.symbols);
     let mut plan = plan_relocatable(storage, files, resolution, bin, symbols, options)?;
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch)?;
-    let script = output.script;
-    let mut output = create_output(output, layout.tables.total)?;
+    let (script, compress) = (output.script, output.compress);
+    let (mut file, mut output) = create_output(&output, layout.tables.total)?;
     copy_section_contents(files, bin, &layout, arch, &mut output)?;
-    write_script_bytes(script, bin, &layout, arch, &mut output)?;
+    if let Some(sc) = script {
+        bald_layout_script_output::write_relocatable_bytes(
+            sc,
+            &bin.outsecs.secs,
+            (&bin.script_data, &bin.script_fills),
+            &layout.sections,
+            (arch.default_max_page_size(), arch.big_endian()),
+            &mut output,
+        )?;
+    }
     // SH-4 is RELA in form, but its objects keep the addend in place like
     // REL and say 0 in the record, which is what GNU ld and mold write.
     let sh4 = arch.is_sh4();
@@ -892,43 +907,16 @@ pub fn write<'link>(
     if arch.big_endian() {
         swap_tables(bin, &plan, &layout, &mut output)?;
     }
-    Ok(())
-}
-
-/// A script's `BYTE`-family data and `=fill`/`FILL` padding, which GNU ld
-/// writes into a relocatable output as it does into an executable. The
-/// values cannot name symbols here: nothing has an address to give them.
-fn write_script_bytes(
-    script: Option<&Sections>,
-    bin: &Bin<'_>,
-    layout: &OutputLayout,
-    arch: Arch,
-    out: &mut [u8],
-) -> Result<()> {
-    let Some(sc) = script else { return Ok(()) };
-    let outsecs = &bin.outsecs.secs;
-    let page = arch.default_max_page_size();
-    let data = symbol_free_data_writes(sc, outsecs, &bin.script_data, page)?;
-    for write in bin.script_fills.iter().chain(&data) {
-        let index = write.out_sec.index();
-        if outsecs.get(index).is_none_or(OutputSection::is_nobits) || write.plen == 0 {
-            continue;
-        }
-        let start = *layout
-            .sections
-            .get(index)
-            .context("script write names a missing output section")?;
-        let width = usize::try_from(write.len).context("script write exceeds usize")?;
-        let range = output_range(out.len(), start + write.offset, width, "script data")?;
-        // Stored little-endian; a big-endian target writes it reversed.
-        let mut value = write.pattern;
-        let pattern = &mut value[..usize::from(write.plen)];
-        if arch.big_endian() {
-            pattern.reverse();
-        }
-        for (i, byte) in out[range].iter_mut().enumerate() {
-            *byte = pattern[i % pattern.len()];
-        }
+    if let Some(image) = compress
+        .map(|scheme| bald_output_rel_compress::compress(&output, scheme))
+        .transpose()?
+        .flatten()
+    {
+        use std::io::{Seek, Write};
+        drop(output);
+        file.set_len(image.len() as u64)?;
+        file.seek(std::io::SeekFrom::Start(0))?;
+        file.write_all(&image)?;
     }
     Ok(())
 }

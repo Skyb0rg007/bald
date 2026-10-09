@@ -1,0 +1,13 @@
+[package]
+name = "bald-output-rel-compress"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rayon.workspace = true
+bald-debug-compress = { path = "../bald-debug-compress" }
+bald-elf = { path = "../bald-elf" }
+
+[lints]
+workspace = true

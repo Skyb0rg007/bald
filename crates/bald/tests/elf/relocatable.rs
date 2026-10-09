@@ -982,3 +982,74 @@ fn relocatable_output_over_an_old_file_is_deterministic() {
     std::fs::write(t.path("reused.o"), vec![0xa5; fresh.len() + 4096]).unwrap();
     assert_eq!(link("reused.o"), fresh);
 }
+
+#[test]
+fn relocatable_output_compresses_every_debug_section() {
+    if !elf_x86_64_host() || !glibc_static_available() {
+        eprintln!("skipping: host cannot build/run x86-64 Linux ELF");
+        return;
+    }
+    // GNU ld and lld compress -r output's debug sections too. Each must
+    // decompress to exactly what an uncompressed -r writes, and the object
+    // must still link and run.
+    let t = TestDir::new();
+    let mut source = String::from("#include <stdio.h>\n");
+    for i in 0..200 {
+        source += &format!("int f{i}(int x) {{ int y = x * {i}; return y + {i}; }}\n");
+    }
+    source += "int main(void) { printf(\"%d\\n\", f7(1)); return 0; }\n";
+    let object = compile_with(&t, "cc", &["-g", "-O1"], "big.c", &source);
+    let relocatable = |name: &str, extra: &[&str]| {
+        let output = t.path(name);
+        output_ok(
+            Command::new(bald_test_support_base::bald_executable())
+                .args(["-r", "-o"])
+                .arg(&output)
+                .arg(&object)
+                .args(extra),
+            "bald -r",
+        );
+        output
+    };
+    let raw = relocatable("raw.o", &[]);
+    let packed = relocatable("packed.o", &["--compress-debug-sections=zlib"]);
+    let headers = readelf_stdout(&["-SW"], &packed);
+    for section in [".debug_info", ".debug_abbrev", ".debug_line", ".debug_str"] {
+        let line = headers
+            .lines()
+            .find(|line| line.contains(&format!("] {section} ")))
+            .unwrap_or_else(|| panic!("no {section}:\n{headers}"));
+        // Flags are the fourth field from the end (Lk, Inf, Al follow).
+        let flags = line.split_whitespace().rev().nth(3).unwrap();
+        assert!(flags.contains('C'), "{section} is not compressed: {line}");
+    }
+    let unpacked = t.path("unpacked.o");
+    output_ok(
+        Command::new("objcopy")
+            .arg("--decompress-debug-sections")
+            .arg(&packed)
+            .arg(&unpacked),
+        "objcopy",
+    );
+    for section in [
+        ".debug_info",
+        ".debug_line",
+        ".debug_str",
+        ".rela.debug_info",
+    ] {
+        assert_eq!(
+            readelf_stdout(&["-x", section], &unpacked)
+                .lines()
+                .skip(2)
+                .collect::<Vec<_>>(),
+            readelf_stdout(&["-x", section], &raw)
+                .lines()
+                .skip(2)
+                .collect::<Vec<_>>(),
+            "{section}"
+        );
+    }
+    let exe = t.path("big");
+    output_ok(with_bald("cc", &t).arg("-o").arg(&exe).arg(&packed), "link");
+    assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "14\n");
+}

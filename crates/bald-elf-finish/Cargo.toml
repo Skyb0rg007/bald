@@ -20,6 +20,8 @@ bald-elf-finish-resolution = { path = "../bald-elf-finish-resolution" }
 bald-resolve-comdat = { path = "../bald-resolve-comdat" }
 bald-resolve-run = { path = "../bald-resolve-run" }
 bald-args-elf = { path = "../bald-args-elf" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-output-rel-compress = { path = "../bald-output-rel-compress" }
 bald-args-common = { path = "../bald-args-common" }
 bald-error = { path = "../bald-error" }
 bald-script-sections = { path = "../bald-script-sections" }

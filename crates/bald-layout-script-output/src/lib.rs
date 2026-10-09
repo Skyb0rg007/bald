@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
 use bald_elf::{PF_R, PT_LOAD, PT_PHDR, SHF_ALLOC};
@@ -331,4 +331,44 @@ pub fn congruent(min: u64, addr: u64, page: u64) -> u64 {
     let floor = min & !(page - 1);
     let cand = floor + want;
     if cand >= min { cand } else { cand + page }
+}
+
+/// A script's `BYTE`-family data and `=fill`/`FILL` padding, which GNU ld
+/// writes into a relocatable output as it does into an executable. The
+/// values cannot name symbols here: nothing has an address to give them.
+/// `starts` holds each output section's file offset; `target` is the page
+/// size and whether the target is big-endian.
+pub fn write_relocatable_bytes(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    (sites, fills): (&[ScriptDataSite], &[ScriptWrite]),
+    starts: &[u64],
+    (page, big_endian): (u64, bool),
+    out: &mut [u8],
+) -> Result<()> {
+    let data = symbol_free_data_writes(sc, outsecs, sites, page)?;
+    for write in fills.iter().chain(&data) {
+        let index = write.out_sec.index();
+        if outsecs.get(index).is_none_or(OutputSection::is_nobits) || write.plen == 0 {
+            continue;
+        }
+        let start = *starts
+            .get(index)
+            .context("script write names a missing output section")?;
+        let range = usize::try_from(start + write.offset)
+            .ok()
+            .and_then(|at| Some(at..at.checked_add(usize::try_from(write.len).ok()?)?))
+            .filter(|range| range.end <= out.len())
+            .context("script data exceeds the relocatable output")?;
+        // Stored little-endian; a big-endian target writes it reversed.
+        let mut value = write.pattern;
+        let pattern = &mut value[..usize::from(write.plen)];
+        if big_endian {
+            pattern.reverse();
+        }
+        for (i, byte) in out[range].iter_mut().enumerate() {
+            *byte = pattern[i % pattern.len()];
+        }
+    }
+    Ok(())
 }
