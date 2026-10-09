@@ -133,7 +133,56 @@ impl Evaluator<'_> {
         (l, r)
     }
 
-    fn eval(&mut self, e: &Expr) -> Result<Val, Error> {
+    /// One binary operator, applied the way ld's `fold_binary` does.
+    fn binary(&mut self, op: BinOp, l: Val, r: Val) -> Result<Val, Error> {
+        let (l, mut r) = self.unify(l, r);
+        let same = l.base == r.base;
+        let (x, y) = (l.value, r.value);
+        let comparison = |v: bool| Val {
+            value: v.into(),
+            base: Base::Number,
+        };
+        let value = match op {
+            BinOp::Add => x.wrapping_add(y),
+            BinOp::Sub => x.wrapping_sub(y),
+            BinOp::Mul => x.wrapping_mul(y),
+            BinOp::Div | BinOp::Mod if y == 0 => {
+                return Err("division by zero in a script expression".into());
+            }
+            // ld divides as signed numbers.
+            BinOp::Div => (x as i64).wrapping_div(y as i64) as u64,
+            BinOp::Mod => (x as i64).wrapping_rem(y as i64) as u64,
+            BinOp::Shl => x.wrapping_shl(y as u32),
+            BinOp::Shr => x.wrapping_shr(y as u32),
+            BinOp::And => x & y,
+            BinOp::Or => x | y,
+            BinOp::Xor => x ^ y,
+            // Comparisons are unsigned, and give a plain number.
+            BinOp::AndAnd => return Ok(comparison(x != 0 && y != 0)),
+            BinOp::OrOr => return Ok(comparison(x != 0 || y != 0)),
+            BinOp::Eq => return Ok(comparison(x == y)),
+            BinOp::Ne => return Ok(comparison(x != y)),
+            BinOp::Lt => return Ok(comparison(x < y)),
+            BinOp::Gt => return Ok(comparison(x > y)),
+            BinOp::Le => return Ok(comparison(x <= y)),
+            BinOp::Ge => return Ok(comparison(x >= y)),
+        };
+        // Two values of one section combine to a number: the
+        // difference of two addresses in it, typically.
+        if same {
+            r.base = self.number(0).base;
+        }
+        Ok(Val {
+            value,
+            base: r.base,
+        })
+    }
+
+    /// The operands with no subexpression. Apart from `eval` so that the
+    /// temporaries of their arms stay out of the frame every level of a
+    /// nested expression pays for.
+    #[inline(never)]
+    fn leaf(&mut self, e: &Expr) -> Result<Val, Error> {
         let env = self.env;
         Ok(match e {
             Expr::Num(n) => self.number(*n),
@@ -151,103 +200,6 @@ impl Evaluator<'_> {
                     return Err(format!("undefined symbol `{name}` in a script expression").into());
                 }
             },
-            Expr::Neg(a) => {
-                let v = self.eval(a)?;
-                Val {
-                    value: v.value.wrapping_neg(),
-                    ..v
-                }
-            }
-            Expr::Not(a) => {
-                let v = self.eval(a)?;
-                Val {
-                    value: !v.value,
-                    ..v
-                }
-            }
-            Expr::LogicalNot(a) => {
-                let v = self.eval(a)?;
-                Val {
-                    value: (v.value == 0).into(),
-                    ..v
-                }
-            }
-            Expr::Bin(op, a, b) => {
-                let (l, r) = (self.eval(a)?, self.eval(b)?);
-                let (l, mut r) = self.unify(l, r);
-                let same = l.base == r.base;
-                let (x, y) = (l.value, r.value);
-                let comparison = |v: bool| Val {
-                    value: v.into(),
-                    base: Base::Number,
-                };
-                let value = match op {
-                    BinOp::Add => x.wrapping_add(y),
-                    BinOp::Sub => x.wrapping_sub(y),
-                    BinOp::Mul => x.wrapping_mul(y),
-                    BinOp::Div | BinOp::Mod if y == 0 => {
-                        return Err("division by zero in a script expression".into());
-                    }
-                    // ld divides as signed numbers.
-                    BinOp::Div => (x as i64).wrapping_div(y as i64) as u64,
-                    BinOp::Mod => (x as i64).wrapping_rem(y as i64) as u64,
-                    BinOp::Shl => x.wrapping_shl(y as u32),
-                    BinOp::Shr => x.wrapping_shr(y as u32),
-                    BinOp::And => x & y,
-                    BinOp::Or => x | y,
-                    BinOp::Xor => x ^ y,
-                    // Comparisons are unsigned, and give a plain number.
-                    BinOp::AndAnd => return Ok(comparison(x != 0 && y != 0)),
-                    BinOp::OrOr => return Ok(comparison(x != 0 || y != 0)),
-                    BinOp::Eq => return Ok(comparison(x == y)),
-                    BinOp::Ne => return Ok(comparison(x != y)),
-                    BinOp::Lt => return Ok(comparison(x < y)),
-                    BinOp::Gt => return Ok(comparison(x > y)),
-                    BinOp::Le => return Ok(comparison(x <= y)),
-                    BinOp::Ge => return Ok(comparison(x >= y)),
-                };
-                // Two values of one section combine to a number: the
-                // difference of two addresses in it, typically.
-                if same {
-                    r.base = self.number(0).base;
-                }
-                Val {
-                    value,
-                    base: r.base,
-                }
-            }
-            Expr::Cond(c, a, b) => {
-                if self.eval(c)?.value != 0 {
-                    self.eval(a)?
-                } else {
-                    self.eval(b)?
-                }
-            }
-            Expr::Align(None, a) => {
-                let a = self.eval(a)?.value;
-                self.rel_from_abs(align_n(env.dot(), a))
-            }
-            Expr::Align(Some(v), a) => {
-                let (v, a) = (self.eval(v)?, self.eval(a)?);
-                let (v, a) = self.unify(v, a);
-                Val {
-                    value: align_n(v.value, a.value),
-                    base: a.base,
-                }
-            }
-            Expr::Max(a, b) | Expr::Min(a, b) => {
-                let (l, r) = (self.eval(a)?, self.eval(b)?);
-                let (l, r) = self.unify(l, r);
-                let value = if matches!(e, Expr::Max(..)) {
-                    l.value.max(r.value)
-                } else {
-                    l.value.min(r.value)
-                };
-                Val {
-                    value,
-                    base: r.base,
-                }
-            }
             Expr::Addr(name) => {
                 if env.section(name).is_none() {
                     return Err(format!("ADDR({name}): no such output section (yet)").into());
@@ -281,6 +233,82 @@ impl Evaluator<'_> {
             Expr::Defined(name) => Self::plain(env.defined(name).into()),
             Expr::Constant(ConstantKind::MaxPageSize) => Self::plain(env.max_page_size()),
             Expr::Constant(ConstantKind::CommonPageSize) => Self::plain(env.common_page_size()),
+            Expr::DataSegmentAlign(..) | Expr::DataSegmentRelroEnd(..) => Val {
+                value: crate::eval_segment(e, env)?,
+                base: Base::Absolute,
+            },
+            _ => unreachable!("not a leaf: {e:?}"),
+        })
+    }
+
+    fn eval(&mut self, e: &Expr) -> Result<Val, Error> {
+        let env = self.env;
+        Ok(match e {
+            Expr::Neg(a) => {
+                let v = self.eval(a)?;
+                Val {
+                    value: v.value.wrapping_neg(),
+                    ..v
+                }
+            }
+            Expr::Not(a) => {
+                let v = self.eval(a)?;
+                Val {
+                    value: !v.value,
+                    ..v
+                }
+            }
+            Expr::LogicalNot(a) => {
+                let v = self.eval(a)?;
+                Val {
+                    value: (v.value == 0).into(),
+                    ..v
+                }
+            }
+            Expr::Bin(op, a, b) => {
+                let (l, r) = (self.eval(a)?, self.eval(b)?);
+                self.binary(*op, l, r)?
+            }
+            Expr::Chain(first, rest) => {
+                let mut l = self.eval(first)?;
+                for (op, b) in rest {
+                    let r = self.eval(b)?;
+                    l = self.binary(*op, l, r)?;
+                }
+                l
+            }
+            Expr::Cond(c, a, b) => {
+                if self.eval(c)?.value != 0 {
+                    self.eval(a)?
+                } else {
+                    self.eval(b)?
+                }
+            }
+            Expr::Align(None, a) => {
+                let a = self.eval(a)?.value;
+                self.rel_from_abs(align_n(env.dot(), a))
+            }
+            Expr::Align(Some(v), a) => {
+                let (v, a) = (self.eval(v)?, self.eval(a)?);
+                let (v, a) = self.unify(v, a);
+                Val {
+                    value: align_n(v.value, a.value),
+                    base: a.base,
+                }
+            }
+            Expr::Max(a, b) | Expr::Min(a, b) => {
+                let (l, r) = (self.eval(a)?, self.eval(b)?);
+                let (l, r) = self.unify(l, r);
+                let value = if matches!(e, Expr::Max(..)) {
+                    l.value.max(r.value)
+                } else {
+                    l.value.min(r.value)
+                };
+                Val {
+                    value,
+                    base: r.base,
+                }
+            }
             Expr::Absolute(a) => {
                 let v = self.eval(a)?;
                 self.make_abs(v)
@@ -301,10 +329,7 @@ impl Evaluator<'_> {
                 }
                 v
             }
-            Expr::DataSegmentAlign(..) | Expr::DataSegmentRelroEnd(..) => Val {
-                value: crate::eval_segment(e, env)?,
-                base: Base::Absolute,
-            },
+            _ => self.leaf(e)?,
         })
     }
 }
@@ -362,6 +387,7 @@ pub fn fold_constants(e: Expr) -> bald_error::Result<Expr> {
         Expr::Max(a, b) => Expr::Max(fold(a)?, fold(b)?),
         Expr::Min(a, b) => Expr::Min(fold(a)?, fold(b)?),
         Expr::Cond(c, a, b) => Expr::Cond(fold(c)?, fold(a)?, fold(b)?),
+        Expr::Chain(first, rest) => return fold_chain(*first, rest),
         e => return Ok(e),
     };
     let numbers = match &e {
@@ -385,4 +411,31 @@ pub fn fold_constants(e: Expr) -> bald_error::Result<Expr> {
         common_page_size: 0,
     };
     crate::eval(&e, &constants).map(Expr::Num)
+}
+
+/// A chain folds the way the nested operators it stands for would: its
+/// leading run of numbers becomes one, and the rest stays as written.
+fn fold_chain(first: Expr, rest: Vec<(BinOp, Expr)>) -> bald_error::Result<Expr> {
+    let mut first = fold_constants(first)?;
+    let mut tail = Vec::with_capacity(rest.len());
+    for (op, b) in rest {
+        let b = fold_constants(b)?;
+        first = match (first, tail.is_empty()) {
+            (Expr::Num(x), true) if matches!(b, Expr::Num(_)) => {
+                fold_constants(Expr::Bin(op, Box::new(Expr::Num(x)), Box::new(b)))?
+            }
+            (first, _) => {
+                tail.push((op, b));
+                first
+            }
+        };
+    }
+    Ok(match tail.len() {
+        0 => first,
+        1 => {
+            let (op, b) = tail.pop().expect("one operand");
+            Expr::Bin(op, Box::new(first), Box::new(b))
+        }
+        _ => Expr::Chain(Box::new(first), tail),
+    })
 }

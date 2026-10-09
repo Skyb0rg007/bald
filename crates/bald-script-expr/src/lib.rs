@@ -9,6 +9,10 @@ pub enum Expr {
     Not(Box<Expr>),
     LogicalNot(Box<Expr>),
     Bin(BinOp, Box<Expr>, Box<Expr>),
+    /// A left-to-right run of binary operators, `((a op b) op c) ...`. The
+    /// parser keeps a run of three or more operands flat, so a script's
+    /// 100000-term sum neither nests nor recurses that deep anywhere.
+    Chain(Box<Expr>, Vec<(BinOp, Expr)>),
     Cond(Box<Expr>, Box<Expr>, Box<Expr>),
     /// `ALIGN(align)` (against `.`) or `ALIGN(value, align)`.
     Align(Option<Box<Expr>>, Box<Expr>),
@@ -219,7 +223,8 @@ impl Expr {
             | Expr::Log2Ceil(a)
             | Expr::SegmentStart(a)
             | Expr::Assert(a, _)
-            | Expr::DataSegmentEnd(a) => (Some(a), None, None),
+            | Expr::DataSegmentEnd(a)
+            | Expr::Chain(a, _) => (Some(a), None, None),
             Expr::Bin(_, a, b)
             | Expr::Max(a, b)
             | Expr::Min(a, b)
@@ -229,7 +234,14 @@ impl Expr {
             Expr::Align(v, a) => (v.as_deref(), Some(a), None),
             _ => (None, None, None),
         };
-        a.into_iter().chain(b).chain(c)
+        let rest: &[(BinOp, Expr)] = match self {
+            Expr::Chain(_, rest) => rest,
+            _ => &[],
+        };
+        a.into_iter()
+            .chain(b)
+            .chain(c)
+            .chain(rest.iter().map(|(_, e)| e))
     }
 
     /// Does this expression or any subexpression satisfy `pred`?

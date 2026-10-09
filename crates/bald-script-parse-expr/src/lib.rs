@@ -8,6 +8,12 @@ use bald_script_sections::{
 };
 use bald_version_script::Pattern;
 
+/// How deeply an expression may nest. GNU ld's parser gives up somewhere
+/// past ten thousand levels; this is far beyond any real script, and leaves
+/// every recursive pass over the tree — parsing, folding, evaluating —
+/// room on the stack even in an unoptimized build.
+pub const MAX_EXPR_DEPTH: u32 = 256;
+
 pub trait ExprParser {
     fn section_body_command(&mut self) -> Result<SecCommand>;
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()>;
@@ -23,7 +29,9 @@ pub trait ExprParser {
     fn binary(&mut self, min_prec: u8) -> Result<Expr>;
     fn peek_binop(&self) -> Option<(BinOp, u8, usize)>;
     fn unary(&mut self) -> Result<Expr>;
+    fn unary_operand(&mut self) -> Result<Expr>;
     fn primary(&mut self) -> Result<Expr>;
+    fn call(&mut self, name: String) -> Result<Expr>;
     fn number(&mut self) -> Result<Expr>;
 }
 
@@ -421,8 +429,11 @@ impl<'a> ExprParser for Parser<'a> {
     }
 
     /// Precedence-climbing over the C operator set ld's expressions use.
+    /// The operators this level takes apply left to right, so they collect
+    /// into one flat [`Expr::Chain`] rather than a tree as deep as the run.
     fn binary(&mut self, min_prec: u8) -> Result<Expr> {
-        let mut lhs = self.unary()?;
+        let lhs = self.unary()?;
+        let mut rest = Vec::new();
         loop {
             self.skip_ws();
             let Some((op, prec, len)) = self.peek_binop() else {
@@ -433,9 +444,16 @@ impl<'a> ExprParser for Parser<'a> {
             }
             self.pos += len;
             let rhs = self.binary(prec + 1)?;
-            lhs = Expr::Bin(op, Box::new(lhs), Box::new(rhs));
+            rest.push((op, rhs));
         }
-        Ok(lhs)
+        Ok(match rest.len() {
+            0 => lhs,
+            1 => {
+                let (op, rhs) = rest.pop().expect("one operand");
+                Expr::Bin(op, Box::new(lhs), Box::new(rhs))
+            }
+            _ => Expr::Chain(Box::new(lhs), rest),
+        })
     }
 
     fn peek_binop(&self) -> Option<(BinOp, u8, usize)> {
@@ -479,7 +497,24 @@ impl<'a> ExprParser for Parser<'a> {
             .map(|&(_, op, p)| (op, p, 1))
     }
 
+    /// Every level of nesting — a parenthesis, a function's operand, a
+    /// unary operator — passes through here, so this is where the depth is
+    /// bounded: parsing, folding and evaluating all recurse once per level.
     fn unary(&mut self) -> Result<Expr> {
+        if self.st.expr_depth >= MAX_EXPR_DEPTH {
+            return Err(format!(
+                "expression nested more than {MAX_EXPR_DEPTH} levels deep {}",
+                self.here()
+            )
+            .into());
+        }
+        self.st.expr_depth += 1;
+        let e = self.unary_operand();
+        self.st.expr_depth -= 1;
+        e
+    }
+
+    fn unary_operand(&mut self) -> Result<Expr> {
         self.skip_ws();
         if self.eat("-") {
             return Ok(Expr::Neg(Box::new(self.unary()?)));
@@ -521,7 +556,14 @@ impl<'a> ExprParser for Parser<'a> {
                 _ => Expr::Sym(name),
             });
         }
-        // A call.
+        self.call(name)
+    }
+
+    /// `name(...)`, a built-in function. Apart from `primary` so that the
+    /// many temporaries of its arms stay out of the frame every level of
+    /// parenthesis nesting pays for.
+    #[inline(never)]
+    fn call(&mut self, name: String) -> Result<Expr> {
         match name.as_str() {
             "ALIGN" => {
                 self.expect("(")?;

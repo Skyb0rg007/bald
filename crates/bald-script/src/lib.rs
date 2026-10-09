@@ -123,6 +123,48 @@ mod tests {
         assert_eq!(ev("3 <= 2"), 0);
     }
 
+    /// A long run of one operator is a flat chain, not a tree as deep as the
+    /// run, and nesting stops at a clean error before it can exhaust the
+    /// stack: within the main thread's 8 MiB even unoptimized, whose frames
+    /// are several times the size of a release build's.
+    #[test]
+    fn deep_expressions_parse_fold_and_evaluate_without_overflow() {
+        use bald_script_parse_expr::MAX_EXPR_DEPTH;
+        let depth = MAX_EXPR_DEPTH as usize - 1;
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(move || {
+                let sum = ["1"; 100_000].join("+");
+                assert_eq!(ev(&sum), 100_000);
+                let sum = format!("known{}", " - 1".repeat(100_000));
+                assert_eq!(ev(&sum), 0x40u64.wrapping_sub(100_000));
+                let parens = format!("{}known{}", "(".repeat(depth), ")".repeat(depth));
+                assert_eq!(ev(&parens), 0x40);
+                let negs = format!("{}known", "-~".repeat(depth / 2));
+                assert_eq!(ev(&negs), 0x40 + depth as u64 / 2);
+                let calls = format!("{}known{}", "MAX(1, ".repeat(depth), ")".repeat(depth));
+                assert_eq!(ev(&calls), 0x40);
+                for deep in [
+                    format!("{}1{}", "(".repeat(depth + 1), ")".repeat(depth + 1)),
+                    format!("{}1", "-".repeat(20_000)),
+                ] {
+                    let mut st = State::default();
+                    let mut p = Parser {
+                        src: deep.as_bytes(),
+                        pos: 0,
+                        st: &mut st,
+                        load: None,
+                        include_eof: false,
+                    };
+                    let error = p.expr().unwrap_err().to_string();
+                    assert!(error.contains("nested more than"), "{error}");
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     /// An environment with `.text` at 0x1000 and `.data` at 0x2000, a
     /// section-relative `start` (`.data` + 0) and an absolute `abs_sym`.
     struct SectionEnv {

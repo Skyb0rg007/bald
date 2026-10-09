@@ -231,6 +231,8 @@ pub struct State {
     /// `--enable-linker-version` preceded the script: `LINKER_VERSION`
     /// writes the linker's version string rather than nothing.
     pub linker_version: bool,
+    /// How deeply the expression being parsed nests right now.
+    pub expr_depth: u32,
 }
 
 /// Everything a script accumulates, so an INCLUDEd file adds to the same
