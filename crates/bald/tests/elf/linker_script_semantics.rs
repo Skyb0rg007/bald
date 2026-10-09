@@ -759,3 +759,26 @@ fn defsym_expressions_keep_what_they_read_under_gc_sections() {
     assert_eq!(sym_entry(&exe, "y"), (sym(&exe, "aliased"), false));
     assert_ne!(sym(&exe, "aliased"), 0);
 }
+
+/// A MEMORY region may start where an earlier one ends, as in ld and lld.
+#[test]
+fn memory_regions_read_earlier_regions() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let exe = link_ok(
+        &t,
+        "regions",
+        "MEMORY { a : ORIGIN = 0x400000, LENGTH = 0x10000\n\
+         b : ORIGIN = ORIGIN(a) + LENGTH(a), LENGTH = 0x10000 }\n\
+         SECTIONS { .text : { *(.text) } > a .data : { *(.data) } > b\n\
+         x = ORIGIN(b); }\n",
+        &[],
+    );
+    assert_eq!(sym(&exe, "x"), 0x410000);
+    let data = section_table(&exe);
+    let data = data.iter().find(|s| s.0 == ".data").unwrap();
+    assert_eq!(data.1, 0x410000);
+}

@@ -149,32 +149,68 @@ pub struct Region {
 /// Evaluate the constant ORIGIN and LENGTH expressions for every MEMORY
 /// region. Layout and late data-command emission must use the same checked
 /// representation: substituting zero here can silently place bytes at the
-/// wrong address.
+/// wrong address. A region may read the ones declared before it
+/// (`ORIGIN = ORIGIN(rom) + LENGTH(rom)`), as in ld and lld.
 pub fn evaluate_memory_regions(sections: &Sections, page: u64) -> Result<Vec<Region>> {
-    let environment = bald_script_expr::ConstEnv {
-        max_page_size: page,
-        common_page_size: sections.common_page_size(),
-    };
-    sections
-        .regions()
-        .iter()
-        .map(|region| {
-            let origin =
-                bald_script_expr::eval(&region.origin, &environment).map_err(|message| {
-                    anyhow::anyhow!("memory region `{}` ORIGIN: {message}", region.name)
-                })?;
-            let length =
-                bald_script_expr::eval(&region.length, &environment).map_err(|message| {
-                    anyhow::anyhow!("memory region `{}` LENGTH: {message}", region.name)
-                })?;
-            Ok(Region {
-                name: region.name.clone(),
-                origin,
-                length,
-                cursor: origin,
-            })
-        })
-        .collect()
+    let mut regions: Vec<Region> = Vec::with_capacity(sections.regions().len());
+    for region in sections.regions() {
+        let environment = RegionEnv {
+            constants: bald_script_expr::ConstEnv {
+                max_page_size: page,
+                common_page_size: sections.common_page_size(),
+            },
+            sections,
+            earlier: &regions,
+        };
+        let origin = bald_script_expr::eval(&region.origin, &environment).map_err(|message| {
+            anyhow::anyhow!("memory region `{}` ORIGIN: {message}", region.name)
+        })?;
+        let length = bald_script_expr::eval(&region.length, &environment).map_err(|message| {
+            anyhow::anyhow!("memory region `{}` LENGTH: {message}", region.name)
+        })?;
+        regions.push(Region {
+            name: region.name.clone(),
+            origin,
+            length,
+            cursor: origin,
+        });
+    }
+    Ok(regions)
+}
+
+/// What a MEMORY region's expressions see: constants, and the regions
+/// declared before it.
+struct RegionEnv<'a> {
+    constants: bald_script_expr::ConstEnv,
+    sections: &'a Sections,
+    earlier: &'a [Region],
+}
+
+impl Env for RegionEnv<'_> {
+    fn dot(&self) -> u64 {
+        self.constants.dot()
+    }
+    fn symbol(&self, name: &str) -> Option<u64> {
+        self.constants.symbol(name)
+    }
+    fn section(&self, name: &str) -> Option<(u64, u64)> {
+        self.constants.section(name)
+    }
+    fn region(&self, name: &str) -> Option<(u64, u64)> {
+        let name = self.sections.region_of(name);
+        (self.earlier.iter())
+            .find(|r| r.name == name)
+            .map(|r| (r.origin, r.length))
+    }
+    fn headers_size(&self) -> u64 {
+        self.constants.headers_size()
+    }
+    fn max_page_size(&self) -> u64 {
+        self.constants.max_page_size()
+    }
+    fn common_page_size(&self) -> u64 {
+        self.constants.common_page_size()
+    }
 }
 
 impl LayoutEnv<'_> {
