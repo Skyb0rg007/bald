@@ -176,11 +176,14 @@ pub fn prepare(
     let mut weak_copies: FxHashMap<NameId, Vec<(usize, usize)>> = FxHashMap::default();
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
+            if symbol.is_stab()
+                || !symbol.is_ext()
+                || !(symbol.is_defined_sect() || symbol.is_absolute())
+            {
                 continue;
             }
             let name = name_of(object_index, symbol_index);
-            if symbol.is_weak_def() {
+            if symbol.is_weak_def() && symbol.is_defined_sect() {
                 // dyld coalesces this image's references to weak names with
                 // other images' copies: those a patch leaves to a full link.
                 if split.binds_to_weak {
@@ -209,10 +212,16 @@ pub fn prepare(
                 }
                 _ => {}
             }
-            let def = Def::Section {
-                obj: bald_macho_ids::ObjectId::from_usize_unchecked(object_index),
-                sect: object.sym_sect[symbol_index],
-                value: symbol.n_value,
+            let def = if symbol.is_absolute() {
+                Def::Absolute {
+                    value: symbol.n_value,
+                }
+            } else {
+                Def::Section {
+                    obj: bald_macho_ids::ObjectId::from_usize_unchecked(object_index),
+                    sect: object.sym_sect[symbol_index],
+                    value: symbol.n_value,
+                }
             };
             if globals.insert(name, def).is_some() {
                 return fail(format!("{} is defined twice", text(name)));
@@ -265,7 +274,14 @@ pub fn prepare(
                     pull.push(global.definer as usize);
                     continue;
                 }
-                globals.insert(name, Def::Common { addr: global.addr });
+                // An absolute value is not slid, so pointers to it are
+                // not rebased; any other is an address in the image.
+                let def = if global.flags & GlobalState::ABSOLUTE != 0 {
+                    Def::Absolute { value: global.addr }
+                } else {
+                    Def::Common { addr: global.addr }
+                };
+                globals.insert(name, def);
                 continue;
             }
             // Not a recorded global: an import, old or new. Rare enough to

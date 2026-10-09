@@ -170,10 +170,26 @@ fn name_string(link: &IncrementalSource<'_>, name: NameId) -> String {
 }
 
 fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<GlobalState> {
+    // The object defining each absolute name, which its definition does
+    // not carry.
+    let absolute: FxHashMap<NameId, u32> = (source.objects.iter().enumerate())
+        .flat_map(|(object_index, object)| {
+            (object.symbols.iter().enumerate())
+                .filter(|(_, symbol)| symbol.is_ext() && symbol.is_absolute())
+                .map(move |(symbol_index, _)| {
+                    let name = link.object_names.get(InputSymbolId::new(
+                        ObjectId::from_usize_unchecked(object_index),
+                        SymbolId::from_usize_unchecked(symbol_index),
+                    ));
+                    (name, object_index as u32)
+                })
+        })
+        .collect();
     // Which object defines each name, and which names another object uses.
-    let definer = |def: &Def| match def {
+    let definer = |name: NameId, def: &Def| match def {
         Def::Section { obj, .. } => obj.index() as u32,
-        Def::Common { .. } | Def::Absolute { .. } => u32::MAX,
+        Def::Absolute { .. } => absolute.get(&name).copied().unwrap_or(u32::MAX),
+        Def::Common { .. } => u32::MAX,
     };
     let mut seen_outside: FxHashSet<NameId> = FxHashSet::default();
     for (object_index, object) in source.objects.iter().enumerate() {
@@ -188,7 +204,7 @@ fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<Global
             if link
                 .globals
                 .get(&name)
-                .is_some_and(|def| definer(def) != object_index as u32)
+                .is_some_and(|def| definer(name, def) != object_index as u32)
             {
                 seen_outside.insert(name);
             }
@@ -215,12 +231,17 @@ fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<Global
                     &source.objects,
                     def,
                 ),
-                definer: definer(&def),
+                definer: definer(name, &def),
                 flags: if seen_outside.contains(&name) {
                     GlobalState::SEEN_OUTSIDE
                 } else {
                     0
-                } | if weak { GlobalState::WEAK } else { 0 },
+                } | if weak { GlobalState::WEAK } else { 0 }
+                    | if matches!(def, Def::Absolute { .. }) {
+                        GlobalState::ABSOLUTE
+                    } else {
+                        0
+                    },
             }
         })
         .collect();

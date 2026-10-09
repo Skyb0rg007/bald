@@ -842,3 +842,80 @@ fn incremental_patches_numbered_codegen_units() {
         assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "119\n");
     }
 }
+
+/// An absolute symbol the image records is absolute to a patch too: a
+/// pointer to it gets no rebase, as in a fresh link. It was once recorded
+/// as an address in the image, with no defining object, and a patch whose
+/// objects used it fell back to a full link.
+#[test]
+fn incremental_patch_keeps_absolute_symbols_absolute() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 toolchain unavailable");
+        return;
+    }
+    let t = Md::new();
+    let definitions = t.cc(
+        "abs.s",
+        ".section __TEXT,__text,regular,pure_instructions\n\
+         .globl _f\n_f: ret\n.globl _abs\n_abs = 0x1234\n.subsections_via_symbols\n",
+    );
+    let user = |value: u32| {
+        t.cc(
+            "user.s",
+            &format!(
+                ".section __TEXT,__text,regular,pure_instructions\n\
+                 .globl _g\n_g: mov w0, #{value}\n ret\n\
+                 .section __DATA,__data\n.globl _p\n_p: .quad _abs\n.quad _f\n\
+                 .subsections_via_symbols\n"
+            ),
+        )
+    };
+    let link = |dir: &str, inputs: &[&Path], cache: bool| {
+        let out = t.path(dir).join("libabs.dylib");
+        std::fs::create_dir_all(t.path(dir)).unwrap();
+        let cache_path = t.path("cache");
+        let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--incremental", "--no-fork", "--stats", "-dylib"])
+            .args(["-install_name", "/usr/lib/libabs.dylib"])
+            .args(["-platform_version", "macos", "14.0", "14.0", "-o"])
+            .arg(&out)
+            .args(inputs)
+            .env(
+                "BALD_CACHE",
+                if cache {
+                    cache_path.as_os_str()
+                } else {
+                    "0".as_ref()
+                },
+            )
+            .output()
+            .unwrap();
+        assert_success(&result, "bald --incremental");
+        (out, String::from_utf8_lossy(&result.stderr).into_owned())
+    };
+    let fixups = |image: &Path| {
+        let text = bald_test_support_macho::macho::objdump(
+            &[
+                "--macho",
+                "--chained-fixups",
+                "-s",
+                "--section=__DATA,__data",
+            ],
+            image,
+        );
+        text.lines().skip(1).collect::<Vec<_>>().join("\n")
+    };
+    let first = user(1);
+    link("inc", &[&definitions, &first], true);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let second = user(2);
+    let (patched_out, stats) = link("inc", &[&definitions, &second], true);
+    assert!(patched(&stats), "the edit did not patch:\n{stats}");
+    let (fresh, _) = link("fresh", &[&definitions, &second], false);
+    let (patched_fixups, fresh_fixups) = (fixups(&patched_out), fixups(&fresh));
+    assert_eq!(patched_fixups, fresh_fixups);
+    assert!(
+        fresh_fixups.contains("00001234 00000000"),
+        "_p does not hold _abs:\n{fresh_fixups}"
+    );
+}

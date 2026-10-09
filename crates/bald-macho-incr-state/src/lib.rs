@@ -56,6 +56,8 @@ impl GlobalState {
     /// Its address holds a thunk to its code, which a patch moved: a
     /// 12-byte branch a later patch may point elsewhere.
     pub const THUNK: u8 = 4;
+    /// An `N_ABS` symbol: `addr` is its value, which no slide moves.
+    pub const ABSOLUTE: u8 = 8;
 }
 
 /// A name bound to a dylib, with the image's slots for it (0 for none).
