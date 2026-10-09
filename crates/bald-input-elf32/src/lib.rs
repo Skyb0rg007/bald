@@ -150,7 +150,8 @@ fn widen_in<'link, const BE: bool>(
     // big-endian forms of ARM, RV32 and SH-4.
     if BE && !matches!(e_machine, EM_68K | EM_PPC | EM_ARM | EM_RISCV | EM_SH | 0) {
         return Err(bald_error::unsupported(format!(
-            "{name}: unsupported big-endian 32-bit machine {e_machine}"
+            "{name}: unsupported big-endian 32-bit machine {e_machine} \
+             (only m68k, ppc32, ARM, riscv32 and sh4)"
         )));
     }
     if !matches!(

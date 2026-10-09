@@ -39,7 +39,8 @@ pub struct DsoSym<'link> {
 #[cold]
 fn unsupported_machine(name: &str, machine: u16) -> anyhow::Error {
     bald_error::unsupported(format!(
-        "{name}: shared object has unsupported machine {machine}"
+        "{name}: shared object has unsupported machine {machine} (bald links {})",
+        bald_elf::Arch::SUPPORTED_MACHINES
     ))
 }
 

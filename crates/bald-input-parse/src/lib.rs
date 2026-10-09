@@ -190,7 +190,8 @@ fn parse_headers<'link>(
     if ehdr.e_machine != 0 && Arch::from_machine(ehdr.e_machine).is_none() {
         let machine = ehdr.e_machine;
         return Err(bald_error::unsupported(format!(
-            "{name}: unsupported machine {machine} (only x86-64, aarch64, riscv64)"
+            "{name}: unsupported machine {machine} (bald links {})",
+            Arch::SUPPORTED_MACHINES
         )));
     }
 

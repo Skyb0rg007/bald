@@ -196,3 +196,50 @@ fn elf_relocation_sums_wrap_instead_of_overflowing() {
     let wrapped = start.wrapping_add(0x7fff_ffff_ffff_ffff).to_le_bytes();
     assert!(image.windows(8).any(|window| window == wrapped));
 }
+
+/// An object for a machine bald does not link (MIPS, in each byte order and
+/// class) is refused naming the machines it does link.
+#[test]
+fn unsupported_machines_are_refused_naming_the_supported_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("m.s");
+    std::fs::write(&source, "nop\n").unwrap();
+    for (target, expected) in [
+        (
+            "mips64el-linux-gnuabi64",
+            "bald links x86-64, i386, AArch64",
+        ),
+        ("mipsel-linux-gnu", "only i386, riscv32"),
+        ("mips-linux-gnu", "only m68k, ppc32"),
+        ("mips64-linux-gnuabi64", "only s390x, sparc64"),
+    ] {
+        let object = dir.path().join(format!("{target}.o"));
+        let Ok(compiled) = Command::new("clang")
+            .args(["-target", target, "-c"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&object)
+            .output()
+        else {
+            eprintln!("skipping: no clang");
+            return;
+        };
+        if !compiled.status.success() {
+            eprintln!("skipping {target}: clang cannot assemble for it");
+            continue;
+        }
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .arg(&object)
+            .arg("-o")
+            .arg(dir.path().join("out"))
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.code() == Some(1)
+                && stderr.contains("machine 8")
+                && stderr.contains(expected),
+            "{target}: {stderr}"
+        );
+    }
+}

@@ -79,6 +79,10 @@ pub enum Arch {
 }
 
 impl Arch {
+    /// The machines `from_machine` knows, for diagnostics.
+    pub const SUPPORTED_MACHINES: &str = "x86-64, i386, AArch64, ARM, RISC-V, LoongArch, \
+        PowerPC (32- and 64-bit), s390x, SPARC V9, SuperH and m68k";
+
     pub fn from_machine(m: u16) -> Option<Arch> {
         match m {
             EM_X86_64 => Some(Arch::X86_64),
