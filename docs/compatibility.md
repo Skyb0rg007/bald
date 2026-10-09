@@ -1614,15 +1614,19 @@ ELFCLASS32 RELA inputs. `--secure-plt` is accepted; `--bss-plt` is refused.
   `GOT_TLSLD16*`, `GOT_TPREL16*`, `TPREL16*` (not in shared libraries),
   `DTPREL16*`, `DTPREL32`, and `TLS`/`TLSGD`/`TLSLD` markers. Debug sections
   may use `ADDR32` and `DTPREL32`. Full-value halves and branches are
-  range-checked. Narrow absolute fields against movable targets are refused
-  in PIC output, as are PC-relative references to preemptible symbols from
-  shared libraries.
+  range-checked; `ADDR16` as GNU ld checks it (signed in code, unsigned for
+  `andi.`/`ori`/`xori`, either for `cmpli`, a wrapping halfword in data).
+  Narrow absolute fields against movable targets are refused in PIC output,
+  as are PC-relative references to preemptible symbols from shared
+  libraries.
 - **`.got2`.** `-fpic` code keeps `_GLOBAL_OFFSET_TABLE_` in r30 with 16-bit
   GOT offsets. `-fPIC` code uses a per-object `.got2` of `R_PPC_ADDR32`
   words (ordinary absolute data; RELRO with `.got`). Inline PLT slots are
-  r30-relative as GNU ld decides (`.got2` + addend when the addend is ≥
-  0x8000, `_GLOBAL_OFFSET_TABLE_` in other PIC, absolute otherwise) and are
-  eagerly bound GOT slots. Executable `.got2` words take symbolic relocations;
+  r30-relative in PIC output as GNU ld decides (`.got2` + addend when the
+  addend is ≥ 0x8000, `_GLOBAL_OFFSET_TABLE_` otherwise) and absolute in
+  other output, where the `addis` from r30 becomes a `lis`, as in GNU ld;
+  they are eagerly bound GOT slots. `-r` adds an object's `.got2` output
+  offset to its nonzero `PLTREL24` addends, as GNU ld does. Executable `.got2` words take symbolic relocations;
   only non-PIC half-address references copy data or use canonical PLT
   entries.
 - **PLT/GOT.** mold's secure PLT: 64-byte header, 36-byte self-locating

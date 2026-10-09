@@ -569,3 +569,49 @@ fn relocatable_links_rebase_pltrel24_got2_addends() {
     ]);
     t.expect("main", "c\nm2c\n10\n");
 }
+
+/// `R_PPC_ADDR16` takes what GNU ld lets it: a signed immediate in code,
+/// an unsigned one for `ori` (and `andi.`, `xori`), either for `cmpli`,
+/// and a halfword that may wrap in data.
+#[test]
+fn addr16_ranges_follow_the_instruction() {
+    let Some(t) = setup() else {
+        return;
+    };
+    for (name, field) in [
+        ("li", "li 3, big"),
+        ("ori", "ori 3, 3, big"),
+        ("cmpli", "cmpli 0, 0, 3, big"),
+        ("data", ".data\n.short big"),
+    ] {
+        t.write(
+            &format!("{name}.s"),
+            &format!(".text\n.globl f\nf: blr\n{field}\n"),
+        );
+        t.cc(&["-c", &format!("{name}.s"), "-o", &format!("{name}.o")]);
+        for (value, li, ori, cmpli, data) in [
+            ("0x7fff", true, true, true, true),
+            ("0x8000", false, true, true, true),
+            ("0xffff", false, true, true, true),
+            ("0x10000", false, false, false, false),
+            ("0xffff8000", true, false, true, true),
+            ("0xffff7fff", false, false, true, true),
+            ("0xfffeffff", false, false, false, false),
+        ] {
+            let want = match name {
+                "li" => li,
+                "ori" => ori,
+                "cmpli" => cmpli,
+                _ => data,
+            };
+            let defsym = format!("--defsym=big={value}");
+            let out = t.bald(&["-e", "f", &defsym, &format!("{name}.o"), "-o", "out"]);
+            assert_eq!(
+                out.status.success(),
+                want,
+                "{name} {value}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+}

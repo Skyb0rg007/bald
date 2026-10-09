@@ -11,7 +11,7 @@
 //! planned for it.
 
 use anyhow::{Result, bail};
-use bald_elf::{SHF_ALLOC, STB_WEAK, STT_TLS};
+use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, STB_WEAK, STT_TLS};
 use bald_elf_ppc32::{
     BRANCH_RANGE, DTP_OFFSET, R_PPC_ADDR14, R_PPC_ADDR14_BRNTAKEN, R_PPC_ADDR14_BRTAKEN,
     R_PPC_ADDR16, R_PPC_ADDR16_HA, R_PPC_ADDR16_HI, R_PPC_ADDR16_LO, R_PPC_ADDR24, R_PPC_ADDR30,
@@ -72,6 +72,7 @@ pub fn apply_section<'link>(
     let values = &layout.values[file.index()];
     let merge_sym = &layout.merge_sym[file.index()];
     let alloc = obj.sections[shndx].sh_flags & SHF_ALLOC != 0;
+    let code = obj.sections[shndx].sh_flags & SHF_EXECINSTR != 0;
     let tp = layout.tp_addr as i64;
     let dtp = (layout.tls_vaddr + DTP_OFFSET) as i64;
     // `_GLOBAL_OFFSET_TABLE_`, the start of `.got`: GOT-relative forms count
@@ -222,8 +223,10 @@ pub fn apply_section<'link>(
                     // `-fpic` code linked into an executable it does not
                     // point where the addend says).
                     R_PPC_PLT16_LO | R_PPC_PLT16_HI | R_PPC_PLT16_HA if !pic => {
-                        let insn = read32_be(dst, off & !3);
-                        if rtype == R_PPC_PLT16_HA && insn >> 26 == 15 {
+                        if rtype == R_PPC_PLT16_HA
+                            && let Some(insn) = insn_at(dst, off)
+                            && insn >> 26 == 15
+                        {
                             write32_be(dst, off & !3, insn & !(0x1f << 16));
                         }
                         slot(sym, GotEntry::Addr)?
@@ -263,7 +266,8 @@ pub fn apply_section<'link>(
                 match rtype {
                     // Unadjusted, full-width halves: the value must fit.
                     R_PPC_ADDR16 | R_PPC_UADDR16 => {
-                        if !(-0x8000..0x1_0000).contains(&v) {
+                        // An address is 32 bits: 0xffff8000 is -0x8000.
+                        if !addr16_range(code, insn_at(dst, off)).contains(&i64::from(v as i32)) {
                             return Err(err(&format!("is out of range: {v:#x}")));
                         }
                         write16_be(dst, off, lo(u));
@@ -287,6 +291,25 @@ pub fn apply_section<'link>(
         }
     }
     Ok(())
+}
+
+/// What an `R_PPC_ADDR16` may hold, as GNU ld decides: in code, a signed
+/// immediate, except for the unsigned ones of `andi.`, `ori` and `xori`
+/// and `cmpli`'s either; in data, a halfword either way, allowing an
+/// address to wrap.
+fn addr16_range(code: bool, insn: Option<u32>) -> std::ops::RangeInclusive<i64> {
+    match insn.map(|insn| insn >> 26) {
+        _ if !code => -0x1_0000..=0xffff,
+        Some(10) => -0x1_0000..=0xffff,
+        Some(24 | 26 | 28) => 0..=0xffff,
+        _ => -0x8000..=0x7fff,
+    }
+}
+
+/// The instruction whose halfword is at `off`, if the section holds it.
+fn insn_at(dst: &[u8], off: usize) -> Option<u32> {
+    let at = off & !3;
+    dst.get(at..at + 4).map(|_| read32_be(dst, at))
 }
 
 /// Where this object's `.got2` landed: what its `-fPIC` code's r30 is
