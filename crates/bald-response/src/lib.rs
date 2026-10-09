@@ -203,12 +203,14 @@ impl Arguments {
                 self.text(argument)
             );
         }
-        let data = {
-            let argument = self.text(argument);
-            let path = &argument[1..];
-            let bytes = std::fs::read(path).with_context(|| format!("cannot open {argument}"))?;
-            decode_response(bytes).with_context(|| format!("cannot decode {argument}"))?
+        // libiberty's expandargv leaves an `@file` it cannot open as a plain
+        // argument, which ld then reports as a missing input.
+        let Ok(bytes) = std::fs::read(&self.text(argument)[1..]) else {
+            self.expanded.push(argument);
+            return Ok(());
         };
+        let data = decode_response(bytes)
+            .with_context(|| format!("cannot decode {}", self.text(argument)))?;
         let buffer = self.buffers.len();
         self.buffers.push(data);
         let spans = if self.windows_quoting {
@@ -502,6 +504,15 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_response_files_stay_literal_arguments() {
+        let arguments = Arguments::from_strings(&["@/no/such/bald/response.rsp", "a.o"]).unwrap();
+        assert_eq!(
+            arguments.iter().collect::<Vec<_>>(),
+            ["@/no/such/bald/response.rsp", "a.o"]
+        );
+    }
+
+    #[test]
     fn literal_at_values_are_not_response_files() {
         for flag in LITERAL_VALUE_OPTS {
             let arguments = Arguments::from_strings(&[flag, "@literal"]).unwrap();
@@ -527,14 +538,6 @@ mod tests {
 
     #[test]
     fn response_failures_are_returned() {
-        let missing = format!(
-            "@{}/bald-response-missing-{}",
-            std::env::temp_dir().display(),
-            std::process::id()
-        );
-        let error = Arguments::from_strings(&[&missing]).err().unwrap();
-        assert!(error.to_string().contains("cannot open"));
-
         let path = response_file("");
         std::fs::write(&path, response_reference(&path)).unwrap();
         let response = format!("@{}", path.display());
