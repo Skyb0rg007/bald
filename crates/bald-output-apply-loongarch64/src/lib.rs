@@ -73,6 +73,16 @@ fn extended(relas: &[Rela], next: usize, kind: u32, sym: u32) -> bool {
         .any(|r| r.rtype() == kind && r.sym() == sym)
 }
 
+/// Whether a `pcalau12i` pair at `p` (its relocation just before
+/// `relas[next]`) fails to reach `target`, unless a 64-bit sequence (or
+/// LA32's wrapping address space) makes the truncated high part right. A
+/// function, not a closure: one capturing the loop's state costs every
+/// relocation its setup.
+#[inline(never)]
+fn far(la32: bool, target: u64, p: u64, relas: &[Rela], next: usize, kind: u32) -> bool {
+    !la32 && !pcala_reaches(target, p) && !extended(relas, next, kind, relas[next - 1].sym())
+}
+
 /// Bytes a relocation's field takes at its offset, for the bounds check.
 fn width(rtype: u32, rebased: bool) -> usize {
     match rtype {
@@ -186,9 +196,12 @@ pub fn apply_section<'link>(
         let rebased = dels.and_then(|d| d.rebased(rela.r_offset));
         let off = mapped as usize;
         let rebase_got = rebased == Some(REBASE_GOT_TO_ADDI);
-        if off
-            .checked_add(width(rtype, rebase_got))
-            .is_none_or(|end| end > dst.len())
+        // Every field is at most 8 bytes: only near the end does its
+        // width matter.
+        if dst.len().saturating_sub(8) < off
+            && off
+                .checked_add(width(rtype, rebase_got))
+                .is_none_or(|end| end > dst.len())
         {
             bail!(
                 "{}: relocation offset {:#x} is outside its {}-byte section",
@@ -261,14 +274,6 @@ pub fn apply_section<'link>(
             Ok(d)
         };
         let desc = || tlsdesc_form(layout.shared, interposable(sym));
-        // A `pcalau12i` pair's reach, unless a 64-bit sequence (or LA32's
-        // wrapping address space) makes the truncated high part right.
-        let far = |target: u64, kind: u32| {
-            !layout.arch.is_32bit()
-                && !pcala_reaches(target, p)
-                && !extended(relas, i, kind, rela.sym())
-        };
-
         match rtype {
             R_LARCH_32 => write32(dst, off, sa as u32),
             R_LARCH_64 => dst[off..off + 8].copy_from_slice(&sa.to_le_bytes()),
@@ -323,7 +328,14 @@ pub fn apply_section<'link>(
                 i += 3;
             }
             R_LARCH_PCALA_HI20 => {
-                if far(sa, R_LARCH_PCALA64_LO20) {
+                if far(
+                    layout.arch.is_32bit(),
+                    sa,
+                    p,
+                    relas,
+                    i,
+                    R_LARCH_PCALA64_LO20,
+                ) {
                     return Err(err("is out of range"));
                 }
                 patch32(dst, off, |w| j20(w, hi20(sa, p) as u64));
@@ -356,7 +368,16 @@ pub fn apply_section<'link>(
             | R_LARCH_GOT64_LO20
             | R_LARCH_GOT64_HI12 => {
                 let g = got_entry(sym)?.wrapping_add_signed(a);
-                if rtype == R_LARCH_GOT_PC_HI20 && far(g, R_LARCH_GOT64_PC_LO20) {
+                if rtype == R_LARCH_GOT_PC_HI20
+                    && far(
+                        layout.arch.is_32bit(),
+                        g,
+                        p,
+                        relas,
+                        i,
+                        R_LARCH_GOT64_PC_LO20,
+                    )
+                {
                     return Err(err("is out of range"));
                 }
                 patch32(dst, off, |w| match rtype {
@@ -382,7 +403,16 @@ pub fn apply_section<'link>(
             | R_LARCH_TLS_IE64_LO20
             | R_LARCH_TLS_IE64_HI12 => {
                 let g = slot(sym, GotEntry::TpOff)?.wrapping_add_signed(a);
-                if rtype == R_LARCH_TLS_IE_PC_HI20 && far(g, R_LARCH_TLS_IE64_PC_LO20) {
+                if rtype == R_LARCH_TLS_IE_PC_HI20
+                    && far(
+                        layout.arch.is_32bit(),
+                        g,
+                        p,
+                        relas,
+                        i,
+                        R_LARCH_TLS_IE64_PC_LO20,
+                    )
+                {
                     return Err(err("is out of range"));
                 }
                 patch32(dst, off, |w| match rtype {
@@ -397,7 +427,14 @@ pub fn apply_section<'link>(
             }
             R_LARCH_TLS_GD_PC_HI20 | R_LARCH_TLS_LD_PC_HI20 => {
                 let g = slot(sym, GotEntry::TlsIndex)?.wrapping_add_signed(a);
-                if far(g, R_LARCH_GOT64_PC_LO20) {
+                if far(
+                    layout.arch.is_32bit(),
+                    g,
+                    p,
+                    relas,
+                    i,
+                    R_LARCH_GOT64_PC_LO20,
+                ) {
                     return Err(err("is out of range"));
                 }
                 patch32(dst, off, |w| j20(w, hi20(g, p) as u64));
