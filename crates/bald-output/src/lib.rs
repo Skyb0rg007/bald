@@ -7,7 +7,7 @@ use bald_input_cache_state as cache;
 use bald_input_cache_types::SymbolSlot;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SymbolId, SymbolTableId};
-use bald_layout_merge_types::{MergeWriteGroup, MergeWritePlan, OutputSection, OutputSectionId};
+use bald_layout_merge_types::{MergeWritePlan, OutputSection, OutputSectionId};
 use bald_layout_placement::{shdr_size, sym_size};
 use bald_layout_types::{Layout, SymtabPlan};
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
@@ -23,6 +23,7 @@ use bald_output_patch::{
 use bald_output_policy::output::{PRODUCTION as OUTPUT_POLICY, StreamingWriteRoute};
 use bald_output_prepare::{
     MapRequest, MappedOutput, OpenPlan, OpenPlanRequest, Population, map_output, open_and_plan,
+    retained_merge_output_bytes, section_file_bytes,
 };
 use bald_output_prepopulate::LayoutPrepopulate;
 use bald_resolve_types::Resolution;
@@ -72,17 +73,6 @@ fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
 }
 
 #[inline]
-fn retained_merge_output_bytes(groups: &[MergeWriteGroup<'_>]) -> u64 {
-    groups.iter().fold(0u64, |bytes, group| {
-        let (first, last) = group.first_and_last();
-        let span = last
-            .out_off
-            .saturating_add(last.bytes().len() as u32)
-            .saturating_sub(first.out_off) as u64;
-        bytes.saturating_add(span)
-    })
-}
-
 fn streaming_route(
     prepared_output: bool,
     file_data_end: u64,
@@ -779,6 +769,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         prepared_map,
         total_size,
         symtab_off,
+        section_bytes: section_file_bytes(&layout.sections.outsecs),
         reused,
         streaming_write,
         upfront: &upfront,

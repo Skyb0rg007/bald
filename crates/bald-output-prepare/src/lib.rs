@@ -329,12 +329,37 @@ fn subtract_covered(mut clear: Vec<(u64, u64)>, mut covered: Vec<(u64, u64)>) ->
     result
 }
 
+/// Padding beyond which a mostly empty image is left sparse.
+const SPARSE_PADDING: u64 = 256 << 20;
+
+/// The bytes the output sections occupy in the file.
+pub fn section_file_bytes(outsecs: &[bald_layout_merge_types::OutputSection]) -> u64 {
+    (outsecs.iter())
+        .filter(|section| !section.is_nobits())
+        .fold(0, |bytes, section| bytes.saturating_add(section.size))
+}
+
+/// The output bytes the merge write groups span.
+pub fn retained_merge_output_bytes(groups: &[bald_layout_merge_types::MergeWriteGroup<'_>]) -> u64 {
+    groups.iter().fold(0u64, |bytes, group| {
+        let (first, last) = group.first_and_last();
+        let span = last
+            .out_off
+            .saturating_add(last.bytes().len() as u32)
+            .saturating_sub(first.out_off) as u64;
+        bytes.saturating_add(span)
+    })
+}
+
 pub struct MapRequest<'a> {
     pub path: &'a Path,
     pub file: &'a std::fs::File,
     pub prepared_map: Option<MmapMut>,
     pub total_size: u64,
     pub symtab_off: u64,
+    /// The bytes the image's sections occupy in the file; the rest of
+    /// `total_size` is padding the write leaves as holes.
+    pub section_bytes: u64,
     pub reused: bool,
     pub streaming_write: bool,
     pub upfront: &'a [(u64, u64)],
@@ -371,6 +396,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         prepared_map,
         total_size,
         symtab_off,
+        section_bytes,
         reused,
         streaming_write,
         upfront,
@@ -395,12 +421,19 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
 
     // As with speculative reservation, tmpfs fallocate would zero the whole
     // image serially before the output workers can fault their own pages.
+    // An image mostly made of alignment padding (a section aligned to
+    // 2 GiB) stays sparse, as lld leaves it: allocating or prefaulting it
+    // would write gigabytes of zeros.
+    let sparse = total_size.saturating_sub(section_bytes) >= SPARSE_PADDING
+        && total_size / 2 > section_bytes;
     #[cfg(target_os = "linux")]
-    if bald_output_policy::output::PRODUCTION.late_fallocate(
-        reused,
-        prepared_covers_output,
-        total_size,
-    ) && bald_output_prepopulate::prepopulate_supported_on_file_system(file)
+    if !sparse
+        && bald_output_policy::output::PRODUCTION.late_fallocate(
+            reused,
+            prepared_covers_output,
+            total_size,
+        )
+        && bald_output_prepopulate::prepopulate_supported_on_file_system(file)
     {
         let allocation_len = libc::off_t::try_from(total_size)
             .context("output file exceeds the platform file-offset limit")?;
@@ -436,6 +469,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
 
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let populate = POPULATE_AVAILABLE
+        && !sparse
         && bald_output_policy::output::PRODUCTION.populate_output(total_size, streaming_write);
     let handle = populate.then(|| {
         let base = map.as_mut_ptr() as usize;
@@ -573,6 +607,7 @@ mod tests {
             prepared_map: Some(map),
             total_size: 32768,
             symtab_off: 32768,
+            section_bytes: 32768,
             reused: false,
             streaming_write: true,
             upfront: &[],
@@ -597,6 +632,7 @@ mod tests {
             prepared_map: Some(map),
             total_size: 32768,
             symtab_off: 32768,
+            section_bytes: 32768,
             reused: false,
             streaming_write: true,
             upfront: &[],

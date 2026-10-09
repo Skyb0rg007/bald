@@ -998,3 +998,32 @@ fn sysroot_applies_to_absolute_inputs_in_nested_library_scripts() {
         }
     }
 }
+
+#[test]
+fn huge_section_alignment_leaves_the_padding_sparse() {
+    if !x86_64_host() {
+        return;
+    }
+    // A section aligned to 2 GiB puts 2 GiB of padding in the file. lld
+    // leaves it as a hole; allocating it wrote 2 GiB of zeros.
+    let mut t = TestDir::new();
+    t.compile(
+        "big.s",
+        ".globl _start\n_start: mov $60, %eax\n syscall\n\
+         .section .data.big,\"aw\",@progbits\n.p2align 31\n.quad 1\n",
+        &[],
+    );
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(0));
+    let metadata = std::fs::metadata(&exe).unwrap();
+    assert!(metadata.len() > 1 << 31);
+    use std::os::unix::fs::MetadataExt as _;
+    let allocated = metadata.blocks() * 512;
+    // Some file systems cannot hold holes; only check where one could.
+    let probe = t.path("probe");
+    let file = std::fs::File::create(&probe).unwrap();
+    file.set_len(1 << 30).unwrap();
+    if std::fs::metadata(&probe).unwrap().blocks() * 512 < 1 << 20 {
+        assert!(allocated < 64 << 20, "{allocated} bytes allocated");
+    }
+}
