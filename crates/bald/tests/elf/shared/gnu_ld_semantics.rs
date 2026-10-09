@@ -571,3 +571,55 @@ fn pc_relative_reference_to_preemptible_symbol_is_refused_in_shared_library() {
     );
     assert_success(&link(&["-Bsymbolic"]));
 }
+
+/// A library binds its protected function locally, so a canonical PLT
+/// entry in the executable would give the function a second address:
+/// non-PIC code taking that address is refused (lld: "cannot preempt
+/// symbol"), while calling the function, or PIC code, still works.
+#[test]
+fn canonical_plt_for_protected_function_is_refused() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    write(
+        &t,
+        "l.c",
+        "__attribute__((visibility(\"protected\"))) int pfun(void) { return 3; }\n\
+         void *lib_pfun(void) { return (void *)pfun; }\n",
+    );
+    write(
+        &t,
+        "addr.c",
+        "int pfun(void); void *lib_pfun(void);\n\
+         int main(void) { return (void *)pfun != lib_pfun(); }\n",
+    );
+    write(
+        &t,
+        "call.c",
+        "int pfun(void);\nint main(void) { return pfun() != 3; }\n",
+    );
+    with_bald_in_dir(&t, "gcc", &["-fPIC", "-shared", "l.c", "-o", "libl.so"]);
+    let refused = with_bald("gcc", &t)
+        .current_dir(t.dir.path())
+        .args(["-fno-pic", "-no-pie", "addr.c", "-L.", "-ll", "-o", "addr"])
+        .output()
+        .unwrap();
+    assert!(
+        !refused.status.success()
+            && String::from_utf8_lossy(&refused.stderr).contains("cannot preempt symbol `pfun'"),
+        "{refused:?}"
+    );
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &["-fno-pic", "-no-pie", "call.c", "-L.", "-ll", "-o", "call"],
+    );
+    run_here(&t, "call");
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &["-fPIE", "-pie", "addr.c", "-L.", "-ll", "-o", "pic"],
+    );
+    run_here(&t, "pic");
+}

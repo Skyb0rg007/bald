@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-layout-dyn-strings = { path = "../bald-layout-dyn-strings" }
+bald-layout-dyn-copies = { path = "../bald-layout-dyn-copies" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true

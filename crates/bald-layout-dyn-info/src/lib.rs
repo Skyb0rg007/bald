@@ -1,5 +1,4 @@
 mod aliases;
-mod copies;
 mod dynsym;
 mod imports;
 
@@ -80,6 +79,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
     let dynsym_undef_overrides = base::undef_overrides(resolution, &effective_dynamic);
     let mut imports = imports::classify(
         files,
+        dsos,
         resolution,
         imports::ImportPolicy {
             arch: options.arch,
@@ -186,7 +186,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             mark_plt,
         },
     )?;
-    copies::allocate(
+    bald_layout_dyn_copies::allocate(
         &mut imports.copies,
         dsos,
         resolution,

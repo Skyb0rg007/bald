@@ -50,6 +50,7 @@ enum Slot {
 
 pub(super) fn classify(
     files: &[FileRef],
+    dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
     policy: ImportPolicy,
     import_flags: &bald_layout_dyn_select::ImportFlags,
@@ -111,7 +112,7 @@ pub(super) fn classify(
                     Slot::None
                 }
             } else if flags.direct() || flags.plt_call() || flags.abs_ref() {
-                classify_executable(
+                let slot = classify_executable(
                     ImportCandidate {
                         name: global.name,
                         symbol_type,
@@ -119,7 +120,17 @@ pub(super) fn classify(
                         flags,
                     },
                     policy.arch,
-                )?
+                )?;
+                match slot {
+                    Slot::Plt { canonical: true } => canonical_unless_protected(
+                        dsos,
+                        resolution,
+                        effective,
+                        global_index,
+                        flags,
+                    )?,
+                    slot => slot,
+                }
             } else {
                 Slot::None
             };
@@ -182,6 +193,36 @@ pub(super) fn classify(
     }
     imports.canonical_plts = GlobalSet::from_indices(canonical, resolution.globals.len());
     Ok(imports)
+}
+
+/// A canonical PLT entry gives a function its process-wide address, which
+/// a library binding the function locally (STV_PROTECTED) would not use:
+/// an address taken that way is refused, as by lld ("cannot preempt
+/// symbol") and GNU ld; a RISC-V call alone takes an ordinary entry.
+fn canonical_unless_protected(
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &Resolution,
+    effective: &FxHashMap<GlobalId, EffectiveDynamic>,
+    global_index: GlobalId,
+    flags: RefFlags,
+) -> Result<Slot> {
+    let name = resolution.globals[global_index.index()].name;
+    let Some(dso) = dynamic_metadata(global_index, resolution, effective)
+        .and_then(|metadata| metadata.source.dso())
+        .map(|dso| &dsos[dso.index()])
+        .filter(|dso| dso.defs.get(name).is_some_and(|symbol| symbol.protected))
+    else {
+        return Ok(Slot::Plt { canonical: true });
+    };
+    if !flags.abs_ref() {
+        return Ok(Slot::Plt { canonical: false });
+    }
+    bail!(
+        "cannot preempt symbol `{}': non-PIC code takes the address of a protected function \
+         in {} (recompile with -fPIC)",
+        String::from_utf8_lossy(name),
+        dso.name
+    )
 }
 
 fn classify_shared(name: &[u8], symbol_type: u8, is_import: bool, flags: RefFlags) -> Result<Slot> {

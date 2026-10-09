@@ -2506,6 +2506,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-dyn-copies"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-arithmetic",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-dyn-select",
+ "bald-layout-dyn-strings",
+ "bald-layout-script-types",
+ "bald-layout-types",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-layout-dyn-got"
 version = "0.1.0"
 dependencies = [
@@ -2531,6 +2549,7 @@ dependencies = [
  "bald-error",
  "bald-input-types",
  "bald-layout-dyn-common",
+ "bald-layout-dyn-copies",
  "bald-layout-dyn-select",
  "bald-layout-dyn-strings",
  "bald-layout-script-types",

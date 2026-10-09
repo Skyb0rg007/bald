@@ -1,3 +1,6 @@
+//! Space in `.bss` for the data an executable copy-relocates from shared
+//! libraries: one slot per distinct source address.
+
 use anyhow::Result;
 use rustc_hash::FxHashMap;
 
@@ -9,9 +12,9 @@ use bald_layout_script_types::OutSecs;
 use bald_layout_types::CopyRelocation;
 use bald_resolve_types::Resolution;
 
-use crate::base::dynamic_metadata;
+use bald_layout_dyn_strings::base::dynamic_metadata;
 
-pub(super) fn allocate(
+pub fn allocate(
     copies: &mut [CopyRelocation],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
