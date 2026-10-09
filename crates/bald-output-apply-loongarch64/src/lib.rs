@@ -11,6 +11,7 @@
 
 use anyhow::{Result, bail};
 use bald_elf::{STB_WEAK, STT_SECTION, STT_TLS};
+use bald_elf_abi::Rela;
 use bald_elf_loongarch::{
     ADDI_D, B, BL, PCADDI, R_LARCH_32, R_LARCH_32_PCREL, R_LARCH_64, R_LARCH_64_PCREL,
     R_LARCH_ABS_HI20, R_LARCH_ABS_LO12, R_LARCH_ABS64_HI12, R_LARCH_ABS64_LO20,
@@ -46,6 +47,45 @@ fn patch32(b: &mut [u8], o: usize, f: impl FnOnce(u32) -> u32) {
 fn fits(value: i64, bits: u32) -> bool {
     let half = 1i64 << (bits - 1);
     (-half..half).contains(&value)
+}
+
+/// Whether a `pcalau12i` at `p` and a sign-extended 12-bit low part reach
+/// `target`: the page of `target + 0x800` within 2 GiB of `p`'s page, so
+/// the reach is [-2^31 - 0x800, 2^31 - 0x800) give or take the page offset.
+#[inline]
+fn pcala_reaches(target: u64, p: u64) -> bool {
+    fits(
+        (target.wrapping_add(0x800) & !0xfff).wrapping_sub(p & !0xfff) as i64,
+        32,
+    )
+}
+
+/// Whether the high part just before `relas[next]` begins a 64-bit
+/// sequence, whose `kind` relocation against the same symbol supplies the
+/// upper 32 bits: the 20-bit high part is then truncated on purpose.
+#[inline]
+fn extended(relas: &[Rela], next: usize, kind: u32, sym: u32) -> bool {
+    relas
+        .get(next..)
+        .unwrap_or_default()
+        .iter()
+        .take(6)
+        .any(|r| r.rtype() == kind && r.sym() == sym)
+}
+
+/// Bytes a relocation's field takes at its offset, for the bounds check.
+fn width(rtype: u32, rebased: bool) -> usize {
+    match rtype {
+        R_LARCH_ADD6 | R_LARCH_SUB6 | R_LARCH_ADD8 | R_LARCH_SUB8 => 1,
+        // At least one byte; the decoder checks the rest.
+        R_LARCH_ADD_ULEB128 | R_LARCH_SUB_ULEB128 => 1,
+        R_LARCH_ADD16 | R_LARCH_SUB16 => 2,
+        R_LARCH_64 | R_LARCH_ADD64 | R_LARCH_SUB64 | R_LARCH_64_PCREL | R_LARCH_TLS_DTPREL64
+        | R_LARCH_CALL36 => 8,
+        // The rebased GOT load rewrites the `ld.d` after it too.
+        R_LARCH_GOT_PC_HI20 if rebased => 8,
+        _ => 4,
+    }
 }
 
 /// Decode the ULEB128 at `o`, returning its value and encoded byte length.
@@ -145,7 +185,11 @@ pub fn apply_section<'link>(
             .map_or((rela.r_offset, false), |r| r.remap_deleted(rela.r_offset));
         let rebased = dels.and_then(|d| d.rebased(rela.r_offset));
         let off = mapped as usize;
-        if off > dst.len() {
+        let rebase_got = rebased == Some(REBASE_GOT_TO_ADDI);
+        if off
+            .checked_add(width(rtype, rebase_got))
+            .is_none_or(|end| end > dst.len())
+        {
             bail!(
                 "{}: relocation offset {:#x} is outside its {}-byte section",
                 obj.name,
@@ -217,6 +261,13 @@ pub fn apply_section<'link>(
             Ok(d)
         };
         let desc = || tlsdesc_form(layout.shared, interposable(sym));
+        // A `pcalau12i` pair's reach, unless a 64-bit sequence (or LA32's
+        // wrapping address space) makes the truncated high part right.
+        let far = |target: u64, kind: u32| {
+            !layout.arch.is_32bit()
+                && !pcala_reaches(target, p)
+                && !extended(relas, i, kind, rela.sym())
+        };
 
         match rtype {
             R_LARCH_32 => write32(dst, off, sa as u32),
@@ -234,7 +285,17 @@ pub fn apply_section<'link>(
                 patch32(dst, off, |w| d10k16(w, (d >> 2) as u64));
             }
             R_LARCH_ABS_LO12 => patch32(dst, off, |w| k12(w, sa)),
-            R_LARCH_ABS_HI20 => patch32(dst, off, |w| j20(w, sa >> 12)),
+            // `lu12i.w` sign-extends: without `lu32i.d`/`lu52i.d` after
+            // it, the address must fit 32 bits signed.
+            R_LARCH_ABS_HI20 => {
+                if !layout.arch.is_32bit()
+                    && !fits(sa as i64, 32)
+                    && !extended(relas, i, R_LARCH_ABS64_LO20, rela.sym())
+                {
+                    return Err(err("is out of range"));
+                }
+                patch32(dst, off, |w| j20(w, sa >> 12));
+            }
             R_LARCH_ABS64_LO20 => patch32(dst, off, |w| j20(w, sa >> 32)),
             R_LARCH_ABS64_HI12 => patch32(dst, off, |w| k12(w, sa >> 52)),
             // GNU ld accepts PCALA_LO12 on a `jirl`, whose immediate is 16
@@ -261,7 +322,12 @@ pub fn apply_section<'link>(
                 );
                 i += 3;
             }
-            R_LARCH_PCALA_HI20 => patch32(dst, off, |w| j20(w, hi20(sa, p) as u64)),
+            R_LARCH_PCALA_HI20 => {
+                if far(sa, R_LARCH_PCALA64_LO20) {
+                    return Err(err("is out of range"));
+                }
+                patch32(dst, off, |w| j20(w, hi20(sa, p) as u64));
+            }
             R_LARCH_PCALA64_LO20 => {
                 patch32(dst, off, |w| j20(w, higher20(sa, p.wrapping_sub(8)) as u64))
             }
@@ -270,9 +336,8 @@ pub fn apply_section<'link>(
             }),
             // A GOT load of a link-time-constant address, too far for
             // `pcaddi`: the load becomes an `addi.d` of the address itself.
-            R_LARCH_GOT_PC_HI20 if rebased == Some(REBASE_GOT_TO_ADDI) => {
-                let d = sa.wrapping_sub(p) as i64;
-                if !fits(d, 32) {
+            R_LARCH_GOT_PC_HI20 if rebase_got => {
+                if !pcala_reaches(sa, p) {
                     return Err(err(
                         "was relaxed to an address computation out of its range",
                     ));
@@ -291,6 +356,9 @@ pub fn apply_section<'link>(
             | R_LARCH_GOT64_LO20
             | R_LARCH_GOT64_HI12 => {
                 let g = got_entry(sym)?.wrapping_add_signed(a);
+                if rtype == R_LARCH_GOT_PC_HI20 && far(g, R_LARCH_GOT64_PC_LO20) {
+                    return Err(err("is out of range"));
+                }
                 patch32(dst, off, |w| match rtype {
                     R_LARCH_GOT_PC_HI20 => j20(w, hi20(g, p) as u64),
                     R_LARCH_GOT64_PC_LO20 => j20(w, higher20(g, p.wrapping_sub(8)) as u64),
@@ -314,6 +382,9 @@ pub fn apply_section<'link>(
             | R_LARCH_TLS_IE64_LO20
             | R_LARCH_TLS_IE64_HI12 => {
                 let g = slot(sym, GotEntry::TpOff)?.wrapping_add_signed(a);
+                if rtype == R_LARCH_TLS_IE_PC_HI20 && far(g, R_LARCH_TLS_IE64_PC_LO20) {
+                    return Err(err("is out of range"));
+                }
                 patch32(dst, off, |w| match rtype {
                     R_LARCH_TLS_IE_PC_HI20 => j20(w, hi20(g, p) as u64),
                     R_LARCH_TLS_IE64_PC_LO20 => j20(w, higher20(g, p.wrapping_sub(8)) as u64),
@@ -326,7 +397,7 @@ pub fn apply_section<'link>(
             }
             R_LARCH_TLS_GD_PC_HI20 | R_LARCH_TLS_LD_PC_HI20 => {
                 let g = slot(sym, GotEntry::TlsIndex)?.wrapping_add_signed(a);
-                if !fits(g.wrapping_sub(p) as i64, 32) {
+                if far(g, R_LARCH_GOT64_PC_LO20) {
                     return Err(err("is out of range"));
                 }
                 patch32(dst, off, |w| j20(w, hi20(g, p) as u64));
@@ -401,7 +472,13 @@ pub fn apply_section<'link>(
             // linked a return address.
             R_LARCH_CALL36 if removed => {
                 let d = branch(call(), 28)?;
-                let jirl = read32(input, rela.r_offset as usize + 4);
+                let Some(jirl) = input
+                    .get(rela.r_offset as usize + 4..)
+                    .and_then(|b| b.first_chunk::<4>())
+                else {
+                    return Err(err("has out-of-bounds offset"));
+                };
+                let jirl = u32::from_le_bytes(*jirl);
                 let op = if rd(jirl) == 0 { B } else { BL };
                 write32(dst, off, d10k16(op, (d >> 2) as u64));
             }

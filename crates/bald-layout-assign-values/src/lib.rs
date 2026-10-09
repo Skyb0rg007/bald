@@ -146,6 +146,17 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .unwrap_or((0, 0))
     }
 
+    /// `array_bounds` for an init/fini array, which startup code reaches
+    /// PC-relative: the image base when there is none, as lld defines them
+    /// (GNU ld's script places them where the section would be), so the
+    /// empty range is inside the image rather than at 0, out of reach.
+    fn init_array_bounds(&self, name: &[u8]) -> (u64, u64) {
+        match self.symbols.by_name.get(name) {
+            Some(_) => self.array_bounds(name),
+            None => (self.layout.image.base, self.layout.image.base),
+        }
+    }
+
     /// `array_bounds` for the section's load image (`--physical-image-base`).
     fn load_bounds(&self, name: &[u8]) -> (u64, u64) {
         self.symbols
@@ -454,12 +465,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             sdata => sdata + 0x8000,
                         },
                         b"_DYNAMIC" => self.array_bounds(b".dynamic").0,
-                        b"__init_array_start" => self.array_bounds(b".init_array").0,
-                        b"__init_array_end" => self.array_bounds(b".init_array").1,
-                        b"__fini_array_start" => self.array_bounds(b".fini_array").0,
-                        b"__fini_array_end" => self.array_bounds(b".fini_array").1,
-                        b"__preinit_array_start" => self.array_bounds(b".preinit_array").0,
-                        b"__preinit_array_end" => self.array_bounds(b".preinit_array").1,
+                        b"__init_array_start" => self.init_array_bounds(b".init_array").0,
+                        b"__init_array_end" => self.init_array_bounds(b".init_array").1,
+                        b"__fini_array_start" => self.init_array_bounds(b".fini_array").0,
+                        b"__fini_array_end" => self.init_array_bounds(b".fini_array").1,
+                        b"__preinit_array_start" => self.init_array_bounds(b".preinit_array").0,
+                        b"__preinit_array_end" => self.init_array_bounds(b".preinit_array").1,
                         b"__exidx_start" => self.array_bounds(b".ARM.exidx").0,
                         b"__exidx_end" => self.array_bounds(b".ARM.exidx").1,
                         b"__rela_iplt_start" | b"__rel_iplt_start" => {

@@ -1305,6 +1305,15 @@ shared libraries, `-r`, `--emit-relocs`, `--gc-sections`, `--icf`.
   32_PCREL/64_PCREL, ADD/SUB 6/8/16/32/64 and ULEB128, PCREL20_S2 (and TLS
   GD/LD forms), ALIGN, RELAX, MARK_LA, MARK_PCREL. Refused by name: pre-2.40
   `R_LARCH_SOP_*`, absolute TLS descriptor forms, 24-bit ADD/SUB.
+  ABS_HI20/LO12/64_* and (on LA64) `R_LARCH_32` against a movable symbol are
+  refused in a PIE or shared library ("recompile with -fPIC"), as in lld.
+  On LA64 a `pcalau12i` high part (PCALA, GOT_PC, TLS IE/GD/LD) must reach
+  the page of `target + 0x800` within ±2 GiB, and ABS_HI20 a 32-bit signed
+  address, unless the 64-bit companion relocation of the extreme code model
+  follows; past that the link fails (GNU ld and lld truncate).
+  `__init_array_*`/`__fini_array_*`/`__preinit_array_*` without their
+  section are the image base, as in lld (they were 0, out of `pcalau12i`'s
+  reach in a static executable).
 - **Dynamic linking**: 32-byte PLT0 and 16-byte `pcalau12i`/`ld.d`/`jirl`
   entries; loader-filled first two `.got.plt` words; symbolic `R_LARCH_64` for
   imported GOT slots; COPY and canonical PLT entries; IFUNC via `.iplt` with

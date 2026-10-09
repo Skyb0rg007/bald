@@ -10,6 +10,7 @@ bald-binary-read = { path = "../bald-binary-read" }
 bald-binary-write = { path = "../bald-binary-write" }
 bald-error = { path = "../bald-error" }
 bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }

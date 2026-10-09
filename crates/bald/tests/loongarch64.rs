@@ -1205,3 +1205,233 @@ fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries
         ],
     );
 }
+
+/// An address built in registers from absolute halves (`la.abs`), or LA64's
+/// 32-bit data word, has no dynamic relocation to move it: a PIE or a
+/// shared library that points one at its own data is refused, as lld
+/// refuses it ("recompile with -fPIC"), instead of being written with the
+/// unrelocated address. An absolute symbol and a low fixed-position
+/// executable are fine.
+#[test]
+fn absolute_addresses_of_movable_symbols_are_refused_in_pic_output() {
+    if !tools() {
+        return;
+    }
+    let la = La::new();
+    let bald = bald_test_support_base::bald_executable();
+    let link = |args: &[&str], input: &Path| {
+        Command::new(&bald)
+            .args(["-e", "f"])
+            .args(args)
+            .arg(input)
+            .arg("-o")
+            .arg(la.path("out"))
+            .output()
+            .unwrap()
+    };
+    let assemble = |name: &str, text: &str, data: &str| {
+        let src = la.write(
+            &format!("{name}.s"),
+            &format!(
+                ".text\n.globl f\nf:\n{text}\nret\n.data\nvar: .word 42\n{data}\n\
+                 .globl abs1\nabs1 = 0x5000\n"
+            ),
+        );
+        let obj = la.path(&format!("{name}.o"));
+        la.object(&src, &obj, &[]);
+        obj
+    };
+    let hi_lo =
+        |sym: &str| format!("lu12i.w $a0, %abs_hi20({sym})\nori $a0, $a0, %abs_lo12({sym})");
+    for (name, obj, rtype) in [
+        (
+            "abs",
+            assemble("abs", &hi_lo("var"), ""),
+            "R_LARCH_ABS_HI20",
+        ),
+        (
+            "abs64",
+            assemble(
+                "abs64",
+                &format!(
+                    "{}\nlu32i.d $a0, %abs64_lo20(var)\nlu52i.d $a0, $a0, %abs64_hi12(var)",
+                    hi_lo("var")
+                ),
+                "",
+            ),
+            "R_LARCH_ABS",
+        ),
+        ("word", assemble("word", "", "p32: .word var"), "R_LARCH_32"),
+    ] {
+        for kind in ["-pie", "-shared"] {
+            let out = link(&[kind], &obj);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success() && stderr.contains(rtype) && stderr.contains("-fPIC"),
+                "{name} {kind}: {stderr}"
+            );
+        }
+        // Low enough for `lu12i.w`, which sign-extends 32 bits.
+        let out = link(&["-Ttext=0x10000"], &obj);
+        assert!(
+            out.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let constant = assemble("constant", &hi_lo("abs1"), "p32: .word abs1");
+    let out = link(&["-pie"], &constant);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A `pcalau12i` pair reaches the page of `target + 0x800` within 2 GiB of
+/// its own page, and `lu12i.w`/`ori` a 32-bit signed address. Past that the
+/// link fails instead of truncating the high part (GNU ld and lld truncate);
+/// the 64-bit sequences of the extreme code model go on to reach anything.
+#[test]
+fn high_parts_out_of_reach_are_refused() {
+    if !tools() {
+        return;
+    }
+    let la = La::new();
+    let bald = bald_test_support_base::bald_executable();
+    let assemble = |name: &str, text: &str| {
+        let src = la.write(
+            &format!("{name}.s"),
+            &format!(
+                ".text\n.globl _start\n_start:\n{text}\nret\n\
+                 .section .fardata,\"aw\"\n.globl fardata\nfardata: .quad 1\n\
+                 .section .tdata,\"awT\"\nt: .word 1\n"
+            ),
+        );
+        let obj = la.path(&format!("{name}.o"));
+        la.object(&src, &obj, &[]);
+        obj
+    };
+    let pcala = "pcalau12i $a0, %pc_hi20(fardata)\naddi.d $a0, $a0, %pc_lo12(fardata)";
+    let abs = "lu12i.w $a3, %abs_hi20(fardata)\nori $a3, $a3, %abs_lo12(fardata)";
+    let cases = [
+        // Text at 0x10000: 0x8000f7f8 + 0x800 is on the last page in
+        // reach, 0x8000f800 + 0x800 on the first beyond, though both are
+        // less than 2 GiB away.
+        (
+            "pcala",
+            pcala.to_string(),
+            "--section-start=.fardata=0x8000f7f8",
+            None,
+        ),
+        (
+            "pcala",
+            pcala.to_string(),
+            "--section-start=.fardata=0x8000f800",
+            Some("R_LARCH_PCALA_HI20"),
+        ),
+        (
+            "abs",
+            abs.to_string(),
+            "--section-start=.fardata=0x7ffff000",
+            None,
+        ),
+        (
+            "abs",
+            abs.to_string(),
+            "--section-start=.fardata=0x80000000",
+            Some("R_LARCH_ABS_HI20"),
+        ),
+        (
+            "abs64",
+            format!(
+                "{abs}\nlu32i.d $a3, %abs64_lo20(fardata)\nlu52i.d $a3, $a3, %abs64_hi12(fardata)"
+            ),
+            "--section-start=.fardata=0x200000000",
+            None,
+        ),
+        (
+            "pcala64",
+            "pcalau12i $a0, %pc_hi20(fardata)\naddi.d $t0, $zero, %pc_lo12(fardata)\n\
+             lu32i.d $t0, %pc64_lo20(fardata)\nlu52i.d $t0, $t0, %pc64_hi12(fardata)\n\
+             add.d $a0, $a0, $t0"
+                .to_string(),
+            "--section-start=.fardata=0x200000000",
+            None,
+        ),
+        (
+            "got",
+            "pcalau12i $a1, %got_pc_hi20(fardata)\nld.d $a1, $a1, %got_pc_lo12(fardata)"
+                .to_string(),
+            "--section-start=.got=0x200000000",
+            Some("R_LARCH_GOT_PC_HI20"),
+        ),
+        (
+            "ie",
+            "pcalau12i $a2, %ie_pc_hi20(t)\nld.d $a2, $a2, %ie_pc_lo12(t)".to_string(),
+            "--section-start=.got=0x200000000",
+            Some("R_LARCH_TLS_IE_PC_HI20"),
+        ),
+    ];
+    for (name, text, place, refused) in cases {
+        let obj = assemble(name, &text);
+        let out = Command::new(&bald)
+            .args(["-m", "elf64loongarch", "-Ttext=0x10000", place])
+            .arg(&obj)
+            .arg("-o")
+            .arg(la.path("out"))
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        match refused {
+            None => assert!(out.status.success(), "{name} {place}: {stderr}"),
+            Some(rtype) => assert!(
+                !out.status.success() && stderr.contains(&format!("{rtype} against")),
+                "{name} {place}: {stderr}"
+            ),
+        }
+    }
+}
+
+/// Malformed relocations are refused by name, not by a panic: a field that
+/// runs past the end of its section, and an `R_LARCH_ALIGN` asking for an
+/// alignment of 2^64 or more.
+#[test]
+fn malformed_relocations_are_refused() {
+    if !tools() {
+        return;
+    }
+    let la = La::new();
+    let bald = bald_test_support_base::bald_executable();
+    for (name, text, expected) in [
+        (
+            "oob",
+            ".data\nd: .byte 0, 0\n.reloc d+1, R_LARCH_64, _start\n",
+            "outside its 2-byte section",
+        ),
+        (
+            "align",
+            ".text\nnop\n.reloc _start, R_LARCH_ALIGN, _start+100\n",
+            "invalid alignment",
+        ),
+    ] {
+        let src = la.write(
+            &format!("{name}.s"),
+            &format!(".text\n.globl _start\n_start: nop\nret\n{text}"),
+        );
+        let obj = la.path(&format!("{name}.o"));
+        la.object(&src, &obj, &[]);
+        let out = Command::new(&bald)
+            .arg(&obj)
+            .arg("-o")
+            .arg(la.path("out"))
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.code() == Some(1) && stderr.contains(expected),
+            "{name}: {:?} {stderr}",
+            out.status
+        );
+    }
+}

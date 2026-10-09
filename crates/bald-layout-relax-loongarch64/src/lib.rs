@@ -55,6 +55,11 @@ use bald_reloc_scan_loongarch64::{
 };
 use bald_resolve_types::{Definition, Resolution};
 
+/// Distances a `pcalau12i` pair surely reaches whatever the page offsets
+/// of both ends: its page delta is 20 bits signed, of the target plus
+/// 0x800 (the low part's sign extension).
+const PCALA_REACH: (i64, i64) = (-(1 << 31) + 0x800, (1 << 31) - 0x1800);
+
 /// Everything a planning pass reads.
 #[derive(Clone, Copy)]
 pub struct RelaxInputs<'a, 'link> {
@@ -216,10 +221,16 @@ fn plan_section(
                         cx.obj.name
                     );
                 }
+                if !(2..64).contains(&addend) {
+                    bail!(
+                        "{}: section {shndx}: R_LARCH_ALIGN with invalid alignment 2^{addend}",
+                        cx.obj.name
+                    );
+                }
                 1u64 << addend
             } else {
                 let a = (addend as u64).wrapping_add(4);
-                if !a.is_power_of_two() {
+                if !a.is_power_of_two() || a < 4 {
                     bail!(
                         "{}: section {shndx}: R_LARCH_ALIGN with invalid padding {:#x}",
                         cx.obj.name,
@@ -297,7 +308,7 @@ fn plan_section(
                 {
                     if d & 3 == 0 && reaches(d, m, -(1 << 21), 1 << 21) {
                         remove(4, &mut deleted);
-                    } else if reaches(d, m, -(1 << 31), 1 << 31) {
+                    } else if reaches(d, m, PCALA_REACH.0, PCALA_REACH.1) {
                         rebase.push((off as u32, REBASE_GOT_TO_ADDI));
                     }
                 }

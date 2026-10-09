@@ -277,28 +277,28 @@ impl RelocScan for LoongArch {
                     "has no 64-bit field to fill on LoongArch32",
                 ));
             }
-            // An executable that forms an import's address in its own
-            // code (non-PIC `la`, or a PC-relative `la.pcrel`) is owed
-            // one by the linker: a canonical PLT entry for a function, a
-            // copy relocation for data. Direct creates it, AbsRef makes
-            // it the symbol's process-wide address. Nothing PC-relative
-            // reaches an absolute symbol from a PIC image, nor a
-            // preemptible one from a shared library (lld refuses these;
-            // GNU ld writes the load address plus the value, or a text
-            // relocation). The low halves pair with a high one.
+            // An absolute address built in registers (non-PIC `la.abs`),
+            // or LA64's 32-bit word: no dynamic relocation fills either,
+            // so a PIC image cannot point one at anything that moves (lld
+            // refuses these too). An executable gets a canonical PLT
+            // entry or a copy for an import.
             R_LARCH_32 | R_LARCH_ABS_HI20 | R_LARCH_ABS_LO12 | R_LARCH_ABS64_LO20
-            | R_LARCH_ABS64_HI12 | R_LARCH_PCALA_HI20 | R_LARCH_PCALA_LO12
-            | R_LARCH_PCALA64_LO20 | R_LARCH_PCALA64_HI12 | R_LARCH_PCREL20_S2 => {
-                let dso = if matches!(
-                    rtype,
-                    R_LARCH_PCALA_HI20
-                        | R_LARCH_PCALA64_LO20
-                        | R_LARCH_PCALA64_HI12
-                        | R_LARCH_PCREL20_S2
-                ) {
-                    s.pc_relative_dso(name)?
-                } else {
+            | R_LARCH_ABS64_HI12 => out.absolute_field(s, s.cx.common.pic, name)?,
+            // An executable that forms an import's address in its own
+            // code (a PC-relative `la.pcrel`) is owed one by the linker:
+            // a canonical PLT entry for a function, a copy relocation for
+            // data. Direct creates it, AbsRef makes it the symbol's
+            // process-wide address. Nothing PC-relative reaches an
+            // absolute symbol from a PIC image, nor a preemptible one
+            // from a shared library (lld refuses these; GNU ld writes the
+            // load address plus the value, or a text relocation). The low
+            // halves pair with a high one.
+            R_LARCH_PCALA_HI20 | R_LARCH_PCALA_LO12 | R_LARCH_PCALA64_LO20
+            | R_LARCH_PCALA64_HI12 | R_LARCH_PCREL20_S2 => {
+                let dso = if rtype == R_LARCH_PCALA_LO12 {
                     s.dso()
+                } else {
+                    s.pc_relative_dso(name)?
                 };
                 if let Some(g) = dso.filter(|_| !shared) {
                     out.import(g, ImportKind::AbsRef);
