@@ -259,6 +259,21 @@ impl Expr {
         self.any(&|e| matches!(e, Expr::SizeOfHeaders))
     }
 
+    /// Does this expression read the location counter, directly or through
+    /// `ALIGN(n)` and the `DATA_SEGMENT` commands?
+    pub fn reads_dot(&self) -> bool {
+        self.any(&|e| {
+            matches!(
+                e,
+                Expr::Dot
+                    | Expr::Align(None, _)
+                    | Expr::DataSegmentAlign(..)
+                    | Expr::DataSegmentRelroEnd(..)
+                    | Expr::DataSegmentEnd(_)
+            )
+        })
+    }
+
     /// Does this expression contain a `DATA_SEGMENT_RELRO_END`?
     pub fn marks_relro_end(&self) -> bool {
         self.any(&|e| matches!(e, Expr::DataSegmentRelroEnd(..)))

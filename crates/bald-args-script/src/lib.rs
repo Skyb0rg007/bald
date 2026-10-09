@@ -4,6 +4,8 @@ use anyhow::{Context, Result, bail};
 use bald_args_common::{Input, InputKind};
 use bald_args_values::{fnv1a, parse_remap_rule};
 use bald_error::{ErrorKind, ResultExt as _};
+use bald_script_expr::{Assign, AssignId, Expr};
+use bald_script_sections::{Command, SecCommand, Sections};
 
 /// Where a named file is read: under the `--chroot` root when it is absolute.
 /// The logical name is what the aux-file record and diagnostics keep.
@@ -303,6 +305,98 @@ pub fn load_dynamic_list(
         list.add(pattern);
     }
     Ok(())
+}
+
+/// The `--defsym name=expr` values that are neither an integer nor a name.
+/// GNU ld reads each as the script assignment `name = expr;` outside
+/// SECTIONS, so they join the `-T` script's assignments, or, without one,
+/// make a script of their own that adds to the linker's own layout the way
+/// an INSERT script does. A constant folds to an absolute value instead, and
+/// an alias of a name a script assigns becomes an assignment too: the name
+/// has no value until the script's are known. Returns whether the script is
+/// nothing but these assignments.
+pub fn add_defsym_assignments(
+    sections: &mut Option<bald_script_sections::Sections>,
+    exprs: &[(String, String)],
+    defsyms: &mut Vec<(String, u64)>,
+    aliases: &mut Vec<(String, String)>,
+    relocatable: bool,
+) -> Result<bool> {
+    let mut assigns = Vec::new();
+    for (name, text) in exprs {
+        let expr = bald_script::parse_expression(text)
+            .with_context(|| format!("--defsym {name}={text}"))?;
+        if let Expr::Num(value) = expr {
+            defsyms.push((name.clone(), value));
+        } else if relocatable {
+            // A -r link's script walk sees no object symbol's value.
+            bail!("--defsym {name}={text}: a -r link takes only an integer or a symbol name");
+        } else if expr.reads_dot() {
+            bail!("--defsym {name}={text}: the location counter has no value outside SECTIONS");
+        } else {
+            assigns.push((name.clone(), expr));
+        }
+    }
+    let mut assigned: Vec<String> = (sections.iter())
+        .flat_map(|sections| sections.symbols())
+        .map(|(name, _, _)| name.to_string())
+        .chain(assigns.iter().map(|(name, _)| name.clone()))
+        .collect();
+    while let Some(at) = (aliases.iter()).position(|(_, target)| assigned.contains(target)) {
+        let (name, target) = aliases.remove(at);
+        assigned.push(name.clone());
+        assigns.push((name, Expr::Sym(target)));
+    }
+    if assigns.is_empty() {
+        return Ok(false);
+    }
+    let synthetic = sections.is_none();
+    let sections = sections.get_or_insert_with(|| {
+        // An INSERT anchored to no section: the built-in layout, untouched.
+        let insert = bald_script_decls::Insert {
+            after: true,
+            section: String::new(),
+        };
+        Sections::from_parsed(Vec::new(), Vec::new(), Some(insert), vec![], vec![], vec![])
+    });
+    let ids = sections.commands.iter().flat_map(|command| match command {
+        Command::Assign(assign) => vec![assign.id.get()],
+        Command::Output(output) => (output.body.iter())
+            .filter_map(|command| match command {
+                SecCommand::Assign(assign) => Some(assign.id.get()),
+                _ => None,
+            })
+            .collect(),
+        Command::Discard(_) | Command::Assert(..) => vec![],
+    });
+    let first = ids.max().map_or(0, |id| id + 1);
+    for (id, (name, expr)) in (first..).zip(assigns) {
+        sections.commands.push(Command::Assign(Assign {
+            id: AssignId::from_u32(id),
+            name,
+            expr,
+            provide: false,
+            hidden: false,
+        }));
+    }
+    Ok(synthetic)
+}
+
+/// ld loads the inputs in its statement walk's order: a `-T` script ahead
+/// of some inputs (`position` of them) loads the files its specs name
+/// before them.
+pub fn load_named_files_first(position: usize, sections: &Sections, inputs: &mut Vec<Input<'_>>) {
+    let mut next = position;
+    for name in sections.named_files() {
+        let found = inputs[next..].iter().position(
+            |input| matches!(&input.kind, InputKind::File(path) if path.as_ref() == name),
+        );
+        if let Some(found) = found {
+            let input = inputs.remove(next + found);
+            inputs.insert(next, input);
+            next += 1;
+        }
+    }
 }
 
 /// `-Ttext=` and its kin place their section in a script's layout too, as

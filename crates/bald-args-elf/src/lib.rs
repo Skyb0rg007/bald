@@ -535,6 +535,10 @@ pub struct ScriptArgs {
     /// `-T` script. Each is checked against the architecture the objects turn
     /// out to be, so a later script cannot silently weaken an earlier one.
     pub script_targets: Vec<String>,
+    /// `script_sections` is no `-T` script, only the `--defsym name=expr`
+    /// assignments: an ELF link evaluates them, other formats ignore them
+    /// like any `--defsym`.
+    pub defsyms_only: bool,
 }
 
 /// Optional transformations and target-specific optimizations.

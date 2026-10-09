@@ -85,6 +85,8 @@ pub fn build_global_flags(
                         f |= GF_RELAXABLE;
                     }
                 }
+                // A script's fixed value is fixed like --defsym's.
+                Definition::LinkerDefined if absolute_assigned(resolution, g) => {}
                 Definition::Common { .. } | Definition::LinkerDefined => {
                     f |= GF_BASE_REL;
                     if !preempt {
@@ -129,6 +131,13 @@ fn prefetch_definition(files: &[FileRef], globals: &[bald_resolve_types::Global]
     }
 }
 
+/// Did a script assign this linker-defined global a value that does not
+/// move with the image?
+fn absolute_assigned(resolution: &Resolution, global: usize) -> bool {
+    let global = GlobalId::from_usize_unchecked(global);
+    resolution.absolute_assigned.binary_search(&global).is_ok()
+}
+
 /// Does this global's resolved value slide with the image base? Decides
 /// R_X86_64_RELATIVE emission in PIE — must give identical answers in the
 /// scan (counting) and apply (emitting) passes.
@@ -145,7 +154,8 @@ pub fn base_relative_global(
     }
     match resolution.globals[gidx.index()].def {
         Definition::Section(r) => !files[r.file.index()].symbols[r.sym.index()].is_abs(),
-        Definition::Common { .. } | Definition::LinkerDefined => true,
+        Definition::LinkerDefined => !absolute_assigned(resolution, gidx.index()),
+        Definition::Common { .. } => true,
         // An absolute --defsym value is fixed, like SHN_ABS: not base-relative.
         Definition::Absolute(_) | Definition::WeakUndef | Definition::DeferredUndef => false,
         // Canonical PLT and COPY addresses are image-relative; GLOB_DAT

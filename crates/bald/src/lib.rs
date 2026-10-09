@@ -742,7 +742,9 @@ fn dispatch<'arg: 'link, 'link>(
             ),
         ));
     }
-    if args.elf.script.script_sections.is_some() && input_format != InputFormat::Elf {
+    let script = &args.elf.script;
+    if script.script_sections.is_some() && !script.defsyms_only && input_format != InputFormat::Elf
+    {
         return Err(bald_error::message(
             ErrorKind::UnsupportedFeature,
             "a linker script's SECTIONS command is an ELF feature; this link is not ELF",

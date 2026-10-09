@@ -1,7 +1,7 @@
 use super::{
-    CommonState, DefsymRhs, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState,
-    InputScope, MachoArgs, OptimizationState, PathBuf, PeArgs, Result, bail, check_emulation,
-    check_package_metadata, handle_z, parse_defsym, read_symbol_list,
+    CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputScope,
+    MachoArgs, OptimizationState, PathBuf, PeArgs, Result, bail, check_emulation,
+    check_package_metadata, handle_z, push_defsym, read_symbol_list,
 };
 use bald_args_state::{ParseAction, PrintRequest};
 
@@ -161,10 +161,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-why_load" | "-whyload" => state.macho.why_load = true,
         "-r" | "--relocatable" | "-i" => state.common.relocatable = true,
         "--allow-multiple-definition" | "-z,muldefs" => state.elf_link.z.allow_multiple_def = true,
-        "--defsym" => match parse_defsym(next(arg)?)? {
-            (n, DefsymRhs::Abs(v)) => state.elf_dynamic.defsyms.push((n, v)),
-            (n, DefsymRhs::Alias(a)) => state.elf_dynamic.defsym_aliases.push((n, a)),
-        },
+        "--defsym" => push_defsym(state.elf_dynamic, next(arg)?)?,
         "-plugin" => state.elf_link.plugin = Some(next("-plugin")?.to_string()),
         "--sysroot" => state.elf_link.sysroot = Some(PathBuf::from(next(arg)?)),
         "-dynamic-linker" | "--dynamic-linker" => state.elf_layout.dynamic_linker = next(arg)?.to_string(),

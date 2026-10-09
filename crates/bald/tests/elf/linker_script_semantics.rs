@@ -539,3 +539,178 @@ fn undefined_sections_and_wrapping_dots_are_errors() {
     );
     assert_eq!(sym(&exe, "x"), 0);
 }
+
+/// A symbol's value and whether it is absolute (`st_shndx` ABS).
+fn sym_entry(exe: &Path, name: &str) -> (u64, bool) {
+    let symtab = readelf_ok(&["-sW"], exe);
+    let line = symtab
+        .lines()
+        .find(|l| l.split_whitespace().nth(7) == Some(name))
+        .unwrap_or_else(|| panic!("no symbol {name}:\n{symtab}"));
+    let f: Vec<&str> = line.split_whitespace().collect();
+    (u64::from_str_radix(f[1], 16).unwrap(), f[6] == "ABS")
+}
+
+/// A `--defsym`, its value given `dv`'s address, and whether it is absolute.
+type DefsymCase = (&'static str, fn(u64) -> u64, bool);
+
+/// `dv` is 8 bytes into a 16-byte `.data`.
+const DEFSYM_OBJECT: &str = ".text\n.globl _start\n_start: ret\n\
+    .data\n.quad 2\n.globl dv\ndv: .quad 3\n";
+
+/// `--defsym name=expr` is the script assignment `name = expr;` outside
+/// SECTIONS, with or without a `-T` script: symbol references in any order,
+/// and a section-relative result only where GNU ld gives one (a bare
+/// symbol, or one plus a size); arithmetic on a symbol is absolute. The
+/// table is GNU ld 2.42's answers, checked against the system ld when there
+/// is one.
+#[test]
+fn defsym_expressions_are_script_assignments() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.compile("d.s", DEFSYM_OBJECT, &[]);
+    // (name=expr, value from dv's address, absolute)
+    let table: [DefsymCase; 11] = [
+        ("a=dv+0x10", |dv| dv + 0x10, true),
+        ("b=dv", |dv| dv, false),
+        ("c=ABSOLUTE(dv)+4", |dv| dv + 4, true),
+        ("n=-1", |_| u64::MAX, true),
+        ("s=(1<<12)", |_| 0x1000, true),
+        ("al=ALIGN(dv,16)", |dv| dv.next_multiple_of(16), true),
+        ("f=g+1", |dv| dv + 1, true),
+        ("g=dv", |dv| dv, false),
+        ("z=dv-dv", |_| 0, true),
+        ("r=dv+SIZEOF(.data)", |dv| dv + 16, false),
+        ("h=a", |dv| dv + 0x10, true),
+    ];
+    let defsyms: Vec<String> = table
+        .iter()
+        .map(|(d, _, _)| format!("--defsym={d}"))
+        .collect();
+    let mut args: Vec<&str> = vec!["-e", "_start"];
+    args.extend(defsyms.iter().map(String::as_str));
+    let check = |exe: &Path, linker: &str| {
+        let dv = sym(exe, "dv");
+        for (defsym, value, absolute) in &table {
+            let name = defsym.split('=').next().unwrap();
+            assert_eq!(
+                sym_entry(exe, name),
+                (value(dv), *absolute),
+                "{linker}: {defsym}"
+            );
+        }
+    };
+    check(&t.link_ok(&args), "bald");
+    let script = "SECTIONS { . = 0x500000; .text : { *(.text) } .data : { *(.data) } }\n";
+    check(&link_ok(&t, "script", script, &args), "bald -T");
+    if let Some(ld) = system_ld() {
+        let exe = t.path("ld.out");
+        let out = std::process::Command::new(ld)
+            .args(&args)
+            .arg("-o")
+            .arg(&exe)
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert_success(&out);
+        check(&exe, ld);
+    }
+
+    for (defsym, want) in [
+        ("x=nosuch+1", "undefined symbol `nosuch`"),
+        ("x=.+1", "location counter"),
+        ("x=dv+", "--defsym x=dv+"),
+    ] {
+        let (_, out) = t.link(&["-e", "_start", "--defsym", defsym]);
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && error.contains(want),
+            "{defsym}: {error}"
+        );
+    }
+}
+
+/// In a PIE, a `--defsym` whose value depends on where the image is loaded
+/// is relocated (a RELATIVE relocation fixes up a pointer to it, and the
+/// program reads the right address however it reaches the symbol), and one
+/// that does not is left alone. The symbol table says what GNU ld's does:
+/// `dv + 8` is absolute there. (ld then leaves the pointer unrelocated,
+/// which breaks it at run time; lld relocates it, as bald does.) A
+/// PC-relative reference to any of them is accepted, as ld accepts one.
+#[test]
+fn defsym_expressions_in_pie_relocate_what_moves_with_the_image() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "p.s",
+        ".text\n.globl _start\n_start: leaq x(%rip), %rax\nret\n\
+         .data\n.globl dv\ndv: .quad x\n",
+        &[],
+    );
+    // (defsym, absolute in the symbol table, relocated)
+    for (defsym, absolute, relocated) in [
+        ("x=dv", false, true),
+        ("x=dv+SIZEOF(.data)", false, true),
+        ("x=dv+8", true, true),
+        ("x=ABSOLUTE(dv)", true, true),
+        ("x=dv-dv", true, false),
+        ("x=SIZEOF(.data)+1", true, false),
+    ] {
+        let exe = t.link_ok(&["-pie", "--defsym", defsym]);
+        let relocs = readelf_ok(&["-rW"], &exe);
+        let (value, abs) = sym_entry(&exe, "x");
+        assert_eq!(abs, absolute, "{defsym}");
+        assert_eq!(
+            relocs.contains("R_X86_64_RELATIVE"),
+            relocated,
+            "{defsym}: {relocs}"
+        );
+        assert_eq!(
+            contents(&exe, ".data")[..8],
+            value.to_le_bytes(),
+            "{defsym}"
+        );
+    }
+    // A script's own constant is fixed the same way; it used to be relocated
+    // like an address.
+    let exe = link_ok(
+        &t,
+        "abs",
+        "x = 0x5000;\nSECTIONS { } INSERT AFTER .text;\n",
+        &["-pie"],
+    );
+    assert!(!readelf_ok(&["-rW"], &exe).contains("R_X86_64_RELATIVE"));
+}
+
+/// What a `--defsym` expression or alias reads survives `--gc-sections`, as
+/// in lld: its value comes from that section. (GNU ld collects it and
+/// leaves the expression reading a stale zero.)
+#[test]
+fn defsym_expressions_keep_what_they_read_under_gc_sections() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "g.s",
+        ".text\n.globl _start\n_start: ret\n\
+         .section .data.kept,\"aw\"\n.globl kept\nkept: .quad 1\n\
+         .section .data.alias,\"aw\"\n.globl aliased\naliased: .quad 2\n",
+        &[],
+    );
+    let exe = t.link_ok(&[
+        "--gc-sections",
+        "--defsym",
+        "x=kept+4",
+        "--defsym",
+        "y=aliased",
+    ]);
+    assert_eq!(sym_entry(&exe, "x"), (sym(&exe, "kept") + 4, true));
+    assert_ne!(sym(&exe, "kept"), 0);
+    assert_eq!(sym_entry(&exe, "y"), (sym(&exe, "aliased"), false));
+    assert_ne!(sym(&exe, "aliased"), 0);
+}

@@ -1,8 +1,8 @@
 use super::{
-    CommonState, DebugCompress, DefsymRhs, ElfDynamicState, ElfLayoutState, ElfLinkState,
-    InputKind, InputState, LinkerScriptState, MachoArgs, PathBuf, PeArgs, Result, ScriptInputMode,
+    CommonState, DebugCompress, ElfDynamicState, ElfLayoutState, ElfLinkState, InputKind,
+    InputState, LinkerScriptState, MachoArgs, PathBuf, PeArgs, Result, ScriptInputMode,
     ScriptState, apply_linker_script, bail, load_dynamic_list, load_version_script, parse_build_id,
-    parse_defsym, parse_hash_style, parse_pe_subsystem, parse_u64,
+    parse_hash_style, parse_pe_subsystem, parse_u64, push_defsym,
 };
 
 pub(super) struct State<'state, 'arg> {
@@ -111,10 +111,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         s if s.starts_with("-init=") => state.common.init = Some(s["-init=".len()..].to_string()),
         s if s.starts_with("-fini=") => state.elf_link.fini = Some(s["-fini=".len()..].to_string()),
-        s if s.starts_with("--defsym=") => match parse_defsym(&s["--defsym=".len()..])? {
-            (n, DefsymRhs::Abs(v)) => state.elf_dynamic.defsyms.push((n, v)),
-            (n, DefsymRhs::Alias(a)) => state.elf_dynamic.defsym_aliases.push((n, a)),
-        },
+        s if s.starts_with("--defsym=") => push_defsym(state.elf_dynamic, &s["--defsym=".len()..])?,
         // --compress-debug-sections[=zlib|zstd|none]. A bare flag means zlib.
         // Refuse unsupported algorithms instead of silently changing the
         // requested output format to uncompressed sections.

@@ -244,6 +244,9 @@ pub struct ElfDynamicState {
     pub wrap: Vec<String>,
     pub defsyms: Vec<(String, u64)>,
     pub defsym_aliases: Vec<(String, String)>,
+    /// `--defsym name=expr` with any other expression: (name, expr text),
+    /// assignments the link's script evaluates.
+    pub defsym_exprs: Vec<(String, String)>,
     pub bsymbolic: Bsymbolic,
     pub undefined: Vec<String>,
     pub require_defined: Vec<String>,
@@ -288,6 +291,8 @@ pub struct ScriptState {
     pub force_group_allocation: bool,
     /// How many inputs preceded the first `-T` script with sections.
     pub script_position: Option<usize>,
+    /// `script_sections` holds only `--defsym` expressions, no `-T` script.
+    pub defsyms_only: bool,
 }
 
 pub struct OptimizationState {
@@ -449,6 +454,7 @@ impl Default for ElfDynamicState {
             wrap: Vec::new(),
             defsyms: Vec::new(),
             defsym_aliases: Vec::new(),
+            defsym_exprs: Vec::new(),
             bsymbolic: Bsymbolic::Off,
             undefined: Vec::new(),
             require_defined: Vec::new(),

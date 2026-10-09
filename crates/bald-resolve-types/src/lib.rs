@@ -310,6 +310,10 @@ pub struct Resolution<'link> {
     /// names with no relocation or DSO definition. Dynamic layout's
     /// relocation scan cannot discover those potential imports on its own.
     pub strong_dynamic_references: Vec<GlobalId>,
+    /// The linker-defined globals a script assigns, outside SECTIONS, a value
+    /// that does not move with the image (`x = 0x5000;`, `--defsym
+    /// x=a-b`), ascending: nothing relocates a pointer to one.
+    pub absolute_assigned: Vec<GlobalId>,
 }
 
 impl<'link> Resolution<'link> {

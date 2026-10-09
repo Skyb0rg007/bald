@@ -87,6 +87,8 @@ pub struct SymbolOptions<'a> {
     pub undefined: &'a [String],
     pub wrap: &'a [String],
     pub defsym_aliases: &'a [(String, String)],
+    /// The link's script, `--defsym` expressions included: what it reads.
+    pub script: Option<&'a bald_script_sections::Sections>,
     pub exclude_libs: &'a [String],
     pub exports_all: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
@@ -485,6 +487,9 @@ fn claim_inputs<'link: 'names, 'names>(
     }
     for (_, target) in symbol_options.defsym_aliases {
         regular_references.insert(target.as_bytes());
+    }
+    for name in (symbol_options.script.iter()).flat_map(|script| script.symbol_refs()) {
+        regular_references.insert(name.as_bytes());
     }
     let mut record_regular = |symbol: LazySym<'link>| match symbol {
         LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => {

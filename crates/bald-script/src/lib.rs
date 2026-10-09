@@ -41,6 +41,11 @@ pub fn parse_linking(
     bald_script_parse::parse_linking(text, load, linker_version)
 }
 
+/// See [`bald_script_parse::parse_expression`].
+pub fn parse_expression(text: &str) -> bald_error::Result<bald_script_expr::Expr> {
+    bald_script_parse::parse_expression(text)
+}
+
 #[cfg(test)]
 mod tests {
     use bald_script_expr::{Env, Expr, eval};

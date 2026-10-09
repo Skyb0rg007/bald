@@ -18,6 +18,7 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-lto = { path = "../bald-lto" }
 bald-performance-policy = { path = "../bald-performance-policy" }
+bald-script-sections = { path = "../bald-script-sections" }
 bald-version-script = { path = "../bald-version-script" }
 rayon.workspace = true
 rustc-hash.workspace = true

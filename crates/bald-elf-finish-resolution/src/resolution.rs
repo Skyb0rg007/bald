@@ -258,13 +258,26 @@ pub fn run<'link>(
     let resolve_arm = resolve_arm?;
     let pre_core = pre_core?;
     let before_gc = gc.print_collected_sections.then(|| discarded.clone());
+    // What a script expression or a --defsym alias reads stays, as in lld:
+    // its value comes from the section that defines it.
+    let script_refs = gc.script.map(Sections::symbol_refs).unwrap_or_default();
     let with_roots: Vec<String>;
-    let undefined = if gc.roots.is_empty() {
-        undefined
-    } else {
-        with_roots = undefined.iter().chain(gc.roots).cloned().collect();
-        &with_roots
-    };
+    let undefined =
+        if gc.roots.is_empty() && script_refs.is_empty() && resolve.defsym_aliases.is_empty() {
+            undefined
+        } else {
+            with_roots = (undefined.iter().chain(gc.roots).map(String::as_str))
+                .chain(script_refs)
+                .chain(
+                    resolve
+                        .defsym_aliases
+                        .iter()
+                        .map(|(_, target)| target.as_str()),
+                )
+                .map(str::to_string)
+                .collect();
+            &with_roots
+        };
     let (mut resolution, merge_roots) = match resolve_arm {
         ResolveArm::GcOverlapped { resolution, early } => {
             timer.phase("resolve");
@@ -307,6 +320,10 @@ pub fn run<'link>(
     )?;
     if let Some(before) = before_gc {
         report_collected_sections(files, &before, &discarded);
+    }
+    if let Some(script) = resolve.script {
+        resolution.absolute_assigned =
+            crate::absolute::absolute_assignments(script, files, &resolution);
     }
     if resolve.warn_common {
         crate::common::warn_common(diagnostics, files, &resolution);

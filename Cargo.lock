@@ -326,6 +326,7 @@ dependencies = [
  "bald-error",
  "bald-script",
  "bald-script-decls",
+ "bald-script-expr",
  "bald-script-sections",
  "bald-script-types",
  "bald-version-script",
@@ -3079,6 +3080,7 @@ dependencies = [
  "bald-lto",
  "bald-performance-policy",
  "bald-resolve-extract",
+ "bald-script-sections",
  "bald-version-script",
  "rayon",
  "rustc-hash",
@@ -6861,6 +6863,8 @@ name = "bald-script-parse"
 version = "0.1.0"
 dependencies = [
  "bald-error",
+ "bald-script-expr",
+ "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-parse-top",
  "bald-script-types",

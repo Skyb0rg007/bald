@@ -1,3 +1,4 @@
+use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Acc, Parser, State};
 use bald_script_parse_top::TopParser;
 use bald_script_types::{IncludeLoader, Script};
@@ -19,6 +20,26 @@ pub fn parse_linking(
 ) -> bald_error::Result<Script> {
     parse_with_inner(text, load, linker_version).map_err(|diagnostic| {
         bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
+    })
+}
+
+/// One expression with nothing after it: the value of a `--defsym
+/// name=expr`, which ld reads as the assignment `name = expr;`.
+pub fn parse_expression(text: &str) -> bald_error::Result<bald_script_expr::Expr> {
+    let mut state = State::default();
+    let mut parser = Parser {
+        src: text.as_bytes(),
+        pos: 0,
+        st: &mut state,
+        load: None,
+        include_eof: false,
+    };
+    let expr = parser.expr().and_then(|expr| match parser.eof() {
+        true => Ok(expr),
+        false => Err(format!("unexpected text {}", parser.here()).into()),
+    });
+    expr.map_err(|diagnostic| {
+        bald_error::categorize(bald_error::ErrorKind::InvalidInvocation, diagnostic)
     })
 }
 

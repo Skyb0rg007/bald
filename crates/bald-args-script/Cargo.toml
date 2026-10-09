@@ -10,6 +10,7 @@ bald-error = { path = "../bald-error" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-values = { path = "../bald-args-values" }
 bald-script = { path = "../bald-script" }
+bald-script-expr = { path = "../bald-script-expr" }
 bald-script-decls = { path = "../bald-script-decls" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-script-types = { path = "../bald-script-types" }

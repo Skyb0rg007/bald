@@ -19,8 +19,8 @@ use bald_args_state::{
     OptimizationState, ScriptState,
 };
 use bald_args_values::{
-    DefsymRhs, check_oformat, fnv1a, parse_build_id, parse_defsym, parse_hash_style,
-    parse_pe_subsystem, parse_remap_rule, parse_u64,
+    check_oformat, fnv1a, parse_build_id, parse_hash_style, parse_pe_subsystem, parse_remap_rule,
+    parse_u64, push_defsym,
 };
 
 /// Refuse a PowerPC-only option by name.

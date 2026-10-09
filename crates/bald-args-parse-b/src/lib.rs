@@ -15,9 +15,9 @@ use bald_args_state::{
     InputState, OptimizationState, ParseAction, SavedInputState,
 };
 use bald_args_values::{
-    DefsymRhs, check_emulation, check_package_metadata, handle_z, parse_address, parse_defsym,
-    parse_hash_style, parse_memtag_mode, parse_pe_alignment, parse_pe_size_pair, parse_pe_u16,
-    parse_section_start, parse_u64, parse_unresolved,
+    check_emulation, check_package_metadata, handle_z, parse_address, parse_hash_style,
+    parse_memtag_mode, parse_pe_alignment, parse_pe_size_pair, parse_pe_u16, parse_section_start,
+    parse_u64, parse_unresolved, push_defsym,
 };
 
 pub struct State<'state, 'arg> {

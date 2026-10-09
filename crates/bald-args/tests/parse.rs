@@ -344,8 +344,29 @@ fn defsym_parsing() {
             .defsym_aliases,
         vec![("x".into(), "other_sym".into())]
     );
-    // Arithmetic expressions are still unsupported.
-    assert!(p(&["--defsym=x=other+4", "o.o"]).is_err());
+    // Any other expression is the script assignment `x = other + 4;`, which
+    // joins a script of its own that leaves the built-in layout alone.
+    let expr = ok(&["--defsym=x=other+4", "o.o"]);
+    let script = expr.elf.script.script_sections.as_deref().unwrap();
+    assert!(expr.elf.script.defsyms_only && script.insert().is_some());
+    assert_eq!(script.symbols(), vec![("x", false, false)]);
+    assert_eq!(script.symbol_refs(), vec!["other"]);
+    // ... unless it is a constant, an absolute value like any other.
+    let constant = ok(&["--defsym", "n=-1", "--defsym=s=(1<<12)", "o.o"]);
+    assert_eq!(
+        constant.elf.dynamic.defsyms,
+        vec![("n".into(), u64::MAX), ("s".into(), 0x1000)]
+    );
+    assert!(constant.elf.script.script_sections.is_none());
+    // An alias of a name only an expression defines is an assignment too.
+    let chained = ok(&["--defsym=y=x", "--defsym=x=other+4", "o.o"]);
+    assert!(chained.elf.dynamic.defsym_aliases.is_empty());
+    let chained = chained.elf.script.script_sections.as_deref().unwrap();
+    assert_eq!(chained.symbols().len(), 2);
+    for bad in ["x=other+", "x=.+4", "x=1;y=2"] {
+        assert!(p(&["--defsym", bad, "o.o"]).is_err(), "{bad}");
+    }
+    assert!(p(&["-r", "--defsym=x=other+4", "o.o"]).is_err());
 }
 
 #[test]

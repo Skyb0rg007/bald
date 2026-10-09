@@ -230,6 +230,14 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     {
         state.common.output = PathBuf::from(output);
     }
+    let dynamic = &mut state.elf_dynamic;
+    state.script.defsyms_only = bald_args_script::add_defsym_assignments(
+        &mut state.script.script_sections,
+        &dynamic.defsym_exprs,
+        &mut dynamic.defsyms,
+        &mut dynamic.defsym_aliases,
+        state.common.relocatable,
+    )?;
     if let (Some(size), Some(sections)) = (
         state.elf_link.z.common_page_size,
         state.script.script_sections.as_mut(),
@@ -261,23 +269,11 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
              what a later link sees"
         );
     }
-    // ld loads the inputs in its statement walk's order: a `-T` script
-    // ahead of some inputs loads the files its specs name before them.
     if let (Some(position), Some(sections)) = (
         state.script.script_position,
         state.script.script_sections.as_ref(),
     ) {
-        let mut next = position;
-        for name in sections.named_files() {
-            let found = state.input.inputs[next..].iter().position(
-                |input| matches!(&input.kind, InputKind::File(path) if path.as_ref() == name),
-            );
-            if let Some(found) = found {
-                let input = state.input.inputs.remove(next + found);
-                state.input.inputs.insert(next, input);
-                next += 1;
-            }
-        }
+        bald_args_script::load_named_files_first(position, sections, &mut state.input.inputs);
     }
     // RELR records only word-aligned places; R_X86_64_32 fields need not be.
     if state.elf_link.z.flags.no_reloc_overflow && state.elf_link.z.pack_relative_relocs {
@@ -557,6 +553,7 @@ fn build_elf_args(
         wrap,
         defsyms,
         defsym_aliases,
+        defsym_exprs: _,
         bsymbolic,
         undefined,
         require_defined,
@@ -594,6 +591,7 @@ fn build_elf_args(
         linker_version: _,
         force_group_allocation: _,
         script_position: _,
+        defsyms_only,
     } = script;
     let OptimizationState {
         unique_orphans,
@@ -749,6 +747,7 @@ fn build_elf_args(
         script: ScriptArgs {
             script_sections: script_sections.map(std::sync::Arc::new),
             script_targets,
+            defsyms_only,
         },
         optimization: OptimizationArgs {
             android_relr_tags,

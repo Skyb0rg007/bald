@@ -752,35 +752,47 @@ pub fn parse_pe_subsystem(text: &str) -> Result<(String, Option<(u16, u16)>)> {
     ))
 }
 
-/// The right-hand side of a `--defsym name=<rhs>`: either an absolute integer
-/// or the name of another symbol to alias.
+/// The right-hand side of a `--defsym name=<rhs>`: an absolute integer, the
+/// name of another symbol to alias, or any other linker-script expression,
+/// which GNU ld reads as the script assignment `name = expr;`.
 pub enum DefsymRhs {
     Abs(u64),
     Alias(String),
+    Expr(String),
 }
 
 pub fn parse_defsym(s: &str) -> Result<(String, DefsymRhs)> {
     let (name, val) = s
         .split_once('=')
         .ok_or_else(|| anyhow::anyhow!("--defsym expects name=value, got `{s}`"))?;
-    let val = val.trim();
+    let (name, val) = (name.trim(), val.trim());
+    if name.is_empty() || val.is_empty() {
+        bail!("--defsym expects name=value, got `{s}`");
+    }
+    // Plain integers and bare names, which is what nearly every --defsym
+    // is, keep their direct paths; the rest is parsed and evaluated as a
+    // script assignment once the command line is read.
+    let ident = val
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$'));
     let rhs = match parse_u64(val) {
         Ok(n) => DefsymRhs::Abs(n),
-        // A bare identifier is a symbol alias (name=other). Arithmetic
-        // expressions (name=other+4, etc.) are not supported and are rejected
-        // rather than silently mishandled.
-        Err(_) => {
-            let ident = !val.is_empty()
-                && val
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$'));
-            if !ident {
-                bail!("--defsym {name}={val}: only an integer or a symbol name is supported");
-            }
+        Err(_) if ident && !val.starts_with(|c: char| c.is_ascii_digit()) && val != "." => {
             DefsymRhs::Alias(val.to_string())
         }
+        Err(_) => DefsymRhs::Expr(val.to_string()),
     };
-    Ok((name.trim().to_string(), rhs))
+    Ok((name.to_string(), rhs))
+}
+
+/// Record one `--defsym` on the state its kind of value belongs to.
+pub fn push_defsym(state: &mut bald_args_state::ElfDynamicState, text: &str) -> Result<()> {
+    match parse_defsym(text)? {
+        (n, DefsymRhs::Abs(v)) => state.defsyms.push((n, v)),
+        (n, DefsymRhs::Alias(a)) => state.defsym_aliases.push((n, a)),
+        (n, DefsymRhs::Expr(e)) => state.defsym_exprs.push((n, e)),
+    }
+    Ok(())
 }
 
 pub fn check_oformat(name: &str) -> Result<Option<bald_args_elf::RawFormat>> {
@@ -842,7 +854,7 @@ OPTIONS:
     -T, --script <file>  Linker script: SECTIONS lays the image out
     --section-start=<name>=<addr>, -Ttext/-Tdata/-Tbss=<addr>  Place one section
     --wrap <sym>    Redirect refs: sym→__wrap_sym, __real_sym→sym
-    --defsym <s=v>  Define symbol s (absolute integer, or an alias of another symbol)
+    --defsym <s=e>  Define symbol s as the script expression e (s = e;)
     --allow-multiple-definition  Keep the first of duplicated symbols
     --no-undefined, -z defs  Error on undefined symbols in -shared links
     -z max-page-size=<n>  Loadable-segment alignment

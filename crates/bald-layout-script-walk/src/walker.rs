@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 use bald_layout_bin_script::power_of_two;
@@ -196,7 +196,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 } else if assignment.name.trim_start_matches('_') == "end" {
                     self.dot_sections.found_end = true;
                 }
-                let result = self.eval_in(&assignment.expr, self.dot, None)?;
+                let result = self
+                    .eval_in(&assignment.expr, self.dot, None)
+                    .with_context(|| format!("the assignment to `{}`", assignment.name))?;
                 if assignment.is_dot() {
                     self.dot = result.0;
                 } else {
