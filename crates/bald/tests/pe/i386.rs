@@ -383,3 +383,41 @@ fn msvc_export_directives_export_lld_link_names() {
         assert_eq!(code, 33);
     }
 }
+
+/// /safeseh, lld-link's x86 default, accepts the objects bald makes itself:
+/// a `.res` file's (cvtres's `@feat.00` of 0x11) and none for /incremental,
+/// which patches no 32-bit image.
+#[test]
+fn safeseh_accepts_resources_and_incremental_links() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        TARGET,
+        "xc.c",
+        "typedef void (*F)(void);\nstatic void init(void) {}\n\
+         #pragma section(\".CRT$XCU\", read)\n__declspec(allocate(\".CRT$XCU\")) F p = init;\n\
+         int entry(void) { return p == init ? 42 : 1; }\n",
+        &[],
+    );
+    // A one-resource `.res`: RCDATA 1, US English, "hello".
+    let mut res = vec![0, 0, 0, 0, 32, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0];
+    res.resize(32, 0);
+    res.extend_from_slice(&5u32.to_le_bytes());
+    res.extend_from_slice(&32u32.to_le_bytes());
+    for value in [0xffffu16, 10, 0xffff, 1, 0, 0, 0x30, 0x409, 0, 0, 0, 0] {
+        res.extend_from_slice(&value.to_le_bytes());
+    }
+    res.extend_from_slice(b"hello\0\0\0");
+    std::fs::write(t.path("r.res"), res).unwrap();
+    for (out, extra) in [
+        ("res.exe", t.path("r.res")),
+        ("inc.exe", "/incremental".into()),
+    ] {
+        let image = bald_link(&t, out, &["/entry:entry"], &[&object, &extra]);
+        if let Some(code) = exit_code(&t, &image) {
+            assert_eq!(code, 42, "{out}");
+        }
+    }
+}

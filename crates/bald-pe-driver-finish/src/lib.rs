@@ -131,8 +131,10 @@ pub fn finish<'link>(
         objects.push(coff::CoffObject::parse("<resources>", data)?);
     }
     // Spare initializer-table entries a patch may give a new static
-    // initializer: null entries, which the CRT's table walk skips.
+    // initializer: null entries, which the CRT's table walk skips. Patches
+    // know no 32-bit image (see below).
     let spare_data = (incremental
+        && !i386
         && objects.iter().any(|object| {
             (0..object.sections.len()).any(|si| object.section_name_at(si).starts_with(b".CRT$XC"))
         }))
