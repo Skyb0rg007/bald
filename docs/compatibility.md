@@ -186,7 +186,10 @@ their own sections below.
   only through the node it names: that node's `global:` patterns keep it and
   its `local:` patterns hide it, while `local: *` elsewhere does not (lld also
   never hides a `@@` default). `--no-undefined-version` counts `name@VER` and
-  `name@@VER` definitions toward node VER's `name`.
+  `name@@VER` definitions toward node VER's `name`. A shared library's
+  `.symver` definition must name a version its script declares, and a
+  reference to `name@VER` that nothing provides is an error even when weak
+  (both as in GNU ld and lld).
 - `-z relro`, `-z now` (PT_GNU_RELRO), `--build-id`, `-z defs`/`--no-undefined`,
   `-init`/`-fini`, `-z max-page-size`.
 - Undefined weak references are left for the loader (in `.dynsym`) whenever

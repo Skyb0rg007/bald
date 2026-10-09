@@ -115,3 +115,37 @@ fn symver_definition_needs_a_declared_version() {
     }
 }
 
+#[test]
+fn unresolved_versioned_references_are_errors_even_when_weak() {
+    if !versioning_host() {
+        return;
+    }
+    let t = TestDir::new();
+    // A weak reference to foo@VER_NOPE that no input provides cannot become
+    // an unversioned import, in a library or an executable.
+    let reference = "extern int foo_ref(void) __attribute__((weak));\n\
+        __asm__(\".symver foo_ref, foo@VER_NOPE\");\n";
+    let library = format!("{reference}int callfoo(void) {{ return foo_ref ? foo_ref() : 7; }}\n");
+    let error = link_versioned(&t, "weak.c", &library, "", &[]).unwrap_err();
+    assert!(error.contains("undefined symbol: foo@VER_NOPE"), "{error}");
+    let strong = library.replace(" __attribute__((weak))", "");
+    let error = link_versioned(&t, "strong.c", &strong, "", &[]).unwrap_err();
+    assert!(error.contains("undefined symbol: foo@VER_NOPE"), "{error}");
+    let main = t.path("main.c");
+    std::fs::write(
+        &main,
+        format!("{reference}int main(void) {{ return foo_ref ? foo_ref() : 7; }}\n"),
+    )
+    .unwrap();
+    let output = with_bald("cc", &t)
+        .arg("-o")
+        .arg(t.path("main"))
+        .arg(&main)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && stderr.contains("undefined symbol: foo@VER_NOPE"),
+        "{stderr}"
+    );
+}

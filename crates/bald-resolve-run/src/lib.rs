@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_args_elf::{UndefAction, Unresolved};
 use bald_elf::SHF_ALLOC;
@@ -483,6 +483,9 @@ fn classify_undefined<'link>(
             global.def = Definition::DeferredUndef;
         } else if (global.visibility == 0 || inputs.relocatable)
             && inputs.shared
+            // A versioned reference names a version no provider defined,
+            // so it cannot become an import (its verneed has no file).
+            && memchr::memchr(b'@', global.name).is_none()
             // `-z defs` refuses undefined symbols unless the refusal is
             // waived, and a waived one is the loader's to bind, as in ld; a
             // weak reference is never refused.
@@ -579,7 +582,7 @@ fn resolve_defsym_aliases<'link>(
 /// apply the requested ignore/warn/report/fail policy.
 fn diagnose_undefined<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    candidates: Vec<(GlobalId, StrongReference, u8)>,
+    candidates: Vec<(GlobalId, Option<StrongReference>, u8)>,
     globals: &[Global<'link>],
     file_globals: &[&'link mut [GlobalId]],
     inputs: UndefinedDiagnosticInputs<'_, 'link>,
@@ -643,10 +646,13 @@ fn diagnose_undefined<'link>(
             (live, dead_refs)
         })
         .collect();
-    let mut referenced: FxHashSet<GlobalId> = FxHashSet::default();
+    // Each referenced candidate's first referencing file.
+    let mut referenced: FxHashMap<GlobalId, usize> = FxHashMap::default();
     let mut discarded_references: FxHashSet<GlobalId> = FxHashSet::default();
-    for (live, dead_refs) in per_file {
-        referenced.extend(live);
+    for (file, (live, dead_refs)) in per_file.into_iter().enumerate() {
+        for global in live {
+            referenced.entry(global).or_insert(file);
+        }
         discarded_references.extend(dead_refs);
     }
     let mut warnings = Vec::new();
@@ -657,6 +663,16 @@ fn diagnose_undefined<'link>(
         if global.rank != RANK_UNDEF {
             continue;
         }
+        let Some(reference) = reference else {
+            if let Some(&file) = referenced.get(&index) {
+                errors.push(format!(
+                    "undefined symbol: {} (referenced by {})",
+                    diagnostics.symbol(global.name),
+                    inputs.files[file].name
+                ));
+            }
+            continue;
+        };
         // A plain -u only roots extraction and collection; ld and mold leave
         // an unsatisfied one undefined without complaint.
         if matches!(reference, StrongReference::Forced)
@@ -668,7 +684,7 @@ fn diagnose_undefined<'link>(
             continue;
         }
         if matches!(reference, StrongReference::File(_))
-            && !referenced.contains(&index)
+            && !referenced.contains_key(&index)
             && (visibility == 0 || discarded_references.contains(&index))
         {
             strong_dynamic_references.push(index);
@@ -906,13 +922,19 @@ pub fn diagnose_live_undefined<'link>(
             if global.rank != RANK_UNDEF || !matches!(global.def, Definition::WeakUndef) {
                 return None;
             }
-            global.strong_ref.map(|reference| {
-                (
-                    GlobalId::from_usize_unchecked(index),
-                    reference,
-                    global.visibility,
-                )
-            })
+            // Like lld, even a weak reference to `name@VERSION` is an error
+            // when nothing provides that version: there is no file to
+            // record the requirement against, and GNU ld refuses it too.
+            let reference = match global.strong_ref {
+                Some(reference) => Some(reference),
+                None if memchr::memchr(b'@', global.name).is_some() => None,
+                None => return None,
+            };
+            Some((
+                GlobalId::from_usize_unchecked(index),
+                reference,
+                global.visibility,
+            ))
         })
         .collect();
     let mut errors = Vec::new();
