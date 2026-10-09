@@ -29,7 +29,7 @@ use bald_reloc_scan::{
     target_is_absolute,
 };
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
+use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 
 /// Scan one file's allocated relocations. `pie` matters only to refuse
 /// references no dynamic relocation can fix up.
@@ -53,7 +53,10 @@ pub fn scan_file_aarch64(
 /// The names of the relocations the scan can refuse.
 fn rtype_name(rtype: u32) -> String {
     let name = match rtype {
+        R_AARCH64_ABS64 => "R_AARCH64_ABS64",
         R_AARCH64_ABS32 => "R_AARCH64_ABS32",
+        R_AARCH64_PREL64 => "R_AARCH64_PREL64",
+        R_AARCH64_PREL32 => "R_AARCH64_PREL32",
         R_AARCH64_ABS16 => "R_AARCH64_ABS16",
         R_AARCH64_MOVW_UABS_G0 => "R_AARCH64_MOVW_UABS_G0",
         R_AARCH64_MOVW_UABS_G0_NC => "R_AARCH64_MOVW_UABS_G0_NC",
@@ -276,6 +279,16 @@ impl RelocScan for Aarch64 {
             ),
         }
         Ok(0)
+    }
+
+    /// An absolute personality pointer, from non-PIC code, to an import
+    /// needs a canonical PLT entry.
+    fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
+        scan_eh_frame(cx, shndx, out, rtype_name, |rtype| match rtype {
+            R_AARCH64_ABS64 | R_AARCH64_ABS32 => EhField::Absolute,
+            R_AARCH64_PREL64 | R_AARCH64_PREL32 => EhField::PcRelative,
+            _ => EhField::Other,
+        })
     }
 }
 

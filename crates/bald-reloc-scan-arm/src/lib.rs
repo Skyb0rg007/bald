@@ -20,7 +20,7 @@ use bald_layout_placement::Placement;
 use bald_layout_types::GotEntry;
 use bald_reloc_scan::{ScanInputs, ScanResult};
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
+use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 
 /// Scan one file's allocated relocations. `pie` matters only to refuse the
 /// absolute MOVW/MOVT forms, which no dynamic relocation can fix up.
@@ -148,5 +148,15 @@ impl RelocScan for Arm {
             }
         }
         Ok(0)
+    }
+
+    /// An absolute personality pointer, from non-PIC code, to an import
+    /// needs a canonical PLT entry.
+    fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
+        scan_eh_frame(cx, shndx, out, rtype_name, |rtype| match rtype {
+            R_ARM_ABS32 => EhField::Absolute,
+            R_ARM_REL32 => EhField::PcRelative,
+            _ => EhField::Other,
+        })
     }
 }

@@ -638,3 +638,29 @@ fn pc22_and_h44_out_of_range_are_refused() {
         }
     }
 }
+
+const FORCED_UNWIND: &str = include_str!("fixtures/glibc/eh_forced_unwind.c");
+
+/// Non-PIC code names its personality routine in the CIE by absolute
+/// address (`R_SPARC_UA64`). Imported from libgcc_s, it needs a canonical
+/// PLT entry for that address; the field used to be written as zero, and
+/// the cleanup never ran.
+#[test]
+fn non_pic_personality_pointers_reach_imported_routines() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write("unwind.c", FORCED_UNWIND);
+    t.cc(&[
+        "-O2",
+        "-fno-pie",
+        "-no-pie",
+        "-fexceptions",
+        "-shared-libgcc",
+        "unwind.c",
+        "-o",
+        "unwind",
+        "-lgcc_s",
+    ]);
+    t.expect("unwind", "cleanup 7\nend of stack\n");
+}

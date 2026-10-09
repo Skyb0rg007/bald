@@ -45,6 +45,14 @@ their own sections below.
   rebuild and `.eh_frame_hdr` (by default; under a replacing script only
   with `--eh-frame-hdr`, as in ld). `.eh_frame` always ends in one zero
   terminator, as mold writes it, even without `crtend.o` to supply one.
+  On every target an absolute personality or LSDA pointer to an import
+  (non-PIC code's CIE) gets a canonical PLT entry or copy in an executable.
+  As in lld, a PIE or shared library refuses an absolute `.eh_frame`
+  pointer to anything that moves, and a shared library a PC-relative one to
+  a preemptible symbol ("recompile with -fPIC"); GNU ld instead writes
+  dynamic relocations into the read-only section (DT_TEXTREL in a library).
+  A reference to an input `.eh_frame`'s section symbol (crtbeginT's
+  `mov $.eh_frame`) names the first record laid out at or after it.
 - Section checks are ld's: overlapping load addresses of loaded sections
   are an error even where the run addresses are apart, and headers placed
   in the first segment must fit below its section at both addresses ("not

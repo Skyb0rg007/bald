@@ -10,7 +10,10 @@ use bald_elf::{
 };
 use bald_input_cache_state as cache;
 use bald_input_cache_types::FdeOutputSlot;
-use bald_input_types::{FileRef, SymbolValue};
+use bald_input_types::{FileRef, ObjectFile, SymbolValue};
+use bald_layout_types::Layout;
+use bald_reloc_scan::GF_DYNAMIC;
+use bald_resolve_types::Resolution;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::{EhFrames, Frag};
 use bald_output_apply_util::{write32, write64};
@@ -190,6 +193,36 @@ pub struct EhLayout<'a, 'link> {
     pub eh: &'a EhFrames,
     pub deletions: &'a bald_layout_placement::Deletions,
     pub values: &'a [&'link [SymbolValue]],
+    /// Which globals a shared library defines (`GF_DYNAMIC`), to tell an
+    /// import the link gave no address from a symbol that is zero.
+    pub global_flags: &'a [u8],
+    pub resolution: &'a Resolution<'link>,
+}
+
+impl<'a, 'link> EhLayout<'a, 'link> {
+    pub fn new(layout: &'a Layout<'link>, resolution: &'a Resolution<'link>) -> Self {
+        Self {
+            deletions: &layout.relocations.deletions,
+            arch: layout.target.arch,
+            outsecs: &layout.sections.outsecs,
+            eh_sec: layout.synthetic.eh_sec,
+            eh_hdr_sec: layout.synthetic.eh_hdr_sec,
+            eh: &layout.synthetic.eh,
+            values: &layout.symbols.values,
+            global_flags: &layout.relocations.global_flags,
+            resolution,
+        }
+    }
+
+    /// Whether symbol `si` of `obj` is an import: its value is the
+    /// canonical PLT entry or copy the relocation scan asked for, or
+    /// nothing.
+    #[cold]
+    fn imported(&self, obj: &ObjectFile<'_>, file: usize, si: usize) -> bool {
+        si.checked_sub(obj.first_global)
+            .and_then(|index| self.resolution.file_globals[file].get(index))
+            .is_some_and(|g| self.global_flags[g.index()] & GF_DYNAMIC != 0)
+    }
 }
 
 struct FragContext<'a, 'b, 'link> {
@@ -270,11 +303,21 @@ fn write_run<const BE: bool>(
                 _ => bail!("{}: .eh_frame relocation offset out of range", obj.name),
             };
             let field = dst_off + rel;
-            let s = values[bald_input_types::SymbolId::from_u32(rela.sym()).index()]
-                .get()
-                .with_context(|| {
-                    format!("{}: undefined symbol in .eh_frame relocation", obj.name)
-                })?;
+            let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
+            let s = values[si].get().with_context(|| {
+                format!("{}: undefined symbol in .eh_frame relocation", obj.name)
+            })?;
+            // An import has an address in the image only if the scan asked
+            // for one (a canonical PLT entry, a copy); without it the field
+            // would point at zero.
+            if s == 0 && layout.imported(obj, frag.section.file().index(), si) {
+                return Err(bald_error::internal(format!(
+                    "internal error: {}: .eh_frame refers to `{}`, which a shared library \
+                     defines, and the link gave it no address",
+                    obj.name,
+                    String::from_utf8_lossy(obj.sym_name(&obj.symbols[si]))
+                )));
+            }
             let a = rela.r_addend;
             let p = frag_addr.wrapping_add(rel as u64);
             let relocation_error =

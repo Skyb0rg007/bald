@@ -15,9 +15,9 @@ use bald_elf_sh4::{
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
-use bald_reloc_scan::{ScanInputs, ScanResult, scan_eh_frame_absolute};
+use bald_reloc_scan::{ScanInputs, ScanResult};
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{FileCx, Ifunc, RelocScan, Site, scan_file};
+use bald_reloc_scan_loop::{EhField, FileCx, Ifunc, RelocScan, Site, scan_eh_frame, scan_file};
 
 /// What each allocated SH-4 relocation needs from the link: a GOT slot, a
 /// PLT entry, a dynamic relocation. `pic` is a PIE or a shared library.
@@ -121,14 +121,10 @@ impl RelocScan for Sh4 {
 
     #[inline]
     fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
-        scan_eh_frame_absolute(
-            cx.common,
-            self.pic,
-            cx.obj,
-            cx.file,
-            shndx,
-            R_SH_DIR32,
-            &mut out.imports,
-        )
+        scan_eh_frame(cx, shndx, out, rtype_name, |rtype| match rtype {
+            R_SH_DIR32 => EhField::Absolute,
+            R_SH_REL32 => EhField::PcRelative,
+            _ => EhField::Other,
+        })
     }
 }

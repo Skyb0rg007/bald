@@ -35,7 +35,7 @@ use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{GF_INTERPOSABLE, ScanInputs, ScanResult, TlsForm, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
+use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 
 /// What an `R_SPARC_GOTDATA_OP*` load of a symbol's GOT slot becomes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -222,6 +222,17 @@ impl RelocScan for Sparc64 {
             }
         }
         Ok(0)
+    }
+
+    /// Non-PIC code names its personality routine by absolute address,
+    /// aligned or not (`R_SPARC_64`, `R_SPARC_UA64`): an imported one needs
+    /// a canonical PLT entry.
+    fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
+        scan_eh_frame(cx, shndx, out, rtype_name, |rtype| match r_type(rtype) {
+            R_SPARC_64 | R_SPARC_UA64 | R_SPARC_32 | R_SPARC_UA32 => EhField::Absolute,
+            R_SPARC_DISP64 | R_SPARC_DISP32 => EhField::PcRelative,
+            _ => EhField::Other,
+        })
     }
 
     /// A kept general- or local-dynamic call names the thread-local, not

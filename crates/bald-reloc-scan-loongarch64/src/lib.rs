@@ -30,7 +30,7 @@ use bald_layout_placement::Placement;
 use bald_layout_types::{GlobalSet, ImportKind};
 use bald_reloc_scan::{ScanInputs, ScanResult};
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
+use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 use bald_resolve_types::{Definition, Resolution};
 
 /// Relocations that neither need link state nor carry a value of their own
@@ -353,5 +353,15 @@ impl RelocScan for LoongArch {
             other => return Err(refuse(obj, other, "is not supported")),
         }
         Ok(0)
+    }
+
+    /// The label differences (ADD/SUB) need nothing; an absolute
+    /// personality pointer to an import needs a canonical PLT entry.
+    fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
+        scan_eh_frame(cx, shndx, out, name, |rtype| match rtype {
+            R_LARCH_64 | R_LARCH_32 => EhField::Absolute,
+            R_LARCH_64_PCREL | R_LARCH_32_PCREL => EhField::PcRelative,
+            _ => EhField::Other,
+        })
     }
 }

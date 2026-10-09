@@ -10,13 +10,15 @@
 
 use anyhow::Result;
 use bald_elf_abi::Rela;
-use bald_elf_m68k::{GOT_SYMBOL, Op, R_68K_32, R_68K_NONE, R_68K_TLS_LDO32, classify, rtype_name};
+use bald_elf_m68k::{
+    GOT_SYMBOL, Op, R_68K_32, R_68K_NONE, R_68K_PC32, R_68K_TLS_LDO32, classify, rtype_name,
+};
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
-use bald_reloc_scan::{ScanInputs, ScanResult, pic_error, scan_eh_frame_absolute};
+use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{FileCx, Ifunc, RelocScan, Site, scan_file};
+use bald_reloc_scan_loop::{EhField, FileCx, Ifunc, RelocScan, Site, scan_eh_frame, scan_file};
 
 /// What each allocated m68k relocation needs from the link: a GOT slot, a
 /// PLT entry, a dynamic relocation. `pie` is a position-independent
@@ -132,14 +134,10 @@ impl RelocScan for M68k {
 
     #[inline]
     fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
-        scan_eh_frame_absolute(
-            cx.common,
-            self.pic,
-            cx.obj,
-            cx.file,
-            shndx,
-            R_68K_32,
-            &mut out.imports,
-        )
+        scan_eh_frame(cx, shndx, out, rtype_name, |rtype| match rtype {
+            R_68K_32 => EhField::Absolute,
+            R_68K_PC32 => EhField::PcRelative,
+            _ => EhField::Other,
+        })
     }
 }

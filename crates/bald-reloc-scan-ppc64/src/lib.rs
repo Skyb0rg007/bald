@@ -49,7 +49,7 @@ use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{ScanInputs, ScanResult};
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
+use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 use bald_resolve_types::{Definition, Resolution};
 use std::marker::PhantomData;
 
@@ -519,5 +519,15 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             }
         }
         Ok(0)
+    }
+
+    /// Non-PIC code names its personality routine by absolute address
+    /// (`R_PPC64_ADDR64`): an imported one needs a canonical PLT entry.
+    fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
+        scan_eh_frame(cx, shndx, out, name, |rtype| match rtype {
+            R_PPC64_ADDR64 | R_PPC64_ADDR32 => EhField::Absolute,
+            R_PPC64_REL64 | R_PPC64_REL32 => EhField::PcRelative,
+            _ => EhField::Other,
+        })
     }
 }

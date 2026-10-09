@@ -342,6 +342,55 @@ fn preemptible_error(
     )
 }
 
+/// What a relocation in `.eh_frame` does with its symbol, for
+/// [`scan_eh_frame`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EhField {
+    /// An absolute address: a personality routine or LSDA pointer encoded
+    /// `absptr`/`udata`/`sdata`, or a non-PIC object's `pc_begin`.
+    Absolute,
+    /// Relative to the field.
+    PcRelative,
+    /// Anything else (label-difference arithmetic, R_*_NONE): no symbol
+    /// address the link has to provide.
+    Other,
+}
+
+/// The [`RelocScan::eh_frame`] every target with a writable `.eh_frame`
+/// relocation set shares. The frame writer applies these relocations
+/// itself, and `.eh_frame` is read-only, so none of them can become a
+/// dynamic relocation: like lld, a position-independent output refuses an
+/// absolute pointer to anything that moves ("recompile with -fPIC"), and a
+/// shared library a PC-relative one to a symbol the loader may preempt. An
+/// executable's import gets a canonical PLT entry or a copy, as for any
+/// direct reference, so the field has an address to hold. `field` sorts the
+/// target's relocation types; `name` names them for the messages.
+pub fn scan_eh_frame(
+    cx: &FileCx<'_>,
+    shndx: usize,
+    out: &mut Demands,
+    name: fn(u32) -> String,
+    field: impl Fn(u32) -> EhField,
+) -> Result<()> {
+    let relas = cx.obj.relas_for(shndx)?;
+    for (index, rela) in relas.iter().enumerate() {
+        let site = Site {
+            cx,
+            shndx,
+            relas,
+            index,
+            rela,
+            alloc: true,
+        };
+        match field(rela.rtype()) {
+            EhField::Absolute => out.absolute_field(&site, cx.common.pic, name)?,
+            EhField::PcRelative => out.pc_relative(&site, name)?,
+            EhField::Other => {}
+        }
+    }
+    Ok(())
+}
+
 /// Scan one file: what its relocations need from the link.
 #[inline]
 pub fn scan_file<A: RelocScan>(

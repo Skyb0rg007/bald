@@ -27,12 +27,12 @@ use bald_elf_ppc32::{
     R_PPC_TPREL16, R_PPC_TPREL16_HA, R_PPC_TPREL16_HI, R_PPC_TPREL16_LO, R_PPC_UADDR16,
     R_PPC_UADDR32, rtype_name,
 };
-use bald_input_types::{FileId, ObjectFile, SymbolId};
+use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
+use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 
 /// A relocation's name for diagnostics.
 pub fn name(rtype: u32) -> String {
@@ -177,26 +177,10 @@ impl RelocScan for Ppc32 {
     /// address (`R_PPC_ADDR32`), not through a `DW.ref` word: an imported
     /// one needs a canonical PLT entry to be that address.
     fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
-        for rela in cx.obj.relas_for(shndx)? {
-            if rela.rtype() != R_PPC_ADDR32 {
-                continue;
-            }
-            let si = SymbolId::from_u32(rela.sym()).index();
-            let Some(g) = cx.dso_global(si) else {
-                continue;
-            };
-            if self.pic {
-                return Err(pic_error(
-                    name,
-                    cx.obj,
-                    R_PPC_ADDR32,
-                    si,
-                    "in .eh_frame cannot be used in a position-independent output",
-                ));
-            }
-            out.import(g, ImportKind::Direct);
-            out.import(g, ImportKind::AbsRef);
-        }
-        Ok(())
+        scan_eh_frame(cx, shndx, out, name, |rtype| match rtype {
+            R_PPC_ADDR32 | R_PPC_UADDR32 => EhField::Absolute,
+            R_PPC_REL32 => EhField::PcRelative,
+            _ => EhField::Other,
+        })
     }
 }

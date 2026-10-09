@@ -938,3 +938,50 @@ fn android_relr_tags_are_androids_numbers() {
     assert!(line.contains("fffff00"), "{line}");
     assert!(line.split_whitespace().any(|f| f == "08"), "{line}");
 }
+
+/// `.eh_frame` is read-only and its relocations are applied by the frame
+/// writer, so nothing there becomes a dynamic relocation. As lld does, a
+/// position-independent output refuses an absolute personality or LSDA
+/// pointer, and a shared library a PC-relative one to a preemptible
+/// symbol, instead of leaving the field pointing at nothing.
+#[test]
+fn eh_frame_pointers_a_pic_output_cannot_hold_are_refused() {
+    if !x86_64_host() {
+        return;
+    }
+    let cases = [
+        // absptr personality, as non-PIC code writes it.
+        ("0x00, my_pers", "-pie", "R_X86_64_64 against `my_pers`"),
+        ("0x03, my_pers", "-shared", "R_X86_64_32 against `my_pers`"),
+        // pcrel to the routine itself: preemptible in a library.
+        (
+            "0x1b, my_pers",
+            "-shared",
+            "R_X86_64_PC32 against `my_pers` cannot bind to a preemptible symbol",
+        ),
+    ];
+    for (personality, mode, needle) in cases {
+        let mut t = TestDir::new();
+        t.compile(
+            "f.s",
+            &format!(
+                "\t.text\n\t.globl foo, my_pers\nmy_pers: ret\nfoo:\n\t.cfi_startproc\n\
+                 \t.cfi_personality {personality}\n\tret\n\t.cfi_endproc\n"
+            ),
+            &[],
+        );
+        let (_, out) = t.link(&[mode, "-e", "foo"]);
+        assert!(!out.status.success(), "{personality} {mode} linked");
+        assert_stderr_has(&out, needle);
+        assert_stderr_has(&out, "recompile with -fPIC");
+    }
+    // The executable takes the absolute pointer.
+    let mut t = TestDir::new();
+    t.compile(
+        "f.s",
+        "\t.text\n\t.globl foo, my_pers\nmy_pers: ret\nfoo:\n\t.cfi_startproc\n\
+         \t.cfi_personality 0x00, my_pers\n\tret\n\t.cfi_endproc\n",
+        &[],
+    );
+    t.link_ok(&["-e", "foo"]);
+}

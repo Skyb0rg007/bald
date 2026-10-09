@@ -29,6 +29,8 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-output-apply-util = { path = "../bald-output-apply-util" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-resolve-types = { path = "../bald-resolve-types" }
 
 [lints]
 workspace = true

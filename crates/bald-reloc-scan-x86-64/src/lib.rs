@@ -30,7 +30,7 @@ use bald_reloc_scan::{
     pic_error, target_of, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form,
 };
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_sections};
+use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_sections};
 use rayon::prelude::*;
 
 // Per-type class byte, so the common scan path settles most relocations with
@@ -321,21 +321,11 @@ impl RelocScan for X86 {
 
     #[inline]
     fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
-        for relocation in cx.obj.relas_for(shndx)? {
-            let Some(global) = cx.dso_global(SymbolId::from_u32(relocation.sym()).index()) else {
-                continue;
-            };
-            match relocation.rtype() {
-                R_X86_64_64 if cx.shared() => out.import(global, ImportKind::AbsRef),
-                R_X86_64_64 | R_X86_64_32 | R_X86_64_32S => {
-                    out.import(global, ImportKind::AbsRef);
-                    out.import(global, ImportKind::Direct);
-                }
-                R_X86_64_PC32 => out.import(global, ImportKind::Direct),
-                _ => {}
-            }
-        }
-        Ok(())
+        scan_eh_frame(cx, shndx, out, rtype_name, |rtype| match rtype {
+            R_X86_64_64 | R_X86_64_32 | R_X86_64_32S => EhField::Absolute,
+            R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_PC64 => EhField::PcRelative,
+            _ => EhField::Other,
+        })
     }
 }
 

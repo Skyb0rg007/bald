@@ -4526,6 +4526,8 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-apply-util",
+ "bald-reloc-scan",
+ "bald-resolve-types",
  "rayon",
 ]
 

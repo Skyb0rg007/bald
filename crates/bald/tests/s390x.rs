@@ -328,3 +328,32 @@ int main(void) {
         t.expect(&exe, "1 7 7 7 1\n");
     }
 }
+
+const FORCED_UNWIND: &str = include_str!("fixtures/glibc/eh_forced_unwind.c");
+
+/// Non-PIC code names its personality routine in the CIE by absolute
+/// address (`R_390_64`). Imported from libstdc++ or libgcc_s, it needs a
+/// canonical PLT entry for that address; the field used to be written as
+/// zero, and every throw terminated.
+#[test]
+fn non_pic_personality_pointers_reach_imported_routines() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write("throw.cc", "#include <cstdio>\n#include <stdexcept>\nint main() {\n  try { throw std::runtime_error(\"x\"); } catch (const std::exception &e) { std::printf(\"caught %s\\n\", e.what()); }\n  try { throw 5; } catch (int i) { std::printf(\"int %d\\n\", i); }\n}\n");
+    t.cxx(&["-O2", "-fno-pie", "-no-pie", "throw.cc", "-o", "throw"]);
+    t.expect("throw", "caught x\nint 5\n");
+    t.write("unwind.c", FORCED_UNWIND);
+    t.cc(&[
+        "-O2",
+        "-fno-pie",
+        "-no-pie",
+        "-fexceptions",
+        "-shared-libgcc",
+        "unwind.c",
+        "-o",
+        "unwind",
+        "-lgcc_s",
+    ]);
+    t.expect("unwind", "cleanup 7\nend of stack\n");
+}

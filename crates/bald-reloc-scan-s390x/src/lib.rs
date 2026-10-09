@@ -29,7 +29,7 @@ use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
+use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 
 /// Scan one file's allocated relocations. `pie` matters only to refuse
 /// absolute fields no dynamic relocation can fix up.
@@ -164,6 +164,16 @@ impl RelocScan for S390x {
             }
         }
         Ok(0)
+    }
+
+    /// Non-PIC code names its personality routine by absolute address
+    /// (`R_390_64`): an imported one needs a canonical PLT entry.
+    fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
+        scan_eh_frame(cx, shndx, out, rtype_name, |rtype| match rtype {
+            R_390_64 | R_390_32 => EhField::Absolute,
+            R_390_PC64 | R_390_PC32 => EhField::PcRelative,
+            _ => EhField::Other,
+        })
     }
 }
 

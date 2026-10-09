@@ -292,15 +292,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             cache,
             out,
             files,
-            EhLayout {
-                deletions: &layout.relocations.deletions,
-                arch: layout.target.arch,
-                outsecs: &layout.sections.outsecs,
-                eh_sec: layout.synthetic.eh_sec,
-                eh_hdr_sec: layout.synthetic.eh_hdr_sec,
-                eh: &layout.synthetic.eh,
-                values: &layout.symbols.values,
-            },
+            EhLayout::new(layout, resolution),
         )?;
         Ok(addends)
     };

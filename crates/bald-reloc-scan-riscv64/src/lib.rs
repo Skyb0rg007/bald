@@ -18,7 +18,7 @@ use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{ScanInputs, ScanResult, pic_error, symbol_name, target_is_absolute};
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
+use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 
 /// RISC-V relocation scan: collect GOT slots and imports, and validate that
 /// every relocation type is one bald implements. Mirrors scan_file_aarch64.
@@ -52,7 +52,9 @@ struct Riscv<const RV32: bool> {
 /// The names of the relocations the scan can refuse.
 fn rtype_name(rtype: u32) -> String {
     let name = match rtype {
+        R_RISCV_64 => "R_RISCV_64",
         R_RISCV_32 => "R_RISCV_32",
+        R_RISCV_32_PCREL => "R_RISCV_32_PCREL",
         R_RISCV_HI20 => "R_RISCV_HI20",
         R_RISCV_LO12_I => "R_RISCV_LO12_I",
         R_RISCV_LO12_S => "R_RISCV_LO12_S",
@@ -249,6 +251,16 @@ impl<const RV32: bool> RelocScan for Riscv<RV32> {
             ),
         }
         Ok(0)
+    }
+
+    /// The label differences (ADD/SUB/SET) need nothing; an absolute
+    /// personality pointer to an import needs a canonical PLT entry.
+    fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
+        scan_eh_frame(cx, shndx, out, rtype_name, |rtype| match rtype {
+            R_RISCV_64 | R_RISCV_32 => EhField::Absolute,
+            R_RISCV_32_PCREL => EhField::PcRelative,
+            _ => EhField::Other,
+        })
     }
 }
 
