@@ -20,10 +20,13 @@ pub fn read_symbol_list(
     aux_files: &mut Vec<PathBuf>,
     root: Option<&Path>,
     path: &str,
+    aux_hash: &mut u64,
 ) -> Result<Vec<Vec<u8>>> {
     aux_files.push(path.into());
     let text = std::fs::read(chroot(root, path))
         .with_context(|| format!("reading --retain-symbols-file {path}"))?;
+    // The null-link fast path must relink when the content changes.
+    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&text);
     Ok(text
         .split(|&b| b == b'\n')
         // A `#` comment is lld's convention for the ordering file, and a

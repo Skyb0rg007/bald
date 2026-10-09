@@ -82,3 +82,34 @@ fn patch_links_leave_hard_link_peers_alone() {
     );
     assert_ne!(before, std::fs::read(&exe).unwrap());
 }
+
+#[test]
+fn symbol_list_file_edits_relink() {
+    if !x86_64_host() {
+        return;
+    }
+    for (option, before, after) in [
+        (
+            "--symbol-ordering-file",
+            "value\n_start\n",
+            "_start\nvalue\n",
+        ),
+        ("--retain-symbols-file", "value\n_start\n", "_start\n"),
+    ] {
+        let t = fast_objects();
+        let list = t.path("list");
+        let args = ["--no-fork", "--stats", option, list.to_str().unwrap()];
+        std::fs::write(&list, before).unwrap();
+        let (_, out) = t.link(&args);
+        assert_verdict(&out, "full");
+        std::fs::write(&list, after).unwrap();
+        let (cached, out) = t.link(&args);
+        assert_verdict(&out, "full");
+        let fresh = link_image(&t, "fresh", &args[2..], UNCACHED);
+        assert_eq!(
+            std::fs::read(cached).unwrap(),
+            fresh,
+            "{option}: stale output"
+        );
+    }
+}
