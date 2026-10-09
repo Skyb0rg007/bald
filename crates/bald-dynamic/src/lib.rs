@@ -24,10 +24,9 @@ pub struct DsoSym<'link> {
     /// executable would split it in two.
     pub protected: bool,
     pub sym_type: u8,
-    /// Log2 of the alignment a copy of this definition keeps, as lld
-    /// computes it: the defining section's alignment, capped by the
-    /// alignment the address itself has. Fits in the padding.
-    pub align_log2: u8,
+    /// The defining section's index, for the alignment a copy keeps (see
+    /// [`SharedObject::copy_alignment`]). Fits in the padding.
+    shndx: u16,
     pub size: u64,
     /// Address within the DSO — used to find aliases for COPY relocations.
     pub value: u64,
@@ -35,24 +34,6 @@ pub struct DsoSym<'link> {
     /// None if the symbol is unversioned. References must bind to this exact
     /// version at runtime.
     pub version: Option<&'link [u8]>,
-}
-
-/// lld's `getAlignment`: the trailing zeros of the address, capped by the
-/// defining section's `sh_addralign`; beyond 2^31 (a zero address in no
-/// section) nothing is known and the copy is byte-aligned.
-fn copy_align_log2(sections: &[Shdr], sym: &Sym) -> u8 {
-    let mut log2 = if sym.st_value == 0 {
-        u32::MAX
-    } else {
-        sym.st_value.trailing_zeros()
-    };
-    let shndx = usize::from(sym.st_shndx);
-    if shndx != 0
-        && let Some(section) = sections.get(shndx)
-    {
-        log2 = log2.min(section.sh_addralign.max(1).trailing_zeros());
-    }
-    if log2 > 31 { 0 } else { log2 as u8 }
 }
 
 #[cold]
@@ -129,6 +110,8 @@ pub struct SharedObject<'link> {
     pub elf32: bool,
     /// Transcoded from big-endian: which byte order of its machine it is.
     pub big_endian: bool,
+    /// The section headers, which say how aligned a copied definition is.
+    sections: &'link [Shdr],
     /// Processor-specific ELF flags used when a DSO selects the target and to
     /// enforce RISC-V ABI compatibility across every input kind.
     pub e_flags: u32,
@@ -136,6 +119,26 @@ pub struct SharedObject<'link> {
     /// `-z gcs-report-dynamic` checks; zero for other machines. Fits in the
     /// padding after `e_flags`.
     pub aarch64_features: u32,
+}
+
+impl<'link> SharedObject<'link> {
+    /// lld's `getAlignment`: the alignment an executable's copy of `symbol`
+    /// keeps, the trailing zeros of its address capped by its section's
+    /// `sh_addralign`; beyond 2^31 (a zero address in no section) nothing
+    /// is known and the copy is byte-aligned.
+    pub fn copy_alignment(&self, symbol: &DsoSym<'_>) -> u64 {
+        let mut log2 = if symbol.value == 0 {
+            u32::MAX
+        } else {
+            symbol.value.trailing_zeros()
+        };
+        if symbol.shndx != 0
+            && let Some(section) = self.sections.get(usize::from(symbol.shndx))
+        {
+            log2 = log2.min(section.sh_addralign.max(1).trailing_zeros());
+        }
+        if log2 > 31 { 1 } else { 1 << log2 }
+    }
 }
 
 fn cast_slice<'link, T: bytemuck::Pod>(
@@ -311,7 +314,7 @@ impl<'link> SharedObject<'link> {
                             weak: sym.binding() == STB_WEAK,
                             protected: sym.st_other & 3 == 3,
                             sym_type: sym.sym_type(),
-                            align_log2: copy_align_log2(sections, sym),
+                            shndx: sym.st_shndx,
                             size: sym.st_size,
                             value: sym.st_value,
                             version,
@@ -446,6 +449,7 @@ impl<'link> SharedObject<'link> {
             big_endian: ehdr.e_ident[bald_elf::EI_TRANSCODED_MSB] == bald_elf::ELFDATA2MSB,
             e_flags: ehdr.e_flags,
             aarch64_features: aarch64_features(data, sections, ehdr),
+            sections,
             defs,
             strong_undefs,
             needed,

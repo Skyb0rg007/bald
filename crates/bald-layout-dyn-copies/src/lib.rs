@@ -46,10 +46,9 @@ pub fn allocate(
             .ok_or_else(|| {
                 bald_error::internal("internal error: COPY relocation global is out of range")
             })?;
-        let (source_value, alignment) = source
-            .defs
-            .get(global.name)
-            .map_or((0, 1), |symbol| (symbol.value, 1u64 << symbol.align_log2));
+        let (source_value, alignment) = source.defs.get(global.name).map_or((0, 1), |symbol| {
+            (symbol.value, source.copy_alignment(symbol))
+        });
         if let Some(&shared_offset) = by_source.get(&(dso, source_value)) {
             copy.address = shared_offset;
             copy.duplicate = true;
