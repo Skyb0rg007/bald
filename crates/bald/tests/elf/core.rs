@@ -922,10 +922,10 @@ fn archives_ignore_members_that_are_not_objects() {
         PLAIN,
     );
     let member = t.obj("wanted.c", "int wanted(void) { return 12; }", PLAIN);
-    let readme = write_file(&t, "README", b"hello\n".to_vec());
+    let readme = write_file(&t, "README", b"hello\n");
     let empty = write_file(&t, "empty.o", Vec::new());
-    let junk = write_file(&t, "junk.o", b"garbage\x7fELF".to_vec());
-    let symdef = write_file(&t, "__.SYMDEF", b"x".to_vec());
+    let junk = write_file(&t, "junk.o", b"garbage\x7fELF");
+    let symdef = write_file(&t, "__.SYMDEF", b"x");
     t.archive(
         "libjunk.a",
         &[&readme, &empty, &member, &junk, &symdef],
