@@ -28,8 +28,10 @@ use bald_elf::{
 use bald_elf_byteorder::{put16, put32, put64};
 use bald_output_apply_util::{read32, write32};
 
+pub mod tlsgd;
+
 /// Set bits `lsb..lsb + width` of the instruction at `off` to `value`.
-fn patch_at(dst: &mut [u8], off: usize, lsb: u32, width: u32, value: u32) {
+pub(crate) fn patch_at(dst: &mut [u8], off: usize, lsb: u32, width: u32, value: u32) {
     write32(dst, off, patch(read32(dst, off), lsb, width, value));
 }
 
@@ -267,13 +269,18 @@ pub fn apply<const BE: bool>(
         R_AARCH64_LDST128_ABS_LO12_NC => {
             patch_at(dst, off, 10, 12, ((sa & 0xfff) >> 4) as u32);
         }
-        // B / BL: 26-bit word offset from P (±128MB).
+        // B / BL: 26-bit word offset from P (±128MB). A `bl __tls_get_addr`
+        // that a general-dynamic rewrite replaced is left as it wrote it.
         R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {
+            let insn = read32(dst, off);
+            if tlsgd::replaced_call(insn) {
+                return Ok(());
+            }
             let v = sa - p;
             if v & 0x3 != 0 || !(-(1 << 27)..(1 << 27)).contains(&v) {
                 return Err(err("branch target out of ±128MB range"));
             }
-            patch_at(dst, off, 0, 26, (v >> 2) as u32);
+            write32(dst, off, patch(insn, 0, 26, (v >> 2) as u32));
         }
         // B.cond / CBZ: 19-bit word offset at bits 23:5 (±1MB).
         R_AARCH64_CONDBR19 => {

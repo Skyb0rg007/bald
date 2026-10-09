@@ -701,6 +701,14 @@ pub const R_AARCH64_LD64_GOT_LO12_NC: u32 = 312;
 /// symbol. GCC emits it for ordinary GOT access, so refusing it rejects
 /// perfectly normal aarch64 objects.
 pub const R_AARCH64_LD64_GOTPAGE_LO15: u32 = 313;
+// TLS general-dynamic, traditional dialect: the address of a GOT tls_index
+// pair passed to __tls_get_addr, by adrp/add (small), adr (tiny) or
+// movz/movk off the GOT base (large).
+pub const R_AARCH64_TLSGD_ADR_PREL21: u32 = 512;
+pub const R_AARCH64_TLSGD_ADR_PAGE21: u32 = 513;
+pub const R_AARCH64_TLSGD_ADD_LO12_NC: u32 = 514;
+pub const R_AARCH64_TLSGD_MOVW_G1: u32 = 515;
+pub const R_AARCH64_TLSGD_MOVW_G0_NC: u32 = 516;
 // TLS initial-exec: load the symbol's TP-relative offset from a GOT slot.
 pub const R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21: u32 = 541;
 pub const R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC: u32 = 542;

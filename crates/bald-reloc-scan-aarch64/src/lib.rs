@@ -13,12 +13,14 @@ use bald_elf::{
     R_AARCH64_MOVW_UABS_G1, R_AARCH64_MOVW_UABS_G1_NC, R_AARCH64_MOVW_UABS_G2,
     R_AARCH64_MOVW_UABS_G2_NC, R_AARCH64_MOVW_UABS_G3, R_AARCH64_NONE, R_AARCH64_PREL16,
     R_AARCH64_PREL32, R_AARCH64_PREL64, R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21,
-    R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
+    R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC,
+    R_AARCH64_TLSGD_ADR_PAGE21, R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC,
+    R_AARCH64_TLSGD_MOVW_G1, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
     R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, R_AARCH64_TLSLE_ADD_TPREL_HI12,
     R_AARCH64_TLSLE_ADD_TPREL_LO12, R_AARCH64_TLSLE_ADD_TPREL_LO12_NC, R_AARCH64_TSTBR14,
 };
 use bald_elf_abi::Rela;
-use bald_input_types::{FileId, ObjectFile};
+use bald_input_types::{FileId, ObjectFile, SymbolId};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{
@@ -65,6 +67,11 @@ fn rtype_name(rtype: u32) -> String {
         R_AARCH64_TLSLE_ADD_TPREL_HI12 => "R_AARCH64_TLSLE_ADD_TPREL_HI12",
         R_AARCH64_TLSLE_ADD_TPREL_LO12 => "R_AARCH64_TLSLE_ADD_TPREL_LO12",
         R_AARCH64_TLSLE_ADD_TPREL_LO12_NC => "R_AARCH64_TLSLE_ADD_TPREL_LO12_NC",
+        R_AARCH64_TLSGD_ADR_PREL21 => "R_AARCH64_TLSGD_ADR_PREL21",
+        R_AARCH64_TLSGD_ADR_PAGE21 => "R_AARCH64_TLSGD_ADR_PAGE21",
+        R_AARCH64_TLSGD_ADD_LO12_NC => "R_AARCH64_TLSGD_ADD_LO12_NC",
+        R_AARCH64_TLSGD_MOVW_G1 => "R_AARCH64_TLSGD_MOVW_G1",
+        R_AARCH64_TLSGD_MOVW_G0_NC => "R_AARCH64_TLSGD_MOVW_G0_NC",
         _ => return format!("R_AARCH64_<{rtype}>"),
     };
     name.to_owned()
@@ -209,6 +216,23 @@ impl RelocScan for Aarch64 {
             R_AARCH64_TLSDESC_LD64_LO12
             | R_AARCH64_TLSDESC_ADD_LO12
             | R_AARCH64_TLSDESC_CALL => {}
+            // TLS general-dynamic, traditional dialect (gcc
+            // -mtls-dialect=trad): a tls_index pair passed to
+            // __tls_get_addr. A shared library keeps it (DTPMOD64 and
+            // DTPREL64); an executable relaxes it as GNU ld does, to
+            // initial-exec or local-exec as for TLSDESC, and the rewrite
+            // takes over the `bl __tls_get_addr` after the sequence, which
+            // then needs no PLT entry.
+            R_AARCH64_TLSGD_ADR_PREL21
+            | R_AARCH64_TLSGD_ADR_PAGE21
+            | R_AARCH64_TLSGD_ADD_LO12_NC
+            | R_AARCH64_TLSGD_MOVW_G1
+            | R_AARCH64_TLSGD_MOVW_G0_NC => {
+                out.general_dynamic(s);
+                if !shared {
+                    return tlsgd_relaxable(s, rtype);
+                }
+            }
             // A call to an imported function — or, in a shared library, to
             // a preemptible export of this library — routes through a PLT
             // entry so the loader can bind (and interpose) it; a call to a
@@ -265,4 +289,43 @@ fn pc_relative_error(s: Site<'_>, shared: bool) -> anyhow::Error {
         rtype_name(s.rtype()),
         symbol_name(s.cx.obj, s.si()),
     ))
+}
+
+/// Check that an executable's general-dynamic sequence has the shape GNU ld
+/// rewrites, and return how many relocations after `s` its rewrite takes
+/// over: the `__tls_get_addr` call after the sequence's last relocation,
+/// which then needs no PLT entry. The rewrite writes at fixed distances
+/// from that relocation, so the call must sit there: right after it, but
+/// two instructions on in the large sequence (GNU ld asks the same, but
+/// for the small sequence's initial-exec form; compilers emit the call
+/// right after).
+fn tlsgd_relaxable(s: &Site<'_>, rtype: u32) -> Result<usize> {
+    let is = |at: usize, rtype: u32, distance: u64| {
+        s.relas.get(s.index + at).is_some_and(|r| {
+            r.rtype() == rtype
+                && r.r_offset == s.rela.r_offset + distance
+                && (rtype != R_AARCH64_CALL26
+                    || (s.cx.obj.symbols.get(SymbolId::from_u32(r.sym()).index()))
+                        .is_some_and(|symbol| s.cx.obj.sym_name(symbol) == b"__tls_get_addr"))
+        })
+    };
+    let (ok, consumed) = match rtype {
+        R_AARCH64_TLSGD_ADR_PREL21 | R_AARCH64_TLSGD_ADD_LO12_NC => (is(1, R_AARCH64_CALL26, 4), 1),
+        R_AARCH64_TLSGD_MOVW_G1 => (
+            is(1, R_AARCH64_TLSGD_MOVW_G0_NC, 4) && is(2, R_AARCH64_CALL26, 12),
+            0,
+        ),
+        R_AARCH64_TLSGD_MOVW_G0_NC => (is(1, R_AARCH64_CALL26, 8), 1),
+        _ => (true, 0),
+    };
+    if !ok {
+        bail!(
+            "{}: unrecognized TLSGD code sequence for {} (cannot relax): {} is not followed by \
+             a call to __tls_get_addr",
+            s.cx.obj.name,
+            symbol_name(s.cx.obj, s.si()),
+            rtype_name(rtype)
+        );
+    }
+    Ok(consumed)
 }

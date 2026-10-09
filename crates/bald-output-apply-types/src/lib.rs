@@ -351,4 +351,27 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         let target = bald_reloc::got_target(obj, resolution, symbol)?;
         Ok(self.got_addr + self.got.offset_of(kind(target))?)
     }
+
+    /// The GOT slot of a general-dynamic TLS access (a TLSDESC descriptor or
+    /// a tls_index pair, `kept`) as the scan allocated it: `kept`'s in a
+    /// shared library; in an executable, which relaxes the access, a
+    /// TP-offset slot for a thread-local the loader places, none otherwise.
+    #[inline(always)]
+    pub fn general_dynamic_slot(
+        &self,
+        obj: &ObjectFile<'_>,
+        resolution: &Resolution<'_>,
+        symbol: InputSymbolId,
+        kept: fn(GotTarget) -> GotEntry,
+    ) -> anyhow::Result<Option<u64>> {
+        Ok(if self.shared {
+            Some(self.got_slot(obj, resolution, symbol, kept)?)
+        } else if self.dynamic.as_ref().is_some_and(|dynamic| {
+            bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, symbol).is_some()
+        }) {
+            Some(self.got_slot(obj, resolution, symbol, GotEntry::TpOff)?)
+        } else {
+            None
+        })
+    }
 }

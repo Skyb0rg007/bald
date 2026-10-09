@@ -7,8 +7,9 @@ use bald_elf::{
     R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32, R_AARCH64_ADR_GOT_PAGE,
     R_AARCH64_CALL26, R_AARCH64_JUMP26, R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15,
     R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL,
-    R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
-    R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
+    R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21,
+    R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC, R_AARCH64_TLSGD_MOVW_G1,
+    R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
 };
 use bald_elf_abi::Rela;
 use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
@@ -76,16 +77,15 @@ pub(super) fn apply_aarch64<const BE: bool>(
         | R_AARCH64_TLSDESC_LD64_LO12
         | R_AARCH64_TLSDESC_ADD_LO12
         | R_AARCH64_TLSDESC_CALL => {
-            if layout.shared {
-                Some(layout.got_slot(obj, resolution, target_id, GotEntry::TlsDesc)?)
-            } else if layout.dynamic.as_ref().is_some_and(|dynamic| {
-                bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target_id)
-                    .is_some()
-            }) {
-                Some(layout.got_slot(obj, resolution, target_id, GotEntry::TpOff)?)
-            } else {
-                None
-            }
+            layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsDesc)?
+        }
+        R_AARCH64_TLSGD_ADR_PREL21
+        | R_AARCH64_TLSGD_ADR_PAGE21
+        | R_AARCH64_TLSGD_ADD_LO12_NC
+        | R_AARCH64_TLSGD_MOVW_G1
+        | R_AARCH64_TLSGD_MOVW_G0_NC => {
+            let values = (symbol, addend, thread_pointer);
+            return aarch64_general_dynamic(dst, job, obj, resolution, layout, rela, values);
         }
         _ => None,
     };
@@ -136,6 +136,40 @@ pub(super) fn apply_aarch64<const BE: bool>(
         },
         &err_ctx,
     )
+}
+
+/// Apply a traditional general-dynamic TLS relocation (`aarch64::tlsgd`):
+/// kept in a shared library on a tls_index pair, relaxed in an executable
+/// as a TLSDESC sequence is. Out of line, and given `ApplyInput`'s parts
+/// rather than the struct, which the section loop would otherwise build in
+/// memory for every relocation.
+#[inline(never)]
+fn aarch64_general_dynamic(
+    dst: &mut [u8],
+    job: &Job,
+    obj: &ObjectFile<'_>,
+    resolution: &Resolution<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    rela: &Rela,
+    (symbol, addend, thread_pointer): (i64, i64, i64),
+) -> Result<()> {
+    let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
+    let place = (job.addr + rela.r_offset) as i64;
+    let got_slot = layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsIndex)?;
+    let input = aarch64::ApplyInput {
+        offset: rela.r_offset as usize,
+        rtype: rela.rtype(),
+        symbol,
+        addend,
+        place,
+        thread_pointer,
+        shared: layout.shared,
+        got_slot,
+        got_addr: layout.got_addr,
+    };
+    let sym_idx = SymbolId::from_u32(rela.sym()).index();
+    let err = |what: &str| reloc_err(obj, input.rtype, sym_idx, what);
+    aarch64::tlsgd::apply(dst, input, &err)
 }
 
 /// The dynamic writer's rule for a symbolic word relocation on a REL

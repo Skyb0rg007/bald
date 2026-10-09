@@ -133,6 +133,10 @@ name = "aarch64_tls_ifunc"
 path = "tests/aarch64/tls_ifunc.rs"
 
 [[test]]
+name = "aarch64_tls_trad"
+path = "tests/aarch64/tls_trad.rs"
+
+[[test]]
 name = "aarch64_veneers"
 path = "tests/aarch64/veneers.rs"
 
