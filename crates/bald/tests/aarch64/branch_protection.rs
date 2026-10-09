@@ -284,12 +284,34 @@ fn gcs_options_set_clear_and_report_the_bit() {
     assert_eq!(features(&exe), BTI | GCS);
 
     let (plain, _) = inputs(&t, None);
-    let exe = link(&t, "always", &["-z", "gcs=always"], &[&plain, &so]);
+    let exe = t.path("always");
+    let all = ["-no-pie", "-z", "gcs=always"];
+    let output = bald_ok(&exe, &all, &[&plain, &so]);
     assert_eq!(features(&exe), GCS);
     // GCS needs no landing pads.
     assert_eq!(plt(&exe)[0], STP_X16_X30);
+    // `-z gcs=always` implies `-z gcs-report=warning`, as in GNU ld and mold.
+    let missing = "plain.o: -z gcs-report: missing GNU_PROPERTY_AARCH64_FEATURE_1_GCS";
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(missing), "{stderr}");
+    // GNU ld checks objects only under `-z gcs=always`: elsewhere the
+    // output is not marked GCS, so nothing lacks it.
+    for gcs in ["gcs=implicit", "gcs=never"] {
+        let all = ["-no-pie", "-z", gcs, "-z", "gcs-report=error"];
+        let output = bald_ok(&t.path("unchecked"), &all, &[&plain, &so]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("gcs-report"), "{gcs}: {stderr}");
+    }
     let failed = Command::new(bald_test_support_base::bald_executable())
-        .args(["--no-fork", "-no-pie", "-z", "gcs-report=error", "-o"])
+        .args([
+            "--no-fork",
+            "-no-pie",
+            "-z",
+            "gcs=always",
+            "-z",
+            "gcs-report=error",
+            "-o",
+        ])
         .arg(t.path("refused"))
         .args([&plain, &so])
         .output()
@@ -375,6 +397,21 @@ fn gcs_report_dynamic_names_unmarked_libraries() {
     assert!(!failed.status.success(), "{refused}");
     assert!(refused.contains(missing), "{refused}");
     assert!(!refused.contains("libx.so"), "{refused}");
+
+    // As in GNU ld, libraries are checked only for an output marked GCS:
+    // not under `-z gcs=never`, nor when an object lacks the mark.
+    let (plain, _) = inputs(&t, Some(BTI));
+    for (args, main) in [
+        (
+            &["-z", "gcs=never", "-z", "gcs-report-dynamic=error"][..],
+            &main,
+        ),
+        (&["-z", "gcs-report-dynamic=error"], &plain),
+    ] {
+        let all = [&["-no-pie"][..], args].concat();
+        let quiet = stderr(bald_ok(&exe, &all, &[main, &marked, &unmarked]));
+        assert!(!quiet.contains("gcs-report-dynamic"), "{args:?}: {quiet}");
+    }
 }
 
 /// AArch64 build attributes as GCC 16 writes them for
@@ -464,7 +501,7 @@ fn build_attributes_give_feature_bits() {
     );
     assert!(!stderr.contains("_start.o"), "{stderr}");
     assert_eq!(features(&exe), BTI);
-    let (output, _) = static_link("gcs_report", &["-z", "gcs-report=warning"], &[&start, &bti]);
+    let (output, _) = static_link("gcs_report", &["-z", "gcs=always"], &[&start, &bti]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("bti.o: -z gcs-report"), "{stderr}");
     assert!(!stderr.contains("_start.o"), "{stderr}");

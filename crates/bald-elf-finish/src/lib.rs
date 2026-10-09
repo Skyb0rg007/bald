@@ -529,6 +529,11 @@ pub fn finish_link_expanded<'link>(
             diagnostics,
             dsos.iter().map(|dso| (&*dso.name, dso.aarch64_features)),
             args.elf.linking.z_flags.cet,
+            layout
+                .metadata
+                .gnu_property
+                .as_ref()
+                .map_or(0, |note| bald_gnu_properties::aarch64_features(&note.value)),
         )?;
     }
 

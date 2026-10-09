@@ -1010,12 +1010,14 @@ thunk islands distributed through `.text`, so `.text` size is unbounded.
   force-bti` marks the output BTI and warns for each input lacking it;
   `-z bti-report[=none|warning|error]` reports those inputs (bare means
   `warning`, as in GNU ld). `-z gcs=always|never|implicit` forces, clears
-  or merges the GCS bit; `-z gcs-report=` reports inputs lacking it, and
-  `-z gcs-report-dynamic=` the shared libraries lacking it (`warning` under
-  `-z gcs=always`, otherwise `none`, as in GNU ld). The output (and a `-r`
-  output) gets merged build attributes, as GNU ld 2.46 writes them: an
-  `aeabi_feature_and_bits` subsection matching the merged property; other
-  subsections (`aeabi_pauthabi`) are dropped.
+  or merges the GCS bit. As in GNU ld (not lld or mold), `-z gcs-report=`
+  reports objects lacking it only under `-z gcs=always`, where it defaults
+  to `warning`; `-z gcs-report-dynamic=` reports shared libraries lacking
+  it only when the output is marked GCS, never under `-z gcs=never`, and
+  defaults to `warning` under `-z gcs=always`, otherwise `none`. The output
+  (and a `-r` output) gets merged build attributes, as GNU ld 2.46 writes
+  them: an `aeabi_feature_and_bits` subsection matching the merged
+  property; other subsections (`aeabi_pauthabi`) are dropped.
 
 ## RISC-V ELF
 

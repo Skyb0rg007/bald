@@ -267,8 +267,8 @@ type FeatureReport = (u32, &'static str, &'static str, CetReport);
 
 /// The feature word reports read (x86's or AArch64's `FEATURE_1_AND`) and
 /// the reports asked for: `-z cet-report` on x86; `-z bti-report` (or a
-/// warning under `-z force-bti`, as ld and lld give) and `-z gcs-report` on
-/// AArch64.
+/// warning under `-z force-bti`, as ld and lld give) and, under `-z
+/// gcs=always`, `-z gcs-report` on AArch64.
 fn feature_reports(cet: CetOptions, x86: bool, aarch64: bool) -> (u32, Vec<FeatureReport>) {
     let mut reports = Vec::new();
     if x86 {
@@ -315,7 +315,14 @@ fn feature_reports(cet: CetOptions, x86: bool, aarch64: bool) -> (u32, Vec<Featu
             let name = "GNU_PROPERTY_AARCH64_FEATURE_1_BTI";
             reports.push((GNU_PROPERTY_AARCH64_FEATURE_1_BTI, name, option, report));
         }
-        if let Some(report) = cet.gcs_report.filter(|&report| report != CetReport::None) {
+        // As in GNU ld, objects are checked only under `-z gcs=always`, which
+        // makes the report a warning unless given.
+        let gcs = match cet.gcs {
+            Some(true) => cet.gcs_report.unwrap_or(CetReport::Warning),
+            _ => CetReport::None,
+        };
+        if gcs != CetReport::None {
+            let report = gcs;
             let name = "GNU_PROPERTY_AARCH64_FEATURE_1_GCS";
             reports.push((
                 GNU_PROPERTY_AARCH64_FEATURE_1_GCS,
@@ -328,22 +335,23 @@ fn feature_reports(cet: CetOptions, x86: bool, aarch64: bool) -> (u32, Vec<Featu
     (GNU_PROPERTY_AARCH64_FEATURE_1_AND, reports)
 }
 
-/// `-z gcs-report-dynamic`, which `-z gcs=always` implies as `warning` (as
-/// in GNU ld and mold, whatever `-z gcs-report` says): name each shared
-/// library, given with its GNU_PROPERTY_AARCH64_FEATURE_1_AND bits, whose
+/// `-z gcs-report-dynamic`, as GNU ld reads it: `-z gcs=always` makes it
+/// `warning` unless given, `-z gcs=never` turns it off, and it reports only
+/// when the output (whose GNU_PROPERTY_AARCH64_FEATURE_1_AND is `output`) is
+/// marked GCS. Name each shared library, given with its feature bits, whose
 /// `.note.gnu.property` lacks GNU_PROPERTY_AARCH64_FEATURE_1_GCS.
 pub fn report_dynamic<'a>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     dsos: impl IntoIterator<Item = (&'a str, u32)>,
     cet: CetOptions,
+    output: u32,
 ) -> Result<()> {
-    let implied = if cet.gcs == Some(true) {
-        CetReport::Warning
-    } else {
-        CetReport::None
+    let report = match cet.gcs {
+        Some(true) => cet.gcs_report_dynamic.unwrap_or(CetReport::Warning),
+        Some(false) => CetReport::None,
+        None => cet.gcs_report_dynamic.unwrap_or(CetReport::None),
     };
-    let report = cet.gcs_report_dynamic.unwrap_or(implied);
-    if report == CetReport::None {
+    if report == CetReport::None || output & GNU_PROPERTY_AARCH64_FEATURE_1_GCS == 0 {
         return Ok(());
     }
     let name = "GNU_PROPERTY_AARCH64_FEATURE_1_GCS";
