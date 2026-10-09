@@ -88,7 +88,25 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let mut imports = Vec::<(Import, u32)>::new();
     let mut import_ids = HashMap::new();
     crate::reports::garbage_collection(opts, &objects, &active, &live_code, &live_data);
-    let symbols = live_symbols.into_sorted_positions();
+    let mut symbols = live_symbols.into_sorted_positions();
+    // Like wasm-ld, PIC links import an undefined function only when code
+    // calls it; taking its address goes through a GOT.func import alone.
+    let called_directly: hashbrown::HashSet<_> = if opts.pic() {
+        live_code
+            .iter()
+            .flat_map(|(oi, ci)| {
+                objects[oi]
+                    .relocs(&objects[oi].code[ci])
+                    .iter()
+                    .filter(|rel| rel.kind == 0)
+                    .map(move |rel| resolve((oi, rel.index())))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    } else {
+        Default::default()
+    };
+    let mut address_only = hashbrown::HashSet::new();
     let mut values = crate::values::SymbolValues::for_sorted_keys(objects.len(), &symbols);
     let mut synthetic_globals = Vec::new();
     let mut synthetic_global_ids = HashMap::new();
@@ -346,6 +364,10 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     "undefined weak function {} is unsupported",
                     s.name
                 );
+                if opts.pic() && !called_directly.contains(r) {
+                    address_only.insert(*r);
+                    continue;
+                }
                 let import = &o.imports[s.index as usize];
                 let ty = type_maps[r.0][import.ty as usize];
                 let key = (import.module, import.name);
@@ -434,6 +456,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             }
         }
     }
+    // Such a function has no index of its own; GOT relocations use its
+    // GOT.func import.
+    symbols.retain(|r| !address_only.contains(r));
     let dynamic_errors = !opts.warn_unresolved && !dynamic_unresolved.is_empty();
     for (name, message) in dynamic_unresolved {
         if !opts.warn_unresolved {
@@ -488,9 +513,18 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 }
                 let r = resolve((oi, rel.index()));
                 let s = &objects[r.0].symbols[r.1];
+                // bald defines these functions itself, so like any local
+                // definition they need a GOT.func import only when a shared
+                // library exports them.
+                let synthetic = s.kind == 0
+                    && match s.name {
+                        "__wasm_call_ctors" | "__wasm_apply_data_relocs" => true,
+                        "__wasm_init_tls" => opts.shared_memory,
+                        _ => false,
+                    };
                 if matches!(s.kind, 0 | 1)
                     && !s.absolute()
-                    && (s.undefined()
+                    && ((s.undefined() && !synthetic)
                         || (opts.shared && !opts.symbolic && !s.local() && s.flags & 4 == 0))
                     && !dynamic_got.contains_key(&r)
                 {

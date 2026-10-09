@@ -444,6 +444,32 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
         self.assertNotEqual(p.returncode,0)
         self.assertIn('_start',p.stderr)
 
+    def test_pic_address_only_functions_use_got_imports(self):
+        # Like wasm-ld, PIC links import an undefined function only when code
+        # calls it, and a PIE resolves the linker's __wasm_apply_data_relocs
+        # locally; a shared library still lets the loader supply it.
+        obj = self.obj('address_only', '''
+            __attribute__((weak)) extern void weakf(void);
+            extern int called(void);
+            void __wasm_apply_data_relocs(void);
+            int has_weak(void){ return weakf ? 1 : 0; }
+            int call(void){ return called(); }
+            void *apply(void){ return (void*)__wasm_apply_data_relocs; }''', '-fPIC')
+        listing = 'console.log(JSON.stringify(WebAssembly.Module.imports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))).map(i=>i.module+"."+i.name)))'
+        for linker in [BINARY, LLD]:
+            for flags, preempt in [(['--pie', '--import-memory'], False), (['--shared'], True)]:
+                out = self.link([obj], *flags, '--allow-undefined', '--export=has_weak', '--export=call',
+                                '--export=apply', linker=linker)
+                imports = json.loads(run(NODE, '-e', listing, out).stdout)
+                self.assertIn('env.called', imports, linker)
+                self.assertIn('GOT.func.weakf', imports, linker)
+                self.assertNotIn('env.weakf', imports, linker)
+                self.assertEqual('GOT.func.__wasm_apply_data_relocs' in imports, preempt, (linker, flags))
+                # The second instance owns the loader's last GOT.func slots.
+                self.assertEqual(self.shared_execute(out,
+                    '[b.has_weak(),b.call(),table.get(b.apply())===b.__wasm_apply_data_relocs]'),
+                    [0, 0, True], (linker, flags))
+
     def test_pie_local_got_initialized_before_loader_callbacks(self):
         obj=self.obj('got', '''
             extern char __dso_handle;

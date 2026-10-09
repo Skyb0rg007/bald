@@ -218,8 +218,11 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             if matches!(r.kind, 1 | 2 | 12 | 18 | 19 | 24)
                 || (matches!(r.kind, 7 | 13) && objects[i].symbols[r.index()].kind == 0)
             {
-                let value = values[&resolve((i, r.index()))];
-                if !is_stub(value) {
+                // A function referenced only through its GOT.func import
+                // has no index and needs no table slot.
+                if let Some(&value) = values.get(&resolve((i, r.index())))
+                    && !is_stub(value)
+                {
                     table_functions.push(value);
                 }
             }

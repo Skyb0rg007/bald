@@ -169,6 +169,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         libraries: &libraries,
         exports: &exports,
         symbols: &symbols,
+        dynamic_got: &dynamic_got,
         types,
         imports: &imports,
         global_imports: &global_imports,

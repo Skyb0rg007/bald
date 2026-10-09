@@ -36,6 +36,7 @@ pub struct Prefix<'ctx, 'a> {
     pub libraries: &'ctx [bald_wasm_dso::dso::Library],
     pub exports: &'ctx std::collections::BTreeMap<String, (usize, usize)>,
     pub symbols: &'ctx [(usize, usize)],
+    pub dynamic_got: &'ctx std::collections::BTreeMap<(usize, usize), u32>,
     pub types: bald_wasm_types::types::Types,
     pub imports: &'ctx [(bald_wasm_object::object::Import<'a>, u32)],
     pub global_imports: &'ctx [bald_wasm_object::object::Import<'a>],
@@ -67,6 +68,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
         libraries,
         exports,
         symbols,
+        dynamic_got,
         types,
         imports,
         global_imports,
@@ -149,7 +151,9 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
             blob(&mut p, &info);
         }
         let mut weak = BTreeSet::new();
-        for r in symbols {
+        // A function imported only through GOT.func has no symbol of its
+        // own in the output but, as in wasm-ld, still gets its import info.
+        for r in symbols.iter().chain(dynamic_got.keys()) {
             let sym = &objects[r.0].symbols[r.1];
             if !sym.weak() || !sym.undefined() {
                 continue;

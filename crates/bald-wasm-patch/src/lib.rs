@@ -100,9 +100,13 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                         .context("relocation to missing custom section")?,
                 ))
             } else {
-                values
-                    .get(&target.expect("symbol relocation target"))
-                    .copied()
+                let target = target.expect("symbol relocation target");
+                values.get(&target).copied().or_else(|| {
+                    // A function imported only by address has just its GOT entry.
+                    matches!(r.kind, 7 | 13)
+                        .then(|| got.get(&target).copied().map(u64::from))
+                        .flatten()
+                })
             };
             let mut value = match (value, tombstone) {
                 (Some(value), _) => value,
