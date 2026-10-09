@@ -337,6 +337,17 @@ their own sections below.
   inside `.text` with no header of its own, and the kernel's
   `.notes : { *(.note.*) }` gathers its build ID. Output sections left empty
   are dropped, their symbols moving to the section before them.
+  In a description of their own name, script symbols and data commands take
+  their place around them (`.eh_frame : { __eh_start = .; KEEP(*(.eh_frame))
+  __eh_end = .; }`). The rebuilt `.eh_frame` records go where their pattern
+  stands, after inputs placed ahead of them as in ld; every other linker-made
+  section's contents go first in a section of its name, behind only its
+  leading symbols, where ld puts them where the pattern stands (its `-z now`
+  script's `.got : { *(.got.plt) ... *(.got) }` leads with the PLT slots).
+- Input sections named like a section the linker makes (`.plt`, `.got`,
+  `.dynsym`, `.interp`, `.note.gnu.build-id`, ...) go, without a script,
+  into that output section after the linker's contents, as GNU ld takes
+  them.
 - Mergeable inputs (SHF_MERGE strings and constants) a script places are
   merged as ld merges them: per output section and class (flags, entry
   size, alignment), in input order, into one block where the script put the

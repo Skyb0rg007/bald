@@ -25,7 +25,7 @@ use bald_layout_script_output::data_writes;
 use bald_layout_script_pass as script;
 use bald_layout_script_state::{ObjSym, ScriptLayoutInputs, ScriptSymbols};
 use bald_layout_script_types::{
-    MemoryRegionUsage, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite,
+    EhFrames, MemoryRegionUsage, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite,
 };
 use bald_layout_segments::{
     build_load_segments, note_groups, tls_layout, validate_section_addresses, validate_tls_adjacent,
@@ -517,6 +517,7 @@ pub fn prepare<'link>(
         script_data,
         script_fills,
         has_eh_frame: _,
+        hosted,
         script_merge: _,
         metadata,
         stack_exec,
@@ -835,6 +836,12 @@ pub fn prepare<'link>(
                 link_order_targets,
                 link_warnings,
                 order,
+                linker_contents: hosted
+                    .iter()
+                    .filter(|inputs| inputs.contents != 0)
+                    .map(|inputs| (inputs.section, 0, inputs.contents))
+                    .chain(block_bases.linker_contents.iter().copied())
+                    .collect(),
             },
             metadata,
             synthetic: PreparedSynthetic {
@@ -844,7 +851,10 @@ pub fn prepare<'link>(
                 global_flags,
                 dyn_info,
                 ifunc_sections,
-                eh,
+                eh: EhFrames {
+                    base: block_bases.eh_frame,
+                    ..eh
+                },
                 eh_sec,
                 eh_hdr_sec,
                 got_sec,

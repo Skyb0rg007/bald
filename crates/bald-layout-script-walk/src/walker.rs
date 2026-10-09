@@ -8,7 +8,8 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_output::{match_cmd, region_fits};
 use bald_layout_script_state::{
-    Event, LayoutEnv, PassInputs, PassResult, Region, RelroBounds, evaluate_memory_regions,
+    Event, LayoutEnv, PassInputs, PassResult, Region, RelroBounds, Replayed,
+    evaluate_memory_regions,
 };
 use bald_layout_script_types::{MemoryRegionUsage, ReplayOut};
 use bald_script_expr::eval::{SymbolSection, eval_in};
@@ -16,7 +17,6 @@ use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::FxHashMap;
 
-use crate::replay;
 use bald_layout_script_order::events::events;
 
 type BodyAssignment<'a> = (Option<Vec<u8>>, &'a Expr);
@@ -850,8 +850,14 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     .insert(name.into_bytes(), owner.clone());
             }
         }
-        let replayed = replay::collect(self.replay, self.outsecs, self.commons_base);
         let absorbed = std::mem::take(&mut self.absorbed);
+        let replayed = Replayed::collect(
+            self.replay,
+            self.outsecs,
+            self.commons_base,
+            &absorbed,
+            self.inputs.linker_made,
+        )?;
         let spent = self
             .regions
             .iter()

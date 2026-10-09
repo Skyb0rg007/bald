@@ -3,8 +3,9 @@
 //! ELF end-to-end tests: rebuilding `.eh_frame` from unusual inputs.
 
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
-use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_elf::elf_harness::{assert_success, driver, x86_64_host};
+use bald_test_support_elf::elf_script::system_ld;
 use std::path::Path;
 use std::process::Command;
 
@@ -196,4 +197,206 @@ fn records_after_a_terminator_are_reported() {
         stderr.contains("term.o: .eh_frame: ignoring the records after the zero terminator"),
         "{stderr}"
     );
+}
+
+/// GNU ld's own default script with its `.eh_frame` description replaced.
+fn default_script_with_eh_frame(t: &TestDir, eh_frame: &str) -> Option<std::path::PathBuf> {
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to take the default script from");
+        return None;
+    };
+    let out = Command::new(ld).arg("--verbose").output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let script = text
+        .split("==================================================")
+        .nth(1)?;
+    let line = script
+        .lines()
+        .find(|line| line.trim_start().starts_with(".eh_frame ") && line.contains("ONLY_IF_RO"))?;
+    let path = t.path("eh.ld");
+    std::fs::write(&path, script.replacen(line, eh_frame, 1)).unwrap();
+    Some(path)
+}
+
+fn link_with_script(t: &TestDir, script: &Path, exe: &Path, inputs: &[&Path], extra: &[&str]) {
+    let out = driver(t, "g++")
+        .args(["-no-pie", "-o"])
+        .arg(exe)
+        .args(inputs)
+        .arg(format!("-Wl,-T,{}", script.display()))
+        .args(extra)
+        .output()
+        .unwrap();
+    assert_success(&out);
+}
+
+/// Script symbols and data commands in `.eh_frame` sit around the rebuilt
+/// records, which used to be laid out as if they took no room: `__eh_end`
+/// equalled `__eh_start`, and a LONG overwrote the first CIE.
+#[test]
+fn script_symbols_and_data_take_their_place_around_the_records() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let Some(script) = default_script_with_eh_frame(
+        &t,
+        "  .eh_frame : { __eh_start = .; LONG(0xdeadbeef) KEEP (*(.eh_frame)) __eh_end = .; LONG(0) }",
+    ) else {
+        return;
+    };
+    let a = compile_cxx(&t, "a.cc", THROWS);
+    let b = compile_cxx(&t, "b.cc", OTHER);
+    let exe = t.path("out");
+    link_with_script(&t, &script, &exe, &[&a, &b], &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&run(&exe).stdout),
+        "c1 a\nc2 a\nc3 1000\n22 6\n"
+    );
+    let (start, end) = (sym_addr(&exe, "__eh_start"), sym_addr(&exe, "__eh_end"));
+    assert!(end > start + 0x40, "{start:#x}..{end:#x}");
+    assert_eq!(read_at_va(&exe, start, 4), 0xdeadbeef_u32.to_le_bytes());
+}
+
+/// Input sections a script puts ahead of the records in `.eh_frame` come
+/// first, as in ld. They were laid over the records, and the two writers
+/// raced: the output changed from link to link.
+#[test]
+fn inputs_beside_the_records_neither_overlap_nor_race() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let Some(script) =
+        default_script_with_eh_frame(&t, "  .eh_frame : { KEEP (*(.foo)) KEEP (*(.eh_frame)) }")
+    else {
+        return;
+    };
+    let foo = t.obj("foo.s", ".section .foo,\"a\"\n.fill 64,1,0x5a\n", &[]);
+    let a = compile_cxx(&t, "a.cc", THROWS);
+    let b = compile_cxx(&t, "b.cc", OTHER);
+    let exe = t.path("out");
+    let mut digests = std::collections::BTreeSet::new();
+    for threads in [1, 2, 7, 16, 32] {
+        let threads = format!("-Wl,--threads={threads}");
+        link_with_script(&t, &script, &exe, &[&foo, &a, &b], &[&threads]);
+        digests.insert(std::fs::read(&exe).unwrap());
+    }
+    assert_eq!(digests.len(), 1, "the output differs between links");
+    assert_eq!(
+        String::from_utf8_lossy(&run(&exe).stdout),
+        "c1 a\nc2 a\nc3 1000\n22 6\n"
+    );
+    let (offset, size) = section(&exe, ".eh_frame");
+    let bytes = std::fs::read(&exe).unwrap();
+    assert_eq!(&bytes[offset..offset + 64], &[0x5a; 64]);
+    assert!(size > 64 + 0x40);
+}
+
+/// Input sections named like a section the linker makes (`.plt`, `.got`,
+/// `.dynsym`, `.interp`, a build-ID note, ...) join it, after the linker's
+/// contents, as GNU ld takes them. They were laid over those contents (and
+/// raced their writer), or ran past the section with an internal error.
+#[test]
+fn inputs_named_like_linker_sections_follow_its_contents() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let lib = t.path("libs.so");
+    std::fs::write(t.path("lib.c"), "int shared_fn(int x) { return x + 1; }\n").unwrap();
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&lib)
+            .arg(t.path("lib.c")),
+        "gcc -shared",
+    );
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nextern int shared_fn(int);\n\
+         int main(void) { printf(\"hi %d\\n\", shared_fn(3)); return 0; }\n",
+        &[],
+    );
+    for (name, flags) in [
+        (".plt", "ax"),
+        (".got", "aw"),
+        (".got.plt", "aw"),
+        (".dynsym", "a"),
+        (".gnu.hash", "a"),
+        (".gnu.version", "a"),
+        (".note.gnu.build-id", "a"),
+        (".eh_frame_hdr", "a"),
+    ] {
+        let extra = t.obj(
+            "extra.s",
+            &format!(".section {name},\"{flags}\"\n.fill 64,1,0x5a\n"),
+            &[],
+        );
+        let exe = t.path("out");
+        let mut digests = std::collections::BTreeSet::new();
+        for threads in [1, 2, 16, 32] {
+            let out = driver(&t, "gcc")
+                .arg(format!("-Wl,--threads={threads},--build-id"))
+                .arg("-o")
+                .arg(&exe)
+                .arg(&main)
+                .arg(&extra)
+                .arg(&lib)
+                .arg(format!("-Wl,-rpath,{}", t.path("").display()))
+                .output()
+                .unwrap();
+            assert_success(&out);
+            digests.insert(std::fs::read(&exe).unwrap());
+        }
+        assert_eq!(digests.len(), 1, "{name}: the output differs between links");
+        assert_eq!(
+            String::from_utf8_lossy(&run(&exe).stdout),
+            "hi 4\n",
+            "{name}"
+        );
+        let (offset, size) = section(&exe, name);
+        let bytes = std::fs::read(&exe).unwrap();
+        assert_eq!(
+            &bytes[offset + size - 64..offset + size],
+            &[0x5a; 64],
+            "{name}"
+        );
+    }
+}
+
+/// bald writes the linker's own contents of a section at its start, so in
+/// a description of the section's own name they go ahead of the inputs
+/// its other patterns claim, which follow them rather than being laid over
+/// them. (ld keeps the script's order; GNU's own scripts never put an
+/// input first.)
+#[test]
+fn a_script_section_of_a_linker_sections_name_holds_its_contents_first() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("foo.s", ".section .foo,\"a\"\n.byte 0x5a\n", &[]);
+    t.compile(
+        "main.s",
+        "\t.text\n\t.globl _start\n_start:\n\tmov $60, %eax\n\txor %edi, %edi\n\tsyscall\n",
+        &[],
+    );
+    let script = t.path("s.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .text : { *(.text) } .note.gnu.build-id : { *(.foo) *(.note.gnu.build-id) } }\n",
+    )
+    .unwrap();
+    let (exe, out) = t.link(&["-T", script.to_str().unwrap(), "--build-id"]);
+    assert_success(&out);
+    let (offset, size) = section(&exe, ".note.gnu.build-id");
+    let bytes = std::fs::read(&exe).unwrap();
+    // The note (namesz 4, descsz 20, NT_GNU_BUILD_ID, "GNU"), then .foo.
+    assert_eq!(size, 16 + 20 + 1);
+    assert_eq!(
+        &bytes[offset..offset + 16],
+        b"\x04\0\0\0\x14\0\0\0\x03\0\0\0GNU\0"
+    );
+    assert_eq!(bytes[offset + 36], 0x5a);
 }

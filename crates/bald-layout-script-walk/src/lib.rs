@@ -1,6 +1,5 @@
 //! One fixed-point walk over a linker's `SECTIONS` script.
 
-mod replay;
 mod walker;
 
 use anyhow::Result;

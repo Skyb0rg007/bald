@@ -288,12 +288,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             },
             interp_path,
         )?;
-        write_eh_frame(
-            cache,
-            out,
-            files,
-            EhLayout::new(layout, resolution),
-        )?;
+        write_eh_frame(cache, out, files, EhLayout::new(layout, resolution))?;
         Ok(addends)
     };
     let content_side = || -> Result<()> {
@@ -613,6 +608,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
                     placements: &layout.sections.placements,
                     icf_folded: &layout.sections.icf_folded,
                     deletions: &layout.relocations.deletions,
+                    linker_contents: &layout.sections.linker_contents,
                 },
                 file_data_end: layout.image.file_data_end,
                 merge_writes: &layout.sections.merge_writes,

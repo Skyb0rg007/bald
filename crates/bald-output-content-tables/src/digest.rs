@@ -20,7 +20,7 @@ pub struct ChunkWriters<'a> {
     /// Each output section's copy jobs, first start to last end.
     pub copies: Ranges<'a>,
     /// Anything else that writes inside a section: script data, merged
-    /// strings found at write time.
+    /// strings found at write time, the linker's own contents beside inputs.
     pub others: Ranges<'a>,
 }
 

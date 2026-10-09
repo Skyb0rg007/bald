@@ -6,7 +6,7 @@ use anyhow::Result;
 use bald_error::{ErrorKind, ResultExt as _};
 
 use bald_args_diagnostics::Diagnostics;
-use bald_elf::{Arch, SHF_ALLOC, SHT_PROGBITS};
+use bald_elf::{Arch, SHF_ALLOC};
 use bald_input_cache_state::CacheRecorder;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SectionFold};
@@ -922,27 +922,10 @@ fn prepare<'link>(
     let mut shape = shape?;
     let eh = eh?;
     let jump_sites = jump_sites?;
-    if !eh.frags.is_empty() {
-        let sec = bin.outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
-        let osec = &mut bin.outsecs.secs[sec.index()];
-        osec.align = osec.align.max(8);
-        osec.size = eh.size;
-        shape.eh_sec = Some(sec);
-        // --no-eh-frame-hdr drops the search table and the PT_GNU_EH_FRAME
-        // segment that points at it, leaving .eh_frame itself in place: an
-        // image that supplies its own unwinder does not need the index, and
-        // the phdr count below is keyed on the same Option.
-        if eh_frame_hdr {
-            let hdr = bin
-                .outsecs
-                .get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
-            let osec = &mut bin.outsecs.secs[hdr.index()];
-            osec.align = 4;
-            // version/enc bytes (4) + eh_frame_ptr (4) + fde_count (4) + table.
-            osec.size = 12 + eh.fde_count as u64 * 8;
-            shape.eh_hdr_sec = Some(hdr);
-        }
-    }
+    (shape.eh_sec, shape.eh_hdr_sec) = bald_eh_frame::attach(&mut bin.outsecs, &eh, eh_frame_hdr);
+    // Every linker-made section is sized now: inputs of the same name go
+    // after its contents.
+    bald_layout_bin::hosted::place_after(&mut bin);
     shape.eh = eh;
     Ok(Prepared {
         bin,

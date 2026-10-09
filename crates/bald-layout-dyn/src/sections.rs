@@ -23,6 +23,9 @@ pub(super) struct DynamicSectionPlan {
     pub relr_ok: bool,
     pub relr_hint: u64,
     pub has_dsos: bool,
+    /// A library's own `.interp` input sections (glibc's libc.so.6 runs as a
+    /// program).
+    pub interp_inputs: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -169,7 +172,7 @@ pub(super) fn configure_dynamic_sections(
             // GNU ld describes any `.interp` with PT_INTERP.
             interp_phdr: interp.or_else(|| {
                 let section = *outsecs.by_name.get(b".interp".as_slice())?;
-                (opts.shared && outsecs.secs[section.index()].size > 0).then_some(section)
+                plan.interp_inputs.then_some(section)
             }),
             dynsym_sec: symbols.dynsym,
             dynstr_sec: symbols.dynstr,

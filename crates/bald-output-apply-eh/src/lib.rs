@@ -286,7 +286,7 @@ fn write_run<const BE: bool>(
         let dst_off = (frag.out_off as usize)
             .checked_sub(base)
             .context(".eh_frame record precedes its output run")?;
-        let frag_addr = osec.addr + frag.out_off;
+        let frag_addr = osec.addr + layout.eh.base + frag.out_off;
         run.get_mut(dst_off..dst_off + bytes.len())
             .context(".eh_frame record exceeds its output run")?
             .copy_from_slice(bytes);
@@ -381,7 +381,7 @@ fn write_run<const BE: bool>(
         if let bald_layout_script_types::FragKind::Fde { cie, pc_enc } = frag.kind {
             // Rewrite the CIE pointer: distance from this field back to the
             // (possibly deduplicated, relocated) owning CIE.
-            let cie_addr = osec.addr + layout.eh.frags[cie.index()].out_off;
+            let cie_addr = osec.addr + layout.eh.base + layout.eh.frags[cie.index()].out_off;
             let delta = (frag_addr + 4)
                 .checked_sub(cie_addr)
                 .and_then(|delta| u32::try_from(delta).ok())
@@ -444,7 +444,7 @@ fn write_run<const BE: bool>(
             if recording {
                 written.slots.push((
                     frag.section.file().index(),
-                    FdeOutputSlot::new(frag.in_off, osec.offset + frag.out_off),
+                    FdeOutputSlot::new(frag.in_off, osec.offset + layout.eh.base + frag.out_off),
                 ));
             }
         }
@@ -477,21 +477,25 @@ pub fn write_eh_frame<'link>(
         return Ok(());
     };
     let osec = &layout.outsecs[eh_sec.index()];
-    if layout.eh.size > osec.size {
+    if layout.eh.base.saturating_add(layout.eh.size) > osec.size {
         bail!(
-            ".eh_frame plan requires {:#x} bytes, but its output section has {:#x}",
+            ".eh_frame plan requires {:#x} bytes at {:#x}, but its output section has {:#x}",
             layout.eh.size,
+            layout.eh.base,
             osec.size
         );
     }
-    let eh_start = usize::try_from(osec.offset).context(".eh_frame offset exceeds usize")?;
+    // The records' bytes only: a script can put input sections ahead of
+    // them, which the content writer fills at the same time.
+    let eh_start =
+        usize::try_from(osec.offset + layout.eh.base).context(".eh_frame offset exceeds usize")?;
     let eh_size = usize::try_from(layout.eh.size).context(".eh_frame size exceeds usize")?;
     let eh_end = eh_start
         .checked_add(eh_size)
         .context(".eh_frame output range overflows usize")?;
     out.get(eh_start..eh_end)
         .context(".eh_frame output range exceeds the image")?;
-    osec.addr
+    (osec.addr + layout.eh.base)
         .checked_add(layout.eh.size)
         .context(".eh_frame address range overflows u64")?;
     // Incremental recording: remember where each FDE record landed in the
@@ -596,7 +600,8 @@ pub fn write_eh_frame<'link>(
     header[1] = 0x1b; // DW_EH_PE_pcrel | sdata4
     header[2] = 0x03; // DW_EH_PE_udata4
     header[3] = 0x3b; // DW_EH_PE_datarel | sdata4
-    let eh_pointer = signed32(osec.addr.wrapping_sub(hdr.addr.wrapping_add(4)) as i64)
+    let eh_addr = osec.addr + layout.eh.base;
+    let eh_pointer = signed32(eh_addr.wrapping_sub(hdr.addr.wrapping_add(4)) as i64)
         .context(".eh_frame pointer is out of .eh_frame_hdr's signed 32-bit range")?;
     write32(header, 4, eh_pointer);
     let fde_count =

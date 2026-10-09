@@ -7,7 +7,7 @@ use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_types::{
-    LinkerMade, MemoryRegionUsage, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite,
+    LinkerMade, MemoryRegionUsage, ReplayOut, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite,
 };
 use bald_script_expr::eval::SymbolSection;
 use bald_script_expr::{AssignId, Env};
@@ -416,6 +416,60 @@ pub struct Replayed {
     pub data: Vec<ScriptDataSite>,
     pub fills: Vec<ScriptWrite>,
     pub bases: bald_layout_script_types::BlockBases,
+}
+
+impl Replayed {
+    /// What the pass's replays produced. `absorbed` is (linker-made section,
+    /// section holding it, offset there): a linker-made section described under
+    /// its own name sits at that offset in itself. Only `.eh_frame`'s writer
+    /// takes its contents anywhere but at the start; ld puts the others where
+    /// their patterns stand too, which bald does not.
+    pub fn collect(
+        replay: Vec<ReplayOut>,
+        outsecs: &[OutputSection],
+        commons_base: Option<(OutputSectionId, u64)>,
+        absorbed: &[(OutputSectionId, usize, u64)],
+        linker_made: &[LinkerMade],
+    ) -> Result<Self> {
+        let mut combined = Self::default();
+        combined.bases.commons = commons_base;
+        for &(id, within, offset) in absorbed {
+            if id.index() != within {
+                continue;
+            }
+            let size = linker_made
+                .iter()
+                .find(|m| m.id == id)
+                .map_or(0, |m| m.size);
+            if size != 0 && size < outsecs[within].size {
+                let contents = (id, offset, offset + size);
+                combined.bases.linker_contents.push(contents);
+            }
+            if offset == 0 {
+                continue;
+            }
+            let name = &outsecs[within].name;
+            if **name != *b".eh_frame" {
+                return Err(bald_error::unsupported(format!(
+                    "linker script: {}: the linker's own {0} contents must come first in it, \
+                     before any input section or data",
+                    String::from_utf8_lossy(name)
+                )));
+            }
+            combined.bases.eh_frame = offset;
+        }
+        for mut section in replay {
+            combined.dots.append(&mut section.dots);
+            combined.data.append(&mut section.data);
+            combined.bases.merged.append(&mut section.merged);
+            for fill in section.fills {
+                if !outsecs[fill.out_sec.index()].is_nobits() {
+                    combined.fills.push(fill);
+                }
+            }
+        }
+        Ok(combined)
+    }
 }
 
 /// One command of the script, or one output section to place, in the order

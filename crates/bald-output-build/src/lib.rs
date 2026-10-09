@@ -297,6 +297,9 @@ pub struct JobLayout<'a, 'link> {
     pub placements: &'a [&'link mut [Placement]],
     pub icf_folded: &'a bald_folded_sections::FoldedSections,
     pub deletions: &'a Deletions,
+    /// `SectionLayout::linker_contents`: bytes the linker's own writers
+    /// fill in sections that hold inputs too.
+    pub linker_contents: &'a [(OutputSectionId, u64, u64)],
 }
 
 /// Build the copy jobs, grouped by output section, ascending in file order

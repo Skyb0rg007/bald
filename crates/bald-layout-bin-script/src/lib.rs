@@ -734,12 +734,8 @@ pub fn apply_script_order(
                     // The linker's own sections this pattern claims sit where
                     // ld's internal input — the first input file — sits: after
                     // that file's sections, or by name when the run is sorted.
-                    let mut inserted = 0;
-                    for &name in linker_made
-                        .iter()
-                        .filter(|(_, r)| *r == spec.rank)
-                        .map(|(n, _)| n)
-                    {
+                    let claimed = linker_made.iter().filter(|(_, r)| *r == spec.rank);
+                    for (inserted, &name) in claimed.map(|(n, _)| n).enumerate() {
                         let at = match sc.sort_kind(spec.rank) {
                             SortKind::None => run
                                 .iter()
@@ -747,19 +743,16 @@ pub fn apply_script_order(
                                 .count(),
                             _ => run.iter().take_while(|c| c.name <= name).count(),
                         };
-                        // Its own contents are written at its start, so a
-                        // description holds them only there.
-                        if name == os.name.as_bytes() && begin + at + inserted != 0 {
-                            continue;
-                        }
                         items.insert(begin + at + inserted, ScriptItem::Synthetic { name });
-                        inserted += 1;
                     }
                     if sc.sort_kind(spec.rank) == SortKind::None {
                         order_groups.push(begin..items.len());
                     }
                 }
             }
+        }
+        if let Some(&(own, _)) = linker_made.iter().find(|(n, _)| *n == os.name.as_bytes()) {
+            bald_layout_script_types::own_contents_first(&mut items, &mut order_groups, own);
         }
         outsecs.secs[idx.index()].align = sec_align;
         // Two descriptions of one name — `.eh_frame` under ONLY_IF_RO and

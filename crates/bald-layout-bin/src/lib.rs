@@ -4,6 +4,7 @@
 //! every later phase keys on.
 
 use bald_layout_bin_ordering as ordering;
+pub mod hosted;
 pub mod rebin;
 mod sframe;
 
@@ -355,6 +356,15 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         }
     }
 
+    // Before the linker's own notes take their sizes.
+    let hosted = if relocatable {
+        Vec::new()
+    } else if scripted {
+        hosted::clear_own(&mut outsecs, &script_plans);
+        Vec::new()
+    } else {
+        hosted::set_aside(&mut outsecs)
+    };
     let gnu_properties = bald_gnu_properties::merge(
         diagnostics,
         files,
@@ -515,12 +525,14 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         merge.len(),
         opts.script.filter(|_| !relocatable),
     )?;
+    let own = hosted::own_contents(&outsecs, &script_plans);
     let replayed = bald_layout_bin_script::replay_all(
         &script_plans,
         &mut outsecs.secs,
         &mut placements,
         &mut common_offsets,
     )?;
+    hosted::restore_own(&mut outsecs, own);
     let (mut merge, mut merge_inputs, mut merge_writes) = (merge, merge_inputs, merge_writes);
     let script_merge = script_merge::finish(
         storage,
@@ -551,6 +563,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         stack_exec,
         link_warnings,
         has_eh_frame,
+        hosted,
     })
 }
 

@@ -734,6 +734,12 @@ pub struct SectionLayout<'link> {
     /// already being classified. Diagnostics consume these directly instead
     /// of rescanning every section in every input after layout.
     pub link_warnings: Vec<LinkWarning<'link>>,
+    /// (section, start, end): the linker's own contents in an output
+    /// section of their name that also holds input sections (`.plt` with an
+    /// input `.plt`, a script's `.eh_frame : { *(.foo) *(.eh_frame) }`).
+    /// Their writers fill these bytes, which padding around the inputs
+    /// must leave alone.
+    pub linker_contents: Vec<(OutputSectionId, u64, u64)>,
 }
 
 pub struct SyntheticLayout {

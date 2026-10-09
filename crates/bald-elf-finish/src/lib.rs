@@ -640,6 +640,7 @@ pub fn finish_link_expanded<'link>(
                     placements: &layout.sections.placements,
                     icf_folded: &layout.sections.icf_folded,
                     deletions: &layout.relocations.deletions,
+                    linker_contents: &[],
                 },
                 relocation: bald_output_apply_types::RelocationLayout::from_layout(&layout),
                 merge_inputs: &layout.sections.merge_inputs,

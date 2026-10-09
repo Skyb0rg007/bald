@@ -43,7 +43,7 @@ pub fn eh_frame_label(
         .frags
         .get(at)
         .map_or(eh.size.saturating_sub(4), |f| f.out_off);
-    Some(layout.sections.outsecs[eh_sec.index()].addr + out_off)
+    Some(layout.sections.outsecs[eh_sec.index()].addr + eh.base + out_off)
 }
 
 #[derive(Clone, Copy)]

@@ -20,6 +20,9 @@ pub struct CodeFillLayout<'view, 'link> {
     /// Range-extension veneers and erratum stubs sit in exactly the kind of
     /// gap this fills, and the closure that writes them runs beside it.
     pub stubs: bald_output_synthetic::VeneerLayout<'view>,
+    /// The linker's own contents ahead of input sections of their name
+    /// (`.plt` with an input `.plt`): their writer's bytes, not padding.
+    pub linker_contents: &'view [(OutputSectionId, u64, u64)],
 }
 
 /// Fill the padding between an executable section's contributions with
@@ -167,6 +170,10 @@ pub fn write_code_fill(
             }
             _ => host = Some(s),
         }
+    }
+    for &(section, start, end) in layout.linker_contents {
+        let at = layout.outsecs[section.index()].offset as usize;
+        veneer_spans.push((at + start as usize, at + end as usize));
     }
     for map in layout.merge {
         let section = &layout.outsecs[map.outsec.index()];

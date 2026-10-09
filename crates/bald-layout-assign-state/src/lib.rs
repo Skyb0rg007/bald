@@ -39,6 +39,8 @@ pub struct PreparedSections<'link> {
     pub link_order_targets: Vec<LinkOrderTarget>,
     pub link_warnings: Vec<LinkWarning<'link>>,
     pub order: Vec<OutputSectionId>,
+    /// `SectionLayout::linker_contents`.
+    pub linker_contents: Vec<(OutputSectionId, u64, u64)>,
 }
 
 pub struct PreparedSynthetic {

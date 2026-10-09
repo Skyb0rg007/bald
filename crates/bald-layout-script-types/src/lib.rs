@@ -142,6 +142,54 @@ pub struct BlockBases {
     pub commons: Option<(OutputSectionId, u64)>,
     /// (merged block, offset in its section).
     pub merged: Vec<(u32, u64)>,
+    /// Offset of the rebuilt `.eh_frame` records in their own output
+    /// section (`EhFrames::base`).
+    pub eh_frame: u64,
+    /// (section, start, end): the linker's own contents in an output
+    /// section of their name that holds input sections too.
+    pub linker_contents: Vec<(OutputSectionId, u64, u64)>,
+}
+
+/// Move the contents the linker makes for output section `name` ahead of
+/// whatever else its body places, behind only its leading symbols and fill
+/// commands: every linker-made section's writer but `.eh_frame`'s fills its
+/// section from the start. ld would put them where their pattern stands —
+/// `.got : { *(.got.plt) *(.igot.plt) *(.got) *(.igot) }`, its `-z now`
+/// script, leads with the PLT's slots — and bald keeps the slot tables
+/// apart instead. `order_groups` index `items` and are kept pointing at the
+/// same items.
+pub fn own_contents_first(
+    items: &mut Vec<ScriptItem>,
+    order_groups: &mut [std::ops::Range<usize>],
+    name: &'static [u8],
+) {
+    if name == b".eh_frame" {
+        return;
+    }
+    let Some(from) = items
+        .iter()
+        .position(|item| matches!(item, ScriptItem::Synthetic { name: n } if *n == name))
+    else {
+        return;
+    };
+    let to = items
+        .iter()
+        .position(|item| !matches!(item, ScriptItem::Symbol { .. } | ScriptItem::Fill { .. }))
+        .unwrap_or(0);
+    if to >= from {
+        return;
+    }
+    let item = items.remove(from);
+    items.insert(to, item);
+    // Items in `to..from` moved up one.
+    for group in order_groups {
+        if (to..=from).contains(&group.start) {
+            group.start += 1;
+        }
+        if to < group.end && group.end <= from {
+            group.end += 1;
+        }
+    }
 }
 
 impl ScriptItem {
@@ -314,4 +362,8 @@ pub struct EhFrames {
     /// Total output .eh_frame size (including the 4-byte terminator).
     pub size: u64,
     pub fde_count: usize,
+    /// Where the records start in the output `.eh_frame`, which
+    /// `out_off`s count from: past what a linker script put ahead of them
+    /// (`.eh_frame : { KEEP(*(.foo)) KEEP(*(.eh_frame)) }`), else zero.
+    pub base: u64,
 }

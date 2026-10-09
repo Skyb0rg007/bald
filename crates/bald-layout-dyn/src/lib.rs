@@ -110,6 +110,7 @@ impl DynShape {
                 frags,
                 size: self.eh.size,
                 fde_count: self.eh.fde_count,
+                base: self.eh.base,
             },
             eh_sec: self.eh_sec,
             eh_hdr_sec: self.eh_hdr_sec,
@@ -183,6 +184,20 @@ impl DynamicMetadataState {
     clippy::too_many_arguments,
     reason = "dynamic layout consumes eight independent narrow phase inputs"
 )]
+/// Whether input sections went into output section `name`, which may still
+/// be empty: inputs in a section the linker also fills are set aside until
+/// its contents are sized (`bald_layout_bin::hosted`).
+fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -> bool {
+    let Some(&section) = outsecs.by_name.get(name) else {
+        return false;
+    };
+    outsecs.secs[section.index()].size > 0
+        || placements.iter().any(|file| {
+            file.iter()
+                .any(|p| p.out_sec.output_section() == Some(section))
+        })
+}
+
 pub fn build_dynamic_shape(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -334,6 +349,7 @@ pub fn build_dynamic_shape(
                 relr_ok: relr.enabled,
                 relr_hint: relr.size_hint,
                 has_dsos: !dsos.is_empty(),
+                interp_inputs: opts.output.shared && has_inputs(outsecs, placements, b".interp"),
             },
             opts.output,
         )

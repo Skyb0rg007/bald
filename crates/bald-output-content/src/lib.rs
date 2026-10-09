@@ -48,6 +48,7 @@ pub struct ContentLayout<'a, 'link> {
     notes: NoteLayout<'a>,
     sframe: Option<&'a MetadataSection<bald_sframe::Plan>>,
     script_writes: &'a [bald_layout_script_types::ScriptWrite],
+    linker_contents: &'a [(OutputSectionId, u64, u64)],
 }
 
 impl<'a, 'link> ContentLayout<'a, 'link> {
@@ -66,6 +67,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             merge_inputs: &layout.sections.merge_inputs,
             merge_writes: &layout.sections.merge_writes,
             image: &layout.image,
+            linker_contents: &layout.sections.linker_contents,
             stubs: VeneerLayout {
                 outsecs: &layout.sections.outsecs,
                 veneers: &layout.relocations.veneers,
@@ -129,6 +131,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             deletions: self.relocation.deletions,
             stubs: self.stubs,
             image: self.image,
+            linker_contents: self.linker_contents,
         }
     }
 
@@ -172,7 +175,14 @@ fn early_chunks(copy: &CopyRequest<'_, '_>) -> Option<digest::EarlyChunks> {
                 .map(|write| range(write.out_sec, write.offset, write.offset + write.len))
                 .chain(discovered.into_iter().flatten().map(|fragments| {
                     range(fragments.outsec, 0, outsecs[fragments.outsec.index()].size)
-                })),
+                }))
+                // The linker's own contents beside inputs in one section.
+                .chain(
+                    layout
+                        .linker_contents
+                        .iter()
+                        .map(|&(id, from, to)| range(id, from, to)),
+                ),
         },
     ))
 }

@@ -48,6 +48,22 @@ pub struct Bin<'link> {
     /// Any input section bound for the rebuilt .eh_frame? Lets the dynamic-
     /// shape pass skip the whole-link placement scan when there is none.
     pub has_eh_frame: bool,
+    /// Output sections the linker makes contents for that input sections of
+    /// the same name also went into (`.got`, `.plt`, `.interp`, ...), with
+    /// the inputs' size and alignment. Their sizes are zero until the
+    /// linker's contents are sized, and the inputs then go after them.
+    pub hosted: Vec<HostedInputs>,
+}
+
+/// Input sections in an output section the linker also fills
+/// (`Bin::hosted`).
+#[derive(Clone, Copy, Debug)]
+pub struct HostedInputs {
+    pub section: OutputSectionId,
+    pub size: u64,
+    pub align: u64,
+    /// The size of the linker's contents ahead of the inputs, once known.
+    pub contents: u64,
 }
 
 impl<'link> Bin<'link> {
@@ -91,6 +107,7 @@ impl<'link> Bin<'link> {
             stack_exec: self.stack_exec,
             link_warnings: self.link_warnings.clone(),
             has_eh_frame: self.has_eh_frame,
+            hosted: self.hosted.clone(),
         }
     }
 

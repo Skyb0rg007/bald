@@ -88,6 +88,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 link_order_targets,
                 link_warnings,
                 order,
+                linker_contents,
             },
         metadata,
         synthetic:
@@ -252,6 +253,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             many_merge_frags,
             link_order_targets,
             link_warnings,
+            linker_contents,
         },
         synthetic: SyntheticLayout {
             got,

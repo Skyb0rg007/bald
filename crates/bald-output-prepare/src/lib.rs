@@ -109,9 +109,19 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
     let mut upfront_code = Vec::new();
     // Sections a script nested inside another (linker-made sections a
     // pattern claimed) are written by their own writers: padding fills
-    // around the copy jobs must leave them alone.
+    // around the copy jobs must leave them alone. So are the linker's
+    // contents beside inputs in a section of their name; like nested
+    // sections they are cleared up front (a build ID is computed over its
+    // zeroed descriptor).
     let nested = if reused {
-        nested_ranges(job_layout.outsecs)
+        let mut nested = nested_ranges(job_layout.outsecs);
+        for &(section, start, end) in job_layout.linker_contents {
+            let offset = job_layout.outsecs[section.index()].offset;
+            let contents = (offset + start, offset + end);
+            let at = nested.partition_point(|&range| range < contents);
+            nested.insert(at, contents);
+        }
+        nested
     } else {
         Vec::new()
     };
