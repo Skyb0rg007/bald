@@ -23,6 +23,7 @@ use bald_layout_types::DynStringOffset;
 use bald_layout_types::GlobalSet;
 use bald_layout_types::PltSlotId;
 use bald_resolve_types::{Definition, Resolution};
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 /// The finalized layout facts used while emitting dynamic symbols.
@@ -89,9 +90,6 @@ pub fn write_symbols<'link>(
         .position(|s| s.name.as_ref() == b".bss")
         .map(|i| sec_shndx[i])
         .unwrap_or(0);
-    // .dynsym: null entry, then imports. Canonical-PLT functions are UNDEF
-    // with st_value = their PLT entry; COPY symbols are defined at the copy.
-    let mut dynsyms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
     // COPY relocations are keyed by global, while dynsyms use GNU-hash order.
     // Avoid rescanning all copies for each imported symbol. Reverse insertion
     // retains the first copy's address if a caller supplies a repeated global.
@@ -111,11 +109,27 @@ pub fn write_symbols<'link>(
     };
     // Copy aliases sit among the hashed exports, at the indices layout
     // gave them, in ascending order.
-    let mut aliases = dynamic.copy_aliases.iter().peekable();
-    for (&gidx, &name_off) in dynamic.dynsyms.iter().zip(dynamic.dynsym_name_offs) {
-        while let Some(alias) = aliases.next_if(|alias| alias.index.index() == dynsyms.len()) {
-            dynsyms.push(alias_symbol(alias, &dynamic, bss_shndx)?);
-        }
+    let aliases = dynamic.copy_aliases;
+    let total = 1 + dynamic.dynsyms.len() + aliases.len();
+    if dynamic.dynsym_name_offs.len() != dynamic.dynsyms.len()
+        || aliases
+            .windows(2)
+            .any(|pair| pair[0].index.index() >= pair[1].index.index())
+        || aliases
+            .first()
+            .is_some_and(|alias| alias.index.index() == 0)
+        || aliases
+            .last()
+            .is_some_and(|alias| alias.index.index() >= total)
+    {
+        return Err(bald_error::internal(
+            "internal error: dynamic-symbol alias index is out of order",
+        ));
+    }
+    // One entry, and the input symbol that defines it when an object does.
+    let entry = |gidx: GlobalId,
+                 name_off: DynStringOffset|
+     -> Result<(Sym, Option<InputSymbolId>)> {
         validate_name_offset(name_off, dynamic.dynstr.len())?;
         let g = resolution
             .globals
@@ -253,33 +267,63 @@ pub fn write_symbols<'link>(
         {
             st_other |= files[r.file.index()].symbols[r.sym.index()].st_other & 0xe0;
         }
-        if recording && let Definition::Section(r) = g.def {
-            dynsym_slots
-                .get_mut(r.file.index())
-                .internal_context(
-                    "internal error: dynamic-symbol cache slot references missing input file",
-                )?
-                .push(SymbolSlot::new(
-                    r.sym,
-                    DynamicSymbolId::from_usize_unchecked(dynsyms.len()),
-                ));
-        }
-        dynsyms.push(Sym {
+        let defined = match g.def {
+            Definition::Section(r) => Some(r),
+            _ => None,
+        };
+        let sym = Sym {
             st_name: name_off.get(),
             st_info,
             st_other,
             st_shndx: shndx,
             st_value: value,
             st_size: size,
-        });
-    }
-    for alias in aliases {
-        if alias.index.index() != dynsyms.len() {
-            return Err(bald_error::internal(
-                "internal error: dynamic-symbol alias index is out of order",
-            ));
-        }
-        dynsyms.push(alias_symbol(alias, &dynamic, bss_shndx)?);
+        };
+        Ok((sym, defined))
+    };
+    // Fill runs of the table in parallel. The hashed exports are ordered by
+    // .gnu.hash bucket, so consecutive entries reach unrelated globals and
+    // input symbols: one thread walking half a million of them was a chain
+    // of cache misses longer than the rest of the dynamic-section writers.
+    const RUN: usize = 4096;
+    // .dynsym: null entry, then imports. Canonical-PLT functions are UNDEF
+    // with st_value = their PLT entry; COPY symbols are defined at the copy.
+    let mut dynsyms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed(); total];
+    let runs: Vec<Vec<(InputSymbolId, DynamicSymbolId)>> = dynsyms[1..]
+        .par_chunks_mut(RUN)
+        .enumerate()
+        .map(|(run, chunk)| -> Result<_> {
+            let start = 1 + run * RUN;
+            let mut alias = aliases.partition_point(|alias| alias.index.index() < start);
+            let mut global = start - 1 - alias;
+            let mut slots = Vec::new();
+            for (index, slot) in (start..).zip(chunk) {
+                if let Some(next) = aliases
+                    .get(alias)
+                    .filter(|next| next.index.index() == index)
+                {
+                    *slot = alias_symbol(next, &dynamic, bss_shndx)?;
+                    alias += 1;
+                    continue;
+                }
+                let (sym, defined) =
+                    entry(dynamic.dynsyms[global], dynamic.dynsym_name_offs[global])?;
+                global += 1;
+                *slot = sym;
+                if recording && let Some(defined) = defined {
+                    slots.push((defined, DynamicSymbolId::from_usize_unchecked(index)));
+                }
+            }
+            Ok(slots)
+        })
+        .collect::<Result<_>>()?;
+    for (defined, index) in runs.into_iter().flatten() {
+        dynsym_slots
+            .get_mut(defined.file.index())
+            .internal_context(
+                "internal error: dynamic-symbol cache slot references missing input file",
+            )?
+            .push(SymbolSlot::new(defined.sym, index));
     }
     let narrowed_dynsyms: Vec<Sym32>;
     let bytes: &[u8] = if layout.arch.is_32bit() {
@@ -299,8 +343,8 @@ pub fn write_symbols<'link>(
     if let Some(range) = output_ranges.interp {
         out[range].copy_from_slice(interp_path.as_bytes());
     }
-    out[output_ranges.dynstr].copy_from_slice(dynamic.dynstr);
-    out[output_ranges.dynsym].copy_from_slice(bytes);
+    par_copy(&mut out[output_ranges.dynstr], dynamic.dynstr);
+    par_copy(&mut out[output_ranges.dynsym], bytes);
     if recording {
         cache::record_dynsym_base(cache_session, output_ranges.dynsym_offset);
         for (i, slots) in dynsym_slots.into_iter().enumerate() {
@@ -310,6 +354,15 @@ pub fn write_symbols<'link>(
         }
     }
     Ok(dynsyms)
+}
+
+/// Copy a multi-MiB table (half a million exports' names) on every thread.
+fn par_copy(destination: &mut [u8], source: &[u8]) {
+    const CHUNK: usize = 1 << 20;
+    assert_eq!(destination.len(), source.len());
+    (destination.par_chunks_mut(CHUNK))
+        .zip(source.par_chunks(CHUNK))
+        .for_each(|(to, from)| to.copy_from_slice(from));
 }
 
 /// A DSO-side alias of a copy-relocated symbol, exported at the copy.

@@ -9,6 +9,8 @@
 use bald_elf_hash::{GnuHashShape, elf_hash_cstr, gnu_hash_cstr};
 use bald_input_types::{DynamicSymbolId, GlobalId};
 use bald_layout_types::{CopyAlias, DynStringOffset, DynamicSymbolHash, DynsymMap};
+use bald_parallel_write::SharedMut;
+use rayon::prelude::*;
 
 /// The positional tables over `.dynsym`, which index `i` reaches as
 /// `dynsyms[i - 1]` for its first `dynsyms.len()` symbols and as an alias
@@ -65,67 +67,189 @@ pub fn order(tables: DynsymTables<'_>, gnu_hash_emitted: bool, sysv_hash_emitted
                 gnu_hash_cstr(name),
             ))
         };
-        *hashes = (name_offsets.iter().copied())
-            .chain(aliases.iter().map(|alias| alias.name))
+        *hashes = (name_offsets.par_iter().copied())
+            .chain(aliases.par_iter().map(|alias| alias.name))
             .map(name_hashes)
             .collect();
     }
-    let buckets: Vec<u32> = (0..hashed)
-        .map(|position| hashes[first + position].gnu % shape.nbucket)
+    let buckets: Vec<u32> = hashes[first..first + hashed]
+        .par_iter()
+        .map(|hash| hash.gnu % shape.nbucket)
         .collect();
     if buckets.is_sorted() {
         return;
     }
-    // A counting sort by bucket: stable, and linear where a comparison
-    // sort of a large export table cost more than the rest of this pass.
-    let mut starts = vec![0u32; shape.nbucket as usize + 1];
-    for &bucket in &buckets {
-        starts[bucket as usize + 1] += 1;
-    }
-    for bucket in 0..shape.nbucket as usize {
-        starts[bucket + 1] += starts[bucket];
-    }
-    let mut entries = vec![0u32; hashed];
-    for (position, &bucket) in buckets.iter().enumerate() {
-        let slot = &mut starts[bucket as usize];
-        entries[*slot as usize] = position as u32;
-        *slot += 1;
-    }
+    let entries = bucket_order(&buckets, shape.nbucket);
 
+    // Renumber and gather every table in the new order. An export table of
+    // half a million names made this a serial chain of cache misses on
+    // layout's critical path; each slot depends only on `entries`.
     let tail_globals = globals - first;
-    let old_globals = dynsyms.split_off(first);
-    let old_names = name_offsets.split_off(first);
-    let old_hashes = if hashes.is_empty() {
-        Vec::new()
-    } else {
-        hashes.split_off(first)
-    };
-    let old_versym = if versym.is_empty() {
-        Vec::new()
-    } else {
-        versym.split_off(first + 1)
-    };
+    let index_of = |k: usize| DynamicSymbolId::from_usize_unchecked(first + 1 + k);
+    match map.dense_mut() {
+        Some(dense) => {
+            let dense = SharedMut::new(dense);
+            entries.par_iter().enumerate().for_each(|(k, &position)| {
+                if let Some(&global) = old_global(dynsyms, first, tail_globals, position) {
+                    assert!(global.index() < dense.len());
+                    // SAFETY: in bounds (checked above), and `.dynsym`
+                    // lists each global once, so no two writers share a slot.
+                    unsafe { dense.write(global.index(), index_of(k)) };
+                }
+            });
+        }
+        None => {
+            for (k, &position) in entries.iter().enumerate() {
+                if let Some(&global) = old_global(dynsyms, first, tail_globals, position) {
+                    map.insert(global, index_of(k));
+                }
+            }
+        }
+    }
+    permute(hashes, first, &entries);
+    if !versym.is_empty() {
+        permute(versym, first + 1, &entries);
+    }
+    if aliases.is_empty() {
+        // Every hashed symbol is a global: permute their tails directly.
+        permute(dynsyms, first, &entries);
+        permute(name_offsets, first, &entries);
+        return;
+    }
+    // A few copy aliases sit among the globals: take them out of the order,
+    // then permute the globals' tails by what remains.
     let old_aliases = aliases.to_vec();
-    let mut next_alias = 0;
+    let mut moved = aliases.iter_mut();
+    let mut global_entries = Vec::with_capacity(tail_globals);
     for (k, &position) in entries.iter().enumerate() {
-        let position = position as usize;
-        let index = DynamicSymbolId::from_usize_unchecked(first + 1 + k);
-        if position < tail_globals {
-            let global = old_globals[position];
-            map.insert(global, index);
-            dynsyms.push(global);
-            name_offsets.push(old_names[position]);
-        } else {
-            let mut alias = old_aliases[position - tail_globals];
-            alias.index = index;
-            aliases[next_alias] = alias;
-            next_alias += 1;
+        if (position as usize) < tail_globals {
+            global_entries.push(position);
+        } else if let Some(alias) = moved.next() {
+            *alias = old_aliases[position as usize - tail_globals];
+            alias.index = index_of(k);
         }
-        if !old_hashes.is_empty() {
-            hashes.push(old_hashes[position]);
+    }
+    permute(dynsyms, first, &global_entries);
+    permute(name_offsets, first, &global_entries);
+}
+
+/// Reorder `table` from `start` so that slot `start + k` holds the old
+/// `table[start + entries[k]]`, in one parallel pass.
+fn permute<T: Copy + Send + Sync>(table: &mut Vec<T>, start: usize, entries: &[u32]) {
+    let old = &*table;
+    let mut new = Vec::new();
+    (0..old.len())
+        .into_par_iter()
+        .with_min_len(4096)
+        .map(
+            |i| match i.checked_sub(start).and_then(|k| entries.get(k)) {
+                Some(&position) => old[start + position as usize],
+                None => old[i],
+            },
+        )
+        .collect_into_vec(&mut new);
+    *table = new;
+}
+
+/// The global at hashed-tail `position` before the reorder, unless the
+/// position is a copy alias.
+fn old_global(
+    dynsyms: &[GlobalId],
+    first: usize,
+    tail_globals: usize,
+    position: u32,
+) -> Option<&GlobalId> {
+    ((position as usize) < tail_globals).then(|| &dynsyms[first + position as usize])
+}
+
+/// The positions `0..buckets.len()` stably sorted by bucket, linear in
+/// their number: a counting sort over coarse bucket groups, in parallel
+/// over runs of positions, then one by bucket within each group.
+fn bucket_order(buckets: &[u32], nbucket: u32) -> Vec<u32> {
+    const GROUP_BITS: u32 = 8;
+    const RUN: usize = 1 << 14;
+    let bucket_bits = u32::BITS - nbucket.saturating_sub(1).leading_zeros();
+    let shift = bucket_bits.saturating_sub(GROUP_BITS);
+    let groups = (nbucket.saturating_sub(1) >> shift) as usize + 1;
+    // Each run's count per group, turned into where its first entry goes:
+    // group-major, then run order, so the scatter below is stable.
+    let mut cursors: Vec<Vec<u32>> = (buckets.par_chunks(RUN))
+        .map(|run| {
+            let mut counts = vec![0u32; groups];
+            for &bucket in run {
+                counts[(bucket >> shift) as usize] += 1;
+            }
+            counts
+        })
+        .collect();
+    let mut group_ends = Vec::with_capacity(groups);
+    let mut next = 0u32;
+    for group in 0..groups {
+        for run in &mut cursors {
+            let count = run[group];
+            run[group] = next;
+            next += count;
         }
-        if !old_versym.is_empty() {
-            versym.push(old_versym[position]);
+        group_ends.push(next as usize);
+    }
+    let mut grouped = vec![0u32; buckets.len()];
+    let out = SharedMut::new(&mut grouped);
+    (buckets.par_chunks(RUN).zip(&mut cursors).enumerate()).for_each(|(index, (run, cursor))| {
+        for (offset, &bucket) in run.iter().enumerate() {
+            let slot = &mut cursor[(bucket >> shift) as usize];
+            assert!((*slot as usize) < out.len());
+            // SAFETY: in bounds (checked above); the prefix sums give each
+            // run its own slots in every group.
+            unsafe { out.write(*slot as usize, (index * RUN + offset) as u32) };
+            *slot += 1;
+        }
+    });
+    // Within a group positions ascend; order them by bucket, stably.
+    let mut slices = Vec::with_capacity(groups);
+    let mut rest = grouped.as_mut_slice();
+    let mut start = 0;
+    for &end in &group_ends {
+        let (group, tail) = rest.split_at_mut(end - start);
+        slices.push(group);
+        rest = tail;
+        start = end;
+    }
+    (slices.into_par_iter().enumerate()).for_each(|(group, positions)| {
+        let base = (group as u32) << shift;
+        let mut starts = vec![0u32; (1usize << shift) + 1];
+        for &position in positions.iter() {
+            starts[(buckets[position as usize] - base) as usize + 1] += 1;
+        }
+        for bucket in 1..starts.len() {
+            starts[bucket] += starts[bucket - 1];
+        }
+        let old = positions.to_vec();
+        for position in old {
+            let slot = &mut starts[(buckets[position as usize] - base) as usize];
+            positions[*slot as usize] = position;
+            *slot += 1;
+        }
+    });
+    grouped
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn bucket_order_is_a_stable_sort_by_bucket() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        for (count, nbucket) in [(0, 1), (7, 1), (40, 10), (5000, 1250), (100_000, 25_000)] {
+            let buckets: Vec<u32> = (0..count)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    (state % u64::from(nbucket)) as u32
+                })
+                .collect();
+            let mut expected: Vec<u32> = (0..count as u32).collect();
+            expected.sort_by_key(|&position| buckets[position as usize]);
+            assert_eq!(super::bucket_order(&buckets, nbucket), expected);
         }
     }
 }

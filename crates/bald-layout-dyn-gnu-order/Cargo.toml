@@ -7,6 +7,8 @@ edition.workspace = true
 bald-elf-hash = { path = "../bald-elf-hash" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-parallel-write = { path = "../bald-parallel-write" }
+rayon.workspace = true
 
 [lints]
 workspace = true

@@ -2609,6 +2609,8 @@ dependencies = [
  "bald-elf-hash",
  "bald-input-types",
  "bald-layout-types",
+ "bald-parallel-write",
+ "rayon",
 ]
 
 [[package]]
@@ -4997,6 +4999,7 @@ dependencies = [
  "bald-layout-types",
  "bald-resolve-types",
  "bytemuck",
+ "rayon",
  "rustc-hash",
 ]
 

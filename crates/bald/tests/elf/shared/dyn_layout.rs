@@ -275,7 +275,9 @@ fn gnu_hash_spreads_exports_over_buckets_and_finds_them_all() {
         "#include <dlfcn.h>\n#include <stdio.h>\n#include <stdlib.h>\n\
          extern char **environ;\nint exe_sym(void) { return 7; }\n",
     );
-    for i in 0..64 {
+    // Enough exports that .dynsym is written in several parallel runs, with
+    // the copy aliases inside one of them.
+    for i in 0..9000 {
         main.push_str(&format!("int exe_{i}(void) {{ return {i}; }}\n"));
     }
     main.push_str(
@@ -285,7 +287,10 @@ fn gnu_hash_spreads_exports_over_buckets_and_finds_them_all() {
          int (*f)(void) = (int (*)(void))dlsym(h, name);\n    if (!f || f() != i) return 2;\n  }\n\
          if (dlsym(h, \"sym_400\") || dlsym(h, \"nosuch\")) return 3;\n\
          void *self = dlopen(0, RTLD_NOW);\n\
-         if (!dlsym(self, \"exe_sym\") || !dlsym(self, \"exe_63\") || !dlsym(self, \"__environ\")) return 4;\n\
+         if (!dlsym(self, \"exe_sym\") || !dlsym(self, \"__environ\")) return 4;\n\
+         for (int i = 0; i < 9000; i++) {\n\
+         snprintf(name, sizeof name, \"exe_%d\", i);\n\
+         int (*f)(void) = (int (*)(void))dlsym(self, name);\n    if (!f || f() != i) return 6;\n  }\n\
          setenv(\"FOO\", \"bar\", 1);\n  return environ[0] && getenv(\"FOO\") ? 0 : 5;\n}\n",
     );
     write(&t, "main.c", &main);

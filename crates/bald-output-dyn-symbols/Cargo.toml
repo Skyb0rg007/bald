@@ -17,6 +17,7 @@ bald-input-cache-types = { path = "../bald-input-cache-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
+rayon.workspace = true
 rustc-hash.workspace = true
 
 [lints]

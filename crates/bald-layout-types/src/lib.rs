@@ -557,6 +557,15 @@ impl DynsymMap {
         *self = Self::Dense(vec![DynamicSymbolId::from_u32(0); globals]);
     }
 
+    /// The dense table, indexed by global, for writers that fill it in
+    /// parallel.
+    pub fn dense_mut(&mut self) -> Option<&mut [DynamicSymbolId]> {
+        match self {
+            Self::Sparse(_) => None,
+            Self::Dense(map) => Some(map),
+        }
+    }
+
     pub fn insert(&mut self, global: GlobalId, dynamic: DynamicSymbolId) {
         match self {
             Self::Sparse(map) => {
