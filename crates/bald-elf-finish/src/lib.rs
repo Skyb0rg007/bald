@@ -201,6 +201,18 @@ pub fn finish_link_expanded<'link>(
     })?;
     let arch = opts.target.arch;
     let e_flags = opts.target.e_flags;
+    // ld computes `--defsym x=-4` in 64 bits and writes an ELF32 value
+    // truncated, 0xfffffffc, as it does a script's.
+    let defsyms: Vec<(String, u64)> = (args.elf.dynamic.defsyms.iter())
+        .map(|(name, value)| {
+            let value = if arch.is_32bit() {
+                value & u64::from(u32::MAX)
+            } else {
+                *value
+            };
+            (name.clone(), value)
+        })
+        .collect();
     // ELFv1's DT_INIT and DT_FINI name descriptors, not sections.
     let v1_roots: Vec<String> = if arch == bald_elf::Arch::Ppc64V1 {
         [&args.common.init, &args.elf.linking.fini]
@@ -224,7 +236,7 @@ pub fn finish_link_expanded<'link>(
                 shared: args.elf.output_kind.is_shared() || args.elf.output_kind.is_relocatable(),
                 relocatable: args.elf.output_kind.is_relocatable(),
                 allow_multiple_definitions: args.common.allow_multiple_def,
-                defsyms: &args.elf.dynamic.defsyms,
+                defsyms: &defsyms,
                 defsym_aliases: &args.elf.dynamic.defsym_aliases,
                 no_undefined: args.elf.linking.no_undefined,
                 unresolved: args.elf.linking.unresolved,

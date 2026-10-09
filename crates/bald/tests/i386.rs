@@ -1774,3 +1774,39 @@ fn i386_pc_relative_calls_wrap_around_the_address_space() {
     assert!(out.status.success());
     assert_eq!(run(&exe).status.code(), Some(0));
 }
+
+/// `--defsym x=-4` is 0xfffffffc in an ELF32 output, as with ld: the value
+/// computed in 64 bits, written truncated, in the symbol and in a word.
+#[test]
+fn i386_negative_defsym_wraps_to_32_bits() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    let t = T::new();
+    let src = t.path("defsym.s");
+    std::fs::write(
+        &src,
+        ".globl _start\n_start: ret\n.data\n.globl word\nword: .long x\n",
+    )
+    .expect("write");
+    let obj = t.path("defsym.o");
+    object32(&src, &obj, &[]);
+    let exe = t.path("defsym");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-m", "elf_i386", "--defsym", "x=-4", "-o"])
+        .arg(&exe)
+        .arg(&obj)
+        .output()
+        .expect("run bald");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(sym_addr(&exe, "x"), 0xffff_fffc);
+    assert_eq!(
+        read_at_va(&exe, sym_addr(&exe, "word"), 4),
+        [0xfc, 0xff, 0xff, 0xff]
+    );
+}
