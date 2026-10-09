@@ -1,0 +1,41 @@
+//! Instruction and data fields in an ABI's byte order.
+
+use crate::Abi;
+
+// Fields in the ABI's byte order. A 16-bit field's relocation names the
+// halfword itself — the instruction's first in little-endian, its second in
+// big-endian — so a rewrite of the whole instruction starts at `insn(off)`.
+#[inline(always)]
+pub fn read16<A: Abi>(b: &[u8], o: usize) -> u16 {
+    A::get16(&b[o..o + 2])
+}
+#[inline(always)]
+pub fn write16<A: Abi>(b: &mut [u8], o: usize, v: u16) {
+    A::put16(&mut b[o..o + 2], v);
+}
+#[inline(always)]
+pub fn read32<A: Abi>(b: &[u8], o: usize) -> u32 {
+    A::get32(&b[o..o + 4])
+}
+#[inline(always)]
+pub fn write32<A: Abi>(b: &mut [u8], o: usize, v: u32) {
+    A::put32(&mut b[o..o + 4], v);
+}
+#[inline(always)]
+pub fn write64<A: Abi>(b: &mut [u8], o: usize, v: i64) {
+    A::put64(&mut b[o..o + 8], v as u64);
+}
+/// Replace the bits of the instruction at `o` that `mask` selects.
+pub fn patch<A: Abi>(b: &mut [u8], o: usize, mask: u32, v: u32) {
+    write32::<A>(b, o, (read32::<A>(b, o) & !mask) | (v & mask));
+}
+/// The instruction a 16-bit field at `off` belongs to.
+#[inline(always)]
+pub const fn insn(off: usize) -> usize {
+    off & !3
+}
+/// Store a DS-form displacement, keeping the two low bits that select the
+/// instruction.
+pub fn write_ds<A: Abi>(b: &mut [u8], o: usize, v: u64) {
+    write16::<A>(b, o, (read16::<A>(b, o) & 3) | (v as u16 & 0xfffc));
+}

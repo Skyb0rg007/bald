@@ -27,9 +27,11 @@ use bald_elf_ppc64::{
     R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_TLS, ha, hi, lo, tls_d_form,
 };
 use bald_layout_types::GotEntry;
-use bald_reloc_scan_ppc64::TlsForm;
+use bald_reloc_scan_ppc64::{MarkerSite, TlsForm, marker_site};
 
-use crate::{Section, insn, put34, read32, write_ds, write16, write32};
+use bald_elf_ppc64::field::{insn, read32, write_ds, write16, write32};
+
+use crate::{Section, put34};
 
 const ADDIS_R3_R13: u32 = 0x3c6d_0000;
 const ADDI_R3_R3: u32 = 0x3863_0000;
@@ -102,7 +104,7 @@ pub(crate) fn general_dynamic<A: Abi>(
 }
 
 /// The marked `bl __tls_get_addr(x@tlsgd)` of a rewritten sequence.
-pub(crate) fn gd_call<A: Abi>(
+fn gd_call<A: Abi>(
     s: &Section<'_, '_>,
     dst: &mut [u8],
     rela: &Rela,
@@ -122,6 +124,35 @@ pub(crate) fn gd_call<A: Abi>(
             let v = s.value_of(rela, sym)? - s.tp;
             write32::<A>(dst, insn, NOP);
             write32::<A>(dst, insn + 4, ADDI_R3_R3 | u32::from(lo(v as u64)));
+        }
+    }
+    Ok(())
+}
+
+/// The instruction a general-dynamic (`gd`: its rewritten form) or
+/// local-dynamic marker `relas[at]` names, in a sequence being rewritten:
+/// the call, or an instruction of an inline PLT call to `__tls_get_addr`
+/// before its `bctrl` (the `addis`, `ld` or `mtctr`, or a Power10 `pld` of
+/// the PLT slot, both its words), which becomes a `nop`.
+#[inline(never)]
+pub(crate) fn marker<A: Abi>(
+    s: &Section<'_, '_>,
+    dst: &mut [u8],
+    relas: &[Rela],
+    at: usize,
+    sym: usize,
+    gd: Option<TlsForm>,
+) -> Result<()> {
+    let rela = &relas[at];
+    match (marker_site(relas, at), gd) {
+        (MarkerSite::Call { pcrel }, Some(form)) => gd_call::<A>(s, dst, rela, sym, form, pcrel)?,
+        (MarkerSite::Call { pcrel }, None) => ld_call::<A>(dst, rela, pcrel),
+        (MarkerSite::InlinePlt { prefixed }, _) => {
+            let insn = insn(rela.r_offset as usize);
+            write32::<A>(dst, insn, NOP);
+            if prefixed {
+                write32::<A>(dst, insn + 4, NOP);
+            }
         }
     }
     Ok(())
@@ -155,7 +186,7 @@ pub(crate) fn local_dynamic<A: Abi>(
 }
 
 /// The marked `bl __tls_get_addr(x@tlsld)` of a rewritten sequence.
-pub(crate) fn ld_call<A: Abi>(dst: &mut [u8], rela: &Rela, pcrel: bool) {
+fn ld_call<A: Abi>(dst: &mut [u8], rela: &Rela, pcrel: bool) {
     let insn = insn(rela.r_offset as usize);
     write32::<A>(dst, insn, NOP);
     if !pcrel {

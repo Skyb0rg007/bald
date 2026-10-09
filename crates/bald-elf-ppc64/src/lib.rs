@@ -6,6 +6,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod field;
+
 /// One ppc64 ABI and the byte order it comes in: ELFv2 is little-endian and
 /// ELFv1 big-endian, as every Linux distribution ships them. The writers
 /// are generic over it, so neither pays for the other's tests.

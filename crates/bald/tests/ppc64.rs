@@ -457,6 +457,49 @@ fn tls_models_run_in_libraries_and_are_rewritten_in_executables() {
     }
 }
 
+/// General- and local-dynamic calls through an inline PLT (`-fno-plt`,
+/// `-mlongcall`) carry their marker on every instruction of the sequence.
+/// As in GNU ld, the `addis`/`ld`/`mtctr` (or Power10 `pld`/`mtctr`) become
+/// nops and only the `bctrl` takes the call's rewrite.
+#[test]
+fn tls_calls_through_an_inline_plt_are_rewritten_in_executables() {
+    let Some(p) = setup() else { return };
+    let tls = p.write(
+        "tlsplt.c",
+        "__thread int gd_v = 7;\nstatic __thread int ld_v = 3;\n\
+         int get_gd(void) { return gd_v; }\nint get_ld(void) { return ld_v++; }\n",
+    );
+    let main = p.write(
+        "tlspltmain.c",
+        "#include <stdio.h>\nint get_gd(void); int get_ld(void);\n\
+         int main(void) { int a = get_gd(); int b = get_ld(); int c = get_ld();\n\
+         printf(\"%d %d %d\\n\", a, b, c); return 0; }\n",
+    );
+    let main = p.object(&main, &[]);
+    let mut models = vec![("toc", &["-fPIC", "-fno-plt"][..])];
+    if p.power10 {
+        models.push(("p10", &["-fPIC", "-fno-plt", "-mcpu=power10"][..]));
+    }
+    for (model, flags) in models {
+        let src = p.write(
+            &format!("tlsplt_{model}.c"),
+            &std::fs::read_to_string(&tls).unwrap(),
+        );
+        let obj = p.object(&src, flags);
+        let relocations = tool("powerpc64le-linux-gnu-objdump", &["-r"], &obj);
+        assert!(relocations.contains("R_PPC64_PLTCALL"), "{relocations}");
+        for link in ["-static", "-pie"] {
+            let exe = p.build(
+                &format!("tlsplt_{model}{link}"),
+                GCC,
+                &[link],
+                &[&main, &obj],
+            );
+            p.expect(&exe, "7 3 4");
+        }
+    }
+}
+
 const IFUNC: &str = include_str!("fixtures/glibc/ifunc.c");
 
 /// IFUNCs: called directly, through a data pointer and through a local

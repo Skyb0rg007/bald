@@ -122,17 +122,43 @@ pub fn marker_insn(r_offset: u64) -> u64 {
     r_offset & !3
 }
 
-/// Is the general- or local-dynamic call marked by `relas[at]` a Power10
-/// one? Its rewrite is a single instruction, since no TOC-restoring `nop`
-/// follows it. GNU as puts the marker on the `bl` and pairs it with
-/// `R_PPC64_REL24_NOTOC`; lld's convention is a marker one byte further on.
-pub fn pcrel_marker(relas: &[Rela], at: usize) -> bool {
+/// What a general- or local-dynamic marker at `relas[at]` sits on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkerSite {
+    /// The call: a `bl` (`R_PPC64_REL24*`) or an inline PLT call's `bctrl`
+    /// (`R_PPC64_PLTCALL*`). A Power10 one is rewritten as a single
+    /// instruction, since no TOC-restoring instruction follows it.
+    Call { pcrel: bool },
+    /// An instruction of an inline PLT sequence (`-fno-plt`, `-mlongcall`)
+    /// before its `bctrl`: the `addis`/`ld` or `pld` of the PLT slot, or the
+    /// `mtctr`. A rewritten sequence makes it a `nop` (two for a prefixed
+    /// `pld`), as GNU ld does.
+    InlinePlt { prefixed: bool },
+}
+
+/// Classify the instruction `relas[at]`, a TLS marker, names by the other
+/// relocations at the same instruction. GNU as puts a Power10 marker on the
+/// `bl` and pairs it with `R_PPC64_REL24_NOTOC`; lld's convention is a
+/// marker one byte further on.
+pub fn marker_site(relas: &[Rela], at: usize) -> MarkerSite {
     let insn = marker_insn(relas[at].r_offset);
-    relas[at].r_offset & 3 == 1
-        || relas[at + 1..]
-            .iter()
-            .take_while(|rela| marker_insn(rela.r_offset) == insn)
-            .any(|rela| rela.rtype() == R_PPC64_REL24_NOTOC)
+    let same = |rela: &&Rela| marker_insn(rela.r_offset) == insn;
+    let before = relas[..at].iter().rev().take_while(same);
+    let mut pcrel = relas[at].r_offset & 3 == 1;
+    for rela in relas[at + 1..].iter().take_while(same).chain(before) {
+        match rela.rtype() {
+            R_PPC64_PLT16_HA | R_PPC64_PLT16_HI | R_PPC64_PLT16_LO | R_PPC64_PLT16_LO_DS
+            | R_PPC64_PLTSEQ | R_PPC64_PLTSEQ_NOTOC => {
+                return MarkerSite::InlinePlt { prefixed: false };
+            }
+            R_PPC64_PLT_PCREL34 | R_PPC64_PLT_PCREL34_NOTOC => {
+                return MarkerSite::InlinePlt { prefixed: true };
+            }
+            R_PPC64_REL24_NOTOC | R_PPC64_PLTCALL_NOTOC => pcrel = true,
+            _ => {}
+        }
+    }
+    MarkerSite::Call { pcrel }
 }
 
 /// Absolute or PC-relative forms that materialize a symbol's address in the

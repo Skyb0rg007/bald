@@ -20,6 +20,7 @@ mod tls;
 use anyhow::{Result, bail};
 use bald_elf::Arch;
 use bald_elf_abi::Rela;
+use bald_elf_ppc64::field::{patch, read32, write_ds, write16, write32, write64};
 use bald_elf_ppc64::{
     Abi, DTP_OFFSET, NOP, R_PPC64_ADDR14, R_PPC64_ADDR14_BRNTAKEN, R_PPC64_ADDR14_BRTAKEN,
     R_PPC64_ADDR16, R_PPC64_ADDR16_DS, R_PPC64_ADDR16_HA, R_PPC64_ADDR16_HI, R_PPC64_ADDR16_HIGH,
@@ -56,47 +57,9 @@ use bald_ppc64_calls::Calls;
 use bald_reloc::got_target;
 use bald_reloc_scan::GF_INTERPOSABLE;
 use bald_reloc_scan_ppc64::{
-    TlsForm, gd_form, ie_form, ld_form, marker_insn, pcrel_marker, section_has_tls_markers,
+    TlsForm, gd_form, ie_form, ld_form, marker_insn, section_has_tls_markers,
 };
 use bald_resolve_types::{Definition, Resolution};
-
-// Fields in the ABI's byte order. A 16-bit field's relocation names the
-// halfword itself — the instruction's first in little-endian, its second in
-// big-endian — so a rewrite of the whole instruction starts at `insn(off)`.
-#[inline(always)]
-fn read16<A: Abi>(b: &[u8], o: usize) -> u16 {
-    A::get16(&b[o..o + 2])
-}
-#[inline(always)]
-pub(crate) fn write16<A: Abi>(b: &mut [u8], o: usize, v: u16) {
-    A::put16(&mut b[o..o + 2], v);
-}
-#[inline(always)]
-pub(crate) fn read32<A: Abi>(b: &[u8], o: usize) -> u32 {
-    A::get32(&b[o..o + 4])
-}
-#[inline(always)]
-pub(crate) fn write32<A: Abi>(b: &mut [u8], o: usize, v: u32) {
-    A::put32(&mut b[o..o + 4], v);
-}
-#[inline(always)]
-fn write64<A: Abi>(b: &mut [u8], o: usize, v: i64) {
-    A::put64(&mut b[o..o + 8], v as u64);
-}
-/// Replace the bits of the instruction at `o` that `mask` selects.
-fn patch<A: Abi>(b: &mut [u8], o: usize, mask: u32, v: u32) {
-    write32::<A>(b, o, (read32::<A>(b, o) & !mask) | (v & mask));
-}
-/// The instruction a 16-bit field at `off` belongs to.
-#[inline(always)]
-pub(crate) const fn insn(off: usize) -> usize {
-    off & !3
-}
-/// Store a DS-form displacement, keeping the two low bits that select the
-/// instruction.
-pub(crate) fn write_ds<A: Abi>(b: &mut [u8], o: usize, v: u64) {
-    write16::<A>(b, o, (read16::<A>(b, o) & 3) | (v as u16 & 0xfffc));
-}
 
 /// Per-section facts every relocation reads.
 pub(crate) struct Section<'a, 'link> {
@@ -435,6 +398,14 @@ fn apply_in<'link, A: Abi>(
                 let v = s.value_of(rela, sym)? - p;
                 put34::<A>(&s, dst, off, v, rtype, sym)?;
             }
+            // An inline PLT call a TLS rewrite replaced.
+            R_PPC64_PLT16_HA
+            | R_PPC64_PLT16_HI
+            | R_PPC64_PLT16_LO
+            | R_PPC64_PLT16_LO_DS
+            | R_PPC64_PLT_PCREL34
+            | R_PPC64_PLT_PCREL34_NOTOC
+                if relaxed_call == Some(insn as u64) => {}
             R_PPC64_GOT_PCREL34 | R_PPC64_PLT_PCREL34 | R_PPC64_PLT_PCREL34_NOTOC => {
                 let v = s.slot(sym, GotEntry::Addr)? + rela.r_addend - p;
                 put34::<A>(&s, dst, off, v, rtype, sym)?;
@@ -468,13 +439,13 @@ fn apply_in<'link, A: Abi>(
                 let form = gd_form(layout.shared, s.interposable(sym), markers());
                 if form != TlsForm::Keep {
                     relaxed_call = Some(insn as u64);
-                    tls::gd_call::<A>(&s, dst, rela, sym, form, pcrel_marker(relas, index))?;
+                    tls::marker::<A>(&s, dst, relas, index, sym, Some(form))?;
                 }
             }
             R_PPC64_TLSLD => {
                 if ld_form(layout.shared, markers()) != TlsForm::Keep {
                     relaxed_call = Some(insn as u64);
-                    tls::ld_call::<A>(dst, rela, pcrel_marker(relas, index));
+                    tls::marker::<A>(&s, dst, relas, index, sym, None)?;
                 }
             }
             R_PPC64_GOT_TPREL16_HA
