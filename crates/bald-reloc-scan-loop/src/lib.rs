@@ -373,7 +373,18 @@ pub fn scan_eh_frame(
     field: impl Fn(u32) -> EhField,
 ) -> Result<()> {
     let relas = cx.obj.relas_for(shndx)?;
+    let pic = cx.common.pic;
     for (index, rela) in relas.iter().enumerate() {
+        // Most of these name a local section (an FDE's function), which
+        // needs nothing unless a PIC image would have to relocate it.
+        let local = cx.global(SymbolId::from_u32(rela.sym()).index()).is_none();
+        if local && !pic {
+            continue;
+        }
+        let field = field(rela.rtype());
+        if field == EhField::Other || (local && field != EhField::Absolute) {
+            continue;
+        }
         let site = Site {
             cx,
             shndx,
@@ -382,10 +393,10 @@ pub fn scan_eh_frame(
             rela,
             alloc: true,
         };
-        match field(rela.rtype()) {
-            EhField::Absolute => out.absolute_field(&site, cx.common.pic, name)?,
-            EhField::PcRelative => out.pc_relative(&site, name)?,
-            EhField::Other => {}
+        if field == EhField::Absolute {
+            out.absolute_field(&site, pic, name)?;
+        } else {
+            out.pc_relative(&site, name)?;
         }
     }
     Ok(())
