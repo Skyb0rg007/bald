@@ -3,13 +3,14 @@
 use anyhow::Result;
 
 use bald_elf::{
-    R_386_GOT32, R_386_GOT32X, R_386_SIZE32, R_386_TLS_GD, R_386_TLS_GD_32, R_386_TLS_GOTIE,
-    R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32, R_AARCH64_ADR_GOT_PAGE,
-    R_AARCH64_CALL26, R_AARCH64_JUMP26, R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15,
-    R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL,
-    R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21,
-    R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC, R_AARCH64_TLSGD_MOVW_G1,
-    R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
+    R_386_GOT32, R_386_GOT32X, R_386_PLT32, R_386_SIZE32, R_386_TLS_GD, R_386_TLS_GD_32,
+    R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32,
+    R_AARCH64_ADR_GOT_PAGE, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_AARCH64_LD64_GOT_LO12_NC,
+    R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21,
+    R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC,
+    R_AARCH64_TLSGD_ADR_PAGE21, R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC,
+    R_AARCH64_TLSGD_MOVW_G1, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
+    R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
 };
 use bald_elf_abi::Rela;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
@@ -208,9 +209,17 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
             global,
             input.symbol,
         );
+    // A call to a preemptible export of this library goes through its PLT
+    // entry, where the loader can interpose it.
+    let plt = (input.rtype == R_386_PLT32)
+        .then(|| input.shared_dyn.zip(global))
+        .flatten()
+        .and_then(|(dynamic, global)| dynamic.preemptible_plt(input.layout.outsecs, global));
     // A SIZE relocation's S is the symbol's size.
     let symbol = if symbolic {
         0
+    } else if let Some(plt) = plt {
+        plt as i64
     } else if input.rtype == R_386_SIZE32 {
         let section = input.job.section.section().index();
         (input.layout)

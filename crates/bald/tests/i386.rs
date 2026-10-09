@@ -1439,3 +1439,50 @@ fn i386_debug_sections_take_pc_relative_words_in_pic_output() {
         assert_eq!(words(&bald), words(&ld), "{kind}");
     }
 }
+
+/// A library's `call interp@PLT` to its own default-visibility export goes
+/// through the PLT, so the program's definition interposes it; under
+/// -Bsymbolic it binds to the library's.
+#[test]
+#[cfg(unix)]
+fn i386_calls_to_preemptible_exports_go_through_the_plt() {
+    if !tools() || glibc32().is_none() {
+        eprintln!("skipping: needs 32-bit x86 glibc");
+        return;
+    }
+    let t = T::new();
+    let src = t.path("interp.c");
+    std::fs::write(
+        &src,
+        "int interp(void) { return 1; }\nint callinterp(void) { return interp(); }\n",
+    )
+    .expect("write");
+    let obj = t.path("interp.o");
+    object32(&src, &obj, &["-O1", "-fPIC"]);
+    for (options, expected) in [(&[][..], 2), (&["-Bsymbolic"][..], 1)] {
+        let lib = t.path("libinterp.so");
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", "elf_i386", "-shared", "-o"])
+            .arg(&lib)
+            .args(options)
+            .arg(&obj)
+            .output()
+            .expect("run bald");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let exe = driver_with_bald(
+            &t,
+            "gcc",
+            "interpmain.c",
+            "int interp(void) { return 2; }\nint callinterp(void);\n\
+             int main(void) { return callinterp(); }\n",
+            &["-O1"],
+            &[&lib],
+        )
+        .expect("cc -m32");
+        assert_eq!(run(&exe).status.code(), Some(expected), "{options:?}");
+    }
+}
