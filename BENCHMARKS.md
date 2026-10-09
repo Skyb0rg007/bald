@@ -170,6 +170,15 @@ Wild and Reld default to all CPUs without a jobserver, while Mold caps its
 default at 32 threads, so the native-default diagnostic is not aggregated into
 the headline.
 
+On a 4-vCPU Claude Code cloud VM (Xeon @ 2.10GHz, 2026-10-09,
+[record](scripts/results/scorecard-2026-10-09-cloud/README.md)), the same PGO
+`2c2b86da` build against PGO rivals won 37 of 42 with no losses:
+1.410x/1.428x/2.529x trained and 1.418x/1.386x/2.605x held out. rust-release
+leaned to Wild and Reld at four threads (0.921x, 0.933x; inconclusive). That
+run relaxed the free-space fraction to the session's allowance, measured
+memory by sampled RSS, and used its own ripgrep capture, so it is not a third
+reference host.
+
 Moving the outputs from tmpfs to ext4 (same day, same binaries) slowed every
 linker: Bald's medians by 3.6% on the EPYC and 0.5% on the i9, the rivals' by
 2.5-6.2%; the margins moved by between -3% and +5%. The records keep both
