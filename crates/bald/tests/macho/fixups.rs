@@ -316,6 +316,47 @@ fn absolute_symbols_resolve_and_export() {
     );
 }
 
+/// An `-alias` of an absolute symbol is exported absolute too, and one of a
+/// symbol in no placed section is not exported, as its target is not;
+/// neither has an image offset (in an executable, computing one underflowed).
+#[test]
+fn aliases_export_what_their_targets_do() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 cross toolchain unavailable");
+        return;
+    }
+    let t = Md::new();
+    let o = t.cc(
+        "alias.s",
+        ".section __TEXT,__text,regular,pure_instructions\n\
+         .globl _f\n_f: ret\n\
+         .section __LD,__unplaced\n.globl _x\n_x: .quad 0\n\
+         .globl _abs\n_abs = 0x1234\n",
+    );
+    let dylib = t.link_to_ok(
+        "libalias.dylib",
+        &[&o],
+        &[
+            "-dylib",
+            "-alias",
+            "_abs",
+            "_abs_alias",
+            "-alias",
+            "_x",
+            "_y",
+        ],
+    );
+    let exports = objdump(&["--macho", "--exports-trie"], &dylib);
+    assert!(
+        exports.contains("0x00001234  _abs_alias [absolute]"),
+        "the alias of _abs is not absolute:\n{exports}"
+    );
+    assert!(
+        !exports.contains("_x") && !exports.contains("_y"),
+        "an unplaced symbol or its alias is exported:\n{exports}"
+    );
+}
+
 /// dyld slides and binds 8-byte pointers in writable segments only: a
 /// 32-bit pointer or one in __TEXT that needs either is an error, as in
 /// ld64, rather than left unfixed. A difference needs neither, wherever it

@@ -168,13 +168,28 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
             .find(real_name.as_bytes())
             .and_then(|name| globals.get(&name))
         {
-            exports.push(Export {
-                name: alias.as_bytes(),
-                addr: final_addr(sections, placements, objects, definition) - base,
-                weak: false,
-                thread_local: false,
-                absolute: false,
-            });
+            let absolute = matches!(definition, Def::Absolute { .. });
+            let address = final_addr(sections, placements, objects, definition);
+            // A target in no placed section has no address to export, as
+            // it has no export of its own.
+            let placed = match definition {
+                Def::Section { obj, sect, .. } => placements.get(AtomId::new(obj, sect)).is_some(),
+                Def::Common { .. } | Def::Absolute { .. } => true,
+            };
+            let addr = if absolute {
+                Some(address.wrapping_sub(base))
+            } else {
+                address.checked_sub(base).filter(|_| placed)
+            };
+            if let Some(addr) = addr {
+                exports.push(Export {
+                    name: alias.as_bytes(),
+                    addr,
+                    weak: false,
+                    thread_local: false,
+                    absolute,
+                });
+            }
         }
     }
     exports
