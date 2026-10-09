@@ -305,7 +305,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 merge: &layout.sections.merge,
                 got: &layout.synthetic.got,
                 got_addr: layout.synthetic.got_addr,
-                iplt_resolvers: &layout.synthetic.iplt_resolvers,
+                ifuncs: (&layout.synthetic.iplt, &layout.synthetic.iplt_resolvers),
                 ifunc_sections: layout.synthetic.ifunc_sections,
                 abs64_sites: &layout.relocations.abs64_sites,
                 global_flags: &layout.relocations.global_flags,

@@ -15,6 +15,7 @@ use bald_layout_placement::Placement;
 use bald_layout_types::DynInfo;
 use bald_layout_types::GotTable;
 use bald_layout_types::IfuncSections;
+use bald_layout_types::IpltTable;
 use bald_output_dyn_meta::{HashLayout, VersionLayout, write_hash_tables, write_version_tables};
 use bald_output_dyn_symbols::{DynamicSymbols, SymbolLayout, write_symbols};
 use bald_resolve_types::Resolution;
@@ -28,7 +29,8 @@ pub struct DynamicLayout<'a, 'link> {
     pub merge: &'a [FragMap<'link>],
     pub got: &'a GotTable,
     pub got_addr: u64,
-    pub iplt_resolvers: &'a [u64],
+    /// The IFUNC stubs' targets, and their resolvers in the same order.
+    pub ifuncs: (&'a IpltTable, &'a [u64]),
     pub ifunc_sections: Option<IfuncSections>,
     pub abs64_sites: &'a [Vec<SectionRelocationId>],
     pub global_flags: &'a [u8],
@@ -123,7 +125,8 @@ pub fn write_dynamic<'link>(
         placements: layout.placements,
         got: layout.got,
         got_addr: layout.got_addr,
-        iplt_resolvers: layout.iplt_resolvers,
+        iplt_resolvers: layout.ifuncs.1,
+        iplt: layout.ifuncs.0,
         ifunc_sections: layout.ifunc_sections,
         abs64_sites: layout.abs64_sites,
         global_flags: layout.global_flags,

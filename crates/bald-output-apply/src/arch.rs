@@ -3,8 +3,6 @@
 use anyhow::Result;
 
 use bald_elf::{
-    R_386_GOT32, R_386_GOT32X, R_386_PLT32, R_386_SIZE32, R_386_TLS_GD, R_386_TLS_GD_32,
-    R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32,
     R_AARCH64_ADR_GOT_PAGE, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_AARCH64_LD64_GOT_LO12_NC,
     R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21,
     R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC,
@@ -16,10 +14,10 @@ use bald_elf_abi::Rela;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::GotEntry;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
-use bald_reloc::{got_target, interposable_gidx};
+use bald_reloc::got_target;
 use bald_resolve_types::Resolution;
 
-use crate::{aarch64, i386, reloc_err};
+use crate::{aarch64, reloc_err};
 
 pub(super) struct ApplyInput<'a, 'link> {
     pub job: &'a Job,
@@ -170,93 +168,6 @@ fn aarch64_general_dynamic(
     let sym_idx = SymbolId::from_u32(rela.sym()).index();
     let err = |what: &str| reloc_err(obj, input.rtype, sym_idx, what);
     aarch64::tlsgd::apply(dst, input, &err)
-}
-
-/// Apply one i386 relocation. Inlining retains the compile-time removal of
-/// this path from AArch64 and x86-64 instantiations of the outer loop.
-#[inline(always)]
-pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
-    let err_ctx = |what: &str| reloc_err(input.obj, input.rtype, input.sym_idx, what);
-    let target_id = InputSymbolId::new(
-        input.job.section.file(),
-        SymbolId::from_u32(input.rela.sym()),
-    );
-    let slot_of = |entry| {
-        input
-            .layout
-            .got_slot(input.obj, input.resolution, target_id, entry)
-    };
-    // The GOT-relative forms name a slot allocated during the scan.
-    let got_slot = match input.rtype {
-        R_386_GOT32 | R_386_GOT32X => Some(slot_of(GotEntry::Addr)?),
-        // An executable relaxes `@indntpoff` to local-exec for its own
-        // thread-local, as the scan decided: no slot.
-        R_386_TLS_IE
-            if !input.layout.shared
-                && input.layout.dynamic.as_ref().is_none_or(|dynamic| {
-                    let preemptible = dynamic.preemptible;
-                    interposable_gidx(input.obj, input.resolution, preemptible, target_id).is_none()
-                }) =>
-        {
-            None
-        }
-        R_386_TLS_IE | R_386_TLS_GOTIE => Some(slot_of(GotEntry::TpOff)?),
-        R_386_TLS_IE_32 => Some(slot_of(GotEntry::NegTpOff)?),
-        R_386_TLS_GD | R_386_TLS_GD_32 => Some(slot_of(GotEntry::TlsIndex)?),
-        R_386_TLS_LDM | R_386_TLS_LDM_32 => {
-            Some(input.layout.got_addr + input.layout.got.offset_of(GotEntry::TlsLdIndex)?)
-        }
-        _ => None,
-    };
-    // A word the loader binds symbolically holds just its addend (REL).
-    let global = (input.sym_idx >= input.obj.first_global).then(|| {
-        input.resolution.file_globals[input.job.section.file().index()]
-            [input.sym_idx - input.obj.first_global]
-    });
-    let symbolic = input.rtype == bald_elf::R_386_32
-        && (input.layout).symbolic_word(
-            input.obj,
-            input.resolution,
-            input.job,
-            global,
-            input.symbol,
-        );
-    // A call to a preemptible export of this library goes through its PLT
-    // entry, where the loader can interpose it.
-    let plt = (input.rtype == R_386_PLT32)
-        .then(|| input.shared_dyn.zip(global))
-        .flatten()
-        .and_then(|(dynamic, global)| dynamic.preemptible_plt(input.layout.outsecs, global));
-    // A SIZE relocation's S is the symbol's size.
-    let symbol = if symbolic {
-        0
-    } else if let Some(plt) = plt {
-        plt as i64
-    } else if input.rtype == R_386_SIZE32 {
-        let section = input.job.section.section().index();
-        (input.layout)
-            .size_in_place(input.obj, input.resolution, section, target_id)
-            .unwrap_or(0) as i64
-    } else {
-        input.symbol
-    };
-    i386::apply(
-        dst,
-        i386::ApplyInput {
-            offset: input.off,
-            rtype: input.rtype,
-            symbol,
-            addend: input.addend,
-            place: input.place,
-            thread_pointer: input.thread_pointer,
-            tls_base: input.layout.tls_vaddr as i64,
-            // The base PIC code holds in %ebx: `.got.plt` when there is a
-            // PLT, `.got` otherwise — `_GLOBAL_OFFSET_TABLE_`'s address.
-            got: input.layout.got_base as i64,
-            got_slot,
-        },
-        &err_ctx,
-    )
 }
 
 /// Apply one 32-bit ARM relocation: find its GOT slot, TLS descriptor mode,

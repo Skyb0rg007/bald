@@ -11,6 +11,7 @@ use bald_layout_placement::Deletions;
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
 use bald_layout_types::GotTable;
+use bald_layout_types::IpltTable;
 use bald_layout_types::Layout;
 use bald_layout_types::PltSlotId;
 use bald_layout_types::{GotEntry, GotTarget};
@@ -286,6 +287,11 @@ pub struct RelocationLayout<'a, 'link> {
     pub arm: bald_args_elf::ArmOptions,
     /// Set when the places dynamic relocations fill are to stay zero.
     pub unapplied: Option<UnappliedPlaces<'a>>,
+    /// The IFUNC stubs' targets, their resolvers in the same order, and
+    /// the `.igot` slots the loader fills with the resolvers' answers.
+    pub iplt: &'a IpltTable,
+    pub iplt_resolvers: &'a [u64],
+    pub igot_addr: u64,
 }
 
 impl<'a, 'link> RelocationLayout<'a, 'link> {
@@ -331,6 +337,9 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             x86_call_nop: layout.target.x86_call_nop,
             arm: layout.target.arm,
             unapplied: None,
+            iplt: &layout.synthetic.iplt,
+            iplt_resolvers: &layout.synthetic.iplt_resolvers,
+            igot_addr: layout.synthetic.igot_addr,
         }
     }
 

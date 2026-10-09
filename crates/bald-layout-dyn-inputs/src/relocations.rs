@@ -5,7 +5,7 @@ use bald_elf::SHF_WRITE;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, SectionRelocationId, SymbolId};
 use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget};
-use bald_reloc::{BaseRelativeDynamic, base_relative_site, interposable_gidx};
+use bald_reloc::{BaseRelativeDynamic, base_relative_site, interposable_gidx, irelative_site};
 use bald_reloc_scan::GF_BASE_REL;
 use bald_resolve_types::{Definition, Resolution};
 
@@ -107,6 +107,13 @@ pub fn count_abs64_dynamic_relocations(
                     && !base_relative
                     && interposable_gidx(object, resolution, preemptible, target).is_some()
                 {
+                    counts.symbolic += 1;
+                    true
+                } else if pic
+                    && arch == bald_elf::Arch::X86
+                    && irelative_site(object, resolution, global_flags, target).is_some()
+                {
+                    // An R_386_IRELATIVE record, after the RELATIVE prefix.
                     counts.symbolic += 1;
                     true
                 } else {

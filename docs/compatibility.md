@@ -673,7 +673,10 @@ GNU ld and lld. An `R_386_32` word naming an import is a symbolic dynamic
 `R_386_32` in a PIE or a shared library (an i386 PIC PLT entry jumps through
 %ebx, so its address is no use to another module) and in an executable's
 writable data, as with GNU ld; only an executable's read-only reference gets
-a canonical PLT entry or a copy. Tests run against the host's 32-bit glibc: executables,
+a canonical PLT entry or a copy. For the same reason a PIC image's pointer
+to its own IFUNC, in data or in a GOT slot, is the resolver's answer
+(`R_386_IRELATIVE` at the word; a GOT load reuses the `.igot` slot), as with
+GNU ld, rather than the canonical `.iplt` stub. Tests run against the host's 32-bit glibc: executables,
 bald-built shared libraries loaded by gcc- and bald-linked programs,
 unwinding, and IFUNC in static and dynamic links.
 

@@ -1,7 +1,6 @@
 //! The fused-relocation half of output writing: apply_relocations runs
 //! inside each parallel copy job.
 
-use bald_output_apply_i386 as i386;
 
 mod arch;
 
@@ -589,7 +588,18 @@ fn apply_relocations_arch<
         }
 
         if X86 {
-            arch::apply_i386(dst, input)?;
+            let site = bald_output_apply_types::site::Site {
+                job,
+                obj,
+                resolution,
+                layout,
+                rela,
+                shared_dyn,
+                symbol: s,
+                addend: a,
+            };
+            let err = |what: &str| reloc_err(obj, rtype, sym_idx, what);
+            bald_output_apply_i386::site::apply_site(dst, site, &err)?;
             continue;
         }
 

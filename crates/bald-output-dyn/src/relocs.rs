@@ -21,6 +21,7 @@ use bald_layout_types::GotEntry;
 use bald_layout_types::GotTable;
 use bald_layout_types::GotTarget;
 use bald_layout_types::IfuncSections;
+use bald_layout_types::IpltTable;
 use bald_output_plt::{RelAddends, put_reloc};
 use bald_resolve_types::{Definition, Resolution};
 
@@ -32,6 +33,7 @@ pub(super) struct RelocationLayout<'view, 'link> {
     pub got: &'view GotTable,
     pub got_addr: u64,
     pub iplt_resolvers: &'view [u64],
+    pub iplt: &'view IpltTable,
     pub ifunc_sections: Option<IfuncSections>,
     pub abs64_sites: &'view [Vec<SectionRelocationId>],
     pub global_flags: &'view [u8],
@@ -125,7 +127,7 @@ pub(super) fn write_dynamic(
     let mut symbolic_offset = rela_dyn.offset as usize + dynamic.relacount as usize * stride;
     write_imports_and_ifuncs(out, resolution, layout, dynamic, &mut symbolic_offset)?;
     write_tls(out, resolution, layout, dynamic, &mut symbolic_offset)?;
-    let symbolic = if layout.pie {
+    let (symbolic, irelative) = if layout.pie {
         write_pie_relative(
             out,
             files,
@@ -135,7 +137,8 @@ pub(super) fn write_dynamic(
             &mut relative_offset,
         )?
     } else {
-        collect_non_pie_symbolic(files, resolution, layout, dynamic)?
+        let symbolic = collect_non_pie_symbolic(files, resolution, layout, dynamic)?;
+        (symbolic, Vec::new())
     };
     for (address, global_index, kind, addend) in symbolic {
         let relocation = Rela {
@@ -147,6 +150,14 @@ pub(super) fn write_dynamic(
                 << 32)
                 | kind as u64,
             r_addend: addend,
+        };
+        layout.put(out, &mut symbolic_offset, relocation)?;
+    }
+    for (address, value) in irelative {
+        let relocation = Rela {
+            r_offset: address,
+            r_info: r_irelative(layout.arch) as u64,
+            r_addend: value,
         };
         layout.put(out, &mut symbolic_offset, relocation)?;
     }
@@ -391,6 +402,10 @@ fn write_tls(
 /// the addend.
 type Symbolic = (u64, u32, u32, i64);
 
+/// An i386 R_386_IRELATIVE record: the place, and the resolver's address
+/// plus the addend.
+type Irelative = (u64, i64);
+
 /// The record type for an absolute site bound by the loader: the word
 /// relocation, except that a SIZE relocation stays one (the loader stores
 /// the definition's `st_size`).
@@ -409,6 +424,8 @@ fn symbolic_type(arch: Arch, rtype: u32) -> u32 {
 struct FileRelocations {
     relative: Vec<Rela>,
     symbolic: Vec<Symbolic>,
+    /// i386 R_386_IRELATIVE records for words naming an IFUNC.
+    irelative: Vec<Irelative>,
 }
 
 fn pie_file_relocations(
@@ -425,6 +442,7 @@ fn pie_file_relocations(
     let mut found = FileRelocations {
         relative: Vec::with_capacity(if relr_active { 0 } else { sites.len() }),
         symbolic: Vec::new(),
+        irelative: Vec::new(),
     };
     for &site in sites {
         let section_index = site.section().index();
@@ -487,6 +505,18 @@ fn pie_file_relocations(
                 symbolic_type(layout.arch, relocation.rtype()),
                 relocation.r_addend,
             ));
+        } else if layout.arch == Arch::X86
+            && let Some(ifunc) =
+                bald_reloc::irelative_site(object, resolution, layout.global_flags, target)
+        {
+            let resolver = layout.iplt.slots.get(&ifunc).map(|slot| slot.index());
+            let resolver = resolver
+                .and_then(|slot| layout.iplt_resolvers.get(slot))
+                .internal_context("internal error: an IFUNC word without an .iplt stub")?;
+            found.irelative.push((
+                address,
+                (*resolver as i64).wrapping_add(relocation.r_addend),
+            ));
         }
     }
     Ok(found)
@@ -535,7 +565,7 @@ fn write_pie_relative(
     layout: RelocationLayout<'_, '_>,
     dynamic: RelocationInfo<'_>,
     relative_offset: &mut usize,
-) -> Result<Vec<Symbolic>> {
+) -> Result<(Vec<Symbolic>, Vec<Irelative>)> {
     let relr_active = dynamic.relr_dyn_sec.is_some();
     let runs = files
         .par_iter()
@@ -547,6 +577,10 @@ fn write_pie_relative(
         .into_iter()
         .collect::<Result<Vec<_>>>()?;
     put_relocation_runs(out, layout, &runs, relative_offset)?;
+    let irelative: Vec<Irelative> = runs
+        .iter()
+        .flat_map(|run| run.irelative.iter().copied())
+        .collect();
     let symbolic =
         bald_parallel_write::par_flatten(runs.into_iter().map(|run| run.symbolic).collect());
     // Local GOT slots holding base-relative addresses. Index imports once rather
@@ -588,7 +622,7 @@ fn write_pie_relative(
             )?;
         }
     }
-    Ok(symbolic)
+    Ok((symbolic, irelative))
 }
 
 fn non_pie_file_symbolic(

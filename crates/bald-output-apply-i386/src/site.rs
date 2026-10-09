@@ -1,0 +1,128 @@
+//! The link-state half of applying an i386 relocation: which GOT slot it
+//! names, whether a word is the loader's to fill, whether a call routes
+//! through a PLT entry. The answers repeat the scan's
+//! (`bald-reloc-scan-i386`), from the same predicates.
+
+use anyhow::Result;
+use bald_elf::{
+    R_386_32, R_386_GOT32, R_386_GOT32X, R_386_PLT32, R_386_SIZE32, R_386_TLS_GD, R_386_TLS_GD_32,
+    R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32, SHF_ALLOC,
+};
+use bald_input_types::{InputSymbolId, SymbolId};
+use bald_layout_types::{GotEntry, GotTarget};
+use bald_output_apply_types::site::Site;
+use bald_reloc::{interposable_gidx, irelative_site};
+
+use crate::{ApplyInput, apply};
+
+/// Apply one i386 relocation. Inlined into the shared loop's i386
+/// instantiation, which runs it for every relocation of an i386 link.
+#[inline(always)]
+pub fn apply_site(
+    dst: &mut [u8],
+    site: Site<'_, '_>,
+    err: &dyn Fn(&str) -> anyhow::Error,
+) -> Result<()> {
+    let Site {
+        job,
+        obj,
+        resolution,
+        layout,
+        rela,
+        ..
+    } = site;
+    let rtype = rela.rtype();
+    let offset = rela.r_offset as usize;
+    let target = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
+    let slot_of = |entry| layout.got_slot(obj, resolution, target, entry);
+    // In a PIC image a word or slot naming this image's own IFUNC takes the
+    // resolver's answer (R_386_IRELATIVE), the canonical stub being no use
+    // to a caller in another module; a GOT load reuses the `.igot` slot.
+    let ifunc = (layout.pie && matches!(rtype, R_386_32 | R_386_GOT32 | R_386_GOT32X))
+        .then(|| irelative_site(obj, resolution, layout.global_flags, target))
+        .flatten()
+        .map(|ifunc| ifunc_slot(&site, ifunc))
+        .transpose()?;
+    // The GOT-relative forms name a slot allocated during the scan.
+    let got_slot = match rtype {
+        R_386_GOT32 | R_386_GOT32X => Some(match ifunc {
+            Some((slot, _)) => slot,
+            None => slot_of(GotEntry::Addr)?,
+        }),
+        // An executable relaxes `@indntpoff` to local-exec for its own
+        // thread-local, as the scan decided: no slot.
+        R_386_TLS_IE
+            if !layout.shared
+                && layout.dynamic.as_ref().is_none_or(|dynamic| {
+                    interposable_gidx(obj, resolution, dynamic.preemptible, target).is_none()
+                }) =>
+        {
+            None
+        }
+        R_386_TLS_IE | R_386_TLS_GOTIE => Some(slot_of(GotEntry::TpOff)?),
+        R_386_TLS_IE_32 => Some(slot_of(GotEntry::NegTpOff)?),
+        R_386_TLS_GD | R_386_TLS_GD_32 => Some(slot_of(GotEntry::TlsIndex)?),
+        R_386_TLS_LDM | R_386_TLS_LDM_32 => {
+            Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?)
+        }
+        _ => None,
+    };
+    // A word the loader binds symbolically holds just its addend (REL).
+    let symbolic = rtype == R_386_32 && {
+        let sym_idx = target.sym.index();
+        let global = (sym_idx >= obj.first_global).then(|| {
+            resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global]
+        });
+        layout.symbolic_word(obj, resolution, job, global, site.symbol)
+    };
+    let symbol = if symbolic {
+        0
+    } else if let Some((_, resolver)) = ifunc.filter(|_| {
+        rtype == R_386_32 && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC != 0
+    }) {
+        // The IRELATIVE record's in-place addend: the dynamic writer puts
+        // the same value here.
+        resolver as i64
+    } else if rtype == R_386_SIZE32 {
+        // A SIZE relocation's S is the symbol's size.
+        let section = job.section.section().index();
+        layout
+            .size_in_place(obj, resolution, section, target)
+            .unwrap_or(0) as i64
+    } else if rtype == R_386_PLT32 && site.shared_dyn.is_some() {
+        // A call to a preemptible export of this library goes through its
+        // PLT entry, where the loader can interpose it.
+        site.call_symbol(true)
+    } else {
+        site.symbol
+    };
+    apply(
+        dst,
+        ApplyInput {
+            offset,
+            rtype,
+            symbol,
+            addend: site.addend,
+            place: (job.addr + offset as u64) as i64,
+            thread_pointer: layout.tp_addr as i64,
+            tls_base: layout.tls_vaddr as i64,
+            // The base PIC code holds in %ebx: `.got.plt` when there is a
+            // PLT, `.got` otherwise — `_GLOBAL_OFFSET_TABLE_`'s address.
+            got: layout.got_base as i64,
+            got_slot,
+        },
+        err,
+    )
+}
+
+/// An IFUNC's `.igot` slot, which an R_386_IRELATIVE record fills, and its
+/// resolver's address.
+#[cold]
+fn ifunc_slot(site: &Site<'_, '_>, ifunc: GotTarget) -> Result<(u64, u64)> {
+    let layout = site.layout;
+    let index = layout.iplt.slots.get(&ifunc).map(|slot| slot.index());
+    index
+        .and_then(|index| Some((index, *layout.iplt_resolvers.get(index)?)))
+        .map(|(index, resolver)| (layout.igot_addr + 4 * index as u64, resolver))
+        .ok_or_else(|| bald_error::internal("an i386 IFUNC reference without an .iplt stub"))
+}

@@ -13,6 +13,8 @@
 //! 32-bit position-independent code addresses anything at all, since the
 //! instruction set has no PC-relative data addressing.
 
+pub mod site;
+
 use anyhow::Result;
 use bald_output_apply_util::write32;
 

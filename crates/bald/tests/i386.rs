@@ -1810,3 +1810,105 @@ fn i386_negative_defsym_wraps_to_32_bits() {
         [0xfc, 0xff, 0xff, 0xff]
     );
 }
+
+/// A PIC image's pointer to its own IFUNC, in data or in a GOT slot, is the
+/// resolver's answer (R_386_IRELATIVE), as with GNU ld: the canonical
+/// `.iplt` stub jumps through %ebx, so another module's caller, handed the
+/// pointer, would crash. Pointers taken both ways compare equal.
+#[test]
+#[cfg(unix)]
+fn i386_pointers_to_ifuncs_in_pic_output_hold_the_resolved_function() {
+    if !tools() || glibc32().is_none() {
+        eprintln!("skipping: needs 32-bit x86 glibc");
+        return;
+    }
+    let t = T::new();
+    // The caller in another module, built by the system toolchain: it does
+    // not set up %ebx before calling through the pointer.
+    let callee = t.path("callit.c");
+    std::fs::write(
+        &callee,
+        "int counter;\nint callit(int (*f)(int), int x) { counter++; int r = f(x); counter++; return r; }\n",
+    )
+    .expect("write");
+    let libcall = t.path("libcallit.so");
+    let cc = Command::new("cc")
+        .args(["-m32", "-O1", "-fPIC", "-shared", "-o"])
+        .arg(&libcall)
+        .arg(&callee)
+        .output()
+        .expect("cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let ifunc = "static int impl(int x) { return x + 100; }\n\
+                 static void *resolve(void) { return (void *)impl; }\n\
+                 int ifn(int) __attribute__((ifunc(\"resolve\")));\n\
+                 int (*data_ptr)(int) = ifn;\n\
+                 int (*got_ptr(void))(int) { int (*volatile p)(int) = ifn; return p; }\n";
+    let program = format!(
+        "#include <stdio.h>\n{ifunc}int callit(int (*)(int), int);\n\
+         int main(void) {{ printf(\"%d %d %d\\n\", callit(data_ptr, 1), callit(got_ptr(), 2),\n\
+         data_ptr == got_ptr()); return 0; }}\n"
+    );
+    for options in [
+        &["-O1", "-pie", "-fPIE"][..],
+        &["-O1", "-no-pie", "-fno-pie"],
+    ] {
+        let exe = driver_with_bald(&t, "gcc", "ifunc.c", &program, options, &[&libcall])
+            .expect("cc -m32");
+        let ran = run(&exe);
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            "101 102 1\n",
+            "{options:?}"
+        );
+    }
+
+    // The same pointers out of a bald-built library.
+    let lib = t.path("libifunc.so");
+    let src = t.path("libifunc.c");
+    std::fs::write(&src, ifunc.replace("int ifn", "static int ifn")).expect("write");
+    let obj = t.path("libifunc.o");
+    object32(&src, &obj, &["-O1", "-fPIC"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-m", "elf_i386", "-shared", "-o"])
+        .arg(&lib)
+        .arg(&obj)
+        .output()
+        .expect("run bald");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let records = readelf_clean(&["-r", "-W"], &lib);
+    assert!(records.contains("R_386_IRELATIVE"), "{records}");
+    let main = t.path("ifuncmain.c");
+    std::fs::write(
+        &main,
+        "#include <stdio.h>\nextern int (*data_ptr)(int); int (*got_ptr(void))(int);\n\
+         int callit(int (*)(int), int);\n\
+         int main(void) { printf(\"%d %d %d\\n\", callit(data_ptr, 1), callit(got_ptr(), 2),\n\
+         data_ptr == got_ptr()); return 0; }\n",
+    )
+    .expect("write");
+    let exe = t.path("ifuncmain");
+    let cc = Command::new("cc")
+        .args(["-m32", "-o"])
+        .arg(&exe)
+        .arg(&main)
+        .arg(&lib)
+        .arg(&libcall)
+        .arg(format!("-Wl,-rpath,{}", t.dir.path().display()))
+        .output()
+        .expect("cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "101 102 1\n");
+}

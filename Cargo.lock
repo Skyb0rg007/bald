@@ -4463,7 +4463,11 @@ dependencies = [
  "bald-elf",
  "bald-elf-i386",
  "bald-error",
+ "bald-input-types",
+ "bald-layout-types",
+ "bald-output-apply-types",
  "bald-output-apply-util",
+ "bald-reloc",
 ]
 
 [[package]]

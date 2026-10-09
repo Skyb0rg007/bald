@@ -207,7 +207,9 @@ pub fn base_relative_site(
     rtype: u32,
 ) -> bool {
     let i = target.sym.index();
-    if i >= obj.symbols.len() {
+    if i >= obj.symbols.len()
+        || arch == Arch::X86 && irelative_site(obj, resolution, global_flags, target).is_some()
+    {
         return false;
     }
     if i >= obj.first_global {
@@ -217,6 +219,29 @@ pub fn base_relative_site(
     } else {
         let sym = &obj.symbols[i];
         !sym.is_undef() && !sym.is_abs()
+    }
+}
+
+/// An i386 absolute word naming this image's own IFUNC, which in a PIC
+/// image takes the resolver's answer from the loader (R_386_IRELATIVE) as
+/// with GNU ld: the canonical `.iplt` stub jumps through %ebx, which a
+/// caller in another module does not set up. Never base-relative there.
+#[inline]
+pub fn irelative_site(
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    global_flags: &[u8],
+    target: InputSymbolId,
+) -> Option<GotTarget> {
+    let i = target.sym.index();
+    let sym = obj.symbols.get(i)?;
+    if i >= obj.first_global {
+        let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
+        let flags = global_flags[gidx.index()];
+        (flags & GF_IFUNC != 0 && flags & GF_BASE_REL != 0).then(|| GotTarget::global(gidx))
+    } else {
+        (sym.sym_type() == STT_GNU_IFUNC && !sym.is_undef())
+            .then(|| GotTarget::local(target.file, target.sym))
     }
 }
 
