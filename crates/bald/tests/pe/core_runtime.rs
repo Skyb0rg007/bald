@@ -889,3 +889,47 @@ fn mingw_header_defaults_are_gnu_lds() {
         }
     }
 }
+
+/// MinGW's `.CRT$XCA`/`.CRT$XCZ` and `.CRT$XIA`/`.CRT$XIZ` bracket the
+/// initializers crt2.o's startup runs, `__mingw_pcppinit`/`__mingw_pcinit`
+/// among them in `.CRT$XCAA`/`.CRT$XIAA` of an object linked after crt2.o.
+/// Sorting by the eight-byte prefix alone left those in input order before
+/// the opening bracket, and every program saw argc 0 and a null argv.
+#[test]
+fn mingw_programs_see_their_arguments() {
+    if cfg!(not(windows)) && Command::new("wine").arg("--version").output().is_err() {
+        eprintln!("skipping: no PE runner");
+        return;
+    }
+    for arch in ["x86_64", "i686"] {
+        let gcc = format!("{arch}-w64-mingw32-gcc");
+        if Command::new(&gcc).arg("--version").output().is_err() {
+            eprintln!("skipping {arch}: mingw-w64 not installed");
+            continue;
+        }
+        let t = P::new();
+        std::fs::write(
+            t.path("a.c"),
+            "#include <stdio.h>\nint main(int argc, char **argv) {\n\
+             printf(\"%d %s %s\\n\", argc, argc > 2 ? argv[1] : \"-\", argc > 2 ? argv[2] : \"-\");\n\
+             return 0;\n}\n",
+        )
+        .unwrap();
+        run(Command::new(&gcc)
+            .current_dir(t.dir.path())
+            .args(["-c", "a.c"]));
+        gcc_link_with_bald(&gcc, t.dir.path(), &["a.o", "-o", "a.exe"]);
+        let out = pe_command(&t.path("a.exe"))
+            .expect("PE runner")
+            .env("WINEPREFIX", t.path("wineprefix"))
+            .current_dir(t.dir.path())
+            .args(["one", "two"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "3 one two\r\n",
+            "{arch}"
+        );
+    }
+}

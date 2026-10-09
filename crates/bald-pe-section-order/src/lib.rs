@@ -113,6 +113,26 @@ fn radix_pass(
     }
 }
 
+/// Keys are the first eight bytes of the full name (or GNU placement keys no
+/// name begins with); equal name keys fall back to the whole names, so
+/// `.CRT$XCA` sorts before `.CRT$XCAA` whatever the input order.
+fn key_order<'a>(
+    a_key: u64,
+    b_key: u64,
+    names: impl FnOnce() -> (&'a [u8], &'a [u8]),
+) -> std::cmp::Ordering {
+    let order = a_key.cmp(&b_key);
+    if order != std::cmp::Ordering::Equal {
+        return order;
+    }
+    let (a_name, b_name) = names();
+    if name_key(a_name) == a_key && name_key(b_name) == b_key {
+        a_name.cmp(b_name)
+    } else {
+        order
+    }
+}
+
 pub fn order(
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
@@ -215,17 +235,12 @@ pub fn order(
             if out_order != std::cmp::Ordering::Equal {
                 return out_order;
             }
-            // Keys are the first eight bytes of the full name (or GNU
-            // placement keys no name begins with); equal keys of longer names
-            // fall back to the whole name.
-            let mut name_order = a_key.cmp(&b_key);
-            if name_order == std::cmp::Ordering::Equal {
-                let a_name = objects[a_object].section_name_at(a_input.section().index());
-                let b_name = objects[b_object].section_name_at(b_input.section().index());
-                if a_name.len() > 8 && b_name.len() > 8 && name_key(a_name) == a_key {
-                    name_order = a_name.cmp(b_name);
-                }
-            }
+            let name_order = key_order(a_key, b_key, || {
+                (
+                    objects[a_object].section_name_at(a_input.section().index()),
+                    objects[b_object].section_name_at(b_input.section().index()),
+                )
+            });
             let grouped_import = name_order == std::cmp::Ordering::Equal
                 && matches!(a_key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY);
             if name_order != std::cmp::Ordering::Equal || !grouped_import {
@@ -271,6 +286,35 @@ pub fn order(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equal_name_keys_compare_whole_names() {
+        let key = |name: &'static [u8]| (name_key(name), name);
+        let mut names = [
+            key(b".CRT$XCZ"),
+            key(b".CRT$XCAA"),
+            key(b".CRT$XCA"),
+            key(b".CRT$XCU"),
+            key(b".CRT$XCAB"),
+        ];
+        names.sort_by(|a, b| key_order(a.0, b.0, || (a.1, b.1)));
+        let sorted: Vec<&[u8]> = names.iter().map(|&(_, name)| name).collect();
+        assert_eq!(
+            sorted,
+            [
+                &b".CRT$XCA"[..],
+                b".CRT$XCAA",
+                b".CRT$XCAB",
+                b".CRT$XCU",
+                b".CRT$XCZ"
+            ]
+        );
+        // GNU placement keys keep input order among themselves.
+        assert_eq!(
+            key_order(1, 1, || (&b".eh_frame$b"[..], &b".eh_frame$a"[..])),
+            std::cmp::Ordering::Equal
+        );
+    }
 
     #[test]
     fn radix_order_matches_stable_comparison_sort() {
