@@ -1122,3 +1122,52 @@ fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries
         ],
     );
 }
+
+/// Link `body` as function `f` with bald, expecting it refused with a
+/// message naming `want`, or linked when `want` is empty.
+fn link_f(p: &Ppc, name: &str, body: &str, args: &[&str], want: &str) {
+    let src = p.write(
+        &format!("{name}.s"),
+        &format!(".abiversion 2\n.text\n.globl f\n.type f,@function\nf:\nblr\n{body}\n"),
+    );
+    let obj = p.object(&src, &["-mcpu=power10"]);
+    let out = p.t.path(&format!("{name}.out"));
+    let output = p.bald(&[&["-e", "f"][..], args].concat(), &out, &[&obj]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if want.is_empty() {
+        assert!(output.status.success(), "{name}: {stderr}");
+    } else {
+        assert!(
+            !output.status.success() && stderr.contains(want),
+            "{name} {args:?}: want `{want}`: {stderr}"
+        );
+    }
+}
+
+/// A TP- or DTP-relative offset to a variable in a shared library's TLS
+/// block is not a link-time constant: refused, as GNU ld and lld refuse it,
+/// instead of written as an offset into the executable's own block.
+#[test]
+fn tls_offsets_to_a_shared_library_variable_are_refused() {
+    let Some(p) = setup() else { return };
+    let lib = p.write(
+        "tlslib.s",
+        ".abiversion 2\n.section .tdata,\"awT\",@progbits\n.globl v\n.type v,@object\n\
+         .size v,8\nv: .quad 1\n",
+    );
+    let lib = p.object(&lib, &[]);
+    let so = p.t.path("libtv.so");
+    let output = p.bald(&["-shared"], &so, &[&lib]);
+    assert!(output.status.success());
+    let so = so.to_str().unwrap();
+    for (name, body, rtype) in [
+        ("le", "addis 3, 13, v@tprel@ha", "R_PPC64_TPREL16_HA"),
+        ("le34", "paddi 3, 13, v@tprel, 0", "R_PPC64_TPREL34"),
+        ("ld", "addis 3, 3, v@dtprel@ha", "R_PPC64_DTPREL16_HA"),
+        ("ld34", "paddi 3, 3, v@dtprel, 0", "R_PPC64_DTPREL34"),
+    ] {
+        let want = format!("{rtype} against `v`, which a shared library defines");
+        link_f(&p, name, body, &[so], &want);
+    }
+    link_f(&p, "ie", "ld 3, v@got@tprel(2)\nadd 3, 3, v@tls", &[so], "");
+}

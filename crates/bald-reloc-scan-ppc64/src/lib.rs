@@ -213,7 +213,16 @@ fn inert(rtype: u32) -> bool {
             | R_PPC64_PLTCALL
             | R_PPC64_PLTCALL_NOTOC
             | R_PPC64_PCREL_OPT
-            | R_PPC64_DTPREL16
+            | R_PPC64_DTPREL64
+    )
+}
+
+/// Offsets from the start of this module's TLS block, which a variable in
+/// another module is not in.
+fn dtp_relative(rtype: u32) -> bool {
+    matches!(
+        rtype,
+        R_PPC64_DTPREL16
             | R_PPC64_DTPREL16_LO
             | R_PPC64_DTPREL16_HI
             | R_PPC64_DTPREL16_HA
@@ -226,7 +235,6 @@ fn inert(rtype: u32) -> bool {
             | R_PPC64_DTPREL16_HIGHEST
             | R_PPC64_DTPREL16_HIGHESTA
             | R_PPC64_DTPREL34
-            | R_PPC64_DTPREL64
     )
 }
 
@@ -269,6 +277,22 @@ pub fn record_local_entries(files: &[FileRef], resolution: &Resolution, flags: &
                     files[r.file.index()].symbols[r.sym.index()].st_other & STO_PPC64_LOCAL_MASK;
             }
         });
+}
+
+/// A TP- or DTP-relative offset is a link-time constant only for a variable
+/// in this module's own TLS block: like GNU ld and lld, refuse one against a
+/// shared library's.
+fn tls_not_in_dso(s: &Site<'_>, rtype: u32) -> Result<()> {
+    if s.dso().is_some() {
+        return Err(bald_error::unsupported(format!(
+            "{}: {} against `{}`, which a shared library defines, cannot be resolved \
+             at link time; recompile with -fPIC",
+            s.cx.obj.name,
+            name(rtype),
+            s.symbol_name()
+        )));
+    }
+    Ok(())
 }
 
 /// The Power10 forms: PC-relative, TOC-less code that only ELFv2 defines.
@@ -478,7 +502,9 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                         s.symbol_name()
                     )));
                 }
+                tls_not_in_dso(s, rtype)?;
             }
+            _ if dtp_relative(rtype) => tls_not_in_dso(s, rtype)?,
             other => {
                 return Err(bald_error::unsupported(format!(
                     "{}: {} against `{}` is not supported for ppc64",
