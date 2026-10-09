@@ -221,6 +221,8 @@ const _: [(); 4] = [(); std::mem::size_of::<CopyRelocationId>()];
 pub struct CopyAlias {
     pub name: DynStringOffset,
     pub copy: CopyRelocationId,
+    /// Its `.dynsym` index: aliases are hashed among the other exports.
+    pub index: DynamicSymbolId,
     pub sym_type: u8,
     /// The library defines the name WEAK, and the export keeps that.
     pub weak: bool,

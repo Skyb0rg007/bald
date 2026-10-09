@@ -32,8 +32,85 @@ pub fn gnu_hash(name: &[u8]) -> u32 {
     h
 }
 
+/// `.gnu.hash`'s second bloom-filter bit is the hash shifted right by this,
+/// as lld writes it.
+pub const GNU_HASH_SHIFT2: u32 = 26;
+
+/// The bucket and bloom-filter sizes of a `.gnu.hash` over `symbols` names,
+/// as lld's `GnuHashTableSection` chooses them: four symbols per bucket (at
+/// least one bucket), and a power-of-two bloom filter of about twelve bits
+/// per symbol in words of `word_bits`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GnuHashShape {
+    pub nbucket: u32,
+    pub mask_words: u32,
+}
+
+impl GnuHashShape {
+    pub fn new(symbols: u32, word_bits: u32) -> Self {
+        let mask_words = if symbols == 0 {
+            1
+        } else {
+            // LLVM's NextPowerOf2: the next power of two strictly above.
+            let words = u64::from(symbols) * 12 / u64::from(word_bits);
+            (words + 1).next_power_of_two().min(1 << 30) as u32
+        };
+        Self {
+            nbucket: (symbols / 4).max(1),
+            mask_words,
+        }
+    }
+
+    /// The table's size in bytes, header to last chain word.
+    pub fn table_size(self, symbols: u32, word_bytes: u64) -> u64 {
+        16 + word_bytes * u64::from(self.mask_words)
+            + 4 * u64::from(self.nbucket)
+            + 4 * u64::from(symbols)
+    }
+}
+
 #[cfg(test)]
 mod hash_tests {
+    #[test]
+    fn gnu_hash_shape_follows_lld() {
+        use super::GnuHashShape;
+        assert_eq!(
+            GnuHashShape::new(0, 64),
+            GnuHashShape {
+                nbucket: 1,
+                mask_words: 1
+            }
+        );
+        assert_eq!(
+            GnuHashShape::new(3, 64),
+            GnuHashShape {
+                nbucket: 1,
+                mask_words: 1
+            }
+        );
+        assert_eq!(
+            GnuHashShape::new(6, 64),
+            GnuHashShape {
+                nbucket: 1,
+                mask_words: 2
+            }
+        );
+        assert_eq!(
+            GnuHashShape::new(20000, 64),
+            GnuHashShape {
+                nbucket: 5000,
+                mask_words: 4096
+            }
+        );
+        assert_eq!(
+            GnuHashShape::new(20000, 32),
+            GnuHashShape {
+                nbucket: 5000,
+                mask_words: 8192
+            }
+        );
+    }
+
     #[test]
     fn gnu_hash_matches_byte_recurrence() {
         let bytes: Vec<u8> = (0..4096).map(|i| (i * 113 + i / 256) as u8).collect();

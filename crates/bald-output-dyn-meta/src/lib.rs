@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use bald_elf::Arch;
 use bald_elf_abi::Sym;
 use bald_elf_abi::{Verdaux, Verdef, Vernaux, Verneed};
-use bald_elf_hash::{elf_hash, gnu_hash};
+use bald_elf_hash::{GNU_HASH_SHIFT2, GnuHashShape, elf_hash, gnu_hash};
 use bald_input_types::DynamicSymbolId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynamicSymbolHash, VerDef, VerNeed};
@@ -23,7 +23,6 @@ pub struct HashLayout<'a> {
 }
 
 pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]) -> Result<()> {
-    let class32 = layout.arch.is_32bit();
     let word = usize::try_from(layout.arch.word_size()).context("ELF word size exceeds usize")?;
     // .hash: nbucket = nsym, standard SysV chains (covers aliases too — the
     // loader must find them to bind DSO-internal writes to the copies).
@@ -97,10 +96,9 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
         }
     }
 
-    // .gnu.hash: single-bucket table over the exported symbols (the dynsym
-    // tail from gnu_hash_symoffset onward). One bucket keeps them consecutive
-    // so no dynsym sort is needed; the bloom filter still lets the loader
-    // reject absent names in O(1).
+    // .gnu.hash over the exported symbols (the dynsym tail from
+    // gnu_hash_symoffset onward), shaped as lld shapes it; layout ordered
+    // that tail by bucket so each bucket's chain is one consecutive run.
     if let Some(gh_sec) = layout.gnu_hash_sec {
         let symoffset = layout.gnu_hash_symoffset.get();
         let symoffset_usize =
@@ -116,51 +114,74 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
         if !layout.dynsym_hashes.is_empty() && nexp != 0 && symoffset == 0 {
             bail!("GNU hash exports cannot include the null dynamic symbol");
         }
-        let required = 16usize
-            .checked_add(word)
-            .and_then(|size| size.checked_add(4))
-            .and_then(|size| nexp_usize.checked_mul(4).and_then(|n| size.checked_add(n)))
+        let bits = u32::try_from(word * 8).context("ELF bloom width exceeds u32")?;
+        let shape = GnuHashShape::new(nexp, bits);
+        let mask_words = shape.mask_words as usize;
+        let nbucket = shape.nbucket as usize;
+        let required = usize::try_from(shape.table_size(nexp, word as u64))
             .context("GNU hash-table size overflows usize")?;
         let g0 = section_start(out, layout.outsecs, gh_sec, required, ".gnu.hash")?;
-        // The shift the loader applies for the second bloom bit: log2 of the
-        // word's bit count, so 5 at 32 bits and 6 at 64.
-        let shift = if class32 { 5 } else { 6 };
-        write32(out, g0, 1); // nbuckets
-        write32(out, g0 + 4, symoffset); // symbol offset
-        write32(out, g0 + 8, 1); // bloom_size (words)
-        write32(out, g0 + 12, shift);
+        write32(out, g0, shape.nbucket);
+        write32(out, g0 + 4, symoffset);
+        write32(out, g0 + 8, shape.mask_words);
+        write32(out, g0 + 12, GNU_HASH_SHIFT2);
         let bloom_off = g0 + 16;
-        // One bloom WORD: eight bytes at 64 bits, four at 32, which is the
-        // width the loader reads and the width the header just declared.
-        let bucket_off = bloom_off + word;
-        let chain_off = bucket_off + 4;
-        let mut bloom: u64 = 0;
-        let bits = u64::try_from(word.checked_mul(8).context("ELF bloom width overflows")?)
-            .context("ELF bloom width exceeds u64")?;
-        for k in 0..nexp_usize {
-            let h = if layout.dynsym_hashes.is_empty() {
-                let sym = &dynsyms[symoffset_usize + k];
-                gnu_hash(dynstr_name(sym.st_name)?)
+        // Bloom WORDs: eight bytes at 64 bits, four at 32, which is the
+        // width the loader reads.
+        let bucket_off = bloom_off + word * mask_words;
+        let chain_off = bucket_off + 4 * nbucket;
+        let mut bloom = vec![0u64; mask_words];
+        // Empty buckets hold 0; the output may be a reused file.
+        out[bucket_off..chain_off].fill(0);
+        let hash_of = |k: usize| -> Result<u32> {
+            if layout.dynsym_hashes.is_empty() {
+                Ok(gnu_hash(dynstr_name(dynsyms[symoffset_usize + k].st_name)?))
             } else {
                 let hash_index = symoffset_usize
                     .checked_add(k)
                     .and_then(|index| index.checked_sub(1))
                     .context("GNU hash index precedes the first dynamic symbol")?;
-                layout
+                Ok(layout
                     .dynsym_hashes
                     .get(hash_index)
                     .context("GNU hash export range exceeds precomputed hashes")?
-                    .gnu
+                    .gnu)
+            }
+        };
+        let mut next = if nexp_usize > 0 {
+            Some(hash_of(0)?)
+        } else {
+            None
+        };
+        let mut previous_bucket = None;
+        for k in 0..nexp_usize {
+            let h = next.context("GNU hash chain ended early")?;
+            next = if k + 1 < nexp_usize {
+                Some(hash_of(k + 1)?)
+            } else {
+                None
             };
-            bloom |= 1u64 << (u64::from(h) % bits);
-            bloom |= 1u64 << (u64::from(h >> shift) % bits);
+            let bucket = h % shape.nbucket;
+            if previous_bucket.is_some_and(|previous| previous > bucket) {
+                bail!("GNU hash exports are not ordered by bucket");
+            }
+            if previous_bucket != Some(bucket) {
+                let symbol = u32::try_from(symoffset_usize + k)
+                    .context("ELF dynamic-symbol index exceeds u32")?;
+                write32(out, bucket_off + 4 * bucket as usize, symbol);
+            }
+            previous_bucket = Some(bucket);
+            let word_index = (h / bits) as usize & (mask_words - 1);
+            bloom[word_index] |= 1u64 << (h % bits);
+            bloom[word_index] |= 1u64 << ((h >> GNU_HASH_SHIFT2) % bits);
             // chain[k]: hash with low bit as the end-of-chain marker.
-            let last = k + 1 == nexp_usize;
+            let last = next.is_none_or(|n| n % shape.nbucket != bucket);
             write32(out, chain_off + k * 4, (h & !1) | u32::from(last));
         }
-        out[bloom_off..bloom_off + word].copy_from_slice(&bloom.to_le_bytes()[..word]);
-        // bucket[0] points at the first exported symbol (0 if none).
-        write32(out, bucket_off, if nexp > 0 { symoffset } else { 0 });
+        for (index, value) in bloom.iter().enumerate() {
+            let at = bloom_off + index * word;
+            out[at..at + word].copy_from_slice(&value.to_le_bytes()[..word]);
+        }
     }
     Ok(())
 }

@@ -3,7 +3,7 @@ use rustc_hash::FxHashMap;
 
 use bald_args_elf::HashStyle;
 use bald_elf::STT_OBJECT;
-use bald_input_types::{DsoId, GlobalId};
+use bald_input_types::{DsoId, DynamicSymbolId, GlobalId};
 use bald_layout_dyn_common::{dynamic_symbol_hashes, is_version_lookup_key, split_symver};
 use bald_layout_dyn_select::EffectiveDynamic;
 use bald_layout_types::{
@@ -126,6 +126,8 @@ pub(super) fn build_copy_aliases<'link>(
         records.push(CopyAlias {
             name: offset,
             copy: CopyRelocationId::from_usize_unchecked(copy_index),
+            // Numbered once `.dynsym`'s order is final.
+            index: DynamicSymbolId::from_u32(0),
             sym_type,
             weak,
             size,

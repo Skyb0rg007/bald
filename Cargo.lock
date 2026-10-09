@@ -2561,6 +2561,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-dyn-gnu-order"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-hash",
+ "bald-input-types",
+ "bald-layout-types",
+]
+
+[[package]]
 name = "bald-layout-dyn-got"
 version = "0.1.0"
 dependencies = [
@@ -2587,6 +2596,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-dyn-common",
  "bald-layout-dyn-copies",
+ "bald-layout-dyn-gnu-order",
  "bald-layout-dyn-select",
  "bald-layout-dyn-strings",
  "bald-layout-script-types",

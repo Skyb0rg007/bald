@@ -242,3 +242,65 @@ fn init_array_entry_size_is_a_word() {
     let es = fields[fields.iter().position(|f| *f == "INIT_ARRAY").unwrap() + 4];
     assert_eq!(es, "04", "{line}");
 }
+
+#[test]
+fn gnu_hash_spreads_exports_over_buckets_and_finds_them_all() {
+    if !elf_x86_64_host() || !glibc_static_available() {
+        return;
+    }
+    // .gnu.hash is sized as lld sizes it (a bucket per four exports), with
+    // the hashed .dynsym tail ordered by bucket. Every export, the copy
+    // aliases libc binds `__environ` to among them, must still be found.
+    let t = TestDir::new();
+    let mut lib = String::new();
+    for i in 0..400 {
+        lib.push_str(&format!("int sym_{i}(void) {{ return {i}; }}\n"));
+    }
+    write(&t, "lib.c", &lib);
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &[
+            "-shared",
+            "-fPIC",
+            "lib.c",
+            "-o",
+            "libh.so",
+            "-Wl,--hash-style=gnu",
+        ],
+    );
+    let histogram = readelf_stdout(&["-I"], &t.path("libh.so"));
+    assert!(histogram.contains("total of 100 buckets"), "{histogram}");
+    let mut main = String::from(
+        "#include <dlfcn.h>\n#include <stdio.h>\n#include <stdlib.h>\n\
+         extern char **environ;\nint exe_sym(void) { return 7; }\n",
+    );
+    for i in 0..64 {
+        main.push_str(&format!("int exe_{i}(void) {{ return {i}; }}\n"));
+    }
+    main.push_str(
+        "int main(void) {\n  void *h = dlopen(\"./libh.so\", RTLD_NOW);\n  char name[32];\n\
+         if (!h) return 1;\n  for (int i = 0; i < 400; i++) {\n\
+         snprintf(name, sizeof name, \"sym_%d\", i);\n\
+         int (*f)(void) = (int (*)(void))dlsym(h, name);\n    if (!f || f() != i) return 2;\n  }\n\
+         if (dlsym(h, \"sym_400\") || dlsym(h, \"nosuch\")) return 3;\n\
+         void *self = dlopen(0, RTLD_NOW);\n\
+         if (!dlsym(self, \"exe_sym\") || !dlsym(self, \"exe_63\") || !dlsym(self, \"__environ\")) return 4;\n\
+         setenv(\"FOO\", \"bar\", 1);\n  return environ[0] && getenv(\"FOO\") ? 0 : 5;\n}\n",
+    );
+    write(&t, "main.c", &main);
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &[
+            "-no-pie",
+            "-fno-pic",
+            "main.c",
+            "-o",
+            "main",
+            "-ldl",
+            "-Wl,-E,--hash-style=gnu",
+        ],
+    );
+    assert_eq!(run_in(&t, &t.path("main")).status.code(), Some(0));
+}

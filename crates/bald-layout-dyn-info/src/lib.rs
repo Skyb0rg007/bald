@@ -171,7 +171,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
     );
     let gnu_hash_nexports =
         u32::try_from(gnu_hash_nexports).context("GNU hash export count exceeds u32")?;
-    let requirements = versions::build_requirements(
+    let mut requirements = versions::build_requirements(
         &mut symbols.dynstr,
         dsos,
         resolution,
@@ -186,6 +186,20 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             mark_plt,
         },
     )?;
+    let mut copy_aliases = aliases.records;
+    bald_layout_dyn_gnu_order::order(
+        bald_layout_dyn_gnu_order::DynsymTables {
+            dynstr: &symbols.dynstr,
+            dynsyms: &mut symbols.dynsyms,
+            name_offsets: &mut symbols.name_offsets,
+            hashes: &mut symbols.hashes,
+            map: &mut symbols.map,
+            aliases: &mut copy_aliases,
+            versym: &mut requirements.symbols,
+            symoffset: gnu_hash_symoffset,
+        },
+        options.hash_style != bald_args_elf::HashStyle::Sysv,
+    );
     bald_layout_dyn_copies::allocate(
         &mut imports.copies,
         dsos,
@@ -212,7 +226,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         dynstr: symbols.dynstr,
         dynsym_name_offs: symbols.name_offsets,
         needed_off: loader.needed,
-        copy_aliases: aliases.records,
+        copy_aliases,
         soname_off: loader.soname,
         runpath_off: loader.runpath,
         legacy_rpath: options.legacy_rpath,

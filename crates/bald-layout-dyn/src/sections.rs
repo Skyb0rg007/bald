@@ -239,7 +239,9 @@ fn configure_symbol_tables(
         let hash = outsecs.get_sec(b".gnu.hash", SHF_ALLOC, SHT_GNU_HASH);
         let section = &mut outsecs.secs[hash.index()];
         section.align = word;
-        section.size = 16 + word + 4 + metadata.gnu_hash_nexports as u64 * 4;
+        section.size =
+            bald_elf_hash::GnuHashShape::new(metadata.gnu_hash_nexports, word as u32 * 8)
+                .table_size(metadata.gnu_hash_nexports, word);
         Some(hash)
     } else {
         None

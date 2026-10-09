@@ -1,0 +1,12 @@
+[package]
+name = "bald-layout-dyn-gnu-order"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-hash = { path = "../bald-elf-hash" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+
+[lints]
+workspace = true

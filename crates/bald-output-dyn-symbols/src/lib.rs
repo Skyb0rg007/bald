@@ -109,7 +109,13 @@ pub fn write_symbols<'link>(
     } else {
         Vec::new()
     };
+    // Copy aliases sit among the hashed exports, at the indices layout
+    // gave them, in ascending order.
+    let mut aliases = dynamic.copy_aliases.iter().peekable();
     for (&gidx, &name_off) in dynamic.dynsyms.iter().zip(dynamic.dynsym_name_offs) {
+        while let Some(alias) = aliases.next_if(|alias| alias.index.index() == dynsyms.len()) {
+            dynsyms.push(alias_symbol(alias, &dynamic, bss_shndx)?);
+        }
         validate_name_offset(name_off, dynamic.dynstr.len())?;
         let g = resolution
             .globals
@@ -267,22 +273,13 @@ pub fn write_symbols<'link>(
             st_size: size,
         });
     }
-    // DSO-side aliases of copy-relocated symbols, exported at the copy.
-    for alias in dynamic.copy_aliases {
-        validate_name_offset(alias.name, dynamic.dynstr.len())?;
-        let copy_value = dynamic
-            .copies
-            .get(alias.copy.index())
-            .internal_context("internal error: dynamic-symbol alias references missing copy")?
-            .address;
-        dynsyms.push(Sym {
-            st_name: alias.name.get(),
-            st_info: (if alias.weak { STB_WEAK } else { STB_GLOBAL } << 4) | alias.sym_type,
-            st_other: 0,
-            st_shndx: bss_shndx,
-            st_value: copy_value,
-            st_size: alias.size,
-        });
+    for alias in aliases {
+        if alias.index.index() != dynsyms.len() {
+            return Err(bald_error::internal(
+                "internal error: dynamic-symbol alias index is out of order",
+            ));
+        }
+        dynsyms.push(alias_symbol(alias, &dynamic, bss_shndx)?);
     }
     let narrowed_dynsyms: Vec<Sym32>;
     let bytes: &[u8] = if layout.arch.is_32bit() {
@@ -313,6 +310,24 @@ pub fn write_symbols<'link>(
         }
     }
     Ok(dynsyms)
+}
+
+/// A DSO-side alias of a copy-relocated symbol, exported at the copy.
+fn alias_symbol(alias: &CopyAlias, dynamic: &DynamicSymbols<'_>, bss_shndx: u16) -> Result<Sym> {
+    validate_name_offset(alias.name, dynamic.dynstr.len())?;
+    let copy_value = dynamic
+        .copies
+        .get(alias.copy.index())
+        .internal_context("internal error: dynamic-symbol alias references missing copy")?
+        .address;
+    Ok(Sym {
+        st_name: alias.name.get(),
+        st_info: (if alias.weak { STB_WEAK } else { STB_GLOBAL } << 4) | alias.sym_type,
+        st_other: 0,
+        st_shndx: bss_shndx,
+        st_value: copy_value,
+        st_size: alias.size,
+    })
 }
 
 struct SymbolOutputRanges {
