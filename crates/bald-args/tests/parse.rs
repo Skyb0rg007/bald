@@ -356,6 +356,18 @@ fn bstatic_bdynamic_is_positional() {
 }
 
 #[test]
+fn groups_must_be_balanced_brackets() {
+    assert!(p(&["--start-group", "a.a", "--end-group", "-(", "b.a", "-)"]).is_ok());
+    let stray = p(&["a.o", "--end-group"]).err().unwrap().to_string();
+    assert!(stray.contains("group ended before it began"), "{stray}");
+    let nested = p(&["-(", "-(", "a.a", "-)", "-)"])
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(nested.contains("may not nest groups"), "{nested}");
+}
+
+#[test]
 fn joined_short_options_take_their_values() {
     let a = ok(&["-usym", "-R/no/such/dir", "a.o"]);
     assert_eq!(a.elf.dynamic.undefined, ["sym"]);

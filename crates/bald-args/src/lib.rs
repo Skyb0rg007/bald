@@ -812,6 +812,7 @@ fn finish_parse<'arg>(
         link_static: _,
         binary_format: _,
         lazy_objects: _,
+        in_group: _,
     } = input;
 
     let no_section_headers = elf_link.z.no_section_headers;

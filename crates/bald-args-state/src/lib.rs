@@ -89,6 +89,11 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
     pub fn set_whole_archive(&mut self, enabled: bool) {
         self.input.whole_archive = enabled;
     }
+
+    /// Enter (`true`) or leave a group; the previous state.
+    pub fn set_in_group(&mut self, inside: bool) -> bool {
+        std::mem::replace(&mut self.input.in_group, inside)
+    }
 }
 
 #[derive(Default)]
@@ -100,6 +105,8 @@ pub struct InputState<'arg> {
     pub link_static: bool,
     pub binary_format: bool,
     pub lazy_objects: bool,
+    /// Inside `--start-group` ... `--end-group`.
+    pub in_group: bool,
 }
 
 impl<'arg> InputState<'arg> {

@@ -56,22 +56,28 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // --gc-sections normally keeps a shared library's exports alive;
         // this asks for the same in an executable.
         "--gc-keep-exported" => state.elf_link.gc_keep_exported = true,
-        "--ignore-unresolved-symbol" => {
-            state.elf_link.ignore_unresolved.push(next(arg)?.to_string())
-        }
-        s if s.starts_with("--ignore-unresolved-symbol=") => {
-            state.elf_link.ignore_unresolved.push(s["--ignore-unresolved-symbol=".len()..].to_string())
-        }
+        "--ignore-unresolved-symbol" => state
+            .elf_link
+            .ignore_unresolved
+            .push(next(arg)?.to_string()),
+        s if s.starts_with("--ignore-unresolved-symbol=") => state
+            .elf_link
+            .ignore_unresolved
+            .push(s["--ignore-unresolved-symbol=".len()..].to_string()),
         "--default-symver" => state.elf_link.default_symver = true,
         // -d/-dc/-dp: allocate commons even in a link that would leave
         // them tentative.
-        "-d" | "-dc" | "-dp" | "--dc" | "--dp" | "--define-common" => state.elf_link.force_common = true,
+        "-d" | "-dc" | "-dp" | "--dc" | "--dp" | "--define-common" => {
+            state.elf_link.force_common = true
+        }
         "--no-define-common" => state.elf_link.inhibit_common = true,
         // The default: locals are kept unless -X/-x says otherwise.
         "--discard-none" => {}
         // ld's other spelling for --dynamic-linker.
         "-I" => state.elf_layout.dynamic_linker = next("-I")?.to_string(),
-        s if s.starts_with("-I") && s.len() > 2 => state.elf_layout.dynamic_linker = s[2..].to_string(),
+        s if s.starts_with("-I") && s.len() > 2 => {
+            state.elf_layout.dynamic_linker = s[2..].to_string()
+        }
         // The format this link would write. bald takes the architecture
         // from the objects, which are not open yet, so this is the
         // default — the target it was built for — as ld's is.
@@ -117,10 +123,21 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.eh_frame_hdr_explicit = true;
         }
         "-nostdlib" => state.pe.no_default_libraries = true,
-        "--start-group" | "--end-group" | "-(" | "-)"
+        // Groups need no rescans here (extraction is a fixpoint), but GNU
+        // ld refuses a stray or nested bracket.
+        "--start-group" | "-(" => {
+            if state.input.set_in_group(true) {
+                bail!("{arg}: may not nest groups");
+            }
+        }
+        "--end-group" | "-)" => {
+            if !state.input.set_in_group(false) {
+                bail!("{arg}: group ended before it began");
+            }
+        }
         // -X discards compiler-temporary locals, which bald already never
         // emits (`.L`-prefixed names are filtered at the source).
-        | "-X" | "--discard-locals" | "-discard-locals" => {}
+        "-X" | "--discard-locals" | "-discard-locals" => {}
         // -x discards ALL ordinary local symbols while retaining the
         // static symbol table and its globals. Every backend reads the
         // shared setting after the input format is known.
@@ -147,7 +164,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--exclude-libs" => {
             let v = next(arg)?;
-            state.elf_dynamic.exclude_libs.extend(v.split([',', ':']).map(str::to_string));
+            state
+                .elf_dynamic
+                .exclude_libs
+                .extend(v.split([',', ':']).map(str::to_string));
         }
         "-init" | "--init" => state.common.init = Some(next(arg)?.to_string()),
         "-fini" | "--fini" => state.elf_link.fini = Some(next(arg)?.to_string()),
@@ -164,7 +184,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--defsym" => push_defsym(state.elf_dynamic, next(arg)?)?,
         "-plugin" => state.elf_link.plugin = Some(next("-plugin")?.to_string()),
         "--sysroot" => state.elf_link.sysroot = Some(PathBuf::from(next(arg)?)),
-        "-dynamic-linker" | "--dynamic-linker" => state.elf_layout.dynamic_linker = next(arg)?.to_string(),
+        "-dynamic-linker" | "--dynamic-linker" => {
+            state.elf_layout.dynamic_linker = next(arg)?.to_string()
+        }
         // Relaxation, on by default on riscv64 and off everywhere else
         // because nothing else relaxes.
         "--relax" => state.optimization.relax = true,
