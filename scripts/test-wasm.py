@@ -3409,6 +3409,25 @@ x:
         allowed.write_text('missing\nabsent\n')
         self.compare([a], [*flags,'--allow-undefined-file='+str(allowed)], '[e.address(),e.call()]',[0,42],'{env:{missing:()=>42}}')
 
+    def test_import_undefined_covers_only_functions(self):
+        # Like wasm-ld, --import-undefined turns only undefined functions into
+        # imports; globals, tables and tags still follow the unresolved policy.
+        body = '.functype run () -> (i32)\n.section .text.run,"",@\n.globl run\n.type run,@function\nrun:\n.functype run () -> (i32)\n'
+        cases = [('global', 'g1', '.globaltype g1, i32, immutable\n', 'global.get g1\n', []),
+                 ('table', 'tab', '.tabletype tab, externref\n', 'table.size tab\n', ['-mreference-types']),
+                 ('tag', 'ex', '.tagtype ex i32\n', 'i32.const 1\nthrow ex\n', ['-mexception-handling'])]
+        for kind, symbol, declaration, code, features in cases:
+            obj = self.assembled('undefined_'+kind, declaration+body+code+'end_function\n', *features)
+            for linker in [BINARY, LLD]:
+                for flags, success, warning in [(['--import-undefined'], False, False),
+                                                (['--import-undefined', '--warn-unresolved-symbols'], True, True),
+                                                (['--allow-undefined'], True, False)]:
+                    result = run(linker, '--no-entry', '--export=run', *flags, obj, '-o', self.dir/'undefined.wasm', ok=False)
+                    self.assertEqual(result.returncode == 0, success, (kind, linker, flags, result.stderr))
+                    if warning or not success:
+                        self.assertIn(f'undefined symbol: {symbol}', result.stderr)
+                    self.assertEqual('warning:' in result.stderr, warning, (kind, linker, flags, result.stderr))
+
     def test_unresolved_warnings_and_fatal_output_preservation(self):
         obj=self.obj('warning','extern int missing(void); extern int absent; int call(void){return missing();} unsigned long address(void){return (unsigned long)&absent;}')
         for linker in [BINARY,LLD]:

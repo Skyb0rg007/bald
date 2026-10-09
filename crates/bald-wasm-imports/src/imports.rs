@@ -163,6 +163,10 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         }
     };
     let mut unresolved_errors = BTreeSet::new();
+    // --import-undefined imports only functions; as in wasm-ld, other
+    // undefined symbols are imported only when the policy does not make them
+    // errors (--allow-undefined, ignore-all, or with a warning).
+    let allow_undefined_other = opts.allow_undefined && (opts.ignore_undefined || warn_unresolved);
     for r in &symbols {
         let o = &objects[r.0];
         let s = &o.symbols[r.1];
@@ -287,7 +291,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             (5, "__indirect_function_table") => {}
             (5, _) => {
                 let allowed = shared.is_some()
-                    || opts.allow_undefined
+                    || allow_undefined_other
                     || opts.allowed_undefined.contains(s.name)
                     || s.flags & 0x40 != 0;
                 if !(allowed || dynamic) {
@@ -295,6 +299,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         .insert(format!("undefined symbol: {} (in {})", s.name, o.name));
                 }
                 check_dynamic(s, o, allowed);
+                if allowed && !opts.allowed_undefined.contains(s.name) && s.flags & 0x40 == 0 {
+                    warn(s, o);
+                }
             }
             (1, name) if linker_names.contains(name) => {}
             (1, _)
@@ -386,7 +393,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             // explicit import name (not a module alone) exempts them.
             (2, _)
                 if dynamic
-                    || opts.allow_undefined
+                    || allow_undefined_other
                     || opts.allowed_undefined.contains(s.name)
                     || s.flags & 0x40 != 0 =>
             {
@@ -394,10 +401,13 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     s,
                     o,
                     shared.is_some()
-                        || opts.allow_undefined
+                        || allow_undefined_other
                         || opts.allowed_undefined.contains(s.name)
                         || s.flags & 0x40 != 0,
                 );
+                if !opts.allowed_undefined.contains(s.name) && s.flags & 0x40 == 0 {
+                    warn(s, o);
+                }
                 let import = &o.globals[s.index as usize];
                 let ty = bald_wasm_value_types::remap_value(import.ty, &type_maps[r.0])?;
                 let key = (import.module, import.name);
@@ -421,7 +431,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             }
             (4, _)
                 if dynamic
-                    || opts.allow_undefined
+                    || allow_undefined_other
                     || opts.allowed_undefined.contains(s.name)
                     || s.flags & 0x40 != 0 =>
             {
@@ -429,10 +439,13 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     s,
                     o,
                     shared.is_some()
-                        || opts.allow_undefined
+                        || allow_undefined_other
                         || opts.allowed_undefined.contains(s.name)
                         || s.flags & 0x40 != 0,
                 );
+                if !opts.allowed_undefined.contains(s.name) && s.flags & 0x40 == 0 {
+                    warn(s, o);
+                }
                 let import = &o.tag_imports[s.index as usize];
                 let ty = type_maps[r.0][import.ty as usize];
                 let key = (import.module, import.name);
