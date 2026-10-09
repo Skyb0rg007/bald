@@ -714,6 +714,7 @@ name = "bald-eh-frame"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-binary-read",
  "bald-eh-frame-read",
  "bald-elf-abi",
@@ -4506,6 +4507,7 @@ dependencies = [
  "bald-bucket-sort",
  "bald-eh-frame",
  "bald-elf",
+ "bald-elf-abi",
  "bald-elf-arm",
  "bald-elf-byteorder",
  "bald-elf-loongarch",

@@ -14,6 +14,7 @@ rayon.workspace = true
 bald-error = { path = "../bald-error" }
 bald-eh-frame = { path = "../bald-eh-frame" }
 bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-reloc-names = { path = "../bald-elf-reloc-names" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }
 bald-elf-s390x = { path = "../bald-elf-s390x" }

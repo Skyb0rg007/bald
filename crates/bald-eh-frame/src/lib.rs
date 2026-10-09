@@ -14,8 +14,10 @@
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
+use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 
+use bald_args_diagnostics::Diagnostics;
 use bald_binary_read::leb128::Leb128Error;
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, Placement};
@@ -179,6 +181,7 @@ const _: [(); 16] = [(); std::mem::size_of::<Rec>()];
 /// order and output offsets are then folded in serially over the sections in
 /// input order, so the result is identical to a sequential walk.
 pub fn collect<'link>(
+    diagnostics: &Diagnostics,
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
@@ -201,7 +204,7 @@ pub fn collect<'link>(
         .par_iter()
         .map(|&section| {
             let obj = &files[section.file().index()];
-            parse_section(resolution, placements, section, obj)
+            parse_section(diagnostics, resolution, placements, section, obj)
                 .with_context(|| format!("{}: bad .eh_frame", obj.name))
         })
         .collect();
@@ -491,13 +494,15 @@ fn collect_serial<'link>(
 /// Parse one .eh_frame section into records, in input order. Pure: touches
 /// only this section, so sections can be parsed in parallel.
 fn parse_section<'link>(
+    diagnostics: &Diagnostics,
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
     section: InputSectionId,
     obj: &ObjectFile<'link>,
 ) -> Result<(Vec<Rec>, Vec<CieKey<'link>>)> {
     let data = obj.section_bytes(section.section().index())?;
-    let relas = obj.relas_for(section.section().index())?;
+    let relas = sorted_relas(obj, section.section().index())?;
+    let relas = &relas[..];
     // Records average ~32 bytes; one allocation covers most sections.
     let mut out: Vec<Rec> = Vec::with_capacity(data.len() / 32 + 1);
     let mut keys: Vec<CieKey<'link>> = Vec::new();
@@ -511,8 +516,20 @@ fn parse_section<'link>(
     let file_placements: &[Placement] = &placements[section.file().index()][..];
     for entry in bald_eh_frame_read::records_in(data, obj.big_endian) {
         let record = match entry? {
-            bald_eh_frame_read::Entry::Terminator { .. } => {
-                break; // crtend-style terminator; we emit our own at the end
+            // crtend-style terminator; we emit our own at the end. ld
+            // ignores what follows one too, and says so.
+            bald_eh_frame_read::Entry::Terminator { offset } => {
+                if data
+                    .get(offset + 4..)
+                    .is_some_and(|rest| rest.iter().any(|&b| b != 0))
+                {
+                    diagnostics.warn(format_args!(
+                        "{}: .eh_frame: ignoring the records after the zero terminator at \
+                         offset {offset:#x}",
+                        obj.name
+                    ));
+                }
+                break;
             }
             bald_eh_frame_read::Entry::Record(record) => record,
         };
@@ -595,6 +612,12 @@ fn parse_section<'link>(
                 .iter()
                 .find(|rela| rela.r_offset as usize == pc_start)
                 .copied();
+            // A relocatable link turns the reference of an FDE whose
+            // function it discarded (a duplicate COMDAT copy) into
+            // R_*_NONE, type zero everywhere: GNU ld and lld drop the FDE.
+            if pc_rela.is_some_and(|r| r.rtype() == 0) {
+                continue;
+            }
             if let Some(r) = pc_rela
                 && let Some(sym) = obj.symbols.get(r.sym() as usize)
             {
@@ -636,16 +659,33 @@ pub fn frag_bytes<'link>(files: &[FileRef<'link>], frag: &Frag) -> Result<&'link
     Ok(&data[frag.in_off as usize..(frag.in_off + frag.len) as usize])
 }
 
-pub fn relas_for_frag<'link>(
+/// An input `.eh_frame`'s relocations in offset order, which the record
+/// walks rely on. Assemblers write them that way; a table that is not (a
+/// tool rewrote it) is sorted into a copy, as lld does, keeping the order
+/// of relocations at one offset.
+pub fn sorted_relas<'link>(
     obj: &ObjectFile<'link>,
+    shndx: usize,
+) -> Result<Cow<'link, [bald_elf_abi::Rela]>> {
+    let relas = obj.relas_for(shndx)?;
+    if relas.is_sorted_by_key(|r| r.r_offset) {
+        return Ok(Cow::Borrowed(relas));
+    }
+    let mut sorted = relas.to_vec();
+    sorted.sort_by_key(|r| r.r_offset);
+    Ok(Cow::Owned(sorted))
+}
+
+/// The relocations inside one record, out of its section's `sorted_relas`.
+pub fn relas_for_frag<'r>(
+    relas: &'r [bald_elf_abi::Rela],
     frag: &Frag,
-) -> Result<&'link [bald_elf_abi::Rela]> {
-    let relas = obj.relas_for(frag.section.section().index())?;
+) -> &'r [bald_elf_abi::Rela] {
     let start = frag.in_off as usize;
     let end = start + frag.len as usize;
     let lo = relas.partition_point(|r| (r.r_offset as usize) < start);
     let hi = relas.partition_point(|r| (r.r_offset as usize) < end);
-    Ok(&relas[lo..hi])
+    &relas[lo..hi]
 }
 
 fn resolve_target<'link>(

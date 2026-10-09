@@ -893,7 +893,7 @@ fn prepare<'link>(
             rayon::join(
                 || {
                     if has_eh_frame {
-                        bald_eh_frame::collect(files, resolution, &bin.placements)
+                        bald_eh_frame::collect(diagnostics, files, resolution, &bin.placements)
                     } else {
                         Ok(Default::default())
                     }

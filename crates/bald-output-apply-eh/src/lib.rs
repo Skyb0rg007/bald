@@ -8,16 +8,18 @@ use bald_elf::{
     R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32, R_RISCV_SUB64, R_X86_64_32,
     R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };
+use bald_elf_abi::Rela;
 use bald_input_cache_state as cache;
 use bald_input_cache_types::FdeOutputSlot;
-use bald_input_types::{FileRef, ObjectFile, SymbolValue};
-use bald_layout_types::Layout;
-use bald_reloc_scan::GF_DYNAMIC;
-use bald_resolve_types::Resolution;
+use bald_input_types::{FileRef, InputSectionId, ObjectFile, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::{EhFrames, Frag};
+use bald_layout_types::Layout;
 use bald_output_apply_util::{write32, write64};
+use bald_reloc_scan::GF_DYNAMIC;
+use bald_resolve_types::Resolution;
 use rayon::prelude::*;
+use std::borrow::Cow;
 
 /// riscv in-place label-difference arithmetic used in `.eh_frame` CFI.
 #[derive(Clone, Copy)]
@@ -265,8 +267,21 @@ fn write_run<const BE: bool>(
         recording,
     } = *context;
     let mut written = WrittenRun::default();
+    // A section's records are consecutive: sort its relocations (rarely
+    // needed) once for all of them.
+    let mut section_relas: Option<(InputSectionId, Cow<'_, [Rela]>)> = None;
     for frag in frags {
         let obj = &files[frag.section.file().index()];
+        if section_relas
+            .as_ref()
+            .is_none_or(|(id, _)| *id != frag.section)
+        {
+            let relas = bald_eh_frame::sorted_relas(obj, frag.section.section().index())?;
+            section_relas = Some((frag.section, relas));
+        }
+        let relas = section_relas
+            .as_ref()
+            .map_or(&[][..], |(_, relas)| &relas[..]);
         let bytes = bald_eh_frame::frag_bytes(files, frag)?;
         let dst_off = (frag.out_off as usize)
             .checked_sub(base)
@@ -278,7 +293,7 @@ fn write_run<const BE: bool>(
         let out = &mut *run;
 
         let values = &layout.values[frag.section.file().index()];
-        for rela in bald_eh_frame::relas_for_frag(obj, frag)? {
+        for rela in bald_eh_frame::relas_for_frag(relas, frag) {
             // A relocatable link neutralizes references from discarded
             // COMDAT copies with type zero, NONE on every supported ELF
             // architecture; skip it before classification and symbol indexing.
@@ -295,9 +310,8 @@ fn write_run<const BE: bool>(
                     bald_elf_reloc_names::rtype_name(layout.arch, rela.rtype())
                 )));
             };
-            // A malformed object can present relocations whose r_offset falls
-            // outside this fragment (relas_for_frag's range narrowing assumes a
-            // sorted table); reject anything that would write out of bounds.
+            // A relocation can still overrun the end of its record; reject
+            // anything that would write out of bounds.
             let rel = match rela.r_offset.checked_sub(frag.in_off as u64) {
                 Some(r) if (r as usize) + kind.width() <= bytes.len() => r as usize,
                 _ => bail!("{}: .eh_frame relocation offset out of range", obj.name),
@@ -386,7 +400,7 @@ fn write_run<const BE: bool>(
             // x86 basic-block relaxation removes only a tail jump. Its FDE
             // range is a constant (unlike RISC-V label-difference relocations).
             if layout.arch == Arch::X86_64 && !layout.deletions.is_empty() {
-                for rela in bald_eh_frame::relas_for_frag(obj, frag)? {
+                for rela in bald_eh_frame::relas_for_frag(relas, frag) {
                     if rela.r_offset != u64::from(frag.in_off) + 8 {
                         continue;
                     }
@@ -418,7 +432,12 @@ fn write_run<const BE: bool>(
                     break;
                 }
             }
-            if !empty_fde {
+            // A function split into basic-block sections can leave an FDE
+            // that covers nothing; like lld, it gets no search-table entry
+            // (two entries for one address would make the lookup ambiguous).
+            if !empty_fde
+                && !covers_nothing(&out[dst_off..dst_off + bytes.len()], pc_enc, layout.arch)
+            {
                 written.fdes.push((pc, frag_addr));
             }
 
@@ -431,6 +450,21 @@ fn write_run<const BE: bool>(
         }
     }
     Ok(written)
+}
+
+/// Whether a relocated FDE's pc_range, which follows pc_begin in the same
+/// format, is zero. A format without a fixed width counts as covering
+/// something.
+fn covers_nothing(fde: &[u8], pc_enc: u8, arch: Arch) -> bool {
+    let width = match pc_enc & 0x0f {
+        0x00 => arch.word_size() as usize,
+        0x02 | 0x0a => 2,
+        0x03 | 0x0b => 4,
+        0x04 | 0x0c => 8,
+        _ => return false,
+    };
+    fde.get(8 + width..8 + 2 * width)
+        .is_some_and(|range| range.iter().all(|&b| b == 0))
 }
 
 pub fn write_eh_frame<'link>(
