@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use bald_test_support_base::elf_tools::{read_at_va, readelf, readelf_stdout, sym_addr};
+use bald_test_support_dynamic::preemption::{Reference, Target, check_preemptible_references};
 
 /// Can this host build and run 32-bit x86 programs? Both halves matter: a
 /// container may have the compiler's 32-bit support and a kernel without
@@ -1029,4 +1030,60 @@ fn i386_pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
         false,
     );
     t.link_ok("defsym", &["-pie", "--defsym=dabs=0x5000"]);
+}
+
+/// In a shared library a PC-relative reference or an offset from the GOT
+/// cannot reach a symbol the loader may bind elsewhere: refused, as lld does
+/// (in writable data too, where lld and GNU ld would emit a dynamic
+/// R_386_PC32 that bald does not). Calls through the PLT, -Bsymbolic,
+/// protected and hidden symbols, and executables keep linking.
+#[test]
+fn i386_pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    let t = T::new();
+    let assemble = |src: &Path| {
+        let obj = src.with_extension("o");
+        let out = Command::new("cc")
+            .args(["-m32", "-c", "-o"])
+            .arg(&obj)
+            .arg(src)
+            .output()
+            .expect("run cc");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        obj
+    };
+    let target = Target {
+        header: "",
+        ret: "ret",
+        call: "call fn@PLT",
+        assemble: &assemble,
+    };
+    check_preemptible_references(
+        t.dir.path(),
+        &target,
+        &[
+            Reference {
+                name: "pc32",
+                body: ".long SYM - .",
+                rtype: "R_386_PC32",
+            },
+            Reference {
+                name: "data",
+                body: ".section .data.x, \"aw\"\n.long SYM - .\n.text",
+                rtype: "R_386_PC32",
+            },
+            Reference {
+                name: "gotoff",
+                body: "leal SYM@GOTOFF(%ebx), %eax",
+                rtype: "R_386_GOTOFF",
+            },
+        ],
+    );
 }

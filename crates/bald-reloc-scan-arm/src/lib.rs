@@ -17,7 +17,7 @@ use bald_elf_arm::{
 };
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::{GotEntry, ImportKind};
+use bald_layout_types::GotEntry;
 use bald_reloc_scan::{ScanInputs, ScanResult};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_file};
@@ -94,27 +94,27 @@ impl RelocScan for Arm {
                 s.not_absolute(rtype_name)?;
                 out.call(s);
             }
-            // PC-relative references: an import reached this way from an
-            // executable needs a canonical PLT or a copy.
+            // PC-relative references, and offsets from the GOT, which moves
+            // with the image too: an import reached this way from an
+            // executable needs a canonical PLT or a copy, and a shared
+            // library cannot reach a preemptible symbol this way at all.
             R_ARM_REL32
             | R_ARM_MOVW_PREL_NC
             | R_ARM_MOVT_PREL
             | R_ARM_THM_MOVW_PREL_NC
-            | R_ARM_THM_MOVT_PREL => {
-                s.not_absolute(rtype_name)?;
-                out.import_if(s.dso().filter(|_| !shared), ImportKind::Direct);
-            }
+            | R_ARM_THM_MOVT_PREL
+            | R_ARM_GOTOFF32 => out.pc_relative(s, rtype_name)?,
             // Calls and tail calls: through the PLT to an import or to an
             // export of this library the loader may interpose.
             R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP24 => {
                 s.not_absolute(rtype_name)?;
                 out.call(s);
             }
-            // Short Thumb branches, and offsets from the GOT, which moves
-            // with the image too.
-            R_ARM_THM_JUMP19 | R_ARM_THM_JUMP11 | R_ARM_THM_JUMP8 | R_ARM_GOTOFF32 => {
-                s.not_absolute(rtype_name)?;
-            }
+            // Short Thumb branches. lld sends a conditional B.W through a
+            // PLT entry; the 16-bit forms are too short to reach one, so a
+            // shared library cannot point them at a preemptible symbol.
+            R_ARM_THM_JUMP19 => s.not_absolute(rtype_name)?,
+            R_ARM_THM_JUMP11 | R_ARM_THM_JUMP8 => s.not_preemptible(rtype_name)?,
             // GOT-relative loads of an address. TARGET2 is GOT_PREL on
             // Linux: the typeinfo pointers of `.ARM.extab`.
             R_ARM_GOT_PREL | R_ARM_GOT_BREL | R_ARM_TARGET2 => out.got_address(s),

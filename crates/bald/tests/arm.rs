@@ -14,6 +14,8 @@ use bald_test_support_dynamic::elf_cross_dynamic::{
     cross_cxx_exceptions, cross_dso_polymorphism, interpose_intra_dso_call,
     nopie_dynamic_lazy_binding,
 };
+use bald_test_support_dynamic::preemption::{Reference, Target, check_preemptible_references};
+use std::path::Path;
 
 fn setup() -> Option<Cross> {
     Cross::glibc(
@@ -1366,4 +1368,74 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
         "-o",
         "defsym",
     ]);
+}
+
+/// In a shared library a PC-relative reference or an offset from the GOT
+/// cannot reach a symbol the loader may bind elsewhere: refused, as lld does,
+/// for data and for the 16-bit Thumb branches, which are too short to reach
+/// a PLT entry. Calls go through the PLT; -Bsymbolic, protected and hidden
+/// symbols, and executables keep linking.
+#[test]
+fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries() {
+    let Some(t) = setup() else {
+        return;
+    };
+    let assemble = |src: &Path| {
+        let obj = src.with_extension("o");
+        t.tool("as", &[src.to_str().unwrap(), "-o", obj.to_str().unwrap()]);
+        obj
+    };
+    let target = Target {
+        header: ".syntax unified",
+        ret: "bx lr",
+        call: "bl fn",
+        assemble: &assemble,
+    };
+    check_preemptible_references(
+        t.dir.path(),
+        &target,
+        &[
+            Reference {
+                name: "rel32",
+                body: ".word SYM - .",
+                rtype: "R_ARM_REL32",
+            },
+            Reference {
+                name: "movw",
+                body: "movw r0, #:lower16:SYM - .\nmovt r0, #:upper16:SYM - .",
+                rtype: "R_ARM_MOVW_PREL_NC",
+            },
+            Reference {
+                name: "thumb-movw",
+                body: ".thumb\nmovw r0, #:lower16:SYM - .\n.arm",
+                rtype: "R_ARM_THM_MOVW_PREL_NC",
+            },
+            Reference {
+                name: "gotoff",
+                body: ".word SYM(GOTOFF)",
+                rtype: "R_ARM_GOTOFF32",
+            },
+        ],
+    );
+    for (branch, rtype) in [("b.n", "R_ARM_THM_JUMP11"), ("beq.n", "R_ARM_THM_JUMP8")] {
+        t.write(
+            "branch.s",
+            &format!(
+                ".syntax unified\n.thumb\n.text\n.globl f\n.type f, %function\nf:\n\
+                 {branch} tf\nbeq.w tf\n.section .text.tf, \"ax\"\n.globl tf\n\
+                 .type tf, %function\ntf:\nbx lr\n"
+            ),
+        );
+        t.tool("as", &["branch.s", "-o", "branch.o"]);
+        let refused = t.bald(&["-shared", "branch.o", "-o", "branch.so"]);
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            !refused.status.success()
+                && stderr.contains(&format!(
+                    "{rtype} against `tf` cannot bind to a preemptible symbol"
+                )),
+            "{branch}: {stderr}"
+        );
+        t.bald_ok(&["-shared", "-Bsymbolic", "branch.o", "-o", "branch.so"]);
+    }
 }

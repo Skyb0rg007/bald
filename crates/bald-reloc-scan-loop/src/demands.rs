@@ -172,23 +172,15 @@ impl Demands {
         Ok(())
     }
 
-    /// A PC-relative reference: an import reached this way from an
+    /// A PC-relative reference, or one relative to the GOT, which moves
+    /// with the image the same way: an import reached this way from an
     /// executable needs a canonical PLT or a copy; a library cannot reach
     /// an interposable symbol without the GOT, nor a PIC image an absolute
     /// one at all.
     #[inline(always)]
     pub fn pc_relative(&mut self, site: &Site<'_>, name: fn(u32) -> String) -> Result<()> {
-        site.not_absolute(name)?;
-        if site.shared() && site.interposable().is_some() {
-            return Err(pic_error(
-                name,
-                site.cx.obj,
-                site.rtype(),
-                site.si(),
-                "cannot bind to a preemptible symbol in a shared library",
-            ));
-        }
-        self.import_if(site.dso(), ImportKind::Direct);
+        let dso = site.pc_relative_dso(name)?;
+        self.import_if(dso, ImportKind::Direct);
         Ok(())
     }
 

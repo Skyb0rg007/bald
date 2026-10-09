@@ -67,20 +67,20 @@ impl RelocScan for I386 {
         match rtype {
             R_386_NONE | R_386_GOTPC | R_386_SIZE32 | R_386_TLS_LE | R_386_TLS_LE_32
             | R_386_TLS_LDO_32 => {}
-            // Relative to the GOT, which moves with a PIC image: an
-            // absolute symbol is out of reach, as for the PC-relative
-            // forms below and calls (GNU ld and lld refuse all three).
-            R_386_GOTOFF => s.not_absolute(bald_elf_i386::rtype_name)?,
-            // A direct absolute or PC-relative reference to an import
-            // from an executable: the linker supplies the address out of
-            // its own image — a canonical PLT for a function, a copy
-            // relocation for data — exactly as it does on x86-64. A
-            // PC-relative one cannot reach an absolute symbol from a PIC
-            // image: it would land at the load address plus the value.
-            R_386_32 | R_386_16 | R_386_8 | R_386_PC32 | R_386_PC16 | R_386_PC8 => {
-                if matches!(rtype, R_386_PC32 | R_386_PC16 | R_386_PC8) {
-                    s.not_absolute(bald_elf_i386::rtype_name)?;
-                }
+            // Relative to the PC, or to the GOT, which moves with the image
+            // the same way. A PIC image cannot reach an absolute symbol
+            // like this, nor a shared library a preemptible one (lld
+            // refuses both, even in writable data where it could emit a
+            // dynamic R_386_PC32); an executable gets a canonical PLT or a
+            // copy for an import.
+            R_386_PC32 | R_386_PC16 | R_386_PC8 | R_386_GOTOFF => {
+                out.pc_relative(s, bald_elf_i386::rtype_name)?;
+            }
+            // A direct absolute reference to an import from an executable:
+            // the linker supplies the address out of its own image — a
+            // canonical PLT for a function, a copy relocation for data —
+            // exactly as it does on x86-64.
+            R_386_32 | R_386_16 | R_386_8 => {
                 if let Some(g) = s.dso().filter(|_| !shared) {
                     out.import(g, ImportKind::Direct);
                     if rtype == R_386_32 {

@@ -11,6 +11,8 @@
 //! the unwinding test runs the same `.eh_frame`/LSDA/personality machinery.)
 
 use bald_test_support_base::cross::Cross;
+use bald_test_support_dynamic::preemption::{Reference, Target, check_preemptible_references};
+use std::path::Path;
 
 fn setup() -> Option<Cross> {
     Cross::glibc(
@@ -325,4 +327,43 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
         "-o",
         "defsym",
     ]);
+}
+
+/// In a shared library a PC-relative word or an offset from the GOT cannot
+/// reach a symbol the loader may bind elsewhere: refused, as mold refuses
+/// REL32 against data and lld refuses both on the targets it has. Calls
+/// through the PLT, -Bsymbolic, protected and hidden symbols, and
+/// executables keep linking.
+#[test]
+fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries() {
+    let Some(t) = setup() else {
+        return;
+    };
+    let assemble = |src: &Path| {
+        let obj = src.with_extension("o");
+        t.tool("as", &[src.to_str().unwrap(), "-o", obj.to_str().unwrap()]);
+        obj
+    };
+    let target = Target {
+        header: "",
+        ret: "rts\nnop",
+        call: ".align 2\n.long fn@PLT",
+        assemble: &assemble,
+    };
+    check_preemptible_references(
+        t.dir.path(),
+        &target,
+        &[
+            Reference {
+                name: "rel32",
+                body: ".align 2\n.long SYM - .",
+                rtype: "R_SH_REL32",
+            },
+            Reference {
+                name: "gotoff",
+                body: ".align 2\n.long SYM@GOTOFF",
+                rtype: "R_SH_GOTOFF",
+            },
+        ],
+    );
 }

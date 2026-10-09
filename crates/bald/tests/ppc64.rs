@@ -20,6 +20,7 @@ use bald_test_support_dynamic::elf_cross_dynamic::{
     cross_cxx_exceptions, cross_dso_polymorphism, interpose_intra_dso_call,
     nopie_dynamic_lazy_binding,
 };
+use bald_test_support_dynamic::preemption::{Reference, Target, check_preemptible_references};
 
 const GCC: &str = "powerpc64le-linux-gnu-gcc";
 const GXX: &str = "powerpc64le-linux-gnu-g++";
@@ -1076,4 +1077,48 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
             String::from_utf8_lossy(&linked.stderr)
         );
     }
+}
+
+/// In a shared library a PC- or TOC-relative reference cannot reach a symbol
+/// the loader may bind elsewhere: refused, as lld does. Calls through the
+/// PLT, -Bsymbolic, protected and hidden symbols, and executables keep
+/// linking.
+#[test]
+fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries() {
+    let Some(p) = setup() else {
+        return;
+    };
+    let assemble = |src: &Path| p.object(src, &["-mcpu=power10"]);
+    let target = Target {
+        header: ".abiversion 2",
+        ret: "blr",
+        call: "bl fn\nnop",
+        assemble: &assemble,
+    };
+    check_preemptible_references(
+        p.t.dir.path(),
+        &target,
+        &[
+            Reference {
+                name: "pcrel",
+                body: "paddi 3, 0, SYM@pcrel, 1",
+                rtype: "R_PPC64_PCREL34",
+            },
+            Reference {
+                name: "rel16",
+                body: "addis 3, 12, SYM-f@ha\naddi 3, 3, SYM-f@l",
+                rtype: "R_PPC64_REL16_HA",
+            },
+            Reference {
+                name: "toc",
+                body: "addis 3, 2, SYM@toc@ha\naddi 3, 3, SYM@toc@l",
+                rtype: "R_PPC64_TOC16_HA",
+            },
+            Reference {
+                name: "word",
+                body: ".long SYM - .",
+                rtype: "R_PPC64_REL32",
+            },
+        ],
+    );
 }

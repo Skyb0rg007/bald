@@ -26,7 +26,7 @@ use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::GotTarget;
 use bald_reloc_scan::{
     GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanResult, absolute_global, absolute_pc_error,
-    ifunc_target, target_moves, target_of,
+    ifunc_target, pic_error, target_moves, target_of,
 };
 use demands::Demands;
 use std::ops::Range;
@@ -286,6 +286,60 @@ impl Site<'_> {
         }
         Ok(())
     }
+
+    /// `not_absolute`, and refuse too, in a shared library, a reference
+    /// relative to the PC or to the GOT that names a symbol the loader may
+    /// bind elsewhere: only a GOT slot or a PLT entry reaches that one, and
+    /// a link-time offset would tie the code to this image's definition, or
+    /// to nothing. lld refuses these ("recompile with -fPIC").
+    #[inline(always)]
+    pub fn not_preemptible(&self, name: fn(u32) -> String) -> Result<()> {
+        self.pc_relative_dso(name).map(drop)
+    }
+
+    /// `not_preemptible`, then the global if a shared library defines it,
+    /// from the one look at its flags.
+    #[inline(always)]
+    pub fn pc_relative_dso(&self, name: fn(u32) -> String) -> Result<Option<GlobalId>> {
+        let Some(g) = self.gidx() else {
+            return Ok(None);
+        };
+        let flags = self.cx.global_flags[g.index()];
+        if self.cx.common.pic && absolute_global(flags) {
+            return Err(absolute_pc_error(
+                name,
+                self.cx.obj,
+                self.rtype(),
+                self.si(),
+            ));
+        }
+        if self.shared() && flags & GF_INTERPOSABLE != 0 {
+            return Err(preemptible_error(
+                name,
+                self.cx.obj,
+                self.rtype(),
+                self.si(),
+            ));
+        }
+        Ok((flags & GF_DYNAMIC != 0).then_some(g))
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn preemptible_error(
+    name: fn(u32) -> String,
+    obj: &ObjectFile,
+    rtype: u32,
+    si: usize,
+) -> anyhow::Error {
+    pic_error(
+        name,
+        obj,
+        rtype,
+        si,
+        "cannot bind to a preemptible symbol in a shared library",
+    )
 }
 
 /// Scan one file: what its relocations need from the link.

@@ -19,6 +19,7 @@ use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_libc::bald_as_ld;
 use bald_test_support_base::elf_tools::{available, objdump_mnemonics};
 use bald_test_support_base::fs::make_file_link;
+use bald_test_support_dynamic::preemption::{Reference, Target, check_preemptible_references};
 
 const GCC: &str = "loongarch64-linux-gnu-gcc-14";
 const QEMU: &str = "qemu-loongarch64-static";
@@ -1159,4 +1160,48 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+/// In a shared library a PC-relative address or word cannot reach a symbol
+/// the loader may bind elsewhere: refused, as lld does. Calls through the
+/// PLT, -Bsymbolic, protected and hidden symbols, and executables keep
+/// linking.
+#[test]
+fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries() {
+    if !tools() {
+        return;
+    }
+    let la = La::new();
+    let assemble = |src: &Path| {
+        let obj = src.with_extension("o");
+        la.object(src, &obj, &[]);
+        obj
+    };
+    let target = Target {
+        header: "",
+        ret: "ret",
+        call: "bl fn",
+        assemble: &assemble,
+    };
+    check_preemptible_references(
+        la.t.dir.path(),
+        &target,
+        &[
+            Reference {
+                name: "pcala",
+                body: "pcalau12i $a0, %pc_hi20(SYM)\naddi.d $a0, $a0, %pc_lo12(SYM)",
+                rtype: "R_LARCH_PCALA_HI20",
+            },
+            Reference {
+                name: "word",
+                body: ".reloc ., R_LARCH_32_PCREL, SYM\n.4byte 0",
+                rtype: "R_LARCH_32_PCREL",
+            },
+            Reference {
+                name: "dword",
+                body: ".reloc ., R_LARCH_64_PCREL, SYM\n.8byte 0",
+                rtype: "R_LARCH_64_PCREL",
+            },
+        ],
+    );
 }

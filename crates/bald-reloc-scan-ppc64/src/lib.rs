@@ -173,7 +173,9 @@ fn address_form(rtype: u32) -> bool {
 
 /// The `address_form` relocations relative to the PC or to the TOC, both of
 /// which move with a PIC image: an absolute symbol is out of their reach
-/// there (lld refuses them; GNU ld writes the load address plus the value).
+/// there, and a preemptible one out of a shared library's (lld refuses
+/// them; GNU ld writes the load address plus the value, or a text
+/// relocation).
 fn image_relative(rtype: u32) -> bool {
     matches!(
         rtype,
@@ -373,10 +375,12 @@ impl<A: Abi> RelocScan for Ppc64<A> {
         match rtype {
             R_PPC64_ADDR64 | R_PPC64_TOC => out.import_if(s.dso(), ImportKind::AbsRef),
             _ if address_form(rtype) => {
-                if image_relative(rtype) {
-                    s.not_absolute(name)?;
-                }
-                if let Some(g) = s.dso() {
+                let dso = if image_relative(rtype) {
+                    s.pc_relative_dso(name)?
+                } else {
+                    s.dso()
+                };
+                if let Some(g) = dso {
                     let function = matches!(
                         s.cx.common.resolution.globals[g.index()].def,
                         Definition::Dynamic {

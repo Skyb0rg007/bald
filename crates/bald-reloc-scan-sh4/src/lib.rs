@@ -78,11 +78,13 @@ impl RelocScan for Sh4 {
         match rtype {
             R_SH_NONE | R_SH_GOTPC | R_SH_TLS_LDO_32 => {}
             // Relative to the GOT or the PC, both of which move with a PIC
-            // image: an absolute symbol is out of their reach there. Mold
-            // refuses REL32 (GNU ld writes the load address plus the
-            // value); the GOT-relative form and a call bound here fail the
-            // same way, and lld refuses those on the targets it has.
-            R_SH_GOTOFF => s.not_absolute(rtype_name)?,
+            // image: an absolute symbol is out of their reach there, and a
+            // preemptible one out of a shared library's. Mold refuses REL32
+            // against either kind of data (GNU ld writes a text relocation);
+            // the GOT-relative form fails the same way, and lld refuses
+            // both on the targets it has. An executable gets a canonical
+            // PLT or a copy for an import.
+            R_SH_REL32 | R_SH_GOTOFF => out.pc_relative(s, rtype_name)?,
             // A word-sized address: RELATIVE in a PIC image, symbolic for
             // an import, or — in a position-dependent executable, which
             // can supply the address itself — a canonical PLT or a copy
@@ -94,10 +96,6 @@ impl RelocScan for Sh4 {
                 } else {
                     out.absolute_word(s);
                 }
-            }
-            R_SH_REL32 => {
-                s.not_absolute(rtype_name)?;
-                out.import_if(s.dso().filter(|_| !shared), ImportKind::Direct);
             }
             R_SH_PLT32 => {
                 s.not_absolute(rtype_name)?;
