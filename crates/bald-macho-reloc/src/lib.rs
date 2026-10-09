@@ -63,24 +63,32 @@ impl<'a> RelocContext<'a> {
     }
 }
 
-/// The `(from, to)` addresses of a SUBTRACTOR pair. In `__eh_frame` the `to`
-/// end names the copy defined in its own object: an FDE describes the code
-/// beside it (see `own_reloc_target`).
+/// `to - from` for a SUBTRACTOR pair. In `__eh_frame` the `to` end names the
+/// copy defined in its own object: an FDE describes the code beside it (see
+/// `own_reloc_target`).
+///
+/// A section-based end resolves to its section's output address, while the
+/// assembler folded that end's in-object ADDRESS into the field, which holds
+/// `to_in - from_in + addend`; each such section's in-object address comes
+/// off here, so that adding the field gives the output difference.
 #[inline]
-fn subtractor_ends(
+fn subtractor_span(
     target_context: &RelocTargetContext<'_>,
     oi: ObjectId,
     sec: &MachoSection,
     from: RelocationInfo,
     to: RelocationInfo,
-) -> Result<(u64, u64)> {
-    let from = reloc_target(target_context, oi, from)?;
-    let to = if sec.sectname == "__eh_frame" {
+) -> Result<i128> {
+    let objects = target_context.objects;
+    let from_addr = reloc_target(target_context, oi, from)?;
+    let to_addr = if sec.sectname == "__eh_frame" {
         own_reloc_target(target_context, oi, to)?
     } else {
         reloc_target(target_context, oi, to)?
     };
-    Ok((from, to))
+    let to_in = i128::from(section_in_addr(objects, oi, to));
+    let from_in = i128::from(section_in_addr(objects, oi, from));
+    Ok(difference(to_addr, from_addr) - to_in + from_in)
 }
 
 pub fn apply_relocs_arm64(
@@ -121,7 +129,7 @@ pub fn apply_relocs_arm64(
             let r2 = *relocs
                 .get(idx + 1)
                 .context("ARM64_RELOC_SUBTRACTOR without its paired relocation")?;
-            let (from, to) = subtractor_ends(&target_context, oi, sec, r, r2)?;
+            let span = subtractor_span(&target_context, oi, sec, r, r2)?;
             let field = (out_base as i64 + r.r_address as i64) as usize;
             // The pair's addend lives IN the field. An FDE's pc_begin, for
             // one, is `func - .` against the section-start label, the field
@@ -134,8 +142,7 @@ pub fn apply_relocs_arm64(
             let mut output = relocation_field(out, field, width, &obj.name)?;
             let addend = output.read_signed();
             let value = subtractor_value(
-                to,
-                from,
+                span,
                 i128::from(addend) + i128::from(pending_addend),
                 width,
                 &obj.name,
@@ -410,11 +417,11 @@ pub fn apply_relocs_x86_64(
             let r2 = *relocs
                 .get(idx + 1)
                 .context("X86_64_RELOC_SUBTRACTOR without its paired relocation")?;
-            let (from, to) = subtractor_ends(&target_context, oi, sec, r, r2)?;
+            let span = subtractor_span(&target_context, oi, sec, r, r2)?;
             let w = r.field_width();
             let mut output = relocation_field(out, field, w, &obj.name)?;
             let addend = output.read_signed();
-            let value = subtractor_value(to, from, i128::from(addend), w, &obj.name)?;
+            let value = subtractor_value(span, i128::from(addend), w, &obj.name)?;
             output.write_signed(value);
             idx += 2;
             continue;
@@ -549,11 +556,11 @@ fn difference(a: u64, b: u64) -> i128 {
     i128::from(a) - i128::from(b)
 }
 
-/// A SUBTRACTOR pair's `to - from + addend`, which must fit its field: 64-bit
-/// fields hold it modulo 2^64, as the pair's arithmetic is defined, and 32-bit
-/// ones must hold it exactly.
-fn subtractor_value(to: u64, from: u64, addend: i128, width: usize, object: &str) -> Result<i64> {
-    let value = difference(to, from) + addend;
+/// A SUBTRACTOR pair's `to - from + addend`, given `to - from` as `span`,
+/// which must fit its field: 64-bit fields hold it modulo 2^64, as the pair's
+/// arithmetic is defined, and 32-bit ones must hold it exactly.
+fn subtractor_value(span: i128, addend: i128, width: usize, object: &str) -> Result<i64> {
+    let value = span + addend;
     if width == 8 {
         return Ok(value as i64);
     }
@@ -576,9 +583,9 @@ mod tests {
 
     #[test]
     fn subtractor_values_must_fit_their_field() {
-        assert_eq!(subtractor_value(0x30, 0x10, -8, 4, "o").unwrap(), 0x18);
-        assert!(subtractor_value(1 << 40, 0, 0, 4, "o").is_err());
+        assert_eq!(subtractor_value(0x20, -8, 4, "o").unwrap(), 0x18);
+        assert!(subtractor_value(1 << 40, 0, 4, "o").is_err());
         // Eight-byte fields hold the difference modulo 2^64.
-        assert_eq!(subtractor_value(0, 1, 0, 8, "o").unwrap(), -1);
+        assert_eq!(subtractor_value(-1, 0, 8, "o").unwrap(), -1);
     }
 }

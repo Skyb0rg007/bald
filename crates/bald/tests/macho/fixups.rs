@@ -155,6 +155,61 @@ fn subtractor_pairs_apply_the_stored_addend() {
     );
 }
 
+/// A SUBTRACTOR pair with a section-based end: the assembler folds that
+/// end's in-object address into the field, so the linker has to take it
+/// out again. x86-64 names a label with no symbol before it by section, at
+/// either end; arm64 always names a symbol.
+#[test]
+fn subtractor_pairs_with_section_based_ends() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 cross toolchain unavailable");
+        return;
+    }
+    for target in [ARM64, "x86_64-apple-macos11"] {
+        let t = Md::new();
+        let o = t.cc_for(
+            target,
+            "s.s",
+            ".section __TEXT,__text,regular,pure_instructions\n\
+             .globl _main\n\
+             _main: ret\n\
+             .section __DATA,__data\n\
+             Lfrom:\n\
+             .quad Lto - Lfrom\n\
+             .long Lto - Lfrom\n\
+             .globl _from\n\
+             _from:\n\
+             .quad Lto - _from\n\
+             .long Lto - _from\n\
+             .section __DATA,__mine\n\
+             .quad 1, 2\n\
+             Lto:\n\
+             .quad 3\n\
+             .subsections_via_symbols\n",
+        );
+        let exe = t.link_ok(&[&o], &["-static"]);
+        let d = std::fs::read(&exe).unwrap();
+        let from = sym_addr(&exe, "_from");
+        let to = section(&d, "__mine").expect("no __mine").address + 16;
+        let data = section(&d, "__data").expect("no __data");
+        let at = data.file_offset as usize + (from - 12 - data.address) as usize;
+        let got = [
+            le64(&d, at) as i64,
+            i64::from(le32(&d, at + 8) as i32),
+            le64(&d, at + 12) as i64,
+            i64::from(le32(&d, at + 20) as i32),
+        ];
+        let lfrom = (from - 12) as i64;
+        let want = [
+            to as i64 - lfrom,
+            to as i64 - lfrom,
+            to as i64 - from as i64,
+            to as i64 - from as i64,
+        ];
+        assert_eq!(got, want, "{target}: differences to Lto at {to:#x}");
+    }
+}
+
 /// A GOT slot for a LOCAL definition is filled: an "external" Mach-O
 /// relocation may still name a local symbol.
 #[test]
