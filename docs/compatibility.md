@@ -859,6 +859,8 @@ ones, from COFF objects, import libraries and static archives.
 - MSVC/LLD spellings with Windows response-file quoting and UTF-16 response
   files; `/MACHINE`, SDK `/LIBPATH` lookup, `/DEFAULTLIB`, `/INCLUDE`,
   `/ALTERNATENAME`.
+- GNU ld's PE options take one dash or two (`-Wl,-kill-at`,
+  `-enable-stdcall-fixup`), as ld's do.
 - `--subsystem console|windows`.
 - `/FIXED` omits base relocations on x64. `/DYNAMICBASE:NO` keeps them but
   disables ASLR. ARM64 requires ASLR. `/NXCOMPAT:NO`, `/ALIGN`, `/FILEALIGN`

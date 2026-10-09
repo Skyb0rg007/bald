@@ -611,6 +611,27 @@ fn subsystem_forms() {
     assert_eq!(ok(&["o.o"]).pe.subsystem, None);
 }
 
+/// GNU ld takes its PE options with one dash too (`-Wl,-kill-at`); none of
+/// them is a short option with an attached value (`-e nable-stdcall-fixup`).
+#[test]
+fn pe_gnu_options_take_one_dash() {
+    let a = ok(&[
+        "-kill-at",
+        "-enable-stdcall-fixup",
+        "-out-implib",
+        "app.lib",
+        "-major-os-version=6",
+        "-export-all-symbols",
+        "o.o",
+    ]);
+    assert!(a.pe.stdcall.kill_at);
+    assert!(a.pe.stdcall.fixup && !a.pe.stdcall.fixup_warnings);
+    assert!(!a.common.entry.starts_with("nable"));
+    assert_eq!(a.pe.out_implib.as_deref(), Some(Path::new("app.lib")));
+    assert_eq!(a.pe.os_version.0, 6);
+    assert!(a.pe.export_all_symbols);
+}
+
 #[test]
 fn pe_optional_header_controls() {
     let a = ok(&[
