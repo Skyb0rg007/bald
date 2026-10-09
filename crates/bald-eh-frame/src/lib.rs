@@ -14,16 +14,13 @@
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
-use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 
 use bald_args_diagnostics::Diagnostics;
 use bald_binary_read::leb128::Leb128Error;
-use bald_elf::{SHF_ALLOC, SHT_PROGBITS};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
-use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, Placement};
-use bald_layout_script_types::{EhFrameFragmentId, EhFrames, Frag, FragKind, OutSecs};
+use bald_layout_script_types::{EhFrameFragmentId, EhFrames, Frag, FragKind};
 use bald_layout_types::GotTarget;
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::Resolution;
@@ -177,34 +174,6 @@ struct Rec {
 
 const _: [(); 16] = [(); std::mem::size_of::<Rec>()];
 
-/// Give a non-empty rebuilt `.eh_frame` its output section, and with
-/// `hdr` the `.eh_frame_hdr` search table's. `--no-eh-frame-hdr` drops the
-/// table and the PT_GNU_EH_FRAME segment that points at it, leaving
-/// .eh_frame itself in place: an image that supplies its own unwinder does
-/// not need the index, and the phdr count is keyed on the same Option.
-pub fn attach(
-    outsecs: &mut OutSecs,
-    eh: &EhFrames,
-    hdr: bool,
-) -> (Option<OutputSectionId>, Option<OutputSectionId>) {
-    if eh.frags.is_empty() {
-        return (None, None);
-    }
-    let sec = outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
-    let osec = &mut outsecs.secs[sec.index()];
-    osec.align = osec.align.max(8);
-    osec.size = eh.size;
-    if !hdr {
-        return (Some(sec), None);
-    }
-    let table = outsecs.get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
-    let osec = &mut outsecs.secs[table.index()];
-    osec.align = 4;
-    // version/enc bytes (4) + eh_frame_ptr (4) + fde_count (4) + table.
-    osec.size = 12 + eh.fde_count as u64 * 8;
-    (Some(sec), Some(table))
-}
-
 /// Parse and lay out all input .eh_frame sections.
 ///
 /// Record parsing is per-section and runs in parallel; CIE dedup, fragment
@@ -230,7 +199,7 @@ pub fn collect<'link>(
             .collect(),
     );
 
-    let parsed: Vec<Result<(Vec<Rec>, Vec<CieKey<'link>>)>> = sections
+    let parsed: Vec<Result<Parsed<'link>>> = sections
         .par_iter()
         .map(|&section| {
             let obj = &files[section.file().index()];
@@ -239,12 +208,22 @@ pub fn collect<'link>(
         })
         .collect();
     let parsed = parsed.into_iter().collect::<Result<Vec<_>>>()?;
+    let unsorted = (sections.iter().zip(&parsed))
+        .filter(|(_, (_, _, unsorted))| *unsorted)
+        .map(|(&section, _)| section)
+        .collect();
+    let parsed: Vec<_> = parsed
+        .into_iter()
+        .map(|(recs, keys, _)| (recs, keys))
+        .collect();
     let records: usize = parsed.iter().map(|(recs, _)| recs.len()).sum();
-    if !bald_performance_policy::unwind::PRODUCTION.parallel_fragments(records) {
-        return collect_serial(&sections, parsed);
-    }
-
-    collect_parallel(&sections, parsed)
+    let mut eh = if !bald_performance_policy::unwind::PRODUCTION.parallel_fragments(records) {
+        collect_serial(&sections, parsed)?
+    } else {
+        collect_parallel(&sections, parsed)?
+    };
+    eh.unsorted = unsorted;
+    Ok(eh)
 }
 
 /// The fragment list built in parallel: per-section counts, a serial plan
@@ -453,6 +432,7 @@ fn collect_parallel<'link>(
         size,
         fde_count,
         base: 0,
+        unsorted: Vec::new(),
     };
     if !eh.frags.is_empty() {
         eh.size += 4; // null terminator record
@@ -524,16 +504,41 @@ fn collect_serial<'link>(
 
 /// Parse one .eh_frame section into records, in input order. Pure: touches
 /// only this section, so sections can be parsed in parallel.
+/// The third field says the section's relocations were out of offset order
+/// (`EhFrames::unsorted`).
 fn parse_section<'link>(
     diagnostics: &Diagnostics,
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
     section: InputSectionId,
     obj: &ObjectFile<'link>,
-) -> Result<(Vec<Rec>, Vec<CieKey<'link>>)> {
+) -> Result<Parsed<'link>> {
+    let relas = obj.relas_for(section.section().index())?;
+    let parse = |relas| parse_records(diagnostics, resolution, placements, section, obj, relas);
+    if let Some((recs, keys)) = parse(relas)? {
+        return Ok((recs, keys, false));
+    }
+    let sorted = sorted_relas(obj, section.section().index())?;
+    let (recs, keys) = parse(&sorted)?.context("sorted relocations read as unsorted")?;
+    Ok((recs, keys, true))
+}
+
+type Parsed<'link> = (Vec<Rec>, Vec<CieKey<'link>>, bool);
+
+/// `parse_section` over relocations in offset order, which the record walk
+/// relies on: `None` if they turn out not to be.
+fn parse_records<'link>(
+    diagnostics: &Diagnostics,
+    resolution: &Resolution<'link>,
+    placements: &[&'link mut [Placement]],
+    section: InputSectionId,
+    obj: &ObjectFile<'link>,
+    relas: &[bald_elf_abi::Rela],
+) -> Result<Option<(Vec<Rec>, Vec<CieKey<'link>>)>> {
     let data = obj.section_bytes(section.section().index())?;
-    let relas = sorted_relas(obj, section.section().index())?;
-    let relas = &relas[..];
+    // The end of the records walked so far. In offset order, every
+    // relocation below it has been consumed.
+    let mut walked_end = 0usize;
     // Records average ~32 bytes; one allocation covers most sections.
     let mut out: Vec<Rec> = Vec::with_capacity(data.len() / 32 + 1);
     let mut keys: Vec<CieKey<'link>> = Vec::new();
@@ -580,9 +585,15 @@ fn parse_section<'link>(
         // Checked records are contiguous, and the previous iteration consumed
         // every relocation below its end (which is this record's start).
         let record_rela_start = next_rela;
-        while next_rela < relas.len() && (relas[next_rela].r_offset as usize) < end {
+        // Inside the record, in one compare: out of order, a relocation
+        // below the record stops the walk, and the check after it finds
+        // the relocation left behind.
+        while next_rela < relas.len()
+            && (relas[next_rela].r_offset as usize).wrapping_sub(pos) < end - pos
+        {
             next_rela += 1;
         }
+        walked_end = end;
         let record_relas = &relas[record_rela_start..next_rela];
         // An FDE's pc_begin target symbol, and then its section's placement,
         // are scattered reads: fetch them for the records ahead.
@@ -643,20 +654,24 @@ fn parse_section<'link>(
                 .iter()
                 .find(|rela| rela.r_offset as usize == pc_start)
                 .copied();
-            // A relocatable link turns the reference of an FDE whose
-            // function it discarded (a duplicate COMDAT copy) into
-            // R_*_NONE, type zero everywhere: GNU ld and lld drop the FDE.
-            if pc_rela.is_some_and(|r| r.rtype() == 0) {
-                continue;
-            }
             if let Some(r) = pc_rela
                 && let Some(sym) = obj.symbols.get(r.sym() as usize)
             {
-                let pl = obj
-                    .sym_real_section(r.sym() as usize)
-                    .and_then(|x| placements[section.file().index()].get(x.index()));
-                if !sym.is_undef() && pl.is_some_and(|p| p.out_sec == DROPPED) {
-                    continue;
+                if sym.is_undef() {
+                    // A relocatable link turns the reference of an FDE
+                    // whose function it discarded (a duplicate COMDAT copy)
+                    // into R_*_NONE against no symbol, type zero
+                    // everywhere: GNU ld and lld drop the FDE.
+                    if r.rtype() == 0 {
+                        continue;
+                    }
+                } else {
+                    let pl = obj
+                        .sym_real_section(r.sym() as usize)
+                        .and_then(|x| placements[section.file().index()].get(x.index()));
+                    if pl.is_some_and(|p| p.out_sec == DROPPED) {
+                        continue;
+                    }
                 }
             }
 
@@ -682,7 +697,17 @@ fn parse_section<'link>(
             });
         }
     }
-    Ok((out, keys))
+    // Anything left must lie past the records (after a terminator), in
+    // order; else the table was out of order.
+    let rest = &relas[next_rela..];
+    if rest
+        .first()
+        .is_some_and(|r| (r.r_offset as usize) < walked_end)
+        || !rest.is_sorted_by_key(|r| r.r_offset)
+    {
+        return Ok(None);
+    }
+    Ok(Some((out, keys)))
 }
 
 pub fn frag_bytes<'link>(files: &[FileRef<'link>], frag: &Frag) -> Result<&'link [u8]> {
@@ -692,19 +717,12 @@ pub fn frag_bytes<'link>(files: &[FileRef<'link>], frag: &Frag) -> Result<&'link
 
 /// An input `.eh_frame`'s relocations in offset order, which the record
 /// walks rely on. Assemblers write them that way; a table that is not (a
-/// tool rewrote it) is sorted into a copy, as lld does, keeping the order
-/// of relocations at one offset.
-pub fn sorted_relas<'link>(
-    obj: &ObjectFile<'link>,
-    shndx: usize,
-) -> Result<Cow<'link, [bald_elf_abi::Rela]>> {
-    let relas = obj.relas_for(shndx)?;
-    if relas.is_sorted_by_key(|r| r.r_offset) {
-        return Ok(Cow::Borrowed(relas));
-    }
-    let mut sorted = relas.to_vec();
+/// tool rewrote it; `EhFrames::unsorted`) is sorted into a copy, as lld
+/// does, keeping the order of relocations at one offset.
+pub fn sorted_relas(obj: &ObjectFile<'_>, shndx: usize) -> Result<Vec<bald_elf_abi::Rela>> {
+    let mut sorted = obj.relas_for(shndx)?.to_vec();
     sorted.sort_by_key(|r| r.r_offset);
-    Ok(Cow::Owned(sorted))
+    Ok(sorted)
 }
 
 /// The relocations inside one record, out of its section's `sorted_relas`.
@@ -740,15 +758,15 @@ fn resolve_target<'link>(
 
 /// Decode an FDE's pc_begin field (already relocated) at absolute address
 /// `field_addr`, in a section of the given byte order, returning the
-/// function address. An absolute pointer is `absptr` bytes: the target's
-/// word.
+/// function address and whether the pc_range after it, in the same format,
+/// is zero. An absolute pointer is `absptr` bytes: the target's word.
 pub fn decode_pc_begin_in(
     bytes: &[u8],
     enc: u8,
     field_addr: u64,
     absptr: usize,
     big: bool,
-) -> Result<u64> {
+) -> Result<(u64, bool)> {
     if enc == DW_EH_PE_OMIT {
         bail!("eh_frame: FDE with omitted pc_begin");
     }
@@ -758,14 +776,18 @@ pub fn decode_pc_begin_in(
             .context(truncated)
             .map(|v| if big { v.swap_bytes() } else { v })
     };
-    let raw: i64 = match enc & 0x0f {
-        DW_EH_PE_ABSPTR if absptr == 4 => u32_at(bytes)? as i64,
+    // A range too short to read covers something: the record is malformed,
+    // and the search table keeps it as it always did.
+    let empty4 = |bytes: &[u8]| bald_binary_read::read_u32_le(bytes, 4).is_some_and(|v| v == 0);
+    let (raw, empty): (i64, bool) = match enc & 0x0f {
+        DW_EH_PE_ABSPTR if absptr == 4 => (u32_at(bytes)? as i64, empty4(bytes)),
         DW_EH_PE_ABSPTR | DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => {
             let v = bald_binary_read::read_i64_le(bytes, 0).context(truncated)?;
-            if big { v.swap_bytes() } else { v }
+            let empty = bald_binary_read::read_i64_le(bytes, 8).is_some_and(|v| v == 0);
+            (if big { v.swap_bytes() } else { v }, empty)
         }
-        DW_EH_PE_UDATA4 => u32_at(bytes)? as i64,
-        DW_EH_PE_SDATA4 => u32_at(bytes)? as i32 as i64,
+        DW_EH_PE_UDATA4 => (u32_at(bytes)? as i64, empty4(bytes)),
+        DW_EH_PE_SDATA4 => (u32_at(bytes)? as i32 as i64, empty4(bytes)),
         f => {
             return Err(bald_error::unsupported(format!(
                 "eh_frame: unsupported pc_begin encoding 0x{f:02x}"
@@ -773,8 +795,8 @@ pub fn decode_pc_begin_in(
         }
     };
     match enc & 0x70 {
-        0 => Ok(raw as u64),
-        DW_EH_PE_PCREL => Ok((field_addr as i64 + raw) as u64),
+        0 => Ok((raw as u64, empty)),
+        DW_EH_PE_PCREL => Ok(((field_addr as i64 + raw) as u64, empty)),
         m => Err(bald_error::unsupported(format!(
             "eh_frame: unsupported pc_begin modifier 0x{m:02x}"
         ))),

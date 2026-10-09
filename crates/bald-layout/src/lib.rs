@@ -922,7 +922,8 @@ fn prepare<'link>(
     let mut shape = shape?;
     let eh = eh?;
     let jump_sites = jump_sites?;
-    (shape.eh_sec, shape.eh_hdr_sec) = bald_eh_frame::attach(&mut bin.outsecs, &eh, eh_frame_hdr);
+    (shape.eh_sec, shape.eh_hdr_sec) =
+        bald_layout_dyn::attach_eh_frame(&mut bin.outsecs, &eh, eh_frame_hdr);
     // Every linker-made section is sized now: inputs of the same name go
     // after its contents.
     bald_layout_bin::hosted::place_after(&mut bin);

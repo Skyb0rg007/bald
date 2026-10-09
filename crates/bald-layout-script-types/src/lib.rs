@@ -366,4 +366,7 @@ pub struct EhFrames {
     /// `out_off`s count from: past what a linker script put ahead of them
     /// (`.eh_frame : { KEEP(*(.foo)) KEEP(*(.eh_frame)) }`), else zero.
     pub base: u64,
+    /// The input sections whose relocations are out of offset order, in
+    /// order: the writer sorts them as the parse did.
+    pub unsorted: Vec<InputSectionId>,
 }

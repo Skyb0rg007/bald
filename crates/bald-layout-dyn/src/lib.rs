@@ -7,7 +7,7 @@ use bald_layout_dyn_inputs::{inputs, relocations};
 
 use anyhow::Result;
 
-use bald_elf::{SHF_ALLOC, SHF_WRITE};
+use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_PROGBITS};
 #[cfg(test)]
 use bald_elf_hash::{elf_hash, gnu_hash};
 use bald_input_types::{DsoId, FileRef, SectionRelocationId};
@@ -111,6 +111,7 @@ impl DynShape {
                 size: self.eh.size,
                 fde_count: self.eh.fde_count,
                 base: self.eh.base,
+                unsorted: self.eh.unsorted.clone(),
             },
             eh_sec: self.eh_sec,
             eh_hdr_sec: self.eh_hdr_sec,
@@ -180,10 +181,6 @@ impl DynamicMetadataState {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "dynamic layout consumes eight independent narrow phase inputs"
-)]
 /// Whether input sections went into output section `name`, which may still
 /// be empty: inputs in a section the linker also fills are set aside until
 /// its contents are sized (`bald_layout_bin::hosted`).
@@ -198,6 +195,10 @@ fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -
         })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "dynamic layout consumes eight independent narrow phase inputs"
+)]
 pub fn build_dynamic_shape(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -387,6 +388,34 @@ fn dynamic_sections_disabled(
                 == Some(bald_script_sections::Place::Discard)
     });
     (!shared && !pie && !has_dsos) || discarded_by_script
+}
+
+/// Give a non-empty rebuilt `.eh_frame` its output section, and with
+/// `hdr` the `.eh_frame_hdr` search table's. `--no-eh-frame-hdr` drops the
+/// table and the PT_GNU_EH_FRAME segment that points at it, leaving
+/// .eh_frame itself in place: an image that supplies its own unwinder does
+/// not need the index, and the phdr count is keyed on the same Option.
+pub fn attach_eh_frame(
+    outsecs: &mut OutSecs,
+    eh: &EhFrames,
+    hdr: bool,
+) -> (Option<OutputSectionId>, Option<OutputSectionId>) {
+    if eh.frags.is_empty() {
+        return (None, None);
+    }
+    let sec = outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
+    let osec = &mut outsecs.secs[sec.index()];
+    osec.align = osec.align.max(8);
+    osec.size = eh.size;
+    if !hdr {
+        return (Some(sec), None);
+    }
+    let table = outsecs.get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
+    let osec = &mut outsecs.secs[table.index()];
+    osec.align = 4;
+    // version/enc bytes (4) + eh_frame_ptr (4) + fde_count (4) + table.
+    osec.size = 12 + eh.fde_count as u64 * 8;
+    (Some(sec), Some(table))
 }
 
 #[cfg(test)]

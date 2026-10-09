@@ -48,6 +48,14 @@ enum EhReloc {
 }
 
 impl EhReloc {
+    /// An absolute address, which a PIC image would have to relocate.
+    fn absolute(self) -> bool {
+        matches!(
+            self,
+            EhReloc::Abs64 | EhReloc::Unsigned32 | EhReloc::Abs32S | EhReloc::Wrap32
+        )
+    }
+
     fn width(self) -> usize {
         match self {
             EhReloc::Abs64 | EhReloc::Pc64 => 8,
@@ -55,6 +63,30 @@ impl EhReloc {
             EhReloc::Rv(_, w) => w,
         }
     }
+}
+
+/// Refuse an absolute field naming local symbol `si` of a section, which
+/// moves with a PIC image, as lld does.
+#[cold]
+#[inline(never)]
+fn absolute_in_pic(arch: Arch, obj: &ObjectFile<'_>, rtype: u32, si: usize) -> Result<()> {
+    let symbol = &obj.symbols[si];
+    if symbol.is_abs() || symbol.is_undef() {
+        return Ok(());
+    }
+    let name = String::from_utf8_lossy(obj.sym_name(symbol));
+    // A section symbol has no name: lld says "local symbol".
+    let target = if name.is_empty() {
+        "local symbol".to_owned()
+    } else {
+        format!("`{name}`")
+    };
+    Err(bald_error::unsupported(format!(
+        "{}: {} against {target} cannot be used in a position-independent output; recompile \
+         with -fPIC",
+        obj.name,
+        bald_elf_reloc_names::rtype_name(arch, rtype),
+    )))
 }
 
 #[inline]
@@ -199,6 +231,8 @@ pub struct EhLayout<'a, 'link> {
     /// import the link gave no address from a symbol that is zero.
     pub global_flags: &'a [u8],
     pub resolution: &'a Resolution<'link>,
+    /// A PIE or a shared library.
+    pub pic: bool,
 }
 
 impl<'a, 'link> EhLayout<'a, 'link> {
@@ -213,6 +247,7 @@ impl<'a, 'link> EhLayout<'a, 'link> {
             values: &layout.symbols.values,
             global_flags: &layout.relocations.global_flags,
             resolution,
+            pic: layout.image.pie || layout.dynamic.shared,
         }
     }
 
@@ -276,7 +311,12 @@ fn write_run<const BE: bool>(
             .as_ref()
             .is_none_or(|(id, _)| *id != frag.section)
         {
-            let relas = bald_eh_frame::sorted_relas(obj, frag.section.section().index())?;
+            let shndx = frag.section.section().index();
+            let relas = if layout.eh.unsorted.binary_search(&frag.section).is_ok() {
+                Cow::Owned(bald_eh_frame::sorted_relas(obj, shndx)?)
+            } else {
+                Cow::Borrowed(obj.relas_for(shndx)?)
+            };
             section_relas = Some((frag.section, relas));
         }
         let relas = section_relas
@@ -339,6 +379,12 @@ fn write_run<const BE: bool>(
             let checked_signed32 = |value| signed32(value).ok_or_else(relocation_error);
             let checked_unsigned32 = |value| unsigned32(value).ok_or_else(relocation_error);
             let absolute = s.wrapping_add_signed(a);
+            // The scan refused globals an absolute field cannot hold in a
+            // PIC image, where nothing relocates .eh_frame; locals are left
+            // to here, where every field is classified anyway.
+            if kind.absolute() && layout.pic && si < obj.first_global {
+                absolute_in_pic(layout.arch, obj, rela.rtype(), si)?;
+            }
             match kind {
                 EhReloc::Abs64 => write64(
                     out,
@@ -388,7 +434,7 @@ fn write_run<const BE: bool>(
                 .context("FDE CIE pointer exceeds its 32-bit field")?;
             write32(out, dst_off + 4, delta);
 
-            let pc = bald_eh_frame::decode_pc_begin_in(
+            let (pc, covers_nothing) = bald_eh_frame::decode_pc_begin_in(
                 &out[dst_off + 8..dst_off + bytes.len()],
                 pc_enc,
                 frag_addr + 8,
@@ -435,9 +481,7 @@ fn write_run<const BE: bool>(
             // A function split into basic-block sections can leave an FDE
             // that covers nothing; like lld, it gets no search-table entry
             // (two entries for one address would make the lookup ambiguous).
-            if !empty_fde
-                && !covers_nothing(&out[dst_off..dst_off + bytes.len()], pc_enc, layout.arch)
-            {
+            if !empty_fde && !covers_nothing {
                 written.fdes.push((pc, frag_addr));
             }
 
@@ -450,21 +494,6 @@ fn write_run<const BE: bool>(
         }
     }
     Ok(written)
-}
-
-/// Whether a relocated FDE's pc_range, which follows pc_begin in the same
-/// format, is zero. A format without a fixed width counts as covering
-/// something.
-fn covers_nothing(fde: &[u8], pc_enc: u8, arch: Arch) -> bool {
-    let width = match pc_enc & 0x0f {
-        0x00 => arch.word_size() as usize,
-        0x02 | 0x0a => 2,
-        0x03 | 0x0b => 4,
-        0x04 | 0x0c => 8,
-        _ => return false,
-    };
-    fde.get(8 + width..8 + 2 * width)
-        .is_some_and(|range| range.iter().all(|&b| b == 0))
 }
 
 pub fn write_eh_frame<'link>(

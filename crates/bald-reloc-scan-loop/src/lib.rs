@@ -365,6 +365,17 @@ pub enum EhField {
 /// executable's import gets a canonical PLT entry or a copy, as for any
 /// direct reference, so the field has an address to hold. `field` sorts the
 /// target's relocation types; `name` names them for the messages.
+///
+/// Only globals are looked at here. Nearly every relocation names a local
+/// (an FDE's function or LSDA), which has its address in this image; the
+/// frame writer, which classifies every field anyway, refuses a local an
+/// absolute field cannot hold in a PIC image. Sixteen relocations are tested
+/// with one compare of their largest `r_info`, which carries the symbol in
+/// its high half.
+///
+/// Out of line: inlined into [`scan_sections`] it changed how the main
+/// relocation loop compiled, which cost more than the call.
+#[inline(never)]
 pub fn scan_eh_frame(
     cx: &FileCx<'_>,
     shndx: usize,
@@ -373,33 +384,55 @@ pub fn scan_eh_frame(
     field: impl Fn(u32) -> EhField,
 ) -> Result<()> {
     let relas = cx.obj.relas_for(shndx)?;
-    let pic = cx.common.pic;
-    for (index, rela) in relas.iter().enumerate() {
-        // Most of these name a local section (an FDE's function), which
-        // needs nothing unless a PIC image would have to relocate it.
-        let local = cx.global(SymbolId::from_u32(rela.sym()).index()).is_none();
-        if local && !pic {
-            continue;
+    // Below this, `r_info` names a local symbol.
+    let first_global = (cx.obj.first_global as u64) << 32;
+    let mut scan = |range: std::ops::Range<usize>| -> Result<()> {
+        for index in range {
+            if relas[index].r_info >= first_global {
+                let field = field(relas[index].rtype());
+                eh_frame_relocation(cx, shndx, relas, index, field, name, out)?;
+            }
         }
-        let field = field(rela.rtype());
-        if field == EhField::Other || (local && field != EhField::Absolute) {
-            continue;
-        }
-        let site = Site {
-            cx,
-            shndx,
-            relas,
-            index,
-            rela,
-            alloc: true,
-        };
-        if field == EhField::Absolute {
-            out.absolute_field(&site, pic, name)?;
-        } else {
-            out.pc_relative(&site, name)?;
+        Ok(())
+    };
+    let (chunks, rest) = relas.as_chunks::<16>();
+    for (chunk, rela) in chunks.iter().enumerate() {
+        let largest = rela
+            .iter()
+            .fold(0, |largest, rela| largest.max(rela.r_info));
+        if largest >= first_global {
+            scan(chunk * 16..(chunk + 1) * 16)?;
         }
     }
-    Ok(())
+    scan(relas.len() - rest.len()..relas.len())
+}
+
+/// One `.eh_frame` relocation that may need something: see
+/// [`scan_eh_frame`].
+#[cold]
+#[inline(never)]
+fn eh_frame_relocation(
+    cx: &FileCx<'_>,
+    shndx: usize,
+    relas: &[Rela],
+    index: usize,
+    field: EhField,
+    name: fn(u32) -> String,
+    out: &mut Demands,
+) -> Result<()> {
+    let site = Site {
+        cx,
+        shndx,
+        relas,
+        index,
+        rela: &relas[index],
+        alloc: true,
+    };
+    match field {
+        EhField::Absolute => out.absolute_field(&site, cx.common.pic, name),
+        EhField::PcRelative => out.pc_relative(&site, name),
+        EhField::Other => Ok(()),
+    }
 }
 
 /// Scan one file: what its relocations need from the link.
