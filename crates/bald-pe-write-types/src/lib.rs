@@ -100,6 +100,36 @@ pub fn kill_at(name: &str) -> Option<&str> {
         .then_some(plain)
 }
 
+/// lld-link's findMangle(): the decorated definition standing for the
+/// undefined `name` (on i386 the C symbol, `_x`), first match first. On
+/// i386 that is a stdcall `_x@`, fastcall `@x@`, vectorcall `x@@` or C++
+/// `?x@@Y` function, elsewhere only the C++ one. `gnu` keeps to GNU ld's
+/// stdcall fixup, which knows the stdcall and fastcall spellings only.
+pub fn find_mangle<'a, I>(name: &str, i386: bool, gnu: bool, defined: I) -> Option<&'a [u8]>
+where
+    I: IntoIterator<Item = &'a [u8]>,
+    I::IntoIter: Clone,
+{
+    let defined = defined.into_iter();
+    let find = |prefix: String| {
+        defined
+            .clone()
+            .find(|symbol| symbol.starts_with(prefix.as_bytes()))
+    };
+    if !i386 {
+        return if gnu { None } else { find(format!("?{name}@@Y")) };
+    }
+    let c_name = name.strip_prefix('_')?;
+    find(format!("{name}@"))
+        .or_else(|| find(format!("@{c_name}@")))
+        .or_else(|| {
+            if gnu {
+                return None;
+            }
+            find(format!("{c_name}@@")).or_else(|| find(format!("?{c_name}@@Y")))
+        })
+}
+
 impl Default for StdcallExports {
     fn default() -> Self {
         Self {
@@ -130,7 +160,23 @@ pub struct ExportSymbol {
 
 #[cfg(test)]
 mod tests {
-    use super::kill_at;
+    use super::{find_mangle, kill_at};
+
+    #[test]
+    fn find_mangle_takes_lld_links_spellings_in_order() {
+        let defined: [&[u8]; 4] = [b"?f@@YAXXZ", b"f@@8", b"@f@8", b"_g@4"];
+        let find = |name, i386, gnu| find_mangle(name, i386, gnu, defined);
+        assert_eq!(find("_f", true, false), Some(b"@f@8".as_slice()));
+        assert_eq!(find("_g", true, true), Some(b"_g@4".as_slice()));
+        assert_eq!(find("f", false, false), Some(b"?f@@YAXXZ".as_slice()));
+        assert_eq!(find("f", false, true), None);
+        let vectorcall: [&[u8]; 2] = [b"?v@@YAXXZ", b"v@@16"];
+        assert_eq!(
+            find_mangle("_v", true, false, vectorcall),
+            Some(b"v@@16".as_slice())
+        );
+        assert_eq!(find_mangle("_v", true, true, vectorcall), None);
+    }
 
     #[test]
     fn kill_at_drops_stdcall_and_fastcall_decoration() {

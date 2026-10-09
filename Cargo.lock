@@ -5598,6 +5598,7 @@ dependencies = [
  "bald-pe-driver-types",
  "bald-pe-extract-types",
  "bald-pe-write-plan",
+ "bald-pe-write-types",
  "bald-timing",
  "rayon",
  "rustc-hash",

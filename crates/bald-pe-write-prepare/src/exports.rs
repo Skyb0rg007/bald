@@ -7,7 +7,7 @@ use bald_pe_export as export;
 use bald_pe_write_plan::{AssignedExport, ExportRequest, Placement, collect_exports};
 
 use crate::ExportOptions;
-use bald_pe_write_types::{StdcallExports, kill_at};
+use bald_pe_write_types::{StdcallExports, find_mangle, kill_at};
 
 pub(super) struct ExportPlan {
     pub requests: Vec<AssignedExport>,
@@ -29,7 +29,10 @@ pub(super) fn plan(
         for request in &mut requests[..msvc] {
             request.name = undecorate(&request.name).to_owned();
         }
-        decorate_targets(&mut requests[msvc..], objects, opts.stdcall.fixup);
+        decorate_targets(&mut requests[msvc..], objects, true, opts.stdcall);
+    } else if opts.stdcall.msvc {
+        let directives = requests.len() - opts.requests.len();
+        decorate_targets(&mut requests[directives..], objects, false, opts.stdcall);
     }
     let mut requests = merge_requests(requests)?;
     if opts.all_symbols {
@@ -222,11 +225,17 @@ fn undecorate(symbol: &str) -> &str {
     }
 }
 
-/// i386 export requests name C functions and data (`add`, `mul@8`, as
-/// GCC's `-export:` directives and `.def` files spell them): each local
-/// target is the decorated symbol when only that is defined.
-fn decorate_targets(requests: &mut [ExportRequest], objects: &[CoffObject<'_>], fixup: bool) {
-    let defined: rustc_hash::FxHashSet<&[u8]> = objects
+/// Export requests name C functions and data (`add`, `mul@8`, as GCC's
+/// `-export:` directives, `.def` files and `/EXPORT:` spell them): each
+/// local target that is not defined is, on i386, its `_name` C symbol, else
+/// lld-link's findMangle() of it (GNU ld's stdcall fixup in GNU mode).
+fn decorate_targets(
+    requests: &mut [ExportRequest],
+    objects: &[CoffObject<'_>],
+    i386: bool,
+    stdcall: StdcallExports,
+) {
+    let defined: Vec<&[u8]> = objects
         .iter()
         .flat_map(|object| {
             object
@@ -236,24 +245,25 @@ fn decorate_targets(requests: &mut [ExportRequest], objects: &[CoffObject<'_>], 
                 .map(|s| object.symbol_name(s))
         })
         .collect();
+    let exact: rustc_hash::FxHashSet<&[u8]> = defined.iter().copied().collect();
     for request in requests {
-        if request.forwarder || defined.contains(request.target.as_bytes()) {
+        if request.forwarder || exact.contains(request.target.as_bytes()) {
             continue;
         }
-        let decorated = format!("_{}", request.target);
-        if defined.contains(decorated.as_bytes()) {
-            request.target = decorated;
+        let symbol = if i386 {
+            format!("_{}", request.target)
+        } else {
+            request.target.clone()
+        };
+        if exact.contains(symbol.as_bytes()) {
+            request.target = symbol;
             continue;
         }
-        // GNU ld's stdcall fixup: `name` exports the only `_name@N`.
-        let prefix = format!("{decorated}@");
-        let mut stdcall = defined.iter().filter(|symbol| {
-            symbol
-                .strip_prefix(prefix.as_bytes())
-                .is_some_and(|size| !size.is_empty() && size.iter().all(u8::is_ascii_digit))
-        });
-        if fixup && let (Some(symbol), None) = (stdcall.next(), stdcall.next()) {
-            request.target = String::from_utf8_lossy(symbol).into_owned();
+        if !stdcall.msvc && !stdcall.fixup {
+            continue;
+        }
+        if let Some(mangled) = find_mangle(&symbol, i386, !stdcall.msvc, defined.iter().copied()) {
+            request.target = String::from_utf8_lossy(mangled).into_owned();
         }
     }
 }

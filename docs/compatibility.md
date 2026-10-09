@@ -761,7 +761,10 @@ ones, from COFF objects, import libraries and static archives.
   `_mainCRTStartup`/`_DllMainCRTStartup@12` and take `-e` verbatim;
   lld-link-style links decorate `/entry`. DLL exports use C names;
   `--kill-at`, `--add-stdcall-alias` and `--enable/--disable-stdcall-fixup`
-  are supported. Image bases follow ld (0x400000, 0x10000000, auto base from
+  are supported. An undefined export or lld-link `/entry` name takes the
+  first stdcall (`_x@N`) or fastcall (`@x@N`) definition of it, and in
+  lld-link mode a vectorcall (`x@@N`) or C++ (`?x@@Y...`, any machine) one,
+  as lld-link's findMangle() does. Image bases follow ld (0x400000, 0x10000000, auto base from
   0x61500000) and large-address-aware is off unless asked for.
 - MinGW C++ programs and DLLs (constructors, TLS, exceptions via crtend's
   `.eh_frame` terminator, auto-import pseudo-relocations) run under Wine as

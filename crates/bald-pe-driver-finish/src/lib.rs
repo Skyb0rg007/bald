@@ -6,7 +6,7 @@ use bald_pe_resources::resources;
 use anyhow::{Context, Result, ensure};
 use bald_coff as coff;
 use bald_input_load::{InputContext, mmap_input};
-use bald_pe_implib::{definition_file, import_library};
+use bald_pe_implib::{definition_file, import_library, lld_link_import_library};
 use bald_pe_write_link::{
     link_with_outputs_timed, link_with_pdb_output_timed, link_with_pdb_timed,
 };
@@ -458,7 +458,11 @@ pub fn finish<'link>(
     {
         bald_output_io::write_artifact(
             path,
-            &import_library(opts.machine, &opts.dll_name, &linked.exports)?,
+            &if pe_args.lld_link {
+                lld_link_import_library(opts.machine, &opts.dll_name, &linked.exports)?
+            } else {
+                import_library(opts.machine, &opts.dll_name, &linked.exports)?
+            },
             output_transaction,
         )
         .with_context(|| format!("cannot create import library {}", path.display()))?;

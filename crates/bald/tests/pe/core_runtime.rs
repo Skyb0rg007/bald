@@ -1021,9 +1021,14 @@ fn gnu_ld_links_against_bald_import_libraries() {
         );
         let mut exes = vec!["gnu.exe", "bald.exe"];
         if lld {
-            run(Command::new(&gcc)
-                .current_dir(t.dir.path())
-                .args(["-fuse-ld=lld", "use.o", "-L.", "-lmid", "-o", "lld.exe"]));
+            run(Command::new(&gcc).current_dir(t.dir.path()).args([
+                "-fuse-ld=lld",
+                "use.o",
+                "-L.",
+                "-lmid",
+                "-o",
+                "lld.exe",
+            ]));
             exes.push("lld.exe");
         }
         for exe in exes {
@@ -1100,6 +1105,44 @@ fn mingw_i386_references_take_the_stdcall_fixup() {
     assert!(ok && !stderr.contains("resolving"), "{stderr}");
     let (ok, stderr) = link("-Wl,--disable-stdcall-fixup");
     assert!(!ok && stderr.contains("undefined symbol"), "{stderr}");
+}
+
+/// GNU ld's stdcall fixup for exports: a `.def` export of `fadd` with only
+/// the fastcall `@fadd@8` defined exports that function as `fadd`.
+#[test]
+fn mingw_def_exports_find_fastcall_definitions() {
+    let gcc = "i686-w64-mingw32-gcc";
+    if Command::new(gcc).arg("--version").output().is_err() {
+        eprintln!("skipping: i686 mingw-w64 not installed");
+        return;
+    }
+    let t = P::new();
+    std::fs::write(
+        t.path("l.c"),
+        "int __fastcall fadd(int a, int b) { return a + b; }\n",
+    )
+    .unwrap();
+    std::fs::write(t.path("f.def"), "LIBRARY f.dll\nEXPORTS\nfadd\n").unwrap();
+    run(Command::new(gcc)
+        .current_dir(t.dir.path())
+        .args(["-c", "l.c"]));
+    gcc_link_with_bald(
+        gcc,
+        t.dir.path(),
+        &["-shared", "l.o", "f.def", "-o", "b.dll"],
+    );
+    run(Command::new(gcc)
+        .current_dir(t.dir.path())
+        .args(["-shared", "l.o", "f.def", "-o", "g.dll"]));
+    let exports = |dll: &str| {
+        readobj(&["--coff-exports"], &t.path(dll))
+            .lines()
+            .filter(|line| line.contains("Name:") || line.contains("RVA:"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(exports("b.dll").len(), 2);
+    assert_eq!(exports("b.dll")[0], exports("g.dll")[0]);
 }
 
 /// A GNU-style library search skips a library for the other machine, as

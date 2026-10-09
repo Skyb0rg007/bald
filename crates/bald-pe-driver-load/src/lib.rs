@@ -352,14 +352,13 @@ pub fn load<'link>(
                 continue;
             }
         }
-        // lld-link's /entry:name, with no `_name`, is the one `_name@N`.
+        // lld-link's /entry:name, with no `_name`, may be a decorated one.
         if pe_args.lld_link
-            && i386
             && !pe_args.no_entry
             && requested_entry != "_start"
-            && let Some(stdcall) = stdcall_entry(&entry, &extraction_cache)
+            && let Some(mangled) = mangled_entry(&entry, i386, &extraction_cache)
         {
-            entry = stdcall;
+            entry = mangled;
             continue;
         }
         if !dll && requested_entry == "_start" && !pe_args.driver_wdm {
@@ -644,10 +643,12 @@ fn main_definitions(
     found
 }
 
-/// The only stdcall `entry@N` defined, eagerly or by a library's index,
-/// when `entry` is not: lld-link's findMangle() for an i386 entry.
-fn stdcall_entry(
+/// lld-link's findMangle() of an undefined entry, among the symbols defined
+/// eagerly or by a library's index: on i386 the first stdcall, fastcall,
+/// vectorcall or C++ function of its name, elsewhere the C++ one.
+fn mangled_entry(
     entry: &str,
+    i386: bool,
     cache: &bald_pe_extract_types::ExtractionCache<'_>,
 ) -> Option<String> {
     let eager = cache.object_slots.iter().flat_map(|&slot| {
@@ -665,24 +666,12 @@ fn stdcall_entry(
         .iter()
         .filter(|&(id, _)| cache.definers.get(id).is_some_and(Option::is_some))
         .map(|(_, name)| name);
-    // The entry itself, or its stdcall spellings.
-    let mut names: Vec<&[u8]> = eager
-        .chain(indexed)
-        .filter(|name| {
-            name.strip_prefix(entry.as_bytes()).is_some_and(|rest| {
-                rest.is_empty()
-                    || rest
-                        .strip_prefix(b"@")
-                        .is_some_and(|size| !size.is_empty() && size.iter().all(u8::is_ascii_digit))
-            })
-        })
-        .collect();
-    names.sort_unstable();
-    names.dedup();
-    match names[..] {
-        [name] if name != entry.as_bytes() => Some(String::from_utf8_lossy(name).into_owned()),
-        _ => None,
+    let names: Vec<&[u8]> = eager.chain(indexed).collect();
+    if names.contains(&entry.as_bytes()) {
+        return None;
     }
+    bald_pe_write_types::find_mangle(entry, i386, false, names)
+        .map(|name| String::from_utf8_lossy(name).into_owned())
 }
 
 /// lld-link's subsystem for an image without /SUBSYSTEM: a DLL is a GUI

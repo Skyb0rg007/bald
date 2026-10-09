@@ -448,3 +448,87 @@ fn an_entry_name_finds_its_stdcall_definition() {
         }
     }
 }
+
+/// lld-link's findMangle(): a command-line export or entry naming a C name
+/// with no `_name` defined takes its stdcall, fastcall, vectorcall or C++
+/// definition. The import library offers the decorated symbol with the
+/// export's name in it, for the loader to undecorate, as lld-link's does.
+#[test]
+fn command_line_exports_and_entries_find_decorated_definitions() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let c = t.cc_flags(
+        TARGET,
+        "dec.c",
+        "int __vectorcall vec(int a) { return a; }\n\
+         int __stdcall nodecl(int a) { return a + 1; }\n\
+         int __vectorcall vv(int a) { return a + 2; }\n\
+         int __fastcall fadd(int a, int b) { return a + b; }\n",
+        &[],
+    );
+    let cpp = t.cc_flags(
+        TARGET,
+        "decpp.cpp",
+        "int cpp(int a) { return a + 3; }\n",
+        &[],
+    );
+    let flags = [
+        "/dll",
+        "/noentry",
+        "/safeseh:no",
+        "/EXPORT:vec@@4",
+        "/EXPORT:ren=nodecl",
+        "/EXPORT:vv",
+        "/EXPORT:cpp",
+        "/EXPORT:fadd",
+    ];
+    let ours = bald_link(
+        &t,
+        "dec.dll",
+        &[
+            &flags[..],
+            &[&format!("/implib:{}", t.path("dec.lib").display())],
+        ]
+        .concat(),
+        &[&c, &cpp],
+    );
+    let theirs = t.path("theirs.dll");
+    run(Command::new("lld-link")
+        .args(["/nodefaultlib"])
+        .args(flags)
+        .arg(format!("/out:{}", theirs.display()))
+        .arg(format!("/implib:{}", t.path("theirs.lib").display()))
+        .args([&c, &cpp]));
+    let exports = |image: &Path| {
+        readobj(&["--coff-exports"], image)
+            .lines()
+            .filter(|line| line.contains("Name:"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(exports(&ours), exports(&theirs));
+    let imports = |library: &Path| {
+        readobj(&[], library)
+            .lines()
+            .filter(|line| {
+                ["Symbol:", "Name type:", "Export name:"]
+                    .iter()
+                    .any(|k| line.contains(k))
+            })
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(imports(&t.path("dec.lib")), imports(&t.path("theirs.lib")));
+    let entry = t.cc_flags(
+        TARGET,
+        "fent.c",
+        "int __fastcall fent(void *a, void *b) { (void)a; (void)b; return 42; }\n",
+        &[],
+    );
+    let image = bald_link(&t, "fent.exe", &["/entry:fent", "/safeseh:no"], &[&entry]);
+    if let Some(code) = exit_code(&t, &image) {
+        assert_eq!(code, 42);
+    }
+}

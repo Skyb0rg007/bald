@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-write-types = { path = "../bald-pe-write-types" }
 bald-input-probe = { path = "../bald-input-probe" }
 bald-pe-extract-types = { path = "../bald-pe-extract-types" }
 bald-args-common = { path = "../bald-args-common" }

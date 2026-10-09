@@ -42,12 +42,32 @@ pub fn definition_file(dll_name: &str, exports: &[ExportSymbol]) -> Vec<u8> {
 /// The symbol an import library offers for `export`: on i386 the C name
 /// with its leading underscore, which the member's NOPREFIX name type takes
 /// off again for the loader (`_add` imports `add`, `_mul@8` imports
-/// `mul@8`). C++ (`?`) and fastcall (`@`) names are decorated already, as
-/// are lld-link's MSVC stdcall exports (`_mul@8` imports `_mul@8`).
-fn import_symbol(machine: u16, export: &ExportSymbol, names: &HashSet<&str>) -> (String, u16) {
+/// `mul@8`). C++ (`?`), fastcall (`@`) and vectorcall (`x@@N`) names are
+/// decorated already, as are lld-link's MSVC stdcall exports (`_mul@8`
+/// imports `_mul@8`).
+fn import_symbol(
+    machine: u16,
+    export: &ExportSymbol,
+    names: &HashSet<&str>,
+    msvc: bool,
+) -> (String, u16) {
     let name = &export.name;
-    if machine != IMAGE_FILE_MACHINE_I386
+    let i386 = machine == IMAGE_FILE_MACHINE_I386;
+    // lld-link's getNameType(): an export of a decorated symbol it found
+    // by findMangle(), or renamed, offers that symbol with the export's
+    // name in place of the C name (`/EXPORT:ren=nodecl` of `_nodecl@4`
+    // offers `_ren@4`), and the loader undecorates it.
+    if msvc
+        && let Some(symbol) = &export.symbol
+        && symbol != name
+        && let Some((start, end)) = decorated_base(symbol, i386)
+    {
+        let offered = format!("{}{name}{}", &symbol[..start], &symbol[end..]);
+        return (offered, IMPORT_NAME_UNDECORATE);
+    }
+    if !i386
         || name.starts_with(['?', '@'])
+        || name.contains("@@")
         || (name.starts_with('_') && name.contains('@') && export.symbol.as_ref() == Some(name))
     {
         return (name.clone(), IMPORT_NAME_NAME);
@@ -64,7 +84,43 @@ fn import_symbol(machine: u16, export: &ExportSymbol, names: &HashSet<&str>) -> 
     (format!("_{name}"), IMPORT_NAME_NOPREFIX)
 }
 
+/// Where the C name sits in a decorated symbol: C++ `?x@@...` anywhere,
+/// and on i386 stdcall `_x@N`, fastcall `@x@N` and vectorcall `x@@N`.
+fn decorated_base(symbol: &str, i386: bool) -> Option<(usize, usize)> {
+    let digits = |size: &str| !size.is_empty() && size.bytes().all(|b| b.is_ascii_digit());
+    if let Some(rest) = symbol.strip_prefix('?') {
+        return rest.find("@@").map(|end| (1, end + 1));
+    }
+    if !i386 {
+        return None;
+    }
+    if let Some((base, size)) = symbol.split_once("@@") {
+        return digits(size).then_some((0, base.len()));
+    }
+    let rest = symbol.strip_prefix(['@', '_'])?;
+    let (base, size) = rest.rsplit_once('@')?;
+    (!base.is_empty() && digits(size)).then_some((1, 1 + base.len()))
+}
+
 pub fn import_library(machine: u16, dll_name: &str, exports: &[ExportSymbol]) -> Result<Vec<u8>> {
+    write_import_library(machine, dll_name, exports, false)
+}
+
+/// lld-link's import library, whose exports name MSVC symbols.
+pub fn lld_link_import_library(
+    machine: u16,
+    dll_name: &str,
+    exports: &[ExportSymbol],
+) -> Result<Vec<u8>> {
+    write_import_library(machine, dll_name, exports, true)
+}
+
+fn write_import_library(
+    machine: u16,
+    dll_name: &str,
+    exports: &[ExportSymbol],
+    msvc: bool,
+) -> Result<Vec<u8>> {
     if !matches!(
         machine,
         IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64 | IMAGE_FILE_MACHINE_I386
@@ -80,7 +136,7 @@ pub fn import_library(machine: u16, dll_name: &str, exports: &[ExportSymbol]) ->
     let exported: HashSet<&str> = public.iter().map(|symbol| symbol.name.as_str()).collect();
     let names: Vec<(String, u16)> = public
         .iter()
-        .map(|symbol| import_symbol(machine, symbol, &exported))
+        .map(|symbol| import_symbol(machine, symbol, &exported, msvc))
         .collect();
     // The descriptor members first, as lld-link /implib and llvm-dlltool
     // order them, then each import's short member and its symbol pair.
