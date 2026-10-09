@@ -13,7 +13,7 @@ use bald_elf_abi::Rela;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
-use bald_reloc_scan::{ScanInputs, ScanResult};
+use bald_reloc_scan::{ScanInputs, ScanResult, scan_eh_frame_absolute};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{FileCx, Ifunc, RelocScan, Site, scan_file};
 
@@ -159,5 +159,20 @@ impl RelocScan for I386 {
             }
         }
         Ok(0)
+    }
+
+    /// A non-PIC object's frames name their personality routine with an
+    /// absolute word: an executable gives an imported one its own address.
+    #[inline]
+    fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
+        scan_eh_frame_absolute(
+            cx.common,
+            cx.common.pic,
+            cx.obj,
+            cx.file,
+            shndx,
+            R_386_32,
+            &mut out.imports,
+        )
     }
 }

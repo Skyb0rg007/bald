@@ -1350,3 +1350,46 @@ int main(void) {
     assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "1\n");
 }
 
+/// A C++ throw finds its handler only if the unwinder can call the
+/// personality routine: a PIE reaches it through `DW.ref`'s absolute word,
+/// which must hold libstdc++'s own address, and a non-PIC object names it
+/// with an absolute word in `.eh_frame`, which needs the executable's
+/// canonical address for the import.
+#[test]
+#[cfg(unix)]
+fn i386_cxx_exceptions_reach_their_handlers() {
+    if !tools() || glibc32().is_none() {
+        eprintln!("skipping: needs 32-bit x86 glibc");
+        return;
+    }
+    let t = T::new();
+    let program = r#"
+extern "C" int printf(const char *, ...);
+struct E { int v; };
+__attribute__((noinline)) void thrower(int x) { throw E{x}; }
+int main() {
+    try { thrower(7); } catch (E &e) { printf("caught %d\n", e.v); return 0; }
+    return 1;
+}
+"#;
+    for options in [
+        &["-O1", "-pie", "-fPIE"][..],
+        &["-O1", "-no-pie", "-fno-pie"],
+        &["-O2", "-no-pie", "-fno-pie"],
+    ] {
+        let Some(exe) = driver_with_bald(&t, "g++", "throw.cc", program, options, &[]) else {
+            eprintln!("skipping: no 32-bit C++ compiler on this host");
+            return;
+        };
+        let ran = run(&exe);
+        assert_eq!(
+            (
+                String::from_utf8_lossy(&ran.stdout).as_ref(),
+                ran.status.code()
+            ),
+            ("caught 7\n", Some(0)),
+            "{options:?}"
+        );
+    }
+}
+
