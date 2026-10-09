@@ -31,14 +31,14 @@ pub fn is_gnu_property_section(name: &[u8]) -> bool {
 }
 
 /// A target build-attributes section: RISC-V's, or 32-bit ARM's, which has
-/// the same nested format (and section type) and is merged the same way, or
-/// ppc32's GNU object attributes (`machine` is the object's). AArch64 build
-/// attributes share ARM's section name but not its vendor format, so they
-/// stay ordinary sections, as they were before the ARM target.
+/// the same nested format (and section type) and is merged the same way,
+/// AArch64's, whose feature bits are rebuilt from the merged program
+/// property, or ppc32's GNU object attributes (`machine` is the object's).
 #[inline(always)]
 pub fn is_riscv_attributes_section(name: &[u8], machine: u16) -> bool {
     name == b".riscv.attributes"
-        || (name == b".ARM.attributes" && machine == bald_elf::EM_ARM)
+        || (name == b".ARM.attributes"
+            && (machine == bald_elf::EM_ARM || machine == bald_elf::EM_AARCH64))
         || (name == b".gnu.attributes" && machine == bald_elf::Arch::Ppc32.e_machine())
 }
 

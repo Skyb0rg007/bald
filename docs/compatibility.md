@@ -1012,7 +1012,10 @@ thunk islands distributed through `.text`, so `.text` size is unbounded.
   `warning`, as in GNU ld). `-z gcs=always|never|implicit` forces, clears
   or merges the GCS bit; `-z gcs-report=` reports inputs lacking it, and
   `-z gcs-report-dynamic=` the shared libraries lacking it (`warning` under
-  `-z gcs=always`, otherwise `none`, as in GNU ld).
+  `-z gcs=always`, otherwise `none`, as in GNU ld). The output (and a `-r`
+  output) gets merged build attributes, as GNU ld 2.46 writes them: an
+  `aeabi_feature_and_bits` subsection matching the merged property; other
+  subsections (`aeabi_pauthabi`) are dropped.
 
 ## RISC-V ELF
 

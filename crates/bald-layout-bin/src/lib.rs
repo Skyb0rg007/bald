@@ -349,15 +349,31 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         }
     }
 
+    let gnu_properties = bald_gnu_properties::merge(
+        diagnostics,
+        files,
+        &property_inputs,
+        opts.cet,
+        opts.x86,
+        opts.aarch64,
+    )?;
     // `.riscv.attributes` is a nested, length-delimited format. Raw
     // concatenation is invalid, and keeping the first input understates the
     // ISA required by later objects, so rebuild one file-scope superset.
+    // AArch64's, read for the program property, would otherwise claim the
+    // first input's features for the whole output.
     let riscv_attributes = if riscv_attribute_inputs.is_empty() {
         None
     } else {
         let first = riscv_attribute_inputs[0];
         let machine = files[first.file().index()].e_machine;
-        let (attributes, name) = if machine == bald_elf::EM_ARM {
+        let (attributes, name) = if machine == bald_elf::EM_AARCH64 {
+            // Only the feature bits are understood: they are rebuilt from the
+            // merged property, as GNU ld writes its merge of them.
+            let big = files[first.file().index()].big_endian;
+            let merged = bald_gnu_properties::aarch64_attributes(&gnu_properties, big);
+            (merged, b".ARM.attributes".as_slice())
+        } else if machine == bald_elf::EM_ARM {
             let merged = bald_arm_attributes::merge_attributes(files, &riscv_attribute_inputs)?;
             (merged, b".ARM.attributes".as_slice())
         } else if machine == bald_elf::Arch::Ppc32.e_machine() {
@@ -380,14 +396,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         Some(MetadataSection::new(sec, attributes))
     };
 
-    let gnu_properties = bald_gnu_properties::merge(
-        diagnostics,
-        files,
-        &property_inputs,
-        opts.cet,
-        opts.x86,
-        opts.aarch64,
-    )?;
     let gnu_property =
         if gnu_properties.is_empty() || discarded_note(opts.script, b".note.gnu.property") {
             None

@@ -180,9 +180,25 @@ pub fn merge(
 /// format is 'A', then subsections of a length (in the target's byte order,
 /// counting itself), a NUL-terminated name, an optional flag byte, a type
 /// byte (0 for ULEB128 values, 1 for strings), and ULEB128 tag/value pairs.
+/// A linker that concatenated several objects' sections (`-r` by one that
+/// does not merge them) left several such blobs: each describes some of the
+/// code, so their bits AND, and one without the subsection gives none.
 fn attribute_features(data: &[u8], big: bool) -> Option<u32> {
     let mut data = data.strip_prefix(b"A")?;
-    while !data.is_empty() {
+    let (mut all, mut blob, mut blobs) = (None::<u32>, None, 0);
+    loop {
+        // A new blob: 'A', then a subsection named like every AArch64 one.
+        let next_blob = data.first() == Some(&b'A') && data.get(5..11) == Some(b"aeabi_");
+        if data.is_empty() || next_blob {
+            blobs += 1;
+            all = Some(all.unwrap_or(u32::MAX) & blob.unwrap_or(0));
+            if data.is_empty() {
+                // A lone blob without the subsection says nothing.
+                return all.filter(|_| blobs > 1 || blob.is_some());
+            }
+            (data, blob) = (&data[1..], None);
+            continue;
+        }
         let length = if big {
             bald_binary_read::read_u32_be(data, 0)?
         } else {
@@ -198,7 +214,8 @@ fn attribute_features(data: &[u8], big: bool) -> Option<u32> {
         };
         // After the optional flag, the type: string values give no bits.
         if pairs.get(1) != Some(&0) {
-            return Some(0);
+            blob = Some(0);
+            continue;
         }
         let mut cursor = bald_binary_read::Cursor::new(&pairs[2..]);
         let mut bits = 0;
@@ -210,9 +227,38 @@ fn attribute_features(data: &[u8], big: bool) -> Option<u32> {
                 bits |= 1 << tag;
             }
         }
-        return Some(bits);
+        blob = Some(bits);
     }
-    None
+}
+
+/// The GNU_PROPERTY_AARCH64_FEATURE_1_AND bits of merged properties.
+pub fn aarch64_features(properties: &[GnuProperty]) -> u32 {
+    properties
+        .iter()
+        .find(|property| property.kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND)
+        .map_or(0, |property| property.value)
+}
+
+/// The merged AArch64 build attributes, as GNU ld writes them: the
+/// `aeabi_feature_and_bits` subsection giving the merged
+/// GNU_PROPERTY_AARCH64_FEATURE_1_AND's BTI, PAC and GCS bits.
+pub fn aarch64_attributes(properties: &[GnuProperty], big: bool) -> Vec<u8> {
+    let bits = aarch64_features(properties);
+    let name = b"aeabi_feature_and_bits\0";
+    let length = (4 + name.len() + 2 + 6) as u32;
+    let mut out = vec![b'A'];
+    out.extend_from_slice(&if big {
+        length.to_be_bytes()
+    } else {
+        length.to_le_bytes()
+    });
+    out.extend_from_slice(name);
+    // Optional, ULEB128 values, then Tag_Feature_BTI, _PAC and _GCS.
+    out.extend_from_slice(&[1, 0]);
+    for tag in 0..3u8 {
+        out.extend_from_slice(&[tag, u8::from(bits & 1 << tag != 0)]);
+    }
+    out
 }
 
 /// One requested report of inputs lacking a feature bit: the bit, its
@@ -356,5 +402,32 @@ fn report_isa_level(report: u8, file: &str, kind: u32, bits: u32) {
         .collect();
     if !levels.is_empty() {
         eprintln!("bald: {file}: x86 ISA {label}: {}", levels.join(", "));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GnuProperty, aarch64_attributes, attribute_features};
+    use bald_aarch64_encoding::GNU_PROPERTY_AARCH64_FEATURE_1_AND;
+
+    fn blob(bits: u32) -> Vec<u8> {
+        let property = GnuProperty::new(GNU_PROPERTY_AARCH64_FEATURE_1_AND, bits);
+        aarch64_attributes(&[property], false)
+    }
+
+    #[test]
+    fn concatenated_attribute_blobs_and_their_bits() {
+        assert_eq!(attribute_features(&blob(7), false), Some(7));
+        assert_eq!(
+            attribute_features(&[blob(7), blob(5)].concat(), false),
+            Some(5)
+        );
+        // A blob without the subsection describes code with none of them.
+        let pauth = b"A\x19\0\0\0aeabi_pauthabi\0\0\0\x01\0\x02\0";
+        assert_eq!(attribute_features(pauth, false), None);
+        let mixed = [blob(7), pauth.to_vec()].concat();
+        assert_eq!(attribute_features(&mixed, false), Some(0));
+        let both = [&pauth[..], &blob(3)[1..]].concat();
+        assert_eq!(attribute_features(&both, false), Some(3));
     }
 }

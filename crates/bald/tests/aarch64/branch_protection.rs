@@ -469,11 +469,19 @@ fn build_attributes_give_feature_bits() {
     assert!(stderr.contains("bti.o: -z gcs-report"), "{stderr}");
     assert!(!stderr.contains("_start.o"), "{stderr}");
 
-    // A relocatable link gives the merged note, and keeps the attributes.
+    // A relocatable link gives the merged note, and merged attributes (as
+    // GNU ld does): a later link reads the bits of every object, not just
+    // the first one's attributes.
     let relocatable = t.path("merged.o");
     bald_ok(&relocatable, &["-r"], &[&start, &bti]);
     assert_eq!(features(&relocatable), BTI);
-    assert!(section(&relocatable, ".ARM.attributes").is_some());
+    let (_, merged) = section(&relocatable, ".ARM.attributes").unwrap();
+    let expected = b"A\x23\0\0\0aeabi_feature_and_bits\0\x01\0\0\x01\x01\0\x02\0";
+    assert_eq!(merged, expected);
+    let relocatable = t.path("unmarked.o");
+    bald_ok(&relocatable, &["-r"], &[&start, &plain]);
+    let (_, exe) = static_link("relinked", &[], &[&relocatable]);
+    assert_eq!(features(&exe), 0);
 }
 
 #[test]
