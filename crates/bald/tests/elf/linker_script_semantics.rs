@@ -538,6 +538,18 @@ fn undefined_sections_and_wrapping_dots_are_errors() {
         &[],
     );
     assert_eq!(sym(&exe, "x"), 0);
+    // So is a section the linker makes when the link needs it, as in GNU ld
+    // and lld: a static link has no `.got.plt` or `.dynamic`, and measuring
+    // them gives zero.
+    let exe = link_ok(
+        &t,
+        "linker_made",
+        "SECTIONS { .text : { *(.text) } .data : { *(.data) } }\n\
+         ASSERT(SIZEOF(.got.plt) == 0, \"plt\");\n\
+         x = SIZEOF(.got) + SIZEOF(.dynamic) + SIZEOF(.rela.dyn) + SIZEOF(.eh_frame_hdr);\n",
+        &[],
+    );
+    assert_eq!(sym(&exe, "x"), 0);
     // ld reports an undefined section only where it evaluates the name: an
     // untaken `?:` arm and an unused PROVIDE may name anything.
     for (name, script) in [

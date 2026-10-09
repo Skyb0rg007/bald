@@ -316,6 +316,12 @@ impl Env for LayoutEnv<'_> {
                 .iter()
                 .any(|o| o.name.as_ref() == name.as_bytes())
             || self.sc.names().any(|n| n == name.as_bytes())
+            // A section the linker makes when the link needs one (`.got`,
+            // `.got.plt`, `.dynamic`, ...) is there to measure even when
+            // it does not: empty, as GNU ld and lld see it.
+            || bald_script_sections::LINKER_MADE
+                .iter()
+                .any(|&(made, _)| made == name.as_bytes())
     }
     fn section_lma(&self, name: &str) -> Option<u64> {
         self.placed_section(name)
