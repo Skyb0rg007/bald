@@ -37,8 +37,12 @@ function validation.
 
 Some malformed-input policies, such as rejecting overlapping relocations, are
 stricter than LLD. Each is a deliberate defensive choice, not a claim about
-what every linker must do. Relocation value overflow stays a link error even
-where a reference linker truncates.
+what every linker must do. An out-of-range unsigned memory offset
+(`R_WASM_MEMORY_ADDR_LEB`/`LEB64`) stays a link error even where a reference
+linker truncates, as does a memory64 address too wide for a 32-bit field.
+Otherwise signed and fixed-width address fields wrap modulo the address width,
+as in wasm-ld, because compilers fold negative offsets such as `arr-1200` into
+them.
 
 ## Outside the linker's remit
 

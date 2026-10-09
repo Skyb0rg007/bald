@@ -19,6 +19,14 @@ pub struct Patcher<'ctx, 'a, R, S> {
     pub resolve: R,
     pub is_stub: S,
 }
+/// wasm-ld writes 32-bit fields as the low half of the computed value.
+fn truncate(width: usize, value: u64) -> u64 {
+    if width <= 5 {
+        value & u64::from(u32::MAX)
+    } else {
+        value
+    }
+}
 impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_, R, S> {
     pub fn in_place(
         &self,
@@ -134,9 +142,22 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                         strings.address((target.0, symbol.index as usize), offset)
                     })
                 };
+                // Signed and fixed-width fields wrap modulo the address
+                // width, as in wasm-ld: `i32.const arr-1200` may encode a
+                // negative offset. An unsigned memarg offset cannot, and a
+                // 32-bit field cannot hold a wider memory64 address, so
+                // keep rejecting those out-of-range values.
                 let n = merged.map_or(i128::from(value) + i128::from(r.addend), i128::from);
                 ensure!(
-                    (0..=i128::from(address_limit)).contains(&n),
+                    match r.kind {
+                        3 | 14 => (0..=i128::from(address_limit)).contains(&n),
+                        4 | 5 | 11 | 21 | 23 if address_limit > u64::from(u32::MAX) => {
+                            (i128::from(if r.signed() { i32::MIN } else { 0 })
+                                ..=i128::from(u32::MAX))
+                                .contains(&n)
+                        }
+                        _ => true,
+                    },
                     "memory relocation overflow"
                 );
                 value = n as u64;
@@ -155,7 +176,10 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             if r.kind == 23 {
                 value &= u64::from(u32::MAX);
             }
-            r.write_value(&mut bytes[r.offset..r.offset + r.width()], value)?;
+            r.write_value(
+                &mut bytes[r.offset..r.offset + r.width()],
+                truncate(r.width(), value),
+            )?;
         }
         Ok(())
     }

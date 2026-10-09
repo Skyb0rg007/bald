@@ -3043,6 +3043,20 @@ counter:
             self.assertNotIn(b'.debug_info', out.read_bytes())
             self.assertEqual(self.execute(out, 'e.result()'), 42)
 
+    def test_negative_memory_address_offsets(self):
+        # -O2 folds the index bias into `i32.const arr-1200`, and the data
+        # pointer below is below address 0. Like wasm-ld, signed and
+        # fixed-width address fields wrap instead of overflowing.
+        source = ('static int arr[400]={1,2,3}; int get(int i){return arr[i-300];} '
+                  'int *volatile q=arr-350; int via(int i){return q[i];}')
+        for wide in [False, True]:
+            self.node_flags = MEMORY64_NODE_FLAGS if wide else []
+            obj = self.obj('negative_offsets', source, '-O2', *(['--target=wasm64'] if wide else []))
+            for linker in differential_linkers(wide):
+                out = self.link([obj], '--export=get', '--export=via', *(['-mwasm64'] if wide else []), linker=linker)
+                self.assertEqual(self.execute(out, '[e.get(300),e.get(302),e.via(350),e.via(351)]'),
+                                 [1, 3, 1, 2], (wide, linker))
+
     def test_tls_in_unshared_memory(self):
         a = self.obj('a', '_Thread_local int value=21; int result(void) { return value*2; }', '-matomics', '-mbulk-memory', '-ftls-model=local-exec')
         # LLVM 18 mishandles single-thread TLS; LLVM 22 and bald return 42.
