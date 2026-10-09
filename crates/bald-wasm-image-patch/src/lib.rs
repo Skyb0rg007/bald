@@ -62,21 +62,22 @@ impl Context<'_, '_> {
         oi: usize,
         c: &Chunk<'_>,
         data_index: Option<usize>,
-        debug: bool,
+        tombstone: Option<u64>,
         code_offsets: &Locations,
     ) -> Result<Vec<u8>> {
-        self.patcher().patch(oi, c, data_index, debug, code_offsets)
+        self.patcher()
+            .patch(oi, c, data_index, tombstone, code_offsets)
     }
     pub fn in_place(
         &self,
         oi: usize,
         c: &Chunk<'_>,
         data_index: Option<usize>,
-        debug: bool,
+        tombstone: Option<u64>,
         code_offsets: &Locations,
         bytes: &mut [u8],
     ) -> Result<()> {
         self.patcher()
-            .in_place(oi, c, data_index, debug, code_offsets, bytes)
+            .in_place(oi, c, data_index, tombstone, code_offsets, bytes)
     }
 }

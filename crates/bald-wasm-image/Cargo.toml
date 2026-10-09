@@ -9,6 +9,7 @@ bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }
 bald-wasm-image-sections = { path = "../bald-wasm-image-sections" }
 bald-wasm-image-code = { path = "../bald-wasm-image-code" }
 bald-wasm-image-patch = { path = "../bald-wasm-image-patch" }
+bald-wasm-patch = { path = "../bald-wasm-patch" }
 bald-wasm-image-layout = { path = "../bald-wasm-image-layout" }
 bald-wasm-image-prefix = { path = "../bald-wasm-image-prefix" }
 bald-wasm-finish = { path = "../bald-wasm-finish" }

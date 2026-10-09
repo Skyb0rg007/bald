@@ -19,6 +19,18 @@ pub struct Patcher<'ctx, 'a, R, S> {
     pub resolve: R,
     pub is_stub: S,
 }
+/// The tombstone wasm-ld writes for relocations against dead symbols in the
+/// custom section `name`; 0 means the relocation's addend is used instead.
+/// -1 would end a .debug_ranges/.debug_loc list, so those use -2.
+pub fn tombstone(name: &str) -> u64 {
+    if name == ".debug_ranges" || name == ".debug_loc" {
+        u64::MAX - 1
+    } else if name.starts_with(".debug_") || name.starts_with("llvm.func_attr.") {
+        u64::MAX
+    } else {
+        0
+    }
+}
 /// wasm-ld writes 32-bit fields as the low half of the computed value.
 fn truncate(width: usize, value: u64) -> u64 {
     if width <= 5 {
@@ -33,10 +45,11 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
         oi: usize,
         c: &Chunk<'_>,
         data_index: Option<usize>,
-        debug: bool,
+        tombstone: Option<u64>,
         code_offsets: &Locations,
         bytes: &mut [u8],
     ) -> Result<()> {
+        let debug = tombstone.is_some();
         let opts = self.opts;
         let objects = self.objects;
         let type_maps = self.type_maps;
@@ -66,33 +79,58 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             } else {
                 Some(resolve((oi, r.index())))
             };
-            let mut value = if r.kind == 6 {
-                u64::from(type_maps[oi][r.index()])
+            let field = &mut bytes[r.offset..r.offset + r.width()];
+            // `None` marks a symbol without an output value: a collected
+            // function or data symbol, or (for offsets) an imported function.
+            let value = if r.kind == 6 {
+                Some(u64::from(type_maps[oi][r.index()]))
             } else if matches!(r.kind, 8 | 22) {
                 let target = target.expect("function-offset relocation target");
                 let obj = &objects[target.0];
-                let sym = &obj.symbols[target.1];
-                sym.index
+                obj.symbols[target.1]
+                    .index
                     .checked_sub(obj.imports.len() as u32)
                     .and_then(|ci| code_offsets.get((target.0, ci as usize)))
                     .map(|location| location.address(r.addend))
                     .transpose()?
-                    .unwrap_or(0)
             } else if r.kind == 9 {
-                u64::from(
+                Some(u64::from(
                     *custom_offsets
                         .get(&(oi, objects[oi].symbols[r.index()].index as usize))
                         .context("relocation to missing custom section")?,
-                )
-            } else if debug {
+                ))
+            } else {
                 values
                     .get(&target.expect("symbol relocation target"))
                     .copied()
-                    .unwrap_or(0)
-            } else {
-                *values
-                    .get(&target.expect("symbol relocation target"))
-                    .context("missing relocation value")?
+            };
+            let mut value = match (value, tombstone) {
+                (Some(value), _) => value,
+                // Like wasm-ld, custom-section relocations against dead
+                // symbols get the section's tombstone, or their addend when
+                // it has none. wasm-ld always defines its synthetic globals;
+                // bald creates them on first use, so a debug-only reference
+                // (a frame base) keeps its addend, wasm-ld's index 0.
+                (None, Some(tombstone)) => {
+                    let synthetic = target.is_some_and(|t| {
+                        let symbol = &objects[t.0].symbols[t.1];
+                        symbol.kind == 2
+                            && symbol.undefined()
+                            && matches!(
+                                symbol.name,
+                                "__stack_pointer" | "__memory_base" | "__table_base" | "__tls_base"
+                            )
+                    });
+                    let value = if tombstone == 0 || synthetic {
+                        r.addend as u64
+                    } else {
+                        tombstone
+                    };
+                    r.write_value(field, truncate(r.width(), value))?;
+                    continue;
+                }
+                (None, None) if matches!(r.kind, 8 | 22) => r.addend as u64,
+                (None, None) => bail!("missing relocation value"),
             };
             ensure!(
                 debug
@@ -180,10 +218,7 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             if r.kind == 23 {
                 value &= u64::from(u32::MAX);
             }
-            r.write_value(
-                &mut bytes[r.offset..r.offset + r.width()],
-                truncate(r.width(), value),
-            )?;
+            r.write_value(field, truncate(r.width(), value))?;
         }
         Ok(())
     }
@@ -192,11 +227,11 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
         oi: usize,
         c: &Chunk<'_>,
         data_index: Option<usize>,
-        debug: bool,
+        tombstone: Option<u64>,
         code_offsets: &Locations,
     ) -> Result<Vec<u8>> {
         let mut bytes = c.bytes.to_vec();
-        self.in_place(oi, c, data_index, debug, code_offsets, &mut bytes)?;
+        self.in_place(oi, c, data_index, tombstone, code_offsets, &mut bytes)?;
         Ok(bytes)
     }
 }

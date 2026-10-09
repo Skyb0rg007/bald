@@ -135,7 +135,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     .any(|r| matches!(r.kind, 8 | 22)),
                 "function-offset relocation in compressed code is unsupported"
             );
-            let patched = patcher.patch(oi, chunk, None, false, &code_offsets)?;
+            let patched = patcher.patch(oi, chunk, None, None, &code_offsets)?;
             let (bytes, mut location) = crate::segments::rewrite_code(
                 &objects[oi],
                 ci,
@@ -273,7 +273,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             if d.relocs.is_empty() {
                 Cow::Borrowed(d.bytes)
             } else {
-                Cow::Owned(patcher.patch(oi, d, Some(di), false, &code_offsets)?)
+                Cow::Owned(patcher.patch(oi, d, Some(di), None, &code_offsets)?)
             },
             d.tls,
             (name.starts_with(".bss") || d.tls) && zero_fill,
@@ -522,7 +522,13 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             if custom_offsets.contains_key(&(oi, custom.section))
                 && custom_strings.pool((oi, custom.section)).is_none()
             {
-                let bytes = patcher.patch(oi, &custom.chunk, None, true, &code_offsets)?;
+                let bytes = patcher.patch(
+                    oi,
+                    &custom.chunk,
+                    None,
+                    Some(bald_wasm_patch::tombstone(&custom.name)),
+                    &code_offsets,
+                )?;
                 match custom_output.entry(custom.name.clone()) {
                     Entry::Vacant(entry) => {
                         entry.insert(Cow::Owned(bytes));

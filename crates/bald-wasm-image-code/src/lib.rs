@@ -120,7 +120,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
                     ensure!(output.len() >= len, "code size changed after layout");
                     let (body, padding) = output.split_at_mut(len);
                     body.copy_from_slice(chunk.bytes);
-                    patcher.in_place(oi, chunk, None, false, code_offsets, body)?;
+                    patcher.in_place(oi, chunk, None, None, code_offsets, body)?;
                     // A padded body's end moves past nops filling its slot.
                     if !padding.is_empty() {
                         ensure!(body.last() == Some(&0x0b), "function body does not end");
@@ -132,7 +132,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
                 } else {
                     // Rewriting segment or element indices may change their
                     // LEB widths, so these bodies cannot be patched in place.
-                    let bytes = patcher.patch(oi, chunk, None, false, code_offsets)?;
+                    let bytes = patcher.patch(oi, chunk, None, None, code_offsets)?;
                     let (bytes, _) = bald_wasm_segments::segments::rewrite_code(
                         object,
                         ci,

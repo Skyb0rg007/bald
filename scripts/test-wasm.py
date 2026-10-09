@@ -3072,6 +3072,27 @@ counter:
                 self.assertEqual(self.execute(out, '[e.get(300),e.get(302),e.via(350),e.via(351)]'),
                                  [1, 3, 1, 2], (wide, linker))
 
+    def test_debug_relocations_against_dead_symbols_use_tombstones(self):
+        # wasm-ld writes -2 into .debug_ranges/.debug_loc and -1 into other
+        # DWARF sections for collected functions and data.
+        source = '''extern int ext(int);
+            int dead(int x){int y=ext(x); y=ext(y*3); return ext(y)+x;}
+            static int table[4]={1,2,3,4}; int dead_data(int x){return table[x];}
+            int result(int x){int y=ext(x); y=ext(y*3); return ext(y)+x;}
+            int other(int x){return x+1;}'''
+        for dwarf in ['-gdwarf-4', '-gdwarf-5']:
+            obj = self.obj('tombstones', source, '-O2', dwarf)
+            sections = [self.custom_sections(self.link([obj], '--export=result', '--export=other', '--allow-undefined', linker=linker))
+                        for linker in [BINARY, LLD]]
+            names = [name for name in sections[1] if name.startswith('.debug_')]
+            self.assertIn('.debug_info', names)
+            for name in names:
+                self.assertEqual(sections[0].get(name), sections[1][name], (dwarf, name))
+            if dwarf == '-gdwarf-4':
+                self.assertIn(b'\xfe\xff\xff\xff\xfe\xff\xff\xff', sections[0]['.debug_ranges'])
+                self.assertIn(b'\xfe\xff\xff\xff', sections[0]['.debug_loc'])
+            self.assertIn(b'\xff\xff\xff\xff', sections[0]['.debug_line'])
+
     def test_table_index_relocation_in_custom_section(self):
         # A table-index relocation outside code and data does not give a
         # function a table slot; wasm-ld 18 writes 0 there.
