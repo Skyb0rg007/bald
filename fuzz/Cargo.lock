@@ -128,6 +128,7 @@ dependencies = [
  "bald-call-graph-types",
  "bald-layout-control",
  "bald-script-sections",
+ "bald-symbol-pattern",
  "bald-version-script",
 ]
 
@@ -239,6 +240,7 @@ dependencies = [
  "bald-error",
  "bald-script",
  "bald-script-decls",
+ "bald-script-expr",
  "bald-script-sections",
  "bald-script-types",
  "bald-version-script",
@@ -279,6 +281,7 @@ dependencies = [
  "bald-args-state",
  "bald-elf",
  "bald-layout-control",
+ "getrandom",
 ]
 
 [[package]]
@@ -546,6 +549,7 @@ dependencies = [
  "bald-input-parse",
  "bald-input-scan",
  "bald-input-storage",
+ "bald-itanium-demangle",
  "bald-macho",
  "bald-macho-dylib",
  "bald-macho-fat",
@@ -555,6 +559,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-response",
  "bald-script-parse",
+ "bald-symbol-pattern",
  "bald-version-script",
  "bald-wasm",
  "bald-wasm-binary",
@@ -859,6 +864,41 @@ dependencies = [
  "bald-section-class",
  "bytemuck",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-itanium-demangle"
+version = "0.1.0"
+dependencies = [
+ "bald-itanium-demangle-ast",
+ "bald-itanium-demangle-expr",
+ "bald-itanium-demangle-print",
+]
+
+[[package]]
+name = "bald-itanium-demangle-ast"
+version = "0.1.0"
+
+[[package]]
+name = "bald-itanium-demangle-expr"
+version = "0.1.0"
+dependencies = [
+ "bald-itanium-demangle-ast",
+ "bald-itanium-demangle-parse",
+]
+
+[[package]]
+name = "bald-itanium-demangle-parse"
+version = "0.1.0"
+dependencies = [
+ "bald-itanium-demangle-ast",
+]
+
+[[package]]
+name = "bald-itanium-demangle-print"
+version = "0.1.0"
+dependencies = [
+ "bald-itanium-demangle-ast",
 ]
 
 [[package]]
@@ -1361,6 +1401,7 @@ name = "bald-script"
 version = "0.1.0"
 dependencies = [
  "bald-error",
+ "bald-script-expr",
  "bald-script-parse",
  "bald-script-types",
 ]
@@ -1387,6 +1428,8 @@ name = "bald-script-parse"
 version = "0.1.0"
 dependencies = [
  "bald-error",
+ "bald-script-expr",
+ "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-parse-top",
  "bald-script-types",
@@ -1399,7 +1442,7 @@ dependencies = [
  "bald-script-expr",
  "bald-script-parse-state",
  "bald-script-sections",
- "bald-version-script",
+ "bald-symbol-pattern",
 ]
 
 [[package]]
@@ -1433,7 +1476,7 @@ dependencies = [
  "bald-id",
  "bald-script-decls",
  "bald-script-expr",
- "bald-version-script",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -1442,7 +1485,7 @@ name = "bald-script-sort-section"
 version = "0.1.0"
 dependencies = [
  "bald-script-sections",
- "bald-version-script",
+ "bald-symbol-pattern",
 ]
 
 [[package]]
@@ -1473,6 +1516,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-symbol-pattern"
+version = "0.1.0"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "bald-temporal-profile"
 version = "0.1.0"
 dependencies = [
@@ -1498,7 +1548,8 @@ name = "bald-version-script"
 version = "0.1.0"
 dependencies = [
  "bald-error",
- "cpp_demangle",
+ "bald-itanium-demangle",
+ "bald-symbol-pattern",
  "memchr",
  "rustc-hash",
 ]
@@ -1878,6 +1929,7 @@ dependencies = [
  "bald-wasm-incr-snapshot",
  "bald-wasm-object",
  "bald-wasm-output",
+ "bald-wasm-patch",
  "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-shared",
@@ -2326,6 +2378,7 @@ dependencies = [
  "bald-wasm-compress",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-segments",
  "bald-wasm-strings",
  "bald-wasm-values",
  "hashbrown 0.15.5",

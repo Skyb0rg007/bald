@@ -1,8 +1,11 @@
 #![no_main]
-use bald_version_script::{DynamicList, ExportVersion, Pattern, VersionScript};
+use bald_symbol_pattern::Pattern;
+use bald_version_script::{DynamicList, ExportVersion, VersionScript};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
+    // `extern "C++"` patterns match these names demangled.
+    let _ = bald_itanium_demangle::demangle(data);
     let Ok(text) = std::str::from_utf8(data) else {
         return;
     };
@@ -28,7 +31,7 @@ fuzz_target!(|data: &[u8]| {
                 assert!(index < node_count);
             }
         }
-        for name in script.exact_global_names() {
+        for (name, _, _) in script.exact_globals() {
             assert!(matches!(
                 script.classify(name),
                 Some(ExportVersion::Node(_))

@@ -48,6 +48,8 @@ bald-pe-write-plan = { path = "../crates/bald-pe-write-plan" }
 bald-response = { path = "../crates/bald-response", features = ["fuzzing"] }
 bald-script-parse = { path = "../crates/bald-script-parse" }
 bald-version-script = { path = "../crates/bald-version-script" }
+bald-symbol-pattern = { path = "../crates/bald-symbol-pattern" }
+bald-itanium-demangle = { path = "../crates/bald-itanium-demangle" }
 bald-wasm = { path = "../crates/bald-wasm", features = ["fuzzing"] }
 
 # This is a separate cargo-fuzz workspace, so it does not inherit the root
