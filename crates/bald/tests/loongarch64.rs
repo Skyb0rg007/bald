@@ -1069,3 +1069,94 @@ fn refusals_are_named() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// A PC-relative address, a call or a PC-relative word bound to an absolute
+/// symbol cannot be carried out in a PIE or a shared library (it would land
+/// at the load address plus the value): refused, as lld does. A GOT load, a
+/// `--defsym` value and a position-dependent executable are fine.
+#[test]
+fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
+    if !tools() {
+        return;
+    }
+    let la = La::new();
+    let bald = bald_test_support_base::bald_executable();
+    let link = |args: &[&str], input: &Path| {
+        Command::new(&bald)
+            .args(["-e", "f"])
+            .args(args)
+            .arg(input)
+            .arg("-o")
+            .arg(la.path("out"))
+            .output()
+            .unwrap()
+    };
+    let assemble = |name: &str, body: &str| {
+        let src = la.write(
+            &format!("{name}.s"),
+            &format!(
+                ".text\n.globl f\nf:\n{body}\nret\n.globl abs1\n.hidden abs1\nabs1 = 0x5000\n"
+            ),
+        );
+        let obj = la.path(&format!("{name}.o"));
+        la.object(&src, &obj, &[]);
+        obj
+    };
+    for (name, body, rtype) in [
+        (
+            "pcala",
+            "pcalau12i $a0, %pc_hi20(abs1)\naddi.d $a0, $a0, %pc_lo12(abs1)",
+            "R_LARCH_PCALA_HI20",
+        ),
+        (
+            "pcaddi",
+            "pcaddi $a0, %pcrel_20(abs1)",
+            "R_LARCH_PCREL20_S2",
+        ),
+        ("call", "bl abs1", "R_LARCH_B26"),
+        (
+            "word",
+            ".reloc ., R_LARCH_32_PCREL, abs1\n.4byte 0",
+            "R_LARCH_32_PCREL",
+        ),
+    ] {
+        let obj = assemble(name, body);
+        for kind in ["-pie", "-shared"] {
+            let out = link(&[kind], &obj);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success()
+                    && stderr.contains(&format!("{rtype} cannot refer to absolute symbol `abs1`")),
+                "{name} {kind}: {stderr}"
+            );
+        }
+        // Placed within a branch's reach of the symbol.
+        let out = link(&["-Ttext=0x10000"], &obj);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let got = assemble(
+        "got",
+        "pcalau12i $a0, %got_pc_hi20(abs1)\nld.d $a0, $a0, %got_pc_lo12(abs1)",
+    );
+    let src = la.write(
+        "defsym.s",
+        ".text\n.globl f\nf:\npcalau12i $a0, %pc_hi20(dabs)\nbl dabs\nret\n",
+    );
+    let defsym = la.path("defsym.o");
+    la.object(&src, &defsym, &[]);
+    for (args, obj) in [
+        (&["-pie"][..], &got),
+        (&["-pie", "--defsym=dabs=0x5000"], &defsym),
+    ] {
+        let out = link(args, obj);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

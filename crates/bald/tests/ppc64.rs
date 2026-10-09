@@ -1002,3 +1002,78 @@ __asm__(".text\n.globl _start\n.type _start,@function\n_start:\n"
         " .localentry _start,.-_start\n"
         " li 0,0\n stdu 1,-64(1)\n bl _start_c\n nop\n");
 "#;
+
+/// A PC- or TOC-relative reference or a call bound to an absolute symbol
+/// cannot be carried out in a PIE or a shared library (it would land at the
+/// load address plus the value): refused, as lld does. A GOT load, a
+/// `--defsym` value and a position-dependent executable are fine.
+#[test]
+fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
+    let Some(p) = setup() else {
+        return;
+    };
+    let assemble = |name: &str, body: &str| {
+        let src = p.write(
+            &format!("{name}.s"),
+            &format!(
+                ".abiversion 2\n.text\n.globl f\nf:\n{body}\nblr\n\
+                 .globl abs1\n.hidden abs1\nabs1 = 0x5000\n"
+            ),
+        );
+        p.object(&src, &["-mcpu=power10"])
+    };
+    let out = p.t.path("out");
+    for (name, body, rtype) in [
+        ("pcrel", "paddi 3, 0, abs1@pcrel, 1", "R_PPC64_PCREL34"),
+        (
+            "rel16",
+            "addis 3, 12, abs1-f@ha\naddi 3, 3, abs1-f@l",
+            "R_PPC64_REL16_HA",
+        ),
+        (
+            "toc",
+            "addis 3, 2, abs1@toc@ha\naddi 3, 3, abs1@toc@l",
+            "R_PPC64_TOC16_HA",
+        ),
+        ("call", "bl abs1\nnop", "R_PPC64_REL24"),
+        (
+            "word",
+            ".reloc ., R_PPC64_REL32, abs1\n.long 0",
+            "R_PPC64_REL32",
+        ),
+    ] {
+        let obj = assemble(name, body);
+        for kind in ["-pie", "-shared"] {
+            let refused = p.bald(&[kind, "-e", "f"], &out, &[&obj]);
+            let stderr = String::from_utf8_lossy(&refused.stderr);
+            assert!(
+                !refused.status.success()
+                    && stderr.contains(&format!("{rtype} cannot refer to absolute symbol `abs1`")),
+                "{name} {kind}: {stderr}"
+            );
+        }
+        let fixed = p.bald(&["-e", "f"], &out, &[&obj]);
+        assert!(
+            fixed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&fixed.stderr)
+        );
+    }
+    let got = assemble("got", "pld 3, abs1@got@pcrel(0), 1");
+    let src = p.write(
+        "defsym.s",
+        ".abiversion 2\n.text\n.globl f\nf:\npaddi 3, 0, dabs@pcrel, 1\nblr\n",
+    );
+    let defsym = p.object(&src, &["-mcpu=power10"]);
+    for (args, obj) in [
+        (&["-pie"][..], &got),
+        (&["-pie", "--defsym=dabs=0x5000"], &defsym),
+    ] {
+        let linked = p.bald(&[&["-e", "f"][..], args].concat(), &out, &[obj]);
+        assert!(
+            linked.status.success(),
+            "{}",
+            String::from_utf8_lossy(&linked.stderr)
+        );
+    }
+}

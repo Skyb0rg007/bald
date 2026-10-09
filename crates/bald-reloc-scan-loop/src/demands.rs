@@ -5,9 +5,7 @@ use crate::Site;
 use anyhow::Result;
 use bald_input_types::{GlobalId, SectionRelocationId};
 use bald_layout_types::{GotEntry, GotTarget, ImportKind};
-use bald_reloc_scan::{
-    ScanResult, TlsForm, absolute_global, absolute_pc_error, pic_error, tls_form,
-};
+use bald_reloc_scan::{ScanResult, TlsForm, pic_error, tls_form};
 use std::mem::MaybeUninit;
 
 /// One file's demands, in relocation order.
@@ -180,14 +178,7 @@ impl Demands {
     /// one at all.
     #[inline(always)]
     pub fn pc_relative(&mut self, site: &Site<'_>, name: fn(u32) -> String) -> Result<()> {
-        if site.cx.common.pic && absolute_global(site.flags()) {
-            return Err(absolute_pc_error(
-                name,
-                site.cx.obj,
-                site.rtype(),
-                site.si(),
-            ));
-        }
+        site.not_absolute(name)?;
         if site.shared() && site.interposable().is_some() {
             return Err(pic_error(
                 name,

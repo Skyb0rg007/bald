@@ -25,8 +25,8 @@ use bald_input_types::{
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::GotTarget;
 use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanResult, ifunc_target, target_moves,
-    target_of,
+    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanResult, absolute_global, absolute_pc_error,
+    ifunc_target, target_moves, target_of,
 };
 use demands::Demands;
 use std::ops::Range;
@@ -266,6 +266,25 @@ impl Site<'_> {
     #[inline(always)]
     pub fn section_bytes(&self) -> Result<&[u8]> {
         self.cx.obj.section_bytes(self.shndx)
+    }
+
+    /// Refuse a reference relative to the PC or to the GOT, bound locally,
+    /// that a PIE or a shared library would resolve against an object's
+    /// absolute symbol: it would land at the load address plus the value.
+    /// lld refuses these ("cannot refer to absolute symbol"); `--defsym`
+    /// values are left alone, as lld leaves script-defined ones. `name` is
+    /// the target's relocation-name table.
+    #[inline(always)]
+    pub fn not_absolute(&self, name: fn(u32) -> String) -> Result<()> {
+        if self.cx.common.pic && absolute_global(self.flags()) {
+            return Err(absolute_pc_error(
+                name,
+                self.cx.obj,
+                self.rtype(),
+                self.si(),
+            ));
+        }
+        Ok(())
     }
 }
 

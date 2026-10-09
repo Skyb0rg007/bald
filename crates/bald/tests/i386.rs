@@ -983,3 +983,50 @@ fn i386_absolute_words_into_many_merged_strings_keep_their_neighbours() {
         assert_eq!(pair[1], 0x1122_3344);
     }
 }
+
+/// A PC-relative reference, a call or a GOT-relative offset bound to an
+/// absolute symbol cannot be carried out in a PIE or a shared library (it
+/// would land at the load address plus the value): refused, as GNU ld and
+/// lld do. A GOT load, a `--defsym` value and a position-dependent
+/// executable are fine.
+#[test]
+fn i386_pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    let source = |body: &str| {
+        format!(
+            ".text\n.globl _start\n_start:\n{body}\nret\n.globl abs1\n.hidden abs1\nabs1 = 0x5000\n"
+        )
+    };
+    for (name, body, rtype) in [
+        ("pc32", ".long abs1 - .", "R_386_PC32"),
+        ("call", "call abs1", "R_386_PC32"),
+        ("plt", "call abs1@PLT", "R_386_PLT32"),
+        ("gotoff", "leal abs1@GOTOFF(%ebx), %eax", "R_386_GOTOFF"),
+    ] {
+        let mut t = T::new();
+        t.cc(&format!("{name}.s"), &source(body), false);
+        for kind in ["-pie", "-shared"] {
+            let (_, out) = t.link("out", &[kind]);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success()
+                    && stderr.contains(&format!("{rtype} cannot refer to absolute symbol `abs1`")),
+                "{name} {kind}: {stderr}"
+            );
+        }
+        t.link_ok("fixed", &[]);
+    }
+    let mut t = T::new();
+    t.cc("got.s", &source("movl abs1@GOT(%ebx), %eax"), false);
+    t.link_ok("got", &["-pie"]);
+    let mut t = T::new();
+    t.cc(
+        "defsym.s",
+        ".text\n.globl _start\n_start:\ncall dabs\n.long dabs - .\nret\n",
+        false,
+    );
+    t.link_ok("defsym", &["-pie", "--defsym=dabs=0x5000"]);
+}

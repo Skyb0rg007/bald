@@ -1285,3 +1285,60 @@ fn an_erratum_stub_out_of_branch_range_is_an_error() {
         "{err}"
     );
 }
+
+/// A PC-relative reference, a call or a GOT-relative offset bound to an
+/// absolute symbol cannot be carried out in a PIE or a shared library (it
+/// would land at the load address plus the value): refused, as lld does. A
+/// GOT load, a `--defsym` value and a position-dependent executable are fine.
+#[test]
+fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
+    let Some(t) = setup() else {
+        return;
+    };
+    let source = |name: &str, body: &str| {
+        t.write(
+            &format!("{name}.s"),
+            &format!(
+                ".syntax unified\n.text\n.globl f\nf:\n{body}\nbx lr\n\
+                 .globl abs1\n.hidden abs1\nabs1 = 0x5000\n"
+            ),
+        );
+        t.tool("as", &[&format!("{name}.s"), "-o", &format!("{name}.o")]);
+    };
+    for (name, body, rtype) in [
+        ("rel", ".word abs1 - .", "R_ARM_REL32"),
+        ("movw", "movw r0, #:lower16:abs1 - .", "R_ARM_MOVW_PREL_NC"),
+        ("call", "bl abs1", "R_ARM_CALL"),
+        ("thumb", ".thumb\nbl abs1\n.arm", "R_ARM_THM_CALL"),
+        ("gotoff", ".word abs1(GOTOFF)", "R_ARM_GOTOFF32"),
+    ] {
+        source(name, body);
+        let object = format!("{name}.o");
+        for kind in ["-pie", "-shared"] {
+            let refused = t.bald(&[kind, "-e", "f", &object, "-o", "out"]);
+            let stderr = String::from_utf8_lossy(&refused.stderr);
+            assert!(
+                !refused.status.success()
+                    && stderr.contains(&format!("{rtype} cannot refer to absolute symbol `abs1`")),
+                "{name} {kind}: {stderr}"
+            );
+        }
+        t.bald_ok(&["-e", "f", &object, "-o", "fixed"]);
+    }
+    source("got", ".word abs1(GOT_PREL)");
+    t.bald_ok(&["-pie", "-e", "f", "got.o", "-o", "got"]);
+    t.write(
+        "defsym.s",
+        ".syntax unified\n.text\n.globl f\nf:\nmovw r0, #:lower16:dabs - .\nbl dabs\nbx lr\n",
+    );
+    t.tool("as", &["defsym.s", "-o", "defsym.o"]);
+    t.bald_ok(&[
+        "-pie",
+        "-e",
+        "f",
+        "--defsym=dabs=0x5000",
+        "defsym.o",
+        "-o",
+        "defsym",
+    ]);
+}

@@ -171,6 +171,28 @@ fn address_form(rtype: u32) -> bool {
     )
 }
 
+/// The `address_form` relocations relative to the PC or to the TOC, both of
+/// which move with a PIC image: an absolute symbol is out of their reach
+/// there (lld refuses them; GNU ld writes the load address plus the value).
+fn image_relative(rtype: u32) -> bool {
+    matches!(
+        rtype,
+        R_PPC64_TOC16
+            | R_PPC64_TOC16_LO
+            | R_PPC64_TOC16_HI
+            | R_PPC64_TOC16_HA
+            | R_PPC64_TOC16_DS
+            | R_PPC64_TOC16_LO_DS
+            | R_PPC64_REL32
+            | R_PPC64_REL64
+            | R_PPC64_REL16
+            | R_PPC64_REL16_LO
+            | R_PPC64_REL16_HI
+            | R_PPC64_REL16_HA
+            | R_PPC64_PCREL34
+    )
+}
+
 /// Relocations that need nothing from the link beyond their symbol's value.
 fn inert(rtype: u32) -> bool {
     matches!(
@@ -351,6 +373,9 @@ impl<A: Abi> RelocScan for Ppc64<A> {
         match rtype {
             R_PPC64_ADDR64 | R_PPC64_TOC => out.import_if(s.dso(), ImportKind::AbsRef),
             _ if address_form(rtype) => {
+                if image_relative(rtype) {
+                    s.not_absolute(name)?;
+                }
                 if let Some(g) = s.dso() {
                     let function = matches!(
                         s.cx.common.resolution.globals[g.index()].def,
@@ -377,6 +402,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 if section.relaxed_call == Some(s.rela.r_offset) {
                     return Ok(0);
                 }
+                s.not_absolute(name)?;
                 if let Some(g) = s.interposable() {
                     out.import(g, ImportKind::PltCall);
                     out.notoc_plt |= rtype == R_PPC64_REL24_NOTOC;

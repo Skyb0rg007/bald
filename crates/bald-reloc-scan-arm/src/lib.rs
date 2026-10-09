@@ -87,7 +87,13 @@ impl RelocScan for Arm {
             }
             // `.ARM.extab`'s pointer to the personality routine: code,
             // reached through a PLT entry wherever the loader binds it.
-            R_ARM_PREL31 => out.call(s),
+            // Nothing PC-relative reaches an absolute symbol in a PIC
+            // image (lld refuses these; GNU ld writes the load address
+            // plus the value).
+            R_ARM_PREL31 => {
+                s.not_absolute(rtype_name)?;
+                out.call(s);
+            }
             // PC-relative references: an import reached this way from an
             // executable needs a canonical PLT or a copy.
             R_ARM_REL32
@@ -95,12 +101,19 @@ impl RelocScan for Arm {
             | R_ARM_MOVT_PREL
             | R_ARM_THM_MOVW_PREL_NC
             | R_ARM_THM_MOVT_PREL => {
+                s.not_absolute(rtype_name)?;
                 out.import_if(s.dso().filter(|_| !shared), ImportKind::Direct);
             }
             // Calls and tail calls: through the PLT to an import or to an
             // export of this library the loader may interpose.
             R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP24 => {
+                s.not_absolute(rtype_name)?;
                 out.call(s);
+            }
+            // Short Thumb branches, and offsets from the GOT, which moves
+            // with the image too.
+            R_ARM_THM_JUMP19 | R_ARM_THM_JUMP11 | R_ARM_THM_JUMP8 | R_ARM_GOTOFF32 => {
+                s.not_absolute(rtype_name)?;
             }
             // GOT-relative loads of an address. TARGET2 is GOT_PREL on
             // Linux: the typeinfo pointers of `.ARM.extab`.
@@ -120,8 +133,7 @@ impl RelocScan for Arm {
                 )));
             }
             R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL | R_ARM_TLS_LE32 | R_ARM_TLS_LDO32
-            | R_ARM_GOTOFF32 | R_ARM_BASE_PREL | R_ARM_THM_JUMP19 | R_ARM_THM_JUMP11
-            | R_ARM_THM_JUMP8 => {}
+            | R_ARM_BASE_PREL => {}
             other => {
                 return Err(bald_error::unsupported(format!(
                     "{}: {} is not supported for 32-bit ARM",

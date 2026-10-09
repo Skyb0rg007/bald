@@ -193,6 +193,10 @@ pub fn tlsdesc_form(shared: bool, interposable: bool) -> TlsDescForm {
     }
 }
 
+fn name(rtype: u32) -> String {
+    bald_elf_loongarch::rtype_name(rtype).to_owned()
+}
+
 #[cold]
 fn refuse(obj: &ObjectFile, rtype: u32, why: &str) -> anyhow::Error {
     bald_error::unsupported(format!(
@@ -277,21 +281,36 @@ impl RelocScan for LoongArch {
             // code (non-PIC `la`, or a PC-relative `la.pcrel`) is owed
             // one by the linker: a canonical PLT entry for a function, a
             // copy relocation for data. Direct creates it, AbsRef makes
-            // it the symbol's process-wide address.
+            // it the symbol's process-wide address. Nothing PC-relative
+            // reaches an absolute symbol from a PIC image (lld refuses
+            // these; GNU ld writes the load address plus the value).
             R_LARCH_32 | R_LARCH_ABS_HI20 | R_LARCH_ABS_LO12 | R_LARCH_ABS64_LO20
             | R_LARCH_ABS64_HI12 | R_LARCH_PCALA_HI20 | R_LARCH_PCALA_LO12
             | R_LARCH_PCALA64_LO20 | R_LARCH_PCALA64_HI12 | R_LARCH_PCREL20_S2 => {
+                if matches!(
+                    rtype,
+                    R_LARCH_PCALA_HI20
+                        | R_LARCH_PCALA64_LO20
+                        | R_LARCH_PCALA64_HI12
+                        | R_LARCH_PCREL20_S2
+                ) {
+                    s.not_absolute(name)?;
+                }
                 if let Some(g) = s.dso().filter(|_| !shared) {
                     out.import(g, ImportKind::AbsRef);
                     out.import(g, ImportKind::Direct);
                 }
             }
             R_LARCH_32_PCREL | R_LARCH_64_PCREL => {
+                s.not_absolute(name)?;
                 out.import_if(s.dso().filter(|_| !shared), ImportKind::Direct);
             }
             // Calls bind through the PLT when the callee is an import
             // or a preemptible export of this library.
-            R_LARCH_B26 | R_LARCH_CALL36 => out.call(s),
+            R_LARCH_B26 | R_LARCH_CALL36 => {
+                s.not_absolute(name)?;
+                out.call(s);
+            }
             R_LARCH_B16 | R_LARCH_B21 => {}
             R_LARCH_GOT_PC_HI20 | R_LARCH_GOT_HI20 => out.got_address(s),
             R_LARCH_TLS_IE_PC_HI20 | R_LARCH_TLS_IE_HI20 => out.tp_offset(s),
