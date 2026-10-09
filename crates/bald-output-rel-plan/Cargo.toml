@@ -12,6 +12,7 @@ anyhow.workspace = true
 bytemuck.workspace = true
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }

@@ -2,11 +2,12 @@
 
 use anyhow::{Context, Result, bail};
 use bald_elf::{
-    GRP_COMDAT, R_X86_64_NONE, SHF_ALLOC, SHN_ABS, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF,
+    EM_PPC, GRP_COMDAT, R_X86_64_NONE, SHF_ALLOC, SHN_ABS, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF,
     SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_COMMON, STT_FILE, STT_NOTYPE, STT_OBJECT,
     STT_SECTION,
 };
 use bald_elf_abi::{Rela, Sym};
+use bald_elf_ppc32::R_PPC_PLTREL24;
 use bald_layout_script_state::ScriptSymbols;
 use bald_script_expr::eval::SymbolSection;
 use rustc_hash::FxHashMap;
@@ -559,6 +560,20 @@ pub fn plan<'link>(
     };
     let mut out_relas: Vec<Vec<Rela>> = vec![Vec::new(); n_content];
     for (fi, obj) in files.iter().enumerate() {
+        // A nonzero `R_PPC_PLTREL24` addend is r30's offset into the object's
+        // `.got2`, which moves to where that `.got2` lands in the output's,
+        // as GNU ld moves it.
+        let got2 = (obj.e_machine == EM_PPC)
+            .then(|| {
+                obj.sections
+                    .iter()
+                    .position(|section| obj.section_name(section) == b".got2")
+                    .and_then(|index| placements[fi].get(index))
+                    .filter(|placement| placement.out_sec != DROPPED)
+                    .map(|placement| placement.offset)
+            })
+            .flatten()
+            .unwrap_or(0);
         for (shndx, p) in placements[fi].iter().enumerate() {
             if p.out_sec == DROPPED {
                 continue;
@@ -663,13 +678,18 @@ pub fn plan<'link>(
                     ))
                 };
                 let r_offset = add_u64(p.offset, rela.r_offset, "relocation output offset")?;
+                let got2 = if rela.rtype() == R_PPC_PLTREL24 && rela.r_addend != 0 {
+                    i64::try_from(got2).context(".got2 offset exceeds i64")?
+                } else {
+                    0
+                };
                 let relocation = match target {
                     Some((new_sym, extra_addend)) => Rela {
                         r_offset,
                         r_info: ((new_sym as u64) << 32) | (rela.rtype() as u64),
                         r_addend: rela
                             .r_addend
-                            .checked_add(extra_addend)
+                            .checked_add(extra_addend + got2)
                             .context("relocation addend overflows i64")?,
                     },
                     None => Rela {

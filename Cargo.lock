@@ -5238,6 +5238,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-ppc32",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-types",

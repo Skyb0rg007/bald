@@ -519,3 +519,53 @@ fn object_attributes_merge_and_unsupported_forms_are_refused_by_name() {
     let error = t.fails(&["s.o", "-o", "sdata"]);
     assert!(error.contains("R_PPC_SDAREL16"), "{error}");
 }
+
+/// A `-fPIC` object's `R_PPC_PLTREL24` addend is r30's offset into its own
+/// `.got2`; a relocatable link that merges two objects' `.got2` moves the
+/// second's, and the addend with it, as GNU ld does. GNU ld then builds the
+/// PLT call stubs of a library from that addend.
+#[test]
+fn relocatable_links_rebase_pltrel24_got2_addends() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write("lib.c", "int libfn(int x) { return x * 2; }\n");
+    t.write(
+        "m1.c",
+        "#include <stdio.h>\nextern int libfn(int); int f2(int);\n\
+         const char *p1[] = {\"a\", \"b\", \"c\"};\n\
+         int f1(int x) { printf(\"%s\\n\", p1[x]); return libfn(x) + f2(x); }\n",
+    );
+    t.write(
+        "m2.c",
+        "#include <stdio.h>\nextern int libfn(int);\n\
+         static const char *p2[] = {\"m2a\", \"m2b\", \"m2c\", \"m2d\"};\n\
+         int f2(int x) { puts(p2[x]); return libfn(x + 1); }\n",
+    );
+    t.write(
+        "main.c",
+        "#include <stdio.h>\nint f1(int);\n\
+         int main(void) { printf(\"%d\\n\", f1(2)); return 0; }\n",
+    );
+    t.gnu(&["-O2", "-fPIC", "-shared", "lib.c", "-o", "libml.so"]);
+    t.gnu(&["-O2", "-fPIC", "-c", "m1.c", "m2.c"]);
+    t.bald_ok(&["-r", "m1.o", "m2.o", "-o", "both.o"]);
+    t.gnu(&[
+        "-shared",
+        "both.o",
+        "-L.",
+        "-l:libml.so",
+        "-o",
+        "libboth.so",
+    ]);
+    t.gnu(&[
+        "-O2",
+        "main.c",
+        "-L.",
+        "-l:libboth.so",
+        "-l:libml.so",
+        "-o",
+        "main",
+    ]);
+    t.expect("main", "c\nm2c\n10\n");
+}
