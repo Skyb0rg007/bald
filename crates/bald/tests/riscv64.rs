@@ -1831,3 +1831,87 @@ int main(void) {
         "{text}"
     );
 }
+
+#[test]
+fn thirty_two_bit_fields_refuse_values_that_do_not_fit() {
+    // A %hi/%lo pair, an auipc pair or a 32-bit word holds a signed 32-bit
+    // value on RV64 (a word may also be unsigned); writing the low bits of
+    // anything wider sends the program somewhere else. GNU ld and ld.lld
+    // refuse it, and so does bald.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let far = |name: &str, body: &str| {
+        let src = format!(
+            ".option norelax\n .text\n .globl _start\n_start:\n{body}\n ret\n \
+             .section .fartext,\"ax\"\nfarf: ret\n .section .fardata,\"aw\"\nfarv: .word 1\n"
+        );
+        t.cc(name, &src, "medany")
+    };
+    let place = [
+        "--section-start=.fartext=0x300000000",
+        "--section-start=.fardata=0x380000000",
+    ];
+    let near = [
+        "--section-start=.fartext=0x7fff0000",
+        "--section-start=.fardata=0x7fff8000",
+    ];
+    for (name, body, rtype) in [
+        ("call.s", " call farf", 19),
+        ("lla.s", " lla t0, farv", 23),
+        ("word.s", " .data\n .word farv", 1),
+        ("pcrel.s", " .reloc ., R_RISCV_32_PCREL, farv\n .word 0", 57),
+    ] {
+        let object = far(name, body);
+        let (_, out) = t.link_with(&format!("{name}.far"), "_start", &[&object], &place);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success()
+                && stderr.contains(&format!("riscv relocation {rtype} against `far"))
+                && stderr.contains("is out of range"),
+            "{name}: {stderr}"
+        );
+        t.link_ok(&format!("{name}.near"), "_start", &[&object], &near);
+    }
+
+    // lui's %hi of 0x7ffff800 rounds up to 0x80000, which RV64 sign-extends
+    // to -2 GiB; 0x7ffff7ff is the last address a lui/addi pair reaches.
+    let object = t.cc(
+        "lui.s",
+        " .text\n .globl _start\n_start:\n lui t0, %hi(absym)\n addi t0, t0, %lo(absym)\n ret\n",
+        "medlow",
+    );
+    let (_, out) = t.link_with(
+        "lui.far",
+        "_start",
+        &[&object],
+        &["--defsym=absym=0x7ffff800"],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("does not fit a 32-bit %hi/%lo pair"),
+        "{stderr}"
+    );
+    for (value, expected) in [
+        ("absym=0x7ffff7ff", 0x7fff_f7ff),
+        ("absym=0xffffffff80000000", -0x8000_0000),
+    ] {
+        let exe = t.link_ok(
+            "lui.near",
+            "_start",
+            &[&object],
+            &[&format!("--defsym={value}")],
+        );
+        let (lui, addi) = (
+            insn_at(&exe, sym_addr(&exe, "_start")),
+            insn_at(&exe, sym_addr(&exe, "_start") + 4),
+        );
+        assert_eq!(
+            sext(lui & 0xffff_f000, 32) + lo_i(addi),
+            expected,
+            "{value}"
+        );
+    }
+}

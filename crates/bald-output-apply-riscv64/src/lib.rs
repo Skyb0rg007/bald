@@ -223,6 +223,9 @@ pub fn apply_section<'link, const BE: bool>(
     // are answered from the same per-section record.
     let gp = layout.gp_addr.unwrap_or(0) as i64;
     let set_rs1 = |insn: u32, reg: u8| (insn & !(0x1f << 15)) | ((reg as u32) << 15);
+    // RV32 computes every address modulo 2^32, so nothing can overflow
+    // there; RV64 checks each 32-bit field, as GNU ld and lld do.
+    let rv64 = !layout.arch.is_32bit();
 
     let sym_val = |idx: u32| -> Result<i64> {
         let i = idx as usize;
@@ -399,6 +402,16 @@ pub fn apply_section<'link, const BE: bool>(
         };
         // Low parts read the value from the paired high relocation (looked up
         // by the label symbol's address); everything else uses S + A.
+        // A %hi part: lui/auipc add a sign-extended 32-bit value, which the
+        // low part's own sign extension rounds by 0x800.
+        let hi20 = |v: i64| -> Result<i64> {
+            if rv64 && i32::try_from(v + 0x800).is_err() {
+                return Err(err(&format!(
+                    "is out of range: {v:#x} does not fit a 32-bit %hi/%lo pair"
+                )));
+            }
+            Ok(v)
+        };
         let lo_value = || -> Result<i64> {
             let label = sym_val(rela.sym())? as u64;
             hi.get(label)
@@ -406,25 +419,38 @@ pub fn apply_section<'link, const BE: bool>(
         };
 
         match rtype {
-            R_RISCV_32 => put32::<BE>(
-                &mut dst[off..],
-                (sym_val(rela.sym())? + rela.r_addend) as u32,
-            ),
+            R_RISCV_32 => {
+                let v = sym_val(rela.sym())? + rela.r_addend;
+                if rv64 && !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&v) {
+                    return Err(err(&format!(
+                        "is out of range: {v:#x} does not fit 32 bits"
+                    )));
+                }
+                put32::<BE>(&mut dst[off..], v as u32);
+            }
             R_RISCV_64 => {
                 let v = (sym_val(rela.sym())? + rela.r_addend) as u64;
                 put64::<BE>(&mut dst[off..], v);
             }
-            R_RISCV_32_PCREL => put32::<BE>(
-                &mut dst[off..],
-                (sym_val(rela.sym())? + rela.r_addend - p) as u32,
-            ),
+            R_RISCV_32_PCREL => {
+                let v = sym_val(rela.sym())? + rela.r_addend - p;
+                if rv64 && i32::try_from(v).is_err() {
+                    return Err(err(&format!(
+                        "is out of range: {v:#x} does not fit a signed 32-bit offset"
+                    )));
+                }
+                put32::<BE>(&mut dst[off..], v as u32);
+            }
             // Absolute address split into lui/auipc (%hi) + addi/load/store
             // (%lo) — the medlow code model, for images that live low.
             // A `lui` the planner deleted is not here to write to: `off`
             // now names the instruction that moved up into its place.
             R_RISCV_HI20 if deleted => {}
             R_RISCV_HI20 => {
-                let insn = set_hi20(read32(dst, off), sym_val(rela.sym())? + rela.r_addend);
+                let insn = set_hi20(
+                    read32(dst, off),
+                    hi20(sym_val(rela.sym())? + rela.r_addend)?,
+                );
                 write32(dst, off, insn);
             }
             // Low parts. A rebased one lost the high part that set up its
@@ -462,7 +488,8 @@ pub fn apply_section<'link, const BE: bool>(
             // recovered from that same auipc's value.
             R_RISCV_PCREL_HI20 if deleted => {}
             R_RISCV_PCREL_HI20 => {
-                let insn = set_hi20(read32(dst, off), sym_val(rela.sym())? + rela.r_addend - p);
+                let v = hi20(sym_val(rela.sym())? + rela.r_addend - p)?;
+                let insn = set_hi20(read32(dst, off), v);
                 write32(dst, off, insn);
             }
             // auipc to a GOT slot: the address's, or for TLS initial-exec and
@@ -474,7 +501,7 @@ pub fn apply_section<'link, const BE: bool>(
                     R_RISCV_TLS_GOT_HI20 => GotEntry::TpOff,
                     _ => GotEntry::TlsIndex,
                 };
-                let insn = set_hi20(read32(dst, off), slot_of(rela.sym(), kind)? - p);
+                let insn = set_hi20(read32(dst, off), hi20(slot_of(rela.sym(), kind)? - p)?);
                 write32(dst, off, insn);
             }
             // Calls: an auipc + jalr pair carrying one relocation. In a static
@@ -498,6 +525,7 @@ pub fn apply_section<'link, const BE: bool>(
                     let rd = (read32(input, rela.r_offset as usize + 4) >> 7) & 0x1f;
                     write32(dst, off, set_jal(0x6f | (rd << 7), v)); // jal rd, target
                 } else {
+                    let v = hi20(v)?;
                     write32(dst, off, set_hi20(read32(dst, off), v));
                     write32(dst, off + 4, set_lo12_i(read32(dst, off + 4), v));
                 }
@@ -600,8 +628,8 @@ pub fn apply_section<'link, const BE: bool>(
                 // writing a high part there would corrupt a live
                 // instruction.
                 if !layout.deletions.deleted_at(job.section, rela.r_offset) {
-                    let insn =
-                        set_hi20(read32(dst, off), sym_val(rela.sym())? + rela.r_addend - tp);
+                    let v = hi20(sym_val(rela.sym())? + rela.r_addend - tp)?;
+                    let insn = set_hi20(read32(dst, off), v);
                     write32(dst, off, insn);
                 }
             }
