@@ -1053,3 +1053,71 @@ fn relocatable_output_compresses_every_debug_section() {
     output_ok(with_bald("cc", &t).arg("-o").arg(&exe).arg(&packed), "link");
     assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "14\n");
 }
+
+#[test]
+fn relocatable_links_decompress_compressed_debug_inputs() {
+    if !elf_x86_64_host() || !glibc_static_available() {
+        eprintln!("skipping: host cannot build/run x86-64 Linux ELF");
+        return;
+    }
+    // `-gz` inputs: relocation offsets are into the decompressed contents,
+    // and the output holds those contents uncompressed unless
+    // --compress-debug-sections asks, as with GNU ld and lld. The input
+    // decompressed by objcopy gives the reference.
+    let t = TestDir::new();
+    let mut source = String::from("#include <stdio.h>\n");
+    for i in 0..50 {
+        source += &format!("int f{i}(int x) {{ int y = x * {i}; return y + {i}; }}\n");
+    }
+    source += "int main(void) { printf(\"%d\\n\", f7(1)); return 0; }\n";
+    let packed = compile_with(&t, "cc", &["-g", "-O1", "-gz=zlib"], "gz.c", &source);
+    let plain = t.path("plain.o");
+    output_ok(
+        Command::new("objcopy")
+            .arg("--decompress-debug-sections")
+            .arg(&packed)
+            .arg(&plain),
+        "objcopy",
+    );
+    let relocatable = |input: &Path, name: &str| {
+        let output = t.path(name);
+        output_ok(
+            Command::new(bald_test_support_base::bald_executable())
+                .args(["-r", "-o"])
+                .arg(&output)
+                .arg(input),
+            "bald -r",
+        );
+        output
+    };
+    let from_packed = relocatable(&packed, "from-gz.o");
+    let from_plain = relocatable(&plain, "from-plain.o");
+    let headers = readelf_stdout(&["-SW"], &from_packed);
+    let line = headers
+        .lines()
+        .find(|line| line.contains("] .debug_info "))
+        .unwrap_or_else(|| panic!("no .debug_info:\n{headers}"));
+    assert!(
+        !line.split_whitespace().rev().nth(3).unwrap().contains('C'),
+        "{line}"
+    );
+    for section in [".debug_info", ".debug_line", ".rela.debug_info"] {
+        assert_eq!(
+            readelf_stdout(&["-x", section], &from_packed)
+                .lines()
+                .skip(2)
+                .collect::<Vec<_>>(),
+            readelf_stdout(&["-x", section], &from_plain)
+                .lines()
+                .skip(2)
+                .collect::<Vec<_>>(),
+            "{section}"
+        );
+    }
+    let exe = t.path("gz");
+    output_ok(
+        with_bald("cc", &t).arg("-o").arg(&exe).arg(&from_packed),
+        "link",
+    );
+    assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "14\n");
+}

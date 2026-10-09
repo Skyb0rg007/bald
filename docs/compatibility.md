@@ -251,7 +251,8 @@ their own sections below.
 ### Debug information
 
 - Non-alloc sections (`.debug_*`, `.comment`) are emitted. SHF_COMPRESSED
-  (`-gz` zlib/zstd) and legacy `.zdebug` inputs are decompressed. `-S`/`-s`
+  (`-gz` zlib/zstd) and legacy `.zdebug` inputs are decompressed, under `-r`
+  too (the output is compressed again only for `--compress-debug-sections`). `-S`/`-s`
   strip.
 - `--compress-sections=<glob>=<zlib|zstd|none>` generalizes
   `--compress-debug-sections` to any non-allocated section; the last matching

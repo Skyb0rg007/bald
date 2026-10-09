@@ -256,8 +256,8 @@ pub(super) fn bin<'link>(
             if relocatable {
                 // Everything else a contributor declared travels too, so the
                 // final link can still merge, e.g., SHF_MERGE|SHF_STRINGS
-                // sections with their entsize.
-                osec.flags |= shdr.sh_flags;
+                // sections with their entsize (not SHF_COMPRESSED: decompressed).
+                osec.flags |= shdr.sh_flags & !bald_elf::SHF_COMPRESSED;
                 osec.entsize = osec.entsize.max(shdr.sh_entsize);
             }
             if osec.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {

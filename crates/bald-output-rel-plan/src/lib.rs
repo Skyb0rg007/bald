@@ -106,9 +106,10 @@ pub fn plan<'link>(
                     object.name,
                 );
             };
+            // A compressed input's placement holds its decompressed bytes.
             let placement_end = add_u64(
                 placement.offset,
-                object.sections[section_index].sh_size,
+                object.section_geometry(section_index).0,
                 "input-section placement",
             )?;
             if placement_end > output_section.size {
@@ -580,14 +581,17 @@ pub fn plan<'link>(
             }
             // The placement table was checked to match the section table.
             let input_section = &obj.sections[shndx];
+            // Offsets in a compressed section are into its decompressed
+            // contents (the gABI's rule).
+            let (input_size, _) = obj.section_geometry(shndx);
             for rela in obj.relas_for(shndx)? {
-                if rela.rtype() != R_X86_64_NONE && rela.r_offset >= input_section.sh_size {
+                if rela.rtype() != R_X86_64_NONE && rela.r_offset >= input_size {
                     bail!(
                         "{}: relocation offset {:#x} is outside section {} of size {:#x}",
                         obj.name,
                         { rela.r_offset },
                         String::from_utf8_lossy(obj.section_name(input_section)),
-                        { input_section.sh_size }
+                        input_size
                     );
                 }
                 let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
