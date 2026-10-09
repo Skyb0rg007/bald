@@ -77,8 +77,12 @@ pub struct StdcallExports {
     /// `--add-stdcall-alias`: export `name@N` as `name` too.
     pub add_alias: bool,
     /// `--enable-stdcall-fixup` (the default): an export of `name` may
-    /// name the only `_name@N` defined.
+    /// name the only `_name@N` defined, and undefined references resolve
+    /// to their stdcall or cdecl counterparts.
     pub fixup: bool,
+    /// Warn of each reference fixed up, unless `--enable-stdcall-fixup`
+    /// asked for the fixups.
+    pub fixup_warnings: bool,
     /// lld-link: `/EXPORT:` directives name symbols as MSVC writes them
     /// (`_add`, `_mul@8`), and the export is lld-link's undecorate() of it.
     pub msvc: bool,
@@ -102,6 +106,7 @@ impl Default for StdcallExports {
             kill_at: false,
             add_alias: false,
             fixup: true,
+            fixup_warnings: true,
             msvc: false,
         }
     }

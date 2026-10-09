@@ -1,5 +1,5 @@
 use bald_pe_driver_directives as directives;
-use bald_pe_driver_extract::auto_import;
+use bald_pe_driver_extract::{auto_import, stdcall};
 use bald_pe_driver_lto::lto;
 use bald_pe_driver_types::LinkRequest;
 
@@ -308,6 +308,7 @@ pub fn load<'link>(
     let mut extraction_cache = ExtractionCache::default();
     let mut generated_slots: Vec<usize> = Vec::new();
     let mut auto_imports = auto_import::Aliases::default();
+    let mut stdcall_fixups = stdcall::Fixups::default();
     let mut default_libraries = DefaultLibraryCache::default();
     for (path, data) in paths.iter().zip(&datas) {
         if coff_archive::is_archive(data) {
@@ -387,6 +388,18 @@ pub fn load<'link>(
             input_context.cache_recorder(),
         )?
         else {
+            if i386
+                && !pe_args.lld_link
+                && pe_args.stdcall.fixup
+                && let Some(directives) = stdcall_fixups.discover(&objects, &imports)?
+            {
+                let bytes = directives::object(objects[0].header.machine, &directives)?;
+                paths.push("<stdcall-fixup>".into());
+                datas.push(input_context.storage().retain(bytes).as_slice());
+                extraction_cache = ExtractionCache::default();
+                eager_entry_definitions = None;
+                continue;
+            }
             if (pe_args.auto_import || !(pe_args.lld_link || pe_args.auto_import_disabled))
                 && let Some(directives) =
                     auto_imports.discover(&objects, &imports, &extraction_cache)?
@@ -492,6 +505,18 @@ pub fn load<'link>(
         })
         .collect();
 
+    // GNU ld warns of each fixup unless asked for them.
+    let mut warnings = Vec::new();
+    if pe_args.stdcall.fixup_warnings && !stdcall_fixups.made.is_empty() {
+        for (name, target) in &stdcall_fixups.made {
+            warnings.push(format!("resolving {name} by linking to {target}"));
+        }
+        warnings.push(
+            "use --enable-stdcall-fixup to disable these warnings, \
+             --disable-stdcall-fixup to disable these fixups"
+                .to_owned(),
+        );
+    }
     timer.phase("pe-parse");
     Ok((
         LoadedInputs {
@@ -506,6 +531,7 @@ pub fn load<'link>(
             explicit_exports,
             auto_import_names: auto_imports.names,
             subsystem,
+            warnings,
         },
         compact_arena,
     ))

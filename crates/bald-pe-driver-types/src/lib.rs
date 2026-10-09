@@ -18,6 +18,7 @@ pub struct LoadedInputs<'link> {
     /// lld-link's inferred subsystem, when the command line gave none and
     /// the entry functions decide it.
     pub subsystem: Option<u16>,
+    pub warnings: Vec<String>,
 }
 
 use bald_args_common::Input;

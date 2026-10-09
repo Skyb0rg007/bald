@@ -162,7 +162,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--export-all-symbols" => pe.export_all_symbols = true,
         "--kill-at" => pe.stdcall.kill_at = true,
         "--add-stdcall-alias" => pe.stdcall.add_alias = true,
-        "--enable-stdcall-fixup" => pe.stdcall.fixup = true,
+        "--enable-stdcall-fixup" => {
+            pe.stdcall.fixup = true;
+            pe.stdcall.fixup_warnings = false;
+        }
         "--disable-stdcall-fixup" => pe.stdcall.fixup = false,
         "--exclude-all-symbols" => {
             pe.export_all_symbols = false;

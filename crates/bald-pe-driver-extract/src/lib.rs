@@ -3,6 +3,7 @@ use bald_coff_archive as coff_archive;
 use bald_pe_driver_lto::lto;
 use bald_pe_extract_types::{ExtractionCache, ParsedCoff};
 pub mod auto_import;
+pub mod stdcall;
 
 /// Parse eager COFF objects and lazily extract the live members of every
 /// archive currently in the PE input list. Kept separate from `bald_pe_driver::link` so

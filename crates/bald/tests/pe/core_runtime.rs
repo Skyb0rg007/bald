@@ -487,6 +487,11 @@ fn mingw_gcc_dll_links_like_gnu_ld() {
 
 /// Run `gcc`'s own link line for `args` in `dir`, with bald as the linker.
 fn gcc_link_with_bald(gcc: &str, dir: &Path, args: &[&str]) {
+    run(&mut gcc_bald_command(gcc, dir, args));
+}
+
+/// `gcc`'s own link line for `args` in `dir`, with bald as the linker.
+fn gcc_bald_command(gcc: &str, dir: &Path, args: &[&str]) -> Command {
     let out = Command::new(gcc)
         .current_dir(dir)
         .arg("-###")
@@ -503,9 +508,9 @@ fn gcc_link_with_bald(gcc: &str, dir: &Path, args: &[&str]) {
         .map(|w| w.trim_matches('"'))
         .filter(|w| !w.starts_with("-plugin") && !w.ends_with("liblto_plugin.so"))
         .collect();
-    run(Command::new(bald_executable())
-        .current_dir(dir)
-        .args(&words[1..]));
+    let mut command = Command::new(bald_executable());
+    command.current_dir(dir).args(&words[1..]);
+    command
 }
 
 #[test]
@@ -1017,4 +1022,64 @@ fn gnu_ld_links_against_bald_import_libraries() {
             );
         }
     }
+}
+
+/// GNU ld's i386 stdcall fixup: a cdecl reference to a stdcall definition
+/// (and a stdcall reference to a cdecl one) resolves, with a warning unless
+/// `--enable-stdcall-fixup` asked for it; `--disable-stdcall-fixup` leaves
+/// the reference undefined.
+#[test]
+fn mingw_i386_references_take_the_stdcall_fixup() {
+    let gcc = "i686-w64-mingw32-gcc";
+    if Command::new(gcc).arg("--version").output().is_err()
+        || (cfg!(not(windows)) && Command::new("wine").arg("--version").output().is_err())
+    {
+        eprintln!("skipping: i686 mingw-w64 and/or a PE runner not installed");
+        return;
+    }
+    let t = P::new();
+    std::fs::write(
+        t.path("use.c"),
+        "#include <stdio.h>\nint loc2(int a);\nint __stdcall cd(int a);\n\
+         int main(void) { printf(\"%d %d\\n\", loc2(4), cd(5)); return 0; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("def.c"),
+        "int __stdcall loc2(int a) { return a * 3; }\nint cd(int a) { return a + 1; }\n",
+    )
+    .unwrap();
+    run(Command::new(gcc)
+        .current_dir(t.dir.path())
+        .args(["-c", "use.c", "def.c"]));
+    let link = |flag: &str| {
+        let mut args = vec!["use.o", "def.o", "-o", "a.exe"];
+        args.extend((!flag.is_empty()).then_some(flag));
+        let out = gcc_bald_command(gcc, t.dir.path(), &args).output().unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (ok, stderr) = link("");
+    assert!(ok, "{stderr}");
+    assert!(
+        stderr.contains("resolving _loc2 by linking to _loc2@4"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("resolving _cd@4 by linking to _cd"),
+        "{stderr}"
+    );
+    let out = pe_command(&t.path("a.exe"))
+        .expect("PE runner")
+        .env("WINEPREFIX", t.path("wineprefix"))
+        .current_dir(t.dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "12 6\r\n");
+    let (ok, stderr) = link("-Wl,--enable-stdcall-fixup");
+    assert!(ok && !stderr.contains("resolving"), "{stderr}");
+    let (ok, stderr) = link("-Wl,--disable-stdcall-fixup");
+    assert!(!ok && stderr.contains("undefined symbol"), "{stderr}");
 }

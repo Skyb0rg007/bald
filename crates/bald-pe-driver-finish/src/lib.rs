@@ -66,6 +66,7 @@ pub fn finish<'link>(
         explicit_exports,
         auto_import_names,
         subsystem: inferred_subsystem,
+        warnings: load_warnings,
     } = loaded;
     directives::validate(&objects)?;
     let mut excluded_symbols = pe_args.excluded_symbols.clone();
@@ -110,7 +111,7 @@ pub fn finish<'link>(
             "input machine {machine:#x} does not match /MACHINE {expected:#x}"
         );
     }
-    let mut warnings = Vec::new();
+    let mut warnings = load_warnings;
     let resource_data = resources::build(
         &resource_paths,
         &objects,
