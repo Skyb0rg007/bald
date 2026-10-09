@@ -1,9 +1,9 @@
-use anyhow::Result;
+use anyhow::{Result, bail};
 use bald_binary_read::{FixedRecord, read_u32_le};
 use bald_error::InternalErrorExt as _;
 use bald_macho::{
-    ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_UNSIGNED, LC_UUID, RelocationInfo,
-    S_THREAD_LOCAL_VARIABLES,
+    ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED,
+    CPU_TYPE_X86_64, LC_UUID, RelocationInfo, S_THREAD_LOCAL_VARIABLES, X86_64_RELOC_SUBTRACTOR,
 };
 use bald_macho_chain_encoding::Auth;
 use bald_macho_core::{Def, MachoPlacements, OutSec, SegOut};
@@ -53,6 +53,15 @@ fn fixup_section_addr(
         return None;
     }
     Some(out.addr + pl.offset)
+}
+
+/// `*_RELOC_SUBTRACTOR` for the object's architecture.
+fn subtractor_type(obj: &MachoObject<'_>) -> u8 {
+    if obj.cputype == CPU_TYPE_X86_64 {
+        X86_64_RELOC_SUBTRACTOR
+    } else {
+        ARM64_RELOC_SUBTRACTOR
+    }
 }
 
 /// An 8-byte data pointer. An authenticated pointer is one too; what differs
@@ -163,18 +172,26 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
                     else {
                         continue;
                     };
+                    let subtractor = subtractor_type(obj);
+                    let mut minuend = false;
                     for r in &sec.relocs {
-                        if !is_data_pointer(r) {
+                        // The UNSIGNED half of a SUBTRACTOR pair stores a
+                        // difference, which no slide changes.
+                        if std::mem::replace(&mut minuend, r.r_type() == subtractor) {
+                            continue;
+                        }
+                        let narrow = r.r_type() == ARM64_RELOC_UNSIGNED
+                            && !r.pcrel()
+                            && r.field_width() == 4;
+                        if !is_data_pointer(r) && !narrow {
                             continue;
                         }
                         let auth = auth_and_addend(obj, sec, r)?.map(|(auth, _)| auth);
                         let mut weak_name = None;
+                        let mut bound = false;
                         if r.is_extern() {
                             let symbol_id = SymbolId::from_raw(r.symbolnum());
                             let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
-                            if import_ord(obj, *r, name, imports).is_some() {
-                                continue; // bound, not rebased
-                            }
                             // An absolute value does not move with the image.
                             let symbol = &obj.symbols[symbol_id.index()];
                             if symbol.is_absolute()
@@ -183,14 +200,36 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
                             {
                                 continue;
                             }
+                            bound = import_ord(obj, *r, name, imports).is_some();
                             if auth.is_none() && weak_defs.contains(&name) {
                                 weak_name = Some(obj.sym_name(&obj.symbols[symbol_id.index()]));
                             }
                         }
                         let field_addr = out_addr + r.r_address as u64;
-                        // __TEXT is mapped read-only; dyld cannot slide it.
+                        // dyld fixes up 8-byte pointers in writable segments
+                        // only. ld64 rejects anything else, as text or 32-bit
+                        // relocations.
+                        let fixup = if bound { "bind" } else { "rebase" };
+                        if narrow {
+                            bail!(
+                                "{}: 32-bit pointer at {field_addr:#x} in {},{} needs a {fixup}, \
+                                 which dyld cannot apply to 4 bytes",
+                                obj.name,
+                                sec.segname,
+                                sec.sectname
+                            );
+                        }
                         if field_addr < data_vmaddr {
-                            continue;
+                            bail!(
+                                "{}: pointer at {field_addr:#x} in read-only {},{} needs a \
+                                 {fixup} (a text relocation)",
+                                obj.name,
+                                sec.segname,
+                                sec.sectname
+                            );
+                        }
+                        if bound {
+                            continue; // bound, not rebased
                         }
                         let Some((seg, seg_base)) =
                             data_segment(data_segments, text_segment_index, field_addr)

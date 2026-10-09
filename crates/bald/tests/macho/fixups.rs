@@ -295,7 +295,11 @@ fn absolute_symbols_resolve_and_export() {
     let p = sym_addr(&dylib, "_p");
     let data = section(&d, "__data").expect("no __data");
     let at = data.file_offset as usize + (p - data.address) as usize;
-    assert_eq!(le64(&d, at), 0x1234, "a pointer to _abs does not hold its value");
+    assert_eq!(
+        le64(&d, at),
+        0x1234,
+        "a pointer to _abs does not hold its value"
+    );
     let rebases = objdump(&["--macho", "--rebase"], &dylib);
     assert!(
         rebases.contains(&format!("{:#010x}", p + 8)) && !rebases.contains(&format!("{p:#010x}")),
@@ -310,6 +314,75 @@ fn absolute_symbols_resolve_and_export() {
         nm(&dylib).contains("0000000000001234 A _abs"),
         "_abs is not in the symbol table as absolute"
     );
+}
+
+/// dyld slides and binds 8-byte pointers in writable segments only: a
+/// 32-bit pointer or one in __TEXT that needs either is an error, as in
+/// ld64, rather than left unfixed. A difference needs neither, wherever it
+/// is and whatever its width.
+#[test]
+fn pointers_dyld_cannot_fix_up_are_errors() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 cross toolchain unavailable");
+        return;
+    }
+    for target in [ARM64, "x86_64-apple-macos11"] {
+        let t = Md::new();
+        let link = |name: &str, body: &str| {
+            let o = t.cc_for(
+                target,
+                &format!("{name}.s"),
+                &format!(
+                    ".section __TEXT,__text,regular,pure_instructions\n\
+                     .globl _f\n_f: ret\n{body}\n.subsections_via_symbols\n"
+                ),
+            );
+            let (dylib, output) = t.link_to(
+                &format!("lib{name}.dylib"),
+                &[&o],
+                &["-dylib", "-undefined", "dynamic_lookup"],
+            );
+            (
+                dylib,
+                output.status.success(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            )
+        };
+        for (name, body, error) in [
+            (
+                "narrow",
+                ".section __DATA,__data\n.long _f",
+                "32-bit pointer",
+            ),
+            (
+                "import",
+                ".section __DATA,__data\n.long _imported",
+                "32-bit pointer",
+            ),
+            (
+                "text",
+                ".section __TEXT,__const\n.quad _f",
+                "text relocation",
+            ),
+        ] {
+            let (_, linked, stderr) = link(name, body);
+            assert!(
+                !linked && stderr.contains(error),
+                "{target}: {name} linked or failed otherwise:\n{stderr}"
+            );
+        }
+        let (dylib, linked, stderr) = link(
+            "differences",
+            ".section __TEXT,__const\nLt: .long _f - Lt\n.quad _f - Lt\n\
+             .section __DATA,__data\n.globl _d\n_d: .quad _f - _d\n.long _f - _d",
+        );
+        assert!(linked, "{target}: differences did not link:\n{stderr}");
+        let rebases = objdump(&["--macho", "--rebase"], &dylib);
+        assert!(
+            !rebases.contains("__data") && !rebases.contains("__const"),
+            "{target}: a difference is rebased:\n{rebases}"
+        );
+    }
 }
 
 /// A GOT slot for a LOCAL definition is filled: an "external" Mach-O
