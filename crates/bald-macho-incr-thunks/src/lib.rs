@@ -2,7 +2,8 @@
 //! reaches it by, and the changed objects' own references sent there.
 
 use bald_macho::{
-    ARM64_RELOC_ADDEND, ARM64_RELOC_PAGE21, ARM64_RELOC_PAGEOFF12, ARM64_RELOC_UNSIGNED,
+    ARM64_RELOC_ADDEND, ARM64_RELOC_PAGE21, ARM64_RELOC_PAGEOFF12, ARM64_RELOC_SUBTRACTOR,
+    ARM64_RELOC_UNSIGNED,
 };
 use bald_macho_incr_place::place::{Mini, THUNK_SIZE};
 use rustc_hash::FxHashMap;
@@ -43,13 +44,23 @@ pub fn redirect(
         let object = &mini.objects[object_index];
         let atom = &object.sections[atom_index];
         let mut addend = 0i64;
+        let mut subtracted = false;
         for relocation in &atom.relocs {
             let r_type = relocation.r_type();
             if r_type == ARM64_RELOC_ADDEND {
                 addend = relocation.arm64_addend();
                 continue;
             }
+            if r_type == ARM64_RELOC_SUBTRACTOR {
+                subtracted = true;
+                continue;
+            }
             let pending = std::mem::take(&mut addend);
+            // A symbol difference measures the code where it is, as the
+            // relocation already wrote it: no pointer to redirect.
+            if std::mem::take(&mut subtracted) {
+                continue;
+            }
             if !relocation.is_extern() {
                 continue;
             }

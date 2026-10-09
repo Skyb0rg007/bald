@@ -1159,3 +1159,64 @@ fn incremental_patches_keep_the_entry_and_init_and_trap_freed_code() {
         }
     }
 }
+
+/// The file offset of `address`, from the image's segment commands.
+fn file_offset(image: &Path, address: u64) -> u64 {
+    let headers = objdump(&["--macho", "--private-headers"], image);
+    let mut fields = std::collections::HashMap::new();
+    for line in headers.lines() {
+        let mut words = line.split_whitespace();
+        match (words.next(), words.next()) {
+            (Some("cmd"), _) => fields.clear(),
+            (Some(key @ ("vmaddr" | "vmsize" | "fileoff")), Some(value)) => {
+                let value = match value.strip_prefix("0x") {
+                    Some(hex) => u64::from_str_radix(hex, 16).unwrap(),
+                    None => value.parse().unwrap(),
+                };
+                fields.insert(key, value);
+                if let (Some(&vmaddr), Some(&vmsize), Some(&fileoff)) = (
+                    fields.get("vmaddr"),
+                    fields.get("vmsize"),
+                    fields.get("fileoff"),
+                ) && (vmaddr..vmaddr + vmsize).contains(&address)
+                {
+                    return address - vmaddr + fileoff;
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("{address:#x} is in no segment");
+}
+
+/// A symbol difference to a function that moves behind a thunk measures
+/// the function's code where it now is, as a full link's would; it was
+/// once overwritten with the thunk's absolute address.
+#[test]
+fn incremental_moved_function_keeps_symbol_differences() {
+    let Some(p) = Project::bare() else { return };
+    let main = p.object(
+        "main.c",
+        "int g(int);\nextern long delta;\n\
+         int main(int argc, char **argv) { return g(argc) + (int)delta; }\n",
+    );
+    let source = |steps: usize| {
+        let body: String = (0..steps)
+            .map(|step| format!("    add w0, w0, #{}\n", step + 1))
+            .collect();
+        format!(
+            ".text\n.globl _g\n.p2align 2\n_g:\n{body}    ret\n\
+             .globl _h\n.p2align 2\n_h:\n    ret\n\
+             .data\n.globl _delta\n.p2align 3\n_delta:\n.quad _g - _h\n"
+        )
+    };
+    link_incremental(&p, &[&main, &p.t.cc("a.s", &source(2))], true);
+    p.settle();
+    let (out, stats) = link_incremental(&p, &[&main, &p.t.cc("a.s", &source(200))], true);
+    assert!(patched(&stats), "{stats}");
+    let symbol = |name| bald_test_support_macho::macho::sym_addr(&out, name);
+    let at = file_offset(&out, symbol("_delta"));
+    let bytes = std::fs::read(&out).unwrap();
+    let delta = i64::from_le_bytes(bytes[at as usize..at as usize + 8].try_into().unwrap());
+    assert_eq!(delta, symbol("_g") as i64 - symbol("_h") as i64);
+}
