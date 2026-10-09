@@ -16,7 +16,7 @@ use bald_error::{ErrorKind, ResultExt as _};
 use bald_fast_relink::complete_fast_relink;
 use bald_fast_relink_cache::recent_fast_relink;
 use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
-use bald_fast_relink_probe::cached_fast_relink;
+use bald_fast_relink_probe::{cached_fast_relink, renames_are_name_free};
 use bald_input as input;
 use bald_input_cache_state as input_cache;
 use bald_input_load::InputContext;
@@ -674,6 +674,9 @@ fn expand_inputs<'arg: 'link, 'link>(
 
 fn cached_elf_relink(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerdict {
     let verdict = cached_fast_relink(cache, &args.common.inputs);
+    if !renames_are_name_free(&verdict) {
+        return FastVerdict::Full(FastRelinkMiss::InputProofFailed);
+    }
     // Content and section sizes are inputs to balanced ordering. A patch
     // preserves yesterday's layout, whereas unchanged inputs can still reuse it.
     // Erratum sites depend on instruction bytes, so a code edit that keeps

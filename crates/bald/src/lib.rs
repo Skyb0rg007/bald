@@ -429,6 +429,13 @@ fn run(argv: &[&str], invocation: Invocation, color: bool) -> Result<Completion,
     let [args_hash, rename_args_hash, churn_args_hash] = if pe_or_macho {
         let coff = input_format == InputFormat::Coff;
         bald_relink_args::native_relink_hashes(hashes, coff, !parsed.pe.ignore_env)
+    } else if bald_fast_relink_probe::elf_input_names_matter(
+        parsed.elf.script.script_sections.as_deref(),
+        &parsed.elf.dynamic.exclude_libs,
+        &parsed.elf.optimization.remap_inputs,
+        &parsed.common.inputs,
+    ) {
+        [hashes.strict, hashes.strict, 0]
     } else {
         [hashes.strict, hashes.rename, 0]
     };

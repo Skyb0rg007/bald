@@ -113,3 +113,53 @@ fn symbol_list_file_edits_relink() {
         );
     }
 }
+
+/// Link, rename `from` to the same-length `to` (identical bytes), relink:
+/// the relink must match an uncached link of the renamed inputs.
+fn assert_rename_relinks(t: &mut TestDir, args: &[&str], from: &str, to: &str) {
+    let mut cached_args = vec!["--no-fork", "--stats"];
+    cached_args.extend_from_slice(args);
+    let (_, out) = t.link(&cached_args);
+    assert_verdict(&out, "full");
+    let (from, to) = (t.path(from), t.path(to));
+    std::fs::rename(&from, &to).unwrap();
+    for object in &mut t.objects {
+        if *object == from {
+            object.clone_from(&to);
+        }
+    }
+    let (cached, out) = t.link(&cached_args);
+    assert_verdict(&out, "full");
+    let fresh = link_image(t, "fresh", args, UNCACHED);
+    assert_eq!(std::fs::read(cached).unwrap(), fresh, "{from:?} -> {to:?}");
+}
+
+#[test]
+fn renamed_inputs_whose_names_reach_the_output_relink() {
+    if !x86_64_host() {
+        return;
+    }
+    // DT_NEEDED names a library without DT_SONAME by its path.
+    let mut t = fast_objects();
+    let library = t.compile("x.c", "int x_value = 7;\n", &["-fPIC"]);
+    let status = std::process::Command::new("cc")
+        .args(["-shared", "-nostdlib", "-o"])
+        .arg(t.path("libx.so"))
+        .arg(&library)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    t.objects.retain(|object| *object != library);
+    t.objects.push(t.path("libx.so"));
+    assert_rename_relinks(&mut t, &[], "libx.so", "liby.so");
+
+    // A linker script places sections by the name of their file.
+    let mut t = fast_objects();
+    let script = t.path("s.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .mine : { *a.o(.data) } .text : { *(.text) } }\n",
+    )
+    .unwrap();
+    assert_rename_relinks(&mut t, &["-T", script.to_str().unwrap()], "a.o", "b.o");
+}

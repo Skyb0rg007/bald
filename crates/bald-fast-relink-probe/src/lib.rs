@@ -4,6 +4,8 @@ use bald_args_common::{Input, InputKind};
 use bald_fast_relink_cache::{fast_relink, foreign_relink};
 use bald_fast_relink_plan::{FastVerdict, ForeignVerdict};
 use bald_input_cache_state::CacheRead;
+use bald_script_sections::{Command, FileSort, InputSpec, SecCommand, Sections};
+use bald_version_script::Pattern;
 use std::borrow::Cow;
 
 pub fn direct_input_paths<'view, 'arg: 'view>(
@@ -24,4 +26,64 @@ pub fn cached_fast_relink(cache: CacheRead<'_>, inputs: &[Input<'_>]) -> FastVer
 /// [`cached_fast_relink`] for a backend that patches its own output.
 pub fn cached_foreign_relink(cache: CacheRead<'_>, inputs: &[Input<'_>]) -> ForeignVerdict {
     foreign_relink(cache, &|| direct_input_paths(inputs).collect())
+}
+
+/// Whether an ELF link's output depends on its direct inputs' names through
+/// its options: a linker-script input spec naming files (or ordering by file
+/// name), an `--exclude-libs` archive list, `--remap-inputs` globs, or a
+/// `-b binary` input, whose symbols are named after its path. Such a link
+/// must not take the positional-rename identity.
+pub fn elf_input_names_matter(
+    script: Option<&Sections>,
+    exclude_libs: &[String],
+    remap_inputs: &[(String, String)],
+    inputs: &[Input<'_>],
+) -> bool {
+    let named = |spec: &InputSpec| {
+        !matches!(spec.file, Pattern::Any)
+            || !spec.exclude.is_empty()
+            || spec.file_sort != FileSort::None
+    };
+    let script_names = script.is_some_and(|script| {
+        script.commands.iter().any(|command| match command {
+            Command::Discard(specs) => specs.iter().any(named),
+            Command::Output(section) => section.body.iter().any(|command| match command {
+                SecCommand::Input(spec) => named(spec),
+                _ => false,
+            }),
+            Command::Assign(_) | Command::Assert(..) => false,
+        })
+    });
+    script_names
+        || exclude_libs.iter().any(|name| name != "ALL")
+        || !remap_inputs.is_empty()
+        || inputs.iter().any(|input| input.binary)
+}
+
+/// Whether every direct input a cache hit renamed is one whose name cannot
+/// reach the output: a relocatable ELF object or a regular archive. A shared
+/// library without `DT_SONAME` is recorded in `DT_NEEDED` by the name it was
+/// given, a thin archive finds its members beside itself, and a linker
+/// script resolves its entries from its own directory, so a renamed one of
+/// those (or anything unreadable) needs a full link.
+pub fn renames_are_name_free(verdict: &FastVerdict) -> bool {
+    let rename = match verdict {
+        FastVerdict::Null(plan) => plan.rename.as_ref(),
+        FastVerdict::Patch(plan) => plan.cache.rename.as_ref(),
+        FastVerdict::Full(_) => None,
+    };
+    rename.is_none_or(|rename| {
+        rename.renamed.iter().all(|(_, path)| {
+            let mut head = [0u8; 18];
+            std::fs::File::open(path)
+                .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut head))
+                .is_ok_and(|()| {
+                    let elf_rel = match head[5] {
+                        1 => u16::from_le_bytes([head[16], head[17]]),
+                        _ => u16::from_be_bytes([head[16], head[17]]),
+                    } == 1;
+                    head.starts_with(b"!<arch>\n") || (head.starts_with(b"\x7fELF") && elf_rel)
+                })
+        })
+    })
 }

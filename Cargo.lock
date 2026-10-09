@@ -1307,6 +1307,8 @@ dependencies = [
  "bald-fast-relink-cache",
  "bald-fast-relink-plan",
  "bald-input-cache-state",
+ "bald-script-sections",
+ "bald-version-script",
 ]
 
 [[package]]

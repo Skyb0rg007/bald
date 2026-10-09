@@ -8,6 +8,8 @@ bald-args-common = { path = "../bald-args-common" }
 bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-script-sections = { path = "../bald-script-sections" }
+bald-version-script = { path = "../bald-version-script" }
 
 [lints]
 workspace = true
