@@ -317,15 +317,16 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
                 .and_then(|offset| i64::try_from(offset).ok())
                 .context("Mach-O compact-unwind personality field exceeds i64")?;
             let personality = reloc_at.get(&personality_field);
-            if personality.is_some_and(|r| !r.is_extern()) {
-                bail!(
-                    "{}: compact-unwind record {e} names its personality by section, \
-                     which is not supported",
-                    obj.name
-                );
-            }
             if let Some(r) = personality {
-                let symbol_id = SymbolId::from_raw(r.symbolnum());
+                // A personality defined in this object may be named by
+                // section; it is the external symbol at that address.
+                let Some(symbol_id) = obj.pointer_symbol(cu, r) else {
+                    bail!(
+                        "{}: compact-unwind record {e} names its personality by section, at an \
+                         address no external symbol is defined at",
+                        obj.name
+                    );
+                };
                 let name = object_names.get(InputSymbolId::new(
                     ObjectId::from_usize_unchecked(oi),
                     symbol_id,

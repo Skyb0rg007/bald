@@ -22,7 +22,7 @@ use bald_macho::{
     X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1,
     X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_TLV, name16,
 };
-use bald_macho_ids::InputSectionId;
+use bald_macho_ids::{InputSectionId, SymbolId};
 use bald_macho_read::{array_bounds, is_macho, read_at, validate_string_table};
 
 #[cfg(test)]
@@ -265,6 +265,41 @@ impl MachoObject<'_> {
             .map(|&len| len as usize)
             .unwrap_or_else(|| memchr::memchr(0, rest).unwrap_or(rest.len()));
         &rest[..end]
+    }
+
+    /// The external symbol defined at `address` in `section`: what a
+    /// section-based relocation names when the assembler resolved a
+    /// reference to a global defined in the same object, as it does for a
+    /// compact-unwind record's personality.
+    pub fn external_symbol_at(&self, section: InputSectionId, address: u64) -> Option<SymbolId> {
+        (self.symbols.iter().zip(&self.sym_sect))
+            .position(|(symbol, &symbol_section)| {
+                symbol.is_ext()
+                    && symbol.is_defined_sect()
+                    && !symbol.is_stab()
+                    && symbol_section == section
+                    && symbol.n_value == address
+            })
+            .map(SymbolId::from_usize_unchecked)
+    }
+
+    /// The symbol a pointer relocation in `bytes`, its section's contents,
+    /// names: its own for an extern relocation, else the external symbol at
+    /// the in-object address the field holds.
+    pub fn pointer_symbol(&self, bytes: &[u8], r: &RelocationInfo) -> Option<SymbolId> {
+        if r.is_extern() {
+            return Some(SymbolId::from_raw(r.symbolnum()));
+        }
+        let section = InputSectionId::from_macho_ordinal(r.symbolnum())?;
+        let at = usize::try_from(r.r_address).ok()?;
+        let address = match r.field_width() {
+            8 => u64::from_le_bytes(bytes.get(at..at.checked_add(8)?)?.try_into().ok()?),
+            4 => u64::from(u32::from_le_bytes(
+                bytes.get(at..at.checked_add(4)?)?.try_into().ok()?,
+            )),
+            _ => return None,
+        };
+        self.external_symbol_at(section, address)
     }
 
     /// Raw bytes of a section (empty for zerofill).

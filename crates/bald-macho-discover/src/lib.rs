@@ -512,8 +512,11 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     }
                     if within == 24 {
                         lsdas += 1; // lsda field
-                    } else if within == 16 && r.is_extern() {
-                        let symbol_id = SymbolId::from_raw(r.symbolnum());
+                    } else if within == 16
+                        && let Some(symbol_id) = obj.pointer_symbol(obj.section_bytes(sec), r)
+                    {
+                        // A personality defined in this object may be named
+                        // by section, by its address.
                         let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
                         if !personalities.iter().any(|&(known, _)| known == name) {
                             personalities.push((name, symbol_id));

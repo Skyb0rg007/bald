@@ -1,11 +1,11 @@
 //! Mach-O backend tests: core.
 
 use bald_test_support_macho::image::{
-    LC_BUILD_VERSION, LC_CODE_SIGNATURE, be32, le32, le64, load_commands, section,
+    LC_BUILD_VERSION, LC_CODE_SIGNATURE, be32, le32, le64, load_commands, read_at_vmaddr, section,
 };
 use bald_test_support_macho::macho::{
-    Md, exports_text, file_headers, fixups_text, have_ld64, have_tools, ld64, nm, objdump,
-    objdump_d, sym_addr,
+    Md, exports_text, file_headers, fixups_text, have_clangxx, have_ld64, have_tools, ld64, nm,
+    objdump, objdump_d, sym_addr,
 };
 use std::process::Command;
 
@@ -447,6 +447,70 @@ fn compact_unwind_symbol_fields_keep_their_addends() {
         !output.status.success() && error.contains("personality by section"),
         "a section-based personality linked:\n{error}"
     );
+}
+
+/// A personality defined in the same object is named by section: clang
+/// resolves the compact-unwind record's reference to the personality to its
+/// address in `__text`. The record takes the personality of the global
+/// defined there, through a slot holding that global's address, as with lld.
+#[test]
+fn compact_unwind_personality_named_by_section() {
+    if !have_tools() || !have_clangxx() {
+        eprintln!("skipping: arm64 cross toolchain or clang++ unavailable");
+        return;
+    }
+    let t = Md::new();
+    for arch in ["arm64", "x86_64"] {
+        let o = t.compile(
+            &["clang++", "-target", &format!("{arch}-apple-macos11")],
+            &format!("pers-{arch}.cpp"),
+            "extern \"C\" int __gxx_personality_v0(int, int, unsigned long, void *, void *) \
+             { return 0; }\n\
+             void may_throw(int);\n\
+             int user(int x) { try { may_throw(x); } catch (int i) { return i; } return 0; }\n",
+            &["-O2"],
+        );
+        let dylib = t.link_to_ok(
+            &format!("libpers-{arch}.dylib"),
+            &[&o],
+            &[
+                "-dylib",
+                "-arch",
+                arch,
+                "-platform_version",
+                "macos",
+                "11",
+                "11",
+                "-undefined",
+                "dynamic_lookup",
+            ],
+        );
+        let info = objdump(&["--macho", "--unwind-info"], &dylib);
+        assert!(
+            info.contains("Number of personality functions in array:  0x1"),
+            "{arch}: no personality:\n{info}"
+        );
+        let slot = info
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("personality[1]: 0x"))
+            .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
+            .expect("no personality[1]");
+        let user = sym_addr(&dylib, "__Z4useri");
+        let entries = unwind_entries(&dylib);
+        assert!(
+            entries
+                .iter()
+                .any(|&(offset, encoding)| offset == user && encoding & 0x3000_0000 == 0x1000_0000),
+            "{arch}: user does not use personality 1: {entries:x?}"
+        );
+        let image = std::fs::read(&dylib).unwrap();
+        let pointer = read_at_vmaddr(&image, slot, 8).expect("personality slot unreadable");
+        assert_eq!(
+            le64(&pointer, 0),
+            sym_addr(&dylib, "___gxx_personality_v0"),
+            "{arch}: the personality slot does not hold the personality"
+        );
+    }
 }
 
 #[test]
