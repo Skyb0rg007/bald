@@ -1570,3 +1570,55 @@ fn aarch64_incremental_moved_instruction_relocation_falls_back() {
         "full",
     );
 }
+
+/// A Cortex-A8 erratum site at `_start + 0xffe`: `site` is the 32-bit
+/// instruction before the branch, which makes it one, or two 16-bit ones,
+/// which do not.
+fn arm_a8_source(site: &str) -> String {
+    format!(
+        "\t.syntax unified\n\t.arch armv7-a\n\t.thumb\n\t.text\n\t.balign 4096\n\
+         \t.globl _start\n\t.type _start, %function\n\t.thumb_func\n_start:\n\tb.w 1f\n\
+         \t.org 0x800\n2:\tmovs r0, #42\n\tmovs r7, #1\n\tsvc #0\n\
+         \t.org 0xffa\n1:\t{site}\n\tb.w 2b\n"
+    )
+}
+
+/// 32-bit ARM's erratum stubs depend on the code: an edit that creates or
+/// removes a Cortex-A8 site (GNU ld's default fix for ARMv7-A) keeps the
+/// layout but must relink in full, as every ARM link does, since its
+/// inputs record no patch blob.
+#[test]
+fn arm_erratum_sites_relink_in_full() {
+    if !x86_64_host() {
+        return;
+    }
+    if !available("arm-linux-gnueabihf-as") {
+        eprintln!("skipping: arm-linux-gnueabihf-as not available");
+        return;
+    }
+    let assemble = |t: &TestDir, source: &str| {
+        let src = write_file(t, "a8.s", source);
+        let obj = src.with_extension("o");
+        output_ok(
+            Command::new("arm-linux-gnueabihf-as")
+                .arg(&src)
+                .arg("-o")
+                .arg(&obj),
+            "arm-linux-gnueabihf-as",
+        );
+        obj
+    };
+    let (wide, narrow) = ("mov.w r1, #1", "nop\n\tnop");
+    for (base, edit) in [(wide, narrow), (narrow, wide)] {
+        let mut t = TestDir::new();
+        t.objects = vec![assemble(&t, &arm_a8_source(base))];
+        let args = ["--no-fork", "--stats"];
+        assert_success(&t.link(&args).1);
+        assemble(&t, &arm_a8_source(edit));
+        let (exe, out) = t.link(&args);
+        assert_verdict(&out, "full");
+        // Not equal outright: a failure would print both images.
+        let fresh = link_image(&t, "scratch", &["--no-fork"], UNCACHED);
+        assert!(std::fs::read(&exe).unwrap() == fresh, "{base} to {edit}");
+    }
+}

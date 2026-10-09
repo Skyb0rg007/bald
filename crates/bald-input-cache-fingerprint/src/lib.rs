@@ -226,6 +226,10 @@ impl<'a> PatchBlobPlan<'a> {
         } else {
             &[]
         };
+        // No patch blob for other targets, so they always relink in full.
+        // 32-bit ARM depends on that: its erratum stubs (the Cortex-A8 fix
+        // is on by default for ARMv7-A) and CMSE veneers follow the code,
+        // which a patch would rewrite without them.
         if !matches!(fp.arch, Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64)
             || u32::try_from(deletions.len()).is_err()
             || jobs.iter().any(|job| u32::try_from(job.size).is_err())
