@@ -142,28 +142,40 @@ pub fn count_abs64_dynamic_relocations(
     Ok(counts)
 }
 
-/// Describe a dynamic relocation aimed at read-only bytes, for `-z text`.
-pub fn textrel_error(files: &[FileRef], file_idx: usize, site: SectionRelocationId) -> String {
+/// Refuse a dynamic relocation aimed at read-only bytes, as `-z text` (the
+/// default) asks. The wording follows ld.lld's.
+pub fn refuse_textrel(
+    files: &[FileRef],
+    first_textrel: Option<(usize, SectionRelocationId)>,
+    arch: bald_elf::Arch,
+) -> Result<()> {
+    let Some((file_idx, site)) = first_textrel else {
+        return Ok(());
+    };
     let object = &files[file_idx];
     let section = &object.sections[site.section().index()];
-    let (offset, symbol) = match object.relas_for(site.section().index()) {
+    let (offset, rtype, target) = match object.relas_for(site.section().index()) {
         Ok(relas) => {
             let rela = &relas[site.relocation().index()];
             let symbol = &object.symbols[rela.sym() as usize];
-            let name = if symbol.sym_type() == bald_elf::STT_SECTION {
-                object
-                    .sym_real_section(rela.sym() as usize)
-                    .map(|index| object.section_name(&object.sections[index.index()]))
-                    .unwrap_or_default()
+            let name = String::from_utf8_lossy(object.sym_name(symbol)).into_owned();
+            let target = if symbol.binding() != bald_elf::STB_LOCAL {
+                format!("symbol `{name}'")
+            } else if symbol.sym_type() == bald_elf::STT_SECTION || name.is_empty() {
+                "local symbol".to_owned()
             } else {
-                object.sym_name(symbol)
+                format!("local symbol `{name}'")
             };
-            (rela.r_offset, String::from_utf8_lossy(name).into_owned())
+            (
+                rela.r_offset,
+                bald_elf_reloc_names::rtype_name(arch, rela.rtype()),
+                target,
+            )
         }
-        Err(_) => (0, String::new()),
+        Err(_) => (0, String::from("a relocation"), String::from("a symbol")),
     };
-    format!(
-        "{}:({}+{offset:#x}): relocation against `{symbol}` in read-only section; recompile with -fPIC, or pass -z notext to allow DT_TEXTREL",
+    anyhow::bail!(
+        "{}:({}+{offset:#x}): relocation {rtype} cannot be used against {target} in read-only section; recompile with -fPIC, or pass -z notext to allow DT_TEXTREL",
         object.name,
         String::from_utf8_lossy(object.section_name(section)),
     )

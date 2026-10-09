@@ -102,7 +102,8 @@ pub struct DynamicOptions<'a> {
     /// DT_GNU_FLAGS_1; zero writes no tag.
     pub gnu_flags_1: u64,
     pub dt_flags: u64,
-    /// `-z text`: refuse dynamic relocations against read-only sections.
+    /// `-z text` (the default; `-z notext` clears it): refuse dynamic
+    /// relocations against read-only sections.
     pub text: bool,
     /// `-z rodynamic`: a read-only `.dynamic`.
     pub rodynamic: bool,

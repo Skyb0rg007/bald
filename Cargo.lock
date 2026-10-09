@@ -2669,6 +2669,7 @@ dependencies = [
  "anyhow",
  "bald-dynamic",
  "bald-elf",
+ "bald-elf-reloc-names",
  "bald-error",
  "bald-input-storage",
  "bald-input-types",

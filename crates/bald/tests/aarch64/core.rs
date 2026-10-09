@@ -571,3 +571,51 @@ fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
         );
     }
 }
+
+#[test]
+fn text_relocations_are_refused_without_z_notext() {
+    // An ABS64 literal in .text needs a dynamic relocation in read-only
+    // bytes: ld.lld refuses it unless -z notext; the last of -z text and
+    // -z notext wins.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let object = t.cc(
+        "lit.s",
+        " .text\n .globl f\nf: ldr x0, lit\n ret\nlit: .xword var\n .data\n .globl var\nvar: .long 0\n",
+    );
+    let link = |mode: &str, extra: &[&str]| {
+        let out_path = t.path(&format!("lit{mode}{}", extra.len()));
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", mode, "-e", "f", "-o"])
+            .arg(&out_path)
+            .args(extra)
+            .arg(&object)
+            .output()
+            .unwrap();
+        (out_path, out)
+    };
+    for mode in ["-pie", "-shared"] {
+        for extra in [&[][..], &["-z", "notext", "-z", "text"]] {
+            let (_, out) = link(mode, extra);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success()
+                    && stderr.contains(
+                        "lit.o:(.text+0x8): relocation R_AARCH64_ABS64 cannot be used against symbol `var' in read-only section; recompile with -fPIC, or pass -z notext"
+                    ),
+                "{mode} {extra:?}: {stderr}"
+            );
+        }
+        let (image, out) = link(mode, &["-z", "text", "-z", "notext"]);
+        assert!(
+            out.status.success(),
+            "{mode}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let dynamic = readelf_stdout(&["-dW"], &image);
+        assert!(dynamic.contains("(TEXTREL)"), "{mode}: {dynamic}");
+    }
+}

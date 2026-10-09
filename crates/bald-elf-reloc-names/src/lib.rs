@@ -21,10 +21,16 @@ pub fn rtype_name(arch: Arch, rtype: u32) -> String {
             .map_or_else(|| format!("R_PPC64_<{rtype}>"), str::to_owned),
         Arch::Ppc32 => bald_elf_ppc32::rtype_name(rtype)
             .map_or_else(|| format!("R_PPC_<{rtype}>"), str::to_owned),
-        Arch::Aarch64 | Arch::Aarch64Be => format!("R_AARCH64_<{rtype}>"),
-        Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => {
-            format!("R_RISCV_<{rtype}>")
-        }
+        Arch::Aarch64 | Arch::Aarch64Be => match rtype {
+            bald_elf::R_AARCH64_ABS64 => "R_AARCH64_ABS64".to_owned(),
+            bald_elf::R_AARCH64_ABS32 => "R_AARCH64_ABS32".to_owned(),
+            _ => format!("R_AARCH64_<{rtype}>"),
+        },
+        Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => match rtype {
+            bald_elf::R_RISCV_32 => "R_RISCV_32".to_owned(),
+            bald_elf::R_RISCV_64 => "R_RISCV_64".to_owned(),
+            _ => format!("R_RISCV_<{rtype}>"),
+        },
     }
 }
 
@@ -37,7 +43,9 @@ mod tests {
         // Type 1 is R_X86_64_64 but R_386_32 and R_AARCH64_<1> elsewhere.
         assert_eq!(rtype_name(Arch::X86_64, 1), "R_X86_64_64");
         assert_eq!(rtype_name(Arch::X86, 1), "R_386_32");
-        assert_eq!(rtype_name(Arch::Aarch64, 257), "R_AARCH64_<257>");
+        assert_eq!(rtype_name(Arch::Aarch64, 1), "R_AARCH64_<1>");
+        assert_eq!(rtype_name(Arch::Aarch64, 257), "R_AARCH64_ABS64");
+        assert_eq!(rtype_name(Arch::Riscv64, 2), "R_RISCV_64");
         assert_eq!(rtype_name(Arch::LoongArch64, 2), "R_LARCH_64");
         assert_eq!(rtype_name(Arch::LoongArch64, 9999), "R_LARCH_<9999>");
         assert_eq!(rtype_name(Arch::Ppc32, 9999), "R_PPC_<9999>");

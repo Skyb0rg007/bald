@@ -428,7 +428,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         dt_flags_1: args.elf.linking.z_flags.dt_flags_1,
         gnu_flags_1: args.elf.linking.z_flags.gnu_flags_1,
         dt_flags: args.elf.linking.z_flags.dt_flags,
-        text: args.elf.linking.z_flags.text,
+        text: !args.elf.linking.z_flags.notext,
         rodynamic: args.elf.linking.z_flags.rodynamic,
         relro: args.elf.layout.relro,
         now: args.elf.layout.now,

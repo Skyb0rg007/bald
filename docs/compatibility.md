@@ -157,9 +157,19 @@ their own sections below.
   like legacy ones (GOT load to `lea`, IE and TLSDESC to LE). EVEX forms keep
   their GOT slots; an EVEX TLS descriptor in an executable is refused, as in
   mold.
-- Text relocations: a dynamic relocation against a non-`SHF_WRITE` section
-  sets `DT_TEXTREL`/`DF_TEXTREL`. `-z text` makes it an error naming the site,
-  `-z notext` restores the default, `--warn-textrel` reports it.
+- Text relocations: `-z text` is the default on every ELF target, as in
+  ld.lld (GNU ld and mold default to `-z notext`). A dynamic relocation
+  (RELATIVE, symbolic, or i386 IRELATIVE) against a non-`SHF_WRITE` input
+  section in a PIE, static PIE or shared library fails the link naming the
+  site: "relocation R_X86_64_64 cannot be used against local symbol in
+  read-only section; recompile with -fPIC, or pass -z notext to allow
+  DT_TEXTREL" (lld's wording plus the way out). `-z notext` (or `textoff`)
+  allows it and sets `DT_TEXTREL`/`DF_TEXTREL`; the last of `-z text` and
+  `-z notext` wins; `--warn-textrel` reports a text relocation that
+  `-z notext` let through. Static non-PIE executables and `-r` have no
+  dynamic relocations and are unaffected, non-allocated sections are never
+  checked, and an absolute `.eh_frame` pointer to anything that moves is
+  refused even under `-z notext`, as in lld.
 
 ### Dynamic linking and symbols
 
@@ -740,8 +750,9 @@ function is refused in a PIE ("symbol 'f' cannot be preempted; recompile with
 and lld under `-z notext`, emit a dynamic `R_386_PC32` text relocation
 instead, which bald does not (`-z notext` does not lift this refusal). A PIC
 output refuses `R_386_16`/`R_386_8` against anything that moves, as lld does.
-`R_386_32` in read-only sections of a PIC output stays a DT_TEXTREL
-relocation by default (GNU ld; lld needs `-z notext`). Tests run against the host's 32-bit glibc: executables,
+`R_386_32` in read-only sections of a PIC output is refused by default, as
+in lld, and becomes a DT_TEXTREL relocation under `-z notext` (GNU ld's
+default). Tests run against the host's 32-bit glibc: executables,
 bald-built shared libraries loaded by gcc- and bald-linked programs,
 unwinding, and IFUNC in static and dynamic links.
 
@@ -1457,8 +1468,10 @@ and `-r`, following mold's `arch-sh4.cc`. Inputs are ELFCLASS32.
 - **Import addresses.** Non-PIE executables use canonical PLT entries and
   copy relocations (including the personality routine in non-PIC
   `.eh_frame`). In a PIE, addresses of imports are symbolic `R_SH_DIR32`
-  dynamic relocations; GCC's literal pools in `.text` then produce
-  `DT_TEXTREL`, as with GNU ld and mold.
+  dynamic relocations; GCC's literal pools in `.text`, and the toolchain's
+  own `Scrt1.o`, then need text relocations, so an SH-4 `-pie` link needs
+  `-z notext` (bald defaults to `-z text`; GNU ld and mold allow them
+  silently) and gets `DT_TEXTREL`.
 - **TLS**: variant 1, 8-byte TCB; LE, IE (`TLS_TPOFF32`), GD/LD
   (`TLS_DTPMOD32`/`TLS_DTPOFF32`). No descriptors; executables keep GD/LD.
 - **Not supported**: IFUNC (no `IRELATIVE` in glibc's SH loader;

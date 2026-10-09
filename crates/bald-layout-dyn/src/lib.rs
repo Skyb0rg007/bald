@@ -58,8 +58,8 @@ pub struct DynamicOutputOptions<'a> {
     pub dt_flags_1: u64,
     pub gnu_flags_1: u64,
     pub dt_flags: u64,
-    /// `-z text`: a dynamic relocation against a read-only section fails the
-    /// link instead of marking the output DT_TEXTREL.
+    /// `-z text` (the default): a dynamic relocation against a read-only
+    /// section fails the link instead of marking the output DT_TEXTREL.
     pub text: bool,
     /// `-z rodynamic`: `.dynamic` is read-only and has no DT_DEBUG slot.
     pub rodynamic: bool,
@@ -304,11 +304,8 @@ pub fn build_dynamic_shape(
         relr.enabled.then(|| opts.output.arch.word_size()),
         opts.output.arch,
     )?;
-    if opts.output.text
-        && dynamic.metadata().is_some()
-        && let Some((file_idx, site)) = counts.first_textrel
-    {
-        anyhow::bail!(relocations::textrel_error(files, file_idx, site));
+    if opts.output.text && dynamic.metadata().is_some() {
+        relocations::refuse_textrel(files, counts.first_textrel, opts.output.arch)?;
     }
     counts.relative += count_got_relative_relocations(
         files,

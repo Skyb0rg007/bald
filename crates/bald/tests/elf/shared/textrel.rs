@@ -19,13 +19,13 @@ fn link_textrel_library(t: &mut TestDir, extra: &[&str]) -> (PathBuf, Output) {
 }
 
 #[test]
-fn text_relocations_mark_the_output_and_load() {
+fn z_notext_text_relocations_mark_the_output_and_load() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
     let mut t = TestDir::new();
-    let (library, result) = link_textrel_library(&mut t, &[]);
+    let (library, result) = link_textrel_library(&mut t, &["-z", "notext"]);
     assert_success(&result);
     let dynamic = readelf_stdout(&["-dW"], &library);
     assert!(dynamic.contains("(TEXTREL)"), "{dynamic}");
@@ -55,24 +55,77 @@ fn text_relocations_mark_the_output_and_load() {
 }
 
 #[test]
-fn z_text_rejects_text_relocations_and_warn_textrel_reports_them() {
+fn text_relocations_are_refused_unless_z_notext_is_last() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
     let mut t = TestDir::new();
-    let (_, result) = link_textrel_library(&mut t, &["-z", "text"]);
-    assert!(!result.status.success());
-    let error = String::from_utf8_lossy(&result.stderr);
-    assert!(
-        error.contains("read-only section") && error.contains(".text+"),
-        "{error}"
-    );
+    // `-z text` is the default, as in ld.lld; the last of the pair wins.
+    for extra in [&[][..], &["-z", "text"], &["-z", "notext", "-z", "text"]] {
+        let (_, result) = link_textrel_library(&mut t, extra);
+        assert!(!result.status.success(), "{extra:?}");
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            error.contains("(.text+")
+                && error.contains(
+                    "relocation R_X86_64_64 cannot be used against local symbol in read-only section; recompile with -fPIC, or pass -z notext"
+                ),
+            "{extra:?}: {error}"
+        );
+    }
 
     let (_, result) = link_textrel_library(&mut t, &["-z", "text", "-z", "notext"]);
     assert_success(&result);
 
-    let (_, result) = link_textrel_library(&mut t, &["--warn-textrel"]);
+    let (_, result) = link_textrel_library(&mut t, &["-z", "notext", "--warn-textrel"]);
     let warning = assert_success(&result);
     assert!(warning.contains("DT_TEXTREL"), "{warning}");
+}
+
+#[test]
+fn non_pic_pie_needs_z_notext_and_then_runs() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    // movabs $value: an R_X86_64_64 in .text against a global.
+    let get = t.obj(
+        "get.c",
+        "int value = 7; int *get(void) { return &value; }",
+        &["-fno-pic", "-mcmodel=large"],
+    );
+    let main = t.obj(
+        "main.c",
+        "int *get(void); int main(void) { return *get(); }",
+        &["-fPIE"],
+    );
+    let link = |extra: &[&str]| {
+        let program = t.path("main");
+        let output = with_bald("cc", &t)
+            .args(["-pie", "-o"])
+            .arg(&program)
+            .arg(&main)
+            .arg(&get)
+            .args(extra)
+            .output()
+            .unwrap();
+        (program, output)
+    };
+    let (_, result) = link(&[]);
+    assert!(!result.status.success());
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        error.contains(
+            "relocation R_X86_64_64 cannot be used against symbol `value' in read-only section"
+        ),
+        "{error}"
+    );
+
+    let (program, result) = link(&["-Wl,-z,notext"]);
+    assert_success(&result);
+    let dynamic = readelf_stdout(&["-dW"], &program);
+    assert!(dynamic.contains("(TEXTREL)"), "{dynamic}");
+    assert_eq!(run(&program).status.code(), Some(7));
 }

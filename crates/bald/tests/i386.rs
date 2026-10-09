@@ -520,6 +520,54 @@ fn i386_dynamic_executable_runs_against_glibc() {
     }
 }
 
+/// A non-PIC object's R_386_32 in `.text` needs a text relocation in a PIE:
+/// refused by default, as ld.lld does, and loaded with DT_TEXTREL under
+/// `-z notext`.
+#[test]
+fn i386_text_relocations_need_z_notext() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    let Some(glibc) = glibc32() else {
+        eprintln!("skipping: no 32-bit glibc runtime on this host");
+        return;
+    };
+    let t = T::new();
+    let get_src = t.path("get.c");
+    std::fs::write(
+        &get_src,
+        "int value = 5; int *get(void) { return &value; }\n",
+    )
+    .expect("write");
+    let get = t.path("get.o");
+    object32(&get_src, &get, &["-fno-pic"]);
+    let main_src = t.path("main.c");
+    std::fs::write(
+        &main_src,
+        "int *get(void); int main(void) { return *get(); }\n",
+    )
+    .expect("write");
+    let main = t.path("main.o");
+    object32(&main_src, &main, &["-fPIE"]);
+
+    let exe = t.path("textrel");
+    for options in [&[][..], &["-z", "notext", "-z", "text"]] {
+        let out = try_link_glibc32(&glibc, &exe, true, options, &[&main, &get]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success()
+                && stderr.contains(
+                    "relocation R_386_32 cannot be used against symbol `value' in read-only section; recompile with -fPIC, or pass -z notext"
+                ),
+            "{options:?}: {stderr}"
+        );
+    }
+    link_glibc32(&glibc, &exe, true, &["-z", "notext"], &[&main, &get]);
+    assert!(readelf_clean(&["-d", "-W"], &exe).contains("(TEXTREL)"));
+    assert_eq!(run(&exe).status.code(), Some(5));
+}
+
 /// A shared library bald built, linked into a program by the system
 /// toolchain and run — and then the same library under a bald-linked
 /// program, so both halves of the chain are its own.

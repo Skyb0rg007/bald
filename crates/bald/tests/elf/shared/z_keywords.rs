@@ -258,14 +258,32 @@ fn noreloc_overflow_makes_a_pic_r_x86_64_32_relative() {
     }
     // GNU ld's -z noreloc-overflow: a position-independent image's
     // R_X86_64_32 to its own data becomes R_X86_64_RELATIVE (with
-    // DT_TEXTREL) instead of an error.
+    // DT_TEXTREL, so only with -z notext) instead of an error.
     let t = TestDir::new();
     write(&t, "r.c", "static int v;\nint *p(void) { return &v; }\n");
     cc(&t, &["-O2", "-fno-pic"], "r.c", "r.o");
     assert!(!bald(&t, &["-shared", "r.o", "-o", "r.so"]).status.success());
-    bald_ok(
+    let refused = bald(
         &t,
         &["-shared", "-z", "noreloc-overflow", "r.o", "-o", "r.so"],
+    );
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("in read-only section"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    bald_ok(
+        &t,
+        &[
+            "-shared",
+            "-z",
+            "noreloc-overflow",
+            "-z",
+            "notext",
+            "r.o",
+            "-o",
+            "r.so",
+        ],
     );
     let relocations = readelf_stdout(&["-rW"], &t.path("r.so"));
     assert!(relocations.contains("R_X86_64_RELATIVE"), "{relocations}");
@@ -274,6 +292,8 @@ fn noreloc_overflow_makes_a_pic_r_x86_64_32_relative() {
         "-shared",
         "-z",
         "noreloc-overflow",
+        "-z",
+        "notext",
         "-z",
         "pack-relative-relocs",
         "r.o",

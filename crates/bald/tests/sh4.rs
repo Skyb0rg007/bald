@@ -44,12 +44,20 @@ fn glibc_c_programs_run_static_dynamic_and_pie() {
         return;
     };
     t.write("hello.c", &hello());
+    // Scrt1.o's literal pool holds R_SH_DIR32 words in .text, so a PIE needs
+    // -z notext: bald defaults to -z text, as ld.lld does.
+    let error = t.fails(&["-O2", "-fPIE", "-pie", "-o", "refused", "hello.c"]);
+    assert!(
+        error.contains("Scrt1.o:(.text+")
+            && error.contains("relocation R_SH_DIR32 cannot be used against symbol `main'"),
+        "{error}"
+    );
     for (exe, flags) in [
         ("static", &["-static"][..]),
         ("dynamic", &["-no-pie"][..]),
-        ("pie", &["-fPIE", "-pie"][..]),
+        ("pie", &["-fPIE", "-pie", "-Wl,-z,notext"][..]),
         ("lazy", &["-Wl,-z,lazy"][..]),
-        ("now", &["-fPIE", "-pie", "-Wl,-z,now"][..]),
+        ("now", &["-fPIE", "-pie", "-Wl,-z,notext", "-Wl,-z,now"][..]),
     ] {
         let mut args = vec!["-O2", "-o", exe, "hello.c"];
         args.extend_from_slice(flags);
@@ -113,8 +121,11 @@ fn shared_libraries_copy_relocations_and_unwinding() {
         ("nopie", &["-no-pie"][..]),
         ("lazy", &["-no-pie", "-Wl,-z,lazy"][..]),
         // An SH-4 PIE's PLT needs r12, so addresses are symbolic relocations.
-        ("pie", &["-fPIE", "-pie"][..]),
-        ("pie-lazy", &["-fPIE", "-pie", "-Wl,-z,lazy"][..]),
+        ("pie", &["-fPIE", "-pie", "-Wl,-z,notext"][..]),
+        (
+            "pie-lazy",
+            &["-fPIE", "-pie", "-Wl,-z,notext", "-Wl,-z,lazy"][..],
+        ),
     ] {
         let mut args = vec!["-O2", "-fexceptions", "-pthread", "-o", exe, "main.c"];
         args.extend_from_slice(flags);
@@ -151,7 +162,7 @@ fn every_tls_model_matches_gnu_ld() {
     ] {
         for (kind, flags) in [
             ("exe", &["-no-pie"][..]),
-            ("pie", &["-fPIE", "-pie"][..]),
+            ("pie", &["-fPIE", "-pie", "-Wl,-z,notext"][..]),
             ("pic", &["-fPIC"][..]),
             ("static", &["-static"][..]),
         ] {
