@@ -218,12 +218,7 @@ pub fn exported_section_roots(
             if !matches!(sym.st_other & 0x3, 0 | 3)
                 || version_script.is_some_and(|script| {
                     script
-                        .classify_global(
-                            &resolution.globals,
-                            index,
-                            bald_layout_dyn_common::split_symver(g.name).0,
-                            true,
-                        )
+                        .classify_global(&resolution.globals, index, g.name, true)
                         .is_none()
                 })
             {

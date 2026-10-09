@@ -1,0 +1,97 @@
+//! `.symver` names against version scripts, checked against GNU ld 2.42.
+
+use super::*;
+
+/// Compile `source` (C, or C++ when `name` ends in `.cc`), link it into a
+/// shared library with bald and `script` (none when empty) plus `flags`, and
+/// return the defined dynamic symbols as `BIND NAME@VERSION` lines, or the
+/// link's stderr when it fails.
+fn link_versioned(
+    t: &TestDir,
+    name: &str,
+    source: &str,
+    script: &str,
+    flags: &[&str],
+) -> Result<String, String> {
+    let compiler = if name.ends_with(".cc") { "c++" } else { "cc" };
+    let object = compile_with(t, compiler, &["-fPIC"], name, source);
+    let library = t.path(&format!("{name}.so"));
+    let mut command = with_bald(compiler, t);
+    command.arg("-shared").arg("-o").arg(&library).arg(&object);
+    if !script.is_empty() {
+        let map = t.path(&format!("{name}.map"));
+        std::fs::write(&map, script).unwrap();
+        command.arg(format!("-Wl,--version-script={}", map.display()));
+    }
+    let output = command.args(flags).output().unwrap();
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    let symbols = readelf_stdout(&["--dyn-syms", "-W"], &library);
+    let mut defined: Vec<String> = symbols
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            (fields.len() >= 8 && fields[6] != "UND" && fields[6] != "ABS" && fields[6] != "Ndx")
+                .then(|| format!("{} {}", fields[4], fields[7]))
+        })
+        .collect();
+    defined.sort();
+    Ok(defined.join("\n"))
+}
+
+fn versioning_host() -> bool {
+    if !elf_x86_64_host() || !glibc_static_available() {
+        eprintln!("skipping: x86-64 C toolchain unavailable");
+        return false;
+    }
+    true
+}
+
+const TWO_VERSIONS: &str = "int foo_v1(void) { return 1; }\n\
+    int foo_v2(void) { return 2; }\n\
+    __asm__(\".symver foo_v1,foo@V1\");\n\
+    __asm__(\".symver foo_v2,foo@@V2\");\n\
+    int bar(void) { return 3; }\n";
+
+#[test]
+fn symver_names_are_hidden_only_by_their_own_version_node() {
+    if !versioning_host() {
+        return;
+    }
+    let t = TestDir::new();
+    // V1's `local: *` hides foo@V1, which belongs to V1, but not foo@@V2:
+    // a wildcard in one node never reaches another node's versioned name.
+    let script = "V1 { global: bar; local: *; };\nV2 { } V1;\n";
+    assert_eq!(
+        link_versioned(&t, "own.c", TWO_VERSIONS, script, &[]).unwrap(),
+        "GLOBAL bar@@V1\nGLOBAL foo@@V2"
+    );
+    // The node's own `global:` patterns keep the name despite its `local: *`.
+    let script = "V1 { global: bar; foo; local: *; };\nV2 { } V1;\n";
+    assert_eq!(
+        link_versioned(&t, "kept.c", TWO_VERSIONS, script, &[]).unwrap(),
+        "GLOBAL bar@@V1\nGLOBAL foo@@V2\nGLOBAL foo@V1"
+    );
+}
+
+#[test]
+fn no_undefined_version_accepts_names_defined_by_symver() {
+    if !versioning_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let flags = ["-Wl,--no-undefined-version"];
+    let script = "V1 { global: foo; bar; }; V2 { global: foo; } V1;\n";
+    assert_eq!(
+        link_versioned(&t, "both.c", TWO_VERSIONS, script, &flags).unwrap(),
+        "GLOBAL bar@@V1\nGLOBAL foo@@V2\nGLOBAL foo@V1\nGLOBAL foo_v1\nGLOBAL foo_v2"
+    );
+    // foo is defined at V1 only, so V2's claim on it is still undefined.
+    let source = "int foo_v1(void) { return 1; }\n\
+        __asm__(\".symver foo_v1,foo@V1\");\n\
+        int bar(void) { return 3; }\n";
+    let script = "V1 { global: bar; local: *; };\nV2 { global: foo; } V1;\n";
+    let error = link_versioned(&t, "missing.c", source, script, &flags).unwrap_err();
+    assert!(error.contains("undefined symbol `foo`"), "{error}");
+}

@@ -236,11 +236,11 @@ pub fn scan_prepare(
                     return None;
                 }
                 // A `.symver` name (foo@VER / foo@@VER) exports under its
-                // base name; version scripts match that base too.
-                let (base, symver) = split_symver(g.name);
+                // base name, which only VER's own node may hide.
+                let symver = split_symver(g.name).1;
                 Some((
                     GlobalId::from_usize_unchecked(gidx),
-                    vs.classify_global(&resolution.globals, gidx, base, false)?,
+                    vs.classify_global(&resolution.globals, gidx, g.name, false)?,
                     symver.map(|(version, default)| (version.to_vec(), default)),
                 ))
             };
@@ -262,15 +262,23 @@ pub fn scan_prepare(
     // --no-undefined-version: every EXACT name a version script mentions
     // must correspond to a defined symbol (globs are exempt — they may
     // match nothing). rustc passes this on every dylib it links.
+    // Like GNU ld, a name counts as defined for its node when the plain name
+    // takes that node's version, or when `name@VER`/`name@@VER` is defined.
     if no_undefined_version && let Some(vs) = version_script {
-        for name in vs.exact_global_names() {
-            let defined = resolution.lookup(name).is_some_and(|g| {
+        let defined = |name: &[u8]| {
+            resolution.lookup(name).is_some_and(|g| {
                 !matches!(
                     g.def,
                     Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
                 )
-            });
-            if !defined {
+            })
+        };
+        for (name, version, assigned) in vs.exact_globals() {
+            let versioned = |separator: &[u8]| {
+                version
+                    .is_some_and(|version| defined(&[name, separator, version.as_bytes()].concat()))
+            };
+            if !(assigned && defined(name)) && !versioned(b"@") && !versioned(b"@@") {
                 return Err(bald_error::invalid_invocation(format!(
                     "version script assigns version to undefined symbol `{}` (--no-undefined-version)",
                     String::from_utf8_lossy(name)

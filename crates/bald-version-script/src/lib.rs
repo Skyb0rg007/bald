@@ -159,13 +159,6 @@ impl ExportNodes {
 }
 
 impl VersionScript {
-    /// Every EXACT (non-glob) `global:` name in the script, for
-    /// --no-undefined-version enforcement. Glob patterns are exempt by
-    /// GNU semantics — they may legitimately match nothing.
-    pub fn exact_global_names(&self) -> impl Iterator<Item = &[u8]> {
-        self.exact_global.keys().map(|k| k.as_slice())
-    }
-
     pub fn parse(text: &str) -> bald_error::Result<VersionScript> {
         Self::parse_inner(text).map_err(|error| bald_error::message(error.kind(), error.message()))
     }
@@ -266,25 +259,27 @@ impl VersionScript {
     /// local wildcards, `global: *`, and finally `local: *`. For matching
     /// non-catch-all global wildcards, the last node wins; wildcard textual
     /// specificity is not considered.
+    ///
+    /// A `.symver` name (`base@VER`, `base@@VER`) is matched only against the
+    /// node naming VER: see [`Self::classify_versioned`].
     pub fn classify(&self, name: &[u8]) -> Option<ExportVersion> {
         // Exact matches first, across all nodes, global beating local.
         if let Some(&i) = self.exact_global.get(name) {
             return Some(ExportVersion::Node(i));
         }
-        let demangled = self
-            .has_cpp
-            .then(|| {
-                cpp_demangle::Symbol::new(name)
-                    .ok()
-                    .and_then(|symbol| symbol.demangle().ok())
-            })
-            .flatten();
+        if let Some(at) = memchr::memchr(b'@', name) {
+            let version = name[at + 1..].strip_prefix(b"@").unwrap_or(&name[at + 1..]);
+            return self
+                .classify_versioned(&name[..at], version)
+                .unwrap_or(Some(ExportVersion::Base));
+        }
+        let demangled = self.demangle(name);
         if let Some(demangled) = demangled.as_deref() {
             for (i, node) in self.nodes.iter().enumerate() {
                 if node
                     .cpp_globals
                     .iter()
-                    .any(|p| !p.is_wildcard() && p.matches(demangled.as_bytes()))
+                    .any(|p| !p.is_wildcard() && p.matches(demangled))
                 {
                     return Some(ExportVersion::Node(i));
                 }
@@ -297,7 +292,7 @@ impl VersionScript {
             && self.nodes.iter().any(|node| {
                 node.cpp_locals
                     .iter()
-                    .any(|p| !p.is_wildcard() && p.matches(demangled.as_bytes()))
+                    .any(|p| !p.is_wildcard() && p.matches(demangled))
             })
         {
             return None;
@@ -310,7 +305,7 @@ impl VersionScript {
         let mut local = false;
         let mut star_global = None;
         let mut star_local = false;
-        let demangled = demangled.as_deref().map(str::as_bytes);
+        let demangled = demangled.as_deref();
         for (i, node) in self.nodes.iter().enumerate() {
             for (globals, locals, name) in [
                 (&node.globals, &node.locals, Some(name)),
@@ -340,6 +335,65 @@ impl VersionScript {
         // Matched nothing: default is to export (ld keeps unmatched globals
         // visible unless a `local: *` says otherwise).
         Some(ExportVersion::Base)
+    }
+}
+
+impl VersionScript {
+    /// The fate of a `.symver` definition `base@version`, or `None` when no
+    /// node is named `version` (an error in a shared library). GNU ld matches
+    /// the base name against that node alone: its `global:` patterns keep the
+    /// symbol, and only failing those may its `local:` ones hide it. Patterns
+    /// in other nodes — a `local: *` beside the exports — never reach it.
+    pub fn classify_versioned(&self, base: &[u8], version: &[u8]) -> Option<Option<ExportVersion>> {
+        let index = self
+            .nodes
+            .iter()
+            .position(|node| node.name.as_deref().map(str::as_bytes) == Some(version))?;
+        let node = &self.nodes[index];
+        let demangled = self.demangle(base);
+        let hits = |plain: &[Pattern], cpp: &[Pattern]| {
+            plain.iter().any(|p| p.matches(base))
+                || demangled
+                    .as_deref()
+                    .is_some_and(|name| cpp.iter().any(|p| p.matches(name)))
+        };
+        let hidden =
+            !hits(&node.globals, &node.cpp_globals) && hits(&node.locals, &node.cpp_locals);
+        Some((!hidden).then_some(ExportVersion::Node(index)))
+    }
+
+    /// The text `extern "C++"` patterns match: the demangled name.
+    fn demangle(&self, name: &[u8]) -> Option<Vec<u8>> {
+        self.has_cpp
+            .then(|| {
+                cpp_demangle::Symbol::new(name)
+                    .ok()
+                    .and_then(|symbol| symbol.demangle().ok())
+                    .map(String::into_bytes)
+            })
+            .flatten()
+    }
+
+    /// Every exact `global:` name with its node's version name, for
+    /// `--no-undefined-version`, and whether a plain definition of the name
+    /// takes this node's version (the first node listing it does). Glob
+    /// patterns are exempt by GNU semantics — they may match nothing.
+    pub fn exact_globals(&self) -> impl Iterator<Item = (&[u8], Option<&str>, bool)> {
+        self.nodes
+            .iter()
+            .enumerate()
+            .flat_map(move |(index, node)| {
+                node.globals
+                    .iter()
+                    .filter_map(move |pattern| match pattern {
+                        Pattern::Exact(name) => Some((
+                            name.as_bytes(),
+                            node.name.as_deref(),
+                            self.exact_global.get(name.as_bytes()) == Some(&index),
+                        )),
+                        _ => None,
+                    })
+            })
     }
 }
 
@@ -749,6 +803,16 @@ mod tests {
         assert_eq!(vs.classify(b"_ZN2ns5exactEi"), node(0));
         assert_eq!(vs.classify(b"_ZN2ns6hiddenEi"), None);
         assert_eq!(vs.classify(b"plain_c_name"), None);
+    }
+
+    #[test]
+    fn symver_names_match_only_their_own_node() {
+        let vs =
+            VersionScript::parse("V1 { global: bar; local: *; }; V2 { local: f*; } V1;").unwrap();
+        assert_eq!(vs.classify(b"foo@V1"), None);
+        assert_eq!(vs.classify(b"foo@@V2"), None);
+        assert_eq!(vs.classify(b"bar@@V2"), node(1));
+        assert_eq!(vs.classify_versioned(b"foo", b"V3"), None);
     }
 
     #[test]

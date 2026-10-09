@@ -38,6 +38,7 @@ mod provider_audit;
 mod relocatable;
 mod size_got32;
 mod symbol_policy;
+mod symbol_versioning;
 mod textrel;
 mod tls;
 mod weak_calls;

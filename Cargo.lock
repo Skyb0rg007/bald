@@ -1345,7 +1345,6 @@ dependencies = [
  "bald-gc-pre",
  "bald-input-storage",
  "bald-input-types",
- "bald-layout-dyn-common",
  "bald-layout-merge-types",
  "bald-parallel-write",
  "bald-resolve-shards",
@@ -7250,6 +7249,7 @@ dependencies = [
  "bald-error",
  "bald-symbol-pattern",
  "cpp_demangle",
+ "memchr",
  "rustc-hash",
 ]
 
