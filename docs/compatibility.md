@@ -161,7 +161,9 @@ their own sections below.
 - Shared libraries (`-shared`): DT_SONAME, transitive DT_NEEDED, weak imports
   bound to 0. Exports are interposable by default (LD_PRELOAD and cross-DSO
   overrides behave as with GNU ld). `-Bsymbolic`/`-Bsymbolic-functions`
-  (DF_SYMBOLIC) bind directly.
+  (DF_SYMBOLIC) bind directly; `-Bsymbolic-non-weak[-functions]` leave weak
+  definitions interposable, and `-Bno-symbolic` cancels an earlier one (the
+  last wins, as in lld).
 - Dynamic lists: `--dynamic-list`, `--dynamic-list-data`,
   `--dynamic-list-cpp-new`, `--dynamic-list-cpp-typeinfo`,
   `--export-dynamic-symbol[-list]`. A library binds unlisted exports directly

@@ -16,7 +16,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // None of them changes the output, and refusing one fails a
         // build for nothing.
         | "--no-keep-memory" | "--keep-memory" | "--reduce-memory-overheads"
-        | "--strip-discarded" | "--no-strip-discarded" | "-Bno-symbolic"
+        | "--strip-discarded" | "--no-strip-discarded"
         | "--no-warn-backrefs"
         | "--no-warn-search-mismatch"
         // Compatibility spellings from other linkers' command lines that

@@ -4,7 +4,7 @@ use anyhow::Result;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_elf::{Arch, STT_GNU_IFUNC, STT_OBJECT};
+use bald_elf::{Arch, STB_WEAK, STT_GNU_IFUNC, STT_OBJECT};
 use bald_input_name::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{FileId, FileRef, GlobalId};
@@ -344,12 +344,20 @@ pub fn scan_prepare(
     // --export-dynamic-symbol* names exceptions without switching symbolic
     // binding on, so a library given only those keeps interposable exports.
     let symbolic_all = bsymbolic != bald_args_elf::Bsymbolic::Off || dynamic_list_symbolic;
+    // -Bsymbolic-non-weak(-functions) leave WEAK definitions interposable,
+    // as lld does: being overridable is what weak means.
+    let weak_interposable = matches!(
+        bsymbolic,
+        bald_args_elf::Bsymbolic::NonWeak | bald_args_elf::Bsymbolic::NonWeakFunctions
+    );
     let listed = |gidx: GlobalId, is_data: bool| {
         (dynamic_data && is_data)
             || dynamic_list
                 .is_some_and(|list| list.matches(resolution.globals[gidx.index()].name, is_data))
     };
-    let preemptible = if shared && (!symbolic_all || dynamic_list.is_some() || dynamic_data) {
+    let preemptible = if shared
+        && (!symbolic_all || dynamic_list.is_some() || dynamic_data || weak_interposable)
+    {
         let classify = |&gidx: &GlobalId| {
             let (is_ifunc, is_protected) = match resolution.globals[gidx.index()].def {
                 Definition::Section(r) => {
@@ -383,6 +391,12 @@ pub fn scan_prepare(
                 _ => false,
             };
             if listed(gidx, is_data) {
+                return true;
+            }
+            if weak_interposable
+                && let Definition::Section(r) = resolution.globals[gidx.index()].def
+                && files[r.file.index()].symbols[r.sym.index()].binding() == STB_WEAK
+            {
                 return true;
             }
             !symbolic_all

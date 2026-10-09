@@ -1272,7 +1272,6 @@ fn compatibility_flags_are_classified_by_effect() {
         "--no-keep-memory",
         "--reduce-memory-overheads",
         "--hash-size=1021",
-        "-Bno-symbolic",
         "--strip-discarded",
         "--no-warn-search-mismatch",
         // 32-bit ARM's options: on another target they change nothing.

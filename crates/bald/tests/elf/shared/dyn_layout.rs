@@ -67,3 +67,62 @@ fn copy_relocated_data_keeps_its_shared_library_alignment() {
         "page lost its alignment"
     );
 }
+
+#[test]
+fn symbolic_binding_variants_match_lld() {
+    if !elf_x86_64_host() || !glibc_static_available() {
+        return;
+    }
+    // libpre.so, preloaded, defines all four names returning 2. What the
+    // library sees is 1 for a reference bound inside it and 2 for one the
+    // loader interposed: -Bsymbolic-non-weak* keep WEAK definitions
+    // interposable, and -Bno-symbolic cancels an earlier -Bsymbolic*.
+    let t = TestDir::new();
+    write(
+        &t,
+        "lib.c",
+        "#include <stdio.h>\nint fn(void){return 1;}\n\
+         __attribute__((weak)) int wfn(void){return 1;}\nint dat = 1;\n\
+         __attribute__((weak)) int wdat = 1;\n\
+         void report(void){printf(\"%d %d %d %d\\n\", fn(), wfn(), dat, wdat);}\n",
+    );
+    write(
+        &t,
+        "pre.c",
+        "int fn(void){return 2;} int wfn(void){return 2;} int dat = 2; int wdat = 2;\n",
+    );
+    write(
+        &t,
+        "exe.c",
+        "void report(void); int main(void){ report(); return 0; }\n",
+    );
+    with_bald_in_dir(&t, "gcc", &["-shared", "-fPIC", "pre.c", "-o", "libpre.so"]);
+    for (flags, want) in [
+        ("-Wl,-Bsymbolic-non-weak", "1 2 1 2\n"),
+        ("-Wl,-Bsymbolic-non-weak-functions", "1 2 2 2\n"),
+        ("-Wl,-Bsymbolic", "1 1 1 1\n"),
+        ("-Wl,-Bsymbolic-functions", "1 1 2 2\n"),
+        ("-Wl,-Bsymbolic,-Bno-symbolic", "2 2 2 2\n"),
+        ("-Wl,-Bsymbolic-non-weak,-Bno-symbolic", "2 2 2 2\n"),
+        ("-Wl,-Bno-symbolic,-Bsymbolic", "1 1 1 1\n"),
+    ] {
+        with_bald_in_dir(
+            &t,
+            "gcc",
+            &["-shared", "-fPIC", "lib.c", "-o", "libs.so", flags],
+        );
+        with_bald_in_dir(&t, "gcc", &["exe.c", "-o", "e", "./libs.so"]);
+        let out = Command::new(t.path("e"))
+            .current_dir(t.dir.path())
+            .env("LD_PRELOAD", t.path("libpre.so"))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{flags}");
+        let dynamic = readelf_stdout(&["-d"], &t.path("libs.so"));
+        assert_eq!(
+            dynamic.contains("SYMBOLIC"),
+            want == "1 1 1 1\n",
+            "{flags}: DF_SYMBOLIC\n{dynamic}"
+        );
+    }
+}

@@ -113,6 +113,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--enable-new-dtags" => state.elf_dynamic.legacy_rpath = false,
         "--disable-new-dtags" => state.elf_dynamic.legacy_rpath = true,
         "--no-dynamic-linker" => state.elf_layout.dynamic_linker.clear(),
+        // The last of these wins, as in lld: -Bno-symbolic cancels an
+        // earlier one.
+        "-Bno-symbolic" => state.elf_dynamic.bsymbolic = Bsymbolic::Off,
         "-Bsymbolic" => state.elf_dynamic.bsymbolic = Bsymbolic::All,
         "-Bsymbolic-functions" => state.elf_dynamic.bsymbolic = Bsymbolic::Functions,
         "--Bsymbolic-non-weak" | "-Bsymbolic-non-weak" => {
