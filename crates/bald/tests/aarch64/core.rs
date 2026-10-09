@@ -477,3 +477,97 @@ fn shared_library_output() {
         "exports missing:\n{dtext}"
     );
 }
+
+#[test]
+fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
+    // No dynamic relocation fills a 32-bit word, a MOVW sequence, or an
+    // adrp to a fixed address, and local-exec TLS offsets exist only in the
+    // executable: ld.lld, GNU ld and mold all refuse these in a PIE or a
+    // shared library. Each object links as a position-dependent executable.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let cases: [(&str, &str, &str, &str); 6] = [
+        (
+            "movw.s",
+            "f: movz x0, #:abs_g1:var\n movk x0, #:abs_g0_nc:var\n ret\n .data\nvar: .long 0\n",
+            "-pie",
+            "R_AARCH64_MOVW_UABS_G1 against `section .data` cannot be used in a position-independent output",
+        ),
+        (
+            "word.s",
+            "f: ret\n .data\n .globl var\nvar: .long 0\n .word var\n",
+            "-pie",
+            "R_AARCH64_ABS32 against `var` cannot be used in a position-independent output",
+        ),
+        (
+            "word-shared.s",
+            "f: ret\n .data\n .word ext\n",
+            "-shared",
+            "R_AARCH64_ABS32 against `ext` cannot be used",
+        ),
+        (
+            "tlsle.s",
+            "f: mrs x0, tpidr_el0\n add x0, x0, #:tprel_hi12:tv, lsl #12\n add x0, x0, #:tprel_lo12_nc:tv\n ret\n .section .tdata,\"awT\",@progbits\n .globl tv\ntv: .long 3\n",
+            "-shared",
+            "R_AARCH64_TLSLE_ADD_TPREL_HI12 against `tv` cannot be used in a shared library",
+        ),
+        (
+            "abs.s",
+            "f: adrp x0, abs1\n add x0, x0, :lo12:abs1\n ret\n",
+            "-pie",
+            "R_AARCH64_ADR_PREL_PG_HI21 cannot refer to absolute symbol `abs1`",
+        ),
+        (
+            "preempt.s",
+            " .globl f\nf: adrp x0, var\n ldr w0, [x0, :lo12:var]\n ret\n .data\n .globl var\nvar: .long 0\n",
+            "-shared",
+            "R_AARCH64_ADR_PREL_PG_HI21 against `var` cannot bind to a preemptible symbol",
+        ),
+    ];
+    // Defined apart, or the assembler folds the fixed value in.
+    let ext = t.cc(
+        "ext.s",
+        " .data\n .globl ext\next: .long 0\n .globl abs1\n abs1 = 0x5000\n",
+    );
+    for (name, src, mode, error) in cases {
+        let object = t.cc(name, &format!(" .text\n .globl f\n{src}"));
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", mode, "-o"])
+            .arg(t.path(&format!("{name}.out")))
+            .args([&object, &ext])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains(error),
+            "{name} {mode}: {stderr}"
+        );
+        let (_, out) = t.link_bald(&format!("{name}.exe"), "f", &[&object, &ext]);
+        assert!(
+            out.status.success(),
+            "{name} as an executable: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // What a PIC image can carry out: a fixed value in a 32-bit word or
+    // through the GOT, and adrp to a symbol the library binds itself.
+    let fine = t.cc(
+        "fine.s",
+        " .text\n .globl f\nf: adrp x0, :got:abs1\n ldr x0, [x0, :got_lo12:abs1]\n adrp x1, hid\n ldr w1, [x1, :lo12:hid]\n ret\n .data\n .globl hid\n .hidden hid\nhid: .long 0\n .word abs1\n",
+    );
+    for mode in ["-pie", "-shared"] {
+        let image = t.path(&format!("fine{mode}"));
+        bald_ok(&image, &[mode, "-e", "f"], &[&fine, &ext]);
+        let relocs = readelf_stdout(&["-rW"], &image);
+        assert!(
+            !relocs
+                .lines()
+                .any(|l| l.contains("RELATIV") && l.ends_with("5000")),
+            "abs1's GOT slot must not move with the image:\n{relocs}"
+        );
+    }
+}

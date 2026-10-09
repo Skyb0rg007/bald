@@ -9,7 +9,7 @@ use bald_input_types::{
     FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
 };
 use bald_layout_types::{GotEntry, GotTarget, ImportKind};
-use bald_resolve_types::Resolution;
+use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashSet;
 
 /// Build a `GotTarget` from a resolved global index or a local symbol.
@@ -72,6 +72,28 @@ pub fn target_moves(
             .symbols
             .get(si)
             .is_some_and(|s| !s.is_abs() && !s.is_undef()),
+    }
+}
+
+/// Whether a relocation target is an object's SHN_ABS symbol: a fixed
+/// number, which a PC-relative reference in a position-independent image
+/// cannot reach (it would land at the load base plus the value). `flags` are
+/// the global's `GF_*` flags. `--defsym` values are not counted: like lld's
+/// script-defined symbols, they are left alone.
+#[inline]
+pub fn target_is_absolute(
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    flags: u8,
+    gidx: Option<GlobalId>,
+    si: usize,
+) -> bool {
+    match gidx {
+        Some(g) => {
+            flags & (GF_BASE_REL | GF_DYNAMIC) == 0
+                && matches!(resolution.globals[g.index()].def, Definition::Section(_))
+        }
+        None => obj.symbols.get(si).is_some_and(|s| s.is_abs()),
     }
 }
 

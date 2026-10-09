@@ -1258,8 +1258,10 @@ fn a_shared_library_never_relaxes_to_gp() {
         eprintln!("skipping: tools unavailable");
         return;
     }
+    // Hidden, so the library binds it itself: a non-PIC access to a
+    // preemptible g1 is refused in a shared library, as lld and mold do.
     let src = r#"
-int g1 = 1;
+__attribute__((visibility("hidden"))) int g1 = 1;
 int get1(void){ return g1; }
 void setup(void){
     __asm__ volatile(".option push\n.option norelax\n"
@@ -1912,6 +1914,92 @@ fn thirty_two_bit_fields_refuse_values_that_do_not_fit() {
             sext(lui & 0xffff_f000, 32) + lo_i(addi),
             expected,
             "{value}"
+        );
+    }
+}
+
+#[test]
+fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
+    // No dynamic relocation fills a lui/addi pair or a 32-bit word, an
+    // auipc cannot reach a fixed address from a moving image, and
+    // local-exec TLS offsets exist only in the executable: ld.lld, GNU ld
+    // and mold refuse these in a PIE or a shared library. Each object links
+    // as a position-dependent executable.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    // Defined apart, or the assembler folds the fixed value in.
+    let ext = t.cc(
+        "ext.s",
+        " .data\n .globl ext\next: .long 0\n .globl abs1\n abs1 = 0x5000\n",
+        "medany",
+    );
+    for (name, src, mode, error) in [
+        (
+            "hi.s",
+            " lui a0, %hi(var)\n lw a0, %lo(var)(a0)\n ret\n .data\nvar: .long 0\n",
+            "-pie",
+            "R_RISCV_HI20 against `var` cannot be used in a position-independent output",
+        ),
+        (
+            "hi-shared.s",
+            " lui a0, %hi(ext)\n lw a0, %lo(ext)(a0)\n ret\n",
+            "-shared",
+            "R_RISCV_HI20 against `ext` cannot be used",
+        ),
+        (
+            "word.s",
+            " ret\n .data\n .globl var\nvar: .long 0\n .word var\n",
+            "-pie",
+            "R_RISCV_32 against `var` cannot be used in a position-independent output",
+        ),
+        (
+            "tprel.s",
+            " lui a0, %tprel_hi(tv)\n add a0, a0, tp, %tprel_add(tv)\n lw a0, %tprel_lo(tv)(a0)\n ret\n .section .tdata,\"awT\",@progbits\n .globl tv\ntv: .long 3\n",
+            "-shared",
+            "R_RISCV_TPREL_HI20 against `tv` cannot be used in a shared library",
+        ),
+        (
+            "abs.s",
+            " lla a0, abs1\n ret\n",
+            "-pie",
+            "R_RISCV_PCREL_HI20 cannot refer to absolute symbol `abs1`",
+        ),
+        (
+            "preempt.s",
+            " lla a0, var\n ret\n .data\n .globl var\nvar: .long 0\n",
+            "-shared",
+            "R_RISCV_PCREL_HI20 against `var` cannot bind to a preemptible symbol",
+        ),
+    ] {
+        let src = format!(".option norelax\n .text\n .globl f\nf:\n{src}");
+        let object = t.cc(name, &src, "medany");
+        let (_, out) = t.bald(&format!("{name}.out"), &[mode], &[&object, &ext]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains(error),
+            "{name} {mode}: {stderr}"
+        );
+        t.link_ok(&format!("{name}.exe"), "f", &[&object, &ext], &[]);
+    }
+
+    // What a PIC image can carry out: a fixed value in a 32-bit word or
+    // through the GOT, and auipc to a symbol the library binds itself.
+    let fine = t.cc(
+        "fine.s",
+        " .text\n .globl f\nf:\n .option pic\n la a0, abs1\n .option nopic\n lla a1, hid\n ret\n .data\n .globl hid\n .hidden hid\nhid: .long 0\n .word abs1\n",
+        "medany",
+    );
+    for mode in ["-pie", "-shared"] {
+        let image = t.bald_ok(&format!("fine{mode}"), &[mode, "-e", "f"], &[&fine, &ext]);
+        let relocs = readelf_stdout(&["-rW"], &image);
+        assert!(
+            !relocs
+                .lines()
+                .any(|l| l.contains("RELATIVE") && l.ends_with("5000")),
+            "abs1's GOT slot must not move with the image:\n{relocs}"
         );
     }
 }

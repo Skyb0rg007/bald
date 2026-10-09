@@ -25,14 +25,18 @@ pub fn scan_file(
             obj,
             placements,
         ),
-        Arch::Aarch64 | Arch::Aarch64Be => {
-            bald_reloc_scan_aarch64::scan_file_aarch64(&context.inputs, file_idx, obj, placements)
-        }
+        Arch::Aarch64 | Arch::Aarch64Be => bald_reloc_scan_aarch64::scan_file_aarch64(
+            &context.inputs,
+            context.x86.pie,
+            file_idx,
+            obj,
+            placements,
+        ),
         Arch::Riscv64 | Arch::Riscv64Be => {
-            scan_file_riscv64::<false>(&context.inputs, file_idx, obj, placements)
+            scan_file_riscv64::<false>(&context.inputs, context.x86.pie, file_idx, obj, placements)
         }
         Arch::Riscv32 | Arch::Riscv32Be => {
-            scan_file_riscv64::<true>(&context.inputs, file_idx, obj, placements)
+            scan_file_riscv64::<true>(&context.inputs, context.x86.pie, file_idx, obj, placements)
         }
         Arch::X86 => scan_file_i386(&context.inputs, file_idx, obj, placements),
         Arch::Sh4 | Arch::Sh4Be => {
