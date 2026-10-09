@@ -254,6 +254,11 @@ impl Expr {
         pred(self) || self.children().any(|e| e.any(pred))
     }
 
+    /// Does this expression read `SIZEOF_HEADERS`?
+    pub fn reads_headers_size(&self) -> bool {
+        self.any(&|e| matches!(e, Expr::SizeOfHeaders))
+    }
+
     /// Does this expression contain a `DATA_SEGMENT_RELRO_END`?
     pub fn marks_relro_end(&self) -> bool {
         self.any(&|e| matches!(e, Expr::DataSegmentRelroEnd(..)))

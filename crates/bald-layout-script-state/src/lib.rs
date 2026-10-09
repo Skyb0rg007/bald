@@ -330,8 +330,9 @@ pub struct ScriptLayoutInputs<'a> {
     pub page: u64,
     /// Code gets LOAD segments of its own (`-z separate-code`).
     pub separate_code: bool,
-    /// The image has an interpreter, so a PT_PHDR, so its headers must be
-    /// loaded: ld lowers the first LOAD to cover them when there is room.
+    /// The image has an interpreter, so a PT_PHDR, or the script reads
+    /// SIZEOF_HEADERS: ld then loads the headers, lowering the first LOAD to
+    /// cover them when there is room.
     pub load_headers: bool,
 }
 

@@ -303,6 +303,20 @@ fn program_headers_are_loaded_below_a_script_that_leaves_no_room() {
     );
     let phdrs = readelf_ok(&["-lW"], &lib);
     assert!(!phdrs.contains("PHDR"), "{phdrs}");
+
+    // A script that reads SIZEOF_HEADERS has ld load the headers, here in
+    // a segment of their own on the page below the first section.
+    t.compile("a.s", OBJECT, &[]);
+    let exe = link_ok(
+        &t,
+        "sizeof",
+        "SECTIONS { . = 0x401000; .text : { *(.text) } .data : { *(.data) }\n\
+         hs = SIZEOF_HEADERS; }\n",
+        &[],
+    );
+    let phdrs = readelf_ok(&["-lW"], &exe);
+    let load = phdrs.lines().find(|l| l.trim_start().starts_with("LOAD")).unwrap();
+    assert_eq!((field(load, 1), field(load, 2)), (0, 0x400000), "{phdrs}");
 }
 
 /// A PHDRS segment of nothing but headers sits where the LOAD holding the

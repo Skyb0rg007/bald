@@ -638,9 +638,8 @@ pub fn prepare<'link>(
                     separate_code: opts
                         .control
                         .script_separate_code(matches!(arch, Arch::X86_64 | Arch::X86)),
-                    load_headers: dyn_info
-                        .as_ref()
-                        .is_some_and(|d| d.layout.interp_phdr.is_some()),
+                    load_headers: sc.reads_headers_size()
+                        || dyn_info.as_ref().is_some_and(|d| d.layout.interp_phdr.is_some()),
                 },
                 &mut outsecs,
                 &script_plans,

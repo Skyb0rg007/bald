@@ -837,6 +837,12 @@ impl Sections {
         })
     }
 
+    /// Does the script read `SIZEOF_HEADERS`? ld then loads the headers.
+    pub fn reads_headers_size(&self) -> bool {
+        let reads = |e: &Expr, out: &mut Vec<&str>| out.extend(e.reads_headers_size().then_some(""));
+        !self.refs(reads).is_empty()
+    }
+
     /// Every output section name the script takes the address of.
     pub fn address_refs(&self) -> Vec<&str> {
         self.refs(Expr::address_refs)
