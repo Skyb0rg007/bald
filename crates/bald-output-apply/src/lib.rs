@@ -307,10 +307,16 @@ fn apply_relocations_arch<
     let jump_flip = layout.x86_jump_flips.get(&job.section);
     let arm_debug = ARM && obj.sections[shndx].sh_flags & bald_elf::SHF_ALLOC == 0;
     // ld clears a non-allocated section's references to discarded
-    // sections, to 1 in `.debug_ranges` so a range list does not end early.
+    // sections, to 1 in `.debug_ranges` and DWARF 4 `.debug_loc` (as lld
+    // does) so a range or location list does not end early at a 0,0 pair.
     let unallocated = obj.sections[shndx].sh_flags & bald_elf::SHF_ALLOC == 0;
-    let tombstone =
-        i64::from(unallocated && obj.section_name(&obj.sections[shndx]) == b".debug_ranges");
+    let tombstone = i64::from(
+        unallocated
+            && matches!(
+                obj.section_name(&obj.sections[shndx]),
+                b".debug_ranges" | b".debug_loc"
+            ),
+    );
     let file_placements = &*layout.placements[job.section.file().index()];
     let mut i = 0;
     // Keep the symbol bounds check: parsing does not validate indices for

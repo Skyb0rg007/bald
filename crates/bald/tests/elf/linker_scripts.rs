@@ -2447,7 +2447,7 @@ fn debug_references_to_discarded_sections_are_cleared_like_ld() {
     }
     // ld clears a debug section's reference to a section the script
     // discards (the kernel discards `.discard.*`): 0, or 1 in
-    // `.debug_ranges` so a range list does not end early, and its
+    // `.debug_ranges` and `.debug_loc` (lld) so a list does not end early, and its
     // `--emit-relocs` record becomes NONE. Live references are untouched.
     let mut t = TestDir::new();
     t.compile(
@@ -2456,6 +2456,7 @@ fn debug_references_to_discarded_sections_are_cleared_like_ld() {
          .section .discard.me,\"a\",@progbits\nx: .quad 1\n.quad 2\n\
          .section .debug_info,\"\",@progbits\n.quad .discard.me+8\n.quad x+8\n.quad _start+1\n\
          .section .debug_ranges,\"\",@progbits\n.quad .discard.me+8\n\
+         .section .debug_loc,\"\",@progbits\n.quad .discard.me+8\n\
          .section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
@@ -2480,12 +2481,13 @@ fn debug_references_to_discarded_sections_are_cleared_like_ld() {
     info.extend_from_slice(&0x1001u64.to_le_bytes());
     assert_eq!(dump(".debug_info"), info);
     assert_eq!(dump(".debug_ranges"), 1u64.to_le_bytes());
+    assert_eq!(dump(".debug_loc"), 1u64.to_le_bytes());
     let relocs = readelf_stdout(&["-rW"], &exe);
     let none = relocs
         .lines()
         .filter(|l| l.contains("R_X86_64_NONE"))
         .count();
-    assert_eq!(none, 3, "{relocs}");
+    assert_eq!(none, 4, "{relocs}");
 }
 
 #[test]
