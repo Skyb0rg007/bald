@@ -197,6 +197,15 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
         if !flags.explicit_icf {
             state.common.icf = Default::default();
         }
+    } else if state.pe.lld_link && !state.elf_link.incremental {
+        // lld-link and link.exe: /OPT:REF unless /DEBUG, and /OPT:ICF with
+        // REF. Bald's /INCREMENTAL keeps everything for later edits.
+        if !flags.explicit_ref {
+            state.elf_layout.gc_sections = !state.pe.debug && !state.pe.debug_dwarf;
+        }
+        if !flags.explicit_icf && state.elf_layout.gc_sections {
+            state.common.icf = IcfArg::All;
+        }
     }
     if !state.pe.order.is_empty() {
         anyhow::ensure!(

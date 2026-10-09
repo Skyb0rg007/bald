@@ -769,6 +769,30 @@ fn pe_opt_ref_icf_are_case_insensitive_and_last_option_wins() {
     assert!(p(&["/OPT:unknown", "a.obj"]).is_err());
 }
 
+/// lld-link's (and link.exe's) defaults: /OPT:REF unless /DEBUG, and
+/// /OPT:ICF whenever REF is on and ICF is not chosen. GNU links keep
+/// neither; bald's /INCREMENTAL keeps everything for later edits.
+#[test]
+fn pe_lld_link_defaults_to_ref_and_icf_without_debug() {
+    let args = ok(&["/out:a.exe", "a.obj"]);
+    assert!(args.elf.layout.gc_sections);
+    assert_eq!(args.common.icf, IcfArg::All);
+    for flags in [["/debug", "a.obj"], ["/debug:dwarf", "a.obj"]] {
+        let args = ok(&flags);
+        assert!(!args.elf.layout.gc_sections);
+        assert_eq!(args.common.icf, IcfArg::None);
+    }
+    let args = ok(&["/debug", "/opt:ref", "a.obj"]);
+    assert!(args.elf.layout.gc_sections);
+    assert_eq!(args.common.icf, IcfArg::All);
+    let args = ok(&["/opt:noicf", "a.obj"]);
+    assert!(args.elf.layout.gc_sections);
+    assert_eq!(args.common.icf, IcfArg::None);
+    let args = ok(&["/incremental", "a.obj"]);
+    assert!(!args.elf.layout.gc_sections);
+    assert!(!ok(&["-o", "a.exe", "a.obj"]).elf.layout.gc_sections);
+}
+
 #[test]
 fn llvm_backend_options_preserve_arguments_and_validate_optimization_levels() {
     let args = ok(&[
