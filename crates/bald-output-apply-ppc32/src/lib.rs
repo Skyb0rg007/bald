@@ -215,7 +215,19 @@ pub fn apply_section<'link>(
                         slot(sym, GotEntry::Addr)? + a - got
                     }
                     // An inline PLT call's slot (`-mlongcall`, `-fno-plt`):
-                    // mold's GOT slot, as GNU ld reaches its PLT slot.
+                    // mold's GOT slot, as GNU ld reaches its PLT slot. Outside
+                    // PIC output the slot is absolute, as in GNU ld, whatever
+                    // register the PIC code's `addis` adds it to: that
+                    // becomes a `lis` (r30 need not point anywhere, and in
+                    // `-fpic` code linked into an executable it does not
+                    // point where the addend says).
+                    R_PPC_PLT16_LO | R_PPC_PLT16_HI | R_PPC_PLT16_HA if !pic => {
+                        let insn = read32_be(dst, off & !3);
+                        if rtype == R_PPC_PLT16_HA && insn >> 26 == 15 {
+                            write32_be(dst, off & !3, insn & !(0x1f << 16));
+                        }
+                        slot(sym, GotEntry::Addr)?
+                    }
                     R_PPC_PLT16_LO | R_PPC_PLT16_HI | R_PPC_PLT16_HA => {
                         slot(sym, GotEntry::Addr)? - inline_plt_base(a, &mut got2)
                     }

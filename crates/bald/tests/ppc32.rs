@@ -407,6 +407,11 @@ fn inline_plt_calls_ifuncs_and_weak_calls_bind() {
             ("long-nopie", &["-fno-pic", "-mlongcall", "-no-pie"][..]),
             ("long-pie", &["-fPIE", "-mlongcall", "-pie"]),
             ("pie", &["-fPIE", "-pie"]),
+            // PIC code in a fixed-position executable: its slot is
+            // absolute, and the `addis` from r30 becomes a `lis`.
+            ("pic-noplt-nopie", &["-fpic", "-fno-plt", "-no-pie"]),
+            ("pic-long-nopie", &["-fpic", "-mlongcall", "-no-pie"]),
+            ("PIC-noplt-nopie", &["-fPIC", "-fno-plt", "-no-pie"]),
         ] {
             let mut args = mode.to_vec();
             args.extend(["-O2", "main.c", lib, "-o", exe]);
@@ -420,6 +425,17 @@ fn inline_plt_calls_ifuncs_and_weak_calls_bind() {
     t.cc(&["-static", "main.o", "lib.o", "-o", "static"]);
     t.expect("static", "lib 103\n");
     assert!(t.readelf(&["-r"], "static").contains("R_PPC_IRELATIVE"));
+    t.cc(&[
+        "-O2",
+        "-fpic",
+        "-fno-plt",
+        "-c",
+        "main.c",
+        "-o",
+        "main_pic.o",
+    ]);
+    t.cc(&["-static", "main_pic.o", "lib.o", "-o", "static_pic"]);
+    t.expect("static_pic", "lib 103\n");
 }
 
 #[test]
