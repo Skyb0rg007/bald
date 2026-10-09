@@ -126,10 +126,10 @@ fresh and reused ext4 outputs
 ## Current results
 
 These are dated snapshots, not promises about an arbitrary checkout or host.
-The scorecard and large-C++ results were measured under the current
-measurement contract: on the EPYC devbox on 2026-10-09, on the i9 on
-2026-10-07. The others (captured applications, PE/COFF,
-Mach-O, WebAssembly) predate it: their intervals are bootstraps of the
+The scorecard, large-C++ and captured-application results were measured
+under the current measurement contract: on the EPYC devbox on 2026-10-09,
+the scorecard and large-C++ suite also on the i9 on 2026-10-07. The others
+(PE/COFF, Mach-O, WebAssembly) predate it: their intervals are bootstraps of the
 median, some cases stopped after two rounds, verdicts used no practical
 margin, and suite-wide claims were not adjusted for multiple comparisons.
 Treat those as provisional until re-measured.
@@ -203,17 +203,26 @@ single performance headline. The harness times the recovered direct linker
 invocation, validates every output, then runs 12 pairs per link and 30-pair
 confirmation of every row that does not establish a win.
 
-[2026-09-27](scripts/results/captured-qualification-2026-09-27/README.md),
-Bald `a86fd2f8` on ext4, default fork mode, against the frozen 09-19 Mold and
-Wild builds:
+[2026-10-09](scripts/results/captured-qualification-2026-10-09/README.md),
+the PGO build of `897ff1a8` on the EPYC devbox, ext4, default fork mode,
+against the scorecard's Mold 3.0.0 and Wild `6a992814` PGO builds, 95% t
+intervals with the 1% margin and Holm adjustment across all 288 comparisons:
 
 | Rival | Wins | Losses | Inconclusive | Unavailable | Non-LTO `rival/Bald` | Full-LTO |
 |---|---:|---:|---:|---:|---:|---:|
-| Mold | 143 | 0 | 1 | 0 | 2.078 | 1.060 |
-| Wild | 143 | 0 | 0 | 1 | 2.818 | 1.076 |
+| Mold | 140 | 0 | 4 | 0 | 2.140 | 1.062 |
+| Wild | 142 | 0 | 1 | 1 | 2.838 | 1.076 |
 
-iotop full-LTO against Mold is inconclusive; its wall time is almost entirely
-the compiler's LTO backend. Wild fails its own Valkey full-LTO link.
+Every win holds after Holm adjustment. The inconclusive rows are full-LTO
+links whose wall time is mostly the compiler's LTO backend (ccache, htop,
+iotop and Redis against Mold, 1.007-1.019; ccache against Wild, 1.013): all
+favour Bald, none clears the margin. Wild fails its own Valkey full-LTO
+link. Outputs are verified structurally (valid ELF, application exports
+against GNU ld), and three are run.
+
+The [2026-09-27 run](scripts/results/captured-qualification-2026-09-27/README.md)
+(`a86fd2f8`, the frozen 09-19 rivals, earlier statistics) was 143 of 144 won
+against each, 2.078 and 2.818 non-LTO.
 
 ### Large C++ (Mold README corpus)
 
