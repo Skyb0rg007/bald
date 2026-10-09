@@ -108,7 +108,9 @@ fn within(
 }
 
 /// Whether two CFI records are readable and equal once each relocated field
-/// is reduced to its offset, type and preserved bits. An FDE's length (bytes
+/// is reduced to its offset, type and preserved bits (the candidates'
+/// targets compare what the fields point at) and an FDE's pc_begin to its
+/// offset into the function. An FDE's length (bytes
 /// 0..4, which counts padding), its CIE pointer (4..8, which depends on
 /// section layout) and its trailing `DW_CFA_nop` padding are not compared.
 /// Compared in place: ICF compares hundreds of thousands of records.
@@ -165,6 +167,17 @@ fn cfi_records_equal(
             _ => return false,
         };
         let offset = left_rela.r_offset as usize - left_start;
+        // pc_begin: where in the function the record starts.
+        let anchor = |object: &ObjectFile, rela: &bald_elf_abi::Rela| {
+            let symbol = object.symbols.get(rela.sym() as usize)?;
+            Some(symbol.st_value.wrapping_add(rela.r_addend as u64))
+        };
+        if is_fde
+            && offset == 8
+            && anchor(left_object, left_rela) != anchor(right_object, right_rela)
+        {
+            return false;
+        }
         if offset != right_rela.r_offset as usize - right_start
             || left_rela.rtype() != right_rela.rtype()
             || left_bytes.get(left_start + position.min(offset)..left_start + offset)
@@ -193,6 +206,7 @@ fn targets_equal(files: &[FileRef], classes: &[u32], left: &Target, right: &Targ
         (Target::Absolute(a, x), Target::Absolute(b, y)) => a == b && x == y,
         (Target::Global(a, x), Target::Global(b, y)) => a == b && x == y,
         (Target::Section(a, x), Target::Section(b, y)) => a == b && x == y,
+        (Target::Lsda(a), Target::Lsda(b)) => a == b,
         (Target::Cand(left, left_offset), Target::Cand(right, right_offset)) => {
             classes[left.index()] == classes[right.index()] && left_offset == right_offset
         }

@@ -503,6 +503,7 @@ fn resolve_global(context: &RelocationContext<'_>, id: usize) -> (u64, u64) {
     tag.map_or((!READY, value), |tag| (tag | READY, value))
 }
 
+#[inline(always)]
 fn global_target(context: &RelocationContext<'_>, id: usize, addend: u64) -> Target {
     let slots = &context.globals.0[id * 2..id * 2 + 2];
     let mut tag = slots[0].load(Ordering::Acquire);
@@ -562,6 +563,10 @@ fn slow_global_target(context: &RelocationContext<'_>, id: usize, addend: u64) -
     }
 }
 
+// Inlined, with global_target, into the code relocation loop, which they
+// dominate: a second caller (the unwind records') would otherwise leave
+// them calls there.
+#[inline(always)]
 fn relocation_target(
     context: &RelocationContext<'_>,
     file: FileId,
@@ -637,6 +642,12 @@ fn hash_relocation_stream(
     Some(())
 }
 
+/// Hash one CFI record; `visit` gives each of its relocations a value to
+/// hash beyond the field's offset, type and preserved bits.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the record's extent and its relocation visitor stay explicit"
+)]
 fn hash_cfi_record(
     seed: &mut u64,
     bytes: &[u8],
@@ -645,7 +656,8 @@ fn hash_cfi_record(
     offset: u32,
     len: u32,
     is_fde: bool,
-) {
+    mut visit: impl FnMut(&Rela) -> Option<u64>,
+) -> Option<()> {
     let start = offset as usize;
     let end = (start + len as usize).min(bytes.len());
     let mut position = start;
@@ -671,6 +683,7 @@ fn hash_cfi_record(
             *seed,
             preserved(arch, rela.rtype(), bytes, relocation_offset),
         );
+        *seed = h(*seed, visit(rela)?);
         position = position.max(relocation_offset + field(arch, rela.rtype()).0);
     }
     let end = if is_fde {
@@ -679,32 +692,70 @@ fn hash_cfi_record(
         end
     };
     hash_range(position, end, seed);
+    Some(())
 }
 
-fn hash_cfi(obj: &ObjectFile, fdes: &[FdeRef], arch: Arch, seed: &mut u64) -> Option<()> {
+/// Hash each FDE and its CIE, and collect the targets of their relocations,
+/// so records that differ only in what they point at (the LSDA, the
+/// personality) stay apart. pc_begin is hashed (and compared by the exact
+/// check) as its offset into the function, so several FDEs in one section
+/// pair by position; a reference into the function's own LSDA becomes an
+/// offset into it. Returns that LSDA: `lsda` when its name pairs the
+/// function with one, else (when `find_lsda`) the exception table the FDEs
+/// point into — GCC's cold part `.text.unlikely.<name>` shares
+/// `.gcc_except_table.<name>` with the hot part. None (ineligible) when they
+/// point into several.
+fn hash_cfi(
+    context: &RelocationContext<'_>,
+    section: InputSectionId,
+    mut lsda: Option<SectionId>,
+    find_lsda: bool,
+    fdes: &[FdeRef],
+    seed: &mut u64,
+    targets: &mut Vec<Target>,
+) -> Option<Option<SectionId>> {
+    let file = section.file();
+    let obj = &context.files[file.index()];
+    let named = lsda.is_some();
+    let is_exception_table = |section: SectionId| {
+        obj.section_name(&obj.sections[section.index()])
+            .starts_with(b".gcc_except_table")
+    };
     for fde in fdes {
         let bytes = obj.section_bytes(fde.eh_shndx.index()).ok()?;
         let relas = obj.relas_for(fde.eh_shndx.index()).ok()?;
-        hash_cfi_record(
-            seed,
-            bytes,
-            fde.record_relocations(relas, false),
-            arch,
-            fde.off,
-            fde.len,
-            true,
-        );
-        hash_cfi_record(
-            seed,
-            bytes,
-            fde.record_relocations(relas, true),
-            arch,
-            fde.cie_off,
-            fde.cie_len,
-            false,
-        );
+        for (cie, offset, len) in [(false, fde.off, fde.len), (true, fde.cie_off, fde.cie_len)] {
+            let visit = |rela: &Rela| {
+                if !cie && rela.r_offset == u64::from(offset) + 8 {
+                    // fde_index attributed the record by this symbol's section.
+                    let symbol = obj.symbols.get(rela.sym() as usize)?;
+                    return Some(symbol.st_value.wrapping_add(rela.r_addend as u64));
+                }
+                let target = relocation_target(context, file, obj, rela)?;
+                let Target::Section(target_section, offset) = target else {
+                    targets.push(target);
+                    return Some(0);
+                };
+                let own = target_section.file() == file
+                    && match lsda {
+                        Some(lsda) => lsda == target_section.section(),
+                        None => !cie && find_lsda && is_exception_table(target_section.section()),
+                    };
+                if own {
+                    lsda = Some(target_section.section());
+                    targets.push(Target::Lsda(offset));
+                } else if !named && lsda.is_some() && is_exception_table(target_section.section()) {
+                    return None; // FDEs pointing into several exception tables
+                } else {
+                    targets.push(target);
+                }
+                Some(0)
+            };
+            let relas = fde.record_relocations(relas, cie);
+            hash_cfi_record(seed, bytes, relas, context.arch, offset, len, !cie, visit)?;
+        }
     }
-    Some(())
+    Some(lsda)
 }
 
 pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) -> Option<Cand> {
@@ -720,19 +771,29 @@ pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) 
         None if name == b".text" && *has_bare_lsda => return None,
         None => None,
     };
-    let mut seed = h(0xB0_1D, 0);
-    // Executable and data candidates land in different output sections and
-    // must never share a class.
-    seed = h(seed, section_header.sh_flags & SHF_EXECINSTR);
-    let mut targets = Vec::new();
-    for stream in [Some(input), lsda].into_iter().flatten() {
-        hash_relocation_stream(relocations, file, obj, stream, &mut seed, &mut targets)?;
-    }
     let fdes = context.fde_indexes[file.index()]
         .as_ref()?
         .get(input)
         .to_vec();
-    hash_cfi(obj, &fdes, relocations.arch, &mut seed)?;
+    let mut seed = h(0xB0_1D, 0);
+    // Executable and data candidates land in different output sections and
+    // must never share a class.
+    seed = h(seed, section_header.sh_flags & SHF_EXECINSTR);
+    let mut targets = Vec::with_capacity(obj.relocation_count(input.index()));
+    hash_relocation_stream(relocations, file, obj, input, &mut seed, &mut targets)?;
+    let find_lsda = !lsdas.is_empty() || *has_bare_lsda;
+    let lsda = hash_cfi(
+        relocations,
+        section,
+        lsda,
+        find_lsda,
+        &fdes,
+        &mut seed,
+        &mut targets,
+    )?;
+    if let Some(lsda) = lsda {
+        hash_relocation_stream(relocations, file, obj, lsda, &mut seed, &mut targets)?;
+    }
     // Bucket by static relocation identities too, so many equal instruction
     // streams calling distinct external symbols do not require pairwise scans.
     for target in &targets {
@@ -740,6 +801,7 @@ pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) 
             seed,
             match *target {
                 Target::Cand(_, offset) => h(1, offset),
+                Target::Lsda(offset) => h(7, offset),
                 Target::Absolute(value, addend) => h(h(2, value), addend),
                 Target::Global(id, addend) => h(h(3, id as u64), addend),
                 Target::Section(section, offset) => h(

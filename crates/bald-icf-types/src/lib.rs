@@ -58,6 +58,10 @@ pub enum Target {
     /// referencing equal string literals in per-function str1.1 sections
     /// tokenize identically.
     Merge(InputSectionId, u64, u64),
+    /// An unwind record's reference into the candidate's own LSDA, by
+    /// offset: each function's `.gcc_except_table.<suffix>` is a distinct
+    /// section, whose contents join the identity separately.
+    Lsda(u64),
 }
 
 pub struct Cand {
@@ -74,7 +78,9 @@ pub struct Cand {
     pub fdes: Vec<FdeRef>,
     /// Masked-content + structure digest (round-0 class seed).
     pub seed: u64,
-    /// One entry per relocation: the function's, then the LSDA's.
+    /// One entry per relocation: the function's, then each FDE's and its
+    /// CIE's but pc_begin (the LSDA pointer, the personality), then the
+    /// LSDA's.
     pub targets: Vec<Target>,
 }
 

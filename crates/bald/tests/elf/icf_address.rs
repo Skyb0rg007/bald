@@ -221,3 +221,134 @@ cie: .long 16, 0; .byte 1; .asciz \"zR\"; .byte 1, 0x78, 16, 1, 0x1b, 0, 0, 0
         assert_eq!(run(&exe).status.code(), Some(1), "{assembler}");
     }
 }
+
+/// Assemble `asm` with clang and link it under `--icf=all` with a caller
+/// comparing the addresses of `f1` and `f2`; the exit code is 1 if they
+/// share one.
+fn fold_pair(t: &TestDir, name: &str, asm: &str) -> Option<i32> {
+    let src = write_file(t, &format!("{name}.s"), asm);
+    let obj = t.path(&format!("{name}.o"));
+    output_ok(
+        Command::new("clang")
+            .arg("-c")
+            .arg("-o")
+            .arg(&obj)
+            .arg(&src),
+        "clang",
+    );
+    let user = clang(t, &format!("{name}-user"), VOID_PAIR_USER, &[]);
+    let exe = link(t, &format!("{name}.out"), &["--icf=all"], &[&obj, &user]);
+    run(&exe).status.code()
+}
+
+/// `f1` and `f2`, identical code in the `text` sections, with FDEs naming
+/// `personality` and `lsda`; `tables` defines the LSDAs.
+fn eh_pair(personality: [&str; 2], lsda: [&str; 2], text: [&str; 2], tables: &str) -> String {
+    let mut asm = String::new();
+    for i in 0..2 {
+        asm += &format!(
+            ".section {text},\"ax\",@progbits
+.globl f{n}
+f{n}:
+  .cfi_startproc
+  .cfi_personality 0x3, {personality}
+  .cfi_lsda 0x3, {lsda}
+  movl $7, %eax
+  ret
+  .cfi_endproc
+",
+            text = text[i],
+            n = i + 1,
+            personality = personality[i],
+            lsda = lsda[i],
+        );
+    }
+    asm + ".section .text.pers,\"ax\",@progbits
+.globl pers1, pers2
+pers1: ret
+pers2: nop
+  ret
+" + tables
+}
+
+#[test]
+fn icf_compares_what_unwind_records_point_at() {
+    if !x86_64_host() || !have("clang") {
+        return;
+    }
+    // FDEs equal byte for byte, but for the LSDA or personality they name:
+    // lld and Mold keep such functions apart, as must every linker that
+    // would otherwise run one function's catch clauses for the other.
+    let t = TestDir::new();
+    let shared = ".section .rodata.lsda,\"a\",@progbits
+lsda: .quad 1
+lsda8: .quad 2
+";
+    let text = [".text.f1", ".text.f2"];
+    let offset = eh_pair(["pers1"; 2], ["lsda", "lsda8"], text, shared);
+    assert_eq!(fold_pair(&t, "offset", &offset), Some(0));
+    let personality = eh_pair(["pers1", "pers2"], ["lsda"; 2], text, shared);
+    assert_eq!(fold_pair(&t, "personality", &personality), Some(0));
+    let same = eh_pair(["pers1"; 2], ["lsda"; 2], text, shared);
+    assert_eq!(fold_pair(&t, "same", &same), Some(1));
+    // GCC's cold part `.text.unlikely.<name>` points into the hot part's
+    // `.gcc_except_table.<name>`: equal tables fold, unequal ones do not.
+    let cold = |second: u64| {
+        eh_pair(
+            ["pers1"; 2],
+            ["lsda1b", "lsda2b"],
+            [".text.unlikely.f1", ".text.unlikely.f2"],
+            &format!(
+                ".section .gcc_except_table.f1,\"a\",@progbits
+.quad 1
+lsda1b: .quad 2
+.section .gcc_except_table.f2,\"a\",@progbits
+.quad 1
+lsda2b: .quad {second}
+"
+            ),
+        )
+    };
+    assert_eq!(fold_pair(&t, "cold-equal", &cold(2)), Some(1));
+    assert_eq!(fold_pair(&t, "cold-unequal", &cold(3)), Some(0));
+}
+
+#[test]
+fn icf_pairs_fdes_by_their_position_in_the_function() {
+    if !x86_64_host() || !have("clang") {
+        return;
+    }
+    // Both sections hold two functions with the same two FDEs, but in f2's
+    // the one adjusting the CFA covers the second function, not the first.
+    let t = TestDir::new();
+    let asm = ".section .text.f1,\"ax\",@progbits
+.globl f1
+f1: .cfi_startproc
+  push %rbp
+  .cfi_adjust_cfa_offset 8
+  pop %rbp
+  ret
+  .cfi_endproc
+f1b: .cfi_startproc
+  push %rbp
+  pop %rbp
+  ret
+  .cfi_endproc
+.section .text.f2,\"ax\",@progbits
+.subsection 1
+f2b: .cfi_startproc
+  push %rbp
+  .cfi_adjust_cfa_offset 8
+  pop %rbp
+  ret
+  .cfi_endproc
+.subsection 0
+.globl f2
+f2: .cfi_startproc
+  push %rbp
+  pop %rbp
+  ret
+  .cfi_endproc
+";
+    assert_eq!(fold_pair(&t, "order", asm), Some(0));
+}
