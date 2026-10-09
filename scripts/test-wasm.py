@@ -1200,6 +1200,25 @@ helper:
         run(linker, '-r', *flags, *objects, '-o', out)
         return out
 
+    def test_partial_concatenates_debug_sections(self):
+        # Like wasm-ld -r, one output section per custom-section name, with
+        # section-relative offsets rebased into it.
+        a = self.obj('dwarf_a', 'int helper(int x){ int y = x + 1; return y; }', '-g')
+        b = self.obj('dwarf_b', 'int helper(int); int result(void){ return helper(41); }', '-g')
+        for linker in [BINARY, LLD]:
+            partial = self.partial([a, b], linker=linker)
+            names = [payload[read_leb(payload, 0)[1]:sum(read_leb(payload, 0))].decode()
+                     for kind, payload in wasm_sections(partial.read_bytes()) if kind == 0]
+            self.assertEqual(names.count('.debug_info'), 1, (linker, names))
+            self.assertEqual(names.count('reloc..debug_info'), 1, (linker, names))
+            self.assertIn('No errors.', run('llvm-dwarfdump', '--verify', partial, ok=False).stdout, linker)
+            units = run('llvm-dwarfdump', '--debug-info', partial).stdout
+            self.assertEqual(units.count('DW_TAG_compile_unit'), 2, linker)
+            self.assertIn('"result"', units)
+            final = self.link([partial], '--export=result', linker=linker)
+            self.assertEqual(self.execute(final, 'e.result()'), 42)
+            self.assertIn('No errors.', run('llvm-dwarfdump', '--verify', final, ok=False).stdout, linker)
+
     def test_partial_link_chains_and_late_resolution(self):
         caller = self.obj('caller', 'extern int helper(int); extern int data; int result(void) { return helper(data); }', '-g')
         helper = self.obj('helper', 'int helper(int n) { return n*2; }', '-g')

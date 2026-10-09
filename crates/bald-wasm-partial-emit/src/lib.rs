@@ -273,20 +273,60 @@ pub fn emit(
         }
         out.relocated(11, "DATA", &p, rels);
     }
-    let mut custom_ids = HashMap::new();
+    // Like wasm-ld, concatenate same-named custom sections in input order,
+    // so DWARF consumers see one .debug_info. Section-relative relocations
+    // then add the input section's offset within its output section.
+    let mut customs: Vec<(&str, Vec<u8>, Vec<Reloc>)> = vec![];
+    let mut custom_slots = HashMap::new();
+    let mut custom_bases = HashMap::new();
     for &(oi, object) in &live {
         for custom in &object.custom {
             if custom.chunk.discarded || !opts.keep_custom(&custom.name) {
                 continue;
             }
-            let (bytes, relocs) = patcher.patch(oi, &custom.chunk, None, true)?;
-            let index = out.custom(&custom.name, &bytes);
-            custom_ids.insert((oi, custom.section), index);
-            if !relocs.is_empty() {
-                out.relocations.push((index, custom.name.clone(), relocs));
+            let (bytes, mut relocs) = patcher.patch(oi, &custom.chunk, None, true)?;
+            let slot = *custom_slots.entry(custom.name.as_str()).or_insert_with(|| {
+                customs.push((custom.name.as_str(), vec![], vec![]));
+                customs.len() - 1
+            });
+            let (_, payload, rels) = &mut customs[slot];
+            custom_bases.insert((oi, custom.section), (slot, payload.len()));
+            for r in &mut relocs {
+                r.offset += payload.len();
+            }
+            payload.extend_from_slice(&bytes);
+            rels.extend(relocs);
+        }
+    }
+    let mut section_bases = HashMap::new();
+    for &(oi, object) in &live {
+        for (si, s) in object.symbols.iter().enumerate() {
+            if s.kind == 3
+                && let Some(&id) = symbol_ids.get(&(oi, si))
+                && let Some(&(_, base)) = custom_bases.get(&(oi, s.index as usize))
+            {
+                section_bases.insert(id, base as i64);
             }
         }
     }
+    let mut slot_ids = vec![];
+    for (label, mut payload, mut relocs) in customs {
+        for r in relocs.iter_mut().filter(|r| r.kind == 9) {
+            r.addend += section_bases.get(&r.index).copied().unwrap_or(0);
+            // DWARF readers use the stored offset, as wasm-ld writes it.
+            let field = &mut payload[r.offset..r.offset + r.width()];
+            r.write_value(field, u64::try_from(r.addend)?)?;
+        }
+        let index = out.custom(label, &payload);
+        slot_ids.push(index);
+        if !relocs.is_empty() {
+            out.relocations.push((index, label.to_owned(), relocs));
+        }
+    }
+    let custom_ids: HashMap<_, _> = custom_bases
+        .into_iter()
+        .map(|(key, (slot, _))| (key, slot_ids[slot]))
+        .collect();
     let mut linking = vec![];
     uint(&mut linking, 2);
     p.clear();
