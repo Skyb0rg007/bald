@@ -32,6 +32,25 @@ pub fn gnu_hash(name: &[u8]) -> u32 {
     h
 }
 
+/// [`elf_hash`] of the NUL-terminated name at the start of `bytes`.
+pub fn elf_hash_cstr(bytes: &[u8]) -> u32 {
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    elf_hash(&bytes[..end])
+}
+
+/// [`gnu_hash`] of the NUL-terminated name at the start of `bytes`, in the
+/// one pass that also finds its end.
+pub fn gnu_hash_cstr(bytes: &[u8]) -> u32 {
+    let mut h: u32 = 5381;
+    for &b in bytes {
+        if b == 0 {
+            break;
+        }
+        h = h.wrapping_mul(33).wrapping_add(u32::from(b));
+    }
+    h
+}
+
 /// `.gnu.hash`'s second bloom-filter bit is the hash shifted right by this,
 /// as lld writes it.
 pub const GNU_HASH_SHIFT2: u32 = 26;
@@ -125,5 +144,6 @@ mod hash_tests {
             }
         }
         assert_eq!(super::gnu_hash(b"printf"), 0x156b_2bb8);
+        assert_eq!(super::gnu_hash_cstr(b"printf\0junk"), 0x156b_2bb8);
     }
 }

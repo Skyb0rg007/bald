@@ -6,7 +6,7 @@
 //! stable-sorts it that way; this does the same once every positional
 //! table over `.dynsym` exists, and keeps them all in step.
 
-use bald_elf_hash::{GnuHashShape, gnu_hash};
+use bald_elf_hash::{GnuHashShape, elf_hash_cstr, gnu_hash_cstr};
 use bald_input_types::{DynamicSymbolId, GlobalId};
 use bald_layout_types::{CopyAlias, DynStringOffset, DynamicSymbolHash, DynsymMap};
 
@@ -28,9 +28,11 @@ pub struct DynsymTables<'a> {
     pub symoffset: DynamicSymbolId,
 }
 
-/// Number the copy aliases after the globals and, when `gnu_hash` is
+/// Number the copy aliases after the globals and, when `.gnu.hash` is
 /// emitted with more than one bucket, stable-sort the hashed tail by bucket.
-pub fn order(tables: DynsymTables<'_>, gnu_hash_emitted: bool) {
+/// Sorting hashes every name, so it leaves `hashes` filled for the hash
+/// tables' writer (the SysV hash only if `.hash` is emitted too).
+pub fn order(tables: DynsymTables<'_>, gnu_hash_emitted: bool, sysv_hash_emitted: bool) {
     let DynsymTables {
         dynstr,
         dynsyms,
@@ -51,26 +53,44 @@ pub fn order(tables: DynsymTables<'_>, gnu_hash_emitted: bool) {
     if !gnu_hash_emitted || shape.nbucket == 1 {
         return;
     }
-    let name_hash = |offset: DynStringOffset| {
-        let name = &dynstr[offset.index()..];
-        gnu_hash(&name[..name.iter().position(|&b| b == 0).unwrap_or(name.len())])
-    };
-    let hash = |position: usize| {
-        if let Some(hash) = hashes.get(first + position) {
-            hash.gnu
-        } else if position < globals - first {
-            name_hash(name_offsets[first + position])
-        } else {
-            name_hash(aliases[position - (globals - first)].name)
-        }
-    };
-    let mut entries: Vec<(u32, u32)> = (0..hashed)
-        .map(|position| (hash(position) % shape.nbucket, position as u32))
+    if hashes.is_empty() {
+        let name_hashes = |offset: DynStringOffset| {
+            let name = &dynstr[offset.index()..];
+            DynamicSymbolHash::from((
+                if sysv_hash_emitted {
+                    elf_hash_cstr(name)
+                } else {
+                    0
+                },
+                gnu_hash_cstr(name),
+            ))
+        };
+        *hashes = (name_offsets.iter().copied())
+            .chain(aliases.iter().map(|alias| alias.name))
+            .map(name_hashes)
+            .collect();
+    }
+    let buckets: Vec<u32> = (0..hashed)
+        .map(|position| hashes[first + position].gnu % shape.nbucket)
         .collect();
-    if entries.is_sorted_by_key(|&(bucket, _)| bucket) {
+    if buckets.is_sorted() {
         return;
     }
-    entries.sort_by_key(|&(bucket, _)| bucket);
+    // A counting sort by bucket: stable, and linear where a comparison
+    // sort of a large export table cost more than the rest of this pass.
+    let mut starts = vec![0u32; shape.nbucket as usize + 1];
+    for &bucket in &buckets {
+        starts[bucket as usize + 1] += 1;
+    }
+    for bucket in 0..shape.nbucket as usize {
+        starts[bucket + 1] += starts[bucket];
+    }
+    let mut entries = vec![0u32; hashed];
+    for (position, &bucket) in buckets.iter().enumerate() {
+        let slot = &mut starts[bucket as usize];
+        entries[*slot as usize] = position as u32;
+        *slot += 1;
+    }
 
     let tail_globals = globals - first;
     let old_globals = dynsyms.split_off(first);
@@ -87,7 +107,7 @@ pub fn order(tables: DynsymTables<'_>, gnu_hash_emitted: bool) {
     };
     let old_aliases = aliases.to_vec();
     let mut next_alias = 0;
-    for (k, &(_, position)) in entries.iter().enumerate() {
+    for (k, &position) in entries.iter().enumerate() {
         let position = position as usize;
         let index = DynamicSymbolId::from_usize_unchecked(first + 1 + k);
         if position < tail_globals {

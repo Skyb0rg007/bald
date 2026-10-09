@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use bald_elf::Arch;
 use bald_elf_abi::Sym;
 use bald_elf_abi::{Verdaux, Verdef, Vernaux, Verneed};
-use bald_elf_hash::{GNU_HASH_SHIFT2, GnuHashShape, elf_hash, gnu_hash};
+use bald_elf_hash::{GNU_HASH_SHIFT2, GnuHashShape, elf_hash, gnu_hash_cstr};
 use bald_input_types::DynamicSymbolId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynamicSymbolHash, VerDef, VerNeed};
@@ -135,7 +135,14 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
         out[bucket_off..chain_off].fill(0);
         let hash_of = |k: usize| -> Result<u32> {
             if layout.dynsym_hashes.is_empty() {
-                Ok(gnu_hash(dynstr_name(dynsyms[symoffset_usize + k].st_name)?))
+                let name = usize::try_from(dynsyms[symoffset_usize + k].st_name)
+                    .context("dynamic-string offset exceeds usize")?;
+                Ok(gnu_hash_cstr(
+                    layout
+                        .dynstr
+                        .get(name..)
+                        .context("dynamic-string offset is outside .dynstr")?,
+                ))
             } else {
                 let hash_index = symoffset_usize
                     .checked_add(k)

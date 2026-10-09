@@ -199,6 +199,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             symoffset: gnu_hash_symoffset,
         },
         options.hash_style != bald_args_elf::HashStyle::Sysv,
+        options.hash_style != bald_args_elf::HashStyle::Gnu,
     );
     bald_layout_dyn_copies::allocate(
         &mut imports.copies,
