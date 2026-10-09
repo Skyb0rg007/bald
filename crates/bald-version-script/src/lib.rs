@@ -105,6 +105,8 @@ pub struct VersionScript {
     /// Exact `local:` names (hidden). Same purpose for the local phase.
     exact_local: FxHashSet<Vec<u8>>,
     has_cpp: bool,
+    /// `--default-symver`'s node: the version of globals no node matches.
+    default_node: Option<usize>,
     memo: GlobalMemo,
 }
 
@@ -199,6 +201,7 @@ impl VersionScript {
             exact_global,
             exact_local,
             has_cpp,
+            default_node: None,
             memo: GlobalMemo::default(),
         })
     }
@@ -334,7 +337,16 @@ impl VersionScript {
         }
         // Matched nothing: default is to export (ld keeps unmatched globals
         // visible unless a `local: *` says otherwise).
-        Some(ExportVersion::Base)
+        Some(
+            self.default_node
+                .map_or(ExportVersion::Base, ExportVersion::Node),
+        )
+    }
+
+    /// `--default-symver`: globals no node matches take node `index`'s
+    /// version instead of the base version, as GNU ld gives them the soname.
+    pub fn set_default_node(&mut self, index: usize) {
+        self.default_node = Some(index);
     }
 }
 

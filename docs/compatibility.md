@@ -181,8 +181,9 @@ their own sections below.
 - Symbol versioning: verneed/`.gnu.version` imports; `.symver` definitions
   (`@@` default and `@` non-default) exported under the base name with correct
   versym/verdef; `--version-script` (filtering and verdef); linker-script
-  `VERSION { ... }`. `--default-symver` versions every unversioned export
-  with the soname. As in GNU ld, a version script reaches a `.symver` name
+  `VERSION { ... }`. `--default-symver` versions every export the version
+  script leaves unversioned with the soname (the script still hides what it
+  hides). As in GNU ld, a version script reaches a `.symver` name
   only through the node it names: that node's `global:` patterns keep it and
   its `local:` patterns hide it, while `local: *` elsewhere does not (lld also
   never hides a `@@` default). `--no-undefined-version` counts `name@VER` and

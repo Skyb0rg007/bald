@@ -149,3 +149,24 @@ fn unresolved_versioned_references_are_errors_even_when_weak() {
         "{stderr}"
     );
 }
+
+#[test]
+fn default_symver_versions_only_what_the_script_leaves_unversioned() {
+    if !versioning_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let source = "int foo(void) { return 1; }\nint bar(void) { return 2; }\n";
+    let flags = ["-Wl,--default-symver", "-Wl,-soname,libx.so"];
+    // The script's `local: *` still hides bar; the soname is not a `global: *`.
+    let script = "V1 { global: foo; local: *; };\n";
+    assert_eq!(
+        link_versioned(&t, "hidden.c", source, script, &flags).unwrap(),
+        "GLOBAL foo@@V1"
+    );
+    let script = "V1 { global: foo; };\n";
+    assert_eq!(
+        link_versioned(&t, "open.c", source, script, &flags).unwrap(),
+        "GLOBAL bar@@libx.so\nGLOBAL foo@@V1"
+    );
+}
