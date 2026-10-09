@@ -110,10 +110,15 @@ impl RelocScan for Arm {
                 s.not_absolute(rtype_name)?;
                 out.call(s);
             }
-            // Short Thumb branches. lld sends a conditional B.W through a
-            // PLT entry; the 16-bit forms are too short to reach one, so a
-            // shared library cannot point them at a preemptible symbol.
-            R_ARM_THM_JUMP19 => s.not_absolute(rtype_name)?,
+            // Short Thumb branches. A conditional B.W goes through a PLT
+            // entry (its Thumb stub) to an import or a preemptible export,
+            // as in GNU ld and lld; the 16-bit forms are too short to reach
+            // one, so a shared library cannot point them at a preemptible
+            // symbol.
+            R_ARM_THM_JUMP19 => {
+                s.not_absolute(rtype_name)?;
+                out.call(s);
+            }
             R_ARM_THM_JUMP11 | R_ARM_THM_JUMP8 => s.not_preemptible(rtype_name)?,
             // GOT-relative loads of an address. TARGET2 is GOT_PREL on
             // Linux: the typeinfo pointers of `.ARM.extab`.

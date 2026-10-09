@@ -1240,7 +1240,9 @@ including for `-r` and `--emit-relocs`.
 - **Interworking.** Calls become BL or BLX to match the target state. State-
   changing B/B.W and branches beyond ±16 MiB go through 16-byte thunks (Thumb
   and ARM entries) in islands planned like aarch64's. Calls to undefined weak
-  symbols become NOPs.
+  symbols become NOPs. A conditional Thumb B.W (`THM_JUMP19`) to an import or
+  a preemptible export goes to the PLT entry's Thumb stub, as in GNU ld and
+  lld (it has no thunk, so the stub must be within ±1 MiB).
 - **PLT/GOT.** GNU ld's 20-byte PLT0 and 16-byte entries (Thumb `bx pc` stub
   plus three ARM instructions; the ARM entry is the canonical address).
   `.got.plt` reserves three words; lazy slots point at PLT0;

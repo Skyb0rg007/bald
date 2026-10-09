@@ -842,6 +842,38 @@ fn cortex_a8_erratum_branches_go_through_stubs_on_armv7a() {
     }
 }
 
+/// A conditional Thumb B.W in a shared library to a preemptible function
+/// goes through the function's PLT entry (its Thumb stub), as GNU ld and
+/// lld send it, so the program's own definition interposes; the Cortex-A8
+/// scan measures the same destination. Here the branch ends a page whose
+/// start holds the library's own `g`, so a direct branch would also be an
+/// erratum site the scan had missed.
+#[test]
+fn conditional_thumb_branches_to_preemptible_functions_use_the_plt() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "a8lib.s",
+        "\t.syntax unified\n\t.arch armv7-a\n\t.thumb\n\t.text\n\t.balign 4096\n\
+         \t.globl g\n\t.type g, %function\n\t.thumb_func\ng:\tmovs r0, #42\n\tbx lr\n\
+         \t.globl entry\n\t.type entry, %function\n\t.thumb_func\n\
+         entry:\tcmp r0, r0\n\tb.w 1f\n\t.org 0xffa\n1:\tmov.w r1, #1\n\tbeq.w g\n\tbx lr\n",
+    );
+    t.write(
+        "a8main.c",
+        "#include <stdio.h>\nint g(void) { return 7; }\nint entry(void);\n\
+         int main(void) { printf(\"%d\\n\", entry()); return 0; }\n",
+    );
+    t.tool("as", &["a8lib.s", "-o", "a8lib.o"]);
+    for fix in ["--fix-cortex-a8", "--no-fix-cortex-a8"] {
+        let flag = format!("-Wl,{fix}");
+        t.cc(&["-shared", &flag, "a8lib.o", "-o", "liba8.so"]);
+        t.cc(&["a8main.c", "-L.", "-la8", "-o", "a8main"]);
+        t.expect("a8main", "7\n");
+    }
+}
+
 #[test]
 fn vfp11_and_stm32l4xx_fixes_move_their_sites_to_veneers() {
     let Some(t) = setup() else {

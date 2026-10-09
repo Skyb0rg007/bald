@@ -643,7 +643,9 @@ fn scan_file_a8(file: usize, obj: FileRef, layout: ErrataLayout<'_, '_>) -> Resu
                     {
                         value = entry;
                     }
-                    if rtype == R_ARM_THM_JUMP24
+                    // Thumb branches enter a PLT entry through its Thumb
+                    // stub, as the writer sends them.
+                    if matches!(rtype, R_ARM_THM_JUMP24 | R_ARM_THM_JUMP19)
                         && layout
                             .plt
                             .is_some_and(|(at, size)| value.wrapping_sub(at) < size)

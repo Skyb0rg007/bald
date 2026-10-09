@@ -233,15 +233,18 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
     // A call to a preemptible export of this library goes through its PLT
     // entry; the addend keeps the assembler's pipeline bias. So does an
     // unwind table's reference to its personality routine.
+    // A conditional Thumb B.W reaches a PLT entry too, through its Thumb
+    // stub, but has no thunk.
+    let plt_branch = branch || rtype == bald_elf_arm::R_ARM_THM_JUMP19;
     let mut s = symbol;
-    if (branch || rtype == bald_elf_arm::R_ARM_PREL31)
+    if (plt_branch || rtype == bald_elf_arm::R_ARM_PREL31)
         && let Some(dynamic) = shared_dyn
         && let Some(global) = global
         && let Some(address) = dynamic.preemptible_plt(layout.outsecs, global)
     {
         s = address as i64;
     }
-    let plt_entry = branch
+    let plt_entry = plt_branch
         && layout
             .dynamic
             .as_ref()

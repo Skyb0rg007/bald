@@ -207,11 +207,13 @@ pub fn apply<const BE: bool>(
                 R_ARM_THM_JUMP11 => 12,
                 _ => 21,
             };
+            // A PLT entry is entered through its Thumb stub.
+            let s = if input.plt_entry { s - 4 } else { s };
             let v = s + a - p;
             if !fits(v, bits) {
                 return Err(err("is out of range"));
             }
-            if !input.thumb_target && !input.undef_weak {
+            if !input.thumb_target && !input.plt_entry && !input.undef_weak {
                 return Err(err("branches to ARM code, which a Thumb B cannot reach"));
             }
             put(dst, v);
