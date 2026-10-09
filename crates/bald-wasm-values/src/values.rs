@@ -95,7 +95,7 @@ impl TableIndices {
             )
         }
     }
-    fn get(&self, function: u64) -> Option<&u64> {
+    pub fn get(&self, function: u64) -> Option<&u64> {
         match self {
             Self::Dense(entries) => entries.get(function),
             Self::Sparse(entries) => entries.get(&function),

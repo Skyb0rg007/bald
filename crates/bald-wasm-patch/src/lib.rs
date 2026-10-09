@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use bald_wasm_compress::compress::locations::Locations;
 use bald_wasm_object::object::Chunk;
 pub struct Patcher<'ctx, 'a, R, S> {
@@ -104,15 +104,19 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                 value = u64::from(got[&target.unwrap()]);
             }
             if matches!(r.kind, 1 | 2 | 12 | 18 | 19 | 24) {
-                value = if is_stub(value) {
-                    0
-                } else {
-                    table_ids[&value]
-                        - if matches!(r.kind, 12 | 24) {
-                            opts.table_base
-                        } else {
-                            0
-                        }
+                // wasm-ld 18 assigns table slots only from code and data
+                // relocations and writes 0 for a function without one.
+                value = match table_ids.get(value) {
+                    Some(&index) if !is_stub(value) => {
+                        index
+                            - if matches!(r.kind, 12 | 24) {
+                                opts.table_base
+                            } else {
+                                0
+                            }
+                    }
+                    None if !debug && !is_stub(value) => bail!("missing function table index"),
+                    _ => 0,
                 };
             }
             if matches!(r.kind, 3..=5 | 9 | 11 | 14..=17 | 21 | 23 | 25)

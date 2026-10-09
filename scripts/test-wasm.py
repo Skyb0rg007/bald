@@ -3043,6 +3043,21 @@ counter:
             self.assertNotIn(b'.debug_info', out.read_bytes())
             self.assertEqual(self.execute(out, 'e.result()'), 42)
 
+    def custom_sections(self, path):
+        """Return ``{name: payload}`` for the custom sections of ``path``."""
+        result = {}
+        for kind, payload in wasm_sections(path.read_bytes()):
+            if kind == 0:
+                size, pos = read_leb(payload, 0)
+                result[payload[pos:pos+size].decode()] = payload[pos+size:]
+        return result
+
+    def assembled(self, name, source, *flags):
+        path = self.dir/(name+'.s')
+        path.write_text(source)
+        run(CLANG, '--target=wasm32', *flags, '-c', path, '-o', path.with_suffix('.o'))
+        return path.with_suffix('.o')
+
     def test_negative_memory_address_offsets(self):
         # -O2 folds the index bias into `i32.const arr-1200`, and the data
         # pointer below is below address 0. Like wasm-ld, signed and
@@ -3056,6 +3071,47 @@ counter:
                 out = self.link([obj], '--export=get', '--export=via', *(['-mwasm64'] if wide else []), linker=linker)
                 self.assertEqual(self.execute(out, '[e.get(300),e.get(302),e.via(350),e.via(351)]'),
                                  [1, 3, 1, 2], (wide, linker))
+
+    def test_table_index_relocation_in_custom_section(self):
+        # A table-index relocation outside code and data does not give a
+        # function a table slot; wasm-ld 18 writes 0 there.
+        obj = self.assembled('custom_table_index', '''
+.functype f () -> (i32)
+.section .text.f,"",@
+.globl f
+.type f,@function
+f:
+.functype f () -> (i32)
+i32.const 42
+end_function
+.section .text.result,"",@
+.globl result
+.type result,@function
+result:
+.functype result () -> (i32)
+call f
+end_function
+.section .custom_section.mysec,"",@
+.int32 f
+.int32 f@FUNCINDEX
+''')
+        # The assembler emits FUNCTION_OFFSET_I32 for `.int32 f`; turn it
+        # into TABLE_INDEX_I32 (kind 2), as other producers can emit.
+        data = obj.read_bytes()
+        patched = data[:8]
+        for kind, payload in wasm_sections(data):
+            if kind == 0 and payload.startswith(blob(b'reloc.mysec')):
+                _, pos = read_leb(payload, len(blob(b'reloc.mysec')))
+                count, pos = read_leb(payload, pos)
+                # Type 8, offset 0, symbol 0, addend 0; kind 2 has no addend.
+                self.assertEqual((count, payload[pos:pos+4]), (2, b'\x08\0\0\0'))
+                payload = payload[:pos] + b'\x02\0\0' + payload[pos+4:]
+            patched += section(kind, payload)
+        obj.write_bytes(patched)
+        for linker in [BINARY, LLD]:
+            out = self.link([obj], '--export=result', linker=linker)
+            self.assertEqual(self.execute(out, 'e.result()'), 42)
+            self.assertEqual(self.custom_sections(out)['mysec'], bytes(8), linker)
 
     def test_tls_in_unshared_memory(self):
         a = self.obj('a', '_Thread_local int value=21; int result(void) { return value*2; }', '-matomics', '-mbulk-memory', '-ftls-model=local-exec')
