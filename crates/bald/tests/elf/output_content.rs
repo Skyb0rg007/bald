@@ -610,3 +610,41 @@ fn a_relinked_shared_library_in_use_gets_a_new_file() {
     assert_ne!(link(), first, "a loaded library was overwritten");
     assert_eq!(&loaded[..], &before[..]);
 }
+
+#[test]
+fn strip_all_leaves_out_the_symbol_table_headers() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // GNU ld and lld write no `.symtab`/`.strtab` headers under -s; the
+    // section-name table stays last and is still found.
+    let t = TestDir::new();
+    std::fs::write(t.path("m.c"), "int main(void) { return 3; }\n").unwrap();
+    for flags in [&["-s"][..], &["-s", "-static"], &["-s", "-shared", "-fPIC"]] {
+        let out = t.path("m.out");
+        assert_success(
+            &with_bald("gcc", &t)
+                .args(flags)
+                .arg(t.path("m.c"))
+                .arg("-o")
+                .arg(&out)
+                .output()
+                .unwrap(),
+        );
+        let names: Vec<String> = sections(&out).into_iter().map(|(name, ..)| name).collect();
+        assert!(
+            !names
+                .iter()
+                .any(|name| name == ".symtab" || name == ".strtab"),
+            "{flags:?}: {names:?}"
+        );
+        assert_eq!(
+            names.last().map(String::as_str),
+            Some(".shstrtab"),
+            "{flags:?}"
+        );
+        if !flags.contains(&"-shared") {
+            assert_eq!(Command::new(&out).output().unwrap().status.code(), Some(3));
+        }
+    }
+}

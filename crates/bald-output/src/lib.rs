@@ -7,7 +7,7 @@ use bald_input_cache_state as cache;
 use bald_input_cache_types::SymbolSlot;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SymbolId, SymbolTableId};
-use bald_layout_merge_types::{MergeWritePlan, OutputSection, OutputSectionId};
+use bald_layout_merge_types::MergeWritePlan;
 use bald_layout_placement::{shdr_size, sym_size};
 use bald_layout_types::{Layout, SymtabPlan};
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
@@ -129,38 +129,6 @@ pub struct WriteRequest<'a, 'link> {
     /// fork parent is released: macOS writes back the mapping's dirty pages
     /// when the descriptor closes.
     pub defer_close: bool,
-}
-
-struct SectionNames {
-    bytes: Vec<u8>,
-    offsets: Vec<u32>,
-    symtab: u32,
-    strtab: u32,
-    shstrtab: u32,
-}
-
-fn section_names(outsecs: &[OutputSection], order: &[OutputSectionId]) -> SectionNames {
-    let mut bytes = vec![0];
-    let mut offsets = Vec::with_capacity(outsecs.len());
-    for &i in order {
-        let section = &outsecs[i.index()];
-        offsets.push(bytes.len() as u32);
-        bytes.extend_from_slice(&section.name);
-        bytes.push(0);
-    }
-    let symtab = bytes.len() as u32;
-    bytes.extend_from_slice(b".symtab\0");
-    let strtab = bytes.len() as u32;
-    bytes.extend_from_slice(b".strtab\0");
-    let shstrtab = bytes.len() as u32;
-    bytes.extend_from_slice(b".shstrtab\0");
-    SectionNames {
-        bytes,
-        offsets,
-        symtab,
-        strtab,
-        shstrtab,
-    }
 }
 
 struct SymbolMetadata {
@@ -611,13 +579,20 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
     let streaming_write = route.is_some();
     let ordered_chunk_bytes = route.map(|route| route.ordered_chunk_bytes);
     let giant_write = route.is_some_and(|route| route.giant);
-    let SectionNames {
+    // `-s` drops the static symbol tables' headers too, as GNU ld and lld
+    // do, unless --emit-relocs sections still link to `.symtab`.
+    let symbol_tables = !strip || !layout.relocations.emit_relocs.is_empty();
+    let bald_output_tail::SectionNames {
         bytes: shstrtab,
         offsets: name_offsets,
         symtab: symtab_name,
         strtab: strtab_name,
         shstrtab: shstrtab_name,
-    } = section_names(&layout.sections.outsecs, &layout.sections.order);
+    } = bald_output_tail::section_names(
+        &layout.sections.outsecs,
+        &layout.sections.order,
+        symbol_tables,
+    );
 
     let SymtabPlan {
         local_chunks,
@@ -733,7 +708,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
     } else {
         (
             align_up(shstrtab_off + shstrtab.len() as u64, 8),
-            layout.sections.order.len() as u64 + 4,
+            layout.sections.order.len() as u64 + if symbol_tables { 4 } else { 2 },
         )
     };
     let total_size = if no_shdrs {

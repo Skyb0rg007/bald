@@ -44,8 +44,10 @@ pub struct SectionHeaderPlan<'a> {
     pub no_shdrs: bool,
     pub shstrtab: &'a [u8],
     pub name_offsets: &'a [u32],
-    pub symtab_name: u32,
-    pub strtab_name: u32,
+    /// `.symtab`'s and `.strtab`'s names, or `None` under `-s`, which
+    /// leaves both headers out as GNU ld and lld do.
+    pub symtab_name: Option<u32>,
+    pub strtab_name: Option<u32>,
     pub shstrtab_name: u32,
 }
 
@@ -140,6 +142,50 @@ impl SectionNumbering {
         // `new` proved that output_count + the four mandatory section
         // headers fits u32, so every preceding output index does too.
         index as u32 + 1
+    }
+}
+
+/// `.shstrtab`'s bytes and the offsets of the names the headers use.
+pub struct SectionNames {
+    pub bytes: Vec<u8>,
+    pub offsets: Vec<u32>,
+    pub symtab: Option<u32>,
+    pub strtab: Option<u32>,
+    pub shstrtab: u32,
+}
+
+/// Build `.shstrtab`: each output section's name in header order, then
+/// `.symtab` and `.strtab` when `symbol_tables`, then `.shstrtab`.
+pub fn section_names(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    symbol_tables: bool,
+) -> SectionNames {
+    let mut bytes = vec![0];
+    let mut offsets = Vec::with_capacity(outsecs.len());
+    for &i in order {
+        let section = &outsecs[i.index()];
+        offsets.push(bytes.len() as u32);
+        bytes.extend_from_slice(&section.name);
+        bytes.push(0);
+    }
+    let (symtab, strtab) = if symbol_tables {
+        let symtab = bytes.len() as u32;
+        bytes.extend_from_slice(b".symtab\0");
+        let strtab = bytes.len() as u32;
+        bytes.extend_from_slice(b".strtab\0");
+        (Some(symtab), Some(strtab))
+    } else {
+        (None, None)
+    };
+    let shstrtab = bytes.len() as u32;
+    bytes.extend_from_slice(b".shstrtab\0");
+    SectionNames {
+        bytes,
+        offsets,
+        symtab,
+        strtab,
+        shstrtab,
     }
 }
 
@@ -525,30 +571,32 @@ pub fn write_tail(
             });
         }
         let strtab_shndx = numbering.strtab;
-        shdrs.push(Shdr {
-            sh_name: symtab_name,
-            sh_type: SHT_SYMTAB,
-            sh_flags: 0,
-            sh_addr: 0,
-            sh_offset: symtab_off,
-            sh_size: symtab_size,
-            sh_link: strtab_shndx,
-            sh_info: first_global,
-            sh_addralign: layout.arch.word_size(),
-            sh_entsize: sym_size(layout.arch),
-        });
-        shdrs.push(Shdr {
-            sh_name: strtab_name,
-            sh_type: SHT_STRTAB,
-            sh_flags: 0,
-            sh_addr: 0,
-            sh_offset: strtab_off,
-            sh_size: strtab_size,
-            sh_link: 0,
-            sh_info: 0,
-            sh_addralign: 1,
-            sh_entsize: 0,
-        });
+        if let (Some(symtab_name), Some(strtab_name)) = (symtab_name, strtab_name) {
+            shdrs.push(Shdr {
+                sh_name: symtab_name,
+                sh_type: SHT_SYMTAB,
+                sh_flags: 0,
+                sh_addr: 0,
+                sh_offset: symtab_off,
+                sh_size: symtab_size,
+                sh_link: strtab_shndx,
+                sh_info: first_global,
+                sh_addralign: layout.arch.word_size(),
+                sh_entsize: sym_size(layout.arch),
+            });
+            shdrs.push(Shdr {
+                sh_name: strtab_name,
+                sh_type: SHT_STRTAB,
+                sh_flags: 0,
+                sh_addr: 0,
+                sh_offset: strtab_off,
+                sh_size: strtab_size,
+                sh_link: 0,
+                sh_info: 0,
+                sh_addralign: 1,
+                sh_entsize: 0,
+            });
+        }
         shdrs.push(Shdr {
             sh_name: shstrtab_name,
             sh_type: SHT_STRTAB,
