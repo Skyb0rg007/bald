@@ -421,3 +421,30 @@ fn safeseh_accepts_resources_and_incremental_links() {
         }
     }
 }
+
+/// lld-link's /entry:name, with no `_name` defined, is the one stdcall
+/// `_name@N`, from an object or a library.
+#[test]
+fn an_entry_name_finds_its_stdcall_definition() {
+    if !tools() || !has("llvm-lib") {
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        TARGET,
+        "st.c",
+        "int __stdcall begin(void *peb) { (void)peb; return 42; }\n",
+        &[],
+    );
+    let other = t.cc_flags(TARGET, "x.c", "int x;\n", &[]);
+    let library = t.path("st.lib");
+    run(Command::new("llvm-lib")
+        .arg(format!("/out:{}", library.display()))
+        .arg(&object));
+    for (out, inputs) in [("o.exe", [&object, &other]), ("l.exe", [&other, &library])] {
+        let ours = bald_link(&t, out, &["/entry:begin"], &[inputs[0], inputs[1]]);
+        if let Some(code) = exit_code(&t, &ours) {
+            assert_eq!(code, 42, "{out}");
+        }
+    }
+}

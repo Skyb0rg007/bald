@@ -338,6 +338,16 @@ pub fn load<'link>(
                 continue;
             }
         }
+        // lld-link's /entry:name, with no `_name`, is the one `_name@N`.
+        if pe_args.lld_link
+            && i386
+            && !pe_args.no_entry
+            && requested_entry != "_start"
+            && let Some(stdcall) = stdcall_entry(&entry, &extraction_cache)
+        {
+            entry = stdcall;
+            continue;
+        }
         if !dll && requested_entry == "_start" && !pe_args.driver_wdm {
             // Infer the CRT startup from application definitions, including
             // lazy archive symbols. Do this before discovering more CRT
@@ -534,6 +544,47 @@ fn main_definitions(
                 .is_some_and(|id| cache.definers.get(id).is_some_and(Option::is_some));
     }
     found
+}
+
+/// The only stdcall `entry@N` defined, eagerly or by a library's index,
+/// when `entry` is not: lld-link's findMangle() for an i386 entry.
+fn stdcall_entry(
+    entry: &str,
+    cache: &bald_pe_extract_types::ExtractionCache<'_>,
+) -> Option<String> {
+    let eager = cache.object_slots.iter().flat_map(|&slot| {
+        let object = &cache.objects[&(slot, u64::MAX)];
+        object
+            .symbols
+            .iter()
+            .filter(|symbol| {
+                symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0
+            })
+            .map(|symbol| object.symbol_name(symbol))
+    });
+    let indexed = cache
+        .names
+        .iter()
+        .filter(|&(id, _)| cache.definers.get(id).is_some_and(Option::is_some))
+        .map(|(_, name)| name);
+    // The entry itself, or its stdcall spellings.
+    let mut names: Vec<&[u8]> = eager
+        .chain(indexed)
+        .filter(|name| {
+            name.strip_prefix(entry.as_bytes()).is_some_and(|rest| {
+                rest.is_empty()
+                    || rest
+                        .strip_prefix(b"@")
+                        .is_some_and(|size| !size.is_empty() && size.iter().all(u8::is_ascii_digit))
+            })
+        })
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    match names[..] {
+        [name] if name != entry.as_bytes() => Some(String::from_utf8_lossy(name).into_owned()),
+        _ => None,
+    }
 }
 
 /// lld-link's subsystem for an image without /SUBSYSTEM: a DLL is a GUI

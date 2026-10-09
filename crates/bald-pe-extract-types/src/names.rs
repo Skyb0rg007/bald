@@ -62,6 +62,12 @@ impl<'a> ArchiveNames<'a> {
     pub fn hash(name: &[u8]) -> u64 {
         bald_name_table::hash_slice(name)
     }
+    /// Every interned name with its ID, in no particular order.
+    pub fn iter(&self) -> impl Iterator<Item = (usize, &[u8])> {
+        self.shards
+            .iter()
+            .flat_map(|shard| shard.iter().map(|entry| (entry.id, &*entry.name)))
+    }
     pub fn lookup(&self, name: &[u8]) -> Option<usize> {
         self.lookup_hashed(name, Self::hash(name))
     }
