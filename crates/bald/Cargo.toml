@@ -173,6 +173,10 @@ name = "elf_gc_icf"
 path = "tests/elf/gc_icf.rs"
 
 [[test]]
+name = "elf_icf_address"
+path = "tests/elf/icf_address.rs"
+
+[[test]]
 name = "elf_gc_inputs"
 path = "tests/elf/gc_inputs.rs"
 

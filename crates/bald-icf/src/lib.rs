@@ -10,18 +10,20 @@
 //! relocation metadata and static targets exactly. Refinement only splits
 //! those classes using exact target partition IDs; hashes only route comparisons.
 //!
-//! `safe` folds only sections proven address-insignificant by the
-//! compiler's SHT_LLVM_ADDRSIG table (clang -faddrsig, the default);
-//! objects without the table contribute no folds in safe mode — matching
-//! lld. `all` folds everything identical and may legally change the
-//! observable result of function-pointer equality comparisons; that is
-//! the documented contract of the flag everywhere it exists.
+//! `safe` folds only sections whose address no part of the program can
+//! observe: none of the inputs' SHT_LLVM_ADDRSIG tables (clang -faddrsig,
+//! the default) names a symbol in them, no input without such a table
+//! names one, and none is exported — matching lld. `all` folds identical
+//! code even so, and may legally change the observable result of
+//! function-pointer equality comparisons; that is the documented contract of
+//! the flag everywhere it exists. Read-only data with a significant address
+//! stays unfolded under `all` too, unless `--ignore-data-address-equality`.
 
 use anyhow::{Context, Result};
 use bald_elf::Arch;
 use bald_icf_candidates::{
-    CandidateContext, GlobalTargets, RelocationContext, build_candidate, collect_candidates,
-    fde_index,
+    AddressSignificance, CandidateContext, GlobalTargets, RelocationContext, build_candidate,
+    collect_candidates, fde_index,
 };
 use bald_icf_refine::refine_classes;
 use bald_icf_types::{Cand, Folds, IcfMode};
@@ -29,15 +31,25 @@ use bald_input_types::{FileRef, InputSectionId, SectionFold};
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 
+/// What, beyond the inputs' own address-significance tables, decides which
+/// sections must keep an address of their own.
+pub struct AddressPolicy<'a> {
+    /// --keep-unique: sections that must keep their own address, whatever
+    /// they are identical to.
+    pub keep_unique: &'a rustc_hash::FxHashSet<InputSectionId>,
+    /// Sections defining an exported symbol, whose address another module
+    /// may compare.
+    pub exported: &'a [InputSectionId],
+    pub ignore_data_address_equality: bool,
+}
+
 pub fn compute(
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
     resolution: &Resolution,
     mode: IcfMode,
     arch: Arch,
-    // --keep-unique: sections that must keep their own address, whatever
-    // they are identical to.
-    keep_unique: &rustc_hash::FxHashSet<InputSectionId>,
+    policy: &AddressPolicy<'_>,
 ) -> Result<Folds> {
     if mode == IcfMode::None {
         return Ok(Vec::new());
@@ -47,7 +59,17 @@ pub fn compute(
         .try_fold(0usize, |total, file| total.checked_add(file.sections.len()));
     let candidate_bound = candidate_bound.context("ICF candidate bound overflows usize")?;
     validate_candidate_capacity(candidate_bound)?;
-    let locations = collect_candidates(files, discarded, mode, keep_unique);
+    // `--icf=all --ignore-data-address-equality` lets every address be
+    // shared, so the significance walk would decide nothing.
+    let significant = (mode == IcfMode::Safe || !policy.ignore_data_address_equality)
+        .then(|| AddressSignificance::new(files, resolution, policy.exported));
+    let locations = collect_candidates(
+        files,
+        discarded,
+        mode,
+        policy.keep_unique,
+        significant.as_ref(),
+    );
     if locations.order.len() < 2 {
         return Ok(Vec::new());
     }

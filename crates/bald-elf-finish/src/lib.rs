@@ -299,6 +299,11 @@ pub fn finish_link_expanded<'link>(
                     mode: args.common.icf,
                     relocatable: args.elf.output_kind.is_relocatable(),
                     keep_unique: &args.elf.layout.keep_unique,
+                    ignore_data_address_equality: args.elf.layout.ignore_data_address_equality,
+                    exports_all: args.elf.output_kind.is_shared()
+                        || args.elf.linking.export_dynamic,
+                    version_script: args.elf.dynamic.version_script.as_ref(),
+                    dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
                     print_sections: args.elf.layout.print_icf_sections,
                 },
             },

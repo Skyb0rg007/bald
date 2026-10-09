@@ -200,7 +200,7 @@ where
 /// The loader may resolve an external reference to any of them even when no
 /// input relocation points at the section. Hidden/internal definitions remain
 /// ordinary reachability nodes, including names localized by a version script.
-fn exported_section_roots(
+pub fn exported_section_roots(
     files: &[FileRef],
     resolution: &Resolution,
     version_script: Option<&bald_version_script::VersionScript>,

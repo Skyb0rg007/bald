@@ -806,7 +806,10 @@ fn icf_all_folds_identical_rodata() {
     if !x86_64_host() {
         return;
     }
-    // Identical const tables in different TUs fold under --icf=all.
+    // Identical const tables in different TUs fold under --icf=all. These
+    // objects carry no address-significance table, so every table they name
+    // counts as significant, as in lld: data folds only once
+    // --ignore-data-address-equality allows it.
     let flags = plain_with(&["-O1", "-ffunction-sections", "-fdata-sections"]);
     let mut t = TestDir::new();
     t.compile(
@@ -825,7 +828,7 @@ void _start(void) {{ exit(table_a[2] + table_b[3] + table_x[7] + 27); }}"
         ),
         &flags,
     );
-    let exe = t.link_ok(&["--icf=all"]);
+    let exe = t.link_ok(&["--icf=all", "--ignore-data-address-equality"]);
     assert_eq!(run(&exe).status.code(), Some(42));
     let a = sym_addrs_opt(&exe, &["table_a", "table_b", "table_x"]);
     let table = sole_survivor(&a, &[0, 1], "identical const tables did not fold");

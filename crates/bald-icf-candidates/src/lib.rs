@@ -1,10 +1,13 @@
 use bald_eh_frame_read::{Entry, Format, records_in};
 use bald_elf::{
-    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, STT_SECTION,
+    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_X86_64_UNWIND,
+    STT_SECTION,
 };
 use bald_elf_abi::Rela;
 use bald_icf_relocations::{field, preserved};
-use bald_icf_types::{Cand, CandidateId, FdeRef, IcfMode, Target, h, merge_fragment};
+use bald_icf_types::{
+    Cand, CandidateId, FdeRef, IcfMode, Target, fde_identity_end, h, merge_fragment,
+};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId, SymbolId};
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
@@ -14,29 +17,101 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 
-/// Address-significant section set for one file under `safe`: sections
-/// containing any symbol listed in SHT_LLVM_ADDRSIG. Files WITHOUT the
-/// table return None — every section is treated address-significant.
-fn addrsig_sections(obj: &ObjectFile) -> Option<Vec<bool>> {
+/// Input sections whose address the program may observe, decided for the
+/// whole link as lld's `markAddrsigSymbols` does: every symbol a file's
+/// SHT_LLVM_ADDRSIG table lists, including undefined ones, marks the section
+/// that defines it; a file without the table (GCC, or `-fno-addrsig`) marks
+/// its own sections and every global it names; exported definitions are
+/// marked because another module may compare their addresses.
+pub struct AddressSignificance {
+    starts: Vec<usize>,
+    bits: Vec<AtomicU64>,
+}
+
+impl AddressSignificance {
+    pub fn new(
+        files: &[FileRef<'_>],
+        resolution: &Resolution<'_>,
+        exported: &[InputSectionId],
+    ) -> Self {
+        let mut starts = Vec::with_capacity(files.len());
+        let mut slots = 0usize;
+        for obj in files {
+            starts.push(slots);
+            slots += obj.sections.len();
+        }
+        let significance = Self {
+            starts,
+            bits: (0..slots.div_ceil(64)).map(|_| AtomicU64::new(0)).collect(),
+        };
+        files.par_iter().enumerate().for_each(|(fi, obj)| {
+            let file = FileId::from_usize_unchecked(fi);
+            let mark_symbol = |index: usize| {
+                if index < obj.first_global {
+                    if let Some(section) = obj.sym_real_section(index) {
+                        significance.mark(InputSectionId::new(file, section));
+                    }
+                    return;
+                }
+                let global = resolution.file_globals[fi][index - obj.first_global];
+                if let Definition::Section(reference) = resolution.globals[global.index()].def
+                    && let Some(section) =
+                        files[reference.file.index()].sym_real_section(reference.sym.index())
+                {
+                    significance.mark(InputSectionId::new(reference.file, section));
+                }
+            };
+            match addrsig_symbols(obj) {
+                Some(symbols) => symbols.into_iter().for_each(mark_symbol),
+                None => {
+                    for section in 0..obj.sections.len() {
+                        significance.mark(InputSectionId::from_usize_unchecked(fi, section));
+                    }
+                    (obj.first_global..obj.symbols.len()).for_each(mark_symbol);
+                }
+            }
+        });
+        for &section in exported {
+            significance.mark(section);
+        }
+        significance
+    }
+
+    fn slot(&self, section: InputSectionId) -> usize {
+        self.starts[section.file().index()] + section.section().index()
+    }
+
+    fn mark(&self, section: InputSectionId) {
+        let slot = self.slot(section);
+        self.bits[slot / 64].fetch_or(1 << (slot % 64), Ordering::Relaxed);
+    }
+
+    pub fn contains(&self, section: InputSectionId) -> bool {
+        let slot = self.slot(section);
+        self.bits[slot / 64].load(Ordering::Relaxed) & 1 << (slot % 64) != 0
+    }
+}
+
+/// The symbol indexes in a file's SHT_LLVM_ADDRSIG table; None without a
+/// table, or with one that does not decode (then nothing in the file is
+/// provably address-insignificant).
+fn addrsig_symbols(obj: &ObjectFile) -> Option<Vec<usize>> {
     let (idx, _) = obj
         .sections
         .iter()
         .enumerate()
         .find(|(_, s)| s.sh_type == SHT_LLVM_ADDRSIG)?;
     let data = obj.section_bytes(idx).ok()?;
-    let mut sig = vec![false; obj.sections.len()];
+    let mut symbols = Vec::new();
     let mut pos = 0usize;
     while pos < data.len() {
         // ULEB128 symbol index.
         let v = bald_binary_read::leb128::read_uleb128(data, &mut pos).ok()?;
-        if (v as usize) < obj.symbols.len()
-            && let Some(x) = obj.sym_real_section(v as usize)
-            && x.index() < sig.len()
-        {
-            sig[x.index()] = true;
+        if (v as usize) < obj.symbols.len() {
+            symbols.push(v as usize);
         }
     }
-    Some(sig)
+    Some(symbols)
 }
 
 /// A file's FDEs grouped by the section they describe, in record order.
@@ -68,7 +143,25 @@ pub fn fde_index(obj: &ObjectFile, eh_frames: &[SectionId]) -> Option<FdeIndex> 
         let relocations_sorted = relas
             .windows(2)
             .all(|pair| pair[0].r_offset <= pair[1].r_offset);
-        let mut cies: FxHashMap<u32, u32> = FxHashMap::default(); // off -> len
+        // off -> (len, relocation range)
+        let mut cies: FxHashMap<u32, (u32, (u32, u32))> = FxHashMap::default();
+        // Records come in offset order, so in a sorted table each one's
+        // relocations start where the previous record's search stopped.
+        let mut cursor = 0usize;
+        let mut range = |offset: u32, len: u32| {
+            if !relocations_sorted {
+                return (0, 0);
+            }
+            let (start, end) = (u64::from(offset), u64::from(offset) + u64::from(len));
+            while relas.get(cursor).is_some_and(|rela| rela.r_offset < start) {
+                cursor += 1;
+            }
+            let count = relas[cursor..]
+                .iter()
+                .take_while(|rela| rela.r_offset < end)
+                .count();
+            (cursor as u32, count as u32)
+        };
         for entry in records_in(bytes, obj.big_endian) {
             let record = match entry.ok()? {
                 Entry::Terminator { .. } => break,
@@ -81,18 +174,26 @@ pub fn fde_index(obj: &ObjectFile, eh_frames: &[SectionId]) -> Option<FdeIndex> 
             let pos_u32 = u32::try_from(pos).ok()?;
             let record_len = u32::try_from(record.total_len()).ok()?;
             if record.is_cie() {
-                cies.insert(pos_u32, record_len);
+                cies.insert(pos_u32, (record_len, range(pos_u32, record_len)));
             } else {
                 let cie_off = u32::try_from(record.id_offset())
                     .ok()?
                     .checked_sub(record.id().try_into().ok()?)?;
-                let cie_len = *cies.get(&cie_off)?;
+                let (cie_len, cie_relas) = *cies.get(&cie_off)?;
+                let fde_relas = range(pos_u32, record_len);
                 // pc_begin follows the record's CIE-pointer field.
                 let want = (record.id_offset() + 4) as u64;
-                let r = relas
-                    .binary_search_by_key(&want, |r| r.r_offset)
-                    .ok()
-                    .map(|i| &relas[i])?;
+                let r = if relocations_sorted {
+                    let (first, count) = fde_relas;
+                    relas[first as usize..(first + count) as usize]
+                        .iter()
+                        .find(|r| r.r_offset == want)?
+                } else {
+                    relas
+                        .binary_search_by_key(&want, |r| r.r_offset)
+                        .ok()
+                        .map(|i| &relas[i])?
+                };
                 let si = r.sym() as usize;
                 if si >= obj.symbols.len() {
                     return None;
@@ -107,6 +208,8 @@ pub fn fde_index(obj: &ObjectFile, eh_frames: &[SectionId]) -> Option<FdeIndex> 
                         cie_off,
                         cie_len,
                         relocations_sorted,
+                        fde_relas,
+                        cie_relas,
                     },
                 ));
             }
@@ -165,11 +268,16 @@ struct FileScan<'link> {
     eh_frames: Vec<SectionId>,
 }
 
+/// `significant` is None when no address matters (`--icf=all
+/// --ignore-data-address-equality`). Under `safe` it rules out every
+/// significant section; under `all` only significant data, as in lld: folding
+/// a function is that option's documented contract, a constant's is not.
 pub fn collect_candidates<'link>(
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     mode: IcfMode,
     keep_unique: &FxHashSet<InputSectionId>,
+    significant: Option<&AddressSignificance>,
 ) -> CandidateLocations<'link> {
     let scans: Vec<FileScan<'link>> = files
         .par_iter()
@@ -180,15 +288,9 @@ pub fn collect_candidates<'link>(
                 lsda: (FxHashMap::default(), false),
                 eh_frames: Vec::new(),
             };
-            let sig = if mode == IcfMode::Safe {
-                match addrsig_sections(obj) {
-                    Some(s) => Some(s),
-                    // No addrsig table: nothing in this object is provably
-                    // address-insignificant.
-                    None => return scan,
-                }
-            } else {
-                None
+            let is_significant = |si: usize| {
+                significant
+                    .is_some_and(|set| set.contains(InputSectionId::from_usize_unchecked(fi, si)))
             };
             let dead = discarded[fi].as_deref();
             for (si, s) in obj.sections.iter().enumerate() {
@@ -209,11 +311,14 @@ pub fn collect_candidates<'link>(
                     scan.lsda.1 = true;
                     continue;
                 }
-                if s.sh_type != SHT_PROGBITS || s.sh_size == 0 {
+                if name == b".eh_frame"
+                    && matches!(s.sh_type, SHT_PROGBITS | SHT_X86_64_UNWIND)
+                    && s.sh_size != 0
+                {
+                    scan.eh_frames.push(SectionId::from_usize_unchecked(si));
                     continue;
                 }
-                if name == b".eh_frame" {
-                    scan.eh_frames.push(SectionId::from_usize_unchecked(si));
+                if s.sh_type != SHT_PROGBITS || s.sh_size == 0 {
                     continue;
                 }
                 // Whole-function .text sections, and under `all` also
@@ -234,7 +339,7 @@ pub fn collect_candidates<'link>(
                     // --keep-unique: named as something that must not
                     // share an address with an identical twin.
                     && !keep_unique.contains(&InputSectionId::from_usize_unchecked(fi, si))
-                    && !sig.as_ref().is_some_and(|g| g[si])
+                    && !((mode == IcfMode::Safe || rodata) && is_significant(si))
                 {
                     scan.candidates.push(SectionId::from_usize_unchecked(si));
                 }
@@ -546,9 +651,9 @@ fn hash_cfi_record(
     let mut position = start;
     let hash_range = |from: usize, to: usize, seed: &mut u64| {
         let from = from.min(to);
-        if is_fde && from < start + 8 && to > start + 4 {
-            // The self-relative CIE pointer is not part of fold identity.
-            hash_bytes(seed, &bytes[from..to.min(start + 4).max(from)]);
+        if is_fde && from < start + 8 {
+            // Neither the length (which counts padding) nor the
+            // self-relative CIE pointer is part of fold identity.
             hash_bytes(seed, &bytes[from.max(start + 8).min(to)..to]);
         } else {
             hash_bytes(seed, &bytes[from..to]);
@@ -568,6 +673,11 @@ fn hash_cfi_record(
         );
         position = position.max(relocation_offset + field(arch, rela.rtype()).0);
     }
+    let end = if is_fde {
+        fde_identity_end(bytes, position.max(start + 8), end)
+    } else {
+        end
+    };
     hash_range(position, end, seed);
 }
 
@@ -578,7 +688,7 @@ fn hash_cfi(obj: &ObjectFile, fdes: &[FdeRef], arch: Arch, seed: &mut u64) -> Op
         hash_cfi_record(
             seed,
             bytes,
-            fde.relocations(relas, fde.off, fde.len),
+            fde.record_relocations(relas, false),
             arch,
             fde.off,
             fde.len,
@@ -587,7 +697,7 @@ fn hash_cfi(obj: &ObjectFile, fdes: &[FdeRef], arch: Arch, seed: &mut u64) -> Op
         hash_cfi_record(
             seed,
             bytes,
-            fde.relocations(relas, fde.cie_off, fde.cie_len),
+            fde.record_relocations(relas, true),
             arch,
             fde.cie_off,
             fde.cie_len,

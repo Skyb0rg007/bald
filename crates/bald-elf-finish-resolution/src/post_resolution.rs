@@ -20,6 +20,11 @@ pub struct IcfOptions<'a> {
     pub relocatable: bool,
     pub keep_unique: &'a [String],
     pub print_sections: bool,
+    pub ignore_data_address_equality: bool,
+    /// -shared or --export-dynamic: every eligible definition is exported.
+    pub exports_all: bool,
+    pub version_script: Option<&'a bald_version_script::VersionScript>,
+    pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
 }
 
 #[derive(Clone, Copy)]
@@ -83,7 +88,7 @@ pub fn apply(
             )
         })?;
     }
-    compute_icf(options.icf, files, resolution, discarded, arch)
+    compute_icf(options.icf, files, dsos, resolution, discarded, arch)
 }
 
 fn report_why_live(
@@ -121,6 +126,7 @@ fn report_why_live(
 fn compute_icf(
     options: IcfOptions<'_>,
     files: &[FileRef<'_>],
+    dsos: &[bald_dynamic::SharedObject<'_>],
     resolution: &resolve::Resolution<'_>,
     discarded: &mut [Option<Vec<bool>>],
     arch: bald_elf::Arch,
@@ -147,7 +153,13 @@ fn compute_icf(
             ))
         })
         .collect::<rustc_hash::FxHashSet<_>>();
-    let folds = bald_icf::compute(files, discarded, resolution, mode, arch, &keep_unique)?;
+    let exported = exported_sections(options, files, dsos, resolution);
+    let policy = bald_icf::AddressPolicy {
+        keep_unique: &keep_unique,
+        exported: &exported,
+        ignore_data_address_equality: options.ignore_data_address_equality,
+    };
+    let folds = bald_icf::compute(files, discarded, resolution, mode, arch, &policy)?;
     if options.print_sections {
         report_icf(files, &folds);
     }
@@ -158,6 +170,48 @@ fn compute_icf(
             [removed.section().index()] = true;
     }
     Ok(folds)
+}
+
+/// Sections defining a symbol the output exports, as far as that is known
+/// before layout: under -shared or --export-dynamic, the gc's exported roots;
+/// otherwise the names an input shared library references or --dynamic-list
+/// selects.
+fn exported_sections(
+    options: IcfOptions<'_>,
+    files: &[FileRef<'_>],
+    dsos: &[bald_dynamic::SharedObject<'_>],
+    resolution: &resolve::Resolution<'_>,
+) -> Vec<InputSectionId> {
+    if options.exports_all {
+        return bald_gc_mark::exported_section_roots(files, resolution, options.version_script);
+    }
+    let section_of = |global: &resolve::Global<'_>| {
+        let resolve::Definition::Section(reference) = global.def else {
+            return None;
+        };
+        let object = &files[reference.file.index()];
+        let symbol = object.symbols.get(reference.sym.index())?;
+        let section = object.sym_real_section(reference.sym.index())?;
+        Some((
+            InputSectionId::new(reference.file, section),
+            symbol.sym_type(),
+        ))
+    };
+    let mut exported: Vec<InputSectionId> = dsos
+        .iter()
+        .flat_map(|dso| &dso.refs)
+        .filter(|reference| reference.kind != bald_dynamic::DsoRefKind::Needed)
+        .filter_map(|reference| section_of(resolution.lookup(reference.name)?))
+        .map(|(section, _)| section)
+        .collect();
+    if let Some(list) = options.dynamic_list {
+        exported.extend(resolution.globals.iter().filter_map(|global| {
+            let (section, sym_type) = section_of(global)?;
+            list.matches(global.name, sym_type == bald_elf::STT_OBJECT)
+                .then_some(section)
+        }));
+    }
+    exported
 }
 
 fn report_icf(files: &[FileRef<'_>], folds: &[SectionFold]) {

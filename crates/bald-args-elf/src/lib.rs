@@ -243,6 +243,9 @@ pub struct LayoutArgs {
     pub print_icf_sections: bool,
     /// `--keep-unique=SYM`: the section defining SYM is not folded.
     pub keep_unique: Vec<String>,
+    /// `--ignore-data-address-equality`: `--icf=all` may fold read-only
+    /// data whose address is significant.
+    pub ignore_data_address_equality: bool,
     /// `--spare-program-headers=N`: leave N unused entries in the program
     /// header table for a post-link tool to fill in.
     pub spare_program_headers: u64,

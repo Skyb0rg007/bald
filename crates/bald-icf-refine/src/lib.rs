@@ -1,6 +1,6 @@
 use bald_elf::{Arch, SHF_EXECINSTR};
 use bald_icf_relocations::{field, preserved};
-use bald_icf_types::{Cand, FdeRef, Target, h, merge_fragment};
+use bald_icf_types::{Cand, FdeRef, Target, fde_identity_end, h, merge_fragment};
 use bald_input_types::{FileRef, ObjectFile, SectionId};
 
 pub fn refine_classes(files: &[FileRef], candidates: &[Option<Cand>], arch: Arch) -> Vec<u32> {
@@ -96,64 +96,22 @@ fn streams_equal(
         == right_bytes.get(position.min(right_bytes.len())..)
 }
 
-/// Append one CFI record to `masked`, with each relocated field replaced by
-/// its offset, type and preserved bits, and an FDE's CIE pointer omitted.
-/// Returns false when the record's section cannot be read.
-fn masked_cfi_record(
-    obj: &ObjectFile,
-    fde: &FdeRef,
-    offset: u32,
-    len: u32,
-    is_fde: bool,
-    arch: Arch,
-    masked: &mut Vec<u8>,
-) -> bool {
-    let Ok(bytes) = obj.section_bytes(fde.eh_shndx.index()) else {
-        return false;
-    };
-    let Ok(relas) = obj.relas_for(fde.eh_shndx.index()) else {
-        return false;
-    };
-    let relas = fde.relocations(relas, offset, len);
-    let start = offset as usize;
-    let end = (start + len as usize).min(bytes.len());
-    let mut position = start;
-    let push_bytes = |from: usize, to: usize, masked: &mut Vec<u8>| {
-        let to = to.min(bytes.len());
-        let from = from.min(to);
-        if is_fde {
-            // An FDE's CIE pointer (bytes 4..8) depends on section layout.
-            let (hole_start, hole_end) = (start + 4, start + 8);
-            masked.extend_from_slice(&bytes[from..to.min(hole_start).max(from)]);
-            masked.extend_from_slice(&bytes[from.max(hole_end).min(to)..to]);
-        } else {
-            masked.extend_from_slice(&bytes[from..to]);
-        }
-    };
-    for rela in relas {
-        let relocation_offset = rela.r_offset as usize;
-        if relocation_offset < start || relocation_offset >= end {
-            continue;
-        }
-        push_bytes(position, relocation_offset, masked);
-        masked.extend_from_slice(&(relocation_offset - start).to_le_bytes());
-        masked.extend_from_slice(&rela.rtype().to_le_bytes());
-        masked.extend_from_slice(
-            &preserved(arch, rela.rtype(), bytes, relocation_offset).to_le_bytes(),
-        );
-        position = position.max(relocation_offset + field(arch, rela.rtype()).0);
-    }
-    push_bytes(position, end, masked);
-    true
+/// The relocations of `relas` inside one record's bytes `start..end`.
+fn within(
+    relas: &[bald_elf_abi::Rela],
+    start: usize,
+    end: usize,
+) -> impl Iterator<Item = &bald_elf_abi::Rela> {
+    relas
+        .iter()
+        .filter(move |rela| (start..end).contains(&(rela.r_offset as usize)))
 }
 
-thread_local! {
-    /// Reused record buffers: ICF compares hundreds of thousands of FDEs.
-    static CFI_BUFFERS: std::cell::RefCell<(Vec<u8>, Vec<u8>)> =
-        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
-}
-
-/// Whether two CFI records are readable and equal once masked.
+/// Whether two CFI records are readable and equal once each relocated field
+/// is reduced to its offset, type and preserved bits. An FDE's length (bytes
+/// 0..4, which counts padding), its CIE pointer (4..8, which depends on
+/// section layout) and its trailing `DW_CFA_nop` padding are not compared.
+/// Compared in place: ICF compares hundreds of thousands of records.
 #[expect(
     clippy::too_many_arguments,
     reason = "both records keep their object, FDE and extent explicit"
@@ -168,28 +126,66 @@ fn cfi_records_equal(
     is_fde: bool,
     arch: Arch,
 ) -> bool {
-    CFI_BUFFERS.with(|buffers| {
-        let (left_masked, right_masked) = &mut *buffers.borrow_mut();
-        left_masked.clear();
-        right_masked.clear();
-        masked_cfi_record(
-            left_object,
-            left_fde,
-            left.0,
-            left.1,
-            is_fde,
-            arch,
-            left_masked,
-        ) && masked_cfi_record(
-            right_object,
-            right_fde,
-            right.0,
-            right.1,
-            is_fde,
-            arch,
-            right_masked,
-        ) && left_masked == right_masked
-    })
+    // Candidates of one file mostly share a CIE.
+    if !is_fde
+        && std::ptr::eq(left_object, right_object)
+        && left_fde.eh_shndx == right_fde.eh_shndx
+        && left == right
+    {
+        return true;
+    }
+    let (Ok(left_bytes), Ok(left_relas), Ok(right_bytes), Ok(right_relas)) = (
+        left_object.section_bytes(left_fde.eh_shndx.index()),
+        left_object.relas_for(left_fde.eh_shndx.index()),
+        right_object.section_bytes(right_fde.eh_shndx.index()),
+        right_object.relas_for(right_fde.eh_shndx.index()),
+    ) else {
+        return false;
+    };
+    let (left_start, right_start) = (left.0 as usize, right.0 as usize);
+    let left_end = (left_start + left.1 as usize).min(left_bytes.len());
+    let right_end = (right_start + right.1 as usize).min(right_bytes.len());
+    let mut left_fields = within(
+        left_fde.record_relocations(left_relas, !is_fde),
+        left_start,
+        left_end,
+    );
+    let mut right_fields = within(
+        right_fde.record_relocations(right_relas, !is_fde),
+        right_start,
+        right_end,
+    );
+    // Offsets from each record's start; relocated fields sit at the same
+    // offsets in equal records, so the bytes between them line up.
+    let mut position = if is_fde { 8 } else { 0 };
+    loop {
+        let (left_rela, right_rela) = match (left_fields.next(), right_fields.next()) {
+            (None, None) => break,
+            (Some(left_rela), Some(right_rela)) => (left_rela, right_rela),
+            _ => return false,
+        };
+        let offset = left_rela.r_offset as usize - left_start;
+        if offset != right_rela.r_offset as usize - right_start
+            || left_rela.rtype() != right_rela.rtype()
+            || left_bytes.get(left_start + position.min(offset)..left_start + offset)
+                != right_bytes.get(right_start + position.min(offset)..right_start + offset)
+            || preserved(arch, left_rela.rtype(), left_bytes, left_start + offset)
+                != preserved(arch, right_rela.rtype(), right_bytes, right_start + offset)
+        {
+            return false;
+        }
+        position = position.max(offset + field(arch, left_rela.rtype()).0);
+    }
+    let (left_end, right_end) = if is_fde {
+        (
+            fde_identity_end(left_bytes, left_start + position, left_end),
+            fde_identity_end(right_bytes, right_start + position, right_end),
+        )
+    } else {
+        (left_end, right_end)
+    };
+    left_bytes.get((left_start + position).min(left_end)..left_end)
+        == right_bytes.get((right_start + position).min(right_end)..right_end)
 }
 
 fn targets_equal(files: &[FileRef], classes: &[u32], left: &Target, right: &Target) -> bool {

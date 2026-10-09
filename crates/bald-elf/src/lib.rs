@@ -292,6 +292,9 @@ pub const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 pub const SHT_LLVM_DEPENDENT_LIBRARIES: u32 = 0x6fff_4c04;
 /// RISC-V psABI object attributes (`.riscv.attributes`).
 pub const SHT_RISCV_ATTRIBUTES: u32 = 0x7000_0003;
+/// The x86-64 psABI's type for `.eh_frame`, which LLVM's assembler uses
+/// (GNU as keeps SHT_PROGBITS).
+pub const SHT_X86_64_UNWIND: u32 = 0x7000_0001;
 
 // Section flags
 pub const SHF_WRITE: u64 = 1 << 0;

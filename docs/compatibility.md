@@ -213,10 +213,15 @@ their own sections below.
 
 ### Identical code folding and ordering
 
-- `--icf=all|safe` folds executable sections by content and relocation
-  equivalence, verifies final classes and drops duplicate FDEs. `safe` honors
-  `SHT_LLVM_ADDRSIG` and leaves objects without it unfolded; `all` may merge
-  address-significant functions. Off by default. `--print-icf-sections`
+- `--icf=all|safe` folds executable sections by content, relocation and
+  unwind-rule equivalence (FDEs compared without their trailing
+  `DW_CFA_nop` padding), verifies final classes and drops duplicate FDEs;
+  `all` also folds read-only data. As in lld, a section's address is
+  significant when any input's `SHT_LLVM_ADDRSIG` names a symbol in it, when
+  an input without that table names one, or when it defines an exported
+  symbol. `safe` folds no such section; `all` may merge address-significant
+  functions but not data, unless `--ignore-data-address-equality`. Off by
+  default. `--print-icf-sections`
   reports folds; `--keep-unique` excludes a section. As in Mold, `.symtab`
   omits symbols defined in a folded section (the kept copy's symbols name the
   address); `--emit-relocs` keeps them, since its relocations index

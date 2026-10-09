@@ -1454,6 +1454,7 @@ name = "bald-icf-refine"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-elf-abi",
  "bald-icf-partition",
  "bald-icf-relocations",
  "bald-icf-types",
