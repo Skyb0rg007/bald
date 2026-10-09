@@ -25,6 +25,7 @@ bald-error = { path = "../bald-error" }
 bald-script-sections = { path = "../bald-script-sections" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-arm-cmse = { path = "../bald-arm-cmse" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-diagnostics = { path = "../bald-elf-diagnostics" }
 bald-elf-driver-state = { path = "../bald-elf-driver-state" }
@@ -43,6 +44,7 @@ bald-layout-build-options = { path = "../bald-layout-build-options" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
 bald-output = { path = "../bald-output" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-build = { path = "../bald-output-build" }

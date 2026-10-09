@@ -956,6 +956,45 @@ fn cmse_entry_functions_get_secure_gateway_veneers_and_import_libraries() {
             "00020009 8 FUNC GLOBAL DEFAULT ABS bar"
         ]
     );
+    // The library comes from the layout, not the image's symbol table.
+    assert!(
+        link(&["--out-implib=stripped.o", "-s", "s.o", "-o", "s.s"])
+            .status
+            .success()
+    );
+    assert_eq!(
+        implib_symbols(&t, "stripped.o"),
+        implib_symbols(&t, "lib.o")
+    );
+    // A weak `foo` earlier does not hide the strong one its special symbol
+    // pairs with, and a weak `__acle_se_foo` beside it gets no veneer.
+    t.write(
+        "weak.s",
+        "	.syntax unified
+	.arch armv8-m.main
+	.thumb
+	.text
+         	.weak foo, __acle_se_foo
+	.type foo, %function
+         	.type __acle_se_foo, %function
+	.thumb_func
+__acle_se_foo:
+foo:
+         	movs r0, #9
+	bxns lr
+	.size foo, .-foo
+	.size __acle_se_foo, .-__acle_se_foo
+",
+    );
+    t.tool("as", &["weak.s", "-o", "weak.o"]);
+    assert!(
+        link(&["--out-implib=weak.lib", "weak.o", "s.o", "-o", "weak"])
+            .status
+            .success()
+    );
+    assert_eq!(implib_symbols(&t, "weak.lib"), implib_symbols(&t, "lib.o"));
+    let code = t.view("objdump", &["-d"], "weak");
+    assert_eq!(code.matches("\tsg").count(), 2, "{code}");
     // A later link keeps the old veneers where they were and adds `baz`
     // after them; a different start address is refused.
     assert!(

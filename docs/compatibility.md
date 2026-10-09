@@ -1160,7 +1160,7 @@ including for `-r` and `--emit-relocs`.
   aligned and padded; place it with `--section-start` or a script), and
   `foo` names the veneer in `.symtab`. GNU ld's checks on the symbols apply.
   `--cmse-implib --out-implib=FILE` writes the import library of absolute
-  veneer symbols; `--in-implib=FILE` keeps an earlier library's veneer
+  veneer symbols (from the layout, so `-s` does not empty it); `--in-implib=FILE` keeps an earlier library's veneer
   addresses, adds new veneers after them, and refuses a moved
   `.gnu.sgstubs`. Entry functions defined in archive members get no veneer.
 - **Not done:** mapping symbols (`$a`/`$t`/`$d`) for linker-made code, so

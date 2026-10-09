@@ -4,8 +4,9 @@
 //! `foo` names the veneer in the output's symbol table (calls within the
 //! image still go to the function). The veneers come from a generated
 //! object (`veneer_object`); `--cmse-implib --out-implib` writes them as
-//! absolute symbols (`import_library`), and `--in-implib` keeps the
-//! addresses an earlier import library gave them.
+//! absolute symbols (`import_library`) from the layout, whether or not the
+//! image keeps a symbol table, and `--in-implib` keeps the addresses an
+//! earlier import library gave them.
 
 use anyhow::{Result, bail};
 use bald_elf_abi::Sym;
@@ -22,11 +23,14 @@ pub const PREFIX: &[u8] = b"__acle_se_";
 pub const VENEER_SIZE: u64 = 8;
 
 const STT_FUNC: u8 = 2;
+const STB_WEAK: u8 = 2;
 const SHN_UNDEF: u16 = 0;
 const SHN_ABS: u16 = 0xfff1;
 
 /// The entry functions of `objects` needing a veneer, in input order,
-/// checked as GNU ld's `cmse_scan` checks them.
+/// checked as GNU ld's `cmse_scan` checks them: both `foo` and
+/// `__acle_se_foo` are the definitions the link resolves the names to, a
+/// strong one over a weak one, else the first.
 pub fn entries<'link>(objects: &[&ObjectFile<'link>]) -> Result<Vec<&'link [u8]>> {
     let special = |obj: &ObjectFile<'link>, sym: &Sym| obj.sym_name(sym).starts_with(PREFIX);
     if !objects
@@ -37,10 +41,14 @@ pub fn entries<'link>(objects: &[&ObjectFile<'link>]) -> Result<Vec<&'link [u8]>
     }
     // Global definitions: (object, symbol).
     let mut defined: FxHashMap<&[u8], (usize, &Sym)> = FxHashMap::default();
+    let weak = |sym: &Sym| sym.st_info >> 4 == STB_WEAK;
     for (file, obj) in objects.iter().enumerate() {
         for sym in &obj.symbols[obj.first_global.max(1)..] {
             if sym.st_shndx != SHN_UNDEF {
-                defined.entry(obj.sym_name(sym)).or_insert((file, sym));
+                let resolved = defined.entry(obj.sym_name(sym)).or_insert((file, sym));
+                if weak(resolved.1) && !weak(sym) {
+                    *resolved = (file, sym);
+                }
             }
         }
     }
@@ -64,6 +72,13 @@ pub fn entries<'link>(objects: &[&ObjectFile<'link>]) -> Result<Vec<&'link [u8]>
                         obj.name
                     ));
                 }
+                continue;
+            }
+            // Another definition of the special symbol is the one resolved.
+            if !defined
+                .get(name)
+                .is_some_and(|&(owner, special)| owner == file && std::ptr::eq(special, sym))
+            {
                 continue;
             }
             let entry_shown = String::from_utf8_lossy(entry);
@@ -231,37 +246,56 @@ pub fn veneer_object(plan: &Plan<'_>) -> Vec<u8> {
     elf::relocatable(&code, &relocations, &symbols, first_global)
 }
 
-/// `--cmse-implib`'s import library for the linked `image`: each global
-/// function `foo` with an `__acle_se_foo` beside it, absolute at its veneer.
-pub fn import_library(image: &[u8]) -> Result<Vec<u8>> {
-    let file = elf::File::parse(image)?;
-    let all = file.symbols()?;
-    let functions: FxHashMap<&[u8], &Sym> = all
-        .iter()
-        .filter(|(_, sym)| sym.st_info >> 4 != 0 && sym.st_info & 0xf == STT_FUNC)
-        .map(|&(name, ref sym)| (name, sym))
-        .collect();
-    let mut symbols = elf::Symbols::default();
-    for (name, sym) in &all {
-        if sym.st_info >> 4 == 0 || sym.st_info & 0xf != STT_FUNC || name.starts_with(PREFIX) {
-            continue;
-        }
-        let mut special = PREFIX.to_vec();
-        special.extend_from_slice(name);
-        if functions
-            .get(special.as_slice())
-            .is_some_and(|special| special.st_shndx != SHN_UNDEF)
-        {
-            symbols.push_bound(name, sym.st_info, SHN_ABS, sym.st_value, sym.st_size);
-        }
-    }
-    Ok(elf::symbols_only(&symbols, file.flags()))
+/// A veneer of the linked image: its entry function's name and binding,
+/// and its address (Thumb bit set), which the function's global names.
+#[derive(Clone, Copy, Debug)]
+pub struct Veneer<'a> {
+    pub name: &'a [u8],
+    pub binding: u8,
+    pub value: u64,
 }
 
-/// The address of the image's `.gnu.sgstubs`, to check against the start an
-/// earlier import library requires.
-pub fn veneer_section_address(image: &[u8]) -> Result<Option<u64>> {
-    elf::File::parse(image)?.section_address(b".gnu.sgstubs")
+/// What the link knows of its veneers, for `finish`.
+pub struct Linked<'a> {
+    pub veneers: Vec<Veneer<'a>>,
+    /// `.gnu.sgstubs`' address, if the image has one.
+    pub section: Option<u64>,
+    /// The image's `e_flags`.
+    pub flags: u32,
+}
+
+/// The veneers named by the generated object `obj` (see `veneer_object`):
+/// its local functions, at the addresses `value` gives each symbol index,
+/// bound as `binding` says each entry function is.
+pub fn veneers<'a>(
+    obj: &ObjectFile<'a>,
+    value: impl Fn(usize) -> Option<u64>,
+    binding: impl Fn(&[u8]) -> u8,
+) -> Vec<Veneer<'a>> {
+    obj.symbols[..obj.first_global]
+        .iter()
+        .enumerate()
+        .filter(|(_, sym)| sym.st_info & 0xf == STT_FUNC)
+        .filter_map(|(index, sym)| {
+            let name = obj.sym_name(sym);
+            Some(Veneer {
+                name,
+                binding: binding(name),
+                value: value(index)?,
+            })
+        })
+        .collect()
+}
+
+/// `--cmse-implib`'s import library: each entry function absolute at its
+/// veneer.
+pub fn import_library(veneers: &[Veneer<'_>], flags: u32) -> Vec<u8> {
+    let mut symbols = elf::Symbols::default();
+    for veneer in veneers {
+        let info = veneer.binding << 4 | STT_FUNC;
+        symbols.push_bound(veneer.name, info, SHN_ABS, veneer.value, VENEER_SIZE);
+    }
+    elf::symbols_only(&symbols, flags)
 }
 
 /// Append the generated veneer object to a final link's `raw` inputs when
@@ -309,9 +343,9 @@ pub fn append<'link>(
 
 /// After the link: check the start address an earlier import library
 /// requires, report entry functions it lacks when no new library is
-/// written, and write `--out-implib`'s library from `image`.
+/// written, and make `--out-implib`'s library from the `linked` veneers.
 pub fn finish(
-    image: &[u8],
+    linked: &Linked<'_>,
     in_implib: Option<&std::path::Path>,
     out_implib: Option<&std::path::Path>,
 ) -> Result<Option<Vec<u8>>> {
@@ -319,15 +353,14 @@ pub fn finish(
         let shown = path.display().to_string();
         let previous = read_import_library(&shown, &std::fs::read(path)?)?;
         if let Some(start) = previous.iter().map(|veneer| veneer.address).min()
-            && veneer_section_address(image)? != Some(start)
+            && linked.section != Some(start)
         {
             bail!("start address of `.gnu.sgstubs' is different from previous link");
         }
         if out_implib.is_none() {
-            let new: Vec<String> = import_names(image)?
-                .into_iter()
-                .filter(|name| !previous.iter().any(|veneer| &veneer.name == name))
-                .map(|name| String::from_utf8_lossy(&name).into_owned())
+            let new: Vec<String> = (linked.veneers.iter())
+                .filter(|new| !previous.iter().any(|veneer| veneer.name == new.name))
+                .map(|new| String::from_utf8_lossy(new.name).into_owned())
                 .collect();
             if !new.is_empty() {
                 eprintln!(
@@ -338,14 +371,5 @@ pub fn finish(
             }
         }
     }
-    out_implib.map(|_| import_library(image)).transpose()
-}
-
-fn import_names(image: &[u8]) -> Result<Vec<Vec<u8>>> {
-    let library = import_library(image)?;
-    Ok(elf::File::parse(&library)?
-        .symbols()?
-        .into_iter()
-        .map(|(name, _)| name.to_vec())
-        .collect())
+    Ok(out_implib.map(|_| import_library(&linked.veneers, linked.flags)))
 }

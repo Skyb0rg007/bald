@@ -1,5 +1,5 @@
-//! The little-endian ELF32 reading and writing CMSE needs: symbol tables
-//! of an image or import library, and small relocatable objects.
+//! The little-endian ELF32 reading and writing CMSE needs: an import
+//! library's symbol table, and small relocatable objects.
 
 use anyhow::{Result, bail};
 use bald_elf_abi::Sym;
@@ -38,10 +38,6 @@ impl<'a> File<'a> {
             sections.push(header);
         }
         Ok(Self { bytes, sections })
-    }
-
-    pub(crate) fn flags(&self) -> u32 {
-        u32_at(self.bytes, 36).unwrap_or(0x0500_0000)
     }
 
     fn contents(&self, header: &[u32; 10]) -> Result<&'a [u8]> {
@@ -84,19 +80,6 @@ impl<'a> File<'a> {
             symbols.push((Self::name(strings, sym.st_name), sym));
         }
         Ok(symbols)
-    }
-
-    pub(crate) fn section_address(&self, wanted: &[u8]) -> Result<Option<u64>> {
-        let index = u16_at(self.bytes, 50)? as usize;
-        let Some(names) = self.sections.get(index) else {
-            return Ok(None);
-        };
-        let names = self.contents(names)?;
-        Ok(self
-            .sections
-            .iter()
-            .find(|h| Self::name(names, h[0]) == wanted)
-            .map(|h| u64::from(h[3])))
     }
 }
 

@@ -751,6 +751,10 @@ pub fn finish_link_expanded<'link>(
         }
     }
 
+    if args.elf.linking.in_implib.is_some() || args.elf.linking.out_implib.is_some() {
+        cmse_import_library(args, &files, &resolution, &layout)?;
+    }
+
     // Let the plugin delete its temporary object files now the output exists.
     if let Some(plugin) = &mut lto {
         plugin.cleanup()?;
@@ -823,6 +827,50 @@ fn validate_elf_id_counts(
         return Err(bald_error::unsupported(
             "potential output-section count exceeds compact placement capacity",
         ));
+    }
+    Ok(())
+}
+
+/// ARMv8-M Secure Gateway import libraries, read and written beside the
+/// image from its layout (see `bald_arm_cmse`): the veneers are the
+/// generated object's local functions, bound as their entry functions are.
+fn cmse_import_library(
+    args: &LinkArgs<'_, '_>,
+    files: &[bald_input_types::FileRef<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
+    layout: &bald_layout_types::Layout<'_>,
+) -> anyhow::Result<()> {
+    let veneers = files
+        .iter()
+        .position(|file| file.name == bald_arm_cmse::OBJECT_NAME)
+        .map(|file| {
+            let values = &layout.symbols.values[file];
+            let value = |index: usize| values.get(index)?.get();
+            let binding = |name: &[u8]| match resolution.lookup(name).map(|global| global.def) {
+                Some(bald_resolve_types::Definition::Section(id)) => {
+                    files[id.file.index()].symbols[id.sym.index()].st_info >> 4
+                }
+                _ => bald_elf::STB_GLOBAL,
+            };
+            bald_arm_cmse::veneers(files[file], value, binding)
+        })
+        .unwrap_or_default();
+    let linked = bald_arm_cmse::Linked {
+        veneers,
+        section: (layout.sections.outsecs.iter())
+            .find(|section| &*section.name == b".gnu.sgstubs")
+            .map(|section| section.addr),
+        flags: layout.target.e_flags,
+    };
+    let linking = &args.elf.linking;
+    let library = bald_arm_cmse::finish(
+        &linked,
+        linking.in_implib.as_deref(),
+        linking.out_implib.as_deref(),
+    )?;
+    if let (Some(path), Some(library)) = (&linking.out_implib, library) {
+        std::fs::write(path, library)
+            .map_err(|error| anyhow::anyhow!("cannot write {}: {error}", path.display()))?;
     }
     Ok(())
 }
