@@ -56,6 +56,9 @@ pub struct ScanPrepareOptions<'a> {
     pub exclude_libs: &'a [String],
     pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
     pub dynamic_undefined_weak: Option<bool>,
+    /// The linker script, whose assigned symbols are exported like any
+    /// other definition.
+    pub script: Option<&'a bald_script_sections::Sections>,
 }
 
 #[derive(Clone, Copy)]
@@ -101,7 +104,14 @@ pub fn scan_prepare(
         exclude_libs,
         excluded_lto_symbols,
         dynamic_undefined_weak,
+        script,
     } = opts;
+    // A script's assignments define symbols as an object would, and ld
+    // exports them alike: `g = 5;` in a shared library's script is in
+    // its .dynsym. (HIDDEN ones are hidden by now.)
+    let script_defined: FxHashSet<&[u8]> = script
+        .map(|sc| sc.symbols().iter().map(|(name, ..)| name.as_bytes()).collect())
+        .unwrap_or_default();
     // An executable given only a dynamic list exports exactly the symbols the
     // list names: a selective --export-dynamic.
     let list_only_exports = !shared && !export_dynamic && dynamic_list.is_some();
@@ -173,7 +183,8 @@ pub fn scan_prepare(
                 }
                 Definition::Common { .. } => matches!(g.visibility(), 0 | 3),
                 Definition::LinkerDefined
-                    if bald_resolve_types::start_stop_suffix(g.name).is_some() =>
+                    if bald_resolve_types::start_stop_suffix(g.name).is_some()
+                        || script_defined.contains(g.name) =>
                 {
                     matches!(g.visibility(), 0 | 3)
                 }

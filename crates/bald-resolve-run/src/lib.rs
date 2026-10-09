@@ -277,6 +277,17 @@ fn inject_explicit_definitions<'link>(
                 }
             }
         }
+        // HIDDEN and PROVIDE_HIDDEN define a hidden symbol, which stays out
+        // of the dynamic symbol table as an object's hidden one does.
+        for &(name, provide, hidden) in inputs.script_symbols {
+            if hidden
+                && (!provide || taken.contains(name))
+                && let Some(index) = lookup_gidx(shards, name_hash_keys, name.as_bytes())
+            {
+                let visibility = &mut globals[index.index()].visibility;
+                *visibility = if *visibility == 0 { 2 } else { (*visibility).min(2) };
+            }
+        }
         // -u/--require-defined is a strong reference in its own right.
         for name in inputs.undefined {
             let name = arena.aligned_copy(name.as_bytes());

@@ -2642,6 +2642,7 @@ dependencies = [
  "bald-reloc-scan-sparc64",
  "bald-reloc-scan-x86-64",
  "bald-resolve-types",
+ "bald-script-sections",
  "bald-version-script",
  "rayon",
  "rustc-hash",

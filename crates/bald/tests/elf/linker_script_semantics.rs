@@ -396,3 +396,41 @@ fn command_line_addresses_reach_a_script_layout() {
     let load = phdrs.lines().find(|l| l.trim_start().starts_with("LOAD")).unwrap();
     assert!(load.contains("0x0000000000800000"), "{phdrs}");
 }
+
+/// A script's plain assignment defines a symbol a shared library exports,
+/// as an object's definition would; HIDDEN and PROVIDE_HIDDEN define
+/// hidden ones, kept out of .dynsym.
+#[test]
+fn script_symbols_take_their_visibility_into_dynamic_output() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("u.c", "extern int ph;\nlong f(void) { return (long)&ph; }\n", &["-fPIC"]);
+    for (i, script) in [
+        "HIDDEN(h = 3); PROVIDE_HIDDEN(ph = 4); g = 5;\n",
+        "SECTIONS { .text : { *(.text) } .data : { *(.data) } }\n\
+         HIDDEN(h = 3); g = 5; PROVIDE_HIDDEN(ph = 4);\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let lib = link_ok(&t, &format!("vis{i}.so"), script, &["-shared"]);
+        let dynsym = readelf_ok(&["--dyn-syms", "-W"], &lib);
+        let names: Vec<&str> = dynsym
+            .lines()
+            .filter_map(|l| l.split_whitespace().nth(7))
+            .collect();
+        assert!(names.contains(&"g"), "{dynsym}");
+        assert!(!names.contains(&"h") && !names.contains(&"ph"), "{dynsym}");
+        let symtab = readelf_ok(&["-sW"], &lib);
+        for hidden in ["h", "ph"] {
+            let line = symtab
+                .lines()
+                .find(|l| l.split_whitespace().nth(7) == Some(hidden))
+                .unwrap_or_else(|| panic!("no {hidden}:\n{symtab}"));
+            let f: Vec<&str> = line.split_whitespace().collect();
+            assert!(f[4] == "LOCAL" || f[5] == "HIDDEN", "{line}");
+        }
+    }
+}

@@ -213,6 +213,7 @@ where
             exclude_libs: opts.symbols.exclude_libs,
             excluded_lto_symbols: opts.symbols.excluded_lto_symbols,
             dynamic_undefined_weak: opts.symbols.dynamic_undefined_weak,
+            script: opts.script.sections,
         },
     };
     BuildOptions {
