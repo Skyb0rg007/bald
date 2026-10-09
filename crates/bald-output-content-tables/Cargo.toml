@@ -22,6 +22,7 @@ bald-parallel-write = { path = "../bald-parallel-write" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-layout-placement = { path = "../bald-layout-placement" }
 
 [lints]
 workspace = true

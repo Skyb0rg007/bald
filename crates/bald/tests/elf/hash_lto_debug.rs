@@ -1212,3 +1212,141 @@ fn large_streamed_build_id_hashes_every_output_byte() {
         assert_eq!(run(&out).status.code(), Some(0));
     }
 }
+
+/// Whether `out`'s build id is the digest of every other byte of it.
+fn assert_build_id_covers(out: &Path, what: &str) {
+    let image = std::fs::read(out).unwrap();
+    let (descriptor, len) = build_id_descriptor(out);
+    let mut zeroed = image.clone();
+    zeroed[descriptor..descriptor + len].fill(0);
+    assert_eq!(
+        image[descriptor..descriptor + len],
+        bald_output_patch::build_id_digest(&zeroed)[..len],
+        "{what}: build id is not the digest of the output"
+    );
+}
+
+#[test]
+fn build_id_covers_script_data_and_emitted_relocations() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: no x86-64 ELF toolchain");
+        return;
+    }
+    // With eight or more workers a multi-MiB image is digested beside the
+    // copy, which once ran before script data, fills and --emit-relocs
+    // tables were written: the id then ignored them and changed with the
+    // thread count.
+    let mut t = TestDir::new();
+    let big = t.compile(
+        "big.s",
+        ".text\n.globl _start\n_start: mov $60,%eax; xor %edi,%edi; syscall\n\
+         mov big(%rip), %eax\n.data\nbig: .fill 3*1024*1024,1,7\n",
+        &[],
+    );
+    let outputs: Vec<_> = [1u8, 2]
+        .iter()
+        .map(|value| {
+            let script = t.path(&format!("s{value}.ld"));
+            std::fs::write(
+                &script,
+                format!(
+                    "SECTIONS {{ . = 0x400000 + SIZEOF_HEADERS;\n\
+                     .note.gnu.build-id : {{ *(.note.gnu.build-id) }}\n\
+                     .mydata : {{ LONG({value}) QUAD(0x1122334455667788) . = ALIGN(64); }} =0x{value}{value}\n\
+                     .text : {{ *(.text*) }}\n.data : {{ *(.data*) }} }}\n"
+                ),
+            )
+            .unwrap();
+            let mut per_threads = Vec::new();
+            for threads in ["1", "16"] {
+                let out = t.path(&format!("out{value}-{threads}"));
+                output_ok(
+                    Command::new(bald_executable())
+                        .env("BALD_CACHE", "0")
+                        .args(["--no-fork", "--build-id", "--emit-relocs", "-static"])
+                        .arg(format!("--threads={threads}"))
+                        .arg("-T")
+                        .arg(&script)
+                        .arg(&big)
+                        .arg("-o")
+                        .arg(&out),
+                    "bald",
+                );
+                assert_build_id_covers(&out, &format!("LONG({value}), {threads} threads"));
+                per_threads.push(std::fs::read(&out).unwrap());
+            }
+            assert!(per_threads[0] == per_threads[1], "output depends on threads");
+            per_threads.pop().unwrap()
+        })
+        .collect();
+    assert!(outputs[0] != outputs[1]);
+}
+
+#[test]
+fn streamed_build_id_waits_for_merged_strings_between_copy_jobs() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: no x86-64 ELF toolchain");
+        return;
+    }
+    // A streamed copy digests each finished chunk at once. Here `.rodata`
+    // places merged strings between two runs of copied sections, inside one
+    // copy piece: a chunk holding them was hashed before they landed.
+    let mut t = TestDir::new();
+    let sections = |prefix: &str, count: usize| -> String {
+        (0..count)
+            .map(|i| {
+                format!(
+                    ".section .rodata.{prefix}{i},\"a\"\n.fill 65536,1,{}\n",
+                    i * 7 % 251 + 1
+                )
+            })
+            .collect()
+    };
+    let qa = t.compile("qa.s", &sections("qa", 16), &[]);
+    let qc = t.compile("qc.s", &sections("qc", 40), &[]);
+    let huge_bin = t.path("huge.bin");
+    std::fs::write(&huge_bin, vec![0x33u8; 300 << 20]).unwrap();
+    let main = t.compile(
+        "m.s",
+        &format!(
+            ".text\n.globl _start\n_start: mov $60,%eax; xor %edi,%edi; syscall\n\
+             .section .data.huge,\"aw\"\n.incbin \"{}\"\n",
+            huge_bin.display()
+        ),
+        &[],
+    );
+    std::fs::remove_file(&huge_bin).unwrap();
+    let script = t.path("midq.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { . = 0x400000 + SIZEOF_HEADERS;\n\
+         .note.gnu.build-id : { *(.note.gnu.build-id) }\n.text : { *(.text*) }\n\
+         .rodata : { KEEP(*(.rodata.qa*)) KEEP(*(.rodata.str*)) KEEP(*(.rodata.qc*)) }\n\
+         .data : { KEEP(*(.data*)) } }\n",
+    )
+    .unwrap();
+    for tag in ["x", "y"] {
+        let strings: String = (0..40_000)
+            .map(|i| format!(".asciz \"string-number-{i:08}-{}\"\n", tag.repeat(16)))
+            .collect();
+        let strings = t.compile(
+            &format!("p{tag}.s"),
+            &format!(".section .rodata.str1.1,\"aMS\",@progbits,1\n{strings}"),
+            &[],
+        );
+        let out = t.path(&format!("out-{tag}"));
+        output_ok(
+            Command::new(bald_executable())
+                .env("BALD_CACHE", "0")
+                .args(["--no-fork", "--build-id", "-static", "--gc-sections"])
+                .args(["--threads=16", "-T"])
+                .arg(&script)
+                .args([&main, &qa, &strings, &qc])
+                .arg("-o")
+                .arg(&out),
+            "bald",
+        );
+        assert_build_id_covers(&out, tag);
+        std::fs::remove_file(&out).unwrap();
+    }
+}

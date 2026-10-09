@@ -16,7 +16,8 @@ use bald_parallel_write::SharedMut;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 
-use crate::digest::{hash_and_discard_chunks, hash_missing_chunks};
+use crate::digest::{EarlyChunks, hash_and_discard_chunks, hash_missing_chunks};
+use crate::validate::{validate_jobs, validate_reused_gaps, validate_spans};
 use crate::{CopyRequest, EarlyDigest};
 
 /// Proof from the copy preflight that the layout's content fits the mapped
@@ -164,7 +165,7 @@ struct MergeWriter<'a> {
     groups: &'a [MergeWriteGroup<'a>],
     outsecs: &'a [OutputSection],
     output: SharedMut<'a, u8>,
-    early_digest: Option<EarlyDigest<'a>>,
+    early_digest: Option<(EarlyDigest<'a>, &'a EarlyChunks)>,
     validated: ValidatedOutput,
 }
 
@@ -193,7 +194,7 @@ impl MergeWriter<'_> {
             } else {
                 write_chunk(group.writes());
             }
-            if let Some(digest) = self
+            if let Some((digest, chunks)) = self
                 .early_digest
                 .filter(|_| output_section.flags & SHF_EXECINSTR == 0)
             {
@@ -204,8 +205,8 @@ impl MergeWriter<'_> {
                 let end_chunk = (end_byte / DIGEST_CHUNK).min(digest.boundary_chunk);
                 hash_and_discard_chunks(
                     self.output.as_mut_ptr() as usize,
-                    first_chunk,
-                    end_chunk,
+                    (first_chunk, end_chunk),
+                    (chunks, true),
                     digest.early_partials,
                 );
             }
@@ -253,8 +254,8 @@ impl OrderedCopy<'_, '_, '_> {
                     // these chunks partition their non-overlapping ranges.
                     unsafe { self.writer.run(job, None, None) };
                 }
-                if let Some(digest) = self.merge.early_digest {
-                    self.digest_piece(digest, span_index, start, end, &pieces_left);
+                if let Some((digest, chunks)) = self.merge.early_digest {
+                    self.digest_piece((digest, chunks), span_index, (start, end), &pieces_left);
                 }
             });
         };
@@ -267,10 +268,9 @@ impl OrderedCopy<'_, '_, '_> {
 
     fn digest_piece(
         &self,
-        digest: EarlyDigest<'_>,
+        (digest, chunks): (EarlyDigest<'_>, &EarlyChunks),
         span_index: usize,
-        start: usize,
-        end: usize,
+        (start, end): (usize, usize),
         pieces_left: &[std::sync::atomic::AtomicUsize],
     ) {
         let output_section = &self.merge.outsecs[self.spans[span_index].output_section.index()];
@@ -285,8 +285,8 @@ impl OrderedCopy<'_, '_, '_> {
         let end_chunk = (end_byte / DIGEST_CHUNK).min(digest.boundary_chunk);
         hash_and_discard_chunks(
             self.merge.output.as_mut_ptr() as usize,
-            first_chunk,
-            end_chunk,
+            (first_chunk, end_chunk),
+            (chunks, false),
             digest.early_partials,
         );
         if output_section.flags & SHF_ALLOC != 0
@@ -310,6 +310,7 @@ impl OrderedCopy<'_, '_, '_> {
             self.merge.output.as_mut_ptr() as usize,
             first_chunk,
             end_chunk,
+            chunks,
             digest.early_partials,
         );
     }
@@ -327,8 +328,9 @@ impl CopyRun {
     }
 }
 
-pub(super) fn run(
-    request: &CopyRequest<'_, '_>,
+pub(super) fn run<'a>(
+    request: &CopyRequest<'a, '_>,
+    chunks: Option<&'a EarlyChunks>,
     copy_error: &Mutex<Option<anyhow::Error>>,
     output: SharedMut<'_, u8>,
 ) -> Result<CopyRun> {
@@ -373,7 +375,7 @@ pub(super) fn run(
         groups: request.inputs.layout.merge_writes.groups(),
         outsecs: request.inputs.layout.relocation.outsecs,
         output,
-        early_digest: request.early_digest,
+        early_digest: request.early_digest.zip(chunks),
         validated,
     };
     if request.mode.reused {
@@ -420,7 +422,7 @@ pub(super) fn write_retained_merge(
     groups: &[MergeWriteGroup<'_>],
     outsecs: &[OutputSection],
     output: SharedMut<'_, u8>,
-    early_digest: Option<EarlyDigest<'_>>,
+    early_digest: Option<(EarlyDigest<'_>, &EarlyChunks)>,
     split: bool,
     proof: CopyRun,
 ) {
@@ -432,157 +434,6 @@ pub(super) fn write_retained_merge(
         validated: proof.validated,
     }
     .write(split);
-}
-
-fn validate_jobs(
-    jobs: &[Job],
-    files: &[FileRef<'_>],
-    deletions: &bald_layout_placement::Deletions,
-    output_len: usize,
-) -> Result<()> {
-    let mut consumed = 0usize;
-    for job in jobs {
-        if job.output.start() < consumed || job.output.end() > output_len {
-            return Err(bald_error::internal(
-                "internal error: overlapping output ranges",
-            ));
-        }
-        consumed = job.output.end();
-    }
-    jobs.par_iter().enumerate().try_for_each(|(index, job)| -> Result<()> {
-        prefetch_job_source(files, jobs, index, false);
-        let object = files
-            .get(job.section.file().index())
-            .with_internal_context(|| {
-                format!(
-                    "internal error: copy job references missing input file {}",
-                    job.section.file().index()
-                )
-            })?;
-        let section_index = job.section.section().index();
-        let source = object.section_bytes(section_index)?;
-        let source_size = u64::try_from(source.len()).context("input section is too large")?;
-        let copied_size = source_size
-            .checked_sub(deletions.total(job.section))
-            .internal_context("internal error: relaxed bytes exceed input section size")?;
-        let copied_size =
-            usize::try_from(copied_size).context("copy-job size exceeds address space")?;
-        if copied_size != job.output.len() {
-            return Err(bald_error::internal(format!(
-                "internal error: copy job size {} does not match input section size {copied_size}",
-                job.output.len()
-            )));
-        }
-        Ok(())
-    })
-}
-
-fn validate_spans(
-    jobs: &[Job],
-    spans: &[JobSpan],
-    outsecs: &[OutputSection],
-    output_len: usize,
-) -> Result<()> {
-    if jobs.is_empty() {
-        if spans.is_empty() {
-            return Ok(());
-        }
-        return Err(bald_error::internal(
-            "internal error: job spans exist without copy jobs",
-        ));
-    }
-    let mut next_job = 0usize;
-    let mut seen = vec![false; outsecs.len()];
-    for span in spans {
-        let range = span.range();
-        if range.is_empty() || range.start != next_job || range.end > jobs.len() {
-            return Err(bald_error::internal(
-                "internal error: job spans do not partition the copy jobs",
-            ));
-        }
-        let section_index = span.output_section.index();
-        let output_section = outsecs.get(section_index).with_internal_context(|| {
-            format!("internal error: missing output section {section_index}")
-        })?;
-        if std::mem::replace(&mut seen[section_index], true) {
-            return Err(bald_error::internal(
-                "internal error: duplicate copy-job output-section span",
-            ));
-        }
-        let section_start = usize::try_from(output_section.offset)
-            .context("output-section offset exceeds address space")?;
-        let section_end = output_section
-            .offset
-            .checked_add(output_section.size)
-            .and_then(|end| usize::try_from(end).ok())
-            .context("output-section end exceeds address space")?;
-        if section_end > output_len {
-            return Err(bald_error::internal(
-                "internal error: output section extends past the output image",
-            ));
-        }
-        for job in &jobs[range.clone()] {
-            if job.output.start() < section_start || job.output.end() > section_end {
-                return Err(bald_error::internal(
-                    "internal error: copy job extends outside its output section",
-                ));
-            }
-        }
-        next_job = range.end;
-    }
-    if next_job != jobs.len() {
-        return Err(bald_error::internal(
-            "internal error: job spans do not cover every copy job",
-        ));
-    }
-    Ok(())
-}
-
-fn validate_reused_gaps(
-    jobs: &[Job],
-    spans: &[JobSpan],
-    gaps: &[JobGap],
-    outsecs: &[OutputSection],
-) -> Result<()> {
-    if gaps.len() != jobs.len() {
-        return Err(bald_error::internal(
-            "internal error: reused copy jobs and gap records differ in length",
-        ));
-    }
-    for span in spans {
-        let range = span.range();
-        let output_section = &outsecs[span.output_section.index()];
-        let section_end = output_section
-            .offset
-            .checked_add(output_section.size)
-            .internal_context("internal error: output-section range overflows")?;
-        let mut previous_end = output_section.offset;
-        for (offset, job) in jobs[range.clone()].iter().enumerate() {
-            let gap = gaps[range.start + offset];
-            let job_start = u64::try_from(job.output.start())
-                .context("copy-job offset exceeds 64-bit output offsets")?;
-            let job_end = u64::try_from(job.output.end())
-                .context("copy-job end exceeds 64-bit output offsets")?;
-            let leading = job_start
-                .checked_sub(previous_end)
-                .internal_context("internal error: reused copy-job ranges overlap")?;
-            let expected_trailing = if offset + 1 == range.len() {
-                section_end.checked_sub(job_end).internal_context(
-                    "internal error: reused copy job exceeds its output section",
-                )?
-            } else {
-                0
-            };
-            // A gap may stop short where a nested section's own writer fills in.
-            if gap.leading() as u64 > leading || gap.trailing() as u64 > expected_trailing {
-                return Err(bald_error::internal(
-                    "internal error: reused copy-job gap metadata is inconsistent",
-                ));
-            }
-            previous_end = job_end;
-        }
-    }
-    Ok(())
 }
 
 fn should_overlap_merge(

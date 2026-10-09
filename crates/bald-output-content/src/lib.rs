@@ -1,5 +1,5 @@
 mod copy;
-use bald_output_content_tables::{digest, got, merge};
+use bald_output_content_tables::{digest, got, merge, validate};
 
 use anyhow::Result;
 use bald_input_types::{FileRef, InputSectionId};
@@ -47,6 +47,7 @@ pub struct ContentLayout<'a, 'link> {
     iplt: Option<IpltLayout<'a>>,
     notes: NoteLayout<'a>,
     sframe: Option<&'a MetadataSection<bald_sframe::Plan>>,
+    script_writes: &'a [bald_layout_script_types::ScriptWrite],
 }
 
 impl<'a, 'link> ContentLayout<'a, 'link> {
@@ -115,6 +116,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                     .map(|metadata| SectionValue::new(metadata.section, metadata.value.len())),
             },
             sframe: layout.metadata.sframe.as_ref(),
+            script_writes: &layout.script.script_writes,
         }
     }
 
@@ -133,6 +135,46 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
     fn got(self) -> got::GotLayout<'a, 'link> {
         got::GotLayout::of(self.relocation, self.got_sec)
     }
+}
+
+/// The chunks one writer owns outright, which it may digest early.
+fn early_chunks(copy: &CopyRequest<'_, '_>) -> Option<digest::EarlyChunks> {
+    let digest = copy.early_digest?;
+    let layout = copy.inputs.layout;
+    let outsecs = layout.relocation.outsecs;
+    let range = |id: OutputSectionId, from: u64, to: u64| {
+        let offset = outsecs[id.index()].offset;
+        (offset + from, offset + to)
+    };
+    let groups = layout.merge_writes.groups();
+    // Without a retained plan, merged strings are found and written after
+    // the copy, anywhere in the sections that hold them.
+    let discovered = groups.is_empty().then_some(layout.relocation.merge);
+    let script = layout.script_writes.iter();
+    Some(digest::EarlyChunks::plan(
+        digest.boundary_chunk,
+        digest::ChunkWriters {
+            sections: &mut outsecs
+                .iter()
+                .filter(|section| !section.is_nobits())
+                .map(|section| (section.offset, section.offset + section.size)),
+            groups: &mut groups.iter().map(|group| {
+                let (first, last) = group.first_and_last();
+                let end = last.out_off + last.bytes().len() as u32;
+                range(group.outsec, first.out_off.into(), end.into())
+            }),
+            copies: &mut copy.plan.spans.iter().map(|span| {
+                let jobs = &copy.plan.jobs[span.range()];
+                let (start, end) = (jobs[0].output.start(), jobs[jobs.len() - 1].output.end());
+                (start as u64, end as u64)
+            }),
+            others: &mut script
+                .map(|write| range(write.out_sec, write.offset, write.offset + write.len))
+                .chain(discovered.into_iter().flatten().map(|fragments| {
+                    range(fragments.outsec, 0, outsecs[fragments.outsec.index()].size)
+                })),
+        },
+    ))
 }
 
 pub struct CopyPlan<'a> {
@@ -175,7 +217,8 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
             );
         },
         || -> Result<()> {
-            let copy_run = copy::run(&copy, &copy_error, output_view)?;
+            let chunks = early_chunks(&copy);
+            let copy_run = copy::run(&copy, chunks.as_ref(), &copy_error, output_view)?;
             got::write(output, copy.inputs.resolution, copy.inputs.layout.got())?;
             if copy.inputs.layout.merge_writes.is_empty() {
                 merge::write_discovered(
@@ -190,7 +233,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                     copy.inputs.layout.merge_writes.groups(),
                     copy.inputs.layout.relocation.outsecs,
                     output_view,
-                    copy.early_digest,
+                    copy.early_digest.zip(chunks.as_ref()),
                     false,
                     copy_run,
                 );

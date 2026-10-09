@@ -448,7 +448,19 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                     }
                 }
             }
+            // Script data, fills and --emit-relocs tables go in after the
+            // copy and before the digest, which covers them like any byte.
+            if content_res.is_ok() && dyn_eh_res.is_ok() {
+                content_res = bald_output_synthetic::write_auxiliary(
+                    content,
+                    layout.target.arch,
+                    &layout.sections.outsecs,
+                    &layout.relocations.emit_relocs,
+                    &layout.script.script_writes,
+                );
+            }
             if hash_id
+                && content_res.is_ok()
                 && let Err(error) =
                     write_elf_headers(content, elf_header_layout(layout), shoff, shnum)
             {
@@ -834,14 +846,6 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
             .map_err(|_| anyhow::anyhow!("output truncation panicked"))??;
     }
 
-    bald_output_synthetic::write_auxiliary(
-        out,
-        layout.target.arch,
-        &layout.sections.outsecs,
-        &layout.relocations.emit_relocs,
-        &layout.script.script_writes,
-    )?;
-
     if !hash_id {
         write_elf_headers(out, elf_header_layout(layout), shoff, shnum)?;
     }
@@ -893,13 +897,11 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    #[cfg(windows)]
+    use super::OutputTransaction;
     use bald_output_binary::binary_image_span;
     #[cfg(windows)]
     use bald_output_io::open_output;
-    use bald_output_patch::{build_id_digest, digest_partials_from};
-    #[cfg(target_arch = "x86_64")]
-    use bald_output_patch::{digest_chunk_aes, digest_chunk_scalar};
 
     #[test]
     fn binary_image_span_rejects_wrapped_lma() {
@@ -944,57 +946,5 @@ mod tests {
         drop(std::fs::remove_file(output));
         drop(std::fs::remove_file(peer));
         drop(std::fs::remove_dir(dir));
-    }
-
-    #[cfg(target_arch = "x86_64")]
-    #[test]
-    fn digest_chunk_aes_matches_scalar() {
-        if std::arch::is_x86_feature_detected!("aes") {
-            for &len in &[0, 1, 3, 4, 7, 31, 32, 33, 127, 1024, 1 << 20] {
-                let data: Vec<u8> = (0..len)
-                    .map(|i| (i as u8).wrapping_mul(37).wrapping_add(11))
-                    .collect();
-                for &ci in &[0, 1, 47, usize::MAX >> 4] {
-                    // SAFETY: guarded by the runtime AES-NI test.
-                    let vector = unsafe { digest_chunk_aes(ci, &data) };
-                    assert_eq!(vector, digest_chunk_scalar(ci, &data));
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn digest_partial_splice_matches_whole_file() {
-        let len = DIGEST_CHUNK * 3 + 117;
-        let data: Vec<u8> = (0..len)
-            .map(|i| (i as u8).wrapping_mul(53).wrapping_add((i >> 9) as u8))
-            .collect();
-        let all = digest_partials(&data, 0, data.len().div_ceil(DIGEST_CHUNK));
-        let mut spliced = digest_partials(&data, 0, 1);
-        spliced.extend(digest_partials(&data, 1, 3));
-        spliced.extend(digest_partials(&data, 3, 4));
-        assert_eq!(spliced, all);
-        assert_eq!(digest_finish(&spliced, data.len()), build_id_digest(&data));
-    }
-
-    #[test]
-    fn digest_unaligned_tail_splice_matches_whole_file() {
-        let len = DIGEST_CHUNK * 4 + 117;
-        let split = DIGEST_CHUNK * 2 + 193;
-        let data: Vec<u8> = (0..len)
-            .map(|i| (i as u8).wrapping_mul(71).wrapping_add((i >> 7) as u8))
-            .collect();
-        let boundary = split / DIGEST_CHUNK;
-        let tail_chunk = split.div_ceil(DIGEST_CHUNK);
-        let mut spliced = digest_partials(&data, 0, 1);
-        spliced.extend(digest_partials(&data[..split], 1, boundary));
-        spliced.extend(digest_partials(&data, boundary, tail_chunk));
-        spliced.extend(digest_partials_from(
-            &data[tail_chunk * DIGEST_CHUNK..],
-            tail_chunk,
-        ));
-        let all = digest_partials(&data, 0, data.len().div_ceil(DIGEST_CHUNK));
-        assert_eq!(spliced, all);
-        assert_eq!(digest_finish(&spliced, data.len()), build_id_digest(&data));
     }
 }

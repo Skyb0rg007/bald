@@ -870,3 +870,60 @@ mod patched_exec_range_tests {
         assert!(patched_exec_ranges(&output_with_section(section)).is_err());
     }
 }
+
+#[cfg(test)]
+mod digest_tests {
+    use super::*;
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn digest_chunk_aes_matches_scalar() {
+        if std::arch::is_x86_feature_detected!("aes") {
+            for &len in &[0, 1, 3, 4, 7, 31, 32, 33, 127, 1024, 1 << 20] {
+                let data: Vec<u8> = (0..len)
+                    .map(|i| (i as u8).wrapping_mul(37).wrapping_add(11))
+                    .collect();
+                for &ci in &[0, 1, 47, usize::MAX >> 4] {
+                    // SAFETY: guarded by the runtime AES-NI test.
+                    let vector = unsafe { digest_chunk_aes(ci, &data) };
+                    assert_eq!(vector, digest_chunk_scalar(ci, &data));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn digest_partial_splice_matches_whole_file() {
+        let len = DIGEST_CHUNK * 3 + 117;
+        let data: Vec<u8> = (0..len)
+            .map(|i| (i as u8).wrapping_mul(53).wrapping_add((i >> 9) as u8))
+            .collect();
+        let all = digest_partials(&data, 0, data.len().div_ceil(DIGEST_CHUNK));
+        let mut spliced = digest_partials(&data, 0, 1);
+        spliced.extend(digest_partials(&data, 1, 3));
+        spliced.extend(digest_partials(&data, 3, 4));
+        assert_eq!(spliced, all);
+        assert_eq!(digest_finish(&spliced, data.len()), build_id_digest(&data));
+    }
+
+    #[test]
+    fn digest_unaligned_tail_splice_matches_whole_file() {
+        let len = DIGEST_CHUNK * 4 + 117;
+        let split = DIGEST_CHUNK * 2 + 193;
+        let data: Vec<u8> = (0..len)
+            .map(|i| (i as u8).wrapping_mul(71).wrapping_add((i >> 7) as u8))
+            .collect();
+        let boundary = split / DIGEST_CHUNK;
+        let tail_chunk = split.div_ceil(DIGEST_CHUNK);
+        let mut spliced = digest_partials(&data, 0, 1);
+        spliced.extend(digest_partials(&data[..split], 1, boundary));
+        spliced.extend(digest_partials(&data, boundary, tail_chunk));
+        spliced.extend(digest_partials_from(
+            &data[tail_chunk * DIGEST_CHUNK..],
+            tail_chunk,
+        ));
+        let all = digest_partials(&data, 0, data.len().div_ceil(DIGEST_CHUNK));
+        assert_eq!(spliced, all);
+        assert_eq!(digest_finish(&spliced, data.len()), build_id_digest(&data));
+    }
+}
