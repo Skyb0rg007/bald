@@ -166,20 +166,10 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
 /// relocation of the loop build it in memory.
 #[inline(always)]
 fn size(input: ApplyInput<'_, '_>) -> Option<u64> {
-    let section = &input.obj.sections[input.job.section.section().index()];
-    bald_reloc::size_in_place(
-        input.layout.files,
-        input.obj,
-        input.resolution,
-        input
-            .layout
-            .dynamic
-            .as_ref()
-            .map(|dynamic| dynamic.preemptible),
-        section.sh_flags & bald_elf::SHF_ALLOC != 0,
-        InputSymbolId::new(
-            input.job.section.file(),
-            SymbolId::from_usize_unchecked(input.sym_idx),
-        ),
-    )
+    let section = input.job.section.section().index();
+    let symbol = InputSymbolId::new(
+        input.job.section.file(),
+        SymbolId::from_usize_unchecked(input.sym_idx),
+    );
+    (input.layout).size_in_place(input.obj, input.resolution, section, symbol)
 }

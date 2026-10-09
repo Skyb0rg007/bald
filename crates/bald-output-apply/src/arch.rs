@@ -12,7 +12,7 @@ use bald_elf::{
     R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
 };
 use bald_elf_abi::Rela;
-use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
+use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::GotEntry;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_reloc::got_target;
@@ -154,14 +154,13 @@ fn aarch64_general_dynamic(
     (symbol, addend, thread_pointer): (i64, i64, i64),
 ) -> Result<()> {
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
-    let place = (job.addr + rela.r_offset) as i64;
     let got_slot = layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsIndex)?;
     let input = aarch64::ApplyInput {
         offset: rela.r_offset as usize,
         rtype: rela.rtype(),
         symbol,
         addend,
-        place,
+        place: (job.addr + rela.r_offset) as i64,
         thread_pointer,
         shared: layout.shared,
         got_slot,
@@ -170,31 +169,6 @@ fn aarch64_general_dynamic(
     let sym_idx = SymbolId::from_u32(rela.sym()).index();
     let err = |what: &str| reloc_err(obj, input.rtype, sym_idx, what);
     aarch64::tlsgd::apply(dst, input, &err)
-}
-
-/// The dynamic writer's rule for a symbolic word relocation on a REL
-/// target: an import with no canonical address in this image, or a
-/// preemptible export. Only an allocated word gets a dynamic relocation; a
-/// debug section's keeps S + A. The writer stores the addend in the word
-/// while this pass runs, so the pass must store the same addend.
-fn symbolic_word(
-    job: &Job,
-    obj: &ObjectFile<'_>,
-    resolution: &Resolution<'_>,
-    layout: &RelocationLayout<'_, '_>,
-    global: Option<GlobalId>,
-    symbol: i64,
-) -> bool {
-    obj.sections[job.section.section().index()].sh_flags & bald_elf::SHF_ALLOC != 0
-        && global
-            .zip(layout.dynamic.as_ref())
-            .is_some_and(|(global, dynamic)| {
-                dynamic.preemptible.contains(&global)
-                    || matches!(
-                        resolution.globals[global.index()].def,
-                        bald_resolve_types::Definition::Dynamic { .. }
-                    ) && (dynamic.shared || symbol == 0)
-            })
 }
 
 /// Apply one i386 relocation. Inlining retains the compile-time removal of
@@ -227,11 +201,10 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
             [input.sym_idx - input.obj.first_global]
     });
     let symbolic = input.rtype == bald_elf::R_386_32
-        && symbolic_word(
-            input.job,
+        && (input.layout).symbolic_word(
             input.obj,
             input.resolution,
-            input.layout,
+            input.job,
             global,
             input.symbol,
         );
@@ -239,20 +212,10 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
     let symbol = if symbolic {
         0
     } else if input.rtype == R_386_SIZE32 {
-        let section = &input.obj.sections[input.job.section.section().index()];
-        bald_reloc::size_in_place(
-            input.layout.files,
-            input.obj,
-            input.resolution,
-            input
-                .layout
-                .dynamic
-                .as_ref()
-                .map(|dynamic| dynamic.preemptible),
-            section.sh_flags & bald_elf::SHF_ALLOC != 0,
-            target_id,
-        )
-        .unwrap_or(0) as i64
+        let section = input.job.section.section().index();
+        (input.layout)
+            .size_in_place(input.obj, input.resolution, section, target_id)
+            .unwrap_or(0) as i64
     } else {
         input.symbol
     };
@@ -363,7 +326,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
     let place_symbol =
         sym_idx < obj.first_global && obj.symbols[sym_idx].sym_type() != bald_elf::STT_FUNC;
     let symbolic = rtype == bald_elf::R_ARM_ABS32
-        && symbolic_word(job, obj, resolution, layout, global, symbol);
+        && layout.symbolic_word(obj, resolution, job, global, symbol);
     let thumb_target = !plt_entry
         && branch::target_is_thumb(branch::is_thumb_reloc(rtype), s as u64, place_symbol);
     bald_output_apply_arm::apply::<BE>(

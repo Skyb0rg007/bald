@@ -352,6 +352,47 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         Ok(self.got_addr + self.got.offset_of(kind(target))?)
     }
 
+    /// The dynamic writer's rule for a symbolic word relocation on a REL
+    /// target: an import with no canonical address in this image, or a
+    /// preemptible export. Only an allocated word gets a dynamic relocation;
+    /// a debug section's keeps S + A. The writer stores the addend in the
+    /// word while this pass runs, so the pass must store the same addend.
+    #[inline]
+    pub fn symbolic_word(
+        &self,
+        obj: &ObjectFile<'_>,
+        resolution: &Resolution<'_>,
+        job: &Job,
+        global: Option<GlobalId>,
+        symbol: i64,
+    ) -> bool {
+        obj.sections[job.section.section().index()].sh_flags & bald_elf::SHF_ALLOC != 0
+            && global
+                .zip(self.dynamic.as_ref())
+                .is_some_and(|(global, dynamic)| {
+                    dynamic.preemptible.contains(&global)
+                        || matches!(
+                            resolution.globals[global.index()].def,
+                            bald_resolve_types::Definition::Dynamic { .. }
+                        ) && (dynamic.shared || symbol == 0)
+                })
+    }
+
+    /// A SIZE relocation's symbol size, unless a dynamic record supplies it
+    /// at load time (`bald_reloc::size_in_place`).
+    #[inline(always)]
+    pub fn size_in_place(
+        &self,
+        obj: &ObjectFile<'_>,
+        resolution: &Resolution<'_>,
+        section: usize,
+        symbol: InputSymbolId,
+    ) -> Option<u64> {
+        let alloc = obj.sections[section].sh_flags & bald_elf::SHF_ALLOC != 0;
+        let preemptible = self.dynamic.as_ref().map(|dynamic| dynamic.preemptible);
+        bald_reloc::size_in_place(self.files, obj, resolution, preemptible, alloc, symbol)
+    }
+
     /// The GOT slot of a general-dynamic TLS access (a TLSDESC descriptor or
     /// a tls_index pair, `kept`) as the scan allocated it: `kept`'s in a
     /// shared library; in an executable, which relaxes the access, a
