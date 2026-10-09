@@ -159,7 +159,7 @@ where
             arm_long_plt: opts.target.arm.long_plt,
             init: opts.dynamic.init,
             fini: opts.dynamic.fini,
-            bind_now: opts.dynamic.now && opts.dynamic.relro,
+            bind_now: opts.dynamic.now,
             symbolic: opts.image.shared
                 && opts.symbols.bsymbolic == bald_args_elf::Bsymbolic::All
                 && opts.symbols.dynamic_list.is_none(),

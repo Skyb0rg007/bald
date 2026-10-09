@@ -153,6 +153,13 @@ fn relro_segment_and_bind_now() {
     let x = link_via_gcc(&t, "r.c", src, &["-Wl,-z,norelro"]);
     assert!(!has_relro(&x), "-z norelro should drop the segment");
     assert_eq!(run(&x).status.code(), Some(5));
+
+    // -z now without RELRO still binds eagerly, as in GNU ld and lld.
+    let t = TestDir::new();
+    let nx = link_via_gcc(&t, "r.c", src, &["-Wl,-z,now,-z,norelro"]);
+    assert!(!has_relro(&nx));
+    assert!(has_bind_now(&nx), "-z now -z norelro must set BIND_NOW");
+    assert_eq!(run(&nx).status.code(), Some(5));
 }
 
 #[test]
