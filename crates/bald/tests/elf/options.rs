@@ -272,6 +272,30 @@ fn ignore_unresolved_symbol_and_verbose_opens() {
     assert!(stderr.contains("iu.o"), "{stderr}");
 }
 
+/// `-u name` roots a name without requiring it, but does not excuse an
+/// object's own reference to it (GNU ld and lld report both).
+#[test]
+fn undefined_option_does_not_excuse_a_real_reference() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("u.s", ".globl _start\n_start: ret\n.data\n.quad s1\n", &[]);
+    let (_, out) = t.link(&["-u", "s1"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("undefined symbol: s1 (referenced by"),
+        "{stderr}"
+    );
+    // Alone, a -u name may stay undefined.
+    let mut alone = TestDir::new();
+    alone.compile("a.s", ".globl _start\n_start: ret\n", &[]);
+    let (_, out) = alone.link(&["-u", "s1"]);
+    assert_success(&out);
+}
+
 /// `-N`/`-n`: the compact layouts a boot image asks for — one LOAD segment,
 /// with `-n` still starting data on a page and `-N` packing it right behind
 /// the text, exactly as ld arranges them.

@@ -8,7 +8,7 @@ use bald_args_elf::{UndefAction, Unresolved};
 use bald_elf::SHF_ALLOC;
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{DsoId, FileRef, GlobalId, SymbolValue};
+use bald_input_types::{DsoId, FileId, FileRef, GlobalId, SymbolValue};
 use bald_parallel_write::{UninitVec, prefetch_read};
 use bald_resolve_types::{
     Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
@@ -678,15 +678,23 @@ fn diagnose_undefined<'link>(
             continue;
         };
         // A plain -u only roots extraction and collection; ld and mold leave
-        // an unsatisfied one undefined without complaint.
-        if matches!(reference, StrongReference::Forced)
-            && !inputs
-                .require_defined
-                .iter()
-                .any(|name| name.as_bytes() == global.name)
-        {
-            continue;
-        }
+        // an unsatisfied one undefined without complaint. A live reference
+        // from an object is still one, as in ld and lld.
+        let reference = match (reference, referenced.get(&index)) {
+            (StrongReference::Forced, _)
+                if inputs
+                    .require_defined
+                    .iter()
+                    .any(|name| name.as_bytes() == global.name) =>
+            {
+                reference
+            }
+            (StrongReference::Forced, Some(&file)) => {
+                StrongReference::File(FileId::from_usize_unchecked(file))
+            }
+            (StrongReference::Forced, None) => continue,
+            (reference, _) => reference,
+        };
         if matches!(reference, StrongReference::File(_))
             && !referenced.contains_key(&index)
             && (visibility == 0 || discarded_references.contains(&index))
