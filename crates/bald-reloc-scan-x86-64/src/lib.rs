@@ -23,8 +23,8 @@ use bald_layout_types::GotTarget;
 use bald_layout_types::ImportKind;
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GotUse, ScanCommonInputs, ScanResult, X86ScanOptions,
-    classify_gotpcrel, gotpcrel_relaxable, gottpoff_relaxable, target_of, tlsdesc_relaxable,
-    tlsgd_relaxable, tlsld_form,
+    absolute_global, absolute_pc_error, classify_gotpcrel, gotpcrel_relaxable, gottpoff_relaxable,
+    target_of, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_sections};
@@ -49,7 +49,13 @@ const RK_DTPOFF_SH: u8 = 5;
 const RK_ABSDIRECT: u8 = 6;
 const RK_MASK: u8 = 7;
 
-const fn build_rclass(pie: bool, shared: bool, symbols: bool, no_overflow: bool) -> [u8; 256] {
+const fn build_rclass(
+    pie: bool,
+    shared: bool,
+    symbols: bool,
+    no_overflow: bool,
+    absolute: bool,
+) -> [u8; 256] {
     let mut classes = [0u8; 256];
     macro_rules! set {
         ($relocation:expr, $bits:expr, $kind:expr) => {
@@ -63,13 +69,16 @@ const fn build_rclass(pie: bool, shared: bool, symbols: bool, no_overflow: bool)
         RC_ABS64,
         if shared { RK_ABSREF } else { RK_ABSDIRECT }
     );
-    set!(R_X86_64_PC32, 0, RK_DIRECT);
+    // A PIC image cannot reach an absolute symbol PC-relatively: only a
+    // link that defines one sends these down the full path to check.
+    let pc_relative = if pie && absolute { RC_FULL } else { 0 };
+    set!(R_X86_64_PC32, pc_relative, RK_DIRECT);
     // A call needs a PLT entry, not a canonical address: as in GNU ld, only
     // an executable's address-taking references make one.
     set!(R_X86_64_PLT32, 0, RK_PLTCALL);
-    set!(R_X86_64_PC64, 0, RK_DIRECT);
-    set!(R_X86_64_PC16, 0, RK_DIRECT);
-    set!(R_X86_64_PC8, 0, RK_DIRECT);
+    set!(R_X86_64_PC64, pc_relative, RK_DIRECT);
+    set!(R_X86_64_PC16, pc_relative, RK_DIRECT);
+    set!(R_X86_64_PC8, pc_relative, RK_DIRECT);
     set!(R_X86_64_GOTPC32, 0, RK_DIRECT);
     set!(R_X86_64_GOTPC64, 0, RK_DIRECT);
     set!(R_X86_64_GOTOFF64, 0, RK_NONE);
@@ -135,18 +144,25 @@ const fn build_rclass(pie: bool, shared: bool, symbols: bool, no_overflow: bool)
     classes
 }
 
-/// Class tables indexed by PIE, shared output, symbol need and
-/// `-z noreloc-overflow`.
-static RCLASS: [[[[[u8; 256]; 2]; 2]; 2]; 2] = build_rclasses();
+/// Class tables indexed by PIE, shared output, symbol need,
+/// `-z noreloc-overflow` and an absolute definition in the link.
+type ClassTables = [[[[[[u8; 256]; 2]; 2]; 2]; 2]; 2];
 
-const fn build_rclasses() -> [[[[[u8; 256]; 2]; 2]; 2]; 2] {
-    let mut tables = [[[[[0u8; 256]; 2]; 2]; 2]; 2];
+static RCLASS: ClassTables = build_rclasses();
+
+const fn build_rclasses() -> ClassTables {
+    let mut tables = [[[[[[0u8; 256]; 2]; 2]; 2]; 2]; 2];
     let mut bits = 0;
-    while bits < 16 {
-        let [pie, shared, symbols, no_overflow] =
-            [bits & 8 != 0, bits & 4 != 0, bits & 2 != 0, bits & 1 != 0];
-        tables[pie as usize][shared as usize][symbols as usize][no_overflow as usize] =
-            build_rclass(pie, shared, symbols, no_overflow);
+    while bits < 32 {
+        let [pie, shared, symbols, no_overflow, absolute] = [
+            bits & 16 != 0,
+            bits & 8 != 0,
+            bits & 4 != 0,
+            bits & 2 != 0,
+            bits & 1 != 0,
+        ];
+        tables[pie as usize][shared as usize][symbols as usize][no_overflow as usize]
+            [absolute as usize] = build_rclass(pie, shared, symbols, no_overflow, absolute);
         bits += 1;
     }
     tables
@@ -403,6 +419,15 @@ impl X86 {
     #[inline(always)]
     fn full(&self, s: Full<'_>, section: &X86Section<'_>, out: &mut Demands) -> Result<usize> {
         self.reject_pie_absolute(s)?;
+        if self.options.pie
+            && matches!(
+                s.rtype,
+                R_X86_64_PC32 | R_X86_64_PC64 | R_X86_64_PC16 | R_X86_64_PC8
+            )
+            && absolute_global(s.flags)
+        {
+            return Err(absolute_pc_error(rtype_name, s.cx.obj, s.rtype, s.si));
+        }
         if let Some(global) = s.interposable() {
             record_interposable_import(s, section, global, out)?;
         }
@@ -608,9 +633,10 @@ pub fn scan_file_x86_64(
     let cx = FileCx::new(inputs, file, object);
     let scan = X86 {
         options,
-        classes: &RCLASS[options.pie as usize][inputs.shared as usize]
-            [(options.has_interposable || inputs.has_ifuncs) as usize]
-            [options.no_reloc_overflow as usize],
+        classes: &RCLASS[options.pie as usize][inputs.shared as usize][(options.has_interposable
+            || inputs.has_ifuncs
+            || options.has_absolute && options.pie)
+            as usize][options.no_reloc_overflow as usize][options.has_absolute as usize],
     };
     // A fully static link has no interposable symbol, so no scan can record
     // an import: only then is the repeat filter worth its table.

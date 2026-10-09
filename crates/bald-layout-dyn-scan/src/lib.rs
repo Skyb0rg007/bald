@@ -79,6 +79,7 @@ pub struct ScanPrepare {
     preemptible: GlobalSet,
     gflags: Vec<u8>,
     has_interposable: bool,
+    has_absolute: bool,
     has_ifuncs: bool,
 }
 
@@ -399,6 +400,13 @@ pub fn scan_prepare(
     let has_interposable = gflags
         .iter()
         .any(|&f| f & bald_reloc_scan::GF_INTERPOSABLE != 0);
+    // Few links define an absolute symbol; only those check PC-relative
+    // references for one. (Folded a chunk at a time, which vectorizes.)
+    let has_absolute = gflags.chunks(256).any(|chunk| {
+        chunk.iter().fold(false, |found, &f| {
+            found | bald_reloc_scan::absolute_global(f)
+        })
+    });
     Ok(ScanPrepare {
         exports,
         export_node,
@@ -406,6 +414,7 @@ pub fn scan_prepare(
         preemptible,
         gflags,
         has_interposable,
+        has_absolute,
         has_ifuncs,
     })
 }
@@ -427,6 +436,7 @@ pub fn scan_pre(
         preemptible,
         mut gflags,
         has_interposable,
+        has_absolute,
         has_ifuncs,
     } = match prepared {
         Some(p) => p,
@@ -449,11 +459,13 @@ pub fn scan_pre(
                 section_flags: sec_flags,
                 global_flags: &gflags,
                 shared: opts.prepare.shared,
+                pic,
                 has_ifuncs,
             },
         },
         x86: X86ScanOptions {
             has_interposable,
+            has_absolute,
             pie: pic,
             no_reloc_overflow: opts.x86_no_reloc_overflow,
         },

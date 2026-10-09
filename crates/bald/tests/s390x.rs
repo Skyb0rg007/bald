@@ -256,3 +256,26 @@ fn script_data_is_big_endian_and_byte_order_options_must_agree() {
     let error = t.fails(&["data.c", "-Wl,-T,data.lds", "-Wl,-EL", "-o", "le"]);
     assert!(error.contains("-EL does not match"), "{error}");
 }
+
+/// A PC-relative reference to an absolute symbol cannot be carried out in a
+/// PIE (it would land at the load address plus the value): refused, as GNU
+/// ld and lld do. A position-dependent executable takes it.
+#[test]
+fn pc_relative_reference_to_absolute_symbol_is_refused_in_pie() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "abs.s",
+        ".text\n.globl f\nf: larl %r2, abs1\nbr %r14\n.globl abs1\nabs1 = 0x5000\n",
+    );
+    t.tool("as", &["abs.s", "-o", "abs.o"]);
+    let refused = t.bald(&["-pie", "-e", "f", "abs.o", "-o", "pie"]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success()
+            && stderr.contains("R_390_PC32DBL cannot refer to absolute symbol `abs1`"),
+        "{stderr}"
+    );
+    t.bald_ok(&["-e", "f", "abs.o", "-o", "nopie"]);
+}

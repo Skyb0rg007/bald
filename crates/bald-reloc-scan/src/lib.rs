@@ -216,6 +216,8 @@ pub struct ScanCommonInputs<'a> {
     pub section_flags: &'a [u64],
     pub global_flags: &'a [u8],
     pub shared: bool,
+    /// A PIE or a shared library.
+    pub pic: bool,
     pub has_ifuncs: bool,
 }
 
@@ -223,6 +225,8 @@ pub struct ScanCommonInputs<'a> {
 #[derive(Clone, Copy)]
 pub struct X86ScanOptions {
     pub has_interposable: bool,
+    /// Some global is an object's absolute symbol ([`absolute_global`]).
+    pub has_absolute: bool,
     pub pie: bool,
     /// `-z noreloc-overflow`: R_X86_64_32 is an absolute word the loader
     /// relocates (R_X86_64_RELATIVE), not a refusal.
@@ -492,3 +496,31 @@ pub const GF_RELAXABLE: u8 = 1 << 1;
 pub const GF_BASE_REL: u8 = 1 << 2;
 pub const GF_DYNAMIC: u8 = 1 << 3;
 pub const GF_IFUNC: u8 = 1 << 4;
+
+/// Whether a global's flags say an object's SHN_ABS symbol defines it and
+/// binds it locally: its value does not move with the image, so nothing
+/// PC-relative in a position-independent output can reach it. (A section
+/// definition bound locally is the only one relaxable and not
+/// base-relative; ppc64 keeps local-entry bits above these.)
+#[inline(always)]
+pub fn absolute_global(flags: u8) -> bool {
+    flags & (GF_RELAXABLE | GF_BASE_REL | GF_DYNAMIC) == GF_RELAXABLE
+}
+
+/// A PC-relative relocation against an absolute symbol in a
+/// position-independent output, which would resolve to the load address
+/// plus the value. GNU ld, lld and mold all refuse it.
+#[cold]
+pub fn absolute_pc_error(
+    name: fn(u32) -> String,
+    obj: &ObjectFile,
+    rtype: u32,
+    si: usize,
+) -> anyhow::Error {
+    bald_error::unsupported(format!(
+        "{}: relocation {} cannot refer to absolute symbol `{}` in a position-independent output",
+        obj.name,
+        name(rtype),
+        symbol_name(obj, si),
+    ))
+}
