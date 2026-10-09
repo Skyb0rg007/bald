@@ -27,22 +27,29 @@ pub struct Security {
     /// x86: set IMAGE_DLLCHARACTERISTICS_NO_SEH (see `no_seh`).
     safe_seh: bool,
 }
+// The names i386 C code reaches them by; other machines drop the leading
+// underscore (see `mangle`).
 const TABLE_NAMES: [&[u8]; 5] = [
-    b"__guard_fids_table",
-    b"__guard_iat_table",
-    b"__guard_longjmp_table",
-    b"__guard_eh_cont_table",
+    b"___guard_fids_table",
+    b"___guard_iat_table",
+    b"___guard_longjmp_table",
+    b"___guard_eh_cont_table",
     // x86 SafeSEH: the exception handlers `.sxdata` names, as lld-link
-    // gives the load configuration them (C names, decorated).
+    // gives the load configuration them.
     b"___safe_se_handler_table",
 ];
 const COUNT_NAMES: [&[u8]; 5] = [
-    b"__guard_fids_count",
-    b"__guard_iat_count",
-    b"__guard_longjmp_count",
-    b"__guard_eh_cont_count",
+    b"___guard_fids_count",
+    b"___guard_iat_count",
+    b"___guard_longjmp_count",
+    b"___guard_eh_cont_count",
     b"___safe_se_handler_count",
 ];
+/// lld-link's `mangle()`: the C name `name` has on i386, with its leading
+/// underscore, or the undecorated name elsewhere.
+fn mangle(name: &'static [u8], i386: bool) -> &'static [u8] {
+    if i386 { name } else { &name[1..] }
+}
 const SAFE_SEH: usize = 4;
 
 pub fn reserve(
@@ -246,15 +253,18 @@ impl Security {
             }
             table.values.sort_unstable();
             table.values.dedup();
-            symbols
-                .absolutes
-                .insert(COUNT_NAMES[kind], table.values.len() as u64);
+            symbols.absolutes.insert(
+                mangle(COUNT_NAMES[kind], prepared.i386),
+                table.values.len() as u64,
+            );
             if table.values.is_empty() {
-                symbols.absolutes.insert(TABLE_NAMES[kind], 0);
+                symbols
+                    .absolutes
+                    .insert(mangle(TABLE_NAMES[kind], prepared.i386), 0);
             } else {
                 let out = table.out.context("CFG table has no output section")?;
                 symbols.replace_definition(
-                    TABLE_NAMES[kind],
+                    mangle(TABLE_NAMES[kind], prepared.i386),
                     Def::synthetic(prepared.outsecs[out.index()].rva + table.offset, out),
                 );
             }
@@ -267,12 +277,21 @@ impl Security {
                 symbols.absolutes.insert(TABLE_NAMES[SAFE_SEH], 0);
                 symbols.absolutes.insert(COUNT_NAMES[SAFE_SEH], 0);
             } else {
-                symbols.absolutes.remove(TABLE_NAMES[SAFE_SEH]);
-                symbols.absolutes.remove(COUNT_NAMES[SAFE_SEH]);
+                symbols
+                    .absolutes
+                    .remove(mangle(TABLE_NAMES[SAFE_SEH], false));
+                symbols
+                    .absolutes
+                    .remove(mangle(COUNT_NAMES[SAFE_SEH], false));
             }
         }
-        symbols.absolutes.entry(b"__enclave_config").or_insert(0);
-        symbols.absolutes.insert(b"__guard_flags", self.flags);
+        symbols
+            .absolutes
+            .entry(mangle(b"___enclave_config", prepared.i386))
+            .or_insert(0);
+        symbols
+            .absolutes
+            .insert(mangle(b"___guard_flags", prepared.i386), self.flags);
         Ok(())
     }
     pub fn write(&self, file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {

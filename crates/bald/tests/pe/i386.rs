@@ -279,3 +279,43 @@ fn seh_handlers_run_and_safeseh_settings_match_lld_link() {
         }
     }
 }
+
+/// MSVC's loadcfg.obj in miniature: i386 C names for the CFG tables, the
+/// guard flags and the enclave configuration carry the extra underscore
+/// lld-link's `mangle()` gives them.
+const LOAD_CONFIG: &str = "extern void *__guard_fids_table; extern unsigned long __guard_fids_count;\n\
+     extern unsigned long __guard_flags; extern void *__enclave_config;\n\
+     extern void *__safe_se_handler_table; extern char __safe_se_handler_count;\n\
+     typedef struct { unsigned size, a[15]; void *seh; unsigned sehc; void *chk, *disp, *fids;\n\
+       unsigned fidsc, flags; unsigned b[12]; void *enclave; } LC;\n\
+     const LC _load_config_used = { sizeof(LC), {0}, &__safe_se_handler_table,\n\
+       (unsigned)&__safe_se_handler_count, 0, 0, &__guard_fids_table,\n\
+       (unsigned)&__guard_fids_count, (unsigned)&__guard_flags, {0}, &__enclave_config };\n\
+     static int f1(void) { return 1; }\nint (*volatile fp)(void) = f1;\n\
+     int entry(void) { return fp(); }\n";
+
+#[test]
+fn an_i386_load_configuration_finds_the_decorated_guard_symbols() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(TARGET, "lc.c", LOAD_CONFIG, &[]);
+    let fields = |image: &Path| {
+        readobj(&["--coff-load-config"], image)
+            .lines()
+            .filter(|line| line.contains("Guard") || line.contains("SEHandler"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    for flags in [&["/entry:entry"][..], &["/entry:entry", "/guard:cf"]] {
+        let ours = bald_link(&t, "ours.exe", flags, &[&object]);
+        let theirs = t.path("theirs.exe");
+        run(Command::new("lld-link")
+            .args(["/subsystem:console", "/nodefaultlib"])
+            .args(flags)
+            .arg(format!("/out:{}", theirs.display()))
+            .arg(&object));
+        assert_eq!(fields(&ours), fields(&theirs), "{flags:?}");
+    }
+}
