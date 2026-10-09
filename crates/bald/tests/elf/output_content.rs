@@ -327,6 +327,41 @@ fn no_apply_dynamic_relocs_leaves_rela_places_zero() {
     }
 }
 
+/// `-z noreloc-overflow`'s R_X86_64_32 place is four bytes: leaving it to
+/// the loader must not also zero the word after it.
+#[test]
+fn no_apply_dynamic_relocs_clears_only_the_relocated_field() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let t = TestDir::new();
+    let src = source(
+        &t,
+        "a.s",
+        ".globl _start\n.text\n_start: ret\n.data\n.p2align 3\n\
+         word: .long target\n.long 0x12345678\ntarget: .quad 0\n",
+    );
+    let obj = t.path("a.o");
+    output_ok(Command::new("as").arg("-o").arg(&obj).arg(&src), "as");
+    let exe = t.path("out");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args([
+            "-pie",
+            "-z",
+            "noreloc-overflow",
+            "--no-apply-dynamic-relocs",
+            "-o",
+        ])
+        .arg(&exe)
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert_success(&out);
+    let data = readelf_stdout(&["-x", ".data"], &exe);
+    assert!(data.contains("00000000 78563412"), "{data}");
+}
+
 #[test]
 fn no_apply_dynamic_relocs_is_refused_on_rel_targets() {
     // i386 is REL: the addend lives in the place, so there is none to omit.

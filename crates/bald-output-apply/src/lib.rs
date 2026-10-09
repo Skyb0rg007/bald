@@ -106,8 +106,14 @@ fn clear_dynamic_places(
         } else {
             bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target).is_some()
         };
+        // `-z noreloc-overflow`'s R_X86_64_32 is the one narrower word.
+        let width = if layout.arch == Arch::X86_64 && rela.rtype() == R_X86_64_32 {
+            4
+        } else {
+            layout.arch.word_size() as usize
+        };
         let at = rela.r_offset as usize;
-        if recorded && let Some(place) = dst.get_mut(at..at + 8) {
+        if recorded && let Some(place) = dst.get_mut(at..at + width) {
             place.fill(0);
         }
     }
