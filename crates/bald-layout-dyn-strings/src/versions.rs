@@ -93,7 +93,14 @@ pub fn build_definitions(
                         node_indices.push(next);
                         next += 1;
                     }
-                    None => node_indices.push(VER_NDX_GLOBAL),
+                    // GNU ld gives an anonymous node's globals the
+                    // --default-symver version (always node 0), if any.
+                    None => node_indices.push(
+                        script
+                            .default_node()
+                            .and_then(|node| node_indices.get(node).copied())
+                            .unwrap_or(VER_NDX_GLOBAL),
+                    ),
                 }
             }
             for (index, node) in script.nodes.iter().enumerate() {

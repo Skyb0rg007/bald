@@ -300,26 +300,20 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.common.entry = entry;
         state.common.entry_from_script = true;
     }
-    // --default-symver versions what the script leaves unversioned, not
-    // what it hides: the soname is a version (the first, as in GNU ld) that
-    // unmatched globals take, with no patterns of its own.
-    if state.elf_link.default_symver {
-        match &state.common.soname {
-            Some(name) => state
-                .elf_dynamic
-                .version_text
-                .insert(0, format!("{name} {{ }};")),
-            None => bail!("--default-symver needs a -soname to take the version name from"),
-        }
-    }
     if !state.elf_dynamic.version_text.is_empty() {
-        let mut script =
+        state.elf_dynamic.version_script = Some(
             bald_version_script::VersionScript::parse(&state.elf_dynamic.version_text.join("\n"))
-                .context("version script")?;
-        if state.elf_link.default_symver {
-            script.set_default_node(0);
-        }
-        state.elf_dynamic.version_script = Some(script);
+                .context("version script")?,
+        );
+    }
+    // --default-symver versions what the script leaves unversioned, not
+    // what it hides: the soname is a version unmatched globals take.
+    if state.elf_link.default_symver {
+        let Some(name) = &state.common.soname else {
+            bail!("--default-symver needs a -soname to take the version name from");
+        };
+        let script = state.elf_dynamic.version_script.take().unwrap_or_default();
+        state.elf_dynamic.version_script = Some(script.with_default_version(name));
     }
     if state.input.inputs.is_empty() {
         bail!("no input files");

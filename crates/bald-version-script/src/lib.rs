@@ -32,7 +32,8 @@ impl DynamicList {
     /// version nodes — `{ name; name; };` — and an unlabelled body defaults to
     /// `global:`, so the version-script parser reads one as it stands.
     pub fn parse_file(text: &str) -> bald_error::Result<Vec<Pattern>> {
-        let script = VersionScript::parse(text)?;
+        let script = VersionScript::parse_inner(text)
+            .map_err(|error| bald_error::message(error.kind(), error.message()))?;
         Ok(script
             .nodes
             .into_iter()
@@ -162,7 +163,58 @@ impl ExportNodes {
 
 impl VersionScript {
     pub fn parse(text: &str) -> bald_error::Result<VersionScript> {
-        Self::parse_inner(text).map_err(|error| bald_error::message(error.kind(), error.message()))
+        Self::parse_inner(text)
+            .and_then(|script| script.validate().map(|()| script))
+            .map_err(|error| bald_error::message(error.kind(), error.message()))
+    }
+
+    /// GNU ld's checks on the nodes as a whole: an anonymous node stands
+    /// alone, names are unique, a parent precedes its child, and no name
+    /// is both global and local.
+    fn validate(&self) -> Result<(), ParseError> {
+        if self.nodes.len() > 1 && self.nodes.iter().any(|node| node.name.is_none()) {
+            return Err("anonymous version tag cannot be combined with other version tags".into());
+        }
+        for (index, node) in self.nodes.iter().enumerate() {
+            let earlier = &self.nodes[..index];
+            let named = |name: &str| earlier.iter().any(|n| n.name.as_deref() == Some(name));
+            if let Some(name) = node.name.as_deref().filter(|name| named(name)) {
+                return Err(format!("duplicate version tag `{name}'").into());
+            }
+            if let Some(parent) = node.parent.as_deref().filter(|parent| !named(parent)) {
+                return Err(format!("unable to find version dependency `{parent}'").into());
+            }
+        }
+        // A pattern's identity: its text, wildcard-ness and language. GNU ld
+        // compares each node with the nodes before it, so a name may be
+        // both global and local within one node, but not across two.
+        let key =
+            |pattern: &Pattern, cpp: bool| (pattern.text().to_owned(), pattern.is_wildcard(), cpp);
+        let mut locals: FxHashMap<_, (usize, usize)> = FxHashMap::default();
+        for (index, node) in self.nodes.iter().enumerate() {
+            let patterns = (node.locals.iter().map(|p| key(p, false)))
+                .chain(node.cpp_locals.iter().map(|p| key(p, true)));
+            for pattern in patterns {
+                locals.entry(pattern).or_insert((index, index)).1 = index;
+            }
+        }
+        for (index, node) in self.nodes.iter().enumerate() {
+            let patterns = (node.globals.iter().map(|p| (p, false)))
+                .chain(node.cpp_globals.iter().map(|p| (p, true)));
+            for (pattern, cpp) in patterns {
+                if locals
+                    .get(&key(pattern, cpp))
+                    .is_some_and(|&(first, last)| first != index || last != index)
+                {
+                    return Err(format!(
+                        "duplicate expression `{}' in version information",
+                        pattern.text()
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(())
     }
 
     fn parse_inner(text: &str) -> Result<VersionScript, ParseError> {
@@ -343,10 +395,25 @@ impl VersionScript {
         )
     }
 
-    /// `--default-symver`: globals no node matches take node `index`'s
-    /// version instead of the base version, as GNU ld gives them the soname.
-    pub fn set_default_node(&mut self, index: usize) {
-        self.default_node = Some(index);
+    /// The `--default-symver` node, if any: what unversioned exports take.
+    pub fn default_node(&self) -> Option<usize> {
+        self.default_node
+    }
+
+    /// `--default-symver`: add version `name` (the soname) ahead of the
+    /// script's nodes, as GNU ld numbers it, for the globals no node matches
+    /// instead of the base version. It has no patterns of its own.
+    pub fn with_default_version(mut self, name: &str) -> VersionScript {
+        self.nodes.insert(
+            0,
+            VersionNode {
+                name: Some(name.to_owned()),
+                ..VersionNode::default()
+            },
+        );
+        self.exact_global.values_mut().for_each(|node| *node += 1);
+        self.default_node = Some(0);
+        self
     }
 }
 
@@ -508,18 +575,19 @@ fn tokenize(text: &str) -> Vec<Tok> {
             }
             b'"' => {
                 i += 1;
-                let mut word = String::new();
+                // Bytes, not chars: a UTF-8 name must keep its encoding.
+                let mut word = Vec::new();
                 while i < b.len() && b[i] != b'"' {
                     if b[i] == b'\\' && i + 1 < b.len() {
                         i += 1;
                     }
-                    word.push(b[i] as char);
+                    word.push(b[i]);
                     i += 1;
                 }
                 if i < b.len() {
                     i += 1;
                 }
-                toks.push(Tok::Literal(word));
+                toks.push(Tok::Literal(String::from_utf8_lossy(&word).into_owned()));
             }
             _ => {
                 let start = i;
@@ -825,6 +893,47 @@ mod tests {
         assert_eq!(vs.classify(b"foo@@V2"), None);
         assert_eq!(vs.classify(b"bar@@V2"), node(1));
         assert_eq!(vs.classify_versioned(b"foo", b"V3"), None);
+    }
+
+    #[test]
+    fn malformed_node_sets_are_refused_like_gnu_ld() {
+        for (script, message) in [
+            ("V1 { foo; }; V1 { };", "duplicate version tag `V1'"),
+            (
+                "V1 { foo; }; V2 { } V9;",
+                "unable to find version dependency `V9'",
+            ),
+            (
+                "V2 { } V1; V1 { foo; };",
+                "unable to find version dependency `V1'",
+            ),
+            ("V1 { foo; }; { local: *; };", "anonymous version tag"),
+            (
+                "V1 { foo; }; V2 { local: foo; };",
+                "duplicate expression `foo'",
+            ),
+        ] {
+            let error = VersionScript::parse(script).err().unwrap();
+            assert!(error.to_string().contains(message), "{script}: {error}");
+        }
+        // One node may list a name both ways; GNU ld compares nodes only.
+        assert!(VersionScript::parse("V1 { global: foo; local: foo; };").is_ok());
+    }
+
+    #[test]
+    fn quoted_utf8_names_keep_their_encoding() {
+        let vs = VersionScript::parse("V { global: \"caf\u{e9}\"; local: *; };").unwrap();
+        assert_eq!(vs.classify("caf\u{e9}".as_bytes()), node(0));
+    }
+
+    #[test]
+    fn default_version_takes_unmatched_globals_only() {
+        let vs = VersionScript::parse("V1 { global: foo; }; V2 { local: h*; } V1;")
+            .unwrap()
+            .with_default_version("libx.so");
+        assert_eq!(vs.classify(b"foo"), node(1));
+        assert_eq!(vs.classify(b"hidden"), None);
+        assert_eq!(vs.classify(b"other"), node(0));
     }
 
     #[test]
