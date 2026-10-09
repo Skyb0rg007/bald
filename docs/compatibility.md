@@ -124,6 +124,13 @@ their own sections below.
 - GOTPCREL relaxation (`mov`→`lea`, `call *`→direct) with GOT fallback. An
   absolute symbol keeps its GOT slot in a PIE or shared library, as in mold.
 - Large code model (`-mcmodel=large`): GOTPC64, GOTOFF64, GOT64, PLTOFF64.
+- GOT32 (a slot's offset from `_GLOBAL_OFFSET_TABLE_`, signed 32-bit) and
+  SIZE32/SIZE64 (the symbol's `st_size`). A size the loader binds — a shared
+  library's symbol, or a library's preemptible export — becomes a dynamic
+  SIZE32/SIZE64 record with 0 in place, as in lld and GNU ld; against an
+  executable's copy of a library symbol the record stays (lld), where GNU
+  ld writes the copy's size. SIZE32 is range-checked as signed, as in lld
+  (GNU ld: unsigned).
 - TLS: LE/IE, GD/LD relaxed to LE, TLSDESC (`-mtls-dialect=gnu2`) relaxed to
   LE/IE, PT_TLS. Executable initial-exec access to its own thread-local
   becomes local-exec (`mov` to `mov $imm`, `add` to `lea`, or `add $imm` for
@@ -609,9 +616,13 @@ Linux it adjusts those processes; Bald's own environment is unchanged.
 `-z pack-relative-relocs` (4-byte RELR words) and linker scripts. TLS covers
 LE, IE, GD and LD; executables relax GD/LD to LE in both the
 `call ___tls_get_addr@PLT` and `-fno-plt` forms (static links need no
-`___tls_get_addr`); shared libraries keep them. Tests run against the host's
-32-bit glibc: executables, bald-built shared libraries loaded by gcc- and
-bald-linked programs, unwinding, and IFUNC in static and dynamic links.
+`___tls_get_addr`); shared libraries keep them. `R_386_SIZE32` is the
+symbol's size, or a dynamic `R_386_SIZE32` when the loader binds the symbol,
+as on x86-64 (GNU ld; lld 18 has no SIZE32). `R_386_GOT32`/`GOT32X` without
+a base register is the slot's absolute address, refused in PIC output as by
+GNU ld and lld. Tests run against the host's 32-bit glibc: executables,
+bald-built shared libraries loaded by gcc- and bald-linked programs,
+unwinding, and IFUNC in static and dynamic links.
 
 ### Linux kernel
 

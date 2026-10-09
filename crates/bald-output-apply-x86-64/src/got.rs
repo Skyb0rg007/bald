@@ -11,6 +11,7 @@ pub(crate) enum Kind {
     GotPc32,
     GotPc64,
     GotOffset64,
+    Got32,
     Got64,
     PltOffset64,
     GotPcRelative,
@@ -47,6 +48,13 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         // range check (that is the whole point of the large model).
         Kind::GotPc64 => write64_at_off(dst, off, (layout.got_addr as i64 + a - p) as u64),
         Kind::GotOffset64 => write64_at_off(dst, off, (s + a - layout.got_addr as i64) as u64),
+        // G + A: the slot's offset from the GOT base, as for `Got64`.
+        Kind::Got32 => {
+            let v = got_addr_offset(obj, resolution, layout, target)? as i64 + a;
+            check_i32(v)
+                .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_GOT32"))?;
+            write32_at_off(dst, off, v as u32);
+        }
         Kind::Got64 => {
             let slot = got_addr_offset(obj, resolution, layout, target)?;
             write64_at_off(dst, off, (slot as i64 + a) as u64);

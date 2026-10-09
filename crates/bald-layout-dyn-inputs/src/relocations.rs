@@ -5,7 +5,7 @@ use bald_elf::SHF_WRITE;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, SectionRelocationId, SymbolId};
 use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget};
-use bald_reloc::{BaseRelativeDynamic, base_relative_target_cached, interposable_gidx};
+use bald_reloc::{BaseRelativeDynamic, base_relative_site, interposable_gidx};
 use bald_reloc_scan::GF_BASE_REL;
 use bald_resolve_types::{Definition, Resolution};
 
@@ -68,6 +68,7 @@ pub fn count_abs64_dynamic_relocations(
     abs64_sites: &[Vec<SectionRelocationId>],
     pic: bool,
     relr_word: Option<u64>,
+    arch: bald_elf::Arch,
 ) -> Result<DynamicRelocCounts> {
     if !pic && !dynamic_present {
         return Ok(DynamicRelocCounts::default());
@@ -84,8 +85,14 @@ pub fn count_abs64_dynamic_relocations(
                     FileId::from_usize_unchecked(file_idx),
                     SymbolId::from_u32(rela.sym()),
                 );
-                let base_relative =
-                    base_relative_target_cached(object, resolution, global_flags, target);
+                let base_relative = base_relative_site(
+                    object,
+                    resolution,
+                    global_flags,
+                    target,
+                    arch,
+                    rela.rtype(),
+                );
                 let dynamic = if pic && base_relative {
                     counts.relative += 1;
                     if let Some(word) = relr_word {

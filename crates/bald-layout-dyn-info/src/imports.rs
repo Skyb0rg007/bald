@@ -106,7 +106,7 @@ pub(super) fn classify(
                 // DYNREL), and a call gets an ordinary PLT entry.
                 if flags.plt_call() {
                     Slot::Plt { canonical: false }
-                } else if flags.abs_ref() && is_import {
+                } else if (flags.abs_ref() || flags.size()) && is_import {
                     Slot::AbsImport
                 } else {
                     Slot::None
@@ -131,6 +131,10 @@ pub(super) fn classify(
                     )?,
                     slot => slot,
                 }
+            } else if flags.size() && is_import {
+                // Only a SIZE relocation names it: the loader reads the
+                // definition's size, wherever that lives.
+                Slot::AbsImport
             } else {
                 Slot::None
             };
@@ -236,7 +240,7 @@ fn classify_shared(name: &[u8], symbol_type: u8, is_import: bool, flags: RefFlag
             );
         }
         Ok(Slot::Plt { canonical: false })
-    } else if flags.abs_ref() && is_import {
+    } else if (flags.abs_ref() || flags.size()) && is_import {
         Ok(Slot::AbsImport)
     } else {
         Ok(Slot::None)

@@ -6,8 +6,8 @@
 
 use anyhow::{Result, bail};
 use bald_elf::{
-    Arch, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE, STT_GNU_IFUNC,
-    STT_SECTION,
+    Arch, R_386_SIZE32, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, R_X86_64_SIZE32,
+    R_X86_64_SIZE64, SHF_EXECINSTR, SHF_WRITE, STT_GNU_IFUNC, STT_SECTION,
 };
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
@@ -183,6 +183,33 @@ pub fn base_relative_target_cached(
     }
 }
 
+/// [`base_relative_target_cached`] for an absolute site of type `rtype`:
+/// a [`size_site`] never is, though its symbol may be (the executable's copy
+/// or canonical PLT entry of a shared library's symbol). Only such a symbol
+/// costs the type test.
+#[inline(always)]
+pub fn base_relative_site(
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    global_flags: &[u8],
+    target: InputSymbolId,
+    arch: Arch,
+    rtype: u32,
+) -> bool {
+    let i = target.sym.index();
+    if i >= obj.symbols.len() {
+        return false;
+    }
+    if i >= obj.first_global {
+        let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
+        let flags = global_flags[gidx.index()];
+        flags & GF_BASE_REL != 0 && (flags & GF_DYNAMIC == 0 || !size_site(arch, rtype))
+    } else {
+        let sym = &obj.symbols[i];
+        !sym.is_undef() && !sym.is_abs()
+    }
+}
+
 /// Does a reference to this global bind through the loader: its definition
 /// lives in a DSO, or it is a preemptible export of this shared library?
 #[inline]
@@ -207,6 +234,62 @@ pub fn interposable_gidx(
     }
     let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
     is_interposable(resolution, preemptible, gidx).then_some(gidx)
+}
+
+/// The size a SIZE relocation reads (`Z`): the definition's `st_size`,
+/// what a shared library's `.dynsym` says for its symbols, and 0 for a name
+/// with no sized definition (undefined weak, linker-defined, `--defsym`).
+pub fn symbol_size(
+    files: &[FileRef],
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    target: InputSymbolId,
+) -> u64 {
+    let i = target.sym.index();
+    if i < obj.first_global {
+        return obj.symbols.get(i).map_or(0, |symbol| symbol.st_size);
+    }
+    let Some(&gidx) = resolution.file_globals[target.file.index()].get(i - obj.first_global) else {
+        return 0;
+    };
+    match resolution.globals[gidx.index()].def {
+        Definition::Section(id) => files[id.file.index()].symbols[id.sym.index()].st_size,
+        Definition::Common { size, .. } | Definition::Dynamic { size, .. } => size,
+        _ => 0,
+    }
+}
+
+/// Whether an absolute site holds its symbol's size, not its address: it
+/// never takes a RELATIVE record, and takes a symbolic one of its own type
+/// whenever the loader binds the symbol — even to the executable's copy or
+/// canonical PLT entry, as in lld (GNU ld writes the copy's size instead).
+#[inline(always)]
+pub fn size_site(arch: Arch, rtype: u32) -> bool {
+    match arch {
+        Arch::X86_64 => matches!(rtype, R_X86_64_SIZE32 | R_X86_64_SIZE64),
+        Arch::X86 => rtype == R_386_SIZE32,
+        _ => false,
+    }
+}
+
+/// The `Z` a SIZE relocation writes in place, or `None` where a symbolic
+/// dynamic record of the same type carries it instead: an allocated
+/// reference to a symbol a shared library defines, or that this library
+/// exports preemptibly (as lld and GNU ld both do).
+#[inline(never)]
+pub fn size_in_place(
+    files: &[FileRef],
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    preemptible: Option<&GlobalSet>,
+    alloc: bool,
+    target: InputSymbolId,
+) -> Option<u64> {
+    let loader_bound = alloc
+        && preemptible.is_some_and(|preemptible| {
+            interposable_gidx(obj, resolution, preemptible, target).is_some()
+        });
+    (!loader_bound).then(|| symbol_size(files, obj, resolution, target))
 }
 
 /// Resolve a symbol-table index through a file's already-hoisted global map.
@@ -436,6 +519,7 @@ pub struct RelrLayout<'view, 'link> {
     pub global_flags: &'view [u8],
     pub glob_dat: &'view [GlobalId],
     pub pie: bool,
+    pub arch: Arch,
     /// The RELR entry size: 8 for ELFCLASS64, 4 for ELFCLASS32.
     pub word: u64,
 }
@@ -475,6 +559,7 @@ pub fn relr_size(
             global_flags: &layout.relocations.global_flags,
             glob_dat: &dynamic.metadata.glob_dat,
             pie: layout.image.pie,
+            arch: layout.target.arch,
             word,
         },
     )?;
@@ -506,7 +591,7 @@ pub fn relr_addresses(
                     let rela = &obj.relas_for(shndx)?[site.relocation().index()];
                     let align = obj.sections[shndx].sh_addralign;
                     if relr_packable(align, rela.r_offset, layout.word)
-                        && base_relative_target_cached(
+                        && base_relative_site(
                             obj,
                             resolution,
                             layout.global_flags,
@@ -514,6 +599,8 @@ pub fn relr_addresses(
                                 FileId::from_usize_unchecked(fi),
                                 SymbolId::from_u32(rela.sym()),
                             ),
+                            layout.arch,
+                            rela.rtype(),
                         )
                     {
                         addrs.push(osec.addr + pl.offset + rela.r_offset);

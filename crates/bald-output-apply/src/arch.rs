@@ -3,9 +3,9 @@
 use anyhow::Result;
 
 use bald_elf::{
-    R_386_GOT32, R_386_GOT32X, R_386_TLS_GD, R_386_TLS_GD_32, R_386_TLS_GOTIE, R_386_TLS_IE,
-    R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32, R_AARCH64_ADR_GOT_PAGE, R_AARCH64_CALL26,
-    R_AARCH64_JUMP26, R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15,
+    R_386_GOT32, R_386_GOT32X, R_386_SIZE32, R_386_TLS_GD, R_386_TLS_GD_32, R_386_TLS_GOTIE,
+    R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32, R_AARCH64_ADR_GOT_PAGE,
+    R_AARCH64_CALL26, R_AARCH64_JUMP26, R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15,
     R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL,
     R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
     R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
@@ -201,12 +201,33 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
             global,
             input.symbol,
         );
+    // A SIZE relocation's S is the symbol's size.
+    let symbol = if symbolic {
+        0
+    } else if input.rtype == R_386_SIZE32 {
+        let section = &input.obj.sections[input.job.section.section().index()];
+        bald_reloc::size_in_place(
+            input.layout.files,
+            input.obj,
+            input.resolution,
+            input
+                .layout
+                .dynamic
+                .as_ref()
+                .map(|dynamic| dynamic.preemptible),
+            section.sh_flags & bald_elf::SHF_ALLOC != 0,
+            target_id,
+        )
+        .unwrap_or(0) as i64
+    } else {
+        input.symbol
+    };
     i386::apply(
         dst,
         i386::ApplyInput {
             offset: input.off,
             rtype: input.rtype,
-            symbol: if symbolic { 0 } else { input.symbol },
+            symbol,
             addend: input.addend,
             place: input.place,
             thread_pointer: input.thread_pointer,

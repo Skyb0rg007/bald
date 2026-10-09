@@ -968,7 +968,7 @@ _start:
 
     .section .debug_bad,"",@progbits
     .quad 0
-    .reloc 0, R_X86_64_SIZE64, _start
+    .reloc 0, R_X86_64_GOTPLT64, _start
 "#,
         &[],
     );

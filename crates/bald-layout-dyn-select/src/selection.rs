@@ -150,7 +150,8 @@ fn collect_initial_demands<'link>(
                     || flags.got()
                     || flags.tls()
                     || flags.plt_call()
-                    || flags.abs_ref();
+                    || flags.abs_ref()
+                    || flags.size();
                 schedule
                     .events
                     .push((position, RegularEvent::Demand(global.name, diagnostic)));

@@ -137,6 +137,20 @@ impl Demands {
         self.import_if(site.interposable(), ImportKind::AbsRef);
     }
 
+    /// A symbol's size in allocated data: a link-time constant, unless the
+    /// loader binds the symbol and fills the size from a dynamic record of
+    /// the same type at this site.
+    #[inline(always)]
+    pub fn size_word(&mut self, site: &Site<'_>) {
+        if let Some(global) = site.interposable().filter(|_| site.alloc) {
+            self.absolute
+                .push(SectionRelocationId::from_usize_unchecked(
+                    site.shndx, site.index,
+                ));
+            self.import(global, ImportKind::Size);
+        }
+    }
+
     /// A call, or a PLT-relative word: through the PLT to an import or to
     /// an export the loader may interpose.
     #[inline(always)]

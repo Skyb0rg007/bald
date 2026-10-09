@@ -18,6 +18,7 @@ impl RefFlags {
     pub const TLS: u8 = 4;
     pub const PLT_CALL: u8 = 8;
     pub const ABS_REF: u8 = 16;
+    pub const SIZE: u8 = 32;
 
     pub fn set(&mut self, bit: u8) {
         self.0 |= bit;
@@ -45,6 +46,10 @@ impl RefFlags {
 
     pub fn abs_ref(self) -> bool {
         self.0 & Self::ABS_REF != 0
+    }
+
+    pub fn size(self) -> bool {
+        self.0 & Self::SIZE != 0
     }
 
     /// A table of flags built with atomic bit updates.

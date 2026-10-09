@@ -4427,6 +4427,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-i386",
  "bald-error",
  "bald-output-apply-util",
 ]

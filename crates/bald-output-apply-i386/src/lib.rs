@@ -124,9 +124,16 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         // A symbol's distance from the GOT base, which is how PIC code
         // reaches its own data once %ebx holds that base.
         R_386_GOTOFF => write32(dst, off, (s + a - got) as u32),
-        // The offset of the symbol's GOT slot from the GOT base.
+        // The offset of the symbol's GOT slot from the GOT base, or, with
+        // no base register in the instruction, the slot's own address (the
+        // scan refuses that form in a PIC image).
         R_386_GOT32 | R_386_GOT32X => {
-            let v = slot("R_386_GOT32")? - got + a;
+            let base = if bald_elf_i386::got32_has_base(dst, off as u64) {
+                got
+            } else {
+                0
+            };
+            let v = slot("R_386_GOT32")? - base + a;
             write32(dst, off, v as u32);
         }
         // Local-exec TLS: the variable's offset from the thread pointer,
@@ -153,6 +160,8 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
             let v = slot("a TLS index")? - got + a;
             write32(dst, off, v as u32);
         }
+        // The caller passes the symbol's size as S (0 under a dynamic
+        // record, which leaves the addend in place for the loader).
         R_386_SIZE32 => write32(dst, off, (s + a) as u32),
         other => {
             return Err(bald_error::unsupported(

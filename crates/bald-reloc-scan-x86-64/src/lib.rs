@@ -6,15 +6,18 @@ use bald_elf::{
     R_X86_64_CODE_4_GOTPC32_TLSDESC, R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_4_GOTTPOFF,
     R_X86_64_CODE_5_GOTPC32_TLSDESC, R_X86_64_CODE_5_GOTPCRELX, R_X86_64_CODE_5_GOTTPOFF,
     R_X86_64_CODE_6_GOTPC32_TLSDESC, R_X86_64_CODE_6_GOTPCRELX, R_X86_64_CODE_6_GOTTPOFF,
-    R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_GOT64, R_X86_64_GOTOFF64, R_X86_64_GOTPC32,
-    R_X86_64_GOTPC32_TLSDESC, R_X86_64_GOTPC64, R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX,
-    R_X86_64_GOTTPOFF, R_X86_64_NONE, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64,
-    R_X86_64_PLT32, R_X86_64_PLTOFF64, R_X86_64_REX_GOTPCRELX, R_X86_64_TLSDESC_CALL,
-    R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64, SHF_EXECINSTR, SHF_WRITE,
+    R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_GOT32, R_X86_64_GOT64, R_X86_64_GOTOFF64,
+    R_X86_64_GOTPC32, R_X86_64_GOTPC32_TLSDESC, R_X86_64_GOTPC64, R_X86_64_GOTPCREL,
+    R_X86_64_GOTPCRELX, R_X86_64_GOTTPOFF, R_X86_64_NONE, R_X86_64_PC8, R_X86_64_PC16,
+    R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_PLTOFF64, R_X86_64_REX_GOTPCRELX,
+    R_X86_64_SIZE32, R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL, R_X86_64_TLSGD, R_X86_64_TLSLD,
+    R_X86_64_TPOFF32, R_X86_64_TPOFF64, SHF_EXECINSTR, SHF_WRITE,
 };
 use bald_elf_abi::Rela;
 use bald_elf_x86_64::rtype_name;
-use bald_input_types::{FileId, GlobalId, InputSymbolId, ObjectFile, SymbolId};
+use bald_input_types::{
+    FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
+};
 use bald_layout_placement::DROPPED;
 use bald_layout_placement::MERGE_SEC;
 use bald_layout_placement::Placement;
@@ -47,6 +50,7 @@ const RK_PLTCALL: u8 = 3;
 const RK_TLSERR: u8 = 4;
 const RK_DTPOFF_SH: u8 = 5;
 const RK_ABSDIRECT: u8 = 6;
+const RK_SIZE: u8 = 7;
 const RK_MASK: u8 = 7;
 
 const fn build_rclass(
@@ -110,7 +114,12 @@ const fn build_rclass(
         if shared { RC_FULL } else { 0 },
         RK_TLSERR
     );
+    // A symbol's size is a link-time constant unless the loader binds the
+    // symbol, when it becomes a dynamic record of the same type.
+    set!(R_X86_64_SIZE32, 0, RK_SIZE);
+    set!(R_X86_64_SIZE64, 0, RK_SIZE);
     let full = [
+        R_X86_64_GOT32,
         R_X86_64_GOT64,
         R_X86_64_GOTPCREL,
         R_X86_64_GOTPCRELX,
@@ -288,6 +297,7 @@ impl RelocScan for X86 {
                     out.import(global, ImportKind::Direct);
                 }
                 RK_PLTCALL => out.import(global, ImportKind::PltCall),
+                RK_SIZE => loader_sized(out, s.shndx, s.index, global),
                 RK_DTPOFF_SH if s.flags() & GF_DYNAMIC == 0 => {}
                 RK_DTPOFF_SH | RK_TLSERR => return Err(unsupported_imported_tls(s.cx.obj, s.rela)),
                 _ => {}
@@ -327,6 +337,17 @@ impl RelocScan for X86 {
         }
         Ok(())
     }
+}
+
+/// A SIZE relocation against a symbol the loader binds: a dynamic record
+/// of the same type at an absolute site. Out of line, so the rare arm does
+/// not shape the scan loop.
+#[cold]
+#[inline(never)]
+fn loader_sized(out: &mut Demands, shndx: usize, index: usize, global: GlobalId) {
+    out.absolute
+        .push(SectionRelocationId::from_usize_unchecked(shndx, index));
+    out.import(global, ImportKind::Size);
 }
 
 #[cold]
@@ -370,6 +391,7 @@ fn record_interposable_import(
         | R_X86_64_CODE_4_GOTPCRELX
         | R_X86_64_CODE_5_GOTPCRELX
         | R_X86_64_CODE_6_GOTPCRELX
+        | R_X86_64_GOT32
         | R_X86_64_GOT64 => out.import(global, ImportKind::Got),
         R_X86_64_GOTOFF64 => {}
         R_X86_64_GOTTPOFF
@@ -612,7 +634,7 @@ impl X86 {
             | R_X86_64_PC64 | R_X86_64_GOTPC32 | R_X86_64_GOTPC64 | R_X86_64_GOTOFF64
             | R_X86_64_PLTOFF64 | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
             | R_X86_64_DTPOFF64 => Ok(0),
-            R_X86_64_GOT64 => {
+            R_X86_64_GOT32 | R_X86_64_GOT64 => {
                 out.got.push(GotEntry::Addr(s.got_target()));
                 Ok(0)
             }

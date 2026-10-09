@@ -34,6 +34,7 @@ mod parallel_symbols;
 mod plugin_lto;
 mod provider_audit;
 mod relocatable;
+mod size_got32;
 mod symbol_policy;
 mod textrel;
 mod tls;

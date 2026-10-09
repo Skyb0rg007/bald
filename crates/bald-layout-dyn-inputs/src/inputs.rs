@@ -128,6 +128,7 @@ fn bit(kind: ImportKind) -> u8 {
         ImportKind::Tls => RefFlags::TLS,
         ImportKind::PltCall => RefFlags::PLT_CALL,
         ImportKind::AbsRef => RefFlags::ABS_REF,
+        ImportKind::Size => RefFlags::SIZE,
     }
 }
 

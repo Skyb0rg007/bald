@@ -572,6 +572,9 @@ pub const R_X86_64_PC16: u32 = 13;
 pub const R_X86_64_8: u32 = 14;
 pub const R_X86_64_PC8: u32 = 15;
 pub const R_X86_64_PC64: u32 = 24;
+// Z + A: the symbol's size.
+pub const R_X86_64_SIZE32: u32 = 32;
+pub const R_X86_64_SIZE64: u32 = 33;
 // i386 relocations (the psABI's numbering). The 32-bit target uses REL —
 // relocations with the addend in the section content — so every one of these
 // reads its addend from the bytes it is about to overwrite.

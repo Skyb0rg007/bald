@@ -1,8 +1,9 @@
 //! Low-level stores, range checks, and relocation widths.
 
 use bald_elf::{
-    R_X86_64_8, R_X86_64_16, R_X86_64_64, R_X86_64_DTPOFF64, R_X86_64_PC8, R_X86_64_PC16,
-    R_X86_64_PC64, R_X86_64_TLSDESC_CALL, R_X86_64_TPOFF64,
+    R_X86_64_8, R_X86_64_16, R_X86_64_64, R_X86_64_DTPOFF64, R_X86_64_GOT64, R_X86_64_GOTOFF64,
+    R_X86_64_GOTPC64, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC64, R_X86_64_PLTOFF64,
+    R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL, R_X86_64_TPOFF64,
 };
 
 /// Write width per relocation type, as a table so the apply loop's bounds
@@ -18,6 +19,12 @@ static RELOC_WIDTH: [u8; 256] = {
     w[R_X86_64_PC64 as usize] = 8;
     w[R_X86_64_TPOFF64 as usize] = 8;
     w[R_X86_64_DTPOFF64 as usize] = 8;
+    w[R_X86_64_SIZE64 as usize] = 8;
+    // The large code model's GOT-relative words.
+    w[R_X86_64_GOTOFF64 as usize] = 8;
+    w[R_X86_64_GOT64 as usize] = 8;
+    w[R_X86_64_GOTPC64 as usize] = 8;
+    w[R_X86_64_PLTOFF64 as usize] = 8;
     // The 2-byte `call *(%rax)` rewrite; a call at a section's very end
     // must not be rejected by the 4-byte default.
     w[R_X86_64_TLSDESC_CALL as usize] = 2;
@@ -113,7 +120,10 @@ pub fn check_i32(v: i64) -> std::result::Result<(), I32Overflow> {
 #[cfg(test)]
 mod tests {
     use super::reloc_width;
-    use bald_elf::{R_X86_64_64, R_X86_64_DTPOFF64, R_X86_64_PC64, R_X86_64_TPOFF64};
+    use bald_elf::{
+        R_X86_64_64, R_X86_64_DTPOFF64, R_X86_64_GOT64, R_X86_64_GOTOFF64, R_X86_64_GOTPC64,
+        R_X86_64_PC64, R_X86_64_PLTOFF64, R_X86_64_SIZE64, R_X86_64_TPOFF64,
+    };
 
     #[test]
     fn reloc_width_matches_8byte_writers() {
@@ -126,6 +136,11 @@ mod tests {
             R_X86_64_PC64,
             R_X86_64_TPOFF64,
             R_X86_64_DTPOFF64,
+            R_X86_64_SIZE64,
+            R_X86_64_GOTOFF64,
+            R_X86_64_GOT64,
+            R_X86_64_GOTPC64,
+            R_X86_64_PLTOFF64,
         ] {
             assert_eq!(
                 reloc_width(rt),

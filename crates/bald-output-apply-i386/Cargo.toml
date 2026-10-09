@@ -8,6 +8,7 @@ bald-output-apply-util = { path = "../bald-output-apply-util" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-elf = { path = "../bald-elf" }
+bald-elf-i386 = { path = "../bald-elf-i386" }
 
 [lints]
 workspace = true

@@ -65,8 +65,8 @@ impl RelocScan for I386 {
     fn scan(&mut self, rtype: u32, s: &Site<'_>, _: &mut (), out: &mut Demands) -> Result<usize> {
         let shared = s.shared();
         match rtype {
-            R_386_NONE | R_386_GOTPC | R_386_SIZE32 | R_386_TLS_LE | R_386_TLS_LE_32
-            | R_386_TLS_LDO_32 => {}
+            R_386_NONE | R_386_GOTPC | R_386_TLS_LE | R_386_TLS_LE_32 | R_386_TLS_LDO_32 => {}
+            R_386_SIZE32 => out.size_word(s),
             // Relative to the PC, or to the GOT, which moves with the image
             // the same way. A PIC image cannot reach an absolute symbol
             // like this, nor a shared library a preemptible one (lld
@@ -97,7 +97,22 @@ impl RelocScan for I386 {
                 out.call(s);
             }
             R_386_32PLT => out.call(s),
-            R_386_GOT32 | R_386_GOT32X => out.got_address(s),
+            // Without a base register (`movl foo@GOT, %eax`) the field is
+            // the slot's absolute address, which a PIC image does not have.
+            R_386_GOT32 | R_386_GOT32X => {
+                if s.cx.common.pic
+                    && !bald_elf_i386::got32_has_base(s.section_bytes()?, s.rela.r_offset)
+                {
+                    return Err(bald_reloc_scan::pic_error(
+                        bald_elf_i386::rtype_name,
+                        s.cx.obj,
+                        rtype,
+                        s.si(),
+                        "without a base register cannot be used in a position-independent output",
+                    ));
+                }
+                out.got_address(s)
+            }
             // Initial-exec: a GOT slot holding the TP-relative offset,
             // filled by the loader for an imported thread-local.
             R_386_TLS_IE | R_386_TLS_IE_32 | R_386_TLS_GOTIE => out.tp_offset(s),

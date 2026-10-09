@@ -1087,3 +1087,131 @@ fn i386_pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libr
         ],
     );
 }
+
+/// `R_386_SIZE32` is the symbol's size (GNU ld; lld 18 has no i386 SIZE32),
+/// a dynamic record of its own type when the loader binds the symbol. And
+/// `R_386_GOT32` without a base register (`movl foo@GOT, %eax`, non-PIC
+/// code) is the slot's absolute address, which a PIC image refuses, as lld
+/// and GNU ld both do.
+#[test]
+fn i386_size32_and_got32_without_a_base_register_run_like_ld() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    let Some(glibc) = glibc32() else {
+        eprintln!("skipping: no 32-bit glibc runtime on this host");
+        return;
+    };
+    let t = T::new();
+    let write = |name: &str, source: &str| {
+        let path = t.path(name);
+        std::fs::write(&path, source).expect("write");
+        let obj = path.with_extension("o");
+        object32(&path, &obj, &["-Wa,-mrelax-relocations=no"]);
+        obj
+    };
+    // The library sizes its own preemptible `libobj`, which the program
+    // interposes with a bigger definition.
+    let libobj = write(
+        "lib.s",
+        ".data\n.globl dsovar\n.type dsovar,@object\n.size dsovar, 24\ndsovar: .zero 24\n\
+         .globl libobj\n.type libobj,@object\n.size libobj, 8\nlibobj: .zero 8\n\
+         sz: .long libobj@SIZE+1\n\
+         .text\n.globl lib_size\n.type lib_size,@function\nlib_size:\ncall 1f\n1: popl %ecx\nmovl sz-1b(%ecx), %eax\nret\n",
+    );
+    let lib = t.path("libsz32.so");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args([
+            "--no-fork",
+            "-m",
+            "elf_i386",
+            "-shared",
+            "-soname",
+            "libsz32.so",
+            "-o",
+        ])
+        .arg(&lib)
+        .arg(&libobj)
+        .output()
+        .expect("run bald");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let main = write(
+        "main.s",
+        ".data\n.globl exe_obj\n.type exe_obj,@object\n.size exe_obj, 40\nexe_obj: .zero 40\n\
+         .globl libobj\n.type libobj,@object\n.size libobj, 32\nlibobj: .zero 32\n\
+         .globl sizes32\nsizes32: .long exe_obj@SIZE, exe_obj@SIZE-1, dsovar@SIZE, dsovar@SIZE+2\n\
+         .text\n.globl got_abs, got_based, got_dso\n\
+         got_abs: movl exe_obj@GOT, %eax\nret\n\
+         got_based: call 2f\n2: popl %ecx\naddl $_GLOBAL_OFFSET_TABLE_+[.-2b], %ecx\n\
+         movl exe_obj@GOT(%ecx), %eax\nret\n\
+         got_dso: movl dsovar@GOT, %eax\nret\n",
+    );
+    let check = t.path("check.c");
+    std::fs::write(
+        &check,
+        "#include <stdio.h>\nextern int sizes32[]; extern char exe_obj[], dsovar[];\n\
+         void *got_abs(void); void *got_based(void); void *got_dso(void); int lib_size(void);\n\
+         int main(void) { printf(\"%d %d %d %d %d %d %d %d\\n\", sizes32[0], sizes32[1],\n\
+         sizes32[2], sizes32[3], lib_size(), got_abs() == exe_obj,\n\
+         got_based() == exe_obj, got_dso() == dsovar); return 0; }\n",
+    )
+    .expect("write");
+    let checkobj = t.path("check.o");
+    object32(&check, &checkobj, &["-fno-pic"]);
+    let rpath = t.dir.path().to_str().unwrap();
+    let expected = "40 39 24 26 33 1 1 1\n";
+    let exe = t.path("check");
+    link_glibc32(
+        &glibc,
+        &exe,
+        false,
+        &["-rpath", rpath],
+        &[&checkobj, &main, &lib],
+    );
+    let ran = run(&exe);
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), expected, "bald");
+    let records = readelf_clean(&["-r", "-W"], &exe);
+    assert!(records.contains("R_386_SIZE32"), "{records}");
+    let ld_exe = t.path("check-ld");
+    let cc = Command::new("cc")
+        .args(["-m32", "-no-pie", "-o"])
+        .arg(&ld_exe)
+        .arg(&checkobj)
+        .arg(&main)
+        .arg(&lib)
+        .arg(format!("-Wl,-rpath,{rpath}"))
+        .output()
+        .expect("cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run(&ld_exe).stdout),
+        expected,
+        "ld"
+    );
+
+    // No absolute slot address in a PIC image.
+    for kind in ["-pie", "-shared"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", "elf_i386", kind, "-o"])
+            .arg(t.path("pic"))
+            .arg(&main)
+            .arg(&lib)
+            .output()
+            .expect("run bald");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success()
+                && stderr.contains("R_386_GOT32X against `exe_obj` without a base register"),
+            "{kind}: {stderr}"
+        );
+    }
+}

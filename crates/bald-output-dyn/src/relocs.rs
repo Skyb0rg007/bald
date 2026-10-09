@@ -135,7 +135,7 @@ pub(super) fn write_dynamic(
     } else {
         collect_non_pie_symbolic(files, resolution, layout, dynamic)?
     };
-    for (address, global_index, addend) in symbolic {
+    for (address, global_index, kind, addend) in symbolic {
         let relocation = Rela {
             r_offset: address,
             r_info: ((dynamic
@@ -143,7 +143,7 @@ pub(super) fn write_dynamic(
                 .index(GlobalId::from_u32(global_index))
                 .get() as u64)
                 << 32)
-                | r_abs64(layout.arch) as u64,
+                | kind as u64,
             r_addend: addend,
         };
         layout.put(out, &mut symbolic_offset, relocation)?;
@@ -377,13 +377,28 @@ fn write_tls(
     Ok(())
 }
 
+/// A symbolic dynamic record: the place, its global, the record's type and
+/// the addend.
+type Symbolic = (u64, u32, u32, i64);
+
+/// The record type for an absolute site bound by the loader: the word
+/// relocation, except that a SIZE relocation stays one (the loader stores
+/// the definition's `st_size`).
+fn symbolic_type(arch: Arch, rtype: u32) -> u32 {
+    if bald_reloc::size_site(arch, rtype) {
+        rtype
+    } else {
+        r_abs64(arch)
+    }
+}
+
 /// One input file's discoveries, in its own site order: base-relative
 /// records destined for the `.rela.dyn` prefix and symbolic references
 /// written after it.
 #[derive(Default)]
 struct FileRelocations {
     relative: Vec<Rela>,
-    symbolic: Vec<(u64, u32, i64)>,
+    symbolic: Vec<Symbolic>,
 }
 
 fn pie_file_relocations(
@@ -411,8 +426,14 @@ fn pie_file_relocations(
             FileId::from_usize_unchecked(file_index),
             SymbolId::from_u32(relocation.sym()),
         );
-        if bald_reloc::base_relative_target_cached(object, resolution, layout.global_flags, target)
-        {
+        if bald_reloc::base_relative_site(
+            object,
+            resolution,
+            layout.global_flags,
+            target,
+            layout.arch,
+            relocation.rtype(),
+        ) {
             let symbol_id = target.sym;
             let symbol = &object.symbols[symbol_id.index()];
             let effective_section = object.sym_real_section(symbol_id.index());
@@ -450,9 +471,12 @@ fn pie_file_relocations(
         } else if let Some(global_index) =
             bald_reloc::interposable_gidx(object, resolution, dynamic.preemptible, target)
         {
-            found
-                .symbolic
-                .push((address, global_index.get(), relocation.r_addend));
+            found.symbolic.push((
+                address,
+                global_index.get(),
+                symbolic_type(layout.arch, relocation.rtype()),
+                relocation.r_addend,
+            ));
         }
     }
     Ok(found)
@@ -501,7 +525,7 @@ fn write_pie_relative(
     layout: RelocationLayout<'_, '_>,
     dynamic: RelocationInfo<'_>,
     relative_offset: &mut usize,
-) -> Result<Vec<(u64, u32, i64)>> {
+) -> Result<Vec<Symbolic>> {
     let relr_active = dynamic.relr_dyn_sec.is_some();
     let runs = files
         .par_iter()
@@ -563,7 +587,7 @@ fn non_pie_file_symbolic(
     resolution: &Resolution,
     layout: RelocationLayout<'_, '_>,
     dynamic: RelocationInfo<'_>,
-) -> Result<Vec<(u64, u32, i64)>> {
+) -> Result<Vec<Symbolic>> {
     let mut symbolic = Vec::new();
     for &site in &layout.abs64_sites[file_index] {
         let section_index = site.section().index();
@@ -579,13 +603,20 @@ fn non_pie_file_symbolic(
         else {
             continue;
         };
-        if bald_reloc::base_relative_target_cached(object, resolution, layout.global_flags, target)
-        {
+        if bald_reloc::base_relative_site(
+            object,
+            resolution,
+            layout.global_flags,
+            target,
+            layout.arch,
+            relocation.rtype(),
+        ) {
             continue;
         }
         symbolic.push((
             output_section.addr + placement.offset + relocation.r_offset,
             global_index.get(),
+            symbolic_type(layout.arch, relocation.rtype()),
             relocation.r_addend,
         ));
     }
@@ -597,7 +628,7 @@ fn collect_non_pie_symbolic(
     resolution: &Resolution,
     layout: RelocationLayout<'_, '_>,
     dynamic: RelocationInfo<'_>,
-) -> Result<Vec<(u64, u32, i64)>> {
+) -> Result<Vec<Symbolic>> {
     let runs = files
         .par_iter()
         .enumerate()
@@ -632,6 +663,7 @@ pub(super) fn write_relr(
             global_flags: layout.global_flags,
             glob_dat: dynamic.glob_dat,
             pie: layout.pie,
+            arch: layout.arch,
             word: layout.arch.word_size(),
         },
     )?;

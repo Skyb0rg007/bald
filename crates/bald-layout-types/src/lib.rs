@@ -309,6 +309,9 @@ pub enum ImportKind {
     /// Absolute 64-bit reference to an import in a shared library: a symbolic
     /// R_X86_64_64 dynamic relocation (no PLT/GOT).
     AbsRef,
+    /// A SIZE relocation the loader fills: a symbolic record of its own
+    /// type, which needs neither a copy nor a canonical PLT entry.
+    Size,
 }
 
 /// Precomputed loader hashes for one non-null dynamic symbol.

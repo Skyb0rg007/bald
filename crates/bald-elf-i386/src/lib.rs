@@ -68,3 +68,15 @@ pub fn i386_rel_addend_width(rtype: u32) -> Option<usize> {
         _ => 4,
     })
 }
+
+/// Whether the instruction whose displacement an `R_386_GOT32(X)` field at
+/// `r_offset` fills addresses through a base register (`foo@GOT(%ebx)`):
+/// the field is then the slot's offset from `_GLOBAL_OFFSET_TABLE_`, and
+/// otherwise — ModRM mod 00 with r/m 101, as lld reads it — the slot's
+/// absolute address.
+pub fn got32_has_base(section: &[u8], r_offset: u64) -> bool {
+    let modrm = (r_offset as usize)
+        .checked_sub(1)
+        .and_then(|at| section.get(at));
+    modrm.is_none_or(|modrm| modrm & 0xc7 != 0x05)
+}

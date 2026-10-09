@@ -288,6 +288,7 @@ pub fn build_dynamic_shape(
         &abs64_sites,
         pic,
         relr.enabled.then(|| opts.output.arch.word_size()),
+        opts.output.arch,
     )?;
     if opts.output.text
         && dynamic.metadata().is_some()

@@ -7,7 +7,7 @@ mod arch;
 
 use anyhow::{Result, bail};
 
-use bald_elf::{Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE};
+use bald_elf::{Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE, R_X86_64_SIZE32};
 use bald_input_types::ObjectFile;
 use bald_output_apply_aarch64 as aarch64;
 use bald_output_apply_riscv64 as riscv64;
@@ -90,11 +90,13 @@ fn clear_dynamic_places(
             file,
             bald_input_types::SymbolId::from_u32(rela.sym()),
         );
-        let recorded = if bald_reloc::base_relative_target_cached(
+        let recorded = if bald_reloc::base_relative_site(
             obj,
             resolution,
             layout.global_flags,
             target,
+            layout.arch,
+            rela.rtype(),
         ) {
             layout.pie
                 && !(unapplied.relr
@@ -106,8 +108,11 @@ fn clear_dynamic_places(
         } else {
             bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target).is_some()
         };
-        // `-z noreloc-overflow`'s R_X86_64_32 is the one narrower word.
-        let width = if layout.arch == Arch::X86_64 && rela.rtype() == R_X86_64_32 {
+        // `-z noreloc-overflow`'s R_X86_64_32 and R_X86_64_SIZE32 are the
+        // narrower words.
+        let width = if layout.arch == Arch::X86_64
+            && matches!(rela.rtype(), R_X86_64_32 | R_X86_64_SIZE32)
+        {
             4
         } else {
             layout.arch.word_size() as usize

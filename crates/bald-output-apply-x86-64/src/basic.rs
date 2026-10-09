@@ -1,6 +1,8 @@
 use anyhow::Result;
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
 
+use bald_input_types::{InputSymbolId, SymbolId};
+
 use crate::{ApplyInput, preemptible_plt_target, reloc_err};
 
 #[derive(Clone, Copy)]
@@ -14,6 +16,8 @@ pub(crate) enum Kind {
     PcRelative16,
     Absolute8,
     PcRelative8,
+    Size32,
+    Size64,
 }
 
 #[inline(always)]
@@ -140,6 +144,42 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             }
             dst[off] = v as i8 as u8;
         }
+        // Z + A, or 0 under the loader's symbolic record (as lld writes).
+        // Signed, as in lld: GNU ld takes 32 unsigned bits instead.
+        Kind::Size32 => {
+            let v = size(input).map_or(0, |size| (size as i64).wrapping_add(a));
+            check_i32(v)
+                .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_SIZE32"))?;
+            write32_at_off(dst, off, v as u32);
+        }
+        Kind::Size64 => write64_at_off(
+            dst,
+            off,
+            size(input).map_or(0, |size| size.wrapping_add_signed(a)),
+        ),
     }
     Ok(())
+}
+
+/// The symbol's size, unless a dynamic record supplies it at load time.
+/// The call takes the pieces, not `input`: passing that would make every
+/// relocation of the loop build it in memory.
+#[inline(always)]
+fn size(input: ApplyInput<'_, '_>) -> Option<u64> {
+    let section = &input.obj.sections[input.job.section.section().index()];
+    bald_reloc::size_in_place(
+        input.layout.files,
+        input.obj,
+        input.resolution,
+        input
+            .layout
+            .dynamic
+            .as_ref()
+            .map(|dynamic| dynamic.preemptible),
+        section.sh_flags & bald_elf::SHF_ALLOC != 0,
+        InputSymbolId::new(
+            input.job.section.file(),
+            SymbolId::from_usize_unchecked(input.sym_idx),
+        ),
+    )
 }
