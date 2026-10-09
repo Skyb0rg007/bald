@@ -54,8 +54,11 @@ Unresolved function imports are errors unless `--allow-undefined` is given.
 Explicitly named imports (`import_name`, as WASI calls use) and functions
 provided by JS stub libraries are always allowed. An import module alone
 (`import_module` without `import_name`) only names where an allowed import comes
-from; as in wasm-ld, the function still needs one of the policies below. Other
-global imports follow the function policy.
+from; as in wasm-ld, the function still needs one of the policies below.
+Undefined globals, tables and tags are imported under `--allow-undefined`,
+`--unresolved-symbols=ignore-all` with `--import-undefined`, or
+`--warn-unresolved-symbols` with it (with a warning); like wasm-ld 18,
+`--import-undefined` alone reports them.
 
 | Option | Unresolved functions | Unresolved data |
 | --- | --- | --- |
@@ -109,8 +112,9 @@ Large C++ name maps demangle on the same pool and serialize in index order.
 
 `-r` / `--relocatable` combines objects into another LLVM object. It preserves
 undefined symbols, symbolic relocations, COMDAT groups, constructors, TLS and
-custom/debug metadata. Archives and LTO select and compile inputs as in final
-links. bald and wasm-ld partial outputs can be mixed across link stages.
+custom/debug metadata; as in wasm-ld, same-named custom sections such as
+`.debug_info` are concatenated into one, with their relocations rebased.
+Archives and LTO select and compile inputs as in final links. bald and wasm-ld partial outputs can be mixed across link stages.
 
 ```sh
 target/release/bald-wasm -r first.o second.o -o combined.o
