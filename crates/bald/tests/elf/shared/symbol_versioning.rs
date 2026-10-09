@@ -170,3 +170,25 @@ fn default_symver_versions_only_what_the_script_leaves_unversioned() {
         "GLOBAL bar@@libx.so\nGLOBAL foo@@V1"
     );
 }
+
+#[test]
+fn one_name_has_one_default_version() {
+    if !versioning_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let script = "V1 { global: *; };\nV2 { } V1;\n";
+    // Two defaults of foo are refused, as GNU ld refuses them.
+    let source = "int a(void) { return 1; }\nint b(void) { return 2; }\n\
+        __asm__(\".symver a,foo@@V1\");\n__asm__(\".symver b,foo@@V2\");\n";
+    let error = link_versioned(&t, "two.c", source, script, &[]).unwrap_err();
+    assert!(error.contains("multiple definition of `foo'"), "{error}");
+    // `.symver bar,bar@@V2` makes the plain bar that same default, not a
+    // second export of it (lld; GNU ld exports bar twice, both default).
+    let source = "int bar(void) { return 1; }\n__asm__(\".symver bar, bar@@V2\");\n\
+        int callbar(void) { return bar(); }\n";
+    assert_eq!(
+        link_versioned(&t, "same.c", source, script, &[]).unwrap(),
+        "GLOBAL bar@@V2\nGLOBAL callbar@@V1"
+    );
+}

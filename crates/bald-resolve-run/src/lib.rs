@@ -831,13 +831,36 @@ pub fn resolve_finish<'link>(
             .collect()
     };
     let mut aliases = rustc_hash::FxHashMap::default();
+    // A name has one default version: GNU ld refuses foo@@V1 beside foo@@V2.
+    let mut default_of: FxHashMap<&[u8], &[u8]> = FxHashMap::default();
+    // The same symbol, as `.symver foo,foo@@V` leaves it: one definition.
+    let same_symbol = |a: Definition, b: Definition| match (a, b) {
+        (Definition::Section(a), Definition::Section(b)) => {
+            let object = &files[a.file.index()];
+            a.file == b.file
+                && object.sym_real_section(a.sym.index()).is_some()
+                && object.sym_real_section(a.sym.index()) == object.sym_real_section(b.sym.index())
+                && object.symbols[a.sym.index()].st_value == object.symbols[b.sym.index()].st_value
+        }
+        _ => false,
+    };
     for (canonical, name, at, def, value, rank) in defaults {
+        if let Some(other) = default_of.insert(&name[..at], name) {
+            errors.push(format!(
+                "multiple definition of `{}': {} and {} are both default versions",
+                String::from_utf8_lossy(&name[..at]),
+                String::from_utf8_lossy(other),
+                String::from_utf8_lossy(name)
+            ));
+        }
         let mut versioned = name.to_vec();
         versioned.remove(at);
         for alias in [&name[..at], versioned.as_slice()] {
             if let Some(index) = lookup_gidx(&shards, name_hash_keys, alias) {
                 let global = &mut globals[index.index()];
-                if global.rank == RANK_UNDEF {
+                // A plain definition that is the versioned symbol itself
+                // folds into it, as in lld: only foo@@V is exported.
+                if global.rank == RANK_UNDEF || same_symbol(global.def, def) {
                     global.def = def;
                     global.value = value;
                     global.rank = rank;
