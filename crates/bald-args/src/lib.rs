@@ -16,8 +16,8 @@ use std::path::PathBuf;
 use bald_args_common::{CommonArgs, Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{
-    Bsymbolic, DiagnosticsArgs, DynamicArgs, ElfArgs, LayoutArgs, LinkingArgs, OptimizationArgs,
-    OrphanHandling, OutputKind, RawFormat, ScriptArgs, SectionOrder,
+    Bsymbolic, DiagnosticsArgs, DynamicArgs, ElfArgs, LayoutArgs, LinkingArgs, Magic,
+    OptimizationArgs, OrphanHandling, OutputKind, RawFormat, ScriptArgs, SectionOrder,
 };
 use bald_args_types::Args;
 
@@ -623,7 +623,11 @@ fn build_elf_args(
     control.separate_code = z.separate_code;
     // --section-order lays out an image with no page-aligned RELRO region to
     // protect, so it turns RELRO off unless -z relro/norelro said otherwise.
-    let relro = z.relro && (control.section_order.is_empty() || z.relro_explicit);
+    // -N/-n leave no page boundary to protect at, so no RELRO (lld's rule;
+    // in an -N image's single RWX segment, the loader's mprotect would take
+    // the code's execute permission away).
+    let relro =
+        z.relro && (control.section_order.is_empty() || z.relro_explicit) && magic == Magic::Normal;
     ElfArgs {
         output_kind,
         layout: LayoutArgs {

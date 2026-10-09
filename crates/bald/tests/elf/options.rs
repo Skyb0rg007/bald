@@ -1354,3 +1354,59 @@ fn map_files_open_with_archive_members_like_gnu_ld() {
         .expect("member line");
     assert_eq!(lines[at + 1], format!("{:30}{} (f)", "", main.display()));
 }
+
+/// `-N`/`-n` with shared libraries: as in GNU ld and lld they imply
+/// -Bstatic for the `-l` searches after them, and an image linked against
+/// a library named outright gets no PT_GNU_RELRO, whose mprotect would take
+/// execute permission from the single RWX segment's code.
+#[test]
+fn omagic_links_no_relro_and_searches_only_archives() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let interp = Path::new("/lib64/ld-linux-x86-64.so.2");
+    if !interp.exists() {
+        eprintln!("skipping: no x86-64 glibc loader");
+        return;
+    }
+    let mut t = TestDir::new();
+    let lib = t.obj("v.s", ".text\n.globl val\nval: mov $7, %eax\nret\n", &[]);
+    let so = t.path("libv.so");
+    assert_success(
+        &Command::new(bald_test_support_base::bald_executable())
+            .args(["-shared", "-o"])
+            .arg(&so)
+            .arg(&lib)
+            .output()
+            .unwrap(),
+    );
+    t.compile(
+        "m.s",
+        ".globl _start\n.text\n_start: call val@PLT\nmov %eax, %edi\nmov $60, %eax\nsyscall\n",
+        &[],
+    );
+    let dir = t.path("");
+    let lib_dir = format!("-L{}", dir.display());
+    let (_, searched) = t.link(&["-N", &lib_dir, "-lv"]);
+    let stderr = String::from_utf8_lossy(&searched.stderr);
+    assert!(
+        !searched.status.success() && stderr.contains("cannot find -lv"),
+        "{stderr}"
+    );
+    for flag in ["-N", "-n"] {
+        let exe = t.link_ok(&[
+            flag,
+            "-dynamic-linker",
+            interp.to_str().unwrap(),
+            so.to_str().unwrap(),
+        ]);
+        let headers = readelf_stdout(&["-lW"], &exe);
+        assert!(!headers.contains("GNU_RELRO"), "{flag}:\n{headers}");
+        let status = Command::new(&exe)
+            .env("LD_LIBRARY_PATH", &dir)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(7), "{flag}: the program did not run");
+    }
+}

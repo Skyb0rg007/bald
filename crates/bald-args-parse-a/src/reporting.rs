@@ -164,8 +164,17 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // rustc's lld invocations bracket rlib objects this way.
         "--start-lib" => state.input.lazy_objects = true,
         "--end-lib" => state.input.lazy_objects = false,
-        "-N" | "--omagic" => state.elf_layout.magic = Magic::OMagic,
-        "-n" | "--nmagic" => state.elf_layout.magic = Magic::NMagic,
+        // As in GNU ld and lld, both also stop linking against shared
+        // libraries from here on (-Bstatic): one unaligned segment is no
+        // image for a loader to map.
+        "-N" | "--omagic" => {
+            state.elf_layout.magic = Magic::OMagic;
+            state.input.link_static = true;
+        }
+        "-n" | "--nmagic" => {
+            state.elf_layout.magic = Magic::NMagic;
+            state.input.link_static = true;
+        }
         "--no-omagic" => state.elf_layout.magic = Magic::Normal,
         _ => return Ok(false),
     }
