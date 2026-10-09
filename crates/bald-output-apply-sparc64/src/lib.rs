@@ -26,7 +26,7 @@ use bald_elf_sparc64::{
     R_SPARC_L44, R_SPARC_LM22, R_SPARC_LO10, R_SPARC_LOPLT10, R_SPARC_LOX10, R_SPARC_M44,
     R_SPARC_NONE, R_SPARC_OLO10, R_SPARC_PC_HH22, R_SPARC_PC_HM10, R_SPARC_PC_LM22, R_SPARC_PC10,
     R_SPARC_PC22, R_SPARC_PCPLT10, R_SPARC_PCPLT22, R_SPARC_PCPLT32, R_SPARC_PLT32, R_SPARC_PLT64,
-    R_SPARC_REGISTER, R_SPARC_SIZE32, R_SPARC_TLS_DTPOFF32, R_SPARC_TLS_DTPOFF64,
+    R_SPARC_REGISTER, R_SPARC_SIZE32, R_SPARC_SIZE64, R_SPARC_TLS_DTPOFF32, R_SPARC_TLS_DTPOFF64,
     R_SPARC_TLS_GD_ADD, R_SPARC_TLS_GD_CALL, R_SPARC_TLS_GD_HI22, R_SPARC_TLS_GD_LO10,
     R_SPARC_TLS_IE_ADD, R_SPARC_TLS_IE_HI22, R_SPARC_TLS_IE_LD, R_SPARC_TLS_IE_LDX,
     R_SPARC_TLS_IE_LO10, R_SPARC_TLS_LDM_ADD, R_SPARC_TLS_LDM_CALL, R_SPARC_TLS_LDM_HI22,
@@ -91,7 +91,7 @@ fn width(rtype: u32) -> usize {
         R_SPARC_8 | R_SPARC_DISP8 => 1,
         R_SPARC_16 | R_SPARC_UA16 | R_SPARC_DISP16 => 2,
         R_SPARC_64 | R_SPARC_UA64 | R_SPARC_DISP64 | R_SPARC_PLT64 | R_SPARC_REGISTER
-        | R_SPARC_TLS_DTPOFF64 | R_SPARC_TLS_GD_CALL => 8,
+        | R_SPARC_TLS_DTPOFF64 | R_SPARC_TLS_GD_CALL | R_SPARC_SIZE64 => 8,
         _ => 4,
     }
 }
@@ -335,9 +335,15 @@ pub fn apply_section<'link>(
             R_SPARC_HIPLT22 => or32(dst, off, bits(via_plt(), 31, 10)),
             R_SPARC_LOPLT10 => or32(dst, off, bits(via_plt(), 9, 0)),
             R_SPARC_PC10 => or32(dst, off, bits(pc, 9, 0)),
-            R_SPARC_PC22 | R_SPARC_PC_LM22 => or32(dst, off, bits(pc, 31, 10)),
+            // `%pc22` holds bits 31:10 of a 32-bit distance, GNU ld's
+            // "bitfield" check; `%pc_lm22` is the middle of a longer one.
+            R_SPARC_PC22 => or32(dst, off, bits(field(pc as i64, 32)? as u64, 31, 10)),
+            R_SPARC_PC_LM22 => or32(dst, off, bits(pc, 31, 10)),
             R_SPARC_PCPLT10 => or32(dst, off, bits(via_plt().wrapping_sub(p), 9, 0)),
-            R_SPARC_PCPLT22 => or32(dst, off, bits(via_plt().wrapping_sub(p), 31, 10)),
+            R_SPARC_PCPLT22 => {
+                let v = field(via_plt().wrapping_sub(p) as i64, 32)?;
+                or32(dst, off, bits(v as u64, 31, 10));
+            }
             // `or`'s 13-bit immediate: the low ten bits of the address, plus
             // the second addend carried in the type word.
             R_SPARC_OLO10 => or32(
@@ -351,7 +357,12 @@ pub fn apply_section<'link>(
             R_SPARC_PC_HM10 => or32(dst, off, bits(pc, 41, 32)),
             R_SPARC_HIX22 => or32(dst, off, bits(!sa, 31, 10)),
             R_SPARC_LOX10 => or32(dst, off, bits(sa, 9, 0) | LOX_SIGN),
-            R_SPARC_H44 => or32(dst, off, bits(sa, 43, 22)),
+            // The medium/low code model's 44-bit address space.
+            R_SPARC_H44 => or32(
+                dst,
+                off,
+                bits(check(sa as i64, sa < 1 << 44)? as u64, 43, 22),
+            ),
             R_SPARC_M44 => or32(dst, off, bits(sa, 21, 12)),
             R_SPARC_L44 => or32(dst, off, bits(sa, 11, 0)),
             // GOT-relative slot offsets (the psABI's G, with no addend).
@@ -370,11 +381,26 @@ pub fn apply_section<'link>(
             R_SPARC_GOTDATA_HIX22 => or32(dst, off, hix22(sa.wrapping_sub(got))),
             R_SPARC_GOTDATA_LOX10 => or32(dst, off, lox10(sa.wrapping_sub(got))),
             R_SPARC_GOTDATA_OP_HIX22 | R_SPARC_GOTDATA_OP_LOX10 | R_SPARC_GOTDATA_OP => {
-                let form = gotdata_form(s.interposable(sym), s.absolute(sym));
+                let mut form = gotdata_form(s.interposable(sym), s.absolute(sym));
+                let base = if form == GotData::GotRelative { got } else { 0 };
+                // The `%hix`/`%lox` pair reaches [-2^32, 2^32). A value
+                // beyond keeps its GOT load, as GNU ld keeps it; the
+                // decision is the symbol's, so the three relocations of
+                // one sequence agree.
+                if form != GotData::Slot
+                    && !fits_signed(sa.wrapping_sub_signed(a).wrapping_sub(base) as i64, 33)
+                {
+                    if a != 0 {
+                        return Err(err("is out of range"));
+                    }
+                    form = GotData::Slot;
+                }
                 let value = match form {
                     GotData::Slot => s.slot(sym, GotEntry::Addr)?.wrapping_sub(got),
-                    GotData::Absolute => sa,
-                    GotData::GotRelative => sa.wrapping_sub(got),
+                    _ => check(
+                        sa.wrapping_sub(base) as i64,
+                        fits_signed(sa.wrapping_sub(base) as i64, 33),
+                    )? as u64,
                 };
                 match (rtype, form) {
                     (R_SPARC_GOTDATA_OP_HIX22, GotData::Slot) => {
@@ -447,6 +473,8 @@ pub fn apply_section<'link>(
             R_SPARC_SIZE32 => {
                 write32_be(dst, off, symbol_size(&s, sym).wrapping_add_signed(a) as u32)
             }
+            R_SPARC_SIZE64 => dst[off..off + 8]
+                .copy_from_slice(&symbol_size(&s, sym).wrapping_add_signed(a).to_be_bytes()),
             // Markers of sequences whose other members do the work.
             R_SPARC_TLS_LDM_ADD | R_SPARC_TLS_LDO_ADD | R_SPARC_TLS_IE_LD | R_SPARC_TLS_IE_LDX
             | R_SPARC_TLS_IE_ADD => {}

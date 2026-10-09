@@ -26,9 +26,9 @@ fn setup() -> Option<Cross> {
     )
 }
 
-/// Symbolic dynamic relocations as sorted `type symbol` pairs. GNU ld keeps
-/// GOT slots for local addresses that bald (like mold) relaxes to
-/// arithmetic, pads `.rela.dyn` with `R_SPARC_NONE`, and names an IFUNC's
+/// Symbolic dynamic relocations as sorted `type symbol` pairs. GNU ld pads
+/// `.rela.dyn` with `R_SPARC_NONE` for the GOT slots of local addresses it
+/// relaxes to arithmetic (bald fills them), and names an IFUNC's
 /// PLT slot `R_SPARC_JMP_IREL` where bald has an `R_SPARC_IRELATIVE` GOT
 /// slot; those are left out.
 fn relocations(t: &Cross, name: &str) -> Vec<String> {
@@ -503,7 +503,7 @@ fn cxx_exceptions_unwind_across_a_library_and_through_gc_icf_and_relocatable_lin
     t.expect("gnu-relinked", "caught 35\n");
 }
 
-/// `R_SPARC_SIZE32` is the size of the symbol's definition, wherever that
+/// `R_SPARC_SIZE32` (and `SIZE64`) is the size of the symbol's definition, wherever that
 /// is: this object, another one, a common symbol, or a shared library's
 /// `.dynsym` (mold's static value; GNU ld 2.42 writes the address, and
 /// refuses a library's symbol).
@@ -529,12 +529,16 @@ fn size32_is_the_size_of_the_definition_wherever_it_lives() {
          .reloc sizes+4, R_SPARC_SIZE32, other\n\
          .reloc sizes+8, R_SPARC_SIZE32, other+2\n\
          .reloc sizes+12, R_SPARC_SIZE32, common_obj\n\
-         .reloc sizes+16, R_SPARC_SIZE32, dsovar\n",
+         .reloc sizes+16, R_SPARC_SIZE32, dsovar\n\
+         .align 8\n.globl sizes64\nsizes64: .xword 0, 0\n\
+         .reloc sizes64, R_SPARC_SIZE64, own+1\n\
+         .reloc sizes64+8, R_SPARC_SIZE64, dsovar\n",
     );
     t.write(
         "szcheck.c",
-        "#include <stdio.h>\nextern int sizes[];\nint main(void) {\n\
-         printf(\"%d %d %d %d %d\\n\", sizes[0], sizes[1], sizes[2], sizes[3], sizes[4]);\n\
+        "#include <stdio.h>\nextern int sizes[]; extern long sizes64[];\nint main(void) {\n\
+         printf(\"%d %d %d %d %d %ld %ld\\n\", sizes[0], sizes[1], sizes[2], sizes[3], sizes[4],\n\
+         sizes64[0], sizes64[1]);\n\
          return 0; }\n",
     );
     t.cc(&["-c", "szlib.s", "szother.s", "szmain.s"]);
@@ -551,6 +555,86 @@ fn size32_is_the_size_of_the_definition_wherever_it_lives() {
             "-o",
             exe,
         ]);
-        t.expect(exe, "40 12 14 20 24\n");
+        t.expect(exe, "40 12 14 20 24 41 24\n");
+    }
+}
+
+/// A `GOTDATA_OP` load relaxes only where `%hix`/`%lox` reach the value
+/// ([-2^32, 2^32) from the GOT, or absolute): a symbol 4 GiB past the GOT,
+/// or an absolute one above 32 bits, keeps its GOT load, as GNU ld keeps
+/// it, instead of a truncated `add`/`mov`.
+#[test]
+fn gotdata_loads_beyond_reach_keep_their_got_slot() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "gdop.s",
+        ".text\n.globl _start\n_start:\n\
+         sethi %pc22(_GLOBAL_OFFSET_TABLE_-4), %l7\n\
+         add %l7, %pc10(_GLOBAL_OFFSET_TABLE_+4), %l7\n\
+         sethi %gdop_hix22(far), %g1\nxor %g1, %gdop_lox10(far), %g1\n\
+         ldx [%l7+%g1], %g1, %gdop(far)\n\
+         sethi %gdop_hix22(absv), %g3\nxor %g3, %gdop_lox10(absv), %g3\n\
+         ldx [%l7+%g3], %g3, %gdop(absv)\n\
+         sethi %gdop_hix22(near), %g2\nxor %g2, %gdop_lox10(near), %g2\n\
+         ldx [%l7+%g2], %g2, %gdop(near)\n\
+         .globl absv\nabsv = 0x123456789\n\
+         .data\n.globl near\nnear: .xword 1\n\
+         .section .bss\n.space 0x110000000\n.globl far\nfar: .skip 8\n",
+    );
+    t.tool("as", &["-Av9", "-64", "gdop.s", "-o", "gdop.o"]);
+    t.bald_ok(&["-m", "elf64_sparc", "-pie", "gdop.o", "-o", "gdop"]);
+    let code = t.view("objdump", &["-d"], "gdop");
+    for load in ["ldx  [ %l7 + %g1 ], %g1", "ldx  [ %l7 + %g3 ], %g3"] {
+        assert!(code.contains(load), "{code}");
+    }
+    assert!(code.contains("add  %l7, %g2, %g2"), "{code}");
+    // far's slot is the loader's to fill; absv's holds the constant.
+    let far = t.symbol("gdop", "far").unwrap();
+    let relocs = t.readelf(&["-r"], "gdop");
+    assert!(
+        relocs.lines().any(|line| line.contains("R_SPARC_RELATIVE")
+            && line.trim_end().ends_with(&format!(" {far:x}"))),
+        "{relocs}"
+    );
+}
+
+/// `%pc22` must reach its target in 32 bits and `%h44` must name an address
+/// below 2^44: past either, the link fails as GNU ld's does instead of
+/// truncating.
+#[test]
+fn pc22_and_h44_out_of_range_are_refused() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "pc22.s",
+        ".text\n.globl _start\n_start:\nsethi %pc22(var), %g3\nor %g3, %pc10(var), %g3\n\
+         .data\n.globl var\nvar: .xword 1\n",
+    );
+    t.write(
+        "h44.s",
+        ".text\n.globl _start\n_start:\nsethi %h44(var), %g2\nor %g2, %m44(var), %g2\n\
+         sllx %g2, 12, %g2\nor %g2, %l44(var), %g2\n\
+         .data\n.globl var\nvar: .xword 1\n",
+    );
+    for (name, data, refused) in [
+        ("pc22", "0x10000000", None),
+        ("pc22", "0x110000000", Some("R_SPARC_PC22")),
+        ("h44", "0x80000000000", None),
+        ("h44", "0x100000000000", Some("R_SPARC_H44")),
+    ] {
+        let object = format!("{name}.o");
+        t.tool("as", &["-Av9", "-64", &format!("{name}.s"), "-o", &object]);
+        let out = t.bald(&["-m", "elf64_sparc", "-Tdata", data, &object, "-o", name]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        match refused {
+            None => assert!(out.status.success(), "{name} at {data}: {stderr}"),
+            Some(rtype) => assert!(
+                !out.status.success() && stderr.contains(rtype) && stderr.contains("out of range"),
+                "{name} at {data}: {stderr}"
+            ),
+        }
     }
 }

@@ -22,13 +22,13 @@ use bald_elf_sparc64::{
     R_SPARC_L44, R_SPARC_LM22, R_SPARC_LO10, R_SPARC_LOPLT10, R_SPARC_LOX10, R_SPARC_M44,
     R_SPARC_NONE, R_SPARC_OLO10, R_SPARC_PC_HH22, R_SPARC_PC_HM10, R_SPARC_PC_LM22, R_SPARC_PC10,
     R_SPARC_PC22, R_SPARC_PCPLT10, R_SPARC_PCPLT22, R_SPARC_PCPLT32, R_SPARC_PLT32, R_SPARC_PLT64,
-    R_SPARC_REGISTER, R_SPARC_SIZE32, R_SPARC_TLS_GD_ADD, R_SPARC_TLS_GD_CALL, R_SPARC_TLS_GD_HI22,
-    R_SPARC_TLS_GD_LO10, R_SPARC_TLS_IE_ADD, R_SPARC_TLS_IE_HI22, R_SPARC_TLS_IE_LD,
-    R_SPARC_TLS_IE_LDX, R_SPARC_TLS_IE_LO10, R_SPARC_TLS_LDM_ADD, R_SPARC_TLS_LDM_CALL,
-    R_SPARC_TLS_LDM_HI22, R_SPARC_TLS_LDM_LO10, R_SPARC_TLS_LDO_ADD, R_SPARC_TLS_LDO_HIX22,
-    R_SPARC_TLS_LDO_LOX10, R_SPARC_TLS_LE_HIX22, R_SPARC_TLS_LE_LOX10, R_SPARC_UA16, R_SPARC_UA32,
-    R_SPARC_UA64, R_SPARC_WDISP16, R_SPARC_WDISP19, R_SPARC_WDISP22, R_SPARC_WDISP30,
-    R_SPARC_WPLT30, r_type, rtype_name,
+    R_SPARC_REGISTER, R_SPARC_SIZE32, R_SPARC_SIZE64, R_SPARC_TLS_GD_ADD, R_SPARC_TLS_GD_CALL,
+    R_SPARC_TLS_GD_HI22, R_SPARC_TLS_GD_LO10, R_SPARC_TLS_IE_ADD, R_SPARC_TLS_IE_HI22,
+    R_SPARC_TLS_IE_LD, R_SPARC_TLS_IE_LDX, R_SPARC_TLS_IE_LO10, R_SPARC_TLS_LDM_ADD,
+    R_SPARC_TLS_LDM_CALL, R_SPARC_TLS_LDM_HI22, R_SPARC_TLS_LDM_LO10, R_SPARC_TLS_LDO_ADD,
+    R_SPARC_TLS_LDO_HIX22, R_SPARC_TLS_LDO_LOX10, R_SPARC_TLS_LE_HIX22, R_SPARC_TLS_LE_LOX10,
+    R_SPARC_UA16, R_SPARC_UA32, R_SPARC_UA64, R_SPARC_WDISP16, R_SPARC_WDISP19, R_SPARC_WDISP22,
+    R_SPARC_WDISP30, R_SPARC_WPLT30, r_type, rtype_name,
 };
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
@@ -50,8 +50,8 @@ pub enum GotData {
     GotRelative,
 }
 
-/// The form a GOT load takes. mold relaxes every load it can, and must: a
-/// local symbol's `R_SPARC_GOTDATA_OP` has no addend to name its slot by.
+/// The form a GOT load takes where the value is in reach. mold relaxes
+/// every load it can.
 #[inline]
 pub fn gotdata_form(interposable: bool, absolute: bool) -> GotData {
     if interposable {
@@ -125,6 +125,7 @@ impl RelocScan for Sparc64 {
                 | R_SPARC_GOTDATA_OP_LOX10
                 | R_SPARC_GOTDATA_OP
                 | R_SPARC_SIZE32
+                | R_SPARC_SIZE64
         ))
         .then_some(rtype))
     }
@@ -184,12 +185,10 @@ impl RelocScan for Sparc64 {
             // A GOT slot holding the address.
             R_SPARC_GOT10 | R_SPARC_GOT13 | R_SPARC_GOT22 => out.got_address(s),
             // A GOT load the writer turns into arithmetic unless the
-            // loader fills the slot (see `gotdata_form`).
-            R_SPARC_GOTDATA_OP_HIX22 => {
-                if let Some(g) = s.interposable() {
-                    out.slot(GotEntry::Addr(s.got_target()), Some(g), ImportKind::Got);
-                }
-            }
+            // loader fills the slot (see `gotdata_form`) or the value is
+            // beyond `%hix`/`%lox`'s reach, which only the layout tells:
+            // the slot is there either way, as GNU ld allocates it.
+            R_SPARC_GOTDATA_OP_HIX22 => out.got_address(s),
             R_SPARC_TLS_GD_HI22 => {
                 if out.general_dynamic(s) == TlsForm::GeneralDynamic {
                     self.calls_tls_get_addr = true;

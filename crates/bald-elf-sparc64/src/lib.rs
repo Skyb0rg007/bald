@@ -107,6 +107,7 @@ pub const R_SPARC_GOTDATA_OP_HIX22: u32 = 82;
 pub const R_SPARC_GOTDATA_OP_LOX10: u32 = 83;
 pub const R_SPARC_GOTDATA_OP: u32 = 84;
 pub const R_SPARC_SIZE32: u32 = 86;
+pub const R_SPARC_SIZE64: u32 = 87;
 pub const R_SPARC_JMP_IREL: u32 = 248;
 pub const R_SPARC_IRELATIVE: u32 = 249;
 
@@ -125,7 +126,7 @@ pub const fn type_data(rtype: u32) -> u32 {
 
 /// A SPARC relocation's name, for diagnostics.
 pub fn rtype_name(rtype: u32) -> String {
-    const NAMES: [&str; 87] = [
+    const NAMES: [&str; 88] = [
         "R_SPARC_NONE",
         "R_SPARC_8",
         "R_SPARC_16",
@@ -213,6 +214,7 @@ pub fn rtype_name(rtype: u32) -> String {
         "R_SPARC_GOTDATA_OP",
         "R_SPARC_H34",
         "R_SPARC_SIZE32",
+        "R_SPARC_SIZE64",
     ];
     let kind = r_type(rtype);
     match kind {
@@ -256,7 +258,7 @@ pub fn icf_field(kind: u32) -> (usize, u64) {
         R_SPARC_32 | R_SPARC_UA32 | R_SPARC_DISP32 | R_SPARC_PLT32 | R_SPARC_PCPLT32
         | R_SPARC_SIZE32 | R_SPARC_TLS_DTPOFF32 => (4, 0),
         R_SPARC_64 | R_SPARC_UA64 | R_SPARC_DISP64 | R_SPARC_PLT64 | R_SPARC_REGISTER
-        | R_SPARC_TLS_DTPOFF64 => (8, 0),
+        | R_SPARC_TLS_DTPOFF64 | R_SPARC_SIZE64 => (8, 0),
         R_SPARC_WDISP30 | R_SPARC_WPLT30 => (4, 0xc000_0000),
         R_SPARC_HI22
         | R_SPARC_22

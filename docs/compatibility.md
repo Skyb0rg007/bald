@@ -1703,15 +1703,21 @@ RELA inputs.
   `-r`/`--emit-relocs`); `DISP8`–`DISP64`, `PC10`/`PC22`,
   `PC_HH22`/`PC_HM10`/`PC_LM22`, `WDISP16`/`19`/`22`/`30`; `WPLT30`,
   `PLT32`/`PLT64`, `HIPLT22`/`LOPLT10`, `PCPLT10`/`22`/`32`; `GOT10`/`13`/`22`,
-  `GOTDATA_HIX22`/`LOX10`, `GOTDATA_OP_HIX22`/`LOX10`/`OP`; `SIZE32`; TLS.
+  `GOTDATA_HIX22`/`LOX10`, `GOTDATA_OP_HIX22`/`LOX10`/`OP`; `SIZE32`/`SIZE64`; TLS.
   Narrow absolute fields against movable targets are refused in PIC output,
   as are PC-relative references to preemptible symbols from shared libraries.
   Differences from mold: `WDISP16` uses bits 21:20 and 13:0 (GNU ld and the
   ISA; mold is wrong), and narrow absolute fields accept signed or unsigned
   values (GNU ld). `SIZE32` is the size of the symbol's definition,
   wherever it lives, a shared library's `.dynsym` size included (mold; GNU
-  ld 2.42 writes the address and refuses a library's symbol). `GOTDATA_OP` loads of local, non-preemptible symbols relax to
-  `add` (address) or `mov` (absolute).
+  ld 2.42 writes the address and refuses a library's symbol); so is `SIZE64`.
+  `GOTDATA_OP` loads of local, non-preemptible symbols relax to `add`
+  (address) or `mov` (absolute) where `%hix`/`%lox` reach the value
+  ([-2^32, 2^32) from the GOT, or absolute); beyond that the load is kept, as
+  in GNU ld. Every `GOTDATA_OP` target therefore gets a GOT slot, as GNU ld
+  allocates one (mold relaxes every load and truncates). `PC22`/`PCPLT22`
+  (32-bit distance) and `H44` (below 2^44) are range-checked as GNU ld
+  checks them.
 - **PLT.** No `.got.plt`: `.plt` is writable, 256-byte-aligned code that
   DT_PLTGOT names. The first four 32-byte entries are reserved for the loader
   and left zero. Small entries are `sethi (. - .PLT0), %g1; ba,a %xcc, .PLT1`
