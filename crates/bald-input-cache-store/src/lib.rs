@@ -4,12 +4,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use bald_cache_gc_codec::{GcPreEncodePlan, GcPreParts};
 use bald_input_cache_fingerprint::{PatchBlobInputs, PatchBlobPlan, decode_patch_blob};
 use bald_input_cache_format::{
-    CacheEntryRecord, CacheHeader, CacheNoteRecord, CacheOutputIdentity, Key, MergeScanSec,
-    cache_notes_encoded_len, encode_cache_notes,
+    CacheEntryRecord, CacheHeader, CacheOutputIdentity, Key, MergeScanSec,
 };
 use bald_input_cache_io::{
     mtime_moves_at_writeback, open_loaded_cache, stat_path, touch_modified, write_at,
 };
+use bald_input_cache_notes::{CacheNoteRecord, cache_notes_encoded_len, encode_cache_notes};
 use bald_input_cache_state::{
     CacheCommit, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData, Record,
     append_record_merge_scans, args_identity, cache_stale, fast_relink_committed,
@@ -138,7 +138,8 @@ pub fn lookup<'link>(
     size: u64,
     nsyms: u32,
     first_global: u32,
-    strtab_len: u64,
+    // The string table's length, and the global symbols' `st_name`s.
+    (strtab_len, st_names): (u64, impl Iterator<Item = u32>),
     symtab_hash: u64,
 ) -> Option<CachedParseTables<'link>> {
     let loaded = cache.loaded()?;
@@ -154,15 +155,30 @@ pub fn lookup<'link>(
         && e.first_global == first_global
         && e.strtab_len == strtab_len
         && e.symtab_hash == symtab_hash
-        && e.meta.len() == (nsyms - first_global) as usize)
-        .then(|| {
-            e.validated.store(true, Ordering::Release);
-            CachedParseTables {
-                globals: e.meta,
-                comdat_signatures: e.sig,
-                section_name_lengths: e.seclens,
-            }
-        })
+        && e.meta.len() == (nsyms - first_global) as usize
+        && names_in_bounds(e.meta, st_names, strtab_len as usize)
+        // Last: hashing the tables is the one validator that costs.
+        && e.tables_intact(loaded.keys))
+    .then(|| {
+        e.validated.store(true, Ordering::Release);
+        CachedParseTables {
+            globals: e.meta,
+            comdat_signatures: e.sig,
+            section_name_lengths: e.seclens,
+        }
+    })
+}
+
+/// Whether every cached name length stays inside the string table, as the
+/// symbol-table walks that slice names by them without a check assume.
+fn names_in_bounds(
+    globals: &[GsymMeta],
+    st_names: impl Iterator<Item = u32>,
+    strtab_len: usize,
+) -> bool {
+    globals.iter().zip(st_names).all(|(meta, st_name)| {
+        meta.len == 0 || (st_name as usize).saturating_add(meta.len as usize) < strtab_len
+    })
 }
 
 /// The gc-precompute blob for a file that passed every validator during
@@ -595,6 +611,10 @@ fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Resu
         if let Some(blob) = blob {
             cache_range_mut(&mut *buf, plan.patch, plan.patch_len)?.copy_from_slice(blob);
         }
+    }
+    for i in 0..count {
+        CacheEntryRecord::seal_at(&mut *buf, i)
+            .ok_or_else(|| std::io::Error::other("cache entry regions out of bounds"))?;
     }
     replace_cache_atomically(path, buf)
 }

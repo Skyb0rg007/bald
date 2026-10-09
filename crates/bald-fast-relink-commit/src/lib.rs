@@ -1,10 +1,9 @@
 //! Cache and output bookkeeping committed after a fast-relink proof is accepted.
 
 use bald_fast_relink_plan::{CacheRenamePlan, CacheUpdatePlan, FastPatchPlan, ForeignChanges};
-use bald_input_cache_format::{
-    CacheEntryRecord, CacheHeader, CacheHeaderPatch, note_stamp_field_offset,
-};
+use bald_input_cache_format::{CacheEntryRecord, CacheHeader, CacheHeaderPatch};
 use bald_input_cache_io::{open_loaded_cache, stat_id, stat_path, touch_modified, write_at};
+use bald_input_cache_notes::note_stamp_field_offset;
 use bald_input_cache_patch::{PatchMode, PatchPlan};
 use bald_input_cache_state::{CacheCommit, mark_fast_relink_committed, settle_output_best_effort};
 use bald_input_name::{NoteTime, note_time};
@@ -205,6 +204,10 @@ fn write_patch_fields(plan: &PatchPlan, write: &mut impl FnMut(usize, &[u8]) -> 
         valid &= write(
             patch_file.note_chash_off,
             &patch_file.new_chash.to_le_bytes(),
+        );
+        valid &= write(
+            CacheEntryRecord::patch_check_field_offset(patch_file.entry_mtime_off),
+            &patch_file.new_patch_check.to_le_bytes(),
         );
         valid &= write(
             patch_file.note_size_off,

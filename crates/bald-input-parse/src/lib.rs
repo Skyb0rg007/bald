@@ -539,13 +539,14 @@ fn lookup_cache<'link>(
         // below are covered by content, not just mtime.
         probe = probe_hash(bytemuck::cast_slice(symbols.symbols))
             ^ probe_hash(headers.shstrtab).rotate_left(1);
+        let names = symbols.symbols[symbols.first_global..].iter();
         tables = lookup(
             cache_session,
             key,
             headers.data.len() as u64,
             symbols.symbols.len() as u32,
             symbols.first_global as u32,
-            symbols.strtab.len() as u64,
+            (symbols.strtab.len() as u64, names.map(|s| s.st_name)),
             probe,
         );
     }

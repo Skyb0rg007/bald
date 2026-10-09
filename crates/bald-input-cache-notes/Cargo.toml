@@ -1,0 +1,11 @@
+[package]
+name = "bald-input-cache-notes"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
+bald-input-name = { path = "../bald-input-name" }
+
+[lints]
+workspace = true

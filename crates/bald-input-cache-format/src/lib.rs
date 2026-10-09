@@ -1,9 +1,10 @@
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
+use bald_input_cache_check::{blob_check, table_check};
 #[cfg(windows)]
 use bald_input_name::file_identity;
 #[cfg(unix)]
 use bald_input_name::metadata_identity;
-use bald_input_name::{MetadataIdentity, NH_KEY_WORDS, NameHashKeys, NoteTime};
+use bald_input_name::{MetadataIdentity, NH_KEY_WORDS, NameHashKeys};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, SectionId, SectionNameLength};
 use rustc_hash::FxHashMap;
@@ -65,8 +66,12 @@ const ENTRY_STRTAB_LEN: usize = 40;
 const ENTRY_META_OFF: usize = 48;
 const ENTRY_SYMTAB_HASH: usize = 56;
 const ENTRY_META_COUNT: usize = 64;
+/// `table_check` of the entry's derived tables and the NH keys.
+const ENTRY_TABLE_CHECK: usize = 68;
 const ENTRY_SIG_OFF: usize = 72;
 const ENTRY_SIG_COUNT: usize = 80;
+/// `blob_check` of the patch blob, refreshed by every patch that edits it.
+const ENTRY_PATCH_CHECK: usize = 84;
 const ENTRY_SECLENS_OFF: usize = 88;
 const ENTRY_SECLENS_COUNT: usize = 96;
 const ENTRY_GCPRE_OFF: usize = 104;
@@ -354,6 +359,46 @@ impl CacheEntryRecord {
         entry_offset.checked_add(ENTRY_MTIME)
     }
 
+    /// An entry's patch-blob checksum field, from its mtime field.
+    pub fn patch_check_field_offset(mtime_field_offset: usize) -> usize {
+        mtime_field_offset - ENTRY_MTIME + ENTRY_PATCH_CHECK
+    }
+
+    /// Checksum entry `index`'s regions of `data`, a whole cache image with
+    /// its keys and every region written, into the entry's check fields.
+    pub fn seal_at(data: &mut [u8], index: usize) -> Option<()> {
+        let DecodedCacheEntry {
+            wire_offset,
+            record,
+        } = Self::decode_at(data, index)?;
+        let region = |offset: usize, len: usize| data.get(offset..offset.checked_add(len)?);
+        let keys = data.get(HEADER_LEN..ENTRIES_OFFSET)?;
+        let tables = table_check(
+            keys,
+            [
+                region(
+                    record.metadata_offset,
+                    record.metadata_count.checked_mul(size_of::<GsymMeta>())?,
+                )?,
+                region(
+                    record.signature_offset,
+                    record.signature_count.checked_mul(size_of::<GsymMeta>())?,
+                )?,
+                region(
+                    record.section_lengths_offset,
+                    record.section_lengths_count.checked_mul(size_of::<u32>())?,
+                )?,
+                region(record.gc_precompute_offset, record.gc_precompute_len)?,
+                region(record.merge_scan_offset, record.merge_scan_len)?,
+            ],
+        );
+        let patch = blob_check(region(record.patch_offset, record.patch_len)?);
+        let entry = data.get_mut(wire_offset..wire_offset.checked_add(ENTRY_LEN)?)?;
+        put_u32(entry, ENTRY_TABLE_CHECK, tables);
+        put_u32(entry, ENTRY_PATCH_CHECK, patch);
+        Some(())
+    }
+
     /// An entry's stamp field, from its mtime field.
     pub fn stamp_field_offset(mtime_field_offset: usize) -> usize {
         mtime_field_offset - ENTRY_MTIME + ENTRY_STAMP
@@ -374,247 +419,6 @@ fn put_u64(data: &mut [u8], offset: usize, value: u64) {
     data[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
 }
 
-const NOTES_HEADER_LEN: usize = 16;
-const NOTE_RECORD_HEADER_LEN: usize = 32;
-const PATH_RECORD_HEADER_LEN: usize = 8;
-
-fn align8(value: usize) -> Option<usize> {
-    value.checked_add(7).map(|value| value & !7)
-}
-
-pub struct CacheNoteRecord<'a> {
-    pub path: &'a str,
-    pub size: u64,
-    pub time: NoteTime,
-    pub content_hash: u64,
-}
-
-/// A note's stamp field, from its mtime field: the stamp sits in the four
-/// bytes after the path length, twelve before the mtime.
-pub fn note_stamp_field_offset(mtime_field_offset: usize) -> usize {
-    mtime_field_offset - 12
-}
-
-pub fn cache_notes_encoded_len<N, M, D, NP, MP, DP>(
-    notes: N,
-    misses: M,
-    direct_inputs: D,
-) -> Option<usize>
-where
-    N: Iterator<Item = NP>,
-    M: Iterator<Item = MP>,
-    D: Iterator<Item = DP>,
-    NP: AsRef<str>,
-    MP: AsRef<str>,
-    DP: AsRef<str>,
-{
-    fn records_len(
-        mut len: usize,
-        header: usize,
-        paths: impl Iterator<Item = impl AsRef<str>>,
-    ) -> Option<usize> {
-        for path in paths {
-            len = align8(len.checked_add(header)?.checked_add(path.as_ref().len())?)?;
-        }
-        Some(len)
-    }
-    let len = records_len(NOTES_HEADER_LEN, NOTE_RECORD_HEADER_LEN, notes)?;
-    let len = records_len(len, PATH_RECORD_HEADER_LEN, misses)?;
-    records_len(len, PATH_RECORD_HEADER_LEN, direct_inputs)
-}
-
-/// Write path-only records from `offset`; returns the offset after them.
-fn encode_path_records(
-    data: &mut [u8],
-    mut offset: usize,
-    paths: impl Iterator<Item = impl AsRef<str>>,
-) -> Option<usize> {
-    for path in paths {
-        let path = path.as_ref();
-        let path_len = u32::try_from(path.len()).ok()?;
-        let record_end = offset.checked_add(PATH_RECORD_HEADER_LEN)?;
-        data.get(offset..record_end)?;
-        put_u32(data, offset, path_len);
-        let path_end = record_end.checked_add(path.len())?;
-        data.get_mut(record_end..path_end)?
-            .copy_from_slice(path.as_bytes());
-        offset = align8(path_end)?;
-    }
-    Some(offset)
-}
-
-/// Encode the variable-width notes manifest. Callers size `data` with
-/// `cache_notes_encoded_len`; all hashing stays in the teardown caller so the
-/// wire-format crate never reads input files or adds work to the link path.
-pub fn encode_cache_notes<'a, N, M, D, MP, DP>(
-    notes: N,
-    misses: M,
-    direct_inputs: D,
-    data: &mut [u8],
-) -> Option<()>
-where
-    N: ExactSizeIterator<Item = CacheNoteRecord<'a>>,
-    M: ExactSizeIterator<Item = MP>,
-    D: ExactSizeIterator<Item = DP>,
-    MP: AsRef<str>,
-    DP: AsRef<str>,
-{
-    let note_count = u32::try_from(notes.len()).ok()?;
-    let miss_count = u32::try_from(misses.len()).ok()?;
-    let direct_count = u32::try_from(direct_inputs.len()).ok()?;
-    data.get(..NOTES_HEADER_LEN)?;
-    put_u32(data, 0, note_count);
-    put_u32(data, 4, miss_count);
-    put_u32(data, 8, direct_count);
-    let mut offset = NOTES_HEADER_LEN;
-    for note in notes {
-        let path_len = u32::try_from(note.path.len()).ok()?;
-        let record_end = offset.checked_add(NOTE_RECORD_HEADER_LEN)?;
-        data.get(offset..record_end)?;
-        put_u32(data, offset, path_len);
-        put_u32(data, offset + 4, note.time.stamp);
-        put_u64(data, offset + 8, note.size);
-        put_u64(data, offset + 16, note.time.mtime_ns);
-        put_u64(data, offset + 24, note.content_hash);
-        let path_end = record_end.checked_add(note.path.len())?;
-        data.get_mut(record_end..path_end)?
-            .copy_from_slice(note.path.as_bytes());
-        offset = align8(path_end)?;
-    }
-    let offset = encode_path_records(data, offset, misses)?;
-    let offset = encode_path_records(data, offset, direct_inputs)?;
-    (offset == data.len()).then_some(())
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CacheNotesCounts {
-    pub notes: usize,
-    pub misses: usize,
-    pub direct_inputs: usize,
-}
-
-pub struct CacheNoteView<'a> {
-    pub path: &'a str,
-    pub size: u64,
-    pub mtime_ns: u64,
-    pub stamp: u32,
-    pub content_hash: u64,
-    pub size_field_offset: usize,
-    pub mtime_field_offset: usize,
-    pub content_hash_field_offset: usize,
-    pub path_field_offset: usize,
-}
-
-pub struct CachePathView<'a> {
-    pub path: &'a str,
-    pub field_offset: usize,
-}
-
-/// Checked cursor over a cache notes manifest. It exposes semantic fields and
-/// absolute repair positions without exposing the record's byte geometry.
-pub struct CacheNotesCursor<'a> {
-    data: &'a [u8],
-    file_offset: usize,
-    position: usize,
-}
-
-pub struct DecodedCacheNotes<'a> {
-    pub cursor: CacheNotesCursor<'a>,
-    pub counts: CacheNotesCounts,
-}
-
-const _: [(); std::mem::size_of::<(CacheNotesCursor<'static>, CacheNotesCounts)>()] =
-    [(); std::mem::size_of::<DecodedCacheNotes<'static>>()];
-
-impl<'a> DecodedCacheNotes<'a> {
-    pub fn decode(data: &'a [u8], file_offset: usize) -> Option<Self> {
-        if data.len() < NOTES_HEADER_LEN {
-            return None;
-        }
-        let counts = CacheNotesCounts {
-            notes: rd_u32(data, 0)? as usize,
-            misses: rd_u32(data, 4)? as usize,
-            direct_inputs: rd_u32(data, 8)? as usize,
-        };
-        let minimum_payload = counts
-            .notes
-            .checked_mul(NOTE_RECORD_HEADER_LEN)?
-            .checked_add(
-                counts
-                    .misses
-                    .checked_add(counts.direct_inputs)?
-                    .checked_mul(PATH_RECORD_HEADER_LEN)?,
-            )?;
-        if minimum_payload > data.len() - NOTES_HEADER_LEN {
-            return None;
-        }
-        Some(DecodedCacheNotes {
-            cursor: CacheNotesCursor {
-                data,
-                file_offset,
-                position: NOTES_HEADER_LEN,
-            },
-            counts,
-        })
-    }
-}
-
-impl<'a> CacheNotesCursor<'a> {
-    pub fn next_note(&mut self) -> Option<CacheNoteView<'a>> {
-        let record_offset = self.position;
-        let header_end = record_offset.checked_add(NOTE_RECORD_HEADER_LEN)?;
-        if header_end > self.data.len() {
-            return None;
-        }
-        let path_len = rd_u32(self.data, record_offset)? as usize;
-        let path_end = header_end.checked_add(path_len)?;
-        let path = std::str::from_utf8(self.data.get(header_end..path_end)?).ok()?;
-        self.position = path_end.next_multiple_of(8);
-        if self.position > self.data.len() {
-            return None;
-        }
-        let field_offset = |relative: usize| {
-            self.file_offset
-                .checked_add(record_offset)?
-                .checked_add(relative)
-        };
-        Some(CacheNoteView {
-            path,
-            size: rd_u64(self.data, record_offset + 8)?,
-            mtime_ns: rd_u64(self.data, record_offset + 16)?,
-            stamp: rd_u32(self.data, record_offset + 4)?,
-            content_hash: rd_u64(self.data, record_offset + 24)?,
-            size_field_offset: field_offset(8)?,
-            mtime_field_offset: field_offset(16)?,
-            content_hash_field_offset: field_offset(24)?,
-            path_field_offset: self.file_offset.checked_add(header_end)?,
-        })
-    }
-
-    pub fn next_path(&mut self) -> Option<CachePathView<'a>> {
-        let record_offset = self.position;
-        let path_offset = record_offset.checked_add(PATH_RECORD_HEADER_LEN)?;
-        if path_offset > self.data.len() {
-            return None;
-        }
-        let path_len = rd_u32(self.data, record_offset)? as usize;
-        let path_end = path_offset.checked_add(path_len)?;
-        let path = std::str::from_utf8(self.data.get(path_offset..path_end)?).ok()?;
-        self.position = path_end.next_multiple_of(8);
-        if self.position > self.data.len() {
-            return None;
-        }
-        Some(CachePathView {
-            path,
-            field_offset: self.file_offset.checked_add(path_offset)?,
-        })
-    }
-
-    pub fn is_finished(&self) -> bool {
-        self.position == self.data.len()
-    }
-}
-
 /// Identity of a whole regular input file, as the load path saw it.
 #[derive(Clone, Copy)]
 pub struct Key<'link> {
@@ -624,6 +428,10 @@ pub struct Key<'link> {
 }
 
 pub struct EntryView<'link> {
+    /// Checksums written with the entry (see `CacheEntryRecord::seal_at`):
+    /// a cache damaged on disk must be ignored, not trusted.
+    pub table_check: u32,
+    pub patch_check: u32,
     pub size: u64,
     pub mtime_ns: u64,
     pub stamp: u32,
@@ -652,6 +460,8 @@ pub struct EntryView<'link> {
 
 pub struct Loaded<'link> {
     pub index: FxHashMap<&'link [u8], EntryView<'link>>,
+    /// The NH key material: cached confirm hashes are functions of it.
+    pub keys: &'link [u8],
     /// Null-link header state from the previous link (see module docs).
     pub args_hash: u64,
     pub rename_args_hash: u64,
@@ -672,6 +482,29 @@ pub struct Loaded<'link> {
     pub bid_kind: u8,
     pub incremental: bool,
     pub recent_relink: bool,
+}
+
+impl EntryView<'_> {
+    /// Whether the entry's derived tables are as written.
+    pub fn tables_intact(&self, keys: &[u8]) -> bool {
+        let as_bytes = bytemuck::cast_slice::<GsymMeta, u8>;
+        self.table_check
+            == table_check(
+                keys,
+                [
+                    as_bytes(self.meta),
+                    as_bytes(self.sig),
+                    bytemuck::cast_slice(self.seclens),
+                    self.gcpre,
+                    self.mergescan,
+                ],
+            )
+    }
+
+    /// Whether the entry's patch blob is as last written.
+    pub fn patch_intact(&self) -> bool {
+        self.patch_check == blob_check(self.patch)
+    }
 }
 
 /// One merge section's scan result, recorded for the cache rewrite. The
@@ -785,6 +618,8 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
         index.insert(
             path,
             EntryView {
+                table_check: rd_u32(data, entry_off + ENTRY_TABLE_CHECK)?,
+                patch_check: rd_u32(data, entry_off + ENTRY_PATCH_CHECK)?,
                 size: entry.size,
                 mtime_ns: entry.mtime_ns,
                 stamp: entry.stamp,
@@ -808,6 +643,7 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
     Some(Loaded {
         file: identity,
         index,
+        keys: data.get(HEADER_LEN..ENTRIES_OFFSET)?,
         args_hash: header.args_hash,
         rename_args_hash: header.rename_args_hash,
         out_size: header.output.size,
@@ -933,62 +769,5 @@ mod wire_format_tests {
         let patch = CacheHeader::output_mtime_patch(909);
         data[patch.offset()..patch.offset() + patch.bytes().len()].copy_from_slice(patch.bytes());
         assert_eq!(CacheHeader::decode(&data).unwrap().output.mtime_ns, 909);
-    }
-
-    #[test]
-    fn notes_codec_returns_semantic_repair_offsets() {
-        let encoded_len = cache_notes_encoded_len(
-            ["object.o"].into_iter(),
-            ["missing.a"].into_iter(),
-            ["direct.o"].into_iter(),
-        )
-        .unwrap();
-        let mut data = vec![0u8; encoded_len];
-        encode_cache_notes(
-            [CacheNoteRecord {
-                path: "object.o",
-                size: 10,
-                time: NoteTime {
-                    mtime_ns: 20,
-                    stamp: 40,
-                },
-                content_hash: 30,
-            }]
-            .into_iter(),
-            ["missing.a"].into_iter(),
-            ["direct.o"].into_iter(),
-            &mut data,
-        )
-        .unwrap();
-
-        let file_offset = 1_000;
-        let decoded = DecodedCacheNotes::decode(&data, file_offset).unwrap();
-        let mut cursor = decoded.cursor;
-        let counts = decoded.counts;
-        assert_eq!(counts.notes, 1);
-        assert_eq!(counts.misses, 1);
-        assert_eq!(counts.direct_inputs, 1);
-        let note = cursor.next_note().unwrap();
-        assert_eq!(note.path, "object.o");
-        assert_eq!(note.size_field_offset, file_offset + 24);
-        assert_eq!(note.mtime_field_offset, file_offset + 32);
-        assert_eq!(note.stamp, 40);
-        assert_eq!(
-            note_stamp_field_offset(note.mtime_field_offset),
-            file_offset + 20
-        );
-        assert_eq!(rd_u32(&data, 20), Some(40));
-        assert_eq!(note.content_hash_field_offset, file_offset + 40);
-        assert_eq!(note.path_field_offset, file_offset + 48);
-        assert_eq!(cursor.next_path().unwrap().path, "missing.a");
-        assert_eq!(cursor.next_path().unwrap().path, "direct.o");
-        assert!(cursor.is_finished());
-    }
-
-    #[test]
-    fn notes_decoder_rejects_impossible_counts_before_allocating() {
-        let mut data = [0u8; NOTES_HEADER_LEN];
-        data[0..4].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(DecodedCacheNotes::decode(&data, 0).is_none());
     }
 }

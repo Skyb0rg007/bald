@@ -269,3 +269,57 @@ fn same_size_same_mtime_rewrites_never_reuse_cached_tables() {
     let (exe, _) = t.link(&["--no-fork", "--stats", "--build-id=sha1"]);
     assert_eq!(run(&exe).status.code(), Some(2), "bound to the old names");
 }
+
+#[test]
+fn damaged_caches_are_ignored() {
+    if !x86_64_host() {
+        return;
+    }
+    // A bit flipped anywhere in the cache must neither crash the next link
+    // nor change its output, whether that link reads the cached tables (a
+    // full link) or the patch blobs (an edited input).
+    let t = fast_objects();
+    let cache = t.path("out.bald-cache");
+    let fresh = |name: &str, args: &[&str]| link_image(&t, name, args, UNCACHED);
+    edit_value(&t, 0x2a, 0x2a);
+    let base = fresh("base", &[]);
+    edit_value(&t, 0x2a, 0x2b);
+    let edited = fresh("edited", &[]);
+    let edited_gc = fresh("edited-gc", &["--gc-sections"]);
+    edit_value(&t, 0x2b, 0x2a);
+    let base_gc = fresh("base-gc", &["--gc-sections"]);
+    let (_, out) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&out, "full");
+    let pristine = std::fs::read(&cache).unwrap();
+    let stride = (pristine.len() / 150).max(1);
+    for offset in (0..pristine.len()).step_by(stride) {
+        for (edit, args, want) in [
+            (false, &["--gc-sections"][..], &base_gc),
+            (true, &[][..], &edited),
+            (true, &["--gc-sections"][..], &edited_gc),
+        ] {
+            let mut damaged = pristine.clone();
+            damaged[offset] ^= 0x40;
+            std::fs::write(&cache, damaged).unwrap();
+            std::fs::write(t.path("out"), &base).unwrap();
+            if edit {
+                edit_value(&t, 0x2a, 0x2b);
+            }
+            let mut cached_args = vec!["--no-fork"];
+            cached_args.extend_from_slice(args);
+            let (exe, out) = t.link(&cached_args);
+            if edit {
+                edit_value(&t, 0x2b, 0x2a);
+            }
+            assert!(
+                out.status.success(),
+                "byte {offset}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                std::fs::read(exe).unwrap() == *want,
+                "byte {offset} {args:?}"
+            );
+        }
+    }
+}

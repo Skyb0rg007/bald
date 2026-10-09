@@ -12,6 +12,7 @@ bald-input-storage = { path = "../bald-input-storage" }
 bytemuck.workspace = true
 memmap2.workspace = true
 rustc-hash.workspace = true
+bald-input-cache-check = { path = "../bald-input-cache-check" }
 
 [lints]
 workspace = true

@@ -1263,9 +1263,11 @@ name = "bald-fast-relink-cache"
 version = "0.1.0"
 dependencies = [
  "bald-fast-relink-plan",
+ "bald-input-cache-check",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-io",
+ "bald-input-cache-notes",
  "bald-input-cache-patch",
  "bald-input-cache-state",
  "bald-input-fingerprint",
@@ -1284,6 +1286,7 @@ dependencies = [
  "bald-fast-relink-plan",
  "bald-input-cache-format",
  "bald-input-cache-io",
+ "bald-input-cache-notes",
  "bald-input-cache-patch",
  "bald-input-cache-state",
  "bald-input-name",
@@ -1571,6 +1574,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-cache-check"
+version = "0.1.0"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
 name = "bald-input-cache-fingerprint"
 version = "0.1.0"
 dependencies = [
@@ -1588,6 +1598,7 @@ version = "0.1.0"
 dependencies = [
  "bald-binary-read",
  "bald-cache-gc-codec",
+ "bald-input-cache-check",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
@@ -1602,6 +1613,14 @@ version = "0.1.0"
 dependencies = [
  "bald-input-name",
  "libc",
+]
+
+[[package]]
+name = "bald-input-cache-notes"
+version = "0.1.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-input-name",
 ]
 
 [[package]]
@@ -1640,6 +1659,7 @@ dependencies = [
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-io",
+ "bald-input-cache-notes",
  "bald-input-cache-state",
  "bald-input-fingerprint",
  "bald-input-name",
@@ -5630,6 +5650,7 @@ dependencies = [
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-io",
+ "bald-input-cache-notes",
  "bald-input-cache-state",
  "bald-input-fingerprint",
  "bald-input-load",

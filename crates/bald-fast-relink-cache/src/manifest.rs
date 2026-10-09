@@ -1,5 +1,6 @@
 use bald_fast_relink_plan::CacheRenamePlan;
-use bald_input_cache_format::{CacheNotesCursor, DecodedCacheNotes, Loaded};
+use bald_input_cache_format::Loaded;
+use bald_input_cache_notes::{CacheNotesCursor, DecodedCacheNotes};
 use bald_input_name::NoteTime;
 
 pub(crate) struct InputManifest<'link> {

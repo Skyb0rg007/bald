@@ -133,7 +133,7 @@ pub fn try_relink(
 fn record_cached_dependencies(context: &InputContext<'_>) {
     if let Some(loaded) = context.cache_read().loaded()
         && let Some(mut notes) =
-            bald_input_cache_format::DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)
+            bald_input_cache_notes::DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)
     {
         for _ in 0..notes.counts.notes {
             if let Some(note) = notes.cursor.next_note() {
@@ -321,8 +321,8 @@ fn patch(
     timer: &mut bald_timing::Timer,
     stats: bool,
 ) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
-    use bald_input_cache_format::{DecodedCacheNotes, note_stamp_field_offset};
     use bald_input_cache_io::read_stable_patch_candidate;
+    use bald_input_cache_notes::{DecodedCacheNotes, note_stamp_field_offset};
     use bald_input_fingerprint::probe_hash;
     use bald_pe_incremental::incremental;
     use std::collections::BTreeMap;
