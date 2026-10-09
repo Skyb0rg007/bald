@@ -960,14 +960,22 @@ fn mingw_programs_see_their_arguments() {
 /// GNU ld links against bald's import libraries: each short import it turns
 /// into an object referring to `__IMPORT_DESCRIPTOR_<dll>`, which must come
 /// with the descriptor and terminators lld-link /implib writes. Names on
-/// either side of the DLL's keep the lookup table's terminator last.
+/// either side of the DLL's keep the lookup table's terminator last. A DLL
+/// name past the archive header's 15 bytes goes through the `//` table: a
+/// truncated one left GNU ld's import tables empty.
 #[test]
 fn gnu_ld_links_against_bald_import_libraries() {
     if cfg!(not(windows)) && Command::new("wine").arg("--version").output().is_err() {
         eprintln!("skipping: no PE runner");
         return;
     }
-    for arch in ["x86_64", "i686"] {
+    let lld = Command::new("ld.lld").arg("--version").output().is_ok();
+    for (arch, dll) in [
+        ("x86_64", "mid"),
+        ("i686", "mid"),
+        ("x86_64", "averylonglibraryname1"),
+        ("i686", "averylonglibraryname1"),
+    ] {
         let gcc = format!("{arch}-w64-mingw32-gcc");
         if Command::new(&gcc).arg("--version").output().is_err() {
             eprintln!("skipping {arch}: mingw-w64 not installed");
@@ -996,7 +1004,7 @@ fn gnu_ld_links_against_bald_import_libraries() {
                 "-shared",
                 "lib.o",
                 "-o",
-                "mid.dll",
+                &format!("{dll}.dll"),
                 "-Wl,--out-implib,libmid.a",
             ],
         );
@@ -1008,7 +1016,14 @@ fn gnu_ld_links_against_bald_import_libraries() {
             t.dir.path(),
             &["use.o", "-L.", "-lmid", "-o", "bald.exe"],
         );
-        for exe in ["gnu.exe", "bald.exe"] {
+        let mut exes = vec!["gnu.exe", "bald.exe"];
+        if lld {
+            run(Command::new(&gcc)
+                .current_dir(t.dir.path())
+                .args(["-fuse-ld=lld", "use.o", "-L.", "-lmid", "-o", "lld.exe"]));
+            exes.push("lld.exe");
+        }
+        for exe in exes {
             let out = pe_command(&t.path(exe))
                 .expect("PE runner")
                 .env("WINEPREFIX", t.path("wineprefix"))
@@ -1018,7 +1033,7 @@ fn gnu_ld_links_against_bald_import_libraries() {
             assert_eq!(
                 String::from_utf8_lossy(&out.stdout),
                 "2 10 7\r\n",
-                "{arch} {exe}"
+                "{arch} {dll} {exe}"
             );
         }
     }
