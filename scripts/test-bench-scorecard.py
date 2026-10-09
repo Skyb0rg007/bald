@@ -39,8 +39,10 @@ def main() -> None:
     assert "incremental" not in runner_parameters
     assert "args_override" not in runner_parameters
     assert "out_override" not in runner_parameters
-    assert scorecard.RELD == scorecard.RELD_PGO_ROOT / "use" / "release" / "reld"
-    assert scorecard.MOLD == scorecard.MOLD_PGO_ROOT / "use" / "mold"
+    assert scorecard.RELD == scorecard.RELD_REPO / "target" / "release" / "reld"
+    assert scorecard.WILD == scorecard.WILD_REPO / "target" / "release" / "wild"
+    assert scorecard.MOLD.name == "mold"
+    assert "pgo" not in str(scorecard.MOLD).lower()
     custom = next(
         workload
         for workload in scorecard.workload_matrix()

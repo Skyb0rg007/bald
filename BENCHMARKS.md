@@ -14,9 +14,11 @@ uv run --script scripts/bench-scorecard.py
 
 It takes no workload, linker, run-count or thread-count options; a score is
 comparable only when the complete fixed matrix runs. It rebuilds Bald from the
-measured source tree with the committed PGO profile, and builds Wild, Reld and
-Mold with PGO trained on the same common full-link subset. The four PGO profile
-and training-input hashes are recorded in provenance. Reld runs with
+measured source tree and builds Wild, Reld and Mold, all as plain release
+builds: PGO is switched off for every linker, so results compare unprofiled
+builds with unprofiled builds. Results recorded before 2026-10-09 compared PGO
+builds and are not comparable. Source and binary hashes are recorded in
+provenance. Reld runs with
 `--engine=reld`, so an unsupported request fails instead of silently measuring
 LLD.
 
@@ -52,8 +54,8 @@ LLD.
   linker opens, including library-search results, scripts, plugins and thin
   archive members. Rehash inputs after the suite and reject changed inputs.
 - Remove ambient linker, allocator, Rayon, compiler and loader tuning from all
-  arms. Record host, toolchain, affinity, cgroup controls, source, binary and
-  PGO hashes, load, and the seeded arm order. Do not measure while compilers
+  arms. Record host, toolchain, affinity, cgroup controls, source and binary
+  hashes, load, and the seeded arm order. Do not measure while compilers
   run; the corpus runners reject detected compiler interference.
 - Execute every executable output; load and call shared-library outputs. Say
   so explicitly when verification is structural only.
@@ -108,8 +110,8 @@ LLD.
   cached or null relinks.
 - Inputs used for PGO training or tuning are regression cases, not evidence
   of generalization. Keep unseen inputs for that.
-- Do not mix results across report schemas, launcher boundaries or rival PGO
-  profiles.
+- Do not mix results across report schemas, launcher boundaries, or between
+  PGO and plain builds of the linkers.
 
 Memory uses cgroup `memory.peak` when available; the fallback is sampled
 aggregate RSS, labelled as such because it can miss transients and

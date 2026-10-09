@@ -15,7 +15,7 @@ The cache child is disabled: every output path is unique, so it cannot help
 either arm and would otherwise overlap the following measurement.
 
 Snapshot the binary you are comparing against BEFORE editing (the workflow
-is: cp target/release/bald /tmp/base, change, rebuild with build-pgo.sh,
+is: cp target/release/bald /tmp/base, change, rebuild with build-release.sh,
 A/B against /tmp/base). Do not interpret an interval overlapping zero as
 proof of no regression; declare a slowdown budget against a fixed baseline.
 """

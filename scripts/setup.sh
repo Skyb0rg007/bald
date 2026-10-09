@@ -136,7 +136,7 @@ fi
 
 # --- build mold (cmake/ninja, release) ------------------------------------
 if [ -f "$REF/mold/Cargo.toml" ]; then
-    log "building Rust mold (locked; benchmarks use PGO Mold)"
+    log "building Rust mold (locked; benchmarks use this plain build)"
     (cd "$REF/mold" && cargo build --release --locked --bin mold)
     "$REF/mold/target/release/mold" --version
     # W6/W8 remain the historical C++ workload, independent of Mold's rewrite.
@@ -162,12 +162,12 @@ fi
 
 # --- build wild (cargo, release) ------------------------------------------
 # Build the ordinary reference binary with the exact minimum toolchain declared
-# by this Wild checkout. Competitive benchmarks use build-wild-pgo.sh instead;
-# this unprofiled build remains useful for compatibility and differential tests.
+# by this Wild checkout. Competitive benchmarks use this same plain build
+# (scripts/build-reference-linker.sh); there is no PGO on either side.
 WILD_TOOLCHAIN=$(uv run --managed-python --no-project python -c \
     'import sys,tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["rust-version"])' \
     "$REF/wild/Cargo.toml")
-log "building wild (Rust $WILD_TOOLCHAIN, locked; benchmarks use PGO Wild)"
+log "building wild (Rust $WILD_TOOLCHAIN, locked; benchmarks use this plain build)"
 ( cd "$REF/wild" && rustup run "$WILD_TOOLCHAIN" \
     cargo build --release --locked --bin wild )
 "$REF/wild/target/release/wild" --version | head -1

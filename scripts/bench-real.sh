@@ -29,23 +29,20 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REF=/home/user/reference
 BALD="$ROOT/target/release/bald"
-WILD="${WILD:-$REF/wild/target-bald-pgo/use/release/wild}"
+WILD="${WILD:-$REF/wild/target/release/wild}"
 RELD="${RELD:-$REF/reld/target/release/reld}"
-MOLD="${MOLD:-$REF/mold/target-bald-pgo/use/mold}"
+MOLD="${MOLD:-$REF/mold/target/release/mold}"
 OUTDIR="${OUTDIR:-/dev/shm}"          # tmpfs; override if /dev/shm is absent
 CRATE="${1:-/tmp/bench-ripgrep}"
 
 log() { echo "==> $*"; }
 
-"$ROOT/scripts/build-pgo.sh" >/dev/null 2>&1
-( BALD_WILD_REPO="$REF/wild" "$ROOT/scripts/build-wild-pgo.sh" >/dev/null 2>&1 )
-[ -f "$REF/reld/Cargo.toml" ] \
-    || { echo "reld checkout missing; run scripts/setup.sh" >&2; exit 1; }
-RELD_TOOLCHAIN=$(uv run --managed-python --no-project python -c \
-    'import sys,tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["rust-version"])' \
-    "$REF/reld/Cargo.toml")
-( cd "$REF/reld" && rustup run "$RELD_TOOLCHAIN" \
-    cargo build --release --locked --package reld --bin reld >/dev/null 2>&1 )
+"$ROOT/scripts/build-release.sh" >/dev/null 2>&1
+# Plain release builds of every linker: no PGO on either side.
+BALD_WILD_REPO="$REF/wild" "$ROOT/scripts/build-reference-linker.sh" wild >/dev/null 2>&1 \
+    || { echo "wild checkout missing or failed to build; run scripts/setup.sh" >&2; exit 1; }
+BALD_RELD_REPO="$REF/reld" "$ROOT/scripts/build-reference-linker.sh" reld >/dev/null 2>&1 \
+    || { echo "reld checkout missing or failed to build; run scripts/setup.sh" >&2; exit 1; }
 [ -x "$WILD" ] || { echo "wild not built; run scripts/setup.sh" >&2; exit 1; }
 [ -x "$RELD" ] || { echo "reld not built; run scripts/setup.sh" >&2; exit 1; }
 printf '    bald sha256 %s\n' "$(sha256sum "$BALD" | awk '{print $1}')"

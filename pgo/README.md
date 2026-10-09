@@ -1,5 +1,13 @@
 # PGO profiles
 
+**PGO is switched off.** Nothing builds with the profile by default:
+`scripts/build-release.sh` makes the plain release build the gate and the
+benchmarks measure, and rivals are built plain by
+`scripts/build-reference-linker.sh`. The committed profile is stale for the
+current source, and `build-pgo.sh` refuses it until `pgo-select.sh` accepts a
+new one. The machinery below stays for when PGO comes back; do not benchmark
+PGO against plain builds of other linkers.
+
 ## Storage
 
 Each host has three committed files: `bald.<host>.profdata.gz`,

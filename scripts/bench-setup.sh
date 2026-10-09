@@ -409,8 +409,8 @@ print("\n".join(out))
 fi
 
 # --- byte-identity references with the current bald -----------------------
-log "building bald (shipping PGO release)"
-"$ROOT/scripts/build-pgo.sh" >/dev/null 2>&1
+log "building bald (plain release)"
+"$ROOT/scripts/build-release.sh" >/dev/null 2>&1
 BALD="$ROOT/target/release/bald"
 mkdir -p "$BENCH/refs"
 # An existing reference is an ORACLE: it records what bald produced before

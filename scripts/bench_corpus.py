@@ -11,7 +11,7 @@ BALD = os.environ.get(
     os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                  "target/release/bald"),
 )
-MOLD = "/home/user/reference/mold/target-bald-pgo/use/mold"
+MOLD = "/home/user/reference/mold/target/release/mold"
 
 
 def reference_linkers(mold=MOLD):
@@ -19,7 +19,7 @@ def reference_linkers(mold=MOLD):
     return {
         "bald": [BALD],
         "wild": [os.environ.get(
-            "WILD", "/home/user/reference/wild/target-bald-pgo/use/release/wild"
+            "WILD", "/home/user/reference/wild/target/release/wild"
         )],
         "reld": [os.environ.get("RELD", "/home/user/reference/reld/target/release/reld"),
                  "--engine=reld"],

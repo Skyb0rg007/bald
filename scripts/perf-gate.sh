@@ -3,7 +3,7 @@
 #
 # Usage:
 #   cp target/release/bald /tmp/bald-control
-#   # edit, then rebuild the candidate with scripts/build-pgo.sh
+#   # edit, then rebuild the candidate with scripts/build-release.sh
 #   scripts/perf-gate.sh /tmp/bald-control
 #
 # The candidate is always target/release/bald and the control is always the
@@ -20,7 +20,7 @@
 # were backed by /tmp's regular filesystem.
 #
 # A checked-in absolute Ir ledger used to live in perf/baselines.txt. It was
-# invalid across machines because neither worker count, compiler/PGO pairing,
+# invalid across machines because neither worker count, compiler pairing,
 # nor the external corpus was fixed. Never replace the control below with
 # another absolute ledger.
 set -euo pipefail
@@ -42,7 +42,7 @@ if [ "$#" -ne 1 ]; then
 fi
 
 # BALD_GATE_CANDIDATE gates a binary built elsewhere (pgo-select builds and
-# gates its candidates concurrently); the default is the tree's PGO binary.
+# gates its candidates concurrently); the default is the tree's release binary.
 BALD=${BALD_GATE_CANDIDATE:-$PWD/target/release/bald}
 CONTROL=$1
 BENCH=${BALD_BENCH_ROOT:-/home/user/reference/bench}
@@ -72,7 +72,7 @@ for f in "$BENCH/mold-link.rsp" "$BENCH/mold-fs-link.rsp" \
     fi
 done
 if [ ! -x "$BALD" ]; then
-    echo "perf-gate: candidate $BALD is not executable (run scripts/build-pgo.sh first)" >&2
+    echo "perf-gate: candidate $BALD is not executable (run scripts/build-release.sh first)" >&2
     exit 1
 fi
 if [ ! -x "$CONTROL" ]; then
@@ -87,20 +87,14 @@ if [ "$BALD" -ef "$CONTROL" ]; then
     exit 1
 fi
 
-# A plain rebuild silently replaces the default PGO binary and moves every
-# count. The candidate stamp is written by build-pgo.sh. A snapshotted control
-# intentionally needs no adjacent stamp.
+# A different build (cargo test --release, a debug-info change) silently
+# replaces the default binary and moves every count. The candidate stamp is
+# written by build-release.sh. A snapshotted control intentionally needs no
+# adjacent stamp.
 if [ "$BALD" = "$PWD/target/release/bald" ]; then
-    if [ ! -f "$BALD.pgo-stamp" ] || [ "$BALD" -nt "$BALD.pgo-stamp" ]; then
-        echo "perf-gate: $BALD is newer than its PGO stamp — a plain build has" >&2
-        echo "perf-gate: clobbered the PGO binary. Run scripts/build-pgo.sh and retry." >&2
-        exit 1
-    fi
-    . "$PWD/scripts/pgo-profile-paths.sh"
-    profile_hash=$(sha256sum "$PGO_PROFILE" | awk '{print $1}')
-    if [ "$(cat "$BALD.pgo-stamp")" != "$profile_hash" ]; then
-        echo "perf-gate: $BALD PGO stamp does not match $PGO_PROFILE" >&2
-        echo "perf-gate: run scripts/build-pgo.sh and retry." >&2
+    if [ ! -f "$BALD.release-stamp" ] || [ "$BALD" -nt "$BALD.release-stamp" ]; then
+        echo "perf-gate: $BALD is newer than its build stamp — another build has" >&2
+        echo "perf-gate: replaced the gate's binary. Run scripts/build-release.sh and retry." >&2
         exit 1
     fi
 fi
