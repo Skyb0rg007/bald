@@ -4,8 +4,8 @@ use std::ops::Range;
 
 use anyhow::{Context, Result, bail};
 use bald_elf::{
-    Arch, SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE,
-    STT_OBJECT, STT_TLS, plain_binding,
+    Arch, SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC,
+    STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
 };
 use bald_elf_abi::{Sym, Sym32};
 use bald_error::InternalErrorExt as _;
@@ -90,6 +90,24 @@ pub fn write_symbols<'link>(
         .position(|s| s.name.as_ref() == b".bss")
         .map(|i| sec_shndx[i])
         .unwrap_or(0);
+    // Which allocated output section an address falls in, as ld and lld
+    // place a script symbol: inside one first, then the one ending there
+    // (`_end` after `.bss`), then one starting there. TLS sections hold
+    // offsets, not places.
+    let mut by_addr: Vec<(u64, u64, u16)> = (layout.order.iter())
+        .map(|&section| (&layout.outsecs[section.index()], sec_shndx[section.index()]))
+        .filter(|(o, _)| o.flags & SHF_ALLOC != 0 && o.flags & SHF_TLS == 0)
+        .map(|(o, shndx)| (o.addr, o.addr + o.size, shndx))
+        .collect();
+    by_addr.sort_unstable();
+    let section_of_value = |value: u64| -> Option<u16> {
+        let below = &by_addr[..by_addr.partition_point(|&(addr, _, _)| addr <= value)];
+        (below.iter().rev())
+            .find(|&&(addr, end, _)| addr <= value && value < end)
+            .or_else(|| (below.iter().rev()).find(|&&(addr, end, _)| end == value && addr < end))
+            .or_else(|| below.last().filter(|&&(addr, _, _)| addr == value))
+            .map(|&(_, _, shndx)| shndx)
+    };
     // COPY relocations are keyed by global, while dynsyms use GNU-hash order.
     // Avoid rescanning all copies for each imported symbol. Reverse insertion
     // retains the first copy's address if a caller supplies a repeated global.
@@ -230,15 +248,22 @@ pub fn write_symbols<'link>(
             ),
             Definition::LinkerDefined => (
                 (STB_GLOBAL << 4) | STT_NOTYPE,
-                bald_resolve_types::start_stop_suffix(g.name)
-                    .and_then(|suffix| {
+                match bald_resolve_types::start_stop_suffix(g.name) {
+                    Some(suffix) => {
                         let name = resolution.start_stop_section(suffix);
                         layout
                             .outsecs
                             .iter()
                             .position(|section| section.name.as_ref() == name)
-                    })
-                    .map_or(SHN_ABS, |section| sec_shndx[section]),
+                            .map_or(SHN_ABS, |section| sec_shndx[section])
+                    }
+                    // A script symbol whose value moves with the image (one
+                    // assigned in an output section, or from an address)
+                    // belongs to the section it falls in, so the loader
+                    // relocates it; only a fixed value is absolute.
+                    None if resolution.absolute_assigned.binary_search(&gidx).is_ok() => SHN_ABS,
+                    None => section_of_value(g.value.resolved_value()).unwrap_or(SHN_ABS),
+                },
                 0,
                 g.value.resolved_value(),
             ),

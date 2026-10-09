@@ -36,6 +36,7 @@ mod parallel_symbols;
 mod plugin_lto;
 mod provider_audit;
 mod relocatable;
+mod script_symbols;
 mod size_got32;
 mod symbol_policy;
 mod symbol_versioning;

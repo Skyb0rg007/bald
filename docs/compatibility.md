@@ -216,6 +216,11 @@ their own sections below.
   visibility as lld does; GNU ld resets it to default, and keeps hidden
   symbols global unless they would have been dynamic). `-r` output keeps
   them global for the next link.
+- A symbol a linker script assigns is exported like an object's definition.
+  One whose value moves with the image (assigned inside an output section,
+  or from an address) is written to `.dynsym` in the section it falls in, so
+  the loader relocates it, and an interposable one's GOT slot gets a
+  GLOB_DAT; only a fixed value (`x = 0x1000;`) is `SHN_ABS`, as in lld.
 - `-z relro`, `-z now` (PT_GNU_RELRO), `--build-id`, `-z defs`/`--no-undefined`,
   `-init`/`-fini`, `-z max-page-size`.
 - Undefined weak references are left for the loader (in `.dynsym`) whenever
