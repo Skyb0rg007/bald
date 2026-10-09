@@ -187,8 +187,8 @@ pub fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
         "none" => None,
         "md5" => Some(BuildId::Hash(16)),
         "uuid" => {
-            let mut bytes = vec![0; 16];
-            getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("--build-id=uuid: {e}"))?;
+            let mut bytes = Box::new([0; 16]);
+            getrandom::fill(&mut bytes[..]).map_err(|e| anyhow::anyhow!("--build-id=uuid: {e}"))?;
             Some(BuildId::Uuid(bytes))
         }
         s if s.starts_with("0x") || s.starts_with("0X") => {

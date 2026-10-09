@@ -79,8 +79,8 @@ pub enum BuildId {
     /// verbatim (for reproducible builds that pin the id).
     Hex(Vec<u8>),
     /// `--build-id=uuid`: 16 random bytes, drawn afresh for every link as in
-    /// lld, emitted verbatim.
-    Uuid(Vec<u8>),
+    /// lld, emitted verbatim. Boxed so the enum keeps `Hex`'s size.
+    Uuid(Box<[u8; 16]>),
 }
 
 /// Output debug-section compression, from `--compress-debug-sections`.
@@ -101,7 +101,16 @@ impl BuildId {
     pub fn len(&self) -> usize {
         match self {
             BuildId::Hash(n) => *n,
-            BuildId::Hex(b) | BuildId::Uuid(b) => b.len(),
+            BuildId::Hex(b) => b.len(),
+            BuildId::Uuid(b) => b.len(),
+        }
+    }
+    /// The descriptor to write as is, unless it is a hash of the output.
+    pub fn verbatim(&self) -> Option<&[u8]> {
+        match self {
+            BuildId::Hash(_) => None,
+            BuildId::Hex(b) => Some(b),
+            BuildId::Uuid(b) => Some(&b[..]),
         }
     }
     pub fn is_empty(&self) -> bool {

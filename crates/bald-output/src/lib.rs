@@ -538,11 +538,11 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
             kind,
         ),
     );
-    match build_id {
-        bald_args_elf::BuildId::Hex(bytes) | bald_args_elf::BuildId::Uuid(bytes) => {
-            out[descriptor..descriptor + bytes.len()].copy_from_slice(bytes.as_slice());
+    match build_id.verbatim() {
+        Some(bytes) => {
+            out[descriptor..descriptor + bytes.len()].copy_from_slice(bytes);
         }
-        bald_args_elf::BuildId::Hash(_) => {
+        None => {
             let chunks = out.len().div_ceil(DIGEST_CHUNK);
             let partials = match (content_partials, tail_partials) {
                 (Some(content), Some(tail)) => {
