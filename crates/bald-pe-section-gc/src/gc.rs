@@ -353,7 +353,10 @@ pub fn retain_reachable<'a>(
             let oi = section.object().index();
             let si = section.section().index();
             for relocation in objects[oi].relocs(si) {
-                let symbol = &objects[oi].symbols[relocation.symbol.index()];
+                let symbol = objects[oi]
+                    .symbols
+                    .get(relocation.symbol.index())
+                    .context("COFF relocation symbol is outside the symbol table")?;
                 let target = if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
                     || symbol.section_number <= 0
                 {

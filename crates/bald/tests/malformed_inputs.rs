@@ -70,6 +70,64 @@ fn coff_debug_relocation_past_the_symbol_table_is_rejected() {
     assert_rejected(&out, "debug relocation names symbol");
 }
 
+/// Relocation symbol indices past the table and symbol section numbers past
+/// the section table reach PE section GC (sequential marking), import
+/// section ordering and ICF target resolution, which indexed with them.
+#[test]
+fn coff_indices_past_their_tables_are_rejected_before_gc_order_and_icf() {
+    let dir = tempfile::tempdir().unwrap();
+    let object = |name: &str| fixture(&format!("coff-amd64-bad-indices/{name}.obj"));
+    let lld_link = [
+        "--no-fork",
+        "/entry:main",
+        "/subsystem:console",
+        "/nodefaultlib",
+    ];
+    let cases: [(&[&str], &[&str], &str); 5] = [
+        (&["gc_badsym"], &["/opt:ref"], "outside the symbol table"),
+        (&["idata_badsym"], &[], "outside the symbol table"),
+        (
+            &["idata_head", "idata7_badsym"],
+            &["/force:unresolved"],
+            "outside the symbol table",
+        ),
+        (
+            &["icf_targets_secnum"],
+            &["/opt:noref,icf"],
+            "names section",
+        ),
+        (&["icf_targets_relsym"], &["/opt:noref,icf"], "names symbol"),
+    ];
+    for (objects, flags, expected) in cases {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(lld_link)
+            .args(flags)
+            .arg(format!("/out:{}", dir.path().join("out.exe").display()))
+            .args(objects.iter().map(|name| object(name)))
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap();
+        assert_rejected(&out, expected);
+    }
+    // GNU mode marks sequentially too.
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args([
+            "--no-fork",
+            "-m",
+            "i386pep",
+            "-e",
+            "main",
+            "--gc-sections",
+            "-o",
+        ])
+        .arg(dir.path().join("gnu.exe"))
+        .arg(object("gc_badsym"))
+        .env("BALD_CACHE", "0")
+        .output()
+        .unwrap();
+    assert_rejected(&out, "outside the symbol table");
+}
+
 /// GOT and TLS GOT relocations in `.debug_info`: the scan skips debug
 /// sections, so no GOT entry exists, and the write looked one up anyway.
 #[test]

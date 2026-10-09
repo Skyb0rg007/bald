@@ -66,7 +66,11 @@ pub fn resolve<'a>(
                         }
                         let target = if symbol.section_number > 0 {
                             let si = symbol.section_number as usize - 1;
-                            if !kept[oi][si] || object.is_droppable_section(si) {
+                            // A section past the table is malformed input,
+                            // which relocation resolution reports.
+                            if !kept[oi].get(si).copied().unwrap_or(false)
+                                || object.is_droppable_section(si)
+                            {
                                 return None;
                             }
                             section_target(
@@ -98,11 +102,17 @@ pub fn resolve<'a>(
             let oi = node.input.object().index();
             let object = &objects[oi];
             let resolved = object.relocs(node.input.section().index()).map(|reloc| {
-                let symbol = &object.symbols[reloc.symbol.index()];
+                // Malformed indices, which relocation resolution reports,
+                // name nothing.
+                let Some(symbol) = object.symbols.get(reloc.symbol.index()) else {
+                    return Target::Name(b"");
+                };
                 if symbol.section_number > 0 {
                     let si = symbol.section_number as usize - 1;
                     // Match relocation resolution's object-local definition first.
-                    if kept[oi][si] && !object.is_droppable_section(si) {
+                    if kept[oi].get(si).copied().unwrap_or(false)
+                        && !object.is_droppable_section(si)
+                    {
                         return section_target(
                             InputSectionRef::from_indices_unchecked(oi, si),
                             symbol.value,

@@ -178,7 +178,15 @@ pub fn order(
                 if relocation.virtual_address != 12 {
                     continue;
                 }
-                let symbol = &object.symbols[relocation.symbol.index()];
+                let symbol = object
+                    .symbols
+                    .get(relocation.symbol.index())
+                    .with_context(|| {
+                        format!(
+                            "{}: relocation symbol is outside the symbol table",
+                            object.name
+                        )
+                    })?;
                 tail_group.insert(object.symbol_name(symbol).to_vec(), group.clone());
             }
         }
@@ -196,7 +204,15 @@ pub fn order(
                 continue;
             }
             for relocation in object.relocs(section_index) {
-                let symbol = &object.symbols[relocation.symbol.index()];
+                let symbol = object
+                    .symbols
+                    .get(relocation.symbol.index())
+                    .with_context(|| {
+                        format!(
+                            "{}: relocation symbol is outside the symbol table",
+                            object.name
+                        )
+                    })?;
                 let name = object.symbol_name(symbol);
                 if import_heads.contains(name) {
                     group = Some(name.to_vec());
