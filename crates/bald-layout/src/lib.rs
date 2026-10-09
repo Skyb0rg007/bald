@@ -369,11 +369,7 @@ fn compute_inner<'link>(
     }
     // Stubs move the code after them, which can make new erratum 843419
     // sequences: lay out again until a scan finds no new site.
-    while patches.scan(
-        files,
-        ErrataLayout::of(&layout, &resolution.file_globals),
-        errata,
-    )? {
+    while patches.scan(files, ErrataLayout::of(&layout, resolution), errata)? {
         let prepared = match retained.take(&mut layout, plan.build_inputs.storage) {
             Some(prepared) => prepared,
             None => prepare(
@@ -388,12 +384,8 @@ fn compute_inner<'link>(
             )?,
         };
         let range = errata::stub_range(errata, retry.aarch64_branch_range);
-        patches.plan(
-            files,
-            ErrataLayout::of(&layout, &resolution.file_globals),
-            &prepared.bin,
-            range,
-        )?;
+        let view = ErrataLayout::of(&layout, resolution);
+        patches.plan(files, view, &prepared.bin, range)?;
         let stubs = Stubs {
             islands: &veneer::Islands::default(),
             patches: &patches,
@@ -419,11 +411,8 @@ fn compute_inner<'link>(
             relr_size_hint,
         )?;
     }
-    layout.relocations.erratum_patches =
-        patches.resolve(files, ErrataLayout::of(&layout, &resolution.file_globals))?;
-    for patch in &mut layout.relocations.erratum_patches {
-        patch.adr = errata.a53_843419_adr;
-    }
+    let view = ErrataLayout::of(&layout, resolution);
+    layout.relocations.erratum_patches = patches.resolve(files, view, errata.a53_843419_adr)?;
     Ok(layout)
 }
 

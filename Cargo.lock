@@ -2689,6 +2689,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-resolve-types",
  "bald-veneer-calls",
  "bald-veneer-routes",
  "rayon",

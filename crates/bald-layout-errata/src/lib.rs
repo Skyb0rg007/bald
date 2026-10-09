@@ -21,6 +21,7 @@ use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_types::Layout;
+use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 
 /// The final layout state the scan reads.
@@ -42,10 +43,7 @@ pub struct ErrataLayout<'view, 'link> {
 }
 
 impl<'view, 'link> ErrataLayout<'view, 'link> {
-    pub fn of(
-        layout: &'view Layout<'link>,
-        file_globals: &'view [&'link mut [bald_input_types::GlobalId]],
-    ) -> Self {
+    pub fn of(layout: &'view Layout<'link>, resolution: &'view Resolution<'link>) -> Self {
         let plt = (layout.dynamic.info.as_ref())
             .and_then(|dynamic| dynamic.layout.plt)
             .map(|plt| &layout.sections.outsecs[plt.code.index()])
@@ -57,7 +55,7 @@ impl<'view, 'link> ErrataLayout<'view, 'link> {
             veneer_route: &layout.relocations.veneer_route,
             icf_folded: &layout.sections.icf_folded,
             big_endian: layout.target.arch.big_endian(),
-            shared_plt: bald_veneer_calls::SharedPlt::of(file_globals, layout),
+            shared_plt: bald_veneer_calls::SharedPlt::of(&resolution.file_globals, layout),
             plt,
         }
     }
@@ -310,7 +308,13 @@ impl Patches {
     }
 
     /// Final site and stub addresses, sorted by site.
-    pub fn resolve(&self, files: &[FileRef], layout: ErrataLayout<'_, '_>) -> Result<Vec<Patch>> {
+    /// `adr` asks for erratum 843419's ADR form where one reaches.
+    pub fn resolve(
+        &self,
+        files: &[FileRef],
+        layout: ErrataLayout<'_, '_>,
+        adr: bool,
+    ) -> Result<Vec<Patch>> {
         let mut patches = Vec::with_capacity(self.sites.len());
         for group in &self.groups {
             let (file, section) = (group.anchor.file().index(), group.anchor.section().index());
@@ -345,7 +349,7 @@ impl Patches {
                 patches.push(Patch {
                     site: address,
                     stub,
-                    adr: false,
+                    adr,
                     kind: site.kind,
                 });
                 stub += self.stub_size;
