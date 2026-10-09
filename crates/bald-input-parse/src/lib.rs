@@ -1,13 +1,15 @@
 use std::mem::size_of;
+use std::num::NonZeroU32;
 
 use anyhow::{Context, Result, bail};
 
 use bald_dynamic::validate_elf_string_table;
 use bald_elf::{
     Arch, EI_OSABI, EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ELFCLASS32, ELFDATA2MSB, ELFOSABI_GNU,
-    ET_REL, GRP_COMDAT, SHF_COMPRESSED, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_CREL, SHT_GROUP,
-    SHT_LLVM_ADDRSIG, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS,
-    SHT_NULL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+    ET_REL, GRP_COMDAT, SHF_COMPRESSED, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX,
+    SHT_AARCH64_ATTRIBUTES, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_LLVM_CALL_GRAPH_PROFILE,
+    SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS, SHT_NULL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
+    SHT_SYMTAB_SHNDX,
 };
 use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_elf64_view::Elf64View;
@@ -106,6 +108,7 @@ struct SectionScan<'link> {
     has_linkonce: bool,
     has_cg_profile: bool,
     has_deplibs: bool,
+    attributes_section: Option<NonZeroU32>,
 }
 
 #[derive(Clone, Copy)]
@@ -227,6 +230,7 @@ fn scan_sections<'link>(
         has_linkonce: false,
         has_cg_profile: false,
         has_deplibs: false,
+        attributes_section: None,
     };
     for (i, shdr) in headers.sections.iter().enumerate() {
         // Headers stream in order, but their names are scattered over the
@@ -274,6 +278,9 @@ fn scan_sections<'link>(
             SHT_RELA | SHT_CREL => scan.has_relocations = true,
             SHT_LLVM_CALL_GRAPH_PROFILE => scan.has_cg_profile = true,
             SHT_LLVM_DEPENDENT_LIBRARIES => scan.has_deplibs = true,
+            SHT_AARCH64_ATTRIBUTES if scan.attributes_section.is_none() => {
+                scan.attributes_section = u32::try_from(i).ok().and_then(NonZeroU32::new);
+            }
             SHT_GROUP => scan.groups.push(SectionId::from_usize_unchecked(i)),
             _ => {}
         }
@@ -859,6 +866,7 @@ fn object_parse_impl<'link>(
             has_linkonce: scan.has_linkonce,
             has_cg_profile: scan.has_cg_profile,
             has_deplibs: scan.has_deplibs,
+            attributes_section: scan.attributes_section,
             sections: headers.sections,
             shstrtab: headers.shstrtab,
             symbols: symbols.symbols,

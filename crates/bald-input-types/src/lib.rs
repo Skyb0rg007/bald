@@ -526,6 +526,10 @@ pub struct ObjectFile<'link> {
     /// of libraries it asks the link to add. bald does not add them, and
     /// says so; finding out costs one more section type in the header walk.
     pub has_deplibs: bool,
+    /// The first section of type 0x70000003, which on AArch64 holds the
+    /// build attributes GCC 16 records branch protection in; found in the
+    /// same header walk, so the property merge need not repeat it.
+    pub attributes_section: Option<std::num::NonZeroU32>,
     pub sections: &'link [Shdr],
     pub shstrtab: &'link [u8],
     pub symbols: &'link [Sym],

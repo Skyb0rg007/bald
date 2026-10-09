@@ -10,6 +10,7 @@ rustc-hash.workspace = true
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-elf = { path = "../bald-args-elf" }
+bald-binary-read = { path = "../bald-binary-read" }
 bald-elf = { path = "../bald-elf" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }

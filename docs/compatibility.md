@@ -994,9 +994,12 @@ thunk islands distributed through `.text`, so `.text` size is unbounded.
 - Both are off by default, turned off by `--no-fix-cortex-a53-843419` and
   `--no-fix-cortex-a53-835769`, ignored by `-r`, and cost nothing when unused.
 - **Branch protection.** `.note.gnu.property`'s
-  `GNU_PROPERTY_AARCH64_FEATURE_1_AND` (BTI, PAC, GCS) is AND-merged. A BTI
-  output gives every indirect-branch target the linker makes a `bti c`:
-  PLT0, every PLT entry (24 bytes, as in GNU ld), IFUNC stubs, and a pad
+  `GNU_PROPERTY_AARCH64_FEATURE_1_AND` (BTI, PAC, GCS) is AND-merged; an
+  object's bits are those of its note or of the `aeabi_feature_and_bits`
+  subsection of its build attributes (`.ARM.attributes`, where GCC 16
+  records `-mbranch-protection`), as in mold. A BTI output gives every
+  indirect-branch target the linker makes a `bti c`: PLT0, every PLT entry
+  (24 bytes, as in GNU ld), IFUNC stubs, and a pad
   (`bti c; b target`) before the input section of any veneer target lacking
   a landing pad (as lld; compilers omit them from functions only called
   directly). It also writes `DT_AARCH64_BTI_PLT`. `-z pac-plt`

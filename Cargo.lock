@@ -1394,6 +1394,7 @@ dependencies = [
  "bald-aarch64-encoding",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-binary-read",
  "bald-elf",
  "bald-input-types",
  "bald-layout-bin-attrs",

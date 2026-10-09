@@ -295,6 +295,8 @@ pub const SHT_RISCV_ATTRIBUTES: u32 = 0x7000_0003;
 /// The x86-64 psABI's type for `.eh_frame`, which LLVM's assembler uses
 /// (GNU as keeps SHT_PROGBITS).
 pub const SHT_X86_64_UNWIND: u32 = 0x7000_0001;
+/// AArch64 build attributes (`.ARM.attributes`, in the AArch64 format).
+pub const SHT_AARCH64_ATTRIBUTES: u32 = 0x7000_0003;
 
 // Section flags
 pub const SHF_WRITE: u64 = 1 << 0;

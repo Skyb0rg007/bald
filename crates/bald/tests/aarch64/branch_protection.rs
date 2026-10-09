@@ -377,6 +377,105 @@ fn gcs_report_dynamic_names_unmarked_libraries() {
     assert!(!refused.contains("libx.so"), "{refused}");
 }
 
+/// AArch64 build attributes as GCC 16 writes them for
+/// `-mbranch-protection`: an `aeabi_pauthabi` subsection, then
+/// `aeabi_feature_and_bits` giving Tag_Feature_BTI, _PAC and _GCS (tags 0
+/// to 2) the value of feature bits 0 to 2.
+fn attributes(bits: u32) -> String {
+    let pairs: Vec<String> = (0..3)
+        .map(|tag| format!("{tag}, {}", bits >> tag & 1))
+        .collect();
+    format!(
+        r#"
+    .section .ARM.attributes,"",@0x70000003
+    .byte 0x41
+    .byte 25, 0, 0, 0
+    .asciz "aeabi_pauthabi"
+    .byte 0, 0, 1, 0, 2, 0
+    .byte 35, 0, 0, 0
+    .asciz "aeabi_feature_and_bits"
+    .byte 1, 0, {}
+"#,
+        pairs.join(", ")
+    )
+}
+
+/// An object whose feature bits come from build attributes, a note, both
+/// or neither.
+fn attributed(t: &A, name: &str, attrs: Option<u32>, note_bits: Option<u32>) -> PathBuf {
+    let body = format!(
+        "{}\n{}\n.text\n.globl {name}\n.type {name}, %function\n{name}:\n    bti c\n    ret\n",
+        attrs.map(attributes).unwrap_or_default(),
+        note_bits.map(note).unwrap_or_default(),
+    );
+    clang_object(
+        &t.path(&format!("{name}.s")),
+        &body,
+        &["-target", "aarch64-linux-gnu"],
+    )
+}
+
+#[test]
+fn build_attributes_give_feature_bits() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let static_link = |out: &str, args: &[&str], inputs: &[&Path]| {
+        let exe = t.path(out);
+        let all = [&["-static", "-e", "_start"][..], args].concat();
+        (bald_ok(&exe, &all, inputs), exe)
+    };
+    // Attributes alone, ANDed across objects as notes are.
+    let start = attributed(&t, "_start", Some(BTI | PAC | GCS), None);
+    let bti = attributed(&t, "bti", Some(BTI), None);
+    let (_, exe) = static_link("attrs", &[], &[&start, &bti]);
+    assert_eq!(features(&exe), BTI);
+    let (_, exe) = static_link("alone", &[], &[&start]);
+    assert_eq!(features(&exe), BTI | PAC | GCS);
+    // An object with neither source clears every bit.
+    let plain = attributed(&t, "plain", None, None);
+    let (_, exe) = static_link("plain", &[], &[&start, &plain]);
+    assert_eq!(features(&exe), 0);
+    // An attribute of 0 is as good as none.
+    let zero = attributed(&t, "zero", Some(0), None);
+    let (_, exe) = static_link("zero", &[], &[&start, &zero]);
+    assert_eq!(features(&exe), 0);
+    // Attributes in one object, a note in the other.
+    let noted = attributed(&t, "noted", None, Some(BTI | GCS));
+    let (_, exe) = static_link("mixed", &[], &[&start, &noted]);
+    assert_eq!(features(&exe), BTI | GCS);
+    // An object with both has the bits of either.
+    let both = attributed(&t, "both", Some(PAC), Some(BTI));
+    let (_, exe) = static_link("both", &[], &[&start, &both]);
+    assert_eq!(features(&exe), BTI | PAC);
+
+    // `-z force-bti` takes attributes for BTI, and names only the object
+    // lacking it.
+    let (output, _) = static_link("forced", &["-z", "force-bti"], &[&start, &bti]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("force-bti"), "{stderr}");
+    let (output, exe) = static_link("forced_plain", &["-z", "force-bti"], &[&start, &plain]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("plain.o: -z force-bti: missing GNU_PROPERTY_AARCH64_FEATURE_1_BTI"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("_start.o"), "{stderr}");
+    assert_eq!(features(&exe), BTI);
+    let (output, _) = static_link("gcs_report", &["-z", "gcs-report=warning"], &[&start, &bti]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("bti.o: -z gcs-report"), "{stderr}");
+    assert!(!stderr.contains("_start.o"), "{stderr}");
+
+    // A relocatable link gives the merged note, and keeps the attributes.
+    let relocatable = t.path("merged.o");
+    bald_ok(&relocatable, &["-r"], &[&start, &bti]);
+    assert_eq!(features(&relocatable), BTI);
+    assert!(section(&relocatable, ".ARM.attributes").is_some());
+}
+
 #[test]
 fn bti_ifunc_stubs_open_with_a_pad() {
     if !tools() {

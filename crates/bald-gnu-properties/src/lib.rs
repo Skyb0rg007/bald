@@ -27,7 +27,8 @@ use bald_layout_records::GnuProperty;
 /// (ISA needed/used) accumulate. `-z ibt`/`-z shstk` and the ISA-level
 /// options then add their bits, as in ld and mold; on AArch64 `-z force-bti`,
 /// `-z pac-plt` and `-z gcs=always|never` set or clear theirs, as in ld and
-/// lld.
+/// lld. An AArch64 object's feature bits may come from its build attributes
+/// instead of a note.
 pub fn merge(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef<'_>],
@@ -58,6 +59,23 @@ pub fn merge(
             Ok(parse_gnu_properties(data, file.big_endian))
         })
         .collect::<Vec<_>>();
+    // Each AArch64 object's GNU_PROPERTY_AARCH64_FEATURE_1_AND, `None` for
+    // one with neither a property nor build attributes giving it. An object
+    // with both has the bits of either, as in mold.
+    let mut aarch64_bits = if aarch64 {
+        files
+            .par_iter()
+            .map(|file| -> Result<Option<u32>> {
+                let Some(section) = file.attributes_section else {
+                    return Ok(None);
+                };
+                let data = file.section_bytes(section.get() as usize)?;
+                Ok(attribute_features(data, file.big_endian))
+            })
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
     for (&section, properties) in property_inputs.iter().zip(parsed) {
         debug_assert!(section.file().get() < u32::MAX);
         // SAFETY: finish_link_expanded bounds the finalized file count to
@@ -72,7 +90,10 @@ pub fn merge(
                     value,
                 );
             }
-            if is_and_property(kind) {
+            if aarch64 && kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND {
+                let bits = &mut aarch64_bits[section.file().index()];
+                *bits = Some(bits.unwrap_or(0) | value);
+            } else if is_and_property(kind) {
                 let e = and_props.entry(kind).or_insert((u32::MAX, 0, None));
                 e.0 &= value;
                 if e.2 != Some(fi) {
@@ -95,6 +116,17 @@ pub fn merge(
         .map(|(kind, (value, ..))| (kind, value))
         .chain(or_props)
         .collect();
+    if aarch64 {
+        let all = aarch64_bits
+            .iter()
+            .try_fold(u32::MAX, |all, &bits| Some(all & bits?));
+        if let Some(bits) = all.filter(|&bits| bits != 0 && !files.is_empty()) {
+            props.insert(GNU_PROPERTY_AARCH64_FEATURE_1_AND, bits);
+        }
+        if report {
+            feature_bits = aarch64_bits.iter().map(|bits| bits.unwrap_or(0)).collect();
+        }
+    }
     if x86 {
         let forced = (u32::from(cet.ibt) * GNU_PROPERTY_X86_FEATURE_1_IBT)
             | (u32::from(cet.shstk) * GNU_PROPERTY_X86_FEATURE_1_SHSTK)
@@ -139,6 +171,48 @@ pub fn merge(
         .collect();
     props.sort_unstable(); // the gABI requires ascending pr_type order
     Ok(props)
+}
+
+/// The GNU_PROPERTY_AARCH64_FEATURE_1_AND bits of AArch64 build attributes,
+/// where GCC 16 records -mbranch-protection: tag N of the
+/// `aeabi_feature_and_bits` subsection (Tag_Feature_BTI, _PAC, _GCS) with
+/// value 1 is bit N, as mold reads them. `None` without the subsection. The
+/// format is 'A', then subsections of a length (in the target's byte order,
+/// counting itself), a NUL-terminated name, an optional flag byte, a type
+/// byte (0 for ULEB128 values, 1 for strings), and ULEB128 tag/value pairs.
+fn attribute_features(data: &[u8], big: bool) -> Option<u32> {
+    let mut data = data.strip_prefix(b"A")?;
+    while !data.is_empty() {
+        let length = if big {
+            bald_binary_read::read_u32_be(data, 0)?
+        } else {
+            bald_binary_read::read_u32_le(data, 0)?
+        } as usize;
+        if !(4..=data.len()).contains(&length) {
+            return None;
+        }
+        let (subsection, rest) = data.split_at(length);
+        data = rest;
+        let Some(pairs) = subsection[4..].strip_prefix(b"aeabi_feature_and_bits\0") else {
+            continue;
+        };
+        // After the optional flag, the type: string values give no bits.
+        if pairs.get(1) != Some(&0) {
+            return Some(0);
+        }
+        let mut cursor = bald_binary_read::Cursor::new(&pairs[2..]);
+        let mut bits = 0;
+        while !cursor.is_done() {
+            let (Ok(tag), Ok(value)) = (cursor.read_uleb128(), cursor.read_uleb128()) else {
+                break;
+            };
+            if value == 1 && tag < 32 {
+                bits |= 1 << tag;
+            }
+        }
+        return Some(bits);
+    }
+    None
 }
 
 /// One requested report of inputs lacking a feature bit: the bit, its
