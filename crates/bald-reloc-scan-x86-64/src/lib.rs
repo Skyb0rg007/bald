@@ -69,20 +69,21 @@ const fn build_rclass(
         RC_ABS64,
         if shared { RK_ABSREF } else { RK_ABSDIRECT }
     );
-    // A PIC image cannot reach an absolute symbol PC-relatively: only a
-    // link that defines one sends these down the full path to check.
+    // A PIC image cannot reach an absolute symbol PC- or GOT-relatively
+    // (nor call one without a PLT entry): only a link that defines one
+    // sends these down the full path to check.
     let pc_relative = if pie && absolute { RC_FULL } else { 0 };
     set!(R_X86_64_PC32, pc_relative, RK_DIRECT);
     // A call needs a PLT entry, not a canonical address: as in GNU ld, only
     // an executable's address-taking references make one.
-    set!(R_X86_64_PLT32, 0, RK_PLTCALL);
+    set!(R_X86_64_PLT32, pc_relative, RK_PLTCALL);
     set!(R_X86_64_PC64, pc_relative, RK_DIRECT);
     set!(R_X86_64_PC16, pc_relative, RK_DIRECT);
     set!(R_X86_64_PC8, pc_relative, RK_DIRECT);
     set!(R_X86_64_GOTPC32, 0, RK_DIRECT);
     set!(R_X86_64_GOTPC64, 0, RK_DIRECT);
-    set!(R_X86_64_GOTOFF64, 0, RK_NONE);
-    set!(R_X86_64_PLTOFF64, 0, RK_PLTCALL);
+    set!(R_X86_64_GOTOFF64, pc_relative, RK_NONE);
+    set!(R_X86_64_PLTOFF64, pc_relative, RK_PLTCALL);
     let pie_absolute = if pie { RC_PIE_ABS } else { 0 };
     let absolute_direct = if shared { RK_DIRECT } else { RK_ABSDIRECT };
     set!(R_X86_64_32, pie_absolute, absolute_direct);
@@ -439,7 +440,13 @@ impl X86 {
         if self.options.pie
             && matches!(
                 s.rtype,
-                R_X86_64_PC32 | R_X86_64_PC64 | R_X86_64_PC16 | R_X86_64_PC8
+                R_X86_64_PC32
+                    | R_X86_64_PLT32
+                    | R_X86_64_PC64
+                    | R_X86_64_PC16
+                    | R_X86_64_PC8
+                    | R_X86_64_GOTOFF64
+                    | R_X86_64_PLTOFF64
             )
             && absolute_global(s.flags)
         {

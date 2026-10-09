@@ -538,6 +538,61 @@ fn pc_relative_reference_to_absolute_symbol_is_refused_in_pic_output() {
     assert_success(&link("-no-pie", &direct));
 }
 
+/// A call, or a PLT- or GOT-relative offset, to an absolute symbol bound
+/// locally has no PLT entry to go through and would land at the load address
+/// plus its value in a PIE or shared library: GNU ld and lld refuse it. A
+/// library's preemptible one gets a PLT entry, both take a `--defsym` one,
+/// and a position-dependent executable takes them all.
+#[test]
+fn call_to_absolute_symbol_is_refused_in_pic_output() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let tail = ".globl abs1\nabs1 = 0x5000\n";
+    let source = |instruction: &str, hidden: bool| {
+        let hidden = if hidden { ".hidden abs1\n" } else { "" };
+        format!(".text\n.globl f\nf: {instruction}\nret\n{hidden}{tail}")
+    };
+    let call = t.obj("call.s", &source("call abs1", false), &[]);
+    let hidden_call = t.obj("hidden_call.s", &source("call abs1", true), &[]);
+    let pltoff = t.obj("pltoff.s", &source("movabsq $abs1@PLTOFF, %rax", true), &[]);
+    let gotoff = t.obj("gotoff.s", &source("movabsq $abs1@GOTOFF, %rax", true), &[]);
+    let defsym = t.obj("defsym.s", ".text\n.globl f\nf: call abs1\nret\n", &[]);
+    let link = |mode: &str, object: &Path, extra: &[&str]| {
+        Command::new(bald_executable())
+            .args([mode, "--no-undefined", "-e", "f", "-o"])
+            .arg(t.path("out"))
+            .args(extra)
+            .arg(object)
+            .output()
+            .unwrap()
+    };
+    let refused = |mode: &str, object: &Path, relocation: &str| {
+        let output = link(mode, object, &[]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success()
+                && stderr.contains(&format!(
+                    "{relocation} cannot refer to absolute symbol `abs1`"
+                )),
+            "{mode} {relocation}: {stderr}"
+        );
+    };
+    refused("-pie", &call, "R_X86_64_PLT32");
+    assert_success(&link("-shared", &call, &[]));
+    for mode in ["-pie", "-shared"] {
+        refused(mode, &hidden_call, "R_X86_64_PLT32");
+        refused(mode, &pltoff, "R_X86_64_PLTOFF64");
+        refused(mode, &gotoff, "R_X86_64_GOTOFF64");
+        assert_success(&link(mode, &defsym, &["--defsym", "abs1=0x5000"]));
+    }
+    for object in [&call, &hidden_call, &pltoff, &gotoff] {
+        assert_success(&link("-no-pie", object, &[]));
+    }
+}
+
 /// `leaq dat(%rip)` in a shared library cannot reach a preemptible `dat`:
 /// the loader may bind the name elsewhere, and a PLT entry is not the
 /// data's address. GNU ld and lld refuse; -Bsymbolic binds it locally.
