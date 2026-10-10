@@ -194,17 +194,14 @@ fn write_imports_and_ifuncs(
             },
         )?;
     }
-    for copy in dynamic.copies.iter().filter(|copy| !copy.duplicate) {
-        layout.put(
-            out,
-            offset,
-            Rela {
-                r_offset: copy.address,
-                r_info: ((dynamic.dynsym_map.index(copy.global).get() as u64) << 32)
-                    | r_copy(layout.arch) as u64,
-                r_addend: 0,
-            },
-        )?;
+    let copy = |r_offset, symbol: u64| Rela {
+        r_offset,
+        r_info: (symbol << 32) | r_copy(layout.arch) as u64,
+        r_addend: 0,
+    };
+    for record in dynamic.copies.iter().filter(|record| !record.duplicate) {
+        let symbol = dynamic.dynsym_map.index(record.global).get() as u64;
+        layout.put(out, offset, copy(record.address, symbol))?;
     }
     // A slot whose largest object only aliases the copied names is copied
     // under that object's name.
@@ -213,15 +210,8 @@ fn write_imports_and_ifuncs(
         .iter()
         .filter(|alias| alias.copy_record)
     {
-        layout.put(
-            out,
-            offset,
-            Rela {
-                r_offset: dynamic.copies[alias.copy.index()].address,
-                r_info: (u64::from(alias.index.get()) << 32) | r_copy(layout.arch) as u64,
-                r_addend: 0,
-            },
-        )?;
+        let address = dynamic.copies[alias.copy.index()].address;
+        layout.put(out, offset, copy(address, alias.index.get().into()))?;
     }
     // ELFv1's `R_PPC64_JMP_IREL` is not held back for the other records the
     // way glibc holds back `R_PPC64_IRELATIVE`, so a resolver that reads a
@@ -439,6 +429,7 @@ fn pie_file_relocations(
     relr_active: bool,
 ) -> Result<FileRelocations> {
     let sites = &layout.abs64_sites[file_index];
+    let words = (dynamic.preemptible, layout.global_flags);
     // At most one record per site; reserving that bound once spares the
     // regrowth copies, and capacity never written is never faulted in.
     let mut found = FileRelocations {
@@ -498,13 +489,9 @@ fn pie_file_relocations(
                     r_addend: value as i64,
                 });
             }
-        } else if let Some(global_index) = bald_reloc::symbolic_word_gidx(
-            object,
-            resolution,
-            (dynamic.preemptible, layout.global_flags),
-            section_index,
-            target,
-        ) {
+        } else if let Some(global_index) =
+            bald_reloc::symbolic_word_gidx(object, resolution, words, section_index, target)
+        {
             found.symbolic.push((
                 address,
                 global_index.get(),
@@ -639,6 +626,7 @@ fn non_pie_file_symbolic(
     dynamic: RelocationInfo<'_>,
 ) -> Result<Vec<Symbolic>> {
     let mut symbolic = Vec::new();
+    let words = (dynamic.preemptible, layout.global_flags);
     for &site in &layout.abs64_sites[file_index] {
         let section_index = site.section().index();
         let placement = &layout.placements[file_index][section_index];
@@ -648,13 +636,9 @@ fn non_pie_file_symbolic(
             FileId::from_usize_unchecked(file_index),
             SymbolId::from_u32(relocation.sym()),
         );
-        let Some(global_index) = bald_reloc::symbolic_word_gidx(
-            object,
-            resolution,
-            (dynamic.preemptible, layout.global_flags),
-            section_index,
-            target,
-        ) else {
+        let Some(global_index) =
+            bald_reloc::symbolic_word_gidx(object, resolution, words, section_index, target)
+        else {
             continue;
         };
         if bald_reloc::base_relative_site(
