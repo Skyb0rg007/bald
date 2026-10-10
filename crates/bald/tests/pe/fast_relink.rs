@@ -1452,6 +1452,53 @@ fn re_placed_objects_update_the_pdb() {
     );
 }
 
+/// A re-placing patch that removes the image's last base relocation drops
+/// `.reloc` and its directory, as a full link of the same inputs writes no
+/// `.reloc`; the patch that needs one again links in full.
+#[test]
+fn re_placing_away_the_last_base_relocation_drops_reloc() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let entry = cv(
+        &t,
+        "entry.c",
+        "int helper(void);int entry(void){return helper();}",
+    );
+    let helper = |body: &str| cv(&t, "helper.c", body);
+    let pointer = "int d=41;int*volatile p=&d;int helper(void){return *p+1;}";
+    let plain = "int d=41;long long volatile p=5;int helper(void){return d+(int)p-4;}";
+    let extra = [entry.to_str().unwrap()];
+    let headers = |name: &str| {
+        let dump = readobj(&["--file-headers"], &t.path(name));
+        dump.lines()
+            .skip_while(|line| !line.contains("ImageFileHeader"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let object = helper(pointer);
+    assert_full(&link_replacing(&t, &object, &extra), "first link");
+    assert!(headers("app.exe").contains("BaseRelocationTableSize: 0xC"));
+    helper(plain);
+    assert_patched(&link_replacing(&t, &object, &extra), "relocation removed");
+    assert_exit(&t, 42);
+    let mut scratch = incremental(&t, "scratch");
+    let scratch = scratch.arg(&object).args(extra).env("BALD_CACHE", "0");
+    assert_ok(&scratch.output().unwrap());
+    assert_eq!(headers("app.exe"), headers("scratch.exe"));
+    assert!(headers("app.exe").contains("BaseRelocationTableSize: 0x0"));
+    let sections = readobj(&["--sections"], &t.path("app.exe"));
+    assert!(!sections.contains(".reloc"), "{sections}");
+    helper(pointer);
+    assert_full(
+        &link_replacing(&t, &object, &extra),
+        "relocation needed again",
+    );
+    assert_exit(&t, 42);
+    assert!(headers("app.exe").contains("BaseRelocationTableSize: 0xC"));
+}
+
 /// Re-placing refuses what it cannot keep consistent: data the headers
 /// describe, COMDATs selected by contents, and a damaged state.
 #[test]

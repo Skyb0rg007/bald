@@ -44,6 +44,30 @@ pub fn rewrite(
     let sites = tables::parse_relocs(&old).ok_or("the base relocations are malformed")?;
     let table =
         tables::rebuild_relocs(&sites, removed, added).ok_or("cannot encode base relocations")?;
+    // `.reloc` counts towards the initialized data, by its file size.
+    let initialized_at = headers.optional + 8;
+    let initialized = |image: &image::Image<'_>| -> Result<u32, String> {
+        let bytes = image.read(initialized_at, 4).ok_or("unreadable headers")?;
+        Ok(u32::from_le_bytes(
+            bytes[..].try_into().map_err(|_| "unreadable headers")?,
+        ))
+    };
+    let others = initialized(image)?.saturating_sub(section.raw_size);
+    if table.is_empty() {
+        // No base relocations left: a full link writes no `.reloc` at all,
+        // and no directory for it. A later patch that needs one links in
+        // full.
+        let coff_sections_at = headers.optional - 18;
+        let count = u16::try_from(headers.sections.len() - 1).map_err(|_| "too many sections")?;
+        image.write(coff_sections_at, &count.to_le_bytes())?;
+        image.fill(section.at, 40, 0)?;
+        image.resize(start);
+        put32(image, headers.directory_at(DIRECTORY_BASERELOC), 0)?;
+        put32(image, headers.directory_at(DIRECTORY_BASERELOC) + 4, 0)?;
+        put32(image, headers.size_of_image_at(), rva)?;
+        put32(image, initialized_at, others)?;
+        return Ok(());
+    }
     let raw = (table.len() as u32).next_multiple_of(headers.file_alignment.max(1));
     image.resize(start + raw as usize);
     image.write(start, &table)?;
@@ -57,5 +81,6 @@ pub fn rewrite(
     )?;
     let end = (rva + table.len() as u32).next_multiple_of(headers.section_alignment.max(1));
     put32(image, headers.size_of_image_at(), end)?;
+    put32(image, initialized_at, others + raw)?;
     Ok(())
 }
