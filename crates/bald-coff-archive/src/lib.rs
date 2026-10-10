@@ -141,11 +141,14 @@ impl<'a> Archive<'a> {
                 bail!("archive member at {body_off:#x} is missing its alignment byte");
             }
         }
-        let member_offsets: rustc_hash::FxHashSet<u64> = members
-            .iter()
-            .filter(|(_, member)| !matches!(member, Member::Meta))
-            .map(|(offset, _)| *offset)
-            .collect();
+        let mut member_offsets =
+            rustc_hash::FxHashSet::with_capacity_and_hasher(members.len(), Default::default());
+        member_offsets.extend(
+            members
+                .iter()
+                .filter(|(_, member)| !matches!(member, Member::Meta))
+                .map(|(offset, _)| *offset),
+        );
         if let Some((_, offset)) = index
             .iter()
             .find(|(_, offset)| !member_offsets.contains(offset))

@@ -57,6 +57,18 @@ fn reads_modern_export_tries_and_all_terminal_kinds() {
 }
 
 #[test]
+fn siblings_restore_their_prefix_and_keep_depth_first_order() {
+    let blob = [
+        0, 2, b'a', 0, 8, b'b', 0, 19, 2, 0, 1, 1, b'x', 0, 15, 2, 0, 2, 0, 2, 0, 3, 0,
+    ];
+    let library = parse_dylib_bytes("branches", &image(&blob), CPU_TYPE_ARM64).unwrap();
+    assert_eq!(
+        library.exports,
+        [b"a".to_vec(), b"ax".to_vec(), b"b".to_vec()]
+    );
+}
+
+#[test]
 fn terminal_fields_cannot_escape_their_declared_size() {
     for terminal in [&[0][..], &[0x80], &[8, 1], &[8, 1, b'x'], &[0x10, 42]] {
         let bytes = image(&trie(terminal));

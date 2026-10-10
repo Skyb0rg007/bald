@@ -220,7 +220,14 @@ struct TrieNames {
 }
 
 fn decode_export_trie(blob: &[u8]) -> Result<TrieNames> {
+    #[inline]
     fn read_uleb(blob: &[u8], pos: &mut usize) -> Result<u64> {
+        if let Some(&byte) = blob.get(*pos)
+            && byte < 0x80
+        {
+            *pos += 1;
+            return Ok(u64::from(byte));
+        }
         bald_binary_read::leb128::read_uleb128(blob, pos).map_err(|error| match error {
             bald_binary_read::leb128::Leb128Error::Truncated => anyhow::anyhow!("truncated ULEB"),
             _ => anyhow::anyhow!("overflowing ULEB"),
@@ -229,9 +236,16 @@ fn decode_export_trie(blob: &[u8]) -> Result<TrieNames> {
 
     let mut out = TrieNames::default();
     let mut visited = vec![false; blob.len()];
-    let mut pending = vec![(0usize, Vec::<u8>::new(), 0usize)];
-    while let Some((node, prefix, depth)) = pending.pop() {
-        if depth > 4096 {
+    struct Frame {
+        cursor: usize,
+        remaining: u8,
+        prefix_len: usize,
+    }
+    let mut pending = Vec::<Frame>::new();
+    let mut prefix = Vec::new();
+    let mut node = 0;
+    loop {
+        if pending.len() > 4096 {
             bail!("export trie exceeds maximum depth");
         }
         let Some(was_visited) = visited.get_mut(node) else {
@@ -268,26 +282,38 @@ fn decode_export_trie(blob: &[u8]) -> Result<TrieNames> {
             }
             out.all.push(prefix.clone());
         }
-        let mut cursor = after_term;
         let child_count = *blob
-            .get(cursor)
+            .get(after_term)
             .context("export-trie node is missing its child count")?;
-        cursor += 1;
-        let first_child = pending.len();
-        for _ in 0..child_count {
-            let start = cursor;
+        if child_count != 0 {
+            pending.push(Frame {
+                cursor: after_term + 1,
+                remaining: child_count,
+                prefix_len: prefix.len(),
+            });
+        }
+        // Reuse one name buffer while visiting children in encoded order.
+        // Frames keep siblings' cursors without copying their prefixes.
+        loop {
+            let Some(frame) = pending.last_mut() else {
+                return Ok(out);
+            };
+            prefix.truncate(frame.prefix_len);
+            if frame.remaining == 0 {
+                pending.pop();
+                continue;
+            }
+            frame.remaining -= 1;
+            let start = frame.cursor;
             let length =
                 memchr::memchr(0, &blob[start..]).context("unterminated export-trie edge")?;
-            cursor += length + 1;
-            let child = usize::try_from(read_uleb(blob, &mut cursor)?)
+            frame.cursor += length + 1;
+            node = usize::try_from(read_uleb(blob, &mut frame.cursor)?)
                 .context("export-trie child offset exceeds memory")?;
-            let mut child_prefix = prefix.clone();
-            child_prefix.extend_from_slice(&blob[start..start + length]);
-            pending.push((child, child_prefix, depth + 1));
+            prefix.extend_from_slice(&blob[start..start + length]);
+            break;
         }
-        pending[first_child..].reverse();
     }
-    Ok(out)
 }
 
 /// Does this file look like a TAPI text stub (.tbd)?
