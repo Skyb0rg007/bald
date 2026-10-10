@@ -44,11 +44,19 @@ pub fn display_names(objects: &[CoffObject<'_>], paths: &[PathBuf]) -> Vec<Strin
 
 /// Each object's PDB module and object file names, as lld-link writes them:
 /// an archive member's module is the member and its object the absolute
-/// archive path; any other object is its absolute path for both.
-pub fn pdb_names(objects: &[CoffObject<'_>], paths: &[PathBuf]) -> Vec<(String, String)> {
+/// archive path; any other object is its absolute path for both. A relative
+/// path is made absolute under `/PDBSOURCEPATH` (`source_base`) when given.
+pub fn pdb_names(
+    objects: &[CoffObject<'_>],
+    paths: &[PathBuf],
+    source_base: Option<&str>,
+) -> Vec<(String, String)> {
     let inputs: FxHashSet<String> = paths.iter().map(|p| p.display().to_string()).collect();
-    let absolute = |path: &str| {
-        std::path::absolute(path).map_or_else(|_| path.to_owned(), |p| p.display().to_string())
+    let absolute = |path: &str| match source_base {
+        Some(base) => bald_pe_write_types::pdb_absolute_path(base, path),
+        None => {
+            std::path::absolute(path).map_or_else(|_| path.to_owned(), |p| p.display().to_string())
+        }
     };
     objects
         .iter()

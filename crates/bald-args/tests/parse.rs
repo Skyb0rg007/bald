@@ -825,10 +825,21 @@ fn pe_emulation_long_options_take_one_dash() {
     assert_eq!(args.pe.pdb.as_deref(), Some(Path::new("a.pdb")));
     assert_eq!(args.pe.base_file.as_deref(), Some(Path::new("a.base")));
     assert_eq!(args.common.soname, None);
-    let args = ok(&["-mi386pe", "--disable-reloc-section", "--insert-timestamp", "a.o"]);
+    let args = ok(&[
+        "-mi386pe",
+        "--disable-reloc-section",
+        "--insert-timestamp",
+        "a.o",
+    ]);
     assert!(args.pe.fixed && args.pe.dynamic_base == Some(false));
     assert_ne!(args.pe.timestamp, 0);
-    let args = ok(&["-m", "i386pep", "--insert-timestamp", "-no-insert-timestamp", "a.o"]);
+    let args = ok(&[
+        "-m",
+        "i386pep",
+        "--insert-timestamp",
+        "-no-insert-timestamp",
+        "a.o",
+    ]);
     assert_eq!(args.pe.timestamp, 0);
 }
 

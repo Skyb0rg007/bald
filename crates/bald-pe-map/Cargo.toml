@@ -10,6 +10,7 @@ bald-msvc-demangle = { path = "../bald-msvc-demangle" }
 bald-pe-image-layout = { path = "../bald-pe-image-layout" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
 cpp_demangle.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

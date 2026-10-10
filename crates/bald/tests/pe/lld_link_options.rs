@@ -491,6 +491,66 @@ fn drectve_image_settings_match_lld_link() {
     }
 }
 
+/// /PDBSOURCEPATH makes relative module, object and source names absolute
+/// under it, in its own path style, as lld-link's pdbMakeAbsolute() does.
+#[test]
+fn pdb_source_path_names_modules_and_sources() {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    fs::create_dir(t.path("sub")).unwrap();
+    fs::write(t.path("sub/r.c"), "int main(void){ return 42; }\n").unwrap();
+    run(Command::new("clang")
+        .current_dir(t.dir.path())
+        .args([
+            "--target=x86_64-pc-windows-msvc",
+            "-g",
+            "-gcodeview",
+            "-fdebug-compilation-dir=.",
+            "-c",
+            "sub/r.c",
+            "-o",
+            "sub/r.obj",
+        ]));
+    let names = |mut command: Command, base: &str| {
+        run(command
+            .current_dir(t.dir.path())
+            .args(["/nologo", "/nodefaultlib", "/entry:main", "/subsystem:console"])
+            .args(["/debug", "/out:r.exe", "sub/r.obj"])
+            .arg(format!("/pdbsourcepath:{base}")));
+        let dump = run(Command::new("llvm-pdbutil")
+            .args(["dump", "--modules", "--files"])
+            .arg(t.path("r.pdb")));
+        let lines: Vec<String> = dump
+            .lines()
+            .map(str::trim)
+            .filter(|line| {
+                line.starts_with("Mod 0000") || line.starts_with("Obj: `") || line.contains("MD5")
+            })
+            .filter(|line| !line.contains("``"))
+            .map(str::to_owned)
+            .collect();
+        lines
+    };
+    for (base, object, source) in [
+        ("C:\\src", "C:\\src\\sub\\r.obj", "C:\\src\\sub\\r.c"),
+        ("/src/x", "/src/x/sub/r.obj", "/src/x/sub/r.c"),
+    ] {
+        let bald = names(bald_as_lld_link(t.dir.path()), base);
+        assert!(
+            bald.iter().any(|line| line.contains(&format!("`{object}`")))
+                && bald.iter().any(|line| line.ends_with(source)),
+            "{base}: {bald:#?}"
+        );
+        if has("lld-link") {
+            let lld = names(Command::new("lld-link"), base);
+            assert_eq!(bald, lld, "{base}");
+        }
+    }
+}
+
 /// /RELEASE writes the PE checksum; /Brepro replaces the timestamps with a
 /// hash of the image, the same for the same inputs.
 #[test]

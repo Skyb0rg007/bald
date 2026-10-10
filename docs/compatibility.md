@@ -1086,7 +1086,9 @@ an archive member's module is named for the member and its object for the
 absolute archive path, and relative object and source paths are made
 absolute (unlike lld-link, bald emits thunks only for imports called
 directly). `/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP` and embedded
-`/NATVIS` are supported; LLVM and native DIA read the injected sources. Name
+`/NATVIS` are supported; as in lld-link, `/PDBSOURCEPATH` roots relative
+module, object and source names, in its own path style (POSIX when it
+starts with `/`, Windows otherwise); LLVM and native DIA read the injected sources. Name
 and address indexes support CDB symbol lookup, source breakpoints, locals and
 stacks. Application-level debugger parity is not yet validated (see
 [Windows validation](../scripts/windows-perf.md)).

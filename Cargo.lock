@@ -6268,6 +6268,7 @@ dependencies = [
  "bald-pe-image-layout",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
+ "bald-pe-write-types",
  "cpp_demangle",
  "rayon",
  "rustc-hash",

@@ -172,8 +172,71 @@ pub struct ExportSymbol {
     pub forwarder: Option<String>,
 }
 
+/// Whether lld-link's pdbMakeAbsolute() leaves `name` as it is: absolute in
+/// POSIX or Windows style, or empty.
+pub fn is_absolute_pdb_path(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let windows_absolute = (bytes.len() > 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/'))
+        || name.starts_with("\\\\");
+    name.is_empty() || windows_absolute || name.starts_with('/')
+}
+
+/// lld-link's pdbMakeAbsolute() of a relative `path` under `base` (its
+/// `/PDBSOURCEPATH`, or the working directory): `base` is a POSIX path if
+/// it starts with `/` and a Windows one otherwise; the result is joined,
+/// given that style's separators, and has `.` and `..` resolved. Absolute
+/// paths stay as they are.
+pub fn pdb_absolute_path(base: &str, path: &str) -> String {
+    if is_absolute_pdb_path(path) {
+        return path.to_owned();
+    }
+    let windows = !base.starts_with('/');
+    let separator = if windows { "\\" } else { "/" };
+    let joined = format!("{base}/{path}");
+    let mut parts: Vec<&str> = Vec::new();
+    for part in joined.split(['/', '\\']) {
+        if part == "." || (part.is_empty() && !parts.is_empty()) {
+            continue;
+        }
+        if part == ".."
+            && parts
+                .last()
+                .is_some_and(|p| !matches!(*p, "" | "..") && !p.ends_with(':'))
+        {
+            parts.pop();
+        } else if part != ".."
+            || !parts
+                .last()
+                .is_some_and(|p| p.is_empty() || p.ends_with(':'))
+        {
+            parts.push(part);
+        }
+    }
+    let mut out = parts.join(separator);
+    // A root alone (`/`, `C:`) keeps its separator.
+    if parts.len() == 1 && (parts[0].is_empty() || parts[0].ends_with(':')) {
+        out.push_str(separator);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pdb_paths_follow_lld_link() {
+        use super::pdb_absolute_path as path;
+        assert_eq!(path("C:\\src", "sub/a.obj"), "C:\\src\\sub\\a.obj");
+        assert_eq!(path("C:\\src\\", "./x/../a.c"), "C:\\src\\a.c");
+        assert_eq!(path("/src/x", "sub\\r.obj"), "/src/x/sub/r.obj");
+        assert_eq!(path("/src", "../../a.c"), "/a.c");
+        assert_eq!(path("C:\\src", "D:\\abs.c"), "D:\\abs.c");
+        assert_eq!(path("C:\\src", "/abs.c"), "/abs.c");
+        assert_eq!(path("build", "a.c"), "build\\a.c");
+    }
+
     use super::{find_mangle, kill_at};
 
     #[test]

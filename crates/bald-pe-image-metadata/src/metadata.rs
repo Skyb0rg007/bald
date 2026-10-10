@@ -197,7 +197,7 @@ pub fn pdb(
         let cwd = cwd.display().to_string();
         let mut resolved: FxHashMap<String, String> = FxHashMap::default();
         let mut absolute = |name: &mut String| {
-            if is_absolute_source(name) {
+            if bald_pe_write_types::is_absolute_pdb_path(name) {
                 return;
             }
             if let Some(path) = resolved.get(name.as_str()) {
@@ -357,18 +357,6 @@ pub fn exported_symbols(prepared: &Prepared<'_>, symbols: &Symbols<'_>) -> Vec<E
         .collect()
 }
 
-/// Whether lld-link's pdbMakeAbsolute() leaves `name` as it is: absolute in
-/// POSIX or Windows style, or empty.
-fn is_absolute_source(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    let windows_absolute = (bytes.len() > 2
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/'))
-        || name.starts_with("\\\\");
-    name.is_empty() || windows_absolute || name.starts_with('/')
-}
-
 /// The PDB publics of import slots (`__imp_x`, data) and thunks (`x`,
 /// functions) that no input defines: (name, section, offset, function).
 fn import_publics(
@@ -411,28 +399,9 @@ fn import_publics(
     publics
 }
 
+/// lld-link's pdbMakeAbsolute() of `path` under `base`.
 pub fn source_path(base: &str, path: &str) -> String {
-    let path = path.replace('\\', "/");
-    if path.starts_with('/') || path.as_bytes().get(1) == Some(&b':') {
-        return path;
-    }
-    let joined = format!("{}/{}", base.replace('\\', "/"), path);
-    let mut parts = Vec::new();
-    for part in joined.split('/') {
-        if part == "." {
-            continue;
-        }
-        if part == ".."
-            && parts
-                .last()
-                .is_some_and(|p| !matches!(*p, "" | "..") && !p.ends_with(':'))
-        {
-            parts.pop();
-        } else {
-            parts.push(part);
-        }
-    }
-    parts.join("/")
+    bald_pe_write_types::pdb_absolute_path(base, path)
 }
 
 /// lld-link's setTlsAlignment(): the TLS directory's Characteristics carry
