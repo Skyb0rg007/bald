@@ -113,3 +113,48 @@ fn repeated_dso_imports_keep_each_error_origin_and_accept_late_providers() {
         "gcc",
     );
 }
+
+/// `-u name` for a symbol a library needs and nothing defines makes the name
+/// the executable's own reference, which GNU ld leaves to the loader rather
+/// than report against the library; under --gc-sections it still reports
+/// it, as GNU ld does. (lld reports it either way.)
+#[test]
+fn forced_undefined_name_is_not_a_library_undefined_reference() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let lib_obj = t.obj(
+        "u-lib.s",
+        ".text\n.globl lf\nlf: call s1@PLT\n ret\n",
+        &["-fPIC"],
+    );
+    let main = t.obj("u-main.s", ".globl _start\n_start: ret\n", &[]);
+    let lib = t.path("libu.so");
+    output_ok(
+        Command::new(bald_executable())
+            .args(["--no-fork", "-shared", "-o"])
+            .arg(&lib)
+            .arg(&lib_obj),
+        "bald",
+    );
+    let link = |extra: &[&str]| {
+        Command::new(bald_executable())
+            .args(["--no-fork", "-o"])
+            .arg(t.path("u-exe"))
+            .arg(&main)
+            .arg(&lib)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let forced = link(&["-u", "s1"]);
+    assert!(forced.status.success(), "{forced:?}");
+    for extra in [&[][..], &["-u", "s1", "--gc-sections"]] {
+        let out = link(extra);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("undefined reference to `s1'"),
+            "{extra:?}: {out:?}"
+        );
+    }
+}

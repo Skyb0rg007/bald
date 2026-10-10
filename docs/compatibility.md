@@ -258,7 +258,9 @@ their own sections below.
   `--warn-unresolved-symbols`; written anyway under `--noinhibit-exec`.
   `--fatal-warnings` turns warnings into failure with no output.
   `--no-allow-shlib-undefined` is the executable default; the check follows
-  DT_NEEDED chains including `$ORIGIN`. `--error-limit=N` caps error lists.
+  DT_NEEDED chains including `$ORIGIN`. A name `-u` leaves undefined is not
+  reported against a library that needs it (except under `--gc-sections`),
+  as in GNU ld; lld reports it. `--error-limit=N` caps error lists.
 - Loader flags: `-z nodelete`, `nodlopen`, `interpose`, `initfirst`,
   `global`, `nodefaultlib`, `nodump`, `loadfltr`, `origin` (DF_ORIGIN and
   DF_1_ORIGIN), `stack-size=N`; `--audit`, `--depaudit`, `--filter`,

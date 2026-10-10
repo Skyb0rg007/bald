@@ -41,6 +41,7 @@ pub struct SharedObjectOptions<'a> {
     pub library_paths: &'a [PathBuf],
     pub rpath_link: &'a [String],
     pub rpath: &'a [String],
+    pub gc_sections: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -298,6 +299,7 @@ fn check_shared_objects<'link>(
         dsos,
         resolution,
         &retained,
+        options.gc_sections,
     )
 }
 

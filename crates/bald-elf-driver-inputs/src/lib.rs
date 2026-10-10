@@ -150,6 +150,7 @@ pub fn check_shlib_undefined<'link>(
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &resolve::Resolution<'link>,
     retained: &rustc_hash::FxHashSet<&[u8]>,
+    gc_sections: bool,
 ) -> Result<()> {
     use std::path::{Path, PathBuf};
 
@@ -187,11 +188,15 @@ pub fn check_shlib_undefined<'link>(
             .then_some(global.name)
         })
         .collect();
+    // A name `-u` keeps undefined is the executable's own reference, which
+    // GNU ld leaves to the loader rather than report against the library
+    // (unless --gc-sections, where it reports every one).
     let is_satisfied = |name: &[u8]| {
-        resolution
-            .lookup(name)
-            .is_some_and(|g| !matches!(g.def, resolve::Definition::WeakUndef))
-            || providers.iter().any(|d| d.defs.contains_key(name))
+        resolution.lookup(name).is_some_and(|g| {
+            !matches!(g.def, resolve::Definition::WeakUndef)
+                || (!gc_sections
+                    && matches!(g.strong_reference(), Some(resolve::StrongReference::Forced)))
+        }) || providers.iter().any(|d| d.defs.contains_key(name))
     };
     let mut open: Vec<(&'link [u8], &str)> = Vec::new();
     for dso in dsos {
