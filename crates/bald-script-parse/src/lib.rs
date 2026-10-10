@@ -35,7 +35,10 @@ pub fn parse_expression(text: &str) -> bald_error::Result<bald_script_expr::Expr
         include_eof: false,
     };
     let expr = parser.expr().and_then(|expr| match parser.eof() {
-        true => Ok(expr),
+        true => match parser.st.lex_error.take() {
+            Some(error) => Err(error),
+            None => Ok(expr),
+        },
         false => Err(format!("unexpected text {}", parser.here()).into()),
     });
     expr.map_err(|diagnostic| {

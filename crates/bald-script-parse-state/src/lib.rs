@@ -8,6 +8,9 @@ pub type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
 
 impl Acc {
     pub fn finish(mut self, mut st: State) -> Result<Script> {
+        if let Some(error) = st.lex_error.take() {
+            return Err(error);
+        }
         self.script.no_cross_refs.append(&mut st.no_cross_refs);
         self.apply_overwrite(&mut st.spec_flags)?;
         self.keep_secure_plt_descriptions(&mut st.spec_flags);
@@ -246,6 +249,8 @@ pub struct Parser<'a> {
 
 #[derive(Default)]
 pub struct State {
+    /// Deferred scanner error, checked even when a caller reaches EOF.
+    pub lex_error: Option<bald_error::Diagnostic>,
     /// `NOCROSSREFS` groups an OVERLAY asked for, collected where the
     /// overlay is parsed and merged into the script at the end.
     pub no_cross_refs: Vec<NoCrossRefs>,
@@ -288,7 +293,16 @@ impl<'a> Parser<'a> {
             if self.src[self.pos..].starts_with(b"/*") {
                 match self.src[self.pos + 2..].windows(2).position(|w| w == b"*/") {
                     Some(i) => self.pos += 2 + i + 2,
-                    None => self.pos = self.src.len(),
+                    None => {
+                        self.st.lex_error.get_or_insert_with(|| {
+                            bald_error::Diagnostic::at(
+                                bald_error::ErrorKind::MalformedInput,
+                                self.pos,
+                                "unterminated comment in linker script",
+                            )
+                        });
+                        self.pos = self.src.len();
+                    }
                 }
                 continue;
             }
@@ -384,7 +398,10 @@ impl<'a> Parser<'a> {
             return self.string();
         }
         let start = self.pos;
-        while self.pos < self.src.len() && accept(self.src[self.pos]) {
+        while self.pos < self.src.len()
+            && accept(self.src[self.pos])
+            && !self.src[self.pos..].starts_with(b"/*")
+        {
             self.pos += 1;
         }
         if self.pos == start {

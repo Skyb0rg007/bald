@@ -167,11 +167,16 @@ impl<'a> TopParser for Parser<'a> {
             load: self.load,
             include_eof: false,
         };
-        parse(&mut sub, acc).map_err(|error| {
-            error
-                .at_if_missing(sub.pos)
-                .context(format_args!("in {path}"))
-        })
+        parse(&mut sub, acc)
+            .and_then(|()| match sub.st.lex_error.take() {
+                Some(error) => Err(error),
+                None => Ok(()),
+            })
+            .map_err(|error| {
+                error
+                    .at_if_missing(sub.pos)
+                    .context(format_args!("in {path}"))
+            })
     }
 
     /// The text between a matching pair of braces, brace-counted, for the
