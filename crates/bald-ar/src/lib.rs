@@ -63,10 +63,20 @@ pub fn next_member(body_start: usize, stored_size: usize) -> Option<usize> {
 /// Prefer the GNU /newline terminator, then the caller's dialect fallback.
 #[inline]
 pub fn long_name_end(entry: &[u8], fallback: u8) -> Option<usize> {
-    entry
+    // NUL cannot be part of a filename. Limit the GNU search to the
+    // current Microsoft entry instead of finding a terminator in a later one.
+    let end = if fallback == 0 {
+        entry
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(entry.len())
+    } else {
+        entry.len()
+    };
+    entry[..end]
         .windows(2)
-        .position(|w| w == b"/\n")
-        .or_else(|| entry.iter().position(|&b| b == fallback))
+        .position(|word| word == b"/\n")
+        .or_else(|| entry.iter().position(|&byte| byte == fallback))
 }
 
 /// A GNU member's name: "/<digits>" indexes the long-name table, whose
@@ -155,5 +165,10 @@ mod tests {
         assert_eq!(long_name_end(b"dir/a.o\0", 0), Some(7));
         assert_eq!(long_name_end(b"dir/a.o\0", b'\n'), None);
         assert_eq!(long_name_end(b"dir/a.o\n", b'\n'), Some(7));
+    }
+    #[test]
+    fn nul_terminated_names_do_not_consume_later_gnu_entries() {
+        assert_eq!(long_name_end(b"first.o\0second.o/\n", 0), Some(7));
+        assert_eq!(long_name_end(b"dir/new\nline.o/\n", b'\n'), Some(14));
     }
 }
