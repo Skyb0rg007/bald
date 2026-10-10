@@ -1,7 +1,9 @@
 //! Code a patch frees traps, as the full link's slack does: what a changed
 //! object's old function held is zeroed (`udf #0`) before the new atoms and
 //! thunks are written over it, so a stale pointer into it faults rather
-//! than running old code.
+//! than running old code. Freed data is zeroed likewise, as the full link
+//! leaves the room past an atom: a smaller atom written over its old self
+//! leaves no stale tail.
 
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::Overlay;
@@ -20,16 +22,28 @@ pub fn fill(
     let starts: FxHashSet<u64> = (mini.placed.iter().map(|(_, _, atom)| atom.addr))
         .chain(mini.thunks.iter().map(|thunk| thunk.at))
         .collect();
-    let code = |address: u64| {
+    // Code, and plain data in the sections whose atoms a patch may move:
+    // not literals, which a new copy may share, nor the sections the
+    // runtime reads as arrays.
+    let cleared = |address: u64| {
         image.sections.iter().any(|section| {
-            section.flags & bald_macho::S_ATTR_PURE_INSTRUCTIONS != 0
-                && section.flags & bald_macho::SECTION_TYPE != bald_macho::S_SYMBOL_STUBS
-                && (section.addr..section.addr + section.size).contains(&address)
+            let kind = section.flags & bald_macho::SECTION_TYPE;
+            let code = section.flags & bald_macho::S_ATTR_PURE_INSTRUCTIONS != 0
+                && kind != bald_macho::S_SYMBOL_STUBS;
+            let data = kind == bald_macho::S_REGULAR
+                && section.offset != 0
+                && section.sectname != "__eh_frame"
+                && bald_macho_core::incremental_section(
+                    &section.segname,
+                    &section.sectname,
+                    section.flags,
+                );
+            (code || data) && (section.addr..section.addr + section.size).contains(&address)
         })
     };
     for object in mini.old.iter().chain(&mini.removed) {
         for atom in state.atoms(*object) {
-            if (atom.shared && !starts.contains(&atom.addr)) || !code(atom.addr) {
+            if (atom.shared && !starts.contains(&atom.addr)) || !cleared(atom.addr) {
                 continue;
             }
             let at = image

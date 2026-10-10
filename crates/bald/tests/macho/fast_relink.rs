@@ -1705,3 +1705,44 @@ fn incremental_patches_place_the_weak_copy_a_lost_member_overrode() {
         assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "24\n");
     }
 }
+
+/// Data that shrinks in place leaves zeros past its new end, as the full
+/// link leaves the room past an atom, not its old tail.
+#[test]
+fn incremental_shrunk_data_leaves_no_stale_tail() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object(
+        "main.c",
+        "int printf(const char *, ...);\nextern unsigned table[];\n\
+         int main(void) { printf(\"%u\\n\", table[0]); return 0; }\n",
+    );
+    let table = |count: u32| {
+        let values: Vec<String> = (1..=count)
+            .map(|value| format!("{}u", value * 11))
+            .collect();
+        p.object(
+            "table.c",
+            &format!("unsigned table[{count}] = {{{}}};\n", values.join(", ")),
+        )
+    };
+    let (out, stats) = link_incremental(&p, &[&main, &table(12)], true);
+    assert!(!patched(&stats), "{stats}");
+    let old = bald_test_support_macho::macho::sym_addr(&out, "_table");
+    p.settle();
+    let (out, stats) = link_incremental(&p, &[&main, &table(7)], true);
+    assert!(patched(&stats), "{stats}");
+    let at = bald_test_support_macho::macho::sym_addr(&out, "_table");
+    assert_eq!(at, old, "the table moved");
+    let offset = file_offset(&out, at);
+    for index in 0..12 {
+        let expect = if index < 7 { (index + 1) * 11 } else { 0 };
+        assert_eq!(
+            word_at(&out, offset + 4 * index),
+            expect as u32,
+            "table[{index}]"
+        );
+    }
+    if can_execute_macho() {
+        assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "11\n");
+    }
+}

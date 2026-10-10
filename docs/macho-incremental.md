@@ -138,7 +138,9 @@ By name bytes, since name IDs are per link:
    relocation context built from the recorded state, run its optimization
    hints. Freed code is zeroed (`udf`, a trap) before the new atoms and
    thunks are written, but for an atom another object's identical code was
-   folded into (ICF), whose bytes still serve that object.
+   folded into (ICF), whose bytes still serve that object. Freed plain data
+   in sections whose atoms move is zeroed likewise, so an atom rewritten
+   smaller leaves zeros past its end, as the full link's room does.
    The image's own tables also name addresses: its entry point (`LC_MAIN`)
    and `-init` function hold their names' addresses as unchanged objects'
    references do, so such a function that moves leaves a thunk too.
