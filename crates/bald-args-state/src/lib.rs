@@ -154,6 +154,8 @@ pub struct CommonState {
     pub dependency_file: Option<PathBuf>,
     pub no_warnings: bool,
     pub shared: bool,
+    /// `-shared` appeared, even if a later `-pie` overrode it.
+    pub shared_seen: bool,
     pub soname: Option<String>,
     pub rpath: Vec<String>,
     pub aux_hash: u64,
@@ -234,6 +236,22 @@ pub struct ElfLinkState {
     pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>)>,
     pub plugin: Option<String>,
     pub plugin_opts: Vec<String>,
+}
+
+impl ElfLinkState {
+    /// GNU ld's -shared makes unresolved symbols ignored unless a policy was
+    /// given, and a later -pie makes a PIE that keeps it; -z defs is a
+    /// policy too.
+    pub fn keep_shared_unresolved(&mut self, common: &CommonState, pie: bool) {
+        if common.shared_seen
+            && pie
+            && !common.shared
+            && self.unresolved == Unresolved::Default
+            && !self.z.no_undefined
+        {
+            self.unresolved = Unresolved::IgnoreAll;
+        }
+    }
 }
 
 pub struct ElfDynamicState {
@@ -357,6 +375,7 @@ impl Default for CommonState {
             dependency_file: None,
             no_warnings: false,
             shared: false,
+            shared_seen: false,
             soname: None,
             rpath: Vec::new(),
             aux_hash: 0,

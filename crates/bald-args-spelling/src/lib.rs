@@ -286,3 +286,16 @@ pub fn canonical_option(arg: &str) -> Option<String> {
     let name = rest.split('=').next().unwrap_or(rest);
     (TO_DOUBLE.contains(&name) || GNU_LONG.contains(&name)).then(|| format!("--{rest}"))
 }
+
+/// `--demangle[=style]` or `--no-demangle`, with one dash or two: whether
+/// to demangle. ld's styles all name a demangler; only `none` turns it off.
+/// A bare `-demangle` is left to ld64's arm, which also demangles.
+pub fn demangle_option(arg: &str) -> Option<bool> {
+    let name = (arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')))?;
+    let on = match name {
+        "demangle" if arg.starts_with("--") => true,
+        "no-demangle" => false,
+        _ => name.strip_prefix("demangle=")? != "none",
+    };
+    Some(on)
+}

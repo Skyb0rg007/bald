@@ -1277,3 +1277,20 @@ fn single_dash_long_options_are_long_options() {
     assert_eq!(a.common.output, PathBuf::from("magic"));
     assert_eq!(paths(&a), ["L:c", "F:a.o"]);
 }
+
+/// GNU ld's -shared makes unresolved symbols ignored, and a later -pie
+/// makes a PIE that keeps that; -z defs or an explicit policy still wins.
+#[test]
+fn shared_then_pie_keeps_ignoring_unresolved_symbols() {
+    let a = ok(&["-shared", "-pie", "a.o"]);
+    assert_eq!(a.elf.output_kind, OutputKind::Pie);
+    assert_eq!(a.elf.linking.unresolved, Unresolved::IgnoreAll);
+    let a = ok(&["-pie", "a.o"]);
+    assert_eq!(a.elf.linking.unresolved, Unresolved::Default);
+    let a = ok(&["-shared", "-pie", "-z", "defs", "a.o"]);
+    assert_eq!(a.elf.linking.unresolved, Unresolved::Default);
+    let a = ok(&["-shared", "-pie", "--unresolved-symbols=report-all", "a.o"]);
+    assert_eq!(a.elf.linking.unresolved, Unresolved::ReportAll);
+    let a = ok(&["-pie", "-shared", "a.o"]);
+    assert_eq!(a.elf.output_kind, OutputKind::Shared);
+}

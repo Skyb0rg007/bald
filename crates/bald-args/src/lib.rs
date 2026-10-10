@@ -109,15 +109,8 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             });
             continue;
         }
-        // ld's styles all name a demangler; only `none` turns it off.
-        // With one dash too, as ld takes every multi-letter option; a bare
-        // `-demangle` is left to ld64's arm (which also demangles).
-        let name = (arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'))).unwrap_or(arg);
-        if (name == "demangle" && arg.starts_with("--"))
-            || name == "no-demangle"
-            || name.starts_with("demangle=")
-        {
-            diagnostics.set_demangle(name != "no-demangle" && name != "demangle=none");
+        if let Some(on) = bald_args_spelling::demangle_option(arg) {
+            diagnostics.set_demangle(on);
             continue;
         }
         if lto::handle(arg, argv, &mut state)? {
@@ -419,6 +412,7 @@ fn build_common_args<'arg>(
         relocatable,
         chroot,
         print_version: _,
+        shared_seen: _,
     } = state;
     CommonArgs {
         inputs,
@@ -792,6 +786,8 @@ fn finish_parse<'arg>(
     if !state.input_stack.is_empty() {
         bail!("--push-state has no matching --pop-state");
     }
+    let pie = state.elf_layout.pie;
+    state.elf_link.keep_shared_unresolved(&state.common, pie);
     let FinalizedPaths {
         auxiliary_files: aux_files,
         separate_debug_file,

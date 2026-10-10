@@ -118,6 +118,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-shared" | "--shared" | "-Bshareable" | "--dll" => {
             state.common.shared = true;
             state.elf_layout.pie = false;
+            state.common.shared_seen = true;
         }
         // Not positional: ld64 loads every archive in full, wherever the
         // flag appears.
