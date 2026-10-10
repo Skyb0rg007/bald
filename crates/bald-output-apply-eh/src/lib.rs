@@ -74,18 +74,12 @@ fn absolute_in_pic(arch: Arch, obj: &ObjectFile<'_>, rtype: u32, si: usize) -> R
     if symbol.is_abs() || symbol.is_undef() {
         return Ok(());
     }
-    let name = String::from_utf8_lossy(obj.sym_name(symbol));
-    // A section symbol has no name: lld says "local symbol".
-    let target = if name.is_empty() {
-        "local symbol".to_owned()
-    } else {
-        format!("`{name}`")
-    };
     Err(bald_error::unsupported(format!(
-        "{}: {} against {target} cannot be used in a position-independent output; recompile \
+        "{}: {} against `{}` cannot be used in a position-independent output; recompile \
          with -fPIC",
         obj.name,
         bald_elf_reloc_names::rtype_name(arch, rtype),
+        obj.sym_display_name(si),
     )))
 }
 
@@ -280,15 +274,7 @@ struct WrittenRun {
 #[cold]
 #[inline(never)]
 fn range_error(arch: Arch, obj: &ObjectFile<'_>, rela: &Rela, si: usize) -> anyhow::Error {
-    let name = obj.sym_name(&obj.symbols[si]);
-    let target = match obj.sym_real_section(si) {
-        Some(shndx) if name.is_empty() => {
-            let section =
-                (obj.sections.get(shndx.index())).map_or(&[][..], |s| obj.section_name(s));
-            format!("section `{}`", String::from_utf8_lossy(section))
-        }
-        _ => format!("`{}`", String::from_utf8_lossy(name)),
-    };
+    let target = format!("`{}`", obj.sym_display_name(si));
     bald_error::message(
         bald_error::ErrorKind::MalformedInput,
         format!(
@@ -396,7 +382,7 @@ fn write_run<const BE: bool>(
                     "internal error: {}: .eh_frame refers to `{}`, which a shared library \
                      defines, and the link gave it no address",
                     obj.name,
-                    String::from_utf8_lossy(obj.sym_name(&obj.symbols[si]))
+                    obj.sym_display_name(si)
                 )));
             }
             let a = rela.r_addend;

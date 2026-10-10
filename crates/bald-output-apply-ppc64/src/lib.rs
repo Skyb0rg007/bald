@@ -86,18 +86,7 @@ impl Section<'_, '_> {
     /// A symbol as an error names it: a section symbol, which has no name
     /// of its own, by its section.
     fn describe(&self, sym: usize) -> String {
-        let name = self.obj.sym_name(&self.obj.symbols[sym]);
-        match self.obj.sym_real_section(sym) {
-            Some(shndx) if name.is_empty() => {
-                let section = self
-                    .obj
-                    .sections
-                    .get(shndx.index())
-                    .map_or(&[][..], |shdr| self.obj.section_name(shdr));
-                format!("section `{}`", String::from_utf8_lossy(section))
-            }
-            _ => format!("`{}`", String::from_utf8_lossy(name)),
-        }
+        format!("`{}`", self.obj.sym_display_name(sym))
     }
 
     /// The error for `v`, shifted by `bias`, outside `range`: the field's

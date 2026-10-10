@@ -99,14 +99,7 @@ pub fn target_is_absolute(
 
 /// A symbol's name for diagnostics; a section symbol's is its section's.
 pub fn symbol_name(obj: &ObjectFile, si: usize) -> String {
-    let name = obj.sym_name(&obj.symbols[si]);
-    match obj.sym_real_section(si) {
-        Some(section) if name.is_empty() => format!(
-            "section {}",
-            String::from_utf8_lossy(obj.section_name(&obj.sections[section.index()]))
-        ),
-        _ => String::from_utf8_lossy(name).into_owned(),
-    }
+    obj.sym_display_name(si).into_owned()
 }
 
 /// A relocation against symbol `si` that position-independent code would
@@ -178,7 +171,7 @@ pub fn scan_eh_frame_absolute(
                 "{}: an absolute pointer to `{}` in .eh_frame needs a dynamic relocation, which \
                  bald does not emit there; recompile with -fPIC",
                 obj.name,
-                String::from_utf8_lossy(obj.sym_name(&obj.symbols[si]))
+                obj.sym_display_name(si)
             )));
         }
         if let Some(index) = si.checked_sub(obj.first_global)

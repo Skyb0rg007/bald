@@ -440,11 +440,11 @@ pub fn check_no_cross_refs<'link, 'names>(
                     if to == from || (*to_only && to != 0) {
                         continue;
                     }
-                    let sym = obj
-                        .symbols
-                        .get(si)
-                        .map(|s| String::from_utf8_lossy(obj.sym_name(s)).into_owned())
-                        .unwrap_or_default();
+                    let sym = if si < obj.symbols.len() {
+                        obj.sym_display_name(si).into_owned()
+                    } else {
+                        String::new()
+                    };
                     bail!(
                         "{}: NOCROSSREFS: `{}` in section {} references `{sym}` in section {}",
                         obj.name,

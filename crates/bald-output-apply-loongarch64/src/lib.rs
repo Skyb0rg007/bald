@@ -227,7 +227,7 @@ pub fn apply_section<'link>(
                 "{}: {} against `{}` {what}",
                 obj.name,
                 rtype_name(rtype),
-                String::from_utf8_lossy(obj.sym_name(esym))
+                obj.sym_display_name(sym)
             )
         };
         // A weak undefined thread-local has no block to be relative to;

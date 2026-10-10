@@ -702,6 +702,20 @@ impl<'link> ObjectFile<'link> {
         c_str(self.strtab, sym.st_name)
     }
 
+    /// Symbol `si`'s name for diagnostics. A section symbol has none of its
+    /// own; GNU ld names it by its section (`.rodata.str1.8`).
+    #[cold]
+    pub fn sym_display_name(&self, si: usize) -> std::borrow::Cow<'link, str> {
+        let name = self.sym_name(&self.symbols[si]);
+        let section = self
+            .sym_real_section(si)
+            .and_then(|s| self.sections.get(s.index()));
+        String::from_utf8_lossy(match section {
+            Some(section) if name.is_empty() => self.section_name(section),
+            _ => name,
+        })
+    }
+
     /// Visit the extraction-resolution summary already present in this parsed
     /// object. LTO needs the same definition/reference facts when resolving IR
     /// against regular objects; re-scanning the ELF section table and symbol

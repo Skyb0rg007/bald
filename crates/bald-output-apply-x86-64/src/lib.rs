@@ -34,7 +34,7 @@ fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow
         "{}: relocation {} against `{}` {}",
         obj.name,
         rtype_name(rtype),
-        String::from_utf8_lossy(obj.sym_name(&obj.symbols[sym_idx])),
+        obj.sym_display_name(sym_idx),
         what
     )
 }

@@ -411,9 +411,7 @@ pub fn apply_section<'link, const BE: bool>(
                 "{}: riscv relocation {} against `{}` {}",
                 obj.name,
                 rtype,
-                String::from_utf8_lossy(
-                    obj.sym_name(&obj.symbols[SymbolId::from_u32(rela.sym()).index()])
-                ),
+                obj.sym_display_name(SymbolId::from_u32(rela.sym()).index()),
                 what
             )
         };

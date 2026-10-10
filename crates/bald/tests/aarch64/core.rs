@@ -494,7 +494,7 @@ fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
             "movw.s",
             "f: movz x0, #:abs_g1:var\n movk x0, #:abs_g0_nc:var\n ret\n .data\nvar: .long 0\n",
             "-pie",
-            "R_AARCH64_MOVW_UABS_G1 against `section .data` cannot be used in a position-independent output",
+            "R_AARCH64_MOVW_UABS_G1 against `.data` cannot be used in a position-independent output",
         ),
         (
             "word.s",

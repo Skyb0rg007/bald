@@ -342,8 +342,7 @@ fn loader_sized(out: &mut Demands, shndx: usize, index: usize, global: GlobalId)
 
 #[cold]
 fn symbol_name<'a>(obj: &'a ObjectFile<'_>, relocation: &Rela) -> std::borrow::Cow<'a, str> {
-    let symbol = &obj.symbols[SymbolId::from_u32(relocation.sym()).index()];
-    String::from_utf8_lossy(obj.sym_name(symbol))
+    obj.sym_display_name(SymbolId::from_u32(relocation.sym()).index())
 }
 
 #[cold]

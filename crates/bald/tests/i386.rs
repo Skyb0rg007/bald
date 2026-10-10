@@ -2052,7 +2052,7 @@ fn i386_narrow_absolute_fields_are_refused_in_pic_output() {
             assert!(
                 !out.status.success()
                     && stderr.contains(&format!(
-                        "{rtype} against `section .data` cannot be used in a position-independent output"
+                        "{rtype} against `.data` cannot be used in a position-independent output"
                     )),
                 "{name} {kind}: {stderr}"
             );

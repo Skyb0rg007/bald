@@ -715,3 +715,32 @@ fn pie_refuses_32_bit_absolute_reference_to_dso_data() {
         .unwrap();
     assert_eq!(status.code(), Some(5));
 }
+
+/// A relocation against a section symbol names the section in diagnostics,
+/// as GNU ld does: the symbol itself has no name.
+#[test]
+fn diagnostics_name_section_symbols_by_their_section() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    write(
+        &t,
+        "m.s",
+        ".section .rodata.str1.8,\"aMS\",@progbits,1\n.LC0: .string \"hi\"\n\
+         .text\n.globl main\nmain: movl $.LC0, %eax\nret\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+    );
+    let refused = with_bald("gcc", &t)
+        .current_dir(t.dir.path())
+        .args(["-pie", "m.s", "-o", "pie"])
+        .output()
+        .unwrap();
+    assert!(
+        !refused.status.success()
+            && String::from_utf8_lossy(&refused.stderr).contains(
+                "absolute relocation R_X86_64_32 against `.rodata.str1.8` cannot be used"
+            ),
+        "{refused:?}"
+    );
+}

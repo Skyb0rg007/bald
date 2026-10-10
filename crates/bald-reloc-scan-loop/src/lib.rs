@@ -173,7 +173,7 @@ impl<'a> FileCx<'a> {
     /// Symbol `si`'s name, for diagnostics.
     #[cold]
     pub fn symbol_name(&self, si: usize) -> String {
-        String::from_utf8_lossy(self.obj.sym_name(&self.obj.symbols[si])).into_owned()
+        self.obj.sym_display_name(si).into_owned()
     }
 }
 

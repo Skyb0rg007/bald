@@ -569,7 +569,7 @@ fn eh_frame_out_of_reach_is_a_range_error() {
     assert!(
         stderr.contains("error[malformed-input]")
             && stderr.contains(
-                "ehfar.o:(.eh_frame+0x1c): R_PPC64_REL32 against section `.farcode` is out of range"
+                "ehfar.o:(.eh_frame+0x1c): R_PPC64_REL32 against `.farcode` is out of range"
             ),
         "{stderr}"
     );

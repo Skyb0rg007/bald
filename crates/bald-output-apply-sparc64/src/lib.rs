@@ -220,7 +220,7 @@ pub fn apply_section<'link>(
                 "{}: relocation {} against `{}` {what}",
                 obj.name,
                 rtype_name(word),
-                String::from_utf8_lossy(obj.sym_name(esym))
+                obj.sym_display_name(sym)
             )
         };
         let off = rela.r_offset as usize;
