@@ -857,6 +857,9 @@ bytes at its address.
   diagnostics.
 - `-demangle` applies to undefined and duplicate C++ symbols in final and
   partial links.
+- An input renamed with identical bytes null-links only when the debug map
+  does not name it; one whose `N_OSO` (or `N_SO`) path the output holds is
+  relinked so the debug map names the new path, as ld64 writes it.
 - `--icf=all` splits eligible sections into function atoms and folds
   equivalent content and relocation graphs, keeping unwind records and
   aliases. It can merge functions whose addresses the program compares.

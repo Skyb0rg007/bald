@@ -1447,3 +1447,51 @@ fn incremental_readded_got_data_patch_chained_images() {
 fn incremental_readded_got_data_patch_classic_images() {
     incremental_readded_got_data_patch(false);
 }
+
+/// An object renamed with identical bytes: the debug map names it by path,
+/// so a link that would leave the output as it is links in full and names
+/// the new path, as a fresh link does. An object the debug map does not
+/// name (no DWARF) still null-links when renamed.
+#[test]
+fn renamed_debug_objects_relink_their_debug_map() {
+    let Some(p) = Project::bare() else { return };
+    let main = p.object(
+        "main.c",
+        "int printf(const char *, ...);\nint f(int);\n\
+         int main(int argc, char **argv) { printf(\"%d\\n\", f(argc)); return 0; }\n",
+    );
+    let source = "int f(int x) { return x * 3 + 5; }\n";
+    for incremental in [false, true] {
+        let link = |object: &Path| {
+            if incremental {
+                link_incremental(&p, &[&main, object], true)
+            } else {
+                p.link("cached", &[&main, object], true)
+            }
+        };
+        // Debug info: the rename reaches the output.
+        let a = p.t.path("a_f.o");
+        std::fs::rename(p.object("f.c", source), &a).unwrap();
+        let (_, stats) = link(&a);
+        assert!(!stats.contains("null-link"), "{stats}");
+        p.settle();
+        let b = p.t.path("b_f.o");
+        std::fs::rename(&a, &b).unwrap();
+        let (out, stats) = link(&b);
+        assert!(!stats.contains("null-link"), "{stats}");
+        let map = nm_with(&["-a"], &out);
+        assert!(map.contains("b_f.o") && !map.contains("a_f.o"), "{map}");
+        std::fs::remove_file(&b).unwrap();
+        // No debug info: nothing in the output names it.
+        let c = p.t.path("c_f.o");
+        std::fs::rename(p.t.cc_with("f.c", source, &["-O1"]), &c).unwrap();
+        let (_, stats) = link(&c);
+        assert!(!stats.contains("null-link"), "{stats}");
+        p.settle();
+        let d = p.t.path("d_f.o");
+        std::fs::rename(&c, &d).unwrap();
+        let (_, stats) = link(&d);
+        assert!(stats.contains("null-link"), "{stats}");
+        std::fs::remove_file(&d).unwrap();
+    }
+}

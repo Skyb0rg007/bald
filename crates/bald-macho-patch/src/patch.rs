@@ -289,6 +289,42 @@ fn copy_atom(
     copy(at, end, pages)
 }
 
+/// Whether the output's debug map names an input `renamed` moves away: a
+/// null link leaves the output as it is, so its `N_OSO` (and `N_SO`) paths
+/// would keep the old names a full link no longer writes. An output that
+/// cannot be read counts as naming them.
+pub fn debug_map_names(output: &Path, renamed: &[(String, String)]) -> bool {
+    const N_SO: u8 = 0x64;
+    const N_OSO: u8 = 0x66;
+    if renamed.is_empty() {
+        return false;
+    }
+    let names = || -> Option<bool> {
+        let file = std::fs::File::open(output).ok()?;
+        let (symoff, nsyms, stroff, strsize) = OutputImage::read(&file)?.symtab;
+        let mut symbols = vec![0u8; nsyms.checked_mul(16)?];
+        file.read_exact_at(&mut symbols, symoff as u64).ok()?;
+        let mut strings = vec![0u8; strsize];
+        file.read_exact_at(&mut strings, stroff as u64).ok()?;
+        let mut resolver = bald_macho_debug::OsoPathResolver::default();
+        let old: rustc_hash::FxHashSet<String> = (renamed.iter())
+            .flat_map(|(old, _)| [Some(old.clone()), resolver.resolve(old).ok()])
+            .flatten()
+            .collect();
+        Some(symbols.as_chunks::<16>().0.iter().any(|symbol| {
+            let strx = u32::from_le_bytes([symbol[0], symbol[1], symbol[2], symbol[3]]) as usize;
+            let name = strings.get(strx..).unwrap_or_default();
+            // A path ends at its NUL, or at an archive member's '('.
+            let path = &name[..(name.iter())
+                .position(|&byte| byte == 0 || byte == b'(')
+                .unwrap_or(name.len())];
+            matches!(symbol[4], N_SO | N_OSO)
+                && std::str::from_utf8(path).is_ok_and(|path| old.contains(path))
+        }))
+    };
+    names().unwrap_or(true)
+}
+
 /// Point the debug map at the renamed inputs. An `N_OSO` names each object
 /// by its absolute path, an archive's as `archive(member)`; an `N_SO` names
 /// an object without a DWARF source path by its name as given. A rename
