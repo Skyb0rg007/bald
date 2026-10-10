@@ -60,17 +60,26 @@ fn pcala_reaches(target: u64, p: u64) -> bool {
     )
 }
 
-/// Whether the high part just before `relas[next]` begins a 64-bit
-/// sequence, whose `kind` relocation against the same symbol supplies the
-/// upper 32 bits: the 20-bit high part is then truncated on purpose.
-#[inline]
+/// Whether the high part `relas[next - 1]` begins a 64-bit sequence, whose
+/// `kind` relocation against the same symbol supplies the upper 32 bits:
+/// the 20-bit high part is then truncated on purpose. A PC-relative
+/// sequence's `lu32i.d` is 8 bytes after its `pcalau12i` (the psABI
+/// computes it from `PC - 8`), whatever other relocations lie between; an
+/// absolute one's may be scheduled anywhere before the next sequence.
+#[inline(never)]
 fn extended(relas: &[Rela], next: usize, kind: u32, sym: u32) -> bool {
-    relas
-        .get(next..)
-        .unwrap_or_default()
-        .iter()
-        .take(6)
-        .any(|r| r.rtype() == kind && r.sym() == sym)
+    let rest = relas.get(next..).unwrap_or_default();
+    let ours = |r: &Rela| r.rtype() == kind && r.sym() == sym;
+    if kind == R_LARCH_ABS64_LO20 {
+        return rest
+            .iter()
+            .take_while(|r| !(r.rtype() == R_LARCH_ABS_HI20 && r.sym() == sym))
+            .any(ours);
+    }
+    let at = relas[next - 1].r_offset + 8;
+    rest.iter()
+        .take_while(|r| r.r_offset <= at)
+        .any(|r| r.r_offset == at && ours(r))
 }
 
 /// Whether a `pcalau12i` pair at `p` (its relocation just before

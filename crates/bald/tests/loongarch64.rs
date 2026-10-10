@@ -1359,6 +1359,41 @@ fn high_parts_out_of_reach_are_refused() {
             "--section-start=.fardata=0x200000000",
             None,
         ),
+        // The upper parts are found by where they are, not by how many
+        // relocations come between: other relocations at the same offsets
+        // and, for the absolute form, other instructions in between.
+        (
+            "pcala64_marked",
+            "pcalau12i $a0, %pc_hi20(fardata)\n\
+             .reloc ., R_LARCH_NONE\n.reloc ., R_LARCH_NONE\n.reloc ., R_LARCH_NONE\n\
+             .reloc ., R_LARCH_NONE\n.reloc ., R_LARCH_NONE\n.reloc ., R_LARCH_NONE\n\
+             addi.d $t0, $zero, %pc_lo12(fardata)\n\
+             lu32i.d $t0, %pc64_lo20(fardata)\nlu52i.d $t0, $t0, %pc64_hi12(fardata)\n\
+             add.d $a0, $a0, $t0"
+                .to_string(),
+            "--section-start=.fardata=0x200000000",
+            None,
+        ),
+        (
+            "abs64_apart",
+            format!(
+                "lu12i.w $a3, %abs_hi20(fardata)\n{}{abs_rest}",
+                "pcalau12i $a0, %pc_hi20(_start)\naddi.d $a0, $a0, %pc_lo12(_start)\n".repeat(4),
+                abs_rest = "ori $a3, $a3, %abs_lo12(fardata)\nlu32i.d $a3, %abs64_lo20(fardata)\n\
+                            lu52i.d $a3, $a3, %abs64_hi12(fardata)"
+            ),
+            "--section-start=.fardata=0x200000000",
+            None,
+        ),
+        // A `lu32i.d` that is not 8 bytes on does not extend the pair.
+        (
+            "pcala64_misplaced",
+            "pcalau12i $a0, %pc_hi20(fardata)\naddi.d $t0, $zero, %pc_lo12(fardata)\nnop\n\
+             lu32i.d $t0, %pc64_lo20(fardata)\nlu52i.d $t0, $t0, %pc64_hi12(fardata)"
+                .to_string(),
+            "--section-start=.fardata=0x200000000",
+            Some("R_LARCH_PCALA_HI20"),
+        ),
         (
             "got",
             "pcalau12i $a1, %got_pc_hi20(fardata)\nld.d $a1, $a1, %got_pc_lo12(fardata)"
