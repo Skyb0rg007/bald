@@ -1004,9 +1004,12 @@ ones, from COFF objects, import libraries and static archives.
   as in GNU ld (`--high-entropy-va` implies `--dynamicbase`, which implies
   the relocation section; `--disable-reloc-section` drops an executable's
   `.reloc` and clears both). `--insert-timestamp` stamps the image with
-  `SOURCE_DATE_EPOCH` or the current time; bald's default, unlike GNU ld's,
-  stays zero (`--no-insert-timestamp`) for reproducible links. `--pdb=`
-  with no name writes `<output>.pdb`. `--base-file FILE` writes the RVAs
+  `SOURCE_DATE_EPOCH`, read as GNU ld's strtoll does (a non-numeric value
+  is 0), or the current time; bald's default, unlike GNU ld's, stays zero
+  (`--no-insert-timestamp`) for reproducible links. `--pdb=` with no name
+  writes the output's base name with `.pdb` in the working directory and
+  records just that name, as GNU ld does; lld-link's empty `/pdb:` is its
+  default name beside the output. `--base-file FILE` writes the RVAs
   of `.reloc`'s entries as 64-bit words in address order (GNU ld also
   lists debug sections' absolute relocations). `--base_file`, the spelling
   GNU ld's `--help` shows, is rejected as GNU ld rejects it. `--compat-implib` is

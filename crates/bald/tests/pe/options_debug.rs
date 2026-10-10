@@ -808,6 +808,73 @@ fn pdb_public_function_flags_follow_each_linker() {
     }
 }
 
+/// An unnamed PDB: GNU ld's `--pdb=` writes the output's base name with
+/// `.pdb` in the working directory and records just that name; lld-link's
+/// `/pdb:` is its default, beside the output.
+#[test]
+fn unnamed_pdbs_follow_each_linker() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        "x86_64-w64-mingw32",
+        "m.c",
+        "int start(void){ return 0; }\n",
+        &[],
+    );
+    fs::create_dir(t.path("sub")).unwrap();
+    let record = |image: &Path| -> String {
+        let debug = readobj(&["--coff-debug-directory"], image);
+        let line = debug.lines().find(|line| line.contains("PDBFileName"));
+        line.unwrap_or_else(|| panic!("{debug}")).trim().to_owned()
+    };
+    run(bald("start", Path::new("sub/a.b.exe"))
+        .current_dir(t.dir.path())
+        .args(["-m", "i386pep", "--pdb="])
+        .arg(&object));
+    assert!(t.path("a.b.pdb").exists());
+    assert!(!t.path("sub/a.b.pdb").exists());
+    assert_eq!(record(&t.path("sub/a.b.exe")), "PDBFileName: a.b.pdb");
+    run(bald_as_lld_link(t.dir.path())
+        .current_dir(t.dir.path())
+        .args(["/entry:start", "/subsystem:console", "/debug", "/pdb:"])
+        .args(["/out:sub/l.exe"])
+        .arg(&object));
+    assert!(t.path("sub/l.pdb").exists());
+}
+
+/// GNU ld reads `SOURCE_DATE_EPOCH` for `--insert-timestamp` with strtoll:
+/// leading digits count, and a value without any is 0.
+#[test]
+fn insert_timestamp_reads_source_date_epoch_as_gnu_ld() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        "x86_64-w64-mingw32",
+        "m.c",
+        "int start(void){ return 0; }\n",
+        &[],
+    );
+    for (epoch, stamp) in [("abc", "(0x0)"), ("42abc", "(0x2A)")] {
+        let image = t.path("t.exe");
+        run(bald("start", &image)
+            .args(["-m", "i386pep", "--insert-timestamp"])
+            .arg(&object)
+            .env("SOURCE_DATE_EPOCH", epoch));
+        let header = readobj(&["--file-headers"], &image);
+        let line = header.lines().find(|line| line.contains("TimeDateStamp"));
+        assert!(
+            line.is_some_and(|line| line.ends_with(stamp)),
+            "{epoch}: {header}"
+        );
+    }
+}
+
 #[test]
 fn pdb_indexes_only_the_selected_comdat_function() {
     if !tools() {

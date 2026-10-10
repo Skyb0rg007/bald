@@ -44,7 +44,14 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>, diagnostics: &Diagnostics) 
         }
         "libpath" => state.input.lib_dirs.push(required()?.into()),
         "implib" => state.pe.out_implib = Some(required()?.into()),
-        "pdb" => state.pe.pdb = Some(required()?.into()),
+        // lld-link: an empty `/pdb:` is the default name.
+        "pdb" => {
+            state.pe.pdb = Some(
+                value
+                    .ok_or_else(|| anyhow::anyhow!("{arg} requires a value"))?
+                    .into(),
+            );
+        }
         // GNU `-Map FILE` and ld64 `-map FILE` are not `/MAP` (see
         // SHARED_NAMES). `/MAP` writes the `/LLDMAP` format: link.exe's /MAP format (which
         // lld-link writes for it) is not implemented.

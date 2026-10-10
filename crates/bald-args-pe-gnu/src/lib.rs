@@ -148,21 +148,51 @@ pub fn header_switch(arg: &str, pe: &mut PeArgs) -> bool {
     true
 }
 
-/// The time to stamp: `SOURCE_DATE_EPOCH`, as GNU ld honours it, else now.
+/// The time to stamp: `SOURCE_DATE_EPOCH` as GNU ld reads it (strtoll,
+/// so a non-numeric value is 0), else now.
 fn now() -> u32 {
-    std::env::var("SOURCE_DATE_EPOCH")
-        .ok()
-        .and_then(|epoch| epoch.parse::<u64>().ok())
-        .unwrap_or_else(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_secs())
-        }) as u32
+    match std::env::var_os("SOURCE_DATE_EPOCH") {
+        Some(epoch) => strtoll(&epoch.to_string_lossy()) as u32,
+        None => std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs()) as u32,
+    }
+}
+
+/// C's `strtoll(text, NULL, 10)`: leading space, a sign and the digits
+/// that follow, saturating; 0 without digits.
+fn strtoll(text: &str) -> i64 {
+    let text = text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    let (negative, digits) = match text.as_bytes().first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    let mut value: i64 = 0;
+    for digit in digits.bytes().take_while(u8::is_ascii_digit) {
+        let digit = i64::from(digit - b'0');
+        value = if negative {
+            value.saturating_mul(10).saturating_sub(digit)
+        } else {
+            value.saturating_mul(10).saturating_add(digit)
+        };
+    }
+    value
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_date_epoch_reads_as_strtoll() {
+        assert_eq!(strtoll("1700000000"), 1_700_000_000);
+        assert_eq!(strtoll("  42abc"), 42);
+        assert_eq!(strtoll("abc"), 0);
+        assert_eq!(strtoll(""), 0);
+        assert_eq!(strtoll("-1"), -1);
+        assert_eq!(strtoll("99999999999999999999"), i64::MAX);
+    }
 
     #[test]
     fn one_dash_long_options_are_long_in_a_pe_emulation() {
