@@ -2,7 +2,27 @@
 
 use anyhow::{Context, Result, bail};
 
-use bald_macho::{MH_MAGIC_64, MachHeader64};
+use bald_macho::{LoadCommand, MH_MAGIC_64, MachHeader64};
+
+/// Validate the complete declared command table before reading any command
+/// payload. The returned prefix includes the header and ends at sizeofcmds.
+pub fn load_commands<'a>(data: &'a [u8], header: &MachHeader64) -> Result<&'a [u8]> {
+    let end = array_bounds(data, 32, header.sizeofcmds as usize, 1, "load commands")?;
+    let commands = &data[..end];
+    let mut offset = 32;
+    for _ in 0..header.ncmds {
+        let command: LoadCommand = read_at(commands, offset, "load command")?;
+        let size = command.cmdsize as usize;
+        if size < 8 || !size.is_multiple_of(8) {
+            bail!("bad 64-bit Mach-O load command size {size}");
+        }
+        offset = array_bounds(commands, offset, size, 1, "load command")?;
+    }
+    if offset != end {
+        bail!("Mach-O load command count does not cover sizeofcmds");
+    }
+    Ok(commands)
+}
 
 /// Read a fixed-size Pod struct at `off`, bounds-checked. A malformed object
 /// can point any load-command field anywhere, so every structured read from the

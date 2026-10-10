@@ -23,7 +23,7 @@ use bald_macho::{
     X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_TLV, name16,
 };
 use bald_macho_ids::{InputSectionId, SymbolId};
-use bald_macho_read::{array_bounds, is_macho, read_at, validate_string_table};
+use bald_macho_read::{array_bounds, is_macho, load_commands, read_at, validate_string_table};
 
 #[cfg(test)]
 use bald_macho::MH_MAGIC_64;
@@ -348,6 +348,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     let mut strtab_len = 0usize;
     let mut has_symtab = false;
 
+    let commands = load_commands(data, &hdr)?;
     let mut off = 32usize; // past the header
     for _ in 0..hdr.ncmds {
         if off + 8 > data.len() {
@@ -358,12 +359,14 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         if cmdsize < 8 || off + cmdsize > data.len() {
             bail!("{name}: bad load command size");
         }
+        let command = &commands[off..off + cmdsize];
         match lc.cmd {
             LC_SEGMENT_64 => {
-                let seg: SegmentCommand64 = read_at(data, off, "LC_SEGMENT_64")?;
+                let seg: SegmentCommand64 = read_at(command, 0, "LC_SEGMENT_64")?;
+                array_bounds(command, 72, seg.nsects as usize, 80, "section headers")?;
                 let mut so = off + 72;
                 for _ in 0..seg.nsects {
-                    let sc: Section64 = read_at(data, so, "Mach-O section header")?;
+                    let sc: Section64 = read_at(command, so - off, "Mach-O section header")?;
                     let nreloc = sc.nreloc as usize;
                     let ro = sc.reloff as usize;
                     array_bounds(data, ro, nreloc, 8, "relocations")?;
@@ -406,7 +409,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
             LC_LINKER_OPTION => {
                 // count, then that many NUL-terminated strings, padded to
                 // cmdsize. Bounds come from cmdsize, which was checked above.
-                let n = read_at::<u32>(data, off + 8, "LC_LINKER_OPTION count")? as usize;
+                let n = read_at::<u32>(command, 8, "LC_LINKER_OPTION count")? as usize;
                 if n > 64 {
                     bail!("{name}: LC_LINKER_OPTION contains too many arguments ({n})");
                 }
@@ -436,7 +439,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
             }
             LC_LINKER_OPTIMIZATION_HINT => {
                 let command: LinkeditDataCommand =
-                    read_at(data, off, "LC_LINKER_OPTIMIZATION_HINT")?;
+                    read_at(command, 0, "LC_LINKER_OPTIMIZATION_HINT")?;
                 let start = command.dataoff as usize;
                 let end = array_bounds(
                     data,
@@ -501,13 +504,16 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                 }
             }
             bald_macho::LC_DATA_IN_CODE => {
-                let start = read_at::<u32>(data, off + 8, "LC_DATA_IN_CODE offset")? as usize;
-                let size = read_at::<u32>(data, off + 12, "LC_DATA_IN_CODE size")? as usize;
+                let start = read_at::<u32>(command, 8, "LC_DATA_IN_CODE offset")? as usize;
+                let size = read_at::<u32>(command, 12, "LC_DATA_IN_CODE size")? as usize;
+                if !size.is_multiple_of(8) {
+                    bail!("{name}: partial data-in-code entry");
+                }
                 array_bounds(data, start, size / 8, 8, "data-in-code entries")?;
                 data_in_code = (start as u32, (size / 8) as u32);
             }
             LC_SYMTAB => {
-                let st: SymtabCommand = read_at(data, off, "LC_SYMTAB")?;
+                let st: SymtabCommand = read_at(command, 0, "LC_SYMTAB")?;
                 let nsyms = st.nsyms as usize;
                 let sy = st.symoff as usize;
                 array_bounds(data, sy, nsyms, 16, "symbol table")?;

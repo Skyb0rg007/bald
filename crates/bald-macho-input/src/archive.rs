@@ -5,7 +5,7 @@ use bald_error::{ErrorKind, ResultExt as _};
 use bald_macho::{
     LC_LINKER_OPTION, LC_SYMTAB, LoadCommand, MH_OBJECT, MachHeader64, Nlist64, SymtabCommand,
 };
-use bald_macho_read::{array_bounds, is_macho, read_at, validate_string_table};
+use bald_macho_read::{array_bounds, is_macho, load_commands, read_at, validate_string_table};
 
 pub struct ArchiveSymbols<'data> {
     pub defined: Vec<&'data [u8]>,
@@ -33,15 +33,16 @@ fn scan<'data>(name: &str, data: &'data [u8]) -> Result<Option<ArchiveSymbols<'d
             header.filetype
         );
     }
+    let commands = load_commands(data, &header)?;
     let mut symtab = None;
     let mut off = 32;
     for _ in 0..header.ncmds {
-        let command: LoadCommand = read_at(data, off, "load command")?;
+        let command: LoadCommand = read_at(commands, off, "load command")?;
         let size = command.cmdsize as usize;
         if size < 8 {
             bail!("{name}: bad load command size");
         }
-        let end = array_bounds(data, off, size, 1, "load command")?;
+        let end = array_bounds(commands, off, size, 1, "load command")?;
         match command.cmd {
             LC_LINKER_OPTION => return Ok(None),
             LC_SYMTAB => {
