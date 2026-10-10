@@ -1,0 +1,117 @@
+use super::*;
+use bald_input_name::NameHashContext;
+use bald_input_types::LoadedFile;
+
+/// Members resolved on demand, as small archive sets are, match the eager
+/// parallel resolution large ones take, --wrap renaming included.
+#[test]
+fn on_demand_member_resolution_matches_eager() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let meta = |name: &[u8]| GsymMeta {
+        len: name.len() as u32,
+        flags: 0,
+        h: name_hash(name),
+        c: name_confirm(keys, name),
+    };
+    let first_syms = [
+        LazySym::StrongDef(b"alpha"),
+        LazySym::StrongUndef(b"beta"),
+        LazySym::WeakUndef(b"gamma"),
+        LazySym::StrongUndef(b"wrapped"),
+    ];
+    let second_syms = [LazySym::StrongDef(b"beta"), LazySym::Def(b"__wrap_wrapped")];
+    let first_meta: Vec<GsymMeta> = [&b"alpha"[..], b"beta", b"gamma", b"wrapped"]
+        .iter()
+        .map(|name| meta(name))
+        .collect();
+    let second_meta: Vec<GsymMeta> = [&b"beta"[..], b"__wrap_wrapped"]
+        .iter()
+        .map(|name| meta(name))
+        .collect();
+    let files = [
+        LoadedFile::Lazy {
+            name: "a.a(first.o)",
+            data: &[],
+            syms: &first_syms,
+            meta: &first_meta,
+        },
+        LoadedFile::Lazy {
+            name: "a.a(second.o)",
+            data: &[],
+            syms: &second_syms,
+            meta: &second_meta,
+        },
+    ];
+    let lazy_metadata = [(&first_meta[..], 1), (&second_meta[..], 2)];
+    let table = build_lazy_table(keys, &files, &lazy_metadata);
+    let rename = |name: &[u8]| (name == b"wrapped").then_some(&b"__wrap_wrapped"[..]);
+    let resolver = || MemberResolver {
+        name_hash_keys: keys,
+        lazy_metadata: &lazy_metadata,
+        lazy: &table,
+        rename: &rename,
+        has_wrap: true,
+    };
+    let eager = resolve_eagerly(&files, resolver());
+    let on_demand = resolve_on_demand(&files, resolver());
+    // A handful of symbols is the on-demand route's territory.
+    assert!(resolve_lazy_members(&files, resolver()).on_demand.is_some());
+    let keys_of = |members: &[Option<EntryRef<'_>>]| -> Vec<Option<usize>> {
+        members
+            .iter()
+            .map(|entry| entry.map(EntryRef::key))
+            .collect()
+    };
+    for index in 0..files.len() {
+        assert_eq!(
+            keys_of(on_demand.member(index)),
+            keys_of(eager.member(index))
+        );
+    }
+    let first = keys_of(eager.member(0));
+    // The weak reference resolves to nothing; the wrapped one to its
+    // __wrap_ definition in the second member.
+    assert!(first[2].is_none());
+    assert_eq!(first[3], keys_of(eager.member(1))[1]);
+}
+
+#[test]
+fn route_filter_collisions_still_require_keyed_name_identity() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let mut first = [b'x'; 40];
+    let mut collision = first;
+    // Outside the beginning/middle/end words sampled by name_hash.
+    first[10] = b'a';
+    collision[10] = b'b';
+    let hash = name_hash(&first);
+    let confirm = name_confirm(keys, &first);
+    assert_eq!(hash, name_hash(&collision));
+    assert_ne!(confirm, name_confirm(keys, &collision));
+
+    let symbols = [LazySym::StrongDef(&first)];
+    let metadata = [GsymMeta {
+        len: first.len() as u32,
+        flags: 0,
+        h: hash,
+        c: confirm,
+    }];
+    let files = [LoadedFile::Lazy {
+        name: "archive(member)",
+        data: &[],
+        syms: &symbols,
+        meta: &metadata,
+    }];
+    let table = build_lazy_table(keys, &files, &[(&metadata, 1)]);
+    assert!(table.may_contain(hash));
+    let hit = table.find_name(keys, &first).unwrap();
+    raise_definition_state(hit.state, REAL_DEF);
+    let cached = table.find(hash, confirm, first.len()).unwrap();
+    assert_eq!(
+        cached.state.load(std::sync::atomic::Ordering::Relaxed),
+        REAL_DEF
+    );
+    assert!(table.find_name(keys, &collision).is_none());
+    assert!(table.find_name(keys, b"unrelated").is_none());
+}

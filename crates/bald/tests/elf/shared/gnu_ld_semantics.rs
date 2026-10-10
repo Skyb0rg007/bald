@@ -84,6 +84,112 @@ fn a_shared_librarys_undefined_reference_extracts_archive_members() {
 }
 
 #[test]
+fn a_shared_definition_read_before_a_reference_keeps_an_earlier_archive_out() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // GNU ld scans an archive only at its position, and lld lets a shared
+    // definition replace an archive's lazy one: a reference read after the
+    // library binds to it. A versioned need of a library (`helper@V1`) asks
+    // for a versioned definition, so it extracts no plain archive member.
+    // (GNU ld drops an unneeded --as-needed library's definitions, so the
+    // libraries here are linked unconditionally.)
+    let t = TestDir::new();
+    write(&t, "v.map", "V1 { global: helper; local: *; };\n");
+    write(&t, "dso.c", "int helper(void) { return 1; }\n");
+    write(&t, "hp.c", "int helper(void) { return 2; }\n");
+    write(
+        &t,
+        "user.c",
+        "int helper(void);\nint lib_fn(void) { return helper(); }\n",
+    );
+    write(
+        &t,
+        "mn.c",
+        "#include <stdio.h>\nint helper(void);\nint main(void) { printf(\"%d\\n\", helper()); return 0; }\n",
+    );
+    write(
+        &t,
+        "mu.c",
+        "int lib_fn(void);\nint main(void) { return lib_fn(); }\n",
+    );
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &["-fPIC", "-c", "dso.c", "hp.c", "user.c", "mn.c", "mu.c"],
+    );
+    with_bald_in_dir(&t, "gcc", &["-shared", "dso.o", "-o", "libplain.so"]);
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &[
+            "-shared",
+            "dso.o",
+            "-Wl,--version-script=v.map",
+            "-o",
+            "libver.so",
+        ],
+    );
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &["-shared", "user.o", "./libver.so", "-o", "libuser.so"],
+    );
+    output_ok(
+        Command::new("ar")
+            .current_dir(t.dir.path())
+            .args(["rcs", "libhp.a", "hp.o"]),
+        "ar",
+    );
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &[
+            "-Wl,--no-as-needed",
+            "libhp.a",
+            "./libplain.so",
+            "mn.o",
+            "-o",
+            "after",
+        ],
+    );
+    assert_eq!(run_here(&t, "after"), "1\n");
+    // Read before the library, the reference still extracts the member.
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &[
+            "-Wl,--no-as-needed",
+            "mn.o",
+            "libhp.a",
+            "./libplain.so",
+            "-o",
+            "before",
+        ],
+    );
+    assert_eq!(run_here(&t, "before"), "2\n");
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &[
+            "mu.o",
+            "./libuser.so",
+            "libhp.a",
+            "./libver.so",
+            "-o",
+            "versioned",
+        ],
+    );
+    let symbols = readelf_stdout(&["--syms", "-W"], &t.path("versioned"));
+    assert!(
+        !symbols
+            .lines()
+            .any(|line| line.ends_with(" helper") && !line.contains(" UND ")),
+        "{symbols}"
+    );
+}
+
+#[test]
 fn function_pointers_in_data_stay_symbolic_so_protected_functions_compare_equal() {
     if !elf_x86_64_host() {
         return;

@@ -1179,6 +1179,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-prepopulate",
  "bald-performance-policy",
+ "bald-resolve-extract",
  "bald-timing",
 ]
 
@@ -7047,6 +7048,7 @@ dependencies = [
  "bald-resolve-lazy-table",
  "bald-resolve-types",
  "rayon",
+ "rustc-hash",
 ]
 
 [[package]]

@@ -28,7 +28,9 @@ use bald_input_scan::scan_lazy_symbols;
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
 use bald_lto::{GeneratedInputs, InputFdPolicy, LtoPlugin};
-use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF, LDPO_DYN, LDPO_EXEC, LDPO_PIE, LDPO_REL};
+use bald_lto_abi::{
+    LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPO_DYN, LDPO_EXEC, LDPO_PIE, LDPO_REL,
+};
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions};
 use bald_lto_wrap::redirect_wrapped_references;
 
@@ -543,6 +545,28 @@ pub struct RunOutput<'link> {
     pub raw_inputs: Vec<RawInput<'link>>,
     pub plugin: Option<LtoPlugin<'link>>,
     pub excluded_symbols: ExcludedLtoSymbols,
+    pub lto_objects: GeneratedObjects,
+}
+
+/// Where the plugin's objects joined the inputs, for the extraction pass.
+#[derive(Default)]
+pub struct GeneratedObjects {
+    pub start: usize,
+    pub count: usize,
+    /// The names the claimed IR referenced strongly.
+    pub references: Vec<String>,
+}
+
+/// The names claimed IR references strongly, once each. References codegen
+/// adds later, such as library calls, are not among them.
+fn strong_references(claimed: &[ClaimedFile<'_>]) -> Vec<String> {
+    let mut seen = FxHashSet::default();
+    claimed
+        .iter()
+        .flat_map(|file| &file.symbols)
+        .filter(|symbol| symbol.kind == LDPK_UNDEF && seen.insert(symbol.name.as_slice()))
+        .map(|symbol| String::from_utf8_lossy(&symbol.name).into_owned())
+        .collect()
 }
 
 /// Run LTO over the expanded inputs. Returns the rewritten input list and,
@@ -575,6 +599,7 @@ pub fn run<'link: 'options, 'options>(
             raw_inputs: raw,
             plugin: None,
             excluded_symbols: ExcludedLtoSymbols::default(),
+            lto_objects: GeneratedObjects::default(),
         });
     }
     let setup = load_plugin(&raw, options.plugin, options.symbols.wrap)?;
@@ -611,9 +636,11 @@ pub fn run<'link: 'options, 'options>(
             raw_inputs: kept,
             plugin: None,
             excluded_symbols: ExcludedLtoSymbols::default(),
+            lto_objects: GeneratedObjects::default(),
         });
     }
 
+    let lto_references = strong_references(&claimed);
     let resolutions = build_resolutions(
         &claimed,
         &native,
@@ -642,6 +669,7 @@ pub fn run<'link: 'options, 'options>(
         },
         gcc_wrapper.as_mut(),
     )?;
+    let generated_count = generated.objects.len();
     drop(gcc_wrapper);
     drop(resolution_file);
     let out = integrate_generated(
@@ -667,6 +695,11 @@ pub fn run<'link: 'options, 'options>(
         raw_inputs: out,
         plugin: Some(plugin),
         excluded_symbols,
+        lto_objects: GeneratedObjects {
+            start: generated_at,
+            count: generated_count,
+            references: lto_references,
+        },
     })
 }
 

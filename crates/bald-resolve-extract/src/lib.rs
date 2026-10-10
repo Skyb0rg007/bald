@@ -8,6 +8,26 @@ use bald_input_types::{LoadedFile, ObjectFile, RawInput};
 
 use bald_resolve_extract_types::WhyExtract;
 
+/// The names extraction starts from besides the inputs' own references.
+#[derive(Clone, Copy, Default)]
+pub struct Roots<'a> {
+    /// `-u` and the other command-line roots.
+    pub undefined: &'a [String],
+    pub wrap: &'a [String],
+    pub lto: LtoObjects<'a>,
+}
+
+/// The objects an LTO plugin compiled, among the inputs.
+#[derive(Clone, Copy, Default)]
+pub struct LtoObjects<'a> {
+    /// The index of the first, and how many there are.
+    pub start: usize,
+    pub count: usize,
+    /// The names the IR referenced before codegen. A reference to any other
+    /// name was added by codegen and is read after every input.
+    pub references: &'a [String],
+}
+
 /// Select archive members before the linker plugin is loaded. IR without a
 /// readable symbol summary retains the conservative fallback.
 pub fn select_live_raw<'link>(
@@ -22,8 +42,13 @@ pub fn select_live_raw<'link>(
     {
         return Ok(None);
     }
+    let roots = Roots {
+        undefined,
+        wrap,
+        lto: LtoObjects::default(),
+    };
     Ok(Some(engine::select_live_inputs(
-        storage, files, undefined, wrap, None, None, None,
+        storage, files, roots, None, None, None,
     )?))
 }
 
@@ -32,14 +57,13 @@ pub fn select_live_raw<'link>(
 pub fn select_live_raw_pipelined<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[RawInput<'link>],
-    undefined: &[String],
-    wrap: &[String],
+    roots: Roots<'_>,
     pre: Option<&PreParsed<'link>>,
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Result<Vec<bool>> {
     debug_assert!(!files.iter().any(|file| matches!(file, RawInput::Lto(_))));
-    engine::select_live_inputs(storage, files, undefined, wrap, pre, on_parsed, why)
+    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why)
 }
 
 /// Select materialized archive members and optionally overlap full parsing of
@@ -47,11 +71,10 @@ pub fn select_live_raw_pipelined<'link>(
 pub fn select_live_pipelined<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[LoadedFile<'link>],
-    undefined: &[String],
-    wrap: &[String],
+    roots: Roots<'_>,
     pre: Option<&PreParsed<'link>>,
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Result<Vec<bool>> {
-    engine::select_live_inputs(storage, files, undefined, wrap, pre, on_parsed, why)
+    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why)
 }

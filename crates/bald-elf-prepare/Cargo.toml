@@ -18,6 +18,7 @@ bald-input-load = { path = "../bald-input-load" }
 bald-input-materialize = { path = "../bald-input-materialize" }
 bald-input-types = { path = "../bald-input-types" }
 bald-link-lto = { path = "../bald-link-lto" }
+bald-resolve-extract = { path = "../bald-resolve-extract" }
 bald-output-io = { path = "../bald-output-io" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-timing = { path = "../bald-timing" }

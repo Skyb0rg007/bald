@@ -283,6 +283,89 @@ fn lld_style_lto_options_drive_the_llvm_plugin_bald_finds_itself() {
 }
 
 #[test]
+fn library_calls_lto_adds_bind_to_shared_libraries_like_ir_references_do_not() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !clang_llvmgold_available() {
+        eprintln!("skipping: clang + LLVMgold.so not available");
+        return;
+    }
+    // Codegen turns the loop into a memset call. Like GNU ld and lld, that
+    // new reference binds to libc.so, read before the plugin's objects,
+    // not to an earlier archive's memset. The IR's own reference to greet
+    // still extracts the archive member ahead of the library defining it.
+    let t = TestDir::new();
+    let bdir = bald_as_ld(&t);
+    let main = compile_with(
+        &t,
+        "clang",
+        &["-O2", "-flto"],
+        "main.c",
+        "#include <stdio.h>\nchar buf[4096];\nint greet(void);\n\
+         __attribute__((noinline)) void clear(char *p, int n) { for (int i = 0; i < n; i++) p[i] = 0; }\n\
+         int main(int argc, char **argv) { clear(buf, 1000 + argc); printf(\"done %d %d\\n\", buf[5], greet()); return 0; }\n",
+    );
+    let mem = compile_with(
+        &t,
+        "clang",
+        &["-O2", "-fno-builtin"],
+        "mem.c",
+        "#include <stddef.h>\n#include <unistd.h>\n\
+         void *memset(void *d, int c, size_t n) { write(1, \"MYMEMSET\\n\", 9); \
+         unsigned char *p = d; while (n--) *p++ = (unsigned char)c; return d; }\n",
+    );
+    let archive_greet = compile_with(
+        &t,
+        "clang",
+        &["-O2"],
+        "ga.c",
+        "int greet(void) { return 2; }\n",
+    );
+    let shared_greet = compile_with(
+        &t,
+        "clang",
+        &["-O2", "-fPIC"],
+        "gs.c",
+        "int greet(void) { return 1; }\n",
+    );
+    for (archive, member) in [("libmem.a", &mem), ("libgreet.a", &archive_greet)] {
+        output_ok(
+            Command::new("ar")
+                .arg("crs")
+                .arg(t.path(archive))
+                .arg(member),
+            "ar",
+        );
+    }
+    output_ok(
+        Command::new("clang")
+            .args(["-shared", "-o"])
+            .arg(t.path("libgreet.so"))
+            .arg(&shared_greet),
+        "shared greet",
+    );
+    let exe = t.path("libcall.out");
+    output_ok(
+        with_bald("clang", &t)
+            .arg(format!("-fuse-ld={}", bdir.join("ld").display()))
+            .args(["-O2", "-flto", "-o"])
+            .arg(&exe)
+            .arg(&main)
+            .arg(t.path("libmem.a"))
+            .arg(t.path("libgreet.a"))
+            .arg(t.path("libgreet.so")),
+        "clang LTO link",
+    );
+    let res = Command::new(&exe)
+        .env("LD_LIBRARY_PATH", t.dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&res.stdout), "done 0 2\n");
+}
+
+#[test]
 fn lto_objects_take_the_first_ir_files_place_in_constructor_order() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");

@@ -46,6 +46,7 @@ pub fn prepare_link_expanded<'link>(
         raw_inputs: raw,
         plugin: lto,
         excluded_symbols: excluded_lto_symbols,
+        lto_objects,
     } = lto::run(
         input_context,
         raw,
@@ -103,6 +104,11 @@ pub fn prepare_link_expanded<'link>(
             extract_only: &extract_only,
             undefined_glob: &args.elf.dynamic.undefined_glob,
             wrap: &args.elf.dynamic.wrap,
+            lto: bald_resolve_extract::LtoObjects {
+                start: lto_objects.start,
+                count: lto_objects.count,
+                references: &lto_objects.references,
+            },
         },
         reports: ExtractionReports {
             why_extract: args.elf.diagnostics.why_extract.as_deref(),

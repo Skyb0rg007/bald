@@ -34,6 +34,7 @@ pub struct Roots<'a> {
     /// entry and what `--defsym` and script expressions read.
     pub extract_only: &'a [String],
     pub wrap: &'a [String],
+    pub lto: resolve::LtoObjects<'a>,
 }
 
 #[derive(Clone, Copy)]
@@ -55,8 +56,7 @@ trait ArchivePopulation<'link>: Sized + Sync {
     fn select_live(
         &self,
         storage: &'link LinkStorage,
-        undefined: &[String],
-        wrap: &[String],
+        roots: resolve::Roots<'_>,
         pre: Option<&PreParsed<'link>>,
         on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
         why: Option<&mut Vec<WhyExtract<'link>>>,
@@ -108,13 +108,12 @@ impl<'link> ArchivePopulation<'link> for RawArchivePopulation<'link> {
     fn select_live(
         &self,
         storage: &'link LinkStorage,
-        undefined: &[String],
-        wrap: &[String],
+        roots: resolve::Roots<'_>,
         pre: Option<&PreParsed<'link>>,
         on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
         why: Option<&mut Vec<WhyExtract<'link>>>,
     ) -> Result<Vec<bool>> {
-        resolve::select_live_raw_pipelined(storage, &self.0, undefined, wrap, pre, on_parsed, why)
+        resolve::select_live_raw_pipelined(storage, &self.0, roots, pre, on_parsed, why)
     }
 
     fn materialize(
@@ -164,13 +163,12 @@ impl<'link> ArchivePopulation<'link> for LoadedArchivePopulation<'link> {
     fn select_live(
         &self,
         storage: &'link LinkStorage,
-        undefined: &[String],
-        wrap: &[String],
+        roots: resolve::Roots<'_>,
         pre: Option<&PreParsed<'link>>,
         on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
         why: Option<&mut Vec<WhyExtract<'link>>>,
     ) -> Result<Vec<bool>> {
-        resolve::select_live_pipelined(storage, &self.0, undefined, wrap, pre, on_parsed, why)
+        resolve::select_live_pipelined(storage, &self.0, roots, pre, on_parsed, why)
     }
 
     fn materialize(
@@ -251,8 +249,11 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     let mut select = || {
         population.select_live(
             storage,
-            &roots,
-            options.roots.wrap,
+            resolve::Roots {
+                undefined: &roots,
+                wrap: options.roots.wrap,
+                lto: options.roots.lto,
+            },
             pre.as_ref(),
             (merge_pipeline.is_some() || gc_pipeline.is_some())
                 .then_some(&analyze as &(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)),

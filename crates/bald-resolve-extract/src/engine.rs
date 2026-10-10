@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use rayon::prelude::*;
 use std::cell::Cell;
 
+use bald_dynamic::{DsoRef, DsoRefKind};
 use bald_elf::STB_WEAK;
 use bald_elf_abi::Sym;
 use bald_input_materialize::PreParsed;
@@ -12,8 +13,11 @@ use bald_resolve_lazy_table::{
 };
 use bald_resolve_types::{name_confirm, name_hash};
 
+use crate::{LtoObjects, Roots};
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::ops::Range;
 
 use bald_resolve_extract_drain::{
     COMMON_DEF, Cause, DrainState, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF,
@@ -45,6 +49,40 @@ struct FileSeed<'link, 'table> {
     queue: Vec<QueueEntry<'table>>,
     /// Lockstep with `queue`, and populated only under --why-extract.
     names: Vec<&'link [u8]>,
+    /// Entries this shared library defines after their first archive
+    /// provider; see [`DsoShadows`].
+    shadows: Vec<EntryRef<'table>>,
+}
+
+/// Where a shared library defines a name after an archive that provides it.
+/// GNU ld scans an archive only at its position, and lld lets the shared
+/// definition replace the lazy one: either way a reference read after the
+/// library binds to it rather than extracting the earlier member. Keyed by
+/// table entry, valued by the first such library's input index.
+#[derive(Default)]
+struct DsoShadows {
+    first: FxHashMap<usize, usize>,
+    /// The LTO plugin's objects. They sit where the first IR file did, but
+    /// a reference codegen added (a library call) is read after every
+    /// input, as GNU ld's rescan and lld read it.
+    lto_objects: Range<usize>,
+    /// Entries the IR referenced itself; those keep the objects' position.
+    lto_references: FxHashSet<usize>,
+}
+
+impl DsoShadows {
+    /// Whether a plain reference from input `file` binds to a shared library.
+    #[inline]
+    fn hides(&self, entry: &QueueEntry<'_>, file: usize) -> bool {
+        if self.first.is_empty() || entry.upgrade_common {
+            return false;
+        }
+        let key = entry.entry.key();
+        let Some(&library) = self.first.get(&key) else {
+            return false;
+        };
+        library < file || (self.lto_objects.contains(&file) && !self.lto_references.contains(&key))
+    }
 }
 
 struct Worklist<'link, 'table> {
@@ -63,8 +101,7 @@ struct Pipeline<'a, 'link> {
 pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[T],
-    undefined: &[String],
-    wrap: &[String],
+    roots: Roots<'_>,
     pre: Option<&PreParsed<'link>>,
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
@@ -84,6 +121,11 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     if live.iter().all(|is_live| *is_live) {
         return Ok(live);
     }
+    let Roots {
+        undefined,
+        wrap,
+        lto,
+    } = roots;
     let wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let lazy_metadata = collect_lazy_metadata(files, pre);
@@ -116,8 +158,10 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         !wrap_rename.is_empty(),
         want_why,
     );
+    let shadows = dso_shadows(name_hash_keys, &lazy, &file_seeds, &lto, &rename);
     merge_file_seeds(
         file_seeds,
+        &shadows,
         want_why,
         &mut worklist.queue,
         &mut worklist.causes,
@@ -275,12 +319,14 @@ where
                     collect_dso_definitions(name_hash_keys, dso, file_index, lazy, &mut seed);
                     // GNU ld extracts archive members for what a shared
                     // library needs defined, as for an object's references.
-                    for &name in &dso.strong_undefs {
-                        if let Some(target) = lazy.entry(
-                            name_hash(name),
-                            name_confirm(name_hash_keys, name),
-                            name.len(),
-                        ) {
+                    // A versioned need (`memset@GLIBC_2.2.5`) asks for another
+                    // library's definition, so neither GNU ld nor lld extracts
+                    // an archive's plain one for it.
+                    let strong = dso.refs.iter().filter(|reference| {
+                        matches!(reference.kind, DsoRefKind::Strong) && !reference.versioned
+                    });
+                    for &DsoRef { name, .. } in strong {
+                        if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
                             seed.queue.push(QueueEntry::new(target, false));
                             if want_why {
                                 seed.names.push(name);
@@ -452,17 +498,55 @@ fn collect_dso_definitions<'link, 'table>(
     seed: &mut FileSeed<'link, 'table>,
 ) {
     for name in dso.defs.keys() {
-        // A later DSO must not suppress an earlier archive's provider.
-        if let Some(target) = lazy.find_name(name_hash_keys, name)
-            && file_index < target.member.index()
-        {
-            seed.definitions.push(DefinitionSeed::new(target, REAL_DEF));
+        let Some(target) = lazy.entry_by_name(name_hash_keys, name) else {
+            continue;
+        };
+        // A later DSO does not suppress an earlier archive's provider, only
+        // the references that follow it. GNU ld drops an --as-needed
+        // library's definitions until something before it needs one, so
+        // only a library linked unconditionally does that.
+        if file_index < target.as_match().member.index() {
+            seed.definitions
+                .push(DefinitionSeed::new(target.as_match(), REAL_DEF));
+        } else if !dso.as_needed {
+            seed.shadows.push(target);
         }
     }
 }
 
+/// Gather the shared definitions that follow an archive provider.
+fn dso_shadows<'link, R>(
+    name_hash_keys: &NameHashKeys,
+    lazy: &LazyTable,
+    file_seeds: &[FileSeed<'link, '_>],
+    lto: &LtoObjects<'_>,
+    rename: &R,
+) -> DsoShadows
+where
+    R: Fn(&[u8]) -> Option<&'link [u8]>,
+{
+    let mut shadows = DsoShadows::default();
+    for (file_index, file) in file_seeds.iter().enumerate() {
+        for entry in &file.shadows {
+            shadows.first.entry(entry.key()).or_insert(file_index);
+        }
+    }
+    if shadows.first.is_empty() || lto.count == 0 {
+        return shadows;
+    }
+    shadows.lto_objects = lto.start..lto.start + lto.count;
+    for name in lto.references {
+        let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
+        if let Some(entry) = lazy.entry_by_name(name_hash_keys, name) {
+            shadows.lto_references.insert(entry.key());
+        }
+    }
+    shadows
+}
+
 fn merge_file_seeds<'link, 'table>(
     file_seeds: Vec<FileSeed<'link, 'table>>,
+    shadows: &DsoShadows,
     want_why: bool,
     queue: &mut Vec<QueueEntry<'table>>,
     causes: &mut Vec<Cause<'link>>,
@@ -480,7 +564,7 @@ fn merge_file_seeds<'link, 'table>(
         for (file_index, file) in file_seeds.iter().enumerate() {
             let referrer = WhyReferrer::File(FileId::from_usize_unchecked(file_index));
             for (symbol_index, entry) in file.queue.iter().enumerate() {
-                if keeps_seed(entry) {
+                if keeps_seed(entry) && !shadows.hides(entry, file_index) {
                     queue.push(*entry);
                     if want_why {
                         causes.push((file.names[symbol_index], referrer));
@@ -506,7 +590,7 @@ fn merge_file_seeds<'link, 'table>(
             let mut entries = Vec::new();
             let mut file_causes = Vec::new();
             for (symbol_index, entry) in file.queue.iter().enumerate() {
-                if keeps_seed(entry) {
+                if keeps_seed(entry) && !shadows.hides(entry, file_index) {
                     entries.push(*entry);
                     if want_why {
                         file_causes.push((file.names[symbol_index], referrer));
@@ -792,122 +876,5 @@ where
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use bald_input_name::NameHashContext;
-    use bald_input_types::LoadedFile;
-
-    /// Members resolved on demand, as small archive sets are, match the eager
-    /// parallel resolution large ones take, --wrap renaming included.
-    #[test]
-    fn on_demand_member_resolution_matches_eager() {
-        let context = NameHashContext::default();
-        let keys = context.keys();
-        let meta = |name: &[u8]| GsymMeta {
-            len: name.len() as u32,
-            flags: 0,
-            h: name_hash(name),
-            c: name_confirm(keys, name),
-        };
-        let first_syms = [
-            LazySym::StrongDef(b"alpha"),
-            LazySym::StrongUndef(b"beta"),
-            LazySym::WeakUndef(b"gamma"),
-            LazySym::StrongUndef(b"wrapped"),
-        ];
-        let second_syms = [LazySym::StrongDef(b"beta"), LazySym::Def(b"__wrap_wrapped")];
-        let first_meta: Vec<GsymMeta> = [&b"alpha"[..], b"beta", b"gamma", b"wrapped"]
-            .iter()
-            .map(|name| meta(name))
-            .collect();
-        let second_meta: Vec<GsymMeta> = [&b"beta"[..], b"__wrap_wrapped"]
-            .iter()
-            .map(|name| meta(name))
-            .collect();
-        let files = [
-            LoadedFile::Lazy {
-                name: "a.a(first.o)",
-                data: &[],
-                syms: &first_syms,
-                meta: &first_meta,
-            },
-            LoadedFile::Lazy {
-                name: "a.a(second.o)",
-                data: &[],
-                syms: &second_syms,
-                meta: &second_meta,
-            },
-        ];
-        let lazy_metadata = [(&first_meta[..], 1), (&second_meta[..], 2)];
-        let table = build_lazy_table(keys, &files, &lazy_metadata);
-        let rename = |name: &[u8]| (name == b"wrapped").then_some(&b"__wrap_wrapped"[..]);
-        let resolver = || MemberResolver {
-            name_hash_keys: keys,
-            lazy_metadata: &lazy_metadata,
-            lazy: &table,
-            rename: &rename,
-            has_wrap: true,
-        };
-        let eager = resolve_eagerly(&files, resolver());
-        let on_demand = resolve_on_demand(&files, resolver());
-        // A handful of symbols is the on-demand route's territory.
-        assert!(resolve_lazy_members(&files, resolver()).on_demand.is_some());
-        let keys_of = |members: &[Option<EntryRef<'_>>]| -> Vec<Option<usize>> {
-            members
-                .iter()
-                .map(|entry| entry.map(EntryRef::key))
-                .collect()
-        };
-        for index in 0..files.len() {
-            assert_eq!(
-                keys_of(on_demand.member(index)),
-                keys_of(eager.member(index))
-            );
-        }
-        let first = keys_of(eager.member(0));
-        // The weak reference resolves to nothing; the wrapped one to its
-        // __wrap_ definition in the second member.
-        assert!(first[2].is_none());
-        assert_eq!(first[3], keys_of(eager.member(1))[1]);
-    }
-
-    #[test]
-    fn route_filter_collisions_still_require_keyed_name_identity() {
-        let context = NameHashContext::default();
-        let keys = context.keys();
-        let mut first = [b'x'; 40];
-        let mut collision = first;
-        // Outside the beginning/middle/end words sampled by name_hash.
-        first[10] = b'a';
-        collision[10] = b'b';
-        let hash = name_hash(&first);
-        let confirm = name_confirm(keys, &first);
-        assert_eq!(hash, name_hash(&collision));
-        assert_ne!(confirm, name_confirm(keys, &collision));
-
-        let symbols = [LazySym::StrongDef(&first)];
-        let metadata = [GsymMeta {
-            len: first.len() as u32,
-            flags: 0,
-            h: hash,
-            c: confirm,
-        }];
-        let files = [LoadedFile::Lazy {
-            name: "archive(member)",
-            data: &[],
-            syms: &symbols,
-            meta: &metadata,
-        }];
-        let table = build_lazy_table(keys, &files, &[(&metadata, 1)]);
-        assert!(table.may_contain(hash));
-        let hit = table.find_name(keys, &first).unwrap();
-        raise_definition_state(hit.state, REAL_DEF);
-        let cached = table.find(hash, confirm, first.len()).unwrap();
-        assert_eq!(
-            cached.state.load(std::sync::atomic::Ordering::Relaxed),
-            REAL_DEF
-        );
-        assert!(table.find_name(keys, &collision).is_none());
-        assert!(table.find_name(keys, b"unrelated").is_none());
-    }
-}
+#[path = "../tests/support/engine.rs"]
+mod tests;

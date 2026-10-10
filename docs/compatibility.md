@@ -30,6 +30,13 @@ their own sections below.
   `ENTRY`, or `_start` for an executable under the built-in layout) and every
   symbol a `--defsym` or script expression reads extract members, as in GNU
   ld. `-L`/`-l` search, `--whole-archive`, `--exclude-libs`.
+- A shared library linked unconditionally (not under `--as-needed`) that
+  defines a name after an archive providing it keeps the member out for
+  references read after the library, which bind to it: GNU ld scans the
+  archive only at its position, and lld lets the shared definition replace
+  the lazy one. A reference read before the library still extracts the
+  member. A shared library's versioned undefined reference
+  (`memset@GLIBC_2.2.5`) extracts no archive member, as in GNU ld and lld.
 - `--start-lib`/`--end-lib` treat objects like archive members (rustc's rlib
   convention); `--whole-archive` overrides them.
 - `-b binary` embeds a data file with `_binary_<name>_start`/`_end`/`_size`
@@ -72,9 +79,9 @@ their own sections below.
   executables, `__preinit_array_start`/`end`, refused in a DSO); an implicit
   linker script's assignments define symbols; any
   power-of-two `-z max-page-size`; a command-line shared library's strong
-  undefined references extract archive members; on x86-64 an executable's
-  function pointer in writable data to an import stays a symbolic dynamic
-  relocation and a call gets a plain PLT entry (canonical PLT entries only
+  unversioned undefined references extract archive members; on x86-64 an
+  executable's function pointer in writable data to an import stays a
+  symbolic dynamic relocation and a call gets a plain PLT entry (canonical PLT entries only
   for address-taking code; on i386, AArch64, RISC-V, LoongArch, ARM, s390x,
   SPARC, m68k and SH-4 a writable pointer is symbolic too, as in lld, and holds
   only its addend on the REL targets even when the import also has a PLT
@@ -805,7 +812,11 @@ inputs without an available plugin are an error.
   file at its own position, as in GNU ld and lld.
 - The plugin's objects take the place of the first claimed IR file, as in GNU
   ld (lld appends them), so `.init_array` and other section contents follow
-  GNU ld's order.
+  GNU ld's order. References that code generation adds (library calls such
+  as `memset`) are read after every input, as GNU ld's rescan and lld read
+  them: they bind to a shared library defining the name rather than
+  extracting an earlier archive's member; the IR's own references extract
+  what they did before the plugin ran.
 - IR archive members are extracted like native ones, before the plugin runs:
   a member loads only if it defines a symbol still undefined (from `-u`,
   `--undefined-glob`, the entry, `--defsym` and script reads, or a loaded

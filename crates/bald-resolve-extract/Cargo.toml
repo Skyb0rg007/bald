@@ -10,6 +10,7 @@ bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 anyhow.workspace = true
 rayon.workspace = true
+rustc-hash.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
 bald-error = { path = "../bald-error" }
 bald-elf = { path = "../bald-elf" }
