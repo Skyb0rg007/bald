@@ -41,6 +41,26 @@ fn memory_limits(s: &mut Reader<'_>, unsupported: &str) -> Result<bool> {
     );
     Ok(memory64)
 }
+// Keep optional export checks out of the main parser's hot loops.
+#[inline(never)]
+fn validate_exports(o: &Object<'_>) -> Result<()> {
+    for (_, index) in &o.exports {
+        ensure!(
+            (*index as usize) < o.imports.len() + o.functions.len(),
+            "invalid exported function index"
+        );
+    }
+    // Most relocatable objects export nothing. Check names only when there
+    // can be a collision, leaving that common case allocation-free.
+    if o.exports.len() > 1 {
+        let mut names = hashbrown::HashSet::with_capacity(o.exports.len());
+        for (name, _) in &o.exports {
+            ensure!(names.insert(name), "duplicate export name {name}");
+        }
+    }
+    Ok(())
+}
+
 fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<Object<'a>> {
     let mut r = Reader::new(bytes);
     ensure!(
@@ -57,21 +77,26 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
     let mut data_count = None;
     let mut has_memory = false;
     let mut relocations = Vec::new();
-    let mut seen = [false; 14];
-    let mut previous_rank = 0;
+    let mut previous_rank = 0u8;
     while !r.done() {
         let id = r.byte()?;
         let bytes = r.blob()?;
         sections.push(id);
         let mut s = Reader::new(bytes);
-        ensure!((id as usize) < seen.len(), "unsupported section {id}");
+        ensure!(id < 14, "unsupported section {id}");
         if id != 0 {
-            ensure!(!seen[id as usize], "duplicate section {id}");
-            seen[id as usize] = true;
             // Tag and data-count sections precede globals and code despite
             // their later numeric IDs. Custom sections may occur anywhere.
-            let rank = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 11, 6][id as usize];
-            ensure!(rank > previous_rank, "section {id} is out of order");
+            let rank = [0u8, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 11, 6][id as usize];
+            if rank <= previous_rank {
+                // Order also rejects duplicates. Consult the existing section
+                // list only on failure to retain the precise diagnostic.
+                ensure!(
+                    !sections[..sections.len() - 1].contains(&id),
+                    "duplicate section {id}"
+                );
+                bail!("section {id} is out of order");
+            }
             previous_rank = rank;
         }
         match id {
@@ -388,19 +413,8 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         );
         o.type_info.function(ty)?;
     }
-    for (_, index) in &o.exports {
-        ensure!(
-            (*index as usize) < o.imports.len() + o.functions.len(),
-            "invalid exported function index"
-        );
-    }
-    // Most relocatable objects export nothing. Check names only when there
-    // can be a collision, leaving that common case allocation-free.
-    if o.exports.len() > 1 {
-        let mut names = hashbrown::HashSet::with_capacity(o.exports.len());
-        for (name, _) in &o.exports {
-            ensure!(names.insert(name), "duplicate export name {name}");
-        }
+    if !o.exports.is_empty() {
+        validate_exports(&o)?;
     }
     for ty in o
         .globals

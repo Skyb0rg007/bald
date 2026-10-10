@@ -18,11 +18,6 @@ fn invariant(message: impl Into<String>) -> Diagnostic {
 
 /// The offset past a NUL-terminated `text` placed at `offset`.
 fn after_string(offset: u64, text: &str) -> DiagnosticResult<u64> {
-    if text.is_empty() || text.as_bytes().contains(&0) {
-        return Err(malformed(
-            "PE export-table strings must be nonempty and NUL-free",
-        ));
-    }
     offset
         .checked_add(text.len() as u64 + 1)
         .ok_or_else(|| malformed("PE export-table layout overflows u64"))
@@ -71,8 +66,25 @@ pub struct Edata {
 /// through highest ordinal, followed by the lexically sorted name tables and
 /// their strings.
 pub fn plan(exports: &[Entry], dll_name: &str) -> bald_error::Result<Edata> {
-    plan_inner(exports, dll_name)
+    validate_strings(exports, dll_name)
+        .and_then(|()| plan_inner(exports, dll_name))
         .map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
+}
+
+// Validate borrowed source strings once, before the allocation/copy loops.
+#[inline(never)]
+fn validate_strings(exports: &[Entry], dll_name: &str) -> DiagnosticResult<()> {
+    let invalid = |text: &str| text.is_empty() || text.as_bytes().contains(&0);
+    if invalid(dll_name)
+        || exports
+            .iter()
+            .any(|entry| invalid(&entry.name) || entry.forwarder.as_deref().is_some_and(invalid))
+    {
+        return Err(malformed(
+            "PE export-table strings must be nonempty and NUL-free",
+        ));
+    }
+    Ok(())
 }
 
 fn plan_inner(exports: &[Entry], dll_name: &str) -> DiagnosticResult<Edata> {
@@ -89,10 +101,6 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> DiagnosticResult<Edata> {
     };
     let mut functions = vec![None; function_count];
     for entry in exports {
-        // Named strings are validated when their offsets are planned below.
-        if entry.noname {
-            after_string(0, &entry.name)?;
-        }
         let index = usize::from(entry.ordinal - base_ordinal);
         if functions[index].is_some() {
             return Err(malformed(format!(
