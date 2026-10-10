@@ -49,7 +49,11 @@ fn cputype_name(ct: i32) -> String {
 /// and x86_64h assumes instructions the baseline target may not have. Any
 /// other matching slice is taken only if the baseline one is absent.
 pub fn fat_slice<'a>(name: &str, data: &'a [u8], cputype: i32) -> Result<&'a [u8]> {
-    let is64 = be32(data, 0)? == FAT_MAGIC_64;
+    let is64 = match be32(data, 0)? {
+        FAT_MAGIC => false,
+        FAT_MAGIC_64 => true,
+        _ => bail!("{name}: invalid universal-file magic"),
+    };
     let nfat = be32(data, 4)? as usize;
     // A real universal file holds a handful of slices. The cap stops a corrupt
     // (or merely misidentified) header from spinning a huge loop before the
@@ -58,6 +62,9 @@ pub fn fat_slice<'a>(name: &str, data: &'a [u8], cputype: i32) -> Result<&'a [u8
         bail!("{name}: not a usable universal file ({nfat} slices claimed)");
     }
     let esize = if is64 { 32 } else { 20 };
+    let index_end = 8 + nfat * esize;
+    data.get(..index_end)
+        .with_context(|| format!("{name}: truncated universal architecture table"))?;
     let want_sub = match cputype {
         CPU_TYPE_ARM64 => CPU_SUBTYPE_ARM64_ALL,
         CPU_TYPE_X86_64 => CPU_SUBTYPE_X86_64_ALL,
@@ -77,6 +84,9 @@ pub fn fat_slice<'a>(name: &str, data: &'a [u8], cputype: i32) -> Result<&'a [u8
         present.push(cputype_name(ct));
         if ct != cputype {
             continue;
+        }
+        if off < index_end || size == 0 {
+            bail!("{name}: universal slice overlaps its index or is empty");
         }
         let end = bald_binary_read::array_end(data, off, size, 1)
             .with_context(|| "truncated universal slice")?;
@@ -274,5 +284,35 @@ mod fat_tests {
         let mut java = vec![0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 52];
         java.extend_from_slice(&[0u8; 64]);
         assert!(fat_slice("Foo.class", &java, CPU_TYPE_ARM64).is_err());
+    }
+    #[test]
+    fn selection_does_not_hide_a_truncated_architecture_table() {
+        let mut image = fat(false, &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, b"apple")]);
+        image[4..8].copy_from_slice(&64u32.to_be_bytes());
+        image.truncate(28);
+        image[16..20].copy_from_slice(&0u32.to_be_bytes());
+        assert!(fat_slice("short-index", &image, CPU_TYPE_ARM64).is_err());
+    }
+
+    #[test]
+    fn invalid_magic_is_rejected_even_with_a_matching_architecture() {
+        let mut image = fat(false, &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, b"apple")]);
+        image[..4].fill(0);
+        assert!(fat_slice("bad-magic", &image, CPU_TYPE_ARM64).is_err());
+    }
+
+    #[test]
+    fn slices_cannot_overlap_the_universal_header_or_index() {
+        for offset in [0u32, 8, 27] {
+            let mut image = fat(false, &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, b"apple")]);
+            image[16..20].copy_from_slice(&offset.to_be_bytes());
+            assert!(fat_slice("overlap", &image, CPU_TYPE_ARM64).is_err());
+        }
+    }
+
+    #[test]
+    fn an_empty_slice_is_not_a_usable_architecture() {
+        let image = fat(true, &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, b"")]);
+        assert!(fat_slice("empty", &image, CPU_TYPE_ARM64).is_err());
     }
 }
