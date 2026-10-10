@@ -417,6 +417,13 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("bald-wasm-patch-{name}-{}", std::process::id()));
         std::fs::write(&path, b"\0asm-old-bytes").unwrap();
+        // With the mode a full link creates it with, which a patch requires.
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            &path,
+            std::os::unix::fs::PermissionsExt::from_mode(bald_output_stage::output_mode(true)),
+        )
+        .unwrap();
         let identity = bald_input_cache_io::stat_path(&path).unwrap().1;
         (path, identity)
     }
@@ -427,7 +434,11 @@ mod tests {
         // A descriptor that refuses writes fails the patch partway.
         let file = std::fs::File::open(&path).unwrap();
         let writes = vec![(5, b"new".to_vec())];
-        assert!(write_staged(&path, file, &writes).is_err());
+        // Staged, then refused at the first write.
+        assert_eq!(
+            write_staged(&path, file, &writes),
+            Err(String::from("the output cannot be written"))
+        );
         // The output's storage was reused: no output, and no working file.
         assert!(!path.exists());
         let working = bald_output_stage::working_path_of(&path, std::process::id());
