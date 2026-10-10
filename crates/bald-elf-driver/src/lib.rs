@@ -716,12 +716,13 @@ fn cached_elf_relink(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>)
             FastVerdict::Full(FastRelinkMiss::GdbIndexChanged)
         }
         // A patch re-relocates changed sections, writing addends back into
-        // dynamic-relocation places, and cannot move a section that stopped
-        // being all zeros out of BSS. (riscv64's default is safe: the
-        // patcher relocates no riscv64 section at all.)
-        FastVerdict::Patch(_)
+        // dynamic-relocation places, cannot move a section that stopped being
+        // all zeros out of BSS, nor the emitted relocations past a resize.
+        // (riscv64's default is safe: it relocates no riscv64 section.)
+        FastVerdict::Patch(plan)
             if args.elf.layout.content.zero_to_bss
-                || args.elf.layout.content.apply_dynamic_relocs == Some(false) =>
+                || args.elf.layout.content.apply_dynamic_relocs == Some(false)
+                || (args.elf.optimization.emit_relocs && plan.output.resizes()) =>
         {
             FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
         }

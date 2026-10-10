@@ -1007,6 +1007,54 @@ msg: .byte 1
     assert_eq!(run(&exe).status.code(), Some(0x2a));
 }
 
+/// With `--emit-relocs` the output carries the input relocations at their
+/// output offsets: a resize in the slot moves those past it, which a patch
+/// does not rewrite, so the edit links in full and matches a scratch link.
+#[test]
+fn incremental_size_drift_with_emitted_relocs_links_in_full() {
+    if !x86_64_host() {
+        return;
+    }
+    const A: &str = r#"
+.section .text.value,"ax",@progbits
+.globl value
+value:
+    lea msg(%rip), %rsi
+    call helper2
+    movl $0x2a, %eax
+    ret
+.section .text.helper2,"ax",@progbits
+.globl helper2
+helper2:
+    ret
+.data
+msg: .byte 1
+"#;
+    let mut t = TestDir::new();
+    t.compile("a.s", A, &[]);
+    t.compile("start.s", FAST_START_ASM, &[]);
+    let args = ["--no-fork", "--incremental", "--emit-relocs", "--stats"];
+    let (_, out) = t.link(&args);
+    assert_success(&out);
+    t.obj(
+        "a.s",
+        &A.replace("value:\n", "value:\n    .fill 8, 1, 0x90\n"),
+        &[],
+    );
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, "full");
+    assert_eq!(run(&exe).status.code(), Some(0x2a));
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        link_image(
+            &t,
+            "scratch",
+            &["--no-fork", "--incremental", "--emit-relocs"],
+            &[]
+        )
+    );
+}
+
 #[test]
 fn incremental_c_function_edit_patches() {
     if !x86_64_host() {

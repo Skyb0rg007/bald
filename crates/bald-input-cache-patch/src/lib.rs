@@ -391,6 +391,13 @@ impl PatchPlan {
     pub fn changes_debug_sections(&self) -> bool {
         self.files.iter().any(|file| file.drifts(|_, debug| debug))
     }
+
+    /// Whether the plan resizes a section in its slot, which moves the
+    /// relocations past the resize that `--emit-relocs` wrote out.
+    pub fn resizes(&self) -> bool {
+        (self.files.iter().flat_map(|file| &file.secs))
+            .any(|section| matches!(section.mode, PatchMode::Resize { .. }))
+    }
 }
 
 /// One decoded input-note record during the fast-relink sweep.
