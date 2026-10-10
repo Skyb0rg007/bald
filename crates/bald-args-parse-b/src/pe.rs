@@ -216,7 +216,15 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
             pe.auto_import = false;
             pe.auto_import_disabled = true;
         }
-        "--enable-runtime-pseudo-reloc" => pe.runtime_pseudo_reloc = true,
+        // Version 2, the list format the MinGW-w64 runtime reads, is the
+        // only one written.
+        "--enable-runtime-pseudo-reloc" | "--enable-runtime-pseudo-reloc-v2" => {
+            pe.runtime_pseudo_reloc = true;
+        }
+        "--enable-runtime-pseudo-reloc-v1" => bail!(
+            "--enable-runtime-pseudo-reloc-v1 is not supported: bald writes version 2 \
+             pseudo-relocations only (--enable-runtime-pseudo-reloc-v2)"
+        ),
         "--enable-auto-image-base" => pe.auto_image_base = true,
         "--disable-auto-image-base" => pe.auto_image_base = false,
         "--disable-runtime-pseudo-reloc" => pe.runtime_pseudo_reloc = false,

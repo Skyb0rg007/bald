@@ -126,6 +126,24 @@ fn auto_import_table_preserves_addends_and_relative_bias() {
             "--enable-runtime-pseudo-reloc",
         ],
     ));
+    // Version 2, in either spelling, is the format written; version 1 is
+    // refused.
+    for v2 in [
+        "--enable-runtime-pseudo-reloc-v2",
+        "-enable-runtime-pseudo-reloc-v2",
+    ] {
+        run(&mut link(
+            &t,
+            &[&obj, &lib],
+            &["--disable-runtime-pseudo-reloc", v2],
+        ));
+    }
+    let v1 = run_err(&mut link(
+        &t,
+        &[&obj, &lib],
+        &["--enable-runtime-pseudo-reloc-v1"],
+    ));
+    assert!(v1.contains("-v1 is not supported"), "{v1}");
     run_err(&mut link(&t, &[&obj, &lib], &["--disable-auto-import"]));
 }
 

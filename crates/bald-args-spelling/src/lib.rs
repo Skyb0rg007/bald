@@ -100,6 +100,8 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         "enable-long-section-names",
         "enable-reloc-section",
         "enable-runtime-pseudo-reloc",
+        "enable-runtime-pseudo-reloc-v1",
+        "enable-runtime-pseudo-reloc-v2",
         "enable-stdcall-fixup",
         "exclude-all-symbols",
         "exclude-modules-for-implib",

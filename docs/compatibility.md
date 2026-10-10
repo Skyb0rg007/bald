@@ -1036,7 +1036,10 @@ ones, from COFF objects, import libraries and static archives.
   without `dllimport` and emits MinGW v2 runtime pseudo-relocations (pointer
   addends and x86-64 relative references). Programs with live fixups must
   link and call the MinGW CRT's `_pei386_runtime_relocator`.
-  `--disable-runtime-pseudo-reloc` rejects references that need it. ARM64
+  `--disable-runtime-pseudo-reloc` rejects references that need it;
+  `--enable-runtime-pseudo-reloc-v2` is the default format, and GNU ld's
+  i386 `--enable-runtime-pseudo-reloc-v1` (fixups the loader patches
+  through extra import descriptors) is refused. ARM64
   pointer fields work; split instruction relocations cannot be expressed in
   the MinGW protocol and are diagnosed (use `__declspec(dllimport)` or
   `.refptr` pointers). Auto-import links reuse unchanged outputs and rebuild
