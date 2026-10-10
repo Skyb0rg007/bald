@@ -1159,7 +1159,9 @@ writes a PDB and keeps the DWARF, `DWARF` keeps the DWARF and writes the
 symbol table, `SYMTAB` writes the symbol table, `NODWARF`/`NOSYMTAB` undo
 those, and `NONE` resets them all; `/PDB` without a PDB-writing `/DEBUG` is
 ignored. `DWARF` without a PDB still writes a CodeView debug directory
-entry, its record all zeros (no signature), as lld-link does. GNU ld's table also
+entry, its record all zeros (no signature), as lld-link does. Its symbol
+table, like lld-link's, lists the linker's own symbols (`__guard_*`, the
+pseudo-relocation list bounds) only where an input refers to them. GNU ld's table also
 lists section and file symbols; bald's does not.
 
 GNU-style links define the symbols GNU ld's PE script and emulation do:

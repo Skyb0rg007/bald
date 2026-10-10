@@ -450,6 +450,49 @@ fn last_debug_option_decides_pdb_dwarf_and_symbol_table() {
     assert!(!t.path("x.pdb").exists());
 }
 
+/// lld-link's /DEBUG:SYMTAB lists its input files' symbols: the linker's
+/// own (`__guard_*`, the pseudo-relocation list bounds) only where an input
+/// refers to one.
+#[test]
+fn debug_symtab_lists_linker_symbols_inputs_use() {
+    if !tools() || !has("llvm-nm") {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "s.c",
+        "extern char __guard_fids_count;\n\
+         char *volatile count = &__guard_fids_count;\n\
+         int main(void){ return count != 0 ? 42 : 0; }\n",
+        &[],
+    );
+    let names = |mut command: Command, out: &Path| {
+        run(command
+            .args([
+                "/nologo",
+                "/nodefaultlib",
+                "/entry:main",
+                "/subsystem:console",
+            ])
+            .arg("/debug:symtab")
+            .arg(format!("/out:{}", out.display()))
+            .arg(&object));
+        let mut names: Vec<String> = run(Command::new("llvm-nm").arg(out))
+            .lines()
+            .filter_map(|line| line.split_whitespace().last().map(str::to_owned))
+            .collect();
+        names.sort();
+        names
+    };
+    let bald = names(bald_as_lld_link(t.dir.path()), &t.path("b.exe"));
+    assert_eq!(bald, ["__guard_fids_count", "count", "main"], "{bald:?}");
+    if has("lld-link") {
+        assert_eq!(bald, names(Command::new("lld-link"), &t.path("l.exe")));
+    }
+}
+
 /// `#pragma comment(linker, ...)` /SUBSYSTEM, /STACK and /RELEASE replace
 /// the command line's (a subsystem version sets the OS version too), and
 /// /ENTRY applies unless the command line names one; empty /NODEFAULTLIB:

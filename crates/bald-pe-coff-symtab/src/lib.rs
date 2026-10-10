@@ -4,7 +4,9 @@
 //! (`/N` in a section header names offset N).
 
 use bald_coff::CoffObject;
-use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC};
+use bald_coff_types::{
+    IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL,
+};
 use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{Def, OutSec, Placement};
 use bald_pe_write_types::OutputSectionId;
@@ -30,6 +32,9 @@ pub struct Inputs<'a> {
     pub import_thunks: &'a FxHashMap<String, u64>,
     /// Whether to list symbols, or only hold long section names.
     pub symbols: bool,
+    /// lld-link's table: the linker's own symbols only where an input
+    /// refers to them (it lists the symbols of its input files).
+    pub referenced_only: bool,
 }
 
 /// Symbol records being written, with their string table.
@@ -164,6 +169,21 @@ fn symbols(inputs: &Inputs<'_>, table: &mut Table) {
     }
     // The rest in name order, for a reproducible table: (name, value,
     // section number, type).
+    let referenced: Option<FxHashSet<&[u8]>> = inputs.referenced_only.then(|| {
+        (inputs.objects.iter())
+            .flat_map(|object| {
+                (object.symbols.iter())
+                    // References, weak ones, and absolute definitions,
+                    // which resolve to the linker's values.
+                    .filter(|symbol| {
+                        symbol.section_number <= 0
+                            && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                            || symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                    })
+                    .map(|symbol| object.symbol_name(symbol))
+            })
+            .collect()
+    });
     let mut linker: Vec<(Vec<u8>, u64, i16, u16)> = Vec::new();
     let mut place = |name: Vec<u8>, rva: u64, out: Option<OutputSectionId>, kind: u16| {
         let in_out = out
@@ -202,6 +222,9 @@ fn symbols(inputs: &Inputs<'_>, table: &mut Table) {
         if !listed.contains(name) && !inputs.definitions.contains_key(name) {
             linker.push((name.to_vec(), value, IMAGE_SYM_ABSOLUTE, 0));
         }
+    }
+    if let Some(referenced) = &referenced {
+        linker.retain(|(name, ..)| referenced.contains(name.as_slice()));
     }
     linker.sort();
     linker.dedup_by(|a, b| a.0 == b.0);

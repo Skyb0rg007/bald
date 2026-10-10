@@ -366,6 +366,7 @@ fn link_output<'a>(
             import_slots: &import_addresses.slots,
             import_thunks: &import_addresses.thunks,
             symbols: opts.coff_symbols,
+            referenced_only: !opts.gnu_symbols,
         },
     );
     image::finish(&mut file, opts, &prepared, &symbols, &mut warnings);
