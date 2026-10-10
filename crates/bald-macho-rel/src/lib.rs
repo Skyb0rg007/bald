@@ -68,8 +68,8 @@ pub fn build(
     let live = reachability::plan(objects, arch, merged_globals.demoted());
     let mut layout = layout::plan(objects, &live)?;
     let SymbolPlan {
-        strtab,
-        syms,
+        mut strtab,
+        mut syms,
         sym_map,
     } = build_symbols(SymbolInputs {
         objects,
@@ -87,6 +87,13 @@ pub fn build(
         &mut layout.out,
         &layout.out_number,
         &sym_map,
+    )?;
+    bald_macho_rel_support::eh_frame::extern_eh_frame_pairs(
+        arch,
+        &mut layout.out,
+        &layout.out_number,
+        &mut syms,
+        &mut strtab,
     )?;
     build_output(OutputSpec {
         objects,

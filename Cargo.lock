@@ -4295,6 +4295,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-eh-frame-read",
  "bald-macho",
  "bald-macho-core",
  "bald-macho-debug",

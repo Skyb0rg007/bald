@@ -2,8 +2,8 @@
 
 use bald_test_support_macho::image::{le64, macho_sections, section};
 use bald_test_support_macho::macho::{
-    Md, assert_success, can_execute_macho, exit_code, have_tools, llvm_tool, native_sdk, nm_with,
-    run,
+    Md, assert_success, can_execute_macho, exit_code, have_ld64, have_tools, ld64, llvm_tool,
+    native_sdk, nm_with, objdump, run,
 };
 use std::{
     path::{Path, PathBuf},
@@ -567,4 +567,99 @@ fn r_emits_a_debug_map_so_the_result_stays_debuggable() {
         text.contains("dm_helper") && text.contains("dm1.c"),
         "the .dSYM built from the debug map has no line info for the original source"
     );
+}
+
+/// An x86-64 FDE's `pc_begin`, resolved in place by the assembler, becomes
+/// an extern SUBTRACTOR/UNSIGNED pair in `-r` output — subtrahend a local
+/// symbol at the FDE, minuend the function — as ld64 -r writes it: lld
+/// refuses a section-based SUBTRACTOR. Relinked, the FDEs cover the same
+/// functions as in a direct link, with lld and with bald.
+#[test]
+fn r_gives_x86_64_frame_pointers_extern_subtractor_pairs() {
+    if !have_tools() || !have_ld64() {
+        eprintln!("skipping: no cross toolchain or ld64.lld");
+        return;
+    }
+    let t = Md::new();
+    // `.cfi_escape` (DW_CFA_GNU_args_size) leaves compact unwind out: each
+    // function unwinds through its FDE.
+    let function = |name: &str, reg: &str, size: u32| {
+        format!(
+            ".globl {name}\n{name}:\n.cfi_startproc\npushq %{reg}\n.cfi_def_cfa_offset 16\n\
+             .cfi_offset %{reg}, -16\n.cfi_escape 0x2e, {size}\npopq %{reg}\nretq\n.cfi_endproc\n"
+        )
+    };
+    let text = ".section __TEXT,__text,regular,pure_instructions\n";
+    let a = t.compile(
+        &["clang", "-target", "x86_64-apple-macos12"],
+        "fa.s",
+        &format!(
+            "{text}{}{}.subsections_via_symbols\n",
+            function("_main", "rbx", 0x20),
+            function("_g", "r12", 0x30)
+        ),
+        &[],
+    );
+    let b = t.compile(
+        &["clang", "-target", "x86_64-apple-macos12"],
+        "fb.s",
+        &format!(
+            "{text}{}.subsections_via_symbols\n",
+            function("_f", "rbp", 0x10)
+        ),
+        &[],
+    );
+    let partial = t.link_to_ok("f.o", &[&a, &b], &["-r", "-arch", "x86_64"]);
+    let relocations = objdump(&["--macho", "-r"], &partial);
+    let subtractors: Vec<&str> = relocations
+        .lines()
+        .filter(|l| l.contains(" SUB "))
+        .collect();
+    assert_eq!(subtractors.len(), 3, "{relocations}");
+    assert!(
+        subtractors.iter().all(|l| l.contains("True   SUB")),
+        "{relocations}"
+    );
+    let fdes = |dylib: &Path| {
+        let dump = llvm_tool("llvm-dwarfdump")
+            .arg("--eh-frame")
+            .arg(dylib)
+            .output()
+            .unwrap();
+        let fdes: Vec<String> = String::from_utf8_lossy(&dump.stdout)
+            .lines()
+            .filter(|l| l.contains("FDE"))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(fdes.len(), 3, "{}", dylib.display());
+        fdes
+    };
+    let platform = [
+        "-arch",
+        "x86_64",
+        "-platform_version",
+        "macos",
+        "12.0",
+        "12.0",
+        "-dylib",
+    ];
+    let lld = |name: &str, inputs: &[&Path]| {
+        let out = t.path(name);
+        let output = Command::new(ld64())
+            .args(platform)
+            .args(inputs)
+            .arg("-o")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert_success(&output, "ld64.lld");
+        out
+    };
+    assert_eq!(
+        fdes(&lld("lr.dylib", &[&partial])),
+        fdes(&lld("ld.dylib", &[&a, &b]))
+    );
+    let relinked = t.link_to_ok("br.dylib", &[&partial], &platform);
+    let direct = t.link_to_ok("bd.dylib", &[&a, &b], &platform);
+    assert_eq!(fdes(&relinked), fdes(&direct));
 }

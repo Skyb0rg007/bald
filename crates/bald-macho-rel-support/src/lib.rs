@@ -1,5 +1,7 @@
 //! Support phases for Mach-O relocatable output.
 
+pub mod eh_frame;
+
 use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
