@@ -15,7 +15,7 @@ fuzz_target!(|data: &[u8]| {
                 if symbol.is_stab() || !symbol.is_ext() {
                     continue;
                 }
-                if symbol.is_defined_sect() || symbol.is_common() {
+                if symbol.is_defined_sect() || symbol.is_common() || symbol.is_absolute() {
                     defined.push(object.sym_name(symbol));
                 } else if symbol.is_undef() {
                     undefined.push(object.sym_name(symbol));

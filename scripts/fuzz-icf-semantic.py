@@ -126,6 +126,7 @@ def item_source(item, significant):
 
 def entry_source(items):
     lines = [
+        ".addrsig",
         '.section .text.entry,"ax",@progbits',
         ".globl _start",
         ".type _start, @function",
@@ -371,7 +372,9 @@ def link_and_partition(linker, output, mode, inputs, names, case, *, gold=False,
     if gold:
         args.append("--icf-iterations=16")
     if candidate:
-        args.append("--no-fork")
+        # Folded symbols are intentionally omitted unless emitted relocations
+        # need their names. Keep them so the partition oracle can inspect them.
+        args.extend(["--no-fork", "--emit-relocs"])
     result = run(
         [linker, *args, "-o", output, *inputs],
         cwd=case,
