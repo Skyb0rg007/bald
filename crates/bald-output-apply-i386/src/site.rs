@@ -75,7 +75,22 @@ pub fn apply_site(
         });
         // An import's plain PLT entry (calls only) is no address the word
         // could hold: the loader fills it, as the dynamic writer decided.
-        let symbol = layout.word_symbol(global, site.symbol);
+        let symbol = match global {
+            Some(_)
+                if site.symbol != 0
+                    && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC != 0 =>
+            {
+                match global {
+                    Some(g)
+                        if layout.global_flags[g.index()] & bald_reloc_scan::GF_BASE_REL == 0 =>
+                    {
+                        0
+                    }
+                    _ => site.symbol,
+                }
+            }
+            _ => site.symbol,
+        };
         layout.symbolic_word(obj, resolution, job, global, symbol)
     };
     let symbol = if symbolic {

@@ -4665,6 +4665,7 @@ dependencies = [
  "bald-output-apply-types",
  "bald-output-apply-util",
  "bald-reloc",
+ "bald-reloc-scan",
 ]
 
 [[package]]
