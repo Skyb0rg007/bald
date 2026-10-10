@@ -281,3 +281,70 @@ fn lld_style_lto_options_drive_the_llvm_plugin_bald_finds_itself() {
         "no ThinLTO cache entries"
     );
 }
+
+#[test]
+fn lto_objects_take_the_first_ir_files_place_in_constructor_order() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !clang_llvmgold_available() {
+        eprintln!("skipping: clang + LLVMgold.so not available");
+        return;
+    }
+    // GNU ld adds the plugin's objects where the first claimed file was, so
+    // its constructors run in that file's turn; lld appends them. Bald did
+    // either, depending on whether an IR definition tied a later native one.
+    let t = TestDir::new();
+    let bdir = bald_as_ld(&t);
+    let ctor = |name: &str| {
+        format!(
+            "#include <stdio.h>\n__attribute__((constructor)) static void c(void) {{ puts(\"{name}\"); }}\n"
+        )
+    };
+    let native = |name: &str, extra: &str| {
+        compile_with(
+            &t,
+            "clang",
+            &["-O2"],
+            &format!("{name}.c"),
+            &(ctor(name) + extra),
+        )
+    };
+    let n0 = native("n0", "");
+    let n2 = native("n2", "__attribute__((weak)) int x(void) { return 2; }\n");
+    let main = native(
+        "main",
+        "int x(void);\nint main(void) { printf(\"x=%d\\n\", x()); return 0; }\n",
+    );
+    for (name, extra, x) in [
+        (
+            "tie",
+            "__attribute__((weak)) int x(void) { return 1; }\n",
+            1,
+        ),
+        ("lone", "", 2),
+    ] {
+        let ir = compile_with(
+            &t,
+            "clang",
+            &["-O2", "-flto"],
+            &format!("{name}.c"),
+            &(ctor("ir") + extra),
+        );
+        let exe = t.path(&format!("{name}.out"));
+        output_ok(
+            with_bald("clang", &t)
+                .arg(format!("-fuse-ld={}", bdir.join("ld").display()))
+                .args(["-O2", "-flto", "-o"])
+                .arg(&exe)
+                .args([&n0, &ir, &n2, &main]),
+            "clang LTO link",
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&run(&exe).stdout),
+            format!("n0\nir\nn2\nmain\nx={x}\n"),
+            "{name}"
+        );
+    }
+}

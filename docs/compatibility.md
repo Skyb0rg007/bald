@@ -802,9 +802,10 @@ inputs without an available plugin are an error.
   preempts a strong IR one. Two strong definitions (IR/IR or IR/native) are
   a `duplicate symbol` error unless `--allow-multiple-definition` is given.
   On a weak/weak tie the first in command-line order wins, counting an IR
-  file at its own position, as in GNU ld and lld; when the IR copy wins that
-  way, the plugin's objects join the link just before the losing native
-  input instead of after every input.
+  file at its own position, as in GNU ld and lld.
+- The plugin's objects take the place of the first claimed IR file, as in GNU
+  ld (lld appends them), so `.init_array` and other section contents follow
+  GNU ld's order.
 - IR archive members are extracted like native ones, before the plugin runs:
   a member loads only if it defines a symbol still undefined (from `-u`,
   `--undefined-glob`, the entry, `--defsym` and script reads, or a loaded

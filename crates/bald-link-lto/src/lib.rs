@@ -626,15 +626,12 @@ pub fn run<'link: 'options, 'options>(
             dynamic_list: options.symbols.dynamic_list,
         },
     )?;
-    // The compiled objects follow every input unless an IR definition beat
-    // an equal native one by coming first: then they go just before that
-    // input, so the ordinary resolver, which keeps the first of equal
-    // definitions, makes the same choice.
-    let generated_at = resolutions
-        .first_outranked_native
-        .map_or(kept.len(), |position| {
-            kept_positions.partition_point(|&kept_position| kept_position < position)
-        });
+    // The compiled objects take the first claimed file's place, as in GNU
+    // ld (lld appends them). Their sections, constructors included, are
+    // then ordered as GNU ld orders them, and the ordinary resolver, which
+    // keeps the first of equal definitions, sees an IR definition that beat
+    // a later native one by coming first ahead of it.
+    let generated_at = kept_positions.partition_point(|&position| position < claimed[0].position);
     let generated = finish_plugin(
         &mut plugin,
         resolutions.values,

@@ -116,19 +116,12 @@ enum Winner {
     Ir(usize, usize),
 }
 
-/// Each defined name's winner, and where the earliest native definition an
-/// IR one beat on input order alone sits.
-struct Settled {
-    winners: FxHashMap<Vec<u8>, Winner>,
-    first_outranked_native: Option<usize>,
-}
-
 /// Pick each defined name's winner, reporting strong duplicates.
 fn settle(
     claimed: &[ClaimedFile<'_>],
     native: &NativeSymbols<'_>,
     options: ResolutionOptions<'_>,
-) -> Result<Settled> {
+) -> Result<FxHashMap<Vec<u8>, Winner>> {
     let symbol_name = |name: &[u8]| -> String {
         bald_args_diagnostics::symbol_name(name, options.demangle).into_owned()
     };
@@ -164,7 +157,6 @@ fn settle(
         }
     }
     let mut winners = FxHashMap::default();
-    let mut first_outranked_native: Option<usize> = None;
     for (name, (claim, index)) in best {
         let symbol = &claimed[claim].symbols[index];
         let rank = ir_rank(symbol).unwrap_or(0);
@@ -187,14 +179,7 @@ fn settle(
             if definition.rank != rank || rank == RANK_COMMON {
                 return definition.rank > rank;
             }
-            let native_first = definition.position < claimed[claim].position;
-            if !native_first {
-                first_outranked_native = Some(
-                    first_outranked_native
-                        .map_or(definition.position, |first| first.min(definition.position)),
-                );
-            }
-            native_first
+            definition.position < claimed[claim].position
         });
         let winner = if native_wins {
             Winner::Native
@@ -206,22 +191,14 @@ fn settle(
     if !errors.is_empty() {
         bail!("{}", errors.join("\n"));
     }
-    Ok(Settled {
-        winners,
-        first_outranked_native,
-    })
+    Ok(winners)
 }
 
-/// The plugin's answers, and where its objects must join the link.
+/// The plugin's answers.
 #[derive(Debug)]
 pub struct Resolutions {
     /// The LDPR_* answer for every claimed symbol, by plugin handle.
     pub values: Vec<(usize, Vec<c_int>)>,
-    /// The position of the first native input holding a definition that an
-    /// equal IR one beat by coming earlier. The ordinary resolver keeps the
-    /// first of equal definitions, so the compiled objects must precede it;
-    /// otherwise they can follow every input.
-    pub first_outranked_native: Option<usize>,
 }
 
 /// Answer the plugin's resolution query for every claimed symbol.
@@ -230,10 +207,7 @@ pub fn build_resolutions(
     native: &NativeSymbols<'_>,
     options: ResolutionOptions<'_>,
 ) -> Result<Resolutions> {
-    let Settled {
-        winners,
-        first_outranked_native,
-    } = settle(claimed, native, options)?;
+    let winners = settle(claimed, native, options)?;
     let values = claimed
         .iter()
         .enumerate()
@@ -247,10 +221,7 @@ pub fn build_resolutions(
             (file.handle, values)
         })
         .collect();
-    Ok(Resolutions {
-        values,
-        first_outranked_native,
-    })
+    Ok(Resolutions { values })
 }
 
 fn resolve_one(
@@ -436,13 +407,11 @@ mod tests {
         native.record(LazySym::Def(b"x"), "before.o", 0, true);
         let resolutions = build_resolutions(&claimed, &native, options()).unwrap();
         assert_eq!(resolutions.values[0].1, [LDPR_PREEMPTED_REG]);
-        assert_eq!(resolutions.first_outranked_native, None);
 
         let mut native = NativeSymbols::default();
         native.record(LazySym::Def(b"x"), "after.o", 2, true);
         native.record(LazySym::Def(b"x"), "later.o", 3, true);
         let resolutions = build_resolutions(&claimed, &native, options()).unwrap();
         assert_eq!(resolutions.values[0].1, [LDPR_PREVAILING_DEF]);
-        assert_eq!(resolutions.first_outranked_native, Some(2));
     }
 }
