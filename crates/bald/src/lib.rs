@@ -227,7 +227,7 @@ fn run(argv: &[&str], invocation: Invocation, color: bool) -> Result<Completion,
             if bald_driver_reports::uses_pe_only_options(&parsed) {
                 return Err(CliFailure::categorized(
                     ErrorKind::UnsupportedFeature,
-                    bald_driver_reports::pe_only_options_error(),
+                    bald_driver_reports::pe_only_options_error(&parsed),
                     1,
                 ));
             }
@@ -898,7 +898,7 @@ fn dispatch<'arg: 'link, 'link>(
         }
     }
     if bald_driver_reports::uses_pe_only_options(args) {
-        return Err(bald_driver_reports::pe_only_options_error());
+        return Err(bald_driver_reports::pe_only_options_error(args));
     }
     bald_elf_driver::link(
         input_context,

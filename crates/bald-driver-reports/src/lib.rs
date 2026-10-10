@@ -8,7 +8,8 @@ use bald_error::ErrorKind;
 use bald_output_io::OutputTransaction;
 
 pub fn uses_pe_only_options(args: &Args<'_>) -> bool {
-    args.pe.pdb.is_some()
+    args.pe.gnu_pe_option.is_some()
+        || args.pe.pdb.is_some()
         || (args.pe.out_implib.is_some() && !args.elf.linking.cmse_implib)
         || args.pe.output_def.is_some()
         || args.pe.export_all_symbols
@@ -16,7 +17,14 @@ pub fn uses_pe_only_options(args: &Args<'_>) -> bool {
         || !args.pe.definitions.is_empty()
 }
 
-pub fn pe_only_options_error() -> bald_error::Error {
+/// GNU ld's ELF emulations know no PE option: one is an unknown flag.
+pub fn pe_only_options_error(args: &Args<'_>) -> bald_error::Error {
+    if let Some(flag) = &args.pe.gnu_pe_option {
+        return bald_error::message(
+            ErrorKind::InvalidInvocation,
+            format!("unknown flag: {flag} (a PE/COFF option)"),
+        );
+    }
     bald_error::message(
         ErrorKind::UnsupportedFeature,
         "--pdb/--out-implib/--output-def/--export-all-symbols/--export and /DEF require a PE/COFF link",

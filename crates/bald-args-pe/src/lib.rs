@@ -112,6 +112,9 @@ pub struct PeArgs {
     pub exports: Vec<String>,
     /// Module-definition inputs named explicitly with `/DEF:<path>`.
     pub definitions: Vec<PathBuf>,
+    /// The first GNU ld PE-emulation option given (`--dynamicbase`), which
+    /// an ELF link refuses as GNU ld's ELF emulations do.
+    pub gnu_pe_option: Option<String>,
     /// None: the target's default (on for 64-bit images, off for i386).
     pub large_address_aware: Option<bool>,
     /// `-nostdlib`: suppress libraries requested by COFF `/DEFAULTLIB:`
@@ -210,6 +213,7 @@ impl Default for PeArgs {
             stdcall: bald_pe_write_types::StdcallExports::default(),
             auto_image_base: false,
             runtime_pseudo_reloc: true,
+            gnu_pe_option: None,
             lto_library: None,
             lto_adapter: None,
             lto_cache: None,

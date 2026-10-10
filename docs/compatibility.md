@@ -1105,7 +1105,9 @@ ones, from COFF objects, import libraries and static archives.
   files; `/MACHINE`, SDK `/LIBPATH` lookup, `/DEFAULTLIB`, `/INCLUDE`,
   `/ALTERNATENAME`.
 - GNU ld's PE options take one dash or two (`-Wl,-kill-at`,
-  `-enable-stdcall-fixup`), as ld's do.
+  `-enable-stdcall-fixup`), as ld's do. An ELF link refuses them
+  (`--dynamicbase`, `--heap`, `--pdb`, ...) as unknown flags, as GNU ld's
+  ELF emulations do; `--out-implib` stays its CMSE import library.
 - `--subsystem console|windows`.
 - `/FIXED` omits base relocations on x64. `/DYNAMICBASE:NO` keeps them but
   disables ASLR. ARM64 requires ASLR. `/NXCOMPAT:NO`, `/ALIGN`, `/FILEALIGN`

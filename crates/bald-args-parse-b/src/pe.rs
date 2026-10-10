@@ -5,6 +5,24 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     argv: &mut I,
     pe: &mut PeArgs,
 ) -> Result<bool> {
+    let handled = handle_option(arg, argv, pe)?;
+    // GNU ld's ELF emulations know none of these but the LTO options and
+    // `--out-implib` (its CMSE import library).
+    if handled
+        && pe.gnu_pe_option.is_none()
+        && !arg.starts_with("--lto-")
+        && !arg.starts_with("--out-implib")
+    {
+        pe.gnu_pe_option = Some(arg.split('=').next().unwrap_or(arg).to_owned());
+    }
+    Ok(handled)
+}
+
+fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
+    arg: &str,
+    argv: &mut I,
+    pe: &mut PeArgs,
+) -> Result<bool> {
     if bald_args_pe_gnu::header_switch(arg, pe) {
         return Ok(true);
     }

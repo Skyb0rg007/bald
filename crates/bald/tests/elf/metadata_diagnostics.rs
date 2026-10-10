@@ -741,6 +741,30 @@ fn no_documented_option_of_another_linker_is_an_unknown_flag() {
     assert!(checked > 100, "only {checked} options checked");
 }
 
+/// GNU ld's ELF emulations know none of its PE emulation's options: an
+/// ELF link refuses `--dynamicbase` and its kind by name.
+#[test]
+fn elf_links_refuse_pe_options() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let src = write_file(&t, "e.c", "int main(void) { return 0; }\n");
+    let obj = t.path("e.o");
+    output_ok(
+        Command::new("cc").args(["-c", "-o"]).arg(&obj).arg(&src),
+        "cc",
+    );
+    t.objects.push(obj);
+    for option in ["--dynamicbase", "--nxcompat", "--heap=4096", "--pdb=x.pdb"] {
+        let output = t.path("e");
+        let (_, out) = t.link(&[option, "-o", output.to_str().unwrap()]);
+        assert!(!out.status.success(), "{option}");
+        let flag = option.split('=').next().unwrap();
+        assert_stderr_has(&out, &format!("unknown flag: {flag}"));
+    }
+}
+
 /// `--no-gnu-unique` writes a unique symbol as an ordinary global: the
 /// once-only rule is what keeps a dlclosed library's static data alive, so
 /// dropping it is a request and never a default (GNU ld keeps them, and so
