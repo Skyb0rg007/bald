@@ -196,6 +196,9 @@ pub fn scan_prepare(
                 {
                     matches!(g.visibility(), 0 | 3)
                 }
+                // `--defsym name=value` (and `--just-symbols`) names a fixed
+                // address the library exports as SHN_ABS, as GNU ld does.
+                Definition::Absolute(_) => matches!(g.visibility(), 0 | 3),
                 // Linker-defined symbols (_GLOBAL_OFFSET_TABLE_, _end, …)
                 // are module-internal; real linkers keep them out of a
                 // shared library's exported dynsym.

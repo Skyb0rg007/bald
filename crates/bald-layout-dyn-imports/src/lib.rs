@@ -95,10 +95,12 @@ pub fn classify(
                             (symbol.sym_type(), symbol.st_size, false)
                         }
                         Definition::Common { size, .. } => (STT_OBJECT, size, false),
-                        // A script symbol a shared library exports is as
-                        // interposable as an object's: its GOT slot is the
+                        // A script or --defsym symbol a shared library
+                        // exports is as interposable as an object's: its GOT slot is the
                         // loader's to fill.
-                        Definition::LinkerDefined => (STT_NOTYPE, 0, false),
+                        Definition::LinkerDefined | Definition::Absolute(_) => {
+                            (STT_NOTYPE, 0, false)
+                        }
                         _ => return Ok(Outcome::Skip),
                     },
                 };

@@ -100,3 +100,47 @@ fn section_relative_script_symbols_are_relocated() {
     );
     assert_eq!(run_here(&t, &["pe"]), "1\n");
 }
+
+/// `--defsym name=value` in a shared library is exported as SHN_ABS, with a
+/// GLOB_DAT for the library's own GOT slot, so an executable linked against
+/// the library resolves it. GNU ld and lld both export it.
+#[test]
+fn defsym_absolute_is_exported_from_shared_library() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    std::fs::write(
+        t.path("l.c"),
+        "extern char absy[];\nchar *lib_abs(void) { return absy; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("m.c"),
+        "#include <stdio.h>\nextern char absy[];\nchar *lib_abs(void);\n\
+         int main(void) { printf(\"%d %d\\n\", absy == (char *)0x1234, lib_abs() == absy);\n\
+         return 0; }\n",
+    )
+    .unwrap();
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &[
+            "-O1",
+            "-fPIC",
+            "-shared",
+            "l.c",
+            "-Wl,--defsym=absy=0x1234",
+            "-o",
+            "libl.so",
+        ],
+    );
+    let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &t.path("libl.so"));
+    assert!(
+        (dynsym.lines()).any(|l| l.split_whitespace().nth(7) == Some("absy")
+            && l.split_whitespace().nth(6) == Some("ABS")),
+        "{dynsym}"
+    );
+    with_bald_in_dir(&t, "gcc", &["-O1", "-fPIC", "m.c", "-L.", "-ll", "-o", "m"]);
+    assert_eq!(run_here(&t, &["m"]), "1 1\n");
+}
