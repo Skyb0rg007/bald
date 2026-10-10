@@ -2,14 +2,14 @@ use crate::object::{Chunk, Comdat, Custom, Import, Object, Symbol};
 use anyhow::{Context, Result, bail, ensure};
 use bald_wasm_binary::binary::Reader;
 pub fn parse<'a>(name: String, bytes: &'a [u8]) -> Result<Object<'a>> {
-    parse_inner(name.clone(), bytes, false).with_context(|| name)
+    parse_checked(name.clone(), bytes, false).with_context(|| name)
 }
 pub fn parse_for_link<'a>(
     opts: &crate::Options,
     name: String,
     bytes: &'a [u8],
 ) -> Result<Object<'a>> {
-    parse_inner(name.clone(), bytes, opts.strip_all || opts.strip_debug).with_context(|| name)
+    parse_checked(name.clone(), bytes, opts.strip_all || opts.strip_debug).with_context(|| name)
 }
 /// Validate a memory type, returning whether it is 64-bit.
 fn memory_limits(s: &mut Reader<'_>, unsupported: &str) -> Result<bool> {
@@ -61,32 +61,29 @@ fn validate_exports(exports: &[(String, u32)], function_count: usize) -> Result<
     Ok(())
 }
 
-// A state for each accepted section: earlier ranks are forbidden. This
-// retains the original parser's stack-resident flag lookup without adding
-// a loop-carried rank or a call on the valid-input path.
-const BLOCKED: [[bool; 14]; 14] = {
+// Keep the decoder's loops unchanged; validate the borrowed section framing
+// and optional exports once the object has been decoded.
+fn parse_checked<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<Object<'a>> {
+    let object = parse_inner(name, bytes, strip_debug)?;
+    let mut r = Reader::new(&bytes[8..]);
+    let mut previous_rank = 0u8;
     const RANK: [u8; 14] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 11, 6];
-    let mut table = [[false; 14]; 14];
-    let mut i = 0;
-    while i < 14 {
-        let mut j = 0;
-        while j < 14 {
-            table[i][j] = RANK[j] <= RANK[i];
-            j += 1;
+    while !r.done() {
+        let id = r.byte()?;
+        r.blob()?;
+        if id != 0 {
+            let rank = RANK[id as usize];
+            ensure!(rank > previous_rank, "section {id} is out of order");
+            previous_rank = rank;
         }
-        i += 1;
     }
-    table
-};
-
-#[cold]
-#[inline(never)]
-fn section_order_error(sections: &[u8], id: u8) -> anyhow::Error {
-    if sections[..sections.len() - 1].contains(&id) {
-        anyhow::anyhow!("duplicate section {id}")
-    } else {
-        anyhow::anyhow!("section {id} is out of order")
+    if !object.exports.is_empty() {
+        validate_exports(
+            &object.exports,
+            object.imports.len() + object.functions.len(),
+        )?;
     }
+    Ok(object)
 }
 
 fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<Object<'a>> {
@@ -111,12 +108,10 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         let bytes = r.blob()?;
         sections.push(id);
         let mut s = Reader::new(bytes);
-        ensure!(id < 14, "unsupported section {id}");
+        ensure!((id as usize) < seen.len(), "unsupported section {id}");
         if id != 0 {
-            if seen[id as usize] {
-                return Err(section_order_error(&sections, id));
-            }
-            seen = BLOCKED[id as usize];
+            ensure!(!seen[id as usize], "duplicate section {id}");
+            seen[id as usize] = true;
         }
         match id {
             0 => {
@@ -431,9 +426,6 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
             "invalid function type index"
         );
         o.type_info.function(ty)?;
-    }
-    if !o.exports.is_empty() {
-        validate_exports(&o.exports, o.imports.len() + o.functions.len())?;
     }
     for ty in o
         .globals
