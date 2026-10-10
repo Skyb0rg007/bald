@@ -22,6 +22,11 @@ fn main() {
             "--crate-type=cdylib",
             "-Copt-level=2",
             "-Cpanic=abort",
+            // Optimize precompiled core too, removing its unused unwind
+            // personality reference from this runtime-free shared library.
+            "-Clto",
+            // Reject unresolved symbols rather than failing in the loader.
+            "-Clink-arg=-Wl,-z,defs",
             "--target",
         ])
         .arg(target)
