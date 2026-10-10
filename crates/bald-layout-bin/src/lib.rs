@@ -531,6 +531,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut outsecs.secs,
         &mut placements,
         &mut common_offsets,
+        opts.script.is_none_or(|sc| sc.insert().is_some()),
     )?;
     hosted::restore_own(&mut outsecs, own);
     let (mut merge, mut merge_inputs, mut merge_writes) = (merge, merge_inputs, merge_writes);

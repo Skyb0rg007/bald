@@ -339,14 +339,16 @@ pub fn replay_script_section(
 /// Replay every script section once, at offset zero: an INSERT script keeps
 /// exactly these offsets (the ordinary layout aligns the section itself),
 /// and a replacing script re-runs the same replay against the address it
-/// hands out. Sizes the sections and rebases `common_offsets` onto the
-/// commons' block; the replays' symbol, data and fill sites, and merged
+/// hands out. Sizes the sections and, when `rebase_commons` is true, rebases
+/// `common_offsets` onto the commons' block. Replacing scripts defer that
+/// rebasing until layout settles. The symbol, data and fill sites, and merged
 /// blocks, come back together.
 pub fn replay_all(
     plans: &[ScriptSecPlan],
     outsecs: &mut [OutputSection],
     placements: &mut [&mut [Placement]],
     common_offsets: &mut [(bald_input_types::GlobalId, u64)],
+    rebase_commons: bool,
 ) -> Result<ReplayOut> {
     let mut all = ReplayOut::default();
     let made = linker_made(outsecs);
@@ -354,7 +356,9 @@ pub fn replay_all(
         let mut out = replay_script_section(plan, 0, &made, placements, None)?;
         let osec = &mut outsecs[plan.out_sec.index()];
         osec.size = out.size;
-        if let Some(base) = out.commons_base {
+        if let Some(base) = out.commons_base
+            && rebase_commons
+        {
             for (_, off) in common_offsets.iter_mut() {
                 *off += base;
             }

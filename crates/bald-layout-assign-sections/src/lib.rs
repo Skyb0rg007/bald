@@ -613,8 +613,15 @@ pub fn prepare<'link>(
     // are captured as (output section, offset) so every pass of the walk
     // reads the address that pass assigned, and the values converge with the
     // layout instead of lagging one iteration behind it.
-    let script_objsyms =
+    let mut script_objsyms =
         bald_layout_script_state::object_symbols(opts.script, resolution, files, &placements);
+    bald_layout_script_state::add_common_symbols(
+        opts.script,
+        resolution,
+        common_sec,
+        &common_offsets,
+        &mut script_objsyms,
+    );
     // A SECTIONS command owns the allocated image: which sections exist, in
     // what order, at what address, in which segments, and what the symbols
     // it assigns are worth.

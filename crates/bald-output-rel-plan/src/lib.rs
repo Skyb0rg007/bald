@@ -13,7 +13,7 @@ use bald_script_expr::eval::SymbolSection;
 use rustc_hash::FxHashMap;
 
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileRef, SectionId};
+use bald_input_types::{FileRef, GlobalId, SectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_placement::DROPPED;
 use bald_resolve_types::{Definition, Resolution};
@@ -275,10 +275,11 @@ pub fn plan<'link>(
     let first_global = symbol_index(syms.len())?;
 
     // Globals: one entry per merged global. Undefined stays undefined;
-    // commons stay SHN_COMMON (the final link allocates them);
+    // Commons stay SHN_COMMON unless -d allocated them in this partial link;
     // linker-magic names (__start_X, __tls_get_addr) stay undefined too.
     let mut global_map: Vec<u32> = Vec::with_capacity(resolution.globals.len());
-    for g in &resolution.globals {
+    let common_offsets: FxHashMap<_, _> = bin.common_offsets.iter().copied().collect();
+    for (index, g) in resolution.globals.iter().enumerate() {
         let (st_info, st_other, shndx, value, size) = match g.def {
             Definition::Section(r) => {
                 let obj = files
@@ -339,6 +340,19 @@ pub fn plan<'link>(
                         )
                     }
                 }
+            }
+            Definition::Common { size, .. } if bin.common_sec.is_some() => {
+                let section = bin.common_sec.unwrap();
+                let offset = common_offsets
+                    .get(&GlobalId::from_usize_unchecked(index))
+                    .context("allocated common symbol has no output offset")?;
+                (
+                    (STB_GLOBAL << 4) | STT_OBJECT,
+                    g.visibility(),
+                    SecIdx::Real(shndx_of[section.index()]),
+                    *offset,
+                    size,
+                )
             }
             Definition::Common { size, align } => (
                 (STB_GLOBAL << 4)

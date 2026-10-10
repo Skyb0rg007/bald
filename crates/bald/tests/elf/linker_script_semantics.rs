@@ -917,3 +917,229 @@ fn relocatable_scripts_keep_section_relative_object_references() {
         42,
     );
 }
+
+/// Both script evaluation and its alias's section association must follow
+/// SHT_SYMTAB_SHNDX. Using the raw escape index can silently alias an unrelated
+/// section, producing an executable that reads an unmapped address.
+#[test]
+fn scripts_read_object_symbols_with_extended_section_indices() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let mut source = String::new();
+    for i in 0..65_536 {
+        source.push_str(&format!(".section .pad{i},\"\"\n"));
+    }
+    source.push_str(
+        ".section .last,\"aw\"\n.quad 0\n.globl datum\ndatum: .long 42\n\
+         .text\n.globl _start\n_start: mov result(%rip),%edi\n\
+         mov $60,%eax\nsyscall\n",
+    );
+    let object = t.obj("extended.s", &source, &[]);
+    let bald = bald_test_support_base::bald_executable();
+    for partial in [false, true] {
+        let script = write_file(
+            &t,
+            "extended.ld",
+            if partial {
+                "SECTIONS { .text : { *(.text) } .data : { *(.last) } result = datum; }"
+            } else {
+                "SECTIONS { .data : { *(.last) } result = datum; } INSERT AFTER .text;"
+            },
+        );
+        for linker in [PathBuf::from(ld), bald.clone()] {
+            let linked = t.path("extended-linked.o");
+            let mut command = std::process::Command::new(linker);
+            if partial {
+                command.arg("-r");
+            }
+            assert_success(
+                &command
+                    .arg("-T")
+                    .arg(&script)
+                    .arg("-o")
+                    .arg(&linked)
+                    .arg(&object)
+                    .output()
+                    .unwrap(),
+            );
+            assert_eq!(sym(&linked, "result"), sym(&linked, "datum"));
+            if partial {
+                for consumer in [PathBuf::from(ld), bald.clone()] {
+                    let executable = t.path("extended.out");
+                    assert_success(
+                        &std::process::Command::new(consumer)
+                            .arg("-o")
+                            .arg(&executable)
+                            .arg(&linked)
+                            .output()
+                            .unwrap(),
+                    );
+                    assert_eq!(
+                        std::process::Command::new(executable)
+                            .status()
+                            .unwrap()
+                            .code(),
+                        Some(42)
+                    );
+                }
+            } else {
+                assert_eq!(
+                    std::process::Command::new(linked).status().unwrap().code(),
+                    Some(42)
+                );
+            }
+        }
+    }
+}
+
+fn check_common_script(script: &str, reads_common: bool, partial: bool) {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let target = if reads_common { "result" } else { "datum" };
+    let source = format!(
+        ".text\n.globl _start\n_start: movl $42,datum(%rip)\n\
+         mov {target}(%rip),%edi\nmov $60,%eax\nsyscall\n.comm datum,8,8\n"
+    );
+    let object = t.obj("common.s", &source, &[]);
+    let script = write_file(&t, "common.ld", script);
+    let mut expected = None;
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        let executable = t.path("common.out");
+        let mut command = std::process::Command::new(linker);
+        if partial {
+            command.args(["-r", "-d"]);
+        }
+        assert_success(
+            &command
+                .arg("-T")
+                .arg(&script)
+                .arg("-o")
+                .arg(&executable)
+                .arg(&object)
+                .output()
+                .unwrap(),
+        );
+        if reads_common {
+            assert_eq!(sym(&executable, "result"), sym(&executable, "datum"));
+        }
+        let symbols = readelf_ok(&["-sW"], &executable);
+        let datum = symbols
+            .lines()
+            .find(|line| line.split_whitespace().nth(7) == Some("datum"))
+            .unwrap();
+        assert!(
+            datum
+                .split_whitespace()
+                .nth(6)
+                .unwrap()
+                .parse::<u32>()
+                .is_ok(),
+            "allocated COMMON must name a real section: {datum}"
+        );
+        // Compare the explicitly placed section's offset to GNU ld, catching
+        // double rebasing even when both references use the same wrong value.
+        if let Some(base) = symbol_value(&executable, "common_section") {
+            let offset = sym(&executable, "datum") - if partial { 0 } else { base };
+            if let Some(previous) = expected {
+                assert_eq!(offset, previous);
+            }
+            expected = Some(offset);
+        }
+        if partial {
+            let final_output = t.path("common-final.out");
+            assert_success(
+                &std::process::Command::new(ld)
+                    .arg("-o")
+                    .arg(&final_output)
+                    .arg(&executable)
+                    .output()
+                    .unwrap(),
+            );
+            std::fs::rename(final_output, &executable).unwrap();
+        }
+        assert_eq!(
+            std::process::Command::new(executable)
+                .status()
+                .unwrap()
+                .code(),
+            Some(42)
+        );
+    }
+}
+
+#[test]
+fn insert_scripts_can_read_allocated_common_symbols() {
+    check_common_script(
+        "SECTIONS { result = datum; } INSERT AFTER .text;",
+        true,
+        false,
+    );
+}
+
+#[test]
+fn replacing_scripts_follow_common_block_alignment() {
+    check_common_script(
+        "SECTIONS { . = 0x400000; .text : { *(.text) }\n\
+         .bss 0x401003 : { BYTE(0); . = ALIGN(16); *(COMMON) }\n\
+         common_section = ADDR(.bss); result = datum; }",
+        true,
+        false,
+    );
+}
+
+#[test]
+fn replacing_scripts_rebase_common_offsets_once() {
+    check_common_script(
+        "SECTIONS { . = 0x400000; .text : { *(.text) }\n\
+         .bss : { BYTE(0); *(COMMON) } common_section = ADDR(.bss); }",
+        false,
+        false,
+    );
+}
+
+#[test]
+fn partial_scripts_follow_allocated_common_block_alignment() {
+    check_common_script(
+        "SECTIONS { .text : { *(.text) }\n\
+         .bss 0x1003 : { BYTE(0); . = ALIGN(16); *(COMMON) }\n\
+         common_section = ADDR(.bss); result = datum; }",
+        true,
+        true,
+    );
+}
+
+#[test]
+fn partial_scripts_rebase_allocated_common_offsets_once() {
+    check_common_script(
+        "SECTIONS { .text : { *(.text) }\n\
+         .bss 0x1003 : { BYTE(0); . = ALIGN(16); *(COMMON) }\n\
+         common_section = ADDR(.bss); }",
+        false,
+        true,
+    );
+}
+
+#[test]
+fn common_symbols_belong_to_the_section_selected_by_the_script() {
+    check_common_script(
+        "SECTIONS { . = 0x400000; .text : { *(.text) }\n\
+         .storage : { *(COMMON) } result = datum; }",
+        true,
+        false,
+    );
+}
+
+#[test]
+fn partial_define_common_emits_allocated_symbols() {
+    check_common_script("SECTIONS { }", false, true);
+}

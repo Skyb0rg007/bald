@@ -41,6 +41,7 @@ struct SettledState {
     sections: Vec<SectionAddress>,
     symbols: FxHashMap<Vec<u8>, u64>,
     symbol_sections: FxHashMap<Vec<u8>, SymbolSection>,
+    common_block: Option<(bald_layout_merge_types::OutputSectionId, u64)>,
 }
 
 pub struct AssignInputs<'a> {
@@ -169,11 +170,13 @@ pub fn assign(
     let mut prev: FxHashMap<Vec<u8>, SectionSnapshot> = FxHashMap::default();
     let mut last: Option<SettledState> = None;
     let mut prev_relro_len: Option<(u64, u64)> = None;
+    let mut common_block = None;
     // A symbol an expression names can itself move between passes — the
     // input section holding it is placed by the same walk — so each pass
     // starts by re-reading where they landed.
     for _ in 0..8 {
         refresh_objsyms(&mut objsyms, placements);
+        bald_layout_script_state::refresh_common_symbols(&mut objsyms, common_block);
         let objsyms_view = &objsyms;
         let phnum = declared.unwrap_or(nseg + extras);
         let headers_size = ehdr_size(arch) + phnum * phdr_size(arch);
@@ -209,6 +212,7 @@ pub fn assign(
                 linker_made: &linker_made,
             },
         )?;
+        common_block = pass.replayed.bases.commons;
         let segment_count = pass.segments.len();
         let sections: Vec<SectionAddress> = outsecs
             .iter()
@@ -222,6 +226,7 @@ pub fn assign(
                 && previous.sections == sections
                 && previous.symbols == pass.symbols
                 && previous.symbol_sections == pass.symbol_sections
+                && previous.common_block == common_block
         }) && (declared.is_some() || pass.segments.len() as u64 == nseg);
         if settled {
             // The addresses are final, so an ASSERT that is false now is
@@ -298,6 +303,7 @@ pub fn assign(
             sections,
             symbols: pass.symbols,
             symbol_sections: pass.symbol_sections,
+            common_block,
         });
     }
     Err(bald_error::invalid_invocation(

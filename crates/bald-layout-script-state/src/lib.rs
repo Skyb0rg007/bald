@@ -4,7 +4,7 @@ use anyhow::Result;
 use rustc_hash::FxHashMap;
 
 use bald_elf::SHN_ABS;
-use bald_input_types::{FileRef, InputSectionId};
+use bald_input_types::{FileRef, GlobalId, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_types::{
@@ -136,6 +136,12 @@ pub struct ScriptSymbols<'a> {
 pub enum ObjSym {
     /// Absolute value.
     Abs(u64),
+    /// Allocated COMMON, whose block can move during script replay.
+    Common {
+        sec: OutputSectionId,
+        off: u64,
+        val: u64,
+    },
     /// `outsecs[sec].addr + off`. The offset is where the defining input
     /// section sat when the map was built, plus the symbol's own offset in
     /// it — and the input section can still move, because a `. = <expr>` or
@@ -155,7 +161,66 @@ impl ObjSym {
     fn value(&self, outsecs: &[OutputSection]) -> u64 {
         match *self {
             ObjSym::Abs(v) => v,
-            ObjSym::Sec { sec, off, .. } => outsecs[sec.index()].addr.wrapping_add(off),
+            ObjSym::Sec { sec, off, .. } | ObjSym::Common { sec, off, .. } => {
+                outsecs[sec.index()].addr.wrapping_add(off)
+            }
+        }
+    }
+}
+
+/// Collect only COMMON symbols mentioned by the script, using their allocated
+/// offsets. Replacing scripts keep these relative to the replayed COMMON block;
+/// INSERT scripts already have final offsets within the output section.
+pub fn add_common_symbols(
+    sc: Option<&Sections>,
+    resolution: &Resolution,
+    section: Option<OutputSectionId>,
+    offsets: &[(GlobalId, u64)],
+    symbols: &mut FxHashMap<Vec<u8>, ObjSym>,
+) {
+    let (Some(sc), Some(sec)) = (sc, section) else {
+        return;
+    };
+    // Build the offset index only when an expression actually reads a COMMON.
+    let referenced: Vec<_> = sc
+        .symbol_refs()
+        .into_iter()
+        .filter_map(|name| {
+            let id = resolution.lookup_idx(name.as_bytes())?;
+            matches!(
+                resolution.globals[id.index()].def,
+                Definition::Common { .. }
+            )
+            .then_some((name, id))
+        })
+        .collect();
+    if referenced.is_empty() {
+        return;
+    }
+    let offsets: FxHashMap<_, _> = offsets.iter().copied().collect();
+    for (name, id) in referenced {
+        if let Some(&val) = offsets.get(&id) {
+            symbols.insert(
+                name.as_bytes().to_vec(),
+                ObjSym::Common { sec, off: val, val },
+            );
+        }
+    }
+}
+
+/// Keep COMMON expression values in step with the preceding replay pass.
+pub fn refresh_common_symbols(
+    symbols: &mut FxHashMap<Vec<u8>, ObjSym>,
+    block: Option<(OutputSectionId, u64)>,
+) {
+    let Some((section, base)) = block else {
+        return;
+    };
+    for symbol in symbols.values_mut() {
+        if let ObjSym::Common { sec, off, val } = symbol
+            && *sec == section
+        {
+            *off = base + *val;
         }
     }
 }
@@ -332,7 +397,7 @@ impl Env for LayoutEnv<'_> {
         }
         match self.objsyms.get(name.as_bytes())? {
             ObjSym::Abs(_) => None,
-            ObjSym::Sec { sec, .. } => {
+            ObjSym::Sec { sec, .. } | ObjSym::Common { sec, .. } => {
                 Some(String::from_utf8_lossy(&self.outsecs[sec.index()].name).into_owned())
             }
         }
@@ -675,16 +740,13 @@ pub fn object_symbols(
                     if symbol.st_shndx == SHN_ABS {
                         ObjSym::Abs(symbol.st_value)
                     } else {
-                        let placement =
-                            placements[reference.file.index()].get(symbol.st_shndx as usize)?;
+                        let section = object.sym_real_section(reference.sym.index())?;
+                        let placement = placements[reference.file.index()].get(section.index())?;
                         let sec = placement.out_sec.output_section()?;
                         ObjSym::Sec {
                             sec,
                             off: placement.offset + symbol.st_value,
-                            input: InputSectionId::from_u32(
-                                reference.file.get(),
-                                symbol.st_shndx as u32,
-                            ),
+                            input: InputSectionId::new(reference.file, section),
                             val: symbol.st_value,
                         }
                     }

@@ -21,7 +21,8 @@ pub struct Bin<'link> {
     pub merge_inputs: Vec<InputSectionId>,
     pub merge_writes: MergeWritePlan<'link>,
     pub many_merge_frags: bool,
-    /// (global, offset in .bss) per common symbol.
+    /// (global, offset) per common symbol: relative to the replayed COMMON
+    /// block under a replacing script, otherwise to its output section.
     pub common_offsets: Vec<(GlobalId, u64)>,
     /// Output section the common symbols were allocated in (`.bss`, or
     /// wherever a script's `*(COMMON)` put them).

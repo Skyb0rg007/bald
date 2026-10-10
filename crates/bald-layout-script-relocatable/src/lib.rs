@@ -61,11 +61,20 @@ pub fn assign(
         .collect();
     let mut object_symbols =
         bald_layout_script_state::object_symbols(Some(sc), resolution, files, &bin.placements);
+    bald_layout_script_state::add_common_symbols(
+        Some(sc),
+        resolution,
+        bin.common_sec,
+        &bin.common_offsets,
+        &mut object_symbols,
+    );
     let linker_made = bald_layout_bin_script::linker_made(outsecs);
     let mut previous: Option<Symbols> = None;
     let mut snapshot = FxHashMap::default();
+    let mut common_block = None;
     for _ in 0..8 {
         bald_layout_script_state::refresh_objsyms(&mut object_symbols, &bin.placements);
+        bald_layout_script_state::refresh_common_symbols(&mut object_symbols, common_block);
         let pass = bald_layout_script_walk::one_pass(
             outsecs,
             &mut bin.placements,
@@ -98,11 +107,14 @@ pub fn assign(
                 linker_made: &linker_made,
             },
         )?;
+        let common_settled = common_block == pass.replayed.bases.commons;
+        common_block = pass.replayed.bases.commons;
         let next: FxHashMap<Vec<u8>, SectionSnapshot> = outsecs
             .iter()
             .map(|o| (o.name.to_vec(), SectionSnapshot::new(o.addr, o.lma, o.size)))
             .collect();
-        let settled = next == snapshot
+        let settled = common_settled
+            && next == snapshot
             && previous
                 .as_ref()
                 .is_some_and(|p| p.values == pass.symbols && p.sections == pass.symbol_sections);
@@ -116,6 +128,13 @@ pub fn assign(
             bin.script_data = pass.replayed.data;
             bin.script_fills = pass.replayed.fills;
             bin.script_dots = pass.replayed.dots;
+            if let Some((section, base)) = common_block
+                && bin.common_sec == Some(section)
+            {
+                for (_, offset) in &mut bin.common_offsets {
+                    *offset += base;
+                }
+            }
             let mut values = pass.symbols;
             values.values_mut().for_each(|v| *v &= address_mask);
             return Ok(Symbols {
