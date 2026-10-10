@@ -221,3 +221,69 @@ fn protected_function_pointer_in_writable_data_other_targets() {
         on(target, protected_function_pointer_in_writable_data);
     }
 }
+
+/// An executable's pointer in writable data to a library's object is a
+/// symbolic dynamic relocation, as in lld and GNU ld, not a copy: so a
+/// protected object, which cannot be copied, and one without a size are
+/// fine, and the pointer is the library's own.
+#[test]
+fn data_pointers_in_writable_data_are_bound_by_name() {
+    if !x86_64_host() {
+        return;
+    }
+    let targets: [(&[&str], &str, &str); 6] = [
+        (&["gcc"], "", ""),
+        (&["gcc", "-m32"], "", ""),
+        (&["aarch64-linux-gnu-gcc"], AARCH64[1], AARCH64[2]),
+        (&["riscv64-linux-gnu-gcc"], RISCV64[1], RISCV64[2]),
+        (&["arm-linux-gnueabihf-gcc"], ARM[1], ARM[2]),
+        (&["s390x-linux-gnu-gcc"], S390X[1], S390X[2]),
+    ];
+    for (cc, qemu, sysroot) in targets {
+        if !available(cc[0]) || !qemu.is_empty() && !available(qemu) {
+            eprintln!("skipping {cc:?}: compiler or qemu not available");
+            continue;
+        }
+        let t = TestDir::new();
+        let build = |args: &[&str]| {
+            let mut command = driver(&t, cc[0]);
+            command.current_dir(t.dir.path()).args(&cc[1..]).args(args);
+            output_ok(&mut command, &format!("{cc:?} {args:?}"));
+        };
+        write_file(
+            &t,
+            "lib.c",
+            "__attribute__((visibility(\"protected\"))) int pd = 42;\n\
+             int *dso_pd(void) { return &pd; }\nint dv = 7;\n\
+             __asm__(\".pushsection .data\\n.globl nosz\\n.type nosz, %object\\nnosz: .long 5\\n.popsection\");\n",
+        );
+        write_file(
+            &t,
+            "m.c",
+            "#include <stdio.h>\nextern int pd, dv, nosz; int *dso_pd(void);\n\
+             int *volatile p = &pd, *volatile q = &nosz, *volatile r = &dv;\n\
+             int main(void) { printf(\"%d %d %d %d\\n\", *p, p == dso_pd(), *q, *r); return 0; }\n",
+        );
+        build(&["-O1", "-fPIC", "-shared", "lib.c", "-o", "libpd.so"]);
+        for flags in [["-no-pie", "-fno-pie"], ["-pie", "-fPIE"]] {
+            build(&[flags[0], flags[1], "-O1", "m.c", "-L.", "-lpd", "-o", "m"]);
+            let mut command = if qemu.is_empty() {
+                std::process::Command::new(t.path("m"))
+            } else {
+                let mut command = std::process::Command::new(qemu);
+                command.env("QEMU_LD_PREFIX", sysroot).arg(t.path("m"));
+                command
+            };
+            let out = command
+                .env("LD_LIBRARY_PATH", t.dir.path())
+                .output()
+                .unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                "42 1 5 7\n",
+                "{cc:?} {flags:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+}

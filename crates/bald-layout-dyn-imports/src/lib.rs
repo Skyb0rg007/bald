@@ -283,8 +283,14 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
     // ppc64 code reaches data through `.toc` pointers, and ppc32 `-fPIC`
     // code through `.got2` ones, which take symbolic relocations as a GOT
     // would; only a direct access needs a copy (GNU ld and mold agree).
+    // Elsewhere a scanner that marks read-only words Direct leaves AbsRef
+    // alone for a word in writable data, which the loader fills by name as
+    // lld and GNU ld have it: no copy, so a protected or size-less object
+    // is no obstacle and the pointer is the library's own.
     let pointers = arch.is_ppc64() || arch == Arch::Ppc32;
-    let copied = candidate.flags.direct() || (candidate.flags.abs_ref() && !pointers);
+    let symbolic_words =
+        pointers || matches!(arch, Arch::X86_64 | Arch::X86) || symbolic_writable_words(arch);
+    let copied = candidate.flags.direct() || (candidate.flags.abs_ref() && !symbolic_words);
     if candidate.symbol_type == STT_OBJECT && copied {
         if candidate.size == 0 {
             bail!(

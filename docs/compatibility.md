@@ -220,6 +220,11 @@ their own sections below.
   visibility as lld does; GNU ld resets it to default, and keeps hidden
   symbols global unless they would have been dynamic). `-r` output keeps
   them global for the next link.
+- An executable's pointer in writable data to a shared library's object is
+  a symbolic dynamic relocation, not a copy relocation, as in lld and GNU
+  ld: a protected or size-less object can be pointed at, and the pointer is
+  the library's own. Code (and read-only data) reaching an object directly
+  still copies it, and a protected one is refused there.
 - A symbol a linker script assigns is exported like an object's definition.
   One whose value moves with the image (assigned inside an output section,
   or from an address) is written to `.dynsym` in the section it falls in, so
