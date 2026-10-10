@@ -18,6 +18,11 @@ fn invariant(message: impl Into<String>) -> Diagnostic {
 
 /// The offset past a NUL-terminated `text` placed at `offset`.
 fn after_string(offset: u64, text: &str) -> DiagnosticResult<u64> {
+    if text.is_empty() || text.as_bytes().contains(&0) {
+        return Err(malformed(
+            "PE export-table strings must be nonempty and NUL-free",
+        ));
+    }
     offset
         .checked_add(text.len() as u64 + 1)
         .ok_or_else(|| malformed("PE export-table layout overflows u64"))
@@ -77,9 +82,14 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> DiagnosticResult<Edata> {
         .map(|entry| entry.ordinal)
         .max()
         .unwrap_or(base_ordinal);
-    let function_count = usize::from(max_ordinal - base_ordinal) + 1;
+    let function_count = if exports.is_empty() {
+        0
+    } else {
+        usize::from(max_ordinal - base_ordinal) + 1
+    };
     let mut functions = vec![None; function_count];
     for entry in exports {
+        after_string(0, &entry.name)?;
         let index = usize::from(entry.ordinal - base_ordinal);
         if functions[index].is_some() {
             return Err(malformed(format!(
@@ -96,6 +106,9 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> DiagnosticResult<Edata> {
 
     let mut named: Vec<&Entry> = exports.iter().filter(|entry| !entry.noname).collect();
     named.sort_by(|a, b| a.name.cmp(&b.name));
+    if named.windows(2).any(|pair| pair[0].name == pair[1].name) {
+        return Err(malformed("duplicate PE export name"));
+    }
 
     // Ordinals are distinct u16s, so neither count exceeds 65536 and the
     // tables cannot overflow. Every table size is even: the strings that
