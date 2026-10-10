@@ -1,0 +1,362 @@
+//! A generated C program: a hub that checksums every function and global,
+//! and units (one object each) that define them. Edits change this model;
+//! the sources are rendered from it, so an edit that is undone renders the
+//! very same text again.
+
+use crate::rng::Rng;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Vis {
+    Default,
+    Hidden,
+    Protected,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Data,
+    Rodata,
+    Bss,
+    Tls,
+}
+
+#[derive(Clone, Debug)]
+pub struct Func {
+    pub name: String,
+    pub base: u32,
+    /// (template, constant) pairs; see [`op`].
+    pub ops: Vec<(u8, u32)>,
+    pub weak: bool,
+    pub vis: Vis,
+    /// A function this one calls while its depth argument is positive.
+    pub calls: Option<String>,
+    /// A global whose first element this one adds in.
+    pub uses: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Global {
+    pub name: String,
+    pub kind: Kind,
+    pub values: Vec<u32>,
+    pub weak: bool,
+    pub vis: Vis,
+}
+
+#[derive(Clone, Debug)]
+pub struct Unit {
+    pub id: u32,
+    pub funcs: Vec<Func>,
+    pub globals: Vec<Global>,
+    /// Linked as an archive member rather than a loose object.
+    pub archived: bool,
+    /// Named on the command line through a symlink to a versioned object.
+    pub symlinked: bool,
+    /// Index into [`Dialect::opt_levels`].
+    pub opt: usize,
+    /// `-ffunction-sections -fdata-sections`.
+    pub sections: bool,
+}
+
+/// What a target's C compiler and linker accept.
+#[derive(Clone, Debug)]
+pub struct Dialect {
+    pub tls: bool,
+    pub weak: bool,
+    pub visibilities: &'static [Vis],
+    pub opt_levels: &'static [&'static str],
+    /// Text after the hub's `fuzz_check`: the program's entry, which prints
+    /// or returns its result.
+    pub hub_tail: &'static str,
+    /// A function every generated function calls (a stack walk).
+    pub call_hook: Option<&'static str>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Program {
+    pub units: Vec<Unit>,
+    pub next_id: u32,
+}
+
+/// Render one body operation.
+fn op(template: u8, k: u32) -> String {
+    match template % 5 {
+        0 => format!("a += {k}u;"),
+        1 => format!("a ^= {k}u;"),
+        2 => format!("a = a * {}u;", k | 1),
+        3 => format!("a = (a << {0}) | (a >> {1});", k % 31 + 1, 31 - k % 31),
+        _ => format!("a -= x ^ {k}u;"),
+    }
+}
+
+fn attrs(weak: bool, vis: Vis) -> String {
+    let mut text = String::new();
+    if weak {
+        text.push_str("__attribute__((weak)) ");
+    }
+    match vis {
+        Vis::Default => {}
+        Vis::Hidden => text.push_str("__attribute__((visibility(\"hidden\"))) "),
+        Vis::Protected => text.push_str("__attribute__((visibility(\"protected\"))) "),
+    }
+    text
+}
+
+fn declaration(global: &Global) -> String {
+    let (qualifier, length) = match global.kind {
+        Kind::Rodata => ("extern const", global.values.len()),
+        Kind::Tls => ("extern __thread", global.values.len()),
+        _ => ("extern", global.values.len()),
+    };
+    format!("{qualifier} unsigned {}[{length}];\n", global.name)
+}
+
+fn definition(global: &Global) -> String {
+    let attrs = attrs(global.weak, global.vis);
+    let length = global.values.len();
+    let init = || {
+        let values: Vec<String> = global.values.iter().map(|v| format!("{v}u")).collect();
+        format!(" = {{{}}}", values.join(", "))
+    };
+    match global.kind {
+        Kind::Data => format!("{attrs}unsigned {}[{length}]{};\n", global.name, init()),
+        Kind::Rodata => format!(
+            "{attrs}const unsigned {}[{length}]{};\n",
+            global.name,
+            init()
+        ),
+        Kind::Bss => format!("{attrs}unsigned {}[{length}];\n", global.name),
+        Kind::Tls => format!(
+            "{attrs}__thread unsigned {}[{length}]{};\n",
+            global.name,
+            init()
+        ),
+    }
+}
+
+impl Program {
+    /// A fresh program of a few units.
+    pub fn generate(rng: &mut Rng, dialect: &Dialect) -> Program {
+        let mut program = Program {
+            units: Vec::new(),
+            next_id: 0,
+        };
+        for _ in 0..rng.range(2, 5) {
+            program.add_unit(rng, dialect);
+        }
+        program
+    }
+
+    pub fn new_name(&mut self, prefix: &str) -> String {
+        self.next_id += 1;
+        format!("{prefix}{}", self.next_id)
+    }
+
+    pub fn random_kind(rng: &mut Rng, dialect: &Dialect) -> Kind {
+        let kinds = [Kind::Data, Kind::Rodata, Kind::Bss, Kind::Tls];
+        let count = if dialect.tls { 4 } else { 3 };
+        kinds[rng.below(count)]
+    }
+
+    pub fn random_func(&mut self, rng: &mut Rng) -> Func {
+        let name = self.new_name("fuzz_f");
+        let calls = self.func_names();
+        let globals = self.global_names();
+        Func {
+            name,
+            base: rng.range(1, 100),
+            ops: (0..rng.range(1, 6))
+                .map(|_| (rng.below(5) as u8, rng.range(1, 100)))
+                .collect(),
+            weak: false,
+            vis: Vis::Default,
+            calls: (!calls.is_empty() && rng.chance(60)).then(|| rng.pick(&calls).clone()),
+            uses: (!globals.is_empty() && rng.chance(40)).then(|| rng.pick(&globals).clone()),
+        }
+    }
+
+    pub fn random_global(&mut self, rng: &mut Rng, dialect: &Dialect) -> Global {
+        Global {
+            name: self.new_name("fuzz_g"),
+            kind: Self::random_kind(rng, dialect),
+            values: (0..rng.range(1, 9)).map(|_| rng.range(1, 1000)).collect(),
+            weak: false,
+            vis: Vis::Default,
+        }
+    }
+
+    pub fn add_unit(&mut self, rng: &mut Rng, dialect: &Dialect) {
+        self.next_id += 1;
+        let mut unit = Unit {
+            id: self.next_id,
+            funcs: Vec::new(),
+            globals: Vec::new(),
+            archived: rng.chance(25),
+            symlinked: rng.chance(15),
+            opt: rng.below(dialect.opt_levels.len()),
+            sections: rng.chance(50),
+        };
+        for _ in 0..rng.range(0, 3) {
+            let mut global = self.random_global(rng, dialect);
+            global.weak = dialect.weak && rng.chance(15);
+            unit.globals.push(global);
+        }
+        // Calls and uses may name this unit's own definitions too.
+        self.units.push(unit);
+        let index = self.units.len() - 1;
+        for _ in 0..rng.range(1, 4) {
+            let mut func = self.random_func(rng);
+            func.weak = dialect.weak && rng.chance(20);
+            func.vis = *rng.pick(dialect.visibilities);
+            self.units[index].funcs.push(func);
+        }
+    }
+
+    /// Every defined function name, once each, sorted.
+    pub fn func_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .units
+            .iter()
+            .flat_map(|unit| unit.funcs.iter().map(|func| func.name.clone()))
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    pub fn global_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .units
+            .iter()
+            .flat_map(|unit| unit.globals.iter().map(|global| global.name.clone()))
+            .collect();
+        names.sort();
+        names
+    }
+
+    pub fn global(&self, name: &str) -> Option<&Global> {
+        self.units
+            .iter()
+            .flat_map(|unit| unit.globals.iter())
+            .find(|global| global.name == name)
+    }
+
+    fn func_definitions(&self) -> impl Iterator<Item = &Func> {
+        self.units.iter().flat_map(|unit| unit.funcs.iter())
+    }
+
+    /// Whether a strong definition of `name` exists anywhere.
+    pub fn has_strong(&self, name: &str) -> bool {
+        self.func_definitions().any(|f| f.name == name && !f.weak)
+    }
+
+    /// Drop references to functions and globals that no longer exist.
+    pub fn prune(&mut self) {
+        let funcs = self.func_names();
+        let globals = self.global_names();
+        for func in self.units.iter_mut().flat_map(|unit| unit.funcs.iter_mut()) {
+            if func
+                .calls
+                .as_ref()
+                .is_some_and(|name| !funcs.contains(name))
+            {
+                func.calls = None;
+            }
+            if func
+                .uses
+                .as_ref()
+                .is_some_and(|name| !globals.contains(name))
+            {
+                func.uses = None;
+            }
+        }
+    }
+
+    pub fn unit_source(&self, unit: &Unit, dialect: &Dialect) -> String {
+        let mut text = format!("/* unit {} */\n", unit.id);
+        let own: Vec<&str> = unit.funcs.iter().map(|f| f.name.as_str()).collect();
+        let mut extern_funcs: Vec<&str> = unit
+            .funcs
+            .iter()
+            .filter_map(|f| f.calls.as_deref())
+            .filter(|name| !own.contains(name))
+            .collect();
+        extern_funcs.sort();
+        extern_funcs.dedup();
+        for name in extern_funcs {
+            text.push_str(&format!("unsigned {name}(unsigned, int);\n"));
+        }
+        let mut used: Vec<&str> = unit
+            .funcs
+            .iter()
+            .filter_map(|f| f.uses.as_deref())
+            .collect();
+        used.sort();
+        used.dedup();
+        for name in used {
+            if !unit.globals.iter().any(|g| g.name == name)
+                && let Some(global) = self.global(name)
+            {
+                text.push_str(&declaration(global));
+            }
+        }
+        if let Some(hook) = dialect.call_hook {
+            text.push_str(&format!("unsigned {hook}(void);\n"));
+        }
+        for global in &unit.globals {
+            text.push_str(&definition(global));
+        }
+        for func in &unit.funcs {
+            // Forward declarations let a unit's functions call each other.
+            text.push_str(&format!("unsigned {}(unsigned, int);\n", func.name));
+        }
+        for func in &unit.funcs {
+            text.push_str(&format!(
+                "{}__attribute__((noinline)) unsigned {}(unsigned x, int d) {{\n  unsigned a = x + {}u;\n",
+                attrs(func.weak, func.vis),
+                func.name,
+                func.base
+            ));
+            for &(template, k) in &func.ops {
+                text.push_str(&format!("  {}\n", op(template, k)));
+            }
+            if let Some(callee) = &func.calls {
+                text.push_str(&format!("  if (d > 0) a += {callee}(a, d - 1);\n"));
+            }
+            if let Some(global) = &func.uses {
+                text.push_str(&format!("  a += {global}[0];\n"));
+            }
+            if let Some(hook) = dialect.call_hook {
+                text.push_str(&format!("  a += {hook}();\n"));
+            }
+            text.push_str("  return a;\n}\n");
+        }
+        text
+    }
+
+    /// The hub: `fuzz_check` folds every function's result and every
+    /// global's elements into one value.
+    pub fn hub_source(&self, dialect: &Dialect) -> String {
+        let mut text = String::from("/* hub */\n");
+        let funcs = self.func_names();
+        for name in &funcs {
+            text.push_str(&format!("unsigned {name}(unsigned, int);\n"));
+        }
+        let globals: Vec<&Global> = self.units.iter().flat_map(|u| u.globals.iter()).collect();
+        for global in &globals {
+            text.push_str(&declaration(global));
+        }
+        text.push_str("unsigned fuzz_check(void) {\n  unsigned h = 1;\n");
+        for name in &funcs {
+            text.push_str(&format!("  h = h * 31u + {name}(h, 2);\n"));
+        }
+        for global in &globals {
+            for index in 0..global.values.len() {
+                text.push_str(&format!("  h = h * 31u + {}[{index}];\n", global.name));
+            }
+        }
+        text.push_str("  return h;\n}\n");
+        text.push_str(dialect.hub_tail);
+        text
+    }
+}

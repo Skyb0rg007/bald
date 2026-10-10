@@ -92,9 +92,11 @@ jobs:
             --test aarch64_veneers \
             --test riscv64 \
             --test riscv64_fast_relink \
+            --test elf_relink_fuzz \
             --test elf_cross_arch \
             --test pe_arm64 \
             --test pe_imports \
+            --test pe_relink_fuzz \
             -- --nocapture 2>&1 | tee cross-tests.log
           if grep -q "skipping:" cross-tests.log; then
             echo "A required cross-platform test skip-passed" >&2

@@ -39,6 +39,63 @@ paths, and the filename prefixes are the catalog (see [Families](#families)).
 | Check a PE link's relocations | `scripts/verify-coff-relocs.py IMAGE MAP [ARCHIVE...]` | The same for PE/COFF (x64, ARM64): link with `/lldmap:MAP /demangle:no`; checks every relocation, exception-table entry and base relocation. `test-verify-coff-relocs.py` runs it over a C corpus in `test-all.sh`. |
 | Check relinks against full links | `python3 scripts/test-riscv-relink.py BALD`, `python3 scripts/test-wasm-relink.py BALD` | Seeded edit-and-relink cases; every null, patch or full relink must equal a scratch link byte for byte. Each catches the patch-path bugs it was checked against within its default 8 seeds. |
 | Check output determinism | `cargo test --release -p bald --test determinism -- --nocapture` | Links a generated C/C++ corpus as x86-64 ELF (PIE with `--gc-sections --icf=all -z pack-relative-relocs --build-id`; `--gdb-index`, zlib debug and `--emit-relocs` with a map; a zstd shared library; `-r`; a FILL/LONG/QUAD linker script), cross ELF for AArch64/RISC-V/Arm/ppc64le/s390x, MinGW PE (an EXE and a DLL with its import library), Wasm and arm64 Mach-O (stand-in libSystem without an SDK) at `--threads=1,2,7,32`, then over same-size/larger/smaller garbage outputs with and without the relink cache, and requires the bytes of the first link every time. About 1 s of links; missing toolchains skip their case. `BALD_DETERMINISM_LONG=1` grows the corpus, adds thread counts 3/16/64 and repeats six times through `--threads`, `RAYON_NUM_THREADS` and `--no-fork` (about 25 s). Differences land in `$TMPDIR/bald-determinism/<case>/<variant>/` with both files and a `repro.sh`; `BALD_DETERMINISM_KEEP=1` keeps every case's directory. |
+| Fuzz relinks against scratch links | `BALD_RELINK_FUZZ_STEPS=40 cargo test --profile ci-test -p bald --test elf_relink_fuzz` (also `pe_`, `macho_`, `wasm_relink_fuzz`) | Seeded edit sequences over generated programs for ELF (x86-64, AArch64 and riscv64 under qemu), PE (`/incremental`, run under Wine), Mach-O and Wasm; see [Relink fuzzing](#relink-fuzzing). |
+
+## Relink fuzzing
+
+`crates/bald-test-support-relink-program` generates a C program (a hub that
+checksums every function and global, and units that define them) and the
+edits to it; `crates/bald-test-support-relink` applies seeded edits one at a
+time and after each links the inputs twice: through the relink cache into
+`live/` and with `BALD_CACHE=0` into `scratch/`.
+Whatever the cached link did, its outputs must equal the scratch link's byte
+for byte, and the program must run. A PE re-placing patch and a Mach-O
+`--incremental` patch match a full link only in behaviour
+([pe-incremental.md](../docs/pe-incremental.md),
+[macho-incremental.md](../docs/macho-incremental.md)), and so does a PE
+full link whose tail reserves grew for objects earlier patches touched (its
+section table differs from the scratch link's). Then the PE check compares
+PDB publics and what the programs print under Wine (their checksum and
+`RtlCaptureStackBackTrace`/`RtlLookupFunctionEntry` walks), and the Mach-O
+check compares the images symbolically: code with every branch, ADRP pair
+and literal load named by its target (whichever ADRP/ADR/LDR-literal or GOT
+form the linker chose), symbols, global data, fixups, exports and unwind
+entries; atoms a scratch `-dead_strip` link drops may survive a patch.
+
+Edits cover function bodies (same size and resized), data, rodata, BSS and
+TLS values and sizes, added and removed functions, globals and objects,
+weak/strong and visibility changes, strong overrides of weak definitions,
+object order, archive membership, recompiles with other flags, touches,
+same-size rewrites that keep the old mtime (`cp -p`, `touch -r`), symlinked
+objects retargeted to earlier versions, and the link itself: catalog flags
+(`--incremental`, `--gc-sections`, `--icf=all`, section reordering, ...),
+symbol ordering files, linker scripts and version scripts. Each format test
+also runs a fixed scenario that uses every edit kind.
+
+The test suite runs a few seeds of a dozen steps per format, in seconds.
+The environment turns that into a long run:
+
+| Variable | Meaning |
+| --- | --- |
+| `BALD_RELINK_FUZZ_STEPS` | Edits per seed; setting it selects the long mode (1000 seeds unless `BALD_RELINK_FUZZ_SEEDS` says otherwise). |
+| `BALD_RELINK_FUZZ_SEEDS`, `BALD_RELINK_FUZZ_SEED` | How many seeds, and the first. A seed replays exactly. |
+| `BALD_RELINK_FUZZ_SECONDS` | Start no new seed after this long. |
+| `BALD_RELINK_FUZZ_JOBS` | Seeds run at once within each test. |
+| `BALD_RELINK_FUZZ_SKIP` | Comma-separated edit kinds (`Revert`) and link flags (`--emit-relocs`) to leave out, to steer around a known bug. |
+| `BALD_RELINK_FUZZ_KEEP` | Keep every session directory, not just failing ones. |
+
+```bash
+BALD_RELINK_FUZZ_STEPS=40 BALD_RELINK_FUZZ_SECONDS=1800 BALD_RELINK_FUZZ_JOBS=8 \
+  cargo test --profile ci-test -p bald --test elf_relink_fuzz -- --nocapture
+```
+
+A failure keeps its session directory and names it; `REPRO.txt` there holds
+the seed, the generated program, every edit with the cached link's verdict
+and fallback reason, and the last commands. To inspect the state just before
+the failing step, rerun the seed with `BALD_RELINK_FUZZ_STEPS` one lower and
+`BALD_RELINK_FUZZ_KEEP=1`. A run prints its verdict tally (`null`, `patch`,
+`replace`, `full`, and `invalid` for generated edits both links refused,
+which are undone).
 
 ## PGO profiles
 

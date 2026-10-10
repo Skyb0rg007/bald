@@ -65,6 +65,8 @@ libc.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]
+bald-test-support-relink = { path = "../bald-test-support-relink" }
+bald-test-support-relink-program = { path = "../bald-test-support-relink-program" }
 memmap2.workspace = true
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 bald-pe-driver-lto = { path = "../bald-pe-driver-lto" }
@@ -176,6 +178,10 @@ path = "tests/elf/fast_relink.rs"
 [[test]]
 name = "elf_fast_relink_safety"
 path = "tests/elf/fast_relink_safety.rs"
+
+[[test]]
+name = "elf_relink_fuzz"
+path = "tests/elf/relink_fuzz.rs"
 
 [[test]]
 name = "elf_gc_icf"
@@ -378,6 +384,10 @@ name = "pe_compat"
 path = "tests/pe/compat.rs"
 
 [[test]]
+name = "pe_relink_fuzz"
+path = "tests/pe/relink_fuzz.rs"
+
+[[test]]
 name = "pe_fast_relink"
 path = "tests/pe/fast_relink.rs"
 
@@ -388,6 +398,10 @@ path = "tests/pe/replace_refusals.rs"
 [[test]]
 name = "elf_library_search"
 path = "tests/elf/library_search.rs"
+
+[[test]]
+name = "macho_relink_fuzz"
+path = "tests/macho/relink_fuzz.rs"
 
 [[test]]
 name = "macho_fast_relink"

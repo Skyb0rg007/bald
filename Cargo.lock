@@ -84,6 +84,8 @@ dependencies = [
  "bald-test-support-lto",
  "bald-test-support-macho",
  "bald-test-support-pe",
+ "bald-test-support-relink",
+ "bald-test-support-relink-program",
  "bald-timing",
  "bald-wasm",
  "libc",
@@ -7297,6 +7299,19 @@ dependencies = [
  "bald-test-support-base",
  "tempfile",
 ]
+
+[[package]]
+name = "bald-test-support-relink"
+version = "0.1.0"
+dependencies = [
+ "bald-test-support-base",
+ "bald-test-support-relink-program",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-test-support-relink-program"
+version = "0.1.0"
 
 [[package]]
 name = "bald-timing"
