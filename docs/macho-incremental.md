@@ -89,8 +89,9 @@ By name bytes, since name IDs are per link:
    table's reserve, and the stub is written there. New thread-local or
    Objective-C stub imports, new personalities, archive selection changes
    and new output sections fall back, as does an edit that leaves an
-   import no object uses (a full link drops it); the state counts each
-   import's users for that.
+   import no object uses (a full link drops it, and a patch would keep its
+   binds and undefined symbol); the state counts each import's users for
+   that.
 3. Liveness within the changed objects: roots are their atoms that were
    live, plus atoms an unchanged object references; follow their
    relocations. A reference to an atom the image does not hold falls back.
@@ -105,7 +106,9 @@ By name bytes, since name IDs are per link:
    shared literal), and only then reserve. A literal (C string or
    fixed-size constant) reuses its slot only unchanged, and otherwise shares
    an identical literal the image already holds before taking new room.
-   Thread-local values and descriptors have small reserves of their own: a
+   Thread-local values and descriptors have small reserves of their own
+   (an image with only zero-filled thread-locals keeps an empty
+   `__thread_data` for a first initialised one): a
    reference to a new thread variable is relaxed to address its descriptor
    directly, as ld64 does, since a patch adds no `__thread_ptrs` slots.
    A function that unchanged code reaches but that no longer fits moves,

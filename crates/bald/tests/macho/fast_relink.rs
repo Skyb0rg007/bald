@@ -388,8 +388,11 @@ fn link_incremental_with(
 }
 
 fn incremental_edits_patch(chained: bool) {
-    let Some(p) = Project::with_sdk() else { return };
-    let main = p.object("main.c", MAIN);
+    let Some(p) = Project::new() else { return };
+    let main = p.object(
+        "main.c",
+        &MAIN.replace("#include <stdio.h>", "int printf(const char *, ...);"),
+    );
     let scale_o = p.object("scale.c", &scale(1));
     let lib = p.archive("liboffset.a", &[&p.object("offset.c", &offset(2))]);
     let check = |stats: &str, out: &Path, expect: &str, patch: bool| {
@@ -443,13 +446,22 @@ fn incremental_edits_patch(chained: bool) {
     check(&stats, &out, "new import\n!\n124\n", true);
     // A first mutable static, initialised data and a float constant, in
     // sections the incremental image keeps even when no input had them.
+    // Leaving puts and putchar unused links in full first, as a full link
+    // drops their imports.
     p.settle();
     let scale_o = p.object(
         "scale.c",
         "static int calls; int scale(int x) { calls += 2; return x + calls; }\n",
     );
     let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
-    check(&stats, &out, "43\n", true);
+    check(&stats, &out, "43\n", false);
+    p.settle();
+    let scale_o = p.object(
+        "scale.c",
+        "static int calls; int scale(int x) { calls += 3; return x + calls; }\n",
+    );
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
+    check(&stats, &out, "44\n", true);
     p.settle();
     let scale_o = p.object(
         "scale.c",
@@ -464,8 +476,11 @@ fn incremental_edits_patch(chained: bool) {
 /// Thread-local variables a patch adds, zero-initialised and not, beside one
 /// the image already has.
 fn incremental_thread_locals_patch(chained: bool) {
-    let Some(p) = Project::with_sdk() else { return };
-    let main = p.object("main.c", MAIN);
+    let Some(p) = Project::new() else { return };
+    let main = p.object(
+        "main.c",
+        &MAIN.replace("#include <stdio.h>", "int printf(const char *, ...);"),
+    );
     let lib = p.archive(
         "liboffset.a",
         &[&p.object("offset.c", "int offset(int x) { return x; }\n")],
@@ -563,6 +578,11 @@ fn incremental_moved_function_patch_classic_images() {
 /// relink with nothing changed still skips the link.
 #[test]
 fn incremental_patches_an_output_the_build_deleted() {
+    // The copy kept beside the cache is a clone, which only macOS makes.
+    if !cfg!(target_os = "macos") {
+        eprintln!("skipping: the kept copy of an incremental output needs macOS clonefile");
+        return;
+    }
     let Some(p) = Project::with_sdk() else { return };
     let main = p.object("main.c", MAIN);
     let lib = p.archive("liboffset.a", &[&p.object("offset.c", &offset(2))]);
@@ -1399,7 +1419,7 @@ fn got_holds(image: &Path, addr: u64) -> bool {
 /// and then defined again at a new address: the entry a patch stopped
 /// defining must not keep the first address.
 fn incremental_readded_got_data_patch(chained: bool) {
-    let Some(p) = Project::bare() else { return };
+    let Some(p) = Project::new() else { return };
     let source = |on: bool| {
         let s = format!(
             "int d = 7;\n__attribute__((noinline)) int g(int x) {{ return x * 3 + d; }}\n{}",
@@ -1454,7 +1474,7 @@ fn incremental_readded_got_data_patch_classic_images() {
 /// name (no DWARF) still null-links when renamed.
 #[test]
 fn renamed_debug_objects_relink_their_debug_map() {
-    let Some(p) = Project::bare() else { return };
+    let Some(p) = Project::new() else { return };
     let main = p.object(
         "main.c",
         "int printf(const char *, ...);\nint f(int);\n\
@@ -1501,7 +1521,7 @@ fn renamed_debug_objects_relink_their_debug_map() {
 /// inputs the cache recorded.
 #[test]
 fn null_links_keep_load_reports() {
-    let Some(p) = Project::bare() else { return };
+    let Some(p) = Project::new() else { return };
     let main = p.object(
         "main.c",
         "int printf(const char *, ...);\nint f(int);\n\
@@ -1517,7 +1537,7 @@ fn null_links_keep_load_reports() {
     let link = |extra: &str| {
         let result = Command::new(env!("CARGO_BIN_EXE_bald"))
             .args(["--no-fork", "--stats", "-arch", "arm64", "-syslibroot"])
-            .arg(&p.sdk)
+            .arg(&p.sdk.path)
             .args(["-lSystem", "-o"])
             .arg(p.t.path("reports"))
             .args([&main, &lib])

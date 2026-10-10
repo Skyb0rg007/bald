@@ -490,7 +490,10 @@ pub fn add_incremental_sections(sections: &mut Vec<OutSec>) {
         ("__DATA", "__const", 0x0, 3),
         ("__DATA", "__bss", 0x1, 3),
     ];
-    for (segname, sectname, flags, align_pow2) in COMMON {
+    // A first initialised thread-local beside zero-filled ones.
+    let tlv = ("__DATA", "__thread_data", 0x11, 3);
+    let thread_data = (sections.iter().any(|s| s.flags & 0xff == 0x12)).then_some(tlv);
+    for (segname, sectname, flags, align_pow2) in COMMON.into_iter().chain(thread_data) {
         if !(sections.iter())
             .any(|section| section.segname == segname && section.sectname == sectname)
         {
