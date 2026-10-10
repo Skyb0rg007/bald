@@ -48,6 +48,7 @@ fn lex_line(source: &str, line_number: usize, line: &str) -> Result<Vec<Token>> 
             continue;
         }
         match bytes[at] {
+            b';' => break,
             b'=' => {
                 tokens.push(Token::Equal);
                 at += 1;
@@ -75,7 +76,7 @@ fn lex_line(source: &str, line_number: usize, line: &str) -> Result<Vec<Token>> 
                 let start = at;
                 while at < bytes.len()
                     && !bytes[at].is_ascii_whitespace()
-                    && !matches!(bytes[at], b'=' | b',')
+                    && !matches!(bytes[at], b'=' | b',' | b';')
                 {
                     at += 1;
                 }
@@ -445,5 +446,31 @@ mod tests {
                 "accepted {definition:?}"
             );
         }
+    }
+    #[test]
+    fn trailing_comments_are_ignored_after_every_directive() {
+        let parsed = parse_module_definition("comments.def", b"LIBRARY api ; module\nVERSION 2.3 ; version\nSTACKSIZE 4096,512 ; stack\nEXPORTS answer @1 ; export\nSECTIONS .data READ WRITE ; section\n").unwrap();
+        assert_eq!(parsed.name.as_deref(), Some("api"));
+        assert_eq!(parsed.image_version, Some((2, 3)));
+        assert_eq!(parsed.stack, Some((4096, Some(512))));
+        assert_eq!(parsed.exports, ["answer,@1"]);
+        assert_eq!(parsed.directives, ["/section:.data,RW"]);
+    }
+
+    #[test]
+    fn comments_can_start_immediately_after_a_token() {
+        let parsed = parse_module_definition("comments.def", b"EXPORTS\nanswer;comment\n").unwrap();
+        assert_eq!(parsed.exports, ["answer"]);
+    }
+
+    #[test]
+    fn semicolons_in_quoted_identifiers_are_preserved() {
+        let parsed = parse_module_definition(
+            "quotes.def",
+            b"LIBRARY \"api;name\" ; comment\nEXPORTS \"answer;name\" ; comment\n",
+        )
+        .unwrap();
+        assert_eq!(parsed.name.as_deref(), Some("api;name"));
+        assert_eq!(parsed.exports, ["answer;name"]);
     }
 }
