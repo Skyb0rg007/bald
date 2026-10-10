@@ -1174,7 +1174,9 @@ take precedence; `__end__` stays undefined, as in GNU ld.
 
 ### PDB
 
-`--pdb` writes a deterministic PDB: per-object modules, merged CodeView types
+`--pdb` writes a deterministic PDB: per-object modules (each named in its
+S_OBJNAME by the object's own record where it has one, as lld-link and GNU
+ld copy it), merged CodeView types
 in TPI/IPI, remapped function/local/inline symbols, source checksums and
 relocated line tables. Type-server PDBs (`/Zi`) and precompiled types (`/Z7`
 with `/Yc`/`/Yu`) are supported; include the PCH provider object. PCH types

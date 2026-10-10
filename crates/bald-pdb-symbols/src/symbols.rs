@@ -118,6 +118,15 @@ pub fn reindex_records(bytes: &mut [u8], map: &Map, ids: &types::Records) -> Res
     Ok(())
 }
 
+/// Whether one of a module's symbol subsections starts with an S_OBJNAME,
+/// which then names it in the PDB.
+pub fn has_object_name(module: &Module<'_>) -> bool {
+    module
+        .codeview_symbols
+        .iter()
+        .any(|chunk| chunk.get(2..4) == Some(&0x1101u16.to_le_bytes()[..]))
+}
+
 /// Append a module's symbols to its stream. File-scope S_UDT and S_CONSTANT
 /// records go to `globals` instead: the global symbol stream carries them
 /// once for the whole PDB, as LLD and MSVC do, rather than in every module
@@ -136,15 +145,16 @@ pub fn append(
     let mut patches: Vec<_> = module.symbol_names.iter().collect();
     patches.sort_by_key(|(chunk, at, _)| (*chunk, *at));
     let mut patches = patches.into_iter().peekable();
+    let own_name = has_object_name(module);
     for (chunk_index, chunk) in module.codeview_symbols.iter().enumerate() {
         let mut scopes: Vec<(usize, u16)> = Vec::new();
         let mut input_at = 0;
         for record in types::record_iter(chunk) {
             let record = record?;
             let original_kind = u16_at(record, 2)?;
-            // The module stream already has an object-name record supplied by
-            // the writer. Do not repeat the compiler's original path record.
-            if original_kind == 0x1101 {
+            // Without its own leading object name the module has one the
+            // writer supplied: drop any other.
+            if original_kind == 0x1101 && !own_name {
                 input_at += record.len();
                 continue;
             }
@@ -343,7 +353,7 @@ mod tests {
 
     #[test]
     fn rebuilds_nested_scope_offsets_and_rejects_unbalanced_scopes() {
-        let mut input = record(0x1101, 12); // removed object name
+        let mut input = record(0x1101, 12); // the object's own name, kept
         input.extend(record(0x1110, 44)); // procedure
         input.extend(record(0x1103, 24)); // block
         input.extend(record(0x0006, 4));
@@ -371,10 +381,11 @@ mod tests {
             &types::Records::default(),
         )
         .unwrap();
-        assert_eq!(u32_at(&output, 32 + 4).unwrap(), 0);
-        assert_eq!(u32_at(&output, 32 + 8).unwrap(), 104);
-        assert_eq!(u32_at(&output, 76 + 4).unwrap(), 32);
-        assert_eq!(u32_at(&output, 76 + 8).unwrap(), 100);
+        assert_eq!(&output[32..44], &record(0x1101, 12)[..]);
+        assert_eq!(u32_at(&output, 44 + 4).unwrap(), 0);
+        assert_eq!(u32_at(&output, 44 + 8).unwrap(), 116);
+        assert_eq!(u32_at(&output, 88 + 4).unwrap(), 44);
+        assert_eq!(u32_at(&output, 88 + 8).unwrap(), 112);
         module.codeview_symbols[0].truncate(12 + 44 + 24);
         assert!(
             append(

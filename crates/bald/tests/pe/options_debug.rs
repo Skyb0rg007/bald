@@ -875,6 +875,54 @@ fn insert_timestamp_reads_source_date_epoch_as_gnu_ld() {
     }
 }
 
+/// A module's S_OBJNAME is the object's own record, as lld-link and GNU
+/// ld copy it, not the path the link read it from.
+#[test]
+fn pdb_object_names_come_from_the_object() {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    for (target, link) in [
+        ("x86_64-pc-windows-msvc", true),
+        ("x86_64-w64-mingw32", false),
+    ] {
+        let object = t.cc_flags(
+            target,
+            "o.c",
+            "int start(void){ return 0; }\n",
+            &["-g", "-gcodeview"],
+        );
+        let moved = t.path("moved.obj");
+        fs::copy(&object, &moved).unwrap();
+        let pdb = t.path("o.pdb");
+        let mut command = if link {
+            let mut command = bald_as_lld_link(t.dir.path());
+            command
+                .args(["/entry:start", "/subsystem:console", "/debug"])
+                .arg(format!("/out:{}", t.path("o.exe").display()))
+                .arg(format!("/pdb:{}", pdb.display()));
+            command
+        } else {
+            let mut command = bald("start", &t.path("o.exe"));
+            command
+                .args(["-m", "i386pep"])
+                .arg(format!("--pdb={}", pdb.display()));
+            command
+        };
+        run(command.arg(&moved));
+        let symbols = pdbutil(&["dump", "--symbols"], &pdb);
+        let names: Vec<&str> = symbols
+            .lines()
+            .filter(|line| line.contains("S_OBJNAME"))
+            .filter_map(|line| line.split('`').nth(1))
+            .collect();
+        let expected = object.display().to_string();
+        assert_eq!(names, [expected.as_str(), "* Linker *"], "{target}");
+    }
+}
+
 #[test]
 fn pdb_indexes_only_the_selected_comdat_function() {
     if !tools() {
