@@ -29,7 +29,7 @@ where
 }
 
 pub fn bin_finish_options<'opts>(
-    opts: &Options<'opts>,
+    opts: &'opts Options<'opts>,
 ) -> bald_layout_bin::BinFinishOptions<'opts> {
     bald_layout_bin::BinFinishOptions {
         relocatable: opts.image.relocatable,
@@ -41,7 +41,7 @@ pub fn bin_finish_options<'opts>(
         call_graph_profile_sort: opts.sections.call_graph_profile_sort,
         call_graph_order: opts.sections.call_graph_order,
         print_symbol_order: opts.sections.print_symbol_order,
-        section_order: opts.sections.section_order,
+        section_order: &opts.sections.section_order,
         gc_sections: opts.sections.gc_sections,
         force_common: opts.script.force_common,
         sort_common: opts.script.sort_common,

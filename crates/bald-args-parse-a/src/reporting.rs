@@ -74,12 +74,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.section_order = match value.rsplit_once('=') {
                 // lld's form; each adds a rule after the earlier ones.
                 Some((glob, value)) => {
-                    let mut rules = match state.elf_layout.section_order {
+                    let mut rules = match &state.elf_layout.section_order {
                         SectionOrder::ShuffleMatching(rules) => rules.to_vec(),
                         _ => Vec::new(),
                     };
-                    rules.push((&*Box::leak(glob.into()), seed(value)?));
-                    SectionOrder::ShuffleMatching(Vec::leak(rules))
+                    rules.push((glob.into(), seed(value)?));
+                    SectionOrder::ShuffleMatching(rules.into())
                 }
                 None => SectionOrder::Shuffle(seed(value)?),
             }

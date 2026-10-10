@@ -7,7 +7,7 @@ use bald_call_graph_types::NamedCallGraphEdge;
 /// order of input sections inside their output section. A debugging aid —
 /// code that depends on an order nothing promised shows up as a program that
 /// behaves differently when the order changes.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum SectionOrder {
     /// The order the inputs were given in. The default, and the only one
     /// that is reproducible by construction.
@@ -19,7 +19,7 @@ pub enum SectionOrder {
     /// lld's `--shuffle-sections=GLOB=SEED`, in order: the input sections
     /// whose names match each glob shuffle among their own places, by its
     /// seed, or reverse there for a seed of -1 (`u64::MAX`).
-    ShuffleMatching(&'static [(&'static str, u64)]),
+    ShuffleMatching(std::sync::Arc<[(Box<str>, u64)]>),
     /// `--sort-section=name`: by input section name (a script's input
     /// descriptions sort as GNU ld rewrites them).
     SortByName,

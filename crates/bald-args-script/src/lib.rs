@@ -517,11 +517,11 @@ fn replace_layout(
         layout.set_discard_orphans();
     }
     if let order @ (bald_args_elf::SectionOrder::SortByName
-    | bald_args_elf::SectionOrder::SortByAlignment) = elf.layout.section_order
+    | bald_args_elf::SectionOrder::SortByAlignment) = &elf.layout.section_order
     {
         bald_script_sort_section::apply(
             &mut layout,
-            order == bald_args_elf::SectionOrder::SortByAlignment,
+            *order == bald_args_elf::SectionOrder::SortByAlignment,
         );
     }
     elf.script.script_sections = Some(std::sync::Arc::new(layout));

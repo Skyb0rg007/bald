@@ -487,8 +487,8 @@ impl<'a> CoffObject<'a> {
     /// case-insensitively and accept either `/` or `-` as the introducer.
     /// Values may be quoted by compiler drivers; surrounding quotes are not
     /// part of the symbol or filename they name.
-    pub fn directives(&self) -> impl ExactSizeIterator<Item = (&'a [u8], Option<&'a [u8]>)> + '_ {
-        self.directives.iter().copied()
+    pub fn directives(&self) -> impl ExactSizeIterator<Item = (&[u8], Option<&[u8]>)> + '_ {
+        (self.directives.iter()).map(|(name, value)| (&**name, value.as_deref()))
     }
 
     /// Values of one MSVC linker option embedded in `.drectve` sections.

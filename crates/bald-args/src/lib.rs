@@ -275,10 +275,10 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         bail!("-z noreloc-overflow cannot be combined with -z pack-relative-relocs");
     }
     if let (order @ (SectionOrder::SortByName | SectionOrder::SortByAlignment), Some(sections)) = (
-        state.elf_layout.section_order,
+        &state.elf_layout.section_order,
         state.script.script_sections.as_mut(),
     ) {
-        bald_script_sort_section::apply(sections, order == SectionOrder::SortByAlignment);
+        bald_script_sort_section::apply(sections, *order == SectionOrder::SortByAlignment);
     }
     // `OUTPUT_FORMAT(binary)` and the other raw formats choose the image,
     // unless `--oformat` already did; they name no ELF target to check.

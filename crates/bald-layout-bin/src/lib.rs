@@ -47,7 +47,7 @@ pub struct BinFinishOptions<'a> {
     pub call_graph_profile_sort: bald_call_graph_types::CallGraphProfileSort,
     pub call_graph_order: &'a [bald_call_graph_types::NamedCallGraphEdge],
     pub print_symbol_order: Option<&'a std::path::Path>,
-    pub section_order: bald_args_elf::SectionOrder,
+    pub section_order: &'a bald_args_elf::SectionOrder,
     pub gc_sections: bool,
     pub force_common: bool,
     pub sort_common: bald_args_elf::SortCommon,
@@ -183,7 +183,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             "balanced section ordering cannot be combined with a symbol-ordering file"
         );
         anyhow::ensure!(
-            opts.section_order == bald_args_elf::SectionOrder::Input,
+            *opts.section_order == bald_args_elf::SectionOrder::Input,
             "balanced section ordering cannot be combined with reverse or shuffled section ordering"
         );
         let mut order = bald_balanced_order::order(bald_balanced_order::Input {

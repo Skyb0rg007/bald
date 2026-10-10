@@ -245,7 +245,7 @@ pub fn apply_section_order(
     files: &[FileRef],
     relocatable: bool,
     scripted: bool,
-    section_order: bald_args_elf::SectionOrder,
+    section_order: &bald_args_elf::SectionOrder,
     deletions: &Deletions,
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
@@ -262,7 +262,7 @@ pub fn apply_section_order(
         section_order,
         bald_args_elf::SectionOrder::SortByName | bald_args_elf::SectionOrder::SortByAlignment
     );
-    if section_order != bald_args_elf::SectionOrder::Input && !relocatable {
+    if *section_order != bald_args_elf::SectionOrder::Input && !relocatable {
         // A script's own descriptions took `--sort-section` when parsed.
         if scripted && sort {
         } else if scripted {
@@ -307,14 +307,14 @@ pub fn apply_section_order(
                 list.sort_unstable();
                 match section_order {
                     bald_args_elf::SectionOrder::Reverse => list.reverse(),
-                    bald_args_elf::SectionOrder::Shuffle(seed) => {
+                    &bald_args_elf::SectionOrder::Shuffle(seed) => {
                         shuffle(&mut list, seed, output_section);
                     }
                     // Each rule moves only the sections it matches, among
                     // the places they hold.
                     bald_args_elf::SectionOrder::ShuffleMatching(rules) => {
-                        for &(glob, seed) in rules {
-                            let glob = bald_symbol_pattern::Pattern::parse(glob);
+                        for (glob, seed) in rules.iter() {
+                            let (glob, seed) = (bald_symbol_pattern::Pattern::parse(glob), *seed);
                             let places: Vec<usize> = (0..list.len())
                                 .filter(|&at| {
                                     let section = list[at].1;

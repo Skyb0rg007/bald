@@ -388,7 +388,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         control: &args.elf.layout.control,
     };
     let sections = SectionOptions {
-        section_order: args.elf.layout.section_order,
+        section_order: args.elf.layout.section_order.clone(),
         unique: args
             .elf
             .layout

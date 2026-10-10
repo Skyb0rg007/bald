@@ -1,7 +1,10 @@
 //! Tokenizing a COFF `.drectve` section into its linker options.
 
-/// An option's name and its `:`-separated value, if any.
-pub type Directive<'a> = (&'a [u8], Option<&'a [u8]>);
+use std::borrow::Cow;
+
+/// An option's name and its `:`-separated value, if any. Both borrow the
+/// section unless quoting had to be undone.
+pub type Directive<'a> = (Cow<'a, [u8]>, Option<Cow<'a, [u8]>>);
 
 /// Append the options `data` holds, in order.
 pub fn append<'a>(data: &'a [u8], directives: &mut Vec<Directive<'a>>) {
@@ -17,20 +20,29 @@ pub fn append<'a>(data: &'a [u8], directives: &mut Vec<Directive<'a>>) {
         }
         let (end, token) = token(data, at);
         at = end;
-        if token.is_empty() {
-            continue;
-        }
-        let Some(rest) = token
-            .strip_prefix(b"/")
-            .or_else(|| token.strip_prefix(b"-"))
-        else {
-            continue;
-        };
-        directives.push(match rest.iter().position(|&byte| byte == b':') {
-            Some(colon) => (&rest[..colon], Some(&rest[colon + 1..])),
-            None => (rest, None),
+        directives.extend(match token {
+            Cow::Borrowed(token) => {
+                split(token).map(|(name, value)| (Cow::Borrowed(name), value.map(Cow::Borrowed)))
+            }
+            Cow::Owned(token) => split(&token).map(|(name, value)| {
+                (
+                    Cow::Owned(name.to_vec()),
+                    value.map(|value| Cow::Owned(value.to_vec())),
+                )
+            }),
         });
     }
+}
+
+/// An option token's name and value, or None for an empty or bare token.
+fn split(token: &[u8]) -> Option<(&[u8], Option<&[u8]>)> {
+    let rest = token
+        .strip_prefix(b"/")
+        .or_else(|| token.strip_prefix(b"-"))?;
+    Some(match rest.iter().position(|&byte| byte == b':') {
+        Some(colon) => (&rest[..colon], Some(&rest[colon + 1..])),
+        None => (rest, None),
+    })
 }
 
 /// lld's (LLVM's TokenizeWindowsCommandLine) separators.
@@ -42,9 +54,8 @@ fn separator(byte: u8) -> bool {
 /// quoting undone as LLVM's TokenizeWindowsCommandLine undoes it: quotes
 /// toggle and vanish, `""` inside quotes is one literal quote, an odd run of
 /// backslashes before a quote makes it literal, and backslashes before a
-/// quote halve. Most tokens hold no quote and borrow; the rest are kept for
-/// the link's lifetime, as the object's own bytes are.
-fn token(data: &[u8], start: usize) -> (usize, &[u8]) {
+/// quote halve. Most tokens hold no quote and borrow; the rest are copied.
+fn token(data: &[u8], start: usize) -> (usize, Cow<'_, [u8]>) {
     let mut out: Option<Vec<u8>> = None;
     let mut quoted = false;
     let mut at = start;
@@ -85,8 +96,8 @@ fn token(data: &[u8], start: usize) -> (usize, &[u8]) {
         at += 1;
     }
     match out {
-        Some(out) => (at, Box::leak(out.into_boxed_slice())),
-        None => (at, &data[start..at]),
+        Some(out) => (at, Cow::Owned(out)),
+        None => (at, Cow::Borrowed(&data[start..at])),
     }
 }
 
@@ -94,29 +105,37 @@ fn token(data: &[u8], start: usize) -> (usize, &[u8]) {
 mod tests {
     use super::*;
 
-    fn parse(data: &[u8]) -> Vec<Directive<'_>> {
+    fn parse(data: &[u8]) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
         let mut out = Vec::new();
         append(data, &mut out);
-        out
+        out.into_iter()
+            .map(|(name, value)| (name.into_owned(), value.map(Cow::into_owned)))
+            .collect()
+    }
+
+    fn owned(expected: &[(&[u8], Option<&[u8]>)]) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+        (expected.iter())
+            .map(|&(name, value)| (name.to_vec(), value.map(<[u8]>::to_vec)))
+            .collect()
     }
 
     #[test]
     fn quotes_vanish_wherever_they_sit() {
         assert_eq!(
             parse(b" -export:\"dval\",data /FAILIFMISMATCH:\"k=a b\"\0/include:x"),
-            [
+            owned(&[
                 (b"export".as_slice(), Some(b"dval,data".as_slice())),
                 (b"FAILIFMISMATCH", Some(b"k=a b")),
                 (b"include", Some(b"x")),
-            ]
+            ])
         );
         assert_eq!(
             parse(b"\"/export:a b\" /x:\\\"q\\\\\"r\" -y"),
-            [
+            owned(&[
                 (b"export".as_slice(), Some(b"a b".as_slice())),
                 (b"x", Some(b"\"q\\r")),
                 (b"y", None),
-            ]
+            ])
         );
     }
 
@@ -126,18 +145,18 @@ mod tests {
     fn doubled_quotes_inside_quotes_are_literal() {
         assert_eq!(
             parse(b"/export:\"a\"\"b\"=f -x:\"\"c\"\"\"\" /y:d\x0ce"),
-            [
+            owned(&[
                 (b"export".as_slice(), Some(b"a\"b=f".as_slice())),
                 (b"x", Some(b"c\"")),
                 (b"y", Some(b"d\x0ce")),
-            ]
+            ])
         );
         assert_eq!(
             parse(b"/defaultlib:\"x\\\\\" /include:y"),
-            [
+            owned(&[
                 (b"defaultlib".as_slice(), Some(b"x\\".as_slice())),
                 (b"include", Some(b"y")),
-            ]
+            ])
         );
     }
 }
