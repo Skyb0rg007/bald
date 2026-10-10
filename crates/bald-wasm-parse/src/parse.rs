@@ -16,13 +16,29 @@ fn memory_limits(s: &mut Reader<'_>, unsupported: &str) -> Result<bool> {
     let flags = s.u32()?;
     ensure!(flags & !13 == 0, "{unsupported}");
     let memory64 = flags & 4 != 0;
-    s.address(memory64)?;
-    if flags & 1 != 0 {
-        s.address(memory64)?;
-    }
-    if flags & 8 != 0 {
-        ensure!(s.u32()? < 32, "invalid input memory page size");
-    }
+    let minimum = s.address(memory64)?;
+    let maximum = if flags & 1 != 0 {
+        Some(s.address(memory64)?)
+    } else {
+        None
+    };
+    let page_bits = if flags & 8 != 0 {
+        let bits = s.u32()?;
+        ensure!(bits < 32, "invalid input memory page size");
+        bits
+    } else {
+        16
+    };
+    ensure!(
+        maximum.is_none_or(|max| minimum <= max),
+        "memory minimum exceeds maximum"
+    );
+    let address_bits = if memory64 { 64 } else { 32 };
+    let max_pages = 1u128 << (address_bits - page_bits);
+    ensure!(
+        u128::from(minimum) <= max_pages && maximum.is_none_or(|max| u128::from(max) <= max_pages),
+        "input memory limits exceed the address width"
+    );
     Ok(memory64)
 }
 fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<Object<'a>> {

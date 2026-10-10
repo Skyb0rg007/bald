@@ -633,3 +633,50 @@ fn wide_parser_replays_ranges_and_preserves_later_errors() {
         assert_eq!(relocs(&object.data[1]), [(0, i64::MIN)]);
     }
 }
+
+fn memory_object(flags: u32, minimum: u64, maximum: Option<u64>, imported: bool) -> Vec<u8> {
+    let mut bytes = HEADER.to_vec();
+    let mut body = vec![1];
+    if imported {
+        name(&mut body, "env");
+        name(&mut body, "memory");
+        body.push(2);
+    }
+    uint(&mut body, flags);
+    bald_binary_write::write_uleb128(&mut body, minimum);
+    if let Some(maximum) = maximum {
+        bald_binary_write::write_uleb128(&mut body, maximum);
+    }
+    section(&mut bytes, if imported { 2 } else { 5 }, &body);
+    section(&mut bytes, 0, &linking(&[]));
+    bytes
+}
+
+#[test]
+fn memory_minimum_cannot_exceed_its_maximum() {
+    for imported in [false, true] {
+        for flags in [1, 5] {
+            let bytes = memory_object(flags, 2, Some(1), imported);
+            assert!(parse::parse("reversed-memory.o".into(), &bytes).is_err());
+        }
+    }
+}
+
+#[test]
+fn memory_limits_must_fit_the_declared_address_width() {
+    for imported in [false, true] {
+        for (flags, bound) in [(0, 1u64 << 16), (4, 1u64 << 48)] {
+            for (minimum, maximum) in [(bound + 1, None), (0, Some(bound + 1))] {
+                let bytes = memory_object(
+                    flags | u32::from(maximum.is_some()),
+                    minimum,
+                    maximum,
+                    imported,
+                );
+                assert!(parse::parse("oversized-memory.o".into(), &bytes).is_err());
+            }
+            let bytes = memory_object(flags | 1, bound, Some(bound), imported);
+            assert!(parse::parse("maximum-memory.o".into(), &bytes).is_ok());
+        }
+    }
+}
