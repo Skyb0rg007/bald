@@ -9,13 +9,21 @@ use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS};
 use bald_input_types::GlobalId;
 use bald_layout_dyn_select::EffectiveDynamic;
 use bald_layout_script_types::OutSecs;
-use bald_layout_types::CopyRelocation;
+use bald_layout_types::{CopyAlias, CopyRelocation};
 use bald_resolve_types::Resolution;
 
 use bald_layout_dyn_strings::base::dynamic_metadata;
 
+/// Give each copied library address one slot in `.bss`, as large as the
+/// largest object the library defines there: names of different sizes may
+/// share an address (an array and its first element), and the slot holds
+/// all of each. The COPY record names that largest object, a copied name
+/// or one of `aliases` (the address's other names), so the loader copies
+/// the whole of it, as GNU ld sizes its copy; the other names share the
+/// slot without a record.
 pub fn allocate(
     copies: &mut [CopyRelocation],
+    aliases: &mut [CopyAlias],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
     outsecs: &mut OutSecs,
@@ -24,9 +32,12 @@ pub fn allocate(
     if copies.is_empty() {
         return Ok(());
     }
-    let bss = outsecs.get_sec(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
+    // The slot each copy shares, by library address, and each copy's
+    // size; the first copy of an address leads its slot.
     let mut by_source = FxHashMap::default();
-    for copy in copies {
+    let mut slot_of_copy = Vec::with_capacity(copies.len());
+    let mut slots: Vec<Slot> = Vec::new();
+    for (index, copy) in copies.iter().enumerate() {
         let global_index = copy.global;
         let metadata = dynamic_metadata(global_index, resolution, effective).ok_or_else(|| {
             bald_error::internal(format!(
@@ -49,17 +60,67 @@ pub fn allocate(
         let (source_value, alignment) = source.defs.get(global.name).map_or((0, 1), |symbol| {
             (symbol.value, source.copy_alignment(symbol))
         });
-        if let Some(&shared_offset) = by_source.get(&(dso, source_value)) {
-            copy.address = shared_offset;
-            copy.duplicate = true;
-            continue;
+        let slot = *by_source.entry((dso, source_value)).or_insert_with(|| {
+            slots.push(Slot {
+                lead: index,
+                largest: Largest::Copy(index),
+                size: metadata.size,
+                alignment,
+            });
+            slots.len() - 1
+        });
+        slot_of_copy.push(slot);
+        let slot = &mut slots[slot];
+        if metadata.size > slot.size {
+            (slot.size, slot.largest) = (metadata.size, Largest::Copy(index));
         }
-        let section = &mut outsecs.secs[bss.index()];
-        section.align = section.align.max(alignment);
-        section.size = align_up(section.size, alignment);
-        copy.address = section.size;
-        section.size += metadata.size;
-        by_source.insert((dso, source_value), copy.address);
+    }
+    // Aliases hang off their address's leading copy.
+    let slot_of: FxHashMap<usize, usize> = (slots.iter().enumerate())
+        .map(|(slot, s)| (s.lead, slot))
+        .collect();
+    for (index, alias) in aliases.iter().enumerate() {
+        if let Some(&slot) = slot_of.get(&alias.copy.index()) {
+            let slot = &mut slots[slot];
+            if alias.size > slot.size {
+                (slot.size, slot.largest) = (alias.size, Largest::Alias(index));
+            }
+        }
+    }
+    let bss = outsecs.get_sec(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
+    let section = &mut outsecs.secs[bss.index()];
+    let mut addresses = Vec::with_capacity(slots.len());
+    for slot in &slots {
+        section.align = section.align.max(slot.alignment);
+        section.size = align_up(section.size, slot.alignment);
+        addresses.push(section.size);
+        section.size += slot.size;
+        match slot.largest {
+            Largest::Copy(_) => {}
+            Largest::Alias(alias) => aliases[alias].copy_record = true,
+        }
+    }
+    for (index, (copy, &slot)) in copies.iter_mut().zip(&slot_of_copy).enumerate() {
+        copy.address = addresses[slot];
+        copy.duplicate = slots[slot].largest != Largest::Copy(index);
     }
     Ok(())
+}
+
+/// One library address's slot.
+struct Slot {
+    /// The first copy of the address.
+    lead: usize,
+    /// The largest object there, which the COPY record names.
+    largest: Largest,
+    size: u64,
+    alignment: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Largest {
+    /// A copied name, by index in the copies.
+    Copy(usize),
+    /// One of the address's other names, by index in the aliases.
+    Alias(usize),
 }

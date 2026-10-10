@@ -22,6 +22,7 @@ use std::{
 
 mod cet;
 mod clang_lto;
+mod copy_slots;
 mod corpus_exports;
 mod crel;
 mod dyn_layout;

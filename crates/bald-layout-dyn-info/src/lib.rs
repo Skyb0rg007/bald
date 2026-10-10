@@ -205,6 +205,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
     );
     bald_layout_dyn_copies::allocate(
         &mut imports.copies,
+        &mut copy_aliases,
         dsos,
         resolution,
         outsecs,

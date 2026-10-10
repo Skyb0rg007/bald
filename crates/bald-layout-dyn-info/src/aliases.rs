@@ -130,6 +130,7 @@ pub(super) fn build_copy_aliases<'link>(
             index: DynamicSymbolId::from_u32(0),
             sym_type,
             weak,
+            copy_record: false,
             size,
         });
         versions.push(version);

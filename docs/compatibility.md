@@ -222,6 +222,10 @@ their own sections below.
   visibility as lld does; GNU ld resets it to default, and keeps hidden
   symbols global unless they would have been dynamic). `-r` output keeps
   them global for the next link.
+- A copy relocation's slot holds the largest object the library defines at
+  the copied address (an array and its first element share one), and the
+  COPY record names that object, whichever name the executable referenced,
+  as GNU ld sizes its copy. lld sizes it by the referenced name.
 - An executable's pointer in writable data to a shared library's object is
   a symbolic dynamic relocation, not a copy relocation, as in lld and GNU
   ld: a protected or size-less object can be pointed at, and the pointer is

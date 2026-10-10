@@ -13,6 +13,7 @@ use bald_input_types::{
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::MERGE_SEC;
 use bald_layout_placement::Placement;
+use bald_layout_types::CopyAlias;
 use bald_layout_types::CopyRelocation;
 use bald_layout_types::DynsymMap;
 use bald_layout_types::GlobalSet;
@@ -69,6 +70,7 @@ pub(super) struct RelocationInfo<'a> {
     pub plt_symbol_count: usize,
     pub glob_dat: &'a [GlobalId],
     pub copies: &'a [CopyRelocation],
+    pub copy_aliases: &'a [CopyAlias],
     pub preemptible: &'a GlobalSet,
     pub dynsym_map: &'a DynsymMap,
     /// A loader will process these relocations; without one (a static
@@ -200,6 +202,23 @@ fn write_imports_and_ifuncs(
                 r_offset: copy.address,
                 r_info: ((dynamic.dynsym_map.index(copy.global).get() as u64) << 32)
                     | r_copy(layout.arch) as u64,
+                r_addend: 0,
+            },
+        )?;
+    }
+    // A slot whose largest object only aliases the copied names is copied
+    // under that object's name.
+    for alias in dynamic
+        .copy_aliases
+        .iter()
+        .filter(|alias| alias.copy_record)
+    {
+        layout.put(
+            out,
+            offset,
+            Rela {
+                r_offset: dynamic.copies[alias.copy.index()].address,
+                r_info: (u64::from(alias.index.get()) << 32) | r_copy(layout.arch) as u64,
                 r_addend: 0,
             },
         )?;

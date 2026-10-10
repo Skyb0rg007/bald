@@ -145,6 +145,7 @@ pub fn write_dynamic<'link>(
         plt_symbol_count: metadata.plt_syms.len(),
         glob_dat: &metadata.glob_dat,
         copies: &metadata.copies,
+        copy_aliases: &metadata.copy_aliases,
         preemptible: &metadata.preemptible,
         dynsym_map: &metadata.dynsym_map,
         loader: sections.interp_sec.is_some() || layout.shared,

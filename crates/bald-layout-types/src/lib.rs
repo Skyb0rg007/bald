@@ -226,6 +226,9 @@ pub struct CopyAlias {
     pub sym_type: u8,
     /// The library defines the name WEAK, and the export keeps that.
     pub weak: bool,
+    /// The largest object at the copied address: the COPY record names it,
+    /// so the loader copies the whole slot (its copy is `duplicate`).
+    pub copy_record: bool,
     pub size: u64,
 }
 

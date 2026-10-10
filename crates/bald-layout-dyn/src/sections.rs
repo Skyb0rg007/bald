@@ -91,7 +91,10 @@ pub(super) fn configure_dynamic_sections(
         .copies
         .iter()
         .filter(|copy| !copy.duplicate)
-        .count();
+        .count()
+        + (metadata.copy_aliases.iter())
+            .filter(|alias| alias.copy_record)
+            .count();
     let dynamic_reloc_count = (metadata.glob_dat.len() + copy_records) as u64
         + tls_reloc_count
         + relacount
