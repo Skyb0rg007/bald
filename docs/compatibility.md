@@ -702,7 +702,14 @@ their own sections below.
   every opened file's identity, every failed library-search probe, the
   output's size, mtime, ctime, inode and device, so an in-place edit that
   puts the mtime back still relinks; Windows has no ctime to check) and
-  stops. Repeated warm invocations reuse the retained worker pool.
+  stops. Repeated warm invocations reuse the retained worker pool. A null
+  link or patch writes `--dependency-file` from the inputs the cache
+  recorded; options that report what reading the inputs finds
+  (`--reproduce`, `--why-extract`, `--print-archive-stats`,
+  `--print-symbol-counts`, `--print-symbol-order`, `-y`, `--trace`,
+  `--why-live`, `--cref`, `--print-dependencies`, `--print-gc-sections`,
+  `--print-memory-usage`, `--verbose`; Mach-O `-t` and `-why_load`) always
+  link in full.
 - **Shape-preserving patches** (x86-64, AArch64 and riscv64). A changed object
   with identical section table, symbols, relocations and merge/eh_frame
   content is patched in place: new bytes are copied to their slots, relocation

@@ -121,6 +121,58 @@ fn patch_links_honour_the_umask() {
     }
 }
 
+/// A null link or patch reads none of its inputs: its `--dependency-file`
+/// lists them from the cache, and the reports that come from reading them
+/// (`--why-extract`, `--reproduce`, `-y`...) need a full link.
+#[test]
+fn null_and_patch_links_keep_side_reports() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = fast_objects();
+    let dep = t.path("dep.d");
+    let dep_arg = format!("--dependency-file={}", dep.display());
+    let link = || t.link(&["--no-fork", "--stats", &dep_arg]);
+    let (_, out) = link();
+    assert_verdict(&out, "full");
+    let listed = |what: &str| {
+        let rule = std::fs::read_to_string(&dep).unwrap();
+        for input in ["a.o", "start.o"] {
+            assert!(rule.contains(input), "{what}: {rule}");
+        }
+        std::fs::remove_file(&dep).unwrap();
+    };
+    listed("full link");
+    let (_, out) = link();
+    assert_verdict(&out, "null");
+    listed("null link");
+    edit_value(&t, 0x2a, 0x2b);
+    let (_, out) = link();
+    assert_verdict(&out, "patch");
+    listed("patch");
+    for report in [
+        "--why-extract=",
+        "--print-archive-stats=",
+        "--print-symbol-counts=",
+        "--reproduce=",
+    ] {
+        let path = t.path("report");
+        let arg = format!("{report}{}", path.display());
+        let (_, out) = t.link(&["--no-fork", "--stats", &arg]);
+        assert!(out.status.success(), "{report}");
+        std::fs::remove_file(&path).unwrap();
+        let (_, out) = t.link(&["--no-fork", "--stats", &arg]);
+        assert_verdict(&out, "full");
+        assert!(path.exists(), "{report} was not written again");
+    }
+    let (_, out) = t.link(&["--no-fork", "--stats", "-y", "value"]);
+    assert!(out.status.success());
+    let (_, out) = t.link(&["--no-fork", "--stats", "-y", "value"]);
+    assert_verdict(&out, "full");
+    let traced = String::from_utf8_lossy(&out.stderr);
+    assert!(traced.contains("definition of value"), "{traced}");
+}
+
 #[test]
 fn symbol_list_file_edits_relink() {
     if !x86_64_host() {

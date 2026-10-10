@@ -1807,6 +1807,7 @@ dependencies = [
  "anyhow",
  "bald-chroot",
  "bald-input-be64",
+ "bald-input-cache-notes",
  "bald-input-cache-state",
  "bald-input-fingerprint",
  "bald-input-name",

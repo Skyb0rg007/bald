@@ -1495,3 +1495,54 @@ fn renamed_debug_objects_relink_their_debug_map() {
         std::fs::remove_file(&d).unwrap();
     }
 }
+
+/// A null link reads no inputs: `-why_load` and `-t`, which report what
+/// loading them finds, need a full link, and `--dependency-file` lists the
+/// inputs the cache recorded.
+#[test]
+fn null_links_keep_load_reports() {
+    let Some(p) = Project::bare() else { return };
+    let main = p.object(
+        "main.c",
+        "int printf(const char *, ...);\nint f(int);\n\
+         int main(int argc, char **argv) { printf(\"%d\\n\", f(argc)); return 0; }\n",
+    );
+    let lib = p.archive(
+        "libf.a",
+        &[&p.object("f.c", "int f(int x) { return x; }\n")],
+    );
+    let dep = p.t.path("dep.d");
+    let dep_arg = format!("--dependency-file={}", dep.display());
+    // Both streams, and the verdict.
+    let link = |extra: &str| {
+        let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "--stats", "-arch", "arm64", "-syslibroot"])
+            .arg(&p.sdk)
+            .args(["-lSystem", "-o"])
+            .arg(p.t.path("reports"))
+            .args([&main, &lib])
+            .arg(extra)
+            .output()
+            .unwrap();
+        assert_success(&result, "bald");
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (
+            text(&result.stdout) + &text(&result.stderr),
+            text(&result.stderr),
+        )
+    };
+    let reports = |out: &str| (out.lines()).filter(|line| line.contains("libf.a")).count();
+    for extra in ["-why_load", "-t"] {
+        let (first, _) = link(extra);
+        let (second, stats) = link(extra);
+        assert!(!stats.contains("null-link"), "{extra}: {stats}");
+        assert!(reports(&second) > 0, "{extra}: {second}");
+        assert_eq!(reports(&first), reports(&second), "{extra}: {second}");
+    }
+    link(&dep_arg);
+    std::fs::remove_file(&dep).unwrap();
+    let (_, stats) = link(&dep_arg);
+    assert!(stats.contains("null-link"), "{stats}");
+    let rule = std::fs::read_to_string(&dep).unwrap();
+    assert!(rule.contains("main.o") && rule.contains("libf.a"), "{rule}");
+}

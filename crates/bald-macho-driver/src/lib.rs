@@ -186,6 +186,8 @@ fn link_inner(
         && !macho_args.strict_auto_link
         && !macho_args.warn_dylib_install_name
         && !macho_args.no_pie
+        && !trace
+        && !why_load
     {
         match cached_foreign_relink(input_context.cache_read(), inputs) {
             // A renamed input the debug map names needs its new path there.

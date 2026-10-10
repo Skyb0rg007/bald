@@ -317,6 +317,24 @@ impl<'a> InputContext<'a> {
         }
     }
 
+    /// Record every file the cached link read as a dependency of this one:
+    /// a null link or patch opens none of them, yet depends on them all.
+    pub fn record_cached_dependencies(&self) {
+        if !self.record_dependencies {
+            return;
+        }
+        if let Some(loaded) = self.cache_read().loaded()
+            && let Some(mut notes) =
+                bald_input_cache_notes::DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)
+        {
+            for _ in 0..notes.counts.notes {
+                if let Some(note) = notes.cursor.next_note() {
+                    self.record_cached_dependency(Path::new(note.path));
+                }
+            }
+        }
+    }
+
     /// Every path opened by this invocation, first occurrence only.
     pub fn dependencies(&self) -> Vec<PathBuf> {
         let mut seen = FxHashSet::default();

@@ -26,6 +26,26 @@ pub fn pe_only_options_error() -> bald_error::Error {
 /// The reports that describe the link rather than change it: the phase trace
 /// and the reproduction tar. Both are written after the link, wherever it
 /// ended.
+/// Whether the link reports what reading its inputs finds, which a null
+/// link or patch does not read: such a link never stores a null key.
+/// `--dependency-file` is served from the cached input list instead.
+pub fn reports_reading_inputs(args: &Args<'_>) -> bool {
+    let diagnostics = &args.elf.diagnostics;
+    args.common.reproduce.is_some()
+        || args.common.trace
+        || args.elf.linking.verbose
+        || args.elf.linking.print_gc_sections
+        || args.elf.optimization.print_memory_usage
+        || diagnostics.why_extract.is_some()
+        || diagnostics.print_archive_stats.is_some()
+        || diagnostics.print_symbol_counts.is_some()
+        || diagnostics.print_symbol_order.is_some()
+        || !diagnostics.trace_symbols.is_empty()
+        || !diagnostics.why_live.is_empty()
+        || diagnostics.cref
+        || diagnostics.print_dependencies
+}
+
 pub fn write_side_reports(
     diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,

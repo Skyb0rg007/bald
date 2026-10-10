@@ -112,7 +112,7 @@ pub fn try_relink(
         }
     }
     if !matches!(verdict, bald_fast_relink_plan::FastVerdict::Full(_)) {
-        record_cached_dependencies(context);
+        context.record_cached_dependencies();
     }
     bald_fast_relink::complete_fast_relink(
         cache,
@@ -123,20 +123,6 @@ pub fn try_relink(
         timer,
     )
     .map(|r| r.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
-}
-
-/// Record the cached link's inputs as dependencies of this one.
-fn record_cached_dependencies(context: &InputContext<'_>) {
-    if let Some(loaded) = context.cache_read().loaded()
-        && let Some(mut notes) =
-            bald_input_cache_notes::DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)
-    {
-        for _ in 0..notes.counts.notes {
-            if let Some(note) = notes.cursor.next_note() {
-                context.record_cached_dependency(Path::new(note.path));
-            }
-        }
-    }
 }
 
 pub fn record_outputs<'a>(
@@ -859,7 +845,7 @@ fn commit(
                 write_all_at(&cache_file, patch.bytes(), patch.offset() as u64)?;
             }
         }
-        record_cached_dependencies(c.context);
+        c.context.record_cached_dependencies();
         bald_input_cache_state::mark_fast_relink_committed(c.cache);
         timer.phase("pe-patch-cache");
         if let Some(cache_path) = c.cache.cache_path() {

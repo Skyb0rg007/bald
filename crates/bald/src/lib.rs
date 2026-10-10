@@ -456,6 +456,9 @@ fn run(argv: &[&str], invocation: Invocation, color: bool) -> Result<Completion,
         None
     };
     let cache_handles = bald_input_cache_state::CacheHandles::new(cache_session.as_ref());
+    if bald_driver_reports::reports_reading_inputs(&parsed) {
+        bald_input_cache_state::veto_null(cache_handles.recorder());
+    }
     let input_context = bald_input_load::InputContext::new(
         link_storage,
         cache_handles.recorder(),
@@ -513,6 +516,10 @@ fn run(argv: &[&str], invocation: Invocation, color: bool) -> Result<Completion,
     let mut handoff = Completion::default();
     match link_result {
         Ok(()) => {
+            // A null link or patch read none of the inputs it depends on.
+            if bald_input_cache_state::fast_relink_committed(input_context.cache_read()) {
+                input_context.record_cached_dependencies();
+            }
             let dependencies = input_context.dependencies();
             let completion = complete_link(
                 cache_handles.commit(),
