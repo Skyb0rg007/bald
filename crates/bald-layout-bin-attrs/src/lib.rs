@@ -12,7 +12,8 @@ use anyhow::{Context, Result, bail};
 use bald_elf::{
     GNU_PROPERTY_UINT32_AND_HI, GNU_PROPERTY_UINT32_AND_LO, GNU_PROPERTY_UINT32_OR_HI,
     GNU_PROPERTY_UINT32_OR_LO, GNU_PROPERTY_X86_AND_HI, GNU_PROPERTY_X86_AND_LO,
-    GNU_PROPERTY_X86_OR_HI, GNU_PROPERTY_X86_OR_LO,
+    GNU_PROPERTY_X86_OR_AND_HI, GNU_PROPERTY_X86_OR_AND_LO, GNU_PROPERTY_X86_OR_HI,
+    GNU_PROPERTY_X86_OR_LO,
 };
 use bald_input_types::{FileRef, InputSectionId};
 
@@ -506,6 +507,12 @@ pub fn is_and_property(pr_type: u32) -> bool {
 pub fn is_or_property(pr_type: u32) -> bool {
     (GNU_PROPERTY_UINT32_OR_LO..=GNU_PROPERTY_UINT32_OR_HI).contains(&pr_type)
         || (GNU_PROPERTY_X86_OR_LO..=GNU_PROPERTY_X86_OR_HI).contains(&pr_type)
+}
+
+/// OR_AND-merged properties (x86 ISA/feature used): the values accumulate,
+/// but, as GNU ld does, the property survives only if every input has it.
+pub fn is_or_and_property(pr_type: u32) -> bool {
+    (GNU_PROPERTY_X86_OR_AND_LO..=GNU_PROPERTY_X86_OR_AND_HI).contains(&pr_type)
 }
 
 #[cfg(test)]

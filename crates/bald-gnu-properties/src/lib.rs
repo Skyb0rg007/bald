@@ -18,13 +18,14 @@ use bald_elf::{
     parse_gnu_properties,
 };
 use bald_input_types::{FileRef, InputSectionId};
-use bald_layout_bin_attrs::{is_and_property, is_or_property};
+use bald_layout_bin_attrs::{is_and_property, is_or_and_property, is_or_property};
 use bald_layout_records::GnuProperty;
 
 /// Merge every input's program properties. Feature bits like CET's IBT/SHSTK
 /// are guarantees about every byte of code in the image, so AND-class
 /// properties survive only when *every* input object supplies them; OR-class
-/// (ISA needed/used) accumulate. `-z ibt`/`-z shstk` and the ISA-level
+/// (ISA needed) accumulate; OR_AND-class (x86 ISA/feature used) accumulate
+/// but, like AND, survive only when every input supplies them. `-z ibt`/`-z shstk` and the ISA-level
 /// options then add their bits, as in ld and mold; on AArch64 `-z force-bti`,
 /// `-z pac-plt` and `-z gcs=always|never` set or clear theirs, as in ld and
 /// lld. An AArch64 object's feature bits may come from its build attributes
@@ -37,8 +38,11 @@ pub fn merge(
     x86: bool,
     aarch64: bool,
 ) -> Result<Vec<GnuProperty>> {
-    // (value, distinct-file count, last file counted) per AND property.
+    // (value, distinct-file count, last file counted) per AND or OR_AND
+    // property.
     let mut and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>)> =
+        FxHashMap::default();
+    let mut or_and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>)> =
         FxHashMap::default();
     let mut or_props: FxHashMap<u32, u32> = FxHashMap::default();
     // Per-file feature bits, only when a report asks who lacks them.
@@ -57,7 +61,8 @@ pub fn merge(
         if aarch64 && kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND {
             return true;
         }
-        (x86 || kind < GNU_PROPERTY_LOPROC) && (is_and_property(kind) || is_or_property(kind))
+        (x86 || kind < GNU_PROPERTY_LOPROC)
+            && (is_and_property(kind) || is_or_property(kind) || is_or_and_property(kind))
     };
     let parsed = property_inputs
         .par_iter()
@@ -112,13 +117,14 @@ pub fn merge(
             } else if is_and_property(kind) {
                 let e = and_props.entry(kind).or_insert((u32::MAX, 0, None));
                 e.0 &= value;
-                if e.2 != Some(fi) {
-                    e.1 += 1;
-                    e.2 = Some(fi);
-                }
+                count_file(e, fi);
                 if report && kind == feature {
                     feature_bits[section.file().index()] |= value;
                 }
+            } else if is_or_and_property(kind) {
+                let e = or_and_props.entry(kind).or_insert((0, 0, None));
+                e.0 |= value;
+                count_file(e, fi);
             } else if is_or_property(kind) {
                 *or_props.entry(kind).or_insert(0) |= value;
             }
@@ -126,6 +132,7 @@ pub fn merge(
     }
     let mut props: FxHashMap<u32, u32> = and_props
         .into_iter()
+        .chain(or_and_props)
         // An object without the property contributes all-zeroes; only
         // properties present in every input object survive the AND.
         .filter(|&(_, (v, n, _))| n == files.len() && v != 0)
@@ -187,6 +194,14 @@ pub fn merge(
         .collect();
     props.sort_unstable(); // the gABI requires ascending pr_type order
     Ok(props)
+}
+
+/// Count file `fi` once towards a property's distinct-file count.
+fn count_file(entry: &mut (u32, usize, Option<std::num::NonZeroU32>), fi: std::num::NonZeroU32) {
+    if entry.2 != Some(fi) {
+        entry.1 += 1;
+        entry.2 = Some(fi);
+    }
 }
 
 /// The GNU_PROPERTY_AARCH64_FEATURE_1_AND bits of AArch64 build attributes,

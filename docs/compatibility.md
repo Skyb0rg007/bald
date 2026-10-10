@@ -259,8 +259,10 @@ their own sections below.
 - `-z execstack-if-needed` (mold): the stack is executable only if an input's
   `.note.GNU-stack` requests it, without a warning. A later `-z noexecstack`
   does not undo it; `-z execstack` still forces it.
-- `.note.gnu.property` merging (CET IBT/SHSTK AND-merged; AArch64 BTI, PAC
-  and GCS under [AArch64 ELF](#aarch64-elf)) with
+- `.note.gnu.property` merging (CET IBT/SHSTK AND-merged; x86 ISA/feature
+  "needed" OR-merged; "used" OR-merged but, as in GNU ld, kept only when
+  every input has it; AArch64 BTI, PAC and GCS under
+  [AArch64 ELF](#aarch64-elf)) with
   PT_GNU_PROPERTY, 12-byte entries on ELF32. An IBT output gets landing pads
   at every linker-made branch target: mold's x86-64 PLT (`endbr64; mov
   $n,%r11d; jmp *slot`, 32-byte PLT0, lazy slots enter through PLT0), the

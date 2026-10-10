@@ -878,6 +878,41 @@ void _start(void) { exit(7); }
     );
 }
 
+/// x86 "used" properties (GNU_PROPERTY_X86_ISA_1_USED here) are OR_AND:
+/// the values accumulate, but as in GNU ld the property survives only when
+/// every input has it.
+#[test]
+fn x86_used_properties_merge_with_or_and_semantics() {
+    if !x86_64_host() {
+        return;
+    }
+    let used = |bits: u32| {
+        format!(
+            ".section .note.gnu.property,\"a\"\n.p2align 3\n.long 4, 16, 5\n.asciz \"GNU\"\n\
+             .long 0xc0010002, 4, {bits}\n.p2align 3\n"
+        )
+    };
+    let start = ".text\n.globl _start\n_start: mov $60, %eax\nxor %edi, %edi\nsyscall\n";
+    let notes = |others: &[(&str, String)]| {
+        let mut t = TestDir::new();
+        t.compile("a.s", &format!("{start}{}", used(1)), &[]);
+        for (name, source) in others {
+            t.compile(name, source, &[]);
+        }
+        readelf_stdout(&["-n"], &t.link_ok(&[]))
+    };
+    let both = notes(&[("b.s", format!(".text\nb: ret\n{}", used(2)))]);
+    assert!(
+        both.contains("x86 ISA used: x86-64-baseline, x86-64-v2"),
+        "the values of inputs that all have the property accumulate:\n{both}"
+    );
+    let one = notes(&[("c.s", ".text\nc: ret\n".to_string())]);
+    assert!(
+        !one.contains("ISA used"),
+        "an input without the property drops it:\n{one}"
+    );
+}
+
 #[test]
 fn debug_sections_reach_the_output_and_addr2line_works() {
     if !x86_64_host() {

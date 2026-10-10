@@ -538,10 +538,13 @@ pub const GNU_PROPERTY_1_NEEDED: u32 = 0xb000_8000;
 /// It must not be copy-relocated, and its function pointers are canonical.
 pub const GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS: u32 = 1;
 pub const GNU_PROPERTY_X86_AND_HI: u32 = 0xc000_7fff;
-/// x86 NEEDED (0xc0008000..) and USED (0xc0010000..) properties both merge
-/// with OR.
+/// x86 NEEDED properties (0xc0008000..) merge with OR.
 pub const GNU_PROPERTY_X86_OR_LO: u32 = 0xc000_8000;
-pub const GNU_PROPERTY_X86_OR_HI: u32 = 0xc001_ffff;
+pub const GNU_PROPERTY_X86_OR_HI: u32 = 0xc000_ffff;
+/// x86 USED properties (0xc0010000..) merge with OR, but survive only when
+/// every input has them.
+pub const GNU_PROPERTY_X86_OR_AND_LO: u32 = 0xc001_0000;
+pub const GNU_PROPERTY_X86_OR_AND_HI: u32 = 0xc001_7fff;
 
 // Program header flags
 pub const PF_X: u32 = 1 << 0;
