@@ -1,0 +1,93 @@
+use bald_args_values::check_package_metadata;
+
+#[test]
+fn rejects_trailing_commas() {
+    for text in ["[1,]", "{\"key\":true,}", "{\"nested\":[null,]}"] {
+        assert!(check_package_metadata(text).is_err(), "accepted {text:?}");
+    }
+}
+
+#[test]
+fn rejects_malformed_numbers() {
+    for text in [
+        "01",
+        "-01",
+        "1.",
+        "1e",
+        "1e+",
+        "1e-",
+        "1+2",
+        "1-2",
+        "1..2",
+        "-.1",
+        "[00]",
+        "{\"key\":1e}",
+    ] {
+        assert!(check_package_metadata(text).is_err(), "accepted {text:?}");
+    }
+}
+
+#[test]
+fn rejects_invalid_strings_and_whitespace() {
+    for text in [
+        r#""\q""#,
+        r#""\x20""#,
+        r#""\u""#,
+        r#""\u123""#,
+        r#""\u12xz""#,
+        "\"raw\nnewline\"",
+        "\"raw\0nul\"",
+        "\"raw\t tab\"",
+        "\u{c}null",
+        "null\u{c}",
+        "[\u{c}null]",
+        "{\"key\"\u{c}:true}",
+    ] {
+        assert!(check_package_metadata(text).is_err(), "accepted {text:?}");
+    }
+}
+
+#[test]
+fn accepts_json_values_without_rewriting_them() {
+    for text in [
+        "null",
+        "true",
+        "false",
+        "0",
+        "-0",
+        "12",
+        "-12",
+        "0.25",
+        "1e2",
+        "1E+2",
+        "-1.25e-2",
+        "1e9999",
+        "[]",
+        "{}",
+        "[1,2,3]",
+        "\r\n\t null ",
+        r#""\"\\\/\b\f\n\r\t\u0000\uABcd""#,
+        r#"{"name":"café 🦀","nested":[true,false,null,{},[]]}"#,
+    ] {
+        assert!(check_package_metadata(text).is_ok(), "rejected {text:?}");
+    }
+}
+
+#[test]
+fn rejects_incomplete_values_and_excessive_nesting() {
+    for text in [
+        "",
+        "[",
+        "{",
+        "\"",
+        "\"\\",
+        "-",
+        "[1",
+        "{\"key\":",
+        "null true",
+    ] {
+        assert!(check_package_metadata(text).is_err(), "accepted {text:?}");
+    }
+    let text = format!("{}0{}", "[".repeat(65), "]".repeat(65));
+    assert!(check_package_metadata(&text).is_err());
+}

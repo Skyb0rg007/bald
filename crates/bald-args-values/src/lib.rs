@@ -79,14 +79,21 @@ pub fn check_package_metadata(text: &str) -> Result<()> {
     let bytes = text.as_bytes();
     let mut at = 0usize;
     if json_value(bytes, &mut at, 0).is_none() || {
-        while at < bytes.len() && bytes[at].is_ascii_whitespace() {
-            at += 1;
-        }
+        json_whitespace(bytes, &mut at);
         at != bytes.len()
     } {
         bail!("--package-metadata is not valid JSON: {text}");
     }
     Ok(())
+}
+
+fn json_whitespace(b: &[u8], at: &mut usize) {
+    while b
+        .get(*at)
+        .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+    {
+        *at += 1;
+    }
 }
 
 /// One JSON value at `at`, advancing past it. `None` on anything malformed.
@@ -96,9 +103,7 @@ fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
     if depth > 64 {
         return None;
     }
-    while *at < b.len() && b[*at].is_ascii_whitespace() {
-        *at += 1;
-    }
+    json_whitespace(b, at);
     let byte = *b.get(*at)?;
     match byte {
         b'{' | b'[' => {
@@ -108,36 +113,30 @@ fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
                 (b']', false)
             };
             *at += 1;
+            json_whitespace(b, at);
+            if *b.get(*at)? == close {
+                *at += 1;
+                return Some(());
+            }
             loop {
-                while *at < b.len() && b[*at].is_ascii_whitespace() {
-                    *at += 1;
-                }
-                if *b.get(*at)? == close {
-                    *at += 1;
-                    return Some(());
-                }
                 if is_object {
-                    while *at < b.len() && b[*at].is_ascii_whitespace() {
-                        *at += 1;
-                    }
                     if *b.get(*at)? != b'"' {
                         return None;
                     }
                     json_value(b, at, depth + 1)?;
-                    while *at < b.len() && b[*at].is_ascii_whitespace() {
-                        *at += 1;
-                    }
+                    json_whitespace(b, at);
                     if *b.get(*at)? != b':' {
                         return None;
                     }
                     *at += 1;
                 }
                 json_value(b, at, depth + 1)?;
-                while *at < b.len() && b[*at].is_ascii_whitespace() {
-                    *at += 1;
-                }
+                json_whitespace(b, at);
                 match *b.get(*at)? {
-                    b',' => *at += 1,
+                    b',' => {
+                        *at += 1;
+                        json_whitespace(b, at);
+                    }
                     c if c == close => {
                         *at += 1;
                         return Some(());
@@ -154,7 +153,23 @@ fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
                         *at += 1;
                         return Some(());
                     }
-                    b'\\' => *at += 2,
+                    b'\\' => {
+                        *at += 1;
+                        match *b.get(*at)? {
+                            b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => *at += 1,
+                            b'u' => {
+                                *at += 1;
+                                for _ in 0..4 {
+                                    if !b.get(*at)?.is_ascii_hexdigit() {
+                                        return None;
+                                    }
+                                    *at += 1;
+                                }
+                            }
+                            _ => return None,
+                        }
+                    }
+                    0..=0x1f => return None,
                     _ => *at += 1,
                 }
             }
@@ -169,16 +184,38 @@ fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
             None
         }
         b'-' | b'0'..=b'9' => {
-            let start = *at;
-            *at += 1;
-            while *at < b.len() && matches!(b[*at], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')
-            {
+            if byte == b'-' {
                 *at += 1;
             }
-            (*at > start + usize::from(byte == b'-')).then_some(())
+            match *b.get(*at)? {
+                b'0' => *at += 1,
+                b'1'..=b'9' => json_digits(b, at)?,
+                _ => return None,
+            }
+            if b.get(*at) == Some(&b'.') {
+                *at += 1;
+                json_digits(b, at)?;
+            }
+            if b.get(*at).is_some_and(|byte| matches!(byte, b'e' | b'E')) {
+                *at += 1;
+                if b.get(*at).is_some_and(|byte| matches!(byte, b'+' | b'-')) {
+                    *at += 1;
+                }
+                json_digits(b, at)?;
+            }
+            Some(())
         }
         _ => None,
     }
+}
+
+/// Consume one or more decimal digits without imposing a numeric range.
+fn json_digits(b: &[u8], at: &mut usize) -> Option<()> {
+    let start = *at;
+    while b.get(*at).is_some_and(u8::is_ascii_digit) {
+        *at += 1;
+    }
+    (*at != start).then_some(())
 }
 
 /// Parse the argument of `--build-id=<style>`.

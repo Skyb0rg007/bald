@@ -20,6 +20,34 @@ fn p<'arg>(args: &'arg [&'arg str]) -> Result<Args<'arg>> {
     }
 }
 
+#[test]
+fn package_metadata_validates_json_in_both_option_forms() {
+    for text in ["[1,]", "01", "1e+", r#""\q""#, "\u{c}null"] {
+        let joined = format!("--package-metadata={text}");
+        for args in [
+            vec![joined.as_str(), "a.o"],
+            vec!["--package-metadata", text, "a.o"],
+        ] {
+            let error = p(&args).err().expect("accepted invalid JSON").to_string();
+            assert!(
+                error.contains("--package-metadata is not valid JSON"),
+                "{error}"
+            );
+        }
+    }
+    let text = " {\"name\":\"café\",\"values\":[0,-1.5e+2,true,null]} ";
+    let joined = format!("--package-metadata={text}");
+    for args in [
+        vec![joined.as_str(), "a.o"],
+        vec!["--package-metadata", text, "a.o"],
+    ] {
+        assert_eq!(
+            p(&args).unwrap().elf.layout.package_metadata.as_deref(),
+            Some(text)
+        );
+    }
+}
+
 #[track_caller]
 fn ok<'arg>(args: &'arg [&'arg str]) -> Args<'arg> {
     p(args).unwrap()
