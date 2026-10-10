@@ -1,0 +1,16 @@
+[package]
+name = "bald-resolve-symver"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+memchr.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+bald-input-name = { path = "../bald-input-name" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-version-script = { path = "../bald-version-script" }
+
+[lints]
+workspace = true

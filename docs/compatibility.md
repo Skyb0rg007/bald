@@ -198,7 +198,10 @@ their own sections below.
   only through the node it names: that node's `global:` patterns keep it and
   its `local:` patterns hide it, while `local: *` elsewhere does not (lld also
   never hides a `@@` default). `--no-undefined-version` counts `name@VER` and
-  `name@@VER` definitions toward node VER's `name`. `extern "C++"`
+  `name@@VER` definitions toward node VER's `name`. The plain `foo` that
+  `.symver foo,foo@VER` leaves beside `foo@VER` (glibc's `compat_symbol`)
+  folds into `foo@VER` unless the script binds `foo` to another version, so
+  only `foo@VER` is exported (as in GNU ld and lld). `extern "C++"`
   patterns match names as GNU ld's libiberty demangles them (`vtable for
   ns::A`, `non-virtual thunk to ns::B::f()`, `std::string`, `> >`), or the
   raw name when it does not demangle. A shared library's

@@ -163,6 +163,7 @@ pub fn run<'link>(
                 script_symbols: &script_symbols,
                 script_reads: &script_reads,
                 phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
+                version_script: gc.version_script,
             },
         )
     };

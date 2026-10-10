@@ -7000,7 +7000,9 @@ dependencies = [
  "bald-layout-bin-names",
  "bald-parallel-write",
  "bald-resolve-shards",
+ "bald-resolve-symver",
  "bald-resolve-types",
+ "bald-version-script",
  "bytemuck",
  "memchr",
  "rayon",
@@ -7024,6 +7026,19 @@ dependencies = [
  "bytemuck",
  "hashbrown 0.15.5",
  "rayon",
+]
+
+[[package]]
+name = "bald-resolve-symver"
+version = "0.1.0"
+dependencies = [
+ "bald-input-name",
+ "bald-input-types",
+ "bald-resolve-types",
+ "bald-version-script",
+ "memchr",
+ "rayon",
+ "rustc-hash",
 ]
 
 [[package]]

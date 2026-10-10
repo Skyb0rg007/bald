@@ -414,3 +414,40 @@ fn version_script_nodes_inherit_across_files() {
     let readelf = readelf_stdout(&["-VW"], &t.path("inherit.c.so"));
     assert!(readelf.contains("Parent 1: VER_1"), "{readelf}");
 }
+
+#[test]
+fn compat_symver_replaces_the_plain_definition() {
+    if !versioning_host() {
+        return;
+    }
+    let t = TestDir::new();
+    // glibc's compat_symbol: `.symver foo,foo@V1` leaves foo beside foo@V1.
+    // GNU ld and lld export only foo@V1 unless the script binds foo to
+    // another version.
+    let source = "int foo(void) { return 1; }\n\
+        __asm__(\".symver foo, foo@V1\");\n\
+        int bar(void) { return 2; }\n";
+    for (name, script, want) in [
+        (
+            "bound.c",
+            "V1 { global: foo; bar; local: *; };",
+            "GLOBAL bar@@V1\nGLOBAL foo@V1",
+        ),
+        (
+            "unbound.c",
+            "V1 { global: bar; };",
+            "GLOBAL bar@@V1\nGLOBAL foo@V1",
+        ),
+        (
+            "elsewhere.c",
+            "V2 { global: foo; }; V1 { global: bar; };",
+            "GLOBAL bar@@V1\nGLOBAL foo@@V2\nGLOBAL foo@V1",
+        ),
+    ] {
+        assert_eq!(
+            link_versioned(&t, name, source, script, &[]).unwrap(),
+            want,
+            "{script}"
+        );
+    }
+}

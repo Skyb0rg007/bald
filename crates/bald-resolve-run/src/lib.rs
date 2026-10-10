@@ -22,6 +22,9 @@ use bald_resolve_shards::{ResolveMid, ShardOut};
 /// Inputs consumed by the merge-and-classify tail of symbol resolution.
 #[derive(Clone, Copy)]
 pub struct ResolveInputs<'a, 'link> {
+    /// What binds a plain name to a version, for folding `foo` into the
+    /// `foo@V` `.symver` made of it.
+    pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub storage: &'link LinkStorage,
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
@@ -776,6 +779,7 @@ pub fn resolve_finish<'link>(
         script_symbols,
         script_reads,
         phys_start_stop,
+        version_script,
     } = inputs;
     let MergedResolution {
         name_hash_keys,
@@ -809,90 +813,18 @@ pub fn resolve_finish<'link>(
     );
     undefined.extend((merged_len..globals.len()).map(GlobalId::from_usize_unchecked));
 
-    // A default-version definition also satisfies unversioned references and
-    // explicit requests for that same version. Preserve the definition's own
-    // spelling for dynamic version metadata.
-    let defaults: Vec<_> = if !may_version {
-        Vec::new()
-    } else {
-        globals
-            .par_iter()
-            .enumerate()
-            .filter_map(|(index, global)| {
-                // Only a definition can be a default version; skip scanning the
-                // names of the rest.
-                if global.rank == RANK_UNDEF {
-                    return None;
-                }
-                // Parsing noted which objects have `@` in any global name, so
-                // most definitions need no scan of their (cold) names.
-                if let Definition::Section(section) = global.def
-                    && !files[section.file.index()].versioned_globals
-                {
-                    return None;
-                }
-                let at = memchr::memchr(b'@', global.name)?;
-                if global.name.get(at + 1) != Some(&b'@') {
-                    return None;
-                }
-                Some((
-                    GlobalId::from_usize_unchecked(index),
-                    global.name,
-                    at,
-                    global.def,
-                    global.value,
-                    global.rank,
-                ))
-            })
-            .collect()
-    };
-    let mut aliases = rustc_hash::FxHashMap::default();
-    // A name has one default version: GNU ld refuses foo@@V1 beside foo@@V2.
-    let mut default_of: FxHashMap<&[u8], &[u8]> = FxHashMap::default();
-    // The same symbol, as `.symver foo,foo@@V` leaves it: one definition.
-    let same_symbol = |a: Definition, b: Definition| match (a, b) {
-        (Definition::Section(a), Definition::Section(b)) => {
-            let object = &files[a.file.index()];
-            a.file == b.file
-                && object.sym_real_section(a.sym.index()).is_some()
-                && object.sym_real_section(a.sym.index()) == object.sym_real_section(b.sym.index())
-                && object.symbols[a.sym.index()].st_value == object.symbols[b.sym.index()].st_value
-        }
-        _ => false,
-    };
-    for (canonical, name, at, def, value, rank) in defaults {
-        if let Some(other) = default_of.insert(&name[..at], name) {
-            errors.push(format!(
-                "multiple definition of `{}': {} and {} are both default versions",
-                String::from_utf8_lossy(&name[..at]),
-                String::from_utf8_lossy(other),
-                String::from_utf8_lossy(name)
-            ));
-        }
-        let mut versioned = name.to_vec();
-        versioned.remove(at);
-        for alias in [&name[..at], versioned.as_slice()] {
-            if let Some(index) = lookup_gidx(&shards, name_hash_keys, alias) {
-                let global = &mut globals[index.index()];
-                // A plain definition that is the versioned symbol itself
-                // folds into it, as in lld: only foo@@V is exported.
-                if global.rank == RANK_UNDEF || same_symbol(global.def, def) {
-                    global.def = def;
-                    global.value = value;
-                    global.rank = rank;
-                    aliases.insert(index, canonical);
-                }
-            }
-        }
-    }
-    if !aliases.is_empty() {
-        file_globals.par_iter_mut().for_each(|indices| {
-            for index in indices.iter_mut() {
-                if let Some(&canonical) = aliases.get(index) {
-                    *index = canonical;
-                }
-            }
-        });
+    if may_version {
+        bald_resolve_symver::fold_versions(
+            &mut globals,
+            &mut file_globals,
+            bald_resolve_symver::SymverInputs {
+                files,
+                shards: &shards,
+                name_hash_keys,
+                version_script,
+            },
+            &mut errors,
+        );
     }
 
     let UndefinedClassification {
