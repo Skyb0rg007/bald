@@ -38,8 +38,8 @@ pub struct Layout {
     pub old_ranges: Vec<(u64, u64)>,
     pub detail: ObjectDetail,
     /// External definitions new to the image, or moved because nothing
-    /// else used them: (name, RVA, output).
-    pub new_names: Vec<(Vec<u8>, u64, u32)>,
+    /// else used them: (name, RVA, output, function type).
+    pub new_names: Vec<(Vec<u8>, u64, u32, bool)>,
     /// Names the object stopped defining that nothing else used.
     pub gone_names: Vec<u128>,
 }
@@ -416,7 +416,12 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                         String::from_utf8_lossy(name)
                     ));
                 }
-                new_names.push((name.to_vec(), actual[i], at[&si].out));
+                new_names.push((
+                    name.to_vec(),
+                    actual[i],
+                    at[&si].out,
+                    bald_coff_types::is_function_type(symbol.sym_type),
+                ));
             }
         }
         externals.push((si, actual[i], i, pinned.get(&name_key).copied()));

@@ -53,6 +53,12 @@ pub fn align_of_characteristics(ch: u32) -> u64 {
     if nibble == 0 { 1 } else { 1u64 << (nibble - 1) }
 }
 
+/// Whether a symbol's type is a function's (base type NULL, complex type
+/// FUNCTION: 0x20), as LLVM's isFunctionDefinition() tests it.
+pub fn is_function_type(sym_type: u16) -> bool {
+    sym_type & 0xff == 0x20
+}
+
 // --- Symbol storage classes -----------------------------------------------
 pub const IMAGE_SYM_CLASS_EXTERNAL: u8 = 2;
 pub const IMAGE_SYM_CLASS_STATIC: u8 = 3;

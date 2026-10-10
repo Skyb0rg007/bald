@@ -140,14 +140,14 @@ pub fn update(
         let publics: Vec<bald_pdb_model::PublicSymbol<'_>> = layout
             .new_names
             .iter()
-            .filter_map(|(name, rva, out)| {
+            .filter_map(|(name, rva, out, function)| {
                 let number = *numbers.get(*out as usize)?;
                 let o = &state.outputs[*out as usize];
                 (number != 0).then(|| bald_pdb_model::PublicSymbol {
                     name: name.as_slice(),
                     section: number,
                     offset: (rva - o.rva) as u32,
-                    function: o.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0,
+                    function: *function,
                 })
             })
             .collect();

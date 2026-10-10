@@ -8,7 +8,7 @@ use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_COMDAT_SELECT_ANY, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64,
     IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION,
-    IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECTION, IMAGE_SCN_CNT_CODE,
+    IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECTION,
     IMAGE_SYM_CLASS_EXTERNAL, is_codeview_type_section,
 };
 use bald_coff_types::{
@@ -168,7 +168,9 @@ fn collect_pdb_module<'a>(
             name,
             section,
             offset,
-            function: symbol.sym_type & 0x20 != 0 || output.chars & IMAGE_SCN_CNT_CODE != 0,
+            // lld-link's isFunctionDefinition(): the function type alone,
+            // not the section (a MinGW import thunk has none).
+            function: bald_coff_types::is_function_type(symbol.sym_type),
         });
     }
 
@@ -657,16 +659,18 @@ mod tests {
         bytes[8..12].copy_from_slice(&60u32.to_le_bytes());
         bytes[12..16].copy_from_slice(&4u32.to_le_bytes());
         bytes[20..25].copy_from_slice(b".text");
-        for (name, class, section) in [
-            (b"dup".as_slice(), IMAGE_SYM_CLASS_EXTERNAL, 1i16),
-            (b"keep".as_slice(), IMAGE_SYM_CLASS_EXTERNAL, 1),
-            (b"local".as_slice(), 3, 1),
-            (b"undef".as_slice(), IMAGE_SYM_CLASS_EXTERNAL, 0),
+        // `keep` has the function type; `dup`, code without it, does not.
+        for (name, class, section, kind) in [
+            (b"dup".as_slice(), IMAGE_SYM_CLASS_EXTERNAL, 1i16, 0u16),
+            (b"keep".as_slice(), IMAGE_SYM_CLASS_EXTERNAL, 1, 0x20),
+            (b"local".as_slice(), 3, 1, 0),
+            (b"undef".as_slice(), IMAGE_SYM_CLASS_EXTERNAL, 0, 0),
         ] {
             let start = bytes.len();
             bytes.resize(start + 18, 0);
             bytes[start..start + name.len()].copy_from_slice(name);
             bytes[start + 12..start + 14].copy_from_slice(&section.to_le_bytes());
+            bytes[start + 14..start + 16].copy_from_slice(&kind.to_le_bytes());
             bytes[start + 16] = class;
         }
         bytes.extend_from_slice(&4u32.to_le_bytes());
@@ -688,7 +692,7 @@ mod tests {
         let rvas = vec![vec![100, 101, 102, NO_RVA]; 2];
         let outputs = [OutSec {
             name: b".text".to_vec(),
-            chars: IMAGE_SCN_CNT_CODE,
+            chars: bald_coff_types::IMAGE_SCN_CNT_CODE,
             align: 1,
             size: 4,
             rva: 100,
@@ -734,7 +738,7 @@ mod tests {
             collect(Some(&indices)),
             vec![
                 vec![(b"keep".to_vec(), 1, 1, true)],
-                vec![(b"dup".to_vec(), 1, 0, true)],
+                vec![(b"dup".to_vec(), 1, 0, false)],
             ]
         );
     }

@@ -736,6 +736,62 @@ fn pdb_merges_types_and_remaps_module_symbols() {
     }
 }
 
+/// A PDB public is a function when its COFF symbol has the function type,
+/// as lld's are: a MinGW import library's thunk (`Sleep`, plain `.text`
+/// code with no type) is not.
+#[test]
+fn pdb_publics_take_function_flags_from_the_symbol_type() {
+    let kernel32 = Path::new("/usr/x86_64-w64-mingw32/lib/libkernel32.a");
+    if !tools() || !has("llvm-pdbutil") || !kernel32.exists() {
+        eprintln!("skipping: tools or MinGW libkernel32.a unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        "x86_64-w64-mingw32",
+        "m.c",
+        "__declspec(dllimport) void __stdcall Sleep(unsigned);\n\
+         void __stdcall ExitProcess(unsigned);\n\
+         int start(void){ Sleep(0); ExitProcess(3); return 0; }\n",
+        &["-g", "-gcodeview"],
+    );
+    let flags = |command: &mut Command, pdb: &Path| {
+        run(command.arg(&object).arg(kernel32));
+        let publics = pdbutil(&["dump", "--publics"], pdb);
+        let lines: Vec<&str> = publics.lines().map(str::trim).collect();
+        ["start", "Sleep", "ExitProcess"].map(|name| {
+            let at = lines
+                .iter()
+                .position(|line| line.ends_with(&format!("`{name}`")))
+                .unwrap_or_else(|| panic!("no public {name}:\n{publics}"));
+            lines[at + 1].split(',').next().unwrap().to_owned()
+        })
+    };
+    let pdb = t.path("m.pdb");
+    let bald = flags(
+        bald("start", &t.path("m.exe"))
+            .args(["-m", "i386pep", "--pdb"])
+            .arg(&pdb),
+        &pdb,
+    );
+    assert_eq!(
+        bald,
+        ["flags = function", "flags = none", "flags = none"],
+        "{bald:?}"
+    );
+    if has("ld.lld") {
+        let lld_pdb = t.path("lld.pdb");
+        let lld = flags(
+            Command::new("ld.lld")
+                .args(["-m", "i386pep", "-e", "start", "-o"])
+                .arg(t.path("lld.exe"))
+                .arg(format!("--pdb={}", lld_pdb.display())),
+            &lld_pdb,
+        );
+        assert_eq!(bald, lld);
+    }
+}
+
 #[test]
 fn pdb_indexes_only_the_selected_comdat_function() {
     if !tools() {

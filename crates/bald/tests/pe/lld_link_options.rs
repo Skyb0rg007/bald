@@ -502,22 +502,25 @@ fn pdb_source_path_names_modules_and_sources() {
     let t = P::new();
     fs::create_dir(t.path("sub")).unwrap();
     fs::write(t.path("sub/r.c"), "int main(void){ return 42; }\n").unwrap();
-    run(Command::new("clang")
-        .current_dir(t.dir.path())
-        .args([
-            "--target=x86_64-pc-windows-msvc",
-            "-g",
-            "-gcodeview",
-            "-fdebug-compilation-dir=.",
-            "-c",
-            "sub/r.c",
-            "-o",
-            "sub/r.obj",
-        ]));
+    run(Command::new("clang").current_dir(t.dir.path()).args([
+        "--target=x86_64-pc-windows-msvc",
+        "-g",
+        "-gcodeview",
+        "-fdebug-compilation-dir=.",
+        "-c",
+        "sub/r.c",
+        "-o",
+        "sub/r.obj",
+    ]));
     let names = |mut command: Command, base: &str| {
         run(command
             .current_dir(t.dir.path())
-            .args(["/nologo", "/nodefaultlib", "/entry:main", "/subsystem:console"])
+            .args([
+                "/nologo",
+                "/nodefaultlib",
+                "/entry:main",
+                "/subsystem:console",
+            ])
             .args(["/debug", "/out:r.exe", "sub/r.obj"])
             .arg(format!("/pdbsourcepath:{base}")));
         let dump = run(Command::new("llvm-pdbutil")
@@ -540,7 +543,8 @@ fn pdb_source_path_names_modules_and_sources() {
     ] {
         let bald = names(bald_as_lld_link(t.dir.path()), base);
         assert!(
-            bald.iter().any(|line| line.contains(&format!("`{object}`")))
+            bald.iter()
+                .any(|line| line.contains(&format!("`{object}`")))
                 && bald.iter().any(|line| line.ends_with(source)),
             "{base}: {bald:#?}"
         );

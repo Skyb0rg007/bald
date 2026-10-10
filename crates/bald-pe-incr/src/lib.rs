@@ -358,7 +358,7 @@ fn finish(
             state.add(key, Resolved::Gone);
             tables.retired.insert(key);
         }
-        for (name, rva, out) in &layout.new_names {
+        for (name, rva, out, _) in &layout.new_names {
             state.add(
                 name_key(name),
                 Resolved::Defined {
