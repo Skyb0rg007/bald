@@ -219,6 +219,43 @@ fn rodynamic_makes_dynamic_read_only_and_drops_debug() {
         .unwrap()
         .2;
     assert_eq!(flags, "A");
+    // A lazily bound library with a PLT and no startup files has nothing
+    // left for RELRO: its `.got.plt` stays writable, so it gets no
+    // PT_GNU_RELRO (as in lld).
+    let caller = source(
+        &t,
+        "caller.c",
+        "int get(void); int twice(void) { return get() * 2; }\n",
+    );
+    let lazy = gcc_ok(
+        &t,
+        &[
+            "-shared",
+            "-fPIC",
+            "-Wl,-z,rodynamic",
+            "-Wl,-z,lazy",
+            "-nostdlib",
+            "-Wl,-soname,libcaller.so",
+            lib_arg.as_str(),
+            "-lro",
+        ],
+        &[&caller],
+        "libcaller.so",
+    );
+    let headers = readelf_stdout(&["-lW"], &lazy);
+    assert!(!headers.contains("GNU_RELRO"), "{headers}");
+    let user = source(
+        &t,
+        "user.c",
+        "#include <stdio.h>\nint twice(void);\nint main(void) { printf(\"%d\\n\", twice()); return 0; }\n",
+    );
+    let exe = gcc_ok(
+        &t,
+        &[lib_arg.as_str(), "-lcaller", "-lro"],
+        &[&user],
+        "user",
+    );
+    assert_eq!(stdout_of(&exe, Some(t.dir.path())), "84\n");
 }
 
 /// The 8-byte words at every non-JUMP_SLOT dynamic relocation's place.

@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{Magic, OrphanHandling};
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{Arch, SHF_ALLOC, SHF_TLS, SHN_ABS};
+use bald_elf::{Arch, SHF_ALLOC, SHF_TLS, SHF_WRITE, SHN_ABS};
 use bald_elf_abi::Phdr;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_assign_state::{
@@ -601,6 +601,17 @@ pub fn prepare<'link>(
     // crash handler finds `.note.package`, how the loader reads the ABI tag,
     // and how anything reads a note without a section header table.
     let note_groups = note_groups(&outsecs, &order);
+    // The built-in layout has a RELRO region only if a section belongs in
+    // it: `-z rodynamic` leaves `.dynamic` read-only, and without `-z now`
+    // a library's `.got.plt` stays writable.
+    let relro_phdr = relro_enabled
+        && (replacing_script.is_some()
+            || order.iter().any(|&id| {
+                let section = &outsecs[id.index()];
+                section.flags & SHF_ALLOC != 0
+                    && section.flags & SHF_WRITE != 0
+                    && is_relro(&section.name, section.flags, opts.now)
+            }));
     let fixed_extra_phdrs = 1
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64
@@ -608,7 +619,7 @@ pub fn prepare<'link>(
         // ld writes PT_GNU_PROPERTY only for a section of that name.
         + metadata.gnu_property.as_ref().is_some_and(|m| order.contains(&m.section)) as u64
         + metadata.sframe.is_some() as u64
-        + relro_enabled as u64
+        + relro_phdr as u64
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
         + match &dyn_info {
             Some(d) => 2 + d.layout.interp_phdr.is_some() as u64,
