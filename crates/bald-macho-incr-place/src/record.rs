@@ -90,6 +90,15 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             name: object.name.clone(),
             atoms,
             refs: refs(object_index, object, link),
+            weak_copies: (bald_macho_incr_live::weak::weak_copies(object))
+                .map(|(symbol_index, hidden)| {
+                    let name = link.object_names.get(InputSymbolId::from_indices_unchecked(
+                        object_index,
+                        symbol_index,
+                    ));
+                    (name_string(link, name), hidden)
+                })
+                .collect(),
         });
     }
     // The stub and GOT tables are the linker's own: their used slots end

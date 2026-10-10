@@ -7,6 +7,7 @@ edition.workspace = true
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-incr-changed = { path = "../bald-macho-incr-changed" }
+bald-macho-incr-live = { path = "../bald-macho-incr-live" }
 bald-macho-incr-place = { path = "../bald-macho-incr-place" }
 bald-macho-incr-slots = { path = "../bald-macho-incr-slots" }
 bald-macho-incr-state = { path = "../bald-macho-incr-state" }

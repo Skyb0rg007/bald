@@ -152,8 +152,12 @@ pub fn prepare(
             *changed_users.entry(global).or_default() += 1;
         }
     }
-    let used =
-        |global: usize| state.users(global) > changed_users.get(&global).copied().unwrap_or(0);
+    // An unchanged object's losing weak copy refers to the winner too.
+    let copies = bald_macho_incr_live::weak::Copies::new(state, &old_all);
+    let used = |global: usize| {
+        state.users(global) > changed_users.get(&global).copied().unwrap_or(0)
+            || copies.outside(state, global).copies != 0
+    };
     let symbol_count = objects.iter().map(|object| object.symbols.len()).sum();
     let mut names = NameTable::with_capacity(symbol_count);
     let mut object_names = ObjectNames::with_capacity(objects.len(), symbol_count);
@@ -232,9 +236,25 @@ pub fn prepare(
             }
         }
     }
-    let weak =
-        bald_macho_incr_live::weak::choose_weak(&objects, weak_copies, &globals, &old, &global_of)
-            .map_err(Refusal::Fail)?;
+    copies
+        .dropped_keep_visibility(state, &old_set, &|name| {
+            names
+                .find(name)
+                .is_some_and(|name| weak_copies.contains_key(&name))
+        })
+        .map_err(Refusal::Fail)?;
+    let weak = bald_macho_incr_live::weak::choose_weak(
+        &objects,
+        weak_copies,
+        &globals,
+        &old,
+        &old_set,
+        &global_of,
+        &|name| {
+            global_index(name).map_or_else(Default::default, |global| copies.outside(state, global))
+        },
+    )
+    .map_err(Refusal::Fail)?;
     globals.extend(weak.globals.iter().copied());
     let dropped: FxHashSet<(usize, usize)> = weak.dropped.iter().copied().collect();
     let defined: FxHashSet<usize> = globals

@@ -42,11 +42,13 @@ pub fn next_state(
                 name: changed[mini_index].name.clone(),
                 atoms: std::mem::take(&mut placed[mini_index]),
                 refs: mini_refs(mini, mini_index),
+                weak_copies: mini_weak_copies(mini, mini_index),
             },
             None if gone.contains(&index) => ObjectState {
                 name: state.object_name(index).to_owned(),
                 atoms: Vec::new(),
                 refs: Vec::new(),
+                weak_copies: Vec::new(),
             },
             None => {
                 let name = state.object_name(index);
@@ -59,6 +61,9 @@ pub fn next_state(
                             (state.import_refs(index))
                                 .map(|import| state.import_at(import).name.to_owned()),
                         )
+                        .collect(),
+                    weak_copies: (state.weak_copies(index))
+                        .map(|(global, hidden)| (state.global_at(global).name.to_owned(), hidden))
                         .collect(),
                 }
             }
@@ -233,6 +238,24 @@ fn imports_after(
         });
     }
     imports
+}
+
+/// The weak names a changed object holds a copy of, and whether its copy
+/// is hidden.
+pub fn mini_weak_copies(mini: &Mini, object: usize) -> Vec<(String, bool)> {
+    (bald_macho_incr_live::weak::weak_copies(&mini.objects[object]))
+        .map(|(index, hidden)| {
+            let name =
+                mini.object_names
+                    .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
+                        object, index,
+                    ));
+            (
+                String::from_utf8_lossy(mini.names.get(name)).into_owned(),
+                hidden,
+            )
+        })
+        .collect()
 }
 
 /// The names a changed object refers to without defining them.

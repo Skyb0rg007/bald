@@ -1,9 +1,10 @@
 //! Weak definitions in a patch, resolved as the full link resolved them:
 //! the first strong copy, else the first weak one, in link order. A copy
-//! that loses is not placed, and references reach the winner.
+//! that loses is not placed, and references reach the winner. A weak name
+//! stays visible unless every copy, winning or not, is hidden.
 
 use bald_macho_core::Def;
-use bald_macho_incr_state::{Global, GlobalState};
+use bald_macho_incr_state::{Global, GlobalState, StateView};
 use bald_macho_input::MachoObject;
 use bald_macho_names::NameId;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -23,31 +24,129 @@ pub struct WeakChoice {
     pub dropped: Vec<(usize, usize)>,
 }
 
+/// The weak copies of a name that the objects a patch leaves alone hold,
+/// and whether the name was visible.
+#[derive(Clone, Copy, Default)]
+pub struct Outside {
+    /// The image made the name visible: some copy of it was.
+    pub was_visible: bool,
+    /// How many unchanged objects hold a copy, and a visible one.
+    pub copies: u32,
+    pub visible: u32,
+}
+
+/// Whether a weak copy is hidden: private extern, or auto-hidden.
+pub fn hidden_copy(symbol: &bald_macho::Nlist64) -> bool {
+    symbol.is_private_ext() || symbol.n_desc & bald_macho::N_WEAK_REF != 0
+}
+
+/// The weak copies `object` holds, as the full link resolves them: by
+/// symbol index, and whether the copy is hidden.
+pub fn weak_copies<'a>(object: &'a MachoObject<'_>) -> impl Iterator<Item = (usize, bool)> + 'a {
+    (object.symbols.iter().enumerate())
+        .filter(|(_, symbol)| {
+            !symbol.is_stab()
+                && symbol.is_ext()
+                && (symbol.is_defined_sect() || symbol.is_absolute())
+                && symbol.is_weak_def()
+        })
+        .map(|(index, symbol)| (index, hidden_copy(symbol)))
+}
+
+/// The weak copies the objects a patch replaces held, by global: how many,
+/// and how many visible. The rest are the unchanged objects'.
+pub struct Copies(FxHashMap<usize, (u32, u32)>);
+
+impl Copies {
+    pub fn new(state: &StateView<'_>, replaced: &[usize]) -> Self {
+        let mut held: FxHashMap<usize, (u32, u32)> = FxHashMap::default();
+        for &index in replaced {
+            for (global, hidden) in state.weak_copies(index) {
+                let count = held.entry(global).or_default();
+                count.0 += 1;
+                count.1 += u32::from(!hidden);
+            }
+        }
+        Self(held)
+    }
+
+    /// The copies of global `index` the unchanged objects hold.
+    pub fn outside(&self, state: &StateView<'_>, index: usize) -> Outside {
+        let (copies, visible) = state.weak_copy_counts(index);
+        let (gone, gone_visible) = self.0.get(&index).copied().unwrap_or_default();
+        Outside {
+            was_visible: visible != 0,
+            copies: copies.saturating_sub(gone),
+            visible: visible.saturating_sub(gone_visible),
+        }
+    }
+
+    /// A weak name the replaced objects held a copy of, and the changed
+    /// ones (`held`) now do not, whose winning copy is an unchanged
+    /// object's: its symbol and export are the image's, so its visibility,
+    /// which only the copies elsewhere decide now, must not change.
+    pub fn dropped_keep_visibility(
+        &self,
+        state: &StateView<'_>,
+        replaced: &FxHashSet<u32>,
+        held: &dyn Fn(&[u8]) -> bool,
+    ) -> Result<(), String> {
+        for &index in self.0.keys() {
+            let global = state.global_at(index);
+            let rest = self.outside(state, index);
+            if global.flags & GlobalState::WEAK != 0
+                && global.addr != 0
+                && !replaced.contains(&global.definer)
+                && rest.was_visible != (rest.visible != 0)
+                && !held(global.name.as_bytes())
+            {
+                return Err(format!("weak {} changes visibility", global.name));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// `copies` are each weak name's copies in the changed objects, by (object,
 /// symbol); `strong` the names they define strongly; `old` each object's
-/// recorded index, its place in link order; `global_of` the image's
-/// definition of a name.
+/// recorded index, its place in link order; `replaced` the recorded
+/// objects the patch replaces, changed or gone; `global_of` the image's
+/// definition of a name; `outside` the copies of it the rest hold.
 pub fn choose_weak<'state>(
     objects: &[MachoObject<'static>],
     copies: FxHashMap<NameId, Vec<(usize, usize)>>,
     strong: &FxHashMap<NameId, Def>,
     old: &[usize],
+    replaced: &FxHashSet<u32>,
     global_of: &dyn Fn(NameId) -> Option<Global<'state>>,
+    outside: &dyn Fn(NameId) -> Outside,
 ) -> Result<WeakChoice, String> {
-    let old_set: FxHashSet<u32> = old.iter().map(|&index| index as u32).collect();
     let mut choice = WeakChoice::default();
     for (name, mut copies) in copies {
         copies.sort_by_key(|&(object, symbol)| (old[object], symbol));
         let atom =
             |(object, symbol): (usize, usize)| (object, objects[object].sym_sect[symbol].index());
+        let rest = outside(name);
+        let visible = rest.visible > 0
+            || (copies.iter())
+                .any(|&(object, symbol)| !hidden_copy(&objects[object].symbols[symbol]));
         let winner = if strong.contains_key(&name) {
             None
         } else {
             match global_of(name) {
                 // A copy no changed object holds won, and is in the image.
-                Some(global) if !old_set.contains(&global.definer) && global.addr != 0 => {
+                Some(global) if !replaced.contains(&global.definer) && global.addr != 0 => {
                     if global.definer == u32::MAX {
                         return Err(format!("{} is weak and linker-made", global.name));
+                    }
+                    // Its symbol and export are the image's, which a patch
+                    // leaves be.
+                    if global.flags & GlobalState::WEAK != 0 && visible != rest.was_visible {
+                        return Err(format!(
+                            "weak {} becomes {}",
+                            global.name,
+                            if visible { "visible" } else { "hidden" }
+                        ));
                     }
                     choice
                         .globals
@@ -56,10 +155,10 @@ pub fn choose_weak<'state>(
                 }
                 // A changed object's copy won. Another changed object's
                 // copy taking over may instead lose to an unchanged
-                // object's copy between them in link order, which the
-                // image does not record.
+                // object's copy between them in link order.
                 Some(global)
                     if global.addr != 0
+                        && rest.copies != 0
                         && copies
                             .first()
                             .is_some_and(|&(object, _)| old[object] as u32 != global.definer) =>
@@ -67,9 +166,13 @@ pub fn choose_weak<'state>(
                     return Err(format!("another copy of weak {} would win", global.name));
                 }
                 // A changed object's strong copy turned weak: an unchanged
-                // object's weak copy, which lost to it and which the image
-                // does not record, may come first in link order.
-                Some(global) if global.addr != 0 && global.flags & GlobalState::WEAK == 0 => {
+                // object's weak copy, which lost to it, may come first in
+                // link order.
+                Some(global)
+                    if global.addr != 0
+                        && rest.copies != 0
+                        && global.flags & GlobalState::WEAK == 0 =>
+                {
                     return Err(format!(
                         "{} is weak now, and an earlier weak copy may win",
                         global.name
@@ -89,7 +192,7 @@ pub fn choose_weak<'state>(
                 },
             ));
             choice.chosen.insert(name);
-            if defining.is_private_ext() || defining.n_desc & bald_macho::N_WEAK_REF != 0 {
+            if !visible {
                 choice.hidden.insert(name);
             }
         }

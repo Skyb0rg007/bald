@@ -76,7 +76,9 @@ By name bytes, since name IDs are per link:
 * per output section: address, file offset, size, reserve cursor and end;
 * per object: its atoms (key, address, slot, pinned), its runs in the
   symbol table's three bands (debug map, locals, externals), its function
-  starts, data-in-code entries and unwind entries.
+  starts, data-in-code entries and unwind entries; the weak names it holds
+  a copy of, winning or not, and whether its copy is hidden (per global,
+  how many objects hold a copy and how many a visible one).
 
 ## Patch
 
@@ -119,9 +121,16 @@ By name bytes, since name IDs are per link:
    move still falls back.
    Weak definitions resolve as in the full link: the first strong copy,
    else the first weak one, in link order. When a changed object's copy
-   won and another changed object's copy would now win, the patch falls
-   back: an unchanged object's losing copy may lie between them. A changed object's copy that
-   lost is not placed, and its object's references reach the winner.
+   won and another changed object's copy would now win, or a strong
+   definition turns weak or goes, the patch falls back if an unchanged
+   object holds a copy (which may lie between them in link order); with
+   none, the first changed copy wins, as when an archive loses the member
+   whose definition overrode the others. A changed object's copy that
+   lost is not placed, and its object's references reach the winner, as
+   an unchanged object's losing copy's do: such a name keeps its address.
+   A weak name is local unless some copy, winning or not, is visible; a
+   changed object's winning copy follows that, and an edit that would flip
+   an unchanged winner's visibility links in full.
    Exported weak names keep their address (another image may have
    coalesced with them); only images whose own references to weak names
    go through dyld (`MH_BINDS_TO_WEAK`) link in full.

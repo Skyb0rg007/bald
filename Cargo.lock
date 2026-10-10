@@ -3997,6 +3997,7 @@ dependencies = [
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-incr-changed",
+ "bald-macho-incr-live",
  "bald-macho-incr-place",
  "bald-macho-incr-slots",
  "bald-macho-incr-state",
@@ -4042,6 +4043,7 @@ dependencies = [
 name = "bald-macho-incr-state"
 version = "0.1.0"
 dependencies = [
+ "rustc-hash",
  "tempfile",
  "twox-hash",
 ]

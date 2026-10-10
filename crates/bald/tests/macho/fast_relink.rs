@@ -1600,3 +1600,108 @@ fn incremental_strong_definitions_turning_weak_link_in_full() {
         assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "72\n");
     }
 }
+
+/// Each defined name's symbol type (`T`, `t`, `D`, ...), by name.
+fn symbol_types(image: &Path) -> std::collections::BTreeMap<String, String> {
+    (nm_with(&["--defined-only"], image).lines())
+        .filter_map(|line| {
+            let mut words = line.split_whitespace().skip(1);
+            let kind = words.next()?.to_owned();
+            Some((words.next()?.to_owned(), kind))
+        })
+        .collect()
+}
+
+/// A weak name stays visible while any copy of it is, winning or not: a
+/// losing copy that turns hidden, or visible, makes the name local, or
+/// external and exported, as in a full link, though the winning copy's
+/// object did not change.
+#[test]
+fn incremental_weak_names_follow_their_losing_copies_visibility() {
+    let main = "int printf(const char *, ...);\nint shared(void);\nint b_fn(void);\n\
+                int main(void) { printf(\"%d %d\\n\", shared(), b_fn()); return 0; }\n";
+    let hidden = "__attribute__((weak, visibility(\"hidden\"), noinline))";
+    let visible = "__attribute__((weak, noinline))";
+    for (before, after) in [(visible, hidden), (hidden, visible)] {
+        let Some(p) = Project::new() else { return };
+        let main = p.object("main.c", main);
+        let a = p.object(
+            "a.c",
+            &format!("{hidden} int shared(void) {{ return 1; }}\n"),
+        );
+        let b = |attribute: &str| {
+            p.object(
+                "b.c",
+                &format!(
+                    "{attribute} int shared(void) {{ return 2; }}\n\
+                     int b_fn(void) {{ return shared() + 10; }}\n"
+                ),
+            )
+        };
+        let (_, stats) = link_incremental(&p, &[&main, &a, &b(before)], true);
+        assert!(!patched(&stats), "{stats}");
+        p.settle();
+        let b = b(after);
+        let (out, stats) = link_incremental(&p, &[&main, &a, &b], true);
+        let (scratch, _) = p.link("scratch", &[&main, &a, &b], false);
+        let kind = symbol_types(&out).get("_shared").cloned();
+        assert_eq!(kind, symbol_types(&scratch).get("_shared").cloned());
+        assert_eq!(
+            kind.as_deref(),
+            Some(if after == hidden { "t" } else { "T" })
+        );
+        let exported = exports(&out).iter().any(|(name, _)| name == "_shared");
+        assert_eq!(exported, after == visible, "{stats}");
+        if can_execute_macho() {
+            assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "1 11\n");
+        }
+    }
+}
+
+/// An archive that loses the member whose strong definition won leaves
+/// the name to another member's hidden weak copy, which lost before and
+/// which the image therefore did not hold: the patch places that copy, a
+/// local symbol as in a full link, rather than keep the freed member's
+/// address.
+#[test]
+fn incremental_patches_place_the_weak_copy_a_lost_member_overrode() {
+    let Some(p) = Project::new() else { return };
+    let main = |extra: &str| {
+        p.object(
+            "main.c",
+            &format!(
+                "int printf(const char *, ...);\nint f(void);\nint g(void);\n{extra}\
+                 int main(void) {{ printf(\"%d\\n\", f() + g()); return 0; }}\n"
+            ),
+        )
+    };
+    let two = |add: u32| {
+        p.object(
+            "two.c",
+            &format!(
+                "__attribute__((weak, visibility(\"hidden\"), noinline)) int f(void) \
+                 {{ return 2; }}\nint g(void) {{ return f() + {add}; }}\n"
+            ),
+        )
+    };
+    let one = p.object(
+        "one.c",
+        "__attribute__((noinline)) int f(void) { return 1; }\nint one_fn(void) { return 7; }\n",
+    );
+    let main_o = main("int one_fn(void);\nint (*keep)(void) = one_fn;\n");
+    let lib = p.archive("libparts.a", &[&one, &two(10)]);
+    let (out, stats) = link_incremental(&p, &[&main_o, &lib], true);
+    assert!(!patched(&stats), "{stats}");
+    assert_eq!(symbol_types(&out).get("_f").map(String::as_str), Some("T"));
+    p.settle();
+    let main_o = main("");
+    let lib = p.archive("libparts.a", &[&two(20)]);
+    let (out, stats) = link_incremental(&p, &[&main_o, &lib], true);
+    assert!(patched(&stats), "{stats}");
+    let (scratch, _) = p.link("scratch", &[&main_o, &lib], false);
+    assert_eq!(symbol_types(&out), symbol_types(&scratch));
+    assert_eq!(symbol_types(&out).get("_f").map(String::as_str), Some("t"));
+    if can_execute_macho() {
+        assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "24\n");
+    }
+}

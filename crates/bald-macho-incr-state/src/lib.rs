@@ -77,6 +77,10 @@ pub struct ObjectState {
     pub atoms: Vec<AtomState>,
     /// The globals and imports it refers to and does not define, by name.
     pub refs: Vec<String>,
+    /// The weak names it holds a copy of, winning or not, by name, and
+    /// whether its copy is hidden: which copy wins, and whether the name
+    /// stays visible, depends on them all.
+    pub weak_copies: Vec<(String, bool)>,
 }
 
 /// A live atom: where it is, and how far it may grow there.
@@ -97,20 +101,23 @@ pub struct AtomState {
     pub shared: bool,
 }
 
-const MAGIC: &[u8; 8] = b"BMOINC08";
+const MAGIC: &[u8; 8] = b"BMOINC09";
 /// The XXH3-128 of everything before it ends the file.
 const CHECKSUM: usize = 16;
-const HEADER: usize = 8 + 16 + 16 + 16 * 10;
+const HEADER: usize = 8 + 16 + 16 + 16 * (TABLES + 1);
 const SECTION: usize = 72;
-const GLOBAL: usize = 32;
+const GLOBAL: usize = 40;
 const IMPORT: usize = 64;
 const LOCAL_GOT: usize = 16;
-const OBJECT: usize = 40;
+const OBJECT: usize = 48;
 const ATOM: usize = 40;
 const REF: usize = 4;
 const DEF: usize = 4;
 const IMPORT_REF: usize = 4;
-const TABLES: usize = 9;
+const WEAK_COPY: usize = 4;
+const TABLES: usize = 10;
+/// A weak copy's entry: its global's index, with this bit if it is hidden.
+const HIDDEN_COPY: u32 = 1 << 31;
 
 impl IncrState {
     /// The flat form [`StateView`] reads in place: fixed-size records,
@@ -136,18 +143,33 @@ impl IncrState {
         }
         let mut globals_sorted: Vec<&GlobalState> = self.globals.iter().collect();
         globals_sorted.sort_unstable_by(|left, right| left.name.cmp(&right.name));
-        let index_of: std::collections::HashMap<&str, u32> = (globals_sorted.iter().enumerate())
+        let index_of: rustc_hash::FxHashMap<&str, u32> = (globals_sorted.iter().enumerate())
             .map(|(index, global)| (global.name.as_str(), index as u32))
             .collect();
         // How many objects refer to each global, and which each defines.
         let mut users = vec![0u32; globals_sorted.len()];
         let mut defines: Vec<Vec<u32>> = vec![Vec::new(); self.objects.len()];
+        // How many objects hold a weak copy of each, and a visible one;
+        // each object's copies, as entries.
+        let mut copies = vec![(0u32, 0u32); globals_sorted.len()];
+        let mut held: Vec<Vec<u32>> = Vec::with_capacity(self.objects.len());
         for object in &self.objects {
             for name in &object.refs {
                 if let Some(&index) = index_of.get(name.as_str()) {
                     users[index as usize] += 1;
                 }
             }
+            held.push(
+                (object.weak_copies.iter())
+                    .filter_map(|(name, hidden)| {
+                        let index = *index_of.get(name.as_str())?;
+                        let count = &mut copies[index as usize];
+                        count.0 += 1;
+                        count.1 += u32::from(!hidden);
+                        Some(if *hidden { index | HIDDEN_COPY } else { index })
+                    })
+                    .collect(),
+            );
         }
         let mut globals = Vec::with_capacity(self.globals.len() * GLOBAL);
         for (index, global) in globals_sorted.iter().enumerate() {
@@ -156,6 +178,8 @@ impl IncrState {
             globals.extend_from_slice(&global.definer.to_le_bytes());
             globals.extend_from_slice(&u32::from(global.flags).to_le_bytes());
             globals.extend_from_slice(&users[index].to_le_bytes());
+            globals.extend_from_slice(&copies[index].0.to_le_bytes());
+            globals.extend_from_slice(&copies[index].1.to_le_bytes());
             globals.extend_from_slice(&0u32.to_le_bytes());
             if let Some(list) = defines.get_mut(global.definer as usize) {
                 list.push(index as u32);
@@ -163,7 +187,7 @@ impl IncrState {
         }
         let mut imports_sorted: Vec<&ImportState> = self.imports.iter().collect();
         imports_sorted.sort_unstable_by(|left, right| left.name.cmp(&right.name));
-        let import_of: std::collections::HashMap<&str, u32> = (imports_sorted.iter().enumerate())
+        let import_of: rustc_hash::FxHashMap<&str, u32> = (imports_sorted.iter().enumerate())
             .map(|(index, import)| (import.name.as_str(), index as u32))
             .collect();
         let mut import_users = vec![0u32; imports_sorted.len()];
@@ -194,7 +218,8 @@ impl IncrState {
         let mut refs = Vec::new();
         let mut defs = Vec::new();
         let mut import_refs = Vec::new();
-        for (object, defined) in self.objects.iter().zip(&defines) {
+        let mut weak_copies = Vec::new();
+        for ((object, defined), held) in self.objects.iter().zip(&defines).zip(&held) {
             objects.extend_from_slice(&name(&object.name));
             objects.extend_from_slice(&((atoms.len() / ATOM) as u32).to_le_bytes());
             objects.extend_from_slice(&(object.atoms.len() as u32).to_le_bytes());
@@ -219,6 +244,11 @@ impl IncrState {
             for index in used {
                 import_refs.extend_from_slice(&index.to_le_bytes());
             }
+            objects.extend_from_slice(&((weak_copies.len() / WEAK_COPY) as u32).to_le_bytes());
+            objects.extend_from_slice(&(held.len() as u32).to_le_bytes());
+            for entry in held {
+                weak_copies.extend_from_slice(&entry.to_le_bytes());
+            }
             for atom in &object.atoms {
                 for value in [atom.key, atom.addr, atom.size, atom.slot] {
                     atoms.extend_from_slice(&value.to_le_bytes());
@@ -238,6 +268,7 @@ impl IncrState {
             (&refs, refs.len() / REF),
             (&defs, defs.len() / DEF),
             (&import_refs, import_refs.len() / IMPORT_REF),
+            (&weak_copies, weak_copies.len() / WEAK_COPY),
         ];
         let mut out = MAGIC.to_vec();
         out.extend_from_slice(&self.uuid);
@@ -331,7 +362,7 @@ impl<'a> StateView<'a> {
         let uuid = bytes[8..24].try_into().ok()?;
         let mut tables = [(&bytes[..0], 0); TABLES];
         let widths = [
-            SECTION, GLOBAL, IMPORT, LOCAL_GOT, OBJECT, ATOM, REF, DEF, IMPORT_REF,
+            SECTION, GLOBAL, IMPORT, LOCAL_GOT, OBJECT, ATOM, REF, DEF, IMPORT_REF, WEAK_COPY,
         ];
         for (index, width) in widths.into_iter().enumerate() {
             let at = usize::try_from(u64_at(bytes, 40 + index * 16)).ok()?;
@@ -366,11 +397,15 @@ impl<'a> StateView<'a> {
                 && within(self.object_run(object, 16), 6)
                 && within(self.object_run(object, 24), 7)
                 && within(self.object_run(object, 32), 8)
+                && within(self.object_run(object, 40), 9)
         }) && (0..count(5)).all(|atom| (u32_at(self.record(5, ATOM, atom), 32) as usize) < count(0))
             && (0..count(6)).all(|at| (u32_at(self.record(6, REF, at), 0) as usize) < count(1))
             && (0..count(7)).all(|at| (u32_at(self.record(7, DEF, at), 0) as usize) < count(1))
             && (0..count(8))
                 .all(|at| (u32_at(self.record(8, IMPORT_REF, at), 0) as usize) < count(2))
+            && (0..count(9)).all(|at| {
+                ((u32_at(self.record(9, WEAK_COPY, at), 0) & !HIDDEN_COPY) as usize) < count(1)
+            })
     }
 
     fn record(&self, table: usize, width: usize, index: usize) -> &'a [u8] {
@@ -453,6 +488,23 @@ impl<'a> StateView<'a> {
     /// How many objects refer to global `index`.
     pub fn users(&self, index: usize) -> u32 {
         u32_at(self.record(1, GLOBAL, index), 24)
+    }
+
+    /// How many objects hold a weak copy of global `index`, and how many
+    /// of those copies are visible.
+    pub fn weak_copy_counts(&self, index: usize) -> (u32, u32) {
+        let record = self.record(1, GLOBAL, index);
+        (u32_at(record, 28), u32_at(record, 32))
+    }
+
+    /// The weak names object `index` holds a copy of, by global index, and
+    /// whether its copy is hidden.
+    pub fn weak_copies(&self, index: usize) -> impl Iterator<Item = (usize, bool)> + '_ {
+        let (start, count) = self.object_run(index, 40);
+        (start..start + count).map(|at| {
+            let entry = u32_at(self.record(9, WEAK_COPY, at), 0);
+            ((entry & !HIDDEN_COPY) as usize, entry & HIDDEN_COPY != 0)
+        })
     }
 
     /// The globals object `index` defines, by index.
@@ -620,6 +672,7 @@ mod tests {
             objects: vec![ObjectState {
                 name: "main.o".into(),
                 refs: vec!["_main".into(), "_absent".into(), "_printf".into()],
+                weak_copies: vec![("_main".into(), true), ("_absent".into(), false)],
                 atoms: vec![AtomState {
                     key: key(b"_main"),
                     addr: 0x1_0000_4000,
@@ -652,6 +705,8 @@ mod tests {
         );
         assert_eq!(view.import_refs(0).collect::<Vec<_>>(), [0]);
         assert_eq!(view.import_users(0), 1);
+        assert_eq!(view.weak_copies(0).collect::<Vec<_>>(), [(0, true)]);
+        assert_eq!(view.weak_copy_counts(0), (1, 0));
         for cut in 0..bytes.len() {
             assert!(StateView::parse(&bytes[..cut]).is_none());
         }
