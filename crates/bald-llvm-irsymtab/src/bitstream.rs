@@ -196,7 +196,9 @@ fn unabridged(cursor: &mut Cursor<'_>) -> Result<(u64, Option<u64>)> {
 }
 fn blob_block<'a>(width: usize, bytes: &'a [u8], inherited: &[Vec<Op>]) -> Result<&'a [u8]> {
     let mut cursor = Cursor { bytes, bit: 0 };
-    let mut abbreviations = inherited.to_vec();
+    // Block-local definitions follow the inherited BLOCKINFO ones; keep them
+    // apart so entering a block does not copy the inherited list.
+    let mut local = Abbreviations::new();
     let mut blob = &[][..];
     loop {
         match cursor.bits(width)? {
@@ -209,16 +211,18 @@ fn blob_block<'a>(width: usize, bytes: &'a [u8], inherited: &[Vec<Op>]) -> Resul
                 cursor.vbr(8)?;
                 cursor.block()?;
             }
-            2 => abbreviations.push(abbreviation(&mut cursor)?),
+            2 => local.push(abbreviation(&mut cursor)?),
             3 => {
                 if unabridged(&mut cursor)?.0 == 1 {
                     blob = &[];
                 }
             }
             id => {
-                let ops = abbreviations
-                    .get((id - 4) as usize)
-                    .context("unknown abbreviation")?;
+                let index = (id - 4) as usize;
+                let ops = match index.checked_sub(inherited.len()) {
+                    None => &inherited[index],
+                    Some(index) => local.get(index).context("unknown abbreviation")?,
+                };
                 let (code, data, _) = record(&mut cursor, ops)?;
                 if code == 1 {
                     blob = data;

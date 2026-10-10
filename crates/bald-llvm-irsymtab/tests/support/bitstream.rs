@@ -157,3 +157,28 @@ fn zero_width_vbr_and_wide_fixed_operands() {
         u64::MAX
     );
 }
+
+#[test]
+fn inherited_abbreviations_are_not_copied_into_each_block() {
+    // Many BLOCKINFO definitions times many table blocks once took
+    // quadratic time: every block cloned the inherited list.
+    const COUNT: usize = 20_000;
+    let mut info = Writer::default();
+    info.set_bid(25);
+    for _ in 0..COUNT {
+        info.define_blob(3, 1);
+    }
+    info.end();
+    let mut empty = Writer::default();
+    empty.end();
+    let mut file = Writer::bitcode();
+    file.block(0, &info.bytes);
+    for _ in 0..COUNT {
+        file.block(25, &empty.bytes);
+    }
+    let start = std::time::Instant::now();
+    let tables = extract(&file.bytes).unwrap();
+    assert!(tables.symbols.is_empty());
+    let elapsed = start.elapsed();
+    assert!(elapsed.as_secs() < 5, "took {elapsed:?}");
+}
