@@ -222,12 +222,25 @@ fn hex(token: &str) -> Option<u64> {
 }
 
 /// Cut a function at the slack the incremental layout fills: trailing
-/// fill, or the first two trap words in a row (code never has them), after
-/// which a patch may have left a jump to where a function moved.
+/// fill, the first two trap words in a row (code never has them), or a
+/// trap word straight after a return or unconditional branch (code never
+/// falls into one there), after which a patch may have left a jump to where
+/// a function moved.
 fn trim_fill(words: &mut Vec<u32>) {
     let trap = |w: &u32| [0, 0xd420_0000, 0xd420_0020].contains(w);
-    if let Some(at) = words.windows(2).position(|pair| pair.iter().all(trap)) {
-        words.truncate(at);
+    // ret, retaa, retab, br and b.
+    let leaves = |w: u32| {
+        w & 0xffff_fc1f == 0xd65f_0000
+            || w & 0xffff_fbff == 0xd65f_0bff
+            || w & 0xffff_fc1f == 0xd61f_0000
+            || w & 0xfc00_0000 == 0x1400_0000
+    };
+    let fill = words
+        .windows(2)
+        .position(|pair| pair.iter().all(trap) || (leaves(pair[0]) && trap(&pair[1])));
+    if let Some(at) = fill {
+        // Keep a return or branch; cut from the first fill word.
+        words.truncate(if trap(&words[at]) { at } else { at + 1 });
     }
     while words.last().is_some_and(|w| trap(w) || *w == 0xd503_201f) {
         words.pop();
@@ -734,4 +747,21 @@ fn macho_scenarios_match_scratch_links() {
             eprintln!("{:?}", scenario(&macho, seed, SCENARIO));
         }
     }
+}
+
+/// A patch that moved the next function may leave a single fill word after a
+/// `ret` and then a forwarding `b`: that is slack, not code to compare.
+#[test]
+fn fill_after_a_return_ends_the_function() {
+    let (ret, b, nop) = (0xd65f_03c0, 0x1400_0010, 0xd503_201f);
+    let mut words = vec![0x1100_0400, ret, 0, b];
+    trim_fill(&mut words);
+    assert_eq!(words, [0x1100_0400, ret]);
+    let mut words = vec![0x1100_0400, ret, 0xd420_0020, nop, b];
+    trim_fill(&mut words);
+    assert_eq!(words, [0x1100_0400, ret]);
+    // A call that does not return is followed by a trap the code keeps.
+    let mut words = vec![0x9400_0010, 0xd420_0020, 0x1100_0400, ret];
+    trim_fill(&mut words);
+    assert_eq!(words, [0x9400_0010, 0xd420_0020, 0x1100_0400, ret]);
 }
