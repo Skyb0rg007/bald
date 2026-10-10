@@ -44,7 +44,7 @@ pub fn macho_archive_symbols<'a>(
         if s.is_stab() || !s.is_ext() {
             continue;
         }
-        if s.is_defined_sect() || s.is_common() {
+        if s.is_defined_sect() || s.is_common() || s.is_absolute() {
             let (bytes, hash) = o.sym_name_hashed(s);
             symbols.defined.push(ArchiveName { bytes, hash });
         } else if s.is_undef() {

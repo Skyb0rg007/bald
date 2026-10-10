@@ -86,7 +86,7 @@ fn scan<'data>(name: &str, data: &'data [u8]) -> Result<Option<ArchiveSymbols<'d
         if symbol.is_stab() || !symbol.is_ext() {
             continue;
         }
-        let defined = symbol.is_defined_sect() || symbol.is_common();
+        let defined = symbol.is_defined_sect() || symbol.is_common() || symbol.is_absolute();
         if !defined && !symbol.is_undef() {
             continue;
         }
@@ -109,7 +109,7 @@ fn scan<'data>(name: &str, data: &'data [u8]) -> Result<Option<ArchiveSymbols<'d
 mod tests {
     use super::*;
     use crate::parse_bytes;
-    use bald_macho::{CPU_TYPE_ARM64, MH_MAGIC_64, N_EXT, N_UNDF, N_WEAK_REF};
+    use bald_macho::{CPU_TYPE_ARM64, MH_MAGIC_64, N_ABS, N_EXT, N_UNDF, N_WEAK_REF};
 
     fn object() -> Vec<u8> {
         let header = MachHeader64 {
@@ -122,7 +122,7 @@ mod tests {
             flags: 0,
             reserved: 0,
         };
-        let strings = b"\0_common\0_undefined\0_weak\0_local\0";
+        let strings = b"\0_common\0_undefined\0_weak\0_local\0_absolute\0";
         let symbols = [
             Nlist64 {
                 n_strx: 1,
@@ -152,6 +152,13 @@ mod tests {
                 n_desc: 0,
                 n_value: 0,
             },
+            Nlist64 {
+                n_strx: 33,
+                n_type: N_ABS | N_EXT,
+                n_sect: 0,
+                n_desc: 0,
+                n_value: 42,
+            },
         ];
         let table = SymtabCommand {
             cmd: LC_SYMTAB,
@@ -176,7 +183,7 @@ mod tests {
         let defined: Vec<_> = parsed
             .symbols
             .iter()
-            .filter(|s| s.is_ext() && (s.is_defined_sect() || s.is_common()))
+            .filter(|s| s.is_ext() && (s.is_defined_sect() || s.is_common() || s.is_absolute()))
             .map(|s| parsed.sym_name(s))
             .collect();
         let undefined: Vec<_> = parsed
@@ -187,7 +194,7 @@ mod tests {
             .collect();
         assert_eq!(summary.defined, defined);
         assert_eq!(summary.undefined, undefined);
-        assert_eq!(summary.defined, [b"_common".as_slice()]);
+        assert_eq!(summary.defined, [b"_common".as_slice(), b"_absolute"]);
         assert_eq!(
             summary.undefined,
             [b"_undefined".as_slice(), b"_weak".as_slice()]
