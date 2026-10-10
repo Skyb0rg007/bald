@@ -829,7 +829,9 @@ mod tests {
 
     fn minimal_elf64(shentsize: u16) -> Vec<u8> {
         let mut data = vec![0; 64 + 2 * 64 + 1];
-        data[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        data[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        data[20..24].copy_from_slice(&1u32.to_le_bytes());
+        data[52..54].copy_from_slice(&64u16.to_le_bytes());
         data[16..18].copy_from_slice(&(1u16).to_le_bytes());
         data[18..20].copy_from_slice(&(62u16).to_le_bytes());
         data[0x28..0x30].copy_from_slice(&(64u64).to_le_bytes());

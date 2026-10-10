@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-error = { path = "../bald-error" }
 bald-script-decls = { path = "../bald-script-decls" }
 bald-script-sections = { path = "../bald-script-sections" }

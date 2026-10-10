@@ -612,7 +612,16 @@ fn tokenize(text: &str) -> Result<Vec<Tok>, ParseError> {
             }
             _ => {
                 let start = i;
+                let mut scan_classes = true;
                 while i < b.len() {
+                    if b[i] == b'[' && scan_classes {
+                        if let Some(len) = bald_symbol_pattern::character_class_len(&b[i..]) {
+                            i += len;
+                            continue;
+                        }
+                        // No repeated scans of an unmatched bracket's suffix.
+                        scan_classes = false;
+                    }
                     if matches!(b[i], b' ' | b'\t' | b'\r' | b'\n' | b'{' | b'}' | b';') {
                         break;
                     }

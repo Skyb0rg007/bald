@@ -400,10 +400,19 @@ impl<'a> Parser<'a> {
             return self.string();
         }
         let start = self.pos;
+        let mut scan_classes = true;
         while self.pos < self.src.len()
             && accept(self.src[self.pos])
             && !self.src[self.pos..].starts_with(b"/*")
         {
+            if self.src[self.pos] == b'[' && scan_classes {
+                if let Some(len) = bald_symbol_pattern::character_class_len(&self.src[self.pos..]) {
+                    self.pos += len;
+                    continue;
+                }
+                // Keep malformed bracket runs linear in their input size.
+                scan_classes = false;
+            }
             self.pos += 1;
         }
         if self.pos == start {

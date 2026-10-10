@@ -235,6 +235,15 @@ fn match_class(pat: &[u8], c: u8) -> Option<(bool, usize)> {
     Some((matched ^ negate, i + 1))
 }
 
+/// Length of a valid bracket expression, including POSIX named classes.
+/// Script scanners use this to keep punctuation inside a class in its token.
+pub fn character_class_len(pattern: &[u8]) -> Option<usize> {
+    if pattern.first() != Some(&b'[') {
+        return None;
+    }
+    match_class(pattern, 0).map(|(_, len)| len)
+}
+
 fn class_byte(pat: &[u8]) -> Option<(u8, usize)> {
     if pat.first() == Some(&b'\\') {
         Some((*pat.get(1)?, 2))
