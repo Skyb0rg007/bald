@@ -1143,3 +1143,89 @@ fn common_symbols_belong_to_the_section_selected_by_the_script() {
 fn partial_define_common_emits_allocated_symbols() {
     check_common_script("SECTIONS { }", false, true);
 }
+
+#[test]
+fn common_blocks_follow_script_command_order() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "common-order.s",
+        ".text\n.globl _start\n_start: ret\n.comm datum,8,16\n\
+         .section .tail,\"aw\"\n.byte 0x6b\n",
+        &[],
+    );
+    for mode in ["replace", "insert", "partial"] {
+        let prefix = if mode == "replace" {
+            ". = 0x400000;"
+        } else {
+            ""
+        };
+        let suffix = if mode == "insert" {
+            "INSERT AFTER .text;"
+        } else {
+            ""
+        };
+        let script = write_file(
+            &t,
+            "common-order.ld",
+            &format!(
+                "SECTIONS {{ {prefix} .text : {{ *(.text) }}\n\
+                 .storage ALIGN(32) : {{ BYTE(0x11); . = ALIGN(16); begin = .;\n\
+                 *(COMMON) end = .; . += 3; after = .; BYTE(0x5a);\n\
+                 *(.tail) tail_end = .; *(COMMON) repeat_end = .;\n\
+                 . = ALIGN(32); aligned = .; LONG(8); finish = .; }}\n\
+                 }} {suffix}"
+            ),
+        );
+        let mut expected = None;
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("common-order.out");
+            let mut command = std::process::Command::new(linker);
+            if mode == "partial" {
+                command.args(["-r", "-d"]);
+            }
+            assert_success(
+                &command
+                    .arg("-T")
+                    .arg(&script)
+                    .arg("-o")
+                    .arg(&output)
+                    .arg(&object)
+                    .output()
+                    .unwrap(),
+            );
+            let begin = sym(&output, "begin");
+            assert_eq!(sym(&output, "datum"), begin, "{mode}");
+            assert_eq!(sym(&output, "end") - begin, 8, "{mode}");
+            assert_eq!(sym(&output, "after") - begin, 11, "{mode}");
+            assert_eq!(sym(&output, "tail_end") - begin, 13, "{mode}");
+            assert_eq!(sym(&output, "repeat_end"), sym(&output, "tail_end"));
+            let bytes = contents(&output, ".storage");
+            let symbols: Vec<_> = ["begin", "end", "after", "tail_end", "aligned", "finish"]
+                .into_iter()
+                .map(|name| sym(&output, name) - begin)
+                .collect();
+            let observed = (symbols, bytes);
+            if let Some(previous) = &expected {
+                assert_eq!(&observed, previous, "{mode}");
+            }
+            expected = Some(observed);
+        }
+    }
+}
+
+#[test]
+fn common_only_script_sections_keep_their_boundary_symbols() {
+    for partial in [false, true] {
+        check_common_script(
+            "SECTIONS { . = 0x400000; .text : { *(.text) }\n\
+             .storage : { begin = .; *(COMMON) end = .; }\n\
+             ASSERT(end - begin == 8, \"COMMON span\") result = datum; }",
+            true,
+            partial,
+        );
+    }
+}

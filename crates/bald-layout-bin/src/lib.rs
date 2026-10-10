@@ -344,7 +344,18 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                 size += csize;
             }
             outsecs.secs[bss.index()].align = outsecs.secs[bss.index()].align.max(align);
-            plan.items.push(ScriptItem::Commons { align, size });
+            // Script ordering reserved the first matching COMMON command's
+            // position before allocation knew the block's size and alignment.
+            if let Some(item) = plan
+                .items
+                .iter_mut()
+                .find(|i| matches!(i, ScriptItem::Commons { .. }))
+            {
+                *item = ScriptItem::Commons { align, size };
+            } else {
+                // No explicit COMMON command: retain the default tail placement.
+                plan.items.push(ScriptItem::Commons { align, size });
+            }
         } else {
             for &(gidx, size, align) in &commons {
                 let osec = &mut outsecs.secs[bss.index()];

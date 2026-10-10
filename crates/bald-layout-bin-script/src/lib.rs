@@ -522,6 +522,10 @@ pub fn apply_script_order(
         ))
     })?;
     let insert_mode = sc.insert().is_some();
+    let common_rank = match sc.common_place() {
+        Some(bald_script_sections::Place::Into { rank, .. }) => Some(rank),
+        _ => None,
+    };
     // Group the contributions by the spec that claimed them. Every spec is
     // one bucket and every output section one more for the sections no spec
     // named, so this is a counting sort over a few hundred buckets rather
@@ -628,6 +632,13 @@ pub fn apply_script_order(
             // section to have created it, and still exists.
             None if writes_bytes => outsecs.get_sec(os.name.as_bytes(), SHF_ALLOC, SHT_PROGBITS),
             None if reserves => {
+                outsecs.get_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS)
+            }
+            None if os
+                .body
+                .iter()
+                .any(|c| matches!(c, SecCommand::Input(s) if Some(s.rank) == common_rank)) =>
+            {
                 outsecs.get_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS)
             }
             // One whose patterns claim sections the linker makes holds
@@ -748,6 +759,9 @@ pub fn apply_script_order(
                             _ => run.iter().take_while(|c| c.name <= name).count(),
                         };
                         items.insert(begin + at + inserted, ScriptItem::Synthetic { name });
+                    }
+                    if Some(spec.rank) == common_rank {
+                        items.push(ScriptItem::Commons { align: 1, size: 0 });
                     }
                     if sc.sort_kind(spec.rank) == SortKind::None {
                         order_groups.push(begin..items.len());
