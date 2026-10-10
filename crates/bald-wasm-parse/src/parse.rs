@@ -61,24 +61,32 @@ fn validate_exports(exports: &[(String, u32)], function_count: usize) -> Result<
     Ok(())
 }
 
-// Derive order from the relocation section index already being collected,
-// keeping a new loop-carried rank out of the parser's register state.
-#[inline(never)]
-fn validate_section_order(sections: &[u8]) -> Result<()> {
-    let (&id, previous) = sections.split_last().unwrap();
-    let previous = previous
-        .iter()
-        .rev()
-        .copied()
-        .find(|&id| id != 0)
-        .unwrap_or(0);
-    // Tag and data-count precede globals and code despite their numeric IDs.
+// A state for each accepted section: earlier ranks are forbidden. This
+// retains the original parser's stack-resident flag lookup without adding
+// a loop-carried rank or a call on the valid-input path.
+const BLOCKED: [[bool; 14]; 14] = {
     const RANK: [u8; 14] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 11, 6];
-    ensure!(
-        RANK[id as usize] > RANK[previous as usize],
-        "section {id} is out of order"
-    );
-    Ok(())
+    let mut table = [[false; 14]; 14];
+    let mut i = 0;
+    while i < 14 {
+        let mut j = 0;
+        while j < 14 {
+            table[i][j] = RANK[j] <= RANK[i];
+            j += 1;
+        }
+        i += 1;
+    }
+    table
+};
+
+#[cold]
+#[inline(never)]
+fn section_order_error(sections: &[u8], id: u8) -> anyhow::Error {
+    if sections[..sections.len() - 1].contains(&id) {
+        anyhow::anyhow!("duplicate section {id}")
+    } else {
+        anyhow::anyhow!("section {id} is out of order")
+    }
 }
 
 fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<Object<'a>> {
@@ -105,9 +113,10 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         let mut s = Reader::new(bytes);
         ensure!(id < 14, "unsupported section {id}");
         if id != 0 {
-            ensure!(!seen[id as usize], "duplicate section {id}");
-            seen[id as usize] = true;
-            validate_section_order(&sections)?;
+            if seen[id as usize] {
+                return Err(section_order_error(&sections, id));
+            }
+            seen = BLOCKED[id as usize];
         }
         match id {
             0 => {
