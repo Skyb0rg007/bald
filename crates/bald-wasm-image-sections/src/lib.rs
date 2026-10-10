@@ -202,10 +202,16 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             _ => bail!("unsupported export {name}"),
         }
     }
-    if opts.pic() {
+    if opts.apply_data_relocs() {
         export_rows.push(("__wasm_apply_data_relocs".into(), 0, data_relocs_id));
     }
-    if want_ctors && !export_rows.iter().any(|(n, _, _)| n == "__wasm_call_ctors") {
+    // As in wasm-ld, PIC output exports its constructors only when asked:
+    // as the entry (a shared library's default), or by name.
+    let ctors = "__wasm_call_ctors";
+    let asked = opts.export_all
+        || opts.entry.as_deref() == Some(ctors)
+        || (opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == ctors);
+    if want_ctors && (!opts.pic() || asked) && !export_rows.iter().any(|(n, _, _)| n == ctors) {
         export_rows.push(("__wasm_call_ctors".into(), 0, ctors_id));
     }
     for name in runtime_exports {
@@ -273,7 +279,17 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             }
             if opts.pic() {
                 p.push(0x23);
-                uint(p, if memory64 && !table64 { 3 } else { 1 });
+                let table_base32 = global_imports
+                    .iter()
+                    .position(|i| i.name == "__table_base32");
+                uint(
+                    p,
+                    if memory64 && !table64 {
+                        table_base32.unwrap_or(1) as u32
+                    } else {
+                        1
+                    },
+                );
                 p.push(0x0b);
             } else {
                 pointer(p, opts.table_base, table64);

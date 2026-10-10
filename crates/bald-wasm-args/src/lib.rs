@@ -494,8 +494,11 @@ pub fn parse(
     input_modes.resize(opts.inputs.len(), static_libraries);
     opts.gc = explicit_gc.unwrap_or(!opts.relocatable);
     opts.merge_data_segments = explicit_merge_data_segments.unwrap_or(!opts.relocatable);
-    if !explicit_entry && (opts.relocatable || opts.shared) {
+    // wasm-ld's default entry of a shared library is its constructors.
+    if !explicit_entry && opts.relocatable {
         opts.entry = None;
+    } else if !explicit_entry && opts.shared {
+        opts.entry = Some("__wasm_call_ctors".to_owned());
     }
     opts.export_dynamic = explicit_export_dynamic.unwrap_or(opts.shared);
     if let Some(import) = named_memory_import {

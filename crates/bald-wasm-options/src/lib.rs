@@ -106,6 +106,11 @@ impl Options {
     pub fn pic(&self) -> bool {
         self.shared || self.pie
     }
+    /// Whether the module has `__wasm_apply_data_relocs`: wasm-ld makes it
+    /// for PIC output and for dynamic imports, where it may be empty.
+    pub fn apply_data_relocs(&self) -> bool {
+        self.pic() || self.import_dynamic
+    }
 }
 impl Default for Options {
     fn default() -> Self {

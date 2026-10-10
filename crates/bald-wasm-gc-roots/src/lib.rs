@@ -250,7 +250,10 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         }
     };
     for name in roots {
-        if opts.pic() && name == "__wasm_apply_data_relocs" && !defs.contains_key(name.as_str()) {
+        if opts.apply_data_relocs()
+            && name == "__wasm_apply_data_relocs"
+            && !defs.contains_key(name.as_str())
+        {
             continue;
         }
         if synthesized(&name) {

@@ -119,12 +119,22 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let mut global_import_ids = HashMap::new();
     let mut dynamic_got = BTreeMap::new();
     let mut synthetic_refs = Vec::new();
+    // Like wasm-ld, the stack pointer is imported only when code uses it.
+    let stack_pointer = || {
+        symbols.iter().any(|r| {
+            let s = &objects[r.0].symbols[r.1];
+            s.kind == 2 && s.undefined() && s.name == "__stack_pointer"
+        })
+    };
     if opts.pic() {
         for (name, mutable) in [
             ("__memory_base", false),
             ("__table_base", false),
             ("__stack_pointer", true),
         ] {
+            if name == "__stack_pointer" && !stack_pointer() {
+                continue;
+            }
             global_import_ids.insert(("env", name), global_imports.len() as u32);
             global_imports.push(Import {
                 module: "env",

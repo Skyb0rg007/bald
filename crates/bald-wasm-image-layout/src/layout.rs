@@ -179,7 +179,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     // Synthetic function ids follow the input functions in one fixed order;
     // references to __wasm_apply_data_relocs take its id from here, before
     // any relocation turns the value into a table slot.
-    if opts.pic() {
+    if opts.apply_data_relocs() {
         for &r in symbols {
             let s = &objects[r.0].symbols[r.1];
             if r.0 != synthetic_object
@@ -304,7 +304,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     let table_ids = crate::values::TableIndices::new(&table_functions, opts.table_base);
     let emit_global_relocs = opts.pic() && local_got_count != 0;
     let function_count = u32::from(emit_global_relocs)
-        + u32::from(opts.pic())
+        + u32::from(opts.apply_data_relocs())
         + functions.len() as u32
         + u32::from(opts.shared_memory)
         + u32::from(emit_memory_init)

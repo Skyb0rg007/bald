@@ -485,6 +485,32 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
         run('obj2yaml', out)
         self.assertEqual(self.shared_execute(out, 'b.has_weak()'), 0)
 
+    def test_synthetic_imports_and_exports_match_wasm_ld(self):
+        # wasm-ld 18 imports __stack_pointer only for code that uses it,
+        # exports a PIE's __wasm_call_ctors only when asked, and gives a
+        # non-PIC --unresolved-symbols=import-dynamic link an (empty)
+        # exported __wasm_apply_data_relocs.
+        flat = self.obj('flat', 'int value = 42; int get(void) { return value; }', '-fPIC')
+        framed = self.obj('framed', '''
+            int use(int *p) { return *p; }
+            int get(void) { volatile int x = 42; return use((int *)&x); }''', '-fPIC', '-O0')
+        plain = self.obj('plain', 'int value = 42; int get(void) { return value; }')
+        listing = ('const m = new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));'
+                   'const names = l => l.map(i => (i.module ? i.module + "." : "") + i.name).sort();'
+                   'console.log(JSON.stringify([names(WebAssembly.Module.imports(m)),'
+                   'names(WebAssembly.Module.exports(m))]))')
+        cases = [
+            ([flat], ['--shared']),
+            ([framed], ['--shared', '--export=get']),
+            ([flat], ['--pie', '--import-memory', '--export=get']),
+            ([flat], ['--pie', '--import-memory', '--export=get', '--export=__wasm_call_ctors']),
+            ([plain], ['--export=get', '--unresolved-symbols=import-dynamic']),
+        ]
+        for objects, flags in cases:
+            seen = [json.loads(run(NODE, '-e', listing, self.link(objects, *flags, linker=linker)).stdout)
+                    for linker in [BINARY, LLD]]
+            self.assertEqual(seen[0], seen[1], flags)
+
     def test_pie_local_got_initialized_before_loader_callbacks(self):
         obj=self.obj('got', '''
             extern char __dso_handle;

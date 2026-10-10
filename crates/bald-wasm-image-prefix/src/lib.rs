@@ -252,7 +252,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
     for (ty, _) in wrappers {
         uint(&mut p, *ty);
     }
-    for _ in 0..(u32::from(emit_memory_init) + u32::from(opts.pic())) {
+    for _ in 0..(u32::from(emit_memory_init) + u32::from(opts.apply_data_relocs())) {
         uint(&mut p, void_type);
     }
     if emit_global_relocs {

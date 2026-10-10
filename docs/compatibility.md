@@ -1965,3 +1965,9 @@ so they can also grow or shrink in place. See "Relinks" and "Patches" in the
 backend documentation. See
 [the WebAssembly backend documentation](../crates/bald-wasm/README.md) for
 commands, tests and parity gaps.
+
+As wasm-ld 18 does, PIC output imports `env.__stack_pointer` only when code
+uses it; a shared library's default entry is `__wasm_call_ctors`, so it is
+exported unless `--no-entry`/`--entry` say otherwise, and a PIE exports it
+only when asked; `--unresolved-symbols=import-dynamic` gives non-PIC output
+an exported (empty) `__wasm_apply_data_relocs`.

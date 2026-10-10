@@ -123,7 +123,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             if emit_memory_init {
                 names[init_memory_id as usize] = Some("__wasm_init_memory".into());
             }
-            if opts.pic() {
+            if opts.apply_data_relocs() {
                 names[data_relocs_id as usize] = Some("__wasm_apply_data_relocs".into());
             }
             if emit_global_relocs {

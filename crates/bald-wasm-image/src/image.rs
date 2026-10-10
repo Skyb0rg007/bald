@@ -436,6 +436,13 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     &crate::shared::apply_relocations(&initializers, &[], memory64),
                 );
             }
+        } else if opts.apply_data_relocs() {
+            // Dynamic imports in non-PIC output: a data address that needs
+            // one was refused, so wasm-ld's function is empty here.
+            blob(
+                &mut tail,
+                &crate::shared::apply_relocations(&[], &[], memory64),
+            );
         }
         Ok(tail)
     })();
