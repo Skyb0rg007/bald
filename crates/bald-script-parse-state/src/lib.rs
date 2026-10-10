@@ -10,6 +10,7 @@ impl Acc {
     pub fn finish(mut self, mut st: State) -> Result<Script> {
         self.script.no_cross_refs.append(&mut st.no_cross_refs);
         self.apply_overwrite(&mut st.spec_flags)?;
+        self.keep_secure_plt_descriptions(&mut st.spec_flags);
         // An INSERT script adds sections to a layout it does not own, so it
         // cannot give one an address, a region or a load address of its own.
         if self.insert.is_some() {
@@ -120,6 +121,32 @@ impl Acc {
         }
         // The replaced descriptions' specs are gone and the new ones were
         // numbered after everything: number them again in document order.
+        self.renumber_specs(spec_flags);
+        Ok(())
+    }
+
+    /// GNU's ppc32 scripts describe `.got` and `.plt` twice as `SPECIAL`,
+    /// once for each PLT ABI, and ld drops the pair the link does not use.
+    /// bald links the secure PLT, whose pair comes first.
+    fn keep_secure_plt_descriptions(&mut self, spec_flags: &mut Vec<(bool, SortKind, FileSort)>) {
+        let mut seen: Vec<String> = Vec::new();
+        let before = self.commands.len();
+        self.commands.retain(|command| match command {
+            Command::Output(output) if output.special => {
+                let again = seen.contains(&output.name);
+                seen.push(output.name.clone());
+                !again
+            }
+            _ => true,
+        });
+        if self.commands.len() != before {
+            self.renumber_specs(spec_flags);
+        }
+    }
+
+    /// Number the input specs again in document order, after commands were
+    /// replaced or removed.
+    fn renumber_specs(&mut self, spec_flags: &mut Vec<(bool, SortKind, FileSort)>) {
         let old = std::mem::take(spec_flags);
         let mut renumber = |spec: &mut InputSpec| {
             spec_flags.push(old[spec.rank.index()]);
@@ -138,7 +165,6 @@ impl Acc {
                 _ => {}
             }
         }
-        Ok(())
     }
 }
 

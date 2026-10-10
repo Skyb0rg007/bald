@@ -67,11 +67,12 @@ pub fn configure_plt_relocations(
     // `.plt` is writable.
     let sparc = arch == Arch::Sparc64;
     let plt_flags = SHF_ALLOC | SHF_EXECINSTR | if sparc { SHF_WRITE } else { 0 };
-    // ppc64's names are GNU ld's: the call stubs and lazy-binding resolver
-    // are `.glink`, which ld's scripts put in `.text`, and `.plt` is the
-    // psABI's table of loader-filled slots (the `.got.plt` of other
-    // targets), which they put in the RELRO data under `-z now`.
-    let (code_name, table_name) = if arch.is_ppc64() {
+    // PowerPC's names are GNU ld's (ppc64, and ppc32's secure PLT): the
+    // call stubs and lazy-binding resolver are `.glink`, which ld's scripts
+    // put in `.text`, and `.plt` is the psABI's table of loader-filled
+    // slots (the `.got.plt` of other targets), RELRO under `-z now`.
+    let gnu_ppc = arch.is_ppc64() || arch == Arch::Ppc32;
+    let (code_name, table_name) = if gnu_ppc {
         (b".glink".as_slice(), b".plt".as_slice())
     } else {
         (b".plt".as_slice(), b".got.plt".as_slice())
@@ -120,7 +121,7 @@ pub fn configure_plt_relocations(
     }
     let got_plt = outsecs.get_sec(table_name, SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
     let section = &mut outsecs.secs[got_plt.index()];
-    if arch.is_ppc64() {
+    if gnu_ppc {
         // A script's `.plt : { *(.plt) }` made it with the flags other
         // targets' `.plt` has; ppc64's holds data, not code.
         section.flags = section.flags & !SHF_EXECINSTR | SHF_WRITE;

@@ -615,3 +615,60 @@ fn addr16_ranges_follow_the_instruction() {
         }
     }
 }
+
+/// GNU ld's own default scripts, given back with -T: they describe `.got`
+/// and `.plt` twice as `SPECIAL`, once per PLT ABI, and ld keeps the
+/// secure-PLT pair. bald's PLT sections take GNU's names, so the stubs
+/// (`.glink`) land in `.text` and `.plt` holds writable slots.
+#[test]
+fn gnu_default_scripts_with_special_sections_link() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write("hello.c", &hello());
+    for (exe, mode, flags) in [
+        ("script-nopie", "-no-pie", &["--verbose"][..]),
+        ("script-pie", "-pie", &["--verbose", "-pie"][..]),
+        (
+            "script-now",
+            "-pie",
+            &["--verbose", "-pie", "-z", "now"][..],
+        ),
+    ] {
+        let verbose = t.tool("ld", flags);
+        let text = String::from_utf8_lossy(&verbose.stdout);
+        let script: Vec<&str> = text
+            .lines()
+            .skip_while(|line| !line.starts_with("======"))
+            .skip(1)
+            .take_while(|line| !line.starts_with("======"))
+            .collect();
+        assert!(script.iter().any(|line| line.contains("SPECIAL")));
+        let path = t.write(&format!("{exe}.ld"), &script.join("\n"));
+        let script_arg = format!("-Wl,-T,{}", path.display());
+        let mut args = vec![
+            mode,
+            "-fPIE",
+            "-O2",
+            "hello.c",
+            "-o",
+            exe,
+            script_arg.as_str(),
+        ];
+        if exe == "script-now" {
+            args.push("-Wl,-z,now");
+        }
+        t.cc(&args);
+        t.expect(exe, "ppc32 ok 41 1\n");
+        let sections = t.readelf(&["-S", "-W"], exe);
+        let plt = sections
+            .lines()
+            .find(|line| line.contains(" .plt "))
+            .unwrap_or_else(|| panic!("{exe}: no .plt\n{sections}"));
+        assert!(plt.contains(" WA "), "{exe}: {plt}");
+        assert!(
+            !sections.contains(" .glink "),
+            "{exe}: .glink belongs in .text"
+        );
+    }
+}

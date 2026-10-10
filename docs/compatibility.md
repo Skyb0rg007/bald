@@ -307,7 +307,8 @@ their own sections below.
 - `SECTIONS`: load address, input-section selection and cross-object ordering
   (`*(.text.hot) *(.text)`), `.` arithmetic, `ALIGN`, symbol assignment,
   `KEEP`, `EXCLUDE_FILE`, `*(COMMON)`, `(NOLOAD)`, `ONLY_IF_RO`/`ONLY_IF_RW`,
-  `/DISCARD/`. `INSERT AFTER/BEFORE` adds sections to bald's default layout.
+  `/DISCARD/`, and `SPECIAL` (GNU's ppc32 scripts describe `.got` and `.plt`
+  once per PLT ABI; as ld does for the secure PLT, the first pair is kept). `INSERT AFTER/BEFORE` adds sections to bald's default layout.
 - Sorting as GNU ld sorts: `SORT_BY_NAME`, `SORT_BY_ALIGNMENT`,
   `SORT_BY_INIT_PRIORITY` (`.ctors.N`/`.dtors.N` count down from 65535),
   `SORT_NONE`, `REVERSE`, and their two-level nestings; `SORT(*)`/`REVERSE(*)`
@@ -1783,10 +1784,12 @@ ELFCLASS32 RELA inputs. `--secure-plt` is accepted; `--bss-plt` is refused.
   offset to its nonzero `PLTREL24` addends, as GNU ld does. Executable `.got2` words take symbolic relocations;
   only non-PIC half-address references copy data or use canonical PLT
   entries.
-- **PLT/GOT.** mold's secure PLT: 64-byte header, 36-byte self-locating
+- **PLT/GOT.** As in GNU ld, the PLT code is `.glink` and the slots are
+  `.plt` (ld's scripts put `.glink` in `.text`). mold's secure PLT: 64-byte
+  header, 36-byte self-locating
   entries (`bcl 20,31`), independent of the caller's r30 (`PLTREL24` addends
-  are ignored). `.got.plt` holds `_DYNAMIC`, resolver and link-map words, then
-  slots pointing at the header; `DT_PPC_GOT` names `.got.plt`, `DT_PLTGOT` its
+  are ignored). `.plt` holds `_DYNAMIC`, resolver and link-map words, then
+  slots pointing at the header; `DT_PPC_GOT` names `.plt`, `DT_PLTGOT` its
   first slot. Calls reach PLT entries directly (mold uses a thunk). `.got`
   reserves one `_DYNAMIC` word. IFUNC stubs are 36 bytes with
   `R_PPC_IRELATIVE` in `.rela.dyn`. `_SDA_BASE_` is `.sdata` + 0x8000, or 0

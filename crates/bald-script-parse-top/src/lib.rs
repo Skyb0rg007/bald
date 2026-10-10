@@ -526,6 +526,7 @@ impl<'a> TopParser for Parser<'a> {
                 "ALIGN_WITH_INPUT" => sec.align_with_input = true,
                 "ONLY_IF_RO" => sec.only_if_write = Some(false),
                 "ONLY_IF_RW" => sec.only_if_write = Some(true),
+                "SPECIAL" => sec.special = true,
                 _ => {
                     return Err(format!("unexpected `{w}` before the body of {}", sec.name).into());
                 }
