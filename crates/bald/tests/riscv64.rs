@@ -1037,13 +1037,21 @@ fn dynamic_link_against_shared_library() {
         "run does not call foo@plt:\n{run}"
     );
 
-    // The JUMP_SLOT's symbol value is foo's canonical PLT entry — an address
-    // inside .plt (past PLT0).
-    let js_val = rtext
-        .lines()
-        .find(|l| l.contains("JUMP_SLOT"))
-        .map(|l| u64::from_str_radix(l.split_whitespace().nth(3).unwrap(), 16).unwrap())
-        .unwrap();
+    // A PIE's call-only import gets an ordinary PLT entry: its dynamic
+    // symbol's value stays 0, as GNU ld and lld leave it, so a library
+    // binding foo locally (-Bsymbolic) agrees with everyone on its address.
+    assert_eq!(
+        jump_slot_value(&rtext),
+        0,
+        "PIE call-only foo published:\n{rtext}"
+    );
+
+    // GNU ld's RISC-V backend publishes a non-PIE executable's every PLT
+    // entry, a call-only one too: the value is foo's entry, inside .plt
+    // (past PLT0).
+    let exe = t.link_ok("client-nopie.elf", "_start", &[&cli, &so], &[]);
+    let rtext = readelf_stdout(&["-rW"], &exe);
+    let js_val = jump_slot_value(&rtext);
     let stext = readelf_stdout(&["-SW"], &exe);
     let pline = stext
         .lines()
@@ -1057,6 +1065,15 @@ fn dynamic_link_against_shared_library() {
         js_val >= plt_addr + 32 && js_val < plt_addr + plt_size,
         "JUMP_SLOT value {js_val:#x} not a PLT entry in [{plt_addr:#x}+32, +{plt_size:#x})"
     );
+}
+
+/// The symbol value `readelf -r` shows for the first JUMP_SLOT.
+fn jump_slot_value(rtext: &str) -> u64 {
+    rtext
+        .lines()
+        .find(|l| l.contains("JUMP_SLOT"))
+        .map(|l| u64::from_str_radix(l.split_whitespace().nth(3).unwrap(), 16).unwrap())
+        .unwrap()
 }
 
 #[test]

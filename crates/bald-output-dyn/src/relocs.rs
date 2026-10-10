@@ -142,14 +142,14 @@ pub(super) fn write_dynamic(
         (symbolic, Vec::new())
     };
     for (address, global_index, kind, addend) in symbolic {
+        let global = GlobalId::from_u32(global_index);
+        let symbol = dynamic.dynsym_map.get(global).with_internal_context(|| {
+            let name = String::from_utf8_lossy(resolution.globals[global.index()].name);
+            format!("internal error: a dynamic relocation names `{name}`, not in .dynsym")
+        })?;
         let relocation = Rela {
             r_offset: address,
-            r_info: ((dynamic
-                .dynsym_map
-                .index(GlobalId::from_u32(global_index))
-                .get() as u64)
-                << 32)
-                | kind as u64,
+            r_info: ((symbol.get() as u64) << 32) | kind as u64,
             r_addend: addend,
         };
         layout.put(out, &mut symbolic_offset, relocation)?;

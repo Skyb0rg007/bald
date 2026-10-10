@@ -1531,3 +1531,37 @@ fn text_at_the_image_base_keeps_what_precedes_it_mapped() {
         );
     }
 }
+
+/// A pointer in an executable's writable data to a library's protected
+/// function is a symbolic dynamic relocation, as on every other target and
+/// in GNU ld and lld: not a canonical PLT entry (refused for a protected
+/// function), so it equals the library's own address. One in read-only
+/// data still takes the canonical entry, here for an ordinary function.
+#[test]
+fn protected_function_pointers_in_writable_data_are_bound_by_name() {
+    if !tools() {
+        return;
+    }
+    let la = La::new();
+    let lib = la.write(
+        "plib.c",
+        "__attribute__((visibility(\"protected\"))) int pfun(void) { return 42; }\n\
+         int ext(void) { return 7; }\nvoid *lib_addr(void) { return (void *)pfun; }\n\
+         void *lib_ext(void) { return (void *)ext; }\n",
+    );
+    la.gcc("bald", "libplib.so", &["-shared", "-fPIC", "-O2"], &[&lib]);
+    let main = la.write(
+        "pmain.c",
+        "#include <stdio.h>\nint pfun(void); int ext(void); void *lib_addr(void);\n\
+         void *lib_ext(void);\nvoid *ptr = (void *)pfun;\nvoid *const rext = (void *)ext;\n\
+         int main(void) { printf(\"%d %d %d\\n\", ptr == lib_addr(), pfun(), rext == lib_ext());\n\
+         return 0; }\n",
+    );
+    for (name, flags) in [
+        ("p_nopie", &["-O2", "-no-pie", "-fno-pie"][..]),
+        ("p_pie", &["-O2", "-pie", "-fPIE"]),
+    ] {
+        let exe = la.gcc("bald", name, flags, &[&main, Path::new("-lplib")]);
+        la.check(&exe, "1 42 1\n");
+    }
+}

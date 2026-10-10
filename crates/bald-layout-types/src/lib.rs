@@ -578,6 +578,16 @@ impl DynsymMap {
         }
     }
 
+    /// The global's dynamic symbol, if it has one.
+    #[inline]
+    pub fn get(&self, global: GlobalId) -> Option<DynamicSymbolId> {
+        match self {
+            Self::Sparse(map) => map.get(&global).copied(),
+            Self::Dense(map) => map.get(global.index()).copied(),
+        }
+        .filter(|value| value.get() != 0)
+    }
+
     #[inline]
     pub fn index(&self, global: GlobalId) -> DynamicSymbolId {
         let value = match self {

@@ -150,17 +150,16 @@ impl<const RV32: bool> RelocScan for Riscv<RV32> {
         let (alloc, shared) = (s.alloc, s.shared());
         let dso = s.dso();
         match rtype {
-            // A data pointer to a DSO import: a symbolic dynamic
-            // relocation (loader binds it; process-wide pointer equality).
-            // In an executable's read-only data no dynamic relocation may
-            // write it, so a function there takes a canonical PLT entry.
-            kind if kind == Self::WORD
-                && alloc
-                && let Some(dso) = dso =>
-            {
-                out.import(dso, ImportKind::AbsRef);
+            // A data pointer to an interposable symbol (an import, a
+            // preemptible export, or a weak undefined one the loader may
+            // still bind): a symbolic dynamic relocation (process-wide
+            // pointer equality). In an executable's read-only data no
+            // dynamic relocation may write it, so a DSO function there
+            // takes a canonical PLT entry.
+            kind if kind == Self::WORD && alloc => {
+                out.absolute_word(s);
                 if !shared && !*writable {
-                    out.import(dso, ImportKind::Direct);
+                    out.import_if(dso, ImportKind::Direct);
                 }
             }
             // GOT-relative address load: the code reads the symbol's

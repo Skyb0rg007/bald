@@ -268,8 +268,10 @@ impl RelocScan for LoongArch {
         let shared = s.shared();
         let obj = s.cx.obj;
         match rtype {
-            // A data pointer to an import: a symbolic dynamic relocation.
-            t if t == self.word => out.import_if(s.dso(), ImportKind::AbsRef),
+            // A data pointer to an interposable symbol: a symbolic dynamic
+            // relocation, or in an executable's read-only data a canonical
+            // PLT entry or a copy, as on the other targets.
+            t if t == self.word => out.absolute_word_or_canonical(s),
             R_LARCH_64 => {
                 return Err(refuse(
                     obj,

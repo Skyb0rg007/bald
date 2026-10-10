@@ -18,6 +18,8 @@ struct ImportCandidate<'a> {
     symbol_type: u8,
     size: u64,
     flags: RefFlags,
+    /// A shared library defines it (not a preemptible export of ours).
+    is_import: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -128,8 +130,9 @@ pub fn classify(
                         symbol_type,
                         size,
                         flags,
+                        is_import,
                     },
-                    policy.arch,
+                    policy,
                 )?;
                 match slot {
                     // An i386 PIE's PLT entries jump through %ebx, which only
@@ -242,7 +245,7 @@ fn canonical_unless_protected(
     else {
         return Ok(Slot::Plt { canonical: true });
     };
-    if !flags.abs_ref() {
+    if !takes_address(flags, policy.arch) {
         return Ok(Slot::Plt { canonical: false });
     }
     if policy.arch == Arch::M68k || policy.arch.is_sh4() {
@@ -281,7 +284,8 @@ fn classify_shared(name: &[u8], symbol_type: u8, is_import: bool, flags: RefFlag
     }
 }
 
-fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slot> {
+fn classify_executable(candidate: ImportCandidate<'_>, policy: ImportPolicy<'_>) -> Result<Slot> {
+    let arch = policy.arch;
     // ppc64 code reaches data through `.toc` pointers, and ppc32 `-fPIC`
     // code through `.got2` ones, which take symbolic relocations as a GOT
     // would; only a direct access needs a copy (GNU ld and mold agree).
@@ -330,12 +334,38 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
             Slot::AbsImport
         })
     } else {
+        if candidate.is_import
+            && candidate.symbol_type == STT_NOTYPE
+            && candidate.flags.direct()
+            && !(arch == Arch::M68k || arch.is_sh4())
+        {
+            // Neither a function, whose canonical PLT entry would stand in
+            // for it, nor an object to copy: a PLT entry would hand the code
+            // its stub's bytes for the data. lld refuses it too (GNU ld
+            // copies zero bytes). m68k and SH-4 non-PIC code calls through
+            // absolute addresses, which GNU ld (and so bald) accepts.
+            bail!(
+                "cannot refer directly to `{}', which its shared library defines without a \
+                 type, from an executable (recompile with -fPIC)",
+                String::from_utf8_lossy(candidate.name)
+            );
+        }
         // Address-taking references need a process-wide canonical stub. GNU's
-        // RISC-V backend publishes one for every non-weak reference.
+        // RISC-V backend publishes one for every reference from a non-PIE
+        // executable, a call too (but not from a PIE: a library binding the
+        // function locally, -Bsymbolic, keeps its own address).
         Ok(Slot::Plt {
-            canonical: candidate.flags.abs_ref() || arch.is_riscv(),
+            canonical: takes_address(candidate.flags, arch) || arch.is_riscv() && !policy.pie,
         })
     }
+}
+
+/// Does an executable's reference take an import's address, so that only a
+/// canonical PLT entry can stand for a function? An absolute one does, and
+/// on x86-64 a PC-relative one that is not a call (`lea f(%rip)`): lld
+/// makes that entry canonical, where GNU ld refuses a PIE.
+fn takes_address(flags: RefFlags, arch: Arch) -> bool {
+    flags.abs_ref() || arch == Arch::X86_64 && flags.direct()
 }
 
 /// Targets whose scanners mark an executable's word in read-only data as
@@ -344,6 +374,7 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
 fn symbolic_writable_words(arch: Arch) -> bool {
     matches!(arch, Arch::S390x | Arch::Sparc64 | Arch::M68k)
         || arch.is_aarch64()
+        || arch.is_loongarch()
         || arch.is_riscv()
         || arch.is_arm()
         || arch.is_sh4()

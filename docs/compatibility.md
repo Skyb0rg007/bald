@@ -75,8 +75,8 @@ their own sections below.
   undefined references extract archive members; on x86-64 an executable's
   function pointer in writable data to an import stays a symbolic dynamic
   relocation and a call gets a plain PLT entry (canonical PLT entries only
-  for address-taking code; on i386, AArch64, RISC-V, ARM, s390x, SPARC,
-  m68k and SH-4 a writable pointer is symbolic too, as in lld, and holds
+  for address-taking code; on i386, AArch64, RISC-V, LoongArch, ARM, s390x,
+  SPARC, m68k and SH-4 a writable pointer is symbolic too, as in lld, and holds
   only its addend on the REL targets even when the import also has a PLT
   entry for calls; m68k and SH-4 non-PIC code, which calls through absolute
   words, takes a protected function's canonical entry with GNU ld's
@@ -88,6 +88,17 @@ their own sections below.
   `-z mark-plt` (DT_X86_64_PLT/PLTSZ/PLTENT, JUMP_SLOT addends naming the
   PLT entry, GLIBC_2.36 on libc); `-z start-stop-gc`; a shared library's
   own `.interp` gets PT_INTERP.
+- An executable's PC-relative reference to a shared library's function that
+  is not a call (x86-64 `lea f(%rip)`, or `extern char f[]` naming it) takes
+  its address: the function gets a canonical PLT entry, as in lld, so the
+  address is the library's own (GNU ld refuses it in a PIE). A direct
+  reference to a library symbol with no type (`STT_NOTYPE`, e.g. a
+  script-assigned one), which neither a PLT entry nor a copy can stand in
+  for, is refused as by lld (GNU ld copies zero bytes); m68k and SH-4, which
+  lld lacks, keep GNU ld's behaviour. A RISC-V PIE gives a call-only or
+  GOT-addressed import an ordinary PLT entry, as GNU ld and lld do, so a
+  `-Bsymbolic` library's function compares equal; a RISC-V non-PIE
+  executable publishes every PLT entry, as GNU ld does.
 - Every GNU ld 2.42 `-z` keyword is accepted and acts as in ld.
   `-z noreloc-overflow` turns a position-independent image's R_X86_64_32 to
   its own data into R_X86_64_RELATIVE, as ld does; against an interposable

@@ -56,6 +56,7 @@ pub fn plain_plts(arch: Arch) -> bool {
         arch,
         Arch::Ppc32 | Arch::X86_64 | Arch::X86 | Arch::S390x | Arch::Sparc64 | Arch::M68k
     ) || arch.is_aarch64()
+        || arch.is_loongarch()
         || arch.is_riscv()
         || arch.is_arm()
         || arch.is_sh4()

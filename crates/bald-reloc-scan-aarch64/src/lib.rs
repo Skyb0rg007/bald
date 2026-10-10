@@ -102,14 +102,16 @@ impl RelocScan for Aarch64 {
         let shared = s.shared();
         let dso = s.dso();
         match rtype {
-            // ABS64 against a DSO import: a symbolic dynamic relocation
-            // (loader binds it; process-wide pointer equality). In an
-            // executable's read-only data no dynamic relocation may write
-            // it, so a function there takes a canonical PLT entry instead.
-            R_AARCH64_ABS64 if let Some(dso) = dso => {
-                out.import(dso, ImportKind::AbsRef);
+            // ABS64 against an interposable symbol (an import, a
+            // preemptible export, or a weak undefined one the loader may
+            // still bind): a symbolic dynamic relocation (process-wide
+            // pointer equality). In an executable's read-only data no
+            // dynamic relocation may write it, so a DSO function there
+            // takes a canonical PLT entry instead.
+            R_AARCH64_ABS64 => {
+                out.absolute_word(s);
                 if !shared && !*writable {
-                    out.import(dso, ImportKind::Direct);
+                    out.import_if(dso, ImportKind::Direct);
                 }
             }
             // An absolute field narrower than a pointer, or an address
@@ -184,7 +186,6 @@ impl RelocScan for Aarch64 {
             | R_AARCH64_TLSLE_ADD_TPREL_LO12
             | R_AARCH64_TLSLE_ADD_TPREL_LO12_NC => s.local_exec(rtype_name)?,
             R_AARCH64_NONE
-            | R_AARCH64_ABS64
             | R_AARCH64_PREL64
             | R_AARCH64_PREL32
             | R_AARCH64_PREL16

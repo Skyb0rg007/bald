@@ -744,3 +744,67 @@ fn diagnostics_name_section_symbols_by_their_section() {
         "{refused:?}"
     );
 }
+
+/// A PC-relative reference that is not a call (`lea f(%rip)`, or an
+/// `extern char f[]` naming a library function) takes the import's
+/// address: as in lld, the function gets a canonical PLT entry, so the
+/// address is the library's own, and a library symbol with no type, which
+/// a PLT entry cannot stand in for, is refused rather than read as the
+/// stub's code bytes. GNU ld refuses the first in a PIE.
+#[test]
+fn pc_relative_address_of_an_import_is_its_canonical_address() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    write(
+        &t,
+        "l.c",
+        "int f(void) { return 1; }\nvoid *lf(void) { return (void *)f; }\n\
+         __asm__(\".data\\n.globl nt\\nnt: .long 0x55667788\\n.text\");\n",
+    );
+    write(
+        &t,
+        "lea.c",
+        "#include <stdio.h>\nextern int f(void); extern void *lf(void);\n\
+         void *g(void) { void *p; __asm__(\"leaq f(%%rip), %0\" : \"=r\"(p)); return p; }\n\
+         int main(void) { printf(\"%d %d\\n\", g() == lf(), f()); return 0; }\n",
+    );
+    write(
+        &t,
+        "array.c",
+        "#include <stdio.h>\nextern char f[]; extern void *lf(void);\n\
+         int main(void) { printf(\"%d\\n\", (void *)f == lf()); return 0; }\n",
+    );
+    write(
+        &t,
+        "notype.c",
+        "extern char nt[];\nint main(void) { return nt[0]; }\n",
+    );
+    with_bald_in_dir(&t, "gcc", &["-fPIC", "-shared", "l.c", "-o", "libl.so"]);
+    for flags in [["-fPIE", "-pie"], ["-fno-pic", "-no-pie"]] {
+        with_bald_in_dir(
+            &t,
+            "gcc",
+            &[flags[0], flags[1], "lea.c", "-L.", "-ll", "-o", "lea"],
+        );
+        assert_eq!(run_here(&t, "lea"), "1 1\n", "{flags:?}");
+        with_bald_in_dir(
+            &t,
+            "gcc",
+            &[flags[0], flags[1], "array.c", "-L.", "-ll", "-o", "array"],
+        );
+        assert_eq!(run_here(&t, "array"), "1\n", "{flags:?}");
+        let refused = with_bald("gcc", &t)
+            .current_dir(t.dir.path())
+            .args([flags[0], flags[1], "notype.c", "-L.", "-ll", "-o", "notype"])
+            .output()
+            .unwrap();
+        assert!(
+            !refused.status.success()
+                && String::from_utf8_lossy(&refused.stderr)
+                    .contains("cannot refer directly to `nt'"),
+            "{flags:?}: {refused:?}"
+        );
+    }
+}

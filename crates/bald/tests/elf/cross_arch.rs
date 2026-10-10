@@ -40,6 +40,12 @@ const SPARC64: Target = [
     "qemu-sparc64-static",
     "/usr/sparc64-linux-gnu",
 ];
+const LOONGARCH64: Target = [
+    "loongarch64-linux-gnu-",
+    "qemu-loongarch64-static",
+    "/usr/loongarch64-linux-gnu",
+];
+const LOONGARCH64_GCC: &str = "loongarch64-linux-gnu-gcc-14";
 const M68K: Target = ["m68k-linux-gnu-", "qemu-m68k-static", "/usr/m68k-linux-gnu"];
 const SH4: Target = ["sh4-linux-gnu-", "qemu-sh4-static", "/usr/sh4-linux-gnu"];
 
@@ -231,13 +237,14 @@ fn data_pointers_in_writable_data_are_bound_by_name() {
     if !x86_64_host() {
         return;
     }
-    let targets: [(&[&str], &str, &str); 6] = [
+    let targets: [(&[&str], &str, &str); 7] = [
         (&["gcc"], "", ""),
         (&["gcc", "-m32"], "", ""),
         (&["aarch64-linux-gnu-gcc"], AARCH64[1], AARCH64[2]),
         (&["riscv64-linux-gnu-gcc"], RISCV64[1], RISCV64[2]),
         (&["arm-linux-gnueabihf-gcc"], ARM[1], ARM[2]),
         (&["s390x-linux-gnu-gcc"], S390X[1], S390X[2]),
+        (&[LOONGARCH64_GCC], LOONGARCH64[1], LOONGARCH64[2]),
     ];
     for (cc, qemu, sysroot) in targets {
         if !available(cc[0]) || !qemu.is_empty() && !available(qemu) {
@@ -345,6 +352,137 @@ fn local_exec_tls_against_a_library_thread_local_is_refused() {
                     "relocation {relocation} cannot be used against symbol 'lib_tls'"
                 )),
             "{cc:?}: {stderr}"
+        );
+    }
+}
+
+/// A word in an executable's writable data naming a weak symbol nothing
+/// defines is the loader's to fill, as lld and GNU ld leave it: it reads 0,
+/// or a definition preloaded at run time. Each pointer is the program's only
+/// reference to its symbol, on the targets whose scanners once missed it
+/// (and panicked writing its record).
+#[test]
+fn weak_undefined_words_are_bound_at_run_time() {
+    if !x86_64_host() {
+        return;
+    }
+    let targets: [(&str, &str, &str); 4] = [
+        ("gcc", "", ""),
+        ("aarch64-linux-gnu-gcc", AARCH64[1], AARCH64[2]),
+        ("riscv64-linux-gnu-gcc", RISCV64[1], RISCV64[2]),
+        (LOONGARCH64_GCC, LOONGARCH64[1], LOONGARCH64[2]),
+    ];
+    for (cc, qemu, sysroot) in targets {
+        if !available(cc) || !qemu.is_empty() && !available(qemu) {
+            eprintln!("skipping {cc}: compiler or qemu not available");
+            continue;
+        }
+        let t = TestDir::new();
+        let build = |args: &[&str]| {
+            let mut command = driver(&t, cc);
+            command.current_dir(t.dir.path()).args(args);
+            output_ok(&mut command, &format!("{cc} {args:?}"));
+        };
+        write_file(
+            &t,
+            "hook.c",
+            "int hook = 42;\nint hookf(void) { return 5; }\n",
+        );
+        write_file(
+            &t,
+            "m.c",
+            "#include <stdio.h>\nextern int hook __attribute__((weak));\n\
+             extern int hookf(void) __attribute__((weak));\n\
+             int *p = &hook;\nint (*pf)(void) = hookf;\n\
+             int main(void) { printf(\"%d %d\\n\", p ? *p : 0, pf ? pf() : 0); return 0; }\n",
+        );
+        build(&["-O1", "-fPIC", "-shared", "hook.c", "-o", "libhook.so"]);
+        for flags in [["-no-pie", "-fno-pie"], ["-pie", "-fPIE"]] {
+            build(&[flags[0], flags[1], "-O1", "m.c", "-o", "m"]);
+            for (preload, expected) in [(None, "0 0\n"), (Some(t.path("libhook.so")), "42 5\n")] {
+                let mut command = if qemu.is_empty() {
+                    std::process::Command::new(t.path("m"))
+                } else {
+                    let mut command = std::process::Command::new(qemu);
+                    command.env("QEMU_LD_PREFIX", sysroot).arg(t.path("m"));
+                    command
+                };
+                if let Some(library) = &preload {
+                    command.env("LD_PRELOAD", library);
+                }
+                let out = command.output().unwrap();
+                assert_eq!(
+                    String::from_utf8_lossy(&out.stdout),
+                    expected,
+                    "{cc} {flags:?} {preload:?}: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+        }
+    }
+}
+
+/// A PIE that calls a library function and takes its address through the
+/// GOT gets an ordinary PLT entry, not a canonical one, as from GNU ld and
+/// lld: so a library binding the function to itself (-Bsymbolic) agrees
+/// with the program on its address.
+#[test]
+fn called_and_got_addressed_imports_stay_the_librarys_in_a_pie() {
+    if !x86_64_host() {
+        return;
+    }
+    for (cc, qemu, sysroot) in [
+        ("gcc", "", ""),
+        ("aarch64-linux-gnu-gcc", AARCH64[1], AARCH64[2]),
+        ("riscv64-linux-gnu-gcc", RISCV64[1], RISCV64[2]),
+    ] {
+        if !available(cc) || !qemu.is_empty() && !available(qemu) {
+            eprintln!("skipping {cc}: compiler or qemu not available");
+            continue;
+        }
+        let t = TestDir::new();
+        let build = |args: &[&str]| {
+            let mut command = driver(&t, cc);
+            command.current_dir(t.dir.path()).args(args);
+            output_ok(&mut command, &format!("{cc} {args:?}"));
+        };
+        write_file(
+            &t,
+            "l.c",
+            "int f(void) { return 1; }\nvoid *lf(void) { return (void *)f; }\n",
+        );
+        write_file(
+            &t,
+            "m.c",
+            "#include <stdio.h>\nextern int f(void); extern void *lf(void);\n\
+             int main(void) { printf(\"%d %d\\n\", f(), (void *)f == lf()); return 0; }\n",
+        );
+        build(&[
+            "-O1",
+            "-fPIC",
+            "-shared",
+            "-Wl,-Bsymbolic",
+            "l.c",
+            "-o",
+            "libl.so",
+        ]);
+        build(&["-O1", "-fPIE", "-pie", "m.c", "-L.", "-ll", "-o", "m"]);
+        let mut command = if qemu.is_empty() {
+            std::process::Command::new(t.path("m"))
+        } else {
+            let mut command = std::process::Command::new(qemu);
+            command.env("QEMU_LD_PREFIX", sysroot).arg(t.path("m"));
+            command
+        };
+        let out = command
+            .env("LD_LIBRARY_PATH", t.dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "1 1\n",
+            "{cc}: {}",
+            String::from_utf8_lossy(&out.stderr)
         );
     }
 }
