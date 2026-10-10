@@ -209,7 +209,13 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
     }
     // lld-link writes a PDB for /DEBUG[:FULL|GHASH|NOGHASH] only, and
     // ignores /PDB otherwise.
-    if state.pe.debug && state.pe.pdb.is_none() {
+    if state.pe.debug && state.pe.pdb.is_none()
+        || state
+            .pe
+            .pdb
+            .as_ref()
+            .is_some_and(|pdb| pdb.as_os_str().is_empty())
+    {
         state.pe.pdb = Some(state.common.output.with_extension("pdb"));
     } else if state.pe.lld_link && !state.pe.debug {
         state.pe.pdb = None;

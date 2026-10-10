@@ -800,6 +800,38 @@ fn pe_lld_link_defaults_to_ref_and_icf_without_debug() {
     assert!(!ok(&["-o", "a.exe", "a.obj"]).elf.layout.gc_sections);
 }
 
+/// GNU ld reads options with getopt_long_only: in a PE emulation a one-dash
+/// word naming one of its long options is that option, not a cluster of
+/// short ones (`-heap` is not `-h eap`).
+#[test]
+fn pe_emulation_long_options_take_one_dash() {
+    let args = ok(&[
+        "-m",
+        "i386pep",
+        "-heap",
+        "0x200000",
+        "-high-entropy-va",
+        "-disable-nxcompat",
+        "-pdb=",
+        "-base-file",
+        "a.base",
+        "-o",
+        "a.exe",
+        "a.o",
+    ]);
+    assert_eq!(args.pe.heap_reserve, 0x20_0000);
+    assert!(args.pe.high_entropy_va && !args.pe.nx_compat);
+    assert_eq!(args.pe.dynamic_base, Some(true));
+    assert_eq!(args.pe.pdb.as_deref(), Some(Path::new("a.pdb")));
+    assert_eq!(args.pe.base_file.as_deref(), Some(Path::new("a.base")));
+    assert_eq!(args.common.soname, None);
+    let args = ok(&["-mi386pe", "--disable-reloc-section", "--insert-timestamp", "a.o"]);
+    assert!(args.pe.fixed && args.pe.dynamic_base == Some(false));
+    assert_ne!(args.pe.timestamp, 0);
+    let args = ok(&["-m", "i386pep", "--insert-timestamp", "-no-insert-timestamp", "a.o"]);
+    assert_eq!(args.pe.timestamp, 0);
+}
+
 /// lld-link applies each /DEBUG value in turn and NONE resets them all;
 /// FASTLINK and NOGHASH are FULL, and /PDB names nothing without a PDB.
 #[test]

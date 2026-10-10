@@ -130,9 +130,15 @@ pub fn dll_characteristics(pe_args: &PeArgs, dll: bool) -> u16 {
     if pe_args.integrity_check {
         bits |= 0x0080; // FORCE_INTEGRITY
     }
-    // lld-link and link.exe mark EXEs Terminal Server aware by default.
-    if !dll && pe_args.terminal_server_aware.unwrap_or(pe_args.lld_link) {
+    // lld-link and link.exe mark EXEs (only) Terminal Server aware by
+    // default; GNU ld marks any image that asks.
+    if (!dll || !pe_args.lld_link) && pe_args.terminal_server_aware.unwrap_or(pe_args.lld_link) {
         bits |= 0x8000; // TERMINAL_SERVER_AWARE
+    }
+    // lld-link's /NOSEH is x86's (see `no_seh`); GNU ld's --no-seh marks
+    // any image.
+    if !pe_args.lld_link && pe_args.no_seh {
+        bits |= 0x0400; // NO_SEH
     }
     bits
 }

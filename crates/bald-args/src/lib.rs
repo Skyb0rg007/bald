@@ -53,10 +53,11 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     // appears on the command line.
     let argv: Vec<&'arg str> = argv.collect();
     let chroot = bald_chroot::prescan(argv.iter().copied());
+    let pe_gnu = bald_args_pe_gnu::emulation(std::env::args_os().next().as_deref(), &argv);
     let mut argv = argv.into_iter();
     match parse_options(
         diagnostics,
-        chroot,
+        (chroot, pe_gnu),
         &mut joined::JoinedValues::new(&mut argv),
     )? {
         ControlFlow::Continue(state) => {
@@ -77,7 +78,7 @@ type OptionsOutcome<'arg> = ControlFlow<PrintRequest, ParseState<'arg>>;
 
 fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
-    chroot: Option<PathBuf>,
+    (chroot, pe_gnu): (Option<PathBuf>, bool),
     argv: &mut joined::JoinedValues<'_, 'arg, I>,
 ) -> Result<OptionsOutcome<'arg>> {
     let mut state = ParseState::default();
@@ -126,6 +127,9 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             state.input.push_file(arg);
             continue;
         }
+        // A PE emulation's long options with one dash (GNU's getopt_long_only).
+        let long = pe_gnu.then(|| bald_args_pe_gnu::long_option(arg)).flatten();
+        let arg = long.as_deref().unwrap_or(arg);
         // One dash or two: the same option either way.
         let canonical = canonical_option(arg);
         let arg = canonical.as_deref().unwrap_or(arg);

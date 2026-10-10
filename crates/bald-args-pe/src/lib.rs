@@ -91,6 +91,9 @@ pub struct PeArgs {
     pub section_alignment: u32,
     /// `--pdb FILE`: emit a PE CodeView record and the matching PDB file.
     pub pdb: Option<PathBuf>,
+    /// GNU ld's `--base-file FILE`: the base relocations' RVAs, as 64-bit
+    /// little-endian words, for dlltool.
+    pub base_file: Option<PathBuf>,
     /// `/LLDMAP[:FILE]`: write lld-link's text link map. An empty path,
     /// until the command line is finished, stands for the output's `.map`.
     pub lld_map: Option<PathBuf>,
@@ -259,6 +262,7 @@ impl Default for PeArgs {
             file_alignment: 0x200,
             section_alignment: 0x1000,
             pdb: None,
+            base_file: None,
             lld_map: None,
             map: None,
             out_implib: None,

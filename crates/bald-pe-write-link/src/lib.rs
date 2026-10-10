@@ -242,6 +242,11 @@ fn link_output<'a>(
     pseudo_relocs.write(&mut file, &prepared, &symbols, &import_addresses)?;
     let load_config = security::load_config(&file, &prepared, &symbols)?;
     let export_directory = metadata::write_exports(&mut file, &prepared, &symbols)?;
+    let base_file = opts.base_file.then(|| {
+        let mut rvas: Vec<u64> = base_relocations.iter().map(|&(rva, _)| rva).collect();
+        rvas.sort_unstable();
+        rvas
+    });
     let reloc_layout = layout::append_base_relocations(
         &mut file,
         &mut prepared,
@@ -507,6 +512,7 @@ fn link_output<'a>(
         pdb: pdb.bytes,
         exports,
         map,
+        base_relocations: base_file,
         warnings,
     })
 }

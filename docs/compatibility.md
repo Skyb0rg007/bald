@@ -901,8 +901,27 @@ ones, from COFF objects, import libraries and static archives.
   auto-import is on unless `--disable-auto-import`. x86 images take GNU
   ld's header defaults (OS version 4.0; subsystem version 5.2 on x86-64,
   4.0 on i386; image version 1.0 on i386; a 2 MiB stack reserve; the
-  line-numbers-stripped flag) unless the command line sets them;
+  line-numbers-stripped flag, and with `-S`/`-s` the debug- and
+  local-symbols-stripped flags) unless the command line sets them;
   lld-link-style links and ARM64 keep lld's 6.0 versions and 1 MiB stack.
+- In a PE emulation (`-m i386pep`/`i386pe`, or a `*-mingw32-ld` program
+  name) the emulation's long options also take one dash, as GNU ld's
+  getopt_long_only reads them: `-heap 0x200000` is `--heap`, and
+  `-Wl,-high-entropy-va` is `--high-entropy-va`, not `-h igh-entropy-va`.
+  The DllCharacteristics switches (`--[disable-]dynamicbase`,
+  `--[disable-]high-entropy-va`, `--[disable-]nxcompat`,
+  `--[disable-]tsaware`, `--[disable-]no-seh`, `--[disable-]no-isolation`,
+  `--[disable-]no-bind`, `--[disable-]wdmdriver`, `--[disable-]forceinteg`)
+  and `--enable-reloc-section`/`--disable-reloc-section` imply one another
+  as in GNU ld (`--high-entropy-va` implies `--dynamicbase`, which implies
+  the relocation section; `--disable-reloc-section` drops an executable's
+  `.reloc` and clears both). `--insert-timestamp` stamps the image with
+  `SOURCE_DATE_EPOCH` or the current time; bald's default, unlike GNU ld's,
+  stays zero (`--no-insert-timestamp`) for reproducible links. `--pdb=`
+  with no name writes `<output>.pdb`. `--base-file FILE` writes the RVAs
+  of `.reloc`'s entries as 64-bit words in address order (GNU ld also
+  lists debug sections' absolute relocations). `--compat-implib` is
+  refused: its `___imp_` aliases need GNU ld's long-format import members.
 - **Direct linking to a DLL** (MinGW links only; lld-link mode refuses a
   `.dll` input as lld-link and link.exe do). A `.dll` named on the command
   line or found by `-l` links as the import library GNU ld makes of it

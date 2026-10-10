@@ -18,9 +18,10 @@ pub struct Header {
 /// The command line's settings, with GNU ld's defaults for the ones a
 /// GNU-style x86 link left unset: OS 4.0, subsystem 5.2 (x86-64) or 4.0
 /// (i386), image 0.0 (x86-64) or 1.0 (i386), a 2 MiB stack, and the
-/// line-numbers-stripped flag. lld-link-style links and ARM64, which only
-/// lld-based toolchains target, keep lld's.
-pub fn header(pe_args: &PeArgs, machine: u16) -> Header {
+/// line-numbers-stripped flag, with the debug- (`-S`, `-s`) and
+/// local-symbols-stripped (`-s`) flags. lld-link-style links and ARM64,
+/// which only lld-based toolchains target, keep lld's.
+pub fn header(pe_args: &PeArgs, machine: u16, strip_debug: bool, strip_all: bool) -> Header {
     let mut header = Header {
         os_version: pe_args.os_version,
         image_version: pe_args.image_version,
@@ -56,5 +57,11 @@ pub fn header(pe_args: &PeArgs, machine: u16) -> Header {
         header.stack_reserve = 0x20_0000;
     }
     header.characteristics = 0x0004; // IMAGE_FILE_LINE_NUMS_STRIPPED
+    if strip_debug || strip_all {
+        header.characteristics |= 0x0200; // IMAGE_FILE_DEBUG_STRIPPED
+    }
+    if strip_all {
+        header.characteristics |= 0x0008; // IMAGE_FILE_LOCAL_SYMS_STRIPPED
+    }
     header
 }

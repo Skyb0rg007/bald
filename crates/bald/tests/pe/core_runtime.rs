@@ -847,8 +847,9 @@ fn mingw_header_defaults_are_gnu_lds() {
     // and the (name-hashed) DLL bases differ by design, and sizes follow
     // the layout.
     let fields = |image: &Path| -> Vec<String> {
-        const NAMES: [&str; 11] = [
+        const NAMES: [&str; 12] = [
             "Characteristics",
+            "Subsystem",
             "MajorOperatingSystemVersion",
             "MinorOperatingSystemVersion",
             "MajorImageVersion",
@@ -886,18 +887,65 @@ fn mingw_header_defaults_are_gnu_lds() {
                 .current_dir(t.dir.path())
                 .args(["-c", &format!("{unit}.c")]));
         }
+        // GNU ld's 64-bit emulation alone takes --high-entropy-va.
+        let wide = |options: &[&'static str]| -> Vec<&'static str> {
+            options
+                .iter()
+                .copied()
+                .filter(|option| arch == "x86_64" || !option.contains("high-entropy-va"))
+                .collect()
+        };
         // Defaults, a DLL, and a major version alone (the minor keeps GNU
-        // ld's default) with an explicit stack.
+        // ld's default) with an explicit stack; rustc's windows-gnu link
+        // line; the emulation's long options with one dash, which are not
+        // short-option clusters (`-heap` is not `-h eap`); and its
+        // DllCharacteristics and base relocation switches, which imply
+        // one another as GNU ld's do.
         for (inputs, extra) in [
-            (&["m.o"][..], &[][..]),
-            (&["-shared", "d.o"][..], &[][..]),
+            (&["m.o"][..], vec![]),
+            (&["-shared", "d.o"][..], vec![]),
             (
                 &["m.o"][..],
-                &["-Wl,--major-subsystem-version,6", "-Wl,--stack,0x300000"][..],
+                vec!["-Wl,--major-subsystem-version,6", "-Wl,--stack,0x300000"],
+            ),
+            (
+                &["m.o"][..],
+                wide(&[
+                    "-fno-use-linker-plugin",
+                    "-Wl,--dynamicbase",
+                    "-Wl,--disable-auto-image-base",
+                    "-Wl,--high-entropy-va",
+                    "-Wl,--nxcompat",
+                    "-Wl,--gc-sections",
+                    "-no-pie",
+                    "-Wl,-O1",
+                    "-Wl,--strip-debug",
+                ]),
+            ),
+            (
+                &["m.o"][..],
+                wide(&[
+                    "-Wl,-high-entropy-va,-heap,0x200000,-stack=0x300000",
+                    "-Wl,-subsystem,windows,-disable-nxcompat,-tsaware,-no-seh",
+                ]),
+            ),
+            (
+                &["-shared", "d.o"][..],
+                vec![
+                    "-Wl,--disable-reloc-section,--no-isolation,--no-bind",
+                    "-Wl,--wdmdriver,--forceinteg,--tsaware,-s",
+                ],
+            ),
+            (
+                &["m.o"][..],
+                wide(&[
+                    "-Wl,--disable-reloc-section,--dynamicbase",
+                    "-Wl,--disable-dynamicbase,--high-entropy-va",
+                ]),
             ),
         ] {
             let mut args: Vec<&str> = inputs.to_vec();
-            args.extend_from_slice(extra);
+            args.extend_from_slice(&extra);
             let mut ours = args.clone();
             ours.extend(["-o", "bald.out"]);
             gcc_link_with_bald(&gcc, t.dir.path(), &ours);
@@ -911,6 +959,50 @@ fn mingw_header_defaults_are_gnu_lds() {
             );
         }
     }
+}
+
+/// GNU ld's `--base-file` (`-base-file` in its PE emulations) lists each
+/// base relocation's RVA as a 64-bit word, for dlltool; Bald lists the ones
+/// its `.reloc` holds, in address order (GNU ld also lists the absolute
+/// relocations of debug sections, which no loader applies).
+#[test]
+fn mingw_base_file_lists_the_base_relocations() {
+    let gcc = "x86_64-w64-mingw32-gcc";
+    if Command::new(gcc).arg("--version").output().is_err() || !tools() {
+        eprintln!("skipping: mingw-w64 or LLVM tools not installed");
+        return;
+    }
+    let t = P::new();
+    std::fs::write(
+        t.path("r.c"),
+        "int value = 1;\nint *volatile pointer = &value;\nint main(void) { return *pointer; }\n",
+    )
+    .unwrap();
+    run(Command::new(gcc)
+        .current_dir(t.dir.path())
+        .args(["-c", "r.c"]));
+    gcc_link_with_bald(
+        gcc,
+        t.dir.path(),
+        &["r.o", "-Wl,-base-file,r.base", "-o", "r.exe"],
+    );
+    let bytes = std::fs::read(t.path("r.base")).unwrap();
+    let (words, rest) = bytes.as_chunks::<8>();
+    assert!(rest.is_empty());
+    let words: Vec<u64> = words.iter().map(|word| u64::from_le_bytes(*word)).collect();
+    let mut sites: Vec<u64> = readobj(&["--coff-basereloc"], &t.path("r.exe"))
+        .lines()
+        .collect::<Vec<_>>()
+        .windows(2)
+        .filter(|pair| pair[0].contains("Type: DIR64"))
+        .map(|pair| {
+            let address = pair[1].trim().strip_prefix("Address: 0x").unwrap();
+            u64::from_str_radix(address, 16).unwrap()
+        })
+        .collect();
+    sites.sort_unstable();
+    assert!(!sites.is_empty());
+    assert_eq!(words, sites);
 }
 
 /// MinGW's `.CRT$XCA`/`.CRT$XCZ` and `.CRT$XIA`/`.CRT$XIZ` bracket the

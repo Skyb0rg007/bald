@@ -183,6 +183,7 @@ dependencies = [
  "bald-args-parse-a",
  "bald-args-parse-b",
  "bald-args-parse-c",
+ "bald-args-pe-gnu",
  "bald-args-pe-options",
  "bald-args-script",
  "bald-args-spelling",
@@ -253,6 +254,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-macho",
  "bald-args-pe",
+ "bald-args-pe-gnu",
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
@@ -304,6 +306,13 @@ version = "0.1.0"
 dependencies = [
  "bald-args-common",
  "bald-args-state",
+]
+
+[[package]]
+name = "bald-args-pe-gnu"
+version = "0.1.0"
+dependencies = [
+ "bald-args-pe",
 ]
 
 [[package]]

@@ -68,9 +68,12 @@ pub fn load<'link>(
     if pe_args.no_entry && !dll {
         bail!("/noentry must be specified with /dll");
     }
+    // lld-link's /DRIVER:WDM implies its entry; GNU ld's --wdmdriver only
+    // marks the image.
+    let wdm = pe_args.driver_wdm && pe_args.lld_link;
     let default_entry = if dll {
         "_DllMainCRTStartup"
-    } else if pe_args.driver_wdm {
+    } else if wdm {
         "_NtProcessStartup"
     } else {
         "mainCRTStartup"
@@ -427,7 +430,7 @@ pub fn load<'link>(
             entry = mangled;
             continue;
         }
-        if !dll && requested_entry == "_start" && !pe_args.driver_wdm {
+        if !dll && requested_entry == "_start" && !wdm {
             // Infer the CRT startup from application definitions, including
             // lazy archive symbols. Do this before discovering more CRT
             // libraries: pulling mainCRTStartup for a wmain application

@@ -295,6 +295,8 @@ pub struct PeOptions {
     /// Populate `LinkOutput::exports` for import-library/definition writers.
     /// The PE image export directory is emitted regardless of this setting.
     pub collect_export_metadata: bool,
+    /// GNU ld's `--base-file`: return the base relocations' RVAs.
+    pub base_file: bool,
     pub export_all_symbols: bool,
     /// GNU ld's rule for a MinGW DLL: with nothing exported explicitly (no
     /// `dllexport`, `.def` or `--export`), export every global symbol.
@@ -380,6 +382,7 @@ impl Default for PeOptions {
             pdb_path: None,
             type_server_dir: None,
             collect_export_metadata: true,
+            base_file: false,
             export_all_symbols: false,
             auto_export_all: false,
             stdcall: bald_pe_write_types::StdcallExports::default(),
@@ -830,6 +833,8 @@ pub struct LinkOutput {
     pub exports: Vec<ExportSymbol>,
     /// The `/LLDMAP` text, when `PeOptions::map_names` asked for it.
     pub map: Option<Vec<u8>>,
+    /// The base relocations' RVAs, in order, when `PeOptions::base_file`.
+    pub base_relocations: Option<Vec<u64>>,
     /// Diagnostics the link survived (`/FORCE`), for the driver to report.
     pub warnings: Vec<String>,
 }

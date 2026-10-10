@@ -84,6 +84,7 @@ impl<'view> LinkRequest<'view, '_> {
             &self.options.pdb,
             &self.options.out_implib,
             &self.options.output_def,
+            &self.options.base_file,
         ]
         .into_iter()
         .flatten()

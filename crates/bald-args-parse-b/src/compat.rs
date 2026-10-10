@@ -25,8 +25,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // threshold on architectures with no small data, the driver's own
         // -fuse-ld/-flto leaking through, debug flags ld also ignores.
         | "-g" | "-Qy"
-        // PE output is NX-compatible unconditionally.
-        | "--nxcompat"
         | "--ld-generated-unwind-info" | "--map-whole-files" | "--no-map-whole-files"
         | "--no-ctf-variables"
         | "--no-print-map-locals"

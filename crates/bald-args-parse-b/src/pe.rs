@@ -5,6 +5,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     argv: &mut I,
     pe: &mut PeArgs,
 ) -> Result<bool> {
+    if bald_args_pe_gnu::header_switch(arg, pe) {
+        return Ok(true);
+    }
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     {
         use bald_args_pe::explicit::{
@@ -121,12 +124,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             )?;
         }
         "--pdb" => pe.pdb = Some(PathBuf::from(next("--pdb")?)),
-        s if s.starts_with("--pdb=") => {
-            let path = &s["--pdb=".len()..];
-            if path.is_empty() {
-                bail!("--pdb: missing output path");
-            }
-            pe.pdb = Some(PathBuf::from(path));
+        // An empty name: the output's, with `.pdb` (resolved at the end).
+        s if s.starts_with("--pdb=") => pe.pdb = Some(PathBuf::from(&s["--pdb=".len()..])),
+        "--base-file" => pe.base_file = Some(PathBuf::from(next(arg)?)),
+        s if s.starts_with("--base-file=") => {
+            pe.base_file = Some(PathBuf::from(&s["--base-file=".len()..]));
         }
         "--out-implib" => pe.out_implib = Some(PathBuf::from(next("--out-implib")?)),
         s if s.starts_with("--out-implib=") => {
@@ -205,14 +207,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // and other niche
         // output controls. Each would change the file bald writes, so
         // each is refused by name rather than ignored.
-        "--base_file"
-        | "--compat-implib"
+        "--compat-implib"
         | "--disable-long-section-names"
-        | "--disable-reloc-section"
         | "--enable-extra-pe-debug"
         | "--enable-extra-pep-debug"
         | "--enable-long-section-names"
-        | "--enable-reloc-section"
         | "--exclude-modules-for-implib"
         | "--force-exe-suffix"
         | "--thumb-entry"

@@ -84,7 +84,8 @@ pub fn try_relink(
     // A link map describes the full link's layout, which a patch would move
     // out from under it. A null or in-place relink keeps the layout, and the
     // side-output proof above has checked the map is the one it wrote.
-    let maps = !request.map_files().is_empty();
+    // So does a base file.
+    let maps = !request.map_files().is_empty() || request.options.base_file.is_some();
     let patchable = matches!(
         verdict,
         bald_fast_relink_plan::FastVerdict::Full(

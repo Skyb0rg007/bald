@@ -149,7 +149,7 @@ pub fn finish<'link>(
     // each nonzero definition-file field independently. Thus a definition
     // reserve can replace `--stack` while an omitted commit keeps the command
     // line's commit, and VERSION 0.5 changes only the minor component.
-    let mut header = gnu_defaults::header(pe_args, machine);
+    let mut header = gnu_defaults::header(pe_args, machine, strip_debug, strip_all);
     // `.drectve` /SUBSYSTEM and /STACK replace the command line's; a
     // subsystem version sets the OS version too.
     if let Some(version) = settings.subsystem_version {
@@ -279,7 +279,8 @@ pub fn finish<'link>(
         timestamp: pe_args.timestamp,
         cet_compat: pe_args.cet_compat,
         ex_dll_characteristics: pe_args.ex_dll_characteristics,
-        fixed: pe_args.fixed,
+        // GNU ld's --disable-reloc-section leaves a DLL's relocations.
+        fixed: pe_args.fixed && (pe_args.lld_link || !dll),
         dynamic_base: pe_args.dynamic_base.unwrap_or(!pe_args.fixed),
         nx_compat: pe_args.nx_compat,
         // A 32-bit image has no 64-bit address space to randomize in.
@@ -313,6 +314,7 @@ pub fn finish<'link>(
         guard_ehcont: pe_args.guard_ehcont,
         delay_load: pe_args.delay_load.clone(),
         collect_export_metadata: pe_args.out_implib.is_some() || pe_args.output_def.is_some(),
+        base_file: pe_args.base_file.is_some(),
         export_all_symbols: pe_args.export_all_symbols,
         auto_export_all: dll && !pe_args.lld_link && !pe_args.exclude_all_symbols,
         stdcall: bald_pe_write_types::StdcallExports {
@@ -456,6 +458,11 @@ pub fn finish<'link>(
             bald_output_io::write_artifact(path, map, output_transaction)
                 .with_context(|| format!("cannot create map file {}", path.display()))?;
         }
+    }
+    if let (Some(path), Some(rvas)) = (&pe_args.base_file, &linked.base_relocations) {
+        let bytes: Vec<u8> = rvas.iter().flat_map(|rva| rva.to_le_bytes()).collect();
+        bald_output_io::write_artifact(path, &bytes, output_transaction)
+            .with_context(|| format!("cannot create base file {}", path.display()))?;
     }
     if let Some(path) = &pe_args.output_def {
         bald_output_io::write_artifact(

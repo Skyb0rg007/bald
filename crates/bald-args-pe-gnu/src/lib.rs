@@ -1,0 +1,198 @@
+//! GNU ld's PE emulations (`i386pep`, `i386pe`): which command lines select
+//! one, how its long options are spelled with one dash, and its image header
+//! switches.
+use bald_args_pe::PeArgs;
+
+/// The long options GNU ld's PE emulations add (`ld/emultempl/pep.em`),
+/// with `out-implib`.
+const LONG_OPTIONS: &[&str] = &[
+    "add-stdcall-alias",
+    "base-file",
+    "build-id",
+    "compat-implib",
+    "disable-auto-image-base",
+    "disable-auto-import",
+    "disable-dynamicbase",
+    "disable-forceinteg",
+    "disable-high-entropy-va",
+    "disable-long-section-names",
+    "disable-no-bind",
+    "disable-no-isolation",
+    "disable-no-seh",
+    "disable-nxcompat",
+    "disable-reloc-section",
+    "disable-runtime-pseudo-reloc",
+    "disable-stdcall-fixup",
+    "disable-tsaware",
+    "disable-wdmdriver",
+    "dll",
+    "dll-search-prefix",
+    "dynamicbase",
+    "enable-auto-image-base",
+    "enable-auto-import",
+    "enable-extra-pep-debug",
+    "enable-long-section-names",
+    "enable-reloc-section",
+    "enable-runtime-pseudo-reloc",
+    "enable-runtime-pseudo-reloc-v2",
+    "enable-stdcall-fixup",
+    "exclude-all-symbols",
+    "exclude-libs",
+    "exclude-modules-for-implib",
+    "exclude-symbols",
+    "export-all-symbols",
+    "file-alignment",
+    "forceinteg",
+    "heap",
+    "high-entropy-va",
+    "image-base",
+    "insert-timestamp",
+    "kill-at",
+    "leading-underscore",
+    "major-image-version",
+    "major-os-version",
+    "major-subsystem-version",
+    "minor-image-version",
+    "minor-os-version",
+    "minor-subsystem-version",
+    "no-bind",
+    "no-default-excludes",
+    "no-insert-timestamp",
+    "no-isolation",
+    "no-leading-underscore",
+    "no-seh",
+    "nxcompat",
+    "out-implib",
+    "output-def",
+    "pdb",
+    "section-alignment",
+    "stack",
+    "subsystem",
+    "support-old-code",
+    "tsaware",
+    "use-nul-prefixed-import-tables",
+    "warn-duplicate-exports",
+    "wdmdriver",
+];
+
+/// Whether the command line selects a PE emulation, as GNU ld decides
+/// before it parses any option: `-m i386pep` (or `i386pe`) anywhere, or a
+/// MinGW linker's name (`x86_64-w64-mingw32-ld`), whose default it is.
+pub fn emulation(program: Option<&std::ffi::OsStr>, argv: &[&str]) -> bool {
+    let pe = |name: &str| matches!(name, "i386pep" | "i386pe");
+    program
+        .and_then(|program| std::path::Path::new(program).file_name())
+        .is_some_and(|name| name.to_string_lossy().contains("mingw32"))
+        || argv.iter().enumerate().any(|(index, arg)| {
+            arg.strip_prefix("-m").is_some_and(pe)
+                || (*arg == "-m" && argv.get(index + 1).is_some_and(|name| pe(name)))
+        })
+}
+
+/// `--name[=value]` for a one-dash `-name[=value]` naming one of the PE
+/// emulation's long options. GNU ld reads options with getopt_long_only,
+/// which tries a one-dash word as a long option before splitting it into
+/// short ones: `-heap 0x200000` is `--heap`, not `-h eap`.
+pub fn long_option(arg: &str) -> Option<String> {
+    let rest = arg
+        .strip_prefix('-')
+        .filter(|rest| !rest.starts_with('-'))?;
+    let name = rest.split_once('=').map_or(rest, |(name, _)| name);
+    LONG_OPTIONS.contains(&name).then(|| format!("-{arg}"))
+}
+
+/// Take one of GNU ld's PE image header switches. Each sets or clears its
+/// DllCharacteristics bit, and some the base relocations, falling through
+/// as `pep.em` does: `--high-entropy-va` implies `--dynamicbase`, which
+/// implies `--enable-reloc-section`; `--disable-reloc-section` implies
+/// `--disable-dynamicbase`, which implies `--disable-high-entropy-va`.
+pub fn header_switch(arg: &str, pe: &mut PeArgs) -> bool {
+    let relocations = |pe: &mut PeArgs| pe.fixed = false;
+    match arg {
+        "--high-entropy-va" => {
+            pe.high_entropy_va = true;
+            pe.dynamic_base = Some(true);
+            relocations(pe);
+        }
+        "--dynamicbase" => {
+            pe.dynamic_base = Some(true);
+            relocations(pe);
+        }
+        "--enable-reloc-section" => relocations(pe),
+        "--disable-reloc-section" => {
+            pe.fixed = true;
+            pe.dynamic_base = Some(false);
+            pe.high_entropy_va = false;
+        }
+        "--disable-dynamicbase" => {
+            pe.dynamic_base = Some(false);
+            pe.high_entropy_va = false;
+        }
+        "--disable-high-entropy-va" => pe.high_entropy_va = false,
+        "--nxcompat" | "--disable-nxcompat" => pe.nx_compat = arg == "--nxcompat",
+        "--tsaware" | "--disable-tsaware" => {
+            pe.terminal_server_aware = Some(arg == "--tsaware");
+        }
+        "--no-seh" | "--disable-no-seh" => pe.no_seh = arg == "--no-seh",
+        "--no-isolation" | "--disable-no-isolation" => {
+            pe.allow_isolation = arg != "--no-isolation";
+        }
+        "--no-bind" | "--disable-no-bind" => pe.allow_bind = arg != "--no-bind",
+        "--wdmdriver" | "--disable-wdmdriver" => pe.driver_wdm = arg == "--wdmdriver",
+        "--forceinteg" | "--disable-forceinteg" => pe.integrity_check = arg == "--forceinteg",
+        "--no-insert-timestamp" => pe.timestamp = 0,
+        // GNU ld's default; Bald's own writes zero, for reproducible links.
+        "--insert-timestamp" => pe.timestamp = now(),
+        _ => return false,
+    }
+    true
+}
+
+/// The time to stamp: `SOURCE_DATE_EPOCH`, as GNU ld honours it, else now.
+fn now() -> u32 {
+    std::env::var("SOURCE_DATE_EPOCH")
+        .ok()
+        .and_then(|epoch| epoch.parse::<u64>().ok())
+        .unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs())
+        }) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_dash_long_options_are_long_in_a_pe_emulation() {
+        assert_eq!(long_option("-heap").as_deref(), Some("--heap"));
+        assert_eq!(long_option("-pdb=").as_deref(), Some("--pdb="));
+        assert_eq!(
+            long_option("-high-entropy-va").as_deref(),
+            Some("--high-entropy-va")
+        );
+        assert_eq!(long_option("--heap"), None);
+        assert_eq!(long_option("-hfoo"), None);
+        assert_eq!(long_option("-o"), None);
+        assert!(emulation(None, &["-m", "i386pep", "a.o"]));
+        assert!(emulation(None, &["-mi386pe", "a.o"]));
+        assert!(emulation(Some("x86_64-w64-mingw32-ld".as_ref()), &["a.o"]));
+        assert!(!emulation(Some("ld".as_ref()), &["-m", "elf_x86_64", "-m"]));
+    }
+
+    #[test]
+    fn header_switches_fall_through_as_gnu_ld_does() {
+        let mut pe = PeArgs::default();
+        assert!(header_switch("--disable-dynamicbase", &mut pe));
+        assert_eq!((pe.dynamic_base, pe.high_entropy_va), (Some(false), false));
+        assert!(!pe.fixed);
+        header_switch("--high-entropy-va", &mut pe);
+        assert_eq!((pe.dynamic_base, pe.high_entropy_va), (Some(true), true));
+        header_switch("--disable-reloc-section", &mut pe);
+        assert!(pe.fixed && pe.dynamic_base == Some(false) && !pe.high_entropy_va);
+        header_switch("--dynamicbase", &mut pe);
+        assert!(!pe.fixed && pe.dynamic_base == Some(true) && !pe.high_entropy_va);
+        assert!(!header_switch("--heap", &mut pe));
+    }
+}
