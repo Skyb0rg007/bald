@@ -89,7 +89,10 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> DiagnosticResult<Edata> {
     };
     let mut functions = vec![None; function_count];
     for entry in exports {
-        after_string(0, &entry.name)?;
+        // Named strings are validated when their offsets are planned below.
+        if entry.noname {
+            after_string(0, &entry.name)?;
+        }
         let index = usize::from(entry.ordinal - base_ordinal);
         if functions[index].is_some() {
             return Err(malformed(format!(
