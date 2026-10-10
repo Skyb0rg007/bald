@@ -28,6 +28,7 @@ pub fn prescan<'a>(argv: impl IntoIterator<Item = &'a str>) -> Option<PathBuf> {
             continue;
         }
         match arg {
+            "--" => break,
             "--chroot" | "-chroot" => root = words.next(),
             s => {
                 if let Some(value) = s
@@ -87,6 +88,16 @@ mod tests {
         assert_eq!(root.as_deref(), Some(Path::new("/y")));
         assert_eq!(prescan(["--chroot=/x", "--chroot="]), None);
         assert_eq!(prescan(["a.o"]), None);
+    }
+
+    #[test]
+    fn option_separator_keeps_following_file_names_literal() {
+        assert_eq!(prescan(["--", "--chroot=/wrong"]), None);
+        assert_eq!(prescan(["--", "-chroot", "/wrong"]), None);
+        assert_eq!(
+            prescan(["--chroot=/root", "--", "--chroot=/wrong"]),
+            Some(Path::new("/root").to_path_buf())
+        );
     }
 
     #[test]

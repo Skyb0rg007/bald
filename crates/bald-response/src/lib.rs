@@ -69,6 +69,7 @@ pub struct Arguments {
     /// A flag in the expanded stream still needs its literal value, even
     /// when the flag and value arrive from different response files.
     literal_value_pending: bool,
+    end_of_options: bool,
 }
 
 impl Arguments {
@@ -190,7 +191,9 @@ impl Arguments {
                 self.literal_value_pending = false;
                 self.expanded.push(span);
             } else if !self.text(span).starts_with('@') {
-                self.literal_value_pending = LITERAL_VALUE_OPTS.contains(&self.text(span));
+                self.literal_value_pending =
+                    !self.end_of_options && LITERAL_VALUE_OPTS.contains(&self.text(span));
+                self.end_of_options |= self.text(span) == "--";
                 self.expanded.push(span);
             } else {
                 self.expand_response(span, response_depth)?;
@@ -570,6 +573,27 @@ mod tests {
             arguments.iter().collect::<Vec<_>>(),
             ["-rpath", "-rpath", "input.o"]
         );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn file_names_after_the_option_separator_do_not_suppress_response_expansion() {
+        let path = response_file("input.o");
+        let reference = format!("@{}", path.display());
+        let arguments = Arguments::from_strings(&["--", "-rpath", &reference]).unwrap();
+        assert_eq!(
+            arguments.iter().collect::<Vec<_>>(),
+            ["--", "-rpath", "input.o"]
+        );
+        let separator = response_file("--");
+        let separator_reference = format!("@{}", separator.display());
+        let arguments =
+            Arguments::from_strings(&[&separator_reference, "-rpath", &reference]).unwrap();
+        assert_eq!(
+            arguments.iter().collect::<Vec<_>>(),
+            ["--", "-rpath", "input.o"]
+        );
+        std::fs::remove_file(separator).unwrap();
         std::fs::remove_file(path).unwrap();
     }
 

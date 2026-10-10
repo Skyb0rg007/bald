@@ -84,10 +84,14 @@ pub fn emulation(program: Option<&std::ffi::OsStr>, argv: &[&str]) -> bool {
     program
         .and_then(|program| std::path::Path::new(program).file_name())
         .is_some_and(|name| name.to_string_lossy().contains("mingw32"))
-        || argv.iter().enumerate().any(|(index, arg)| {
-            arg.strip_prefix("-m").is_some_and(pe)
-                || (*arg == "-m" && argv.get(index + 1).is_some_and(|name| pe(name)))
-        })
+        || argv
+            .iter()
+            .take_while(|arg| **arg != "--")
+            .enumerate()
+            .any(|(index, arg)| {
+                arg.strip_prefix("-m").is_some_and(pe)
+                    || (*arg == "-m" && argv.get(index + 1).is_some_and(|name| pe(name)))
+            })
 }
 
 /// `--name[=value]` for a one-dash `-name[=value]` naming one of the PE
@@ -184,6 +188,17 @@ fn strtoll(text: &str) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn option_separator_prevents_file_names_from_selecting_an_emulation() {
+        assert!(!emulation(None, &["--", "-mi386pep"]));
+        assert!(!emulation(None, &["--", "-m", "i386pe"]));
+        assert!(emulation(None, &["-m", "i386pep", "--", "file.o"]));
+        assert!(emulation(
+            Some("x86_64-w64-mingw32-ld".as_ref()),
+            &["--", "a.o"]
+        ));
+    }
 
     #[test]
     fn source_date_epoch_reads_as_strtoll() {
