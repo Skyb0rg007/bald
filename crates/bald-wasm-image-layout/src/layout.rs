@@ -215,13 +215,15 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     // order in one walk, without materializing a temporary list of chunks.
     for (i, chunk) in chunks.filter(|(_, chunk)| chunk.needs_table_or_got()) {
         for r in objects[i].relocs(chunk) {
-            if matches!(r.kind, 1 | 2 | 12 | 18 | 19 | 24)
-                || (matches!(r.kind, 7 | 13) && objects[i].symbols[r.index()].kind == 0)
-            {
-                // A function referenced only through its GOT.func import
-                // has no index and needs no table slot.
-                if let Some(&value) = values.get(&resolve((i, r.index())))
+            let got_function = matches!(r.kind, 7 | 13) && objects[i].symbols[r.index()].kind == 0;
+            if matches!(r.kind, 1 | 2 | 12 | 18 | 19 | 24) || got_function {
+                // A function the loader's GOT.func import serves needs no
+                // table slot, even when a call gives it an index: wasm-ld
+                // leaves it out of the table and of dylink.0's table size.
+                let target = resolve((i, r.index()));
+                if let Some(&value) = values.get(&target)
                     && !is_stub(value)
+                    && !(got_function && dynamic_got.contains_key(&target))
                 {
                     table_functions.push(value);
                 }

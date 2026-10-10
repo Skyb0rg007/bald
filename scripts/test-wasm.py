@@ -695,6 +695,26 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             for name in absent:self.assertNotIn(name,names[BINARY],flags)
             if LLD_MAJOR==18:self.assertEqual(names[BINARY],names[LLD],flags)
 
+    def test_shared_table_leaves_out_functions_the_loader_serves(self):
+        # A called function whose address comes from a GOT.func import needs
+        # no slot in the module's own table, nor in dylink.0's table size.
+        obj=self.obj('got_func_called','int ext_fn(int); static int local_fn(int x){return x;} typedef int (*fp)(int); fp get_ext(void){return ext_fn;} fp get_local(void){return local_fn;} int call(int x){return ext_fn(x)+get_ext()(x);}',
+            '-fPIC','-fvisibility=default')
+        js="const m=new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));console.log(JSON.stringify([...new Uint8Array(WebAssembly.Module.customSections(m,'dylink.0')[0])]));"
+        sizes=[]
+        for linker in [BINARY,LLD]:
+            out=self.link([obj],'--shared',IMPORT_DYNAMIC,linker=linker)
+            raw=bytes(json.loads(run(NODE,'-e',js,out).stdout));pos=0
+            def leb():
+                nonlocal pos
+                value=0;shift=0
+                while True:
+                    byte=raw[pos];pos+=1;value|=(byte&127)<<shift;shift+=7
+                    if byte<128:return value
+            self.assertEqual(raw[pos],1);pos+=1;leb()
+            leb();leb();sizes.append(leb())
+        self.assertEqual(sizes,[1,1])
+
     def test_shared_library_lto(self):
         for mode in ['-flto','-flto=thin']:
             obj=self.obj('lto_side','int value=42; int *p=&value; int result(void){return *p;}',
