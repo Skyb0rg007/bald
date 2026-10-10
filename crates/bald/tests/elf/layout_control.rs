@@ -401,6 +401,17 @@ fn keep_text_section_prefix_keeps_hot_and_cold_code_apart() {
     let exe = link_via_gcc(&t, "hot.c", HELLO, &["-Wl,-z,keep-text-section-prefix"]);
     runs_hello(&exe);
     assert_eq!(names(&exe), [".text", ".text.hot", ".text.unlikely"]);
+    // LLVM's machine function splitter's `.text.split.` stays apart too, as
+    // in lld.
+    let split = format!(
+        "{HELLO}__attribute__((used, section(\".text.split.s\"))) int split(void) {{ return 3; }}\n"
+    );
+    let exe = link_via_gcc(&t, "split.c", &split, &["-Wl,-z,keep-text-section-prefix"]);
+    runs_hello(&exe);
+    assert_eq!(
+        names(&exe),
+        [".text", ".text.hot", ".text.split", ".text.unlikely"]
+    );
     let exe = link_via_gcc(
         &t,
         "hot.c",

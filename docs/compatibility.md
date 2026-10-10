@@ -527,8 +527,8 @@ their own sections below.
 - `--filler=HEX` fills file gaps between sections and after the headers, up
   to the symbol table. (Mold 2.42 accepts it but zeroes the gaps.)
 - `-z keep-text-section-prefix` keeps `.text.hot`, `.text.unknown`,
-  `.text.unlikely`, `.text.startup` and `.text.exit` separate (binning is
-  then serial).
+  `.text.unlikely`, `.text.startup`, `.text.exit` and (as lld does)
+  `.text.split` separate (binning is then serial).
 - `-z separate-loadable-segments` is the default: every LOAD segment starts
   on a new page in memory and file. `-z separate-code` pads only around the
   executable segment; `-z noseparate-code` pads nowhere (the RELRO boundary is

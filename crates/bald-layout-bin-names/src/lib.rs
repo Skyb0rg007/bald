@@ -188,16 +188,18 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
 }
 
 /// Under `-z keep-text-section-prefix`, the output section a `.text.hot`,
-/// `.text.unknown`, `.text.unlikely`, `.text.startup` or `.text.exit` input
+/// `.text.unknown`, `.text.unlikely`, `.text.startup`, `.text.exit` or
+/// `.text.split` (LLVM's machine function splitter's cold parts) input
 /// section (or one of theirs with a further suffix) keeps to itself, so the
-/// code the compiler marked hot or cold stays together and apart.
+/// code the compiler marked hot or cold stays together and apart, as in lld.
 fn kept_text_prefix(name: &[u8]) -> Option<&'static [u8]> {
-    const KEPT: [&[u8]; 5] = [
+    const KEPT: [&[u8]; 6] = [
         b".text.hot",
         b".text.unknown",
         b".text.unlikely",
         b".text.startup",
         b".text.exit",
+        b".text.split",
     ];
     KEPT.into_iter().find(|&stem| section_prefix(name, stem))
 }
