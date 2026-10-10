@@ -66,6 +66,9 @@ pub struct Arguments {
     decoded: Vec<u8>,
     expanded: Vec<Span>,
     windows_quoting: bool,
+    /// A flag in the expanded stream still needs its literal value, even
+    /// when the flag and value arrive from different response files.
+    literal_value_pending: bool,
 }
 
 impl Arguments {
@@ -182,12 +185,12 @@ impl Arguments {
     /// Expand one argument list with one token of lookbehind. The lookbehind
     /// is local to each response file, matching GNU response-file scoping.
     fn expand_all(&mut self, spans: Vec<Span>, response_depth: usize) -> Result<()> {
-        let mut previous = None;
         for span in spans {
-            let literal =
-                previous.is_some_and(|previous| LITERAL_VALUE_OPTS.contains(&self.text(previous)));
-            previous = Some(span);
-            if literal || !self.text(span).starts_with('@') {
+            if self.literal_value_pending {
+                self.literal_value_pending = false;
+                self.expanded.push(span);
+            } else if !self.text(span).starts_with('@') {
+                self.literal_value_pending = LITERAL_VALUE_OPTS.contains(&self.text(span));
                 self.expanded.push(span);
             } else {
                 self.expand_response(span, response_depth)?;
@@ -534,6 +537,40 @@ mod tests {
                 "@loader_path"
             ]
         );
+    }
+
+    #[test]
+    fn literal_values_follow_flags_across_response_boundaries() {
+        let value_file = response_file("input.o");
+        let value = format!("@{}", value_file.display());
+        for flag in LITERAL_VALUE_OPTS {
+            let flag_file = response_file(flag);
+            let flag_reference = format!("@{}", flag_file.display());
+            let nested_file = response_file(&response_reference(&flag_file));
+            let nested_reference = format!("@{}", nested_file.display());
+            for reference in [&flag_reference, &nested_reference] {
+                let arguments = Arguments::from_strings(&[reference, &value]).unwrap();
+                assert_eq!(
+                    arguments.iter().collect::<Vec<_>>(),
+                    [*flag, value.as_str()]
+                );
+            }
+            std::fs::remove_file(flag_file).unwrap();
+            std::fs::remove_file(nested_file).unwrap();
+        }
+        std::fs::remove_file(value_file).unwrap();
+    }
+
+    #[test]
+    fn literal_value_that_looks_like_a_flag_does_not_consume_another_value() {
+        let path = response_file("input.o");
+        let reference = format!("@{}", path.display());
+        let arguments = Arguments::from_strings(&["-rpath", "-rpath", &reference]).unwrap();
+        assert_eq!(
+            arguments.iter().collect::<Vec<_>>(),
+            ["-rpath", "-rpath", "input.o"]
+        );
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
