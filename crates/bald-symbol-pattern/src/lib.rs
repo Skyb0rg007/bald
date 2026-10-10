@@ -127,7 +127,9 @@ fn glob_match(pat: &[u8], s: &[u8]) -> bool {
     let (mut pi, mut si) = (0usize, 0usize);
     let (mut star_p, mut star_s): (Option<usize>, usize) = (None, 0);
     while si < s.len() {
-        if pi < pat.len() && (pat[pi] == b'?' || pat[pi] == s[si]) {
+        if pi < pat.len()
+            && (pat[pi] == b'?' || (!matches!(pat[pi], b'*' | b'[') && pat[pi] == s[si]))
+        {
             pi += 1;
             si += 1;
         } else if pi < pat.len() && pat[pi] == b'[' {
@@ -198,6 +200,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn metacharacters_in_names_do_not_change_pattern_semantics() {
+        for (pattern, name, expected) in [
+            ("*?a", &b"*bca"[..], true),
+            ("*?a", b"**a", true),
+            ("[a]", b"[a]", false),
+            ("[!a]", b"[!a]", false),
+            ("[[]", b"[", true),
+            ("*[[]", b"prefix[", true),
+            ("[a-c]", b"b", true),
+            ("[!a]", b"[", true),
+            ("?", b"*", true),
+            ("*?a", b"*a", true),
+            ("*?a", b"*b", false),
+        ] {
+            assert_eq!(
+                Pattern::parse(pattern).matches(name),
+                expected,
+                "pattern {pattern:?}, name {name:?}"
+            );
+        }
+    }
+
+    #[test]
     fn literal_star_patterns_match_general_globs() {
         // Exhaustive short patterns and arbitrary-byte names cover anchoring,
         // empty/repeated stars, overlapping literal runs and non-UTF-8 names.
@@ -221,7 +246,7 @@ mod tests {
         };
         for pat in words(b"ab*", 5) {
             let pattern = Pattern::parse(std::str::from_utf8(&pat).unwrap());
-            for name in words(&[b'a', b'b', 0xff], 4) {
+            for name in words(&[b'a', b'b', b'*', b'[', 0xff], 4) {
                 assert_eq!(
                     pattern.matches(&name),
                     glob_match(&pat, &name),
