@@ -663,3 +663,42 @@ fn r_gives_x86_64_frame_pointers_extern_subtractor_pairs() {
     let direct = t.link_to_ok("bd.dylib", &[&a, &b], &platform);
     assert_eq!(fdes(&relinked), fdes(&direct));
 }
+
+/// ld64 creates an image 0777 and a `-r` object 0666, less the umask, and a
+/// null link of the object must not make it executable.
+#[cfg(unix)]
+#[test]
+fn r_outputs_are_not_executable_even_after_a_null_link() {
+    use std::os::unix::fs::PermissionsExt;
+    if !have_tools() {
+        eprintln!("skipping: no cross toolchain");
+        return;
+    }
+    let t = Md::new();
+    let object = t.cc("mode.c", "int mode(int x){ return x + 1; }\n");
+    let link = |name: &str, extra: &[&str]| {
+        let out = t.path(name);
+        let result = Command::new("sh")
+            .arg("-c")
+            .arg("umask 002 && exec \"$@\"")
+            .arg("sh")
+            .arg(bald_test_support_base::bald_executable())
+            .args(["--no-fork", "--stats", "-arch", "arm64", "-o"])
+            .arg(&out)
+            .args(extra)
+            .arg(&object)
+            .env("BALD_CACHE", t.path("cache"))
+            .output()
+            .unwrap();
+        assert_success(&result, "bald");
+        let stats = String::from_utf8_lossy(&result.stderr).into_owned();
+        let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
+        (mode, stats)
+    };
+    let dylib = ["-dylib", "-undefined", "dynamic_lookup"];
+    assert_eq!(link("mode.dylib", &dylib).0, 0o775);
+    assert_eq!(link("part.o", &["-r"]).0, 0o664);
+    let (mode, stats) = link("part.o", &["-r"]);
+    assert!(stats.contains("null-link"), "{stats}");
+    assert_eq!(mode, 0o664, "a null link made the -r object executable");
+}

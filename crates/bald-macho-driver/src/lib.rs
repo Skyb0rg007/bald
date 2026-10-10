@@ -207,9 +207,12 @@ fn link_inner(
             ForeignVerdict::Null(plan) => {
                 // chmod changes ctime, not the output identity used by the
                 // null-link proof, so restore an accidentally cleared
-                // executable bit explicitly.
+                // executable bit explicitly. A -r object has none, as ld64
+                // creates it 0666 less the umask.
                 #[cfg(unix)]
-                ensure_executable(output)?;
+                if !relocatable {
+                    ensure_executable(output)?;
+                }
                 commit_null(cache_commit, &plan)?;
                 // The commit may move the output's timestamp: the kept copy
                 // of an incremental output follows it.
@@ -278,7 +281,9 @@ fn link_inner(
                 }
                 match patched {
                     Ok(()) => {
-                        ensure_executable(output)?;
+                        if !relocatable {
+                            ensure_executable(output)?;
+                        }
                         timer.phase("patch-link");
                         return Ok(());
                     }
