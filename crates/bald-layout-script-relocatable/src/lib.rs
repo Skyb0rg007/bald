@@ -77,6 +77,7 @@ pub fn assign(
                     page,
                     separate_code: false,
                     load_headers: false,
+                    always_made: &[],
                 },
                 plans: &bin.script_plans,
                 anchors: &anchors,

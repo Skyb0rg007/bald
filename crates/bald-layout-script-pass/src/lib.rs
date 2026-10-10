@@ -22,8 +22,8 @@ use bald_layout_placement::{Placement, ehdr_size, phdr_size};
 use bald_layout_script_order::Plan;
 use bald_layout_script_output::{DeclaredPhdrInputs, declared_phdrs};
 use bald_layout_script_state::{
-    ObjSym, PassInputs, PassResult, ScriptLayoutInputs, ScriptSymbols, SectionSnapshot,
-    refresh_objsyms,
+    EmptySections, ObjSym, PassInputs, PassResult, ScriptLayoutInputs, ScriptSymbols,
+    SectionSnapshot, refresh_objsyms,
 };
 use bald_layout_script_types::{ScriptDot, ScriptItem, ScriptSecPlan};
 use bald_script_expr::AssignId;
@@ -191,6 +191,7 @@ pub fn assign(
                     page,
                     separate_code,
                     load_headers,
+                    always_made: EmptySections::made(arch),
                 },
                 plans,
                 anchors,
@@ -288,6 +289,10 @@ pub fn assign(
             .relro
             .map(|bounds| (bounds.content_end - bounds.start, bounds.align));
         prev = snapshots(outsecs);
+        for (name, &(address, _)) in &pass.empty_sections {
+            let empty = SectionSnapshot::new(address, address, 0);
+            prev.entry(name.clone()).or_insert(empty);
+        }
         last = Some(SettledState {
             segment_count,
             sections,

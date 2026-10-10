@@ -498,6 +498,51 @@ fn script_symbols_take_their_visibility_into_dynamic_output() {
 /// What ld refuses, bald refuses: the size of a section that does not
 /// exist, and a section that runs the location counter past the top of
 /// the address space (a wrap to the bottom, which is backwards).
+/// An output section that ends up empty is dropped without moving `.`, as
+/// GNU ld drops it, but `ADDR` and `ALIGNOF` read the address and alignment
+/// it would have had: `.` aligned to its `ALIGN`, its inputs' alignment, or
+/// that of the linker's own section, which GNU ld's x86-64 backend makes
+/// with an alignment of 8 even when empty. Section names there may hold
+/// `-`, as GNU ld reads them.
+#[test]
+fn empty_sections_have_an_address_and_alignment_but_take_no_room() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.quad 2\n\
+         .section .zs,\"aw\"\n.balign 16\n",
+        &[],
+    );
+    let exe = link_ok(
+        &t,
+        "empty",
+        "SECTIONS { . = 0x400000; .text : { *(.text) } .got.plt : { *(.got.plt) }\n\
+         .zs : { *(.zs) } .mine : ALIGN(32) { *(.mine) } .fixed 0x500000 : { *(.fixed) }\n\
+         .data : { *(.data) } .after-data : { *(.after) }\n\
+         got = ADDR(.got.plt); got_align = ALIGNOF(.got.plt);\n\
+         zs = ADDR(.zs); zs_align = ALIGNOF(.zs); mine = ADDR(.mine); mine_align = ALIGNOF(.mine);\n\
+         fixed = ADDR(.fixed); data = ADDR(.data); after = ADDR(.after-data);\n\
+         after_size = SIZEOF(.after-data); }\n",
+        &[],
+    );
+    let values: Vec<u64> = [
+        "got", "got_align", "zs", "zs_align", "mine", "mine_align", "fixed", "data", "after",
+        "after_size",
+    ]
+    .iter()
+    .map(|name| sym(&exe, name))
+    .collect();
+    assert_eq!(
+        values,
+        [
+            0x400008, 8, 0x400010, 16, 0x400020, 32, 0x500000, 0x400001, 0x400009, 0
+        ]
+    );
+}
+
 #[test]
 fn undefined_sections_and_wrapping_dots_are_errors() {
     if !x86_64_host() {
@@ -538,18 +583,25 @@ fn undefined_sections_and_wrapping_dots_are_errors() {
         &[],
     );
     assert_eq!(sym(&exe, "x"), 0);
-    // So is a section the linker makes when the link needs it, as in GNU ld
-    // and lld: a static link has no `.got.plt` or `.dynamic`, and measuring
-    // them gives zero.
+    // So is a section GNU ld's x86-64 backend makes in every link, even a
+    // static one that needs none: measuring it gives zero. One it makes
+    // only when the link needs it (`.dynamic`, `.eh_frame_hdr`) is
+    // undefined there, as in GNU ld and lld.
     let exe = link_ok(
         &t,
         "linker_made",
         "SECTIONS { .text : { *(.text) } .data : { *(.data) } }\n\
          ASSERT(SIZEOF(.got.plt) == 0, \"plt\");\n\
-         x = SIZEOF(.got) + SIZEOF(.dynamic) + SIZEOF(.rela.dyn) + SIZEOF(.eh_frame_hdr);\n",
+         x = SIZEOF(.got) + SIZEOF(.rela.dyn) + SIZEOF(.igot.plt);\n\
+         y = ALIGNOF(.got.plt);\n",
         &[],
     );
-    assert_eq!(sym(&exe, "x"), 0);
+    assert_eq!((sym(&exe, "x"), sym(&exe, "y")), (0, 8));
+    for section in [".dynamic", ".eh_frame_hdr", ".plt"] {
+        let script = format!("SECTIONS {{ .text : {{ *(.text) }} }}\nx = SIZEOF({section});\n");
+        let error = link_err(&t, "unmade", &script, &[]);
+        assert!(error.contains(&format!("undefined section `{section}'")), "{error}");
+    }
     // ld reports an undefined section only where it evaluates the name: an
     // untaken `?:` arm and an unused PROVIDE may name anything.
     for (name, script) in [

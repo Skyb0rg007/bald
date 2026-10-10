@@ -8,10 +8,10 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_output::{match_cmd, region_fits};
 use bald_layout_script_state::{
-    Event, LayoutEnv, PassInputs, PassResult, Region, RelroBounds, Replayed,
+    EmptySections, Event, LayoutEnv, PassInputs, PassResult, Region, RelroBounds, Replayed,
     evaluate_memory_regions,
 };
-use bald_layout_script_types::{MemoryRegionUsage, ReplayOut};
+use bald_layout_script_types::{MemoryRegionUsage, ReplayOut, ScriptItem};
 use bald_script_expr::eval::{SymbolSection, eval_in};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
@@ -83,6 +83,7 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     loads: LoadTracking,
     current_region: Option<usize>,
     overlay: Overlay,
+    empty: EmptySections,
 }
 
 impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
@@ -147,6 +148,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             },
             current_region: None,
             overlay: Overlay::default(),
+            empty: EmptySections {
+                made: inputs.layout.always_made,
+                listed: FxHashMap::default(),
+            },
             outsecs,
             placements,
             inputs,
@@ -211,6 +216,20 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 }
             }
             Command::Output(output) => {
+                // Nothing went in it: ld drops it without moving `.`, but
+                // it has the address it would have had.
+                let address = output
+                    .addr
+                    .as_ref()
+                    .map_or(Ok(self.dot), |address| self.eval(address, self.dot));
+                let align = output
+                    .align
+                    .as_ref()
+                    .map_or(Ok(1), |align| self.eval(align, self.dot).map(power_of_two));
+                if let (Ok(address), Ok(align)) = (address, align) {
+                    let place = (align_up(address, align), align);
+                    (self.empty.listed).insert(output.name.clone().into_bytes(), place);
+                }
                 for command in &output.body {
                     if let SecCommand::Assign(assignment) = command
                         && !assignment.is_dot()
@@ -267,17 +286,22 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.replay_body(section)?;
         self.write_body_symbols(section, command)?;
         self.place_lma(section, command, declared_align, vma_region, padding)?;
-        // ld moves a region's cursor past allocated sections only, and a
-        // section holding nothing but assignments that added no bytes is
-        // not allocated: the next section starts where this one began.
+        // ld moves a region's cursor past allocated sections only. A section
+        // holding nothing but assignments that added no bytes is not
+        // allocated, and one holding nothing but empty inputs is dropped:
+        // either way the next section starts where this one began, however
+        // this one was aligned. Empty inputs beside an assignment keep it.
         let plan = self
             .inputs
             .plans
             .iter()
             .find(|p| p.out_sec.index() == section);
+        let input = |item: &ScriptItem| matches!(item, ScriptItem::Input { .. });
         if vma_region.is_none()
             && self.outsecs[section].size == 0
-            && plan.is_some_and(|p| p.items.iter().all(|i| i.assignment_only()))
+            && plan.is_some_and(|p| {
+                p.items.iter().all(ScriptItem::assignment_only) || p.items.iter().all(input)
+            })
         {
             self.dot = before;
         }
@@ -480,6 +504,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let inputs = self.inputs;
         let relro_end = &self.relro_end;
         let data_segment = &self.data_segment;
+        let empty = &self.empty;
         let output;
         {
             let mut set_dot = |id: AssignId, dot: u64| -> Option<u64> {
@@ -502,6 +527,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     prev_relro_len: inputs.previous_relro_len,
                     headers_size: inputs.headers_size,
                     page: inputs.layout.page,
+                    empty,
                 };
                 let result = match eval_in(expression, &environment, Some(&section_name)) {
                     Ok(result) => result,
@@ -762,6 +788,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             prev_relro_len: self.inputs.previous_relro_len,
             headers_size: self.inputs.headers_size,
             page: self.inputs.layout.page,
+            empty: &self.empty,
         };
         eval_in(expression, &environment, section)
             .map_err(|message| anyhow::anyhow!("linker script: {message}"))
@@ -923,6 +950,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             replayed,
             regions: spent,
             assertion_failures: self.assertion_failures.into_inner(),
+            empty_sections: self.empty.listed,
         })
     }
 }

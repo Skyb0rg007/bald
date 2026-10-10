@@ -368,6 +368,16 @@ impl<'a> Parser<'a> {
         self.token(ident_char, "a symbol name")
     }
 
+    /// The section or region name `SIZEOF(...)` and its kin take. GNU ld
+    /// reads it as a script-mode name, so `-`, `+`, `,` and `:` belong to
+    /// it: `SIZEOF(.note.gnu.build-id)`.
+    pub fn section_name(&mut self) -> Result<String> {
+        self.token(
+            |b| pattern_char(b) || matches!(b, b',' | b'=' | b':'),
+            "a section name",
+        )
+    }
+
     /// A quoted string, or a run of bytes `accept` allows.
     fn token(&mut self, accept: fn(u8) -> bool, what: &str) -> Result<String> {
         if self.peek() == Some(b'"') {

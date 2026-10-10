@@ -484,9 +484,17 @@ their own sections below.
   script is an error.
 - `ADDR`, `LOADADDR`, `SIZEOF` and `ALIGNOF` of a section that does not exist
   are ld's "undefined section" error only where they are evaluated: an
-  untaken `?:` arm or an unused `PROVIDE` may name anything. The sections the
-  linker makes when a link needs them (`.got`, `.got.plt`, `.dynamic`, ...)
-  always exist for these, empty if the link made none, as in GNU ld and lld.
+  untaken `?:` arm or an unused `PROVIDE` may name anything. The sections GNU
+  ld's x86 backends make in every link (`.got`, `.got.plt`, `.igot.plt`,
+  `.iplt`, `.rela.dyn` or `.rel.dyn`) always exist for these, empty if the
+  link made none; ones made only when needed (`.dynamic`, `.plt`, ...) exist
+  only then, as in GNU ld. A listed section that ends up empty is dropped
+  without moving `.`, as in GNU ld, yet `ADDR` and `ALIGNOF` give the address
+  and alignment it would have had: `.` (or its own address) aligned to its
+  `ALIGN`, its empty inputs' alignment, or, for those x86 sections, the
+  alignment GNU ld makes them with. Section and region names in these
+  functions may hold `-`, `+`, `,` and `:` (`SIZEOF(.note.gnu.build-id)`), as
+  GNU ld reads them.
 - Pattern matching is indexed and binning stays parallel.
 
 ### Layout control

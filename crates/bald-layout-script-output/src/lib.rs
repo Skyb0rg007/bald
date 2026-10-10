@@ -9,7 +9,9 @@ use bald_elf::{PF_R, PT_LOAD, PT_PHDR, SHF_ALLOC};
 use bald_elf_abi::Phdr;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::ehdr_size;
-use bald_layout_script_state::{LayoutEnv, ObjSym, Region, ScriptSymbols, evaluate_memory_regions};
+use bald_layout_script_state::{
+    EmptySections, LayoutEnv, ObjSym, Region, ScriptSymbols, evaluate_memory_regions,
+};
 use bald_layout_script_types::{ScriptDataSite, ScriptWrite};
 use bald_script_expr::DataCommandId;
 use bald_script_sections::{Command, DataCommand, SecCommand, Sections};
@@ -136,6 +138,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             prev_relro_len: None,
             headers_size,
             page,
+            empty: &EmptySections::default(),
         };
         if let Some(e) = &d.at {
             paddr =
@@ -269,6 +272,7 @@ pub fn data_writes(
             prev_relro_len: None,
             headers_size,
             page,
+            empty: &EmptySections::default(),
         };
         let value = bald_script_expr::eval(&d.expr, &env)
             .map_err(|m| anyhow::anyhow!("linker script data command: {m}"))?;

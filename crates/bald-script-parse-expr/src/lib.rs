@@ -579,7 +579,11 @@ impl<'a> ExprParser for Parser<'a> {
             "ADDR" | "LOADADDR" | "SIZEOF" | "ALIGNOF" | "DEFINED" | "ORIGIN" | "LENGTH"
             | "org" | "len" => {
                 self.expect("(")?;
-                let arg = self.ident()?;
+                let arg = if name == "DEFINED" {
+                    self.ident()?
+                } else {
+                    self.section_name()?
+                };
                 self.expect(")")?;
                 Ok(match name.as_str() {
                     "ADDR" => Expr::Addr(arg),

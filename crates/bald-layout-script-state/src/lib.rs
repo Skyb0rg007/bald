@@ -34,6 +34,48 @@ impl SectionSnapshot {
 
 const _: [(); 24] = [(); std::mem::size_of::<SectionSnapshot>()];
 
+/// What a script measures of sections that hold nothing. GNU ld drops an
+/// empty output section without moving `.`, but `ADDR` and `ALIGNOF` still
+/// read the address and alignment it would have had.
+#[derive(Default)]
+pub struct EmptySections {
+    /// The sections GNU ld's backend makes in every link of the target, with
+    /// their alignment: they exist to measure whether or not the script
+    /// lists them, and a listed empty one is aligned as they are.
+    pub made: &'static [(&'static [u8], u64)],
+    /// Listed sections with no output section of their own, by name:
+    /// (address, alignment) where the walk passed them.
+    pub listed: FxHashMap<Vec<u8>, (u64, u64)>,
+}
+
+impl EmptySections {
+    /// The always-made sections of `arch` (GNU ld 2.42's x86 backends).
+    pub fn made(arch: bald_elf::Arch) -> &'static [(&'static [u8], u64)] {
+        match arch {
+            bald_elf::Arch::X86_64 => &[
+                (b".got", 8),
+                (b".got.plt", 8),
+                (b".igot.plt", 8),
+                (b".iplt", 1),
+                (b".rela.dyn", 8),
+            ],
+            bald_elf::Arch::X86 => &[
+                (b".got", 4),
+                (b".got.plt", 4),
+                (b".igot.plt", 4),
+                (b".iplt", 1),
+                (b".rel.dyn", 4),
+            ],
+            _ => &[],
+        }
+    }
+
+    fn made_align(&self, name: &str) -> Option<u64> {
+        let made = self.made.iter().find(|(made, _)| *made == name.as_bytes());
+        made.map(|&(_, align)| align)
+    }
+}
+
 pub struct LayoutEnv<'a> {
     pub sc: &'a Sections,
     pub dot: u64,
@@ -76,6 +118,7 @@ pub struct LayoutEnv<'a> {
     pub prev_relro_len: Option<(u64, u64)>,
     pub headers_size: u64,
     pub page: u64,
+    pub empty: &'a EmptySections,
 }
 
 /// The symbols a script assigned: their values, and the section ld gives
@@ -297,7 +340,11 @@ impl Env for LayoutEnv<'_> {
     }
     fn section(&self, name: &str) -> Option<(u64, u64)> {
         self.placed_section(name)
-            .map(|o| (o.addr, o.size))
+            .map(|o| match self.empty.made_align(name) {
+                Some(align) if o.size == 0 => (o.addr.next_multiple_of(align), 0),
+                _ => (o.addr, o.size),
+            })
+            .or_else(|| self.empty.listed.get(name.as_bytes()).map(|&(a, _)| (a, 0)))
             .or_else(|| {
                 self.prev
                     .get(name.as_bytes())
@@ -316,12 +363,10 @@ impl Env for LayoutEnv<'_> {
                 .iter()
                 .any(|o| o.name.as_ref() == name.as_bytes())
             || self.sc.names().any(|n| n == name.as_bytes())
-            // A section the linker makes when the link needs one (`.got`,
-            // `.got.plt`, `.dynamic`, ...) is there to measure even when
-            // it does not: empty, as GNU ld and lld see it.
-            || bald_script_sections::LINKER_MADE
-                .iter()
-                .any(|&(made, _)| made == name.as_bytes())
+            // The sections GNU ld's backend makes whether the link needs
+            // them or not are there to measure; the others it makes only
+            // when needed (`.dynamic`, `.plt`, ...) are not.
+            || self.empty.made_align(name).is_some()
     }
     fn section_lma(&self, name: &str) -> Option<u64> {
         self.placed_section(name)
@@ -350,10 +395,18 @@ impl Env for LayoutEnv<'_> {
             .map(|r| (r.origin, r.length))
     }
     fn section_align(&self, name: &str) -> Option<u64> {
+        let made = self.empty.made_align(name);
         self.outsecs
             .iter()
             .find(|o| o.name.as_ref() == name.as_bytes())
-            .map(|o| o.align)
+            .map(|o| match made {
+                Some(align) if o.size == 0 => align.max(o.align),
+                _ => o.align,
+            })
+            .or_else(|| self.empty.listed.get(name.as_bytes()).map(|&(_, a)| a))
+            .or(made)
+            // Listed but not reached yet: the next pass has it.
+            .or_else(|| self.sc.names().any(|n| n == name.as_bytes()).then_some(1))
     }
     fn headers_size(&self) -> u64 {
         self.headers_size
@@ -386,6 +439,8 @@ pub struct ScriptLayoutInputs<'a> {
     /// SIZEOF_HEADERS: ld then loads the headers, lowering the first LOAD to
     /// cover them when there is room.
     pub load_headers: bool,
+    /// [`EmptySections::made`] for the target.
+    pub always_made: &'static [(&'static [u8], u64)],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -413,6 +468,8 @@ pub struct PassResult {
     /// deciding, and the kernel's SRSO alias check is false on every pass but
     /// the last.
     pub assertion_failures: Vec<String>,
+    /// [`EmptySections::listed`], for the next pass's forward references.
+    pub empty_sections: FxHashMap<Vec<u8>, (u64, u64)>,
 }
 
 /// The bytes and marks a pass's replay of the script's sections produced.

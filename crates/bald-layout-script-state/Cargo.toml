@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf = { path = "../bald-elf" }
 bald-error = { path = "../bald-error" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true

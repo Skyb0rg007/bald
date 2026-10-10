@@ -341,6 +341,7 @@ fn assign_addresses(
                     page,
                     separate_code: false,
                     load_headers: false,
+                    always_made: &[],
                 },
                 outsecs,
                 placements,
