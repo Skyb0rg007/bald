@@ -1184,7 +1184,8 @@ groups and no contributions of linker-made sections, and an incremental
 patch keeps the full link's. `/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP` and embedded
 `/NATVIS` are supported; as in lld-link, `/PDBSOURCEPATH` roots relative
 module, object and source names, in its own path style (POSIX when it
-starts with `/`, Windows otherwise); LLVM and native DIA read the injected sources. Name
+starts with `/`, Windows otherwise), keeping a `\\server` or `//server`
+network root; LLVM and native DIA read the injected sources. Name
 and address indexes support CDB symbol lookup, source breakpoints, locals and
 stacks. Application-level debugger parity is not yet validated (see
 [Windows validation](../scripts/windows-perf.md)).

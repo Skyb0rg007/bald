@@ -196,8 +196,24 @@ pub fn pdb_absolute_path(base: &str, path: &str) -> String {
     let windows = !base.starts_with('/');
     let separator = if windows { "\\" } else { "/" };
     let joined = format!("{base}/{path}");
-    let mut parts: Vec<&str> = Vec::new();
-    for part in joined.split(['/', '\\']) {
+    // A network root (`\\server`, `//server`) is one root component, as
+    // in LLVM's root_name: keep both its separators.
+    let is_separator = |b: u8| matches!(b, b'/' | b'\\');
+    let bytes = joined.as_bytes();
+    let unc = bytes.len() > 2
+        && is_separator(bytes[0])
+        && is_separator(bytes[1])
+        && !is_separator(bytes[2]);
+    let (server, rest) = if unc {
+        let end = joined[2..]
+            .find(['/', '\\'])
+            .map_or(joined.len(), |i| i + 2);
+        (&joined[2..end], &joined[end..])
+    } else {
+        ("", joined.as_str())
+    };
+    let mut parts: Vec<&str> = if unc { vec![""] } else { Vec::new() };
+    for part in rest.split(['/', '\\']) {
         if part == "." || (part.is_empty() && !parts.is_empty()) {
             continue;
         }
@@ -220,6 +236,9 @@ pub fn pdb_absolute_path(base: &str, path: &str) -> String {
     if parts.len() == 1 && (parts[0].is_empty() || parts[0].ends_with(':')) {
         out.push_str(separator);
     }
+    if unc {
+        out.insert_str(0, &format!("{separator}{separator}{server}"));
+    }
     out
 }
 
@@ -235,6 +254,13 @@ mod tests {
         assert_eq!(path("C:\\src", "D:\\abs.c"), "D:\\abs.c");
         assert_eq!(path("C:\\src", "/abs.c"), "/abs.c");
         assert_eq!(path("build", "a.c"), "build\\a.c");
+        assert_eq!(
+            path("\\\\srv\\share", "sub/m.obj"),
+            "\\\\srv\\share\\sub\\m.obj"
+        );
+        assert_eq!(path("\\\\srv\\share", "../../../a.c"), "\\\\srv\\a.c");
+        assert_eq!(path("//srv/share", "./m.c"), "//srv/share/m.c");
+        assert_eq!(path("\\\\srv", ".."), "\\\\srv\\");
     }
 
     use super::{find_mangle, kill_at};
