@@ -943,7 +943,9 @@ ones, from COFF objects, import libraries and static archives.
   objects.
 - lld-link-style links default to `/OPT:REF` unless `/DEBUG` is given, and
   to `/OPT:ICF` whenever REF is on, as lld-link and link.exe do; GNU-style
-  links default to neither, and `/INCREMENTAL` keeps both off.
+  links default to neither, and `/INCREMENTAL` keeps both off. As in
+  lld-link, `/OPT:ICF=N` is `/OPT:ICF`, and `/OPT:LBR`/`NOLBR` do nothing;
+  bald merges no string tails, so `/OPT:[NO]LLDTAILMERGE` does nothing either.
 - **Archives** (regular and thin) are extracted lazily by a reachability
   fixpoint, including roots from `.drectve` `/INCLUDE:` and transitive
   `/DEFAULTLIB:` (with ordered `/NODEFAULTLIB:` suppression).

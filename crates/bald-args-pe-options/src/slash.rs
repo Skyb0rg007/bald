@@ -94,20 +94,26 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
                     state.elf_layout.gc_sections = lower == "ref";
                     flags.explicit_ref = true;
                 }
-                "icf" | "safeicf" | "noicf" => {
-                    state.common.icf = match lower.as_str() {
-                        "icf" => IcfArg::All,
-                        "safeicf" => IcfArg::Safe,
-                        _ => IcfArg::default(),
+                // lld-link reads ICF=N (link.exe's iteration count) as ICF.
+                _ if lower == "icf" || lower.starts_with("icf=") => {
+                    state.common.icf = IcfArg::All;
+                    flags.explicit_icf = true;
+                }
+                "safeicf" | "noicf" => {
+                    state.common.icf = if lower == "safeicf" {
+                        IcfArg::Safe
+                    } else {
+                        IcfArg::default()
                     };
                     flags.explicit_icf = true;
                 }
-                // PE string tail merging is disabled.
-                "nolldtailmerge" => {}
+                // Bald merges no string tails, which only shrinks .rdata;
+                // lld-link ignores LBR.
+                "lldtailmerge" | "nolldtailmerge" | "lbr" | "nolbr" => {}
                 _ => {
                     let Some(level) = lower.strip_prefix("lldlto=") else {
                         bail!(
-                            "/OPT:{option} is not implemented for PE/COFF; supported values are REF, NOREF, ICF, SAFEICF, NOICF"
+                            "/OPT:{option} is not implemented for PE/COFF; supported values are REF, NOREF, ICF[=N], SAFEICF, NOICF, LLDLTO=N, [NO]LLDTAILMERGE and [NO]LBR"
                         );
                     };
                     anyhow::ensure!(

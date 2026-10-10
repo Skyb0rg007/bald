@@ -765,6 +765,13 @@ fn pe_opt_ref_icf_are_case_insensitive_and_last_option_wins() {
         ok(&["/OPT:SAFEICF", "--icf=none", "a.obj"]).common.icf,
         IcfArg::None
     );
+    for flag in ["/opt:icf=5", "/OPT:NOREF,ICF=2"] {
+        let argv = [flag, "/debug", "a.obj"];
+        assert_eq!(ok(&argv).common.icf, IcfArg::All, "{flag}");
+    }
+    let args = ok(&["/opt:lldtailmerge,nolldtailmerge,lbr,nolbr", "a.obj"]);
+    assert!(args.elf.layout.gc_sections);
+    assert_eq!(args.common.icf, IcfArg::All);
     assert!(p(&["/OPT:", "a.obj"]).is_err());
     assert!(p(&["/OPT:unknown", "a.obj"]).is_err());
 }
