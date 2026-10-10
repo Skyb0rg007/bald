@@ -159,7 +159,11 @@ impl<'a> TopParser for Parser<'a> {
                 format!("INCLUDE \"{path}\" is not supported here"),
             ));
         };
+        if self.st.include_depth >= 128 {
+            return Err(format!("maximum include depth exceeded while reading {path}").into());
+        }
         let text = load(path)?;
+        self.st.include_depth += 1;
         let mut sub = Parser {
             src: text.as_bytes(),
             pos: 0,
@@ -167,7 +171,7 @@ impl<'a> TopParser for Parser<'a> {
             load: self.load,
             include_eof: false,
         };
-        parse(&mut sub, acc)
+        let result = parse(&mut sub, acc)
             .and_then(|()| match sub.st.lex_error.take() {
                 Some(error) => Err(error),
                 None => Ok(()),
@@ -176,7 +180,9 @@ impl<'a> TopParser for Parser<'a> {
                 error
                     .at_if_missing(sub.pos)
                     .context(format_args!("in {path}"))
-            })
+            });
+        self.st.include_depth -= 1;
+        result
     }
 
     /// The text between a matching pair of braces, brace-counted, for the

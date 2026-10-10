@@ -42,3 +42,36 @@ fn comment_markers_in_quoted_names_are_literal() {
     let script = parse("INPUT(\"first/*literal*/.o\")").unwrap();
     assert_eq!(script.inputs[0].path, "first/*literal*/.o");
 }
+
+#[test]
+fn recursive_includes_are_bounded_before_exhausting_the_stack() {
+    let calls = std::cell::Cell::new(0);
+    let load = |_: &str| {
+        calls.set(calls.get() + 1);
+        if calls.get() > 128 {
+            return Err(bald_error::message(
+                bald_error::ErrorKind::MalformedInput,
+                "test loader limit",
+            ));
+        }
+        Ok("INCLUDE cycle.ld".to_string())
+    };
+    let error = parse_with("INCLUDE cycle.ld", Some(&load)).unwrap_err();
+    assert!(error.to_string().contains("maximum include depth"));
+    assert_eq!(calls.get(), 128);
+}
+
+#[test]
+fn include_budget_is_restored_between_sibling_includes() {
+    let calls = std::cell::Cell::new(0);
+    let load = |_: &str| {
+        calls.set(calls.get() + 1);
+        Ok("ENTRY(main)".to_string())
+    };
+    let script = "INCLUDE leaf.ld\n".repeat(256);
+    assert_eq!(
+        parse_with(&script, Some(&load)).unwrap().entry.as_deref(),
+        Some("main")
+    );
+    assert_eq!(calls.get(), 256);
+}
