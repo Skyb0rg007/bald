@@ -964,7 +964,8 @@ ones, from COFF objects, import libraries and static archives.
   stays zero (`--no-insert-timestamp`) for reproducible links. `--pdb=`
   with no name writes `<output>.pdb`. `--base-file FILE` writes the RVAs
   of `.reloc`'s entries as 64-bit words in address order (GNU ld also
-  lists debug sections' absolute relocations). `--compat-implib` is
+  lists debug sections' absolute relocations). `--base_file`, the spelling
+  GNU ld's `--help` shows, is rejected as GNU ld rejects it. `--compat-implib` is
   refused: its `___imp_` aliases need GNU ld's long-format import members.
 - **Direct linking to a DLL** (MinGW links only; lld-link mode refuses a
   `.dll` input as lld-link and link.exe do). A `.dll` named on the command

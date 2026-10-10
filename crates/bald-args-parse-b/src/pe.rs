@@ -216,6 +216,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         | "--force-exe-suffix"
         | "--thumb-entry"
         | "--warn-duplicate-exports" => bail!("{arg} is not implemented by bald's PE/COFF backend"),
+        // GNU ld's PE `--help` spells `--base-file` so, but GNU ld itself
+        // rejects this spelling as unrecognized; so does bald, by name.
+        s if s.split('=').next() == Some("--base_file") => {
+            bail!("{arg} is not an option: GNU ld documents it, but takes --base-file")
+        }
         _ => return Ok(false),
     }
     Ok(true)
