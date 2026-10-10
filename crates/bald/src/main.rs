@@ -35,8 +35,9 @@ fn main() {
 }
 
 fn run() -> Result<bald::Completion, CliFailure> {
-    // Read while this process has one thread: see `umask`.
-    #[cfg(unix)]
+    // Read while this process has one thread: see `umask`. Linux reads it
+    // from /proc, when first needed.
+    #[cfg(all(unix, not(target_os = "linux")))]
     bald_output_stage::umask();
     bald_memory_advice::clear_inherited_thp_disable();
     if let Err(error) = bald_gcc_lto_route::maybe_run_gcc_make_wrapper() {

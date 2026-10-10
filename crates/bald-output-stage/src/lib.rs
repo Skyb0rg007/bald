@@ -157,9 +157,9 @@ fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FileIdentity(pub u64, pub u64);
 
-/// The process's file mode creation mask, read once. `main` reads it before
-/// any thread starts: where no `/proc` reports it, reading it means setting
-/// it, which a thread creating a file meanwhile would see.
+/// The process's file mode creation mask, read once. Linux reports it in
+/// `/proc`; elsewhere reading it means setting it, which a thread creating
+/// a file meanwhile would see, so `main` reads it before any thread starts.
 #[cfg(unix)]
 pub fn umask() -> u32 {
     static UMASK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
