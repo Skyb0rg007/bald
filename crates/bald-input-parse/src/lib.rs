@@ -315,7 +315,7 @@ fn bad_section_header(name: &str, i: usize, shdr: &Shdr, names: usize) -> anyhow
             "{name}: section {i} name offset {offset} is outside the section-name string table"
         )
     } else {
-        anyhow::anyhow!("{name}: section {i} alignment {align} is invalid or too large")
+        anyhow::anyhow!("{name}: section {i} alignment {align} is too large or not a power of two")
     }
 }
 

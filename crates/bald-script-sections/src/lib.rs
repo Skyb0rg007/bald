@@ -137,7 +137,7 @@ fn literal_prefix(p: &Pattern) -> &[u8] {
     let text = p.text().as_bytes();
     let literal = text
         .iter()
-        .position(|b| matches!(b, b'*' | b'?' | b'['))
+        .position(|b| matches!(b, b'*' | b'?' | b'[' | b'\\'))
         .unwrap_or(text.len());
     &text[..literal]
 }
