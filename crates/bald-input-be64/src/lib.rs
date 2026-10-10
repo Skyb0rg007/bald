@@ -68,6 +68,15 @@ fn plan(name: &str, data: &[u8]) -> Result<Plan> {
     if data.len() < EHDR {
         bail!("{name}: file too small to be a 64-bit ELF file");
     }
+    if data[..4] != ELF_MAGIC || data[4] != ELFCLASS64 || data[5] != ELFDATA2MSB {
+        bail!("{name}: expected a big-endian ELF64 file");
+    }
+    if data[6] != 1 || u32::from_be_bytes(data[20..24].try_into().unwrap()) != 1 {
+        bail!("{name}: invalid ELF version");
+    }
+    if be16(data, 52) as usize != EHDR {
+        bail!("{name}: unexpected ELF64 header size");
+    }
     let machine = be16(data, 18);
     // Only machines bald links in this byte order (big-endian ppc64 is its
     // own target, ELFv1).
@@ -87,8 +96,8 @@ fn plan(name: &str, data: &[u8]) -> Result<Plan> {
     let shentsize = be16(data, 58) as usize;
     let mut shnum = be16(data, 60) as usize;
     let mut shstrndx = be16(data, 62) as usize;
-    if shoff == 0 {
-        bail!("{name}: no section header table");
+    if shoff < EHDR {
+        bail!("{name}: section header table is missing or overlaps the ELF header");
     }
     if shentsize != SHDR {
         bail!("{name}: unexpected section header size {shentsize}");
@@ -434,6 +443,9 @@ mod tests {
         };
         let mut d = vec![0u8; EHDR];
         d[..6].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 2]);
+        d[6] = 1;
+        put(&mut d, 20, 4, 1);
+        put(&mut d, 52, 2, EHDR as u64);
         put(&mut d, 16, 2, u64::from(e_type));
         put(&mut d, 18, 2, u64::from(EM_S390));
         let text = d.len();

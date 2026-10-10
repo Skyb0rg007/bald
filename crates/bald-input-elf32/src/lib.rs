@@ -64,7 +64,7 @@ pub fn transcode<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<&'link [u8]> {
-    if data[4] == ELFCLASS32 {
+    if data.get(4) == Some(&ELFCLASS32) {
         widen(storage, name, data, false)
     } else {
         bald_input_be64::transcode(storage, name, data)
@@ -78,7 +78,7 @@ pub fn transcode_summary<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<&'link [u8]> {
-    if data[4] == ELFCLASS32 {
+    if data.get(4) == Some(&ELFCLASS32) {
         widen(storage, name, data, true)
     } else {
         bald_input_be64::summary(storage, name, data)
@@ -132,6 +132,15 @@ fn widen_in<'link, const BE: bool>(
     if data.len() < EHDR32 {
         bail!("{name}: file too small to be a 32-bit ELF file");
     }
+    if data[..4] != ELF_MAGIC || data[4] != ELFCLASS32 {
+        bail!("{name}: expected a 32-bit ELF file");
+    }
+    if data[6] != EV_CURRENT || u32_at::<BE>(data, 20)? != u32::from(EV_CURRENT) {
+        bail!("{name}: invalid ELF version");
+    }
+    if u16_at::<BE>(data, 40)? as usize != EHDR32 {
+        bail!("{name}: unexpected ELF32 header size");
+    }
     if !BE && data[5] != ELFDATA2LSB {
         return Err(bald_error::unsupported(format!(
             "{name}: unknown ELF byte order {}",
@@ -171,8 +180,8 @@ fn widen_in<'link, const BE: bool>(
     let e_shentsize = u16_at::<BE>(data, 46)? as usize;
     let mut shnum = u16_at::<BE>(data, 48)? as usize;
     let mut shstrndx = u16_at::<BE>(data, 50)? as usize;
-    if e_shoff == 0 {
-        bail!("{name}: no section header table");
+    if e_shoff < EHDR32 {
+        bail!("{name}: section header table is missing or overlaps the ELF header");
     }
     if e_shentsize != SHDR32 {
         bail!("{name}: unexpected 32-bit section header size {e_shentsize}");
@@ -507,7 +516,9 @@ mod tests {
     #[test]
     fn rejects_huge_extended_section_count_before_allocating() {
         let mut data = vec![0u8; 52 + 40];
-        data[..6].copy_from_slice(b"\x7fELF\x01\x01");
+        data[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
+        data[20..24].copy_from_slice(&1u32.to_le_bytes());
+        data[40..42].copy_from_slice(&52u16.to_le_bytes());
         data[16..18].copy_from_slice(&ET_REL.to_le_bytes());
         data[18..20].copy_from_slice(&EM_386.to_le_bytes());
         data[32..36].copy_from_slice(&(52u32).to_le_bytes());
@@ -534,6 +545,9 @@ mod tests {
         let put = |d: &mut Vec<u8>, at: usize, width: usize, v: u64| {
             d[at..at + width].copy_from_slice(&v.to_be_bytes()[8 - width..]);
         };
+        d[6] = 1;
+        put(&mut d, 20, 4, 1);
+        put(&mut d, if class32 { 40 } else { 52 }, 2, ehdr as u64);
         let word = if class32 { 4 } else { 8 };
         put(&mut d, 16, 2, u64::from(ET_REL));
         // Symbol table: null + one symbol; relocation table: one record.
@@ -619,7 +633,9 @@ mod tests {
     #[test]
     fn large_section_alignment_does_not_expand_transcoded_storage() {
         let mut data = vec![0u8; 52 + 40];
-        data[..6].copy_from_slice(b"\x7fELF\x01\x01");
+        data[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
+        data[20..24].copy_from_slice(&1u32.to_le_bytes());
+        data[40..42].copy_from_slice(&52u16.to_le_bytes());
         data[16..18].copy_from_slice(&ET_REL.to_le_bytes());
         data[18..20].copy_from_slice(&EM_386.to_le_bytes());
         data[32..36].copy_from_slice(&(52u32).to_le_bytes());
