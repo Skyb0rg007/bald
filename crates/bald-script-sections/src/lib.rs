@@ -764,8 +764,10 @@ impl Sections {
 
     /// Where `*(COMMON)` puts allocated common symbols, if the script says.
     pub fn common_place(&self) -> Option<Place<'_>> {
-        for cmd in &self.commands {
-            if let Command::Output(os) = cmd {
+        for (ci, cmd) in self.commands.iter().enumerate() {
+            if let Command::Output(os) = cmd
+                && !self.dropped(ci)
+            {
                 for c in &os.body {
                     if let SecCommand::Input(spec) = c
                         && spec.common

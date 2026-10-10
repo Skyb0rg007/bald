@@ -1176,7 +1176,8 @@ fn common_blocks_follow_script_command_order() {
                  .storage ALIGN(32) : {{ BYTE(0x11); . = ALIGN(16); begin = .;\n\
                  *(COMMON) end = .; . += 3; after = .; BYTE(0x5a);\n\
                  *(.tail) tail_end = .; *(COMMON) repeat_end = .;\n\
-                 . = ALIGN(32); aligned = .; LONG(8); finish = .; }}\n\
+                 . = ALIGN(32); aligned = .; LONG(end - begin);\n\
+                 LONG(datum - begin); finish = .; }}\n\
                  }} {suffix}"
             ),
         );
@@ -1227,5 +1228,83 @@ fn common_only_script_sections_keep_their_boundary_symbols() {
             true,
             partial,
         );
+    }
+}
+
+#[test]
+fn common_placement_skips_dropped_script_descriptions() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "common-constraint.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.quad 1\n.comm datum,8,8\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "common-constraint.ld",
+        "SECTIONS { . = 0x400000; .text : { *(.text) }\n\
+         .bad : ONLY_IF_RO { *(.data) *(COMMON) }\n\
+         .storage : { *(.data) . = ALIGN(8); begin = .; *(COMMON) end = .; } }",
+    );
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        let output = t.path("common-constraint.out");
+        assert_success(
+            &std::process::Command::new(linker)
+                .arg("-T")
+                .arg(&script)
+                .arg("-o")
+                .arg(&output)
+                .arg(&object)
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(sym(&output, "datum"), sym(&output, "begin"));
+        assert_eq!(sym(&output, "end") - sym(&output, "begin"), 8);
+        assert!(!section_table(&output).iter().any(|s| s.0 == ".bad"));
+    }
+}
+
+#[test]
+fn partial_script_data_commands_read_script_and_object_symbols() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "partial-data.s",
+        ".data\n.long 0x1234\n.globl item\nitem: .long 0x5678\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "partial-data.ld",
+        "SECTIONS { absolute = 0x12345678; .storage 0x2000 : {\n\
+         begin = .; *(.data) end = .; LONG(end - begin); LONG(item - begin);\n\
+         QUAD(ABSOLUTE(item)); LONG(absolute); LONG(. - begin); } }",
+    );
+    let mut expected = None;
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        let output = t.path("partial-data.out");
+        assert_success(
+            &std::process::Command::new(linker)
+                .arg("-r")
+                .arg("-T")
+                .arg(&script)
+                .arg("-o")
+                .arg(&output)
+                .arg(&object)
+                .output()
+                .unwrap(),
+        );
+        let bytes = contents(&output, ".storage");
+        if let Some(previous) = &expected {
+            assert_eq!(&bytes, previous);
+        }
+        expected = Some(bytes);
     }
 }

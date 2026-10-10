@@ -289,22 +289,6 @@ pub fn data_writes(
     Ok(out)
 }
 
-/// `data_writes` where no symbol has a value — a relocatable link — so the
-/// data commands can only be constants.
-pub fn symbol_free_data_writes(
-    sc: &Sections,
-    outsecs: &[OutputSection],
-    sites: &[ScriptDataSite],
-    page: u64,
-) -> Result<Vec<ScriptWrite>> {
-    let (values, sections, objects) = Default::default();
-    let symbols = ScriptSymbols {
-        values: &values,
-        sections: &sections,
-    };
-    data_writes(sc, outsecs, symbols, &objects, sites, page, 0)
-}
-
 /// A region that has been spent past its LENGTH is an error where the
 /// script wrote it, not an overlap discovered when the image is flashed.
 pub fn region_fits(r: &Region, section: &[u8]) -> Result<()> {
@@ -339,18 +323,24 @@ pub fn congruent(min: u64, addr: u64, page: u64) -> u64 {
 
 /// A script's `BYTE`-family data and `=fill`/`FILL` padding, which GNU ld
 /// writes into a relocatable output as it does into an executable. The
-/// values cannot name symbols here: nothing has an address to give them.
+/// values use the script walk's final symbols and input-section offsets.
 /// `starts` holds each output section's file offset; `target` is the page
 /// size and whether the target is big-endian.
 pub fn write_relocatable_bytes(
     sc: &Sections,
     outsecs: &[OutputSection],
+    (symbols, objects): (Option<ScriptSymbols<'_>>, &FxHashMap<Vec<u8>, ObjSym>),
     (sites, fills): (&[ScriptDataSite], &[ScriptWrite]),
     starts: &[u64],
     (page, big_endian): (u64, bool),
     out: &mut [u8],
 ) -> Result<()> {
-    let data = symbol_free_data_writes(sc, outsecs, sites, page)?;
+    let (values, sections) = Default::default();
+    let symbols = symbols.unwrap_or(ScriptSymbols {
+        values: &values,
+        sections: &sections,
+    });
+    let data = data_writes(sc, outsecs, symbols, objects, sites, page, 0)?;
     for write in fills.iter().chain(&data) {
         let index = write.out_sec.index();
         if outsecs.get(index).is_none_or(OutputSection::is_nobits) || write.plen == 0 {

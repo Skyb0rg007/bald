@@ -873,9 +873,19 @@ pub fn write<'link>(
     let (mut file, mut output) = create_output(&output, layout.tables.total)?;
     copy_section_contents(files, bin, &layout, arch, &mut output)?;
     if let Some(sc) = script {
+        let mut objects =
+            bald_layout_script_state::object_symbols(Some(sc), resolution, files, &bin.placements);
+        bald_layout_script_state::add_common_symbols(
+            Some(sc),
+            resolution,
+            bin.common_sec,
+            &bin.common_offsets,
+            &mut objects,
+        );
         bald_layout_script_output::write_relocatable_bytes(
             sc,
             &bin.outsecs.secs,
+            (symbols, &objects),
             (&bin.script_data, &bin.script_fills),
             &layout.sections,
             (arch.default_max_page_size(), arch.big_endian()),
