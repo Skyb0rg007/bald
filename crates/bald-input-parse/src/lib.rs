@@ -245,6 +245,7 @@ fn scan_sections<'link>(
         // would make a terabyte-scale output out of a tiny object.
         if shdr.sh_name as usize >= headers.shstrtab.len()
             || shdr.sh_addralign > u64::from(u32::MAX)
+            || shdr.sh_addralign & shdr.sh_addralign.wrapping_sub(1) != 0
         {
             return Err(bad_section_header(name, i, shdr, headers.shstrtab.len()));
         }
@@ -314,7 +315,7 @@ fn bad_section_header(name: &str, i: usize, shdr: &Shdr, names: usize) -> anyhow
             "{name}: section {i} name offset {offset} is outside the section-name string table"
         )
     } else {
-        anyhow::anyhow!("{name}: section {i} alignment {align} is too large")
+        anyhow::anyhow!("{name}: section {i} alignment {align} is invalid or too large")
     }
 }
 

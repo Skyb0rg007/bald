@@ -12,9 +12,15 @@ pub fn decompress_section<'link>(
     shdr: &Shdr,
     legacy_zdebug: bool,
 ) -> Result<(&'link [u8], u64)> {
+    if shdr.sh_type == SHT_NOBITS {
+        bail!("NOBITS sections cannot be compressed");
+    }
     let (ch_type, size, align, stream) = if shdr.sh_flags & SHF_COMPRESSED != 0 {
         let header = bald_binary_read::FixedRecord::<24>::at(raw, 0)
             .context("truncated compression header")?;
+        if header.u32_le::<4>() != 0 {
+            bail!("nonzero reserved compression-header field");
+        }
         (
             header.u32_le::<0>(),
             header.u64_le::<8>(),
@@ -35,6 +41,9 @@ pub fn decompress_section<'link>(
             &raw[12..],
         )
     };
+    if align > u64::from(u32::MAX) || (align != 0 && !align.is_power_of_two()) {
+        bail!("invalid decompressed section alignment {align}");
+    }
     let bytes = inflate(ch_type, size, stream)?;
     Ok((storage.retain(bytes), align))
 }
@@ -51,6 +60,9 @@ pub fn inflate(ch_type: u32, size: u64, stream: &[u8]) -> Result<Vec<u8>> {
                 .map_err(|e| anyhow!("zlib: {e}"))?
         }
         ELFCOMPRESS_ZSTD => {
+            if stream.is_empty() {
+                bail!("missing zstd frame");
+            }
             use std::io::Read;
             let mut out = Vec::new();
             // A stream may hold several frames (a parallel compressor writes
