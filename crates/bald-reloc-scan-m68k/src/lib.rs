@@ -15,7 +15,7 @@ use bald_elf_m68k::{
 };
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::{GotEntry, ImportKind};
+use bald_layout_types::GotEntry;
 use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, Ifunc, RelocScan, Site, scan_eh_frame, scan_file};
@@ -98,15 +98,14 @@ impl RelocScan for M68k {
         let shared = s.shared();
         match op {
             // A word-sized address: RELATIVE in a PIC image, symbolic for
-            // an import, or — in a position-dependent executable, which
-            // can supply the address itself — a canonical PLT or a copy
-            // relocation (mold's absrel table).
+            // an import, or — in a position-dependent executable's
+            // read-only data, which no dynamic relocation may write — a
+            // canonical PLT or a copy relocation.
             Op::Abs if width == 4 => {
-                if let Some(g) = s.dso().filter(|_| !self.pic) {
-                    out.import(g, ImportKind::Direct);
-                    out.import(g, ImportKind::AbsRef);
-                } else {
+                if self.pic {
                     out.absolute_word(s);
+                } else {
+                    out.absolute_word_or_canonical(s);
                 }
             }
             Op::Abs => out.absolute_field(s, self.pic, rtype_name)?,

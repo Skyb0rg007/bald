@@ -1,6 +1,5 @@
 mod aliases;
 mod dynsym;
-mod imports;
 
 use bald_layout_dyn_strings::{base, strings, versions};
 
@@ -34,6 +33,8 @@ pub struct DynInfoOptions<'a> {
     pub filter: &'a [String],
     pub auxiliary: &'a [String],
     pub version_script: Option<&'a bald_version_script::VersionScript>,
+    /// Where warnings go; None reports none.
+    pub diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
 }
 
 pub struct DynInfoRequest<'a> {
@@ -77,14 +78,15 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         effective_dynamic,
     } = selection;
     let dynsym_undef_overrides = base::undef_overrides(resolution, &effective_dynamic);
-    let mut imports = imports::classify(
+    let mut imports = bald_layout_dyn_imports::classify(
         files,
         dsos,
         resolution,
-        imports::ImportPolicy {
+        bald_layout_dyn_imports::ImportPolicy {
             arch: options.arch,
             shared: options.shared,
             pie: options.pie,
+            diagnostics: options.diagnostics,
         },
         import_flags,
         import_order,

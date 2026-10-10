@@ -148,6 +148,7 @@ where
             filter: opts.dynamic.filter,
             auxiliary: opts.dynamic.auxiliary,
             version_script: opts.symbols.version_script,
+            diagnostics: None,
         },
         output: bald_layout_dyn::DynamicOutputOptions {
             arch: opts.target.arch,

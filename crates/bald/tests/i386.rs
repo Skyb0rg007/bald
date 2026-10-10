@@ -1407,6 +1407,19 @@ int main(void) {
     )
     .expect("cc -m32");
     assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "1\n");
+    // A PIE that also calls it has a PLT entry for it, which is not its
+    // address: the word holds only its addend (REL), for the loader.
+    let exe = driver_with_bald(
+        &t,
+        "gcc",
+        "protcall.c",
+        "#include <stdio.h>\nint pfun(void); void *lib_addr(void);\nvoid *ptr = (void *)pfun;\n\
+         int main(void) { printf(\"%d %d\\n\", ptr == lib_addr(), pfun()); return 0; }\n",
+        &["-O1", "-pie", "-fPIE"],
+        &[&lib],
+    )
+    .expect("cc -m32");
+    assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "1 42\n");
 }
 
 /// A C++ throw finds its handler only if the unwinder can call the

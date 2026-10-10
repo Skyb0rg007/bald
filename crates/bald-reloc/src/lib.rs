@@ -52,7 +52,13 @@ pub fn canonical_plts(
 /// Targets on which an executable's PLT entry is its function's address
 /// only when canonical (ppc64's never are).
 pub fn plain_plts(arch: Arch) -> bool {
-    matches!(arch, Arch::Ppc32 | Arch::X86_64) || arch.is_aarch64() || arch.is_riscv()
+    matches!(
+        arch,
+        Arch::Ppc32 | Arch::X86_64 | Arch::X86 | Arch::S390x | Arch::Sparc64 | Arch::M68k
+    ) || arch.is_aarch64()
+        || arch.is_riscv()
+        || arch.is_arm()
+        || arch.is_sh4()
 }
 
 /// Build the per-global flag array used by relocation scanning.

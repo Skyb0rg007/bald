@@ -3,6 +3,7 @@
 
 use crate::Site;
 use anyhow::Result;
+use bald_elf::SHF_WRITE;
 use bald_input_types::{GlobalId, SectionRelocationId};
 use bald_layout_types::{GotEntry, GotTarget, ImportKind};
 use bald_reloc_scan::{ScanResult, TlsForm, pic_error, tls_form};
@@ -135,6 +136,23 @@ impl Demands {
     #[inline(always)]
     pub fn absolute_word(&mut self, site: &Site<'_>) {
         self.import_if(site.interposable(), ImportKind::AbsRef);
+    }
+
+    /// `absolute_word`, in an executable that may also give an import a
+    /// canonical PLT entry or a copy: a word in writable data stays a
+    /// symbolic dynamic relocation, as in lld and GNU ld (so a pointer to a
+    /// library's protected function equals the library's own), while one
+    /// in read-only data, where no dynamic relocation may write, needs the
+    /// import's canonical address (Direct).
+    #[inline(always)]
+    pub fn absolute_word_or_canonical(&mut self, site: &Site<'_>) {
+        self.absolute_word(site);
+        if !site.shared()
+            && let Some(g) = site.dso()
+            && site.cx.obj.sections[site.shndx].sh_flags & SHF_WRITE == 0
+        {
+            self.import(g, ImportKind::Direct);
+        }
     }
 
     /// A symbol's size in allocated data: a link-time constant, unless the

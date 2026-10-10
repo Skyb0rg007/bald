@@ -869,6 +869,7 @@ fn prepare<'link>(
     );
     let mut bin = bin_res?;
     dynamic_options.output.ibt_plt |= bin.metadata.landing_pads;
+    dynamic_options.info.diagnostics = Some(diagnostics);
     let shape_pre = Some(scan_res?);
     // Dynamic-shape construction, .eh_frame reconstruction and the jump-site
     // scan share no mutable state: the first appends output sections, while

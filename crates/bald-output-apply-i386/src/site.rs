@@ -73,7 +73,7 @@ pub fn apply_site(
         let global = (sym_idx >= obj.first_global).then(|| {
             resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global]
         });
-        layout.symbolic_word(obj, resolution, job, global, site.symbol)
+        layout.symbolic_word(obj, resolution, job, global)
     };
     let symbol = if symbolic {
         0

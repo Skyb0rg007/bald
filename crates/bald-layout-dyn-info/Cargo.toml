@@ -6,11 +6,12 @@ edition.workspace = true
 [dependencies]
 bald-layout-dyn-strings = { path = "../bald-layout-dyn-strings" }
 bald-layout-dyn-copies = { path = "../bald-layout-dyn-copies" }
+bald-layout-dyn-imports = { path = "../bald-layout-dyn-imports" }
 bald-layout-dyn-gnu-order = { path = "../bald-layout-dyn-gnu-order" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf = { path = "../bald-elf" }

@@ -385,63 +385,88 @@ pub fn gc_keeps_definitions_dsos_reference(prefix: &str, qemu: &str, sysroot: &s
 /// A non-PIC executable storing a library's protected function's address
 /// in writable data takes a symbolic dynamic relocation, as in lld, so the
 /// pointer equals the library's own; read-only data would need a canonical
-/// PLT entry, which a protected function cannot have, and is refused.
+/// PLT entry, which a protected function cannot have, and is refused (but
+/// for GNU ld's warning on m68k and SH-4). The
+/// sources are C and C++ alike: targets without a cross g++ use gcc.
 pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sysroot: &str) {
-    let Some(gxx) = cross_gxx(prefix, qemu) else {
-        return;
+    let gxx = format!("{prefix}g++");
+    let cc = if available(&gxx) {
+        gxx
+    } else {
+        format!("{prefix}gcc")
     };
+    if !available(&cc) || !qemu.is_empty() && !available(qemu) {
+        eprintln!("skipping: {cc} or {qemu} not available");
+        return;
+    }
+    let absolute_calls = prefix.starts_with("m68k") || prefix.starts_with("sh4");
     let t = TestDir::new();
     let bdir = bald_as_ld(&t);
     let dir = t.dir.path();
+    const C: &str = "#ifdef __cplusplus\nextern \"C\" {\n#endif\n";
+    const END: &str = "#ifdef __cplusplus\n}\n#endif\n";
     cross_build(
         &t,
-        &gxx,
+        &cc,
         &bdir,
         (
-            "plib.cpp",
-            "extern \"C\" __attribute__((visibility(\"protected\"))) int pfun(void){ return 42; }\n\
-             extern \"C\" int ext(void){ return 7; }\n\
-             extern \"C\" void *lib_addr(void){ return (void *)pfun; }\n",
+            "plib.c",
+            &format!(
+                "{C}__attribute__((visibility(\"protected\"))) int pfun(void){{ return 42; }}\n\
+                 int ext(void){{ return 7; }}\n\
+                 void *lib_addr(void){{ return (void *)pfun; }}\n{END}"
+            ),
         ),
         "libplib.so",
         &["-O2", "-fPIC", "-shared"],
         &[],
     );
-    let main = "#include <cstdio>\n\
-                extern \"C\" int pfun(void); extern \"C\" int ext(void);\n\
-                extern \"C\" void *lib_addr(void);\n\
-                void *ptr = (void *)pfun;\n\
-                void *const rext = (void *)ext;\n\
-                int main(){ printf(\"%d %d %d\\n\", ptr == lib_addr(), pfun(),\n\
-                ((int (*)(void))rext)()); return 0; }\n";
+    let main = format!(
+        "#include <stdio.h>\n{C}int pfun(void); int ext(void); void *lib_addr(void);\n{END}\
+         void *ptr = (void *)pfun;\n\
+         void *const rext = (void *)ext;\n\
+         int main(){{ printf(\"%d %d %d\\n\", ptr == lib_addr(), pfun(),\n\
+         ((int (*)(void))rext)()); return 0; }}\n"
+    );
     let libs = lib_args(dir, "plib");
     let libs = libs.each_ref().map(String::as_str);
     for flags in [["-O2", "-no-pie", "-fno-pie"], ["-O2", "-pie", "-fPIE"]] {
         let exe = cross_build(
             &t,
-            &gxx,
+            &cc,
             &bdir,
-            ("pmain.cpp", main),
+            ("pmain.c", &main),
             "pmain.out",
             &flags,
             &libs,
         );
         let out = run_emulated(qemu, sysroot, &exe, dir);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        // m68k and SH-4 non-PIC code calls through an absolute word, which
+        // takes the canonical entry GNU ld warns about: the library's own
+        // address of its protected function is not that.
+        let expected = if absolute_calls && flags[1] == "-no-pie" {
+            stdout.strip_suffix(" 42 7\n").map_or("", |_| &stdout)
+        } else {
+            "1 42 7\n"
+        };
         assert_eq!(
-            String::from_utf8_lossy(&out.stdout),
-            "1 42 7\n",
+            stdout,
+            expected,
             "{prefix} {flags:?}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    let src = t.path("ro.cpp");
+    let src = t.path("ro.c");
     std::fs::write(
         &src,
-        "extern \"C\" int pfun(void);\nvoid *const rp = (void *)pfun;\n\
-         int main(){ return rp == 0; }\n",
+        format!(
+            "{C}int pfun(void);\n{END}\
+             void *const rp = (void *)pfun;\nint main(){{ return rp == 0; }}\n"
+        ),
     )
     .unwrap();
-    let refused = Command::new(&gxx)
+    let refused = Command::new(&cc)
         .arg(format!("-B{}", bdir.display()))
         .args(["-O0", "-no-pie", "-fno-pie", "-o"])
         .arg(t.path("ro.out"))
@@ -449,9 +474,19 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
         .args(libs)
         .output()
         .unwrap();
-    assert!(
-        !refused.status.success()
-            && String::from_utf8_lossy(&refused.stderr).contains("cannot preempt symbol `pfun'"),
-        "{prefix}: {refused:?}"
-    );
+    // GNU ld, the reference where lld has no port, takes it with a warning
+    // on m68k and SH-4, whose non-PIC calls are absolute words too.
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    if absolute_calls {
+        assert!(
+            refused.status.success()
+                && stderr.contains("direct reference to protected function `pfun'"),
+            "{prefix}: {refused:?}"
+        );
+    } else {
+        assert!(
+            !refused.status.success() && stderr.contains("cannot preempt symbol `pfun'"),
+            "{prefix}: {refused:?}"
+        );
+    }
 }

@@ -25,6 +25,23 @@ const RISCV64: Target = [
     "qemu-riscv64-static",
     "/usr/riscv64-linux-gnu",
 ];
+const ARM: Target = [
+    "arm-linux-gnueabihf-",
+    "qemu-arm-static",
+    "/usr/arm-linux-gnueabihf",
+];
+const S390X: Target = [
+    "s390x-linux-gnu-",
+    "qemu-s390x-static",
+    "/usr/s390x-linux-gnu",
+];
+const SPARC64: Target = [
+    "sparc64-linux-gnu-",
+    "qemu-sparc64-static",
+    "/usr/sparc64-linux-gnu",
+];
+const M68K: Target = ["m68k-linux-gnu-", "qemu-m68k-static", "/usr/m68k-linux-gnu"];
+const SH4: Target = ["sh4-linux-gnu-", "qemu-sh4-static", "/usr/sh4-linux-gnu"];
 
 fn on(target: Target, scenario: fn(&str, &str, &str)) {
     if !x86_64_host() {
@@ -196,4 +213,11 @@ fn protected_function_pointer_in_writable_data_aarch64() {
 #[test]
 fn protected_function_pointer_in_writable_data_riscv64() {
     on(RISCV64, protected_function_pointer_in_writable_data);
+}
+
+#[test]
+fn protected_function_pointer_in_writable_data_other_targets() {
+    for target in [ARM, S390X, SPARC64, M68K, SH4] {
+        on(target, protected_function_pointer_in_writable_data);
+    }
 }

@@ -87,7 +87,7 @@ impl RelocScan for S390x {
         let shared = s.shared();
         let pic = shared || self.pie;
         match rtype {
-            R_390_64 => out.absolute_word(s),
+            R_390_64 => out.absolute_word_or_canonical(s),
             R_390_8 | R_390_12 | R_390_16 | R_390_20 | R_390_32 => {
                 out.absolute_field(s, pic, rtype_name)?;
             }

@@ -1,3 +1,6 @@
+//! How an executable or shared library binds each symbol it imports: a
+//! PLT entry, a GOT slot, a copy relocation or a symbolic word.
+
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -8,7 +11,7 @@ use bald_layout_dyn_select::{EffectiveDynamic, RefFlags};
 use bald_layout_types::{CopyRelocation, GlobalSet, PltSlotId};
 use bald_resolve_types::{Definition, Resolution};
 
-use crate::base::dynamic_metadata;
+use bald_layout_dyn_strings::base::dynamic_metadata;
 
 struct ImportCandidate<'a> {
     name: &'a [u8],
@@ -18,13 +21,14 @@ struct ImportCandidate<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct ImportPolicy {
+pub struct ImportPolicy<'a> {
     pub arch: Arch,
     pub shared: bool,
     pub pie: bool,
+    pub diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
 }
 
-pub(super) struct ClassifiedImports {
+pub struct ClassifiedImports {
     pub plt_syms: Vec<GlobalId>,
     pub plt_map: FxHashMap<GlobalId, PltSlotId>,
     pub canonical_plts: GlobalSet,
@@ -48,11 +52,11 @@ enum Slot {
     AbsImport,
 }
 
-pub(super) fn classify(
+pub fn classify(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
-    policy: ImportPolicy,
+    policy: ImportPolicy<'_>,
     import_flags: &bald_layout_dyn_select::ImportFlags,
     import_order: &[GlobalId],
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
@@ -141,8 +145,8 @@ pub(super) fn classify(
                         dsos,
                         resolution,
                         effective,
-                        global_index,
-                        flags,
+                        (global_index, flags),
+                        policy,
                     )?,
                     slot => slot,
                 }
@@ -218,13 +222,15 @@ pub(super) fn classify(
 /// A canonical PLT entry gives a function its process-wide address, which
 /// a library binding the function locally (STV_PROTECTED) would not use:
 /// an address taken that way is refused, as by lld ("cannot preempt
-/// symbol") and GNU ld; a RISC-V call alone takes an ordinary entry.
+/// symbol") and GNU ld; a RISC-V call alone takes an ordinary entry. On
+/// m68k and SH-4, which lld lacks, non-PIC code calls through an absolute
+/// address too, which GNU ld accepts with a warning, and so does this.
 fn canonical_unless_protected(
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
-    global_index: GlobalId,
-    flags: RefFlags,
+    (global_index, flags): (GlobalId, RefFlags),
+    policy: ImportPolicy<'_>,
 ) -> Result<Slot> {
     let name = resolution.globals[global_index.index()].name;
     let Some(dso) = dynamic_metadata(global_index, resolution, effective)
@@ -236,6 +242,16 @@ fn canonical_unless_protected(
     };
     if !flags.abs_ref() {
         return Ok(Slot::Plt { canonical: false });
+    }
+    if policy.arch == Arch::M68k || policy.arch.is_sh4() {
+        if let Some(diagnostics) = policy.diagnostics {
+            diagnostics.warn(format_args!(
+                "direct reference to protected function `{}' in `{}' may break pointer equality",
+                String::from_utf8_lossy(name),
+                dso.name
+            ));
+        }
+        return Ok(Slot::Plt { canonical: true });
     }
     bail!(
         "cannot preempt symbol `{}': non-PIC code takes the address of a protected function \
@@ -290,7 +306,7 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
         })
     } else if !candidate.flags.direct()
         && (matches!(arch, Arch::X86_64 | Arch::X86)
-            || (arch.is_aarch64() || arch.is_riscv()) && candidate.flags.abs_ref())
+            || symbolic_writable_words(arch) && candidate.flags.abs_ref())
     {
         // GNU ld's x86 rule, and lld's on every target: a pointer in
         // writable data is no reason for a canonical stub (that would break
@@ -298,8 +314,8 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
         // locally); it stays a symbolic dynamic relocation, and a call gets
         // an ordinary PLT entry. An i386 PIE's every absolute word is one of
         // these: its PLT entries jump through %ebx, which only its own PIC
-        // callers set up. The AArch64 and RISC-V scanners record a read-only
-        // site as Direct too, which keeps its canonical stub.
+        // callers set up. The other scanners record a read-only site as
+        // Direct too, which keeps its canonical stub.
         Ok(if candidate.flags.plt_call() {
             Slot::Plt { canonical: false }
         } else {
@@ -312,4 +328,15 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
             canonical: candidate.flags.abs_ref() || arch.is_riscv(),
         })
     }
+}
+
+/// Targets whose scanners mark an executable's word in read-only data as
+/// Direct, so a reference that is only AbsRef sits in writable data
+/// (bald_reloc::plain_plts names the same set, with ppc32).
+fn symbolic_writable_words(arch: Arch) -> bool {
+    matches!(arch, Arch::S390x | Arch::Sparc64 | Arch::M68k)
+        || arch.is_aarch64()
+        || arch.is_riscv()
+        || arch.is_arm()
+        || arch.is_sh4()
 }

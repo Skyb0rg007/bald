@@ -142,7 +142,7 @@ impl RelocScan for Sparc64 {
         let shared = s.shared();
         let pic = shared || self.pie;
         match rtype {
-            R_SPARC_64 | R_SPARC_UA64 => out.absolute_word(s),
+            R_SPARC_64 | R_SPARC_UA64 => out.absolute_word_or_canonical(s),
             // Narrower absolute fields and the pieces `sethi`/`or`
             // sequences build an address from.
             R_SPARC_8 | R_SPARC_5 | R_SPARC_6 | R_SPARC_7 | R_SPARC_10 | R_SPARC_11

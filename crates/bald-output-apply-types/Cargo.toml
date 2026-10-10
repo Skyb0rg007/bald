@@ -8,6 +8,7 @@ bald-args-elf = { path = "../bald-args-elf" }
 anyhow.workspace = true
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-reloc = { path = "../bald-reloc" }
+bald-reloc-scan = { path = "../bald-reloc-scan" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-veneer-routes = { path = "../bald-veneer-routes" }
 bald-layout-placement = { path = "../bald-layout-placement" }

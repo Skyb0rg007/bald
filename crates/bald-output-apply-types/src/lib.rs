@@ -373,7 +373,6 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         resolution: &Resolution<'_>,
         job: &Job,
         global: Option<GlobalId>,
-        symbol: i64,
     ) -> bool {
         obj.sections[job.section.section().index()].sh_flags & bald_elf::SHF_ALLOC != 0
             && global
@@ -383,7 +382,9 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                         || matches!(
                             resolution.globals[global.index()].def,
                             bald_resolve_types::Definition::Dynamic { .. }
-                        ) && (dynamic.shared || symbol == 0)
+                        ) && (dynamic.shared
+                            || self.global_flags[global.index()] & bald_reloc_scan::GF_BASE_REL
+                                == 0)
                 })
     }
 

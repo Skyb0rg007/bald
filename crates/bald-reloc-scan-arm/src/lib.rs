@@ -78,8 +78,9 @@ impl RelocScan for Arm {
         let shared = s.shared();
         match rtype {
             // Bound by the loader, as aarch64's ABS64: no copy and no
-            // canonical PLT for a word it can simply fill in.
-            R_ARM_ABS32 | R_ARM_TARGET1 => out.absolute_word(s),
+            // canonical PLT for a word it can simply fill in, unless an
+            // executable's read-only data holds it.
+            R_ARM_ABS32 | R_ARM_TARGET1 => out.absolute_word_or_canonical(s),
             // A symbol's address built in registers: no dynamic relocation
             // can patch a MOVW/MOVT pair.
             R_ARM_MOVW_ABS_NC | R_ARM_MOVT_ABS | R_ARM_THM_MOVW_ABS_NC | R_ARM_THM_MOVT_ABS => {

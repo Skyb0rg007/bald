@@ -260,8 +260,8 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         });
     let place_symbol =
         sym_idx < obj.first_global && obj.symbols[sym_idx].sym_type() != bald_elf::STT_FUNC;
-    let symbolic = rtype == bald_elf::R_ARM_ABS32
-        && layout.symbolic_word(obj, resolution, job, global, symbol);
+    let symbolic =
+        rtype == bald_elf::R_ARM_ABS32 && layout.symbolic_word(obj, resolution, job, global);
     let thumb_target = !plt_entry
         && branch::target_is_thumb(branch::is_thumb_reloc(rtype), s as u64, place_symbol);
     bald_output_apply_arm::apply::<BE>(

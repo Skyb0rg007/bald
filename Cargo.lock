@@ -2658,19 +2658,38 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-layout-dyn-info"
+name = "bald-layout-dyn-imports"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-elf",
- "bald-arithmetic",
+ "bald-args-diagnostics",
  "bald-dynamic",
  "bald-elf",
  "bald-error",
  "bald-input-types",
+ "bald-layout-dyn-select",
+ "bald-layout-dyn-strings",
+ "bald-layout-types",
+ "bald-resolve-types",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-dyn-info"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-args-elf",
+ "bald-arithmetic",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-input-types",
  "bald-layout-dyn-common",
  "bald-layout-dyn-copies",
  "bald-layout-dyn-gnu-order",
+ "bald-layout-dyn-imports",
  "bald-layout-dyn-select",
  "bald-layout-dyn-strings",
  "bald-layout-script-types",
@@ -4827,6 +4846,7 @@ dependencies = [
  "bald-layout-types",
  "bald-parallel-write",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-resolve-types",
  "bald-veneer-routes",
  "rustc-hash",
