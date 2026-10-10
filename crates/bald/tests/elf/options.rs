@@ -87,6 +87,13 @@ fn cli_errors_expose_stable_categories() {
             OsStr::new("-o"),
             output.as_os_str(),
         ]),
+        "invalid-invocation",
+    );
+
+    let target = t.path("target.ld");
+    std::fs::write(&target, "TARGET(binary)\n").unwrap();
+    category(
+        &run(&[OsStr::new("-T"), target.as_os_str()]),
         "unsupported-feature",
     );
 
