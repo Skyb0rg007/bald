@@ -8,6 +8,23 @@ pub struct Library {
     pub clang: Option<PathBuf>,
 }
 
+/// Prefer the SDK selected during the source build, then search PATH. Explicit
+/// CLI libraries and packaged backends are handled before calling this.
+pub fn find_default(
+    paths: &OsStr,
+    direct_names: &[&str],
+    mut is_file: impl FnMut(&Path) -> bool,
+    resolve_clang: impl FnMut(&Path) -> Option<PathBuf>,
+) -> Option<Library> {
+    // Probe even a missing SDK through the driver's recorder so installing or
+    // removing it cannot leave an incremental link using stale discovery.
+    let path = bald_lto_built::builtin::library_path();
+    if is_file(&path) {
+        return Some(Library { path, clang: None });
+    }
+    find(paths, direct_names, is_file, resolve_clang)
+}
+
 /// Search each PATH entry before moving to the next. Direct library names are
 /// format policy; resolved clang locations use the established common order.
 pub fn find(

@@ -7,8 +7,12 @@ use std::path::{Path, PathBuf};
 /// Where the toolchain's `libLTO.dylib` lives, when the driver did not say.
 ///
 /// clang passes `-lto_library` on every link it drives, so this is only for a
-/// linker invoked directly. `xcrun -f clang` locates the active toolchain.
+/// linker invoked directly. Prefer Cargo's installed build SDK; otherwise
+/// `xcrun -f clang` locates the active toolchain.
 pub fn default_lto_library() -> Option<PathBuf> {
+    if let Some(path) = bald_lto_built::builtin::library() {
+        return Some(path);
+    }
     let out = std::process::Command::new("xcrun")
         .args(["-f", "clang"])
         .output()

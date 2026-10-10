@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-lto-built = { path = "../bald-lto-built" }
 bald-macho-read = { path = "../bald-macho-read" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }

@@ -1239,7 +1239,9 @@ and data exports, rebasing).
 - Clang bitcode links on PE x64/ARM64 and Mach-O, including lazy regular and
   thin archives, mixed native objects, exports, compiler-requested libraries
   and CodeView debug info. MSVC `/GL` objects are not LLVM bitcode.
-- PE finds the compiler's libLTO beside tools on `PATH`; `--lto-library PATH`
+- PE and direct Mach-O links default to the installed libLTO selected by
+  `cargo build`. PE falls back to the compiler's libLTO beside tools on `PATH`
+  if that SDK is no longer installed; `--lto-library PATH`
   selects it (and selects PE). For bitcode-only PE links, use `/MACHINE:x64`
   or `/MACHINE:arm64`.
 - ThinLTO compiles modules in parallel and honors `--threads=N`. Object
@@ -1258,13 +1260,16 @@ and data exports, rebasing).
   `--lto-O3` (`-lto-O0`…`-lto-O3` on Mach-O, `/OPT:LLDLTO=N` on PE). ThinLTO
   caches are namespaced by backend arguments. ELF uses `--plugin-opt`
   instead.
-- **LTO helper.** Mach-O and PE need the matching LLVM shared helper:
+- **LTO helper.** `cargo build` compiles and embeds the matching LLVM shared
+  helper using an installed SDK (`LLVM_CONFIG` selects it, `CXX` overrides the
+  compiler). For another SDK or packaging, build a separate helper with
   `cargo run --locked -p bald-lto-build -- --llvm-config /path/to/llvm-config`.
   Release Windows LLVM links `LTO.dll` statically, so on Windows
   `scripts/build-pe-llvm-sdk.py` builds LLVM as a DLL with `LTO.dll` and the
   helper together; put its `bin` first on `PATH`.
   It is searched beside libLTO, in its adjacent `bin`, beside bald and on
-  `PATH`; `--lto-adapter PATH` overrides. On PE a missing or incompatible
+  `PATH`, then tries the Cargo-built embedded helper from a private content-hashed
+  cache; `--lto-adapter PATH` overrides. On PE a missing or incompatible
   helper is an error. On Mach-O without a matching helper (always the case
   for Xcode's libLTO, which ships without the headers a helper needs), bald
   uses libLTO's C API as Apple's linker does: roots and names also defined

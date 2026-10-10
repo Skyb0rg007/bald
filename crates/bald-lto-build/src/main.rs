@@ -1,11 +1,8 @@
 //! Build Bald's in-process LLVM helper without a Python interpreter.
 
-mod build;
-mod options;
-mod verify;
-
 use anyhow::{Context, Result, ensure};
-use options::{Action, Options};
+use bald_lto_build::options::{Action, Options};
+use bald_lto_build::{build, verify};
 use std::path::Path;
 
 fn run() -> Result<()> {
@@ -31,7 +28,21 @@ fn run() -> Result<()> {
             std::env::consts::DLL_SUFFIX,
         ),
         Action::Build(options) => {
-            let output = build::helper(&options)?;
+            let output = build::helper(&options, |path, version, bindir| {
+                // Release the DLL before publication and isolate LLVM globals.
+                let status = std::process::Command::new(std::env::current_exe()?)
+                    .arg("--verify")
+                    .arg(path)
+                    .arg(version)
+                    .arg(bindir)
+                    .status()
+                    .context("cannot run the helper verification process")?;
+                ensure!(
+                    status.success(),
+                    "LLVM helper verification failed ({status})"
+                );
+                Ok(())
+            })?;
             println!(
                 "{}: LLVM {} shared helper",
                 output.path.display(),

@@ -3284,6 +3284,7 @@ dependencies = [
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
+ "bald-lto-built",
  "bald-lto-request",
  "bald-sha256",
  "serde_json",
@@ -3364,6 +3365,18 @@ dependencies = [
  "shlex",
  "tempfile",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-lto-built"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-dynamic-library",
+ "bald-lto-build",
+ "bald-sha256",
+ "libc",
+ "tempfile",
 ]
 
 [[package]]
@@ -3629,6 +3642,7 @@ dependencies = [
  "bald-binary-read",
  "bald-input-cache-state",
  "bald-input-load",
+ "bald-lto-built",
  "bald-macho",
  "bald-macho-core",
  "bald-macho-input",

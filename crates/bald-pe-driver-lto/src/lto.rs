@@ -75,7 +75,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         Ok(bytes)
     }
     fn find_library(&self) -> Result<PathBuf> {
-        let found = bald_llvm_lto_adapter::discovery::find(
+        let found = bald_llvm_lto_adapter::discovery::find_default(
             &std::env::var_os("PATH").unwrap_or_default(),
             &[
                 "LTO.dll",

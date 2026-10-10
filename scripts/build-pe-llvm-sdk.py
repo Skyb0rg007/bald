@@ -66,7 +66,7 @@ def main():
         raise RuntimeError('LLVM DLL does not contain the LTO and target components')
     # Tests take their toolchain from llvm-config's bindir, as with a full
     # LLVM installation; this SDK builds no tools of its own.
-    for tool in ('clang', 'lld-link', 'llvm-ar', 'llvm-objdump', 'llvm-readobj'):
+    for tool in ('clang', 'clang++', 'lld-link', 'llvm-ar', 'llvm-objdump', 'llvm-readobj'):
         source, target = llvm_bin/f'{tool}.exe', install/'bin'/f'{tool}.exe'
         target.unlink(missing_ok=True)
         try:

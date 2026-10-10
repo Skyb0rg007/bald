@@ -95,3 +95,20 @@ pub fn check(path: &Path, expected: &str, _sdk_bin: &Path) -> Result<()> {
     );
     Ok(())
 }
+
+/// Verify that the installed C API and our helper use one LLVM runtime.
+pub fn pair(helper: &Path, library: &Path) -> Result<()> {
+    let lto = DynamicLibrary::open(library)?;
+    let helper = DynamicLibrary::open(helper)?;
+    type Identity = unsafe extern "C" fn() -> *const c_char;
+    // SAFETY: both entry points return LLVM-owned static strings with this ABI.
+    let lto_version: Identity = unsafe { std::mem::transmute(symbol(&lto, c"lto_get_version")?) };
+    let helper_version: Identity =
+        unsafe { std::mem::transmute(symbol(&helper, c"bald_lto_runtime_identity")?) };
+    let identity = unsafe { lto_version() };
+    ensure!(
+        !identity.is_null() && identity == unsafe { helper_version() },
+        "the helper and libLTO load different LLVM runtimes; use a shared SDK built as one runtime"
+    );
+    Ok(())
+}

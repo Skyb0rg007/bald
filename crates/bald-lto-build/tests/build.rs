@@ -219,3 +219,38 @@ fn rejects_conflicting_options_and_reports_missing_tools() {
             .unwrap(),
     );
 }
+
+#[test]
+fn cargo_reports_missing_sdk_with_installation_instructions() {
+    let directory = TempDir::new().unwrap();
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .args([
+            "check",
+            "--quiet",
+            "--locked",
+            "--offline",
+            "-p",
+            "bald-lto-built",
+            "--manifest-path",
+        ])
+        .arg(manifest)
+        .arg("--target-dir")
+        .arg(directory.path())
+        .env("LLVM_CONFIG", directory.path().join("missing-llvm-config"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    for text in [
+        "cannot build Bald's LLVM LTO helper",
+        "missing-llvm-config",
+        "sudo apt-get install clang llvm-dev",
+        "brew install llvm",
+        "scripts/setup-windows.ps1",
+        "LLVM_CONFIG",
+    ] {
+        assert!(error.contains(text), "missing {text}: {error}");
+    }
+}

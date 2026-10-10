@@ -33,6 +33,8 @@ jobs:
           cargo fmt --all -- --check
           cargo fmt --manifest-path fuzz/Cargo.toml -- --check
           cargo fmt --manifest-path third-party/rayon-core/Cargo.toml -- --check
+      - name: Native LTO build prerequisites
+        run: sudo apt-get update && sudo apt-get install -y clang llvm-dev lld
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Excluded package gates
@@ -47,8 +49,6 @@ jobs:
           cargo check --manifest-path third-party/wasmparser/Cargo.toml --locked --no-default-features
           uv run --managed-python --script scripts/test-wasmparser-fork.py --directory "$RUNNER_TEMP/wasmparser-oracle" --modules 2000
           uv run --managed-python --script scripts/test-wasmparser-fork.py --directory "$RUNNER_TEMP/wasmparser-rollback" --modules 200 --try-op
-      - name: Native LTO test toolchain
-        run: sudo apt-get update && sudo apt-get install -y clang llvm-dev lld
       - name: Validation suite
         run: scripts/test-all.sh
 
@@ -65,7 +65,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            clang lld llvm mingw-w64 wine \
+            clang lld llvm llvm-dev mingw-w64 wine \
             g++-aarch64-linux-gnu g++-riscv64-linux-gnu qemu-user-static
       - name: Toolchain preflight
         run: |

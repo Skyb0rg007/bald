@@ -16,7 +16,7 @@ paths, and the filename prefixes are the catalog (see [Families](#families)).
 | Prepare a Windows host | `scripts/setup-windows.ps1` | Bootstrap a bare Windows Server host, clone Bald, and install its PE development and benchmark toolchains. |
 | Compare native PE linkers | `scripts/bench-pe.ps1` | Run an order-balanced Windows comparison of candidate/baseline Bald, RAD, LLD, and MSVC link. |
 | Build the release linker | `scripts/build-release.sh` | Plain release build, the one the gate and benchmarks measure. PGO is switched off for now (see [pgo/README.md](../pgo/README.md)). |
-| Build the LLVM LTO helper | `cargo run --locked -p bald-lto-build -- --install-dir target/release` | Compile and verify the shared helper against an LLVM SDK, with atomic installation and no Python dependency. |
+| Build a separate LLVM LTO helper | `cargo run --locked -p bald-lto-build -- --install-dir target/release` | For packaging or another SDK; normal `cargo build` compiles and embeds the helper automatically. |
 | Build a reference linker | `scripts/build-reference-linker.sh wild\|mold` | Plain release build of a rival for benchmarks, so neither side uses PGO. |
 | Build with the PGO profile (disabled) | `scripts/build-pgo.sh` | Kept for when PGO returns; nothing else calls it. `scripts/pgo-select.sh` accepts a new profile. |
 | Gate performance | `scripts/perf-gate.sh CONTROL_BINARY` | Compare the current release build against a saved control, built with `build-release.sh`, on the maintained workload set. The recorded 2026-10-09 control was a PGO build ([record](results/gate-rebaseline-2026-10-09/README.md)); take a new plain-build control before using the gate. |

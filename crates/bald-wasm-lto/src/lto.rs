@@ -65,7 +65,7 @@ impl<'a> Lto<'a> {
             } else if let Some(path) = &opts.lto_library {
                 path.clone()
             } else {
-                bald_llvm_lto_adapter::discovery::find(
+                bald_llvm_lto_adapter::discovery::find_default(
                     &std::env::var_os("PATH").unwrap_or_default(),
                     &["LTO.dll", "../lib/libLTO.so", "../lib/libLTO.dylib"],
                     |path| path.is_file(),

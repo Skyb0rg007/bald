@@ -37,6 +37,26 @@ Bald uses ordinary pages.
 
 ## Development
 
+`cargo build` builds all Bald code from source, including the LLVM LTO helper.
+Install Rust and a shared LLVM development SDK with a C++17 compiler first:
+
+- Debian/Ubuntu: `sudo apt-get install clang llvm-dev`.
+- macOS: `brew install llvm` (Cargo also detects Homebrew's keg-only LLVM).
+- Windows: run `scripts/setup-windows.ps1`, then load `scripts/windows-env.ps1`.
+  The standard LLVM installer alone does not expose the shared runtime required
+  by our helper; setup builds a suitable SDK.
+
+Set `LLVM_CONFIG=/path/to/llvm-config` to select an SDK and `CXX=/path/to/clang++`
+to override its compiler. A missing or incompatible SDK fails the build with
+installation instructions. Cargo compiles the helper automatically and embeds
+it in the linker; no separate helper build command is needed. LLVM's shared
+libraries remain runtime dependencies. Build Bald natively on its host; it can
+still link programs for other supported targets.
+
+Python, CMake and Ninja are not required by `cargo build` against an installed
+SDK. Building LLVM itself and running the broader developer tooling have
+additional requirements.
+
 Install uv, then provision the pinned Python once (developer tooling never
 uses the system interpreter):
 

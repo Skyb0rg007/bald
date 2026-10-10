@@ -197,6 +197,16 @@ impl Options {
                 }
             }
         }
+        if let Some(path) = bald_lto_built::builtin::helper(version)? {
+            probe(&path)?;
+            match Compiler::open(&path, runtime) {
+                Ok(_) => return Ok(path),
+                Err(error) => {
+                    broken |= !error.is::<HelperMismatch>();
+                    rejected.push(format!("{}: {error:#}", path.display()));
+                }
+            }
+        }
         let message = format!("LTO requires a shared helper matching libLTO ({version}); run cargo run --locked -p bald-lto-build -- with the matching --llvm-config and pass --lto-adapter=PATH{}",
             if rejected.is_empty() { String::new() } else { format!("; rejected: {}", rejected.join(", ")) });
         // A helper that fails to load is a broken installation, not a missing one.

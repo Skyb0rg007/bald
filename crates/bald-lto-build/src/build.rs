@@ -64,6 +64,7 @@ impl Sdk<'_> {
                 "--ldflags",
                 "--system-libs",
                 "--libs",
+                "--link-shared",
                 "lto",
                 "all-targets",
             ])?;
@@ -86,7 +87,10 @@ impl Sdk<'_> {
     }
 }
 
-pub fn helper(options: &Options) -> Result<Built> {
+pub fn helper(
+    options: &Options,
+    verify: impl FnOnce(&Path, &str, &Path) -> Result<()>,
+) -> Result<Built> {
     let sdk = Sdk(options);
     let version = sdk.config(&["--version"])?;
     let major: u32 = version
@@ -131,7 +135,7 @@ pub fn helper(options: &Options) -> Result<Built> {
     let temporary_dir = tempfile::Builder::new()
         .prefix(".bald-lto-build-")
         .tempdir_in(output.parent().unwrap())?;
-    let temporary = temporary_dir.path().join(name);
+    let temporary = temporary_dir.path().join(&name);
     let bindir = PathBuf::from(sdk.config(&["--bindir"])?);
     let compiler = options.cxx.clone().unwrap_or_else(|| {
         bindir
@@ -143,7 +147,10 @@ pub fn helper(options: &Options) -> Result<Built> {
     command.args([sources.join("main.cpp"), sources.join("metadata.cpp")]);
     command.args(sdk.flags()?).args(["-std=c++17", "-O2"]);
     if cfg!(target_os = "macos") {
-        command.arg("-dynamiclib").arg("-fPIC");
+        command
+            .arg("-dynamiclib")
+            .arg("-fPIC")
+            .arg(format!("-Wl,-install_name,@rpath/{name}"));
     } else {
         command.arg("-shared");
         if !cfg!(windows) {
@@ -159,19 +166,7 @@ pub fn helper(options: &Options) -> Result<Built> {
         status.success(),
         "C++ compiler {compiler:?} failed ({status})"
     );
-    // A separate process releases the DLL before publication on Windows and
-    // keeps LLVM's global registrations out of the build tool's process.
-    let status = Command::new(std::env::current_exe()?)
-        .arg("--verify")
-        .arg(&temporary)
-        .arg(&version)
-        .arg(bindir)
-        .status()
-        .context("cannot run the helper verification process")?;
-    ensure!(
-        status.success(),
-        "LLVM helper verification failed ({status})"
-    );
+    verify(&temporary, &version, &bindir)?;
     std::fs::rename(&temporary, &output)
         .with_context(|| format!("cannot install {}", output.display()))?;
     Ok(Built {

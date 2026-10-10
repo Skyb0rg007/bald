@@ -26,17 +26,32 @@ Native LTO uses the same helper with different fallbacks; see
 2. `--lto-backend=DIR` selects a backend directory explicitly.
 3. `--lto-library=PATH`, `--lto-adapter=PATH` and `BALD_LTO_ADAPTER` bypass the
    package. They cannot be combined with `--lto-backend`.
-4. Without a package or `--lto-library`, libLTO is found beside the Clang on
+4. Without a package or `--lto-library`, the installed libLTO selected during
+   `cargo build` is used. If it is no longer installed, libLTO is found beside the Clang on
    `PATH` (`../lib/libLTO.so`, `../lib/libLTO.dylib` or `LTO.dll`).
 
 Without an explicit helper, discovery checks libLTO itself (source-built static
 SDKs can embed the helper), then libLTO's directory and its sibling `bin`, the
 linker's directory and its `../lib/bald/wasm-lto`, and `PATH`. It accepts the
 versioned and unversioned names and skips helpers built for another LLVM
-version; a helper that fails to load is an error. Explicit helper paths are
-strict. `--verbose` reports the selected manifest.
+version; a helper that fails to load is an error. If no external helper matches,
+the helper compiled and embedded by Cargo is extracted into a private cache
+(`$XDG_CACHE_HOME/bald/lto`, `~/.cache/bald/lto`, or `%LOCALAPPDATA%/bald/lto`).
+Its content hash isolates builds, and its runtime identity is checked against
+libLTO. Explicit helper paths are strict. `--verbose` reports the selected manifest.
 
-## Building the helper
+## Building from source
+
+`cargo build` compiles the helper automatically using `LLVM_CONFIG` (or a
+detected `llvm-config`) and the SDK's `clang++` (`CXX` overrides). It requires a
+shared LLVM development SDK and fails with prerequisite instructions if one is
+unavailable. All Bald code, including the embedded helper, is compiled locally.
+The build SDK becomes the default runtime; explicit library options and packaged
+backends still take precedence. LLVM itself remains external and must be installed
+on the machine running Bald. Moving the binary or using `cargo install` does not
+require copying our helper separately.
+
+To build an external helper for a different installed LLVM or for packaging:
 
 ```sh
 cargo run --locked -p bald-lto-build -- --llvm-config llvm-config \

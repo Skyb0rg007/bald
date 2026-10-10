@@ -73,8 +73,11 @@ def main():
             if not (binaries/(name+suffix)).is_file():
                 parser.error(f'missing prebuilt executable: {binaries/(name+suffix)}')
     else:
+        build_env = {**os.environ, 'LLVM_CONFIG': str(Path(shutil.which(args.llvm_config)).resolve())}
+        if args.cxx:
+            build_env['CXX'] = str(Path(shutil.which(args.cxx) or args.cxx).resolve())
         subprocess.run(['cargo', 'build', '--locked', '--profile', args.profile,
-                        '-j', str(args.jobs), '-p', 'bald', '-p', 'bald-wasm'], cwd=ROOT, check=True)
+                        '-j', str(args.jobs), '-p', 'bald', '-p', 'bald-wasm'], cwd=ROOT, env=build_env, check=True)
         metadata = json.loads(run('cargo', 'metadata', '--no-deps', '--format-version=1',
                                   '--manifest-path', ROOT/'Cargo.toml'))
         binaries = Path(metadata['target_directory']) / args.profile

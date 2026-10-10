@@ -141,6 +141,9 @@ jobs:
             --clang "$RUNNER_TEMP/emsdk/upstream/bin/clang" --cxx clang++-18 \
             --output "$RUNNER_TEMP/wasm-package"
       - name: SDK full and ThinLTO through both entry points
+        env:
+          LLVM_CONFIG: ${{ runner.temp }}/wasm-llvm/install/bin/llvm-config
+          CXX: clang++-18
         run: |
           BALD_TEST_WASM_METADATA_BACKEND="$RUNNER_TEMP/wasm-package/lib/bald/wasm-lto" \
             BALD_TEST_CLANG="$RUNNER_TEMP/emsdk/upstream/bin/clang" \
