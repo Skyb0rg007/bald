@@ -70,6 +70,16 @@ impl Pattern {
             Pattern::Any => "*",
         }
     }
+
+    /// The complete expression, including stars removed by prefix/suffix
+    /// optimizations. Use this for identity checks and diagnostics.
+    pub fn expression(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            Pattern::Prefix(s) => format!("{s}*").into(),
+            Pattern::Suffix(s) => format!("*{s}").into(),
+            _ => self.text().into(),
+        }
+    }
 }
 
 /// A star-only glob with its middle runs' substring searchers built once:
