@@ -758,8 +758,13 @@ fn hash_cfi(
     let file = section.file();
     let obj = &context.files[file.index()];
     let named = lsda.is_some();
-    let is_exception_table = |section: SectionId| {
-        obj.section_name(&obj.sections[section.index()])
+    // A relocation can reach into another object (the CIE's personality
+    // pointer resolves to the DW.ref.* COMDAT copy kept elsewhere), so name
+    // the section in the object that owns it.
+    let is_exception_table = |section: InputSectionId| {
+        let owner = &context.files[section.file().index()];
+        owner
+            .section_name(&owner.sections[section.section().index()])
             .starts_with(b".gcc_except_table")
     };
     for fde in fdes {
@@ -780,12 +785,12 @@ fn hash_cfi(
                 let own = target_section.file() == file
                     && match lsda {
                         Some(lsda) => lsda == target_section.section(),
-                        None => !cie && find_lsda && is_exception_table(target_section.section()),
+                        None => !cie && find_lsda && is_exception_table(target_section),
                     };
                 if own {
                     lsda = Some(target_section.section());
                     targets.push(Target::Lsda(offset));
-                } else if !named && lsda.is_some() && is_exception_table(target_section.section()) {
+                } else if !named && lsda.is_some() && is_exception_table(target_section) {
                     return None; // FDEs pointing into several exception tables
                 } else {
                     targets.push(target);

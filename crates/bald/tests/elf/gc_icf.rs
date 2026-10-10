@@ -2,6 +2,7 @@
 
 //! ELF end-to-end tests: gc icf.
 
+use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::{available, readelf, readelf_stdout};
@@ -869,6 +870,53 @@ int main() {
     );
     let a = sym_addrs(&exe, &["_Z7catch_ai", "_Z7catch_bi"]);
     assert_ne!(a[0], a[1], "different-LSDA functions must not fold");
+}
+
+#[test]
+fn icf_all_hashes_cie_personality_kept_in_another_object() {
+    if !x86_64_host() || !available("g++") {
+        return;
+    }
+    // Both objects' CIEs point at DW.ref.__gxx_personality_v0; the COMDAT
+    // copy kept is big.o's, whose section index does not exist in small.o.
+    // Hashing small.o's FDEs must name that section in big.o.
+    let t = TestDir::new();
+    let mut big = String::new();
+    for i in 0..300 {
+        big.push_str(&format!("int f{i}(int x) {{ return x * {i} + 1; }}\n"));
+    }
+    big.push_str(
+        "struct S { ~S(); };\nvoid may_throw();\nint big_user() { S s; may_throw(); return 1; }\n",
+    );
+    let small = r"
+struct S { ~S(); };
+void may_throw();
+int small_user() { S s; may_throw(); return 2; }
+int small_user2() { S s; may_throw(); return 2; }
+";
+    let mut objects = Vec::new();
+    for (name, source) in [("big.cc", big.as_str()), ("small.cc", small)] {
+        let src = write_file(&t, name, source);
+        let obj = t.path(&format!("{name}.o"));
+        output_ok(
+            Command::new("g++")
+                .args(["-O2", "-fPIC", "-ffunction-sections", "-c", "-o"])
+                .arg(&obj)
+                .arg(&src),
+            "g++ -c",
+        );
+        objects.push(obj);
+    }
+    let lib = t.path("out.so");
+    output_ok(
+        Command::new(bald_executable())
+            .args(["-shared", "--icf=all", "-o"])
+            .arg(&lib)
+            .args(&objects),
+        "bald -shared --icf=all",
+    );
+    let a = sym_addrs(&lib, &["_Z10small_userv", "_Z11small_user2v"]);
+    assert_eq!(a[0], a[1], "identical EH functions did not fold");
 }
 
 #[test]
