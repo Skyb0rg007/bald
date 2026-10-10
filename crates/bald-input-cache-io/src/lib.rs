@@ -196,8 +196,59 @@ pub fn touch_modified(path: &std::path::Path) -> std::io::Result<()> {
     if unsafe { libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), times.as_ptr(), 0) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
+    outlast_change_tick();
     Ok(())
 }
+
+/// The touch set the output's ctime from the kernel's coarse clock, which
+/// only moves once a tick (1 to 10 ms). A tool that rewrote the output in
+/// that same tick, at the same size, and put the mtime back (as `touch -r`
+/// or a timestamp-preserving copy does) would leave every recorded time as
+/// it was, so the next link would keep its bytes. Callers record the
+/// output's identity next, and then release the build: wait for the tick to
+/// end first, so any later change moves the ctime (git's "racily clean"
+/// problem, closed by waiting rather than by rereading the output).
+#[cfg(target_os = "linux")]
+fn outlast_change_tick() {
+    fn clock(
+        id: libc::clockid_t,
+        read: unsafe extern "C" fn(libc::clockid_t, *mut libc::timespec) -> libc::c_int,
+    ) -> Option<std::time::Duration> {
+        let mut time = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `time` is a valid timespec for the call to fill.
+        if unsafe { read(id, &raw mut time) } != 0 {
+            return None;
+        }
+        Some(std::time::Duration::new(
+            u64::try_from(time.tv_sec).ok()?,
+            u32::try_from(time.tv_nsec).ok()?,
+        ))
+    }
+    let coarse = || clock(libc::CLOCK_REALTIME_COARSE, libc::clock_gettime);
+    let (Some(changed), Some(tick)) = (
+        coarse(),
+        clock(libc::CLOCK_REALTIME_COARSE, libc::clock_getres),
+    ) else {
+        return;
+    };
+    // A tick longer than a jiffy is not the coarse clock's: leave it be.
+    if tick > std::time::Duration::from_millis(20) {
+        return;
+    }
+    // At most four ticks, should the clock stall.
+    for _ in 0..16 {
+        if coarse().is_none_or(|now| now > changed) {
+            return;
+        }
+        std::thread::sleep(tick / 4);
+    }
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn outlast_change_tick() {}
 
 #[cfg(windows)]
 pub fn touch_modified(path: &std::path::Path) -> std::io::Result<()> {
@@ -285,6 +336,37 @@ mod stable_read_tests {
             std::fs::metadata(&path).unwrap().modified().unwrap(),
             stamped
         );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// An overwrite right after the touch, at the same size and with the
+    /// mtime put back, still moves the ctime: the touch outlasted the tick.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn an_overwrite_restoring_the_mtime_after_a_touch_moves_the_ctime() {
+        let path = std::env::temp_dir().join(format!(
+            "bald-touch-tick-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&path, b"good").unwrap();
+        for _ in 0..20 {
+            touch_modified(&path).unwrap();
+            let touched = std::fs::metadata(&path).unwrap();
+            std::fs::write(&path, b"bad!").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(touched.modified().unwrap())
+                .unwrap();
+            let rewritten = std::fs::metadata(&path).unwrap();
+            assert_eq!(rewritten.modified().unwrap(), touched.modified().unwrap());
+            assert_ne!(
+                bald_input_name::change_time_ns(&rewritten),
+                bald_input_name::change_time_ns(&touched)
+            );
+        }
         std::fs::remove_file(path).unwrap();
     }
 

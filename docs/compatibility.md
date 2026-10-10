@@ -705,7 +705,10 @@ their own sections below.
   new timestamps), the link validates the stored proof (command-line hash,
   every opened file's identity, every failed library-search probe, the
   output's size, mtime, ctime, inode and device, so an in-place edit that
-  puts the mtime back still relinks; Windows has no ctime to check) and
+  puts the mtime back still relinks; on Linux a link that touched the
+  output waits out the kernel's coarse timestamp tick, under a millisecond
+  at HZ=1000, before the build sees it finish, so such an edit moves the
+  ctime even straight after; Windows has no ctime to check) and
   stops. Repeated warm invocations reuse the retained worker pool. A null
   link or patch writes `--dependency-file` from the inputs the cache
   recorded; options that report what reading the inputs finds
