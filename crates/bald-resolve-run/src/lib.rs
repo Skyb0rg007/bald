@@ -813,7 +813,10 @@ pub fn resolve_finish<'link>(
     );
     undefined.extend((merged_len..globals.len()).map(GlobalId::from_usize_unchecked));
 
-    if may_version {
+    // `-r` keeps every name as it came, as GNU ld does: a reference to foo
+    // stays undefined beside foo@@V rather than becoming a second
+    // definition of foo that a later GNU ld link calls a duplicate.
+    if may_version && !relocatable {
         bald_resolve_symver::fold_versions(
             &mut globals,
             &mut file_globals,

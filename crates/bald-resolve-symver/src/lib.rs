@@ -8,7 +8,9 @@ use rustc_hash::FxHashMap;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileRef, GlobalId, SymbolValue};
 use bald_resolve_types::{Definition, Global, RANK_UNDEF, Shard, lookup_gidx};
-use bald_version_script::{ExportVersion, VersionScript};
+use bald_version_script::VersionScript;
+
+const STV_HIDDEN: u8 = 2;
 
 #[derive(Clone, Copy)]
 pub struct SymverInputs<'a, 'link> {
@@ -105,35 +107,34 @@ pub fn fold_versions<'link>(
             }
         }
     }
-    // `.symver foo,foo@V` defines foo too. Unless the version script binds
-    // foo to another version, GNU ld and lld make foo@V the symbol and drop
-    // foo (glibc's compat_symbol relies on it): foo bound to V folds
-    // wherever it is defined, an unbound foo only if it is foo@V itself.
-    if let Some(script) = version_script {
-        for (canonical, name, at, def, value, rank) in compat {
-            if aliases.contains_key(&canonical) {
-                continue;
-            }
-            let (base, version) = (&name[..at], &name[at + 1..]);
-            let Some(index) = lookup_gidx(shards, name_hash_keys, base) else {
-                continue;
-            };
-            let global = &mut globals[index.index()];
-            if global.rank == RANK_UNDEF || aliases.contains_key(&index) {
-                continue;
-            }
-            let folds = match script.classify(base) {
-                Some(ExportVersion::Node(node)) => {
-                    script.nodes[node].name.as_deref().map(str::as_bytes) == Some(version)
-                }
-                _ => same_symbol(global.def, def),
-            };
-            if folds {
-                global.def = def;
-                global.value = value;
-                global.rank = rank;
-                aliases.insert(index, canonical);
-            }
+    // `.symver foo,foo@V` defines foo too. As in GNU ld, a foo that is
+    // foo@V's own definition becomes foo@V, whatever the version script
+    // says (glibc's compat_symbol relies on it). Another definition of foo
+    // stays itself, but if the script lists foo by name under V, ld hides
+    // it rather than export foo@@V beside foo@V.
+    for (canonical, name, at, def, value, rank) in compat {
+        if aliases.contains_key(&canonical) {
+            continue;
+        }
+        let (base, version) = (&name[..at], &name[at + 1..]);
+        let Some(index) = lookup_gidx(shards, name_hash_keys, base) else {
+            continue;
+        };
+        let global = &mut globals[index.index()];
+        if global.rank == RANK_UNDEF || aliases.contains_key(&index) {
+            continue;
+        }
+        if same_symbol(global.def, def) {
+            global.def = def;
+            global.value = value;
+            global.rank = rank;
+            aliases.insert(index, canonical);
+        } else if version_script.is_some_and(|script| {
+            script.exact_global_node(base).is_some_and(|node| {
+                script.nodes[node].name.as_deref().map(str::as_bytes) == Some(version)
+            })
+        }) {
+            global.visibility = STV_HIDDEN;
         }
     }
     if !aliases.is_empty() {

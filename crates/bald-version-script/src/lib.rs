@@ -314,6 +314,12 @@ impl VersionScript {
         version
     }
 
+    /// The node whose `global:` list names `name` literally, not by a
+    /// wildcard.
+    pub fn exact_global_node(&self, name: &[u8]) -> Option<usize> {
+        self.exact_global.get(name).copied()
+    }
+
     /// Resolve a defined global's fate: `Some` if the symbol is exported,
     /// distinguishing the base version from a named script node; `None` if it
     /// is local/hidden.

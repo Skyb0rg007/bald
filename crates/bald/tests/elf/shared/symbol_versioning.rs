@@ -27,17 +27,7 @@ fn link_versioned(
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).into_owned());
     }
-    let symbols = readelf_stdout(&["--dyn-syms", "-W"], &library);
-    let mut defined: Vec<String> = symbols
-        .lines()
-        .filter_map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            (fields.len() >= 8 && fields[6] != "UND" && fields[6] != "ABS" && fields[6] != "Ndx")
-                .then(|| format!("{} {}", fields[4], fields[7]))
-        })
-        .collect();
-    defined.sort();
-    Ok(defined.join("\n"))
+    Ok(dynsym_defined(&library))
 }
 
 fn versioning_host() -> bool {
@@ -422,8 +412,8 @@ fn compat_symver_replaces_the_plain_definition() {
     }
     let t = TestDir::new();
     // glibc's compat_symbol: `.symver foo,foo@V1` leaves foo beside foo@V1.
-    // GNU ld and lld export only foo@V1 unless the script binds foo to
-    // another version.
+    // GNU ld makes foo foo@V1 whatever the script says (lld exports
+    // foo@@V2 too when the script binds foo to V2).
     let source = "int foo(void) { return 1; }\n\
         __asm__(\".symver foo, foo@V1\");\n\
         int bar(void) { return 2; }\n";
@@ -441,7 +431,7 @@ fn compat_symver_replaces_the_plain_definition() {
         (
             "elsewhere.c",
             "V2 { global: foo; }; V1 { global: bar; };",
-            "GLOBAL bar@@V1\nGLOBAL foo@@V2\nGLOBAL foo@V1",
+            "GLOBAL bar@@V1\nGLOBAL foo@V1",
         ),
     ] {
         assert_eq!(
@@ -450,4 +440,141 @@ fn compat_symver_replaces_the_plain_definition() {
             "{script}"
         );
     }
+}
+
+/// A foo that is not foo@V1's own definition stays itself: GNU ld only
+/// hides it from the exports when the script lists foo under V1, and calls
+/// to foo still reach it (lld rebinds them to foo@V1).
+#[test]
+fn compat_symver_keeps_a_different_plain_definition() {
+    if !versioning_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let old = compile_with(
+        &t,
+        "cc",
+        &["-fPIC"],
+        "old.c",
+        "int foo_old(void) { return 1; }\n__asm__(\".symver foo_old, foo@V1\");\n",
+    );
+    let new = compile_with(
+        &t,
+        "cc",
+        &["-fPIC"],
+        "new.c",
+        "int foo(void) { return 2; }\nint callfoo(void) { return foo(); }\n",
+    );
+    let main = t.path("main.c");
+    std::fs::write(
+        &main,
+        "int callfoo(void);\nint main(void) { return callfoo(); }\n",
+    )
+    .unwrap();
+    for (script, want) in [
+        (
+            "V1 { global: foo; callfoo; local: *; };",
+            "GLOBAL callfoo@@V1\nGLOBAL foo@V1",
+        ),
+        (
+            "V1 { global: *; };",
+            "GLOBAL callfoo@@V1\nGLOBAL foo@@V1\nGLOBAL foo@V1\nGLOBAL foo_old@@V1",
+        ),
+    ] {
+        let map = t.path("v.map");
+        std::fs::write(&map, script).unwrap();
+        let library = t.path("libv.so");
+        checked(
+            with_bald("cc", &t)
+                .args(["-shared", "-o"])
+                .arg(&library)
+                .args([&old, &new])
+                .arg(format!("-Wl,--version-script={}", map.display())),
+        );
+        assert_eq!(dynsym_defined(&library), want, "{script}");
+        let ran = run_against(&t, &main, "v");
+        assert_eq!(
+            ran.status.code(),
+            Some(2),
+            "{script}: callfoo reached foo@V1"
+        );
+    }
+}
+
+/// `-r` leaves names as they came, as GNU ld does: a reference to foo stays
+/// undefined beside foo@@V2, so GNU ld can link the output (a defined foo
+/// there would be a second definition of foo).
+#[test]
+fn relocatable_link_keeps_a_reference_beside_its_default_version() {
+    if !versioning_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let v2 = compile_with(
+        &t,
+        "cc",
+        &["-fPIC"],
+        "v2.c",
+        "int foo_v2(void) { return 2; }\n__asm__(\".symver foo_v2, foo@@V2\");\n",
+    );
+    let user = compile_with(
+        &t,
+        "cc",
+        &["-fPIC"],
+        "user.c",
+        "int foo(void);\nint c2(void) { return foo(); }\n",
+    );
+    let partial = t.path("partial.o");
+    checked(
+        Command::new(bald_executable())
+            .args(["-r", "-o"])
+            .arg(&partial)
+            .args([&v2, &user]),
+    );
+    let symbols = readelf_stdout(&["-sW"], &partial);
+    let foo: Vec<String> = symbols
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            (fields.len() >= 8 && fields[7].starts_with("foo"))
+                .then(|| format!("{} {}", fields[6], fields[7]))
+        })
+        .collect();
+    assert!(foo.iter().any(|s| s == "UND foo"), "{symbols}");
+    assert!(
+        !foo.iter()
+            .any(|s| s.ends_with(" foo") && !s.starts_with("UND")),
+        "{symbols}"
+    );
+    let map = t.path("v2.map");
+    std::fs::write(&map, "V2 { global: *; };").unwrap();
+    // Each linker takes the partial link, GNU ld included when installed.
+    let mut linkers = vec![bald_executable()];
+    if Command::new("ld.bfd").arg("--version").output().is_ok() {
+        linkers.push(PathBuf::from("ld.bfd"));
+    }
+    for linker in linkers {
+        checked(
+            Command::new(&linker)
+                .args(["-shared", "-o"])
+                .arg(t.path("final.so"))
+                .arg(&partial)
+                .arg(format!("--version-script={}", map.display())),
+        );
+    }
+}
+
+/// The defined dynamic symbols of `library` as sorted `BIND NAME` lines.
+fn dynsym_defined(library: &Path) -> String {
+    let symbols = readelf_stdout(&["--dyn-syms", "-W"], library);
+    let mut defined: Vec<String> = symbols
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            (fields.len() >= 8 && fields[6] != "UND" && fields[6] != "ABS" && fields[6] != "Ndx")
+                .then(|| format!("{} {}", fields[4], fields[7]))
+        })
+        .collect();
+    defined.sort();
+    defined.join("\n")
 }
