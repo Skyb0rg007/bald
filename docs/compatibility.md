@@ -1069,7 +1069,8 @@ ones, from COFF objects, import libraries and static archives.
   applies unless the command line names an entry, and `/RELEASE` writes the
   checksum. Empty `/NODEFAULTLIB:` and `/DEFAULTLIB:` and a section merged
   into itself do nothing; other options lld-link refuses there (`/HEAP`,
-  `/GUARD`, `/OPT`) are refused too.
+  `/GUARD`, `/OPT`) are refused too. A GNU-style link ignores these image
+  settings, as GNU ld does (it warns them unrecognized).
 - The exception directory (`.pdata`) is registered and sorted for SEH and C++
   unwinding. The TLS directory points at `_tls_used` when present
   (`__declspec(thread)`), its Characteristics carrying the largest `.tls`

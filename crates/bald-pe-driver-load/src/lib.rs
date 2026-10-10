@@ -390,7 +390,13 @@ pub fn load<'link>(
             &mut lto,
             &mut |name| timer.phase(name),
         )?;
-        settings = directives::image_settings(objects.iter().map(|object| &**object))?;
+        // GNU ld takes no image settings from `.drectve`: its /ENTRY,
+        // /SUBSYSTEM, /STACK and /RELEASE are unrecognized there.
+        settings = if pe_args.lld_link {
+            directives::image_settings(objects.iter().map(|object| &**object))?
+        } else {
+            directives::ImageSettings::default()
+        };
         // lld-link: the last `.drectve` /ENTRY, unless the command line
         // named one. Each is tried once, so an entry whose root drops the
         // object naming another cannot cycle.

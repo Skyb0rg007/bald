@@ -491,6 +491,32 @@ fn drectve_image_settings_match_lld_link() {
     }
 }
 
+/// GNU ld takes no image settings from `.drectve`: a GNU-style link
+/// leaves /ENTRY, /SUBSYSTEM, /STACK and /RELEASE to the command line.
+#[test]
+fn gnu_style_links_ignore_drectve_image_settings() {
+    if !tools() {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        "x86_64-w64-mingw32",
+        "pragma.c",
+        "#pragma comment(linker, \"/SUBSYSTEM:WINDOWS,6.2 /STACK:0x300000,0x3000\")\n\
+         #pragma comment(linker, \"/ENTRY:pragma_entry /RELEASE\")\n\
+         int pragma_entry(void){ return 7; }\n\
+         int start(void){ return 42; }\n",
+        &[],
+    );
+    let out = t.path("gnu.exe");
+    run(bald("start", &out).args(["-m", "i386pep"]).arg(&object));
+    assert!(header_field(&out, "Subsystem").contains("WINDOWS_CUI"));
+    assert_eq!(header_field(&out, "SizeOfStackReserve"), "2097152");
+    assert_eq!(header_field(&out, "CheckSum"), "0x0");
+    assert_runs_42(&out);
+}
+
 /// /PDBSOURCEPATH makes relative module, object and source names absolute
 /// under it, in its own path style, as lld-link's pdbMakeAbsolute() does.
 #[test]
