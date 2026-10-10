@@ -11,7 +11,7 @@ use anyhow::Result;
 use bald_elf::Arch;
 use bald_input_types::{FileRef, SectionRelocationId, SymbolValue};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
-use bald_layout_placement::Placement;
+use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::DynInfo;
 use bald_layout_types::GotTable;
 use bald_layout_types::IfuncSections;
@@ -42,6 +42,8 @@ pub struct DynamicLayout<'a, 'link> {
     pub android_relr_tags: bool,
     pub mark_plt: bool,
     pub dynamic: Option<&'a DynInfo>,
+    /// Relaxation's deletions.
+    pub deletions: &'a Deletions,
     /// `.relr.dyn`'s entries, as layout encoded them.
     pub relr: Option<&'a [u64]>,
 }
@@ -77,6 +79,7 @@ pub fn write_dynamic<'link>(
             tls_vaddr: layout.tls_vaddr,
             shared: layout.shared,
             gnu_unique: layout.gnu_unique,
+            deletions: layout.deletions,
         },
         DynamicSymbols {
             interp_sec: sections.interp_sec,

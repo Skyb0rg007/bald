@@ -506,6 +506,44 @@ int main(void) { printf("ifunc=%d %d\n", which(), addr()); return which() != 2 |
     );
 }
 
+/// A shared library exports an IFUNC as STT_GNU_IFUNC at its resolver even
+/// when relaxation (here R_LARCH_ALIGN padding) moved the resolver: compared
+/// with its unrelaxed input address, it looked like a `.iplt` stub, and other
+/// modules called the resolver as the function.
+#[test]
+fn a_relaxed_shared_librarys_ifunc_stays_an_ifunc() {
+    if !tools() {
+        return;
+    }
+    let la = La::new();
+    let lib = la.write(
+        "ifnlib.c",
+        r#"
+extern int ext(int);
+int get(int x) { return ext(x); }
+static unsigned ifb(unsigned x) { return x * 3u; }
+static void *res(void) { return ifb; }
+unsigned ifn(unsigned x) __attribute__((ifunc("res")));
+"#,
+    );
+    let ext = la.write(
+        "ifnext.c",
+        "int ext(int x) { return x + 1; }
+",
+    );
+    let main = la.write(
+        "ifnmain.c",
+        "#include <stdio.h>\nunsigned ifn(unsigned);\nint main(void) { printf(\"ifn=%u\\n\", ifn(7u)); }\n",
+    );
+    let ext = la.gcc("gnu", "libifnext.so", &["-shared", "-fPIC"], &[&ext]);
+    let so = la.gcc("bald", "libifn.so", &["-shared", "-fPIC", "-O2"], &[&lib]);
+    let syms = readelf(&["--dyn-syms", "-W"], &so);
+    let ifn = syms.lines().find(|l| l.ends_with(" ifn")).unwrap_or("");
+    assert!(ifn.contains(" IFUNC "), "ifn is not an IFUNC:\n{syms}");
+    let exe = la.gcc("gnu", "ifn", &["-no-pie", "-O2"], &[&main, &so, &ext]);
+    la.check(&exe, "ifn=21");
+}
+
 /// Forced unwinding (`pthread_exit`) runs cleanups in a library's frames and
 /// the executable's: `.eh_frame` rebuilt with LoongArch's ADD/SUB label
 /// differences, `.gcc_except_table` with its ULEB128 ones, and the

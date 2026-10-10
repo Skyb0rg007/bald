@@ -285,6 +285,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 android_relr_tags: layout.dynamic.android_relr_tags,
                 mark_plt: layout.dynamic.mark_plt,
                 dynamic: layout.dynamic.info.as_ref(),
+                deletions: &layout.relocations.deletions,
                 relr: layout.relocations.relr.as_deref(),
             },
             interp_path,

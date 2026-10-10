@@ -11,9 +11,12 @@ use bald_elf_abi::{Sym, Sym32};
 use bald_error::InternalErrorExt as _;
 use bald_input_cache_state as cache;
 use bald_input_cache_types::SymbolSlot;
-use bald_input_types::{DynamicSymbolId, FileRef, GlobalId, InputSymbolId, ObjectFile};
+use bald_input_types::{
+    DynamicSymbolId, FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile,
+};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::DROPPED;
+use bald_layout_placement::Deletions;
 use bald_layout_placement::EH_FRAME_SEC;
 use bald_layout_placement::MERGE_SEC;
 use bald_layout_placement::Placement;
@@ -36,6 +39,8 @@ pub struct SymbolLayout<'a, 'link> {
     pub tls_vaddr: u64,
     pub shared: bool,
     pub gnu_unique: bool,
+    /// Relaxation's deletions, which move a resolver down its section.
+    pub deletions: &'a Deletions,
 }
 
 /// Dynamic-table facts needed specifically for `.dynsym` and `.dynstr`.
@@ -53,21 +58,27 @@ pub struct DynamicSymbols<'a> {
     pub dynsym_sec: OutputSectionId,
 }
 
-/// Where an IFUNC's resolver is: its definition's address in the output.
+/// Where an IFUNC's resolver is: its definition's address in the output,
+/// after any relaxation before it in its section.
 fn ifunc_resolver(
     layout: &SymbolLayout<'_, '_>,
     obj: &ObjectFile,
     r: InputSymbolId,
     sym: &Sym,
 ) -> u64 {
+    let Some(section) = obj.sym_real_section(r.sym.index()) else {
+        return 0;
+    };
+    let value = layout
+        .deletions
+        .remap(InputSectionId::new(r.file, section), sym.st_value);
     layout
         .placements
         .get(r.file.index())
-        .zip(obj.sym_real_section(r.sym.index()))
-        .and_then(|(placements, section)| placements.get(section.index()))
+        .and_then(|placements| placements.get(section.index()))
         .filter(|p| p.out_sec.output_section().is_some())
         .map_or(0, |p| {
-            layout.outsecs[p.out_sec.output_index()].addr + p.offset + sym.st_value
+            layout.outsecs[p.out_sec.output_index()].addr + p.offset + value
         })
 }
 

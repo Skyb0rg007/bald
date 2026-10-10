@@ -1099,6 +1099,51 @@ fn jump_slot_value(rtext: &str) -> u64 {
         .unwrap()
 }
 
+/// A shared library exports an IFUNC as STT_GNU_IFUNC at its resolver even
+/// when relaxing the call before it moved the resolver: compared with its
+/// unrelaxed input address, it looked like a `.iplt` stub, and the program
+/// called the resolver as the function.
+#[test]
+fn a_relaxed_shared_librarys_ifunc_stays_an_ifunc() {
+    let Some((gcc, qemu)) = cross() else {
+        eprintln!("skipping: no riscv64 cross toolchain or qemu");
+        return;
+    };
+    let t = R::new();
+    let driver = t.bald_dir("driver");
+    let gcc_ok = |out: &str, flags: &[&str], src: &str, bald: bool, libs: &[&Path]| {
+        let (c, exe) = (t.path(&format!("{out}.c")), t.path(out));
+        std::fs::write(&c, src).unwrap();
+        let mut cmd = Command::new(gcc);
+        if bald {
+            cmd.arg(format!("-B{}", driver.display()));
+        }
+        output_ok(cmd.args(flags).arg(&c).args(libs).arg("-o").arg(&exe), out);
+        exe
+    };
+    let ext = gcc_ok(
+        "libext.so",
+        &["-shared", "-fPIC"],
+        "int ext(int x) { return x + 1; }\n",
+        false,
+        &[],
+    );
+    let lib = r#"
+extern int ext(int);
+int get(int x) { return ext(x); }
+static unsigned ifb(unsigned x) { return x * 3u; }
+static void *res(void) { return ifb; }
+unsigned ifn(unsigned x) __attribute__((ifunc("res")));
+"#;
+    let so = gcc_ok("libifn.so", &["-shared", "-fPIC", "-O2"], lib, true, &[]);
+    let syms = readelf_stdout(&["--dyn-syms", "-W"], &so);
+    let ifn = syms.lines().find(|l| l.ends_with(" ifn")).unwrap_or("");
+    assert!(ifn.contains(" IFUNC "), "ifn is not an IFUNC:\n{syms}");
+    let main = "#include <stdio.h>\nunsigned ifn(unsigned);\nint main(void) { printf(\"ifn=%u\\n\", ifn(7u)); }\n";
+    let exe = gcc_ok("ifn", &["-no-pie", "-O2"], main, false, &[&so, &ext]);
+    run_glibc(gcc, qemu, &exe, true, "ifn=21");
+}
+
 #[test]
 fn shared_library_output() {
     // bald builds a rv64 shared object: ET_DYN with a SONAME and its
