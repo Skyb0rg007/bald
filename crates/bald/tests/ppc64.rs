@@ -545,6 +545,36 @@ fn code_placed_below_the_image_loads_in_address_order() {
     }
 }
 
+/// An unwind table more than 2 GiB from the code it describes: the
+/// refusal is a range error naming the file, `.eh_frame` and the offset,
+/// as GNU ld's "relocation truncated to fit" does, not an internal one.
+#[test]
+fn eh_frame_out_of_reach_is_a_range_error() {
+    let Some(p) = setup() else { return };
+    let src = p.write(
+        "ehfar.c",
+        "__attribute__((section(\".farcode\"), noinline)) int far_fn(int x) { return x + 5; }\n\
+         int main(void) { return far_fn(1); }\n",
+    );
+    let obj = p.object(&src, &["-fasynchronous-unwind-tables"]);
+    let out = Command::new(GCC)
+        .arg(format!("-B{}", p.bdir.display()))
+        .args(["-static", "-Wl,--section-start=.farcode=0x300000000", "-o"])
+        .arg(p.t.path("ehfar"))
+        .arg(&obj)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        stderr.contains("error[malformed-input]")
+            && stderr.contains(
+                "ehfar.o:(.eh_frame+0x1c): R_PPC64_REL32 against section `.farcode` is out of range"
+            ),
+        "{stderr}"
+    );
+}
+
 const IFUNC: &str = include_str!("fixtures/glibc/ifunc.c");
 
 /// IFUNCs: called directly, through a data pointer and through a local

@@ -275,6 +275,33 @@ struct WrittenRun {
     slots: Vec<(usize, FdeOutputSlot)>,
 }
 
+/// A field out of its relocation's reach: a user-facing range error naming
+/// where it is, as GNU ld's "relocation truncated to fit" does.
+#[cold]
+#[inline(never)]
+fn range_error(arch: Arch, obj: &ObjectFile<'_>, rela: &Rela, si: usize) -> anyhow::Error {
+    let name = obj.sym_name(&obj.symbols[si]);
+    let target = match obj.sym_real_section(si) {
+        Some(shndx) if name.is_empty() => {
+            let section =
+                (obj.sections.get(shndx.index())).map_or(&[][..], |s| obj.section_name(s));
+            format!("section `{}`", String::from_utf8_lossy(section))
+        }
+        _ => format!("`{}`", String::from_utf8_lossy(name)),
+    };
+    bald_error::message(
+        bald_error::ErrorKind::MalformedInput,
+        format!(
+            "{}:(.eh_frame+{:#x}): {} against {target} is out of range: the unwind \
+             table cannot reach it from where the layout put it",
+            obj.name,
+            { rela.r_offset },
+            bald_elf_reloc_names::rtype_name(arch, rela.rtype()),
+        ),
+    )
+    .into_anyhow()
+}
+
 #[inline(always)]
 fn put32<const BE: bool>(out: &mut [u8], at: usize, value: u32) {
     write32(out, at, if BE { value.swap_bytes() } else { value });
@@ -374,8 +401,7 @@ fn write_run<const BE: bool>(
             }
             let a = rela.r_addend;
             let p = frag_addr.wrapping_add(rel as u64);
-            let relocation_error =
-                || anyhow::anyhow!("{}: .eh_frame relocation out of range", obj.name);
+            let relocation_error = || range_error(layout.arch, obj, rela, si);
             let checked_signed32 = |value| signed32(value).ok_or_else(relocation_error);
             let checked_unsigned32 = |value| unsigned32(value).ok_or_else(relocation_error);
             let absolute = s.wrapping_add_signed(a);
