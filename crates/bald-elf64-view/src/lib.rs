@@ -21,6 +21,8 @@ const ELF64_SECTION_HEADER_SIZE: usize = std::mem::size_of::<Shdr>();
 pub enum Error {
     HeaderTooSmall,
     NotElf,
+    InvalidVersion,
+    InvalidHeaderSize(u16),
     UnsupportedClass(u8),
     UnsupportedEncoding(u8),
     SectionTableOffsetTooLarge,
@@ -39,6 +41,10 @@ impl fmt::Display for Error {
         match *self {
             Self::HeaderTooSmall => f.write_str("file too small to be an ELF file"),
             Self::NotElf => f.write_str("not an ELF file"),
+            Self::InvalidVersion => f.write_str("invalid ELF version"),
+            Self::InvalidHeaderSize(size) => {
+                write!(f, "invalid ELF64 header size {size} (expected 64)")
+            }
             Self::UnsupportedClass(class) => write!(f, "unsupported ELF class {class}"),
             Self::UnsupportedEncoding(encoding) => {
                 write!(f, "unsupported ELF data encoding {encoding}")
@@ -260,6 +266,12 @@ impl<'a> Elf64View<'a> {
             return Err(Error::UnsupportedEncoding(header.u8::<5>()));
         }
 
+        if header.u8::<6>() != 1 || header.u32_le::<20>() != 1 {
+            return Err(Error::InvalidVersion);
+        }
+        if header.u16_le::<52>() != 64 {
+            return Err(Error::InvalidHeaderSize(header.u16_le::<52>()));
+        }
         let shoff = header.u64_le::<0x28>();
         let shoff = usize::try_from(shoff).map_err(|_| Error::SectionTableOffsetTooLarge)?;
         let shentsize = header.u16_le::<0x3a>();
@@ -268,6 +280,9 @@ impl<'a> Elf64View<'a> {
         }
 
         let encoded_count = header.u16_le::<0x3c>();
+        if (shoff == 0 && encoded_count != 0) || (shoff != 0 && shoff < 64) {
+            return Err(Error::SectionHeadersOutOfBounds);
+        }
         let section_count = if encoded_count == 0 && shoff != 0 {
             let first = FixedRecord::<ELF64_SECTION_HEADER_SIZE>::at(data, shoff)
                 .ok_or(Error::ExtendedSectionCountMissing)?;
@@ -288,24 +303,29 @@ impl<'a> Elf64View<'a> {
         } else {
             encoded_name_index as usize
         };
-        let name_header = SectionHeader::new(section_headers.get(section_name_index).ok_or(
-            Error::SectionNameIndexOutOfBounds {
-                index: section_name_index,
-                count: section_count,
-            },
-        )?);
-        if name_header.section_type() != SHT_STRTAB {
-            return Err(Error::SectionNameTableNotStringTable(
-                name_header.section_type(),
-            ));
-        }
-        let section_names = name_header
-            .file_range(data.len())
-            .map(|range| &data[range])
-            .ok_or(Error::SectionNameTableOutOfBounds)?;
-        if section_names.first() != Some(&0) || section_names.last() != Some(&0) {
-            return Err(Error::InvalidSectionNameTable);
-        }
+        let section_names = if section_name_index == 0 {
+            &b"\0"[..]
+        } else {
+            let name_header = SectionHeader::new(section_headers.get(section_name_index).ok_or(
+                Error::SectionNameIndexOutOfBounds {
+                    index: section_name_index,
+                    count: section_count,
+                },
+            )?);
+            if name_header.section_type() != SHT_STRTAB {
+                return Err(Error::SectionNameTableNotStringTable(
+                    name_header.section_type(),
+                ));
+            }
+            let section_names = name_header
+                .file_range(data.len())
+                .map(|range| &data[range])
+                .ok_or(Error::SectionNameTableOutOfBounds)?;
+            if section_names.first() != Some(&0) || section_names.last() != Some(&0) {
+                return Err(Error::InvalidSectionNameTable);
+            }
+            section_names
+        };
 
         Ok(Self {
             section_headers,
@@ -377,6 +397,9 @@ mod tests {
         let mut data = vec![0; name_offset + names.len()];
         data[..6].copy_from_slice(b"\x7fELF\x02\x01");
         data[16..18].copy_from_slice(&1u16.to_le_bytes());
+        data[6] = 1;
+        data[20..24].copy_from_slice(&1u32.to_le_bytes());
+        data[52..54].copy_from_slice(&64u16.to_le_bytes());
         data[18..20].copy_from_slice(&62u16.to_le_bytes());
         data[0x28..0x30].copy_from_slice(&(SHOFF as u64).to_le_bytes());
         data[0x3a..0x3c].copy_from_slice(&(ELF64_SECTION_HEADER_SIZE as u16).to_le_bytes());

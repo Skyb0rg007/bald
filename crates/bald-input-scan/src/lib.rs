@@ -438,7 +438,9 @@ mod tests {
         const SHNUM: usize = 3;
         const SYMOFF: usize = SHOFF + SHNUM * 64;
         let mut data = vec![0; SYMOFF + sym_size as usize + 1];
-        data[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        data[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        data[20..24].copy_from_slice(&1u32.to_le_bytes());
+        data[52..54].copy_from_slice(&64u16.to_le_bytes());
         data[0x28..0x30].copy_from_slice(&(SHOFF as u64).to_le_bytes());
         data[0x3a..0x3c].copy_from_slice(&(64u16).to_le_bytes());
         data[0x3c..0x3e].copy_from_slice(&(SHNUM as u16).to_le_bytes());
@@ -466,7 +468,9 @@ mod tests {
         const STROFF: usize = SHOFF + SHNUM * 64;
         const NAMES: &[u8] = b"\0.gnu.lto_.opts\0";
         let mut data = vec![0; STROFF + NAMES.len()];
-        data[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        data[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        data[20..24].copy_from_slice(&1u32.to_le_bytes());
+        data[52..54].copy_from_slice(&64u16.to_le_bytes());
         data[0x28..0x30].copy_from_slice(&(SHOFF as u64).to_le_bytes());
         data[0x3a..0x3c].copy_from_slice(&(64u16).to_le_bytes());
         data[0x3c..0x3e].copy_from_slice(&(SHNUM as u16).to_le_bytes());
