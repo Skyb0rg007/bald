@@ -518,6 +518,31 @@ fn rodata_and_ldata_segments_go_where_asked() {
     assert_eq!(lrodata.addr, 0x1000_0000);
     assert!(ldata.addr > lrodata.addr);
     assert!(bss.addr < lbss.addr && lbss.addr < lrodata.addr);
+
+    // Without it, the large data stays out of the 2 GiB window the
+    // small-model code, .rodata, .data and .bss share, as in lld:
+    // .lrodata ahead of the text, .ldata and .lbss after .bss (.ldata
+    // in a LOAD of its own, after the zero-filled tail).
+    for pie in ["-pie", "-no-pie"] {
+        let exe = link_via_gcc(&t, "large.c", large, &[pie, "-mcmodel=medium"]);
+        assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "9 5\n");
+        let [lrodata, text, rodata, data, bss, ldata, lbss] = [
+            ".lrodata", ".text", ".rodata", ".data", ".bss", ".ldata", ".lbss",
+        ]
+        .map(|name| section(&exe, name));
+        assert!(lrodata.addr + lrodata.size <= text.addr, "{pie}");
+        assert!(text.addr < rodata.addr && rodata.addr < data.addr, "{pie}");
+        assert!(
+            data.addr < bss.addr && bss.addr + bss.size <= ldata.addr,
+            "{pie}"
+        );
+        assert!(ldata.addr + ldata.size <= lbss.addr, "{pie}");
+        let l = loads(&exe);
+        assert!(
+            l.iter().any(|l| l.vaddr == ldata.addr && l.flags == "RW"),
+            "{pie}: {l:#x?}"
+        );
+    }
 }
 
 fn assert_loads_apart(exe: &Path) -> Vec<Load> {

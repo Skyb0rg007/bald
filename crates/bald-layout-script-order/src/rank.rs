@@ -24,6 +24,11 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
             // `-z rodynamic`: after the rest of the loader's tables, where
             // mold puts it.
             b".dynamic" | b".got" => 14,
+            // x86-64 medium/large-model read-only data: ahead of the text,
+            // away from the small-model window the code, .rodata, .data and
+            // .bss share, as lld places it (just before its .rodata, which
+            // leads the text there).
+            b".lrodata" => 15,
             // Read-only *program* data: placed in its own R segment AFTER
             // .text (ranks 27–29, between .fini=26 and .init_array=30), which
             // is the conventional linker layout. Merging .rodata into the
@@ -52,7 +57,9 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
             if flags & SHF_TLS != 0 {
                 if sh_type == SHT_NOBITS { 34 } else { 33 }
             } else if sh_type == SHT_NOBITS {
-                40
+                // Large-model zero data goes after all small data, as in
+                // GNU ld and lld.
+                if name == b".lbss" { 42 } else { 40 }
             } else {
                 match name {
                     // The RELRO sections must stay contiguous and lead the
@@ -79,6 +86,10 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
                     b".got.plt" => 33,
                     b".plt" if !x => 33,
                     b".data" => 35,
+                    // Large-model data: after .bss, outside the small-model
+                    // window, as lld places it (in a LOAD of its own, since
+                    // it follows NOBITS).
+                    b".ldata" => 41,
                     _ => 36,
                 }
             }

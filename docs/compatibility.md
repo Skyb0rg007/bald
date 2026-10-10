@@ -536,6 +536,13 @@ their own sections below.
 - `-Trodata-segment=ADDR` places the read-only segment after text.
   `-Tldata-segment=ADDR` places `.lrodata` and `.ldata` in their own segments
   at ADDR; `.lbss` stays after `.bss`, as in GNU ld.
+- x86-64 medium/large-model data stays out of the small-model window, as in
+  lld: `.lrodata` ends the read-only run ahead of the text, `.ldata` (in a
+  LOAD of its own) and `.lbss` follow `.bss`. Like lld 18 (without its later
+  `-z lrodata-after-bss`), a non-PIE whose `.lrodata` passes 2 GiB pushes
+  the text out of reach of 32-bit absolute relocations; GNU ld puts
+  `.lrodata` after `.bss` instead. Generally, file contents after a NOBITS
+  section start a new LOAD segment in the built-in layout.
 - `-z common-page-size=N` feeds `CONSTANT(COMMONPAGESIZE)` and
   `DATA_SEGMENT_ALIGN`. `--sort-common[=ascending|descending]` (default
   descending).

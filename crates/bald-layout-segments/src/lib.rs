@@ -53,8 +53,17 @@ pub fn build_load_segments(
                 &mut after_orphan,
                 bald_layout_builtin_segments::orphan_placement(name, section_start),
             );
+            // File contents after a NOBITS section start a LOAD of their
+            // own, as in lld: the segment's file image cannot skip the
+            // zero-filled tail (`.ldata` after `.bss`).
+            let after_bss = segments.last().is_some_and(|seg| {
+                let prev = &outsecs[order[seg.last].index()];
+                prev.is_nobits() && prev.flags & SHF_TLS == 0 && !outsecs[i.index()].is_nobits()
+            });
             match segments.last_mut() {
-                Some(seg) if seg.flags == perm && !placed && !resumes => seg.last = pos,
+                Some(seg) if seg.flags == perm && !placed && !resumes && !after_bss => {
+                    seg.last = pos;
+                }
                 _ => segments.push(empty_segment(perm, pos)),
             }
         }
