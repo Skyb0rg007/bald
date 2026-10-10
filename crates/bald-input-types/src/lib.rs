@@ -376,9 +376,16 @@ pub fn incremental_slot_of(size: u64) -> u64 {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GsymMeta {
     pub len: u32,
-    pub _pad: u32,
+    /// [`GsymMeta::DEFAULT_VERSION`] on an archive member's `foo@@V`
+    /// definition; zero otherwise.
+    pub flags: u32,
     pub h: u64,
     pub c: u64,
+}
+
+impl GsymMeta {
+    /// The name spells a default version, `foo@@V`.
+    pub const DEFAULT_VERSION: u32 = 1;
 }
 
 /// Shared width of the name-route partitions used by resolution and COMDAT.

@@ -61,7 +61,7 @@ fn run(
         let name = &names[symbol];
         GsymMeta {
             len: name.len() as u32,
-            _pad: 0,
+            flags: 0,
             h: name_hash(name),
             c: name_confirm(keys, name),
         }
@@ -97,7 +97,7 @@ fn run(
         .iter()
         .map(|meta| (meta.as_slice(), meta.len()))
         .collect();
-    let table: LazyTable = build_lazy_table(&files, &lazy_metadata);
+    let table: LazyTable = build_lazy_table(keys, &files, &lazy_metadata);
     let entry = |symbol: usize| {
         let meta = meta_of(symbol);
         table.entry(meta.h, meta.c, meta.len as usize)

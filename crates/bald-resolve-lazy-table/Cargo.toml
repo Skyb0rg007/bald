@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+memchr.workspace = true
 rayon.workspace = true
 hashbrown.workspace = true
 bald-input-name = { path = "../bald-input-name" }

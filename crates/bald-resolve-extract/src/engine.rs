@@ -87,7 +87,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let lazy_metadata = collect_lazy_metadata(files, pre);
-    let lazy = build_lazy_table(files, &lazy_metadata);
+    let lazy = build_lazy_table(name_hash_keys, files, &lazy_metadata);
     // Resolve lazy members' symbols against the table (see ResolvedMembers);
     // the drain then follows entries instead of probing names.
     let resolved = resolve_lazy_members(
@@ -805,7 +805,7 @@ mod tests {
         let keys = context.keys();
         let meta = |name: &[u8]| GsymMeta {
             len: name.len() as u32,
-            _pad: 0,
+            flags: 0,
             h: name_hash(name),
             c: name_confirm(keys, name),
         };
@@ -839,7 +839,7 @@ mod tests {
             },
         ];
         let lazy_metadata = [(&first_meta[..], 1), (&second_meta[..], 2)];
-        let table = build_lazy_table(&files, &lazy_metadata);
+        let table = build_lazy_table(keys, &files, &lazy_metadata);
         let rename = |name: &[u8]| (name == b"wrapped").then_some(&b"__wrap_wrapped"[..]);
         let resolver = || MemberResolver {
             name_hash_keys: keys,
@@ -888,7 +888,7 @@ mod tests {
         let symbols = [LazySym::StrongDef(&first)];
         let metadata = [GsymMeta {
             len: first.len() as u32,
-            _pad: 0,
+            flags: 0,
             h: hash,
             c: confirm,
         }];
@@ -898,7 +898,7 @@ mod tests {
             syms: &symbols,
             meta: &metadata,
         }];
-        let table = build_lazy_table(&files, &[(&metadata, 1)]);
+        let table = build_lazy_table(keys, &files, &[(&metadata, 1)]);
         assert!(table.may_contain(hash));
         let hit = table.find_name(keys, &first).unwrap();
         raise_definition_state(hit.state, REAL_DEF);

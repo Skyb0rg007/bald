@@ -1908,6 +1908,7 @@ dependencies = [
  "bald-input-types",
  "bald-llvm-irsymtab",
  "bald-parallel-write",
+ "memchr",
 ]
 
 [[package]]
@@ -6987,6 +6988,7 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-types",
  "hashbrown 0.15.5",
+ "memchr",
  "rayon",
 ]
 

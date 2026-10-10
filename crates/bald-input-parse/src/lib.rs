@@ -584,7 +584,7 @@ fn global_symbol_metadata<'link>(
         let (nm, h, c) = c_str_hash2(name_hash_keys, symbols.strtab, sym.st_name);
         m[i] = GsymMeta {
             len: nm.len() as u32,
-            _pad: 0,
+            flags: 0,
             h,
             c,
         };
@@ -686,7 +686,7 @@ fn parse_comdat_tables<'link>(
         if let Some(row) = sig_out.get_mut(n) {
             *row = GsymMeta {
                 len: sig.len() as u32,
-                _pad: 0,
+                flags: 0,
                 h: hash,
                 c: confirm,
             };

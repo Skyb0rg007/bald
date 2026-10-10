@@ -18,6 +18,19 @@ pub fn is_bitcode(data: &[u8]) -> bool {
     data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
 }
 
+/// Mark a definition spelled `foo@@V`: archive extraction lets it answer
+/// for `foo` and `foo@V`, as GNU ld's and lld's archive lookups do.
+#[inline]
+fn default_version_flag(definition: bool, name: &[u8]) -> u32 {
+    let default =
+        definition && memchr::memchr(b'@', name).is_some_and(|at| name.get(at + 1) == Some(&b'@'));
+    if default {
+        GsymMeta::DEFAULT_VERSION
+    } else {
+        0
+    }
+}
+
 /// GCC's slim-LTO proxy ELF symbol table contains only `__gnu_lto_slim`.
 /// The real linker-visible symbols live in `.gnu.lto_.symtab.*`, encoded as
 /// two NUL-terminated strings (name and COMDAT key) followed by kind,
@@ -130,7 +143,10 @@ fn retain_summary<'link>(
         };
         *row = GsymMeta {
             len: name.len() as u32,
-            _pad: 0,
+            flags: default_version_flag(
+                matches!(symbol, LazySym::StrongDef(_) | LazySym::Def(_)),
+                name,
+            ),
             h: name_bytes_hash(name),
             c: name_confirm(name_hash_keys, name),
         };
@@ -361,7 +377,7 @@ fn scan_member_impl<'link>(
             let (nm, h, c) = c_str_hash2(name_hash_keys, strtab, st_name);
             globals[gi] = GsymMeta {
                 len: nm.len() as u32,
-                _pad: 0,
+                flags: default_version_flag(st_shndx != SHN_UNDEF && st_shndx != SHN_COMMON, nm),
                 h,
                 c,
             };

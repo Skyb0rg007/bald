@@ -173,6 +173,7 @@ impl LazyTable {
 
 /// Preserve the direct scan for small archives; partition only a parallel namespace.
 pub fn build_lazy_table<'link, T: ExtractionInput<'link>>(
+    keys: &NameHashKeys,
     files: &[T],
     lazy_metadata: &[(&'link [GsymMeta], usize)],
 ) -> LazyTable {
@@ -184,13 +185,14 @@ pub fn build_lazy_table<'link, T: ExtractionInput<'link>>(
         .clamp(NSHARDS / 2, 128);
     let shards = bald_performance_policy::extraction::PRODUCTION.lazy_shards(definitions, wide);
     if shards == 1 {
-        build_table::<T, false>(files, lazy_metadata, definitions, 1)
+        build_table::<T, false>(keys, files, lazy_metadata, definitions, 1)
     } else {
-        build_table::<T, true>(files, lazy_metadata, definitions, shards)
+        build_table::<T, true>(keys, files, lazy_metadata, definitions, shards)
     }
 }
 
 fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool>(
+    keys: &NameHashKeys,
     files: &[T],
     lazy_metadata: &[(&'link [GsymMeta], usize)],
     definition_count: usize,
@@ -210,6 +212,8 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool>(
         .into_par_iter()
         .map(|shard| {
             let mut table = hashbrown::HashTable::with_capacity(definition_count / shard_count + 1);
+            // `foo@@V` definitions, (file, symbol, strong): rare.
+            let mut versioned = Vec::new();
             let mut ahead =
                 PARTITION.then(|| RouteCursor::new(files, lazy_metadata, &routes, shard));
             for (file_index, &(metadata, _)) in lazy_metadata.iter().enumerate() {
@@ -236,6 +240,9 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool>(
                             LazySym::StrongDef(_) => true,
                         }
                     };
+                    if meta.flags & GsymMeta::DEFAULT_VERSION != 0 {
+                        versioned.push((file_index, index, real));
+                    }
                     let (word, mask) = LazyTable::bloom_slot(meta.h);
                     // Every shard sets bits in the one shared filter, and on
                     // big links most are already set: test first, so the
@@ -275,13 +282,65 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool>(
                     }
                 }
             }
-            table
+            (table, versioned)
         })
         .collect::<Vec<_>>();
+    let (mut shards, versioned): (Vec<_>, Vec<_>) = shards.into_iter().unzip();
+    let mut versioned: Vec<_> = versioned.into_iter().flatten().collect();
+    if !versioned.is_empty() {
+        versioned.sort_unstable();
+        add_default_version_aliases(keys, files, &versioned, &mut shards, &bloom);
+    }
     LazyTable {
         shard_mask: shards.len() - 1,
         shards,
         bloom: bloom.into_iter().map(|word| word.into_inner()).collect(),
+    }
+}
+
+/// Let a member's `foo@@V` answer for `foo` and `foo@V` as well, as GNU
+/// ld's and lld's archive lookups do, where no member defines those names
+/// themselves; resolution then binds both to the default version.
+fn add_default_version_aliases<'link, T: ExtractionInput<'link>>(
+    keys: &NameHashKeys,
+    files: &[T],
+    versioned: &[(usize, usize, bool)],
+    shards: &mut [hashbrown::HashTable<LazyEntry>],
+    bloom: &[AtomicU64],
+) {
+    let mask = shards.len() - 1;
+    for &(file_index, index, real) in versioned {
+        let ExtractionView::Summary { syms, .. } = files[file_index].extraction_view() else {
+            continue;
+        };
+        let (LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name)) = syms[index]
+        else {
+            continue;
+        };
+        let Some(at) = memchr::memchr(b'@', name) else {
+            continue;
+        };
+        let mut single = name.to_vec();
+        single.remove(at);
+        for alias in [&name[..at], single.as_slice()] {
+            let (hash, confirm) = (name_hash(alias), name_confirm(keys, alias));
+            let (word, bit) = LazyTable::bloom_slot(hash);
+            bloom[word].fetch_or(bit, Ordering::Relaxed);
+            let member = MemberIndex::from_usize_unchecked(file_index);
+            shards[hash as usize & mask]
+                .entry(
+                    confirm,
+                    |entry| same_name(entry.confirm, entry.name_len as usize, confirm, alias.len()),
+                    |entry| entry.confirm,
+                )
+                .or_insert(LazyEntry {
+                    confirm,
+                    name_len: alias.len() as u32,
+                    any_member: member,
+                    real_member: real.then_some(member),
+                    state: AtomicU8::new(NO_DEF),
+                });
+        }
     }
 }
 
@@ -431,7 +490,7 @@ mod tests {
                         };
                         GsymMeta {
                             len: name.len() as u32,
-                            _pad: 0,
+                            flags: 0,
                             h: name_hash(name),
                             c: name_confirm(keys.keys(), name),
                         }
@@ -449,8 +508,8 @@ mod tests {
             .zip([2, 2, 1])
             .map(|(meta, count)| (meta.as_slice(), count))
             .collect();
-        let direct = build_table::<_, false>(&files, &meta, 5, 1);
-        let partitioned = build_table::<_, true>(&files, &meta, 5, 8);
+        let direct = build_table::<_, false>(keys.keys(), &files, &meta, 5, 1);
+        let partitioned = build_table::<_, true>(keys.keys(), &files, &meta, 5, 8);
         for table in [&direct, &partitioned] {
             for name in [b"x".as_slice(), b"y"] {
                 let (state, any, real) = table

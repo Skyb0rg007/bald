@@ -303,6 +303,56 @@ fn wrap_real_reference_extracts_archive_member() {
     assert_eq!(res.status.code(), Some(56));
 }
 
+/// An archive member defining `foo@@V1` provides `foo` and `foo@V1` to
+/// archive extraction, as GNU ld's and lld's lookups do; one an object
+/// defines itself still extracts nothing.
+#[test]
+fn default_version_archive_definition_answers_plain_and_versioned_references() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !glibc_static_available() {
+        eprintln!("skipping: glibc/gcc not available");
+        return;
+    }
+    let mut t = TestDir::new();
+    let member = t.obj(
+        "dv-def.c",
+        "int foo_impl(void) { return 42; }\n__asm__(\".symver foo_impl, foo@@V1\");\n",
+        &["-O2"],
+    );
+    let archive = t.archive("libdv.a", &[&member], "rcs");
+    let plain = t.obj(
+        "dv-plain.c",
+        "extern int foo(void);\nint main(void) { return foo() == 42 ? 0 : 1; }\n",
+        &["-O2"],
+    );
+    let versioned = t.obj(
+        "dv-versioned.c",
+        "extern int foo_v(void);\n__asm__(\".symver foo_v, foo@V1\");\n\
+         int main(void) { return foo_v() == 42 ? 0 : 1; }\n",
+        &["-O2"],
+    );
+    let own = t.obj("dv-own.c", "int foo(void) { return 7; }\n", &["-O2"]);
+    for (name, inputs, code) in [
+        ("plain", vec![&plain], 0),
+        ("versioned", vec![&versioned], 0),
+        ("own", vec![&plain, &own], 1),
+    ] {
+        let exe = t.path(name);
+        output_ok(
+            with_bald("gcc", &t)
+                .arg("-o")
+                .arg(&exe)
+                .args(inputs)
+                .arg(&archive),
+            name,
+        );
+        assert_eq!(run(&exe).status.code(), Some(code), "{name}");
+    }
+}
+
 #[test]
 fn nondefault_dso_symbol_does_not_satisfy_unversioned_archive_reference() {
     if !elf_x86_64_host() {
