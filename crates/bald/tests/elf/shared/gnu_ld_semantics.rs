@@ -168,6 +168,30 @@ fn a_shared_definition_read_before_a_reference_keeps_an_earlier_archive_out() {
         ],
     );
     assert_eq!(run_here(&t, "before"), "2\n");
+    // A reference first discovered inside an extracted member obeys the
+    // same rule; resolving only the initial objects misses this case.
+    output_ok(
+        Command::new("ar")
+            .current_dir(t.dir.path())
+            .args(["rcs", "libuser.a", "user.o"]),
+        "ar",
+    );
+    write(
+        &t,
+        "ma.c",
+        "#include <stdio.h>\nint lib_fn(void);\nint main(void) { printf(\"%d\\n\", lib_fn()); return 0; }\n",
+    );
+    with_bald_in_dir(&t, "gcc", &["-c", "ma.c"]);
+    for (order, expected) in [
+        (["libhp.a", "./libplain.so", "ma.o", "libuser.a"], "1\n"),
+        (["ma.o", "libuser.a", "libhp.a", "./libplain.so"], "2\n"),
+    ] {
+        let mut args = vec!["-Wl,--no-as-needed"];
+        args.extend(order);
+        args.extend(["-o", "transitive"]);
+        with_bald_in_dir(&t, "gcc", &args);
+        assert_eq!(run_here(&t, "transitive"), expected, "{order:?}");
+    }
     with_bald_in_dir(
         &t,
         "gcc",

@@ -130,18 +130,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let lazy_metadata = collect_lazy_metadata(files, pre);
     let lazy = build_lazy_table(name_hash_keys, files, &lazy_metadata);
-    // Resolve lazy members' symbols against the table (see ResolvedMembers);
-    // the drain then follows entries instead of probing names.
-    let resolved = resolve_lazy_members(
-        files,
-        MemberResolver {
-            name_hash_keys,
-            lazy_metadata: &lazy_metadata,
-            lazy: &lazy,
-            rename: &rename,
-            has_wrap: !wrap_rename.is_empty(),
-        },
-    );
     let mut worklist = Worklist {
         lazy: &lazy,
         queue: Vec::new(),
@@ -159,6 +147,19 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         want_why,
     );
     let shadows = dso_shadows(name_hash_keys, &lazy, &file_seeds, &lto, &rename);
+    // Resolve members once, including shared definitions that shadow their
+    // references. The drain then follows entries without extra DSO probes.
+    let resolved = resolve_lazy_members(
+        files,
+        MemberResolver {
+            name_hash_keys,
+            lazy_metadata: &lazy_metadata,
+            lazy: &lazy,
+            rename: &rename,
+            has_wrap: !wrap_rename.is_empty(),
+            shadows: &shadows,
+        },
+    );
     merge_file_seeds(
         file_seeds,
         &shadows,
@@ -640,10 +641,25 @@ struct MemberResolver<'r, 'link, 'table> {
     lazy: &'table LazyTable,
     rename: &'r (dyn Fn(&[u8]) -> Option<&'link [u8]> + Sync),
     has_wrap: bool,
+    shadows: &'r DsoShadows,
 }
 
 impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
     fn resolve(
+        &self,
+        index: usize,
+        syms: &[LazySym<'link>],
+        slots: &mut [Option<EntryRef<'table>>],
+    ) {
+        // Static links keep the existing loop: no per-symbol shadow test.
+        if self.shadows.first.is_empty() {
+            self.resolve_with::<false>(index, syms, slots);
+        } else {
+            self.resolve_with::<true>(index, syms, slots);
+        }
+    }
+
+    fn resolve_with<const SHADOWS: bool>(
         &self,
         index: usize,
         syms: &[LazySym<'link>],
@@ -666,6 +682,13 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
                 | LazySym::Def(name)
                 | LazySym::StrongDef(name) => self.lazy.entry(meta.h, meta.c, name.len()),
             };
+            if SHADOWS
+                && matches!(symbol, LazySym::StrongUndef(_))
+                && slot
+                    .is_some_and(|entry| self.shadows.hides(&QueueEntry::new(entry, false), index))
+            {
+                *slot = None;
+            }
         }
     }
 }

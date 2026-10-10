@@ -46,12 +46,14 @@ fn on_demand_member_resolution_matches_eager() {
     let lazy_metadata = [(&first_meta[..], 1), (&second_meta[..], 2)];
     let table = build_lazy_table(keys, &files, &lazy_metadata);
     let rename = |name: &[u8]| (name == b"wrapped").then_some(&b"__wrap_wrapped"[..]);
+    let shadows = DsoShadows::default();
     let resolver = || MemberResolver {
         name_hash_keys: keys,
         lazy_metadata: &lazy_metadata,
         lazy: &table,
         rename: &rename,
         has_wrap: true,
+        shadows: &shadows,
     };
     let eager = resolve_eagerly(&files, resolver());
     let on_demand = resolve_on_demand(&files, resolver());
@@ -114,4 +116,78 @@ fn route_filter_collisions_still_require_keyed_name_identity() {
     );
     assert!(table.find_name(keys, &collision).is_none());
     assert!(table.find_name(keys, b"unrelated").is_none());
+}
+
+#[test]
+fn shared_shadows_filter_member_references_in_both_resolution_routes() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let providers = [
+        LazySym::StrongDef(b"alpha"),
+        LazySym::StrongDef(b"beta"),
+        LazySym::StrongDef(b"__wrap_wrapped"),
+    ];
+    let users = [
+        LazySym::StrongUndef(b"alpha"),
+        LazySym::StrongUndef(b"beta"),
+        LazySym::StrongUndef(b"wrapped"),
+        LazySym::Common(b"alpha"),
+    ];
+    let metadata = |names: &[&[u8]]| {
+        names
+            .iter()
+            .map(|name| GsymMeta {
+                len: name.len() as u32,
+                flags: 0,
+                h: name_hash(name),
+                c: name_confirm(keys, name),
+            })
+            .collect::<Vec<_>>()
+    };
+    let definitions = metadata(&[b"alpha", b"beta", b"__wrap_wrapped"]);
+    let references = metadata(&[b"alpha", b"beta", b"wrapped", b"alpha"]);
+    let files = [
+        LoadedFile::Lazy {
+            name: "a.a",
+            data: &[],
+            syms: &providers,
+            meta: &definitions,
+        },
+        LoadedFile::Lazy {
+            name: "b.a",
+            data: &[],
+            syms: &users,
+            meta: &references,
+        },
+    ];
+    let lazy_metadata = [(&definitions[..], 3), (&references[..], 1)];
+    let table = build_lazy_table(keys, &files, &lazy_metadata);
+    let mut shadows = DsoShadows::default();
+    for name in [b"alpha".as_slice(), b"__wrap_wrapped"] {
+        shadows
+            .first
+            .insert(table.entry_by_name(keys, name).unwrap().key(), 0);
+    }
+    let rename = |name: &[u8]| (name == b"wrapped").then_some(&b"__wrap_wrapped"[..]);
+    let resolver = || MemberResolver {
+        name_hash_keys: keys,
+        lazy_metadata: &lazy_metadata,
+        lazy: &table,
+        rename: &rename,
+        has_wrap: true,
+        shadows: &shadows,
+    };
+    for resolved in [
+        resolve_eagerly(&files, resolver()),
+        resolve_on_demand(&files, resolver()),
+    ] {
+        // Definitions and COMMON upgrades remain in the table. Only the
+        // later member's undefined references to shared providers disappear.
+        assert!(resolved.member(0).iter().all(Option::is_some));
+        let member = resolved.member(1);
+        assert!(member[0].is_none());
+        assert!(member[1].is_some());
+        assert!(member[2].is_none());
+        assert!(member[3].is_some());
+    }
 }
