@@ -377,7 +377,7 @@ fn scan_member_impl<'link>(
             let (nm, h, c) = c_str_hash2(name_hash_keys, strtab, st_name);
             globals[gi] = GsymMeta {
                 len: nm.len() as u32,
-                flags: default_version_flag(st_shndx != SHN_UNDEF && st_shndx != SHN_COMMON, nm),
+                flags: 0,
                 h,
                 c,
             };
@@ -400,6 +400,16 @@ fn scan_member_impl<'link>(
         // SAFETY: the validated typed table yields exactly `nglobals` records,
         // and the loop initialized the correspondingly indexed slot each time.
         syms = unsafe { assume_init_prefix(sym_slots, sym_slots.len()) };
+        // One pass over the whole table finds the rare member with a
+        // versioned name; checking each name would cost every member.
+        if memchr::memchr(b'@', strtab).is_some() {
+            for (row, symbol) in globals.iter_mut().zip(syms.iter()) {
+                let (LazySym::Def(name) | LazySym::StrongDef(name)) = *symbol else {
+                    continue;
+                };
+                row.flags = default_version_flag(true, name);
+            }
+        }
         meta = globals;
     }
     Ok(MemberScan {
