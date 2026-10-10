@@ -300,6 +300,7 @@ pub fn finish<'link>(
         order: pe_args.order.clone(),
         separate_debug_directory: pe_args.no_dbg_dir_merge,
         build_id: pe_args.build_id,
+        debug_record: pe_args.lld_link && pe_args.debug_directory,
         require_entry: pe_args.lld_link && !pe_args.no_entry,
         call_graph_profile_sort: pe_args.call_graph_profile_sort,
         call_graph_order: pe_args.call_graph_order.clone(),

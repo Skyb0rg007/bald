@@ -189,7 +189,8 @@ fn add_debug_section(
     opts: SyntheticOptions<'_>,
 ) -> Result<Option<DebugPlan>> {
     let ex = opts.ex_dll_characteristics;
-    let build_id_only = opts.pdb_path.is_none() && opts.build_id;
+    let unsigned_record = opts.pdb_path.is_none() && !opts.build_id && opts.debug_record;
+    let build_id_only = opts.pdb_path.is_none() && opts.build_id || unsigned_record;
     if opts.pdb_path.is_none() && !build_id_only && ex == 0 {
         return Ok(None);
     }
@@ -246,6 +247,7 @@ fn add_debug_section(
         pdb_path: path.to_owned(),
         ex_characteristics: ex,
         build_id_only,
+        unsigned_record,
     }))
 }
 

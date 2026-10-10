@@ -32,6 +32,10 @@ pub struct PeArgs {
     /// Some /DEBUG since the last /DEBUG:NONE turns lld-link's default
     /// /OPT:REF off.
     pub debug_keep_sections: bool,
+    /// lld-link's config->debug: some /DEBUG value since the last NONE is
+    /// FULL, GHASH, NOGHASH, FASTLINK or DWARF. The image has a CodeView
+    /// debug directory entry, all zeros without a PDB.
+    pub debug_directory: bool,
     pub pdb_page_size: Option<u32>,
     pub pdb_alt_path: Option<String>,
     pub pdb_source_path: Option<PathBuf>,
@@ -223,6 +227,7 @@ impl Default for PeArgs {
             debug_dwarf: false,
             debug_symtab: false,
             debug_keep_sections: false,
+            debug_directory: false,
             pdb_page_size: None,
             pdb_alt_path: None,
             pdb_source_path: None,

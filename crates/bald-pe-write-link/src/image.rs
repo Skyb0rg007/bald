@@ -148,9 +148,11 @@ fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()>
     write_u32(file, directory + 16, debug.record_size);
     write_u32(file, directory + 20, record_rva);
     write_u32(file, directory + 24, record_pointer);
-    file[record..record + 4].copy_from_slice(b"RSDS");
-    file[record + 4..record + 20].copy_from_slice(&debug.guid);
-    write_u32(file, record + 20, 1);
+    if !debug.unsigned_record {
+        file[record..record + 4].copy_from_slice(b"RSDS");
+        file[record + 4..record + 20].copy_from_slice(&debug.guid);
+        write_u32(file, record + 20, 1);
+    }
     let path = &debug.pdb_path;
     file[record + 24..record + 24 + path.len()].copy_from_slice(path.as_bytes());
     Ok(())

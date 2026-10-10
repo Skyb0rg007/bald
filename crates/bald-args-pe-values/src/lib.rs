@@ -88,17 +88,20 @@ pub fn debug(pe: &mut PeArgs, values: Option<&str>, mut warn: impl FnMut(&str)) 
         };
         match value {
             "none" => {
+                pe.debug_directory = false;
                 pe.debug = false;
                 pe.debug_dwarf = false;
                 pe.debug_symtab = false;
                 pe.debug_keep_sections = false;
             }
             "full" | "ghash" | "noghash" => {
+                pe.debug_directory = true;
                 pe.debug = true;
                 pe.debug_dwarf = true;
                 pe.debug_keep_sections = true;
             }
             "dwarf" => {
+                pe.debug_directory = true;
                 pe.debug_dwarf = true;
                 pe.debug_symtab = true;
                 pe.debug_keep_sections = true;

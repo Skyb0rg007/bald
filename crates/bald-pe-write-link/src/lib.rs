@@ -138,6 +138,7 @@ fn link_output<'a>(
         synthetics: SyntheticOptions {
             ex_dll_characteristics: opts.ex_dll_characteristics | u32::from(opts.cet_compat),
             build_id: opts.build_id,
+            debug_record: opts.debug_record,
             separate_debug_directory: opts.separate_debug_directory,
             guard_cf: opts.guard_cf,
             timestamp: opts.timestamp,

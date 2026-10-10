@@ -358,7 +358,8 @@ fn debug_directory_options_match_lld_link() {
 /// lld-link's /DEBUG values apply in turn: FULL (and NOGHASH, FASTLINK)
 /// writes a PDB and keeps DWARF, DWARF keeps DWARF and writes the symbol
 /// table, SYMTAB writes the symbol table, NODWARF and NOSYMTAB undo those,
-/// and NONE turns everything off.
+/// and NONE turns everything off. Any FULL or DWARF writes a CodeView
+/// debug directory entry, of zeros without a PDB.
 #[test]
 fn last_debug_option_decides_pdb_dwarf_and_symbol_table() {
     if !tools() {
@@ -378,21 +379,43 @@ fn last_debug_option_decides_pdb_dwarf_and_symbol_table() {
             readobj(&["--sections"], image).contains(".debug_info"),
             !readobj(&["--file-headers"], image).contains("SymbolCount: 0"),
             pdb.exists(),
+            match readobj(&["--coff-debug-directory"], image) {
+                debug if debug.contains("PDBSignature: 0x0") => "zeros",
+                debug if debug.contains("PDBSignature: 0x53445352") => "RSDS",
+                _ => "none",
+            },
         );
         let _ = fs::remove_file(pdb);
         facts
     };
     for (index, (options, expected)) in [
-        (&["/debug:dwarf", "/debug:none"][..], (false, false, false)),
-        (&["/debug:symtab", "/debug:none"][..], (false, false, false)),
-        (&["/debug:dwarf", "/debug"][..], (true, true, true)),
-        (&["/debug:dwarf,nosymtab"][..], (true, false, false)),
-        (&["/debug", "/debug:nodwarf"][..], (false, false, true)),
-        (&["/debug", "/debug:dwarf"][..], (true, true, true)),
-        (&["/debug:symtab"][..], (false, true, false)),
-        (&["/debug:noghash"][..], (true, false, true)),
-        (&["/debug:fastlink"][..], (true, false, true)),
-        (&["/pdb:x.pdb"][..], (false, false, false)),
+        (
+            &["/debug:dwarf", "/debug:none"][..],
+            (false, false, false, "none"),
+        ),
+        (
+            &["/debug:symtab", "/debug:none"][..],
+            (false, false, false, "none"),
+        ),
+        (&["/debug:dwarf", "/debug"][..], (true, true, true, "RSDS")),
+        (
+            &["/debug:dwarf,nosymtab"][..],
+            (true, false, false, "zeros"),
+        ),
+        (
+            &["/debug", "/debug:nodwarf"][..],
+            (false, false, true, "RSDS"),
+        ),
+        (&["/debug", "/debug:dwarf"][..], (true, true, true, "RSDS")),
+        (&["/debug:symtab"][..], (false, true, false, "none")),
+        (&["/debug:symtab,dwarf"][..], (true, true, false, "zeros")),
+        (
+            &["/debug:dwarf", "/debug:symtab"][..],
+            (true, true, false, "zeros"),
+        ),
+        (&["/debug:noghash"][..], (true, false, true, "RSDS")),
+        (&["/debug:fastlink"][..], (true, false, true, "RSDS")),
+        (&["/pdb:x.pdb"][..], (false, false, false, "none")),
     ]
     .into_iter()
     .enumerate()
