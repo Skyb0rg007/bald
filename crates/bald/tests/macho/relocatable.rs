@@ -702,3 +702,75 @@ fn r_outputs_are_not_executable_even_after_a_null_link() {
     assert!(stats.contains("null-link"), "{stats}");
     assert_eq!(mode, 0o664, "a null link made the -r object executable");
 }
+
+/// A `-r` object carries what ld64 -r writes and a final link reads: an
+/// LC_DYSYMTAB partitioning locals, defined and undefined externals; a weak
+/// definition that stays weak_def_can_be_hidden (so the final image does not
+/// export it); no losing weak copies, even ones only DWARF named; and under
+/// `-x`, auto-stripped `l` labels for the locals.
+#[test]
+fn r_keeps_hidden_weak_definitions_and_writes_a_dysymtab() {
+    if !have_tools() {
+        eprintln!("skipping: no cross toolchain");
+        return;
+    }
+    let t = Md::new();
+    let weak = "inline int __attribute__((noinline)) w(int x){ return x + 1; }\n";
+    let a = t.cxx_with(
+        "wa.cpp",
+        &format!(
+            "{weak}static int __attribute__((noinline)) s1(int x){{ volatile int y = x; \
+             return w(y) * 2; }}\nint fa(int x){{ return s1(x); }}\n"
+        ),
+        &["-O1", "-g"],
+    );
+    let b = t.cxx_with(
+        "wb.cpp",
+        &format!("{weak}int fa(int);\nint fb(int x){{ return fa(x) + w(x); }}\n"),
+        &["-O1", "-g"],
+    );
+    let partial = t.link_to_ok("w.o", &[&a, &b], &["-r", "-arch", "arm64"]);
+    let symbols = nm_with(&["-m"], &partial);
+    let w: Vec<&str> = symbols.lines().filter(|l| l.ends_with(" __Z1wi")).collect();
+    assert!(
+        w.len() == 1 && w[0].contains("(__TEXT,__text) weak external automatically hidden"),
+        "{symbols}"
+    );
+    assert!(symbols.contains("non-external __ZL2s1i"), "{symbols}");
+
+    let headers = objdump(&["--macho", "--private-headers"], &partial);
+    let field = |name: &str| -> u32 {
+        let after = headers.split("cmd LC_DYSYMTAB").nth(1).expect(&headers);
+        let line = after.lines().find(|l| l.trim().starts_with(name)).unwrap();
+        line.split_whitespace().last().unwrap().parse().unwrap()
+    };
+    let all = nm_with(&["-a", "-p"], &partial).lines().count() as u32;
+    let undefined = symbols
+        .lines()
+        .filter(|l| l.contains("(undefined)"))
+        .count() as u32;
+    assert_eq!(field("ilocalsym"), 0);
+    assert_eq!(field("iextdefsym"), field("nlocalsym"));
+    assert_eq!(field("nextdefsym"), 3, "fa, fb and w:\n{headers}");
+    assert_eq!(field("iundefsym"), field("nlocalsym") + 3);
+    assert_eq!(field("nundefsym"), undefined);
+    assert_eq!(field("nlocalsym") + 3 + undefined, all);
+
+    // The final image keeps w to itself.
+    let dylib = t.link_to_ok(
+        "w.dylib",
+        &[&partial],
+        &["-arch", "arm64", "-dylib", "-undefined", "dynamic_lookup"],
+    );
+    let exported = nm_with(&["-m"], &dylib);
+    assert!(
+        exported.contains("non-external (was a private external) __Z1wi"),
+        "{exported}"
+    );
+
+    let discarded = t.link_to_ok("x.o", &[&a, &b], &["-r", "-x", "-arch", "arm64"]);
+    let symbols = nm_with(&["-m"], &discarded);
+    assert!(!symbols.contains("__ZL2s1i"), "{symbols}");
+    assert!(symbols.contains("non-external l0"), "{symbols}");
+    assert!(symbols.contains("external __Z2fai"), "{symbols}");
+}

@@ -372,6 +372,7 @@ fn link_inner(
             &mut objects,
             macho_args.platform_version,
             macho_args.demangle,
+            discard_locals,
         )?;
         write_file(output, &image, output_transaction, OutputMode::Regular)?;
         timer.phase("write");

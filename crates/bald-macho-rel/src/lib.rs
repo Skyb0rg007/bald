@@ -50,6 +50,7 @@ pub fn build(
     objects: &mut [MachoObject],
     platform_version: (u32, u32, u32),
     demangle: bool,
+    discard_locals: bool,
 ) -> Result<Vec<u8>> {
     validate_id_capacities(objects)?;
     let arch = validate_architecture(
@@ -78,6 +79,7 @@ pub fn build(
         out: &layout.out,
         out_number: &layout.out_number,
         carve: &live.carved_records,
+        discard_locals,
     })?;
     relocations::rewrite(
         objects,

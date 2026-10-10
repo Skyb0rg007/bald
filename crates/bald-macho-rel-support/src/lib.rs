@@ -6,15 +6,17 @@ use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
 use bald_macho::{
-    ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, BuildVersionCommand, LC_BUILD_VERSION,
-    LC_LINKER_OPTION, LC_SEGMENT_64, LC_SYMTAB, MH_MAGIC_64, MH_OBJECT, MH_SUBSECTIONS_VIA_SYMBOLS,
-    MachHeader64, N_BNSYM, N_ENSYM, N_FUN, N_GSYM, N_OSO, N_SO, Nlist64, RelocationInfo,
-    S_ATTR_PURE_INSTRUCTIONS, Section64, SegmentCommand64, SymtabCommand, VM_PROT_EXECUTE,
-    VM_PROT_READ, VM_PROT_WRITE, X86_64_RELOC_BRANCH, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1,
-    X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_UNSIGNED,
-    to_name16,
+    ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, BuildVersionCommand, DysymtabCommand,
+    LC_BUILD_VERSION, LC_DYSYMTAB, LC_LINKER_OPTION, LC_SEGMENT_64, LC_SYMTAB, MH_MAGIC_64,
+    MH_OBJECT, MH_SUBSECTIONS_VIA_SYMBOLS, MachHeader64, N_BNSYM, N_ENSYM, N_FUN, N_GSYM, N_OSO,
+    N_SO, N_UNDF, Nlist64, RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, Section64, SegmentCommand64,
+    SymtabCommand, VM_PROT_EXECUTE, VM_PROT_READ, VM_PROT_WRITE, X86_64_RELOC_BRANCH,
+    X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4,
+    X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_UNSIGNED, to_name16,
 };
-use bald_macho_core::{Arch, BUILD_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE, checked_align_up};
+use bald_macho_core::{
+    Arch, BUILD_VERSION_CMD_SIZE, DYSYMTAB_CMD_SIZE, SYMTAB_CMD_SIZE, checked_align_up,
+};
 use bald_macho_ids::{InputSectionId, OutputSectionId};
 use bald_macho_input::MachoObject;
 
@@ -307,6 +309,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
         seg_cmd_size,
         BUILD_VERSION_CMD_SIZE,
         SYMTAB_CMD_SIZE,
+        DYSYMTAB_CMD_SIZE,
         lo_size,
     ]
     .into_iter()
@@ -317,7 +320,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
     })?;
     let linker_option_count = u32::try_from(linker_options.len())
         .context("Mach-O -r linker-option command count exceeds u32")?;
-    let ncmds = 3u32
+    let ncmds = 4u32
         .checked_add(linker_option_count)
         .context("Mach-O -r load-command count exceeds u32")?;
 
@@ -491,6 +494,28 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
         strsize: string_size,
     };
     bald_macho_core::put(&mut buf, &mut off, bytemuck::bytes_of(&symtab));
+    // Locals (stabs among them), then defined externals, then undefined
+    // ones: the symbol builder emits them in that order.
+    let nlocal = syms.iter().position(Nlist64::is_ext).unwrap_or(syms.len());
+    // Commons are undefined here too.
+    let undefined = |sym: &Nlist64| sym.n_type_field() == N_UNDF;
+    let nextdef = syms[nlocal..]
+        .iter()
+        .position(undefined)
+        .unwrap_or(syms.len() - nlocal);
+    debug_assert!(syms[nlocal + nextdef..].iter().all(undefined));
+    let dysymtab = DysymtabCommand {
+        cmd: LC_DYSYMTAB,
+        cmdsize: DYSYMTAB_CMD_SIZE,
+        ilocalsym: 0,
+        nlocalsym: nlocal as u32,
+        iextdefsym: nlocal as u32,
+        nextdefsym: nextdef as u32,
+        iundefsym: (nlocal + nextdef) as u32,
+        nundefsym: (syms.len() - nlocal - nextdef) as u32,
+        ..bytemuck::Zeroable::zeroed()
+    };
+    bald_macho_core::put(&mut buf, &mut off, bytemuck::bytes_of(&dysymtab));
     debug_assert_eq!(off, 32 + sizeofcmds as usize);
 
     // Contents, relocations, symbols, strings.

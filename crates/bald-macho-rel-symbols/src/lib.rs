@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
-use bald_macho::{N_ABS, N_EXT, N_INDR, N_SECT, N_UNDF, N_WEAK_REF, Nlist64};
+use bald_macho::{N_ABS, N_EXT, N_INDR, N_SECT, N_UNDF, N_WEAK_DEF, N_WEAK_REF, Nlist64};
 use bald_macho_core::MachoPlacements;
 use bald_macho_ids::{AtomId, GlobalId, InputSymbolId, OutputSymbolId};
 use bald_macho_input::MachoObject;
@@ -17,6 +17,10 @@ struct Global {
     name: Vec<u8>,
     def: Option<InputSymbolId>,
     def_weak: bool,
+    /// Whether every weak definition is weak_def_can_be_hidden
+    /// (`N_WEAK_DEF | N_WEAK_REF`): one that is not makes the merged one
+    /// visible, as in ld64.
+    can_be_hidden: bool,
     common: Option<(u64, u32)>,
     weak_ref: bool,
 }
@@ -56,6 +60,7 @@ pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool) -> Result<MergedGlo
                         name: name.to_vec(),
                         def: None,
                         def_weak: false,
+                        can_be_hidden: true,
                         common: None,
                         weak_ref: true,
                     });
@@ -78,6 +83,7 @@ pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool) -> Result<MergedGlo
             } else {
                 // A definition: N_SECT, N_ABS or N_INDR.
                 let weak = sym.is_weak_def();
+                g.can_be_hidden &= weak && sym.n_desc & N_WEAK_REF != 0;
                 let definition = InputSymbolId::from_indices_unchecked(oi, si);
                 match g.def {
                     None => {
@@ -121,6 +127,9 @@ pub struct SymbolInputs<'a, 'names> {
     pub out: &'a [OutSect],
     pub out_number: &'a [u32],
     pub carve: &'a FxHashMap<AtomId, Vec<bool>>,
+    /// `-x`: name local symbols with auto-stripped `l` labels, as ld64 -r
+    /// does, so a final link drops them but still splits atoms at them.
+    pub discard_locals: bool,
 }
 
 pub struct SymbolPlan {
@@ -137,6 +146,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
         out,
         out_number,
         carve,
+        discard_locals,
     } = inputs;
     let globals = &merged.globals;
     let global_of = &merged.global_of;
@@ -174,6 +184,15 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
 
     append_debug_map(objects, &mut strtab, &mut syms, located)?;
 
+    let mut labels = 0u32;
+    let mut local_name = |name: &[u8], strtab: &mut Strtab| -> Result<u32> {
+        if !discard_locals || name.starts_with(b"l") || name.starts_with(b"L") {
+            return strtab.intern(name);
+        }
+        labels += 1;
+        strtab.intern(format!("l{}", labels - 1).as_bytes())
+    };
+
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sym) in obj.symbols.iter().enumerate() {
             // Stabs describe a debug map into files this object was built
@@ -184,7 +203,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
                 continue;
             }
             let mut n = *sym;
-            n.n_strx = strtab.intern(obj.sym_name(sym))?;
+            n.n_strx = local_name(obj.sym_name(sym), &mut strtab)?;
             n.n_desc &= !N_WEAK_REF;
             match sym.n_type_field() {
                 N_SECT => {
@@ -225,7 +244,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
             continue;
         };
         syms.push(Nlist64 {
-            n_strx: strtab.intern(objects[oi].sym_name(sym))?,
+            n_strx: local_name(objects[oi].sym_name(sym), &mut strtab)?,
             // Local, and never dead-strip-exempt: the whole point is that a
             // final link may drop it.
             n_type: N_SECT,
@@ -236,6 +255,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
     }
 
     let first_global = syms.len();
+    let mut merged = Vec::with_capacity(globals.len());
     for g in globals.iter() {
         let strx = strtab.intern(&g.name)?;
         let n = match g.def {
@@ -246,6 +266,9 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
                 let mut n = *sym;
                 n.n_strx = strx;
                 n.n_desc &= !N_WEAK_REF;
+                if n.n_desc & N_WEAK_DEF != 0 && g.can_be_hidden {
+                    n.n_desc |= N_WEAK_REF;
+                }
                 match sym.n_type_field() {
                     N_SECT => match located(oi, si, sym) {
                         Some((sect, value)) => {
@@ -293,7 +316,19 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
                 },
             },
         };
-        syms.push(n);
+        merged.push(n);
+    }
+    // Defined externals, then undefined ones, each by name, as ld64 orders
+    // them for LC_DYSYMTAB.
+    let mut order: Vec<usize> = (0..globals.len()).collect();
+    order.sort_unstable_by(|&a, &b| {
+        let undefined = |g: usize| merged[g].n_type_field() == N_UNDF;
+        (undefined(a), &globals[a].name).cmp(&(undefined(b), &globals[b].name))
+    });
+    let mut slot = vec![0usize; globals.len()];
+    for (position, &g) in order.iter().enumerate() {
+        slot[g] = position;
+        syms.push(merged[g]);
     }
     // Point each object's external symbols at the merged global entry.
     for (oi, obj) in objects.iter().enumerate() {
@@ -307,7 +342,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
             }
             if let Some(&gi) = global_of.get(name) {
                 let output_index = first_global
-                    .checked_add(gi.index())
+                    .checked_add(slot[gi.index()])
                     .context("Mach-O -r output symbol index exceeds usize")?;
                 sym_map[oi][si] = Some(
                     OutputSymbolId::try_from_index(output_index)

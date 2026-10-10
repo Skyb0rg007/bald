@@ -908,6 +908,12 @@ bytes at its address.
   select the target slice.
 - Symbol tables keep local functions and data, omit assembler temporaries,
   and include the synthesized image-header symbol.
+- `-r` objects follow ld64 -r: an `LC_DYSYMTAB` (locals, then defined and
+  undefined externals, each sorted by name); a weak definition stays
+  weak_def_can_be_hidden when every copy was, so final images keep it
+  private; losing copies of duplicate weak definitions are left out (DWARF
+  naming one no longer keeps it); `-x` renames locals to auto-stripped
+  `l<N>` labels.
 - `-warn_duplicate_libraries` reports repeated archives and dylib install
   names; `-warn_unused_dylibs` reports explicit dylibs supplying no live
   symbols. `-no_warn_*` disables them. Unchanged links repeat requested

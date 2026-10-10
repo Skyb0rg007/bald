@@ -154,7 +154,8 @@ fn restore_referenced_atoms(
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
             let atom = AtomId::from_indices_unchecked(object_index, section_index);
-            if dropped[object_index][section_index] {
+            // DWARF is not written (see layout), so what it names stays dead.
+            if dropped[object_index][section_index] || section.segname == "__DWARF" {
                 continue;
             }
             let removed = carved.get(&atom);
