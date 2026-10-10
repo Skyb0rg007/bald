@@ -18,10 +18,16 @@ pub struct Header {
 /// The command line's settings, with GNU ld's defaults for the ones a
 /// GNU-style x86 link left unset: OS 4.0, subsystem 5.2 (x86-64) or 4.0
 /// (i386), image 0.0 (x86-64) or 1.0 (i386), a 2 MiB stack, and the
-/// line-numbers-stripped flag, with the debug- (`-S`, `-s`) and
-/// local-symbols-stripped (`-s`) flags. lld-link-style links and ARM64,
+/// line-numbers-stripped flag, with the debug-stripped flag when the image
+/// keeps no debug section (bfd's coffcode.h `!hasdebug`) and the
+/// local-symbols-stripped flag for `-s`. lld-link-style links and ARM64,
 /// which only lld-based toolchains target, keep lld's.
-pub fn header(pe_args: &PeArgs, machine: u16, strip_debug: bool, strip_all: bool) -> Header {
+pub fn header(
+    pe_args: &PeArgs,
+    machine: u16,
+    objects: &[bald_coff::CoffObject<'_>],
+    strip_all: bool,
+) -> Header {
     let mut header = Header {
         os_version: pe_args.os_version,
         image_version: pe_args.image_version,
@@ -57,11 +63,29 @@ pub fn header(pe_args: &PeArgs, machine: u16, strip_debug: bool, strip_all: bool
         header.stack_reserve = 0x20_0000;
     }
     header.characteristics = 0x0004; // IMAGE_FILE_LINE_NUMS_STRIPPED
-    if strip_debug || strip_all {
+    if !has_debug_sections(objects) {
         header.characteristics |= 0x0200; // IMAGE_FILE_DEBUG_STRIPPED
     }
     if strip_all {
         header.characteristics |= 0x0008; // IMAGE_FILE_LOCAL_SYMS_STRIPPED
     }
     header
+}
+
+/// Whether the image keeps a debug section, as bfd's SEC_DEBUGGING has it:
+/// a nonempty `.debug*`, `.zdebug*` or `.stab*` section (stripping already
+/// dropped the DWARF ones).
+fn has_debug_sections(objects: &[bald_coff::CoffObject<'_>]) -> bool {
+    objects.iter().any(|object| {
+        object.sections.iter().enumerate().any(|(index, section)| {
+            let name = object.section_name_at(index);
+            section.size_of_raw_data != 0
+                && if name.starts_with(b".debug") {
+                    object.is_kept_dwarf(index)
+                } else {
+                    (name.starts_with(b".zdebug") || name.starts_with(b".stab"))
+                        && !object.is_droppable_section(index)
+                }
+        })
+    })
 }

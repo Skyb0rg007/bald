@@ -988,8 +988,9 @@ ones, from COFF objects, import libraries and static archives.
   auto-import is on unless `--disable-auto-import`. x86 images take GNU
   ld's header defaults (OS version 4.0; subsystem version 5.2 on x86-64,
   4.0 on i386; image version 1.0 on i386; a 2 MiB stack reserve; the
-  line-numbers-stripped flag, and with `-S`/`-s` the debug- and
-  local-symbols-stripped flags) unless the command line sets them;
+  line-numbers-stripped flag; the debug-stripped flag whenever the image
+  keeps no debug section, as bfd's `!hasdebug`; with `-s` the
+  local-symbols-stripped flag) unless the command line sets them;
   lld-link-style links and ARM64 keep lld's 6.0 versions and 1 MiB stack.
 - In a PE emulation (`-m i386pep`/`i386pe`, or a `*-mingw32-ld` program
   name) the emulation's long options also take one dash, as GNU ld's

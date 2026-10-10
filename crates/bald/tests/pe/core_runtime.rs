@@ -958,6 +958,30 @@ fn mingw_header_defaults_are_gnu_lds() {
                 "{arch} {args:?}"
             );
         }
+        // Without the CRT's DWARF the image has no debug section, which
+        // GNU ld flags as debug-stripped without `-S`.
+        let ld = format!("{arch}-w64-mingw32-ld");
+        if have(&ld) {
+            let emulation = if arch == "x86_64" {
+                "i386pep"
+            } else {
+                "i386pe"
+            };
+            let args = ["-m", emulation, "-dll", "d.o", "-o"];
+            run(Command::new(env!("CARGO_BIN_EXE_bald"))
+                .current_dir(t.dir.path())
+                .args(args)
+                .arg("bald.dll"));
+            run(Command::new(&ld)
+                .current_dir(t.dir.path())
+                .args(args)
+                .arg("ld.dll"));
+            assert_eq!(
+                fields(&t.path("bald.dll")),
+                fields(&t.path("ld.dll")),
+                "{arch} bare DLL"
+            );
+        }
     }
 }
 

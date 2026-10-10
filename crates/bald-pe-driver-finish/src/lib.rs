@@ -150,7 +150,7 @@ pub fn finish<'link>(
     // each nonzero definition-file field independently. Thus a definition
     // reserve can replace `--stack` while an omitted commit keeps the command
     // line's commit, and VERSION 0.5 changes only the minor component.
-    let mut header = gnu_defaults::header(pe_args, machine, strip_debug, strip_all);
+    let mut header = gnu_defaults::header(pe_args, machine, &objects, strip_all);
     // `.drectve` /SUBSYSTEM and /STACK replace the command line's; a
     // subsystem version sets the OS version too.
     if let Some(version) = settings.subsystem_version {
